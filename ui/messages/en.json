@@ -3117,11 +3117,5 @@
   "activity_inspected_video": "Inspected video",
   "activity_inspecting_video": "Inspecting video",
   "activity_inspected_video_range": "Inspected video ({range})",
-  "activity_inspecting_video_range": "Inspecting video ({range})",
-  "activity_read_video_metadata": "Read video metadata",
-  "activity_reading_video_metadata": "Reading video metadata",
-  "activity_read_video_metadata_for": "Read video metadata for {target}",
-  "activity_reading_video_metadata_for": "Reading video metadata for {target}",
-  "activity_checked_video_tool": "Checked video tool",
-  "activity_checking_video_tool": "Checking video tool"
+  "activity_inspecting_video_range": "Inspecting video ({range})"
 }

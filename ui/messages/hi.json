@@ -3117,11 +3117,5 @@
   "activity_inspected_video": "वीडियो की जांच की गई",
   "activity_inspecting_video": "वीडियो की जांच हो रही है",
   "activity_inspected_video_range": "वीडियो की जांच की गई ({range})",
-  "activity_inspecting_video_range": "वीडियो की जांच हो रही है ({range})",
-  "activity_read_video_metadata": "वीडियो मेटाडेटा पढ़ा गया",
-  "activity_reading_video_metadata": "वीडियो मेटाडेटा पढ़ा जा रहा है",
-  "activity_read_video_metadata_for": "{target} का वीडियो मेटाडेटा पढ़ा गया",
-  "activity_reading_video_metadata_for": "{target} का वीडियो मेटाडेटा पढ़ा जा रहा है",
-  "activity_checked_video_tool": "वीडियो टूल की जांच की गई",
-  "activity_checking_video_tool": "वीडियो टूल की जांच हो रही है"
+  "activity_inspecting_video_range": "वीडियो की जांच हो रही है ({range})"
 }

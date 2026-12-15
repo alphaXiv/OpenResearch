@@ -3117,11 +3117,5 @@
   "activity_inspected_video": "已查看视频",
   "activity_inspecting_video": "正在查看视频",
   "activity_inspected_video_range": "已查看视频 ({range})",
-  "activity_inspecting_video_range": "正在查看视频 ({range})",
-  "activity_read_video_metadata": "已读取视频元数据",
-  "activity_reading_video_metadata": "正在读取视频元数据",
-  "activity_read_video_metadata_for": "已读取 {target} 的视频元数据",
-  "activity_reading_video_metadata_for": "正在读取 {target} 的视频元数据",
-  "activity_checked_video_tool": "已检查视频工具",
-  "activity_checking_video_tool": "正在检查视频工具"
+  "activity_inspecting_video_range": "正在查看视频 ({range})"
 }

@@ -3117,11 +3117,5 @@
   "activity_inspected_video": "వీడియో పరిశీలించబడింది",
   "activity_inspecting_video": "వీడియో పరిశీలిస్తోంది",
   "activity_inspected_video_range": "వీడియో పరిశీలించబడింది ({range})",
-  "activity_inspecting_video_range": "వీడియో పరిశీలిస్తోంది ({range})",
-  "activity_read_video_metadata": "వీడియో మెటాడేటా చదవబడింది",
-  "activity_reading_video_metadata": "వీడియో మెటాడేటా చదువుతోంది",
-  "activity_read_video_metadata_for": "{target} వీడియో మెటాడేటా చదవబడింది",
-  "activity_reading_video_metadata_for": "{target} వీడియో మెటాడేటా చదువుతోంది",
-  "activity_checked_video_tool": "వీడియో టూల్ తనిఖీ చేయబడింది",
-  "activity_checking_video_tool": "వీడియో టూల్ తనిఖీ చేస్తోంది"
+  "activity_inspecting_video_range": "వీడియో పరిశీలిస్తోంది ({range})"
 }

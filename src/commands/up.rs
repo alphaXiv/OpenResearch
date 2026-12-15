@@ -1918,6 +1918,7 @@ async fn upload_chat_attachment(
         .await
         .map_err(|error| ApiError::from(anyhow!("Could not finish the attachment: {error}")))?;
     drop(out);
+    reject_if_moving(&state)?;
     let folder = staged.folder;
     let staging_path = staged.staging_path;
     let final_path = staged.final_path;

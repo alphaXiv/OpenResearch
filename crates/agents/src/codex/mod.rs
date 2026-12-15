@@ -2896,9 +2896,9 @@ fn sanitize_tool_media(value: &Value) -> Value {
                         };
                         Some(omitted_media_label(label, payload))
                     }
-                    (Some("text"), "text", Some(text))
-                        if text.starts_with('{')
-                            && (text.contains("\"data\"") || text.contains("data:")) =>
+                    (Some("text" | "inputText"), "text", Some(text))
+                        if matches!(text.trim_start().as_bytes().first(), Some(b'{' | b'['))
+                            && text.contains("data") =>
                     {
                         serde_json::from_str::<Value>(text)
                             .ok()
@@ -3089,12 +3089,17 @@ fn add_orx_servers(
             .pointer("/config/apps/connector_openai_video_tool/enabled")
             .and_then(Value::as_bool)
             == Some(false);
-        if !apps_enabled && !video_disabled {
-            features.insert("apps".into(), Value::Bool(true));
-            config["apps"] = serde_json::json!({
-                "_default": { "enabled": false },
-                "connector_openai_video_tool": { "enabled": true },
-            });
+        if !video_disabled {
+            let mut apps = serde_json::Map::new();
+            if !apps_enabled {
+                features.insert("apps".into(), Value::Bool(true));
+                apps.insert("_default".into(), serde_json::json!({ "enabled": false }));
+            }
+            apps.insert(
+                "connector_openai_video_tool".into(),
+                serde_json::json!({ "enabled": true }),
+            );
+            config["apps"] = Value::Object(apps);
         }
     }
     if !features.is_empty() {

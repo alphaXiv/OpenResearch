@@ -389,43 +389,26 @@ function formatVideoTimestamp(seconds: number): string {
 }
 
 function videoToolActivity(name: string, input: Record<string, unknown>): ToolActivity | null {
+  if (!name.startsWith("video_understanding.")) return null;
   const args = (typeof input.arguments === "object" && input.arguments !== null
     ? input.arguments
     : input) as Record<string, unknown>;
+  let detail = "";
   if (name === "video_understanding.get_metadata") {
     const rawPath = typeof args.path === "string" ? args.path : "";
-    const target = rawPath ? ltr(rawPath.split(/[/\\]/).pop() || rawPath) : "";
-    return {
-      kind: "read",
-      icon: "film",
-      label: target ? m.activity_read_video_metadata_for({ target }) : m.activity_read_video_metadata(),
-      progressLabel: target ? m.activity_reading_video_metadata_for({ target }) : m.activity_reading_video_metadata(),
-    };
-  }
-  if (name === "video_understanding.video_view") {
+    detail = rawPath ? ltr(rawPath.split(/[/\\]/).pop() || rawPath) : "";
+  } else if (name === "video_understanding.video_view") {
     const start = typeof args.start === "number" && Number.isFinite(args.start) ? args.start : null;
     const end = typeof args.end === "number" && Number.isFinite(args.end) ? args.end : null;
-    const range = start !== null && end !== null
-      ? ltr(`${formatVideoTimestamp(start)}-${formatVideoTimestamp(end)}`)
-      : start !== null && start > 0
-        ? ltr(`${formatVideoTimestamp(start)}+`)
-        : "";
-    return {
-      kind: "read",
-      icon: "film",
-      label: range ? m.activity_inspected_video_range({ range }) : m.activity_inspected_video(),
-      progressLabel: range ? m.activity_inspecting_video_range({ range }) : m.activity_inspecting_video(),
-    };
+    if (start !== null && end !== null) detail = ltr(`${formatVideoTimestamp(start)}-${formatVideoTimestamp(end)}`);
+    else if (start !== null && start > 0) detail = ltr(`${formatVideoTimestamp(start)}+`);
   }
-  if (name === "video_understanding.video_tool_info" || name === "video_understanding.video_tool_mock_media") {
-    return {
-      kind: "read",
-      icon: "film",
-      label: m.activity_checked_video_tool(),
-      progressLabel: m.activity_checking_video_tool(),
-    };
-  }
-  return null;
+  return {
+    kind: "read",
+    icon: "film",
+    label: detail ? m.activity_inspected_video_range({ range: detail }) : m.activity_inspected_video(),
+    progressLabel: detail ? m.activity_inspecting_video_range({ range: detail }) : m.activity_inspecting_video(),
+  };
 }
 
 function otherActivity(tool: string, title: string | undefined, input: Record<string, unknown>, detail: string | null): ToolActivity {

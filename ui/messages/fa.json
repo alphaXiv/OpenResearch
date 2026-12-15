@@ -3117,11 +3117,5 @@
   "activity_inspected_video": "ویدیو بررسی شد",
   "activity_inspecting_video": "در حال بررسی ویدیو",
   "activity_inspected_video_range": "ویدیو بررسی شد ({range})",
-  "activity_inspecting_video_range": "در حال بررسی ویدیو ({range})",
-  "activity_read_video_metadata": "فراداده ویدیو خوانده شد",
-  "activity_reading_video_metadata": "در حال خواندن فراداده ویدیو",
-  "activity_read_video_metadata_for": "فراداده ویدیو برای {target} خوانده شد",
-  "activity_reading_video_metadata_for": "در حال خواندن فراداده ویدیو برای {target}",
-  "activity_checked_video_tool": "ابزار ویدیو بررسی شد",
-  "activity_checking_video_tool": "در حال بررسی ابزار ویدیو"
+  "activity_inspecting_video_range": "در حال بررسی ویدیو ({range})"
 }

@@ -230,6 +230,7 @@ import {
   composerStashContent,
   mergeFailedComposer,
   EMPTY_COMPOSER_STASH,
+  PendingSendCancelled,
   type ComposerAnnotation,
   type ComposerAttachment,
   type ComposerStash,
@@ -2249,7 +2250,11 @@ export const Message = memo(({
   const { chatAttachmentUrl } = useWorkspace().api;
   useLocale();
   const [editDraft, setEditDraft] = useState<string | null>(null);
-  const [previewingAttachment, setPreviewingAttachment] = useState<SentAttachmentView | null>(null);
+  const [previewingAttachment, setPreviewingAttachment] = useState<{
+    src: string;
+    name: string;
+    kind: "image" | "video" | "audio" | "pdf";
+  } | null>(null);
   const shell = shellExchangePart(message);
   if (shell) return <ShellExchangeCard part={shell} />;
   const providerSwitch = message.parts.find((part) => part.tool === "provider_switch");
@@ -2366,7 +2371,7 @@ export const Message = memo(({
                   key={i}
                   type="button"
                   aria-label={m.run_media_open({ name: ltr(a.name) })}
-                  onClick={() => setPreviewingAttachment(a)}
+                  onClick={() => setPreviewingAttachment({ src: a.src, name: a.name, kind: "video" })}
                   className="group relative block max-w-72 cursor-pointer overflow-hidden rounded-xs border border-border-variant bg-canvas p-0 text-start focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus focus-visible:outline-offset-2"
                 >
                   <video
@@ -2390,18 +2395,32 @@ export const Message = memo(({
           )}
           {files.length > 0 && (
             <div className="msg-files flex flex-wrap gap-1.5 mt-2 first:mt-0">
-              {files.map((a, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  className={`msg-file cursor-pointer text-start [&:hover]:border-border-hover-strong focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus focus-visible:outline-offset-2 ${FILE_CARD_CLASS}`}
-                  title={a.name}
-                  aria-label={m.run_media_open({ name: ltr(a.name) })}
-                  onClick={() => setPreviewingAttachment(a)}
-                >
-                  <FileCardContent name={a.name} />
-                </button>
-              ))}
+              {files.map((a, i) => {
+                const { kind } = a;
+                return kind === "file" ? (
+                  <a
+                    key={i}
+                    href={a.src}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={`msg-file text-inherit no-underline [&:hover]:border-border-hover-strong ${FILE_CARD_CLASS}`}
+                    title={a.name}
+                  >
+                    <FileCardContent name={a.name} />
+                  </a>
+                ) : (
+                  <button
+                    key={i}
+                    type="button"
+                    className={`msg-file cursor-pointer text-start [&:hover]:border-border-hover-strong focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus focus-visible:outline-offset-2 ${FILE_CARD_CLASS}`}
+                    title={a.name}
+                    aria-label={m.run_media_open({ name: ltr(a.name) })}
+                    onClick={() => setPreviewingAttachment({ src: a.src, name: a.name, kind })}
+                  >
+                    <FileCardContent name={a.name} />
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
@@ -5103,6 +5122,15 @@ export function ChatPanel({
   const goalArmed = goalScope === composerScopeRef.current;
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const cited = citedAttachments(draft, attachments, composers.uploads.get);
+  const draftRetainOwner = useMemo(() => Symbol(), []);
+  const draftUploadIds = useMemo(
+    () => cited.attachments.map((a) => a.id).join(","),
+    [cited.attachments],
+  );
+  useEffect(() => {
+    composers.uploads.setRetained(draftRetainOwner, draftUploadIds ? draftUploadIds.split(",").map(Number) : []);
+  }, [composers.uploads, draftRetainOwner, draftUploadIds]);
+  useEffect(() => () => composers.uploads.setRetained(draftRetainOwner, []), [composers.uploads, draftRetainOwner]);
   const [attachError, setAttachError] = useState<string | null>(null);
   const [imageRefusedFor, setImageRefusedFor] = useState<string | null>(null);
   const stashScope = `${sessionsOptions.queryKey[1]}:`;
@@ -5147,6 +5175,12 @@ export function ChatPanel({
     setImageRefusedFor(null);
     const restoreFailed = (failed: ComposerStash) => {
       composerLiveRef.current = mergeFailedComposer(composerLiveRef.current, failed);
+      const retainedIds = citedAttachments(
+        composerLiveRef.current.draft,
+        composerLiveRef.current.attachments,
+        composers.uploads.get,
+      ).attachments.map((a) => a.id);
+      if (retainedIds.length) composers.uploads.setRetained(draftRetainOwner, retainedIds);
       pendingClientTurn.current = composerLiveRef.current.pendingClientTurn;
       setDraft((current) => mergeFailedComposer({ ...EMPTY_COMPOSER_STASH, draft: current }, failed).draft);
       setAttachments((current) => mergeFailedComposer({ ...EMPTY_COMPOSER_STASH, attachments: current }, failed).attachments);
@@ -5162,7 +5196,7 @@ export function ChatPanel({
       if (stashed) composerStashes.set(stashKey, stashed);
       else composerStashes.delete(stashKey);
     };
-  }, [stashKey, composerPrefill, composerStashes, mountedComposers, isCurrentScope, deletedSessionIds]);
+  }, [stashKey, composerPrefill, composerStashes, mountedComposers, isCurrentScope, deletedSessionIds, composers.uploads, draftRetainOwner]);
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const settingsMutationSeq = useRef(0);
   const planMutationSeq = useRef(0);
@@ -5456,7 +5490,8 @@ export function ChatPanel({
     ];
   }, [queueItems]);
 
-  const busy = activeId ? state.busySessions.has(activeId) : false;
+  const serverBusy = activeId ? state.busySessions.has(activeId) : false;
+  const busy = serverBusy || messages.some((m) => m.id.startsWith(LOCAL_UPLOAD_PREFIX));
   const usage = useQuery(getUsageQuery()).data;
   const limitTimerStopped = openSession?.limitTimerStopped ?? false;
   const limitTurn = messages[latestTurnIndex(messages)]?.parts
@@ -6462,7 +6497,9 @@ export function ChatPanel({
       annotations: wireAnnotations,
     });
     const activePendingTurn = pendingTurnSlot ? pendingTurnSlot.get() : pendingClientTurn.current;
-    const retry = activePendingTurn?.signature === turnSignature ? activePendingTurn : null;
+    const retry = activePendingTurn?.signature === turnSignature && !composers.uploads.needsUpload(uploadIds)
+      ? activePendingTurn
+      : null;
     const sourceProjectId = projectId;
     const sourceView = mainView;
     let sourceSessionId = activeId;
@@ -6627,6 +6664,30 @@ export function ChatPanel({
       setAttachError(null);
       setImageRefusedFor(null);
     };
+    const assertNotCancelled = (signal: AbortSignal) => {
+      if (signal.aborted) throw new PendingSendCancelled();
+    };
+    const awaitPendingUploads = (signal: AbortSignal): Promise<AttachmentRef[]> => {
+      if (!pending.length) return Promise.resolve([]);
+      return new Promise<AttachmentRef[]>((resolve, reject) => {
+        const onAbort = () => reject(new PendingSendCancelled());
+        if (signal.aborted) {
+          onAbort();
+          return;
+        }
+        signal.addEventListener("abort", onAbort, { once: true });
+        void Promise.all(pending.map((a) => composers.uploads.awaitUpload(a.id, uploadChatAttachment))).then(
+          (uploaded) => {
+            signal.removeEventListener("abort", onAbort);
+            resolve(uploaded.map((u) => ({ fileName: u.fileName, displayName: u.displayName })));
+          },
+          (error: unknown) => {
+            signal.removeEventListener("abort", onAbort);
+            reject(error instanceof Error ? error : new Error(String(error)));
+          },
+        );
+      });
+    };
     if (busy || turnOpts.agent || compactFirst) {
       if (!activeId || !activeHarness?.agentReady) {
         clearFailedPlanCommand();
@@ -6646,7 +6707,7 @@ export function ChatPanel({
       }
       clearComposer();
       if (inSourceScope() && !turnOpts.agent) setSessionOverride({});
-      const showBusyUploadBubble = uploadIds.length > 0 && composers.uploads.summary(uploadIds).uploading;
+      const showBusyUploadBubble = uploadIds.length > 0 && composers.uploads.needsUpload(uploadIds);
       const busyLocalId = showBusyUploadBubble ? `${LOCAL_UPLOAD_PREFIX}${clientTurnId}` : null;
       if (busyLocalId) {
         dispatch({
@@ -6661,38 +6722,47 @@ export function ChatPanel({
         if (inSourceScope()) pinTranscriptToBottom();
       }
       let submitted = false as boolean;
+      const sendOwner = Symbol();
+      if (uploadIds.length) composers.uploads.setRetained(sendOwner, uploadIds);
       try {
-        const uploaded = pending.length
-          ? await Promise.all(pending.map((a) => composers.uploads.awaitUpload(a.id, uploadChatAttachment)))
-          : [];
-        const attachmentRefs: AttachmentRef[] = uploaded.map((u) => ({
-          fileName: u.fileName,
-          displayName: u.displayName,
-        }));
-        const sendBusy = async () => {
-          if (compactFirst) {
-            const { message } = await mutCompactChatSession.runAsHeadlessPromise(workspace, sid, {});
-            dispatch({ type: "upsertMessage", sessionId: sid, message, onlyIfMissing: true });
-            if (inSourceScope() && sessionFilter === "archived") setSessionFilter("active");
-          }
-          await persistMessageGoal(sid);
-          submitted = true;
-          return sendChatMessage(
-            sid,
-            text,
-            turnOpts,
-            attachmentRefs.length ? attachmentRefs : undefined,
-            wireAnnotations,
-            clientTurnId,
-            mode ?? undefined,
-          );
-        };
-        const response = await queueSessionMutation(sendBusy);
+        const response = await composers.runPendingSend(sid, false, async (signal, markSubmitted) => {
+          const attachmentRefs = await awaitPendingUploads(signal);
+          assertNotCancelled(signal);
+          return queueSessionMutation(async () => {
+            assertNotCancelled(signal);
+            if (compactFirst) {
+              const { message } = await mutCompactChatSession.runAsHeadlessPromise(workspace, sid, {});
+              dispatch({ type: "upsertMessage", sessionId: sid, message, onlyIfMissing: true });
+              if (inSourceScope() && sessionFilter === "archived") setSessionFilter("active");
+            }
+            await persistMessageGoal(sid);
+            assertNotCancelled(signal);
+            submitted = true;
+            markSubmitted();
+            return sendChatMessage(
+              sid,
+              text,
+              turnOpts,
+              attachmentRefs.length ? attachmentRefs : undefined,
+              wireAnnotations,
+              clientTurnId,
+              mode ?? undefined,
+            );
+          });
+        });
         if (busyLocalId) dispatch({ type: "removeLocal", sessionId: sid, messageId: busyLocalId });
         if (response.turn?.existing) await reseedSession(sid);
         finishSentMessage();
       } catch (err) {
         if (busyLocalId) dispatch({ type: "removeLocal", sessionId: sid, messageId: busyLocalId });
+        if (err instanceof PendingSendCancelled) {
+          clearFailedPlanCommand();
+          restoreComposer();
+          return;
+        }
+        if (uploadIds.length && err instanceof RejectedResponseError) {
+          composers.uploads.invalidate(uploadIds);
+        }
         const msg = err instanceof Error ? err.message : String(err);
         const unconfirmed = submitted && !(err instanceof RejectedResponseError);
         if (unconfirmed) {
@@ -6713,6 +6783,8 @@ export function ChatPanel({
           && (!sideParentSessionId || !deletedSessionIds.has(sideParentSessionId)) && !unconfirmed) {
           dispatch({ type: "localError", sessionId: sid, text: m.chat_message_not_sent({ error: ltr(msg) }) });
         }
+      } finally {
+        if (uploadIds.length) composers.uploads.setRetained(sendOwner, []);
       }
       return;
     }
@@ -6728,6 +6800,8 @@ export function ChatPanel({
     let sid = activeId;
     let submitted = false as boolean;
     const localMessageId = `${LOCAL_PREFIX}${Date.now()}-${clientTurnId}`;
+    const idleSendOwner = Symbol();
+    if (uploadIds.length) composers.uploads.setRetained(idleSendOwner, uploadIds);
     try {
       clearComposer();
       preparingSend.current = true;
@@ -6780,32 +6854,43 @@ export function ChatPanel({
       if (inSourceScope()) pinTranscriptToBottom();
       if (inSourceScope() && sessionFilter === "archived") setSessionFilter("active");
       if (inSourceScope()) setSessionOverride({});
-      const uploaded = pending.length
-        ? await Promise.all(pending.map((a) => composers.uploads.awaitUpload(a.id, uploadChatAttachment)))
-        : [];
-      const attachmentRefs: AttachmentRef[] = uploaded.map((u) => ({
-        fileName: u.fileName,
-        displayName: u.displayName,
-      }));
       const targetSessionId = sid;
       if (!targetSessionId) throw new Error(m.chat_session_not_created());
-      const sendTurn = async () => {
-        await persistMessageGoal(targetSessionId);
-        submitted = true;
-        return sendChatMessage(
-          targetSessionId,
-          text,
-          turnOpts,
-          attachmentRefs.length ? attachmentRefs : undefined,
-          wireAnnotations,
-          clientTurnId,
-          mode ?? undefined,
-        );
-      };
-      const response = await queueSessionMutation(sendTurn);
+      const response = await composers.runPendingSend(targetSessionId, true, async (signal, markSubmitted) => {
+        const attachmentRefs = await awaitPendingUploads(signal);
+        assertNotCancelled(signal);
+        return queueSessionMutation(async () => {
+          assertNotCancelled(signal);
+          await persistMessageGoal(targetSessionId);
+          assertNotCancelled(signal);
+          submitted = true;
+          markSubmitted();
+          return sendChatMessage(
+            targetSessionId,
+            text,
+            turnOpts,
+            attachmentRefs.length ? attachmentRefs : undefined,
+            wireAnnotations,
+            clientTurnId,
+            mode ?? undefined,
+          );
+        });
+      });
       if (response.turn?.existing || response.turn?.queued) await reseedSession(targetSessionId);
       finishSentMessage();
     } catch (err) {
+      if (err instanceof PendingSendCancelled) {
+        if (sid) {
+          dispatch({ type: "removeLocal", sessionId: sid, messageId: localMessageId });
+          dispatch({ type: "busy", sessionId: sid, busy: false });
+        }
+        clearFailedPlanCommand();
+        restoreComposer();
+        return;
+      }
+      if (uploadIds.length && err instanceof RejectedResponseError) {
+        composers.uploads.invalidate(uploadIds);
+      }
       if (!isCurrentScope(sessionsOptions.queryKey)) return;
       if (!sid) {
         restoreComposer();
@@ -6841,6 +6926,8 @@ export function ChatPanel({
       } else if (!unconfirmed) {
         dispatch({ type: "localError", sessionId: sid, text: m.chat_message_not_sent({ error: ltr(msg) }) });
       }
+    } finally {
+      if (uploadIds.length) composers.uploads.setRetained(idleSendOwner, []);
     }
   }
 
@@ -6954,6 +7041,8 @@ export function ChatPanel({
 
   function stop() {
     if (!activeId) return;
+    const { cancelled, allIdle } = composers.cancelPendingSends(activeId);
+    if (cancelled && (allIdle || !serverBusy)) return;
     mutInterruptChat.runWithOptions(workspace, activeId, {
       onError: (error) => setSettingsError(m.chat_stop_failed({ error: ltr(error instanceof Error ? error.message : String(error)) })),
     });

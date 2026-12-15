@@ -3117,11 +3117,5 @@
   "activity_inspected_video": "動画を解析しました",
   "activity_inspecting_video": "動画を解析中",
   "activity_inspected_video_range": "動画を解析しました ({range})",
-  "activity_inspecting_video_range": "動画を解析中 ({range})",
-  "activity_read_video_metadata": "動画メタデータを読み取りました",
-  "activity_reading_video_metadata": "動画メタデータを読み取り中",
-  "activity_read_video_metadata_for": "{target} の動画メタデータを読み取りました",
-  "activity_reading_video_metadata_for": "{target} の動画メタデータを読み取り中",
-  "activity_checked_video_tool": "動画ツールを確認しました",
-  "activity_checking_video_tool": "動画ツールを確認中"
+  "activity_inspecting_video_range": "動画を解析中 ({range})"
 }

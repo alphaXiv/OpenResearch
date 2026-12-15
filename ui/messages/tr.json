@@ -3117,11 +3117,5 @@
   "activity_inspected_video": "Video incelendi",
   "activity_inspecting_video": "Video inceleniyor",
   "activity_inspected_video_range": "Video incelendi ({range})",
-  "activity_inspecting_video_range": "Video inceleniyor ({range})",
-  "activity_read_video_metadata": "Video üst verileri okundu",
-  "activity_reading_video_metadata": "Video üst verileri okunuyor",
-  "activity_read_video_metadata_for": "{target} için video üst verileri okundu",
-  "activity_reading_video_metadata_for": "{target} için video üst verileri okunuyor",
-  "activity_checked_video_tool": "Video aracı kontrol edildi",
-  "activity_checking_video_tool": "Video aracı kontrol ediliyor"
+  "activity_inspecting_video_range": "Video inceleniyor ({range})"
 }

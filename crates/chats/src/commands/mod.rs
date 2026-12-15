@@ -1926,6 +1926,9 @@ pub struct SendChatReq {
     #[serde(default)]
     attachments: Vec<crate::attachments::AttachmentRef>,
     #[serde(default)]
+    #[schemars(skip)]
+    images: Vec<serde_json::Value>,
+    #[serde(default)]
     annotations: Vec<agents::api::TextAnnotation>,
     mode: Option<SendMode>,
 }
@@ -2104,6 +2107,11 @@ pub async fn submit_chat_message(
 ) -> std::result::Result<Submitted, ApiError> {
     state.app.reject_if_stopping()?;
     state.app.reject_if_moving()?;
+    if !req.images.is_empty() {
+        return Err(bad_request(
+            "This window is out of date for attachments. Reload the page and send again.",
+        ));
+    }
     let store = Store::open()?;
     let session = store
         .get_chat_session(&id)?

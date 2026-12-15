@@ -3117,11 +3117,5 @@
   "activity_inspected_video": "Przeanalizowano wideo",
   "activity_inspecting_video": "Analizowanie wideo",
   "activity_inspected_video_range": "Przeanalizowano wideo ({range})",
-  "activity_inspecting_video_range": "Analizowanie wideo ({range})",
-  "activity_read_video_metadata": "Odczytano metadane wideo",
-  "activity_reading_video_metadata": "Odczytywanie metadanych wideo",
-  "activity_read_video_metadata_for": "Odczytano metadane wideo dla {target}",
-  "activity_reading_video_metadata_for": "Odczytywanie metadanych wideo dla {target}",
-  "activity_checked_video_tool": "Sprawdzono narzędzie wideo",
-  "activity_checking_video_tool": "Sprawdzanie narzędzia wideo"
+  "activity_inspecting_video_range": "Analizowanie wideo ({range})"
 }

@@ -3117,11 +3117,5 @@
   "activity_inspected_video": "동영상을 분석했습니다",
   "activity_inspecting_video": "동영상 분석 중",
   "activity_inspected_video_range": "동영상을 분석했습니다 ({range})",
-  "activity_inspecting_video_range": "동영상 분석 중 ({range})",
-  "activity_read_video_metadata": "동영상 메타데이터를 읽었습니다",
-  "activity_reading_video_metadata": "동영상 메타데이터 읽는 중",
-  "activity_read_video_metadata_for": "{target}의 동영상 메타데이터를 읽었습니다",
-  "activity_reading_video_metadata_for": "{target}의 동영상 메타데이터 읽는 중",
-  "activity_checked_video_tool": "동영상 도구를 확인했습니다",
-  "activity_checking_video_tool": "동영상 도구 확인 중"
+  "activity_inspecting_video_range": "동영상 분석 중 ({range})"
 }

@@ -3117,11 +3117,5 @@
   "activity_inspected_video": "Video inspeccionado",
   "activity_inspecting_video": "Inspeccionando video",
   "activity_inspected_video_range": "Video inspeccionado ({range})",
-  "activity_inspecting_video_range": "Inspeccionando video ({range})",
-  "activity_read_video_metadata": "Metadatos del video leídos",
-  "activity_reading_video_metadata": "Leyendo metadatos del video",
-  "activity_read_video_metadata_for": "Metadatos del video leídos para {target}",
-  "activity_reading_video_metadata_for": "Leyendo metadatos del video para {target}",
-  "activity_checked_video_tool": "Herramienta de video comprobada",
-  "activity_checking_video_tool": "Comprobando herramienta de video"
+  "activity_inspecting_video_range": "Inspeccionando video ({range})"
 }

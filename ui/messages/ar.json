@@ -3117,11 +3117,5 @@
   "activity_inspected_video": "تم فحص الفيديو",
   "activity_inspecting_video": "جارٍ فحص الفيديو",
   "activity_inspected_video_range": "تم فحص الفيديو ({range})",
-  "activity_inspecting_video_range": "جارٍ فحص الفيديو ({range})",
-  "activity_read_video_metadata": "تمت قراءة بيانات الفيديو الوصفية",
-  "activity_reading_video_metadata": "جارٍ قراءة بيانات الفيديو الوصفية",
-  "activity_read_video_metadata_for": "تمت قراءة بيانات الفيديو الوصفية لـ {target}",
-  "activity_reading_video_metadata_for": "جارٍ قراءة بيانات الفيديو الوصفية لـ {target}",
-  "activity_checked_video_tool": "تم التحقق من أداة الفيديو",
-  "activity_checking_video_tool": "جارٍ التحقق من أداة الفيديو"
+  "activity_inspecting_video_range": "جارٍ فحص الفيديو ({range})"
 }

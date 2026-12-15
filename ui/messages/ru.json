@@ -3117,11 +3117,5 @@
   "activity_inspected_video": "Видео просмотрено",
   "activity_inspecting_video": "Просмотр видео",
   "activity_inspected_video_range": "Видео просмотрено ({range})",
-  "activity_inspecting_video_range": "Просмотр видео ({range})",
-  "activity_read_video_metadata": "Прочитаны метаданные видео",
-  "activity_reading_video_metadata": "Чтение метаданных видео",
-  "activity_read_video_metadata_for": "Прочитаны метаданные видео для {target}",
-  "activity_reading_video_metadata_for": "Чтение метаданных видео для {target}",
-  "activity_checked_video_tool": "Проверен инструмент видео",
-  "activity_checking_video_tool": "Проверка инструмента видео"
+  "activity_inspecting_video_range": "Просмотр видео ({range})"
 }

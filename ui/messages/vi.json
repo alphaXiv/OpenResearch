@@ -3117,11 +3117,5 @@
   "activity_inspected_video": "Đã xem video",
   "activity_inspecting_video": "Đang xem video",
   "activity_inspected_video_range": "Đã xem video ({range})",
-  "activity_inspecting_video_range": "Đang xem video ({range})",
-  "activity_read_video_metadata": "Đã đọc siêu dữ liệu video",
-  "activity_reading_video_metadata": "Đang đọc siêu dữ liệu video",
-  "activity_read_video_metadata_for": "Đã đọc siêu dữ liệu video cho {target}",
-  "activity_reading_video_metadata_for": "Đang đọc siêu dữ liệu video cho {target}",
-  "activity_checked_video_tool": "Đã kiểm tra công cụ video",
-  "activity_checking_video_tool": "Đang kiểm tra công cụ video"
+  "activity_inspecting_video_range": "Đang xem video ({range})"
 }

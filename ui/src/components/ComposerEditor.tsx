@@ -731,13 +731,6 @@ export function ComposerEditor({
         } else if (attachment && (event.key === "Enter" || event.key === " ")) {
           event.preventDefault();
           openAttachment(attachment);
-        } else if (attachment && viewRef.current && (event.metaKey || event.ctrlKey) && (event.key.toLowerCase() === "c" || event.key.toLowerCase() === "x")) {
-          event.preventDefault();
-          void navigator.clipboard.writeText(attachmentToken(attachment)).catch(() => {});
-          if (event.key.toLowerCase() === "x") {
-            removeAttachment(viewRef.current, chip);
-            viewRef.current.focus();
-          }
         } else if (attachment && viewRef.current && (event.key === "Backspace" || event.key === "Delete")) {
           event.preventDefault();
           removeAttachment(viewRef.current, chip);
@@ -750,6 +743,22 @@ export function ComposerEditor({
           event.preventDefault();
           document.getElementById(previewId)?.scrollBy({ top: scroll, behavior: "smooth" });
         }
+      }}
+      onCopy={(event) => {
+        const chip = event.target instanceof HTMLElement && event.target.matches("[data-chip]") ? event.target : null;
+        const attachment = chip ? attachmentFor(chip.dataset.chip ?? "") : undefined;
+        if (!attachment) return;
+        event.preventDefault();
+        event.clipboardData.setData("text/plain", attachmentToken(attachment));
+      }}
+      onCut={(event) => {
+        const chip = event.target instanceof HTMLElement && event.target.matches("[data-chip]") ? event.target : null;
+        const attachment = chip ? attachmentFor(chip.dataset.chip ?? "") : undefined;
+        if (!chip || !attachment || !viewRef.current) return;
+        event.preventDefault();
+        event.clipboardData.setData("text/plain", attachmentToken(attachment));
+        removeAttachment(viewRef.current, chip);
+        viewRef.current.focus();
       }}
       onFocus={(event) => {
         if (!(event.target instanceof HTMLElement) || !event.target.matches("[data-chip]")) return;
