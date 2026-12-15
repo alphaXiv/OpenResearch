@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { createServer, connect } from 'node:net'
 import path from 'node:path'
 
@@ -19,6 +19,16 @@ const [destination, command] = args.slice(separator + 1)
 const forward = args[args.indexOf('-L') + 1]
 const home = path.join(process.env.ORX_E2E_REMOTES!, destination.split('@').pop()!)
 mkdirSync(path.join(home, 'tmp'), { recursive: true })
+const shell = path.join(home, '.fake-shell')
+if (!existsSync(shell)) {
+  const temp = `${shell}.${process.pid}`
+  writeFileSync(
+    temp,
+    '#!/bin/sh\ncase "$1" in\n  -*c*) shift; [ -f "$HOME/.profile" ] && . "$HOME/.profile"; exec /bin/sh -c "$@" ;;\n  *) exec /bin/sh "$@" ;;\nesac\n',
+    { mode: 0o755 },
+  )
+  renameSync(temp, shell)
+}
 
 const inherited = ['LANG', 'OPENRESEARCH_API_URL', 'NO_PROXY', 'no_proxy', 'ORX_SKIP_DEMO_PREWARM', 'ORX_TEST_SPEEDUP', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']
 const env = {
@@ -27,7 +37,7 @@ const env = {
   USER: process.env.USER ?? 'e2e',
   LOGNAME: process.env.LOGNAME ?? 'e2e',
   PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
-  SHELL: '/bin/sh',
+  SHELL: shell,
   TMPDIR: path.join(home, 'tmp'),
 }
 
