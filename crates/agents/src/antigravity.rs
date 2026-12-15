@@ -94,11 +94,12 @@ impl Agent for Antigravity {
                     }
                     Err(error) => {
                         let message = error.to_string();
-                        info.auth_state = if message.to_lowercase().contains("sign in") {
+                        info.auth_state = if is_signed_out_message(&message) {
                             HarnessAuthState::NeedsLogin
                         } else {
                             HarnessAuthState::Unknown
                         };
+                        info.models_failed = true;
                         info.agent_note = Some(message);
                     }
                 }
@@ -301,6 +302,40 @@ impl Harness for Antigravity {
     fn session_skills_dir(&self) -> Option<&'static str> {
         Some(super::acp::SESSION_SKILLS_DIR)
     }
+}
+
+fn is_signed_out_message(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    let transient = [
+        "timed out",
+        "timeout",
+        "connection ",
+        "unreachable",
+        "network",
+        "dns",
+        "temporary",
+        "service unavailable",
+        "could not sign in",
+        "failed to sign in",
+        "unable to sign in",
+    ]
+    .iter()
+    .any(|needle| lower.contains(needle));
+    !transient
+        && [
+            "not signed in",
+            "not logged in",
+            "please sign in",
+            "sign in first",
+            "sign in by",
+            "must sign in",
+            "need to sign in",
+            "login required",
+            "authentication required",
+            "unauthenticated",
+        ]
+        .iter()
+        .any(|needle| lower.contains(needle))
 }
 
 fn permission_choice(prompt: &WirePrompt, approve: bool) -> Option<String> {

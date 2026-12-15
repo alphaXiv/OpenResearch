@@ -92,25 +92,6 @@ pub fn resolve_model(info: &mut HarnessInfo, configured: Option<&str>) {
         .filter(|_| info.agent_ready && !info.catalog_pending);
 }
 
-pub fn resolve_entry(entry: &mut Value, configured: Option<&str>) -> Result<()> {
-    let mut models: Vec<ModelInfo> = match entry.get("models") {
-        Some(models) => serde_json::from_value(models.clone())?,
-        None => Vec::new(),
-    };
-    let model = resolve_models(entry["id"].as_str().unwrap_or(""), &mut models, configured);
-    entry["models"] = serde_json::to_value(models)?;
-    entry
-        .as_object_mut()
-        .expect("harness entry")
-        .remove("defaultModel");
-    if entry["agentReady"] == true && entry["catalogPending"] != true {
-        if let Some(model) = model {
-            entry["defaultModel"] = Value::String(model);
-        }
-    }
-    Ok(())
-}
-
 pub fn catalog_entry<'a>(
     payload: &'a Value,
     harness: &str,

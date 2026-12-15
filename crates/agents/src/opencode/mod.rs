@@ -55,6 +55,19 @@ impl OpenCode {
                         );
                         return Some(v2::detect(binary, info, input.offer_free_models).await);
                     }
+                    Err(error)
+                        if error
+                            .downcast_ref::<crate::opencode::host::VersionCheckTimedOut>()
+                            .is_some()
+                            || error
+                                .downcast_ref::<std::io::Error>()
+                                .is_some_and(|e| !super::detect::is_broken_spawn_io(e)) =>
+                    {
+                        info.record_bin(&discovered, BinProbe::Unknown);
+                        info.agent_note = Some(error.to_string());
+                        info.found_providers = found_providers([], &Value::Null);
+                        return Some(info);
+                    }
                     Err(error) => info.record_bin(&discovered, BinProbe::Broken(error.to_string())),
                 }
             }
@@ -87,10 +100,6 @@ impl OpenCode {
             info.authenticated = true;
             info.auth_method = Some("apiKey");
         }
-        info.configured_model = config
-            .get("model")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
         if !info.authenticated && !local_providers(&config).is_empty() {
             info.auth_method = Some("local");
         }
@@ -102,12 +111,8 @@ impl OpenCode {
                     .to_string(),
             );
         }
-        if info.auth_state == HarnessAuthState::Unknown && !config.is_null() {
-            info.auth_state = if info.authenticated {
-                HarnessAuthState::Ready
-            } else {
-                HarnessAuthState::NeedsLogin
-            };
+        if info.authenticated {
+            info.auth_state = HarnessAuthState::Ready;
         }
         if let Err(error) = crate::local_models::read() {
             info.agent_note = Some(error.to_string());
@@ -397,21 +402,23 @@ fn opencode_auth_path() -> Option<PathBuf> {
     ))
 }
 
-#[derive(Clone, Debug, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FoundProvider {
     pub id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_url: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub npm: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub env: Vec<String>,
-    pub sources: Vec<&'static str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
+    pub sources: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_path: Option<PathBuf>,
+    #[serde(default)]
     pub removable: bool,
 }
 
@@ -644,8 +651,8 @@ fn add_source<'a>(
         config_path: None,
         removable: true,
     });
-    if !entry.sources.contains(&source) {
-        entry.sources.push(source);
+    if !entry.sources.iter().any(|existing| existing == source) {
+        entry.sources.push(source.to_owned());
     }
     entry
 }
@@ -698,7 +705,7 @@ pub fn delete_found_provider(id: &str) -> Result<()> {
             }
         })?;
     }
-    if found.sources.contains(&"auth") {
+    if found.sources.iter().any(|source| source == "auth") {
         native_store::opencode_database::sign_out_everywhere(
             &native_store::opencode_db(NativeStore::Isolated),
             &native_store::opencode_db(NativeStore::Legacy),
@@ -751,11 +758,14 @@ fn rewrite_json(path: &Path, mode: Option<u32>, change: impl FnOnce(&mut Value))
 }
 
 fn snapshot_config() -> (Value, bool) {
-    let connections = crate::local_models::read().unwrap_or_default();
-    let mut unresolved = false;
+    let (connections, connections_err) = match crate::local_models::read() {
+        Ok(connections) => (connections, false),
+        Err(_) => (Default::default(), true),
+    };
+    let mut unresolved = connections_err;
     let mut config = if let Some(content) = system::shell_env::var("OPENCODE_CONFIG_CONTENT") {
         let parsed = serde_json::from_str::<Value>(&content.to_string_lossy());
-        unresolved = parsed.is_err();
+        unresolved |= parsed.is_err();
         parsed.unwrap_or(Value::Null)
     } else if !connections.is_empty() {
         json!({})
@@ -764,7 +774,7 @@ fn snapshot_config() -> (Value, bool) {
         let parsed = std::fs::read_to_string(&path)
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok());
-        unresolved = path.exists() && parsed.is_none();
+        unresolved |= path.exists() && parsed.is_none();
         parsed.unwrap_or(Value::Null)
     } else {
         let dir = system::shell_env::var("OPENCODE_CONFIG_DIR")
@@ -774,7 +784,7 @@ fn snapshot_config() -> (Value, bool) {
         let parsed = std::fs::read_to_string(&json)
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok());
-        unresolved = dir.join("opencode.jsonc").exists() || (json.exists() && parsed.is_none());
+        unresolved |= dir.join("opencode.jsonc").exists() || (json.exists() && parsed.is_none());
         parsed.unwrap_or(Value::Null)
     };
     if !connections.is_empty() && config.is_object() {

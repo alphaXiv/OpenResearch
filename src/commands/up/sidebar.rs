@@ -91,13 +91,7 @@ pub(super) async fn publish_sidebar_rows(
                 continue;
             }
         };
-        let catalog = state
-            .harnesses
-            .lock()
-            .await
-            .as_ref()
-            .map(|(_, catalog)| catalog.clone())
-            .unwrap_or(Value::Null);
+        let catalog = state.harnesses.cached_payload().unwrap_or(Value::Null);
         let batch = tokio::task::spawn_blocking(move || -> Result<UiEvent> {
             let store = Store::open()?;
             let mut chats = changes.chats;

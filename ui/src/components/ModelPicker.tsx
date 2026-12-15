@@ -49,7 +49,7 @@ import { HarnessLogo, LABS, ModelGlyph, ModelMark } from "./HarnessLogo";
 import { Button, IconButton, MENU_LABEL, MENU_POPUP, MENU_SEPARATOR, MenuItem, SwitchIndicator, Tooltip } from "./ui";
 import { cn } from "./ui/cn";
 
-import { harnessDisplayName, harnessKey, selectionHarness } from "../modelSelection";
+import { harnessDisplayName, harnessKey, keepsUnlistedModel, selectionHarness } from "../modelSelection";
 import { dayPassed, defaultOffer, localDay, newLines, VARIANT_EFFORTS, variantOffer } from "../modelLines";
 import { AgentIconTile } from "./AgentIcon";
 import { feedLine, lineLab, lineName, lineSection, ModelList, offerOn, type PickedFrom, type PickerLine } from "./ModelList";
@@ -507,11 +507,12 @@ export function ModelPicker({
     mutUpdateUiState.run(workspace, { favoriteModels: favorites.has(family) ? [...favorites].filter((item) => item !== family) : [...favorites, family] });
 
   const loading = catalogLoading || Boolean(selectedHarness?.catalogPending);
+  const fallbackModel = value?.model && (loading || keepsUnlistedModel(selectedHarness))
+    ? modelLabel(value.model)
+    : null;
   const label = selectedLine
     ? lineName(selectedLine)
-    : loading
-      ? value?.model ? modelLabel(value.model) : m.model_picker_model()
-      : m.model_picker_choose_model();
+    : fallbackModel ?? (loading ? m.model_picker_model() : m.model_picker_choose_model());
   const agentShown = selectedAgent && new Set(selectedLine?.offers.map((offer) => offer.tile)).size > 1 ? selectedAgent : undefined;
   const hint = agentShown ? `${label} — ${agentShown.name}` : label;
 

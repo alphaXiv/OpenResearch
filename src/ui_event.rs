@@ -170,6 +170,7 @@ impl From<ChatEvent> for UiEvent {
             ChatEvent::HarnessAuth {
                 harness,
                 auth_state,
+                ..
             } => UiEvent::HarnessAuth {
                 harness,
                 auth_state,

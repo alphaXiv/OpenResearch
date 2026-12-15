@@ -466,13 +466,26 @@ pub fn create(harness: &str, name: &str, icon: Option<Value>) -> Result<String> 
     Ok(id)
 }
 
+#[derive(Debug)]
+struct InvalidProfileHome(String);
+
+impl std::fmt::Display for InvalidProfileHome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for InvalidProfileHome {}
+
 fn removed(harness: &str) -> system::error::Error {
     let name = if harness == "claude-code" {
         "Claude Code"
     } else {
         "OpenAI Codex"
     };
-    anyhow!("This chat's {name} account was removed. Choose another agent.")
+    system::error::Error::new(InvalidProfileHome(format!(
+        "This chat's {name} account was removed. Choose another agent."
+    )))
 }
 
 pub fn home(id: &str, harness: &str) -> Result<PathBuf> {
@@ -490,7 +503,12 @@ pub fn home(id: &str, harness: &str) -> Result<PathBuf> {
         .join(id);
     match root.symlink_metadata() {
         Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
-        Ok(_) => bail!("Agent account home {} must be a directory", root.display()),
+        Ok(_) => {
+            return Err(system::error::Error::new(InvalidProfileHome(format!(
+                "Agent account home {} must be a directory",
+                root.display()
+            ))));
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Err(removed(harness)),
         Err(error) => {
             return Err(error)
@@ -696,39 +714,138 @@ pub fn remove(id: &str) -> Result<()> {
     forget(id)
 }
 
-pub async fn entries(base: &[Value]) -> Result<Vec<Value>> {
-    let profiles = read()?;
-    let pending = profiles.into_iter().filter_map(|(id, profile)| {
-        let own = base.iter().find(|entry| entry["id"] == profile.harness)?;
-        Some(async move {
-            let waiting = own["catalogPending"] == true;
-            let bin = own["binPath"].as_str().map(Path::new);
-            let version = own["version"].as_str();
-            let auth = match home(&id, &profile.harness) {
-                Ok(home) if !waiting && profile.harness == "claude-code" => {
-                    crate::claude::profile_auth(bin, &home, version).await
-                }
-                Ok(home) if !waiting => {
-                    crate::codex::profile_auth(bin, &home, version).await
-                }
-                Ok(_) => unprobed(waiting),
-                Err(error) => json!({
-                    "authenticated": false,
-                    "supportsSteering": false,
-                    "loginEligible": true,
-                    "authState": "unknown",
-                    "authCheckFailed": true,
-                    "agentNote": format!("Could not read agent account {}: {error:#}", system::data_dir::data_dir().join("agents/profiles").join(&id).display()),
-                }),
-            };
-            profile_entry(own, &id, &profile, auth)
-        })
-    });
-    Ok(futures::future::join_all(pending).await)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileIdentity {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logo: Option<String>,
 }
 
-pub fn reconcile(payload: &mut Value) -> Result<()> {
+pub struct StoredProfile {
+    pub harness: String,
+    pub identity: ProfileIdentity,
+}
+
+pub fn list() -> Result<Vec<StoredProfile>> {
     let profiles = read()?;
+    let labels = labels()?;
+    Ok(profiles
+        .into_iter()
+        .map(|(id, profile)| StoredProfile {
+            harness: profile.harness,
+            identity: ProfileIdentity {
+                logo: labels
+                    .get(&id)
+                    .and_then(|entry| entry.get("logo"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                id,
+                name: profile.name,
+                icon: profile.icon,
+            },
+        })
+        .collect())
+}
+
+pub fn profile_base(base: &crate::HarnessInfo, identity: ProfileIdentity) -> crate::HarnessInfo {
+    let mut info = crate::HarnessInfo::new(&base.id, &base.name);
+    info.profile = Some(identity);
+    info.installed = base.installed;
+    info.install_broken = base.install_broken;
+    info.bin_path = base.bin_path.clone();
+    info.managed = base.managed;
+    info.version = base.version.clone();
+    info.login_eligible = true;
+    info.supports_compaction = base.supports_compaction;
+    info.options = base.options.clone();
+    info
+}
+
+pub fn snapshot_entry(
+    base: &crate::HarnessInfo,
+    profile: &StoredProfile,
+    startup: bool,
+) -> crate::HarnessInfo {
+    let mut info = profile_base(base, profile.identity.clone());
+    if !base.installed || base.install_broken {
+        return info;
+    }
+    if profile.harness == "codex" {
+        match home(&profile.identity.id, "codex") {
+            Ok(home) => {
+                crate::codex::read_profile_auth(&home, &mut info);
+                info.catalog_pending = info.auth_state != crate::HarnessAuthState::NeedsLogin;
+                return info;
+            }
+            Err(error) if error.downcast_ref::<InvalidProfileHome>().is_some() => {
+                info.needs_config_repair = true;
+                info.agent_note = Some(error.to_string());
+                return info;
+            }
+            Err(_) => {}
+        }
+    }
+    info.catalog_pending = startup || base.catalog_pending;
+    info.auth_state = if info.catalog_pending {
+        crate::HarnessAuthState::Unknown
+    } else {
+        crate::HarnessAuthState::NeedsLogin
+    };
+    if profile.harness == "claude-code" && info.auth_state == crate::HarnessAuthState::Unknown {
+        match home(&profile.identity.id, "claude-code") {
+            Ok(home) => {
+                crate::claude::apply_local_identity(
+                    &mut info,
+                    home.join(".claude.json"),
+                    Some(&home),
+                );
+            }
+            Err(error) if error.downcast_ref::<InvalidProfileHome>().is_some() => {
+                info.catalog_pending = false;
+                info.needs_config_repair = true;
+                info.agent_note = Some(error.to_string());
+            }
+            Err(_) => {}
+        }
+    }
+    info
+}
+
+pub async fn detect_entry(
+    base: &crate::HarnessInfo,
+    profile: &StoredProfile,
+) -> crate::HarnessInfo {
+    match home(&profile.identity.id, &profile.harness) {
+        Ok(home) if profile.harness == "claude-code" => {
+            crate::claude::detect_profile(base, &home, profile.identity.clone()).await
+        }
+        Ok(home) => crate::codex::detect_profile(base, &home, profile.identity.clone()).await,
+        Err(error) => {
+            let mut info = profile_base(base, profile.identity.clone());
+            if error.downcast_ref::<InvalidProfileHome>().is_some() {
+                info.needs_config_repair = true;
+                info.agent_note = Some(error.to_string());
+            } else {
+                info.auth_state = crate::HarnessAuthState::Unknown;
+                info.auth_check_failed = true;
+                info.agent_note = Some(format!(
+                    "Could not read agent account {}: {error:#}",
+                    system::data_dir::data_dir()
+                        .join("agents/profiles")
+                        .join(&profile.identity.id)
+                        .display()
+                ));
+            }
+            info
+        }
+    }
+}
+
+pub fn attach_labels(payload: &mut Value) -> Result<()> {
     let labels = labels()?;
     let Some(harnesses) = payload["harnesses"].as_array_mut() else {
         return Ok(());
@@ -749,81 +866,5 @@ pub fn reconcile(payload: &mut Value) -> Result<()> {
             }
         }
     }
-    harnesses.retain(|entry| {
-        entry["profile"]["id"]
-            .as_str()
-            .is_none_or(|id| profiles.contains_key(id))
-    });
-    for (id, profile) in &profiles {
-        let logo = logo(&labels, id);
-        if let Some(entry) = harnesses
-            .iter_mut()
-            .find(|entry| entry["profile"]["id"] == id.as_str())
-        {
-            entry["profile"] = identity(id, profile, logo);
-            continue;
-        }
-        let added = harnesses
-            .iter()
-            .find(|entry| entry["id"] == profile.harness.as_str() && entry.get("profile").is_none())
-            .map(|own| {
-                let mut entry =
-                    profile_entry(own, id, profile, unprobed(own["catalogPending"] == true));
-                entry["profile"] = identity(id, profile, logo);
-                entry
-            });
-        harnesses.extend(added);
-    }
     Ok(())
-}
-
-fn unprobed(pending: bool) -> Value {
-    json!({
-        "authenticated": false,
-        "supportsSteering": false,
-        "loginEligible": true,
-        "authState": if pending { "unknown" } else { "needsLogin" },
-    })
-}
-
-fn profile_entry(own: &Value, id: &str, profile: &Profile, auth: Value) -> Value {
-    let mut entry = own.clone();
-    let fields = entry.as_object_mut().unwrap();
-    for key in [
-        "label",
-        "defaultModel",
-        "authMethod",
-        "authProvider",
-        "account",
-        "accountName",
-        "org",
-        "plan",
-        "agentNote",
-        "authCheckFailed",
-        "needsConfigRepair",
-    ] {
-        fields.remove(key);
-    }
-    if let Value::Object(auth) = auth {
-        fields.extend(auth);
-    }
-    let ready = entry["authenticated"] == true
-        && entry["installed"] == true
-        && entry["installBroken"] != true;
-    entry["agentReady"] = json!(ready);
-    entry["profile"] = identity(id, profile, None);
-    let configured = entry["defaultModel"].as_str().map(str::to_owned);
-    crate::resolve_entry(&mut entry, configured.as_deref()).expect("profile models");
-    entry
-}
-
-fn identity(id: &str, profile: &Profile, logo: Option<Value>) -> Value {
-    let mut out = json!({"id": id, "name": profile.name});
-    if let Some(icon) = &profile.icon {
-        out["icon"] = icon.clone();
-    }
-    if let Some(logo) = logo {
-        out["logo"] = logo;
-    }
-    out
 }

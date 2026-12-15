@@ -687,6 +687,7 @@ struct CodexProvider {
 }
 
 struct CustomProvider {
+    id: String,
     env_key: Option<String>,
     has_model_catalog: bool,
 }
@@ -706,11 +707,13 @@ pub(super) fn provider_env_key(config: &Path) -> Option<String> {
 
 fn parse_custom_provider(raw: &str) -> Option<CustomProvider> {
     let cfg: CodexConfig = toml::from_str(raw).ok()?;
-    let provider = cfg.model_providers.get(cfg.model_provider.as_deref()?)?;
+    let id = cfg.model_provider.as_deref()?;
+    let provider = cfg.model_providers.get(id)?;
     if provider.requires_openai_auth {
         return None;
     }
     Some(CustomProvider {
+        id: id.to_string(),
         env_key: provider.env_key.clone(),
         has_model_catalog: cfg
             .model_catalog_json
@@ -785,38 +788,75 @@ fn read_auth(home: &Path, info: &mut HarnessInfo) {
     }
 }
 
-pub async fn profile_auth(bin: Option<&Path>, home: &Path, version: Option<&str>) -> Value {
-    let mut info = HarnessInfo::new("codex", "OpenAI Codex");
-    read_auth(home, &mut info);
-    let state = if info.authenticated {
+pub(crate) fn read_profile_auth(home: &Path, info: &mut HarnessInfo) {
+    read_auth(home, info);
+    info.auth_state = if info.authenticated {
         super::HarnessAuthState::Ready
+    } else if home.join("auth.json").exists() && read_json(home.join("auth.json")).is_none() {
+        super::HarnessAuthState::Unknown
     } else {
         super::HarnessAuthState::NeedsLogin
     };
-    let catalog = match bin {
-        Some(bin) if info.authenticated => codex_model_list(bin, Some(home)).await,
-        _ => None,
-    };
-    let mut entry = json!({
-        "authenticated": info.authenticated,
-        "supportsSteering": info.authenticated
-            && version.and_then(parse_version).is_some_and(|version| version >= MIN_APP_SERVER_VERSION),
-        "authState": state,
-        "authMethod": info.auth_method,
-        "loginEligible": true,
-        "account": info.account,
-        "accountName": info.account_name,
-        "plan": info.plan,
-    });
-    let raw = std::fs::read_to_string(home.join("config.toml")).ok();
-    entry["defaultModel"] = json!(codex_default_model(raw.as_deref(), catalog.as_ref()));
-    if let Some(catalog) = catalog {
-        entry["models"] = json!(parse_model_list(
-            &catalog,
-            raw.as_deref().and_then(parse_configured_effort).as_deref()
-        ));
+}
+
+fn apply_codex_catalog(
+    info: &mut HarnessInfo,
+    config_raw: Option<&str>,
+    catalog: Option<&Value>,
+    want_catalog: bool,
+    snapshot: bool,
+) {
+    let effort = config_raw.and_then(parse_configured_effort);
+    info.configured_model = codex_default_model(config_raw, catalog);
+    let valid_catalog = catalog
+        .and_then(|c| c.get("data"))
+        .and_then(Value::as_array)
+        .is_some();
+    info.models = catalog
+        .map(|c| parse_model_list(c, effort.as_deref()))
+        .unwrap_or_default();
+    if want_catalog && !valid_catalog {
+        info.models_failed = true;
+        info.agent_note =
+            Some("Could not load Codex models. Re-check this agent or update Codex.".to_string());
     }
-    entry
+    let parsed = info.version.as_deref().and_then(parse_version);
+    if parsed.is_some_and(|v| v < MIN_APP_SERVER_VERSION) {
+        info.agent_ready = false;
+        info.auth_state = super::HarnessAuthState::Unsupported;
+        info.agent_note = Some(
+            "OpenResearch needs Codex 0.144 or newer. Update Codex, then check it again."
+                .to_string(),
+        );
+    } else {
+        info.supports_steering =
+            !snapshot && (catalog.is_some() || parsed.is_some_and(|v| v >= MIN_APP_SERVER_VERSION));
+    }
+}
+
+pub async fn detect_profile(
+    base: &HarnessInfo,
+    home: &Path,
+    identity: crate::profiles::ProfileIdentity,
+) -> HarnessInfo {
+    let mut info = crate::profiles::profile_base(base, identity);
+    if !info.installed || info.install_broken {
+        return info;
+    }
+    read_profile_auth(home, &mut info);
+    info.agent_ready = info.ready();
+    if !info.agent_ready {
+        return info;
+    }
+    let catalog = match info.bin_path.as_deref().map(Path::new) {
+        Some(bin) => codex_model_list(bin, Some(home)).await,
+        None => None,
+    };
+    let raw = std::fs::read_to_string(home.join("config.toml")).ok();
+    apply_codex_catalog(&mut info, raw.as_deref(), catalog.as_ref(), true, false);
+    let configured = info.configured_model.take();
+    crate::resolve_model(&mut info, configured.as_deref());
+    info
 }
 
 async fn codex_one_shot(bin: &Path, request: OneShot<'_>) -> Result<String> {
@@ -1026,12 +1066,20 @@ impl Codex {
     async fn detect_at(&self, snapshot: bool) -> Option<HarnessInfo> {
         let mut info = HarnessInfo::new(self.id(), self.name());
         let home = native_store::codex_home(NativeStore::Legacy);
-        let config_raw = std::fs::read_to_string(home.join("config.toml")).ok();
+        let config_path = home.join("config.toml");
+        let (config_raw, config_unreadable) = match std::fs::read_to_string(&config_path) {
+            Ok(raw) => {
+                let bad = toml::from_str::<CodexConfig>(&raw).is_err();
+                (Some(raw), bad)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (None, false),
+            Err(_) => (None, true),
+        };
         let custom_provider = config_raw.as_deref().and_then(parse_custom_provider);
-        let configured_effort = config_raw.as_deref().and_then(parse_configured_effort);
 
         if let Some(provider) = custom_provider.as_ref() {
             info.auth_method = provider.env_key.as_ref().map(|_| "apiKey");
+            info.auth_provider = Some(provider.id.clone());
             if provider.is_ready() {
                 info.authenticated = true;
             } else if let Some(key) = provider.env_key.as_deref() {
@@ -1040,6 +1088,9 @@ impl Codex {
                 ));
             }
         } else {
+            if !config_unreadable {
+                info.auth_provider = Some("openai".to_string());
+            }
             read_auth(&home, &mut info);
         }
 
@@ -1092,30 +1143,13 @@ impl Codex {
         }
         info.agent_ready = info.ready();
         if info.agent_ready {
-            let catalog_answered = catalog.is_some();
-            info.configured_model = codex_default_model(config_raw.as_deref(), catalog.as_ref());
-            info = info.with_models(
-                catalog
-                    .as_ref()
-                    .map(|c| parse_model_list(c, configured_effort.as_deref()))
-                    .unwrap_or_default(),
+            apply_codex_catalog(
+                &mut info,
+                config_raw.as_deref(),
+                catalog.as_ref(),
+                want_catalog,
+                snapshot,
             );
-            if want_catalog && !catalog_answered {
-                info.agent_note = Some(
-                    "Could not load Codex models. Re-check this agent or update Codex.".to_string(),
-                );
-            }
-            let parsed = info.version.as_deref().and_then(parse_version);
-            if parsed.is_some_and(|v| v < MIN_APP_SERVER_VERSION) {
-                info.agent_ready = false;
-                info.agent_note = Some(
-                    "OpenResearch needs Codex 0.144 or newer. Update Codex, then check it again."
-                        .to_string(),
-                );
-            } else {
-                info.supports_steering = !snapshot
-                    && (catalog_answered || parsed.is_some_and(|v| v >= MIN_APP_SERVER_VERSION));
-            }
         } else if info.install_broken {
             info.agent_note = Some(info.broken_note("Reinstall it"));
         } else if info.agent_note.is_some() {

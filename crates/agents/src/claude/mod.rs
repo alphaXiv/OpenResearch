@@ -167,12 +167,101 @@ async fn probe_auth_at(bin: &Path, sequence: u64, home: Option<&Path>) -> AuthPr
     }
 }
 
-pub async fn profile_auth(bin: Option<&Path>, home: &Path, version: Option<&str>) -> Value {
+pub(crate) fn apply_local_identity(
+    info: &mut HarnessInfo,
+    config_file: PathBuf,
+    home: Option<&Path>,
+) {
+    let local_method = if home.is_some() { None } else { token_method() };
+    if info.auth_method.is_none() {
+        info.auth_method = local_method;
+    }
+    if info.account.is_none()
+        && info.auth_method.is_none_or(|method| method == "oauth")
+        && local_method.is_none_or(|method| method == "oauth")
+    {
+        info.account = read_json(config_file)
+            .and_then(|config| config.get("oauthAccount").cloned())
+            .and_then(|acct| nonempty_str(&acct, "emailAddress"));
+    }
+}
+
+fn populate_account(
+    info: &mut HarnessInfo,
+    probe: &AuthProbe,
+    config_file: PathBuf,
+    creds_file: Option<PathBuf>,
+) {
+    if probe.token {
+        return;
+    }
+    let tier = creds_file.and_then(|path| {
+        read_json(path).and_then(|c| {
+            c.get("claudeAiOauth")
+                .and_then(|o| nonempty_str(o, "rateLimitTier"))
+        })
+    });
+    let acct = read_json(config_file).and_then(|c| c.get("oauthAccount").cloned());
+    if let Some(acct) = acct.as_ref() {
+        info.account = nonempty_str(acct, "emailAddress");
+        info.account_name =
+            nonempty_str(acct, "displayName").or_else(|| nonempty_str(acct, "fullName"));
+        info.org = nonempty_str(acct, "organizationName");
+    }
+    let acct_tier = acct
+        .as_ref()
+        .and_then(|a| a.get("organizationRateLimitTier")?.as_str());
+    let billing_type = acct.as_ref().and_then(|a| nonempty_str(a, "billingType"));
+    info.plan = billing_label(
+        probe.subscription_type.as_deref(),
+        tier.as_deref().or(acct_tier),
+        billing_type.as_deref(),
+    );
+}
+
+fn apply_claude_models(
+    info: &mut HarnessInfo,
+    home: &Path,
+    catalog: Option<&Value>,
+    ultracode: bool,
+    snapshot: bool,
+) {
+    info.configured_model =
+        configured_model(home).or_else(|| catalog.and_then(claude_default_model));
+    let valid_catalog = catalog
+        .and_then(|resp| resp.get("models"))
+        .and_then(Value::as_array)
+        .is_some();
+    info.models = catalog
+        .map(|resp| parse_claude_model_list(resp, ultracode))
+        .unwrap_or_default();
+    if !snapshot && !valid_catalog {
+        info.models_failed = true;
+        info.agent_note = Some(
+            "Could not load Claude Code models. Re-check this agent or update Claude Code."
+                .to_string(),
+        );
+    }
+}
+
+pub async fn detect_profile(
+    base: &HarnessInfo,
+    home: &Path,
+    identity: crate::profiles::ProfileIdentity,
+) -> HarnessInfo {
+    let mut info = crate::profiles::profile_base(base, identity);
+    if !info.installed || info.install_broken {
+        return info;
+    }
+    let bin = info.bin_path.as_deref().map(Path::new);
     let (probe, ultracode) = match bin {
         Some(bin) => {
             let (probe, ultracode) =
                 probe_auth_and_ultracode(bin, next_auth_sequence(), Some(home)).await;
-            (gate_oauth_version(probe, version), ultracode)
+            (
+                gate_oauth_version(probe, info.version.as_deref()),
+                ultracode,
+            )
         }
         None => (AuthProbe::unknown(0), false),
     };
@@ -182,41 +271,95 @@ pub async fn profile_auth(bin: Option<&Path>, home: &Path, version: Option<&str>
         }
         _ => None,
     };
-    let account = read_json(home.join(".claude.json"))
-        .and_then(|v| v.get("oauthAccount").cloned())
-        .filter(|_| !probe.token);
-    let credentials = read_json(home.join(".credentials.json")).filter(|_| !probe.token);
-    let tier = credentials
-        .as_ref()
-        .and_then(|v| v.get("claudeAiOauth"))
-        .and_then(|v| v.get("rateLimitTier"))
-        .and_then(Value::as_str)
-        .or_else(|| {
-            account
-                .as_ref()
-                .and_then(|v| v.get("organizationRateLimitTier"))
-                .and_then(Value::as_str)
-        });
-    let authenticated = probe.state == HarnessAuthState::Ready;
-    let mut entry = json!({
-        "authenticated": authenticated,
-        "supportsSteering": authenticated,
-        "authState": probe.state,
-        "authMethod": probe.method,
-        "authProvider": probe.provider,
-        "loginEligible": true,
-        "authCheckFailed": probe.failed_check,
-        "account": account.as_ref().filter(|_| authenticated).and_then(|v| nonempty_str(v, "emailAddress")),
-        "accountName": account.as_ref().filter(|_| authenticated).and_then(|v| nonempty_str(v, "displayName").or_else(|| nonempty_str(v, "fullName"))),
-        "plan": authenticated.then(|| billing_label(probe.subscription_type.as_deref(), tier,
-            account.as_ref().and_then(|v| v.get("billingType")).and_then(Value::as_str))).flatten(),
-    });
-    entry["defaultModel"] =
-        json!(configured_model(home).or_else(|| catalog.as_ref().and_then(claude_default_model)));
-    if let Some(catalog) = catalog {
-        entry["models"] = json!(parse_claude_model_list(&catalog, ultracode));
+    info.authenticated = probe.state == HarnessAuthState::Ready;
+    info.supports_steering = info.authenticated;
+    info.auth_state = probe.state;
+    info.auth_method = probe.method;
+    info.auth_provider = probe.provider.clone();
+    info.auth_check_failed = probe.failed_check;
+    info.needs_config_repair = probe.credential_conflict;
+    info.agent_ready = info.ready();
+    if info.authenticated {
+        populate_account(
+            &mut info,
+            &probe,
+            home.join(".claude.json"),
+            Some(home.join(".credentials.json")),
+        );
+        apply_claude_models(&mut info, home, catalog.as_ref(), ultracode, false);
+        let configured = info.configured_model.take();
+        crate::resolve_model(&mut info, configured.as_deref());
+    } else if info.auth_state == HarnessAuthState::Unknown && !probe.token {
+        apply_local_identity(&mut info, home.join(".claude.json"), Some(home));
     }
-    entry
+    info
+}
+
+fn auth_failure_note(
+    state: HarnessAuthState,
+    method: Option<&str>,
+    provider: Option<&str>,
+    conflict: bool,
+    runtime_rejected: bool,
+) -> String {
+    match state {
+        _ if conflict && state != HarnessAuthState::Unknown => "Claude Code reports a subscription login while an Anthropic environment credential is set. Fix or unset that credential, then re-check this agent.",
+        _ if runtime_rejected => auth_recovery_note(method, provider),
+        HarnessAuthState::Unsupported => "Update Claude Code to 2.1.211 or newer, then re-check this agent.",
+        HarnessAuthState::Unknown if conflict => "Claude Code could not verify the effective `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`. Fix or unset it, then re-check this agent.",
+        HarnessAuthState::Unknown => "Open a terminal and run `claude auth status`, then re-check this agent.",
+        HarnessAuthState::NeedsLogin | HarnessAuthState::Ready => auth_recovery_note(method, provider),
+    }
+    .into()
+}
+
+pub fn overlay_auth(info: &mut HarnessInfo, snapshot: &AuthSnapshot) {
+    if !info.installed || info.install_broken || info.catalog_pending {
+        return;
+    }
+    if !snapshot.runtime_rejected
+        && (snapshot.sequence == 0
+            || snapshot.state == info.auth_state
+            || (snapshot.state == HarnessAuthState::Ready
+                && snapshot.auth_check_failed
+                && info.auth_state != HarnessAuthState::Ready)
+            || (snapshot.state == HarnessAuthState::Unknown && !snapshot.credential_conflict))
+    {
+        return;
+    }
+    let ready = snapshot.state == HarnessAuthState::Ready && !snapshot.runtime_rejected;
+    info.auth_state = snapshot.state;
+    info.auth_method = snapshot.method;
+    info.auth_provider = snapshot.provider.clone();
+    info.needs_config_repair = snapshot.credential_conflict;
+    info.authenticated = ready;
+    info.agent_ready = ready;
+    info.auth_check_failed = !ready && snapshot.auth_check_failed;
+    info.login_eligible = !snapshot.auth_check_failed
+        && !snapshot.runtime_rejected
+        && login_eligible_state(
+            snapshot.state,
+            snapshot.method,
+            snapshot.provider.as_deref(),
+            snapshot.credential_conflict,
+        );
+    info.account = None;
+    info.account_name = None;
+    info.org = None;
+    info.plan = None;
+    if ready {
+        info.agent_note = None;
+        return;
+    }
+    info.models.clear();
+    info.default_model = None;
+    info.agent_note = Some(auth_failure_note(
+        snapshot.state,
+        snapshot.method,
+        snapshot.provider.as_deref(),
+        snapshot.credential_conflict,
+        snapshot.runtime_rejected,
+    ));
 }
 
 fn apply_env_credential_override(mut probe: AuthProbe) -> AuthProbe {
@@ -313,7 +456,7 @@ pub fn auth_recovery_note(method: Option<&str>, provider: Option<&str>) -> &'sta
     }
 }
 
-pub fn external_provider(method: Option<&str>, provider: Option<&str>) -> bool {
+fn external_provider(method: Option<&str>, provider: Option<&str>) -> bool {
     method == Some("thirdParty") || provider.is_some_and(|provider| provider != "firstParty")
 }
 
@@ -609,24 +752,6 @@ fn parse_plan(usage: &Value, subscription: bool) -> Read {
     })
 }
 
-pub async fn external_model_catalog(
-    bin: PathBuf,
-    ultracode: bool,
-) -> (Vec<ModelInfo>, Option<String>) {
-    super::detect::timed_probe("claude-code", "models", claude_models_response(bin, None))
-        .await
-        .map(|response| {
-            (
-                parse_claude_model_list(&response, ultracode),
-                configured_model(&crate::native_store::claude_home(
-                    crate::native_store::NativeStore::Legacy,
-                ))
-                .or_else(|| claude_default_model(&response)),
-            )
-        })
-        .unwrap_or_default()
-}
-
 async fn claude_spec_probes(bin: PathBuf, sequence: u64) -> (AuthProbe, bool, Option<Value>) {
     let login_evidence = has_oauth_credentials() || has_api_credential();
     let models = login_evidence.then(|| {
@@ -642,17 +767,14 @@ async fn claude_spec_probes(bin: PathBuf, sequence: u64) -> (AuthProbe, bool, Op
         probe_auth_and_ultracode(&bin, sequence, None),
     )
     .await;
-    let external = external_provider(auth.method, auth.provider.as_deref());
     let models = match models {
-        Some(task) if auth.state == HarnessAuthState::Ready && !external => {
-            task.await.ok().flatten()
-        }
+        Some(task) if auth.state == HarnessAuthState::Ready => task.await.ok().flatten(),
         Some(task) => {
             task.abort();
             let _ = task.await;
             None
         }
-        None if auth.state == HarnessAuthState::Ready && !external => {
+        None if auth.state == HarnessAuthState::Ready => {
             super::detect::timed_probe("claude-code", "models", claude_models_response(bin, None))
                 .await
         }
@@ -931,7 +1053,6 @@ impl ClaudeCode {
         let (spec_auth, ultracode, spec_models) = spec_probes
             .map(|(auth, ultracode, models)| (Some(auth), ultracode, models))
             .unwrap_or((None, false, None));
-        info.claude_ultracode = ultracode;
         if info.installed && !info.install_broken {
             let bin = info.bin_path.as_deref().map(Path::new);
             let probe = match (bin, snapshot) {
@@ -951,78 +1072,36 @@ impl ClaudeCode {
             info.needs_config_repair = probe.credential_conflict;
             if info.auth_state == HarnessAuthState::Ready {
                 info.authenticated = true;
-                if probe.method == Some("oauth") && !probe.token {
-                    let credential_tier = if cfg!(target_os = "macos") {
-                        None
-                    } else {
-                        read_json(
-                            native_store::claude_home(NativeStore::Legacy)
-                                .join(".credentials.json"),
-                        )
-                        .and_then(|credentials| {
-                            credentials
-                                .get("claudeAiOauth")
-                                .and_then(|oauth| nonempty_str(oauth, "rateLimitTier"))
-                        })
-                    };
-                    info.plan = billing_label(
-                        probe.subscription_type.as_deref(),
-                        credential_tier.as_deref(),
-                        None,
+                if probe.method == Some("oauth") {
+                    populate_account(
+                        &mut info,
+                        &probe,
+                        native_store::claude_config_file(),
+                        (!cfg!(target_os = "macos")).then(|| {
+                            native_store::claude_home(NativeStore::Legacy).join(".credentials.json")
+                        }),
                     );
-                    if let Some(acct) = read_json(native_store::claude_config_file())
-                        .and_then(|cfg| cfg.get("oauthAccount").cloned())
-                    {
-                        info.account = nonempty_str(&acct, "emailAddress");
-                        info.account_name = nonempty_str(&acct, "displayName")
-                            .or_else(|| nonempty_str(&acct, "fullName"));
-                        info.org = nonempty_str(&acct, "organizationName");
-                        info.plan = billing_label(
-                            probe.subscription_type.as_deref(),
-                            credential_tier.as_deref().or_else(|| {
-                                acct.get("organizationRateLimitTier")
-                                    .and_then(Value::as_str)
-                            }),
-                            nonempty_str(&acct, "billingType").as_deref(),
-                        );
-                    }
                 }
+            } else if info.auth_state == HarnessAuthState::Unknown && !probe.token {
+                apply_local_identity(&mut info, native_store::claude_config_file(), None);
             }
         }
 
         info.agent_ready = info.ready();
         if info.agent_ready {
             info.supports_steering = true;
-            info.configured_model = configured_model(&crate::native_store::claude_home(
-                crate::native_store::NativeStore::Legacy,
-            ))
-            .or_else(|| spec_models.as_ref().and_then(claude_default_model));
-            let models = spec_models.and_then(|resp| {
-                let parsed = parse_claude_model_list(&resp, ultracode);
-                (!parsed.is_empty()).then_some(parsed)
-            });
-            if models.is_none() && !snapshot {
-                info.agent_note = Some(if external_provider(info.auth_method, info.auth_provider.as_deref()) {
-                    "Loading Claude Code models. Re-check this agent shortly."
-                } else {
-                    "Could not load Claude Code models. Re-check this agent or update Claude Code."
-                }.to_string());
-            }
-            info = info.with_models(models.unwrap_or_default());
+            let home = crate::native_store::claude_home(crate::native_store::NativeStore::Legacy);
+            apply_claude_models(&mut info, &home, spec_models.as_ref(), ultracode, snapshot);
         } else if info.install_broken {
             info.agent_note = Some(info.broken_note("Reinstall it"));
-        } else if info.auth_state == HarnessAuthState::Unsupported {
-            info.agent_note = Some(
-                "Update Claude Code to 2.1.211 or newer, then re-check this agent.".to_string(),
-            );
         } else if info.installed {
-            info.agent_note = Some(match info.auth_state {
-                HarnessAuthState::Unknown if info.needs_config_repair =>
-                    "Claude Code could not verify the effective `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`. Fix or unset it, then re-check this agent.".to_string(),
-                HarnessAuthState::Unknown =>
-                    "Open a terminal and run `claude auth status`, then re-check this agent.".to_string(),
-                _ => auth_recovery_note(info.auth_method, info.auth_provider.as_deref()).to_string(),
-            });
+            info.agent_note = Some(auth_failure_note(
+                info.auth_state,
+                info.auth_method,
+                info.auth_provider.as_deref(),
+                info.needs_config_repair,
+                false,
+            ));
         } else {
             info.agent_note =
                 Some("Install Claude Code, then sign in with `claude auth login`.".to_string());
@@ -3185,8 +3264,10 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
             state = attempt;
             break;
         }
-        if ctx.profile.is_some() {
+        if let Some(profile) = ctx.profile.as_deref() {
             signed_out = true;
+            ctx.events
+                .auth_changed(Some(profile), HarnessAuthState::NeedsLogin);
             ctx.push_error(
                 "Claude Code is signed out of this account. Sign in to it again, then retry this message."
                     .to_string(),
@@ -3206,7 +3287,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         };
         let snapshot = host().auth_snapshot();
         if host().claim_auth_announcement(snapshot.generation) {
-            ctx.events.auth_changed(snapshot.state);
+            ctx.events.auth_changed(None, snapshot.state);
         }
         if auth == HarnessAuthState::Ready
             && !attempt.had_activity

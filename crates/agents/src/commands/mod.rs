@@ -24,9 +24,10 @@ use crate::opencode::signin::SignIns;
 pub trait App: Send + Sync {
     async fn catalog(&self, query: &HarnessQuery) -> Value;
     async fn cached_catalog(&self) -> Option<Value>;
-    async fn forget_catalog(&self);
+    async fn refresh_harness(&self, id: &str, reset: bool);
     fn catalog_changed(&self);
     async fn recheck_opencode(&self);
+    async fn prune_opencode_provider(&self, provider: &str, model: Option<&str>);
     fn reject_if_moving(&self) -> std::result::Result<(), ApiError>;
     fn hidden_agents(&self) -> Result<Vec<String>>;
     fn chat_agents_used(&self) -> Result<Vec<(String, Option<String>)>>;

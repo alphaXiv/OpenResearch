@@ -361,6 +361,7 @@ pub enum ChatEvent {
     },
     HarnessAuth {
         harness: String,
+        profile: Option<String>,
         auth_state: agents::HarnessAuthState,
     },
 }
@@ -374,7 +375,7 @@ impl From<TurnEvent> for ChatEvent {
 pub struct ChatHost {
     pub turns: Arc<Turns>,
     forward: Arc<dyn Fn(ChatEvent) + Send + Sync>,
-    pub harnesses: Arc<Mutex<Option<(std::time::Instant, Value)>>>,
+    pub harnesses: Arc<std::sync::Mutex<Option<Value>>>,
     pub recovery_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     pub submission_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     pub plan_changes: std::sync::Mutex<HashMap<String, (u64, bool)>>,
@@ -717,7 +718,7 @@ impl ChatHost {
                 Box::new(move |event| turn_events(ChatEvent::Turn(event))),
             )),
             forward,
-            harnesses: Arc::new(Mutex::new(None)),
+            harnesses: Arc::new(std::sync::Mutex::new(None)),
             recovery_locks: Mutex::new(HashMap::new()),
             submission_locks: Mutex::new(HashMap::new()),
             plan_changes: std::sync::Mutex::new(HashMap::new()),
@@ -1930,14 +1931,13 @@ impl ChatHost {
             .is_none_or(|model| !agents::concrete_model(model))
             && !overrides.clear_model
         {
-            let catalog = self.harnesses.lock().await.clone();
-            let payload = catalog.as_ref().map(|(_, payload)| payload);
+            let payload = self.harnesses.lock().unwrap().clone();
             let native = native_harness(&store, &session)?
                 .and_then(|(harness, configuration)| {
                     harness.agent()?.native_options(&configuration)?.model
                 })
                 .filter(|model| agents::concrete_model(model));
-            let recovered = match (payload, session.native_session_id.as_deref()) {
+            let recovered = match (payload.as_ref(), session.native_session_id.as_deref()) {
                 (Some(payload), Some(id)) if native.is_none() => {
                     agents::native_chats::selection_model(
                         payload,
@@ -1949,7 +1949,7 @@ impl ChatHost {
                 _ => None,
             };
             let model = native.or(recovered).or_else(|| {
-                payload.and_then(|payload| {
+                payload.as_ref().and_then(|payload| {
                     agents::catalog_default(
                         payload,
                         &session.harness,
@@ -2531,8 +2531,8 @@ impl ChatHost {
 
     pub async fn session_json(&self, session: &StoredChatSession, busy: bool) -> ChatSessionView {
         let mut value = session_json(session, busy);
-        if let Some((_, payload)) = self.harnesses.lock().await.as_ref() {
-            project_model(&mut value, session, payload);
+        if let Some(payload) = self.harnesses.lock().unwrap().clone() {
+            project_model(&mut value, session, &payload);
         }
         value
     }
