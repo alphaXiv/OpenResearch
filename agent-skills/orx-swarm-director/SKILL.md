@@ -91,7 +91,7 @@ Adapt your steering aggressively to the remaining time and spend window:
 
 ## Director update format
 
-Keep every reply to the user crisp, scannable, and grounded with `<run id="..." />` and `<file path="..." />` tags:
+Keep every reply to the user crisp, scannable, and grounded with the playbook's run tags and file links:
 
 1. **Actions taken** (1–4 bullets of steers sent, runs cancelled, models swapped, or delegates launched — or *"Held steady"* with one sentence on why).
 2. **Frontier vs. baseline** (exact verified numbers, run IDs, and guardrail status).

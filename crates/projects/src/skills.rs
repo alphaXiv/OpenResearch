@@ -96,7 +96,7 @@ Method:
    — a copy in the artifacts directory is not compiled.
 4. Structure it as abstract, introduction, method, experiments (a table of
    measured results), related work, conclusion, and an inline `thebibliography`.
-5. Link the finished file with the playbook's file tag so the user can open the
+5. Link the finished file with a Markdown link so the user can open the
    rendered document.
 6. If the build fails, read the first line of the log beginning with `!` — it
    names the problem and the source line — fix the source, and build again. Do
