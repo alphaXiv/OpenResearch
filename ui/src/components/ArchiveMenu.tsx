@@ -6,7 +6,7 @@ import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { Menu } from "@base-ui/react/menu";
 import { Ellipsis } from "lucide-react";
 import { m } from "../paraglide/messages.js";
-import type { Experiment } from "../api";
+import type { LocalExperiment } from "../api.gen";
 import { Button, IconButton, MenuItem } from "./ui";
 
 export type ArchiveActions = {
@@ -19,8 +19,8 @@ export type ArchiveActions = {
   remove: boolean;
 };
 
-export function archiveActionsByExperiment(experiments: Experiment[]): Map<string, ArchiveActions> {
-  const children = new Map<string, Experiment[]>();
+export function archiveActionsByExperiment(experiments: LocalExperiment[]): Map<string, ArchiveActions> {
+  const children = new Map<string, LocalExperiment[]>();
   const byId = new Map(experiments.map((experiment) => [experiment.id, experiment]));
   for (const experiment of experiments) {
     if (!experiment.parentExperimentId) continue;

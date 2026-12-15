@@ -4,10 +4,10 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use crate::error::{anyhow, Result};
 use crate::plane::local_plane::ApiClient;
-use crate::store::is_terminal_status;
 use serde::Deserialize as _;
+use store::is_terminal_status;
+use system::error::{anyhow, Result};
 
 pub async fn run(args: crate::ServeArgs) -> Result<()> {
     let port = args.port.unwrap_or(4790);
@@ -114,7 +114,7 @@ async fn handle(mut stream: TcpStream) -> Result<()> {
                             .get("offset")
                             .and_then(|v| v.parse().ok())
                             .unwrap_or(0);
-                        let snapshot = crate::jobs::ssh::service::logs::read(
+                        let snapshot = remote::ssh::service::logs::read(
                             id,
                             offset,
                             4_000_000,
@@ -172,7 +172,7 @@ async fn respond(
     Ok(())
 }
 
-async fn unavailable(stream: &mut TcpStream, error: &crate::error::Error) -> Result<()> {
+async fn unavailable(stream: &mut TcpStream, error: &system::error::Error) -> Result<()> {
     let body = serde_json::to_vec(&serde_json::json!({ "error": format!("{error:#}") }))?;
     respond(stream, 503, "application/json", &body).await
 }
@@ -185,7 +185,7 @@ async fn serve_events(stream: &mut TcpStream) -> Result<()> {
     let first = async {
         let client = ApiClient::discover().await?;
         let runs = runs(&client, None).await?;
-        Ok::<_, crate::error::Error>((client, runs))
+        Ok::<_, system::error::Error>((client, runs))
     };
     let (client, initial) = match first.await {
         Ok(first) => first,
@@ -208,7 +208,7 @@ async fn serve_events(stream: &mut TcpStream) -> Result<()> {
                 updated_at,
             } = Listed::deserialize(run)?;
             known.insert(id.clone(), (status.clone(), updated_at));
-            let snapshot = crate::jobs::ssh::service::logs::read(&id, 0, 0, None)?;
+            let snapshot = remote::ssh::service::logs::read(&id, 0, 0, None)?;
             let start = if is_terminal_status(&status) {
                 snapshot.size
             } else {
@@ -285,11 +285,15 @@ struct Listing {
 }
 
 async fn runs(client: &ApiClient, id: Option<&str>) -> Result<Vec<serde_json::Value>> {
-    let path = match id {
-        Some(id) => format!("runs?run={}", urlencoding::encode(id)),
-        None => "runs".to_owned(),
+    let query = runs::commands::engine::RunsQuery {
+        run: id.map(str::to_owned),
+        ..Default::default()
     };
-    let listing: Listing = client.call(reqwest::Method::GET, &path, None).await?;
+    let listing: Listing = serde_json::from_value(
+        client
+            .relay::<runs::commands::engine::ListRuns>(&(), &query)
+            .await?,
+    )?;
     Ok(listing.runs)
 }
 
@@ -299,7 +303,7 @@ async fn emit_log_delta(
     offsets: &mut HashMap<String, (u64, String)>,
 ) -> Result<()> {
     let (offset, generation) = offsets.get(id).cloned().unwrap_or_default();
-    let snapshot = crate::jobs::ssh::service::logs::read(id, offset, 4_000_000, Some(&generation))?;
+    let snapshot = remote::ssh::service::logs::read(id, offset, 4_000_000, Some(&generation))?;
     if snapshot.bytes.is_empty() && snapshot.generation == generation && snapshot.offset == offset {
         return Ok(());
     }

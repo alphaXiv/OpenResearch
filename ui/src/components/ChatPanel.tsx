@@ -168,27 +168,21 @@ import {
   RejectedResponseError,
   modelLabel,
   type FirstActionSurface,
-  type ChatImageAttachment,
-  type ArtifactEntry,
   type ChatMessage,
   type ChatPart,
   type ChatToolState,
-  type FailureCause,
-  type OrxSource,
   type ChatSession,
   type SidebarChatCursor,
   type CitedMessage,
-  type ChatSearchHit,
   type Harness,
   type HarnessId,
   type Project,
-  type PromptAnswer,
   type RuntimeInfo,
   type Run,
   type NativeChat,
   type SkillInfo,
-  type StarterPrompt,
 } from "../api";
+import type { ArtifactEntry, SearchHit, StarterPrompt, FailureCause, ImageAttachment, OrxSource, RespondReq } from "../api.gen";
 import { getLocale } from "../paraglide/runtime.js";
 import { activePath, forkPositions } from "../transcriptTree";
 import {
@@ -1779,7 +1773,7 @@ function PromptCard({
   part: ChatPart;
   questionText?: string;
   answerInTranscript?: boolean;
-  onRespond?: (answer: PromptAnswer) => Promise<boolean>;
+  onRespond?: (answer: RespondReq) => Promise<boolean>;
   onOpenFile?: OpenTranscriptFile;
   onOpenPlan?: (plan: string, promptId: string, intent: TabOpenIntent) => void;
 }) {
@@ -1790,7 +1784,7 @@ function PromptCard({
   if (!p) return null;
   const done = !onRespond || submitting;
 
-  const respond = async (answer: Omit<PromptAnswer, "promptId">) => {
+  const respond = async (answer: Omit<RespondReq, "promptId">) => {
     if (!onRespond || submitting) return false;
     setSubmitting(true);
     try {
@@ -2157,7 +2151,7 @@ export const Message = memo(({
   runExperimentName?: (runId: string) => string;
   onOpenExperiment?: OpenTranscriptTarget;
   experimentName?: (experimentId: string) => string;
-  onRespond?: (answer: PromptAnswer) => Promise<boolean>;
+  onRespond?: (answer: RespondReq) => Promise<boolean>;
   onOpenPlan?: (plan: string, promptId: string, intent: TabOpenIntent) => void;
   onOpenSubagent?: OpenSubagent;
   busy?: boolean;
@@ -2678,7 +2672,7 @@ function renderParts(
     runExperimentName?: (runId: string) => string;
     onOpenExperiment?: OpenTranscriptTarget;
     experimentName?: (experimentId: string) => string;
-    onRespond?: (answer: PromptAnswer) => Promise<boolean>;
+    onRespond?: (answer: RespondReq) => Promise<boolean>;
     onOpenPlan?: (plan: string, promptId: string, intent: TabOpenIntent) => void;
     onOpenSubagent?: OpenSubagent;
     predictTextTail?: boolean;
@@ -3160,7 +3154,7 @@ const Transcript = memo(({
   runExperimentName?: (runId: string) => string;
   onOpenExperiment?: OpenTranscriptTarget;
   experimentName?: (experimentId: string) => string;
-  onRespond?: (answer: PromptAnswer) => Promise<boolean>;
+  onRespond?: (answer: RespondReq) => Promise<boolean>;
   onOpenPlan?: (plan: string, promptId: string, intent: TabOpenIntent) => void;
   onOpenSubagent?: OpenSubagent;
   recoveringTurnId?: string | null;
@@ -3828,7 +3822,7 @@ function SessionRow({
     ...workspace.queries.getSessionSwarmQuery(session.id),
     enabled: Boolean(inbox && swarm && swarm.status === "running"),
   });
-  const openSwarmQuestionsCount = swarm?.status === "running" ? swarm.openOperatorQuestions : 0;
+  const openSwarmQuestionsCount = swarm?.status === "running" ? swarm.openOperatorQuestions ?? 0 : 0;
   const openSwarmQuestionsTip = openSwarmQuestionsCount > 0 ? questionsCountLabel(openSwarmQuestionsCount) : null;
   const openSwarmQuestionsBadge = openSwarmQuestionsTip ? (
     <span
@@ -3889,7 +3883,7 @@ function SessionRow({
         headline,
       };
     }
-    const totalAgents = swarm.config.agents.reduce((sum, entry) => sum + entry.count, 0);
+    const totalAgents = (swarm.config.agents ?? []).reduce((sum, entry) => sum + entry.count, 0);
     return {
       working: totalAgents,
       workingTip: m.swarm_header_active({ count: totalAgents }),
@@ -4629,7 +4623,7 @@ export function ChatPanel({
   chatInfo?: ChatLinks["chat"];
   onOpenMessage?: (cited: string) => void;
   focusedMessage?: FocusedMessage | null;
-  onOpenSearchHit: (hit: ChatSearchHit, query: string) => void;
+  onOpenSearchHit: (hit: SearchHit, query: string) => void;
   onClearSearch: () => void;
   onOpenExperiment?: OpenTranscriptTarget;
   experimentName?: (experimentId: string) => string;
@@ -6567,7 +6561,7 @@ export function ChatPanel({
       }
       clearComposer();
       if (inSourceScope() && !turnOpts.agent) setSessionOverride({});
-      const images: ChatImageAttachment[] = pending.map((a) => ({
+      const images: ImageAttachment[] = pending.map((a) => ({
         mediaType: a.mediaType,
         dataBase64: a.dataUrl.slice(a.dataUrl.indexOf(",") + 1),
         name: a.name,
@@ -6678,7 +6672,7 @@ export function ChatPanel({
       if (inSourceScope()) pinTranscriptToBottom();
       if (inSourceScope() && sessionFilter === "archived") setSessionFilter("active");
       if (inSourceScope()) setSessionOverride({});
-      const images: ChatImageAttachment[] = pending.map((a) => ({
+      const images: ImageAttachment[] = pending.map((a) => ({
         mediaType: a.mediaType,
         dataBase64: a.dataUrl.slice(a.dataUrl.indexOf(",") + 1),
         name: a.name,
@@ -6884,7 +6878,7 @@ export function ChatPanel({
   const usage = useQuery(getUsageQuery()).data;
   const accountOf = (entry: { harness: string; profile?: string | null }) =>
     activeHarness && entry.harness === activeHarness.id && (entry.profile ?? null) === (activeHarness.profile?.id ?? null);
-  const usageLimit = usage?.limits?.find(accountOf);
+  const usageLimit = usage?.limits.find(accountOf);
   const limitTimerStopped = openSession?.limitTimerStopped ?? false;
   const limitTurn = messages.at(-1)?.parts
     .find((part) => isTurnStatusPart(part) && isUsageLimitPart(part))?.state?.input;
@@ -6897,7 +6891,7 @@ export function ChatPanel({
 
   const compaction = messages.at(-1)?.parts.find((part) => part.tool === "compacted")?.state?.status;
   const compacting = compaction === "running" || (compaction === "completed" && !usageLimit && !limitTimerStopped);
-  const sentBehindCompaction = compacting && queued[0] && (queued[0].dispatchState ?? "queued") === "queued" ? queued[0] : null;
+  const sentBehindCompaction = compacting && queued[0] && queued[0].dispatchState === "queued" ? queued[0] : null;
   const parked = sentBehindCompaction ? queued.slice(1) : queued;
   const pendingSent = sentBehindCompaction ? [sentBehindCompaction, ...unreadSteers] : unreadSteers;
   const firstBlockedQueueIndex = parked.findIndex((item) => item.dispatchState === "blocked");
@@ -6988,7 +6982,7 @@ export function ChatPanel({
   const allMessagesRef = useRef(allMessages);
   allMessagesRef.current = allMessages;
   const respond = useCallback(
-    (answer: PromptAnswer): Promise<boolean> => {
+    (answer: RespondReq): Promise<boolean> => {
       if (!activeId) return Promise.resolve(false);
       const deliver = () => mutRespondChat.runAsHeadlessPromise(workspace, { id: activeId, projectId }, answer, {}).then(() => true, (error: unknown) => {
         showAlert(error instanceof Error ? error.message : String(error), "error");
@@ -8692,7 +8686,7 @@ export function ChatPanel({
                     </>
                   ) : (
                     <>
-                      {canSteerTurn && (q.dispatchState ?? "queued") === "queued" && q.canSteer === true && (
+                      {canSteerTurn && q.dispatchState === "queued" && q.canSteer === true && (
                         <Button
                           type="button"
                           size="compact"
@@ -9514,7 +9508,7 @@ export function ChatPanel({
                   }}
                 />
                 <UsageMenu
-                  usage={openSession?.contextUsage}
+                  usage={openSession?.contextUsage ?? undefined}
                   busy={busy}
                   harness={composerSelection?.harness}
                   profile={composerSelection?.profile}

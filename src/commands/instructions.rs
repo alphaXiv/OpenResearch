@@ -2,9 +2,9 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-use crate::error::{anyhow, bail, Result};
-use crate::local::chat::instructions;
 use crate::InstructionsCommand;
+use chats::instructions;
+use system::error::{anyhow, bail, Result};
 
 pub async fn run(args: crate::InstructionsArgs) -> Result<()> {
     match args.command {
@@ -44,7 +44,7 @@ async fn propose(draft: &Path, var: impl Fn(&str) -> Option<String>) -> Result<S
         );
     };
     let url = format!("http://127.0.0.1:{port}/api/internal/mcp");
-    let response = crate::net::loopback_client()
+    let response = system::net::loopback_client()
         .connect_timeout(std::time::Duration::from_secs(3))
         .build()?
         .post(&url)

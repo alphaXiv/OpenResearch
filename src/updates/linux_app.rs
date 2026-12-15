@@ -7,7 +7,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use super::Outcome;
-use crate::error::{anyhow, Context, Result};
+use system::error::{anyhow, Context, Result};
 
 const MANIFEST_ASSET: &str = "linux-app.json";
 
@@ -27,9 +27,9 @@ pub struct AppAsset {
 }
 
 pub async fn fetch_manifest(timeout: Duration) -> Result<Option<AppManifest>> {
-    let channel = crate::telemetry::update_channel();
-    if channel == super::ReleaseChannel::Canary {
-        return Ok(super::fetch_canary_manifest(timeout)
+    let channel = account::updates::update_channel();
+    if channel == system::settings::ReleaseChannel::Canary {
+        return Ok(account::updates::fetch_canary_manifest(timeout)
             .await?
             .and_then(|manifest| {
                 let assets: HashMap<_, _> = manifest
@@ -55,10 +55,11 @@ pub async fn fetch_manifest(timeout: Duration) -> Result<Option<AppManifest>> {
                 })
             }));
     }
-    let manifest: Option<AppManifest> = super::fetch_app_manifest(MANIFEST_ASSET, timeout).await?;
+    let manifest: Option<AppManifest> =
+        account::updates::fetch_app_manifest(MANIFEST_ASSET, timeout).await?;
     if manifest
         .as_ref()
-        .is_some_and(|manifest| !super::valid_desktop_tag(channel, &manifest.tag))
+        .is_some_and(|manifest| !account::updates::valid_desktop_tag(channel, &manifest.tag))
     {
         return Err(anyhow!(
             "The app update belongs to a different release channel."
@@ -112,20 +113,23 @@ pub async fn update(
         .transpose()?;
 
     if let (Some(manifest), Some(latest)) = (&published, &latest) {
-        let compatible = super::release_is_compatible(
+        let compatible = account::updates::release_is_compatible(
             &manifest.tag,
             &manifest.ancestors,
             Duration::from_secs(10),
         )
         .await?;
-        super::record_checked_release(&super::LatestRelease {
+        super::record_checked_release(&account::updates::LatestRelease {
             version: latest.clone(),
             tag: manifest.tag.clone(),
             compatible,
         });
         if !compatible {
             if !background {
-                println!("{}", super::compatibility_wait_message(&manifest.tag));
+                println!(
+                    "{}",
+                    account::updates::compatibility_wait_message(&manifest.tag)
+                );
             }
             return Ok(Outcome::Done);
         }
@@ -159,16 +163,19 @@ pub async fn update(
             anyhow!(
                 "{} has no AppImage for {arch}. Download OpenResearch from {}/releases/latest.",
                 manifest.tag,
-                super::REPO_URL
+                account::updates::REPO_URL
             )
         })?;
         if !background {
             eprintln!("Updating OpenResearch {current} → {latest} ...");
         }
 
-        let bytes =
-            super::fetch_release_asset(&manifest.tag, &asset.asset, Duration::from_secs(600))
-                .await?;
+        let bytes = account::updates::fetch_release_asset(
+            &manifest.tag,
+            &asset.asset,
+            Duration::from_secs(600),
+        )
+        .await?;
         let digest = format!("{:x}", Sha256::digest(&bytes));
         if !digest.eq_ignore_ascii_case(asset.sha256.trim()) {
             return Err(anyhow!(
@@ -188,11 +195,11 @@ pub async fn update(
 }
 
 fn ensure_replaceable(appimage: &Path, parent: &Path) -> Result<()> {
-    if crate::telemetry::build_channel() != "production" {
+    if account::telemetry::build_channel() != "production" {
         return Err(anyhow!(
             "This OpenResearch AppImage isn't an official build, so it won't update itself.\n\
              Download the released AppImage from {}/releases/latest.",
-            super::REPO_URL
+            account::updates::REPO_URL
         ));
     }
     super::probe_writable(parent).map_err(|e| {
@@ -219,7 +226,7 @@ fn stage(
     let written = (|| {
         std::fs::create_dir_all(&scratch)
             .map_err(|e| anyhow!("Could not create {}: {}", scratch.display(), e))?;
-        crate::process::write_executable(&payload, 0o755, |file| file.write_all(bytes))
+        system::process::write_executable(&payload, 0o755, |file| file.write_all(bytes))
             .with_context(|| format!("Could not stage {}", payload.display()))?;
         super::write_staged_release(&scratch, version, tag)
     })();

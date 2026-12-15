@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 
 use tokio::fs;
 
-use crate::error::{anyhow, Result};
-use crate::local::harness::{registry, Harness};
+use agents::{registry, Harness};
+use system::error::{anyhow, Result};
 
 fn installable() -> Vec<Box<dyn Harness>> {
     registry()
@@ -28,14 +28,6 @@ async fn write_shim(harness: &dyn Harness) -> Result<Vec<PathBuf>> {
         written.push(path);
     }
     Ok(written)
-}
-
-pub(crate) async fn install_opencode_shim() -> Result<Vec<PathBuf>> {
-    let harness = registry()
-        .into_iter()
-        .find(|h| h.id() == "opencode")
-        .ok_or_else(|| anyhow!("opencode harness not registered"))?;
-    write_shim(harness.as_ref()).await
 }
 
 pub async fn run(args: crate::InstallSkillsArgs) -> Result<()> {
@@ -96,7 +88,7 @@ fn global_skills_dir(harness: &dyn Harness) -> Option<PathBuf> {
 }
 
 async fn write_full_skills(harness: &dyn Harness) -> Result<Vec<PathBuf>> {
-    use crate::local::agent_skills::SkillSet;
+    use projects::agent_skills::SkillSet;
 
     let base = global_skills_dir(harness)
         .ok_or_else(|| anyhow!("{} has no global skills dir", harness.name()))?;
@@ -105,9 +97,9 @@ async fn write_full_skills(harness: &dyn Harness) -> Result<Vec<PathBuf>> {
 
 async fn write_skill_set(
     base: &Path,
-    set: crate::local::agent_skills::SkillSet,
+    set: projects::agent_skills::SkillSet,
 ) -> Result<Vec<PathBuf>> {
-    use crate::local::agent_skills::{skills, RETIRED_SKILL_NAMES};
+    use projects::agent_skills::{skills, RETIRED_SKILL_NAMES};
 
     for name in RETIRED_SKILL_NAMES {
         match fs::remove_dir_all(base.join(name)).await {
@@ -150,7 +142,7 @@ fn matches_agent(harness: &dyn Harness, name: &str) -> bool {
 
 fn tilde(path: &Path) -> String {
     let s = path.to_string_lossy();
-    match crate::config::home_dir() {
+    match system::config::home_dir() {
         Some(home) => match path.strip_prefix(&home) {
             Ok(rel) => format!("~/{}", rel.display()),
             Err(_) => s.into_owned(),

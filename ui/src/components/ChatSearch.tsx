@@ -4,7 +4,8 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { defaultRangeExtractor } from "@tanstack/react-virtual";
 import { ArrowDown, ArrowUp, Search, X } from "lucide-react";
-import { fmtNumber, type ChatSearchHit, type ChatSearchScope, type Project } from "../api";
+import { fmtNumber, type Project } from "../api";
+import type { SearchHit, SearchScope } from "../api.gen";
 import { useWorkspace } from "../workspace";
 import { chatSearchRanges, chatSearchSnippet } from "../chatSearch";
 import { m } from "../paraglide/messages.js";
@@ -15,7 +16,7 @@ import { Button, IconButton, Spinner } from "./ui";
 
 const RESULT_HEIGHT = 76;
 
-const SearchSnippet = memo(({ hit }: { hit: ChatSearchHit }) => {
+const SearchSnippet = memo(({ hit }: { hit: SearchHit }) => {
   return <span className="chat-search-snippet">{chatSearchSnippet(hit.snippet)}</span>;
 });
 
@@ -25,7 +26,7 @@ export const ChatSearch = memo(({ projectId, sessionId, projects, assistantLabel
   projects: Project[];
   assistantLabel: string;
   focusRequest: number;
-  onOpen: (hit: ChatSearchHit, query: string) => void;
+  onOpen: (hit: SearchHit, query: string) => void;
   onClose: () => void;
   branchReturn?: () => void;
   pendingMessageId?: string;
@@ -35,7 +36,7 @@ export const ChatSearch = memo(({ projectId, sessionId, projects, assistantLabel
   const time = useMemo(() => new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }), [locale]);
   const [value, setValue] = useState(() => window.getSelection()?.toString().trim().slice(0, 256) ?? "");
   const [query, setQuery] = useState(value.trim());
-  const [scope, setScope] = useState<ChatSearchScope>(sessionId ? "chat" : "project");
+  const [scope, setScope] = useState<SearchScope>(sessionId ? "chat" : "project");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(true);
   const field = useRef<HTMLInputElement>(null);

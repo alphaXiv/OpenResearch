@@ -2,7 +2,8 @@ import { Popover } from "@base-ui/react/popover";
 import { useQuery } from "@tanstack/react-query";
 import { Bot, ChevronDown, ChevronUp, Cpu, MessageCircleQuestion, Play, Square, Timer, X } from "lucide-react";
 import { useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import type { AgentSelection, Harness, SwarmControlOptions, SwarmDetail, SwarmMember, SwarmShownRun } from "../../api";
+import type { AgentSelection, Harness, SwarmDetail, SwarmMember, SwarmShownRun } from "../../api";
+import type { ControlSwarmBody } from "../../api.gen";
 import { autoDir, fmtClock } from "../../i18n";
 import { m } from "../../paraglide/messages.js";
 import { getLocale } from "../../paraglide/runtime.js";
@@ -93,7 +94,7 @@ export function SwarmDock({
   const { portalContainer } = useContext(WorkspaceDomContext);
   const { data: harnesses = EMPTY_HARNESSES } = useQuery(workspace.queries.getHarnessesQuery());
   const { swarm, members, posts, shownRuns } = detail;
-  const spend = detail.spend ?? { agentsUsd: detail.spentUsd, computeUsd: 0, agentsBilled: false, computeBilled: false };
+  const { spend } = detail;
 
   const [now, setNow] = useState(() => Date.now());
   const [trackerOpen, setTrackerOpen] = useState(false);
@@ -192,14 +193,14 @@ export function SwarmDock({
   );
 
   const openOperatorQuestions = useMemo(
-    () => (detail.questions ?? []).filter((q) => q.status === "open" && q.audience === "operator"),
+    () => detail.questions.filter((q) => q.status === "open" && q.audience === "operator"),
     [detail.questions],
   );
 
   const isRunning = swarm.status === "running";
   const remainingLabel = swarm.endsAt ? m.swarm_time_left({ time: formatRemainingMs(swarm.endsAt - now) }) : null;
 
-  async function runControl(action: "resume" | "stop" | "limits", options?: SwarmControlOptions) {
+  async function runControl(action: "resume" | "stop" | "limits", options?: Omit<ControlSwarmBody, "action">) {
     if (controlling) return;
     setControlling(true);
     setControlError(null);

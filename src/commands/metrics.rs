@@ -1,28 +1,31 @@
 use std::fmt::Write as _;
 
-use crate::error::{anyhow, Result};
 use crate::local::trackio::{self, MetricSummary, Point, RunMetrics};
+use system::error::{anyhow, Result};
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[schemars(rename = "MetricsAnswer")]
 pub(crate) struct Answer {
     pub runs: Vec<RunReport>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[schemars(rename = "MetricsRunReport")]
 pub(crate) struct RunReport {
     pub report: RunMetrics,
     pub target: trackio::Target,
 }
 
 pub async fn run(args: crate::MetricsArgs) -> Result<()> {
-    let request = serde_json::json!({
-        "runs": args.run_ids,
-        "metrics": args.metrics,
-        "points": args.points,
-    });
-    let answer: Answer =
-        crate::plane::local_plane::api(reqwest::Method::POST, "trackio/metrics", Some(&request))
-            .await?;
+    let answer = crate::plane::local_plane::invoke::<crate::commands::up::trackio::TrackioMetrics>(
+        &(),
+        &crate::commands::up::trackio::MetricsRequest {
+            runs: args.run_ids,
+            metrics: args.metrics,
+            points: args.points,
+        },
+    )
+    .await?;
     let mut reports = Vec::new();
     let mut text = Vec::new();
     for RunReport { report, target } in answer.runs {

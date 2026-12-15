@@ -175,7 +175,7 @@ test('swarm members ask non-blocking questions with short IDs, self-dismiss, ded
     await expect(firstQuestion).toContainText('Local CPU impact is your call; cluster is saturated.')
     await expect(firstQuestion).toContainText('Running cluster baseline lane meanwhile')
 
-    await expect(page.getByRole('button', { name: 'Back' })).toBeHidden()
+    await expect(page.getByRole('button', { name: 'Back', exact: true })).toBeHidden()
     const submitToSwarm = page.getByRole('button', { name: 'Submit to swarm', exact: true })
     const askDirector = page.getByRole('button', { name: 'Ask Director', exact: true })
     await expect(submitToSwarm).toBeDisabled()

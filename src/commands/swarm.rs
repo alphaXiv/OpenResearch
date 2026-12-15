@@ -1,7 +1,7 @@
 use serde_json::{json, Value};
 
-use crate::error::{anyhow, bail, Result};
 use crate::SwarmCommand;
+use system::error::{anyhow, bail, Result};
 
 pub async fn run(args: crate::SwarmArgs) -> Result<()> {
     let (tool, params) = match args.command {
@@ -114,7 +114,7 @@ async fn call_mcp(
         );
     };
     let url = format!("http://127.0.0.1:{port}/api/internal/mcp");
-    let response = crate::net::loopback_client()
+    let response = system::net::loopback_client()
         .connect_timeout(std::time::Duration::from_secs(3))
         .build()?
         .post(&url)
