@@ -2,10 +2,14 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-use crate::detect::ModelInfo;
+use super::config::{find_agy, find_agy_working};
+use crate::detect::{HarnessAuthState, HarnessInfo, ModelInfo};
 use crate::options::REASONING_DEFAULT_ID;
 use crate::prepare_env;
 use system::error::{anyhow, Result};
+
+const AGY_REINSTALL: &str =
+    "Reinstall Antigravity CLI via curl -fsSL https://antigravity.google/cli/install.sh | bash";
 
 const MODELS_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -97,4 +101,64 @@ fn parse_agy_model_list(text: &str) -> Vec<ModelInfo> {
             Some(ModelInfo::new(id).with_label((!label.is_empty()).then_some(label), None))
         })
         .collect()
+}
+
+pub(super) async fn detect(mut info: HarnessInfo, snapshot: bool) -> Option<HarnessInfo> {
+    crate::detect::record_selected(
+        &mut info,
+        snapshot,
+        "antigravity",
+        find_agy,
+        find_agy_working(),
+    )
+    .await;
+    if snapshot && info.installed {
+        return Some(info);
+    }
+    if info.installed && !info.install_broken {
+        if let Some(bin) = info.bin_path.as_deref().map(Path::new) {
+            match crate::detect::timed_probe("antigravity", "models", agy_model_list(bin)).await {
+                Ok(models) => {
+                    info.authenticated = true;
+                    info.auth_state = HarnessAuthState::Ready;
+                    info.auth_method = Some("oauth");
+                    info.configured_model = system::config::home_dir()
+                        .and_then(|home| {
+                            crate::detect::read_json(
+                                home.join(".gemini/antigravity-cli/settings.json"),
+                            )
+                        })
+                        .and_then(|settings| settings["model"].as_str().map(str::to_owned));
+                    info = info.with_models(models);
+                }
+                Err(error) => {
+                    let message = error.to_string();
+                    info.auth_state = if is_signed_out_message(&message) {
+                        HarnessAuthState::NeedsLogin
+                    } else {
+                        HarnessAuthState::Unknown
+                    };
+                    info.models_failed = true;
+                    info.agent_note = Some(message);
+                }
+            }
+        }
+    }
+    info.agent_ready = info.ready();
+    if info.agent_ready {
+        info.supports_steering = true;
+        return Some(info);
+    } else if info.install_broken {
+        info.agent_note = Some(info.broken_note(AGY_REINSTALL));
+    } else if info.installed && info.agent_note.is_none() {
+        info.agent_note = Some(
+            "Sign in by running `agy` in your terminal, then re-check this agent.".to_string(),
+        );
+    } else if !info.installed {
+        info.agent_note = Some(
+            "Install Antigravity CLI with `curl -fsSL https://antigravity.google/cli/install.sh | bash`, then sign in with `agy`."
+                .to_string(),
+        );
+    }
+    Some(info)
 }

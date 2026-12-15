@@ -2,18 +2,17 @@ mod account;
 mod cards;
 mod config;
 mod events;
-mod hooks;
 mod turn;
 mod usage;
 
 use std::borrow::Cow;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 
 use super::acp::Turn;
-use super::detect::{HarnessAuthState, HarnessInfo};
+use super::detect::HarnessInfo;
 use super::options::{HarnessOptions, OptionChoice, PlanActivation};
 use super::{
     Adoption, CompactOutcome, Harness, OneShot, OneShotReply, ResumeAction, TurnFailure,
@@ -24,20 +23,13 @@ use crate::api::{
     Agent, AgentCaps, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome,
     PromptAnswer, SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
 };
-use account::{agy_model_list, is_signed_out_message};
 use cards::permission_choice;
 pub(crate) use cards::{question_parts, question_shown_before};
-use config::find_agy_working;
-pub use config::{agy_candidates, find_agy};
+pub use config::{agy_candidates, approvals_path, find_agy, log_path, stop_error_path};
 pub use events::{normalize_tool, without_hook_notice};
-pub use hooks::{approvals_path, stop_error_path};
 use system::error::{anyhow, Result};
-pub use turn::log_path;
 use turn::{compact, run_turn};
 pub use usage::invocation_sample_id;
-
-const AGY_REINSTALL: &str =
-    "Reinstall Antigravity CLI via curl -fsSL https://antigravity.google/cli/install.sh | bash";
 
 pub struct Antigravity;
 
@@ -62,66 +54,11 @@ impl Agent for Antigravity {
     }
 
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
-        let snapshot = input.snapshot;
-        let mut info = HarnessInfo::new(SPEC.id.as_ref(), SPEC.name.as_ref());
-        super::detect::record_selected(
-            &mut info,
-            snapshot,
-            "antigravity",
-            find_agy,
-            find_agy_working(),
+        account::detect(
+            HarnessInfo::new(SPEC.id.as_ref(), SPEC.name.as_ref()),
+            input.snapshot,
         )
-        .await;
-        if snapshot && info.installed {
-            return Some(info);
-        }
-        if info.installed && !info.install_broken {
-            if let Some(bin) = info.bin_path.as_deref().map(Path::new) {
-                match super::detect::timed_probe("antigravity", "models", agy_model_list(bin)).await
-                {
-                    Ok(models) => {
-                        info.authenticated = true;
-                        info.auth_state = HarnessAuthState::Ready;
-                        info.auth_method = Some("oauth");
-                        info.configured_model = system::config::home_dir()
-                            .and_then(|home| {
-                                super::detect::read_json(
-                                    home.join(".gemini/antigravity-cli/settings.json"),
-                                )
-                            })
-                            .and_then(|settings| settings["model"].as_str().map(str::to_owned));
-                        info = info.with_models(models);
-                    }
-                    Err(error) => {
-                        let message = error.to_string();
-                        info.auth_state = if is_signed_out_message(&message) {
-                            HarnessAuthState::NeedsLogin
-                        } else {
-                            HarnessAuthState::Unknown
-                        };
-                        info.models_failed = true;
-                        info.agent_note = Some(message);
-                    }
-                }
-            }
-        }
-        info.agent_ready = info.ready();
-        if info.agent_ready {
-            info.supports_steering = true;
-            return Some(info);
-        } else if info.install_broken {
-            info.agent_note = Some(info.broken_note(AGY_REINSTALL));
-        } else if info.installed && info.agent_note.is_none() {
-            info.agent_note = Some(
-                "Sign in by running `agy` in your terminal, then re-check this agent.".to_string(),
-            );
-        } else if !info.installed {
-            info.agent_note = Some(
-                "Install Antigravity CLI with `curl -fsSL https://antigravity.google/cli/install.sh | bash`, then sign in with `agy`."
-                    .to_string(),
-            );
-        }
-        Some(info)
+        .await
     }
 
     async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
