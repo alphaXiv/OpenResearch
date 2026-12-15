@@ -398,6 +398,7 @@ export function FileViewer({
   const returnFocus = useRef<HTMLElement | null>(null);
   const region = useSyncExternalStore(subscribeCommandRegion, commandRegion);
   const openFind = () => {
+    latex.setShowPdf(false);
     if ((isHtml || isCsv) && !showSource) onShowSourceChange?.(true);
     if (findOpen) {
       findInput.current?.focus();
@@ -804,8 +805,10 @@ export function FileViewer({
         <FileFind bodyRef={bodyRef} inputRef={findInput} active={region === "right"} onClose={() => {
           setFindOpen(false);
           const target = returnFocus.current;
-          if (target?.isConnected && target !== document.body) target.focus();
-          else (bodyRef.current?.querySelector("textarea") ?? bodyRef.current)?.focus();
+          target?.focus({ preventScroll: true });
+          if (!target || target === document.body || document.activeElement !== target) {
+            (bodyRef.current?.querySelector("textarea") ?? bodyRef.current)?.focus({ preventScroll: true });
+          }
         }} />
       )}
       <div

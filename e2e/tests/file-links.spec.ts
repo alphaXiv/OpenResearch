@@ -65,7 +65,7 @@ test('find in an open file follows matches and returns focus to the file', async
   await expect(editorCount).toHaveText('1 / 2')
   await editorFind.press('Enter')
   await expect(editorCount).toHaveText('2 / 2')
-  await editor.press('Escape')
+  await editorFind.press('Escape')
   await expect(editor).toBeFocused()
   expect(await editor.evaluate((element: HTMLTextAreaElement) => [element.selectionStart, element.selectionEnd])).toEqual([11, 16])
   await expect(editor).toHaveValue('alpha\nbeta\nalpha\n')
@@ -84,6 +84,12 @@ test('find includes file references in rendered checkout Markdown', async ({ pag
   await page.keyboard.press('ControlOrMeta+f')
   await guide.getByRole('searchbox').fill('See data.csv here')
   await expect(guide.getByRole('search').getByRole('status')).toHaveText('1 / 1')
+  await guide.getByRole('searchbox').press('Escape')
+  await guide.locator('.file-view-body').focus()
+  await page.keyboard.press('ControlOrMeta+f')
+  await guide.getByRole('button', { name: 'View source' }).click()
+  await guide.getByRole('searchbox').press('Escape')
+  await expect(guide.getByRole('textbox', { name: /guide\.md/ })).toBeFocused()
 })
 
 test('saving a TeX edit while finding keeps the source visible', async ({ page, launchOrx, agent }) => {

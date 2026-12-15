@@ -90,6 +90,7 @@ export function useLatexCompile({
     compilingRef.current = true;
     setCompiling(true);
     const built = sourceRef.current;
+    const reveal = revealOnCompileRef.current;
     setError(null);
     setLog(null);
     setNote(null);
@@ -105,7 +106,7 @@ export function useLatexCompile({
           setBuiltWithErrors(result.hadErrors);
           setNote(result.note ?? null);
           if (result.hadErrors) setLog(result.log.trim() || null);
-          if (revealOnCompileRef.current) showPdfPane(true);
+          if (reveal && revealOnCompileRef.current) showPdfPane(true);
           return;
         }
         setCompiled(null);

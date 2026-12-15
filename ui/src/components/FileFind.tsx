@@ -39,7 +39,7 @@ function findRanges(container: HTMLElement, query: string): Range[] {
     if (!node.length || !parent) continue;
     const editorLine = parent.closest("[data-file-find-line]");
     const shown = editorLine ?? parent.closest(".katex-html");
-    if (!shown && parent.closest('[aria-hidden=true], button:not(.file-chip, .run-chip), script, style, .sr-only, .katex-mathml')) continue;
+    if (!shown && parent.closest('[aria-hidden=true], button:not(.file-chip, .run-chip, .file-link), script, style, .sr-only, .katex-mathml')) continue;
     const nextBlock = editorLine ?? parent.closest("p, li, th, td, pre, h1, h2, h3, h4, h5, h6, .file-view-line");
     if (block !== nextBlock) flush();
     block = nextBlock;
@@ -138,7 +138,7 @@ export function FileFind({ bodyRef, onClose, inputRef, active }: {
       let first = 0;
       for (let last = matches.length; first < last;) {
         const middle = (first + last) >> 1;
-        if (matches[middle].getBoundingClientRect().bottom < top - reach) first = middle + 1;
+        if (matches[middle].getBoundingClientRect().bottom < top) first = middle + 1;
         else last = middle;
       }
       const nearby = new Highlight();
