@@ -588,17 +588,18 @@ pub async fn build_swarm_detail(
     let shown_runs: Vec<SwarmShownRun> = store
         .chat_shown_runs()?
         .into_iter()
-        .filter(|item| member_session_ids.contains(&item.session_id))
-        .filter(|item| listed.insert(item.run.id.clone()))
         .filter_map(|item| {
-            let run = ApiRun::new(&store, &item.run).ok()?;
-            let session_id = item
+            let owner = item
                 .run
                 .chat_session_id
-                .filter(|owner| member_session_ids.contains(owner))
-                .unwrap_or(item.session_id);
+                .clone()
+                .filter(|owner| member_session_ids.contains(owner))?;
+            if !listed.insert(item.run.id.clone()) {
+                return None;
+            }
+            let run = ApiRun::new(&store, &item.run).ok()?;
             Some(SwarmShownRun {
-                session_id,
+                session_id: owner,
                 run,
                 experiment_name: item.experiment_name,
                 experiment_slug: item.experiment_slug,

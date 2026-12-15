@@ -8576,6 +8576,7 @@ export function ChatPanel({
               key={activeId}
               sessionId={activeId}
               agent={assistantLabel}
+              members={swarmQuestions?.members}
               onOpenRun={onOpenRun}
               onOpenRunPage={onOpenRunPage}
             />
