@@ -800,8 +800,8 @@ export function FileViewer({
           {m.file_viewer_this_pdf_was_compiled_from_an_earlier_version()}
         </div>
       )}
-      {findOpen && canCopyContents && (
-        <FileFind key={`${sourceKey}:${showSource}:${showingEditor}`} bodyRef={bodyRef} inputRef={findInput} active={region === "right"} content={showingEditor ? draft : data.content} onClose={() => {
+      {findOpen && (
+        <FileFind bodyRef={bodyRef} inputRef={findInput} active={region === "right"} onClose={() => {
           setFindOpen(false);
           const target = returnFocus.current;
           if (target?.isConnected && target !== document.body) target.focus();

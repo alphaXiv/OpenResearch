@@ -9,7 +9,7 @@ test('find in an open file follows matches and returns focus to the file', async
   const { dir } = await listing.json()
   agent.script('Write the notes.', [
     { run: [
-      `printf '# Notes\\n\\nRead the\\n**first** result.\\n\\nRead the first result again.\\n\\n    start\\n    ${'x'.repeat(240)} wide  marker\\n' > '${dir}/notes.md'`,
+      `printf '# Notes\\n\\nRead the\\n**first** result.\\n\\nRead the first result again.\\n\\n    start\\n    ${'x'.repeat(240)} wide  marker\\n\\nEnergy is $E=mc^2$.\\n' > '${dir}/notes.md'`,
       "printf 'alpha\\nbeta\\nalpha\\n' > scratch.txt",
     ].join('\n') },
     { say: 'Read the first result in <file path="notes.md" />. The working copy is <file path="scratch.txt" />.' },
@@ -29,6 +29,8 @@ test('find in an open file follows matches and returns focus to the file', async
   await expect(count).toHaveText('2 / 2')
   await find.press('Shift+Enter')
   await expect(count).toHaveText('1 / 2')
+  await find.press('ControlOrMeta+g')
+  await expect(count).toHaveText('2 / 2')
   await find.fill('wide marker')
   await expect(count).toHaveText('0')
   await find.fill('wide  marker')
@@ -36,19 +38,19 @@ test('find in an open file follows matches and returns focus to the file', async
   const code = file.locator('pre')
   await expect.poll(() => code.evaluate((element) =>
     element.scrollWidth > element.clientWidth && element.scrollLeft + element.clientWidth >= element.scrollWidth - 1)).toBe(true)
-  await find.fill('missing phrase')
+  await find.fill('mc^2')
   await expect(count).toHaveText('0')
-  await file.locator('.file-view-body').focus()
-  await page.keyboard.press('Escape')
-  await expect(find).toHaveCount(0)
-  await expect(file.locator('.file-view-body')).toBeFocused()
+  await find.fill('mc2')
+  await expect(count).toHaveText('1 / 1')
+  await find.fill('**first**')
+  await expect(count).toHaveText('0')
   await file.getByRole('button', { name: 'View source' }).click()
+  await expect(find).toHaveValue('**first**')
+  await expect(count).toHaveText('1 / 1')
   const source = file.locator('.file-view-body')
   await source.focus()
-  await page.keyboard.press('ControlOrMeta+f')
-  await find.fill('**first**')
-  await expect(count).toHaveText('1 / 1')
-  await find.press('Escape')
+  await page.keyboard.press('Escape')
+  await expect(find).toHaveCount(0)
   await expect(source).toBeFocused()
 
   await page.getByRole('button', { name: /scratch\.txt/ }).click()
@@ -59,9 +61,13 @@ test('find in an open file follows matches and returns focus to the file', async
   await editor.press('ControlOrMeta+f')
   const editorFind = workingCopy.getByRole('searchbox', { name: 'Find in document' })
   await editorFind.fill('ALPHA')
-  await expect(workingCopy.getByRole('search').getByRole('status')).toHaveText('1 / 2')
+  const editorCount = workingCopy.getByRole('search').getByRole('status')
+  await expect(editorCount).toHaveText('1 / 2')
+  await editorFind.press('Enter')
+  await expect(editorCount).toHaveText('2 / 2')
   await editor.press('Escape')
   await expect(editor).toBeFocused()
+  expect(await editor.evaluate((element: HTMLTextAreaElement) => [element.selectionStart, element.selectionEnd])).toEqual([11, 16])
   await expect(editor).toHaveValue('alpha\nbeta\nalpha\n')
 })
 
