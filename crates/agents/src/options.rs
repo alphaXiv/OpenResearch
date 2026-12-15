@@ -85,7 +85,7 @@ pub fn reasoning_choices(ids: &[&str]) -> Vec<OptionChoice> {
         .collect()
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HarnessOptions {
     pub permission_modes: Vec<OptionChoice>,
@@ -97,13 +97,7 @@ pub struct HarnessOptions {
 
 impl HarnessOptions {
     pub fn none() -> Self {
-        Self {
-            permission_modes: Vec::new(),
-            default_permission_mode: None,
-            plan_activation: None,
-            reasoning_levels: Vec::new(),
-            default_reasoning_level: None,
-        }
+        Self::default()
     }
 
     pub fn with_permission_choices(

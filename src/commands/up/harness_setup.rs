@@ -133,7 +133,7 @@ pub(super) async fn connect(
                 json!({ "type": "complete" })
             }
             Err(error) => {
-                *state.harnesses.lock().await = None;
+                super::refresh_harness(&state, &request.harness, false).await;
                 json!({ "type": "error", "error": error })
             }
         };
@@ -311,7 +311,7 @@ async fn run(
         };
     }
     let mut harness = agents::detect_harness(&request.harness).await;
-    if request.profile.is_some() {
+    if let Some(profile_id) = request.profile.as_deref() {
         if let Some(failure) = command_failure {
             attempt.record(
                 "failed",
@@ -322,10 +322,25 @@ async fn run(
             );
             return Err(failure.message);
         }
-        let harness = harness.ok_or_else(|| SetupBlock::NoDetection.record(attempt, "verify"))?;
-        setup_program(&harness).map_err(|error| error.record(attempt, "verify"))?;
+        let base = harness.ok_or_else(|| SetupBlock::NoDetection.record(attempt, "verify"))?;
+        setup_program(&base).map_err(|error| error.record(attempt, "verify"))?;
+        let stored = agents::profiles::list()
+            .ok()
+            .and_then(|list| {
+                list.into_iter()
+                    .find(|p| p.harness == request.harness && p.identity.id == profile_id)
+            })
+            .ok_or_else(|| SetupBlock::NoDetection.record(attempt, "verify"))?;
+        let entry = agents::profiles::detect_entry(&base, &stored).await;
+        if !setup_verified(request, Some(&entry)) {
+            let (reason, detail) = verify_reason(request.action, Some(&entry));
+            attempt.record("failed", "verify", Some(reason), None, Some(detail));
+            return Err(entry.agent_note.unwrap_or_else(|| {
+                "Could not verify coding agent setup. Re-check and retry.".into()
+            }));
+        }
         attempt.record("succeeded", "verify", None, None, None);
-        return Ok(harness);
+        return Ok(entry);
     }
     let verified = setup_verified(request, harness.as_ref());
     if let Some(failure) = command_failure {

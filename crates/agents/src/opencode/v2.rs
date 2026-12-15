@@ -1528,9 +1528,7 @@ pub(super) async fn detect(
     mut info: HarnessInfo,
     offer_free_models: fn() -> bool,
 ) -> HarnessInfo {
-    info.configured_model = super::snapshot_config().0["model"]
-        .as_str()
-        .map(str::to_owned);
+    let (config, unresolved) = super::snapshot_config();
     let refreshed = crate::local_models::refresh_alias_models(&binary).await;
     let records = crate::local_models::providers().unwrap_or_default();
     let catalog = tokio::spawn(async move {
@@ -1552,7 +1550,7 @@ pub(super) async fn detect(
     })
     .await;
     match &catalog {
-        Ok(Ok(((models, integrations), steers))) => {
+        Ok(Ok(((models, integrations, timed_out), steers))) => {
             info.supports_steering = *steers;
             let connected: HashSet<&str> = integrations["data"]
                 .as_array()
@@ -1566,58 +1564,107 @@ pub(super) async fn detect(
                 .filter_map(|integration| integration["id"].as_str())
                 .collect();
             let free = offer_free_models();
-            info.models = models["data"]
-                .as_array()
+            let local_configured: HashSet<&str> = super::local_providers(&config)
                 .into_iter()
-                .flatten()
-                .filter(|model| selectable_model(model, &connected))
-                .filter(|model| free || !free_model(model))
-                .filter_map(|model| {
-                    let provider = model["providerID"].as_str()?;
-                    let id = model["id"].as_str()?;
-                    let variants: Vec<_> = model["variants"]
+                .map(|(id, _)| id)
+                .collect();
+            let endpoints = crate::local_models::read().unwrap_or_default();
+            let expects_models = unresolved
+                || integrations["data"].as_array().is_none_or(Vec::is_empty)
+                || !connected.is_empty()
+                || crate::local_models::configures_remote()
+                || !local_configured.is_empty()
+                || free;
+            if *timed_out && expects_models {
+                info.models_failed = true;
+                info.agent_note = Some("OpenCode model discovery timed out".into());
+                if !unresolved {
+                    info.disconnected_providers = integrations["data"]
                         .as_array()
                         .into_iter()
                         .flatten()
-                        .filter_map(|v| v["id"].as_str())
+                        .filter(|integration| {
+                            integration["connections"]
+                                .as_array()
+                                .is_some_and(Vec::is_empty)
+                        })
+                        .filter_map(|integration| integration["id"].as_str())
+                        .filter(|id| {
+                            !records.contains_key(*id)
+                                && !endpoints.contains_key(*id)
+                                && !local_configured.contains(id)
+                        })
+                        .map(str::to_owned)
                         .collect();
-                    let label = crate::local_models::model_label(
-                        provider,
-                        model["name"].as_str().unwrap_or(id),
-                        &records,
-                    );
-                    Some(
-                        ModelInfo::new(format!("{provider}/{id}"))
-                            .with_label(Some(&label), None)
-                            .with_reasoning(&variants)
-                            .with_image_input(image_input(model)),
-                    )
-                })
-                .collect();
-            info.authenticated = !connected.is_empty() || crate::local_models::configures_remote();
-            info.agent_ready = !info.models.is_empty();
-            info.auth_state = if info.authenticated || info.agent_ready {
-                HarnessAuthState::Ready
+                }
             } else {
-                HarnessAuthState::NeedsLogin
-            };
-            if !info.agent_ready {
-                if info.authenticated {
-                    info.agent_note = Some("OpenCode V2 listed no enabled models. Check its model configuration and re-check OpenCode.".into());
+                info.models = models["data"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|model| selectable_model(model, &connected))
+                    .filter(|model| free || !free_model(model))
+                    .filter_map(|model| {
+                        let provider = model["providerID"].as_str()?;
+                        let id = model["id"].as_str()?;
+                        let variants: Vec<_> = model["variants"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|v| v["id"].as_str())
+                            .collect();
+                        let label = crate::local_models::model_label(
+                            provider,
+                            model["name"].as_str().unwrap_or(id),
+                            &records,
+                        );
+                        Some(
+                            ModelInfo::new(format!("{provider}/{id}"))
+                                .with_label(Some(&label), None)
+                                .with_reasoning(&variants)
+                                .with_image_input(image_input(model))
+                                .with_free(free_model(model)),
+                        )
+                    })
+                    .collect();
+                info.configured_model = config["model"].as_str().and_then(|configured| {
+                    info.models
+                        .iter()
+                        .any(|model| model.id == configured)
+                        .then(|| configured.to_owned())
+                });
+                info.authenticated =
+                    !connected.is_empty() || crate::local_models::configures_remote();
+                info.agent_ready = !info.models.is_empty();
+                info.auth_state = if info.authenticated || info.agent_ready {
+                    HarnessAuthState::Ready
                 } else {
-                    info.agent_note = Some(format!(
-                        "Connect a provider for OpenResearch's OpenCode V2 database: `{}`",
-                        reconnect_command(&native_store::opencode_db(NativeStore::Isolated))
-                    ));
+                    HarnessAuthState::NeedsLogin
+                };
+                if !info.agent_ready {
+                    if info.authenticated {
+                        info.agent_note = Some("OpenCode V2 listed no enabled models. Check its model configuration and re-check OpenCode.".into());
+                    } else {
+                        info.agent_note = Some(format!(
+                            "Connect a provider for OpenResearch's OpenCode V2 database: `{}`",
+                            reconnect_command(&native_store::opencode_db(NativeStore::Isolated))
+                        ));
+                    }
                 }
             }
         }
-        Ok(Err(error)) => info.agent_note = Some(error.to_string()),
-        Err(error) => info.agent_note = Some(format!("OpenCode discovery failed: {error}")),
+        Ok(Err(error)) => {
+            info.models_failed = true;
+            info.agent_note = Some(error.to_string());
+        }
+        Err(error) => {
+            info.models_failed = true;
+            info.agent_note = Some(format!("OpenCode discovery failed: {error}"));
+        }
     }
 
     let integrations = match &catalog {
-        Ok(Ok(((_, integrations), _))) => integrations,
+        Ok(Ok(((_, integrations, _), _))) => integrations,
         _ => &Value::Null,
     };
     let catalog = info
@@ -1631,7 +1678,7 @@ pub(super) async fn detect(
     info
 }
 
-async fn discover_models(endpoint: &AgentEndpoint) -> Result<(Value, Value)> {
+async fn discover_models(endpoint: &AgentEndpoint) -> Result<(Value, Value, bool)> {
     discover_models_within(
         endpoint,
         Duration::from_secs(30),
@@ -1673,7 +1720,7 @@ async fn discover_models_within(
     endpoint: &AgentEndpoint,
     timeout: Duration,
     retry: Duration,
-) -> Result<(Value, Value)> {
+) -> Result<(Value, Value, bool)> {
     let mut catalog = None;
     let mut plugins_pending = false;
     let deadline = tokio::time::Instant::now() + timeout;
@@ -1710,10 +1757,14 @@ async fn discover_models_within(
         }
     })
     .await;
-    if let Ok(result) = result {
-        result?;
-    }
-    catalog.ok_or_else(|| {
+    let timed_out = match result {
+        Ok(inner) => {
+            inner?;
+            false
+        }
+        Err(_) => true,
+    };
+    let (models, integrations) = catalog.ok_or_else(|| {
         if plugins_pending {
             anyhow!(
                 "OpenCode plugins did not finish activating within {} seconds. Re-check OpenCode.",
@@ -1722,7 +1773,8 @@ async fn discover_models_within(
         } else {
             anyhow!("OpenCode model discovery timed out")
         }
-    })
+    })?;
+    Ok((models, integrations, timed_out))
 }
 
 pub(super) async fn generate(

@@ -193,24 +193,25 @@ impl agents::commands::App for AppState {
     }
 
     async fn cached_catalog(&self) -> Option<serde_json::Value> {
-        self.harnesses
-            .lock()
-            .await
-            .as_ref()
-            .map(|(_, payload)| payload.clone())
+        self.harnesses.cached_payload()
     }
 
-    async fn forget_catalog(&self) {
-        *self.harnesses.lock().await = None;
+    async fn refresh_harness(&self, id: &str, reset: bool) {
+        super::refresh_harness(self, id, reset).await;
     }
 
     fn catalog_changed(&self) {
+        self.harnesses.republish();
         self.events
             .emit(crate::ui_event::UiEvent::HarnessCatalog {});
     }
 
     async fn recheck_opencode(&self) {
         super::recheck_opencode(self).await
+    }
+
+    async fn prune_opencode_provider(&self, provider: &str, model: Option<&str>) {
+        super::prune_opencode_provider(self, provider, model).await
     }
 
     fn reject_if_moving(&self) -> Result<(), super::ApiError> {

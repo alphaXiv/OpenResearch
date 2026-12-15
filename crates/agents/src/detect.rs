@@ -3,7 +3,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub(super) const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
@@ -80,11 +80,14 @@ pub async fn detect_spawn_output_timed(
     .unwrap_or_else(|error| Some(Err(std::io::Error::other(error))))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum HarnessAuthState {
     Ready,
     NeedsLogin,
+    #[default]
     Unknown,
     Unsupported,
 }
@@ -139,6 +142,8 @@ pub struct ModelInfo {
     pub image_input: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolved_model: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub free: Option<bool>,
 }
 
 impl Serialize for ModelInfo {
@@ -151,7 +156,7 @@ impl Serialize for ModelInfo {
         }
         Wire {
             info: self,
-            free: crate::model_routes::free(&self.id),
+            free: self.is_free(),
         }
         .serialize(serializer)
     }
@@ -175,7 +180,18 @@ impl ModelInfo {
             service_tiers: None,
             image_input: None,
             resolved_model: None,
+            free: None,
         }
+    }
+
+    pub fn is_free(&self) -> bool {
+        self.free
+            .unwrap_or_else(|| crate::model_routes::free(&self.id))
+    }
+
+    pub(super) fn with_free(mut self, free: bool) -> Self {
+        self.free = Some(free);
+        self
     }
 
     pub(super) fn with_reasoning_default(mut self, ids: &[&str], default: &str) -> Self {
@@ -214,10 +230,23 @@ impl ModelInfo {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+type StaticStr = &'static str;
+
+fn deserialize_auth_method<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<StaticStr>, D::Error> {
+    let raw = Option::<String>::deserialize(d)?;
+    Ok(["oauth", "apiKey", "thirdParty", "local"]
+        .into_iter()
+        .find(|&m| raw.as_deref() == Some(m)))
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct HarnessInfo {
     pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<super::profiles::ProfileIdentity>,
     pub name: String,
     pub installed: bool,
     pub install_broken: bool,
@@ -229,8 +258,11 @@ pub struct HarnessInfo {
     pub version: Option<String>,
     pub authenticated: bool,
     pub auth_state: HarnessAuthState,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub auth_method: Option<&'static str>,
+    #[serde(
+        deserialize_with = "deserialize_auth_method",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub auth_method: Option<StaticStr>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auth_provider: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -242,7 +274,9 @@ pub struct HarnessInfo {
     #[serde(skip)]
     pub cursor_status_error: Option<super::cursor::CursorStatusError>,
     #[serde(skip)]
-    pub claude_ultracode: bool,
+    pub models_failed: bool,
+    #[serde(skip)]
+    pub disconnected_providers: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -254,10 +288,10 @@ pub struct HarnessInfo {
     pub agent_ready: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent_note: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub setup_url: Option<&'static str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub auth_env_key: Option<&'static str>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub setup_url: Option<StaticStr>,
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub auth_env_key: Option<StaticStr>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub needs_connection_adapter: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -270,6 +304,8 @@ pub struct HarnessInfo {
     pub supports_compaction: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub catalog_pending: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub catalog_empty: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_model: Option<String>,
     #[serde(skip)]
@@ -285,40 +321,7 @@ impl HarnessInfo {
         Self {
             id: id.into(),
             name: name.into(),
-            installed: false,
-            install_broken: false,
-            bin_path: None,
-            managed: false,
-            version: None,
-            authenticated: false,
-            auth_state: HarnessAuthState::Unknown,
-            auth_method: None,
-            auth_provider: None,
-            login_eligible: false,
-            auth_check_failed: false,
-            auth_observation: None,
-            cursor_status_error: None,
-            claude_ultracode: false,
-            account: None,
-            account_name: None,
-            org: None,
-            plan: None,
-            agent_ready: false,
-            agent_note: None,
-            setup_url: None,
-            auth_env_key: None,
-            needs_connection_adapter: false,
-            adapter_missing: false,
-            logo: None,
-            needs_config_repair: false,
-            supports_steering: false,
-            supports_compaction: false,
-            catalog_pending: false,
-            default_model: None,
-            configured_model: None,
-            models: Vec::new(),
-            options: super::HarnessOptions::none(),
-            found_providers: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -611,6 +614,26 @@ fn pe_version(_bin: &Path) -> Option<String> {
     None
 }
 
+pub(super) fn is_broken_spawn_io(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::NotFound | ErrorKind::PermissionDenied | ErrorKind::IsADirectory
+    ) || {
+        #[cfg(unix)]
+        {
+            error.raw_os_error() == Some(libc::ENOEXEC)
+        }
+        #[cfg(windows)]
+        {
+            error.raw_os_error() == Some(193)
+        }
+        #[cfg(not(any(unix, windows)))]
+        {
+            false
+        }
+    }
+}
+
 pub(super) async fn probe_bin(bin: &Path) -> BinProbe {
     let managed = super::managed::version_of(bin).is_some();
     if !managed {
@@ -628,10 +651,11 @@ pub(super) async fn probe_bin(bin: &Path) -> BinProbe {
     let out = match result {
         Ok(out) => out,
         Err(error) => {
-            return match error.kind() {
-                ErrorKind::NotFound | ErrorKind::PermissionDenied => broken(&error.to_string()),
-                _ => BinProbe::Unknown,
-            }
+            return if is_broken_spawn_io(&error) {
+                broken(&error.to_string())
+            } else {
+                BinProbe::Unknown
+            };
         }
     };
     if managed && !out.status.success() {

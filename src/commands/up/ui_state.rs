@@ -67,9 +67,9 @@ impl command::Command for GetUiState {
                 .as_deref()
                 .is_none_or(|model| !agents::concrete_model(model))
             {
-                if let Some((_, catalog)) = state.harnesses.lock().await.as_ref() {
+                if let Some(catalog) = state.harnesses.cached_payload() {
                     selection.model = agents::catalog_default(
-                        catalog,
+                        &catalog,
                         &selection.harness,
                         selection.profile.as_deref(),
                     );

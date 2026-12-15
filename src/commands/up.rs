@@ -86,9 +86,10 @@ use command_terminal::{
 use compute_settings::*;
 use delete_project::{delete_project_inner, DeleteProjectQuery};
 use harness_catalog::{
-    detected_harnesses, harnesses_payload, payload_is_provisional, publish_harness,
-    recheck_opencode, remove_harness_install, spawn_agent_preflight, spawn_agent_updates,
-    AgentHostEvents, ClaudeCatalogQueue,
+    detected_harnesses, harnesses_payload, payload_is_provisional, prune_opencode_env,
+    prune_opencode_provider, publish_harness, recheck_opencode, refresh_harness,
+    remove_harness_install, spawn_agent_preflight, spawn_agent_updates, AgentHostEvents,
+    HarnessCatalog,
 };
 use project_terminal::project_terminal_root;
 use projects::commands::files::{
@@ -225,14 +226,37 @@ pub async fn run(args: UpArgs) -> Result<()> {
     agent.set_model_override(args.model.clone());
     agent.start_reaper();
     let events = UiEvents::default();
+    let catalog_slot: Arc<std::sync::OnceLock<Arc<HarnessCatalog>>> =
+        Arc::new(std::sync::OnceLock::new());
     let chat = {
         let events = events.clone();
-        ChatHost::new(move |event| events.emit(event))
+        let catalog = catalog_slot.clone();
+        ChatHost::new(move |event| {
+            if let chats::ChatEvent::HarnessAuth {
+                ref harness,
+                ref profile,
+                auth_state,
+            } = event
+            {
+                if let Some(catalog) = catalog.get() {
+                    if let Some(profile) = profile.as_deref() {
+                        catalog.mark_profile_auth(harness, profile, auth_state);
+                    } else {
+                        catalog.republish();
+                    }
+                }
+            }
+            events.emit(event);
+        })
     };
-    let harness_fill_in_flight = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let harnesses = Arc::new(HarnessCatalog::new(
+        chat.harnesses.clone(),
+        data_dir_move_in_progress.clone(),
+    ));
+    let _ = catalog_slot.set(harnesses.clone());
     let host_events: Arc<dyn agents::api::HostEvents> = Arc::new(AgentHostEvents {
         events: events.clone(),
-        fill_in_flight: harness_fill_in_flight.clone(),
+        catalog: harnesses.clone(),
     });
     for harness in agents::builtin_agents() {
         harness.start(host_events.clone());
@@ -258,13 +282,11 @@ pub async fn run(args: UpArgs) -> Result<()> {
         agent: agent.clone(),
         chat: chat.clone(),
         events,
-        harnesses: chat.harnesses.clone(),
+        harnesses,
         project_lifecycle,
         project_creation_lock: Arc::new(tokio::sync::Mutex::new(())),
         operations: Default::default(),
         publication_locks: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
-        harness_fill_in_flight,
-        claude_catalog_queue: Arc::new(std::sync::Mutex::new(ClaudeCatalogQueue::default())),
         data_dir_move_in_progress,
         data_dir_gate: Arc::new(tokio::sync::Mutex::new(())),
         remote_sessions: remote::gateway::RemoteSessionManager::new(),
@@ -514,13 +536,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
             move || {
                 let state = state.clone();
                 async move {
-                    let cached = state
-                        .harnesses
-                        .lock()
-                        .await
-                        .as_ref()
-                        .map(|(_, payload)| payload.clone());
-                    match cached {
+                    match state.harnesses.cached_payload() {
                         Some(payload) => payload,
                         None => detected_harnesses(&state, &HarnessQuery::default()).await,
                     }
@@ -960,13 +976,11 @@ struct AppState {
     agent: Arc<AgentHost>,
     chat: Arc<ChatHost>,
     events: UiEvents,
-    harnesses: Arc<tokio::sync::Mutex<Option<(std::time::Instant, Value)>>>,
+    harnesses: Arc<HarnessCatalog>,
     project_lifecycle: Arc<ProjectLifecycle>,
     project_creation_lock: Arc<tokio::sync::Mutex<()>>,
     operations: publish::Operations,
     publication_locks: Arc<tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
-    harness_fill_in_flight: Arc<std::sync::atomic::AtomicBool>,
-    claude_catalog_queue: Arc<std::sync::Mutex<ClaudeCatalogQueue>>,
     data_dir_move_in_progress: Arc<std::sync::atomic::AtomicBool>,
     data_dir_gate: Arc<tokio::sync::Mutex<()>>,
     remote_sessions: remote::gateway::RemoteSessionManager,

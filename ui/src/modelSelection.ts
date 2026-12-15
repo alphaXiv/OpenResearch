@@ -37,12 +37,17 @@ export function harnessDisplayName(h: Harness): string {
   return h.profile.name.toLowerCase().includes(h.name.toLowerCase()) ? h.profile.name : `${h.name} · ${h.profile.name}`;
 }
 
+export function keepsUnlistedModel(harness: Harness | undefined): boolean {
+  if (!harness || harness.id === "opencode" || harness.catalogEmpty) return false;
+  return Boolean(harness.catalogPending) || (harness.agentReady && harness.models.length === 0);
+}
+
 export function deriveComposerSelection(
   rawSelection: AgentSelection | null,
   activeHarness: Harness | undefined,
 ): AgentSelection | null {
   if (!rawSelection) return null;
-  const readyHarness = activeHarness?.catalogPending || (activeHarness?.id === "codex" && !activeHarness.models.length)
+  const readyHarness = activeHarness?.catalogPending || keepsUnlistedModel(activeHarness)
     ? undefined
     : activeHarness;
   return {

@@ -891,16 +891,43 @@ pub(super) async fn spawn_here(
     connect(definition, cwd, session_id, None, kept, owner, None, stderr).await
 }
 
+#[derive(Debug)]
+pub struct LaunchError {
+    message: String,
+    source: system::error::Error,
+}
+
+impl LaunchError {
+    pub fn source_error(&self) -> &system::error::Error {
+        &self.source
+    }
+}
+
+impl std::fmt::Display for LaunchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.message, self.source)
+    }
+}
+
+impl std::error::Error for LaunchError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.source.as_ref())
+    }
+}
+
 fn start_error(
     definition: &Definition,
     executable: &Path,
     error: system::error::Error,
 ) -> system::error::Error {
-    anyhow!(
-        "Could not start {} ({}): {error}",
-        definition.name,
-        executable.display()
-    )
+    system::error::Error::new(LaunchError {
+        message: format!(
+            "Could not start {} ({})",
+            definition.name,
+            executable.display()
+        ),
+        source: error,
+    })
 }
 
 fn stderr_path(definition: &Definition, session_id: &str) -> std::path::PathBuf {
@@ -1330,7 +1357,7 @@ async fn connect(
         };
         task_wire.gate.close();
         delegated.shutdown().await;
-        let message = if let Some(error) = failure {
+        let (message, startup_error) = if let Some(error) = failure {
             let (mut stderr, stderr_read) = match stderr.tail() {
                 Ok(bytes) => (String::from_utf8_lossy(&bytes).trim().to_owned(), None),
                 Err(error) => (
@@ -1371,7 +1398,7 @@ async fn connect(
                 "stderrReadError": stderr_read,
                 "discardedStdout": task_wire.discarded.lock().unwrap().trim_end(),
             });
-            match harness_log("acp").and_then(|mut file| {
+            let message = match harness_log("acp").and_then(|mut file| {
                 file.write_all(format!("{record}\n").as_bytes())
                     .map_err(Into::into)
             }) {
@@ -1387,14 +1414,16 @@ async fn connect(
                         launch.name
                     )
                 }
-            }
+            };
+            (message.clone(), error.context(message))
         } else {
-            format!("{} was stopped.", launch.name)
+            let message = format!("{} was stopped.", launch.name);
+            (message.clone(), anyhow!(message))
         };
         drop(stderr);
-        let _ = closed_sender.send(Some(message.clone()));
+        let _ = closed_sender.send(Some(message));
         if let Some(sender) = ready_sender.lock().unwrap().take() {
-            let _ = sender.send(Err(message));
+            let _ = sender.send(Err(startup_error));
         }
     });
     let initialized =
@@ -1418,7 +1447,7 @@ async fn connect(
                 wire,
             }));
         }
-        Ok(Ok(Err(message))) => bail!("{message}"),
+        Ok(Ok(Err(error))) => return Err(error),
         Err(_) => {
             let _ = stop_sender.send(Stop::Failure(format!(
                 "did not initialize within {} seconds",
