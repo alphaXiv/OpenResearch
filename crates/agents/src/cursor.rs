@@ -95,8 +95,10 @@ impl Cursor {
             }
             spec = probes;
         }
-        let (status, models) = spec.unzip();
-        let models = models.flatten();
+        let (status, models, details) = match spec {
+            Some((status, models, details)) => (Some(status), models, details),
+            None => (None, None, None),
+        };
         if info.installed && !info.install_broken {
             apply_auth(&mut info, status.and_then(Result::ok));
             if info.auth_state == HarnessAuthState::Unknown {
@@ -106,7 +108,12 @@ impl Cursor {
 
         info.agent_ready = info.ready();
         if info.agent_ready {
+            if let Some(details) = details {
+                info.account = nonempty_str(&details, "userEmail").or(info.account);
+                info.plan = nonempty_str(&details, "subscriptionTier").or(info.plan);
+            }
             if models.is_none() && !snapshot {
+                info.models_failed = true;
                 info.agent_note = Some(
                     "Could not load Cursor models. Re-check this agent or update Cursor."
                         .to_string(),
@@ -119,11 +126,15 @@ impl Cursor {
                     .and_then(cursor_configured_model)
                     .or(default);
             info = info.with_models(models);
+            info.catalog_empty = !snapshot && !info.models_failed && info.models.is_empty();
         } else if info.install_broken {
             info.agent_note = Some(info.broken_note(CURSOR_REINSTALL));
         } else if info.installed {
-            info.agent_note =
-                Some("Sign in with `agent login`, then re-check this agent.".to_string());
+            info.agent_note = Some(if info.auth_state == HarnessAuthState::Unknown {
+                "Could not check Cursor sign-in status. Re-check when connected.".to_string()
+            } else {
+                "Sign in with `agent login`, then re-check this agent.".to_string()
+            });
         } else {
             info.agent_note = Some(
                 "Install Cursor CLI with `curl https://cursor.com/install -fsS | bash`, then sign in with `agent login`."
@@ -426,10 +437,13 @@ async fn cursor_status(bin: &Path) -> Result<bool, CursorStatusError> {
         .get("isAuthenticated")
         .and_then(Value::as_bool)
         .or_else(|| {
-            value
-                .get("status")
-                .and_then(Value::as_str)
-                .map(|status| status.eq_ignore_ascii_case("authenticated"))
+            let status = value.get("status").and_then(Value::as_str)?;
+            match status.trim().to_ascii_lowercase().as_str() {
+                "authenticated" => Some(true),
+                "unauthenticated" | "not_authenticated" | "not authenticated" | "logged_out"
+                | "logged out" | "signed_out" | "signed out" => Some(false),
+                _ => None,
+            }
         })
         .ok_or(CursorStatusError::MissingVerdict)
 }
@@ -455,7 +469,7 @@ fn apply_auth(info: &mut HarnessInfo, logged_in: Option<bool>) {
         .and_then(|auth| nonempty_str(auth, "email"));
 }
 
-pub async fn account_details(bin: &Path) -> Option<Value> {
+async fn account_details(bin: &Path) -> Option<Value> {
     cursor_command_json(bin, &["about", "--format", "json"])
         .await
         .ok()
@@ -517,22 +531,27 @@ async fn cursor_spec_probes(
 ) -> (
     Result<bool, CursorStatusError>,
     Option<(Vec<ModelInfo>, Option<String>)>,
+    Option<Value>,
 ) {
     let status_probe = || super::detect::timed_probe("cursor", "status", cursor_status(&bin));
     if api_key("CURSOR_API_KEY").is_some() {
-        let (status, models) = tokio::join!(
+        let (status, models, details) = tokio::join!(
             status_probe(),
             super::detect::timed_probe("cursor", "models", cursor_model_list(bin.clone())),
+            super::detect::timed_probe("cursor", "about", account_details(&bin)),
         );
-        return (status, models);
+        return (status, models, details);
     }
     let status = status_probe().await;
-    let models = if status == Ok(true) {
-        super::detect::timed_probe("cursor", "models", cursor_model_list(bin.clone())).await
+    let (models, details) = if status == Ok(true) {
+        tokio::join!(
+            super::detect::timed_probe("cursor", "models", cursor_model_list(bin.clone())),
+            super::detect::timed_probe("cursor", "about", account_details(&bin)),
+        )
     } else {
-        None
+        (None, None)
     };
-    (status, models)
+    (status, models, details)
 }
 
 fn cursor_configured_model(config: &Value) -> Option<String> {

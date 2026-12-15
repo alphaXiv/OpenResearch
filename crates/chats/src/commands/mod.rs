@@ -560,9 +560,8 @@ impl Command for ListChatSessions {
             .chat
             .harnesses
             .lock()
-            .await
-            .as_ref()
-            .map(|(_, catalog)| catalog.clone())
+            .unwrap()
+            .clone()
             .unwrap_or(Value::Null);
         let store = Store::open()?;
         if q.scope.as_deref() == Some("sidebar") {

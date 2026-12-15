@@ -10882,6 +10882,9 @@
         "catalogPending": {
           "type": "boolean"
         },
+        "catalogEmpty": {
+          "type": "boolean"
+        },
         "fullAccessNeedsRootConsent": {
           "type": "boolean"
         },

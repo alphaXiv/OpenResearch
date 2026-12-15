@@ -18,7 +18,7 @@ use system::error::{anyhow, Context, Result};
 mod runtime;
 pub use runtime::{
     prepare_database, resolve_binary, resolve_binary_at, start_server, user_binary, AgentEndpoint,
-    ResolvedBinary, ServerChild,
+    ResolvedBinary, ServerChild, VersionCheckTimedOut,
 };
 
 const HARNESS: &str = "opencode";

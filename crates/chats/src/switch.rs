@@ -103,18 +103,13 @@ impl ChatHost {
         mut agent: store::StoredAgentSelection,
     ) -> Result<StoredChatSession> {
         let session_id = session.id.as_str();
-        let context_window = self
-            .harnesses
-            .lock()
-            .await
-            .as_ref()
-            .and_then(|(_, catalog)| {
-                agents::catalog_entry(catalog, &agent.harness, agent.profile.as_deref())?["models"]
-                    .as_array()?
-                    .iter()
-                    .find(|model| model["id"].as_str() == agent.model.as_deref())?["contextWindow"]
-                    .as_u64()
-            });
+        let context_window = self.harnesses.lock().unwrap().as_ref().and_then(|catalog| {
+            agents::catalog_entry(catalog, &agent.harness, agent.profile.as_deref())?["models"]
+                .as_array()?
+                .iter()
+                .find(|model| model["id"].as_str() == agent.model.as_deref())?["contextWindow"]
+                .as_u64()
+        });
         let store = Store::open()?;
         refuse_acp_switch(&store, session_id, &agent.harness)?;
         let target = agents::chat_harness(&agent.harness)

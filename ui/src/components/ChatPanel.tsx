@@ -61,7 +61,7 @@ import {
 } from "../queries/chat";
 import { useMutate } from "@clo/react-mutation";
 import { nativeOptions, sessionAcpHarness } from "../acp";
-import { deriveComposerSelection, harnessDisplayName, harnessKey, selectionHarness, withAutoReviewer } from "../modelSelection";
+import { deriveComposerSelection, harnessDisplayName, harnessKey, keepsUnlistedModel, selectionHarness, withAutoReviewer } from "../modelSelection";
 import { useAgentSignIn } from "./HarnessSetupDialog";
 import { RemoteConnectionStrip, usable, useRemoteConnection } from "../RemoteRuntime";
 import { LOCAL_PREFIX, LOCAL_UPLOAD_PREFIX, optimisticUserMessage } from "../queries/chatState";
@@ -1346,7 +1346,12 @@ export function ChatPanel({
   const composerSelection = deriveComposerSelection(acpModel && rawSelection ? { ...rawSelection, model: acpModel.currentValue } : rawSelection, activeHarness);
   const reasoning = reasoningFor(activeHarness, composerSelection?.model);
   const selectedModel = activeHarness?.models.find((model) => model.id === composerSelection?.model);
-  const canRun = !!activeHarness?.agentReady && (!!activeId || !!sideParentSessionId || !!selectedModel);
+  const confirmedEmpty = !!activeHarness?.agentReady
+    && activeHarness.models.length === 0
+    && Boolean(activeHarness.catalogEmpty)
+    && !acpModel;
+  const hasSelectedModel = !!selectedModel || (keepsUnlistedModel(activeHarness) && !!composerSelection?.model);
+  const canRun = !!activeHarness?.agentReady && !confirmedEmpty && (!!activeId || !!sideParentSessionId || hasSelectedModel);
   // OpenCode reports a text-only model's image Read as both success and error, so refuse up front.
   const noImageInputError = selectedModel?.imageInput === false
     ? m.chat_model_no_image_input({ model: ltr(harnessModelLabel(selectedModel)) })
@@ -2422,7 +2427,7 @@ export function ChatPanel({
       });
     };
     if (busy || turnOpts.agent || compactFirst) {
-      if (!activeId || !activeHarness?.agentReady) {
+      if (!activeId || !activeHarness?.agentReady || confirmedEmpty) {
         clearFailedPlanCommand();
         return;
       }
@@ -5013,7 +5018,7 @@ export function ChatPanel({
                         ? m.swarm_question_composer_placeholder()
                       : dockedSwarmProposal
                         ? m.swarm_proposal_composer_placeholder()
-                      : composerSelection && !activeHarness?.agentReady
+                      : composerSelection && !activeHarness?.agentReady && !activeHarness?.catalogPending
                         ? composerSignIn
                           ? m.add_agent_sign_in_title({ name: autoDir(agentName ?? activeHarness?.name ?? "") })
                           : m.chat_harness_unavailable({ harness: ltr(harnessLabel(composerSelection.harness, activeHarness?.name)) })

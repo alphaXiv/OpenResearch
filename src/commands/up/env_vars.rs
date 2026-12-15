@@ -179,6 +179,7 @@ impl command::Command for DeleteEnvVar {
         }
 
         let rechecks = scope.project_id.is_none();
+        let pruned_key = key.clone();
         let response =
             tokio::task::spawn_blocking(move || -> std::result::Result<EnvSettings, ApiError> {
                 let store = Store::open()?;
@@ -195,7 +196,7 @@ impl command::Command for DeleteEnvVar {
             .await
             .map_err(|e| ApiError::from(anyhow!("env task failed: {e}")))??;
         if rechecks {
-            recheck_opencode(&state).await;
+            prune_opencode_env(&state, &pruned_key).await;
         }
         Ok(response)
     }
