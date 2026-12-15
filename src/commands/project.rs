@@ -2,19 +2,17 @@ use reqwest::Method;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::client::PublishedProject;
 use crate::commands::up::caller::Caller;
-use crate::config::Credentials;
-use crate::error::{anyhow, Result};
-use crate::local::model::{LocalExperiment, LocalProject};
 use crate::local::resolve::CURRENT_PROJECT;
-use crate::plane::local_plane::api;
+use crate::plane::local_plane::{api, invoke};
 use crate::ProjectCommand;
-
-#[derive(Deserialize)]
-struct Found {
-    project: LocalProject,
-}
+use account::credentials::Credentials;
+use account::openresearch::PublishedProject;
+use api::ProjectIdPath;
+use projects::commands::{GetProject, UpdateProject, UpdateProjectReq};
+use runs::commands::{ExperimentList, ListExperiments};
+use store::LocalProject;
+use system::error::{anyhow, Result};
 
 #[derive(Deserialize)]
 struct Counts {
@@ -24,6 +22,9 @@ struct Counts {
 }
 
 pub async fn run(args: crate::ProjectArgs) -> Result<()> {
+    let at = |project_id: &Option<String>| ProjectIdPath {
+        id: project_id.as_deref().unwrap_or(CURRENT_PROJECT).to_owned(),
+    };
     let route = |project_id: Option<String>, rest: &str| {
         format!(
             "projects/{}{rest}",
@@ -32,15 +33,11 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
     };
     match args.command {
         ProjectCommand::View { project_id, all } => {
-            #[derive(Deserialize)]
-            struct Viewed {
-                project: LocalProject,
-                experiments: Vec<LocalExperiment>,
-            }
-            let Viewed {
+            let ExperimentList {
                 project,
                 mut experiments,
-            } = api(Method::GET, &route(project_id, "/experiments"), None).await?;
+            } = invoke::<ListExperiments>(&at(&project_id), &()).await?;
+            let project = project.project;
             let id = &project.id;
             println!("{} (local)", project.name);
             println!("  id:      {id}");
@@ -95,15 +92,17 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
             if name.is_some_and(str::is_empty) {
                 return Err(anyhow!("--name cannot be empty."));
             }
-            let mut change = json!({});
-            if let Some(name) = name {
-                change["name"] = json!(name);
-            }
-            if let Some(run_command) = run_command {
-                change["runCommand"] = json!(run_command);
-            }
-            let Found { project } =
-                api(Method::PATCH, &route(project_id, ""), Some(&change)).await?;
+            let project = invoke::<UpdateProject>(
+                &at(&project_id),
+                &UpdateProjectReq {
+                    name: name.map(str::to_owned),
+                    run_command: run_command.map(Some),
+                    icon: None,
+                },
+            )
+            .await?
+            .project
+            .project;
             println!("\u{2713} Project updated.");
             println!("  id:      {}", project.id);
             println!("  name:    {}", project.name);
@@ -175,12 +174,15 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
             Ok(())
         }
         ProjectCommand::Unpublish { project_id } => {
-            let Found { project } = api(Method::GET, &route(project_id, ""), None).await?;
+            let project = invoke::<GetProject>(&at(&project_id), &())
+                .await?
+                .project
+                .project;
             let creds = signed_in().await?;
-            let link = crate::client::find_published_project(&creds, &project.id)
+            let link = account::openresearch::find_published_project(&creds, &project.id)
                 .await?
                 .ok_or_else(|| anyhow!("{} has no published link.", project.name))?;
-            crate::client::delete_published_project(&creds, &link.id).await?;
+            account::openresearch::delete_published_project(&creds, &link.id).await?;
             println!(
                 "Unpublished {}: {} no longer works.",
                 project.name, link.url
@@ -201,32 +203,33 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
                 here.path(path)
             };
             let local = resolve(&file);
-            let (source, default_folder) = match crate::client::published_project_slug(&file) {
-                Some(slug) if !local.as_ref().is_ok_and(|local| local.exists()) => {
-                    let api = crate::config::openresearch_api_url().await;
-                    let public = crate::client::get_public_project(&api, slug).await?;
-                    let folder = public
-                        .name
-                        .replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "-");
-                    let folder = folder.trim().trim_matches(['.', '~']);
-                    let folder = if folder.is_empty() { slug } else { folder };
-                    (
-                        format!("shared={}", urlencoding::encode(&file)),
-                        folder.to_string(),
-                    )
-                }
-                _ => {
-                    let local = local?;
-                    let stem = local
-                        .file_stem()
-                        .map(|stem| stem.to_string_lossy().into_owned())
-                        .ok_or_else(|| anyhow!("{} is not a file.", local.display()))?;
-                    (
-                        format!("file={}", urlencoding::encode(&local.to_string_lossy())),
-                        stem,
-                    )
-                }
-            };
+            let (source, default_folder) =
+                match account::openresearch::published_project_slug(&file) {
+                    Some(slug) if !local.as_ref().is_ok_and(|local| local.exists()) => {
+                        let api = account::credentials::openresearch_api_url().await;
+                        let public = account::openresearch::get_public_project(&api, slug).await?;
+                        let folder = public
+                            .name
+                            .replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "-");
+                        let folder = folder.trim().trim_matches(['.', '~']);
+                        let folder = if folder.is_empty() { slug } else { folder };
+                        (
+                            format!("shared={}", urlencoding::encode(&file)),
+                            folder.to_string(),
+                        )
+                    }
+                    _ => {
+                        let local = local?;
+                        let stem = local
+                            .file_stem()
+                            .map(|stem| stem.to_string_lossy().into_owned())
+                            .ok_or_else(|| anyhow!("{} is not a file.", local.display()))?;
+                        (
+                            format!("file={}", urlencoding::encode(&local.to_string_lossy())),
+                            stem,
+                        )
+                    }
+                };
             let folder = resolve(&path.unwrap_or(default_folder))?;
             #[derive(Deserialize)]
             #[serde(rename_all = "camelCase")]
@@ -266,7 +269,7 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
 }
 
 async fn signed_in() -> Result<Credentials> {
-    crate::config::load_credentials()
+    account::credentials::load_credentials()
         .await?
         .ok_or_else(|| anyhow!("Not signed in to OpenResearch. Run `orx login` first."))
 }
@@ -275,7 +278,7 @@ fn print_skipped(skipped: &[String]) {
     for skipped in skipped {
         println!(
             "Left out (over {}): {skipped}",
-            crate::store::human_bytes(crate::local::share::MAX_FILE_BYTES)
+            system::data_dir::human_bytes(crate::local::share::MAX_FILE_BYTES)
         );
     }
 }

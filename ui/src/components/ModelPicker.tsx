@@ -36,20 +36,20 @@ import {
   type Harness,
   type HarnessId,
   type LocalModelConnection,
-  type ModelNudge,
   type ModelVariant,
   type OpenCodeProvider,
   type OptionChoice,
   type AgentSelection,
   type UiState,
 } from "../api";
+import type { ModelNudge } from "../api.gen";
 import type { NativeOption } from "../acp";
 import { HarnessLogo, LABS, ModelGlyph, ModelMark } from "./HarnessLogo";
 
 import { Button, IconButton, MENU_LABEL, MENU_POPUP, MENU_SEPARATOR, MenuItem, SwitchIndicator, Tooltip } from "./ui";
 import { cn } from "./ui/cn";
 
-import { harnessDisplayName, harnessKey, selectionHarness } from "../modelSelection";
+import { harnessDisplayName, harnessKey, keepsUnlistedModel, selectionHarness } from "../modelSelection";
 import { dayPassed, defaultOffer, localDay, newLines, VARIANT_EFFORTS, variantOffer } from "../modelLines";
 import { AgentIconTile } from "./AgentIcon";
 import { feedLine, lineLab, lineName, lineSection, ModelList, offerOn, type PickedFrom, type PickerLine } from "./ModelList";
@@ -402,7 +402,7 @@ export function ModelPicker({
       line: nudgeLine,
       text: nudgeText,
       colors: nudge.colors,
-      mark: <span className="contents" style={{ color: nudge.colors.icon }}><ModelGlyph model={nudgeLine.offers[0].model} size={24} /></span>,
+      mark: <span className="contents" style={{ color: nudge.colors.icon ?? undefined }}><ModelGlyph model={nudgeLine.offers[0].model} size={24} /></span>,
     }] : []),
   ];
   const seenNudges = uiState?.seenNudges;
@@ -507,11 +507,12 @@ export function ModelPicker({
     mutUpdateUiState.run(workspace, { favoriteModels: favorites.has(family) ? [...favorites].filter((item) => item !== family) : [...favorites, family] });
 
   const loading = catalogLoading || Boolean(selectedHarness?.catalogPending);
+  const fallbackModel = value?.model && (loading || keepsUnlistedModel(selectedHarness))
+    ? modelLabel(value.model)
+    : null;
   const label = selectedLine
     ? lineName(selectedLine)
-    : loading
-      ? value?.model ? modelLabel(value.model) : m.model_picker_model()
-      : m.model_picker_choose_model();
+    : fallbackModel ?? (loading ? m.model_picker_model() : m.model_picker_choose_model());
   const agentShown = selectedAgent && new Set(selectedLine?.offers.map((offer) => offer.tile)).size > 1 ? selectedAgent : undefined;
   const hint = agentShown ? `${label} — ${agentShown.name}` : label;
 

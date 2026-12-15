@@ -12,7 +12,7 @@ import { m } from "../paraglide/messages.js";
 
 import { createPortal } from "react-dom";
 import { CloudUpload, ExternalLink, X } from "lucide-react";
-import type { OverleafLiveStatus } from "../api";
+import type { OverleafLiveStatus } from "../api.gen";
 import type { OverleafSync } from "../useOverleafSync";
 import { getLocale } from "../paraglide/runtime.js";
 import { autoDir, ltr } from "../i18n";

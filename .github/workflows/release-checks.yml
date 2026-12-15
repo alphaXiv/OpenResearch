@@ -29,10 +29,10 @@ jobs:
       - name: Start installing OpenSSH server and zsh
         run: |
           {
-            sudo apt-get update &&
-              sudo apt-get install -y --no-install-recommends openssh-server zsh &&
-              sudo mkdir -p /run/sshd
-            echo $? > "$RUNNER_TEMP/apt.status"
+            trap 'echo $? > "$RUNNER_TEMP/apt.status"' EXIT
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends openssh-server zsh
+            sudo mkdir -p /run/sshd
           } > "$RUNNER_TEMP/apt.log" 2>&1 &
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,7 +56,7 @@ jobs:
           name: release-host
           path: target/host-binaries
       - name: Verify embedded host lookup
-        run: cargo test --locked embedded_hosts_keep_their_digest_and_allow_directory_overrides
+        run: cargo test --locked -p remote embedded_hosts_keep_their_digest_and_allow_directory_overrides
       - name: Optimized source builds disable production telemetry
         run: |
           set -euo pipefail
@@ -64,7 +64,7 @@ jobs:
           test "$(target/release/orx --no-telemetry version --build-channel)" = "development"
       - name: Finish installing OpenSSH server and zsh
         run: |
-          until [ -e "$RUNNER_TEMP/apt.status" ]; do sleep 1; done
+          until [ -s "$RUNNER_TEMP/apt.status" ]; do sleep 1; done
           cat "$RUNNER_TEMP/apt.log"
           exit "$(cat "$RUNNER_TEMP/apt.status")"
         timeout-minutes: 5

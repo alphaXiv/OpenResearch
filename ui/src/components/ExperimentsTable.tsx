@@ -3,7 +3,8 @@ import { m } from "../paraglide/messages.js";
 import { ltr } from "../i18n";
 import { FlaskConical, CircleStop, FolderTree, Terminal } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { fmtNumber, type Experiment, type Run } from "../api";
+import { fmtNumber, type Run } from "../api";
+import type { LocalExperiment } from "../api.gen";
 import { runActive, runDisplay, runStoppable } from "../runDisplay";
 import { StatusBadge } from "./StatusBadge";
 import { RunTiming } from "./RunTiming";
@@ -32,12 +33,12 @@ export function ExperimentsTable({
   onCancel,
 }: {
   runs: Run[];
-  experiments: Experiment[];
+  experiments: LocalExperiment[];
   showLineage: boolean;
   order: HistoryOrder;
   archiveActions: Map<string, ArchiveActions>;
   emptyHint?: string;
-  onOpen: (experiment: Experiment, intent: TabOpenIntent) => void;
+  onOpen: (experiment: LocalExperiment, intent: TabOpenIntent) => void;
   onOpenLogs: (experimentId: string, runId: string, intent: TabOpenIntent) => void;
   onOpenCode: (experimentId: string, intent: TabOpenIntent) => void;
   onArchive: (id: string, direction: "ancestors" | "descendants" | "only", archived: boolean) => void;

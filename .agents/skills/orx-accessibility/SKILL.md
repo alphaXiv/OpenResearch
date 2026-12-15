@@ -10,7 +10,7 @@ description: Make the OpenResearch app work by keyboard and assistive technology
 Assert on roles, names, states, focus and live regions. Never turn VoiceOver, Narrator, NVDA or Orca on in the user's session or ask the user what they heard; a listening pass happens in a VM, when the user asks for one.
 
 - **In `e2e/`,** use Playwright's `getByRole`, as the specs in `e2e/tests/` do.
-- **Accessibility must not cost performance.** The transcript mounts only its visible window, so it is an ARIA feed (`role="feed"`, `aria-setsize`, `aria-posinset`, `aria-busy`; `ui/src/components/ChatPanel.tsx`) rather than every message in the DOM. A long list follows the same pattern.
+- **Accessibility must not cost performance.** The transcript mounts only its visible window, so it is an ARIA feed (`role="feed"`, `aria-setsize`, `aria-posinset`, `aria-busy`; `ui/src/components/chat/Transcript.tsx`) rather than every message in the DOM. A long list follows the same pattern.
 
 ## Use the parts that already handle it
 

@@ -14,7 +14,8 @@ import {
 } from "react";
 import { Outlet, useLocation } from "@tanstack/react-router";
 import { WifiOff } from "lucide-react";
-import type { RemoteInstallPaths, RemoteSessionInfo, RemoteSessionStatus, RuntimeInfo } from "./api";
+import type { RuntimeInfo } from "./api";
+import type { RemoteInstallPathsInfo, RemoteSessionInfo, RemoteSessionStatus } from "./api.gen";
 import { autoDir, ltr } from "./i18n";
 import { setLocale, useLocale } from "./locale";
 import { m } from "./paraglide/messages.js";
@@ -175,7 +176,7 @@ export function RemoteSetupBody({
   const { getRemoteStopPreview } = workspace.api;
   const name = autoDir(useMachines().machineName(session.host));
 
-  const [paths, setPaths] = useState<RemoteInstallPaths | null>(session.installPaths);
+  const [paths, setPaths] = useState<RemoteInstallPathsInfo | null>(session.installPaths);
   const [busy, setBusy] = useState(false);
   const [repairTerminalOpen, setRepairTerminalOpen] = useState(false);
   const [copied, setCopied] = useState(false);

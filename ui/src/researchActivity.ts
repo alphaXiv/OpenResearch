@@ -1,4 +1,4 @@
-import type { TrackioMetric } from "./api";
+import type { MetricSummary } from "./api.gen";
 import type { LitSource } from "./orxCommand";
 
 export interface PaperMeta {
@@ -52,12 +52,12 @@ export function familyName(name: string): string {
   return comma === -1 ? name.trim().split(/\s+/).at(-1) ?? name : name.slice(0, comma).trim();
 }
 
-export function headlineMetric(metrics: TrackioMetric[]): TrackioMetric | null {
+export function headlineMetric(metrics: MetricSummary[]): MetricSummary | null {
   const score = (name: string) =>
     (/(?:^|[/_.\s-])(?:val|valid|validation|eval|test)(?:[/_.\s-]|$)/i.test(name) ? 2 : 0)
     + (/loss|bpb|perplexity|ppl|error/i.test(name) ? 1 : 0);
   return metrics.filter((metric) => metric.series.length > 1)
-    .reduce<TrackioMetric | null>((best, metric) => (best === null || score(metric.name) > score(best.name) ? metric : best), null);
+    .reduce<MetricSummary | null>((best, metric) => (best === null || score(metric.name) > score(best.name) ? metric : best), null);
 }
 
 export interface CitedPaper {

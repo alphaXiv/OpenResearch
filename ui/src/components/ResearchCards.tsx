@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { ChartSpline, ChevronRight, FlaskConical, NotebookText } from "lucide-react";
 import { useContext, useId, useState } from "react";
-import { fmtDuration, fmtNumber, type TrackioMetric } from "../api";
+import { fmtDuration, fmtNumber } from "../api";
+import type { MetricSummary } from "../api.gen";
 import { autoDir, ltr } from "../i18n";
 import { m } from "../paraglide/messages.js";
 import { getLocale } from "../paraglide/runtime.js";
@@ -84,7 +85,7 @@ export function PaperShelf({ papers, discovered }: { papers: ShelfPaper[]; disco
   );
 }
 
-function Sparkline({ metric }: { metric: TrackioMetric }) {
+function Sparkline({ metric }: { metric: MetricSummary }) {
   const width = 120;
   const height = 24;
   const steps = metric.series.map((point) => point.step);

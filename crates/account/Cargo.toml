@@ -1,0 +1,36 @@
+[package]
+name = "account"
+version.workspace = true
+edition = "2021"
+publish = false
+
+[package.metadata.dist]
+dist = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+api = { path = "../api" }
+base64 = "0.22"
+futures = "0.3"
+httpdate = "1"
+reqwest.workspace = true
+# PubMed efetch serves abstracts only as XML.
+roxmltree = "0.21"
+schemars.workspace = true
+semver = "1"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+store = { path = "../store" }
+system = { path = "../system" }
+tokio.workspace = true
+tokio-util = { version = "0.7", features = ["io"] }
+url = "2"
+urlencoding = "2"
+uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true

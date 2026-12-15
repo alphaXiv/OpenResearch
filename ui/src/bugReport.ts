@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 
-import type { LocalMachine, RuntimeInfo, UpdateStatus } from "./api";
+import type { RuntimeInfo } from "./api";
+import type { UpdateStatus, LocalHardware } from "./api.gen";
 
 export const bugReportsOffered = (runtime: RuntimeInfo, status: UpdateStatus | null | undefined) =>
   runtime.kind === "local" && (runtime.buildChannel === "development" || (status?.build.startsWith("canary-") ?? false));
@@ -42,7 +43,7 @@ export function bugReportUrl({ linear, version, screenshot, machine, checkout }:
   linear: boolean;
   version: string;
   screenshot: Screenshot;
-  machine: LocalMachine | Error;
+  machine: LocalHardware | Error;
   checkout: DevCheckout | Error | null;
 }): string {
   const paste = navigator.platform.startsWith("Mac") ? "Cmd+V" : "Ctrl+V";

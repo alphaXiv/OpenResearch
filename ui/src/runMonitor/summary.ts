@@ -49,7 +49,7 @@ export function shortLabels(titles: string[]): { labels: string[]; groups: (numb
     const { start, end } = group.length > 1 ? cut(group) : { start: 0, end: 0 };
     for (const index of group) {
       const own = words[index];
-      const text = start + end === 0 || start + end >= own.length ? distinct[index] : distinct[index].slice(own[start].start, own[own.length - 1 - end].end).replace(DANGLING, "");
+      const text = group.length < distinct.length || start + end === 0 || start + end >= own.length ? distinct[index] : distinct[index].slice(own[start].start, own[own.length - 1 - end].end).replace(DANGLING, "");
       label.set(distinct[index], start + end === 0 ? { text: distinct[index], group: null } : { text: text || distinct[index], group: head });
     }
     if (group.length === distinct.length && start + end > 0) {
@@ -154,10 +154,7 @@ export function summarize(models: RunModel[], { labels, groups }: { labels: stri
   const floor = live.some((model) => model.etaFloor);
   const timed = live.flatMap((model) => model.leftMs !== null ? [model.leftMs] : []);
   const soonest = floor && timed.length !== live.length ? undefined : timed.sort((a, b) => a - b)[0];
-  const after = models.some((model) => !model.live);
-  const finish = floor
-    ? after ? m.run_summary_next_floor : m.run_summary_first_floor
-    : after ? m.run_summary_next_done : m.run_summary_first_done;
+  const finish = floor ? m.run_summary_next_floor : m.run_summary_next_done;
   const firstDone = soonest === undefined ? null : finish({ duration: `**${remainingText(soonest)}**` });
 
   const summary = parts ?? PROGRESS.flatMap(({ tone, words }) => {

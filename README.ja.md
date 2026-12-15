@@ -55,9 +55,7 @@ orx up
 
 `orx up` は `http://127.0.0.1:4791` のローカルダッシュボードを開きます。
 
-管理対象の Mac では、`install.sh` でインストールした CLI が未署名のため、デバイス管理ポリシーによってブロックされる場合があります。
-署名・公証済みのデスクトップアプリを使用してください。アプリの
-Settings → Updates → **Install the `orx` command** から、ターミナル用の `orx` もインストールできます。
+デスクトップアプリの Settings → Updates → **Install the `orx` command** から、ターミナル用の `orx` もインストールできます。
 
 </details>
 

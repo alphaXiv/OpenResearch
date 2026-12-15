@@ -1,0 +1,436 @@
+use super::*;
+
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct DataDirSettings {
+    current: String,
+    default_path: String,
+    is_default: bool,
+    source: system::data_dir::DataDirSource,
+}
+
+fn data_dir_json() -> DataDirSettings {
+    use system::data_dir::DataDirSource;
+    let current = system::data_dir::data_dir();
+    let default = system::data_dir::default_data_dir();
+    let source = system::data_dir::data_dir_source();
+    DataDirSettings {
+        current: current.to_string_lossy().into_owned(),
+        default_path: default.to_string_lossy().into_owned(),
+        is_default: matches!(source, DataDirSource::Xdg | DataDirSource::Default),
+        source,
+    }
+}
+
+pub(super) struct GetDataDir;
+
+impl command::Command for GetDataDir {
+    const NAME: &'static str = "settings.dataDir.get";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/settings/data-dir";
+    type Path = ();
+    type Input = ();
+    type Output = DataDirSettings;
+    type Error = ApiError;
+    type Cx = command::Cx;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        (): (),
+    ) -> std::result::Result<DataDirSettings, ApiError> {
+        tokio::task::spawn_blocking(data_dir_json)
+            .await
+            .map_err(|e| ApiError::from(anyhow!("data-dir task failed: {e}")))
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub(super) struct DataDirReq {
+    path: String,
+}
+
+fn ensure_not_env_forced() -> std::result::Result<(), ApiError> {
+    if system::data_dir::data_dir_source() == system::data_dir::DataDirSource::Env {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "The data directory is pinned by the ORX_DATA_DIR environment \
+             variable, which overrides this setting. Unset it to choose a path here."
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) struct ValidateDataDir;
+
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+pub(super) enum DataDirValidation {
+    Ready {
+        ok: bool,
+        tree_bytes: u64,
+        free_bytes: Option<u64>,
+        same_filesystem: bool,
+    },
+    Refused {
+        ok: bool,
+        error: String,
+    },
+}
+
+impl command::Command for ValidateDataDir {
+    const NAME: &'static str = "settings.dataDir.validate";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/settings/data-dir/validate";
+    type Path = ();
+    type Input = DataDirReq;
+    type Output = DataDirValidation;
+    type Error = ApiError;
+    type Cx = command::Cx;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        req: DataDirReq,
+    ) -> std::result::Result<DataDirValidation, ApiError> {
+        use crate::local::datadir::TargetIntent;
+        let path = req.path.trim().to_string();
+        if path.is_empty() {
+            return Err(bad_request("path is required"));
+        }
+        tokio::task::spawn_blocking(move || {
+            match crate::local::datadir::validate_target(
+                std::path::Path::new(&path),
+                TargetIntent::Move,
+            ) {
+                Ok(report) => DataDirValidation::Ready {
+                    ok: true,
+                    tree_bytes: report.tree_bytes,
+                    free_bytes: report.free_bytes,
+                    same_filesystem: report.same_filesystem,
+                },
+                Err(e) => DataDirValidation::Refused {
+                    ok: false,
+                    error: e.to_string(),
+                },
+            }
+        })
+        .await
+        .map_err(|e| ApiError::from(anyhow!("validate task failed: {e}")))
+    }
+}
+
+pub(super) struct SetDataDir;
+
+impl command::Command for SetDataDir {
+    const NAME: &'static str = "settings.dataDir.set";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/settings/data-dir";
+    type Path = ();
+    type Input = DataDirReq;
+    type Output = DataDirSettings;
+    type Error = ApiError;
+    type Cx = command::Cx;
+
+    async fn handle(
+        cx: command::Cx,
+        (): (),
+        req: DataDirReq,
+    ) -> std::result::Result<DataDirSettings, ApiError> {
+        let state = cx.state;
+        use crate::local::datadir::TargetIntent;
+        reject_if_moving(&state)?;
+        ensure_not_env_forced()?;
+        let path = req.path.trim().to_string();
+        if path.is_empty() {
+            return Err(bad_request("path is required"));
+        }
+        let validate_path = path.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::local::datadir::validate_target(
+                std::path::Path::new(&validate_path),
+                TargetIntent::Set,
+            )
+        })
+        .await
+        .map_err(|e| ApiError::from(anyhow!("validate task failed: {e}")))?
+        .map_err(bad_request)?;
+
+        let lock_path = std::path::PathBuf::from(&path);
+        let next_lock = tokio::task::spawn_blocking(move || DashboardLock::acquire(&lock_path))
+            .await
+            .map_err(|e| ApiError::from(anyhow!("dashboard lock task failed: {e}")))?
+            .map_err(|error| ApiError(StatusCode::CONFLICT, error.to_string()))?;
+
+        state.chat.shutdown_harnesses().await;
+        tokio::task::spawn_blocking(move || crate::config::set_settings_data_dir(Some(path)))
+            .await
+            .map_err(|e| ApiError::from(anyhow!("settings task failed: {e}")))??;
+        state.dashboard_locks.lock().unwrap().push(next_lock);
+        state.chat.shutdown_harnesses().await;
+        state.reopen.store(true, Ordering::SeqCst);
+        state.restart.notify_one();
+        Ok(data_dir_json())
+    }
+}
+
+pub(super) struct MoveDataDir;
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub(super) struct MoveStarted {
+    started: bool,
+}
+
+impl command::Command for MoveDataDir {
+    const NAME: &'static str = "settings.dataDir.move";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/settings/data-dir/move";
+    type Path = ();
+    type Input = DataDirReq;
+    type Output = MoveStarted;
+    type Error = ApiError;
+    type Cx = command::Cx;
+
+    fn status(_: &MoveStarted) -> StatusCode {
+        StatusCode::ACCEPTED
+    }
+
+    async fn handle(
+        cx: command::Cx,
+        (): (),
+        req: DataDirReq,
+    ) -> std::result::Result<MoveStarted, ApiError> {
+        move_data_dir(cx.state, req).await
+    }
+}
+
+async fn move_data_dir(
+    state: AppState,
+    req: DataDirReq,
+) -> std::result::Result<MoveStarted, ApiError> {
+    use crate::local::datadir::TargetIntent;
+    use std::sync::atomic::Ordering;
+
+    ensure_not_env_forced()?;
+    let path = req.path.trim().to_string();
+    if path.is_empty() {
+        return Err(bad_request("path is required"));
+    }
+
+    if state
+        .data_dir_move_in_progress
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "A data-directory move is already in progress.".into(),
+        ));
+    }
+
+    let release = |state: &AppState| {
+        state
+            .data_dir_move_in_progress
+            .store(false, Ordering::SeqCst);
+        state.harnesses.flush_disk_cache();
+    };
+
+    let data_dir_guard = state.data_dir_gate.clone().lock_owned().await;
+    let source_data_dir = system::data_dir::data_dir();
+    let move_token = uuid::Uuid::new_v4().to_string();
+    if let Err(error) = remote::ssh::service::shutdown_idle().await {
+        release(&state);
+        return Err(ApiError(StatusCode::CONFLICT, error.to_string()));
+    }
+    let (move_store, move_lock) = match Store::open().and_then(|store| {
+        let lock = system::data_dir::acquire_data_dir_move_lock()?;
+        Ok((store, lock))
+    }) {
+        Ok(claim) => claim,
+        Err(_) => {
+            release(&state);
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "Another dashboard is moving or cleaning up the data directory; retry shortly."
+                    .into(),
+            ));
+        }
+    };
+    let move_claimed = move_store
+        .claim_data_dir_move(&move_token, &state.chat.turns.held_turn_leases())
+        .unwrap_or(false);
+    if !move_claimed {
+        release(&state);
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            "Can't move while another dashboard has an active chat turn or storage move.".into(),
+        ));
+    }
+
+    let release_move_claim = |token: &str| {
+        if let Ok(store) = Store::open() {
+            let _ = store.release_data_dir_move(token);
+        }
+    };
+
+    let busy = state.chat.turns.busy_sessions().await;
+    let active_runs = tokio::task::spawn_blocking(active_run_count)
+        .await
+        .unwrap_or(0);
+    let active_operations = state.project_lifecycle.operation_count();
+    if !busy.is_empty() || active_runs > 0 || active_operations > 0 {
+        release_move_claim(&move_token);
+        release(&state);
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            format!(
+                "Can't move while work is in progress ({} active chat turn(s), \
+                 {active_runs} active run(s), {active_operations} project operation(s)). \
+                 Finish or stop them, then retry.",
+                busy.len()
+            ),
+        ));
+    }
+
+    let entries = match remote::keep::entries() {
+        Ok(entries) => entries,
+        Err(error) => {
+            release_move_claim(&move_token);
+            release(&state);
+            return Err(ApiError::from(error));
+        }
+    };
+    let terminals = entries
+        .into_iter()
+        .filter(|entry| {
+            use remote::keep::{Liveness, Owner, Record};
+            entry.liveness != Liveness::Dead
+                && matches!(
+                    entry.owner,
+                    Record::Known(Owner::Terminal { .. }) | Record::Unreadable
+                )
+        })
+        .count();
+    if terminals > 0 {
+        release_move_claim(&move_token);
+        release(&state);
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            format!(
+                "Can't move while project terminals are open ({terminals} open). \
+                 Close them, then retry."
+            ),
+        ));
+    }
+
+    let vpath = path.clone();
+    let validated = tokio::task::spawn_blocking(move || {
+        crate::local::datadir::validate_target(std::path::Path::new(&vpath), TargetIntent::Move)
+    })
+    .await;
+    match validated {
+        Ok(Ok(_)) => {}
+        Ok(Err(e)) => {
+            release_move_claim(&move_token);
+            release(&state);
+            return Err(bad_request(e));
+        }
+        Err(e) => {
+            release_move_claim(&move_token);
+            release(&state);
+            return Err(ApiError::from(anyhow!("validate task failed: {e}")));
+        }
+    }
+
+    let lock_target = std::path::PathBuf::from(&path);
+    let next_lock =
+        match tokio::task::spawn_blocking(move || DashboardLock::acquire(&lock_target)).await {
+            Ok(Ok(lock)) => lock,
+            Ok(Err(error)) => {
+                release_move_claim(&move_token);
+                release(&state);
+                return Err(ApiError(StatusCode::CONFLICT, error.to_string()));
+            }
+            Err(error) => {
+                release_move_claim(&move_token);
+                release(&state);
+                return Err(ApiError::from(anyhow!(
+                    "dashboard lock task failed: {error}"
+                )));
+            }
+        };
+
+    let chat = state.chat.clone();
+    let events = state.events.clone();
+    chat.shutdown_harnesses().await;
+    turns::adoption::stop_kept(
+        |owner| !matches!(owner, Some(remote::keep::Owner::Terminal { .. })),
+        "the data directory moved",
+    )
+    .await;
+
+    state.harnesses.wait_persist_idle();
+    let harnesses = state.harnesses.clone();
+    let flag = state.data_dir_move_in_progress.clone();
+    let dashboard_locks = state.dashboard_locks.clone();
+    let (restart, reopen) = (state.restart.clone(), state.reopen.clone());
+    let target = std::path::PathBuf::from(path);
+    tokio::spawn(async move {
+        let _data_dir_guard = data_dir_guard;
+        let _move_lock = move_lock;
+        use crate::local::datadir::MoveProgress;
+        let events_for_progress = events.clone();
+        let last = std::sync::Mutex::new(0i64);
+        let on_progress = move |p: MoveProgress| {
+            let now = system::now_ms();
+            let mut guard = last.lock().unwrap();
+            let is_edge = p.copied_bytes == 0 || p.copied_bytes >= p.total_bytes;
+            if is_edge || now - *guard >= 120 {
+                *guard = now;
+                events_for_progress.emit(UiEvent::DataDirMoveProgress(p));
+            }
+        };
+        let target_for_move = target.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            crate::local::datadir::move_data_dir(target_for_move, on_progress)
+        })
+        .await;
+
+        match result {
+            Ok(Ok(outcome)) => {
+                dashboard_locks.lock().unwrap().push(next_lock);
+                chat.shutdown_harnesses().await;
+                events.emit(UiEvent::DataDirMoveDone(outcome));
+                reopen.store(true, Ordering::SeqCst);
+            }
+            Ok(Err(e)) => events.emit(UiEvent::DataDirMoveError {
+                error: e.to_string(),
+            }),
+            Err(e) => events.emit(UiEvent::DataDirMoveError {
+                error: format!("move task panicked: {e}"),
+            }),
+        }
+        if source_data_dir.exists() {
+            if let Ok(store) = Store::open_at(source_data_dir) {
+                let _ = store.release_data_dir_move(&move_token);
+            }
+        }
+        if let Ok(store) = Store::open() {
+            let _ = store.release_data_dir_move(&move_token);
+        }
+        flag.store(false, Ordering::SeqCst);
+        harnesses.flush_disk_cache();
+        if reopen.load(Ordering::SeqCst) {
+            restart.notify_one();
+        }
+    });
+
+    Ok(MoveStarted { started: true })
+}
+
+fn active_run_count() -> usize {
+    Store::open()
+        .and_then(|s| s.count_active_runs())
+        .unwrap_or(0)
+}

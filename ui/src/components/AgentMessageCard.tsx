@@ -2,7 +2,8 @@ import { useContext, useState, type ComponentProps, type MouseEvent } from "reac
 import { ArrowUpRight, ChevronDown, CircleAlert, CircleCheck, CircleX, Compass, MessagesSquare } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 
-import { fmtDuration, modelLabel, tidyModelName, type ChatPart, type OrxSource, type SwarmPost } from "../api";
+import { fmtDuration, modelLabel, tidyModelName, type ChatPart, type SwarmPost } from "../api";
+import type { OrxSource } from "../api.gen";
 import { useWorkspace } from "../workspace";
 import { CITED_ID, firstLine } from "../agentMessages";
 import { autoDir } from "../i18n";

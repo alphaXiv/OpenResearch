@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
+import path from 'node:path'
 import ts from 'typescript'
 
 const MESSAGES = {
@@ -23,9 +24,12 @@ const onDescribe = (node: ts.PropertyAccessExpression) => {
   return (ts.isPropertyAccessExpression(object) && object.name.text === 'describe') || (ts.isIdentifier(object) && object.text === 'describe')
 }
 
-export function lint(file: string, source = readFileSync(file, 'utf8')) {
+const problems: string[] = []
+
+function lint(file: string) {
+  const source = readFileSync(file, 'utf8')
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true)
-  const problems: string[] = []
+
   const report = (node: ts.Node, message: keyof typeof MESSAGES) => {
     const { line, character } = tree.getLineAndCharacterOfPosition(node.getStart())
     problems.push(`${file}:${line + 1}:${character + 1} ${MESSAGES[message]}`)
@@ -73,5 +77,18 @@ export function lint(file: string, source = readFileSync(file, 'utf8')) {
     ts.forEachChild(node, visit)
   }
   visit(tree)
-  return problems
+}
+
+for (const dir of ['src', 'tests']) {
+  const root = path.join(import.meta.dirname, dir)
+  for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
+    if (entry.isDirectory() || !entry.name.endsWith('.ts')) continue
+    const file = path.join(entry.parentPath, entry.name)
+    lint(path.relative(process.cwd(), file))
+  }
+}
+
+if (problems.length) {
+  for (const problem of problems) console.error(problem)
+  process.exit(1)
 }

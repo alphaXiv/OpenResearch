@@ -1,7 +1,8 @@
 import { useId } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { NotebookPen } from "lucide-react";
-import type { ChatPart, PromptAnswer } from "../api";
+import type { ChatPart } from "../api";
+import type { RespondReq } from "../api.gen";
 import { m } from "../paraglide/messages.js";
 import { useWorkspace } from "../workspace";
 import { GitDiff } from "./GitDiff";
@@ -14,7 +15,7 @@ export function InstructionsProposalCard({
 }: {
   part: ChatPart;
   done: boolean;
-  respond: (answer: Omit<PromptAnswer, "promptId">) => Promise<unknown>;
+  respond: (answer: Omit<RespondReq, "promptId">) => Promise<unknown>;
 }) {
   const prompt = part.prompt!;
   const headingId = useId();
