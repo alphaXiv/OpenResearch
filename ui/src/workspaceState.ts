@@ -18,7 +18,6 @@ export interface TaskWorkspace {
   filesView: "files" | "changes";
   scope: "agent" | "project";
   panelMax: boolean;
-  treeViewport?: { x: number; y: number; zoom: number } | null;
   terminalId?: string;
 }
 
