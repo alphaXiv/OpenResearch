@@ -28,7 +28,7 @@ pub struct Wire {
     pub state: Mutex<State>,
     pub offset: std::sync::atomic::AtomicU64,
     pub owner: Mutex<Value>,
-    io: Arc<super::host::SessionIo>,
+    io: Arc<super::client::SessionIo>,
     pub(super) gate: Semaphore,
     waiting: std::sync::atomic::AtomicBool,
     pub durable: std::sync::atomic::AtomicBool,
@@ -60,7 +60,7 @@ impl Wire {
         self.waiting
             .store(true, std::sync::atomic::Ordering::SeqCst);
         if !self.durable.load(std::sync::atomic::Ordering::SeqCst)
-            || !self.io.emit(super::host::Event::Checkpoint)
+            || !self.io.emit(super::client::Event::Checkpoint)
         {
             self.advance();
         }
@@ -102,7 +102,7 @@ impl Wire {
 pub(super) fn connect(
     mut kept: Kept,
     owner: Value,
-    io: Arc<super::host::SessionIo>,
+    io: Arc<super::client::SessionIo>,
     resume_at: Option<u64>,
 ) -> Result<(Arc<Wire>, tokio::io::DuplexStream)> {
     let keeper = kept.handle();
@@ -449,7 +449,7 @@ async fn next_message(
         tail.push('\n');
         let mut start = tail
             .len()
-            .saturating_sub(super::host::MAX_OUTPUT_TAIL_BYTES);
+            .saturating_sub(super::launch::MAX_OUTPUT_TAIL_BYTES);
         while !tail.is_char_boundary(start) {
             start += 1;
         }
