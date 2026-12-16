@@ -143,7 +143,6 @@ pub struct EngineRunState {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum AfterQuit {
-    Reports,
     Continues,
     NeedsApp,
 }
@@ -245,8 +244,6 @@ impl Store {
             name: String,
             #[diesel(sql_type = Nullable<Text>)]
             backend: Option<String>,
-            #[diesel(sql_type = Bool)]
-            unreported: bool,
         }
 
         let agents = diesel::sql_query(
@@ -266,9 +263,7 @@ impl Store {
                     COALESCE(NULLIF(e.title, ''), e.slug, r.id) AS name,
                     COALESCE(json_extract(r.launch_spec, '$.kind'),
                              json_extract(r.backend_json, '$.handle.descriptor.kind'),
-                             json_extract(r.backend_json, '$.kind')) AS backend,
-                    EXISTS(SELECT 1 FROM run_notices n WHERE n.run_id = r.id
-                           AND n.delivered_at IS NULL AND n.retired_at IS NULL) AS unreported
+                             json_extract(r.backend_json, '$.kind')) AS backend
              FROM runs r
              LEFT JOIN local_experiments e ON e.id = r.experiment_id
              LEFT JOIN local_projects p ON p.id = r.project_id
@@ -282,7 +277,6 @@ impl Store {
             let phase =
                 Phase::parse(&status).ok_or_else(|| anyhow!("Unknown run status: {status}"))?;
             let after_quit = match (phase.is_terminal(), backend.as_deref()) {
-                (true, _) if row.unreported => AfterQuit::Reports,
                 (true, _) => continue,
                 (false, Some("local_job" | "tinker_job" | "vercel_job" | "openresearch_job")) => {
                     AfterQuit::NeedsApp

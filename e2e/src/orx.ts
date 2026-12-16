@@ -173,7 +173,7 @@ export async function startOrx({ agent, outside, claude, codex, cursor, env: ext
       await meanwhile?.()
       await start()
     },
-    addRemote(alias: string, { reports }: { reports?: string } = {}) {
+    addRemote(alias: string, { reports, protocol }: { reports?: string; protocol?: number } = {}) {
       const home = path.join(remotes, alias)
       const bin = path.join(home, '.cargo', 'bin')
       const orx = copyBuild(ORX, bin)
@@ -181,7 +181,8 @@ export async function startOrx({ agent, outside, claude, codex, cursor, env: ext
         const real = path.join(home, '.real', 'orx')
         mkdirSync(path.dirname(real), { recursive: true })
         renameSync(orx, real)
-        const answers = `[ "$*" = --version ] && echo 'orx ${reports}' && exit 0\n[ "$*" = '--no-telemetry version --build-id' ] && echo '${reports}' && exit 0\n`
+        const protocolAnswer = protocol === undefined ? '' : `[ "$*" = '--no-telemetry version --dashboard-protocol' ] && echo 'ORX_DASHBOARD_PROTOCOL=${protocol}' && exit 0\n`
+        const answers = `[ "$*" = --version ] && echo 'orx ${reports}' && exit 0\n[ "$*" = '--no-telemetry version --build-id' ] && echo '${reports}' && exit 0\n${protocolAnswer}`
         writeFileSync(orx, `#!/bin/sh\n${answers}exec '${real}' "$@"\n`, { mode: 0o755 })
       }
       return home

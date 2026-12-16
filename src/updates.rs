@@ -865,6 +865,7 @@ pub struct UpdateStatus {
     pub can_restart: bool,
     pub instance: &'static str,
     pub build: &'static str,
+    pub dashboard_protocol: u32,
 }
 
 fn restart_target<'a>(cache: &'a CheckCache, current: &Version) -> Option<(Version, &'a str)> {
@@ -923,6 +924,7 @@ pub fn status() -> UpdateStatus {
         can_restart: true,
         instance: instance_id(),
         build: current_build_id(),
+        dashboard_protocol: remote::gateway::DASHBOARD_PROTOCOL,
         installed_tag: restart_target
             .as_ref()
             .and_then(|(_, tag)| (!tag.is_empty()).then(|| tag.to_string())),

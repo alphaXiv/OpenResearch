@@ -1,4 +1,5 @@
 {
+  "protocol": 10,
   "commands": [
     {
       "name": "account.openresearch",
@@ -6441,7 +6442,6 @@
     "AfterQuit": {
       "type": "string",
       "enum": [
-        "reports",
         "continues",
         "needsApp"
       ]
@@ -13213,6 +13213,9 @@
         },
         "canStartNewHost": {
           "type": "boolean"
+        },
+        "canUpdate": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -13227,7 +13230,8 @@
         "repairCommand",
         "installPaths",
         "uiPreferences",
-        "canStartNewHost"
+        "canStartNewHost",
+        "canUpdate"
       ]
     },
     "Operation": {
@@ -15642,6 +15646,9 @@
         },
         "canStartNewHost": {
           "type": "boolean"
+        },
+        "canUpdate": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -15656,7 +15663,8 @@
         "repairCommand",
         "installPaths",
         "uiPreferences",
-        "canStartNewHost"
+        "canStartNewHost",
+        "canUpdate"
       ]
     },
     "RemoteSessionPath": {
@@ -21847,6 +21855,11 @@
         },
         "build": {
           "type": "string"
+        },
+        "dashboardProtocol": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
         }
       },
       "required": [
@@ -21863,7 +21876,8 @@
         "restartRequired",
         "canRestart",
         "instance",
-        "build"
+        "build",
+        "dashboardProtocol"
       ]
     },
     "UpdatedExperiment": {

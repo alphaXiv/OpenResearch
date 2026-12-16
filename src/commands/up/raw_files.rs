@@ -1,4 +1,5 @@
 use super::*;
+use crate::commands::file_serve::{self, Serve};
 
 pub(super) async fn overleaf_upload(
     Path(id): Path<String>,
@@ -43,6 +44,38 @@ pub(super) async fn project_raw_file(
     Query(q): Query<ProjectFileQuery>,
     method: Method,
     headers: HeaderMap,
+) -> std::result::Result<Response, ApiError> {
+    project_file(id, q, Serve::Raw, &method, &headers).await
+}
+
+pub(super) async fn project_view_file(
+    Path((id, root, path)): Path<(String, String, String)>,
+    method: Method,
+    headers: HeaderMap,
+) -> std::result::Result<Response, ApiError> {
+    if root == "artifacts" {
+        return artifact_file(id, path, Serve::Frame, &method, &headers).await;
+    }
+    let (session_id, r#ref) = match root.split_once(':') {
+        None if root == "checkout" => (None, None),
+        Some(("session", session_id)) => (Some(session_id.to_owned()), None),
+        Some(("ref", name)) => (None, Some(name.to_owned())),
+        _ => return Err(not_found("file root")),
+    };
+    let query = ProjectFileQuery {
+        path,
+        session_id,
+        r#ref,
+    };
+    project_file(id, query, Serve::Frame, &method, &headers).await
+}
+
+async fn project_file(
+    id: String,
+    q: ProjectFileQuery,
+    serve: Serve,
+    method: &Method,
+    headers: &HeaderMap,
 ) -> std::result::Result<Response, ApiError> {
     let source = tokio::task::spawn_blocking(move || {
         let (rel, rel_path) = validated_project_file_path(&q.path)?;
@@ -92,30 +125,16 @@ pub(super) async fn project_raw_file(
     .map_err(|e| ApiError::from(anyhow!("file task failed: {e}")))??;
 
     let (type_path, source) = source;
-    let presentation = projects::files::presentation_for_path(&type_path);
     match source {
-        RawProjectFileSource::Disk(file) => crate::commands::file_serve::disk_response(
-            &type_path,
-            file,
-            presentation,
-            &method,
-            &headers,
-            "no-cache",
-        )
-        .await
-        .map_err(ApiError::from),
+        RawProjectFileSource::Disk(file) => {
+            file_serve::disk_response(&type_path, file, serve, method, headers, "no-cache")
+                .await
+                .map_err(ApiError::from)
+        }
         RawProjectFileSource::Git { repo, spec, size } => {
-            crate::commands::file_serve::git_response(
-                &type_path,
-                repo,
-                spec,
-                size,
-                presentation,
-                &method,
-                &headers,
-            )
-            .await
-            .map_err(ApiError::from)
+            file_serve::git_response(&type_path, repo, spec, size, serve, method, headers)
+                .await
+                .map_err(ApiError::from)
         }
     }
 }
@@ -125,9 +144,26 @@ pub(super) async fn absolute_raw_file(
     method: Method,
     headers: HeaderMap,
 ) -> std::result::Result<Response, ApiError> {
+    absolute_file(q.path, Serve::Raw, &method, &headers).await
+}
+
+pub(super) async fn absolute_view_file(
+    Path(path): Path<String>,
+    method: Method,
+    headers: HeaderMap,
+) -> std::result::Result<Response, ApiError> {
+    absolute_file(path, Serve::Frame, &method, &headers).await
+}
+
+async fn absolute_file(
+    path: String,
+    serve: Serve,
+    method: &Method,
+    headers: &HeaderMap,
+) -> std::result::Result<Response, ApiError> {
     let (type_path, file) = tokio::task::spawn_blocking(
         move || -> std::result::Result<(String, std::fs::File), ApiError> {
-            let (_, abs) = validated_absolute_file_path(&q.path)?;
+            let (_, abs) = validated_absolute_file_path(&path)?;
             let full = system::paths::canonicalize(&abs).map_err(|e| {
                 if e.kind() == std::io::ErrorKind::NotFound {
                     not_found("file")
@@ -145,17 +181,9 @@ pub(super) async fn absolute_raw_file(
     )
     .await
     .map_err(|e| ApiError::from(anyhow!("file task failed: {e}")))??;
-    let presentation = projects::files::presentation_for_path(&type_path);
-    crate::commands::file_serve::disk_response(
-        &type_path,
-        file,
-        presentation,
-        &method,
-        &headers,
-        "no-cache",
-    )
-    .await
-    .map_err(ApiError::from)
+    file_serve::disk_response(&type_path, file, serve, method, headers, "no-cache")
+        .await
+        .map_err(ApiError::from)
 }
 
 pub(super) async fn serve_artifact(
@@ -164,10 +192,20 @@ pub(super) async fn serve_artifact(
     method: Method,
     headers: HeaderMap,
 ) -> std::result::Result<Response, ApiError> {
+    artifact_file(id, q.path, Serve::Raw, &method, &headers).await
+}
+
+async fn artifact_file(
+    id: String,
+    path: String,
+    serve: Serve,
+    method: &Method,
+    headers: &HeaderMap,
+) -> std::result::Result<Response, ApiError> {
     let (type_path, file) = tokio::task::spawn_blocking(move || {
         let store = Store::open()?;
         let project = ::runs::resolve::resolve_project(&store, &id)?;
-        let path = projects::files::file_path(&project, &q.path).map_err(|_| not_found("file"))?;
+        let path = projects::files::file_path(&project, &path).map_err(|_| not_found("file"))?;
         let file = std::fs::File::open(&path).map_err(|_| not_found("file"))?;
         let metadata = file
             .metadata()
@@ -179,15 +217,7 @@ pub(super) async fn serve_artifact(
     })
     .await
     .map_err(|e| ApiError::from(anyhow!("file task failed: {e}")))??;
-    let presentation = projects::files::presentation_for_path(&type_path);
-    crate::commands::file_serve::disk_response(
-        &type_path,
-        file,
-        presentation,
-        &method,
-        &headers,
-        "no-cache",
-    )
-    .await
-    .map_err(ApiError::from)
+    file_serve::disk_response(&type_path, file, serve, method, headers, "no-cache")
+        .await
+        .map_err(ApiError::from)
 }

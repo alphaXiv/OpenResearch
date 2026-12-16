@@ -1519,9 +1519,20 @@ impl ChatHost {
                 };
                 if let Some(stored) = store.get_chat_message(&turn.assistant_message_id)? {
                     let mut failed_assistant = stored_to_wire(&stored);
-                    failed_assistant
+                    let failure = failed_assistant
                         .parts
-                        .retain(|part| part.id != "turn-recovery" && part.id != "turn-retry");
+                        .iter()
+                        .find(|part| part.id == "turn-recovery")
+                        .and_then(|part| part.state.as_ref()?.error.clone());
+                    failed_assistant.parts.retain(|part| {
+                        let repeats_failure = failure.is_some()
+                            && matches!(part.tool.as_deref(), Some("error" | "api_error"))
+                            && part.state.as_ref().is_some_and(|state| {
+                                state.status == "error" && state.error == failure
+                            });
+                        !matches!(part.id.as_str(), "turn-recovery" | "turn-retry")
+                            && !repeats_failure
+                    });
                     let updated = StoredChatMessage {
                         id: failed_assistant.id.clone(),
                         session_id: session_id.to_string(),

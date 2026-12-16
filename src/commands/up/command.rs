@@ -942,6 +942,7 @@ fn schema() -> serde_json::Value {
     let mut definitions = generator.take_definitions(true);
     definitions.sort_keys();
     serde_json::json!({
+        "protocol": remote::gateway::DASHBOARD_PROTOCOL,
         "commands": commands,
         "errors": errors,
         "events": events,

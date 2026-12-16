@@ -190,7 +190,7 @@ export type SessionExperiment = Omit<SessionExperimentRow, "currentRun"> & {
   currentRun: (Omit<SessionCurrentRun, keyof RunProjections> & RunProjections) | null;
 };
 export type ChatActiveRun = Omit<GeneratedActiveRun, "run"> & { run: Run };
-export type ChatSession = SessionView & Partial<Omit<SidebarSession, keyof SessionView | "lastRun">> & { lastRun?: Run | null };
+export type ChatSession = SessionView & Partial<Omit<SidebarSession, keyof SessionView>>;
 export type SwarmDetail = Omit<GeneratedSwarmDetail, "shownRuns"> & { shownRuns: ChatShownRun[] };
 export type SidebarCard = Omit<GeneratedSidebarCard, "session"> & { session?: ChatSession | null };
 
@@ -1062,6 +1062,19 @@ export function createApi(
 
   const absoluteFileUrl = (path: string) =>
     url(`/api/files/abs/raw?path=${encodeURIComponent(path)}`);
+
+  const viewPath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
+
+  const projectFileViewUrl = (projectId: string, path: string, opts: CheckoutRef = {}) => {
+    const root = opts.ref ? `ref:${opts.ref}` : opts.sessionId ? `session:${opts.sessionId}` : "checkout";
+    return url(`/api/projects/${projectId}/view/${encodeURIComponent(root)}/${viewPath(path)}`);
+  };
+
+  const artifactViewUrl = (projectId: string, path: string) =>
+    url(`/api/projects/${projectId}/view/artifacts/${viewPath(path)}`);
+
+  const absoluteFileViewUrl = (path: string) =>
+    url(`/api/files/abs/view/${viewPath(path)}`);
 
   const overleafUploadUrl = (
     projectId: string,
@@ -2128,10 +2141,13 @@ export function createApi(
 
   return {
     projectFileUrl,
+    projectFileViewUrl,
     absoluteFileUrl,
+    absoluteFileViewUrl,
     overleafUploadUrl,
     trackioRunUrl,
     artifactUrl,
+    artifactViewUrl,
     runImageUrl,
     chatAttachmentUrl,
     uploadChatAttachment,
