@@ -41,7 +41,8 @@ test('an agent runs its baseline on this machine, the run shows in Experiments, 
   })
 
   await test.step('Experiments lists the baseline as done, with its log', async () => {
-    await page.getByRole('button', { name: 'Experiments' }).click()
+    await page.getByRole('button', { name: 'New tab' }).click()
+    await page.getByRole('menuitem', { name: 'Experiments' }).click()
     const baseline = page.getByRole('list', { name: 'Experiments' }).getByRole('listitem').filter({ hasText: 'Baseline' })
     await expect(baseline).toContainText('Done')
     await expect(baseline).toContainText('1 run')
@@ -121,7 +122,8 @@ test('Done offers to stop a chat’s experiment and its cancellation leaves the 
   await dialog.getByRole('button', { name: 'Stop and mark done' }).click()
   await expect(dialog).toBeHidden()
 
-  await page.getByRole('button', { name: 'Experiments' }).click()
+  await page.getByRole('button', { name: 'New tab' }).click()
+  await page.getByRole('menuitem', { name: 'Experiments' }).click()
   const baseline = page.getByRole('list', { name: 'Experiments' }).getByRole('listitem').filter({ hasText: 'Long baseline' })
   await expect(baseline).toContainText('Cancelled', { timeout: 30_000 })
   const saved = await page.request.get(`/api/chat/sessions?projectId=${project.id}`)

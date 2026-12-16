@@ -180,7 +180,8 @@ test('file citations in chat and experiment descriptions open existing artifacts
     await expect(menu).toBeHidden()
   })
   await test.step("an experiment's description opens the file it cites", async () => {
-    await page.getByRole('button', { name: 'Experiments' }).click()
+    await page.getByRole('button', { name: 'New tab' }).click()
+    await page.getByRole('menuitem', { name: 'Experiments' }).click()
     await page.getByRole('list', { name: 'Experiments' }).getByRole('listitem').filter({ hasText: 'Baseline' }).click()
     const description = page.locator('.md').filter({ hasText: 'Findings are in' })
     await description.getByRole('button', { name: /summary\.md/ }).click()
@@ -208,7 +209,7 @@ test('links in an HTML artifact open its files and outside pages', async ({ page
       `printf '%s' '${DOT_PNG}' | base64 -d > '${dir}/reports/dot.png'`,
       `{ printf '<p>start</p><!--'; head -c 17000000 /dev/zero | tr '\\0' x; printf '%s' '--><p>past 16 MB</p>'; } > '${dir}/reports/big.html'`,
     ].join(' && ') },
-    { say: 'Built <file path="reports/dash.html" /> and <file path="reports/big.html" />.\n\n![dashboard](artifacts/reports/dash.html)' },
+    { say: 'Built [dash.html](reports/dash.html) and [big.html](reports/big.html).\n\n![dashboard](artifacts/reports/dash.html)' },
   ])
   await project.open(page)
   await send(page, 'Build the dashboard.')

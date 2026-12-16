@@ -20,7 +20,7 @@ export type AddRemoteHostReq = { command: string; keepMatched: boolean };
 
 export type AddSshHostReq = { command: string };
 
-export type AfterQuit = "reports" | "continues" | "needsApp";
+export type AfterQuit = "continues" | "needsApp";
 
 export type AgentIcon = { color?: AgentIconColor } & { brand: true } | { color?: AgentIconColor } & { glyph: string } | { color?: AgentIconColor } & { emoji: string } | { color?: AgentIconColor } & { image: IconImage };
 

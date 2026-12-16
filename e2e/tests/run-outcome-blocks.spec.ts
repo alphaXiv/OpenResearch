@@ -105,7 +105,8 @@ test('an agent authors, checks and cites text, cells and bars outcome blocks', a
   }
 
   await page.setViewportSize({ width: 1440, height: 950 })
-  await page.getByRole('button', { name: 'Experiments', exact: true }).click()
+  await page.getByRole('button', { name: 'New tab' }).click()
+  await page.getByRole('menuitem', { name: 'Experiments' }).click()
   await page.getByRole('list', { name: 'Experiments' }).getByRole('button', { name: 'Benchmark results', exact: true }).click()
   const runPage = page.locator('section', { has: page.getByRole('heading', { name: 'Latest run', exact: true }) })
   for (const width of [1440, 420]) {

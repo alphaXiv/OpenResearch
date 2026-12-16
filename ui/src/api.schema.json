@@ -6441,7 +6441,6 @@
     "AfterQuit": {
       "type": "string",
       "enum": [
-        "reports",
         "continues",
         "needsApp"
       ]

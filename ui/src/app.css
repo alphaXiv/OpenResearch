@@ -468,32 +468,24 @@
 }
 
 /* Reserve room for the workspace toolbar. */
-.workspace-body > .chat-pane .chat-header {
-  padding-inline-end: 14.25rem;
+@media (min-width: 768px) {
+  .workspace-body:not(:has(> .right-pane)) > .chat-pane .chat-header {
+    padding-inline-end: 3.5rem;
+  }
 }
 
-.workspace-card-visible > .chat-pane {
-  padding-inline-end: 16rem;
-}
-
-.workspace-card-visible > .chat-pane .chat-header {
-  padding-inline-end: 1rem;
-}
-
-.workspace-card-visible .workspace-tools {
-  top: 0.75rem;
-}
-
-.win-titlebar .workspace-card-visible .workspace-tools {
-  top: 2.75rem;
-}
-
-.win-titlebar .app:not(:has(> :is(.titlebar-banner, [role="alert"]))) .workspace-body:not(.workspace-card-visible):is(:not(:has(> .right-pane)), .flex-col) > .workspace-tools {
+.win-titlebar .app:not(:has(> :is(.titlebar-banner, [role="alert"]))) .workspace-body:not(:has(> .right-pane)) > .workspace-tools {
   inset-inline-end: var(--spacing-win-controls);
 }
 
-.win-titlebar .app:not(:has(> :is(.titlebar-banner, [role="alert"]))) .workspace-body:not(.workspace-card-visible):is(:not(:has(> .right-pane)), .flex-col) > .chat-pane .chat-header {
-  padding-inline-end: calc(14.25rem + var(--spacing-win-controls));
+.win-titlebar .app:not(:has(> :is(.titlebar-banner, [role="alert"]))) :is(.workspace-body:not(:has(> .right-pane)), .workspace-body.flex-col) > .chat-pane .chat-header {
+  padding-inline-end: var(--spacing-win-controls);
+}
+
+@media (min-width: 768px) {
+  .win-titlebar .app:not(:has(> :is(.titlebar-banner, [role="alert"]))) .workspace-body:not(:has(> .right-pane)) > .chat-pane .chat-header {
+    padding-inline-end: calc(3.5rem + var(--spacing-win-controls));
+  }
 }
 
 .win-titlebar .app:not(:has(> :is(.titlebar-banner, [role="alert"]))) .settings-view-scroll:first-child {
