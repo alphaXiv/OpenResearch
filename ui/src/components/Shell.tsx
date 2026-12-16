@@ -514,7 +514,7 @@ function Sidebar({
     enabled: Boolean(openDestination?.projectId && railActiveId),
   }).data;
   const openSession = openSessions?.find((session) => session.id === railActiveId);
-  const otherProjectEntries = sidebarGrouping === "projects"
+  const otherProjectGroups = sidebarGrouping === "projects"
     ? sidebarMachines.flatMap((machine, index) => {
         const otherIndex = visibleOtherIndexes[index];
         if (!allOtherReachable[otherIndex]) return [];
@@ -524,11 +524,16 @@ function Sidebar({
           return Math.max(map.get(b.id) ?? 0, b.updatedAt) - Math.max(map.get(a.id) ?? 0, a.updatedAt);
         };
         const counts = new Map(activity.map((row) => [row.projectId, row.totalAgents]));
-        const unnamed = machine.projects.filter((project) => project.unnamed && counts.get(project.id)).sort(byOtherRecency).slice(0, unnamedLimit);
+        const openHere = openRoute.machine === machine.id ? openDestination?.projectId : undefined;
+        const unnamed = machine.projects.filter((project) => project.unnamed && (project.id === openHere || counts.get(project.id))).sort(byOtherRecency);
+        const shownUnnamed = unnamed.slice(0, chatLimits[`${machinePrefix(machine)}${UNNAMED_GROUP}`] ?? 6);
+        const open = unnamed.find((project) => project.id === openHere);
+        if (open && !shownUnnamed.includes(open)) shownUnnamed.push(open);
         const named = machine.projects.filter((project) => !project.unnamed).sort((a, b) => pinned(machine, b) - pinned(machine, a) || byOtherRecency(a, b));
-        return [...unnamed, ...named].map((project) => ({ machine, project }));
+        return [{ machine, unnamed, entries: [...shownUnnamed, ...named].map((project) => ({ machine, project })) }];
       })
     : [];
+  const otherProjectEntries = otherProjectGroups.flatMap((group) => group.entries);
   const ownProjectEntries = filteredProject
     ? [{ machine: null as SidebarMachine | null, project: filteredProject }]
     : sidebarGrouping === "projects" && ownMachineVisible
@@ -546,6 +551,7 @@ function Sidebar({
   };
 
   const showOn = (machine: string, href: string, replace = false) => {
+    onCloseMobile();
     machineSelection.open(machine, href, replace).catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"));
   };
   const openChat = (machine: SidebarMachine | null, projectId: string, sessionId: string | null) => {
@@ -656,7 +662,7 @@ function Sidebar({
     projectSessionsQueries[projectEntryIndex(project, machine)]?.data ?? EMPTY_SESSIONS;
   const sidebarListed = (session: ChatSession) => !session.sideParentSessionId && !session.delegate && !session.swarmId;
   const chatSwarm = ({ machine, session }: InboxChat) => swarmsBySession.get(`${machinePrefix(machine)}${session.id}`) ?? null;
-  const pushProjectRows = (entries: typeof queriedProjectEntries, showMoreUnnamed: boolean) => {
+  const pushProjectRows = (entries: typeof queriedProjectEntries, unnamed: readonly Project[], machine: SidebarMachine | null = null) => {
     const projectUnnamedEntries = entries.filter((entry) => entry.project.unnamed);
     const projectNamedEntries = entries.filter((entry) => !entry.project.unnamed);
     projectUnnamedEntries
@@ -664,7 +670,7 @@ function Sidebar({
       .filter(({ machine, session }) => sidebarListed(session) && (matchesFilter(sessionFilter, session.archived) || isOpen(machine, session.id)))
       .sort((a, b) => b.session.updatedAt - a.session.updatedAt)
       .forEach(({ machine, project, session }) => sidebarRows.push({ kind: "chat", machine, project, session }));
-    if (showMoreUnnamed && unnamedProjects.length > 6) sidebarRows.push({ kind: "more", project: unnamedProjects[0] });
+    if (unnamed.length > 6) sidebarRows.push({ kind: "more", machine, project: unnamed[0] });
     projectUnnamedEntries.forEach(({ machine, project }) => {
       const query = projectSessionsQueries[projectEntryIndex(project, machine)];
       if (query.error && !projectSessions(project, machine).length) {
@@ -692,12 +698,12 @@ function Sidebar({
   };
   if (sidebarGrouping === "projects") {
     if (!hasGroupedHosts) {
-      pushProjectRows(queriedProjectEntries, !filteredProject && ownMachineVisible);
+      pushProjectRows(queriedProjectEntries, !filteredProject && ownMachineVisible ? unnamedProjects : []);
     } else {
       if (ownMachineVisible) {
         const collapsed = collapsedProjects.includes("host:local");
         sidebarRows.push({ kind: "host", host: null, session: null, workspace, collapsed });
-        if (!collapsed) pushProjectRows(queriedProjectEntries.filter((entry) => entry.machine === null), true);
+        if (!collapsed) pushProjectRows(queriedProjectEntries.filter((entry) => entry.machine === null), unnamedProjects);
       }
       for (const host of groupedHosts) {
         const session = hostSession(host);
@@ -706,7 +712,8 @@ function Sidebar({
         sidebarRows.push({ kind: "host", host, session, workspace: machine?.workspace ?? null, collapsed });
         if (!session || !usable(session.status) || collapsed) continue;
         if (machine?.error) sidebarRows.push({ kind: "machine", machine, error: machine.error });
-        pushProjectRows(queriedProjectEntries.filter((entry) => entry.machine !== null && entry.machine.host === host), false);
+        const unnamed = otherProjectGroups.find((group) => group.machine === machine)?.unnamed ?? [];
+        pushProjectRows(queriedProjectEntries.filter((entry) => entry.machine !== null && entry.machine.host === host), unnamed, machine);
       }
     }
   }
@@ -1287,7 +1294,7 @@ function Sidebar({
             {sessionRow({ machine: rowMachine, project, session: s }, row.kind === "inbox" ? "inbox" : row.kind === "done" ? "done" : "list", row.kind === "inbox" ? row.run : null, row.kind === "inbox" && row.section === "inbox" && (!row.machine?.status || usable(row.machine.status)))}
           </div>
         ) : row.kind === "more" ? (() => {
-          const moreGroup = rowMachine || !project.unnamed ? groupKey(rowMachine, project) : UNNAMED_GROUP;
+          const moreGroup = groupKey(rowMachine, project);
           return (
             <Button variant="ghost" size="small" className="ms-5.5 font-normal text-subtext" aria-expanded={moreGroup in chatLimits} onClick={() => {
               setChatLimits((current) => {
