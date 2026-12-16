@@ -94,7 +94,7 @@ impl Agent for Antigravity {
         if prompt.kind != "plan" {
             return Ok(ResumeAction::Nothing);
         }
-        if !answer.approve && answer.note.as_deref().is_none_or(|s| s.trim().is_empty()) {
+        if crate::kit::plan_rejected_without_note(answer) {
             return Ok(ResumeAction::Nothing);
         }
         Ok(ResumeAction::SendMessage {

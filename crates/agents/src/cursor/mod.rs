@@ -62,24 +62,7 @@ impl Agent for Cursor {
         if prompt.kind != "plan" {
             return Ok(ResumeAction::Nothing);
         }
-        if !answer.approve && answer.note.as_deref().is_none_or(|s| s.trim().is_empty()) {
-            return Ok(ResumeAction::Nothing);
-        }
-        let note = answer.note.as_deref().filter(|s| !s.trim().is_empty());
-        let (text, plan_mode) = if answer.approve {
-            let mut text = "Implement the plan.".to_string();
-            if let Some(note) = note {
-                text.push_str(&format!("\n\nAdditional guidance: {note}"));
-            }
-            (text, false)
-        } else {
-            (crate::kit::synthesize_resume("plan", answer).0, true)
-        };
-        Ok(ResumeAction::SendMessage {
-            text,
-            mode: None,
-            plan_mode: Some(plan_mode),
-        })
+        Ok(crate::kit::plan_answer(answer))
     }
 
     async fn interrupt(

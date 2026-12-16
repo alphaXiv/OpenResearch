@@ -5,7 +5,10 @@ mod one_shot;
 mod playbook;
 mod turn;
 
-pub use cards::{should_synthesize_plan, synthesize_resume, SKIPPED_QUESTION_MESSAGE};
+pub use cards::{
+    plan_answer, plan_rejected_without_note, should_synthesize_plan, synthesize_resume,
+    SKIPPED_QUESTION_MESSAGE,
+};
 pub use env::{child_path, orx_bin_dir, prepare_env, xdg_config_home};
 pub(crate) use one_shot::one_shot_request_error;
 pub use one_shot::{

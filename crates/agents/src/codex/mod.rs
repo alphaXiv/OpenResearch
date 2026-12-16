@@ -13,9 +13,7 @@ use crate::api::{
     SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
 };
 use crate::detect::HarnessInfo;
-use crate::kit::{
-    synthesize_resume, Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult,
-};
+use crate::kit::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::native_store::{self, NativeStore};
 pub use account::{codex_luna, consume_reset, AccountError, ResetOutcome};
 use account::{detect, plugin_skills_dirs};
@@ -80,26 +78,7 @@ impl Agent for Codex {
         answer: &PromptAnswer,
     ) -> Result<ResumeAction> {
         match prompt.kind.as_str() {
-            "plan" => {
-                if !answer.approve && answer.note.as_deref().is_none_or(|s| s.trim().is_empty()) {
-                    return Ok(ResumeAction::Nothing);
-                }
-                let note = answer.note.as_deref().filter(|s| !s.trim().is_empty());
-                let (text, plan_mode) = if answer.approve {
-                    let mut text = "Implement the plan.".to_string();
-                    if let Some(note) = note {
-                        text.push_str(&format!("\n\nAdditional guidance: {note}"));
-                    }
-                    (text, false)
-                } else {
-                    (synthesize_resume("plan", answer).0, true)
-                };
-                Ok(ResumeAction::SendMessage {
-                    text,
-                    mode: None,
-                    plan_mode: Some(plan_mode),
-                })
-            }
+            "plan" => Ok(crate::kit::plan_answer(answer)),
             "question" if prompt.native_id.is_none() => {
                 if !answer.approve {
                     return Ok(ResumeAction::Handled { plan_mode: None });

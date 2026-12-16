@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use crate::api::{PermissionDecision, PromptAnswer, SessionRef, WirePrompt, WireQuestionOption};
 use crate::claude::spec::check_full_access;
-use crate::kit::{synthesize_resume, ResumeAction};
+use crate::kit::{plan_rejected_without_note, synthesize_resume, ResumeAction};
 use system::error::{anyhow, Result};
 
 pub(super) fn plan_prompt(name: &str, input: Option<&Value>) -> Option<WirePrompt> {
@@ -148,10 +148,7 @@ pub(in crate::claude) async fn answer(
     if prompt.kind == "permission" && !answer.approve {
         return Ok(ResumeAction::Nothing);
     }
-    if prompt.kind == "plan"
-        && !answer.approve
-        && answer.note.as_deref().is_none_or(|s| s.trim().is_empty())
-    {
+    if prompt.kind == "plan" && plan_rejected_without_note(answer) {
         return Ok(ResumeAction::Nothing);
     }
     let (text, mode) = synthesize_resume(&prompt.kind, answer);

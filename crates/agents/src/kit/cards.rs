@@ -1,3 +1,4 @@
+use super::turn::ResumeAction;
 use crate::api::PromptAnswer;
 use crate::options::PermissionMode;
 
@@ -39,6 +40,30 @@ pub fn synthesize_resume(kind: &str, req: &PromptAnswer) -> (String, Option<Perm
         }
         "question" if !req.approve => (SKIPPED_QUESTION_MESSAGE.to_string(), None),
         _ => (req.contextualized_answer(req.plain_answer_text()), None),
+    }
+}
+
+pub fn plan_rejected_without_note(answer: &PromptAnswer) -> bool {
+    !answer.approve && answer.note.as_deref().is_none_or(|s| s.trim().is_empty())
+}
+
+pub fn plan_answer(answer: &PromptAnswer) -> ResumeAction {
+    if plan_rejected_without_note(answer) {
+        return ResumeAction::Nothing;
+    }
+    let text = if answer.approve {
+        let mut text = "Implement the plan.".to_string();
+        if let Some(note) = answer.note.as_deref().filter(|s| !s.trim().is_empty()) {
+            text.push_str(&format!("\n\nAdditional guidance: {note}"));
+        }
+        text
+    } else {
+        synthesize_resume("plan", answer).0
+    };
+    ResumeAction::SendMessage {
+        text,
+        mode: None,
+        plan_mode: Some(!answer.approve),
     }
 }
 
