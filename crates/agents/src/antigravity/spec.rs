@@ -46,6 +46,8 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
     aliases: &["agy"],
     sign_in_hosts: &[],
     wait_limit_secs: Some(170),
+    failure_kind_prefix: None,
+    failure_kinds: &[],
 };
 
 pub fn agy_candidates() -> Vec<PathBuf> {

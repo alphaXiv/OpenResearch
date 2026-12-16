@@ -117,4 +117,26 @@ impl HarnessOptions {
         self.default_reasoning_level = Some(REASONING_DEFAULT_ID.to_string());
         self
     }
+
+    pub fn permission_mode(&self, id: &str) -> Option<PermissionMode> {
+        self.permission_modes
+            .iter()
+            .any(|choice| choice.id == id)
+            .then(|| PermissionMode::from_id(id))
+            .flatten()
+    }
+
+    pub fn effective_permission_id(&self, stored: Option<&str>) -> Option<String> {
+        if let Some(id) = stored.filter(|id| self.permission_modes.iter().any(|c| c.id == *id)) {
+            return Some(id.to_string());
+        }
+        self.default_permission_mode.clone()
+    }
+
+    pub fn permission_id_for_mode(&self, mode: PermissionMode) -> Option<String> {
+        self.permission_modes
+            .iter()
+            .find(|choice| PermissionMode::from_id(&choice.id) == Some(mode))
+            .map(|choice| choice.id.clone())
+    }
 }

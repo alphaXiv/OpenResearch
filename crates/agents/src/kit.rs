@@ -1,6 +1,7 @@
 mod cards;
 pub mod copies;
 mod env;
+pub mod failure;
 pub mod model_names;
 pub mod native_chats;
 mod one_shot;

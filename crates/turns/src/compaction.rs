@@ -442,10 +442,10 @@ impl Turns {
             project: Store::open()?
                 .get_local_project(&session.project_id)?
                 .ok_or_else(|| anyhow!("project is gone"))?,
-            permission_mode: session
-                .permission_mode
-                .as_deref()
-                .and_then(|mode| agents::permission_mode_for(&session.harness, mode)),
+            permission_mode: session.permission_mode.as_deref().and_then(|mode| {
+                agents::harness_options(&session.harness)
+                    .and_then(|options| options.permission_mode(mode))
+            }),
             plan_mode: session.plan_mode,
             service_tier: session.service_tier.clone(),
             reasoning_level: session.reasoning_level.clone(),

@@ -418,6 +418,8 @@ pub(super) fn agent_spec(launch: &Definition) -> AgentSpec {
         aliases: &[],
         sign_in_hosts: &[],
         wait_limit_secs: None,
+        failure_kind_prefix: None,
+        failure_kinds: &[],
     }
 }
 

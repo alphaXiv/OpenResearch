@@ -452,7 +452,9 @@ pub fn side_chat_session(
         model: parent.model.clone(),
         service_tier: parent.service_tier.clone(),
         permission_mode: parent.permission_mode.clone().filter(|mode| {
-            agents::permission_mode_for(&parent.harness, mode) != Some(agents::PermissionMode::Plan)
+            agents::harness_options(&parent.harness)
+                .and_then(|options| options.permission_mode(mode))
+                != Some(agents::PermissionMode::Plan)
         }),
         plan_mode: false,
         plan_reset_pending: false,

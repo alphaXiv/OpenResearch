@@ -1302,7 +1302,11 @@ async fn send(state: &Cx, caller: &StoredChatSession, args: &SendArgs) -> Result
         .await?;
     Ok(match sent {
         None => format!("Sent into chat `{}`'s running turn.", target.id),
-        Some(result) if result.queued && !agents::supports_steering(&target.harness) => {
+        Some(result)
+            if result.queued
+                && !agents::get(&target.harness)
+                    .is_some_and(|agent| agent.spec().caps.steering) =>
+        {
             format!(
                 "Queued for chat `{}`'s next turn: its agent takes no messages mid-turn.",
                 target.id

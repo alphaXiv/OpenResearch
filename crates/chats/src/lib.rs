@@ -264,7 +264,8 @@ pub fn session_json_with(
             .or(s.model.as_deref().filter(|m| agents::concrete_model(m)))
             .map(str::to_owned),
         service_tier: s.service_tier.clone(),
-        permission_mode: agents::effective_permission_id(&s.harness, s.permission_mode.as_deref()),
+        permission_mode: agents::harness_options(&s.harness)
+            .and_then(|options| options.effective_permission_id(s.permission_mode.as_deref())),
         plan_mode: s.plan_mode,
         reasoning_level: s.reasoning_level.clone(),
         archived: s.archived,
@@ -1431,7 +1432,8 @@ impl ChatHost {
     ) -> Result<()> {
         let plan_state = settings.plan_mode.map(|plan_mode| {
             let reset_pending = !plan_mode
-                && agents::resets_plan(&session.harness)
+                && agents::builtin(&session.harness)
+                    .is_some_and(|agent| agent.spec().caps.plan_reset)
                 && (session.plan_mode || session.plan_reset_pending);
             (plan_mode, reset_pending)
         });
@@ -1582,7 +1584,9 @@ impl ChatHost {
             ));
         }
 
-        let supports_command_plan = agents::supports_command_plan(&session.harness);
+        let supports_command_plan = agents::get(&session.harness).is_some_and(|agent| {
+            (agent.spec().options)().plan_activation == Some(agents::PlanActivation::Command)
+        });
         let anchor = turn
             .user_message_id
             .as_deref()
@@ -1624,12 +1628,18 @@ impl ChatHost {
         }
         explicit_overrides.apply_to(&mut settings);
         if let Some(mode) = settings.permission_mode.as_deref() {
-            if agents::permission_mode_for(&session.harness, mode).is_none() {
+            if agents::harness_options(&session.harness)
+                .and_then(|options| options.permission_mode(mode))
+                .is_none()
+            {
                 return Err(anyhow!("invalid permission mode for the selected agent"));
             }
         }
         if let Some(tier) = settings.service_tier.as_deref() {
-            if agents::service_tier_for(&session.harness, tier).is_none() {
+            if agents::builtin(&session.harness)
+                .and_then(|agent| agent.spec().caps.service_tier(tier))
+                .is_none()
+            {
                 return Err(anyhow!("invalid speed for the selected agent"));
             }
         }
@@ -1980,7 +1990,10 @@ impl ChatHost {
             .as_deref()
             .filter(|m| !m.is_empty())
         {
-            if agents::permission_mode_for(&session.harness, mode).is_none() {
+            if agents::harness_options(&session.harness)
+                .and_then(|options| options.permission_mode(mode))
+                .is_none()
+            {
                 return Err(anyhow!("invalid permission mode for the selected agent"));
             }
         }
@@ -1989,11 +2002,18 @@ impl ChatHost {
             .as_deref()
             .filter(|tier| !tier.is_empty())
         {
-            if agents::service_tier_for(&session.harness, tier).is_none() {
+            if agents::builtin(&session.harness)
+                .and_then(|agent| agent.spec().caps.service_tier(tier))
+                .is_none()
+            {
                 return Err(anyhow!("invalid speed for the selected agent"));
             }
         }
-        if overrides.plan_mode.is_some() && !agents::supports_command_plan(&session.harness) {
+        if overrides.plan_mode.is_some()
+            && !agents::get(&session.harness).is_some_and(|agent| {
+                (agent.spec().options)().plan_activation == Some(agents::PlanActivation::Command)
+            })
+        {
             return Err(anyhow!("this agent activates Plan through permissions"));
         }
         let mut lifted_pause = false;
@@ -2114,7 +2134,8 @@ impl ChatHost {
                             .get_chat_session(session_id)?
                             .ok_or_else(|| anyhow!("chat session not found"))?;
                         let reset_pending = !plan_mode
-                            && agents::resets_plan(&current.harness)
+                            && agents::builtin(&current.harness)
+                                .is_some_and(|agent| agent.spec().caps.plan_reset)
                             && (current.plan_mode || current.plan_reset_pending);
                         if current.plan_mode != plan_mode
                             || current.plan_reset_pending != reset_pending
@@ -2307,8 +2328,9 @@ impl ChatHost {
             session.permission_mode = Some(mode.clone());
             changes.insert(session_id.to_string(), (revision, mode));
         }
-        let effective_permission =
-            agents::effective_permission_id(&session.harness, session.permission_mode.as_deref());
+        let effective_permission = agents::harness_options(&session.harness).and_then(|options| {
+            options.effective_permission_id(session.permission_mode.as_deref())
+        });
         if session.permission_mode != effective_permission {
             if let Some(mode) = effective_permission.as_deref() {
                 store.set_chat_session_permission_mode(&session.id, mode)?;
@@ -2327,7 +2349,8 @@ impl ChatHost {
                 overrides.plan_revision,
             );
             let reset_pending = !plan_mode
-                && agents::resets_plan(&current.harness)
+                && agents::builtin(&current.harness)
+                    .is_some_and(|agent| agent.spec().caps.plan_reset)
                 && (current.plan_mode || current.plan_reset_pending);
             if current.plan_mode != plan_mode || current.plan_reset_pending != reset_pending {
                 store.set_chat_session_plan_state(&session.id, plan_mode, reset_pending)?;
@@ -2493,7 +2516,11 @@ impl ChatHost {
                 service_tier: session.service_tier.clone(),
                 permission_mode: session.permission_mode.clone(),
                 permission_revision: None,
-                plan_mode: agents::supports_command_plan(&session.harness)
+                plan_mode: agents::get(&session.harness)
+                    .is_some_and(|agent| {
+                        (agent.spec().options)().plan_activation
+                            == Some(agents::PlanActivation::Command)
+                    })
                     .then_some(session.plan_mode),
                 plan_revision: None,
                 reasoning_level: session.reasoning_level.clone(),
@@ -2723,7 +2750,10 @@ impl ChatHost {
             return Err(anyhow!("another approval must be answered before this one"));
         }
         if let Some(mode) = req.resume_mode.as_deref() {
-            if agents::permission_mode_for(&session.harness, mode).is_none() {
+            if agents::harness_options(&session.harness)
+                .and_then(|options| options.permission_mode(mode))
+                .is_none()
+            {
                 return Err(anyhow!("invalid resume mode for the selected agent"));
             }
         }
@@ -2760,8 +2790,10 @@ impl ChatHost {
                     model: None,
                     clear_model: false,
                     service_tier: None,
-                    permission_mode: mode
-                        .and_then(|mode| agents::permission_id_for_mode(&session.harness, mode)),
+                    permission_mode: mode.and_then(|mode| {
+                        agents::harness_options(&session.harness)
+                            .and_then(|options| options.permission_id_for_mode(mode))
+                    }),
                     permission_revision: None,
                     plan_mode,
                     plan_revision: None,
@@ -2816,7 +2848,7 @@ impl ChatHost {
                 self.turns.resolve_prompt_card(&req);
                 if prompt.native_id.is_some()
                     && req.from.is_some()
-                    && agents::supports_steering(&session.harness)
+                    && agents::get(&session.harness).is_some_and(|agent| agent.spec().caps.steering)
                 {
                     let (text, shown) = req.as_written(req.plain_answer_text());
                     self.steer_message(

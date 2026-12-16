@@ -551,6 +551,8 @@ pub struct AgentSpec {
     pub aliases: &'static [&'static str],
     pub sign_in_hosts: &'static [&'static str],
     pub wait_limit_secs: Option<u64>,
+    pub failure_kind_prefix: Option<&'static str>,
+    pub failure_kinds: &'static [(&'static str, FailureCause)],
 }
 
 impl AgentSpec {
@@ -568,6 +570,18 @@ impl AgentSpec {
 
 pub type CliCommand = (&'static str, &'static [&'static str]);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureCause {
+    SignIn,
+    UsageLimit,
+    Credits,
+    ModelUnavailable,
+    ContextFull,
+    Overloaded,
+    Network,
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AgentCaps {
     pub steering: bool,
@@ -584,6 +598,12 @@ pub struct AgentCaps {
     pub spells_variants: bool,
     pub context_suffix: bool,
     pub flagship: Option<crate::kit::selection::Family>,
+}
+
+impl AgentCaps {
+    pub fn service_tier<'a>(&self, id: &'a str) -> Option<&'a str> {
+        (self.service_tiers && matches!(id, "default" | "priority")).then_some(id)
+    }
 }
 
 #[derive(Debug, Clone)]

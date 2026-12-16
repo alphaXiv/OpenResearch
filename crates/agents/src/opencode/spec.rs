@@ -50,6 +50,8 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
     aliases: &[],
     sign_in_hosts: &[],
     wait_limit_secs: None,
+    failure_kind_prefix: None,
+    failure_kinds: &[],
 };
 
 pub(super) const SESSION_SKILLS_DIR: &str = ".opencode/skills";

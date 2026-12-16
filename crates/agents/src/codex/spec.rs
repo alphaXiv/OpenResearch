@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::api::{AgentCaps, AgentSpec};
+use crate::api::{AgentCaps, AgentSpec, FailureCause};
 use crate::detect::resolve_symlinks;
 use crate::kit::copies::ManagedCopy;
 use crate::native_store::{home_dir, user_env_path, NativeStore};
@@ -55,6 +55,8 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
     aliases: &[],
     sign_in_hosts: &["auth.openai.com"],
     wait_limit_secs: None,
+    failure_kind_prefix: Some("codex_"),
+    failure_kinds: &[("server_overloaded", FailureCause::Overloaded)],
 };
 
 pub(super) const CODEX_REASONING_LEVELS: [&str; 4] = ["low", "medium", "high", "xhigh"];

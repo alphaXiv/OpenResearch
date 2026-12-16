@@ -64,7 +64,7 @@ impl Turns {
         }
         let message_id = ctx.assistant.id.clone();
         let active_turn_id = turn_id.clone();
-        if agents::supports_steering(&ctx.harness) {
+        if agents::get(&ctx.harness).is_some_and(|agent| agent.spec().caps.steering) {
             let (tx, rx) = mpsc::unbounded_channel();
             let route = self.register_steering(&sid, tx, TurnSettings::of(&ctx));
             ctx.steering = Some(SteerReceiver {
