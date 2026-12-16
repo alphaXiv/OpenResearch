@@ -891,7 +891,8 @@ fn apply_base(state: &AppState, seq: u64, info: HarnessInfo) -> (bool, Option<Ha
     }
     inner.persist();
     inner.publish();
-    let base = (key.1.is_none() && matches!(id.as_str(), "claude-code" | "codex"))
+    let profiles = agents::builtin(&id).is_some_and(|agent| agent.spec().profile_prefix.is_some());
+    let base = (key.1.is_none() && profiles)
         .then(|| {
             inner
                 .entries

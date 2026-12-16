@@ -51,6 +51,8 @@ impl Acp {
                 forks_at_message: false,
                 fresh_branches: true,
                 service_tiers: false,
+                plan_reset: false,
+                spells_variants: false,
             },
             options: approval_options,
             session_skills_dir: SESSION_SKILLS_DIR,
@@ -60,6 +62,9 @@ impl Acp {
             plan_provider: None,
             profile_prefix: None,
             model_maker: None,
+            aliases: &[],
+            sign_in_hosts: &[],
+            wait_limit_secs: None,
         };
         Self { launch, spec }
     }

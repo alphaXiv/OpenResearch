@@ -24,6 +24,8 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         requires_model: false,
         fresh_branches: false,
         service_tiers: true,
+        plan_reset: true,
+        spells_variants: false,
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,
@@ -33,6 +35,9 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
     plan_provider: Some("ChatGPT"),
     profile_prefix: Some("codex"),
     model_maker: Some("openai"),
+    aliases: &[],
+    sign_in_hosts: &["auth.openai.com"],
+    wait_limit_secs: None,
 };
 
 pub(super) const CODEX_REASONING_LEVELS: [&str; 4] = ["low", "medium", "high", "xhigh"];

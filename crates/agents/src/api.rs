@@ -510,6 +510,9 @@ pub struct AgentSpec {
     pub plan_provider: Option<&'static str>,
     pub profile_prefix: Option<&'static str>,
     pub model_maker: Option<&'static str>,
+    pub aliases: &'static [&'static str],
+    pub sign_in_hosts: &'static [&'static str],
+    pub wait_limit_secs: Option<u64>,
 }
 
 pub type CliCommand = (&'static str, &'static [&'static str]);
@@ -525,6 +528,8 @@ pub struct AgentCaps {
     pub requires_model: bool,
     pub fresh_branches: bool,
     pub service_tiers: bool,
+    pub plan_reset: bool,
+    pub spells_variants: bool,
 }
 
 #[derive(Debug, Clone)]

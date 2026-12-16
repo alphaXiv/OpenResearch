@@ -22,8 +22,9 @@ use crate::native_store::{self, NativeStore};
 use crate::options::PermissionMode;
 pub use account::overlay_auth;
 pub use process::host::host;
+use spec::check_full_access;
 use spec::SPEC;
-pub use spec::{check_full_access, find_claude, full_access, profile_args, FullAccess};
+pub use spec::{find_claude, full_access, profile_args, FullAccess};
 use system::error::Result;
 pub use turn::cards::question_prompt;
 

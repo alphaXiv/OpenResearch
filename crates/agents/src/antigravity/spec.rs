@@ -24,6 +24,8 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         forks_at_message: false,
         fresh_branches: false,
         service_tiers: false,
+        plan_reset: false,
+        spells_variants: true,
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,
@@ -33,6 +35,9 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
     plan_provider: None,
     profile_prefix: None,
     model_maker: Some("google"),
+    aliases: &["agy"],
+    sign_in_hosts: &[],
+    wait_limit_secs: Some(170),
 };
 
 pub fn agy_candidates() -> Vec<PathBuf> {

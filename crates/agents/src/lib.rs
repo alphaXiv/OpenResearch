@@ -222,6 +222,10 @@ pub fn supports_steering(harness_id: &str) -> bool {
     get(harness_id).is_some_and(|agent| agent.spec().caps.steering)
 }
 
+pub fn resets_plan(harness_id: &str) -> bool {
+    builtin(harness_id).is_some_and(|agent| agent.spec().caps.plan_reset)
+}
+
 pub fn supports_command_plan(harness_id: &str) -> bool {
     get(harness_id).and_then(|agent| (agent.spec().options)().plan_activation)
         == Some(options::PlanActivation::Command)

@@ -1689,12 +1689,11 @@ impl Command for UpdateChatSession {
                 .get_chat_session(&id)?
                 .ok_or_else(|| not_found("chat session"))?
                 .harness;
-            if harness == "claude-code" {
-                agents::claude::check_full_access(agents::permission_mode_for(
-                    &harness,
-                    &permission_mode,
-                ))
-                .map_err(bad_request)?;
+            if let (Some(agent), Some(mode)) = (
+                agents::builtin(&harness),
+                agents::permission_mode_for(&harness, &permission_mode),
+            ) {
+                agent.check_mode(mode).map_err(bad_request)?;
             }
             state
                 .chat

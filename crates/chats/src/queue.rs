@@ -935,7 +935,7 @@ impl ChatHost {
                 if let Ok(store) = Store::open() {
                     if let Ok(Some(current)) = store.get_chat_session(session_id) {
                         let reset_pending = !plan_mode
-                            && current.harness == "codex"
+                            && agents::resets_plan(&current.harness)
                             && (current.plan_mode || current.plan_reset_pending);
                         if store
                             .set_chat_session_plan_state(session_id, plan_mode, reset_pending)

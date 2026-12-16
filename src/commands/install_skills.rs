@@ -135,11 +135,8 @@ async fn write_skill_set(
 }
 
 fn matches_agent(harness: &dyn Agent, name: &str) -> bool {
-    match &*harness.spec().id {
-        "claude-code" => name == "claude" || name == "claude-code",
-        "antigravity" => name == "antigravity" || name == "agy",
-        id => id == name,
-    }
+    let spec = harness.spec();
+    spec.id == name || spec.aliases.contains(&name)
 }
 
 fn tilde(path: &Path) -> String {

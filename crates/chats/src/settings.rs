@@ -39,7 +39,7 @@ impl ChatHost {
                 .get(session_id)
                 .map_or(1, |(revision, _)| revision + 1);
             let reset_pending = !plan_mode
-                && session.harness == "codex"
+                && agents::resets_plan(&session.harness)
                 && (session.plan_mode || session.plan_reset_pending);
             store.set_chat_session_plan_state(session_id, plan_mode, reset_pending)?;
             changes.insert(session_id.to_string(), (revision, plan_mode));

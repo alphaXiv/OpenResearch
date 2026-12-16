@@ -21,6 +21,8 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         fresh_branches: false,
         requires_model: false,
         service_tiers: false,
+        plan_reset: false,
+        spells_variants: true,
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,
@@ -30,6 +32,9 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
     plan_provider: None,
     profile_prefix: None,
     model_maker: None,
+    aliases: &[],
+    sign_in_hosts: &["cursor.com"],
+    wait_limit_secs: None,
 };
 
 pub(super) const SESSION_SKILLS_DIR: &str = ".cursor/skills";

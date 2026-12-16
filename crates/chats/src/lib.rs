@@ -1181,7 +1181,7 @@ impl ChatHost {
     ) -> Result<()> {
         let plan_state = settings.plan_mode.map(|plan_mode| {
             let reset_pending = !plan_mode
-                && session.harness == "codex"
+                && agents::resets_plan(&session.harness)
                 && (session.plan_mode || session.plan_reset_pending);
             (plan_mode, reset_pending)
         });
@@ -1796,7 +1796,7 @@ impl ChatHost {
                             .get_chat_session(session_id)?
                             .ok_or_else(|| anyhow!("chat session not found"))?;
                         let reset_pending = !plan_mode
-                            && current.harness == "codex"
+                            && agents::resets_plan(&current.harness)
                             && (current.plan_mode || current.plan_reset_pending);
                         if current.plan_mode != plan_mode
                             || current.plan_reset_pending != reset_pending
@@ -1999,7 +1999,7 @@ impl ChatHost {
                 overrides.plan_revision,
             );
             let reset_pending = !plan_mode
-                && current.harness == "codex"
+                && agents::resets_plan(&current.harness)
                 && (current.plan_mode || current.plan_reset_pending);
             if current.plan_mode != plan_mode || current.plan_reset_pending != reset_pending {
                 store.set_chat_session_plan_state(&session.id, plan_mode, reset_pending)?;

@@ -151,7 +151,7 @@ pub struct ModelName {
 }
 
 fn spells_variants(harness: &str) -> bool {
-    matches!(harness, "cursor" | "antigravity")
+    crate::builtin(harness).is_some_and(|agent| agent.spec().caps.spells_variants)
 }
 
 fn is_version(word: &str) -> bool {

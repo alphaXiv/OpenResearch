@@ -25,6 +25,8 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         fresh_branches: false,
         requires_model: false,
         service_tiers: false,
+        plan_reset: false,
+        spells_variants: false,
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,
@@ -34,6 +36,9 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
     plan_provider: Some("Claude"),
     profile_prefix: Some("claude"),
     model_maker: Some("anthropic"),
+    aliases: &["claude"],
+    sign_in_hosts: &["claude.ai", "claude.com", "anthropic.com"],
+    wait_limit_secs: None,
 };
 
 const CLAUDE_EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];

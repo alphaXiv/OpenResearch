@@ -1213,11 +1213,9 @@ pub const WAIT_DEFAULT_SECONDS: u64 = 600;
 /// The longest `wait` under `harness`. Antigravity ends every MCP call after three minutes and
 /// takes no longer timeout.
 pub fn longest_wait(harness: &str) -> u64 {
-    if harness == "antigravity" {
-        170
-    } else {
-        turns::env::WAIT_MAX_SECONDS
-    }
+    agents::builtin(harness)
+        .and_then(|agent| agent.spec().wait_limit_secs)
+        .unwrap_or(turns::env::WAIT_MAX_SECONDS)
 }
 
 fn read(caller: &StoredChatSession, args: &ReadArgs) -> Result<String> {
