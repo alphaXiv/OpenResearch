@@ -26,7 +26,7 @@ import {
 import { ToolActivityIcon } from "../../worklog/glyphs";
 import { baseName } from "../../worklog/steps";
 import { codeSummary, leadActivity, mixedSummary } from "../../worklog/summary";
-import { PaperShelf, pluralMessage, ReportCard, RunCard, type ShelfPaper } from "../ResearchCards";
+import { PaperShelf, pluralMessage, ReportCard, RunCard, RunCardStack, type ShelfPaper } from "../ResearchCards";
 import type { PaperMeta } from "../../researchActivity";
 import { Md } from "../Md";
 import { tabOpenGestureHandlers, type TabOpenIntent } from "../../tabPreview";
@@ -57,6 +57,7 @@ function emptyToolInput(input: unknown): boolean {
 }
 
 const TOOL_LABEL_DWELL_MS = 250;
+const RUN_STACK_MIN = 3;
 
 function useDwelledActivity(activity: ToolActivity | null, provisional: boolean): ToolActivity | null {
   const [shown, setShown] = useState<ToolActivity | null>(activity);
@@ -733,24 +734,51 @@ export function ResearchToolRun({ parts, pendingTail, discovered, ...props }: To
           for (const runId of runIds) cards.set(runId, [...(cards.get(runId) ?? []), part]);
           if (runIds.length === 0) rows.push(part);
         }
+        const runCards = [...cards].map(([runId, runParts]) => {
+          const part = runParts.at(-1)!;
+          const pending = part.id === pendingId && part.state?.status === "running";
+          const activity = pending ? activityInProgress(toolActivity(part)) : toolActivity(part);
+          const name = autoDir(props.runExperimentName?.(runId) || m.tree_experiment());
+          return {
+            runId,
+            name,
+            label: activity.runLabel?.(name) ?? activity.label,
+            pending,
+            partIds: runParts.map((runPart) => runPart.id),
+            read: runParts.every((runPart) => toolActivity(runPart).kind === "log"),
+          };
+        });
+        const reads = runCards.filter((card) => card.read);
+        const stacked = reads.length >= RUN_STACK_MIN ? reads : [];
         return (
           <Fragment key={`runs-${facetParts[0].id}`}>
             {rows.length > 0 && group(rows, {
               quiet: true,
               summary: rows.every((part) => toolActivity(part).kind === "log") ? m.activity_reviewed_run_logs() : m.activity_checked_experiments(),
             })}
-            {[...cards].map(([runId, runParts]) => {
-              const part = runParts.at(-1)!;
-              const pending = part.id === pendingId && part.state?.status === "running";
-              const activity = pending ? activityInProgress(toolActivity(part)) : toolActivity(part);
-              const name = props.runExperimentName?.(runId) || m.tree_experiment();
+            {runCards.map((card) => {
+              if (stacked.includes(card)) {
+                return card === stacked[0] && (
+                  <RunCardStack
+                    key={`stack-${facetParts[0].id}`}
+                    runs={stacked.map((read) => ({ ...read, label: read.name }))}
+                    label={m.activity_read_logs_of_experiments({ count: fmtNumber(stacked.length) })}
+                    pending={stacked.some((read) => read.pending)}
+                    expansionState={props.expansionState}
+                    expansionKey={`runs:${facetParts[0].id}`}
+                    revealNonce={props.revealNonce}
+                    revealPartId={props.revealPartId}
+                    onOpenRun={props.onOpenRun}
+                  />
+                );
+              }
               return (
                 <RunCard
-                  key={runId}
-                  runId={runId}
-                  label={activity.runLabel?.(autoDir(name)) ?? activity.label}
-                  pending={pending}
-                  partIds={runParts.map((runPart) => runPart.id)}
+                  key={card.runId}
+                  runId={card.runId}
+                  label={card.label}
+                  pending={card.pending}
+                  partIds={card.partIds}
                   onOpenRun={props.onOpenRun}
                 />
               );

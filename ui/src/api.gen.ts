@@ -828,6 +828,8 @@ export type SessionWorktree = WorktreeChanges | { exists: false };
 
 export type SessionsQuery = { projectId?: string | null; scope?: string | null; archived?: boolean | null; beforeUpdatedAt?: number | null; beforeId?: string | null };
 
+export type SetAgentProfileKeyReq = { apiKey: string };
+
 export type SetAutoUpdateReq = { enabled: boolean };
 
 export type SetComputeDefaultReq = { backend?: string | null; flavor?: string | null; projectId?: string | null };
@@ -1132,6 +1134,12 @@ export interface Commands {
   "agentProfiles.delete": {
     params: EntryPath;
     input: null;
+    output: OkReply;
+    error: ApiError;
+  };
+  "agentProfiles.setKey": {
+    params: EntryPath;
+    input: SetAgentProfileKeyReq;
     output: OkReply;
     error: ApiError;
   };
@@ -2865,6 +2873,7 @@ export const commands = {
   "agent.status": { method: "GET", path: "/api/agent/status" },
   "agentProfiles.create": { method: "POST", path: "/api/agent-profiles" },
   "agentProfiles.delete": { method: "DELETE", path: "/api/agent-profiles/{id}" },
+  "agentProfiles.setKey": { method: "PUT", path: "/api/agent-profiles/{id}/key" },
   "agents.edit": { method: "PATCH", path: "/api/agents/{key}" },
   "alphaxiv.folders": { method: "GET", path: "/api/alphaxiv/folders" },
   "alphaxiv.me": { method: "GET", path: "/api/alphaxiv/me" },
