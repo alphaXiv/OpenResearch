@@ -159,6 +159,28 @@ test('Stop ends a Claude turn and its process', async ({ page, agent, launchOrx 
   await expect.poll(() => alive(resident!.pid), { message: 'orx stops the Claude process' }).toBe(false)
 })
 
+test('Resume continues the stopped Claude turn when another agent is picked for the next message', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true, codex: true })
+  await openClaude(orx, page, 'claude-resume-picked')
+  agent.script('Train for ten epochs.', [{ say: 'Epoch 1 of 10. ' }, { hold: 'training' }, { say: 'Epoch 2 of 10.' }])
+  await send(page, 'Train for ten epochs.')
+  await agent.reached('training')
+  await expect(page.getByText('Epoch 1 of 10.')).toBeVisible()
+
+  await page.getByRole('button', { name: /Agent and model for this chat/ }).click()
+  await page.getByRole('textbox', { name: /Search models/i }).fill('GPT E2E')
+  await page.getByRole('textbox', { name: /Search models/i }).press('Enter')
+  await expect(page.getByRole('button', { name: /Agent and model for this chat: GPT E2E/ })).toBeVisible()
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  const resume = page.getByRole('button', { name: 'Resume', exact: true })
+
+  agent.script('The user paused this turn', [{ say: 'Resumed from epoch 2.' }])
+  await resume.click()
+  await expect(page.getByText('Resumed from epoch 2.')).toBeVisible()
+  await expect(resume).toBeHidden()
+  expect(residents(orx).at(-1)!.argv).not.toContain('gpt-e2e')
+})
+
 test('a Claude process that dies mid-turn leaves a failure, and Continue resumes its session', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ claude: true })
   await openClaude(orx, page, 'claude-crash')

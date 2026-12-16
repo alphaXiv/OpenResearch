@@ -241,10 +241,10 @@ pub fn session_json_with(
             .ok()
     });
     let paused = store.is_some_and(|store| {
-        store
+        let paused_at = store
             .chat_paused_at(&s.id)
-            .map_err(|error| eprintln!("orx up: pause of {}: {error}", s.id))
-            .is_ok_and(|paused_at| paused_at.is_some())
+            .map_err(|error| eprintln!("orx up: pause of {}: {error}", s.id));
+        !matches!(paused_at, Ok(None))
     });
     ChatSessionView {
         id: s.id.clone(),

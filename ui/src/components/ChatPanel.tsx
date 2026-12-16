@@ -2493,7 +2493,7 @@ export function ChatPanel({
     setSettingsError(null);
     setResumingSessionId(sessionId);
     try {
-      const turnOpts = composerSelection ? {
+      const turnOpts = composerSelection && !pendingAgent ? {
         model: composerSelection.model,
         serviceTier: composerSelection.serviceTier,
         permissionMode: composerSelection.permissionMode,
