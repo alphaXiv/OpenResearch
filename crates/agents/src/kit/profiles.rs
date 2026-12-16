@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -23,7 +23,18 @@ pub(crate) struct Profile {
     pub(crate) created_at: i64,
 }
 
-pub(crate) fn prefix_of(id: &str) -> Option<&str> {
+static OWNERS: OnceLock<Vec<(&'static str, &'static str)>> = OnceLock::new();
+
+pub(crate) fn install_owners(specs: impl IntoIterator<Item = &'static AgentSpec>) {
+    OWNERS.get_or_init(|| {
+        specs
+            .into_iter()
+            .filter_map(|spec| Some((spec.profile_prefix?, &*spec.id)))
+            .collect()
+    });
+}
+
+pub fn harness_of(id: &str) -> Option<&'static str> {
     let (prefix, suffix) = id.split_once('-')?;
     if suffix.len() != 10
         || !suffix
@@ -32,7 +43,11 @@ pub(crate) fn prefix_of(id: &str) -> Option<&str> {
     {
         return None;
     }
-    Some(prefix)
+    OWNERS
+        .get()
+        .expect("orx installs the agent profile prefixes before it starts")
+        .iter()
+        .find_map(|(owned, harness)| (*owned == prefix).then_some(*harness))
 }
 
 pub fn validate_icon(icon: &Value) -> Result<()> {
@@ -255,7 +270,7 @@ impl Edit {
     }
 }
 
-pub(crate) fn read(owned: impl Fn(&str, &str) -> bool) -> Result<BTreeMap<String, Profile>> {
+pub(crate) fn read() -> Result<BTreeMap<String, Profile>> {
     let path = system::data_dir::data_dir().join("agent-profiles.json");
     let profiles: BTreeMap<String, Profile> = match std::fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes)
@@ -267,7 +282,7 @@ pub(crate) fn read(owned: impl Fn(&str, &str) -> bool) -> Result<BTreeMap<String
         }
     };
     for (id, profile) in &profiles {
-        if !owned(id, &profile.harness) {
+        if harness_of(id) != Some(profile.harness.as_str()) {
             bail!("Agent profile has an incorrect id: {id}");
         }
         validate_identity(&profile.name, profile.icon.as_ref())?;
@@ -379,22 +394,11 @@ pub(crate) fn removed(name: &str) -> system::error::Error {
 }
 
 pub fn home(id: &str, spec: &AgentSpec) -> Result<PathBuf> {
-    home_checked(id, spec, |id, harness| {
-        prefix_of(id)
-            .is_some_and(|prefix| (spec.profile_prefix == Some(prefix)) == (harness == spec.id))
-    })
-}
-
-pub(crate) fn home_checked(
-    id: &str,
-    spec: &AgentSpec,
-    owned: impl Fn(&str, &str) -> bool,
-) -> Result<PathBuf> {
     let harness = &*spec.id;
-    if !owned(id, harness) {
+    if harness_of(id) != Some(harness) {
         return Err(removed(&spec.name));
     }
-    if read(owned)?
+    if read()?
         .get(id)
         .is_none_or(|profile| profile.harness != harness)
     {

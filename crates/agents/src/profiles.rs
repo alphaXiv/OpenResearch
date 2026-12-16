@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -6,24 +5,12 @@ use serde_json::Value;
 
 use crate::detect::{HarnessAuthState, HarnessInfo};
 use crate::kit::profiles::{
-    await_catalog, forget, invalid_home, label, labels, profile_base, removed, save, validate_name,
-    Profile, ProfileIdentity, WRITE_LOCK,
+    await_catalog, forget, invalid_home, label, labels, profile_base, read, removed, save,
+    validate_name, Profile, ProfileIdentity, WRITE_LOCK,
 };
-pub use crate::kit::profiles::{present, validate_icon, Edit, Icon};
-use crate::roster::{builtin, builtin_agents, get};
+pub use crate::kit::profiles::{harness_of, present, validate_icon, Edit, Icon};
+use crate::roster::{builtin, get};
 use system::error::{anyhow, bail, Context, Result};
-
-pub fn harness_of(id: &str) -> Option<&'static str> {
-    let prefix = crate::kit::profiles::prefix_of(id)?;
-    builtin_agents().into_iter().find_map(|agent| {
-        let spec = agent.spec();
-        (spec.profile_prefix == Some(prefix)).then_some(&*spec.id)
-    })
-}
-
-fn read() -> Result<BTreeMap<String, Profile>> {
-    crate::kit::profiles::read(|id, harness| harness_of(id) == Some(harness))
-}
 
 fn validate_logo(logo: &str) -> Result<()> {
     let valid = logo.len() <= 40
@@ -121,9 +108,7 @@ pub fn create(harness: &str, name: &str, icon: Option<Value>) -> Result<String> 
 
 pub fn home(id: &str, harness: &str) -> Result<PathBuf> {
     match builtin(harness).filter(|agent| agent.spec().profile_prefix.is_some()) {
-        Some(agent) => crate::kit::profiles::home_checked(id, agent.spec(), |id, harness| {
-            harness_of(id) == Some(harness)
-        }),
+        Some(agent) => crate::kit::profiles::home(id, agent.spec()),
         None => Err(removed("OpenAI Codex")),
     }
 }
