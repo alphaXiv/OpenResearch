@@ -2287,7 +2287,6 @@
   "close_pending_agents": "終了するとエージェントは停止します",
   "close_pending_needs_open": "完了するまで OpenResearch を開いておく必要がある実験",
   "close_pending_continues": "実行を続け、次回 OpenResearch を開いたときに報告する実験",
-  "close_pending_unsent": "結果がまだチャットに送られていない完了済みの実験",
   "close_pending_reason_local": "このコンピュータで実行中",
   "close_pending_reason_tinker": "このコンピュータで実行し、Tinker で学習中",
   "close_pending_reason_vercel": "OpenResearch がないと、サンドボックスは制限時間まで課金され、ログは失われます",

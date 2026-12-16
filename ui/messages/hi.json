@@ -2287,7 +2287,6 @@
   "close_pending_agents": "बाहर निकलने पर एजेंट रुक जाते हैं",
   "close_pending_needs_open": "ऐसे प्रयोग जिन्हें पूरे होने तक OpenResearch खुला चाहिए",
   "close_pending_continues": "ऐसे प्रयोग जो चलते रहते हैं और अगली बार OpenResearch खुलने पर नतीजे बताते हैं",
-  "close_pending_unsent": "पूरे हो चुके प्रयोग जिनके नतीजे अभी तक उनकी चैट में नहीं भेजे गए हैं",
   "close_pending_reason_local": "इस कंप्यूटर पर चल रहा है",
   "close_pending_reason_tinker": "इस कंप्यूटर पर चल रहा है और Tinker पर ट्रेन हो रहा है",
   "close_pending_reason_vercel": "OpenResearch के बिना, सैंडबॉक्स की बिलिंग उसकी समय-सीमा तक चलती है और लॉग खो जाता है",

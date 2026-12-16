@@ -204,7 +204,9 @@ impl Api {
     }
 
     pub(super) async fn busy(&self) -> Result<bool> {
-        Ok(!self.pending_work().await?.is_empty() || self.sse_clients() != 0)
+        Ok(!self.pending_work().await?.is_empty()
+            || self.runs.store().has_unsent_run_notices()?
+            || self.sse_clients() != 0)
     }
 
     pub fn sse_clients(&self) -> usize {

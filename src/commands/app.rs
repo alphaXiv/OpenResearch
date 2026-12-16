@@ -231,12 +231,6 @@ fn close_alert_description(work: &store::PendingWork) -> String {
             .map(|run| run.name.clone())
             .collect(),
     );
-    section(
-        "Finished experiments whose results haven't been sent to their chat yet:",
-        runs(AfterQuit::Reports)
-            .map(|run| run.name.clone())
-            .collect(),
-    );
     lines.join("\n").trim_start().to_string()
 }
 

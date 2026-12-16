@@ -2287,7 +2287,6 @@
   "close_pending_agents": "Агенты остановятся при выходе",
   "close_pending_needs_open": "Эксперименты, которым нужен открытый OpenResearch до завершения",
   "close_pending_continues": "Эксперименты, которые продолжат работать и отчитаются при следующем открытии OpenResearch",
-  "close_pending_unsent": "Завершённые эксперименты, результаты которых ещё не отправлены в их чат",
   "close_pending_reason_local": "Работает на этом компьютере",
   "close_pending_reason_tinker": "Работает на этом компьютере и обучается на Tinker",
   "close_pending_reason_vercel": "Без OpenResearch песочница оплачивается до истечения лимита времени, а журнал теряется",

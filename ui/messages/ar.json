@@ -2287,7 +2287,6 @@
   "close_pending_agents": "يتوقف الوكلاء عند الإنهاء",
   "close_pending_needs_open": "تجارب تحتاج إلى بقاء OpenResearch مفتوحًا حتى تنتهي",
   "close_pending_continues": "تجارب تستمر في العمل وتبلّغ عند فتح OpenResearch في المرة القادمة",
-  "close_pending_unsent": "تجارب منتهية لم تُرسَل نتائجها إلى محادثتها بعد",
   "close_pending_reason_local": "تعمل على هذا الحاسوب",
   "close_pending_reason_tinker": "تعمل على هذا الحاسوب وتتدرّب على Tinker",
   "close_pending_reason_vercel": "من دون OpenResearch، تستمر تكلفة البيئة المعزولة حتى انتهاء مهلتها ويُفقد السجل",

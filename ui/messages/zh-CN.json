@@ -2287,7 +2287,6 @@
   "close_pending_agents": "退出时智能体会停止",
   "close_pending_needs_open": "完成前需要 OpenResearch 保持打开的实验",
   "close_pending_continues": "会继续运行并在下次打开 OpenResearch 时报告的实验",
-  "close_pending_unsent": "已完成但结果尚未发送到其聊天的实验",
   "close_pending_reason_local": "在本机上运行",
   "close_pending_reason_tinker": "在本机上运行，并在 Tinker 上训练",
   "close_pending_reason_vercel": "没有 OpenResearch，沙盒会计费直到时间上限，日志也会丢失",

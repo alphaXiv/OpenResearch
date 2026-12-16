@@ -2287,7 +2287,6 @@
   "close_pending_agents": "Agent sẽ dừng khi bạn thoát",
   "close_pending_needs_open": "Các thí nghiệm cần OpenResearch mở cho đến khi hoàn tất",
   "close_pending_continues": "Các thí nghiệm tiếp tục chạy và báo cáo khi OpenResearch mở lần tiếp theo",
-  "close_pending_unsent": "Các thí nghiệm đã hoàn tất nhưng kết quả chưa được gửi tới cuộc trò chuyện tương ứng",
   "close_pending_reason_local": "Chạy trên máy tính này",
   "close_pending_reason_tinker": "Chạy trên máy tính này và huấn luyện trên Tinker",
   "close_pending_reason_vercel": "Nếu không có OpenResearch, sandbox sẽ tính phí cho đến khi hết thời hạn và nhật ký sẽ bị mất",
