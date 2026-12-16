@@ -10,7 +10,7 @@ import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { m } from "../paraglide/messages.js";
 import { IconButton, MENU_POPUP, MENU_SEPARATOR, MenuItem, Spinner, Tooltip } from "./ui";
 import { usePopover } from "./ModelPicker";
-import { formatForDisplay } from "@tanstack/react-hotkeys";
+import { formatForDisplay, useHotkey } from "@tanstack/react-hotkeys";
 import { appHotkeys } from "../hotkeys";
 
 type WorkspaceTool = { id: Extract<WorkspacePane, "search" | "files" | "artifacts" | "experiments" | "terminal" | "side_chat" | "compute">; label: string; Icon: LucideIcon; menuKey?: string; onClick: () => void; shortcut?: Parameters<typeof formatForDisplay>[0] | null; pressed?: boolean };
@@ -80,6 +80,20 @@ function WorkspaceAddMenu({ tools, sideChats, onSelectSideChat, compact = false 
   const { portalContainer } = useContext(WorkspaceDomContext);
   const [open, setOpen] = useState(false);
   const returnFocus = useRef(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  useHotkey(appHotkeys["tab.new"], (event) => {
+    if (!triggerRef.current?.offsetParent || triggerRef.current.closest('[aria-hidden="true"], [inert]')) return;
+    if (event.ctrlKey && !event.metaKey && event.target instanceof Element && event.target.closest(".xterm")) return;
+    event.preventDefault();
+    if (open) {
+      returnFocus.current = true;
+      setOpen(false);
+      return;
+    }
+    opener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+    setOpen(true);
+  }, { requireReset: true, capture: true, preventDefault: false, ignoreInputs: false });
   const item = <MenuItem className="data-highlighted:bg-surface" />;
   const runMenuKey = (event: React.KeyboardEvent) => {
     if (event.metaKey || event.ctrlKey || event.altKey || event.nativeEvent.isComposing) return;
@@ -93,15 +107,15 @@ function WorkspaceAddMenu({ tools, sideChats, onSelectSideChat, compact = false 
   };
   return (
     <DirectionProvider direction={typeof document !== "undefined" && document.documentElement.dir === "rtl" ? "rtl" : "ltr"}>
-      <Menu.Root open={open} onOpenChange={(next, { reason }) => { returnFocus.current = !next && reason === "escape-key"; setOpen(next); }} modal={false} loopFocus>
-        <Tooltip interactive content={label} disabled={open}>
-          <Menu.Trigger render={<IconButton active={open} size={compact ? "small" : "default"} className={compact ? "rounded-md" : undefined} />} aria-label={label} onKeyDownCapture={(event) => { if (open) runMenuKey(event); }}>
+      <Menu.Root open={open} onOpenChange={(next, { reason }) => { if (next) opener.current = null; returnFocus.current = !next && reason === "escape-key"; setOpen(next); }} modal={false} loopFocus>
+        <Tooltip interactive content={`${label} (${formatForDisplay(appHotkeys["tab.new"].hotkey ?? [])})`} disabled={open}>
+          <Menu.Trigger ref={triggerRef} aria-keyshortcuts="Meta+T Control+T" render={<IconButton active={open} size={compact ? "small" : "default"} className={compact ? "rounded-md" : undefined} />} aria-label={label} onKeyDownCapture={(event) => { if (open) runMenuKey(event); }}>
             <Plus size={14} aria-hidden="true" />
           </Menu.Trigger>
         </Tooltip>
         <Menu.Portal container={portalContainer}>
           <Menu.Positioner className="z-70" side="bottom" align="end" sideOffset={6} collisionPadding={8} positionMethod="fixed">
-            <Menu.Popup aria-label={label} finalFocus={() => returnFocus.current}
+            <Menu.Popup aria-label={label} finalFocus={() => returnFocus.current && (opener.current ?? true)}
               onKeyDownCapture={(event) => {
                 const owner = event.target instanceof Element ? event.target.closest("[role=menu]") : null;
                 if (!owner || owner === event.currentTarget) runMenuKey(event);
