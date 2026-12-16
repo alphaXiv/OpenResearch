@@ -54,7 +54,8 @@ test('file citations in chat and experiment descriptions open existing artifacts
     await expect(menu).toBeHidden()
   })
   await test.step("an experiment's description opens the file it cites", async () => {
-    await page.getByRole('button', { name: 'Experiments' }).click()
+    await page.getByRole('button', { name: 'New tab' }).click()
+    await page.getByRole('menuitem', { name: 'Experiments' }).click()
     await page.getByRole('list', { name: 'Experiments' }).getByRole('listitem').filter({ hasText: 'Baseline' }).click()
     const description = page.locator('.md').filter({ hasText: 'Findings are in' })
     await description.getByRole('button', { name: /summary\.md/ }).click()
