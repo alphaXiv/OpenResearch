@@ -42,7 +42,7 @@ impl store::Hooks for Orx {
         settle: Duration,
         budget: Duration,
     ) -> Result<bool> {
-        agents::native_store::sweep_isolated_sessions(agents, referenced, settle, budget)
+        agents::sweep_isolated_sessions(agents, referenced, settle, budget)
     }
 
     fn flag_wake(&self, run: &StoredRun, flag: &Value) -> String {

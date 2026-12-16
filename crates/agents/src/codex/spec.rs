@@ -8,7 +8,7 @@ use serde_json::Value;
 use crate::api::{AgentCaps, AgentSpec};
 use crate::detect::resolve_symlinks;
 use crate::kit::copies::ManagedCopy;
-use crate::native_store::{self, NativeStore};
+use crate::native_store::{home_dir, user_env_path, NativeStore};
 use crate::options::{HarnessOptions, OptionChoice, PlanActivation};
 use system::error::{anyhow, Result};
 use system::shell_env::installs;
@@ -186,7 +186,16 @@ pub fn find_codex_required() -> Result<PathBuf> {
 }
 
 pub(super) fn config_home() -> PathBuf {
-    native_store::codex_home(NativeStore::Legacy)
+    codex_home(NativeStore::Legacy)
+}
+
+pub fn codex_home(store: NativeStore) -> PathBuf {
+    match store {
+        NativeStore::Isolated => system::data_dir::data_dir().join("agents/codex"),
+        NativeStore::Legacy => system::config::test_contained(
+            user_env_path("CODEX_HOME").unwrap_or_else(|| home_dir().join(".codex")),
+        ),
+    }
 }
 
 pub(super) fn native_skill_roots() -> Vec<PathBuf> {

@@ -21,7 +21,7 @@ use crate::detect::{nonempty_str, read_json, HarnessAuthState, HarnessInfo, Mode
 use crate::kit::usage::{
     remaining_percent, PlanExtraUsage, PlanWindow, Read, Snapshot, Unanswered,
 };
-use crate::native_store::{self, NativeStore};
+use crate::native_store::NativeStore;
 
 pub(super) fn populate_account(
     info: &mut HarnessInfo,
@@ -398,8 +398,8 @@ pub(super) fn sign_in_sources(
     Ok(match profile {
         None => (
             vec![
-                native_store::claude_home(NativeStore::Legacy).join(".credentials.json"),
-                native_store::claude_config_file(),
+                super::spec::claude_home(NativeStore::Legacy).join(".credentials.json"),
+                super::spec::claude_config_file(),
             ],
             super::spec::CLAUDE_CREDENTIAL_VARS.map(String::from).into(),
         ),
@@ -574,7 +574,7 @@ pub fn overlay_auth(info: &mut HarnessInfo, snapshot: &AuthSnapshot) {
 }
 
 fn has_oauth_credentials() -> bool {
-    let path = native_store::claude_home(NativeStore::Legacy).join(".credentials.json");
+    let path = super::spec::claude_home(NativeStore::Legacy).join(".credentials.json");
     read_json(path).is_some_and(|creds| creds.get("claudeAiOauth").is_some())
 }
 
@@ -701,21 +701,21 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
                 populate_account(
                     &mut info,
                     &probe,
-                    native_store::claude_config_file(),
+                    super::spec::claude_config_file(),
                     (!cfg!(target_os = "macos")).then(|| {
-                        native_store::claude_home(NativeStore::Legacy).join(".credentials.json")
+                        super::spec::claude_home(NativeStore::Legacy).join(".credentials.json")
                     }),
                 );
             }
         } else if info.auth_state == HarnessAuthState::Unknown && !probe.token {
-            apply_local_identity(&mut info, native_store::claude_config_file(), None);
+            apply_local_identity(&mut info, super::spec::claude_config_file(), None);
         }
     }
 
     info.agent_ready = info.ready();
     if info.agent_ready {
         info.supports_steering = true;
-        let home = crate::native_store::claude_home(crate::native_store::NativeStore::Legacy);
+        let home = super::spec::claude_home(NativeStore::Legacy);
         apply_claude_models(&mut info, &home, spec_models.as_ref(), ultracode, snapshot);
     } else if info.install_broken {
         info.agent_note = Some(info.broken_note("Reinstall it"));

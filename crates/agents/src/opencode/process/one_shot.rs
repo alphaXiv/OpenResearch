@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use super::runtime::{prepare_database, resolve_binary, start_server, ResolvedBinary};
 use super::server::verify_generation_models;
 use crate::kit::{OneShot, OneShotReply};
-use crate::native_store::{self, NativeStore};
+use crate::native_store::NativeStore;
 use system::error::{anyhow, Result};
 
 pub(in crate::opencode) async fn one_shot(request: OneShot<'_>) -> Result<OneShotReply> {
@@ -39,7 +39,7 @@ async fn generate(
         .ok_or_else(|| anyhow!("OpenCode V2 needs a model in provider/model form."))?;
     let body = json!({"prompt":prompt,"model":{"providerID":provider,"id":id}});
     async move {
-        let db = native_store::prepare_opencode(NativeStore::Isolated)?;
+        let db = super::home::prepare_opencode(NativeStore::Isolated)?;
         let lease = prepare_database(&binary, &db).await?;
         let mut cmd = system::process::tokio_command(&binary.path);
         super::super::spec::local_models::prepare_generation_env(&mut cmd, Some(&model))?;

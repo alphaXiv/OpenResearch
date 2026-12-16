@@ -6,7 +6,7 @@ use crate::kit::native_chats::{
     content_text, is_temporary, iso_ms, without_injected_blocks, NativeChat, NativeChats,
     NativeMessage, NativeSource, LISTING_LIMIT,
 };
-use crate::native_store::{self, NativeStore};
+use crate::native_store::NativeStore;
 use system::error::{Context, Result};
 
 pub struct Chats;
@@ -17,7 +17,7 @@ impl NativeChats for Chats {
     }
 
     fn session(&self, native_id: &str) -> Result<Option<PathBuf>> {
-        Ok(native_store::codex_session(native_id)?.map(|s| s.path))
+        Ok(super::super::process::home::codex_session(native_id)?.map(|s| s.path))
     }
 
     fn message(&self, record: &Value) -> Option<NativeMessage> {
@@ -31,7 +31,7 @@ impl NativeChats for Chats {
         native_id: &str,
     ) -> Result<Option<String>> {
         let harness = "codex";
-        let Some(location) = native_store::codex_session(native_id)? else {
+        let Some(location) = super::super::process::home::codex_session(native_id)? else {
             return Ok(None);
         };
         let path = location.path;
@@ -94,7 +94,7 @@ fn codex_message(record: &Value) -> Option<NativeMessage> {
 }
 
 fn sources() -> Vec<NativeSource> {
-    let db = native_store::codex_home(NativeStore::Legacy).join("state_5.sqlite");
+    let db = super::super::spec::codex_home(NativeStore::Legacy).join("state_5.sqlite");
     codex_threads(&db)
         .unwrap_or_default()
         .into_iter()

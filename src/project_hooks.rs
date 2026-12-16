@@ -42,7 +42,8 @@ impl Hooks for Orx {
     }
 
     fn relocate_agent_sessions(&self, from: &Path, to: &Path) {
-        use agents::native_store::{opencode_db, opencode_relocation, NativeStore};
+        use agents::native_store::NativeStore;
+        use agents::opencode::{opencode_db, opencode_relocation};
         for database in [
             opencode_db(NativeStore::Isolated),
             opencode_db(NativeStore::Legacy),
@@ -53,7 +54,7 @@ impl Hooks for Orx {
                     .unwrap_or_else(|_| path.to_path_buf())
             })
             .and_then(|changes| {
-                changes.map_or(Ok(()), agents::native_store::OpenCodeRelocation::apply)
+                changes.map_or(Ok(()), agents::opencode::OpenCodeRelocation::apply)
             });
             if let Err(error) = relocated {
                 eprintln!(

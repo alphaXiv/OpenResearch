@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::{json, Value};
@@ -5,7 +6,7 @@ use serde_json::{json, Value};
 use crate::api::{AgentCaps, AgentSpec, OrxTools};
 use crate::detect::read_json;
 use crate::kit::copies::ManagedCopy;
-use crate::native_store::{self, NativeStore};
+use crate::native_store::{home_dir, user_env, user_env_path, NativeStore};
 use crate::options::{
     HarnessOptions, OptionChoice, PermissionMode, PlanActivation, REASONING_DEFAULT_ID,
 };
@@ -290,7 +291,31 @@ pub(super) fn options() -> HarnessOptions {
 }
 
 pub(super) fn config_home() -> PathBuf {
-    native_store::claude_home(NativeStore::Legacy)
+    claude_home(NativeStore::Legacy)
+}
+
+pub fn claude_home(store: NativeStore) -> PathBuf {
+    match store {
+        NativeStore::Isolated => system::data_dir::data_dir().join("agents/claude"),
+        NativeStore::Legacy => system::config::test_contained(
+            user_env_path("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home_dir().join(".claude")),
+        ),
+    }
+}
+
+pub fn claude_secure_storage_config_dir() -> OsString {
+    let namespace =
+        user_env("CLAUDE_SECURESTORAGE_CONFIG_DIR").or_else(|| user_env("CLAUDE_CONFIG_DIR"));
+    // Empty intentionally selects Claude's unsuffixed default Keychain namespace.
+    namespace.unwrap_or_default()
+}
+
+pub fn claude_config_file() -> PathBuf {
+    if user_env_path("CLAUDE_CONFIG_DIR").is_some() {
+        claude_home(NativeStore::Legacy).join(".claude.json")
+    } else {
+        home_dir().join(".claude.json")
+    }
 }
 
 pub(super) fn installed_plugin_skills_dirs(config_home: &Path) -> Vec<(String, PathBuf)> {

@@ -13,10 +13,11 @@ use crate::api::{
 };
 use crate::detect::HarnessInfo;
 use crate::kit::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
-use crate::native_store::{self, NativeStore};
+use crate::native_store::NativeStore;
 pub use account::CursorStatusError;
+pub(crate) use process::isolated_session_files;
 pub use spec::COPY;
-use spec::SPEC;
+use spec::{cursor_home, cursor_skills_dir, SPEC};
 use std::sync::Arc;
 use system::error::Result;
 
@@ -79,10 +80,10 @@ impl Agent for Cursor {
     async fn shutdown(&self) {}
 
     fn config_home(&self) -> Option<PathBuf> {
-        Some(native_store::cursor_home(NativeStore::Legacy))
+        Some(cursor_home(NativeStore::Legacy))
     }
 
     fn native_skill_roots(&self) -> Vec<PathBuf> {
-        vec![native_store::cursor_skills_dir()]
+        vec![cursor_skills_dir()]
     }
 }

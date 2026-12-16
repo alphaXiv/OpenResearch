@@ -8,7 +8,7 @@ use super::process::cursor_command;
 use super::spec::{bundled_launch, cursor_candidates, cursor_configured_model, find_cursor};
 use crate::detect::{api_key, nonempty_str, read_json, HarnessAuthState, HarnessInfo, ModelInfo};
 use crate::kit::prepare_env;
-use crate::native_store::{self, NativeStore};
+use crate::native_store::NativeStore;
 use crate::options::REASONING_DEFAULT_ID;
 use system::error::Result;
 
@@ -227,7 +227,7 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
         }
         let (models, default) = models.unwrap_or_default();
         info.configured_model =
-            read_json(native_store::cursor_home(NativeStore::Legacy).join("cli-config.json"))
+            read_json(super::spec::cursor_home(NativeStore::Legacy).join("cli-config.json"))
                 .as_ref()
                 .and_then(cursor_configured_model)
                 .or(default);
@@ -264,7 +264,7 @@ pub(super) fn apply_auth(info: &mut HarnessInfo, logged_in: Option<bool>) {
         info.auth_state = HarnessAuthState::NeedsLogin;
     }
 
-    let cfg = read_json(native_store::cursor_home(NativeStore::Legacy).join("cli-config.json"));
+    let cfg = read_json(super::spec::cursor_home(NativeStore::Legacy).join("cli-config.json"));
     info.account = cfg
         .as_ref()
         .and_then(|cfg| cfg.get("authInfo"))

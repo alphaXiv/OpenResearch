@@ -209,8 +209,8 @@ async fn opencode_release(
 }
 
 async fn claude_release(client: &reqwest::Client, platform: &str) -> Result<Release> {
-    let settings = crate::native_store::claude_home(crate::native_store::NativeStore::Legacy)
-        .join("settings.json");
+    let settings =
+        crate::claude::claude_home(crate::native_store::NativeStore::Legacy).join("settings.json");
     let stable = std::fs::read(settings)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())

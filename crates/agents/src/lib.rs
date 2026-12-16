@@ -44,11 +44,12 @@ pub use plan_gate::command_is_readonly;
 pub use plan_gate::decide as plan_gate_decide;
 pub use plan_gate::subcommand as plan_gate_subcommand;
 pub use roster::{
-    builtin, builtin_agents, catalog_harness_ids, detect_harness, detect_harness_snapshot,
-    detect_harnesses, detect_harnesses_each, detect_harnesses_snapshot, detect_one,
-    effective_permission_id, end_session, failure_cause, generate_name, get, install, one_shot,
-    permission_id_for_mode, permission_mode_for, registry, resets_plan, resolve, resolve_model,
-    service_tier_for, shutdown, sign_in_revision, supports_command_plan, supports_steering,
-    FailureCause, OneShots, StarterAgent, BUILTIN_HARNESSES, ONE_SHOTS,
+    builtin, builtin_agents, catalog_harness_ids, delete_isolated_sessions, detect_harness,
+    detect_harness_snapshot, detect_harnesses, detect_harnesses_each, detect_harnesses_snapshot,
+    detect_one, effective_permission_id, end_session, failure_cause, generate_name, get, install,
+    one_shot, permission_id_for_mode, permission_mode_for, registry, resets_plan, resolve,
+    resolve_model, service_tier_for, shutdown, sign_in_revision, supports_command_plan,
+    supports_steering, sweep_isolated_sessions, FailureCause, OneShots, StarterAgent,
+    BUILTIN_HARNESSES, ONE_SHOTS,
 };
 pub use system::settings::HarnessId;

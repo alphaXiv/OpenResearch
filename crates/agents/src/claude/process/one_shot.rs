@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 use crate::claude::spec::{find_claude, launch_settings, CLAUDE_ENTRYPOINT, SPEC};
 use crate::kit::{prepare_env, OneShot, OneShotQuality, OneShotReply, OneShotUsage};
-use crate::native_store::{self, NativeStore};
+use crate::native_store::NativeStore;
 use system::error::{anyhow, Result};
 
 pub(in crate::claude) async fn one_shot(request: OneShot<'_>, tools: bool) -> Result<OneShotReply> {
@@ -107,16 +107,16 @@ async fn claude_one_shot_output(
     } else {
         cmd.env(
             "CLAUDE_SECURESTORAGE_CONFIG_DIR",
-            native_store::claude_secure_storage_config_dir(),
+            super::super::spec::claude_secure_storage_config_dir(),
         );
         (
-            native_store::prepare_claude(NativeStore::Isolated)?,
+            super::home::prepare_claude(NativeStore::Isolated)?,
             "claude",
         )
     };
     cmd.env(
         "CLAUDE_CONFIG_DIR",
-        native_store::prepare_claude_one_shot(&home, name)?,
+        super::home::prepare_claude_one_shot(&home, name)?,
     );
     cmd.env("NO_COLOR", "1");
     let deadline = tokio::time::Instant::now() + request.timeout;

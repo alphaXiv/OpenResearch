@@ -8,7 +8,7 @@ use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 
-use crate::native_store::opencode_database::DatabaseLease;
+use super::super::spec::database::DatabaseLease;
 use crate::opencode::spec::{agent_log_path, not_found, opencode_candidates};
 use remote::keep::{self, KeptHandle};
 use system::error::{anyhow, Result};
@@ -542,7 +542,7 @@ async fn prepare_database_waiting(
             Ok(lease) => break lease,
             Err(error)
                 if error
-                    .downcast_ref::<crate::native_store::opencode_database::DatabaseBusy>()
+                    .downcast_ref::<super::super::spec::database::DatabaseBusy>()
                     .is_some()
                     && tokio::time::Instant::now() < deadline =>
             {
@@ -603,7 +603,8 @@ async fn prepare_database_waiting(
 }
 
 async fn copy_user_credentials(lease: &DatabaseLease) {
-    use crate::native_store::{opencode_database, opencode_db, NativeStore};
+    use super::super::spec::{database as opencode_database, opencode_db};
+    use crate::native_store::NativeStore;
     let user = match system::paths::canonicalize(opencode_db(NativeStore::Legacy)) {
         Ok(user) => user,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,

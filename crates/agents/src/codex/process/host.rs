@@ -16,7 +16,7 @@ use crate::codex::spec::{find_codex, find_codex_required, MIN_APP_SERVER_VERSION
 use crate::detect::{bin_version, parse_version};
 use crate::kit::SetupFailure;
 use crate::lifecycle::IdlePolicy;
-use crate::native_store::{self, NativeStore};
+use crate::native_store::NativeStore;
 use system::error::{anyhow, Result};
 
 pub(in crate::codex) async fn app_server_supported() -> bool {
@@ -886,7 +886,7 @@ async fn spawn_client(
     let mut cmd = system::process::tokio_command(&bin);
     cmd.arg("app-server");
     if let Some(override_arg) =
-        native_store::codex_sqlite_override(native_store, &codex_home, profile.is_some())
+        super::home::codex_sqlite_override(native_store, &codex_home, profile.is_some())
     {
         cmd.args(["-c", &override_arg]);
     }
@@ -1103,7 +1103,7 @@ impl CodexHost {
             let skills = crate::hooks::hooks().skills_fingerprint("codex");
             match preparing_profile {
                 Some(id) => super::home::prepare_profile(&id),
-                None => native_store::prepare_codex(native_store),
+                None => super::home::prepare_codex(native_store),
             }
             .map(|home| (home, skills))
         })

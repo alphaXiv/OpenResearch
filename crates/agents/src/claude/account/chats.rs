@@ -6,7 +6,7 @@ use crate::kit::native_chats::{
     content_text, is_temporary, iso_ms, modified_ms, pick_lines, probe_tail, read_window,
     without_injected_blocks, NativeChat, NativeChats, NativeMessage, NativeSource,
 };
-use crate::native_store::{self, NativeStore};
+use crate::native_store::NativeStore;
 use system::error::Result;
 
 const PROMPT_TITLE_CHARS: usize = 80;
@@ -19,7 +19,7 @@ impl NativeChats for Chats {
     }
 
     fn session(&self, native_id: &str) -> Result<Option<PathBuf>> {
-        Ok(native_store::claude_session(native_id)?.map(|s| s.path))
+        Ok(super::super::process::home::claude_session(native_id)?.map(|s| s.path))
     }
 
     fn message(&self, record: &Value) -> Option<NativeMessage> {
@@ -100,7 +100,7 @@ fn claude_message(record: &Value) -> Option<NativeMessage> {
 }
 
 fn sources() -> Vec<NativeSource> {
-    let projects = native_store::claude_home(NativeStore::Legacy).join("projects");
+    let projects = super::super::spec::claude_home(NativeStore::Legacy).join("projects");
     let Ok(entries) = std::fs::read_dir(&projects) else {
         return Vec::new();
     };

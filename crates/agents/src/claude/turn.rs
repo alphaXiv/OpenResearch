@@ -26,7 +26,7 @@ use crate::api::{
 use crate::detect::HarnessAuthState;
 use crate::kit::Turn;
 use crate::kit::{CompactOutcome, TurnFailure, TurnOutcome, TurnResult, Waited, ORX_MAX_ATTEMPTS};
-use crate::native_store::{self, NativeStore};
+use crate::native_store::NativeStore;
 use crate::options::PermissionMode;
 use events::apply_event;
 use state::TurnState;
@@ -477,7 +477,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     }
 
     let native_session = match ctx.native_session_id.clone() {
-        Some(id) => tokio::task::spawn_blocking(move || native_store::claude_session(&id))
+        Some(id) => tokio::task::spawn_blocking(move || super::process::home::claude_session(&id))
             .await
             .map_err(|error| anyhow!("Claude session lookup failed: {error}"))??,
         None => None,
@@ -641,7 +641,7 @@ pub(super) async fn compact(
     };
     let lookup_id = native_id.clone();
     let native_session =
-        tokio::task::spawn_blocking(move || native_store::claude_session(&lookup_id))
+        tokio::task::spawn_blocking(move || super::process::home::claude_session(&lookup_id))
             .await
             .map_err(|error| anyhow!("Claude session lookup failed: {error}"))??
             .ok_or_else(|| {

@@ -3,7 +3,6 @@ use std::collections::HashMap;
 use serde_json::Value;
 
 use crate::api::{SessionEvents, TokenCounts, UsageEvent};
-use crate::native_store;
 
 pub(in crate::codex) fn codex_native_usage(usage: &Value) -> TokenCounts {
     let field = |name| usage.get(name).and_then(Value::as_u64);
@@ -109,7 +108,7 @@ pub(super) fn unowned_usage(
 }
 
 pub fn running_turn_model(thread: &str) -> Option<(String, Option<String>)> {
-    let rollout = std::fs::read_to_string(native_store::codex_session(thread).ok()??.path).ok()?;
+    let rollout = std::fs::read_to_string(super::home::codex_session(thread).ok()??.path).ok()?;
     running_turn(&rollout)
 }
 
@@ -141,7 +140,7 @@ fn running_turn(rollout: &str) -> Option<(String, Option<String>)> {
 }
 
 fn rollout_turn_model(thread: &str, turn: &str) -> Option<String> {
-    let rollout = std::fs::read_to_string(native_store::codex_session(thread).ok()??.path).ok()?;
+    let rollout = std::fs::read_to_string(super::home::codex_session(thread).ok()??.path).ok()?;
     turn_context_model(&rollout, turn)
 }
 

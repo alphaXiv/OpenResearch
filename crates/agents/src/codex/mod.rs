@@ -16,6 +16,7 @@ use crate::detect::HarnessInfo;
 use crate::kit::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 pub use account::{codex_luna, consume_reset, AccountError, ResetOutcome};
 use account::{detect, plugin_skills_dirs};
+pub(crate) use process::home::{codex_spawned_threads, isolated_session_files};
 pub use process::host::host;
 pub use process::{reroute_key, running_turn_model};
 use spec::SPEC;

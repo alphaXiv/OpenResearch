@@ -135,7 +135,7 @@ fn table_has_session(connection: &Connection, table: &str, id: &str) -> Result<b
     )?)
 }
 
-pub(super) fn has_session(path: &Path, id: &str) -> Result<bool> {
+pub(in crate::opencode) fn has_session(path: &Path, id: &str) -> Result<bool> {
     let state = inspect(path)?;
     if state == DatabaseState::Empty {
         return Ok(false);
@@ -269,7 +269,7 @@ fn sidecar(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-pub(super) fn delete_sessions(
+pub(in crate::opencode) fn delete_sessions(
     paths: &[PathBuf],
     ids: &BTreeSet<String>,
     retained: &BTreeSet<String>,
@@ -366,7 +366,7 @@ fn delete_session_rows(
     Ok(())
 }
 
-pub(super) fn stale_root_sessions(
+pub(in crate::opencode) fn stale_root_sessions(
     path: &Path,
     settle: std::time::Duration,
 ) -> Result<BTreeSet<String>> {
@@ -390,7 +390,7 @@ pub(super) fn stale_root_sessions(
     Ok(ids)
 }
 
-pub(super) fn compact(path: &Path) -> Result<()> {
+pub(in crate::opencode) fn compact(path: &Path) -> Result<()> {
     if inspect(path)? == DatabaseState::Empty {
         return Ok(());
     }

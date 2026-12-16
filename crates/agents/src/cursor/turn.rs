@@ -16,7 +16,7 @@ use crate::kit::Turn;
 use crate::kit::PLAYBOOK_REL;
 use crate::kit::TURN_WATCHDOG;
 use crate::kit::{ResumeAction, TurnFailure, TurnOutcome, TurnResult};
-use crate::native_store::{self, NativeStore};
+use crate::native_store::NativeStore;
 use crate::options::PermissionMode;
 use cards::plan_card;
 use events::apply_event;
@@ -88,7 +88,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         let (repo, _playbook) = ctx.events.playbook_file(Some(SESSION_SKILLS_DIR)).await?;
 
         let native_session = match ctx.native_session_id.clone() {
-            Some(id) => tokio::task::spawn_blocking(move || native_store::cursor_session(&id))
+            Some(id) => tokio::task::spawn_blocking(move || super::process::cursor_session(&id))
                 .await
                 .map_err(|error| anyhow!("Cursor session lookup failed: {error}"))??,
             None => None,
@@ -98,7 +98,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
             .map(|session| session.store)
             .unwrap_or(NativeStore::Isolated);
         let cursor_home =
-            tokio::task::spawn_blocking(move || native_store::prepare_cursor(native_store))
+            tokio::task::spawn_blocking(move || super::process::prepare_cursor(native_store))
                 .await
                 .map_err(|error| anyhow!("Cursor config preparation failed: {error}"))??;
 

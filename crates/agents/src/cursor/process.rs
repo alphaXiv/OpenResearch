@@ -1,14 +1,17 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
-use super::spec::{bundled_launch, find_cursor, SPEC};
+use super::spec::{bundled_launch, cursor_home, cursor_skills_dir, find_cursor, SPEC};
 
 use crate::kit::prepare_env;
 use crate::kit::{Adoption, OneShot, OneShotQuality, OneShotReply, TURN_WATCHDOG};
-use crate::native_store::{self, NativeStore};
+use crate::native_store::{
+    add_session_file, child_dirs, child_paths, file_name, prepare_links, same_home,
+    NativeSessionLocation, NativeStore, SessionFiles,
+};
 use system::error::{anyhow, Result};
 
 pub(super) fn cursor_command(bin: &Path) -> Command {
@@ -65,8 +68,7 @@ async fn cursor_one_shot(bin: &Path, request: OneShot<'_>) -> Result<String> {
         .current_dir(std::env::temp_dir());
     prepare_env(&mut cmd);
     let cursor_home =
-        tokio::task::spawn_blocking(|| native_store::prepare_cursor(NativeStore::Isolated))
-            .await??;
+        tokio::task::spawn_blocking(|| prepare_cursor(NativeStore::Isolated)).await??;
     cmd.env("CURSOR_CONFIG_DIR", &cursor_home);
     cmd.env("CURSOR_DATA_DIR", &cursor_home);
     cmd.env("NO_COLOR", "1");
@@ -116,4 +118,96 @@ pub(super) fn cursor_cli_error(stderr: &str) -> Option<String> {
         .filter(|text| !text.is_empty())
         .unwrap_or(line);
     Some(detail.to_string())
+}
+
+pub fn cursor_session(native_id: &str) -> Result<Option<NativeSessionLocation>> {
+    let isolated = cursor_home(NativeStore::Isolated);
+    for (store, root) in [
+        (NativeStore::Isolated, isolated.clone()),
+        (NativeStore::Legacy, cursor_home(NativeStore::Legacy)),
+    ] {
+        if store == NativeStore::Legacy && root == isolated {
+            continue;
+        }
+        let path = match cursor_session_path(&root, native_id) {
+            Ok(path) => path,
+            Err(_) if store == NativeStore::Legacy => continue,
+            Err(error) => return Err(error),
+        };
+        if let Some(path) = path {
+            return Ok(Some(NativeSessionLocation { store, path }));
+        }
+    }
+    Ok(None)
+}
+
+fn cursor_session_path(root: &Path, native_id: &str) -> Result<Option<PathBuf>> {
+    for tree in ["chats", "acp-sessions"] {
+        if let Some(path) = named_dir_session(&root.join(tree), native_id, 3)? {
+            return Ok(Some(path));
+        }
+    }
+    Ok(None)
+}
+
+fn named_dir_session(root: &Path, native_id: &str, depth: usize) -> Result<Option<PathBuf>> {
+    if depth == 0 {
+        return Ok(None);
+    }
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    for entry in entries {
+        let entry = entry?;
+        let path = entry.path();
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        if path.file_name().and_then(|name| name.to_str()) == Some(native_id) {
+            return Ok(Some(path));
+        }
+        if let Some(path) = named_dir_session(&path, native_id, depth - 1)? {
+            return Ok(Some(path));
+        }
+    }
+    Ok(None)
+}
+
+pub fn prepare_cursor(store: NativeStore) -> Result<PathBuf> {
+    let root = cursor_home(store);
+    let legacy = cursor_home(NativeStore::Legacy);
+    if store == NativeStore::Legacy || root == legacy {
+        std::fs::create_dir_all(&root)?;
+        return Ok(root);
+    }
+    prepare_links(
+        &root,
+        &legacy,
+        &[
+            legacy.join("cli-config.json"),
+            cursor_skills_dir(),
+            legacy.join("skills-cursor"),
+            legacy.join("plugins"),
+        ],
+    )?;
+    Ok(root)
+}
+
+pub(crate) fn isolated_session_files(agents: &Path) -> Result<SessionFiles> {
+    let mut sessions = SessionFiles::new();
+    let cursor = agents.join("cursor");
+    if same_home(&cursor, &cursor_home(NativeStore::Legacy)) {
+        return Ok(sessions);
+    }
+    for workspace in child_dirs(&cursor.join("chats"))? {
+        for path in child_paths(&workspace)? {
+            add_session_file(&mut sessions, file_name(&path).as_deref(), path);
+        }
+    }
+    for path in child_paths(&cursor.join("acp-sessions"))? {
+        add_session_file(&mut sessions, file_name(&path).as_deref(), path);
+    }
+    Ok(sessions)
 }

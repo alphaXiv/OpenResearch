@@ -8,7 +8,7 @@ use tokio::process::Command;
 use crate::claude::spec::{find_claude, profile_args, CLAUDE_CREDENTIAL_VARS, MIN_CLAUDE_VERSION};
 use crate::detect::{bin_version, nonempty_str, parse_version, read_json, HarnessAuthState};
 use crate::kit::prepare_env;
-use crate::native_store::{self, NativeStore};
+use crate::native_store::NativeStore;
 
 pub(in crate::claude) const AUTH_STATUS_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -128,7 +128,7 @@ pub(in crate::claude) fn apply_env_credential_override(mut probe: AuthProbe) -> 
 }
 
 pub(in crate::claude) fn token_method() -> Option<&'static str> {
-    let home = native_store::claude_home(NativeStore::Legacy);
+    let home = super::super::spec::claude_home(NativeStore::Legacy);
     let settings = read_json(home.join("settings.json"));
     let set = |key: &str| {
         crate::detect::api_key(key).is_some()

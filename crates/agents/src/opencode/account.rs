@@ -16,7 +16,7 @@ use super::spec::{
 };
 use crate::api::DetectInput;
 use crate::detect::{BinProbe, HarnessAuthState, HarnessInfo, ModelInfo};
-use crate::native_store::{self, NativeStore};
+use crate::native_store::NativeStore;
 use system::error::{anyhow, Result};
 
 fn reconnect_command(path: &Path) -> String {
@@ -68,7 +68,7 @@ async fn detect(
     let refreshed = signin::refresh_alias_models(&binary).await;
     let records = super::spec::local_models::providers().unwrap_or_default();
     let catalog = tokio::spawn(async move {
-        let db = native_store::prepare_opencode(NativeStore::Isolated)?;
+        let db = super::process::prepare_opencode(NativeStore::Isolated)?;
         let _lease = prepare_database(&binary, &db).await?;
         let mut cmd = system::process::tokio_command(&binary.path);
         super::spec::local_models::prepare_env(&mut cmd, None)?;
@@ -183,7 +183,7 @@ async fn detect(
                     } else {
                         info.agent_note = Some(format!(
                             "Connect a provider for OpenResearch's OpenCode V2 database: `{}`",
-                            reconnect_command(&native_store::opencode_db(NativeStore::Isolated))
+                            reconnect_command(&super::spec::opencode_db(NativeStore::Isolated))
                         ));
                     }
                 }

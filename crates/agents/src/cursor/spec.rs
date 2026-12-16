@@ -5,6 +5,7 @@ use serde_json::Value;
 use crate::api::{AgentCaps, AgentSpec};
 use crate::detect::resolve_symlinks;
 use crate::kit::copies::ManagedCopy;
+use crate::native_store::{home_dir, user_env_path, NativeStore};
 use crate::options::{HarnessOptions, OptionChoice, PlanActivation};
 use system::shell_env::installs;
 
@@ -190,4 +191,28 @@ fn options() -> HarnessOptions {
         "auto",
         PlanActivation::Command,
     )
+}
+
+pub fn cursor_home(store: NativeStore) -> PathBuf {
+    match store {
+        NativeStore::Isolated => system::data_dir::data_dir().join("agents/cursor"),
+        NativeStore::Legacy => system::config::test_contained(
+            user_env_path("CURSOR_CONFIG_DIR")
+                .or_else(|| user_env_path("XDG_CONFIG_HOME").map(|root| root.join("cursor")))
+                .unwrap_or_else(|| home_dir().join(".cursor")),
+        ),
+    }
+}
+
+pub fn cursor_skills_dir() -> PathBuf {
+    system::config::test_contained(cursor_skills_dir_in(
+        &home_dir(),
+        user_env_path("CURSOR_CONFIG_DIR"),
+    ))
+}
+
+fn cursor_skills_dir_in(home: &Path, config: Option<PathBuf>) -> PathBuf {
+    config
+        .unwrap_or_else(|| home.join(".cursor"))
+        .join("skills")
 }

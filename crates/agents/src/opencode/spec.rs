@@ -1,3 +1,4 @@
+pub mod database;
 pub mod local_models;
 
 use std::borrow::Cow;
@@ -9,7 +10,7 @@ use serde_json::{json, Value};
 use crate::api::{AgentCaps, AgentSpec};
 use crate::detect::{read_json, FoundProvider};
 use crate::kit::copies::ManagedCopy;
-use crate::native_store::{self, NativeStore};
+use crate::native_store::{home_dir, user_env_path, NativeStore};
 use crate::options::{HarnessOptions, OptionChoice, PermissionMode, PlanActivation};
 use local_models::is_loopback_url;
 use system::error::{anyhow, Result};
@@ -81,6 +82,22 @@ pub(super) fn opencode_auto_approve(mode: Option<PermissionMode>) -> bool {
 
 pub(super) fn config_home() -> PathBuf {
     crate::kit::xdg_config_home().join("opencode")
+}
+
+pub fn opencode_db(store: NativeStore) -> PathBuf {
+    match store {
+        NativeStore::Isolated => system::data_dir::data_dir().join("agents/opencode/opencode.db"),
+        NativeStore::Legacy => {
+            let data = user_env_path("XDG_DATA_HOME")
+                .unwrap_or_else(|| home_dir().join(".local/share"))
+                .join("opencode");
+            system::config::test_contained(
+                data.join(
+                    user_env_path("OPENCODE_DB").unwrap_or_else(|| PathBuf::from("opencode.db")),
+                ),
+            )
+        }
+    }
 }
 
 pub(super) fn native_skill_root() -> PathBuf {
@@ -400,9 +417,9 @@ pub fn delete_found_provider(id: &str) -> Result<()> {
         })?;
     }
     if found.sources.iter().any(|source| source == "auth") {
-        native_store::opencode_database::sign_out_everywhere(
-            &native_store::opencode_db(NativeStore::Isolated),
-            &native_store::opencode_db(NativeStore::Legacy),
+        database::sign_out_everywhere(
+            &opencode_db(NativeStore::Isolated),
+            &opencode_db(NativeStore::Legacy),
             id,
         )?;
         if let Some(path) =
@@ -489,8 +506,8 @@ pub(super) fn snapshot_config() -> (Value, bool) {
 
 pub(super) fn opencode_providers() -> Vec<String> {
     let mut ids = auth_json_providers();
-    let db = native_store::opencode_db(NativeStore::Legacy);
-    match native_store::opencode_database::credential_integrations(&db) {
+    let db = opencode_db(NativeStore::Legacy);
+    match database::credential_integrations(&db) {
         Ok(found) => ids.extend(found),
         Err(error) => eprintln!(
             "orx up: could not read OpenCode's sign-ins in {}: {error:#}",

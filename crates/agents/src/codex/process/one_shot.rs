@@ -6,7 +6,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 
 use crate::codex::spec::{find_codex, SPEC};
 use crate::kit::{OneShot, OneShotQuality, OneShotReply, OneShotUsage};
-use crate::native_store::{self, NativeStore};
+use crate::native_store::NativeStore;
 use system::error::{anyhow, Result};
 
 pub(in crate::codex) async fn one_shot(request: OneShot<'_>, tools: bool) -> Result<OneShotReply> {
@@ -77,16 +77,16 @@ async fn codex_exec_one_shot(
     crate::kit::prepare_env(&mut cmd);
     let (home, name) = match request.profile {
         Some(id) => (super::home::prepare_profile(id)?, id),
-        None => (native_store::prepare_codex(NativeStore::Isolated)?, "codex"),
+        None => (super::home::prepare_codex(NativeStore::Isolated)?, "codex"),
     };
-    let sqlite = native_store::codex_home(NativeStore::Isolated);
+    let sqlite = super::super::spec::codex_home(NativeStore::Isolated);
     cmd.env(
         "CODEX_HOME",
-        native_store::prepare_codex_one_shot(&home, name)?,
+        super::home::prepare_codex_one_shot(&home, name)?,
     );
     cmd.args([
         "-c",
-        &format!("sqlite_home={}", native_store::toml_string(&sqlite)),
+        &format!("sqlite_home={}", super::home::toml_string(&sqlite)),
     ]);
     cmd.env("NO_COLOR", "1");
     let deadline = tokio::time::Instant::now() + request.timeout;

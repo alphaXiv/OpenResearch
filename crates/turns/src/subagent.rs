@@ -4,7 +4,6 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::Value;
 
 use agents::api::{WirePart, WireToolState};
-use agents::native_store;
 use store::StoredChatSession;
 use system::error::Result;
 
@@ -24,7 +23,7 @@ pub fn snapshot(session: &StoredChatSession, spawn: &WirePart) -> Result<Option<
     let Some(parent) = session.native_session_id.as_deref() else {
         return Ok(None);
     };
-    let Some(location) = native_store::opencode_session(&child)? else {
+    let Some(location) = agents::opencode::opencode_session(&child)? else {
         return Ok(Some(with_children(spawn, Vec::new(), true)));
     };
     let db = Connection::open_with_flags(location.path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;

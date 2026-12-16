@@ -147,7 +147,7 @@ struct References {
     projects: Vec<(String, String)>,
     worktrees: BTreeSet<(PathBuf, PathBuf, PathBuf)>,
     remotes: Vec<(PathBuf, String, String)>,
-    opencode: Vec<agents::native_store::OpenCodeRelocation>,
+    opencode: Vec<agents::opencode::OpenCodeRelocation>,
 }
 
 impl References {
@@ -261,18 +261,18 @@ fn scan(
             }
             repos.insert(new);
         }
-        let legacy = agents::native_store::opencode_db(agents::native_store::NativeStore::Legacy);
+        let legacy = agents::opencode::opencode_db(agents::native_store::NativeStore::Legacy);
         if legacy != native {
             let changes =
-                agents::native_store::opencode_relocation(&legacy, |path| mapped(path, mappings));
+                agents::opencode::opencode_relocation(&legacy, |path| mapped(path, mappings));
             if !matches!(changes, Ok(None)) {
                 let mut sessions = connection.prepare(
                     "SELECT native_session_id FROM chat_sessions WHERE harness = 'opencode' AND native_session_id IS NOT NULL",
                 )?;
                 for id in sessions.query_map([], |row| row.get::<_, String>(0))? {
                     let id = id?;
-                    if !agents::native_store::opencode_has_session(&native, &id)?
-                        && agents::native_store::opencode_has_session(&legacy, &id).unwrap_or(false)
+                    if !agents::opencode::opencode_has_session(&native, &id)?
+                        && agents::opencode::opencode_has_session(&legacy, &id).unwrap_or(false)
                     {
                         if let Some(changes) = changes? {
                             result.opencode.push(changes);
@@ -284,7 +284,7 @@ fn scan(
         }
     }
     if let Some(changes) =
-        agents::native_store::opencode_relocation(&native, |path| mapped(path, mappings))?
+        agents::opencode::opencode_relocation(&native, |path| mapped(path, mappings))?
     {
         result.opencode.push(changes);
     }

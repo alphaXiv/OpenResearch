@@ -18,7 +18,7 @@ use crate::detect::{
 use crate::kit::usage::{
     remaining_percent, PlanCredits, PlanResets, PlanWindow, Read, ResetCredit, Snapshot, Unanswered,
 };
-use crate::native_store::{self, NativeStore};
+use crate::native_store::NativeStore;
 use crate::options::OptionChoice;
 use system::error::{anyhow, Result};
 
@@ -475,7 +475,7 @@ pub(super) fn sign_in_sources(
     let home = profile
         .map(super::process::home::profile_home)
         .transpose()?
-        .unwrap_or_else(|| native_store::codex_home(NativeStore::Legacy));
+        .unwrap_or_else(|| super::spec::codex_home(NativeStore::Legacy));
     let config = home.join("config.toml");
     let mut vars = vec!["OPENAI_API_KEY".to_string(), "CODEX_API_KEY".to_string()];
     vars.extend(super::spec::provider_env_key(&config));
@@ -584,7 +584,7 @@ pub(super) fn has_chatgpt_oauth(native_store: NativeStore, profile: Option<&str>
             Ok(home) => home,
             Err(_) => return false,
         },
-        None => native_store::codex_home(native_store),
+        None => super::spec::codex_home(native_store),
     };
     let Some(auth) = read_json(home.join("auth.json")) else {
         return false;
@@ -604,7 +604,7 @@ pub(super) fn has_chatgpt_oauth(native_store: NativeStore, profile: Option<&str>
 
 pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
     let mut info = HarnessInfo::new(&*SPEC.id, &*SPEC.name);
-    let home = native_store::codex_home(NativeStore::Legacy);
+    let home = super::spec::codex_home(NativeStore::Legacy);
     let config_path = home.join("config.toml");
     let (config_raw, config_unreadable) = match std::fs::read_to_string(&config_path) {
         Ok(raw) => {
@@ -706,7 +706,7 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
 pub(super) fn plugin_skills_dirs() -> Vec<(String, PathBuf)> {
     type Inventory = (std::time::Instant, PathBuf, Vec<(String, PathBuf)>);
     static CACHE: std::sync::Mutex<Option<Inventory>> = std::sync::Mutex::new(None);
-    let home = native_store::codex_home(NativeStore::Legacy);
+    let home = super::spec::codex_home(NativeStore::Legacy);
     let mut cache = CACHE
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);

@@ -1144,7 +1144,7 @@ async fn codex_native_session(
 ) -> Result<Option<native_store::NativeSessionLocation>> {
     let native_id = native_id.to_string();
     tokio::task::spawn_blocking(move || {
-        native_store::codex_session(&native_id).map(|session| {
+        super::process::home::codex_session(&native_id).map(|session| {
             session.filter(|location| !profile || location.store == NativeStore::Isolated)
         })
     })

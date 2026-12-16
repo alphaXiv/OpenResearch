@@ -55,7 +55,7 @@ One builder (`crates/chats/src/handoff.rs`) renders this handoff and also feeds 
 
 An agent runs in the chat's worktree. **orx never edits the user's agent configuration.** What it adds (hooks, an MCP server, sandbox roots) goes through the agent's command line or a settings file of orx's own. Two exceptions stand: starting OpenCode rewrites the `orx` skill shim in the user's OpenCode skills directory, and removing a provider found in OpenCode deletes it from the user's OpenCode, as the user asked. orx's worktree files are Git-excluded, and a project's tracked agent config wins over orx's.
 
-Homes (`crates/agents/src/native_store.rs`) let an agent behave as the user set it up while its sessions stay out of the user's own:
+Homes (each agent's `spec` and `process`, linked by `crates/agents/src/native_store.rs`) let an agent behave as the user set it up while its sessions stay out of the user's own:
 
 | Agent | orx's own | Reused from the user |
 | --- | --- | --- |

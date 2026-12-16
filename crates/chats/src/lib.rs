@@ -696,9 +696,7 @@ impl Drop for SessionDeletionLease {
 
 impl ChatHost {
     pub fn new(forward: impl Fn(ChatEvent) + Send + Sync + 'static) -> Arc<Self> {
-        agents::native_store::opencode_database::provide_chat_sessions(|| {
-            sink::native_sessions("opencode")
-        });
+        agents::opencode::provide_chat_sessions(|| sink::native_sessions("opencode"));
         let mut restored_queue: HashMap<String, VecDeque<QueuedMessage>> = HashMap::new();
         if let Ok(rows) = Store::open().and_then(|store| store.list_queued_chat_messages()) {
             for row in rows {
@@ -2651,13 +2649,10 @@ impl ChatHost {
 
     pub fn purge_native_history_blocking(store: &Store, session_ids: &[String]) -> Result<()> {
         let (ids, retained) = store.native_sessions_for_deletion(session_ids, &["opencode"])?;
-        agents::native_store::delete_opencode_sessions(&ids, &retained)?;
+        agents::opencode::delete_opencode_sessions(&ids, &retained)?;
         let harnesses = agents::builtin_agents().map(|agent| agent.spec().id.as_ref());
         let (ids, _) = store.native_sessions_for_deletion(session_ids, &harnesses)?;
-        agents::native_store::delete_isolated_sessions(
-            &ids,
-            &store.native_ids_outside(session_ids)?,
-        )
+        agents::delete_isolated_sessions(&ids, &store.native_ids_outside(session_ids)?)
     }
 }
 

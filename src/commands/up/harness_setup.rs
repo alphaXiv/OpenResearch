@@ -232,7 +232,7 @@ async fn run(
         let lease = if request.harness == "opencode" && matches!(request.action, Action::Login) {
             let prepared = async {
                 let binary = agents::opencode::resolve_binary().await?;
-                let db = agents::native_store::prepare_opencode(
+                let db = agents::opencode::prepare_opencode(
                     agents::native_store::NativeStore::Isolated,
                 )?;
                 agents::opencode::prepare_database(&binary, &db)

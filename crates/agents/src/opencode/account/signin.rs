@@ -8,8 +8,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot, watch};
 
+use super::super::spec::database::DatabaseLease;
 use super::super::spec::local_models;
-use crate::native_store::{self, opencode_database::DatabaseLease, NativeStore};
+use crate::native_store::NativeStore;
 use crate::opencode::process::{
     prepare_database, start_server, AgentEndpoint, ResolvedBinary, ServerChild,
 };
@@ -26,7 +27,7 @@ struct Server {
 
 impl Server {
     async fn start(binary: &ResolvedBinary, provider: Option<(&str, &str)>) -> Result<Self> {
-        let db = native_store::prepare_opencode(NativeStore::Isolated)?;
+        let db = super::super::process::prepare_opencode(NativeStore::Isolated)?;
         let lease = prepare_database(binary, &db).await?;
         let directory = db
             .parent()

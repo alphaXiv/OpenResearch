@@ -15,12 +15,15 @@ use crate::api::{
 use crate::detect::HarnessInfo;
 use crate::kit::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 pub use account::signin;
+pub(crate) use process::sweep_opencode;
 pub use process::{
-    free_port, host, prepare_database, resolve_binary, resolve_binary_at, user_binary, AgentHost,
-    AgentStatus, ResolvedBinary, IN_USE,
+    delete_opencode_sessions, free_port, host, opencode_has_session, opencode_relocation,
+    opencode_session, prepare_database, prepare_opencode, resolve_binary, resolve_binary_at,
+    user_binary, AgentHost, AgentStatus, OpenCodeRelocation, ResolvedBinary, IN_USE,
 };
+pub use spec::database::provide_chat_sessions;
 use spec::SPEC;
-pub use spec::{delete_found_provider, local_models, FoundProviderGone, COPY};
+pub use spec::{delete_found_provider, local_models, opencode_db, FoundProviderGone, COPY};
 use system::error::Result;
 pub use turn::to_wire_part;
 

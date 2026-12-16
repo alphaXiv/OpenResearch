@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::time::Duration;
 
 use futures::StreamExt;
@@ -6,6 +7,7 @@ use system::error::{anyhow, Result};
 
 use crate::detect::{HarnessAuthState, HarnessInfo};
 use crate::kit::OneShot;
+use crate::native_store::{newest_modified, remove_session_path, SessionFiles};
 use crate::options::{HarnessOptions, PermissionMode, PlanActivation};
 use crate::{acp, antigravity, api, claude, codex, cursor, detect, hooks, opencode, title};
 
@@ -438,4 +440,159 @@ impl StarterAgent {
             get(&self.harness).is_some_and(|agent| agent.spec().caps.one_shot_honours_model);
         honours.then_some(self.model.as_deref()).flatten()
     }
+}
+
+pub fn delete_isolated_sessions(
+    ids: &std::collections::BTreeSet<String>,
+    surviving: &std::collections::HashSet<String>,
+) -> Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    remove_isolated_sessions(&system::data_dir::data_dir().join("agents"), ids, surviving)
+}
+
+fn remove_isolated_sessions(
+    agents: &Path,
+    ids: &std::collections::BTreeSet<String>,
+    surviving: &std::collections::HashSet<String>,
+) -> Result<()> {
+    let mut deleting = ids
+        .iter()
+        .filter(|id| !surviving.contains(*id))
+        .cloned()
+        .collect::<std::collections::HashSet<_>>();
+    let codex = agents.join("codex");
+    if let (Ok(spawned), Ok(kept)) = (
+        codex::codex_spawned_threads(&codex, &deleting),
+        codex::codex_spawned_threads(&codex, surviving),
+    ) {
+        deleting = spawned
+            .into_iter()
+            .filter(|id| !kept.contains(id))
+            .collect();
+    }
+    let files = isolated_session_files(agents)?;
+    for id in &deleting {
+        for path in files.get(id).into_iter().flatten() {
+            remove_session_path(path)?;
+        }
+    }
+    Ok(())
+}
+
+const ISOLATED_HOMES: [fn(&Path) -> Result<SessionFiles>; 3] = [
+    claude::isolated_session_files,
+    codex::isolated_session_files,
+    cursor::isolated_session_files,
+];
+
+#[derive(Clone, Copy)]
+enum SweepTarget {
+    Claude,
+    Codex,
+    Cursor,
+    OpenCode,
+}
+
+const SWEEP_ORDER: [SweepTarget; 4] = [
+    SweepTarget::Claude,
+    SweepTarget::Codex,
+    SweepTarget::Cursor,
+    SweepTarget::OpenCode,
+];
+
+static NEXT_SWEEP_TARGET: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub fn sweep_isolated_sessions(
+    agents: &Path,
+    mut referenced: std::collections::HashSet<String>,
+    settle: std::time::Duration,
+    budget: std::time::Duration,
+) -> Result<bool> {
+    let deadline = std::time::Instant::now() + budget;
+    let codex_readable = match codex::codex_spawned_threads(&agents.join("codex"), &referenced) {
+        Ok(spawned) => {
+            referenced.extend(spawned);
+            true
+        }
+        Err(_) => false,
+    };
+    let first = NEXT_SWEEP_TARGET.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut failure = None;
+    for step in 0..SWEEP_ORDER.len() {
+        if std::time::Instant::now() >= deadline {
+            return Ok(true);
+        }
+        let swept = match SWEEP_ORDER[(first + step) % SWEEP_ORDER.len()] {
+            SweepTarget::Codex if !codex_readable => Ok(false),
+            SweepTarget::Claude => sweep_isolated_home(
+                agents,
+                claude::isolated_session_files,
+                &referenced,
+                settle,
+                deadline,
+            ),
+            SweepTarget::Codex => sweep_isolated_home(
+                agents,
+                codex::isolated_session_files,
+                &referenced,
+                settle,
+                deadline,
+            ),
+            SweepTarget::Cursor => sweep_isolated_home(
+                agents,
+                cursor::isolated_session_files,
+                &referenced,
+                settle,
+                deadline,
+            ),
+            SweepTarget::OpenCode => {
+                opencode::sweep_opencode(agents, &referenced, settle).map(|()| false)
+            }
+        };
+        match swept {
+            Ok(true) => return Ok(true),
+            Ok(false) => {}
+            Err(error) => {
+                failure.get_or_insert(error);
+            }
+        }
+    }
+    failure.map_or(Ok(false), Err)
+}
+
+fn sweep_isolated_home(
+    agents: &Path,
+    home: fn(&Path) -> Result<SessionFiles>,
+    referenced: &std::collections::HashSet<String>,
+    settle: std::time::Duration,
+    deadline: std::time::Instant,
+) -> Result<bool> {
+    for (id, paths) in home(agents)? {
+        if referenced.contains(&id)
+            || !paths.iter().all(|path| {
+                newest_modified(path).is_some_and(|at| at.elapsed().unwrap_or_default() >= settle)
+            })
+        {
+            continue;
+        }
+        for path in &paths {
+            let _ = remove_session_path(path);
+        }
+        if std::time::Instant::now() >= deadline {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn isolated_session_files(agents: &Path) -> Result<SessionFiles> {
+    let mut sessions = SessionFiles::new();
+    for home in ISOLATED_HOMES {
+        for (id, paths) in home(agents)? {
+            sessions.entry(id).or_default().extend(paths);
+        }
+    }
+    Ok(sessions)
 }

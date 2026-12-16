@@ -1013,13 +1013,13 @@ async fn spawn_client(
     } else {
         let native_store = spec.config.native_store;
         let config_home =
-            tokio::task::spawn_blocking(move || crate::native_store::prepare_claude(native_store))
+            tokio::task::spawn_blocking(move || super::home::prepare_claude(native_store))
                 .await
                 .map_err(|error| anyhow!("Claude config preparation failed: {error}"))??;
         cmd.env("CLAUDE_CONFIG_DIR", config_home);
         cmd.env(
             "CLAUDE_SECURESTORAGE_CONFIG_DIR",
-            crate::native_store::claude_secure_storage_config_dir(),
+            super::super::spec::claude_secure_storage_config_dir(),
         );
     }
     spec.events.prepare_command(&mut cmd)?;

@@ -20,7 +20,7 @@ use crate::api::{
 };
 use crate::kit::Turn;
 use crate::kit::{CompactOutcome, TurnFailure, TurnOutcome, TurnResult};
-use crate::native_store::{self, NativeStore};
+use crate::native_store::NativeStore;
 use crate::opencode::process::{
     delete, get, host, post, resolve_binary, steer_inbox_id, AgentEndpoint, AgentStatus, Launch,
     ResolvedBinary, ResolvedRuntime,
@@ -681,7 +681,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     ctx.sink.resolve_stale_prompts()?;
 
     let native_session = match ctx.native_session_id.clone() {
-        Some(id) => tokio::task::spawn_blocking(move || native_store::opencode_session(&id))
+        Some(id) => tokio::task::spawn_blocking(move || super::process::opencode_session(&id))
             .await
             .map_err(|error| anyhow!("OpenCode session lookup failed: {error}"))??,
         None => None,
@@ -700,7 +700,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     let binary = resolve_binary().await?;
     let database = match native_session {
         Some(session) => session.path,
-        None => native_store::prepare_opencode(store)?,
+        None => super::process::prepare_opencode(store)?,
     };
     ensure_runtime(ctx, store, binary, database).await?;
     let (endpoint, keeper) = host()
