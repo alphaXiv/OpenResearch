@@ -271,7 +271,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                 let steering = &mut ctx.steering;
                 tokio::select! {
                     event = tokio::time::timeout_at(deadline, rx.recv()) => Waited::Event(event),
-                    steer = next_steer(steering) => Waited::Steer(steer),
+                    steer = next_steer(steering) => Waited::Steer(Box::new(steer)),
                     _ = flush_due => Waited::Flush,
                 }
             }
@@ -282,6 +282,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                 continue;
             }
             Waited::Steer(steer) => {
+                let steer = *steer;
                 if ctx.sink.steer_pending(&steer.id) {
                     progress
                         .steers

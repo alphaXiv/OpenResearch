@@ -222,6 +222,14 @@ fn quote(message: &StoredChatMessage) -> Result<String> {
     let images: Vec<String> = stored_to_wire(message)
         .parts
         .into_iter()
+        .flat_map(|part| {
+            let steered = if part.kind == "steer" {
+                part.children.clone()
+            } else {
+                Vec::new()
+            };
+            std::iter::once(part).chain(steered)
+        })
         .filter(|part| part.kind == "image")
         .filter_map(|part| part.text)
         .collect();
@@ -257,18 +265,24 @@ pub fn author(message: &StoredChatMessage) -> String {
         .into_iter()
         .find_map(|part| part.orx);
     match source {
-        Some(OrxSource {
-            from: Some(from),
-            kind: OrxKind::Task | OrxKind::Message | OrxKind::Answer | OrxKind::Question,
-            ..
-        }) => format!("chat `{from}`'s agent"),
-        Some(_) => "orx".into(),
+        Some(source) => orx_author(&source),
         None if message.role == "user" => "the user".into(),
         None => message
             .native_harness
             .as_ref()
             .map(|harness| format!("assistant ({harness})"))
             .unwrap_or_else(|| "assistant".into()),
+    }
+}
+
+pub fn orx_author(source: &OrxSource) -> String {
+    match source {
+        OrxSource {
+            from: Some(from),
+            kind: OrxKind::Task | OrxKind::Message | OrxKind::Answer | OrxKind::Question,
+            ..
+        } => format!("chat `{from}`'s agent"),
+        _ => "orx".into(),
     }
 }
 
@@ -485,7 +499,11 @@ pub fn read_message(message: &StoredChatMessage) -> Result<String> {
         message.session_id,
         serde_json::to_string(&parts)?
     );
-    if parts.iter().any(|part| part.kind == "image") {
+    let has_files = parts.iter().any(|part| {
+        part.kind == "image"
+            || part.kind == "steer" && part.children.iter().any(|child| child.kind == "image")
+    });
+    if has_files {
         text.push_str(&quote(message)?);
     }
     Ok(text)

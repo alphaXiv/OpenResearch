@@ -591,7 +591,7 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                     } else {
                         std::future::pending().await
                     }
-                } => Waited::Steer(steer),
+                } => Waited::Steer(Box::new(steer)),
                 _ = flush_due => Waited::Flush,
             }
         };
@@ -607,7 +607,7 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                     &client,
                     &thread_id,
                     turn_id.as_deref(),
-                    steer,
+                    *steer,
                     &state,
                     offset,
                 )

@@ -259,6 +259,13 @@ test('a result waiting to be sent after a stopped flag wake never holds a quit',
 
   await orx.restart('SIGTERM')
   await page.reload()
+  const resume = page.getByRole('button', { name: 'Resume', exact: true })
+  await expect(resume).toBeVisible()
+  await expect(page.getByText('Flagged run finished.', { exact: true })).toBeHidden()
+
+  agent.script('The user paused this turn', [{ say: 'Back on the flagged run.' }])
+  agent.script('ended without settling flag', [{ say: 'Kept the flagged run.' }])
+  await resume.click()
   await expect(page.getByText('Flagged run finished.', { exact: true })).toBeVisible()
 })
 

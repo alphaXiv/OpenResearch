@@ -747,6 +747,7 @@ commands![
     super::install_cli::InstallCli,
     projects::commands::InstallGit,
     chats::commands::InterruptChat,
+    chats::commands::ResumeChat,
     projects::commands::latex::LatexEngine,
     projects::commands::latex::LinkOverleaf,
     agents::commands::acp::ListAcpHarnesses,

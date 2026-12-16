@@ -45,6 +45,7 @@ import {
   mutPatchChatSession,
   mutRecoverChatTurn,
   mutRespondChat,
+  mutResumeChat,
   mutRetryQueuedMessage,
   mutRunShellCommand,
   mutSelectChatBranch,
@@ -94,6 +95,7 @@ import {
   MoreHorizontal,
   Paperclip,
   Pencil,
+  Play,
   Search,
   Square,
   SquareTerminal,
@@ -156,6 +158,7 @@ import { pluralMessage } from "./ResearchCards";
 import { ChatLitSources, useChatLitSources } from "./LitSourcesPicker";
 import type { LitSource } from "./LitSourceLogo";
 import { ChatImageScope } from "./Md";
+import { SteerUserBubble } from "./chat/MessageAttachments";
 import { ChatLinksContext, type ChatLinks } from "./ChatLinks";
 import { CITED_ID } from "../agentMessages";
 import { PlanStrip } from "./PlanStrip";
@@ -217,7 +220,7 @@ import {
 import { isSignInFailure, findPartById, type FailureInput, type FailureActions } from "./chat/ToolRows";
 import { USER_MESSAGE_BUBBLE_CLASS_NAME } from "./chat/AssistantTurn";
 import { latestTurnIndex, shellExchangePart } from "./chat/Message";
-import { firstPendingPermission, Transcript, type DelegateRow, type FocusedMessage } from "./chat/Transcript";
+import { Transcript, type DelegateRow, type FocusedMessage } from "./chat/Transcript";
 import {
   TitleReveal,
   EMPTY_HARNESSES,
@@ -941,6 +944,9 @@ export function ChatPanel({
 
   const serverBusy = activeId ? state.busySessions.has(activeId) : false;
   const busy = serverBusy || messages.some((m) => m.id.startsWith(LOCAL_UPLOAD_PREFIX));
+  const paused = !busy && Boolean(openSession?.paused);
+  const [resumingSessionId, setResumingSessionId] = useState<string | null>(null);
+  const resuming = resumingSessionId !== null && resumingSessionId === activeId;
   const usage = useQuery(getUsageQuery()).data;
   const limitTimerStopped = openSession?.limitTimerStopped ?? false;
   const limitTurn = messages[latestTurnIndex(messages)]?.parts
@@ -1549,9 +1555,10 @@ export function ChatPanel({
     }
   }, [queued]);
   const historyLoading = !!activeId && historyQuery.isPending;
-  const awaitingInput = busy && messages.some((message) => message.parts.some(
-    (part) => part.type === "prompt" && part.prompt && !part.prompt.resolved && part.prompt.nativeId,
-  ));
+  const pendingNativePrompts = busy ? messages.flatMap((message) => message.parts.flatMap((part) =>
+    part.type === "prompt" && part.prompt && !part.prompt.resolved && part.prompt.nativeId ? [part.prompt] : [],
+  )) : [];
+  const awaitingInput = pendingNativePrompts.length > 0;
   const pendingQuestions = useMemo(() => messages.flatMap((message) => message.parts.filter((part) =>
     part.type === "prompt" && part.prompt?.kind === "question" && !part.prompt.resolved && (!part.prompt.nativeId || busy),
   )), [messages, busy]);
@@ -1639,18 +1646,12 @@ export function ChatPanel({
     if (!stillBusy || replaced) setRevising(null);
   }, [revising, pendingPlan, state.busySessions, activeId]);
 
-  const pendingPermission = useMemo(() => firstPendingPermission(messages), [messages]);
   const canSteerTurn =
     busy &&
     !!activeHarness?.supportsSteering &&
     !!activeHarness.agentReady &&
     !pendingPlan &&
-    !awaitingInput &&
-    !pendingPermission;
-  const steering =
-    canSteerTurn &&
-    cited.attachments.length === 0 &&
-    annotations.length === 0;
+    pendingNativePrompts.every((prompt) => prompt.kind === "permission");
 
   const openPlan = useMemo(
     () =>
@@ -2048,7 +2049,13 @@ export function ChatPanel({
     const clientTurnId = retry?.id ?? `ct_${crypto.randomUUID()}`;
     const takeover = openSession && effective && (effective.harness !== openSession.harness
       || (effective.profile ?? null) !== (openSession.profile ?? null)) ? effective : undefined;
-    const mode = retry ? retry.mode : busy && steering && !queue && !takeover && !planRequested && !goalRequested ? "steer" : null;
+    const mode = retry
+      ? retry.mode
+      : queue && (busy || paused) && !takeover
+        ? "queue"
+        : busy && canSteerTurn && !queue && !takeover && !planRequested && !goalRequested
+          ? "steer"
+          : null;
     const compactFirst = autoCompactOffered && !fullContext && !retry && !takeover;
     const turnOpts = retry?.options ?? (effective ? {
       agent: takeover,
@@ -2123,7 +2130,7 @@ export function ChatPanel({
         );
       });
     };
-    if (busy || turnOpts.agent || compactFirst) {
+    if (busy || (paused && mode === "queue") || turnOpts.agent || compactFirst) {
       if (!activeId || !activeHarness?.agentReady || confirmedEmpty) {
         clearFailedPlanCommand();
         return;
@@ -2272,7 +2279,7 @@ export function ChatPanel({
       }
       if (!isCurrentScope(sessionsOptions.queryKey) || deletedSessionIds.has(sid)
         || (sideParentSessionId && deletedSessionIds.has(sideParentSessionId))) return;
-      if (!usageLimit && !queued.length && !(retry && mode === "steer")) {
+      if (!usageLimit && (!queued.length || paused) && mode !== "queue" && !(retry && mode === "steer")) {
         if (activeId !== null && inSourceScope()) riseIntoPlace(threadRef, threadInnerRef, sentTail(), 500);
         dispatch({
           type: "optimisticUser",
@@ -2478,6 +2485,28 @@ export function ChatPanel({
     mutInterruptChat.runWithOptions(workspace, activeId, {
       onError: (error) => setSettingsError(m.chat_stop_failed({ error: ltr(error instanceof Error ? error.message : String(error)) })),
     });
+  }
+
+  async function resume() {
+    if (!activeId || resuming) return;
+    const sessionId = activeId;
+    setSettingsError(null);
+    setResumingSessionId(sessionId);
+    try {
+      const turnOpts = composerSelection && !pendingAgent ? {
+        model: composerSelection.model,
+        serviceTier: composerSelection.serviceTier,
+        permissionMode: composerSelection.permissionMode,
+        planMode: planActivation === "command" ? (planModeOverride ?? openSession?.planMode) : undefined,
+        reasoningLevel: composerSelection.reasoningLevel,
+      } : {};
+      const response = await mutResumeChat.runAsHeadlessPromise(workspace, sessionId, turnOpts, {});
+      if (response.turn?.existing) await reseedSession(sessionId);
+    } catch (error) {
+      setSettingsError(m.chat_resume_failed({ error: ltr(error instanceof Error ? error.message : String(error)) }));
+    } finally {
+      setResumingSessionId((current) => current === sessionId ? null : current);
+    }
   }
 
   const recoverFailedTurn = useCallback(
@@ -2856,11 +2885,11 @@ export function ChatPanel({
     });
   }
 
-  function steerQueued(itemId: string) {
+  function sendQueuedNow(itemId: string) {
     if (!activeId) return;
     setSettingsError(null);
-    mutSteerQueuedMessage.runWithOptions(workspace, activeId, itemId, {
-      onError: (error) => setSettingsError(m.chat_steer_queued_failed({ error: ltr(error instanceof Error ? error.message : String(error)) })),
+    mutSteerQueuedMessage.runWithOptions(workspace, activeId, itemId, busy, {
+      onError: (error) => setSettingsError(m.chat_send_queued_failed({ error: ltr(error instanceof Error ? error.message : String(error)) })),
     });
   }
 
@@ -3279,9 +3308,14 @@ export function ChatPanel({
                       />
                     </ChatLinksContext>
                   ) : (
-                    <div key={item.id} dir="auto" role="note" aria-label={m.chat_panel_you_mid_task()} className={`ms-auto w-fit max-w-[88%] ${USER_MESSAGE_BUBBLE_CLASS_NAME}`}>
-                      {item.text}
-                    </div>
+                    <SteerUserBubble
+                      key={item.id}
+                      text={item.text}
+                      images={item.images}
+                      annotations={item.annotations?.map((text, idx) => ({ id: `${item.id}-ann-${idx}`, text }))}
+                      className="ms-auto w-fit max-w-[88%]"
+                      bubbleClassName={USER_MESSAGE_BUBBLE_CLASS_NAME}
+                    />
                   ))}
                   {unreadSteers.length > 0 || !sentBehindCompaction ? (
                     <span role="status" className="tool-running-shimmer -mt-3 ms-auto px-1 text-xs">{m.chat_steering()}</span>
@@ -3408,7 +3442,10 @@ export function ChatPanel({
           )}
           {parked.length > 0 && (
             <div className="composer-queued flex flex-col gap-1 mb-2.5">
-              {parked.map((q, index) => (
+              {parked.map((q, index) => {
+                const canStartPaused = paused && !usageLimit && !limitTimerStopped && !(limitTurn && !usageLimit);
+                const canSendNow = q.dispatchState === "queued" && ((canSteerTurn && q.canSteer === true) || canStartPaused);
+                return (
                 <div
                   key={q.id}
                   className="queued-chip flex flex-wrap items-center gap-x-2 gap-y-1 py-1.5 px-2.5 text-sm text-subtext bg-background border border-border rounded-sm"
@@ -3420,7 +3457,7 @@ export function ChatPanel({
                   <span className="flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-text">
                     {q.text}
                   </span>
-                  {q.dispatchState !== "blocked" && (
+                  {q.dispatchState !== "blocked" && !canSendNow && (
                     <span className="shrink-0 text-sm text-muted">
                       {q.dispatchState === "retrying" ? queuedRetryLabel(q.nextRetryAt, queueClock)
                         : limitTimerStopped || (limitTurn && !usageLimit) ? m.chat_queued_waiting()
@@ -3452,14 +3489,14 @@ export function ChatPanel({
                     </>
                   ) : (
                     <>
-                      {canSteerTurn && q.dispatchState === "queued" && q.canSteer === true && (
+                      {canSendNow && (
                         <Button
                           type="button"
                           size="compact"
-                          onClick={() => steerQueued(q.id)}
-                          aria-label={m.a11y_steer_queued_message({ text: autoDir(q.text) })}
+                          onClick={() => sendQueuedNow(q.id)}
+                          aria-label={m.a11y_send_queued_now({ text: autoDir(q.text) })}
                         >
-                          {m.chat_queued_steer()}
+                          {m.chat_queued_send_now()}
                         </Button>
                       )}
                       <button
@@ -3473,7 +3510,8 @@ export function ChatPanel({
                     </>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
           {demoHintVisible && (
@@ -4040,6 +4078,18 @@ export function ChatPanel({
                         }}
                       >
                         <X size={16} />
+                      </IconButton>
+                    </Tooltip>
+                  ) : paused && !bashMode && !draft.trim() && attachments.length === 0 && annotations.length === 0 ? (
+                    <Tooltip interactive content={m.chat_panel_resume()}>
+                      <IconButton
+                        className="send-btn"
+                        variant="primary"
+                        aria-label={m.chat_panel_resume()}
+                        onClick={() => void resume()}
+                        disabled={switchingAgent || !canRun || resuming}
+                      >
+                        <Play size={16} className="ms-0.5 fill-current" />
                       </IconButton>
                     </Tooltip>
                   ) : (

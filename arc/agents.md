@@ -115,7 +115,7 @@ When a dashboard quits, starts, or finds a lease expired, a turn still marked ru
 
 **A failed turn says why in the user's terms.** The server classifies the agent's error; the chat names the cause, keeps the raw error in the details, and offers the action that fixes it, such as Sign in, which then recovers the turn by its delivery state.
 
-Queued messages are persisted before they are acknowledged and run in order as each turn ends, so a restart loses none; a queued message leaves only when the user removes it. **Stop means stop:** a stopped chat and its delegates start no turn for run results or chat news until the chat's next turn starts.
+Queued messages are persisted before they are acknowledged and run in order as each turn ends, so a restart loses none; a queued message leaves only when the user removes it. **Stop means stop:** a stopped chat stays paused, across restarts, until the user resumes it or writes to it: its queue holds, other chats' messages join the queue, and it starts no turn for run results or chat news. Its delegates start none until its next turn starts.
 
 ## Sub-agents and new chats
 

@@ -66,6 +66,7 @@ pub(super) fn apply_subagent_blocks(
                         phase: None,
                         children: Vec::new(),
                         orx: None,
+                        sent_at: None,
                     },
                 );
             }

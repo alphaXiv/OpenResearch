@@ -169,6 +169,7 @@ fn apply_tool_call(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Value) {
                 phase: None,
                 children: Vec::new(),
                 orx: None,
+                sent_at: None,
             });
         }
         "completed" => {
@@ -202,6 +203,7 @@ fn apply_tool_call(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Value) {
                     phase: None,
                     children: Vec::new(),
                     orx: None,
+                    sent_at: None,
                 });
             }
         }

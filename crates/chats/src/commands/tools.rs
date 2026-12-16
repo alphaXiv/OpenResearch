@@ -380,7 +380,7 @@ tool!(
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[schemars(
-    description = "Send a message to any chat, such as one you delegated to, the chat that delegated to you, or a side chat's parent. It runs as that chat's next turn, or joins its running turn when its agent accepts steering. Refs such as `msg_3fa9c1d2` in the message expand to the messages they cite."
+    description = "Send a message to any chat, such as one you delegated to, the chat that delegated to you, or a side chat's parent. It runs as that chat's next turn, or joins its running turn when its agent accepts steering; a chat the user stopped queues it until they resume. Refs such as `msg_3fa9c1d2` in the message expand to the messages they cite."
 )]
 pub struct SendArgs {
     #[schemars(description = "A chat's id, such as `chat_…`.")]
@@ -1862,6 +1862,7 @@ async fn wait(state: &Cx, caller: &StoredChatSession, args: WaitArgs) -> Result<
     if waiting.is_empty() {
         return Ok("Nothing to wait for: every chat you subscribe to has told you its latest answer, or the user turned off its notifications.".into());
     }
+    let _news_wait = state.chat.enter_news_wait(&caller.id, &waiting);
     let mut collected = Vec::new();
     let mut paused: Vec<String> = Vec::new();
     let mut gone: Vec<String> = Vec::new();

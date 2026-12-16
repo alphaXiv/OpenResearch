@@ -68,7 +68,16 @@ export function createInvalidation(client: WorkspaceClient) {
       void queryClient.cancelQueries(filters).then(() => {
         if (isCurrentScope(scope)) void queryClient.invalidateQueries(filters);
       });
-    } else void queryClient.invalidateQueries(filters);
+      return;
+    }
+
+    for (const query of queryClient.getQueryCache().findAll(filters)) {
+      const exact = { queryKey: query.queryKey, exact: true };
+      const reading = query.state.fetchStatus === "fetching";
+      void queryClient.invalidateQueries(exact, { cancelRefetch: false }).then(() => {
+        if (reading && isCurrentScope(scope)) void queryClient.invalidateQueries(exact, { cancelRefetch: false });
+      });
+    }
   }
 
   function invalidateProjectFiles(
@@ -194,6 +203,7 @@ export function createInvalidation(client: WorkspaceClient) {
     "chats.report.setEnabled": none,
     "chats.report.setModel": none,
     "chats.respond": chat("getEnvVars"),
+    "chats.resume": chat(),
     "chats.selectBranch": chat(),
     "chats.send": chat(),
     "chats.setLimitTimer": chat(),

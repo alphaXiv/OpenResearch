@@ -333,7 +333,7 @@ impl ChatHost {
             let Some(next) = queued.get(session_id).and_then(VecDeque::front) else {
                 return Ok(false);
             };
-            next.held(&store, &session)
+            Ok(self.is_paused(session_id) || next.held(&store, &session)?)
         };
         held().unwrap_or_else(|error| {
             eprintln!("orx up: could not tell whether chat {session_id} waits for a usage reset, so its queue waits: {error:#}");

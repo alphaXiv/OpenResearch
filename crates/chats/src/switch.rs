@@ -63,12 +63,10 @@ impl ChatHost {
             .first()
             .map(|row| QueuedMessage::deserialize(&row.payload_json))
             .transpose()?;
-        if let Some(item) = &first {
-            if !item.held(&store, &session)? {
-                return Err(anyhow!(
-                    "Send or remove queued messages before switching agents."
-                ));
-            }
+        if first.is_some() && !self.holds_queue(session_id) {
+            return Err(anyhow!(
+                "Send or remove queued messages before switching agents."
+            ));
         }
         if session.harness == agent.harness && session.profile_id == agent.profile {
             if let Some(item) = &first {
