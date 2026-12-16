@@ -15,7 +15,7 @@ use crate::api::{SessionEvents, UsageEvent};
 use crate::codex::spec::{find_codex, find_codex_required, MIN_APP_SERVER_VERSION};
 use crate::detect::{bin_version, parse_version};
 use crate::kit::SetupFailure;
-use crate::lifecycle::{IdlePolicy, REAPER_INTERVAL};
+use crate::lifecycle::IdlePolicy;
 use crate::native_store::{self, NativeStore};
 use system::error::{anyhow, Result};
 
@@ -1327,18 +1327,8 @@ impl CodexHost {
     }
 
     pub fn start_reaper(self: &Arc<Self>) {
-        let host = Arc::downgrade(self);
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(REAPER_INTERVAL);
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                interval.tick().await;
-                let Some(host) = host.upgrade() else {
-                    break;
-                };
-                host.reap_idle_at(Instant::now(), IdlePolicy::current())
-                    .await;
-            }
+        crate::lifecycle::spawn_reaper(self, |host, now, policy| async move {
+            host.reap_idle_at(now, policy).await
         });
     }
 

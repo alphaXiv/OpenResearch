@@ -199,16 +199,8 @@ impl Host {
         {
             return;
         }
-        let weak = Arc::downgrade(self);
-        tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(crate::lifecycle::REAPER_INTERVAL).await;
-                let Some(host) = weak.upgrade() else {
-                    break;
-                };
-                host.reap_idle_at(Instant::now(), crate::lifecycle::IdlePolicy::current())
-                    .await;
-            }
+        crate::lifecycle::spawn_reaper(self, |host, now, policy| async move {
+            host.reap_idle_at(now, policy).await
         });
     }
 

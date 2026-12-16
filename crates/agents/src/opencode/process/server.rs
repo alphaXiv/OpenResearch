@@ -722,19 +722,8 @@ impl AgentHost {
     }
 
     pub fn start_reaper(self: &std::sync::Arc<Self>) {
-        let host = std::sync::Arc::downgrade(self);
-        tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(crate::lifecycle::REAPER_INTERVAL).await;
-                let Some(host) = host.upgrade() else {
-                    break;
-                };
-                host.reap_idle_at(
-                    std::time::Instant::now(),
-                    crate::lifecycle::IdlePolicy::current(),
-                )
-                .await;
-            }
+        crate::lifecycle::spawn_reaper(self, |host, now, policy| async move {
+            host.reap_idle_at(now, policy).await
         });
     }
 

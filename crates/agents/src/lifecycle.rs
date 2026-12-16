@@ -1,5 +1,6 @@
-use std::sync::LazyLock;
-use std::time::Duration;
+use std::future::Future;
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant};
 
 pub const REAPER_INTERVAL: Duration = Duration::from_secs(30);
 
@@ -47,6 +48,25 @@ impl IdlePolicy {
             .filter(|&index| idle[index] >= MIN_IDLE_BEFORE_LIMIT)
             .collect()
     }
+}
+
+pub fn spawn_reaper<T, F>(
+    host: &Arc<T>,
+    reap: impl Fn(Arc<T>, Instant, IdlePolicy) -> F + Send + 'static,
+) where
+    T: Send + Sync + 'static,
+    F: Future<Output = ()> + Send,
+{
+    let host = Arc::downgrade(host);
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(REAPER_INTERVAL).await;
+            let Some(host) = host.upgrade() else {
+                break;
+            };
+            reap(host, Instant::now(), IdlePolicy::current()).await;
+        }
+    });
 }
 
 #[cfg(unix)]
