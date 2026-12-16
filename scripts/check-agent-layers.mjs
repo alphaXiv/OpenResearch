@@ -2,15 +2,22 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const ROSTER = ['lib.rs', 'managed.rs', 'commands/']
+const TIERS = {
+  kit: ['api', 'kit', 'detect', 'hooks', 'lifecycle', 'native_store', 'options', 'plan_gate', 'title'],
+  roster: ['commands', 'managed', 'model_routes', 'native_chats', 'prices', 'profiles', 'roster', 'usage'],
+}
+const ORDER = ['kit', 'harness', 'roster', 'lib']
 const CROSS_HARNESS = [['antigravity', 'acp']]
 const ROLES = ['spec', 'process', 'account', 'turn', 'mod']
+const TURN_ITEMS = ['Turn', 'TurnInput', 'TurnSink']
+const INCLUDES = ['include', 'include_str', 'include_bytes']
+const DEFINERS = ['fn', 'struct', 'enum', 'union', 'trait', 'type', 'const', 'static', 'macro_rules']
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const src = resolve(process.argv[2] ?? join(repo, 'crates/agents/src'))
 const shown = file => relative(repo, join(src, file)).replaceAll('\\', '/')
 
-function blank(source) {
+function blank(source, strings) {
   const out = source.split('')
   const wipe = (from, to) => {
     for (let i = from; i < to; i++) if (out[i] !== '\n') out[i] = ' '
@@ -37,6 +44,7 @@ function blank(source) {
     } else if (c === '"') {
       let j = i + 1
       while (j < source.length && source[j] !== '"') j += source[j] === '\\' ? 2 : 1
+      strings.push({ at: i, text: source.slice(i + 1, j) })
       wipe(i, j + 1)
       i = j + 1
     } else if ((c === 'r' || (c === 'b' && next === 'r')) && !/\w/.test(source[i - 1] ?? '') && /^b?r#*"/.test(source.slice(i, i + 40))) {
@@ -44,6 +52,7 @@ function blank(source) {
       const open = source.indexOf('"', i)
       let end = source.indexOf(`"${hashes}`, open + 1)
       end = end < 0 ? source.length : end + 1 + hashes.length
+      strings.push({ at: i, text: source.slice(open + 1, end - 1 - hashes.length) })
       wipe(i, end)
       i = end
     } else if (c === "'") {
@@ -62,7 +71,7 @@ function tokens(text) {
   let at = 0
   for (let match; (match = pattern.exec(text)); ) {
     for (; at < match.index; at++) if (text[at] === '\n') line++
-    list.push({ text: match[0], line })
+    list.push({ text: match[0], line, at: match.index })
   }
   return list
 }
@@ -112,23 +121,45 @@ function parse(file) {
   const source = readFileSync(join(src, file), 'utf8')
   const mounts = new Map()
   for (const match of source.matchAll(/#\[path\s*=\s*"([^"]+)"\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;/g)) mounts.set(match[2], match[1])
-  const list = tokens(blank(source))
-  const scopes = [{ inline: [], children: [], uses: [], paths: [] }]
+  const strings = []
+  const list = tokens(blank(source, strings))
+  const between = (from, to) => strings.filter(string => string.at > from && string.at < to)
+  const fresh = inline => ({ inline, children: [], uses: [], paths: [], includes: [], selves: [], defined: new Set() })
+  const scopes = [fresh([])]
   const open = [{ scope: scopes[0], depth: 0 }]
   let depth = 0
   for (let i = 0; i < list.length; i++) {
     const token = list[i]
     const scope = open.at(-1).scope
     const before = list[i - 1]?.text
+    if (token.text === '#' && (list[i + 1]?.text === '[' || (list[i + 1]?.text === '!' && list[i + 2]?.text === '['))) {
+      let j = list[i + 1].text === '[' ? i + 1 : i + 2
+      let nested = 0
+      for (; j < list.length; j++) {
+        if (list[j].text === '[') nested++
+        else if (list[j].text === ']' && !--nested) break
+      }
+      for (const string of between(token.at, list[j]?.at ?? Infinity)) {
+        for (const match of string.text.matchAll(/[A-Za-z_]\w*(?:\s*::\s*[A-Za-z_]\w*)+/g)) scope.paths.push({ path: match[0].split('::').map(part => part.trim()), line: token.line })
+      }
+    }
     if (token.text === '{') depth++
     else if (token.text === '}') {
       depth--
       if (open.length > 1 && open.at(-1).depth === depth) open.pop()
+    } else if (token.text === 'extern' && list[i + 1]?.text === 'crate' && list[i + 2]?.text === 'self') {
+      scope.selves.push(list[i + 3]?.text === 'as' ? list[i + 4].text : 'self')
+      i += 2
+    } else if (INCLUDES.includes(token.text) && list[i + 1]?.text === '!') {
+      const literal = /^[)\]}]$/.test(list[i + 3]?.text ?? '') ? between(list[i + 2].at, list[i + 3].at) : []
+      scope.includes.push({ macro: token.text, target: literal.length === 1 ? literal[0].text : null, line: token.line })
+      i += 1
     } else if (token.text === 'mod' && isName(list[i + 1]) && before !== '::') {
       const name = list[i + 1].text
+      scope.defined.add(name)
       if (list[i + 2]?.text === ';') scope.children.push({ name, mount: mounts.get(name) })
       else if (list[i + 2]?.text === '{') {
-        const child = { inline: [...scope.inline, name], children: [], uses: [], paths: [] }
+        const child = fresh([...scope.inline, name])
         scope.children.push({ name, inline: true })
         scopes.push(child)
         open.push({ scope: child, depth })
@@ -152,6 +183,9 @@ function parse(file) {
       const visibility = before === 'in' && list[i - 2]?.text === '(' && list[i - 3]?.text === 'pub'
       if (!visibility) scope.paths.push({ path, line: token.line })
       i = j - 1
+    } else if (DEFINERS.includes(token.text) && before !== '::') {
+      const name = token.text === 'macro_rules' ? list[i + 2] : list[i + 1]
+      if (isName(name)) scope.defined.add(name.text)
     }
   }
   return scopes
@@ -169,7 +203,8 @@ function mount(file, path) {
   for (const scope of scopes) {
     const here = [...path, ...scope.inline]
     scope.module = here
-    modules.set(key(here), { file, scope })
+    scope.file = file
+    modules.set(key(here), scope)
     for (const child of scope.children) {
       if (child.inline) continue
       const dir = join(base, ...scope.inline)
@@ -180,50 +215,101 @@ function mount(file, path) {
   }
 }
 mount('lib.rs', [])
+const root = modules.get('')
 
-function resolvePath(scope, path) {
+function follow(scope, path, seen = new Set()) {
+  const mark = `${key(scope.module)} ${key(path)}`
+  if (seen.has(mark)) return null
+  seen.add(mark)
+  const head = path[0]
   let at
   let i = 0
-  if (path[0] === 'crate') (at = []), (i = 1)
-  else if (path[0] === 'self') (at = scope.module), (i = 1)
-  else if (path[0] === 'super') {
-    at = scope.module
-    while (path[i] === 'super') {
-      if (!at.length) return null
-      at = at.slice(0, -1)
-      i++
-    }
-  } else if (scope.children.some(child => child.name === path[0])) at = scope.module
-  else if (scope.aliases?.has(path[0])) (at = scope.aliases.get(path[0])), (i = 1)
-  else return null
-  while (i < path.length && modules.has(key([...at, path[i]]))) at = [...at, path[i++]]
-  return { module: at, file: modules.get(key(at)).file, item: path.slice(i) }
-}
-
-const everyScope = [...files.values()].flatMap(file => file.scopes)
-for (const scope of everyScope) scope.aliases = new Map()
-for (let grew = true; grew; ) {
-  grew = false
-  for (const scope of everyScope) {
+  if (head === 'crate' || scope.selves.includes(head) || root.selves.includes(head)) (at = []), (i = 1)
+  else if (head === 'self' || head === 'super') at = scope.module
+  else {
+    const found = []
+    if (scope.children.some(child => child.name === head)) found.push(follow(scope, ['self', ...path], seen))
     for (const leaf of scope.uses) {
-      if (leaf.glob || scope.aliases.has(leaf.name) || scope.children.some(child => child.name === leaf.name)) continue
-      const target = resolvePath(scope, leaf.path)
-      if (target && !target.item.length) (scope.aliases.set(leaf.name, target.module), (grew = true))
+      if (!leaf.glob && leaf.name === head && once(seen, scope, leaf)) found.push(follow(scope, [...leaf.path, ...path.slice(1)], seen))
     }
+    if (!found.length && !scope.defined.has(head)) {
+      for (const leaf of scope.uses) {
+        if (!leaf.glob) continue
+        const target = follow(scope, leaf.path, seen)
+        const source = target && !target.items.length && modules.get(target.module)
+        if (source && source !== scope && (source.defined.has(head) || source.uses.some(use => use.name === head))) found.push(follow(source, ['self', ...path], seen))
+      }
+    }
+    return merge(found)
   }
+  for (; path[i] === 'self' || path[i] === 'super'; i++) {
+    if (path[i] === 'self') continue
+    if (!at.length) return null
+    at = at.slice(0, -1)
+  }
+  const found = []
+  for (;;) {
+    const here = modules.get(key(at))
+    const name = path[i]
+    if (name === undefined) {
+      found.push({ files: [here.file], items: [], module: key(at) })
+      break
+    }
+    const before = found.length
+    for (const leaf of here.uses) {
+      if (!leaf.glob && leaf.name === name && once(seen, here, leaf)) found.push(prefix(here.file, follow(here, [...leaf.path, ...path.slice(i + 1)], seen)))
+    }
+    if (found.length === before && !here.defined.has(name)) {
+      for (const leaf of here.uses) {
+        if (!leaf.glob) continue
+        const target = follow(here, leaf.path, seen)
+        const source = target && !target.items.length && modules.get(target.module)
+        if (source && source !== here && (source.defined.has(name) || source.uses.some(use => use.name === name))) found.push(prefix(here.file, follow(source, ['self', ...path.slice(i)], seen)))
+      }
+    }
+    if (modules.has(key([...at, name]))) {
+      at = [...at, name]
+      i++
+      continue
+    }
+    if (found.length === before) found.push({ files: [here.file], items: [{ file: here.file, name }], module: key(at) })
+    break
+  }
+  return merge(found)
 }
 
-const top = file => file.split('/')[0].replace(/\.rs$/, '')
+function once(seen, scope, leaf) {
+  const mark = `use ${key(scope.module)} ${leaf.name} ${key(leaf.path)}`
+  return !seen.has(mark) && seen.add(mark)
+}
+
+function prefix(file, result) {
+  return { files: [file, ...(result?.files ?? [])], items: result?.items ?? [], module: result?.module }
+}
+
+function merge(found) {
+  const results = found.filter(Boolean)
+  if (!results.length) return null
+  return { files: [...new Set(results.flatMap(result => result.files))], items: results.flatMap(result => result.items), module: results.at(-1).module }
+}
+
+const stem = name => name.replace(/\.[^.]+$/, '')
+const top = file => stem(file.split('/')[0])
 const harnesses = new Set(
   readdirSync(src, { withFileTypes: true })
     .filter(entry => entry.isDirectory() && existsSync(join(src, entry.name, 'mod.rs')))
-    .filter(entry => readdirSync(join(src, entry.name)).some(name => ROLES.slice(0, -1).includes(name.replace(/\.rs$/, ''))))
+    .filter(entry => readdirSync(join(src, entry.name)).some(name => ROLES.slice(0, -1).includes(stem(name))))
     .map(entry => entry.name),
 )
-const roster = new Set(ROSTER.map(entry => entry.replace(/(\.rs|\/)$/, '')))
 const harnessOf = file => (file.includes('/') && harnesses.has(top(file)) ? top(file) : null)
-const roleOf = file => file.split('/')[1].replace(/\.rs$/, '')
+const roleOf = file => stem(file.split('/')[1])
 const rank = file => ROLES.indexOf(roleOf(file))
+const tierOf = file => {
+  if (file === 'lib.rs') return 'lib'
+  if (harnessOf(file)) return 'harness'
+  return Object.keys(TIERS).find(tier => TIERS[tier].includes(top(file)))
+}
+const placed = file => (harnessOf(file) ? `the harness ${harnessOf(file)}` : file === 'lib.rs' ? 'lib.rs' : `the ${tierOf(file)} module ${top(file)}`)
 
 const edges = []
 const violations = []
@@ -235,22 +321,46 @@ function fail(rule, file, line, text) {
   violations.push({ rule, file, line, entry })
 }
 
+const listed = Object.values(TIERS).flat()
+for (const child of root.children) {
+  const count = listed.filter(name => name === child.name).length
+  if (harnesses.has(child.name) ? count : count !== 1) fail(6, 'lib.rs', 1, `${child.name} must be in exactly one tier of TIERS, and a harness folder in none`)
+}
+for (const name of listed) {
+  if (!root.children.some(child => child.name === name)) fail(6, 'lib.rs', 1, `TIERS lists ${name}, which lib.rs does not declare`)
+}
+
 for (const [file, { scopes }] of files) {
   for (const scope of scopes) {
     for (const ref of [...scope.uses, ...scope.paths]) {
-      const target = resolvePath(scope, ref.path)
+      const target = follow(scope, ref.path)
       if (!target) continue
       const text = ref.path.join('::') + (ref.glob ? '::*' : '')
       if (ref.glob && harnessOf(file)) fail(5, file, ref.line, `${text} is a glob import in a harness folder`)
-      if (target.file !== file) edges.push({ from: file, to: target.file, line: ref.line, text })
+      else if (ref.glob && !target.items.length && target.files.some(to => to !== file)) fail(7, file, ref.line, `${text} imports every name of another file`)
+      for (const to of target.files) if (to !== file) edges.push({ from: file, to, line: ref.line, text })
+      if (harnessOf(file) && roleOf(file) === 'process') {
+        for (const item of target.items) {
+          if (TURN_ITEMS.includes(item.name) && item.file !== file) fail(8, file, ref.line, `${text} -> ${shown(item.file)}: process names ${item.name}`)
+        }
+      }
+    }
+    for (const include of scope.includes) {
+      const text = `${include.macro}!(${include.target === null ? '…' : JSON.stringify(include.target)})`
+      if (include.macro === 'include') fail(7, file, include.line, `${text} brings in code this check cannot read`)
+      else if (include.target === null) fail(7, file, include.line, `${text} must name its file with one string literal`)
+      else {
+        const to = join(dirname(file), include.target).replaceAll('\\', '/')
+        if (!to.startsWith('..') && to !== file) edges.push({ from: file, to, line: include.line, text })
+      }
     }
   }
 }
 
 for (const harness of harnesses) {
   for (const entry of readdirSync(join(src, harness), { withFileTypes: true })) {
-    const name = entry.name.replace(/\.rs$/, '')
-    if ((entry.isDirectory() || entry.name.endsWith('.rs')) && !ROLES.includes(name)) fail(1, `${harness}/${entry.name}`, 1, `${name} is not one of the roles ${ROLES.join(' < ')}`)
+    const name = stem(entry.name)
+    if (!ROLES.includes(name)) fail(1, `${harness}/${entry.name}`, 1, `${name} is not one of the roles ${ROLES.join(' < ')}`)
   }
 }
 
@@ -267,10 +377,9 @@ for (const { from, to, line, text } of edges) {
     const allowed = CROSS_HARNESS.some(([importer, imported]) => importer === a && imported === b) && rank(to) >= 0 && rank(to) <= rank(from)
     if (!allowed && roleOf(to) !== 'mod') fail(4, from, line, `${arrow}: ${a} imports the harness ${b}`)
   }
-  if (!a && b && !roster.has(top(from))) fail(6, from, line, `${arrow}: ${top(from)} is not in ROSTER and imports the harness ${b}`)
-  if (a && !b && roster.has(top(to))) fail(6, from, line, `${arrow}: the harness ${a} imports the ROSTER module ${top(to)}`)
+  const [above, below] = [ORDER.indexOf(tierOf(to)), ORDER.indexOf(tierOf(from))]
+  if (above > below && below >= 0) fail(6, from, line, `${arrow}: ${placed(from)} imports ${placed(to)}`)
 }
-
 function cycles(nodes, links) {
   const index = new Map()
   const low = new Map()
@@ -324,6 +433,8 @@ const RULES = {
   4: 'cross-harness import',
   5: 'glob import',
   6: 'crate tier',
+  7: 'code this check cannot read',
+  8: 'turn named in a process',
 }
 violations.sort((a, b) => a.rule - b.rule || a.file.localeCompare(b.file) || a.line - b.line)
 for (const violation of violations) console.log(`${violation.entry} [rule ${violation.rule}: ${RULES[violation.rule]}]`)
