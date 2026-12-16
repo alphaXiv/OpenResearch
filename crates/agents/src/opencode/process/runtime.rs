@@ -8,7 +8,7 @@ use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 
-use super::super::spec::database::DatabaseLease;
+use super::database::DatabaseLease;
 use crate::opencode::spec::{agent_log_path, not_found, opencode_candidates};
 use remote::keep::{self, KeptHandle};
 use system::error::{anyhow, Result};
@@ -542,7 +542,7 @@ async fn prepare_database_waiting(
             Ok(lease) => break lease,
             Err(error)
                 if error
-                    .downcast_ref::<super::super::spec::database::DatabaseBusy>()
+                    .downcast_ref::<super::database::DatabaseBusy>()
                     .is_some()
                     && tokio::time::Instant::now() < deadline =>
             {
@@ -603,7 +603,7 @@ async fn prepare_database_waiting(
 }
 
 async fn copy_user_credentials(lease: &DatabaseLease) {
-    use super::super::spec::{database as opencode_database, opencode_db};
+    use super::super::spec::opencode_db;
     use crate::native_store::NativeStore;
     let user = match system::paths::canonicalize(opencode_db(NativeStore::Legacy)) {
         Ok(user) => user,
@@ -622,7 +622,7 @@ async fn copy_user_credentials(lease: &DatabaseLease) {
         return;
     }
     let copied =
-        tokio::task::spawn_blocking(move || opencode_database::copy_credentials(&user, &orx)).await;
+        tokio::task::spawn_blocking(move || super::database::copy_credentials(&user, &orx)).await;
     match copied {
         Ok(Ok(_)) => {}
         Ok(Err(error)) => eprintln!("orx up: could not copy OpenCode sign-ins: {error:#}"),

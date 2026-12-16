@@ -1,3 +1,5 @@
+pub mod model_server;
+pub mod providers;
 pub mod signin;
 
 use std::collections::HashSet;
@@ -11,12 +13,12 @@ use super::process::{
     VersionCheckTimedOut,
 };
 use super::spec::{
-    find_opencode, found_providers, local_providers, model_provider, opencode_providers,
-    provider_enabled, snapshot_config, SPEC,
+    find_opencode, local_providers, model_provider, provider_enabled, snapshot_config, SPEC,
 };
 use crate::api::DetectInput;
 use crate::detect::{BinProbe, HarnessAuthState, HarnessInfo, ModelInfo};
 use crate::native_store::NativeStore;
+use providers::{found_providers, opencode_providers};
 use system::error::{anyhow, Result};
 
 fn reconnect_command(path: &Path) -> String {

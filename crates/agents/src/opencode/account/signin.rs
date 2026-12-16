@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot, watch};
 
-use super::super::spec::database::DatabaseLease;
+use super::super::process::DatabaseLease;
 use super::super::spec::local_models;
 use crate::native_store::NativeStore;
 use crate::opencode::process::{

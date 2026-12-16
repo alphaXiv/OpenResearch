@@ -1,8 +1,11 @@
+mod database;
 mod home;
 mod one_shot;
 mod runtime;
 mod server;
 
+pub use database::provide_chat_sessions;
+pub(super) use database::{credential_integrations, sign_out_everywhere, DatabaseLease};
 pub(crate) use home::sweep_opencode;
 pub use home::{
     delete_opencode_sessions, opencode_has_session, opencode_relocation, opencode_session,

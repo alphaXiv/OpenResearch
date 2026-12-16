@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use super::super::spec::database;
 use super::super::spec::opencode_db;
+use super::database;
 use crate::native_store::{same_home, NativeSessionLocation, NativeStore};
 use system::error::Result;
 

@@ -179,7 +179,7 @@ struct AgentChild {
     events: Arc<dyn SessionEvents>,
     resident: Resident,
     endpoint: AgentEndpoint,
-    database: super::super::spec::database::DatabaseLease,
+    database: super::database::DatabaseLease,
     resuming: Option<tokio::sync::RwLockReadGuard<'static, ()>>,
     last_used: std::time::Instant,
 }
@@ -235,7 +235,7 @@ async fn spawn_agent(
     session_id: &str,
     native_store: NativeStore,
     binary: ResolvedBinary,
-    database: super::super::spec::database::DatabaseLease,
+    database: super::database::DatabaseLease,
     skills: Option<u64>,
 ) -> Result<AgentChild> {
     let (repo, config_override) = write_agent_files(model, launch).await?;
@@ -931,7 +931,7 @@ impl AgentHost {
             store: native_store,
         } = runtime;
         let model = self.selected_model(model);
-        let database_path = super::super::spec::database::normalize_path(&database_path)?;
+        let database_path = super::database::normalize_path(&database_path)?;
         let mut current = system::process::tokio_command(&binary.path);
         prepare_chat_env(&mut current, model, launch.permission_mode)?;
         let config = launch_config(&current);
@@ -1043,10 +1043,9 @@ impl AgentHost {
             ));
         }
         let path = resident.database.clone();
-        let database = tokio::task::spawn_blocking(move || {
-            super::super::spec::database::DatabaseLease::acquire(&path, 2)
-        })
-        .await??;
+        let database =
+            tokio::task::spawn_blocking(move || super::database::DatabaseLease::acquire(&path, 2))
+                .await??;
         if database.requires_migration() {
             return Err(anyhow!(
                 "OpenCode database {} needs an upgrade its kept server cannot run",

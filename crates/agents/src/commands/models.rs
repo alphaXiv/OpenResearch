@@ -50,19 +50,19 @@ impl Command for DiscoverLocalModels {
         (): (),
         req: crate::opencode::local_models::Probe,
     ) -> std::result::Result<DiscoveredModels, OpenCodeError> {
-        let listing = crate::opencode::local_models::listing(&req)
+        let listing = crate::opencode::model_server::listing(&req)
             .await
             .map_err(
-                |e| match e.downcast_ref::<crate::opencode::local_models::Unlisted>() {
+                |e| match e.downcast_ref::<crate::opencode::model_server::Unlisted>() {
                     Some(unlisted) => OpenCodeError::Unlisted(
                         match unlisted {
-                            crate::opencode::local_models::Unlisted::Unreachable { .. } => {
+                            crate::opencode::model_server::Unlisted::Unreachable { .. } => {
                                 UnlistedCode::Unreachable
                             }
-                            crate::opencode::local_models::Unlisted::NeedsKey => {
+                            crate::opencode::model_server::Unlisted::NeedsKey => {
                                 UnlistedCode::NeedsKey
                             }
-                            crate::opencode::local_models::Unlisted::NoModels => {
+                            crate::opencode::model_server::Unlisted::NoModels => {
                                 UnlistedCode::NoModels
                             }
                         },
@@ -104,7 +104,7 @@ impl Command for CheckLocalModel {
             .remove(&id)
             .ok_or_else(|| not_found("model connection"))?;
         let models =
-            crate::opencode::local_models::discover(&crate::opencode::local_models::Probe {
+            crate::opencode::model_server::discover(&crate::opencode::local_models::Probe {
                 base_url: connection.base_url,
                 api_key: connection.api_key,
             })
@@ -138,7 +138,7 @@ impl Command for ConnectLocalModel {
         (): (),
         req: crate::opencode::local_models::Connect,
     ) -> std::result::Result<ConnectedModel, OpenCodeError> {
-        let (model, created) = crate::opencode::local_models::connect(req)
+        let (model, created) = crate::opencode::model_server::connect(req)
             .await
             .map_err(|e| bad_request(e.to_string()))?;
         cx.app.recheck_opencode().await;
