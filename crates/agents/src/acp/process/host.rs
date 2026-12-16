@@ -199,12 +199,10 @@ impl Host {
         {
             return;
         }
-        crate::lifecycle::spawn_reaper(self, |host, now, policy| async move {
-            host.reap_idle_at(now, policy).await
-        });
+        crate::lifecycle::spawn_reaper(self, Self::reap_idle_at);
     }
 
-    async fn reap_idle_at(&self, now: Instant, policy: crate::lifecycle::IdlePolicy) {
+    async fn reap_idle_at(self: Arc<Self>, now: Instant, policy: crate::lifecycle::IdlePolicy) {
         self.prune_slots();
         let slots: Vec<_> = self.clients.lock().unwrap().values().cloned().collect();
         let mut idle = Vec::new();

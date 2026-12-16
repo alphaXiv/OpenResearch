@@ -1327,12 +1327,10 @@ impl CodexHost {
     }
 
     pub fn start_reaper(self: &Arc<Self>) {
-        crate::lifecycle::spawn_reaper(self, |host, now, policy| async move {
-            host.reap_idle_at(now, policy).await
-        });
+        crate::lifecycle::spawn_reaper(self, Self::reap_idle_at);
     }
 
-    async fn reap_idle_at(&self, now: Instant, policy: IdlePolicy) {
+    async fn reap_idle_at(self: Arc<Self>, now: Instant, policy: IdlePolicy) {
         let clients = self
             .inner
             .lock()

@@ -725,12 +725,14 @@ impl AgentHost {
     }
 
     pub fn start_reaper(self: &std::sync::Arc<Self>) {
-        crate::lifecycle::spawn_reaper(self, |host, now, policy| async move {
-            host.reap_idle_at(now, policy).await
-        });
+        crate::lifecycle::spawn_reaper(self, Self::reap_idle_at);
     }
 
-    async fn reap_idle_at(&self, now: std::time::Instant, policy: crate::lifecycle::IdlePolicy) {
+    async fn reap_idle_at(
+        self: std::sync::Arc<Self>,
+        now: std::time::Instant,
+        policy: crate::lifecycle::IdlePolicy,
+    ) {
         let candidates: Vec<_> = self
             .inner
             .lock()
