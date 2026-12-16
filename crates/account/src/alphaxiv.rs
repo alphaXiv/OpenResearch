@@ -90,6 +90,8 @@ pub struct Tokens {
     access_token: String,
     refresh_token: String,
     expires_at_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    me: Option<Me>,
 }
 
 #[derive(Deserialize)]
@@ -125,6 +127,7 @@ impl Tokens {
             access_token: response.access_token,
             refresh_token: response.refresh_token,
             expires_at_ms: system::now_ms() + response.expires_in * 1000,
+            me: None,
         }
     }
 }
@@ -545,7 +548,10 @@ async fn fresh_tokens(rejected: Option<String>, min_life_ms: i64) -> Result<Toke
             ("refresh_token", tokens.refresh_token.as_str()),
         ];
         let refreshed = match token_request(&tokens.api_url, &grant).await {
-            Ok(response) => Tokens::issued(&tokens.api_url, response),
+            Ok(response) => Tokens {
+                me: tokens.me,
+                ..Tokens::issued(&tokens.api_url, response)
+            },
             Err(error) if refusal(&error) == Some("invalid_grant") => {
                 remove(tokens_path())?;
                 return Err(NotConnected::SignedOut.into());
@@ -729,15 +735,43 @@ async fn profile(id: &str) -> Result<Profile> {
     Ok(profile)
 }
 
-#[derive(serde::Serialize, schemars::JsonSchema)]
+#[derive(Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Me {
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
+    name: Option<String>,
     #[schemars(schema_with = "system::schema::nullable::<String>")]
     avatar_url: Option<String>,
 }
 
+fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+}
+
 pub async fn me() -> Result<Me> {
-    let Profile { user, card } = profile(&user_id().await?).await?;
+    let Some(kept) = load().and_then(|tokens| tokens.me) else {
+        return fetch_me().await;
+    };
+    tokio::spawn(async {
+        if let Err(error) = fetch_me().await {
+            eprintln!("orx up: could not refresh the alphaXiv profile: {error:#}");
+        }
+    });
+    Ok(kept)
+}
+
+async fn fetch_me() -> Result<Me> {
+    let id = user_id().await?;
+    let Profile { user, card } = profile(&id).await?;
+
+    let name = card
+        .as_ref()
+        .and_then(|card| text(card, "name"))
+        .or_else(|| text(&user, "realName"));
 
     let photo = card
         .as_ref()
@@ -756,9 +790,29 @@ pub async fn me() -> Result<Me> {
     let avatar_url = photo
         .or_else(|| url("thumbnail"))
         .or_else(|| url("full_size"));
-    Ok(Me {
+    let me = Me {
+        name: name.map(str::to_owned),
         avatar_url: avatar_url.map(str::to_owned),
-    })
+    };
+    if researcher_slug(&user).is_some() && card.is_none() {
+        return Ok(me);
+    }
+
+    let kept = async {
+        let _lock = lock().await?;
+        let signed_in = load().filter(|tokens| {
+            jwt_claim(&tokens.access_token, "sub").as_deref() == Some(id.as_str())
+        });
+        if let Some(mut tokens) = signed_in.filter(|tokens| tokens.me.as_ref() != Some(&me)) {
+            tokens.me = Some(me.clone());
+            save(&tokens)?;
+        }
+        Ok::<(), system::error::Error>(())
+    };
+    if let Err(error) = kept.await {
+        eprintln!("orx up: could not keep the alphaXiv profile: {error:#}");
+    }
+    Ok(me)
 }
 
 pub async fn research_profile() -> Result<system::settings::ResearchProfile> {
@@ -781,14 +835,6 @@ pub async fn research_profile() -> Result<system::settings::ResearchProfile> {
     let topics_path = format!("/users/v3/{id}/following/topics");
     let (profile, topics) = tokio::join!(profile(&id), get(&topics_path, &[]));
     let Profile { user, card } = profile?;
-    let text = |value: &Value, key: &str| {
-        value
-            .get(key)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-            .map(str::to_owned)
-    };
     let complete = topics.is_ok() && (researcher_slug(&user).is_none() || card.is_some());
     let areas = card
         .as_ref()

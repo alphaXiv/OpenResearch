@@ -448,7 +448,7 @@ export type MarkReadBody = { postId: number };
 
 export type MasterStatus = { running: boolean };
 
-export type Me = { avatarUrl: string | null };
+export type Me = { name: string | null; avatarUrl: string | null };
 
 export type MemberFailing = { cause: FailureCause | null; resetsAt: number | null };
 

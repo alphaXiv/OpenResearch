@@ -82,6 +82,7 @@ import type {
   HfValidationStatus,
   Instructions,
   Integration,
+  Me,
   ModalSettings,
   ModalTokenSource,
   ModelName,
@@ -1621,7 +1622,7 @@ export function createApi(
     if (response.status === 401) throw new AlphaXivNotConnectedError();
     return json<T>(response);
   }
-  const getAlphaXivMe = (signal?: AbortSignal) => alphaXiv<{ avatarUrl: string | null }>(request("alphaxiv.me", null, null, { signal }));
+  const getAlphaXivMe = (signal?: AbortSignal) => alphaXiv<Me>(request("alphaxiv.me", null, null, { signal }));
   const getAlphaXivFolders = (signal?: AbortSignal) => alphaXiv<AlphaXivFolder[]>(request("alphaxiv.folders", null, null, { signal }));
   const getAlphaXivPapers = (folder: string | null, cursor: string | null, search?: string, signal?: AbortSignal) =>
     alphaXiv<AlphaXivPage>(request("alphaxiv.papers", null, { folder: folder || null, cursor: cursor || null, search: search || null }, { signal }));

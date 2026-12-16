@@ -12328,6 +12328,12 @@
     "Me": {
       "type": "object",
       "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "avatarUrl": {
           "type": [
             "string",
@@ -12336,6 +12342,7 @@
         }
       },
       "required": [
+        "name",
         "avatarUrl"
       ]
     },
