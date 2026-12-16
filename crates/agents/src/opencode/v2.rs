@@ -1557,12 +1557,13 @@ pub(super) async fn detect(
                 .into_iter()
                 .flatten()
                 .filter(|integration| {
-                    integration["connections"]
-                        .as_array()
-                        .is_some_and(|items| !items.is_empty())
+                    integration["connections"].as_array().is_some_and(|items| {
+                        items.iter().any(|connection| connection["type"] != "env")
+                    })
                 })
                 .filter_map(|integration| integration["id"].as_str())
                 .collect();
+            let env_only = super::env_only_providers(integrations, &records);
             let free = offer_free_models();
             let local_configured: HashSet<&str> = super::local_providers(&config)
                 .into_iter()
@@ -1602,6 +1603,11 @@ pub(super) async fn detect(
                     .as_array()
                     .into_iter()
                     .flatten()
+                    .filter(|model| {
+                        model["providerID"]
+                            .as_str()
+                            .is_none_or(|provider| !env_only.contains(provider))
+                    })
                     .filter(|model| selectable_model(model, &connected))
                     .filter(|model| free || !free_model(model))
                     .filter_map(|model| {

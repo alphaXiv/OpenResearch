@@ -131,6 +131,14 @@ pub fn child_env_value(key: &str) -> Option<std::ffi::OsString> {
     })
 }
 
+fn skips_saved_env(harness: &str, key: &str) -> bool {
+    match harness {
+        "claude-code" => agents::claude::sign_in_vars().any(|var| var == key),
+        "codex" => matches!(key, "CODEX_API_KEY" | "OPENAI_BASE_URL"),
+        _ => false,
+    }
+}
+
 pub fn set_chat_session_env(
     cmd: &mut tokio::process::Command,
     session_id: &str,
@@ -148,9 +156,22 @@ pub fn set_chat_session_env(
         .map_err(|error| {
             anyhow!("The agent could not be given this project's variables: {error:#}")
         })?;
+    let mut saved_env: std::collections::BTreeMap<String, String> =
+        system::synced_env::list_synced_env().into_iter().collect();
     for var in project_vars {
-        if system::shell_env::var(&var.key).is_none() {
-            cmd.env(var.key, var.value);
+        saved_env.insert(var.key, var.value);
+    }
+    let prepared: std::collections::HashSet<std::ffi::OsString> = cmd
+        .as_std()
+        .get_envs()
+        .map(|(key, _)| key.to_owned())
+        .collect();
+    for (key, value) in saved_env {
+        if skips_saved_env(harness, &key) || prepared.contains(std::ffi::OsStr::new(&key)) {
+            continue;
+        }
+        if system::shell_env::var(&key).is_none() {
+            cmd.env(key, value);
         }
     }
     cmd.env(CHAT_SESSION_ENV, session_id);

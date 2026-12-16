@@ -30,7 +30,7 @@ use crate::api::{
 use system::error::{anyhow, Result};
 use system::usage::TokenUsage;
 
-mod auth;
+pub(crate) mod auth;
 pub mod runtime;
 
 pub const SESSION_SKILLS_DIR: &str = ".agents/skills";
