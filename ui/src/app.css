@@ -10,6 +10,10 @@
   display: none;
 }
 
+.mac-titlebar .app > :is(.titlebar-banner, [role="alert"]) ~ .app-body .rail-section-head {
+  padding-top: 0.375rem;
+}
+
 /* The room the macOS traffic lights take. Fullscreen hides them, and the sidebar toggle moves into their place. */
 :root {
   --titlebar-lights: 5.125rem;
