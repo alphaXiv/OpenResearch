@@ -30,7 +30,7 @@ import {
   type TaskWorkspace,
 } from "./workspaceState";
 
-import { PANEL_MIN_WIDTH, RAIL_DEFAULT_WIDTH, clampRailWidth, initialPanelWidth, panelMaxWidth, railWidthBesidePanel, sideChatPanelWidth, sidebarFitsWithPanel } from "./panelLayout";
+import { PANEL_MIN_WIDTH, panelMaxWidth, sideChatPanelWidth } from "./panelLayout";
 import {
   type ExpViewDef,
   sameExpTab,
@@ -114,16 +114,11 @@ import type { LogSeek } from "./logWindow";
 import { DetailDrawer, type ExperimentView } from "./components/DetailDrawer";
 import { FileViewer, type FileScrollPosition } from "./components/FileViewer";
 import { confirmFileDiscard, FileBufferSession } from "./fileSync";
-import { RailHeader, SidebarToggle } from "./components/Header";
-import { UpdateBanner, useUpdateStatus } from "./components/UpdateBanner";
 import { DirectorCheckinBar } from "./components/swarm/DirectorCheckinBar";
 import type { SwarmLaunchRequest } from "./components/swarm/SwarmProposalDock";
 import { SwarmBoardView } from "./components/swarm/SwarmBoardView";
 import { SwarmDock } from "./components/swarm/SwarmDock";
 import { SwarmIcon } from "./components/swarm/SwarmIcon";
-import { DesktopAppBanner } from "./components/DesktopAppBanner";
-import { AnnouncementBanner } from "./components/AnnouncementBanner";
-import { OfflineBanner } from "./components/OfflineBanner";
 import { NewProjectDialog } from "./components/ProjectsHome";
 import { ExperimentsTable } from "./components/ExperimentsTable";
 import { archiveActionsByExperiment } from "./components/ArchiveMenu";
@@ -140,6 +135,7 @@ import { Button, IconButton, MenuItem, showAlert, Spinner, Tooltip } from "./com
 import { TabBody } from "./components/layout/TabBody";
 import { WorkspaceConnection } from "./components/WorkspaceConnection";
 import { useMachines } from "./machineSelection";
+import { useShell } from "./components/Shell";
 import { delegateModelLabel } from "./delegates";
 import { useModelName } from "./components/pickerAgents";
 import type { ChatSession, SwarmMember } from "./api";
@@ -277,7 +273,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     deletedSessionIds,
   } = useWorkspace();
   const { useProjectWorkspace, inheritNewTaskWorkspace, getCachedProjectWorkspace } = useWorkspace().projects;
-  const { globalWorkspaceWriter, getRememberedGlobalWorkspace } = useWorkspace().persistence;
+  const { globalWorkspaceWriter } = useWorkspace().persistence;
   const { onChatEvent } = useWorkspace().events;
   const machines = useMachines();
 
@@ -361,7 +357,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   }, [router]);
 
   const locale = useLocale();
-  const { status: updateStatus } = useUpdateStatus(runtime.kind === "local");
   const projectsQuery = useQuery(listProjectsQuery());
   const projects = projectsQuery.data ?? null;
   const uiStateQuery = useQuery(getUiStateQuery());
@@ -466,17 +461,11 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const [filesView, setFilesView] = useState<WorktreeView>("files");
   const [filesToggled, setFilesToggled] = useState<ReadonlySet<string>>(new Set());
   const [panelMax, setPanelMax] = useState(false);
-  const [panelWidth, setPanelWidth] = useState(initialPanelWidth);
-  const [railWidth, setRailWidth] = useState(RAIL_DEFAULT_WIDTH);
-  const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
-  const [railOpen, setRailOpen] = useState(true);
+  const shell = useShell();
+  const { windowWidth, railWidth, panelWidth, setPanelWidth } = shell;
   const mainFind = useState<number | null>(null);
-  const [mobileRailOpen, setMobileRailOpen] = useState(false);
   const mobile = windowWidth < 768;
-  useEffect(() => { setMobileRailOpen(false); }, [mobile, location.href]);
-  const [preferencesLoaded, setPreferencesLoaded] = useState(false);
-  const railTemporarilyHidden = mainView === "chat" && panelOpen && !sidebarFitsWithPanel(windowWidth, railWidth);
-  const railVisible = mobile ? mobileRailOpen : railOpen && !railTemporarilyHidden;
+  const railVisible = shell.railDocked;
   const stackPanel = !mobile && mainView === "chat" && panelOpen && windowWidth < PANEL_MIN_WIDTH * 2;
   const visiblePanelWidth = Math.min(panelWidth, panelMaxWidth(windowWidth, railVisible ? railWidth : 0));
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -498,31 +487,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       }
     }
   });
-  const focusAfterRailChange = useRef<"rail" | "show" | Element | null>(null);
-  const lastFocused = useRef<Element | null>(null);
-  useEffect(() => {
-    const rememberFocus = (event: FocusEvent) => { lastFocused.current = event.target instanceof Element ? event.target : null; };
-    document.addEventListener("focusin", rememberFocus);
-    return () => document.removeEventListener("focusin", rememberFocus);
-  }, []);
-  useLayoutEffect(() => {
-    if (!railVisible && lastFocused.current?.closest(".session-rail") && !lastFocused.current.isConnected
-      && document.activeElement === document.body) focusAfterRailChange.current = "show";
-    const pendingFocus = focusAfterRailChange.current;
-    if (pendingFocus && pendingFocus !== "show" && railVisible) {
-      if (pendingFocus === "rail" || (document.activeElement === document.body && pendingFocus === lastFocused.current && !pendingFocus.isConnected)) {
-        const buttons = bodyRef.current?.querySelectorAll<HTMLElement>(".session-rail button, .session-rail a");
-        [...(buttons ?? [])].find((button) => button.getClientRects().length > 0
-          && getComputedStyle(button).visibility !== "hidden")?.focus();
-      }
-      focusAfterRailChange.current = null;
-    } else if (focusAfterRailChange.current === "show" && !railVisible) {
-      const buttons = bodyRef.current?.parentElement?.querySelectorAll<HTMLElement>("button[aria-label]");
-      [...(buttons ?? [])].find((button) => button.getAttribute("aria-label") === m.chat_panel_show_sidebar()
-        && button.getClientRects().length > 0 && getComputedStyle(button).visibility !== "hidden")?.focus();
-      focusAfterRailChange.current = null;
-    }
-  }, [railVisible]);
   const currentRightPaneStateRef = useRef<RightPaneSessionState>(initialRightPaneSessionState());
   const activeSessionIdRef = useRef<string | null>(activeSessionId);
   activeSessionIdRef.current = activeSessionId;
@@ -727,13 +691,17 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     apply: applyWorkspace, getScroll: getFileScroll,
     sourceModes: sourceModesRef.current, revision: metadataRevision,
   });
+  const { openMachineSettings, oneMachine } = machines;
+  const ownMachine = runtime.kind === "ssh" ? runtime.session.host : null;
+  const inSettings = destination?.kind === "settings" && destination.section !== "project";
   const selectMainView = useCallback((view: "chat" | SettingsTab) => {
     if (!projectId) return;
     if (view === "chat") {
       const id = rememberedSessionRef.current;
       void router.navigate({ href: taskLocation(projectId, id, getTaskWorkspace(workspaceRef.current, id ?? "new")?.active) });
-    } else void router.navigate({ href: `/projects/${encodeURIComponent(projectId)}/settings/${view}` });
-  }, [router, projectId, workspaceRef]);
+    } else if (ownMachine && !oneMachine && view !== "project" && !inSettings) openMachineSettings(ownMachine, view);
+    else void router.navigate({ href: `/projects/${encodeURIComponent(projectId)}/settings/${view}` });
+  }, [router, projectId, workspaceRef, ownMachine, oneMachine, openMachineSettings, inSettings]);
   const onActiveSessionChange = useCallback((sessionId: string | null, options?: { replace?: boolean; projectId?: string; launching?: boolean }) => {
     const target = options?.projectId ?? projectId;
     if (!target) return;
@@ -767,10 +735,10 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const lastGlobalLocation = useRef<string | null>(null);
   useEffect(() => {
     const savedLocation = safeLocation(location.href);
-    if (!uiState || !workspaceReady || !preferencesLoaded || !savedLocation) return;
-    globalWorkspaceWriter.queue({ lastLocation: savedLocation, railOpen, panelWidth, railWidth, experimentsView: "table" }, lastGlobalLocation.current === savedLocation ? 250 : 0);
+    if (!uiState || !workspaceReady || !savedLocation) return;
+    globalWorkspaceWriter.save({ lastLocation: savedLocation }, lastGlobalLocation.current === savedLocation ? 250 : 0);
     lastGlobalLocation.current = savedLocation;
-  }, [location.href, uiState, workspaceReady, preferencesLoaded, railOpen, panelWidth, railWidth, globalWorkspaceWriter]);
+  }, [location.href, uiState, workspaceReady, globalWorkspaceWriter]);
   const onboarded = uiState?.onboardingCompleted ?? false;
   const [composerFocusNonce, setComposerFocusNonce] = useState(0);
   const closeDemoWelcome = useCallback(async (choice: "explore_demo" | "create_project" | "dismiss") => {
@@ -820,13 +788,12 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   }, [projectId, projects, onboarded, uiState?.tourCompleted, showCustomDialog, closeDemoWelcome]);
 
   const activeProject = projects?.find((p) => p.id === projectId) ?? null;
-  const { machineName } = machines;
+  const chatTitle = destination?.kind === "task" ? sessionsQuery.data?.find((session) => session.id === activeSessionId)?.title?.trim() || null : null;
 
   useEffect(() => {
-    const name = startupError || uiState === null || !activeProject ? null : projectLabel(activeProject);
-    const machine = runtime.kind === "ssh" ? `${autoDir(machineName(runtime.session.host))} — ` : "";
-    document.title = name ? `${machine}${autoDir(name)} — OpenResearch` : `${machine}OpenResearch`;
-  }, [startupError, uiState, activeProject, runtime, machineName]);
+    document.title = chatTitle ?? "OpenResearch";
+    return () => { document.title = "OpenResearch"; };
+  }, [chatTitle]);
 
   const projectIdRef = useRef(projectId);
   projectIdRef.current = projectId;
@@ -862,16 +829,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     void sessionsQuery.refetch();
   };
   useEffect(() => {
-    if (!uiState || preferencesLoaded) return;
-    const prefs = getRememberedGlobalWorkspace() ?? uiState.workspace;
-    if (prefs) {
-      setRailOpen(prefs.railOpen);
-      setPanelWidth(prefs.panelWidth);
-      if (prefs.railWidth) setRailWidth(clampRailWidth(prefs.railWidth));
-    }
-    setPreferencesLoaded(true);
-  }, [uiState, preferencesLoaded, getRememberedGlobalWorkspace]);
-  useEffect(() => {
     if (sessions && rememberedSessionRef.current && !sessions.includes(rememberedSessionRef.current)) rememberedSessionRef.current = null;
   }, [sessions]);
 
@@ -880,20 +837,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     resolve();
   }), [workspace]);
 
-  useEffect(() => {
-    const onResize = () => {
-      const focused = document.activeElement;
-      if (railOpen && railTemporarilyHidden && sidebarFitsWithPanel(window.innerWidth, railWidth)
-        && focused?.closest(".chat-pane") && focused.getAttribute("aria-label") === m.chat_panel_show_sidebar()) {
-        focusAfterRailChange.current = focused;
-      } else if (focusAfterRailChange.current && typeof focusAfterRailChange.current !== "string") {
-        focusAfterRailChange.current = null;
-      }
-      setWindowWidth(window.innerWidth);
-    };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, [railOpen, railTemporarilyHidden, railWidth]);
 
   const openExperimentTab = useCallback((
     id: string,
@@ -908,7 +851,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       setPanelWidth((width) => Math.max(width, sideChatPanelWidth()));
     }
     openRightTab(tab, intent, runId);
-  }, [openRightTab]);
+  }, [openRightTab, setPanelWidth]);
 
   const openArtifactsTab = useCallback(() => {
     setArtifactsTabOpen(true);
@@ -1204,7 +1147,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     setSideTabs((prev) => prev.some((t) => t.sessionId === sessionId) ? prev : [...prev, tab]);
     setPanelWidth((width) => Math.max(width, sideChatPanelWidth()));
     openRightTab(tab, "keepOpen");
-  }, [openRightTab]);
+  }, [openRightTab, setPanelWidth]);
 
   const [sideComposerFocusNonce, setSideComposerFocusNonce] = useState(0);
   const focusSideTab = useCallback((sessionId: string | null) => {
@@ -1221,7 +1164,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       setPanelWidth((width) => Math.max(width, sideChatPanelWidth()));
       void router.navigate({ href: taskLocation(projectId, sideParentId, { kind: "side", sessionId }) });
     } else focusSideTab(sessionId);
-  }, [sessionsQuery.data, onActiveSessionChange, focusSideTab, projectId, activeSessionId, router]);
+  }, [sessionsQuery.data, onActiveSessionChange, focusSideTab, projectId, activeSessionId, router, setPanelWidth]);
 
   const [requestedFocus, setRequestedFocus] = useState<FocusedMessage | null>(null);
   const focusedMessage = destination?.projectId === projectId ? requestedFocus : null;
@@ -1349,7 +1292,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     });
     setActiveSwarmTabKey(tab.key);
     setPanelWidth((width) => Math.max(width, sideChatPanelWidth()));
-  }, []);
+  }, [setPanelWidth]);
 
   const closeSwarmTab = useCallback((swarmId: string, key: string) => {
     setSwarmTabs((prev) => prev.filter((tab) => tab.swarmId !== swarmId || tab.key !== key));
@@ -1430,7 +1373,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const openStartedSwarm = useCallback((detail: SwarmDetail) => {
     const scope = workspaceScope();
     const { swarm } = detail;
-    setMobileRailOpen(false);
     queryClient.setQueryData(getSessionSwarmQuery(swarm.sessionId).queryKey, detail);
     queryClient.setQueryData(listProjectSwarmsQuery(swarm.projectId).queryKey, (prev) => [swarm, ...(prev ?? []).filter((item) => item.id !== swarm.id)]);
     void queryClient.invalidateQueries({ queryKey: listChatSessionsQuery(swarm.projectId).queryKey });
@@ -1442,7 +1384,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const launchSwarm = useCallback((request: SwarmLaunchRequest) => {
     const scope = workspaceScope();
     const pendingId = request.optimistic.swarm.id;
-    setMobileRailOpen(false);
     setPendingSwarm({ detail: request.optimistic, sourceSessionId: request.sourceSessionId });
     openSwarmTab({ key: SWARM_BOARD_TAB, swarmId: pendingId, member: null });
     void createSwarm(request.projectId, {
@@ -1663,12 +1604,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     pendingViewFocus.current = currentView ? null : view;
     selectMainView(view);
   };
-  const { setSettingsMachine } = machines;
-  const ownMachine = runtime.kind === "ssh" ? runtime.session.host : null;
-  useEffect(() => onHostConnectRequest(() => {
-    setSettingsMachine(ownMachine);
-    selectMainView("compute");
-  }), [onHostConnectRequest, selectMainView, setSettingsMachine, ownMachine]);
+  useEffect(() => onHostConnectRequest(() => openMachineSettings(ownMachine, "compute")), [onHostConnectRequest, openMachineSettings, ownMachine]);
   const focusOpenedViewRef = useRef(focusOpenedView);
   focusOpenedViewRef.current = focusOpenedView;
   useEffect(() => {
@@ -1699,17 +1635,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     else closeExperimentTab(rightTab);
   }, { enabled: focusedRegion === "right" ? panelOpen && mainView === "chat" : focusedRegion === "left" && (mainView !== "chat" || activeSessionId !== null) });
 
-  const toggleSidebar = () => {
-    if (mobile) setMobileRailOpen(!mobileRailOpen);
-    else if (railVisible) setRailOpen(false);
-    else {
-      focusAfterRailChange.current = "rail";
-      setRailOpen(true);
-      if (railTemporarilyHidden) closePanel();
-    }
-  };
-  useHotkey(appHotkeys["settings.open"], () => focusOpenedView("general"), { enabled: !!projectId, requireReset: true, capture: true });
-  useHotkey(appHotkeys["compute.open"], () => focusOpenedView("compute"), { enabled: !!projectId, requireReset: true, capture: true });
   useHotkey(appHotkeys["experiments.open"], () => focusOpenedTab("experiments", openExperimentsTab), { enabled: !!projectId && workspaceReady, requireReset: true, capture: true, ignoreInputs: false });
   const openWorkspaceShortcut = (event: KeyboardEvent, open: () => void) => {
     if (event.ctrlKey && !event.metaKey && event.target instanceof Element && event.target.closest(".xterm")) return;
@@ -1721,10 +1646,14 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     { hotkey: appHotkeys["artifacts.open"], callback: (event) => openWorkspaceShortcut(event, () => focusOpenedTab("artifacts", openArtifactsTab)) },
     { hotkey: appHotkeys["terminal.open"], callback: (event) => openWorkspaceShortcut(event, () => focusOpenedTab("terminal", openTerminalTab)) },
   ], { enabled: !!projectId && workspaceReady, requireReset: true, capture: true, preventDefault: false, ignoreInputs: false });
-  useHotkey(appHotkeys["sidebar.toggle"], toggleSidebar, { enabled: !!projectId, requireReset: true, capture: true });
+  const crowding = mainView === "chat" && panelOpen;
+  const closePanelRef = useRef(closePanel);
+  closePanelRef.current = closePanel;
+  const { crowd } = shell;
   useEffect(() => {
-    window.ipc?.postMessage(`menu:state:${JSON.stringify({ "sidebar.toggle": { checked: railVisible } })}`);
-  }, [railVisible]);
+    crowd(crowding ? () => closePanelRef.current() : null);
+    return () => crowd(null);
+  }, [crowd, crowding]);
 
   const resizePanel = (e: React.PointerEvent) => {
     e.preventDefault();
@@ -1765,30 +1694,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     window.addEventListener("pointercancel", stop);
   };
 
-  const resizeRail = (e: React.PointerEvent) => {
-    e.preventDefault();
-    const handle = e.currentTarget;
-    handle.setPointerCapture(e.pointerId);
-    const prevUserSelect = document.body.style.userSelect;
-    document.body.style.userSelect = "none";
-    const direction = getComputedStyle(handle).direction === "rtl" ? -1 : 1;
-    const startX = e.clientX;
-    const startWidth = railWidth;
-    const panelBesideRail = mainView === "chat" && panelOpen;
-    function stop() {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", stop);
-      window.removeEventListener("pointercancel", stop);
-      document.body.style.userSelect = prevUserSelect;
-    }
-    function onMove(ev: PointerEvent) {
-      const width = clampRailWidth(startWidth + direction * (ev.clientX - startX));
-      setRailWidth(panelBesideRail ? Math.min(width, railWidthBesidePanel(window.innerWidth)) : width);
-    }
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", stop);
-    window.addEventListener("pointercancel", stop);
-  };
 
   function onProjectCreated(project: Project, publicationError: string | null) {
     void router.navigate({ href: `/projects/${encodeURIComponent(project.id)}${publicationError ? "/settings/project" : ""}` });
@@ -2044,17 +1949,12 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
 
   if (startupError) {
     return (
-      <div className="app flex flex-col h-full">
+      <div className="app-pane flex flex-col h-full">
         <div className={EMPTY_STATE_CLASS_NAME}>
           <p>{startupError}</p>
-          <div className="flex items-center gap-2">
-            <Button variant="primary" onClick={loadInitialState}>{m.app_retry()}</Button>
-            {machines.canSwitch && machines.activeId !== "local" && (
-              <Button onClick={machines.selectLocal}>{m.remote_back_to_local()}</Button>
-            )}
-          </div>
+          <Button variant="primary" onClick={loadInitialState}>{m.app_retry()}</Button>
         </div>
-        {!machines.canSwitch && <WorkspaceConnection runtime={runtime} corner />}
+        {machines.oneMachine && <WorkspaceConnection runtime={runtime} />}
       </div>
     );
   }
@@ -2065,7 +1965,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
 
   if (projects === null || uiState === null) {
     return (
-      <div className="app flex flex-col h-full">
+      <div className="app-pane flex flex-col h-full">
         <div className={EMPTY_STATE_CLASS_NAME}>
           <Spinner />
         </div>
@@ -2083,28 +1983,10 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const conversationLoading = !conversationError && (!workspaceLoaded || sessions === null);
   const retryConversation = () => { retryWorkspace(); void sessionsQuery.refetch(); };
 
-  const railHeader = (
-    <RailHeader
-      onCollapse={() => {
-        focusAfterRailChange.current = "show";
-        if (mobile) setMobileRailOpen(false);
-        else setRailOpen(false);
-      }}
-    />
-  );
-
   return (
-    <div className="app relative flex flex-col h-full">
-      {projectId && <div className="titlebar-sidebar-toggle absolute start-titlebar-toggle top-0 z-10 hidden h-[calc(44px/min(1,var(--desktop-page-zoom,1)))] items-center mac-titlebar:flex">
-        <SidebarToggle open={railVisible} onClick={toggleSidebar} />
-      </div>}
-      {runtime.kind === "local" && <OfflineBanner hasSidebar={Boolean(projectId)} />}
-      {runtime.kind === "local" && <UpdateBanner status={updateStatus} hasSidebar={Boolean(projectId)} />}
-      {runtime.kind === "local" && <AnnouncementBanner hasSidebar={Boolean(projectId)} />}
-      {/* Pointing at the desktop app is noise on the dev server. */}
-      {!import.meta.env.DEV && <DesktopAppBanner />}
+    <div className="app-pane relative flex flex-col h-full">
       {workspaceError && <div role="alert" className="flex items-center gap-2 px-4 mac-titlebar:ps-titlebar-sidebar-controls mac-titlebar:min-h-titlebar win-titlebar:pe-win-controls py-2 text-subtext"><span>{workspaceError}</span><Button onClick={retryWorkspace}>{m.app_retry()}</Button></div>}
-      <div ref={bodyRef} className={`app-body workspace-body relative flex flex-1 min-h-0 ${stackPanel ? "flex-col [&>.chat-pane]:overflow-y-auto [&_.chat-empty]:min-h-0 [&_.chat-empty]:overflow-y-auto [&_.chat-empty]:justify-start [&_.chat-empty]:p-0" : ""} ${mainView === "chat" && workspaceReady && !conversationError ? "has-workspace-tools" : ""}`}>
+      <div ref={bodyRef} className={`workspace-body relative flex flex-1 min-h-0 ${stackPanel ? "flex-col [&>.chat-pane]:overflow-y-auto [&_.chat-empty]:min-h-0 [&_.chat-empty]:overflow-y-auto [&_.chat-empty]:justify-start [&_.chat-empty]:p-0" : ""} ${mainView === "chat" && workspaceReady && !conversationError ? "has-workspace-tools" : ""}`}>
         {projectId && (
           <SwarmBoardContext value={mainSwarmCtx}>
           <SwarmMentions members={mainSwarmCtx?.detail.members}>
@@ -2115,24 +1997,10 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
             contentLoading={conversationLoading || swarmRouteLoading}
             contentError={conversationError || null}
             onRetryContent={retryConversation}
-            railHeader={railHeader}
-            railOpen={railVisible}
-            railWidth={railWidth}
-            onResizeRail={resizeRail}
-            mobileRail={mobile}
-            onCloseMobileRail={() => setMobileRailOpen(false)}
             contentInert={mobile && panelOpen && mainView === "chat"}
-            onShowRail={() => {
-              if (mobile) setMobileRailOpen(true);
-              else {
-                focusAfterRailChange.current = "rail";
-                setRailOpen(true);
-                if (railTemporarilyHidden) closePanel();
-              }
-            }}
-            onImportProject={(draft) => { setMobileRailOpen(false); openNewProject(draft); }}
+            onImportProject={openNewProject}
             mainView={mainView}
-            onSelectMainView={(view) => { setMobileRailOpen(false); selectMainView(view); }}
+            onSelectMainView={selectMainView}
             onOpenFile={openChatFile}
             onOpenRun={openRunLogs}
             onOpenRunPage={openRunPage}
@@ -2198,7 +2066,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
             composerFocusNonce={composerFocusNonce}
             runtime={runtime}
             activeSessionId={chatSessionId}
-            onActiveSessionChange={(...args) => { setMobileRailOpen(false); onActiveSessionChange(...args); }}
+            onActiveSessionChange={onActiveSessionChange}
             preferredAgent={projectSettingsQuery.isSuccess ? projectSettings?.agent ?? uiState.preferredAgent : null}
             onPreferredAgentChange={persistPreferredAgent}
           >
@@ -2331,8 +2199,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                     composerFocusNonce={sideComposerFocusNonce}
                     projectId={projectId}
                     projectName={projectLabel(activeProject)}
-                    railOpen={false}
-                    onShowRail={() => setRailOpen(true)}
                     mainView="chat"
                     onSelectMainView={selectMainView}
                     onOpenFile={(path, sessionId, line, exp, ref, intent) =>
@@ -2639,8 +2505,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                       composerFocusNonce={sideComposerFocusNonce}
                       projectId={projectId}
                       projectName={projectLabel(activeProject)}
-                      railOpen={false}
-                      onShowRail={() => setRailOpen(true)}
                       mainView="chat"
                       onSelectMainView={selectMainView}
                       onOpenFile={(path, sessionId, line, exp, ref, intent) =>

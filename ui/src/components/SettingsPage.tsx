@@ -2708,7 +2708,7 @@ function useTargetHost() {
   const { identity } = useWorkspace();
   const runtime = useContext(RuntimeContext);
   const session = machines.machines.find((entry) => entry.workspace.identity === identity)?.session;
-  const standaloneHost = !machines.canSwitch && runtime?.kind === "ssh" ? runtime.session.host : null;
+  const standaloneHost = machines.oneMachine && runtime?.kind === "ssh" ? runtime.session.host : null;
   return session?.host ?? standaloneHost;
 }
 
@@ -5589,7 +5589,7 @@ function SettingsScopeBanner({ scope, projects }: {
   const machines = useMachines();
   const { dialogs } = useWorkspace();
   const { portalContainer } = useContext(WorkspaceDomContext);
-  if (!machines.canSwitch && scope !== "environment") return null;
+  if (machines.oneMachine && scope !== "environment") return null;
 
   const options = [
     { key: "local", host: null, workspace: machines.owner, connected: true },
@@ -5685,7 +5685,7 @@ function SettingsScopeBanner({ scope, projects }: {
     </Menu.Root>
   );
 
-  const sentence = !machines.canSwitch
+  const sentence = machines.oneMachine
     ? m.settings_scope_environment_projects({ projects: PROJECTS_SLOT })
     : scope === "environment"
       ? m.settings_scope_environment({ machine: MACHINE_SLOT, projects: PROJECTS_SLOT })
@@ -5812,16 +5812,16 @@ export function SettingsView({
     };
   }, [tab, project?.id]);
 
-  const ownerIsRemote = !machines.canSwitch && remote;
+  const ownerIsRemote = machines.oneMachine && remote;
 
-  const targetHost = machines.canSwitch ? machines.settingsMachine : null;
+  const targetHost = !machines.oneMachine ? machines.settingsMachine : null;
   const targetSession = targetHost ? machines.sessions.find((entry) => entry.host === targetHost) ?? null : null;
   const targetMachine = targetHost
     ? machines.machines.find((entry) => entry.id === targetSession?.id) ?? null
     : machines.machines.find((entry) => entry.id === "local") ?? null;
   const targetConnected = targetHost === null || Boolean(targetSession && targetMachine && usable(targetSession.status));
   const targetWorkspace = targetHost === null
-    ? (machines.canSwitch ? machines.owner : activeWorkspace)
+    ? (!machines.oneMachine ? machines.owner : activeWorkspace)
     : targetMachine?.workspace ?? null;
   const targetRemote = targetHost !== null || ownerIsRemote;
   const targetProject = targetWorkspace === activeWorkspace ? project : null;
@@ -5840,7 +5840,7 @@ export function SettingsView({
   return (
     <div className="settings-view max-w-readable my-0 mx-auto pt-4 px-8 pb-15 [&_h1]:mt-0 [&_h1]:mx-0 [&_h1]:mb-1.5 [&_h1]:text-3xl [&_>_.error]:text-accent-red [&_>_.error]:text-base [&_>_.error]:whitespace-pre-wrap [&_>_.error]:mt-0 [&_>_.error]:mx-0 [&_>_.error]:mb-3">
       {showsGeneral && (
-        <ScopedSettingsWorkspace workspace={machines.canSwitch ? machines.owner : activeWorkspace}>
+        <ScopedSettingsWorkspace workspace={!machines.oneMachine ? machines.owner : activeWorkspace}>
           <div className="settings-stack">
             {!ownerIsRemote && (
               <section ref={tab === "storage" ? sectionRef : undefined} className={SETTINGS_STACK_SECTION_CLASS_NAME}>
