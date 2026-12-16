@@ -1013,7 +1013,7 @@ impl AgentHost {
 
     pub async fn adopt(
         &self,
-        adoption: crate::kit::Adoption,
+        adoption: crate::api::Adoption,
         events: Arc<dyn SessionEvents>,
     ) -> Result<()> {
         let session_id = adoption.session_id;

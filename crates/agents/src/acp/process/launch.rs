@@ -13,6 +13,7 @@ use super::client::{closed_reason, Client, Stop};
 use super::session::{Event, Permission, SessionIo, MAX_OUTPUT_TAIL_BYTES};
 use crate::acp::spec::{apply_key, executable_path, Definition};
 use crate::api::{NativeConfiguration, SessionEvents};
+use crate::kit::copies::Copies;
 use system::error::{anyhow, bail, Result};
 
 pub(super) const INITIALIZATION_BOUND: std::time::Duration = std::time::Duration::from_secs(60);
@@ -38,8 +39,9 @@ pub(super) async fn spawn(
     events: Arc<dyn SessionEvents>,
     skills: Option<u64>,
     log: Option<&Path>,
+    copies: Copies,
 ) -> Result<Arc<Client>> {
-    let (mut command, executable) = command(definition, cwd)?;
+    let (mut command, executable) = command(definition, cwd, copies)?;
     events.prepare_command(&mut command)?;
     apply_key(&mut command, definition)?;
     let owner = owner(definition, cwd, session_id, skills);
@@ -63,6 +65,7 @@ pub(super) async fn spawn(
         owner,
         None,
         stderr,
+        copies,
     )
     .await
 }
@@ -71,8 +74,9 @@ pub(super) async fn spawn_here(
     definition: &Definition,
     cwd: &Path,
     session_id: &str,
+    copies: Copies,
 ) -> Result<Arc<Client>> {
-    let (mut command, executable) = command(definition, cwd)?;
+    let (mut command, executable) = command(definition, cwd, copies)?;
     let directory = system::data_dir::data_dir();
     std::fs::create_dir_all(&directory)
         .map_err(|error| anyhow!("Could not create {}: {error}", directory.display()))?;
@@ -84,7 +88,10 @@ pub(super) async fn spawn_here(
     let kept = remote::keep::spawn_here(&mut command, Some(&stderr.path))
         .map_err(|error| start_error(definition, &executable, error))?;
     let owner = owner(definition, cwd, session_id, None);
-    connect(definition, cwd, session_id, None, kept, owner, None, stderr).await
+    connect(
+        definition, cwd, session_id, None, kept, owner, None, stderr, copies,
+    )
+    .await
 }
 
 #[derive(Debug)]
@@ -199,9 +206,10 @@ fn owner(definition: &Definition, cwd: &Path, session_id: &str, skills: Option<u
 fn command(
     definition: &Definition,
     cwd: &Path,
+    copies: Copies,
 ) -> Result<(tokio::process::Command, std::path::PathBuf)> {
     definition.validate_launch()?;
-    let executable = executable_path(&definition.executable).ok_or_else(|| {
+    let executable = executable_path(&definition.executable, copies).ok_or_else(|| {
         anyhow!(
             "Executable not found: {}. Install {} or check its launch command.",
             definition.executable,
@@ -214,7 +222,7 @@ fn command(
         && definition.arguments.is_empty();
     let mut command = if zcode {
         let node = crate::kit::copies::node()
-            .or_else(|| executable_path("node"))
+            .or_else(|| executable_path("node", copies))
             .ok_or_else(|| anyhow!("ZCode ACP requires Node.js on PATH"))?;
         let mut command = system::process::tokio_command(node);
         command
@@ -222,10 +230,10 @@ fn command(
             .arg(&executable)
             .arg("--orx-launch");
         crate::kit::prepare_env(&mut command);
-        crate::acp::spec::environment(&mut command, &executable);
+        crate::acp::spec::environment(&mut command, &executable, copies);
         command
     } else {
-        crate::acp::spec::command(&executable)
+        crate::acp::spec::command(&executable, copies)
     };
     command.args(&definition.arguments).current_dir(cwd);
     apply_key(&mut command, definition)?;
@@ -242,6 +250,7 @@ pub(super) async fn connect(
     owner: Value,
     resume_at: Option<u64>,
     stderr: StderrLog,
+    copies: Copies,
 ) -> Result<Arc<Client>> {
     let alphaxiv_signed_in: bool =
         serde_json::from_value(owner["state"]["alphaxiv_signed_in"].clone())?;
@@ -594,7 +603,7 @@ pub(super) async fn connect(
             };
             let record = json!({
                 "agent": launch.name,
-                "executable": executable_path(&launch.executable)
+                "executable": executable_path(&launch.executable, copies)
                     .unwrap_or_else(|| launch.executable.clone().into())
                     .to_string_lossy(),
                 "arguments": launch.arguments,

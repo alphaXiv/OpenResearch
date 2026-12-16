@@ -8,12 +8,12 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
+use crate::api::HarnessInfo;
+use crate::api::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::api::{
     Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, PromptAnswer,
     SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
 };
-use crate::detect::HarnessInfo;
-use crate::kit::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 pub use account::{codex_luna, consume_reset, AccountError, ResetOutcome};
 use account::{detect, plugin_skills_dirs};
 pub(crate) use process::home::{codex_spawned_threads, isolated_session_files};
@@ -38,9 +38,9 @@ impl Agent for Codex {
 
     async fn read_plan(
         &self,
-        account: &crate::kit::usage::Reader,
+        account: &crate::api::usage::Reader,
         home: Option<PathBuf>,
-    ) -> crate::kit::usage::Read {
+    ) -> crate::api::usage::Read {
         account::read_plan(
             host(),
             account.profile.as_deref(),
@@ -58,7 +58,7 @@ impl Agent for Codex {
         process::home::prepare_profile_home(root)
     }
 
-    fn native_chats(&self) -> Option<&'static dyn crate::kit::native_chats::NativeChats> {
+    fn native_chats(&self) -> Option<&'static dyn crate::api::native_chats::NativeChats> {
         Some(&account::chats::Chats)
     }
 
@@ -74,7 +74,7 @@ impl Agent for Codex {
         &self,
         base: &HarnessInfo,
         home: &std::path::Path,
-        identity: crate::kit::profiles::ProfileIdentity,
+        identity: crate::api::ProfileIdentity,
     ) -> HarnessInfo {
         account::detect_profile(base, home, identity).await
     }

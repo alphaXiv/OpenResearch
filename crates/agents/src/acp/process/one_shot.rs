@@ -4,6 +4,7 @@ use super::client::{select_has_value, Client};
 use super::launch::spawn_here;
 use super::session::{advertised_models, current_model, Event};
 use crate::acp::spec::Definition;
+use crate::kit::copies::Copies;
 use system::error::{bail, Result};
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -43,7 +44,7 @@ pub struct TestResult {
     pub harness_id: Option<String>,
 }
 
-pub async fn test_connection(definition: &Definition) -> Result<TestResult> {
+pub async fn test_connection(definition: &Definition, copies: Copies) -> Result<TestResult> {
     definition.validate()?;
     let cwd = std::env::current_dir().map_err(|error| {
         system::error::anyhow!(
@@ -51,7 +52,7 @@ pub async fn test_connection(definition: &Definition) -> Result<TestResult> {
             definition.name
         )
     })?;
-    let client = spawn_here(definition, &cwd, &definition.id).await?;
+    let client = spawn_here(definition, &cwd, &definition.id, copies).await?;
     let result = TestResult {
         status: TestStatus::Connected,
         agent_info: client.initialized["agentInfo"].clone(),
@@ -112,12 +113,12 @@ impl Drop for Directory {
     }
 }
 
-pub async fn discover_models(definition: &Definition) -> Result<serde_json::Value> {
+pub async fn discover_models(definition: &Definition, copies: Copies) -> Result<serde_json::Value> {
     let id = format!("acp-catalog-{}", uuid::Uuid::new_v4());
     let directory = Directory::create(&id)?;
     let models = async {
         let cwd = &directory.0;
-        let client = spawn_here(definition, cwd, &id).await?;
+        let client = spawn_here(definition, cwd, &id, copies).await?;
         let response = tokio::time::timeout(
             std::time::Duration::from_secs(20),
             client.request(
@@ -155,25 +156,27 @@ pub async fn stop_one_shots() {
 
 pub async fn one_shot(
     definition: &Definition,
-    request: crate::kit::OneShot<'_>,
+    request: crate::api::OneShot<'_>,
     tools: bool,
-) -> Result<crate::kit::OneShotReply> {
+    copies: Copies,
+) -> Result<crate::api::OneShotReply> {
     if !tools {
         bail!("{} cannot run a request without tools", definition.name);
     }
-    let (answer, _cleanup) = spawn_one_shot(definition, request);
+    let (answer, _cleanup) = spawn_one_shot(definition, request, copies);
     let text = answer.await.unwrap_or_else(|_| {
         Err(system::error::anyhow!(
             "{} stopped before answering",
             definition.name
         ))
     })?;
-    Ok(crate::kit::OneShotReply { text, usage: None })
+    Ok(crate::api::OneShotReply { text, usage: None })
 }
 
 fn spawn_one_shot(
     definition: &Definition,
-    request: crate::kit::OneShot<'_>,
+    request: crate::api::OneShot<'_>,
+    copies: Copies,
 ) -> (
     tokio::sync::oneshot::Receiver<Result<String>>,
     tokio::task::JoinHandle<()>,
@@ -199,7 +202,7 @@ fn spawn_one_shot(
         };
         let mut reply = Some(sender);
         let spawned = {
-            let spawn = spawn_here(&definition, &directory.0, &id);
+            let spawn = spawn_here(&definition, &directory.0, &id, copies);
             tokio::pin!(spawn);
             tokio::select! {
                 spawned = &mut spawn => spawned,

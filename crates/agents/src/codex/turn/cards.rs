@@ -1,10 +1,10 @@
 use serde_json::Value;
 
 use super::events::json_key;
+use crate::api::ResumeAction;
 use crate::api::{PromptAnswer, SessionRef, WirePart, WirePrompt, WireQuestionOption};
 use crate::codex::process::host::host;
 use crate::kit::should_synthesize_plan;
-use crate::kit::ResumeAction;
 use crate::kit::Turn;
 use system::error::{anyhow, Result};
 

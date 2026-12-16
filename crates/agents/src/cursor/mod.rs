@@ -7,12 +7,12 @@ use std::path::PathBuf;
 
 use async_trait::async_trait;
 
+use crate::api::HarnessInfo;
+use crate::api::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::api::{
     Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, PromptAnswer,
     SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
 };
-use crate::detect::HarnessInfo;
-use crate::kit::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::native_store::NativeStore;
 pub use account::CursorStatusError;
 pub(crate) use process::isolated_session_files;

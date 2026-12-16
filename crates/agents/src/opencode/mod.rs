@@ -8,12 +8,12 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
+use crate::api::HarnessInfo;
+use crate::api::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::api::{
     Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, PromptAnswer,
     SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
 };
-use crate::detect::HarnessInfo;
-use crate::kit::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 pub use account::providers::{delete_found_provider, FoundProviderGone};
 pub use account::{model_server, signin};
 pub(crate) use process::sweep_opencode;

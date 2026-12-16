@@ -1,5 +1,5 @@
-use super::turn::ResumeAction;
 use crate::api::PromptAnswer;
+use crate::api::ResumeAction;
 use crate::options::PermissionMode;
 
 pub const SKIPPED_QUESTION_MESSAGE: &str =

@@ -196,10 +196,10 @@ pub fn turn_ctx_from_stored(
         reset_codex_model: TurnOverrides::deserialize(&turn.settings_json)
             .is_ok_and(|settings| settings.clear_model),
         service_tier: session.service_tier.clone(),
-        permission_mode: session
-            .permission_mode
-            .as_deref()
-            .and_then(|mode| agents::permission_mode_for(&session.harness, mode)),
+        permission_mode: session.permission_mode.as_deref().and_then(|mode| {
+            agents::harness_options(&session.harness)
+                .and_then(|options| options.permission_mode(mode))
+        }),
         plan_mode: session.plan_mode,
         plan_reset_pending: session.plan_reset_pending,
         reasoning_level: session.reasoning_level.clone(),

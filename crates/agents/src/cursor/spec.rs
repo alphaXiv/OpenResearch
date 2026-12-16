@@ -37,6 +37,7 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         requires_model: false,
         service_tiers: false,
         plan_reset: false,
+        native_permissions: false,
         spells_variants: true,
         context_suffix: false,
         flagship: None,
@@ -52,6 +53,8 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
     aliases: &[],
     sign_in_hosts: &["cursor.com"],
     wait_limit_secs: None,
+    failure_kind_prefix: Some("cursor_"),
+    failure_kinds: &[],
 };
 
 pub(super) const SESSION_SKILLS_DIR: &str = ".cursor/skills";

@@ -2,8 +2,8 @@ use serde_json::Value;
 
 use super::state::Turn;
 use crate::acp::process::host::{host, Client};
+use crate::api::ResumeAction;
 use crate::api::{PromptAnswer, SessionRef, WirePrompt};
-use crate::kit::ResumeAction;
 use system::error::{anyhow, Result};
 
 pub(in crate::acp) async fn answer(
@@ -23,7 +23,7 @@ pub(in crate::acp) async fn answer(
 }
 
 pub(super) fn approve_permissions(ctx: &mut Turn<'_>, client: &Client) -> Result<Vec<String>> {
-    if ctx.harness.is_some() || !client.awaiting_permission() {
+    if ctx.spec.caps.native_permissions || !client.awaiting_permission() {
         return Ok(Vec::new());
     }
     if ctx.events.permission_id()?.as_deref() != Some("auto-approve") {

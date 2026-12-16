@@ -15,9 +15,12 @@ const ANSWER_INLINE_BYTES: usize = 16 * 1024;
 const ANSWER_PREVIEW_CHARS: usize = 200;
 
 fn permission_rank(session: &StoredChatSession) -> Option<u8> {
-    let mode =
-        agents::effective_permission_id(&session.harness, session.permission_mode.as_deref())
-            .and_then(|id| agents::permission_mode_for(&session.harness, &id))?;
+    let mode = agents::harness_options(&session.harness)
+        .and_then(|options| options.effective_permission_id(session.permission_mode.as_deref()))
+        .and_then(|id| {
+            agents::harness_options(&session.harness)
+                .and_then(|options| options.permission_mode(&id))
+        })?;
     Some(if session.plan_mode {
         0
     } else {

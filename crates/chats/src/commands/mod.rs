@@ -1154,21 +1154,27 @@ impl Command for CreateChatSession {
         let nonempty = |s: Option<String>| s.filter(|v| !v.trim().is_empty());
         let permission_mode = nonempty(req.permission_mode);
         let service_tier = nonempty(req.service_tier);
-        if permission_mode
-            .as_deref()
-            .is_some_and(|mode| agents::permission_mode_for(&harness, mode).is_none())
-        {
+        if permission_mode.as_deref().is_some_and(|mode| {
+            agents::harness_options(&harness)
+                .and_then(|options| options.permission_mode(mode))
+                .is_none()
+        }) {
             return Err(bad_request(
                 "invalid permission mode for the selected agent",
             ));
         }
-        if service_tier
-            .as_deref()
-            .is_some_and(|tier| agents::service_tier_for(&harness, tier).is_none())
-        {
+        if service_tier.as_deref().is_some_and(|tier| {
+            agents::builtin(&harness)
+                .and_then(|agent| agent.spec().caps.service_tier(tier))
+                .is_none()
+        }) {
             return Err(bad_request("invalid speed for the selected agent"));
         }
-        if req.plan_mode && !agents::supports_command_plan(&harness) {
+        if req.plan_mode
+            && !agents::get(&harness).is_some_and(|agent| {
+                (agent.spec().options)().plan_activation == Some(agents::PlanActivation::Command)
+            })
+        {
             return Err(bad_request("this agent activates Plan through permissions"));
         }
         if let Some(id) = &req.profile {
@@ -1506,20 +1512,20 @@ pub fn check_agent(agent: &store::StoredAgentSelection) -> Result<(), ApiError> 
     if let Some(profile) = &agent.profile {
         agents::profiles::home(profile, &agent.harness).map_err(bad_request)?;
     }
-    if agent
-        .permission_mode
-        .as_deref()
-        .is_some_and(|mode| agents::permission_mode_for(&agent.harness, mode).is_none())
-    {
+    if agent.permission_mode.as_deref().is_some_and(|mode| {
+        agents::harness_options(&agent.harness)
+            .and_then(|options| options.permission_mode(mode))
+            .is_none()
+    }) {
         return Err(bad_request(
             "invalid permission mode for the selected agent",
         ));
     }
-    if agent
-        .service_tier
-        .as_deref()
-        .is_some_and(|tier| agents::service_tier_for(&agent.harness, tier).is_none())
-    {
+    if agent.service_tier.as_deref().is_some_and(|tier| {
+        agents::builtin(&agent.harness)
+            .and_then(|agent| agent.spec().caps.service_tier(tier))
+            .is_none()
+    }) {
         return Err(bad_request("invalid speed for the selected agent"));
     }
     Ok(())
@@ -1663,7 +1669,8 @@ impl Command for UpdateChatSession {
                 .harness;
             if let (Some(agent), Some(mode)) = (
                 agents::builtin(&harness),
-                agents::permission_mode_for(&harness, &permission_mode),
+                agents::harness_options(&harness)
+                    .and_then(|options| options.permission_mode(&permission_mode)),
             ) {
                 agent.check_mode(mode).map_err(bad_request)?;
             }

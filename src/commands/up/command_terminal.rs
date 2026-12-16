@@ -45,7 +45,9 @@ pub(super) async fn run_settings_command(
         .map(std::string::ToString::to_string)
         .collect();
     let mut env = Vec::new();
-    let program = if argv[0] == "zcode" && agents::acp::executable_path("zcode").is_none() {
+    let program = if argv[0] == "zcode"
+        && agents::acp::executable_path("zcode", agents::managed::product).is_none()
+    {
         let mut candidates = Vec::new();
         if let Some(home) = system::config::home_dir() {
             candidates.push(home.join("Applications/ZCode.app/Contents/Resources/glm/zcode.cjs"));
@@ -57,7 +59,7 @@ pub(super) async fn run_settings_command(
             candidates.push(data.join("Programs/ZCode/resources/glm/zcode.cjs"));
         }
         match (
-            agents::acp::executable_path("node"),
+            agents::acp::executable_path("node", agents::managed::product),
             candidates.into_iter().find(|path| path.is_file()),
         ) {
             (Some(node), Some(cli)) => {
@@ -82,7 +84,7 @@ pub(super) async fn run_settings_command(
             )),
         }
     } else {
-        agents::acp::executable_path(argv[0])
+        agents::acp::executable_path(argv[0], agents::managed::product)
             .map(|path| path.to_string_lossy().into_owned())
             .ok_or_else(|| anyhow!("{} is not installed", argv[0]))
     };

@@ -19,13 +19,14 @@ use super::spec::{
     claude_effort, find_claude, uses_permission_bridge, RootBypassUnconfirmed, SESSION_SKILLS_DIR,
     SPEC,
 };
+use crate::api::HarnessAuthState;
 use crate::api::{
     next_steer, CompactInput, DeliveryState, SessionEvents, SteerMessage, TurnInput, TurnSink,
     WirePart, WirePrompt,
 };
-use crate::detect::HarnessAuthState;
+use crate::api::{CompactOutcome, TurnFailure, TurnOutcome, TurnResult};
 use crate::kit::Turn;
-use crate::kit::{CompactOutcome, TurnFailure, TurnOutcome, TurnResult, Waited, ORX_MAX_ATTEMPTS};
+use crate::kit::{Waited, ORX_MAX_ATTEMPTS};
 use crate::native_store::NativeStore;
 use crate::options::PermissionMode;
 use events::apply_event;
@@ -457,6 +458,7 @@ fn abandon_fork(ctx: &mut Turn<'_>, spec: &SpawnSpec, log: &Path) -> system::err
 pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
     let steering = sink.take_steering();
     let mut ctx = Turn {
+        spec: &SPEC,
         input,
         sink,
         steering,

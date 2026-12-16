@@ -3,14 +3,30 @@ use std::borrow::Cow;
 use serde_json::Value;
 
 use crate::api::WirePart;
+use crate::kit::copies::Copies;
 
 type Tool = for<'a> fn(&'a str, Option<&Value>) -> (Cow<'a, str>, Option<Value>);
 type Questions = fn(&mut Turn<'_>, &str, &str, &str, Option<&Value>) -> Option<Vec<WirePart>>;
 
 pub struct Dialect {
-    pub tool: Tool,
-    pub questions: Questions,
+    pub native_tools: Option<NativeTools>,
     pub tool_output: fn(&str) -> String,
 }
 
-pub type Turn<'a> = crate::kit::Turn<'a, Option<&'static Dialect>>;
+pub struct NativeTools {
+    pub tool: Tool,
+    pub questions: Questions,
+}
+
+pub static PLAIN: Dialect = Dialect {
+    native_tools: None,
+    tool_output: str::to_owned,
+};
+
+#[derive(Clone, Copy)]
+pub struct Driver {
+    pub dialect: &'static Dialect,
+    pub copies: Copies,
+}
+
+pub type Turn<'a> = crate::kit::Turn<'a, Driver>;

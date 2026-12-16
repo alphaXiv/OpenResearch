@@ -6,17 +6,18 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use super::spec::{approvals_path, find_agy, launch, log_path, stop_error_path};
+use super::spec::{approvals_path, copies, find_agy, launch, log_path, stop_error_path};
 use crate::acp::process::host::{host, Client, Event};
 use crate::acp::spec::{Definition, SESSION_SKILLS_DIR};
 use crate::acp::turn::{
-    open_session, orx_mcp_servers, prompt_session, resumed_session, Dialect, Turn,
+    open_session, orx_mcp_servers, prompt_session, resumed_session, Dialect, Driver, NativeTools,
+    Turn,
 };
+use crate::api::{Adoption, CompactOutcome, ResumeAction, TurnFailure, TurnOutcome, TurnResult};
 use crate::api::{
     CompactInput, PromptAnswer, SessionEvents, SessionRef, TokenCounts, TurnInput, TurnSink,
     UsageSample, WirePart, WirePrompt, WireQuestionOption,
 };
-use crate::kit::{Adoption, CompactOutcome, ResumeAction, TurnFailure, TurnOutcome, TurnResult};
 use crate::options::{PermissionMode, REASONING_DEFAULT_ID};
 use system::error::{anyhow, Context, Result};
 
@@ -24,8 +25,10 @@ const COMPACT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const STOP_HOOK_TIMEOUT_SECS: u64 = 3600;
 
 static DIALECT: Dialect = Dialect {
-    tool: normalize_tool,
-    questions,
+    native_tools: Some(NativeTools {
+        tool: normalize_tool,
+        questions,
+    }),
     tool_output: without_hook_notice,
 };
 
@@ -140,10 +143,14 @@ pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult
     let session_id = input.session_id.clone();
     let steering = sink.take_steering();
     let mut ctx = Turn {
+        spec: &super::spec::SPEC,
         input,
         sink,
         steering,
-        harness: Some(&DIALECT),
+        harness: Driver {
+            dialect: &DIALECT,
+            copies,
+        },
     };
     let mut prompted = false;
     match run_turn(&mut ctx, &mut prompted).await {
@@ -198,7 +205,7 @@ pub(super) async fn answer(
 
 pub(super) async fn adopt(adoption: Adoption, events: Arc<dyn SessionEvents>) -> Result<()> {
     let log = log_path(&adoption.session_id);
-    host().adopt(adoption, events, Some(&log)).await
+    host().adopt(adoption, events, Some(&log), copies).await
 }
 
 async fn run_turn(ctx: &mut Turn<'_>, prompted: &mut bool) -> Result<()> {
@@ -386,12 +393,26 @@ async fn compact_native(
     let log = log_path(&ctx.session_id);
     let host = host();
     let mut client = host
-        .get(&ctx.session_id, &definition, &repo, &events, Some(&log))
+        .get(
+            &ctx.session_id,
+            &definition,
+            &repo,
+            &events,
+            Some(&log),
+            copies,
+        )
         .await?;
     if client.native_id().is_some_and(|id| id != native_id) {
         host.stop(&ctx.session_id).await;
         client = host
-            .get(&ctx.session_id, &definition, &repo, &events, Some(&log))
+            .get(
+                &ctx.session_id,
+                &definition,
+                &repo,
+                &events,
+                Some(&log),
+                copies,
+            )
             .await?;
     }
     if client.native_id().is_none() {

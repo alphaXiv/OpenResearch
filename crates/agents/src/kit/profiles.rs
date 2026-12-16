@@ -1,13 +1,12 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::api::AgentSpec;
-use crate::detect::{HarnessAuthState, HarnessInfo};
 use crate::native_store;
 use system::error::{anyhow, bail, Context, Result};
 
@@ -21,33 +20,6 @@ pub(crate) struct Profile {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) icon: Option<Value>,
     pub(crate) created_at: i64,
-}
-
-static OWNERS: OnceLock<Vec<(&'static str, &'static str)>> = OnceLock::new();
-
-pub(crate) fn install_owners(specs: impl IntoIterator<Item = &'static AgentSpec>) {
-    OWNERS.get_or_init(|| {
-        specs
-            .into_iter()
-            .filter_map(|spec| Some((spec.profile_prefix?, &*spec.id)))
-            .collect()
-    });
-}
-
-pub fn harness_of(id: &str) -> Option<&'static str> {
-    let (prefix, suffix) = id.split_once('-')?;
-    if suffix.len() != 10
-        || !suffix
-            .bytes()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-    {
-        return None;
-    }
-    OWNERS
-        .get()
-        .expect("orx installs the agent profile prefixes before it starts")
-        .iter()
-        .find_map(|(owned, harness)| (*owned == prefix).then_some(*harness))
 }
 
 pub fn validate_icon(icon: &Value) -> Result<()> {
@@ -277,7 +249,7 @@ impl Edit {
     }
 }
 
-pub(crate) fn read() -> Result<BTreeMap<String, Profile>> {
+pub(crate) fn read(owned: impl Fn(&str, &str) -> bool) -> Result<BTreeMap<String, Profile>> {
     let path = system::data_dir::data_dir().join("agent-profiles.json");
     let profiles: BTreeMap<String, Profile> = match std::fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes)
@@ -289,7 +261,7 @@ pub(crate) fn read() -> Result<BTreeMap<String, Profile>> {
         }
     };
     for (id, profile) in &profiles {
-        if harness_of(id) != Some(profile.harness.as_str()) {
+        if !owned(id, &profile.harness) {
             bail!("Agent profile has an incorrect id: {id}");
         }
         validate_identity(&profile.name, profile.icon.as_ref())?;
@@ -402,10 +374,10 @@ pub(crate) fn removed(name: &str) -> system::error::Error {
 
 pub fn home(id: &str, spec: &AgentSpec) -> Result<PathBuf> {
     let harness = &*spec.id;
-    if harness_of(id) != Some(harness) {
+    if !spec.owns_profile(id) {
         return Err(removed(&spec.name));
     }
-    if read()?
+    if read(|_, _| true)?
         .get(id)
         .is_none_or(|profile| profile.harness != harness)
     {
@@ -498,40 +470,6 @@ pub(crate) fn link_trees(root: &Path, isolated: &Path, trees: &[&str]) -> Result
         std::fs::create_dir_all(path)?;
     }
     native_store::prepare_links(root, isolated, &sources)
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProfileIdentity {
-    pub id: String,
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub icon: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub logo: Option<String>,
-}
-
-pub fn profile_base(base: &HarnessInfo, identity: ProfileIdentity) -> HarnessInfo {
-    let mut info = HarnessInfo::new(&base.id, &base.name);
-    info.profile = Some(identity);
-    info.installed = base.installed;
-    info.install_broken = base.install_broken;
-    info.bin_path = base.bin_path.clone();
-    info.managed = base.managed;
-    info.version = base.version.clone();
-    info.login_eligible = true;
-    info.supports_compaction = base.supports_compaction;
-    info.options = base.options.clone();
-    info
-}
-
-pub(crate) fn await_catalog(info: &mut HarnessInfo, pending: bool) {
-    info.catalog_pending = pending;
-    info.auth_state = if pending {
-        HarnessAuthState::Unknown
-    } else {
-        HarnessAuthState::NeedsLogin
-    };
 }
 
 pub(crate) fn invalid_home(error: &system::error::Error) -> bool {

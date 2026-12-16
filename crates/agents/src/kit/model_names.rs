@@ -1,18 +1,7 @@
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::api::AgentCaps;
-
-pub const HOSTED_PROVIDER_PREFIX: &str = "openresearch-";
-
-pub fn hosted(id: &str) -> bool {
-    id.split_once('/')
-        .is_some_and(|(provider, _)| provider.starts_with(HOSTED_PROVIDER_PREFIX))
-}
-
-pub fn free(id: &str) -> bool {
-    id.ends_with("-free") || id.ends_with(":free") || hosted(id)
-}
+use crate::api::{free, AgentCaps};
 
 pub fn canonical(id: &str) -> String {
     let id = id.rsplit('/').next().unwrap_or(id);

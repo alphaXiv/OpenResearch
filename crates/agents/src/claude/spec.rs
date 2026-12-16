@@ -3,7 +3,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use crate::api::{AgentCaps, AgentSpec, OrxTools};
+use crate::api::{AgentCaps, AgentSpec, FailureCause, OrxTools};
 use crate::detect::read_json;
 use crate::kit::copies::ManagedCopy;
 use crate::native_store::{home_dir, user_env, user_env_path, NativeStore};
@@ -35,9 +35,10 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         requires_model: false,
         service_tiers: false,
         plan_reset: false,
+        native_permissions: false,
         spells_variants: false,
         context_suffix: true,
-        flagship: Some(crate::kit::selection::Family::Opus),
+        flagship: Some(crate::api::Family::Opus),
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,
@@ -50,6 +51,13 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
     aliases: &["claude"],
     sign_in_hosts: &["claude.ai", "claude.com", "anthropic.com"],
     wait_limit_secs: None,
+    failure_kind_prefix: Some("claude_"),
+    failure_kinds: &[
+        ("claude_signed_out", FailureCause::SignIn),
+        ("claude_model_credits", FailureCause::ModelUnavailable),
+        ("claude_usage_limit", FailureCause::UsageLimit),
+        ("claude_model_limit", FailureCause::UsageLimit),
+    ],
 };
 
 const CLAUDE_EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];

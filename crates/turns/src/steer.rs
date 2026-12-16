@@ -52,9 +52,10 @@ impl TurnSettings {
         Self {
             model: ctx.model.clone(),
             service_tier: ctx.service_tier.clone(),
-            permission_mode: ctx
-                .permission_mode
-                .and_then(|mode| agents::permission_id_for_mode(&ctx.harness, mode)),
+            permission_mode: ctx.permission_mode.and_then(|mode| {
+                agents::harness_options(&ctx.harness)
+                    .and_then(|options| options.permission_id_for_mode(mode))
+            }),
             plan_mode: ctx.plan_mode,
             reasoning_level: ctx.reasoning_level.clone(),
         }

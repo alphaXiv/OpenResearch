@@ -27,7 +27,9 @@ impl ChatHost {
         let Some(session) = store.get_chat_session(session_id)? else {
             return Ok(None);
         };
-        if !agents::supports_command_plan(&session.harness) {
+        if !agents::get(&session.harness).is_some_and(|agent| {
+            (agent.spec().options)().plan_activation == Some(agents::PlanActivation::Command)
+        }) {
             return Err(anyhow!("this agent activates Plan through permissions"));
         }
         {
@@ -39,7 +41,8 @@ impl ChatHost {
                 .get(session_id)
                 .map_or(1, |(revision, _)| revision + 1);
             let reset_pending = !plan_mode
-                && agents::resets_plan(&session.harness)
+                && agents::builtin(&session.harness)
+                    .is_some_and(|agent| agent.spec().caps.plan_reset)
                 && (session.plan_mode || session.plan_reset_pending);
             store.set_chat_session_plan_state(session_id, plan_mode, reset_pending)?;
             changes.insert(session_id.to_string(), (revision, plan_mode));
@@ -67,7 +70,7 @@ impl ChatHost {
         previous: agents::PermissionMode,
         mode: agents::PermissionMode,
     ) -> Result<()> {
-        use agents::{permission_id_for_mode, permission_mode_for, PermissionMode};
+        use agents::PermissionMode;
         let updated = {
             let store = Store::open()?;
             let mut changes = self.permission_changes.lock().unwrap();
@@ -77,14 +80,19 @@ impl ChatHost {
             let selected = session
                 .permission_mode
                 .as_deref()
-                .and_then(|id| permission_mode_for(&session.harness, id))
+                .and_then(|id| {
+                    agents::harness_options(&session.harness)
+                        .and_then(|options| options.permission_mode(id))
+                })
                 .unwrap_or(PermissionMode::Auto);
             if session.harness != harness || selected != previous {
                 return Ok(());
             }
-            let id = permission_id_for_mode(harness, mode).ok_or_else(|| {
-                anyhow!("{harness} reported a permission mode orx does not offer")
-            })?;
+            let id = agents::harness_options(harness)
+                .and_then(|options| options.permission_id_for_mode(mode))
+                .ok_or_else(|| {
+                    anyhow!("{harness} reported a permission mode orx does not offer")
+                })?;
             store.set_chat_session_permission_mode(session_id, &id)?;
             let revision = changes
                 .get(session_id)
@@ -109,7 +117,10 @@ impl ChatHost {
         let Some(session) = store.get_chat_session(session_id)? else {
             return Ok(None);
         };
-        if agents::permission_mode_for(&session.harness, permission_mode).is_none() {
+        if agents::harness_options(&session.harness)
+            .and_then(|options| options.permission_mode(permission_mode))
+            .is_none()
+        {
             return Err(anyhow!("invalid permission mode for the selected agent"));
         }
         {

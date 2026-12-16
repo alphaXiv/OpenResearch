@@ -2,9 +2,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::api::native_chats::{NativeChat, NativeChats, NativeMessage, NativeSource};
 use crate::kit::native_chats::{
     content_text, is_temporary, iso_ms, modified_ms, pick_lines, probe_tail, read_window,
-    without_injected_blocks, NativeChat, NativeChats, NativeMessage, NativeSource,
+    without_injected_blocks,
 };
 use crate::native_store::NativeStore;
 use system::error::Result;

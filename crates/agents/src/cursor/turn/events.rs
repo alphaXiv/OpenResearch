@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use crate::api::{find_part_mut, TokenCounts, WirePart, WireToolState};
-use crate::detect::title_case;
+use crate::options::title_case;
 
 use super::state::TurnState;
 use super::usage::result_usage;

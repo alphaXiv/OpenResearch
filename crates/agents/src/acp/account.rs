@@ -4,7 +4,9 @@ use crate::acp::process::{
 use crate::acp::spec::{
     apply_key, executable_path, managed_version, presets, user_executable_path, Definition, COPIES,
 };
-use crate::detect::{detect_spawn_output_timed, select_working, HarnessAuthState, HarnessInfo};
+use crate::api::{HarnessAuthState, HarnessInfo};
+use crate::detect::{detect_spawn_output_timed, select_working};
+use crate::kit::copies::Copies;
 use serde_json::Value;
 use std::time::Duration;
 
@@ -13,15 +15,15 @@ use config_auth::{Context, Status};
 
 static DISCOVERY_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
-fn detection(launch: &Definition) -> HarnessInfo {
+fn detection(launch: &Definition, copies: Copies) -> HarnessInfo {
     let mut info = HarnessInfo::new(&launch.id, &launch.name);
     info.bin_path =
-        executable_path(&launch.executable).map(|path| path.to_string_lossy().into_owned());
+        executable_path(&launch.executable, copies).map(|path| path.to_string_lossy().into_owned());
     info.installed = info.bin_path.is_some();
     info.managed = info
         .bin_path
         .as_deref()
-        .is_some_and(|bin| managed_version(std::path::Path::new(bin)).is_some());
+        .is_some_and(|bin| managed_version(std::path::Path::new(bin), copies).is_some());
     if let Some(preset) = presets().into_iter().find(|preset| {
         preset.launch.id == launch.id
             || (std::path::Path::new(&launch.executable)
@@ -33,9 +35,9 @@ fn detection(launch: &Definition) -> HarnessInfo {
         info.needs_connection_adapter = preset.needs_connection_adapter;
         info.logo = Some(preset.launch.executable.clone());
         let native_installed = match preset.launch.executable.as_str() {
-            "pi-acp" => executable_path("pi").is_some(),
+            "pi-acp" => executable_path("pi", copies).is_some(),
             "zcode-acp-server" => {
-                executable_path("zcode").is_some()
+                executable_path("zcode", copies).is_some()
                     || system::config::home_dir()
                         .is_some_and(|home| home.join("Applications/ZCode.app").is_dir())
                     || std::path::Path::new("/Applications/ZCode.app").is_dir()
@@ -50,9 +52,13 @@ fn detection(launch: &Definition) -> HarnessInfo {
     info
 }
 
-pub(super) async fn detect(launch: &Definition, snapshot: bool) -> Option<HarnessInfo> {
+pub(super) async fn detect(
+    launch: &Definition,
+    snapshot: bool,
+    copies: Copies,
+) -> Option<HarnessInfo> {
     if snapshot {
-        return Some(detection(launch));
+        return Some(detection(launch, copies));
     }
     let key = presets()
         .into_iter()
@@ -62,27 +68,27 @@ pub(super) async fn detect(launch: &Definition, snapshot: bool) -> Option<Harnes
         let candidates = user_executable_path(copy.key).into_iter().collect();
         select_working(copy, candidates, None).await;
     }
-    let mut info = detection(launch);
+    let mut info = detection(launch, copies);
     if info.adapter_missing {
-        detect_auth(launch, &mut info).await;
+        detect_auth(launch, &mut info, copies).await;
         return Some(info);
     }
     if !info.installed && info.setup_url.is_some() {
         return Some(info);
     }
     let _discovery = DISCOVERY_SLOTS.acquire().await.ok()?;
-    match test_connection(launch).await {
+    match test_connection(launch, copies).await {
         Ok(connection) => {
             info.installed = true;
             info.agent_ready = true;
             info.version = info
                 .bin_path
                 .as_deref()
-                .and_then(|bin| managed_version(std::path::Path::new(bin)))
+                .and_then(|bin| managed_version(std::path::Path::new(bin), copies))
                 .map(|version| version.to_string())
                 .or_else(|| connection.agent_info["version"].as_str().map(str::to_owned));
-            detect_auth(launch, &mut info).await;
-            match discover_models(launch).await {
+            detect_auth(launch, &mut info, copies).await;
+            match discover_models(launch, copies).await {
                 Ok(configuration) => {
                     info.configured_model = current_model(&configuration).map(str::to_owned);
                     let models = advertised_models(&configuration);
@@ -115,7 +121,7 @@ pub(super) async fn detect(launch: &Definition, snapshot: bool) -> Option<Harnes
     Some(info)
 }
 
-async fn detect_auth(definition: &Definition, info: &mut HarnessInfo) {
+async fn detect_auth(definition: &Definition, info: &mut HarnessInfo, copies: Copies) {
     let logo = info.logo.clone().unwrap_or_default();
     let context = Context::current();
     let custom_arguments = logo != "dsh"
@@ -127,29 +133,33 @@ async fn detect_auth(definition: &Definition, info: &mut HarnessInfo) {
         Status::Unknown
     } else {
         match logo.as_str() {
-            "dsh" => deepseek(definition).await,
-            "devin" => native_output(&definition.executable, &["auth", "status"])
+            "dsh" => deepseek(definition, copies).await,
+            "devin" => native_output(&definition.executable, &["auth", "status"], copies)
                 .await
                 .map(|output| devin_status(&output.stdout))
                 .unwrap_or(Status::Unknown),
             "kimi" => {
                 let status = config_auth::kimi(&context);
                 if status == Status::Keyring {
-                    kimi_keyring(definition, &context).await
+                    kimi_keyring(definition, &context, copies).await
                 } else {
                     status
                 }
             }
             "mcode" => {
-                match native_output(&definition.executable, &["provider", "list", "--json"])
-                    .await
-                    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes.stdout).ok())
+                match native_output(
+                    &definition.executable,
+                    &["provider", "list", "--json"],
+                    copies,
+                )
+                .await
+                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes.stdout).ok())
                 {
                     Some(snapshot) => minimax_status(&snapshot, &context),
                     None => Status::Unknown,
                 }
             }
-            "pi-acp" => native_output("pi", &["--list-models"])
+            "pi-acp" => native_output("pi", &["--list-models"], copies)
                 .await
                 .map(|output| {
                     pi_status(if output.stdout.is_empty() {
@@ -160,8 +170,8 @@ async fn detect_auth(definition: &Definition, info: &mut HarnessInfo) {
                 })
                 .unwrap_or(Status::Unknown),
             "zcode-acp-server" => {
-                if executable_path(&definition.executable).is_some() {
-                    zcode(definition).await
+                if executable_path(&definition.executable, copies).is_some() {
+                    zcode(definition, copies).await
                 } else {
                     config_auth::zcode(&context)
                 }
@@ -206,8 +216,12 @@ async fn detect_auth(definition: &Definition, info: &mut HarnessInfo) {
     }
 }
 
-async fn native_output(executable: &str, args: &[&str]) -> Option<std::process::Output> {
-    let mut command = crate::acp::spec::command(&executable_path(executable)?);
+async fn native_output(
+    executable: &str,
+    args: &[&str],
+    copies: Copies,
+) -> Option<std::process::Output> {
+    let mut command = crate::acp::spec::command(&executable_path(executable, copies)?, copies);
     command.args(args).stdin(std::process::Stdio::null());
     command.env("NO_COLOR", "1");
     let output = detect_spawn_output_timed(command, Duration::from_secs(20))
@@ -216,11 +230,11 @@ async fn native_output(executable: &str, args: &[&str]) -> Option<std::process::
     output.status.success().then_some(output)
 }
 
-async fn deepseek(definition: &Definition) -> Status {
-    let Some(node) = crate::kit::copies::node().or_else(|| executable_path("node")) else {
+async fn deepseek(definition: &Definition, copies: Copies) -> Status {
+    let Some(node) = crate::kit::copies::node().or_else(|| executable_path("node", copies)) else {
         return Status::Unknown;
     };
-    let Some(executable) = executable_path(&definition.executable) else {
+    let Some(executable) = executable_path(&definition.executable, copies) else {
         return Status::Unknown;
     };
     let mut command = system::process::tokio_command(node);
@@ -230,7 +244,7 @@ async fn deepseek(definition: &Definition) -> Status {
         .arg(serde_json::to_string(&definition.arguments).unwrap_or_default());
     command.stdin(std::process::Stdio::null());
     crate::kit::prepare_env(&mut command);
-    crate::acp::spec::environment(&mut command, &executable);
+    crate::acp::spec::environment(&mut command, &executable, copies);
     if apply_key(&mut command, definition).is_err() {
         return Status::Unknown;
     }
@@ -244,11 +258,11 @@ async fn deepseek(definition: &Definition) -> Status {
     }
 }
 
-async fn zcode(definition: &Definition) -> Status {
-    let Some(node) = crate::kit::copies::node().or_else(|| executable_path("node")) else {
+async fn zcode(definition: &Definition, copies: Copies) -> Status {
+    let Some(node) = crate::kit::copies::node().or_else(|| executable_path("node", copies)) else {
         return Status::Unknown;
     };
-    let Some(executable) = executable_path(&definition.executable) else {
+    let Some(executable) = executable_path(&definition.executable, copies) else {
         return Status::Unknown;
     };
     let mut command = system::process::tokio_command(node);
@@ -260,7 +274,7 @@ async fn zcode(definition: &Definition) -> Status {
     command.args(["-e", &script]).arg(&executable);
     command.stdin(std::process::Stdio::null());
     crate::kit::prepare_env(&mut command);
-    crate::acp::spec::environment(&mut command, &executable);
+    crate::acp::spec::environment(&mut command, &executable, copies);
     match detect_spawn_output_timed(command, Duration::from_secs(10)).await {
         Some(Ok(output)) if output.status.success() => match output.stdout.as_slice() {
             b"configured" => Status::Configured,
@@ -273,11 +287,11 @@ async fn zcode(definition: &Definition) -> Status {
     }
 }
 
-async fn kimi_keyring(definition: &Definition, context: &Context) -> Status {
+async fn kimi_keyring(definition: &Definition, context: &Context, copies: Copies) -> Status {
     let Some(key) = config_auth::kimi_keyring_key(context) else {
         return Status::Unknown;
     };
-    let interpreter = executable_path(&definition.executable)
+    let interpreter = executable_path(&definition.executable, copies)
         .and_then(|path| std::fs::read_to_string(path).ok())
         .and_then(|script| {
             script
@@ -288,7 +302,7 @@ async fn kimi_keyring(definition: &Definition, context: &Context) -> Status {
         })
         .filter(|path| !path.contains(' ') && path.contains("python"))
         .map(std::path::PathBuf::from)
-        .or_else(|| executable_path("python3"));
+        .or_else(|| executable_path("python3", copies));
     let Some(interpreter) = interpreter else {
         return Status::Unknown;
     };

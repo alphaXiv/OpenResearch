@@ -5,8 +5,9 @@ use std::time::Duration;
 use serde_json::Value;
 use tokio::process::Command;
 
+use crate::api::HarnessAuthState;
 use crate::claude::spec::{find_claude, profile_args, CLAUDE_CREDENTIAL_VARS, MIN_CLAUDE_VERSION};
-use crate::detect::{bin_version, nonempty_str, parse_version, read_json, HarnessAuthState};
+use crate::detect::{bin_version, nonempty_str, parse_version, read_json};
 use crate::kit::prepare_env;
 use crate::native_store::NativeStore;
 

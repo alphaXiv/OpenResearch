@@ -112,14 +112,15 @@ impl ChatHost {
         refuse_acp_switch(&store, session_id, &agent.harness)?;
         let target = agents::get(&agent.harness)
             .ok_or_else(|| anyhow!("unknown harness `{}`", agent.harness))?;
-        let plan_mode = if agents::supports_command_plan(&session.harness) {
+        let plan_mode = if agents::get(&session.harness).is_some_and(|agent| {
+            (agent.spec().options)().plan_activation == Some(agents::PlanActivation::Command)
+        }) {
             session.plan_mode
         } else {
-            session
-                .permission_mode
-                .as_deref()
-                .and_then(|mode| agents::permission_mode_for(&session.harness, mode))
-                == Some(agents::PermissionMode::Plan)
+            session.permission_mode.as_deref().and_then(|mode| {
+                agents::harness_options(&session.harness)
+                    .and_then(|options| options.permission_mode(mode))
+            }) == Some(agents::PermissionMode::Plan)
         };
         if plan_mode
             && (target.spec().options)().plan_activation == Some(agents::PlanActivation::Permission)
@@ -174,7 +175,10 @@ impl ChatHost {
             result_native_message_id: None,
             native_harness: Some(session.harness.clone()),
         };
-        let command_plan = plan_mode && agents::supports_command_plan(&agent.harness);
+        let command_plan = plan_mode
+            && agents::get(&agent.harness).is_some_and(|agent| {
+                (agent.spec().options)().plan_activation == Some(agents::PlanActivation::Command)
+            });
         store.switch_chat_agent(
             session_id,
             &agent,

@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use serde_json::{json, Value};
 
 use super::review::{review, reviewers, serves_remotely};
+use crate::api::ResumeAction;
 use crate::api::{PromptAnswer, SessionRef, WirePart, WirePrompt, WireQuestionOption};
-use crate::kit::ResumeAction;
 use crate::kit::Turn;
 use crate::opencode::process::{get, host, post, AgentEndpoint};
 use crate::opencode::spec::opencode_auto_approve;

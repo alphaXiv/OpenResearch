@@ -9,6 +9,7 @@ use super::one_shot::stop_one_shots;
 pub use super::session::Event;
 use crate::acp::spec::Definition;
 use crate::api::{InterruptOutcome, SessionEvents};
+use crate::kit::copies::Copies;
 use system::error::{anyhow, bail, Result};
 
 type ClientSlot = Arc<tokio::sync::Mutex<Option<Arc<Client>>>>;
@@ -33,6 +34,7 @@ impl Host {
         cwd: &Path,
         events: &Arc<dyn SessionEvents>,
         log: Option<&Path>,
+        copies: Copies,
     ) -> Result<Arc<Client>> {
         self.start_reaper();
         let id = definition.id.clone();
@@ -61,7 +63,16 @@ impl Host {
         if let Some(client) = saved.take() {
             client.shutdown().await;
         }
-        let client = spawn(definition, cwd, session_id, events.clone(), skills, log).await?;
+        let client = spawn(
+            definition,
+            cwd,
+            session_id,
+            events.clone(),
+            skills,
+            log,
+            copies,
+        )
+        .await?;
         *client.idle_since.lock().unwrap() = None;
         *saved = Some(client.clone());
         Ok(client)
@@ -69,9 +80,10 @@ impl Host {
 
     pub async fn adopt(
         self: &Arc<Self>,
-        adoption: crate::kit::Adoption,
+        adoption: crate::api::Adoption,
         events: Arc<dyn SessionEvents>,
         log: Option<&Path>,
+        copies: Copies,
     ) -> Result<()> {
         if !adoption.state["initialized"].is_object() {
             bail!(
@@ -98,6 +110,7 @@ impl Host {
             owner,
             Some(offset),
             StderrLog::at(stderr_path(&adoption.session_id, log), false),
+            copies,
         )
         .await?;
         for (keep_id, command_id, state) in adoption.commands {

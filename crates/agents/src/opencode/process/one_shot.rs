@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 use super::runtime::{prepare_database, resolve_binary, start_server, ResolvedBinary};
 use super::server::verify_generation_models;
-use crate::kit::{OneShot, OneShotReply};
+use crate::api::{OneShot, OneShotReply};
 use crate::native_store::NativeStore;
 use system::error::{anyhow, Result};
 

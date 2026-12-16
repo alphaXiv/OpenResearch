@@ -198,16 +198,18 @@ pub fn stored_agent_selection(selection: StoredAgentSelectionReq) -> Result<Stor
     let nonempty = |value: Option<String>| value.filter(|item| !item.trim().is_empty());
     let permission_mode = nonempty(selection.permission_mode);
     let service_tier = nonempty(selection.service_tier);
-    if permission_mode
-        .as_deref()
-        .is_some_and(|mode| agents::permission_mode_for(&selection.harness, mode).is_none())
-    {
+    if permission_mode.as_deref().is_some_and(|mode| {
+        agents::harness_options(&selection.harness)
+            .and_then(|options| options.permission_mode(mode))
+            .is_none()
+    }) {
         return Err(anyhow!("invalid permission mode for the selected agent"));
     }
-    if service_tier
-        .as_deref()
-        .is_some_and(|tier| agents::service_tier_for(&selection.harness, tier).is_none())
-    {
+    if service_tier.as_deref().is_some_and(|tier| {
+        agents::builtin(&selection.harness)
+            .and_then(|agent| agent.spec().caps.service_tier(tier))
+            .is_none()
+    }) {
         return Err(anyhow!("invalid speed for the selected agent"));
     }
     if let Some(id) = &selection.profile {
@@ -225,7 +227,8 @@ pub fn stored_agent_selection(selection: StoredAgentSelectionReq) -> Result<Stor
 
 pub fn preferred_permission_mode(harness: &str, mode: Option<String>) -> Option<String> {
     match mode.as_deref() {
-        Some("plan") => agents::effective_permission_id(harness, None),
+        Some("plan") => agents::harness_options(harness)
+            .and_then(|options| options.effective_permission_id(None)),
         _ => mode,
     }
 }

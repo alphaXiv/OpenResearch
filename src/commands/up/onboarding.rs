@@ -87,10 +87,11 @@ impl command::Command for CompleteOnboarding {
         }
         let nonempty = |value: Option<String>| value.filter(|item| !item.trim().is_empty());
         let permission_mode = nonempty(req.permission_mode);
-        if permission_mode
-            .as_deref()
-            .is_some_and(|mode| agents::permission_mode_for(&req.harness, mode).is_none())
-        {
+        if permission_mode.as_deref().is_some_and(|mode| {
+            agents::harness_options(&req.harness)
+                .and_then(|options| options.permission_mode(mode))
+                .is_none()
+        }) {
             return Err(bad_request(
                 "invalid permission mode for the selected agent",
             ));

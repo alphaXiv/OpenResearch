@@ -2,8 +2,9 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-pub use crate::kit::native_chats::{NativeChat, NativeMessage, LISTING_LIMIT};
-use crate::kit::native_chats::{NativeChats, NativeSource};
+pub use crate::api::native_chats::{NativeChat, NativeMessage};
+use crate::api::native_chats::{NativeChats, NativeSource};
+pub use crate::kit::native_chats::LISTING_LIMIT;
 use system::error::{anyhow, Result};
 pub use system::parse_iso_ms;
 

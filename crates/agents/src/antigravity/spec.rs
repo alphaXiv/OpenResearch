@@ -30,6 +30,7 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         fresh_branches: false,
         service_tiers: false,
         plan_reset: false,
+        native_permissions: true,
         spells_variants: true,
         context_suffix: false,
         flagship: None,
@@ -45,6 +46,8 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
     aliases: &["agy"],
     sign_in_hosts: &[],
     wait_limit_secs: Some(170),
+    failure_kind_prefix: None,
+    failure_kinds: &[],
 };
 
 pub fn agy_candidates() -> Vec<PathBuf> {
@@ -130,4 +133,8 @@ fn options() -> HarnessOptions {
         "bypass",
         PlanActivation::Command,
     )
+}
+
+pub(super) fn copies(key: &str) -> Option<&'static ManagedCopy> {
+    (key == COPY.key).then_some(&COPY)
 }

@@ -14,7 +14,7 @@ pub trait Hooks: Send + Sync {
 
 static HOOKS: OnceLock<&'static dyn Hooks> = OnceLock::new();
 
-pub(crate) fn install_hooks(hooks: &'static dyn Hooks) {
+pub fn install_hooks(hooks: &'static dyn Hooks) {
     HOOKS.get_or_init(|| hooks);
 }
 

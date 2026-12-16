@@ -3,12 +3,13 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::Value;
 
+use crate::api::HarnessInfo;
 use crate::api::{
     Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, NativeOptions,
     OrxTools, PromptAnswer, SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
 };
-use crate::detect::HarnessInfo;
-use crate::kit::{CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
+use crate::api::{CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
+use crate::kit::copies::Copies;
 use system::error::{anyhow, Result};
 
 mod account;
@@ -28,13 +29,15 @@ pub use spec::{
 pub struct Acp {
     launch: Definition,
     spec: AgentSpec,
+    copies: Copies,
 }
 
 impl Acp {
-    pub fn new(launch: Definition) -> Self {
+    pub fn new(launch: Definition, copies: Copies) -> Self {
         Self {
             spec: spec::agent_spec(&launch),
             launch,
+            copies,
         }
     }
 }
@@ -46,11 +49,11 @@ impl Agent for Acp {
     }
 
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
-        account::detect(&self.launch, input.snapshot).await
+        account::detect(&self.launch, input.snapshot, self.copies).await
     }
 
     async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
-        turn::run(input, sink, &self.launch).await
+        turn::run(input, sink, &self.spec, &self.launch, self.copies).await
     }
 
     async fn answer(
@@ -73,10 +76,10 @@ impl Agent for Acp {
 
     async fn adopt(
         &self,
-        adoption: crate::kit::Adoption,
+        adoption: crate::api::Adoption,
         events: Arc<dyn SessionEvents>,
     ) -> Result<()> {
-        host().adopt(adoption, events, None).await
+        host().adopt(adoption, events, None, self.copies).await
     }
 
     async fn compact(
@@ -88,7 +91,7 @@ impl Agent for Acp {
     }
 
     async fn one_shot(&self, request: OneShot<'_>, tools: bool) -> Result<OneShotReply> {
-        process::one_shot(&self.launch, request, tools).await
+        process::one_shot(&self.launch, request, tools, self.copies).await
     }
 
     async fn end_session(&self, session_id: &str, _why: EndReason) {
@@ -121,6 +124,6 @@ impl Agent for Acp {
         option_id: &str,
         value: &str,
     ) -> Result<()> {
-        configure(&self.launch, session, tools, option_id, value).await
+        configure(&self.launch, self.copies, session, tools, option_id, value).await
     }
 }

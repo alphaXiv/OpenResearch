@@ -1203,7 +1203,7 @@ fn main() {
         std::process::exit(1);
     }
     store::install_hooks(&store_hooks::Orx);
-    agents::install(&agent_hooks::Orx);
+    agents::hooks::install_hooks(&agent_hooks::Orx);
     account::telemetry::install_hooks(&telemetry::Orx);
     remote::gateway::install_hooks(&commands::up_remote::Orx);
     projects::install_hooks(&project_hooks::Orx);

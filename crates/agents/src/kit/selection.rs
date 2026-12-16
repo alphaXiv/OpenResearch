@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use crate::api::AgentCaps;
-use crate::detect::{HarnessInfo, ModelInfo};
+use crate::api::{Family, HarnessInfo, ModelInfo};
 use crate::kit::model_names::{self, ModelName};
 use system::error::Result;
 
@@ -18,13 +18,6 @@ impl std::error::Error for ModelSelectionError {}
 
 pub fn concrete_model(model: &str) -> bool {
     !model.trim().is_empty() && !matches!(model, "default" | "opusplan")
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Family {
-    Opus,
-    Sol,
-    Other,
 }
 
 pub fn resolve_models(

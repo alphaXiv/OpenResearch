@@ -1,12 +1,14 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 use serde::Serialize;
 
 use crate::api::{AgentCaps, AgentSpec};
-use crate::kit::copies::{installed, key_of, node, preferred, root, version_of, ManagedCopy, NODE};
+use crate::kit::copies::{
+    installed, key_of, node, preferred, root, version_of, Copies, ManagedCopy, NODE,
+};
 
 use crate::options::HarnessOptions;
 use crate::options::OptionChoice;
@@ -150,32 +152,32 @@ pub fn registered_definitions() -> Vec<Definition> {
     saved
 }
 
-pub fn catalog_definitions() -> Vec<Definition> {
+pub fn catalog_definitions(copies: Copies) -> Vec<Definition> {
     let mut saved = definitions();
     let presets: Vec<Definition> = presets()
         .into_iter()
         .map(|preset| preset.launch)
-        .filter(|launch| !saved.iter().any(|saved| same_launch(saved, launch)))
+        .filter(|launch| !saved.iter().any(|saved| same_launch(saved, launch, copies)))
         .collect();
     saved.extend(presets);
     saved
 }
 
-pub fn same_launch(a: &Definition, b: &Definition) -> bool {
+pub fn same_launch(a: &Definition, b: &Definition, copies: Copies) -> bool {
     let executable = |definition: &Definition| {
-        executable_path(&definition.executable)
+        executable_path(&definition.executable, copies)
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_else(|| definition.executable.clone())
     };
     a.arguments == b.arguments && executable(a) == executable(b)
 }
 
-pub fn executable_path(executable: &str) -> Option<std::path::PathBuf> {
+pub fn executable_path(executable: &str, copies: Copies) -> Option<std::path::PathBuf> {
     let own = user_executable_path(executable);
     if std::path::Path::new(executable).is_absolute() {
         return own;
     }
-    preferred(executable, copy_of(executable), own)
+    preferred(executable, copy_of(executable, copies), own)
 }
 
 pub static COPIES: [ManagedCopy; 10] = [
@@ -223,28 +225,16 @@ const fn binary(
     }
 }
 
-static OTHER_COPIES: OnceLock<fn(&str) -> Option<&'static ManagedCopy>> = OnceLock::new();
-
-pub(crate) fn install_copies(lookup: fn(&str) -> Option<&'static ManagedCopy>) {
-    OTHER_COPIES.get_or_init(|| lookup);
-}
-
-pub(crate) fn copy_of(key: &str) -> Option<&'static ManagedCopy> {
+pub(crate) fn copy_of(key: &str, copies: Copies) -> Option<&'static ManagedCopy> {
     COPIES
         .iter()
         .chain([&NODE])
         .find(|copy| copy.key == key)
-        .or_else(|| {
-            OTHER_COPIES
-                .get()
-                .expect("orx installs the managed copies of other agents before it starts")(
-                key
-            )
-        })
+        .or_else(|| copies(key))
 }
 
-pub(crate) fn managed_version(bin: &Path) -> Option<semver::Version> {
-    version_of(copy_of(&key_of(bin)?)?, bin)
+pub(crate) fn managed_version(bin: &Path, copies: Copies) -> Option<semver::Version> {
+    version_of(copy_of(&key_of(bin)?, copies)?, bin)
 }
 
 pub fn user_executable_path(executable: &str) -> Option<std::path::PathBuf> {
@@ -412,6 +402,7 @@ pub(super) fn agent_spec(launch: &Definition) -> AgentSpec {
             fresh_branches: true,
             service_tiers: false,
             plan_reset: false,
+            native_permissions: false,
             spells_variants: false,
             context_suffix: false,
             flagship: None,
@@ -427,6 +418,8 @@ pub(super) fn agent_spec(launch: &Definition) -> AgentSpec {
         aliases: &[],
         sign_in_hosts: &[],
         wait_limit_secs: None,
+        failure_kind_prefix: None,
+        failure_kinds: &[],
     }
 }
 
@@ -445,8 +438,8 @@ pub fn approval_options() -> HarnessOptions {
     }
 }
 
-pub fn command(bin: &Path) -> tokio::process::Command {
-    let mut command = if managed_version(bin).is_some()
+pub fn command(bin: &Path, copies: Copies) -> tokio::process::Command {
+    let mut command = if managed_version(bin, copies).is_some()
         && bin.components().any(|c| c.as_os_str() == "node_modules")
     {
         let mut cmd =
@@ -457,12 +450,12 @@ pub fn command(bin: &Path) -> tokio::process::Command {
         system::process::tokio_command(bin)
     };
     crate::kit::prepare_env(&mut command);
-    environment(&mut command, bin);
+    environment(&mut command, bin, copies);
     command
 }
 
-pub fn environment(command: &mut tokio::process::Command, bin: &Path) {
-    if managed_version(bin).is_none() {
+pub fn environment(command: &mut tokio::process::Command, bin: &Path, copies: Copies) {
+    if managed_version(bin, copies).is_none() {
         return;
     }
     let mut paths = Vec::new();
@@ -477,7 +470,7 @@ pub fn environment(command: &mut tokio::process::Command, bin: &Path) {
     } else {
         paths.extend(bin.parent().map(Path::to_path_buf));
     }
-    if let Some((pi, _)) = copy_of("pi").and_then(installed) {
+    if let Some((pi, _)) = copy_of("pi", copies).and_then(installed) {
         if let Some(modules) = pi
             .ancestors()
             .find(|path| path.file_name().is_some_and(|name| name == "node_modules"))

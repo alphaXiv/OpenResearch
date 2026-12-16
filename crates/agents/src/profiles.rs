@@ -1,16 +1,29 @@
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
 use serde_json::Value;
 
-use crate::detect::{HarnessAuthState, HarnessInfo};
+use crate::api::ProfileIdentity;
+use crate::api::{HarnessAuthState, HarnessInfo};
 use crate::kit::profiles::{
-    await_catalog, forget, invalid_home, label, labels, profile_base, read, removed, save,
-    validate_name, Profile, ProfileIdentity, WRITE_LOCK,
+    forget, invalid_home, label, labels, removed, save, validate_name, Profile, WRITE_LOCK,
 };
-pub use crate::kit::profiles::{harness_of, present, validate_icon, Edit, Icon};
-use crate::roster::{builtin, get};
+pub use crate::kit::profiles::{present, validate_icon, Edit, Icon};
+use crate::roster::{builtin, builtin_agents, get};
 use system::error::{anyhow, bail, Context, Result};
+
+pub fn harness_of(id: &str) -> Option<&'static str> {
+    builtin_agents()
+        .into_iter()
+        .map(crate::api::Agent::spec)
+        .find(|spec| spec.owns_profile(id))
+        .map(|spec| &*spec.id)
+}
+
+fn read() -> Result<BTreeMap<String, Profile>> {
+    crate::kit::profiles::read(|id, harness| harness_of(id) == Some(harness))
+}
 
 fn validate_logo(logo: &str) -> Result<()> {
     let valid = logo.len() <= 40
@@ -108,7 +121,13 @@ pub fn create(harness: &str, name: &str, icon: Option<Value>) -> Result<String> 
 
 pub fn home(id: &str, harness: &str) -> Result<PathBuf> {
     match builtin(harness).filter(|agent| agent.spec().profile_prefix.is_some()) {
-        Some(agent) => crate::kit::profiles::home(id, agent.spec()),
+        Some(agent) => {
+            if !agent.spec().owns_profile(id) {
+                return Err(removed(&agent.spec().name));
+            }
+            read()?;
+            crate::kit::profiles::home(id, agent.spec())
+        }
         None => Err(removed("OpenAI Codex")),
     }
 }
@@ -192,14 +211,14 @@ pub fn list() -> Result<Vec<StoredProfile>> {
 }
 
 pub fn snapshot_entry(base: &HarnessInfo, profile: &StoredProfile, startup: bool) -> HarnessInfo {
-    let mut info = profile_base(base, profile.identity.clone());
+    let mut info = base.profile_base(profile.identity.clone());
     if !base.installed || base.install_broken {
         return info;
     }
     let pending = startup || base.catalog_pending;
     match builtin(&profile.harness) {
         Some(agent) => agent.profile_snapshot(&mut info, &profile.identity.id, pending),
-        None => await_catalog(&mut info, pending),
+        None => info.await_catalog(pending),
     }
     info
 }
@@ -211,9 +230,9 @@ pub async fn detect_entry(base: &HarnessInfo, profile: &StoredProfile) -> Harnes
         builtin(&profile.harness),
     ) {
         (Ok(home), Some(agent)) => agent.detect_profile(base, &home, identity).await,
-        (Ok(_), None) => profile_base(base, identity),
+        (Ok(_), None) => base.profile_base(identity),
         (Err(error), _) => {
-            let mut info = profile_base(base, identity);
+            let mut info = base.profile_base(identity);
             if invalid_home(&error) {
                 info.needs_config_repair = true;
                 info.agent_note = Some(error.to_string());

@@ -1,8 +1,9 @@
 use serde_json::Value;
 
+use crate::api::ResumeAction;
 use crate::api::{PermissionDecision, PromptAnswer, SessionRef, WirePrompt, WireQuestionOption};
 use crate::claude::spec::check_full_access;
-use crate::kit::{plan_rejected_without_note, synthesize_resume, ResumeAction};
+use crate::kit::{plan_rejected_without_note, synthesize_resume};
 use system::error::{anyhow, Result};
 
 pub(super) fn plan_prompt(name: &str, input: Option<&Value>) -> Option<WirePrompt> {
