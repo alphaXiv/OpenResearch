@@ -204,7 +204,7 @@ test('links in an HTML artifact open its files and outside pages', async ({ page
       `printf '# Paper\\n\\nAttention is enough.\\n' > '${dir}/papers/p.md'`,
       `printf '<a href="#end">contents</a> <a href="../papers/p.md">paper</a> <a href="${outside}/">site</a><p id="end" style="margin-top:200vh">end</p>' > '${dir}/reports/dash.html'`,
     ].join(' && ') },
-    { say: 'Built <file path="reports/dash.html" />.\n\n![dashboard](artifacts/reports/dash.html)' },
+    { say: 'Built [dash.html](reports/dash.html).\n\n![dashboard](artifacts/reports/dash.html)' },
   ])
   await project.open(page)
   await send(page, 'Build the dashboard.')
