@@ -18,7 +18,7 @@ use super::spec::{
 use crate::api::DetectInput;
 use crate::detect::{BinProbe, HarnessAuthState, HarnessInfo, ModelInfo};
 use crate::native_store::NativeStore;
-use providers::{found_providers, opencode_providers};
+use providers::{env_only_providers, found_providers, opencode_providers};
 use system::error::{anyhow, Result};
 
 fn reconnect_command(path: &Path) -> String {
@@ -95,12 +95,13 @@ async fn detect(
                 .into_iter()
                 .flatten()
                 .filter(|integration| {
-                    integration["connections"]
-                        .as_array()
-                        .is_some_and(|items| !items.is_empty())
+                    integration["connections"].as_array().is_some_and(|items| {
+                        items.iter().any(|connection| connection["type"] != "env")
+                    })
                 })
                 .filter_map(|integration| integration["id"].as_str())
                 .collect();
+            let env_only = env_only_providers(integrations, &records);
             let free = offer_free_models();
             let local_configured: HashSet<&str> = local_providers(&config)
                 .into_iter()
@@ -140,6 +141,11 @@ async fn detect(
                     .as_array()
                     .into_iter()
                     .flatten()
+                    .filter(|model| {
+                        model["providerID"]
+                            .as_str()
+                            .is_none_or(|provider| !env_only.contains(provider))
+                    })
                     .filter(|model| selectable_model(model, &connected))
                     .filter(|model| free || !free_model(model))
                     .filter_map(|model| {
@@ -358,22 +364,7 @@ pub(super) async fn detect_at(input: &DetectInput) -> Option<HarnessInfo> {
         info.auth_method = Some("oauth");
         info.account = Some(providers.join(", "));
     }
-    const PROVIDER_KEYS: &[(&str, &str)] = &[
-        ("anthropic", "ANTHROPIC_API_KEY"),
-        ("openai", "OPENAI_API_KEY"),
-        ("openrouter", "OPENROUTER_API_KEY"),
-        ("google", "GEMINI_API_KEY"),
-        ("google", "GOOGLE_API_KEY"),
-        ("groq", "GROQ_API_KEY"),
-        ("xai", "XAI_API_KEY"),
-        ("deepseek", "DEEPSEEK_API_KEY"),
-    ];
-    if !info.authenticated
-        && (super::spec::local_models::configures_remote()
-            || PROVIDER_KEYS.iter().any(|(id, key)| {
-                provider_enabled(&config, id) && crate::detect::api_key(key).is_some()
-            }))
-    {
+    if !info.authenticated && super::spec::local_models::configures_remote() {
         info.authenticated = true;
         info.auth_method = Some("apiKey");
     }

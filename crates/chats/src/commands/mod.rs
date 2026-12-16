@@ -247,7 +247,7 @@ pub struct SidebarSession {
     last_turn: Option<LastTurn>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<ApiRun>")]
-    last_run: Option<Option<ApiRun>>,
+    last_run: Option<ApiRun>,
 }
 
 pub fn sidebar_session_json(
@@ -273,38 +273,10 @@ pub fn sidebar_session_json(
     })
 }
 
-pub fn sidebar_row_json(
-    store: &Store,
-    session: &StoredChatSession,
-    busy: bool,
-    background: Option<&Value>,
-    catalog: &Value,
-) -> Result<SidebarSession> {
-    let mut row = sidebar_session_json(store, session, busy, background, catalog)?;
-    row.last_run = Some(last_run_json(store, &session.id)?);
-    Ok(row)
-}
-
 pub fn sidebar_totals(store: &Store) -> Result<SidebarTotals> {
     Ok(SidebarTotals {
         active: store.count_sidebar_chat_sessions(Some(false))?,
         archived: store.count_sidebar_chat_sessions(Some(true))?,
-    })
-}
-
-pub fn last_run_json(store: &Store, session_id: &str) -> Result<Option<ApiRun>> {
-    let Some(run) = store.latest_chat_run(session_id)? else {
-        return Ok(None);
-    };
-    Ok(match ApiRun::new(store, &run) {
-        Ok(run) => Some(run),
-        Err(error) => {
-            eprintln!(
-                "orx up: could not show run {} on chat {session_id}'s card: {error:#}",
-                run.id
-            );
-            None
-        }
     })
 }
 
@@ -597,7 +569,7 @@ impl Command for ListChatSessions {
             let sessions: Vec<SidebarSession> = sessions
                 .iter()
                 .map(|session| {
-                    sidebar_row_json(
+                    sidebar_session_json(
                         &store,
                         session,
                         busy.contains(&session.id),

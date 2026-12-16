@@ -136,6 +136,35 @@ impl Command for DeleteAcpHarness {
     }
 }
 
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveAcpKeyReq {
+    api_key: String,
+}
+
+pub struct SaveAcpKey;
+
+impl Command for SaveAcpKey {
+    const NAME: &'static str = "harnesses.acp.saveKey";
+    const METHOD: Option<Method> = Some(Method::PUT);
+    const PATH: &'static str = "/api/harnesses/acp/{id}/key";
+    type Path = EntryPath;
+    type Input = SaveAcpKeyReq;
+    type Output = OkReply;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        cx: Cx,
+        EntryPath { id }: EntryPath,
+        input: SaveAcpKeyReq,
+    ) -> std::result::Result<OkReply, ApiError> {
+        crate::acp::save_key(&id, &input.api_key).map_err(bad_request)?;
+        cx.app.refresh_harness(&id, false).await;
+        Ok(OK)
+    }
+}
+
 pub struct TestAcpHarness;
 
 impl Command for TestAcpHarness {

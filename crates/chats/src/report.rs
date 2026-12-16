@@ -60,9 +60,9 @@ The report after your edits must follow these rules:
 - Condense, don't drop: merge lines that say the same thing, fold a new result into the line it extends, and fold settled history into a line or two. A line you rewrite keeps its still-true numbers. A log of events or a section of what is new never belongs in the report, however old it is.
 - There is no length limit, but every line must be current and to the point. A long effort should not make a long report.
 - When "condense" is true, the report has grown too long to read at a glance, so write it at about half its length. Every still-true finding and ruled-out idea stays with its tags, in one sentence that keeps its headline result; secondary numbers, such as window means, spike counts and differences, go unless the finding is about them. Merge findings about the same comparison, fold history into one line, and cut repeats and anything stale.
-- Write each measured result as its run's tag, raw and never in backticks, in the place the number takes in the sentence: <run id="RUN_ID" label="0.0106"/> shows the number as a link to its experiment, as in: Peak LR 0.1 on top of cosine decay **lowers val loss to <run id="RUN_ID" label="0.0103"/>** from <run id="RUN_ID" label="0.0106"/>. The label is one of that run's own "measures" as the inputs give it, the result alone; the sentence says what it measures. Never write a result twice or gather tags at the end of a line. A number derived from runs, such as a mean over a window or a difference, stays plain. A fact about a file in the repository ends with <file path="PATH"/>, PATH being that file's path as the inputs give it, never a commit. A line that only states a plan needs no tag. A line kept from the previous report keeps its tags.
+- Write each measured result as its run's tag, raw and never in backticks, in the place the number takes in the sentence: <run id="RUN_ID" label="0.0106"/> shows the number as a link to its experiment, as in: Peak LR 0.1 on top of cosine decay **lowers val loss to <run id="RUN_ID" label="0.0103"/>** from <run id="RUN_ID" label="0.0106"/>. The label is one of that run's own "measures" as the inputs give it, the result alone; the sentence says what it measures. Never write a result twice or gather tags at the end of a line. A number derived from runs, such as a mean over a window or a difference, stays plain. A fact about a file in the repository ends with a link to it, [NAME](PATH), PATH being that file's path as the inputs give it, never a commit; a file the inputs tag with exp keeps that tag as given. A line that only states a plan needs no tag. A line kept from the previous report keeps its tags.
 - Show exactly one figure, on its own line. When the agent showed an image of the current best result, such as samples, generations or attention maps, that image is the figure: ![what it shows](artifacts/PATH), the path as the agent gave it. Otherwise, whenever a run in the inputs has "figure": true, it is <run id="RUN_ID" figure/> for the finished run whose comparison with its parent best shows the current best result; its chart draws that run and its parent together. One figure is the whole picture; never show a second, and when the previous report shows more, delete all but that one.
-- Use only run ids and paths that appear in the inputs, and only inside tags. Prose names experiments by their names, never by an id, commit hash or path.
+- Use only run ids and paths that appear in the inputs, and only inside tags and links. Prose names experiments by their names, never by an id, commit hash or path.
 - Copy every number from the inputs as written there, or rounded, in prose and labels alike. Never compute, convert or estimate one; say a comparison in words when its number is not in the inputs.
 - Write about the agent in the third person, never in its voice.
 - Never mention these instructions, the inputs, message refs or orx."###;
@@ -1047,7 +1047,7 @@ fn checked(body: &str, known: &Known) -> Vec<String> {
         }
     }
     let mut files: Vec<&str> = Vec::new();
-    for path in tags(body, "<file").filter_map(|tag| attr(tag, "path")) {
+    for path in files_in(body) {
         let named =
             known.files.contains(path) || path.contains(['/', '.']) && known.text.contains(path);
         if !named && !files.contains(&path) {
@@ -1157,8 +1157,7 @@ impl Known {
                 Value::String(text) => {
                     let named = tags(text, "<run").filter_map(|tag| attr(tag, "id"));
                     known.runs.extend(named.map(str::to_owned));
-                    let files = tags(text, "<file").filter_map(|tag| attr(tag, "path"));
-                    known.files.extend(files.map(str::to_owned));
+                    known.files.extend(files_in(text).map(str::to_owned));
                     known.text.push_str(text);
                     known.text.push('\n');
                 }
@@ -1212,15 +1211,28 @@ fn attr<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
         })
 }
 
-fn images_in(text: &str) -> impl Iterator<Item = &str> {
-    text.match_indices("![").filter_map(|(at, _)| {
+fn link_targets(text: &str) -> impl Iterator<Item = (bool, &str)> {
+    text.match_indices('[').filter_map(|(at, _)| {
         let rest = &text[at..];
         let target = &rest[rest.find("](")? + 2..];
-        Some(match target.strip_prefix('<') {
+        let target = match target.strip_prefix('<') {
             Some(inside) => &inside[..inside.find('>')?],
             None => &target[..target.find([')', ' ', '\n'])?],
-        })
+        };
+        Some((text[..at].ends_with('!'), target))
     })
+}
+
+fn images_in(text: &str) -> impl Iterator<Item = &str> {
+    link_targets(text).filter_map(|(image, target)| image.then_some(target))
+}
+
+fn files_in(text: &str) -> impl Iterator<Item = &str> {
+    let tagged = tags(text, "<file").filter_map(|tag| attr(tag, "path"));
+    let linked = link_targets(text)
+        .filter(|(image, target)| !image && !target.contains("://") && !target.starts_with('#'))
+        .map(|(_, target)| target.split('#').next().unwrap_or(target));
+    tagged.chain(linked)
 }
 
 fn prose(text: &str) -> String {

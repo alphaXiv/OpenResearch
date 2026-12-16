@@ -7,7 +7,7 @@ import { HarnessLogo } from "./HarnessLogo";
 import { useModelName } from "./pickerAgents";
 import { Spinner } from "./ui";
 
-export function delegateStatusLabel(status: DelegateStatus): string {
+function delegateStatusLabel(status: DelegateStatus): string {
   switch (status) {
     case "running":
       return m.status_running();

@@ -123,7 +123,7 @@ pub(super) async fn publish_sidebar_rows(
                     let row = store
                         .get_sidebar_chat_session(&id)?
                         .map(|session| {
-                            sidebar_row_json(
+                            sidebar_session_json(
                                 &store,
                                 &session,
                                 busy.contains(&session.id),

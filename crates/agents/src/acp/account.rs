@@ -2,7 +2,7 @@ use crate::acp::process::{
     advertised_models, conclusive_launch_failure, current_model, discover_models, test_connection,
 };
 use crate::acp::spec::{
-    executable_path, managed_version, presets, user_executable_path, Definition, COPIES,
+    apply_key, executable_path, managed_version, presets, user_executable_path, Definition, COPIES,
 };
 use crate::detect::{detect_spawn_output_timed, select_working, HarnessAuthState, HarnessInfo};
 use serde_json::Value;
@@ -231,6 +231,9 @@ async fn deepseek(definition: &Definition) -> Status {
     command.stdin(std::process::Stdio::null());
     crate::kit::prepare_env(&mut command);
     crate::acp::spec::environment(&mut command, &executable);
+    if apply_key(&mut command, definition).is_err() {
+        return Status::Unknown;
+    }
     match detect_spawn_output_timed(command, Duration::from_secs(15)).await {
         Some(Ok(output)) if output.status.success() => match output.stdout.as_slice() {
             b"configured" => Status::Configured,

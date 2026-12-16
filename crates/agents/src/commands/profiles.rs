@@ -44,7 +44,7 @@ impl Command for CreateAgentProfile {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SetAgentProfileKeyReq {
-    api_key: String,
+    pub api_key: String,
 }
 
 pub struct SetAgentProfileKey;

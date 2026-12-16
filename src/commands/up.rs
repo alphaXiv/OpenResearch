@@ -31,7 +31,6 @@ use crate::{browser, UpArgs};
 use agents::commands::HarnessQuery;
 use agents::opencode::AgentHost;
 use chats::ChatHost;
-use remote::gateway::RemoteSessionStatus;
 use remote::host::HostDescriptor;
 use store::{is_terminal_status, SshHostTest, Store, StoredAgentSelection, UiStateChanges};
 use system::error::{anyhow, Context as _, Result};
@@ -78,7 +77,7 @@ use ::runs::commands::refused;
 use ::runs::run::ApiRun;
 pub(crate) use api::ProjectIdPath;
 use api::{bad_request, blocking_api, not_found, Acknowledged, ApiError, OkReply, OK};
-use chats::commands::{chat_shown_runs_json, sidebar_row_json, sidebar_totals, SessionPath};
+use chats::commands::{chat_shown_runs_json, sidebar_session_json, sidebar_totals, SessionPath};
 use command_terminal::{
     close_socket, command_terminal, continue_in_shell, interactive_shell, reject_cross_origin,
     run_settings_command, send_terminal_error,
@@ -86,10 +85,9 @@ use command_terminal::{
 use compute_settings::*;
 use delete_project::{delete_project_inner, DeleteProjectQuery};
 use harness_catalog::{
-    detected_harnesses, harnesses_payload, payload_is_provisional, prune_opencode_env,
-    prune_opencode_provider, publish_harness, recheck_opencode, refresh_harness,
-    remove_harness_install, spawn_agent_preflight, spawn_agent_updates, AgentHostEvents,
-    HarnessCatalog,
+    detected_harnesses, harnesses_payload, payload_is_provisional, prune_opencode_provider,
+    publish_harness, recheck_opencode, refresh_harness, remove_harness_install,
+    spawn_agent_preflight, spawn_agent_updates, AgentHostEvents, HarnessCatalog,
 };
 use project_terminal::project_terminal_root;
 use projects::commands::files::{
@@ -1142,10 +1140,18 @@ fn router(
             get(raw_files::project_raw_file),
         )
         .route(
+            "/api/projects/{id}/view/{root}/{*path}",
+            get(raw_files::project_view_file),
+        )
+        .route(
             "/api/projects/{id}/file/overleaf/upload",
             get(raw_files::overleaf_upload),
         )
         .route("/api/files/abs/raw", get(raw_files::absolute_raw_file))
+        .route(
+            "/api/files/abs/view/{*path}",
+            get(raw_files::absolute_view_file),
+        )
         .route(
             "/api/projects/{id}/files/file",
             get(raw_files::serve_artifact),
@@ -1233,11 +1239,14 @@ async fn require_remote_auth(
         .as_ref()
         .is_some_and(|digest| auth.matches_attachment(digest));
     if attachment && path.starts_with("/api/") && path != "/api/health" {
-        let laptop = request
-            .headers()
-            .get(remote::gateway::BUILD_HEADER)
-            .map(|value| value.to_str().unwrap_or_default());
-        if let Some(refusal) = laptop_build_mismatch(laptop) {
+        let header = |name: &str| {
+            request
+                .headers()
+                .get(name)
+                .map(|value| value.to_str().unwrap_or_default())
+        };
+        let protocol = header(remote::gateway::PROTOCOL_HEADER);
+        if let Some(refusal) = laptop_mismatch(protocol, header(remote::gateway::BUILD_HEADER)) {
             return ApiError(StatusCode::CONFLICT, refusal).into_response();
         }
     }
@@ -1256,14 +1265,21 @@ async fn require_remote_auth(
     }
 }
 
-fn laptop_build_mismatch(laptop: Option<&str>) -> Option<String> {
+fn laptop_mismatch(protocol: Option<&str>, build: Option<&str>) -> Option<String> {
     let ours = account::updates::current_build_id();
-    match laptop {
-        Some(laptop) if laptop == ours => None,
-        Some(laptop) => Some(format!(
+    match (protocol.map(str::parse::<u32>), build) {
+        (Some(Ok(protocol)), _) if protocol == remote::gateway::DASHBOARD_PROTOCOL => None,
+        (Some(Ok(protocol)), _) if protocol < remote::gateway::DASHBOARD_PROTOCOL => Some(format!(
+            "This machine runs OpenResearch {ours}, too new for the computer opening it. Update OpenResearch on that computer, then reconnect."
+        )),
+        (Some(_), _) => Some(format!(
+            "This machine runs OpenResearch {ours}, too old for the computer opening it. Reconnect to it from that computer to update it."
+        )),
+        (None, Some(laptop)) if laptop == ours => None,
+        (None, Some(laptop)) => Some(format!(
             "This machine runs OpenResearch {ours}, but the computer opening it runs {laptop}, and they must match. Reconnect to it from that computer to bring them to the same version."
         )),
-        None => Some(format!(
+        (None, None) => Some(format!(
             "This machine runs OpenResearch {ours}, newer than the computer opening it. Update OpenResearch on that computer, then reconnect."
         )),
     }
@@ -1784,13 +1800,6 @@ async fn begin_restart(
         Some("the data directory is moving.")
     } else if state.opencode_signins.in_progress() {
         Some("an OpenCode sign-in is still open.")
-    } else if state.remote_sessions.list().await.iter().any(|session| {
-        matches!(
-            session.status,
-            RemoteSessionStatus::Applying | RemoteSessionStatus::Restarting
-        )
-    }) {
-        Some("OpenResearch is installing on a remote machine.")
     } else if !stop_agents && !state.chat.turns.stop_admitting_unless_restart_stops().await {
         Some("an agent is working that a restart would stop.")
     } else {
@@ -1979,7 +1988,7 @@ async fn chat_attachment(
     crate::commands::file_serve::disk_response(
         &type_path,
         file,
-        projects::files::presentation_for_path(&type_path),
+        crate::commands::file_serve::Serve::Raw,
         &method,
         &headers,
         "max-age=31536000, immutable",

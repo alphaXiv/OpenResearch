@@ -110,7 +110,6 @@ function CloseDialogContent({ minimizes, machine, open, confirm, cancel, isDisab
     { heading: m.close_pending_agents(), rows: agentRows(work?.agents ?? [], isDisabled, go) },
     { heading: m.close_pending_needs_open(), rows: runs("needsApp").map(runRow) },
     { heading: m.close_pending_continues(), rows: runs("continues").map(runRow) },
-    { heading: m.close_pending_unsent(), rows: runs("reports").map(runRow) },
   ].filter((group) => group.rows.length > 0);
 
   return (

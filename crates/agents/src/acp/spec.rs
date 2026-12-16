@@ -1,6 +1,7 @@
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use serde::Serialize;
 
@@ -9,7 +10,7 @@ use crate::kit::copies::{installed, key_of, node, preferred, root, version_of, M
 
 use crate::options::HarnessOptions;
 use crate::options::OptionChoice;
-use system::error::{bail, Result};
+use system::error::{anyhow, bail, Result};
 pub use system::settings::AcpDefinition as Definition;
 
 pub const SESSION_SKILLS_DIR: &str = ".agents/skills";
@@ -305,6 +306,94 @@ pub fn remove(id: &str) -> Result<()> {
     system::settings::mutate_settings(|settings| {
         settings.acp_harnesses.retain(|saved| saved.id != id)
     })?;
+    remove_key(id)?;
+    Ok(())
+}
+
+static KEY_LOCK: Mutex<()> = Mutex::new(());
+
+fn keys_path() -> PathBuf {
+    system::config::config_dir().join("acp-keys.json")
+}
+
+fn read_keys() -> Result<BTreeMap<String, String>> {
+    let path = keys_path();
+    match std::fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
+            anyhow!(
+                "{} is not valid ACP key settings ({error}). Fix or remove this file, then re-check the agent.",
+                path.display()
+            )
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(error) => Err(anyhow!("Cannot read {}: {error}", path.display())),
+    }
+}
+
+fn write_keys(keys: &BTreeMap<String, String>) -> Result<()> {
+    let path = keys_path();
+    std::fs::create_dir_all(
+        path.parent()
+            .ok_or_else(|| anyhow!("ACP key settings have no directory"))?,
+    )?;
+    system::atomic_write_with_mode(&path, &serde_json::to_vec_pretty(keys)?, Some(0o600))
+}
+
+pub fn env_key_for(definition: &Definition) -> Option<&'static str> {
+    let stem = Path::new(&definition.executable)
+        .file_stem()
+        .and_then(|name| name.to_str());
+    match stem {
+        Some("dsh") => Some("DEEPSEEK_API_KEY"),
+        _ => None,
+    }
+}
+
+pub fn save_key(id: &str, api_key: &str) -> Result<()> {
+    let definition = registered_definitions()
+        .into_iter()
+        .find(|definition| definition.id == id)
+        .ok_or_else(|| anyhow!("This agent no longer exists."))?;
+    if env_key_for(&definition).is_none() {
+        return Err(anyhow!(
+            "{} does not take an API key here.",
+            definition.name
+        ));
+    }
+    let key = api_key.trim();
+    crate::kit::profiles::validate_key(key)?;
+    let _lock = KEY_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut keys = read_keys()?;
+    keys.insert(id.to_owned(), key.to_owned());
+    write_keys(&keys)
+}
+
+pub fn remove_key(id: &str) -> Result<()> {
+    let _lock = KEY_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut keys = read_keys()?;
+    if keys.remove(id).is_some() {
+        write_keys(&keys)?;
+    }
+    Ok(())
+}
+
+pub fn apply_key(command: &mut tokio::process::Command, definition: &Definition) -> Result<()> {
+    let Some(env_key) = env_key_for(definition) else {
+        return Ok(());
+    };
+    match read_keys()?.get(&definition.id) {
+        Some(key) => {
+            command.env(env_key, key);
+        }
+        None if system::shell_env::var(env_key).is_none() => {
+            command.env_remove(env_key);
+        }
+        None => {}
+    }
     Ok(())
 }
 

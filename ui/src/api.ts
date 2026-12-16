@@ -82,6 +82,7 @@ import type {
   HfValidationStatus,
   Instructions,
   Integration,
+  Me,
   ModalSettings,
   ModalTokenSource,
   ModelName,
@@ -190,7 +191,7 @@ export type SessionExperiment = Omit<SessionExperimentRow, "currentRun"> & {
   currentRun: (Omit<SessionCurrentRun, keyof RunProjections> & RunProjections) | null;
 };
 export type ChatActiveRun = Omit<GeneratedActiveRun, "run"> & { run: Run };
-export type ChatSession = SessionView & Partial<Omit<SidebarSession, keyof SessionView | "lastRun">> & { lastRun?: Run | null };
+export type ChatSession = SessionView & Partial<Omit<SidebarSession, keyof SessionView>>;
 export type SwarmDetail = Omit<GeneratedSwarmDetail, "shownRuns"> & { shownRuns: ChatShownRun[] };
 export type SidebarCard = Omit<GeneratedSidebarCard, "session"> & { session?: ChatSession | null };
 
@@ -1063,6 +1064,19 @@ export function createApi(
   const absoluteFileUrl = (path: string) =>
     url(`/api/files/abs/raw?path=${encodeURIComponent(path)}`);
 
+  const viewPath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
+
+  const projectFileViewUrl = (projectId: string, path: string, opts: CheckoutRef = {}) => {
+    const root = opts.ref ? `ref:${opts.ref}` : opts.sessionId ? `session:${opts.sessionId}` : "checkout";
+    return url(`/api/projects/${projectId}/view/${encodeURIComponent(root)}/${viewPath(path)}`);
+  };
+
+  const artifactViewUrl = (projectId: string, path: string) =>
+    url(`/api/projects/${projectId}/view/artifacts/${viewPath(path)}`);
+
+  const absoluteFileViewUrl = (path: string) =>
+    url(`/api/files/abs/view/${viewPath(path)}`);
+
   const overleafUploadUrl = (
     projectId: string,
     path: string,
@@ -1608,7 +1622,7 @@ export function createApi(
     if (response.status === 401) throw new AlphaXivNotConnectedError();
     return json<T>(response);
   }
-  const getAlphaXivMe = (signal?: AbortSignal) => alphaXiv<{ avatarUrl: string | null }>(request("alphaxiv.me", null, null, { signal }));
+  const getAlphaXivMe = (signal?: AbortSignal) => alphaXiv<Me>(request("alphaxiv.me", null, null, { signal }));
   const getAlphaXivFolders = (signal?: AbortSignal) => alphaXiv<AlphaXivFolder[]>(request("alphaxiv.folders", null, null, { signal }));
   const getAlphaXivPapers = (folder: string | null, cursor: string | null, search?: string, signal?: AbortSignal) =>
     alphaXiv<AlphaXivPage>(request("alphaxiv.papers", null, { folder: folder || null, cursor: cursor || null, search: search || null }, { signal }));
@@ -1807,6 +1821,7 @@ export function createApi(
     ? call("harnesses.acp.update", { id }, definition)
     : call("harnesses.acp.create", null, definition));
   const removeAcpHarness = (id: string) => call("harnesses.acp.delete", { id }, null);
+  const saveAcpKey = (id: string, apiKey: string) => call("harnesses.acp.saveKey", { id }, { apiKey });
   const removeHarnessInstall = (id: HarnessId) => request("harnesses.install.remove", { id }, null).then(async (response) => {
     if (!response.ok) await json(response);
   });
@@ -1995,9 +2010,12 @@ export function createApi(
   const updateAgent = (key: string, body: { name?: string | null; icon?: AgentIcon | null; logo?: string | null }) => call("agents.edit", { key }, body);
   const removeAgentProfile = (id: string) => call("agentProfiles.delete", { id }, null);
   const setAgentProfileKey = (id: string, apiKey: string) => call("agentProfiles.setKey", { id }, { apiKey });
+  const setAgentProfileKeyFromEnv = (id: string, body: { envKey: string; projectId?: string }) => call("agentProfiles.setKeyFromEnv", { id }, body);
 
   const getOpenCodeProviders = (signal?: AbortSignal) => call("opencode.providers.list", null, null, signal);
   const addOpenCodeProvider = (body: { provider: string; apiKey: string; name: string; icon?: AgentIcon }) => call("opencode.providers.add", null, body);
+  const addOpenCodeProviderFromEnv = (body: { provider: string; envKey: string; projectId?: string; name: string; icon?: AgentIcon }) =>
+    call("opencode.providers.addFromEnv", null, body);
   const replaceOpenCodeProviderKey = (id: string, apiKey: string) => call("opencode.providers.replaceKey", { id }, { apiKey });
   const removeOpenCodeProvider = (id: string) => call("opencode.providers.remove", { id }, null);
   const removeFoundProvider = (id: string) => call("opencode.foundProviders.remove", { id }, null);
@@ -2128,10 +2146,13 @@ export function createApi(
 
   return {
     projectFileUrl,
+    projectFileViewUrl,
     absoluteFileUrl,
+    absoluteFileViewUrl,
     overleafUploadUrl,
     trackioRunUrl,
     artifactUrl,
+    artifactViewUrl,
     runImageUrl,
     chatAttachmentUrl,
     uploadChatAttachment,
@@ -2313,6 +2334,7 @@ export function createApi(
     listAcpPresets,
     saveAcpHarness,
     removeAcpHarness,
+    saveAcpKey,
     removeHarnessInstall,
     testAcpHarness,
     setChatConfiguration,
@@ -2366,11 +2388,13 @@ export function createApi(
     updateAgent,
     removeAgentProfile,
     setAgentProfileKey,
+    setAgentProfileKeyFromEnv,
     getOpenCodeProviders,
     getModelFeed,
     getAnnouncement,
     dismissAnnouncement,
     addOpenCodeProvider,
+    addOpenCodeProviderFromEnv,
     replaceOpenCodeProviderKey,
     removeOpenCodeProvider,
     removeFoundProvider,

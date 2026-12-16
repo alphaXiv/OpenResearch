@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import type { RegisteredRouter } from "@tanstack/react-router";
 import type { LucideIcon } from "lucide-react";
 import type { SshHost } from "./api";
 import type { RemoteSessionInfo } from "./api.gen";
@@ -7,15 +8,15 @@ import type { Workspace } from "./workspace";
 
 export interface MachineSelection {
   owner: Workspace;
-  activeId: string;
+  openRoute: { machine: string; pathname: string };
   sessions: RemoteSessionInfo[];
   savedHosts: SshHost[];
   hosts: string[];
   machineName: (key: string) => string;
   LocalIcon: LucideIcon;
   hostsError: string | null;
-  canSwitch: boolean;
-  machines: { id: string; workspace: Workspace; session: RemoteSessionInfo | null }[];
+  oneMachine: boolean;
+  machines: { id: string; workspace: Workspace; router: RegisteredRouter; session: RemoteSessionInfo | null }[];
   hiddenMachines: ReadonlySet<string>;
   isMachineVisible: (key: string) => boolean;
   setMachineVisible: (key: string, visible: boolean) => Promise<void>;
@@ -23,9 +24,8 @@ export interface MachineSelection {
   settingsMachine: string | null;
   setSettingsMachine: (host: string | null) => void;
   openMachineSettings: (host: string | null, section?: SettingsSection) => void;
-  selectLocal: () => void;
   connectBackground: (host: string, href?: string) => Promise<RemoteSessionInfo>;
-  open: (id: string, href: string) => Promise<void>;
+  open: (id: string, href: string, replace?: boolean) => Promise<void>;
 }
 
 export const MachineSelectionContext = createContext<MachineSelection | null>(
@@ -33,6 +33,6 @@ export const MachineSelectionContext = createContext<MachineSelection | null>(
 );
 export function useMachines() {
   const machines = useContext(MachineSelectionContext);
-  if (!machines) throw new Error("Machine switcher is unavailable");
+  if (!machines) throw new Error("Machines are unavailable");
   return machines;
 }

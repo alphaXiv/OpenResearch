@@ -573,7 +573,7 @@ pub fn delegate_task(task: &str, parent: &str, delegate: Option<(u32, bool)>) ->
     )
 }
 
-pub(super) fn inline(answer: &str) -> String {
+pub(super) fn inline(answer: &str, message_id: &str) -> String {
     if answer.len() <= ANSWER_INLINE_BYTES {
         return answer.to_string();
     }
@@ -582,7 +582,8 @@ pub(super) fn inline(answer: &str) -> String {
         end -= 1;
     }
     format!(
-        "{}\n\n[Truncated; call `status` for the full answer.]",
-        &answer[..end]
+        "{}\n\n[Truncated; `read` ref {} for the full answer.]",
+        &answer[..end],
+        message_ref(message_id)
     )
 }

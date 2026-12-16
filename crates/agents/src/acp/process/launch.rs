@@ -11,7 +11,7 @@ use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
 use super::client::{closed_reason, Client, Stop};
 use super::session::{Event, Permission, SessionIo, MAX_OUTPUT_TAIL_BYTES};
-use crate::acp::spec::{executable_path, Definition};
+use crate::acp::spec::{apply_key, executable_path, Definition};
 use crate::api::{NativeConfiguration, SessionEvents};
 use system::error::{anyhow, bail, Result};
 
@@ -41,6 +41,7 @@ pub(super) async fn spawn(
 ) -> Result<Arc<Client>> {
     let (mut command, executable) = command(definition, cwd)?;
     events.prepare_command(&mut command)?;
+    apply_key(&mut command, definition)?;
     let owner = owner(definition, cwd, session_id, skills);
     let stderr = StderrLog::at(stderr_path(session_id, log), false);
     let kept = remote::keep::spawn(remote::keep::Keep {
@@ -227,6 +228,7 @@ fn command(
         crate::acp::spec::command(&executable)
     };
     command.args(&definition.arguments).current_dir(cwd);
+    apply_key(&mut command, definition)?;
     Ok((command, executable))
 }
 

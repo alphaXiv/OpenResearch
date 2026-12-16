@@ -192,10 +192,6 @@ impl agents::commands::App for AppState {
         super::harnesses_payload(self, query).await
     }
 
-    async fn cached_catalog(&self) -> Option<serde_json::Value> {
-        self.harnesses.cached_payload()
-    }
-
     async fn refresh_harness(&self, id: &str, reset: bool) {
         super::refresh_harness(self, id, reset).await;
     }
@@ -618,6 +614,7 @@ commands![
     runs::commands::engine::Abandon,
     compute::commands::AddComputeHost,
     agents::commands::opencode::AddOpenCodeProvider,
+    super::env_vars::AddOpenCodeProviderFromEnv,
     super::openresearch_settings::AddOpenResearchSshKey,
     compute::commands::workspaces::AddRemoteHost,
     agents::commands::AgentStatus,
@@ -824,6 +821,7 @@ commands![
     runs::commands::RunLogs,
     chats::commands::RunShellCommand,
     runs::commands::RunTensorboard,
+    agents::commands::acp::SaveAcpKey,
     compute::commands::SaveSshConfig,
     compute::commands::SaveSshDefault,
     compute::commands::SaveSshSettings,
@@ -833,6 +831,7 @@ commands![
     chats::commands::SendChatMessage,
     agents::commands::opencode::SendOpenCodeSignInCode,
     agents::commands::profiles::SetAgentProfileKey,
+    super::env_vars::SetAgentProfileKeyFromEnv,
     super::self_update::SetAutoUpdate,
     super::telemetry_settings::SetBugReportSettings,
     chats::commands::SetChatConfiguration,
@@ -942,6 +941,7 @@ fn schema() -> serde_json::Value {
     let mut definitions = generator.take_definitions(true);
     definitions.sort_keys();
     serde_json::json!({
+        "protocol": remote::gateway::DASHBOARD_PROTOCOL,
         "commands": commands,
         "errors": errors,
         "events": events,

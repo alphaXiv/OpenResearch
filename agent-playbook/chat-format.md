@@ -1,6 +1,6 @@
 # Chat format details
 
-The playbook's tag rules cover most replies. This file covers images, captions
+The playbook's link and tag rules cover most replies. This file covers images, captions
 and the paths inside them.
 
 ## Images
@@ -23,8 +23,7 @@ An image alone in its own paragraph with a Markdown title renders as a figure
 with a smaller italic caption below it:
 `![Brief description](image.png "Caption text")`. Captions support inline
 Markdown and links. Clicking the image opens a modal; a Markdown link to the
-same file, such as `[View image](image.png)`, opens it in the right pane. Use
-these local links for image references, not file tags.
+same file, such as `[View image](image.png)`, opens it in the right pane.
 
 ## Paths
 
@@ -33,5 +32,5 @@ path, never a `file://` URL, with forward slashes on Windows. Wrap a path that
 contains spaces in angle brackets, `![Description](<path with spaces/figure.png>)`,
 and percent-encode a literal `%` as `%25`.
 
-Paths inside commands and code fences need no tag. Scholarly claims use the
-source links `orx-lit-review` requires, not project file or run tags.
+Paths inside commands and code fences need no link. Scholarly claims use the
+source links `orx-lit-review` requires, not project file links or run tags.

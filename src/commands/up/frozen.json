@@ -497,6 +497,11 @@
     },
     {
       "method": "GET",
+      "path": "/api/files/abs/view/{*path}",
+      "router": "server"
+    },
+    {
+      "method": "GET",
       "path": "/api/harnesses/setup",
       "router": "server"
     },
@@ -713,6 +718,11 @@
     {
       "method": "GET",
       "path": "/api/projects/{id}/terminal",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/projects/{id}/view/{root}/{*path}",
       "router": "server"
     },
     {

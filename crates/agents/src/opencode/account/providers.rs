@@ -11,6 +11,44 @@ use crate::detect::{read_json, FoundProvider};
 use crate::native_store::NativeStore;
 use system::error::{anyhow, Result};
 
+pub(in crate::opencode) fn env_only_providers(
+    integrations: &Value,
+    records: &std::collections::BTreeMap<String, local_models::Provider>,
+) -> HashSet<String> {
+    let (layers, _) = user_configs();
+    let endpoints = local_models::read().unwrap_or_default();
+    let mut explicit: HashSet<String> = opencode_providers().into_iter().collect();
+    for layer in &layers {
+        for (group, ..) in CONFIG_GROUPS {
+            if let Some(blocks) = layer.value.get(group).and_then(Value::as_object) {
+                explicit.extend(blocks.keys().cloned());
+            }
+        }
+    }
+    integrations["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|integration| {
+            let id = integration["id"].as_str()?;
+            if id == "opencode"
+                || id.starts_with(crate::kit::model_names::HOSTED_PROVIDER_PREFIX)
+                || records.contains_key(id)
+                || endpoints.contains_key(id)
+                || explicit.contains(id)
+            {
+                return None;
+            }
+            let connections = integration["connections"].as_array()?;
+            let env_only = !connections.is_empty()
+                && connections
+                    .iter()
+                    .all(|connection| connection["type"] == "env");
+            env_only.then(|| id.to_owned())
+        })
+        .collect()
+}
+
 pub(in crate::opencode) fn found_providers<'a>(
     catalog: impl IntoIterator<Item = &'a str>,
     integrations: &Value,
@@ -68,25 +106,6 @@ pub(in crate::opencode) fn found_providers<'a>(
                 }
                 entry.removable &= layer.rewritable;
             }
-        }
-    }
-    let env_keys = integrations["data"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .flat_map(|integration| {
-            let id = integration["id"].as_str();
-            let connections = integration["connections"].as_array().into_iter().flatten();
-            connections
-                .filter(|connection| connection["type"] == "env")
-                .filter_map(move |connection| Some((id?, connection["name"].as_str()?)))
-        });
-    for (id, key) in env_keys {
-        if !skip(id) && (found.contains_key(id) || catalog.contains(id)) {
-            let entry = add_source(&mut found, id, "env");
-            entry.removable = false;
-            entry.env.retain(|name| name != key);
-            entry.env.insert(0, key.to_owned());
         }
     }
     for id in catalog {

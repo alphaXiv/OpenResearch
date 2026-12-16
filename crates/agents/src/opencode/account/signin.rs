@@ -139,7 +139,7 @@ pub async fn add_provider(
     if !local_models::is_provider_id(&req.provider) {
         return Err(anyhow!("{} is not an OpenCode provider id.", req.provider));
     }
-    local_models::validate_key(&req.api_key)?;
+    crate::kit::profiles::validate_key(&req.api_key)?;
     crate::kit::profiles::validate_identity(&req.name, req.icon.as_ref())?;
     let mut models = None;
     loop {
@@ -352,7 +352,7 @@ pub async fn integrations(binary: &ResolvedBinary) -> Result<Vec<Integration>> {
                 methods,
                 connected: integration["connections"]
                     .as_array()
-                    .is_some_and(|items| !items.is_empty()),
+                    .is_some_and(|items| items.iter().any(|item| item["type"] != "env")),
             })
         })
         .collect())

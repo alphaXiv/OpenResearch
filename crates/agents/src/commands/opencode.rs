@@ -120,32 +120,6 @@ impl Command for RemoveFoundProvider {
             ));
         }
 
-        let env_key = state
-            .app
-            .cached_catalog()
-            .await
-            .as_ref()
-            .and_then(|payload| {
-                let opencode = payload["harnesses"]
-                    .as_array()?
-                    .iter()
-                    .find(|h| h["id"] == "opencode")?;
-                let found = opencode["foundProviders"]
-                    .as_array()?
-                    .iter()
-                    .find(|found| found["id"] == id.as_str())?;
-                let from_env = found["sources"]
-                    .as_array()?
-                    .iter()
-                    .any(|source| source == "env");
-                from_env.then(|| found["env"][0].as_str().map(str::to_owned))?
-            });
-        if let Some(var) = env_key {
-            return Err(bad_request(format!(
-                "`{var}` in your environment provides {id}. Remove it there, or turn this provider off."
-            )));
-        }
-
         let provider = id.clone();
         let key = format!("opencode:{id}");
         tokio::task::spawn_blocking(move || {

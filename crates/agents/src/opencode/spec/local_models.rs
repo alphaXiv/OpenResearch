@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use crate::hooks::HostedEndpoint;
-use crate::kit::profiles::{validate_identity, Edit};
+use crate::kit::profiles::{validate_identity, validate_key, Edit};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use system::error::{anyhow, Result};
@@ -199,13 +199,6 @@ pub fn is_found_provider_id(id: &str) -> bool {
         && id != "opencode"
         && !id.contains('/')
         && !id.chars().any(char::is_control)
-}
-
-pub fn validate_key(key: &str) -> Result<()> {
-    if key.is_empty() || key.len() > 512 || key.chars().any(char::is_whitespace) {
-        return Err(anyhow!("Paste the API key on its own, without spaces."));
-    }
-    Ok(())
 }
 
 pub(crate) fn alias_id(base: &str, records: &BTreeMap<String, Provider>) -> String {

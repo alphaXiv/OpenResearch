@@ -15,19 +15,20 @@ export function InlineHtmlFigure({
   onOpenFile: OpenFile;
 }) {
   const { workspaceKey, request } = useWorkspace();
-  const document = useQuery({
+  const found = useQuery({
     queryKey: workspaceKey(
       "inlineHtml",
-      candidates.map(({ url }) => url),
+      candidates.map(({ viewUrl }) => viewUrl),
     ),
     refetchOnMount: false,
     queryFn: async ({ signal }) => {
       for (let index = 0; index < candidates.length; index++) {
         try {
-          const response = await request(candidates[index].url, { signal });
+          const response = await request(candidates[index].viewUrl, { method: "HEAD", signal });
           if (!response.ok || !response.headers.get("content-type")?.startsWith("text/html")) continue;
-          const html = await response.text();
-          return { index, html };
+          const url = new URL(candidates[index].viewUrl, window.location.href);
+          url.searchParams.set("v", response.headers.get("etag") ?? response.headers.get("content-length") ?? "");
+          return { index, url: url.href };
         } catch (error) {
           if (signal.aborted) throw error;
         }
@@ -35,16 +36,13 @@ export function InlineHtmlFigure({
       throw new Error(m.file_viewer_failed_to_load_file());
     },
   });
-  const candidate = document.data && candidates[document.data.index];
+  const candidate = found.data && candidates[found.data.index];
   return (
     <div className="inline-html-figure my-2 w-full min-w-0">
-      {document.data && candidate ? (
+      {candidate ? (
         <HtmlPreview
-          html={document.data.html}
-          truncated={false}
-          url={candidate.url}
+          url={found.data.url}
           name={name}
-          resolveSrc={candidate.resolveAsset}
           onOpenLink={(href) => {
             const path = candidate.resolveLink(href);
             if (path) onOpenFile(path, undefined, undefined, undefined, "preview");
@@ -53,7 +51,7 @@ export function InlineHtmlFigure({
         />
       ) : (
         <div className="flex h-90 items-center justify-center text-sm text-subtext">
-          {document.isError ? (
+          {found.isError ? (
             <a
               href={candidates[0]?.url}
               target="_blank"

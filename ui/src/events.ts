@@ -129,6 +129,28 @@ export function createEvents(client: WorkspaceClient) {
 
   const requestComputeView = () => requestSettingsView("compute");
 
+  let newChatPending: { projectId: string; newProject: boolean } | null = null;
+  const newChatListeners = new Set<() => void>();
+
+  function requestNewChat(projectId: string, newProject = false) {
+    newChatPending = { projectId, newProject };
+    newChatListeners.forEach((fn) => fn());
+  }
+
+  function takeNewChat(projectId: string): { newProject: boolean } | null {
+    if (newChatPending?.projectId !== projectId) return null;
+    const { newProject } = newChatPending;
+    newChatPending = null;
+    return { newProject };
+  }
+
+  function onNewChatRequest(fn: () => void): () => void {
+    newChatListeners.add(fn);
+    return () => {
+      newChatListeners.delete(fn);
+    };
+  }
+
   const hostListeners = new Set<HostListener>();
 
   function onEngineHost(fn: HostListener): () => void {
@@ -427,6 +449,9 @@ export function createEvents(client: WorkspaceClient) {
     requestSettingsView,
     takeSettingsView,
     onSettingsViewRequest,
+    requestNewChat,
+    takeNewChat,
+    onNewChatRequest,
     onEngineHost,
     onRunLog,
     onChatEvent,
