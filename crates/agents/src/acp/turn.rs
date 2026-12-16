@@ -15,8 +15,9 @@ use crate::acp::spec::{Definition, SESSION_SKILLS_DIR};
 use crate::api::SteerMessage;
 use crate::api::{
     next_steer, DeliveryState, NativeConfiguration, NativeUsage, OrxTools, SessionEvents,
-    SessionRef, WirePart,
+    SessionRef, TurnInput, TurnSink, WirePart,
 };
+use crate::kit::{TurnFailure, TurnOutcome, TurnResult};
 use system::error::{anyhow, Result};
 
 mod cards;
@@ -24,6 +25,7 @@ mod events;
 mod state;
 mod usage;
 
+pub(super) use cards::answer;
 use cards::approve_permissions;
 use events::{apply_event, ToolUpdates};
 pub use state::{Dialect, Turn};
@@ -113,7 +115,29 @@ pub fn orx_mcp_servers(tools: &OrxTools) -> system::error::Result<Vec<McpServer>
     Ok(servers)
 }
 
-pub(super) async fn run_turn(ctx: &mut Turn<'_>, definition: &Definition) -> Result<()> {
+pub(super) async fn run(
+    input: TurnInput,
+    sink: &mut dyn TurnSink,
+    definition: &Definition,
+) -> TurnResult {
+    let session_id = input.session_id.clone();
+    let steering = sink.take_steering();
+    let mut turn = Turn {
+        input,
+        sink,
+        steering,
+        harness: None,
+    };
+    match run_turn(&mut turn, definition).await {
+        Ok(()) => Ok(TurnOutcome::Completed),
+        Err(error) => {
+            host().stop(&session_id).await;
+            Err(TurnFailure::adapter(error, turn.sink.delivery()))
+        }
+    }
+}
+
+async fn run_turn(ctx: &mut Turn<'_>, definition: &Definition) -> Result<()> {
     if ctx.resume.is_some() {
         let session = resumed_session(ctx).await?;
         prompt_session(ctx, &session).await?;

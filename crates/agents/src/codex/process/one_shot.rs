@@ -4,11 +4,22 @@ use std::process::Stdio;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
+use crate::codex::spec::{find_codex, SPEC};
 use crate::kit::{OneShot, OneShotQuality, OneShotReply, OneShotUsage};
 use crate::native_store::{self, NativeStore};
 use system::error::{anyhow, Result};
 
-pub(in crate::codex) async fn codex_one_shot(bin: &Path, request: OneShot<'_>) -> Result<String> {
+pub(in crate::codex) async fn one_shot(request: OneShot<'_>, tools: bool) -> Result<OneShotReply> {
+    let bin = find_codex().ok_or_else(|| anyhow!("{} is not installed", SPEC.name))?;
+    if tools {
+        let text = codex_one_shot(&bin, request).await?;
+        Ok(OneShotReply { text, usage: None })
+    } else {
+        codex_exec_one_shot(&bin, request, true).await
+    }
+}
+
+async fn codex_one_shot(bin: &Path, request: OneShot<'_>) -> Result<String> {
     codex_exec_one_shot(bin, request, false)
         .await
         .map(|reply| reply.text)
@@ -35,7 +46,7 @@ const NO_TOOLS: &[&str] = &[
 
 const WORDS_ONLY: &[&str] = &["agent_message", "reasoning", "error"];
 
-pub(in crate::codex) async fn codex_exec_one_shot(
+async fn codex_exec_one_shot(
     bin: &Path,
     request: OneShot<'_>,
     tool_free: bool,

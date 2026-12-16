@@ -20,11 +20,12 @@ use super::spec::{
     SPEC,
 };
 use crate::api::{
-    next_steer, CompactInput, DeliveryState, SessionEvents, SteerMessage, WirePart, WirePrompt,
+    next_steer, CompactInput, DeliveryState, SessionEvents, SteerMessage, TurnInput, TurnSink,
+    WirePart, WirePrompt,
 };
 use crate::detect::HarnessAuthState;
 use crate::kit::Turn;
-use crate::kit::{CompactOutcome, Waited, ORX_MAX_ATTEMPTS};
+use crate::kit::{CompactOutcome, TurnFailure, TurnOutcome, TurnResult, Waited, ORX_MAX_ATTEMPTS};
 use crate::native_store::{self, NativeStore};
 use crate::options::PermissionMode;
 use events::apply_event;
@@ -452,7 +453,21 @@ fn abandon_fork(ctx: &mut Turn<'_>, spec: &SpawnSpec, log: &Path) -> system::err
     }
 }
 
-pub(super) async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
+pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
+    let steering = sink.take_steering();
+    let mut ctx = Turn {
+        input,
+        sink,
+        steering,
+        harness: (),
+    };
+    run_turn(&mut ctx)
+        .await
+        .map(|()| TurnOutcome::Completed)
+        .map_err(|error| TurnFailure::adapter(error, ctx.delivery_state()))
+}
+
+async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     let (skills, (repo, playbook)) = session_files(ctx.events.as_ref()).await?;
 
     let plan_mode = ctx.permission_mode == Some(PermissionMode::Plan);

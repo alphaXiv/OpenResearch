@@ -1,8 +1,10 @@
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use serde::Serialize;
 
+use crate::api::{AgentCaps, AgentSpec};
 use crate::kit::copies::{installed, key_of, node, preferred, root, version_of, ManagedCopy, NODE};
 
 use crate::options::HarnessOptions;
@@ -302,6 +304,39 @@ pub fn remove(id: &str) -> Result<()> {
         settings.acp_harnesses.retain(|saved| saved.id != id)
     })?;
     Ok(())
+}
+
+pub(super) fn agent_spec(launch: &Definition) -> AgentSpec {
+    AgentSpec {
+        id: Cow::Owned(launch.id.clone()),
+        name: Cow::Owned(launch.name.clone()),
+        caps: AgentCaps {
+            steering: false,
+            resume: true,
+            compaction: false,
+            one_shot_without_tools: false,
+            one_shot_honours_model: true,
+            requires_model: false,
+            forks_at_message: false,
+            fresh_branches: true,
+            service_tiers: false,
+            plan_reset: false,
+            spells_variants: false,
+            context_suffix: false,
+            flagship: None,
+        },
+        options: approval_options,
+        session_skills_dir: SESSION_SKILLS_DIR,
+        skill_shim: None,
+        login: None,
+        update: None,
+        plan_provider: None,
+        profile_prefix: None,
+        model_maker: None,
+        aliases: &[],
+        sign_in_hosts: &[],
+        wait_limit_secs: None,
+    }
 }
 
 pub fn approval_options() -> HarnessOptions {

@@ -4,10 +4,10 @@ use std::process::Stdio;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
-use super::spec::bundled_launch;
+use super::spec::{bundled_launch, find_cursor, SPEC};
 
 use crate::kit::prepare_env;
-use crate::kit::{OneShot, OneShotQuality, TURN_WATCHDOG};
+use crate::kit::{Adoption, OneShot, OneShotQuality, OneShotReply, TURN_WATCHDOG};
 use crate::native_store::{self, NativeStore};
 use system::error::{anyhow, Result};
 
@@ -26,7 +26,23 @@ pub(super) fn cursor_command(bin: &Path) -> Command {
     system::process::tokio_command(bin)
 }
 
-pub(super) async fn cursor_one_shot(bin: &Path, request: OneShot<'_>) -> Result<String> {
+pub(super) async fn one_shot(request: OneShot<'_>, tools: bool) -> Result<OneShotReply> {
+    if !tools {
+        return Err(anyhow!("{} cannot run a request without tools", SPEC.name));
+    }
+    let bin = find_cursor().ok_or_else(|| anyhow!("{} is not installed", SPEC.name))?;
+    let text = cursor_one_shot(&bin, request).await?;
+    Ok(OneShotReply { text, usage: None })
+}
+
+pub(super) fn adopt(adoption: &Adoption) -> Result<()> {
+    if adoption.resume_at.is_none() || adoption.state["per_turn"] != true {
+        return Err(anyhow!("Cursor child has no turn checkpoint"));
+    }
+    Ok(())
+}
+
+async fn cursor_one_shot(bin: &Path, request: OneShot<'_>) -> Result<String> {
     let message = format!("{}\n\n{}", request.system, request.prompt);
     let mut cmd = system::process::tokio_command(bin);
     cmd.args([

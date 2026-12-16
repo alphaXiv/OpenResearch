@@ -10,11 +10,12 @@ use tokio::io::AsyncWriteExt;
 
 use super::process::cursor_cli_error;
 use super::spec::{find_cursor, SESSION_SKILLS_DIR};
-use crate::api::DeliveryState;
+use crate::api::{DeliveryState, PromptAnswer, TurnInput, TurnSink, WirePrompt};
 use crate::kit::prepare_env;
 use crate::kit::Turn;
 use crate::kit::PLAYBOOK_REL;
 use crate::kit::TURN_WATCHDOG;
+use crate::kit::{ResumeAction, TurnFailure, TurnOutcome, TurnResult};
 use crate::native_store::{self, NativeStore};
 use crate::options::PermissionMode;
 use cards::plan_card;
@@ -51,7 +52,27 @@ fn first_turn_prompt(text: &str) -> String {
     )
 }
 
-pub(super) async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
+pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
+    let mut ctx = Turn {
+        input,
+        sink,
+        steering: None,
+        harness: (),
+    };
+    run_turn(&mut ctx)
+        .await
+        .map(|()| TurnOutcome::Completed)
+        .map_err(|error| TurnFailure::adapter(error, ctx.sink.delivery()))
+}
+
+pub(super) fn answer(prompt: &WirePrompt, answer: &PromptAnswer) -> ResumeAction {
+    if prompt.kind != "plan" {
+        return ResumeAction::Nothing;
+    }
+    crate::kit::plan_answer(answer)
+}
+
+async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     let (mut child, mut state, mut offset) = if let Some(resume) = &ctx.resume {
         (
             remote::keep::attach(&resume.keep_id).await?,

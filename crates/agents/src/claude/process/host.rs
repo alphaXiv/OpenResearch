@@ -13,7 +13,9 @@ use super::auth::AuthProbe;
 use super::auth::{
     auth_barrier_sequence, auth_recovery_note, current_auth_state, login_eligible_state,
 };
-use crate::api::{BackgroundTasks, HeldReply, HostEvents, OrxTools, SessionEvents, SteerMessage};
+use crate::api::{
+    BackgroundTasks, EndReason, HeldReply, HostEvents, OrxTools, SessionEvents, SteerMessage,
+};
 use crate::claude::spec::{
     chat_settings, check_full_access, claude_permission_mode, full_access, uses_permission_bridge,
     write_mcp_config, FullAccess, CLAUDE_ENTRYPOINT, SPEC,
@@ -1757,6 +1759,13 @@ impl ClaudeHost {
         }
         let (tx, rx) = mpsc::unbounded_channel();
         Some((live.register_turn(tx, self.reaper_notify.clone()), rx))
+    }
+
+    pub async fn end_session(&self, session_id: &str, why: EndReason) {
+        match why {
+            EndReason::Deleted => self.forget_session(session_id).await,
+            EndReason::Ended | EndReason::Moved => self.kill_session(session_id).await,
+        }
     }
 
     pub async fn kill_session(&self, session_id: &str) {

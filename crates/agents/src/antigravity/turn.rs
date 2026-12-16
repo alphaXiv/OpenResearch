@@ -9,18 +9,21 @@ use serde_json::{json, Value};
 use super::spec::{approvals_path, find_agy, launch, log_path, stop_error_path};
 use crate::acp::process::host::{host, Client, Event};
 use crate::acp::spec::{Definition, SESSION_SKILLS_DIR};
-pub(super) use crate::acp::turn::Turn;
-use crate::acp::turn::{open_session, orx_mcp_servers, prompt_session, resumed_session, Dialect};
-use crate::api::{
-    CompactInput, SessionEvents, TokenCounts, UsageSample, WirePart, WirePrompt, WireQuestionOption,
+use crate::acp::turn::{
+    open_session, orx_mcp_servers, prompt_session, resumed_session, Dialect, Turn,
 };
+use crate::api::{
+    CompactInput, PromptAnswer, SessionEvents, SessionRef, TokenCounts, TurnInput, TurnSink,
+    UsageSample, WirePart, WirePrompt, WireQuestionOption,
+};
+use crate::kit::{Adoption, CompactOutcome, ResumeAction, TurnFailure, TurnOutcome, TurnResult};
 use crate::options::{PermissionMode, REASONING_DEFAULT_ID};
 use system::error::{anyhow, Context, Result};
 
 const COMPACT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const STOP_HOOK_TIMEOUT_SECS: u64 = 3600;
 
-pub(super) static DIALECT: Dialect = Dialect {
+static DIALECT: Dialect = Dialect {
     tool: normalize_tool,
     questions,
     tool_output: without_hook_notice,
@@ -133,7 +136,72 @@ async fn prepare(
     Ok((definition, repo))
 }
 
-pub(super) async fn run_turn(ctx: &mut Turn<'_>, prompted: &mut bool) -> Result<()> {
+pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
+    let session_id = input.session_id.clone();
+    let steering = sink.take_steering();
+    let mut ctx = Turn {
+        input,
+        sink,
+        steering,
+        harness: Some(&DIALECT),
+    };
+    let mut prompted = false;
+    match run_turn(&mut ctx, &mut prompted).await {
+        Ok(()) => Ok(TurnOutcome::Completed),
+        Err(error) => {
+            host().stop(&session_id).await;
+            if !prompted && !remote::keep::handing_off() {
+                ctx.sink.release_steers();
+            }
+            Err(TurnFailure::adapter(error, ctx.sink.delivery()))
+        }
+    }
+}
+
+pub(super) async fn answer(
+    session: &SessionRef,
+    prompt: &WirePrompt,
+    answer: &PromptAnswer,
+) -> Result<ResumeAction> {
+    if prompt.kind == "permission" {
+        let id = prompt
+            .native_id
+            .as_deref()
+            .ok_or_else(|| anyhow!("This approval is no longer pending"))?;
+        let selected = match answer.answers.as_slice() {
+            [selected] => selected.clone(),
+            _ => permission_choice(prompt, answer.approve)
+                .ok_or_else(|| anyhow!("Select an agent permission option"))?,
+        };
+        host().answer(&session.session_id, id, &selected).await?;
+        return Ok(ResumeAction::Handled { plan_mode: None });
+    }
+    if prompt.kind == "question" {
+        if answer.approve {
+            let (text, shown) = answer.as_written(answer.async_question_text(prompt)?);
+            session.events.steer(text, shown).await?;
+        }
+        return Ok(ResumeAction::Handled { plan_mode: None });
+    }
+    if prompt.kind != "plan" {
+        return Ok(ResumeAction::Nothing);
+    }
+    if crate::kit::plan_rejected_without_note(answer) {
+        return Ok(ResumeAction::Nothing);
+    }
+    Ok(ResumeAction::SendMessage {
+        text: crate::kit::synthesize_resume("plan", answer).0,
+        mode: None,
+        plan_mode: Some(!answer.approve),
+    })
+}
+
+pub(super) async fn adopt(adoption: Adoption, events: Arc<dyn SessionEvents>) -> Result<()> {
+    let log = log_path(&adoption.session_id);
+    host().adopt(adoption, events, Some(&log)).await
+}
+
+async fn run_turn(ctx: &mut Turn<'_>, prompted: &mut bool) -> Result<()> {
     let log = log_path(&ctx.session_id);
     if host().connected(&ctx.session_id).await.is_err() {
         let _ = std::fs::remove_file(&log);
@@ -289,6 +357,21 @@ fn logged_error(line: &str) -> Option<&str> {
 }
 
 pub(super) async fn compact(
+    input: CompactInput,
+    events: Arc<dyn SessionEvents>,
+) -> Result<CompactOutcome> {
+    let native_id = input
+        .native_session_id
+        .clone()
+        .ok_or_else(|| anyhow!("This Antigravity chat has no saved conversation to compact"))?;
+    let result = compact_native(&input, events, &native_id).await;
+    if result.is_err() {
+        host().stop(&input.session_id).await;
+    }
+    result.map(|()| CompactOutcome::Native)
+}
+
+async fn compact_native(
     ctx: &CompactInput,
     events: Arc<dyn SessionEvents>,
     native_id: &str,
@@ -372,7 +455,7 @@ fn compaction_outcome(result: &Value, answer: &str, cause: impl FnOnce() -> Stri
     }
 }
 
-pub(super) fn permission_choice(prompt: &WirePrompt, approve: bool) -> Option<String> {
+fn permission_choice(prompt: &WirePrompt, approve: bool) -> Option<String> {
     let kind = if approve { "allow_once" } else { "reject_once" };
     prompt
         .native_choices

@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use crate::api::{AgentCaps, AgentSpec, OrxTools};
 use crate::detect::read_json;
 use crate::kit::copies::ManagedCopy;
+use crate::native_store::{self, NativeStore};
 use crate::options::{
     HarnessOptions, OptionChoice, PermissionMode, PlanActivation, REASONING_DEFAULT_ID,
 };
@@ -286,6 +287,10 @@ pub(super) fn options() -> HarnessOptions {
             PlanActivation::Permission,
         )
         .with_reasoning_levels(&CLAUDE_EFFORT_LEVELS)
+}
+
+pub(super) fn config_home() -> PathBuf {
+    native_store::claude_home(NativeStore::Legacy)
 }
 
 pub(super) fn installed_plugin_skills_dirs(config_home: &Path) -> Vec<(String, PathBuf)> {

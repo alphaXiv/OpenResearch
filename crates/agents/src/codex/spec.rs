@@ -8,6 +8,7 @@ use serde_json::Value;
 use crate::api::{AgentCaps, AgentSpec};
 use crate::detect::resolve_symlinks;
 use crate::kit::copies::ManagedCopy;
+use crate::native_store::{self, NativeStore};
 use crate::options::{HarnessOptions, OptionChoice, PlanActivation};
 use system::error::{anyhow, Result};
 use system::shell_env::installs;
@@ -182,6 +183,37 @@ pub fn find_codex_required() -> Result<PathBuf> {
     find_codex().ok_or_else(|| {
         anyhow!("codex not found on PATH — install Codex and run `codex login` first")
     })
+}
+
+pub(super) fn config_home() -> PathBuf {
+    native_store::codex_home(NativeStore::Legacy)
+}
+
+pub(super) fn native_skill_roots() -> Vec<PathBuf> {
+    [
+        system::config::home_dir().map(|home| home.join(".agents/skills")),
+        Some(config_home().join("skills")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+pub(super) fn skill_target() -> Option<PathBuf> {
+    Some(
+        system::config::home_dir()?
+            .join(".agents")
+            .join("skills")
+            .join("orx")
+            .join("SKILL.md"),
+    )
+}
+
+pub(super) fn extra_skill_targets() -> Vec<(PathBuf, &'static str)> {
+    vec![(
+        config_home().join("prompts").join("orx.md"),
+        crate::kit::CODEX_PROMPT,
+    )]
 }
 
 pub(super) const MIN_APP_SERVER_VERSION: (u64, u64, u64) = (0, 144, 0);

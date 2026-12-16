@@ -13,11 +13,7 @@ use crate::api::{
     SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
 };
 use crate::detect::HarnessInfo;
-use crate::kit::Turn as Ctx;
-use crate::kit::{
-    Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnFailure, TurnOutcome,
-    TurnResult,
-};
+use crate::kit::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 pub use account::signin;
 pub use process::{
     free_port, host, prepare_database, resolve_binary, resolve_binary_at, user_binary, AgentHost,
@@ -41,17 +37,7 @@ impl Agent for OpenCode {
     }
 
     async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
-        let steering = sink.take_steering();
-        let mut ctx = Ctx {
-            input,
-            sink,
-            steering,
-            harness: (),
-        };
-        turn::run_turn(&mut ctx)
-            .await
-            .map(|()| TurnOutcome::Completed)
-            .map_err(|error| TurnFailure::adapter(error, ctx.sink.delivery()))
+        turn::run(input, sink).await
     }
 
     async fn answer(
@@ -69,10 +55,7 @@ impl Agent for OpenCode {
         native_session_id: Option<&str>,
         steers: &[String],
     ) -> InterruptOutcome {
-        match native_session_id {
-            Some(native_id) => host().interrupt(session_id, native_id, steers).await,
-            None => InterruptOutcome::default(),
-        }
+        turn::interrupt(session_id, native_session_id, steers).await
     }
 
     async fn adopt(&self, adoption: Adoption, events: Arc<dyn SessionEvents>) -> Result<()> {

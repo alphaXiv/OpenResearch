@@ -15,10 +15,11 @@ mod usage;
 
 use crate::api::SteerMessage;
 use crate::api::{
-    next_steer, CompactInput, DeliveryState, PromptAnswers, Resume, SessionEvents, WirePart,
+    next_steer, CompactInput, DeliveryState, InterruptOutcome, PromptAnswers, Resume,
+    SessionEvents, TurnInput, TurnSink, WirePart,
 };
-use crate::kit::CompactOutcome;
 use crate::kit::Turn as Ctx;
+use crate::kit::{CompactOutcome, TurnFailure, TurnOutcome, TurnResult};
 use crate::native_store::{self, NativeStore};
 use crate::opencode::process::{
     delete, get, host, post, resolve_binary, steer_inbox_id, AgentEndpoint, AgentStatus, Launch,
@@ -744,7 +745,32 @@ impl Ctx<'_> {
     }
 }
 
-pub(super) async fn run_turn(ctx: &mut Ctx<'_>) -> Result<()> {
+pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
+    let steering = sink.take_steering();
+    let mut ctx = Ctx {
+        input,
+        sink,
+        steering,
+        harness: (),
+    };
+    run_turn(&mut ctx)
+        .await
+        .map(|()| TurnOutcome::Completed)
+        .map_err(|error| TurnFailure::adapter(error, ctx.sink.delivery()))
+}
+
+pub(super) async fn interrupt(
+    session_id: &str,
+    native_session_id: Option<&str>,
+    steers: &[String],
+) -> InterruptOutcome {
+    match native_session_id {
+        Some(native_id) => host().interrupt(session_id, native_id, steers).await,
+        None => InterruptOutcome::default(),
+    }
+}
+
+async fn run_turn(ctx: &mut Ctx<'_>) -> Result<()> {
     let _in_use = crate::opencode::process::IN_USE.read().await;
     host().release_resume(&ctx.session_id).await;
     if let Some(resume) = ctx.resume.take() {

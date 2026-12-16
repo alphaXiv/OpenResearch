@@ -153,14 +153,22 @@ pub async fn stop_one_shots() {
     }
 }
 
-pub async fn one_shot(definition: &Definition, request: crate::kit::OneShot<'_>) -> Result<String> {
+pub async fn one_shot(
+    definition: &Definition,
+    request: crate::kit::OneShot<'_>,
+    tools: bool,
+) -> Result<crate::kit::OneShotReply> {
+    if !tools {
+        bail!("{} cannot run a request without tools", definition.name);
+    }
     let (answer, _cleanup) = spawn_one_shot(definition, request);
-    answer.await.unwrap_or_else(|_| {
+    let text = answer.await.unwrap_or_else(|_| {
         Err(system::error::anyhow!(
             "{} stopped before answering",
             definition.name
         ))
-    })
+    })?;
+    Ok(crate::kit::OneShotReply { text, usage: None })
 }
 
 fn spawn_one_shot(

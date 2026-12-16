@@ -14,11 +14,7 @@ use crate::api::{
 };
 use crate::detect::HarnessInfo;
 use crate::kit::Adoption;
-use crate::kit::Turn;
-use crate::kit::{
-    CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnFailure, TurnOutcome, TurnResult,
-};
-use crate::native_store::{self, NativeStore};
+use crate::kit::{CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::options::PermissionMode;
 pub use account::{observe_detection, overlay_auth};
 pub use process::host::host;
@@ -82,17 +78,7 @@ impl Agent for ClaudeCode {
     }
 
     async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
-        let steering = sink.take_steering();
-        let mut ctx = Turn {
-            input,
-            sink,
-            steering,
-            harness: (),
-        };
-        turn::run_turn(&mut ctx)
-            .await
-            .map(|()| TurnOutcome::Completed)
-            .map_err(|error| TurnFailure::adapter(error, ctx.delivery_state()))
+        turn::run(input, sink).await
     }
 
     async fn answer(
@@ -131,10 +117,7 @@ impl Agent for ClaudeCode {
     }
 
     async fn end_session(&self, session_id: &str, why: EndReason) {
-        match why {
-            EndReason::Deleted => host().forget_session(session_id).await,
-            EndReason::Ended | EndReason::Moved => host().kill_session(session_id).await,
-        }
+        host().end_session(session_id, why).await;
     }
 
     async fn shutdown(&self) {
@@ -171,18 +154,14 @@ impl Agent for ClaudeCode {
     }
 
     fn config_home(&self) -> Option<PathBuf> {
-        Some(native_store::claude_home(NativeStore::Legacy))
+        Some(spec::config_home())
     }
 
     fn native_skill_roots(&self) -> Vec<PathBuf> {
-        self.config_home()
-            .map(|home| vec![home.join("skills")])
-            .unwrap_or_default()
+        vec![spec::config_home().join("skills")]
     }
 
     fn plugin_skills_dirs(&self) -> Vec<(String, PathBuf)> {
-        self.config_home()
-            .map(|home| spec::installed_plugin_skills_dirs(&home))
-            .unwrap_or_default()
+        spec::installed_plugin_skills_dirs(&spec::config_home())
     }
 }

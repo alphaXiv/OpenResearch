@@ -71,6 +71,13 @@ pub fn current_model(configuration: &Value) -> Option<&str> {
         .filter(|id| crate::kit::selection::concrete_model(id))
 }
 
+pub fn native_options(configuration: &Value) -> crate::api::NativeOptions {
+    crate::api::NativeOptions {
+        model: current_model(configuration).map(str::to_owned),
+        models: advertised_models(configuration),
+    }
+}
+
 pub fn advertised_models(configuration: &Value) -> Vec<crate::detect::ModelInfo> {
     fn choices(options: &Value, models: &mut Vec<crate::detect::ModelInfo>, current: Option<&str>) {
         for option in options.as_array().into_iter().flatten() {

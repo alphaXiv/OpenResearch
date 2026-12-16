@@ -1043,6 +1043,11 @@ impl CodexHost {
         adoption: crate::kit::Adoption,
         events: Arc<dyn SessionEvents>,
     ) -> Result<()> {
+        if adoption.state["per_turn"] == true {
+            return Err(anyhow!(
+                "This Codex turn ran through `codex exec`, which OpenResearch no longer runs. Send the message again."
+            ));
+        }
         let _spawning = self.spawn_lock.lock().await;
         let state: ClientState = serde_json::from_value(adoption.state)?;
         if state.initialize.is_none() {

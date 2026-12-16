@@ -31,7 +31,7 @@ use crate::kit::Turn;
 use crate::kit::{TurnFailure, TurnOutcome, TurnResult, Waited, ORX_MAX_ATTEMPTS, TURN_WATCHDOG};
 use crate::native_store::{self, NativeStore};
 use crate::options::{PermissionMode, REASONING_DEFAULT_ID};
-pub(super) use cards::reply_to_prompt;
+pub(super) use cards::answer;
 use cards::{approval_card, plan_card, request_part_id, resolve_card, user_input_card};
 use events::{
     apply_notification, event_turn_mismatch, has_error_part, json_key, reconcile_items,

@@ -4,6 +4,7 @@ use super::events::json_key;
 use crate::api::{PromptAnswer, SessionRef, WirePart, WirePrompt, WireQuestionOption};
 use crate::codex::process::host::host;
 use crate::kit::should_synthesize_plan;
+use crate::kit::ResumeAction;
 use crate::kit::Turn;
 use system::error::{anyhow, Result};
 
@@ -213,7 +214,30 @@ pub(super) fn resolve_card(ctx: &mut Turn<'_>, part_id: &str) {
     }
 }
 
-pub(in crate::codex) async fn reply_to_prompt(
+pub(in crate::codex) async fn answer(
+    session: &SessionRef,
+    prompt: &WirePrompt,
+    answer: &PromptAnswer,
+) -> Result<ResumeAction> {
+    match prompt.kind.as_str() {
+        "plan" => Ok(crate::kit::plan_answer(answer)),
+        "question" if prompt.native_id.is_none() => {
+            if !answer.approve {
+                return Ok(ResumeAction::Handled { plan_mode: None });
+            }
+            let (text, shown) = answer.as_written(answer.async_question_text(prompt)?);
+            session.events.steer(text, shown).await?;
+            Ok(ResumeAction::Handled { plan_mode: None })
+        }
+        "permission" | "question" => {
+            reply_to_prompt(session, prompt, answer).await?;
+            Ok(ResumeAction::Handled { plan_mode: None })
+        }
+        other => Err(anyhow!("codex cannot reply to a `{other}` prompt")),
+    }
+}
+
+async fn reply_to_prompt(
     session: &SessionRef,
     prompt: &WirePrompt,
     answer: &PromptAnswer,

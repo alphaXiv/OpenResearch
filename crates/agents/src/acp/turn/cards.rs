@@ -1,8 +1,26 @@
 use serde_json::Value;
 
 use super::state::Turn;
-use crate::acp::process::host::Client;
-use system::error::Result;
+use crate::acp::process::host::{host, Client};
+use crate::api::{PromptAnswer, SessionRef, WirePrompt};
+use crate::kit::ResumeAction;
+use system::error::{anyhow, Result};
+
+pub(in crate::acp) async fn answer(
+    session: &SessionRef,
+    prompt: &WirePrompt,
+    answer: &PromptAnswer,
+) -> Result<ResumeAction> {
+    let id = prompt
+        .native_id
+        .as_deref()
+        .ok_or_else(|| anyhow!("This approval is no longer pending"))?;
+    let [selected] = answer.answers.as_slice() else {
+        return Err(anyhow!("Select an agent permission option"));
+    };
+    host().answer(&session.session_id, id, selected).await?;
+    Ok(ResumeAction::Handled { plan_mode: None })
+}
 
 pub(super) fn approve_permissions(ctx: &mut Turn<'_>, client: &Client) -> Result<Vec<String>> {
     if ctx.harness.is_some() || !client.awaiting_permission() {

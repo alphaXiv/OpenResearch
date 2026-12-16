@@ -12,19 +12,13 @@ use crate::api::{
     SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
 };
 use crate::detect::HarnessInfo;
-use crate::kit::Turn;
-use crate::kit::{
-    Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnFailure, TurnOutcome,
-    TurnResult,
-};
+use crate::kit::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::native_store::{self, NativeStore};
 pub use account::CursorStatusError;
-use process::cursor_one_shot;
 pub use spec::COPY;
-use spec::{find_cursor, SPEC};
+use spec::SPEC;
 use std::sync::Arc;
-use system::error::{anyhow, Result};
-use turn::run_turn;
+use system::error::Result;
 
 pub struct Cursor;
 
@@ -43,16 +37,7 @@ impl Agent for Cursor {
     }
 
     async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
-        let mut ctx = Turn {
-            input,
-            sink,
-            steering: None,
-            harness: (),
-        };
-        run_turn(&mut ctx)
-            .await
-            .map(|()| TurnOutcome::Completed)
-            .map_err(|error| TurnFailure::adapter(error, ctx.sink.delivery()))
+        turn::run(input, sink).await
     }
 
     async fn answer(
@@ -61,10 +46,7 @@ impl Agent for Cursor {
         prompt: &WirePrompt,
         answer: &PromptAnswer,
     ) -> Result<ResumeAction> {
-        if prompt.kind != "plan" {
-            return Ok(ResumeAction::Nothing);
-        }
-        Ok(crate::kit::plan_answer(answer))
+        Ok(turn::answer(prompt, answer))
     }
 
     async fn interrupt(
@@ -77,10 +59,7 @@ impl Agent for Cursor {
     }
 
     async fn adopt(&self, adoption: Adoption, _events: Arc<dyn SessionEvents>) -> Result<()> {
-        if adoption.resume_at.is_none() || adoption.state["per_turn"] != true {
-            return Err(anyhow!("Cursor child has no turn checkpoint"));
-        }
-        Ok(())
+        process::adopt(&adoption)
     }
 
     async fn compact(
@@ -92,12 +71,7 @@ impl Agent for Cursor {
     }
 
     async fn one_shot(&self, request: OneShot<'_>, tools: bool) -> Result<OneShotReply> {
-        if !tools {
-            return Err(anyhow!("{} cannot run a request without tools", SPEC.name));
-        }
-        let bin = find_cursor().ok_or_else(|| anyhow!("{} is not installed", SPEC.name))?;
-        let text = cursor_one_shot(&bin, request).await?;
-        Ok(OneShotReply { text, usage: None })
+        process::one_shot(request, tools).await
     }
 
     async fn end_session(&self, _session_id: &str, _why: EndReason) {}

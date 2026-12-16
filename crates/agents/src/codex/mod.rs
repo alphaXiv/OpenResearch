@@ -14,16 +14,14 @@ use crate::api::{
 };
 use crate::detect::HarnessInfo;
 use crate::kit::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
-use crate::native_store::{self, NativeStore};
 pub use account::{codex_luna, consume_reset, AccountError, ResetOutcome};
 use account::{detect, plugin_skills_dirs};
 pub use process::host::host;
-use process::{codex_exec_one_shot, codex_one_shot};
 pub use process::{reroute_key, running_turn_model};
 use spec::SPEC;
 pub use spec::{find_codex, COPY};
-use system::error::{anyhow, Result};
-use turn::{interrupt, reply_to_prompt, run_turn};
+use system::error::Result;
+use turn::{interrupt, run_turn};
 
 pub struct Codex;
 
@@ -42,8 +40,13 @@ impl Agent for Codex {
         account: &crate::kit::usage::Reader,
         home: Option<PathBuf>,
     ) -> crate::kit::usage::Read {
-        let profile = account.profile.as_deref();
-        account::read_plan(host(), profile, &account.bin, home.as_deref()).await
+        account::read_plan(
+            host(),
+            account.profile.as_deref(),
+            &account.bin,
+            home.as_deref(),
+        )
+        .await
     }
 
     fn sign_in_sources(&self, profile: Option<&str>) -> Result<(Vec<PathBuf>, Vec<String>)> {
@@ -89,22 +92,7 @@ impl Agent for Codex {
         prompt: &WirePrompt,
         answer: &PromptAnswer,
     ) -> Result<ResumeAction> {
-        match prompt.kind.as_str() {
-            "plan" => Ok(crate::kit::plan_answer(answer)),
-            "question" if prompt.native_id.is_none() => {
-                if !answer.approve {
-                    return Ok(ResumeAction::Handled { plan_mode: None });
-                }
-                let (text, shown) = answer.as_written(answer.async_question_text(prompt)?);
-                session.events.steer(text, shown).await?;
-                Ok(ResumeAction::Handled { plan_mode: None })
-            }
-            "permission" | "question" => {
-                reply_to_prompt(session, prompt, answer).await?;
-                Ok(ResumeAction::Handled { plan_mode: None })
-            }
-            other => Err(anyhow!("codex cannot reply to a `{other}` prompt")),
-        }
+        turn::answer(session, prompt, answer).await
     }
 
     async fn interrupt(
@@ -117,11 +105,6 @@ impl Agent for Codex {
     }
 
     async fn adopt(&self, adoption: Adoption, events: Arc<dyn SessionEvents>) -> Result<()> {
-        if adoption.state["per_turn"] == true {
-            return Err(anyhow!(
-                "This Codex turn ran through `codex exec`, which OpenResearch no longer runs. Send the message again."
-            ));
-        }
         host().adopt(adoption, events).await
     }
 
@@ -134,13 +117,7 @@ impl Agent for Codex {
     }
 
     async fn one_shot(&self, request: OneShot<'_>, tools: bool) -> Result<OneShotReply> {
-        let bin = find_codex().ok_or_else(|| anyhow!("{} is not installed", SPEC.name))?;
-        if tools {
-            let text = codex_one_shot(&bin, request).await?;
-            Ok(OneShotReply { text, usage: None })
-        } else {
-            codex_exec_one_shot(&bin, request, true).await
-        }
+        process::one_shot(request, tools).await
     }
 
     async fn end_session(&self, session_id: &str, _why: EndReason) {
@@ -156,36 +133,19 @@ impl Agent for Codex {
     }
 
     fn config_home(&self) -> Option<PathBuf> {
-        Some(native_store::codex_home(NativeStore::Legacy))
+        Some(spec::config_home())
     }
 
     fn native_skill_roots(&self) -> Vec<PathBuf> {
-        [
-            system::config::home_dir().map(|home| home.join(".agents/skills")),
-            self.config_home().map(|home| home.join("skills")),
-        ]
-        .into_iter()
-        .flatten()
-        .collect()
+        spec::native_skill_roots()
     }
 
     fn skill_target(&self) -> Option<PathBuf> {
-        Some(
-            system::config::home_dir()?
-                .join(".agents")
-                .join("skills")
-                .join("orx")
-                .join("SKILL.md"),
-        )
+        spec::skill_target()
     }
 
     fn extra_skill_targets(&self) -> Vec<(PathBuf, &'static str)> {
-        vec![(
-            native_store::codex_home(NativeStore::Legacy)
-                .join("prompts")
-                .join("orx.md"),
-            crate::kit::CODEX_PROMPT,
-        )]
+        spec::extra_skill_targets()
     }
 
     fn plugin_skills_dirs(&self) -> Vec<(String, PathBuf)> {
