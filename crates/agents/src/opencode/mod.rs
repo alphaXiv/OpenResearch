@@ -32,6 +32,10 @@ impl Agent for OpenCode {
         &SPEC
     }
 
+    fn candidates(&self) -> Vec<PathBuf> {
+        spec::opencode_candidates()
+    }
+
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
         account::detect_at(input).await
     }

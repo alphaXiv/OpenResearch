@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 use crate::api::{TokenCounts, UsageSample};
-use crate::kit::Turn as Ctx;
+use crate::kit::Turn;
 
 fn opencode_native_usage(tokens: &Value) -> TokenCounts {
     let field = |name| tokens.get(name).and_then(Value::as_u64);
@@ -40,7 +40,7 @@ pub(super) fn opencode_used_tokens(tokens: Option<&Value>) -> Option<u64> {
 }
 
 pub(super) fn record_message_usage(
-    ctx: &mut Ctx<'_>,
+    ctx: &mut Turn<'_>,
     message: &Value,
     recorded: &mut HashSet<String>,
 ) {

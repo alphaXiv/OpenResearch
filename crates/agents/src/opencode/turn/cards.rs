@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use super::review::{review, reviewers, serves_remotely};
 use crate::api::{PromptAnswer, SessionRef, WirePart, WirePrompt, WireQuestionOption};
 use crate::kit::ResumeAction;
-use crate::kit::Turn as Ctx;
+use crate::kit::Turn;
 use crate::opencode::process::{get, host, post, AgentEndpoint};
 use crate::opencode::spec::opencode_auto_approve;
 use crate::options::PermissionMode;
@@ -55,7 +55,7 @@ fn permission_card(request: &Value, id: &str) -> WirePrompt {
 }
 
 pub(super) async fn prompts(
-    ctx: &mut Ctx<'_>,
+    ctx: &mut Turn<'_>,
     endpoint: &AgentEndpoint,
     path: &str,
     surfaced: &mut HashSet<String>,
@@ -436,7 +436,7 @@ fn plan_exit_transition(prompt: &WirePrompt, answer: &PromptAnswer) -> Option<bo
     })
 }
 
-fn surface_card(ctx: &mut Ctx<'_>, card: WirePrompt) {
+fn surface_card(ctx: &mut Turn<'_>, card: WirePrompt) {
     let part_id = card
         .native_id
         .clone()

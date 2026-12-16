@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use super::usage::{opencode_used_tokens, record_message_usage};
 use crate::api::{upsert_preserving_children, ContextUsage, WirePart, WireToolState};
-use crate::kit::Turn as Ctx;
+use crate::kit::Turn;
 use crate::opencode::process::{get, AgentEndpoint};
 use system::error::{anyhow, Context, Result};
 
@@ -136,7 +136,7 @@ pub(super) fn fold<'a>(
 pub(super) type Events = futures::stream::Peekable<BoxStream<'static, Result<Value>>>;
 
 pub(super) async fn merge_projection(
-    ctx: &mut Ctx<'_>,
+    ctx: &mut Turn<'_>,
     endpoint: &AgentEndpoint,
     native_id: &str,
     messages: &[Value],
