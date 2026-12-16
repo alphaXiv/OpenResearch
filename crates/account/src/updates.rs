@@ -33,7 +33,10 @@ pub fn build_is_newer(ours: (&Version, &str), version: &str, build_id: Option<&s
     let canary = |id: &str| id.strip_prefix("canary-").and_then(canary_id);
     match (canary(our_build), build_id.and_then(canary)) {
         (Some(ours), Some(theirs)) => ours > theirs,
-        _ => Version::parse(version).is_ok_and(|theirs| is_outdated(&theirs, our_version)),
+        (ours, theirs) => Version::parse(version).is_ok_and(|version| {
+            is_outdated(&version, our_version)
+                || (version == *our_version && ours.is_some() && theirs.is_none())
+        }),
     }
 }
 

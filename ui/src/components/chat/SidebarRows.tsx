@@ -27,7 +27,6 @@ import { mutSetChatReportEnabled } from "../../queries/chat";
 import { sessionAcpHarness } from "../../acp";
 import { selectionHarness } from "../../modelSelection";
 import { useQuery } from "@tanstack/react-query";
-import { useRouter } from "@tanstack/react-router";
 import { m } from "../../paraglide/messages.js";
 import { useLocale } from "../../locale";
 import {
@@ -288,17 +287,12 @@ function SessionRow({
   cardHover: React.RefObject<CardHover>;
 }) {
   const workspace = useWorkspace();
-  const router = useRouter();
+  const router = useMachines().machines.find((machine) => machine.workspace === workspace)?.router;
   const preloadSession = () => {
-    if (!machineName) {
-      void router.preloadRoute({
-        to: "/projects/$projectId/tasks/$sessionId",
-        params: { projectId: session.projectId, sessionId: session.id },
-      }).catch(() => {});
-    } else {
-      void workspace.queryClient.prefetchQuery(workspace.queries.getProjectUiStateQuery(session.projectId));
-      void workspace.queryClient.prefetchQuery(workspace.queries.getChatMessagesQuery(session.id));
-    }
+    void router?.preloadRoute({
+      to: "/projects/$projectId/tasks/$sessionId",
+      params: { projectId: session.projectId, sessionId: session.id },
+    }).catch(() => {});
   };
   const ref = useRef<HTMLDivElement>(null);
   const inbox = variant === "inbox";

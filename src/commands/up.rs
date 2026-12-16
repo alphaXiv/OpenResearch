@@ -31,7 +31,6 @@ use crate::{browser, UpArgs};
 use agents::commands::HarnessQuery;
 use agents::opencode::host::AgentHost;
 use chats::ChatHost;
-use remote::gateway::RemoteSessionStatus;
 use remote::host::HostDescriptor;
 use store::{is_terminal_status, SshHostTest, Store, StoredAgentSelection, UiStateChanges};
 use system::error::{anyhow, Context as _, Result};
@@ -1241,11 +1240,14 @@ async fn require_remote_auth(
         .as_ref()
         .is_some_and(|digest| auth.matches_attachment(digest));
     if attachment && path.starts_with("/api/") && path != "/api/health" {
-        let laptop = request
-            .headers()
-            .get(remote::gateway::BUILD_HEADER)
-            .map(|value| value.to_str().unwrap_or_default());
-        if let Some(refusal) = laptop_build_mismatch(laptop) {
+        let header = |name: &str| {
+            request
+                .headers()
+                .get(name)
+                .map(|value| value.to_str().unwrap_or_default())
+        };
+        let protocol = header(remote::gateway::PROTOCOL_HEADER);
+        if let Some(refusal) = laptop_mismatch(protocol, header(remote::gateway::BUILD_HEADER)) {
             return ApiError(StatusCode::CONFLICT, refusal).into_response();
         }
     }
@@ -1264,14 +1266,21 @@ async fn require_remote_auth(
     }
 }
 
-fn laptop_build_mismatch(laptop: Option<&str>) -> Option<String> {
+fn laptop_mismatch(protocol: Option<&str>, build: Option<&str>) -> Option<String> {
     let ours = account::updates::current_build_id();
-    match laptop {
-        Some(laptop) if laptop == ours => None,
-        Some(laptop) => Some(format!(
+    match (protocol.map(str::parse::<u32>), build) {
+        (Some(Ok(protocol)), _) if protocol == remote::gateway::DASHBOARD_PROTOCOL => None,
+        (Some(Ok(protocol)), _) if protocol < remote::gateway::DASHBOARD_PROTOCOL => Some(format!(
+            "This machine runs OpenResearch {ours}, too new for the computer opening it. Update OpenResearch on that computer, then reconnect."
+        )),
+        (Some(_), _) => Some(format!(
+            "This machine runs OpenResearch {ours}, too old for the computer opening it. Reconnect to it from that computer to update it."
+        )),
+        (None, Some(laptop)) if laptop == ours => None,
+        (None, Some(laptop)) => Some(format!(
             "This machine runs OpenResearch {ours}, but the computer opening it runs {laptop}, and they must match. Reconnect to it from that computer to bring them to the same version."
         )),
-        None => Some(format!(
+        (None, None) => Some(format!(
             "This machine runs OpenResearch {ours}, newer than the computer opening it. Update OpenResearch on that computer, then reconnect."
         )),
     }
@@ -1792,13 +1801,6 @@ async fn begin_restart(
         Some("the data directory is moving.")
     } else if state.opencode_signins.in_progress() {
         Some("an OpenCode sign-in is still open.")
-    } else if state.remote_sessions.list().await.iter().any(|session| {
-        matches!(
-            session.status,
-            RemoteSessionStatus::Applying | RemoteSessionStatus::Restarting
-        )
-    }) {
-        Some("OpenResearch is installing on a remote machine.")
     } else if !stop_agents && !state.chat.turns.stop_admitting_unless_restart_stops().await {
         Some("an agent is working that a restart would stop.")
     } else {

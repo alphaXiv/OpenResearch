@@ -4,6 +4,7 @@ import type { WorkspaceClient } from "./queries/client";
 
 import { showAlert } from "./components/ui";
 import { m } from "./paraglide/messages.js";
+import { initialPanelWidth } from "./panelLayout";
 import { createWorkspaceWriter, type GlobalWorkspace } from "./workspaceState";
 
 export function createGlobalPersistence(
@@ -38,8 +39,10 @@ export function createGlobalPersistence(
   const globalWorkspaceWriter = {
     flush: (unloading = false) => writer.flush(unloading),
     retry: () => writer.retry(),
-    queue(value: GlobalWorkspace, delay = 0) {
-      const old = rememberedGlobalWorkspace;
+    save(change: Partial<GlobalWorkspace>, delay = 0) {
+      const old = rememberedGlobalWorkspace ?? queryClient.getQueryData(getUiStateQuery().queryKey)?.workspace ?? null;
+      const merged = { lastLocation: null, railOpen: true, panelWidth: initialPanelWidth(), experimentsView: "table" as const, ...old, ...change };
+      const value: GlobalWorkspace = { ...merged, railWidth: merged.railWidth ?? undefined };
       if (old && old.lastLocation === value.lastLocation && old.railOpen === value.railOpen && old.panelWidth === value.panelWidth && old.railWidth === value.railWidth && old.experimentsView === value.experimentsView) return;
       rememberedGlobalWorkspace = value;
       writer.queue(value, delay);

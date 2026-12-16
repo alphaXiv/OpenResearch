@@ -5,9 +5,6 @@ const schemaFile = new URL("../src/api.schema.json", import.meta.url);
 const outFile = new URL("../src/api.gen.ts", import.meta.url);
 const check = process.argv.includes("--check");
 const baselineRef = process.argv.find((arg) => arg.startsWith("--baseline="))?.slice("--baseline=".length) ?? "origin/main";
-const allowed = new Set(
-  process.argv.filter((arg) => arg.startsWith("--allow-removal=")).map((arg) => arg.slice("--allow-removal=".length)),
-);
 
 const schema = JSON.parse(readFileSync(schemaFile, "utf8"));
 const defs = schema.$defs ?? {};
@@ -158,7 +155,6 @@ function removals(shipped) {
   const current = new Map(schema.commands.map((command) => [command.name, command]));
   const problems = [];
   for (const command of shipped.commands) {
-    if (allowed.has(command.name)) continue;
     const next = current.get(command.name);
     if (!next) {
       problems.push(`${command.name} was removed`);
@@ -177,20 +173,26 @@ function removals(shipped) {
     }
   }
   for (const part of ["events", "errors"]) {
-    if (!allowed.has(part) && shipped[part]) problems.push(...compare(shipped[part], schema[part] ?? true, part, "out"));
+    if (shipped[part]) problems.push(...compare(shipped[part], schema[part] ?? true, part, "out"));
   }
   return problems;
 }
 
 const shipped = baseline();
+if (!Number.isInteger(schema.protocol)) throw new Error("api-gen: src/api.schema.json must record the dashboard protocol");
 if (shipped) {
   const problems = removals(shipped);
   if (problems.length > 0) {
-    for (const problem of problems) console.error(`api-gen: ${problem}`);
-    console.error(
-      `api-gen: ${problems.length} change(s) break the API used by open dashboards from ${baselineRef}. Restore compatibility or, for a deliberate break, pass --allow-removal=<command> for each command named above.`,
-    );
-    process.exit(1);
+    const bumped = schema.protocol > (shipped.protocol ?? 0);
+    const report = bumped ? console.warn : console.error;
+    for (const problem of problems) report(`api-gen: ${problem}`);
+    if (!bumped) {
+      console.error(
+        `api-gen: ${problems.length} change(s) break the API used by open dashboards from ${baselineRef}. Restore compatibility, or for a deliberate break bump DASHBOARD_PROTOCOL in crates/remote/src/gateway.rs so laptops and remotes on either side of it stop connecting.`,
+      );
+      process.exit(1);
+    }
+    console.warn(`api-gen: ${problems.length} change(s) break the API from ${baselineRef}, allowed because the dashboard protocol went from ${shipped.protocol ?? "unrecorded"} to ${schema.protocol}.`);
   }
 }
 
@@ -295,6 +297,8 @@ for (const command of schema.commands) {
   );
 }
 lines.push("}", "");
+
+lines.push(`export const dashboardProtocol = ${schema.protocol};`, "");
 
 lines.push("export const commands = {");
 for (const command of schema.commands.filter((command) => command.method)) {
