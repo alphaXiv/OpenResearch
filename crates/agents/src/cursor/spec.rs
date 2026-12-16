@@ -4,8 +4,23 @@ use serde_json::Value;
 
 use crate::api::{AgentCaps, AgentSpec};
 use crate::detect::resolve_symlinks;
+use crate::kit::copies::ManagedCopy;
 use crate::options::{HarnessOptions, OptionChoice, PlanActivation};
 use system::shell_env::installs;
+
+pub static COPY: ManagedCopy = ManagedCopy {
+    key: "cursor",
+    source: "downloads.cursor.com",
+    package: None,
+    executable: Some(|release| {
+        release.join(if cfg!(windows) {
+            "cursor-agent.cmd"
+        } else {
+            "cursor-agent"
+        })
+    }),
+    major: None,
+};
 
 pub(super) static SPEC: AgentSpec = AgentSpec {
     id: std::borrow::Cow::Borrowed("cursor"),
@@ -22,6 +37,8 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         service_tiers: false,
         plan_reset: false,
         spells_variants: true,
+        context_suffix: false,
+        flagship: None,
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,
@@ -67,7 +84,11 @@ pub fn cursor_candidates() -> Vec<PathBuf> {
 }
 
 pub fn find_cursor() -> Option<PathBuf> {
-    crate::detect::selected_bin("cursor", cursor_candidates())
+    crate::detect::selected_bin(
+        "cursor",
+        Some(&crate::cursor::spec::COPY),
+        cursor_candidates(),
+    )
 }
 
 fn looks_like_cursor(path: &Path) -> bool {
@@ -146,11 +167,11 @@ fn version_dir_key(name: &str) -> Option<(u64, u64)> {
 pub(super) fn cursor_configured_model(config: &Value) -> Option<String> {
     config["model"]["displayModelId"]
         .as_str()
-        .filter(|model| crate::selection::concrete_model(model))
+        .filter(|model| crate::kit::selection::concrete_model(model))
         .or_else(|| {
             config["model"]["modelId"]
                 .as_str()
-                .filter(|model| crate::selection::concrete_model(model))
+                .filter(|model| crate::kit::selection::concrete_model(model))
         })
         .map(str::to_owned)
 }

@@ -57,7 +57,9 @@ pub fn selection_model(
     native_id: &str,
 ) -> Result<Option<String>> {
     if harness == "claude-code" {
-        return Ok(crate::catalog_default(catalog, harness, profile));
+        return Ok(crate::kit::selection::catalog_default(
+            catalog, harness, profile,
+        ));
     }
     if harness != "codex" {
         return Ok(None);
@@ -82,7 +84,7 @@ pub fn selection_model(
         }
         if let Some(model) = record["payload"]["model"]
             .as_str()
-            .filter(|model| crate::concrete_model(model) && *model != "<synthetic>")
+            .filter(|model| crate::kit::selection::concrete_model(model) && *model != "<synthetic>")
         {
             native = Some(model.to_owned());
         }
@@ -90,7 +92,7 @@ pub fn selection_model(
     let Some(native) = native else {
         return Ok(None);
     };
-    let models = crate::catalog_entry(catalog, harness, profile)
+    let models = crate::kit::selection::catalog_entry(catalog, harness, profile)
         .and_then(|entry| entry["models"].as_array());
     let mut matches = models
         .into_iter()

@@ -316,12 +316,13 @@ pub(super) async fn detect_at(input: &DetectInput) -> Option<HarnessInfo> {
     let mut config = Value::Null;
     if let Ok(discovered) = find_opencode() {
         if snapshot {
-            info.record_bin(&discovered, BinProbe::Unknown);
+            info.record_bin(&crate::opencode::spec::COPY, &discovered, BinProbe::Unknown);
             config = snapshot_config().0;
         } else {
             match crate::detect::timed_probe("opencode", "resolve", resolve_binary()).await {
                 Ok(binary) => {
                     info.record_bin(
+                        &crate::opencode::spec::COPY,
                         &binary.path,
                         BinProbe::Answered(Some(binary.version.clone())),
                     );
@@ -333,12 +334,16 @@ pub(super) async fn detect_at(input: &DetectInput) -> Option<HarnessInfo> {
                             .downcast_ref::<std::io::Error>()
                             .is_some_and(|e| !crate::detect::is_broken_spawn_io(e)) =>
                 {
-                    info.record_bin(&discovered, BinProbe::Unknown);
+                    info.record_bin(&crate::opencode::spec::COPY, &discovered, BinProbe::Unknown);
                     info.agent_note = Some(error.to_string());
                     info.found_providers = found_providers([], &Value::Null);
                     return Some(info);
                 }
-                Err(error) => info.record_bin(&discovered, BinProbe::Broken(error.to_string())),
+                Err(error) => info.record_bin(
+                    &crate::opencode::spec::COPY,
+                    &discovered,
+                    BinProbe::Broken(error.to_string()),
+                ),
             }
         }
     }

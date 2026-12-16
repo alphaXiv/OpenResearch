@@ -1,4 +1,10 @@
-use super::*;
+use std::path::Path;
+use std::time::Duration;
+
+use serde_json::Value;
+
+use super::{catalog, get_json, node, package, Format, Release};
+use system::error::{anyhow, bail, Context, Result};
 
 pub fn key(harness: &str) -> String {
     crate::acp::presets()
@@ -143,7 +149,7 @@ pub(super) async fn latest(client: &reqwest::Client, harness: &str) -> Result<Re
             "node" => {
                 let releases = get_json(client, "https://nodejs.org/dist/index.json").await?;
                 let mut requirements = Vec::new();
-                for package in AGENTS.iter().filter_map(|(id, _, _)| package(id)) {
+                for package in catalog().filter_map(|copy| copy.package) {
                     let metadata = get_json(
                         client,
                         &format!("https://registry.npmjs.org/{package}/latest"),
@@ -326,7 +332,7 @@ pub(super) async fn npm_install(
         "lib/node_modules/npm/bin/npm-cli.js"
     });
     let mut command = system::process::tokio_command(&node);
-    crate::prepare_env(&mut command);
+    crate::kit::prepare_env(&mut command);
     let path = std::env::join_paths(
         std::iter::once(node.parent().unwrap().to_path_buf()).chain(
             system::shell_env::var("PATH")

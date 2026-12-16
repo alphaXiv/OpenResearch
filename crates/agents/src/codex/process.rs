@@ -1,4 +1,5 @@
 mod accounting;
+pub(super) mod home;
 pub mod host;
 mod one_shot;
 

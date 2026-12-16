@@ -6,10 +6,19 @@ use serde_json::{json, Value};
 
 use crate::api::{AgentCaps, AgentSpec};
 use crate::detect::{read_json, FoundProvider};
+use crate::kit::copies::ManagedCopy;
 use crate::local_models::is_loopback_url;
 use crate::native_store::{self, NativeStore};
 use crate::options::{HarnessOptions, OptionChoice, PermissionMode, PlanActivation};
 use system::error::{anyhow, Result};
+
+pub static COPY: ManagedCopy = ManagedCopy {
+    key: "opencode",
+    source: "registry.npmjs.org",
+    package: None,
+    executable: None,
+    major: Some(2),
+};
 
 pub(super) static SPEC: AgentSpec = AgentSpec {
     id: Cow::Borrowed("opencode"),
@@ -26,6 +35,8 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         service_tiers: false,
         plan_reset: false,
         spells_variants: false,
+        context_suffix: false,
+        flagship: None,
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,
@@ -92,7 +103,7 @@ pub(super) fn not_found() -> system::error::Error {
 }
 
 pub(super) fn find_opencode() -> Result<PathBuf> {
-    crate::kit::copies::installed("opencode")
+    crate::kit::copies::installed(&crate::opencode::spec::COPY)
         .map(|(bin, _)| bin)
         .or_else(|| opencode_candidates().into_iter().next())
         .ok_or_else(not_found)
@@ -232,7 +243,7 @@ pub(super) fn found_providers<'a>(
     let endpoints = crate::local_models::read().unwrap_or_default();
     let owned = |id: &str| {
         id == "opencode"
-            || id.starts_with(crate::model_routes::HOSTED_PROVIDER_PREFIX)
+            || id.starts_with(crate::kit::model_names::HOSTED_PROVIDER_PREFIX)
             || endpoints.contains_key(id)
             || records.contains_key(id)
     };

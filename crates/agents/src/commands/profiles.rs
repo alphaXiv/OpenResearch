@@ -114,7 +114,7 @@ impl Command for DeleteAgentProfile {
                 } else {
                     command.arg("logout");
                 }
-                crate::prepare_env(&mut command);
+                crate::kit::prepare_env(&mut command);
                 command
                     .envs(env)
                     .stdin(std::process::Stdio::null())

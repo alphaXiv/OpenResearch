@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use crate::profiles::{validate_identity, Edit};
+use crate::kit::profiles::{validate_identity, Edit};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use system::error::{anyhow, Result};
@@ -135,7 +135,7 @@ pub struct ProviderView {
     id: String,
     name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "Option<crate::profiles::Icon>")]
+    #[schemars(with = "Option<crate::kit::profiles::Icon>")]
     icon: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<String>")]
@@ -148,7 +148,7 @@ pub struct ProviderView {
 }
 
 pub fn provider_list() -> Result<Vec<ProviderView>> {
-    let labels = crate::profiles::labels()?;
+    let labels = crate::kit::profiles::labels()?;
     Ok(providers()?
         .into_iter()
         .map(|(id, provider)| {
@@ -165,7 +165,7 @@ pub fn provider_list() -> Result<Vec<ProviderView>> {
                 ProviderCredential::Oauth => (ProviderKind::Oauth, None, None),
             };
             ProviderView {
-                logo: crate::profiles::logo(&labels, &format!("opencode:{id}")),
+                logo: crate::kit::profiles::logo(&labels, &format!("opencode:{id}")),
                 id,
                 name: provider.name,
                 icon: provider.icon,
@@ -302,7 +302,7 @@ pub fn remove_provider(id: &str) -> Result<()> {
         records.remove(id);
         save_providers(&records)?;
     }
-    crate::profiles::forget(&format!("opencode:{id}"))
+    crate::kit::profiles::forget(&format!("opencode:{id}"))
 }
 
 pub(crate) fn save_providers(records: &BTreeMap<String, Provider>) -> Result<()> {
@@ -333,7 +333,7 @@ pub struct ConnectionView {
     base_url: String,
     models: BTreeMap<String, usize>,
     has_api_key: bool,
-    #[schemars(schema_with = "system::schema::nullable::<crate::profiles::Icon>")]
+    #[schemars(schema_with = "system::schema::nullable::<crate::kit::profiles::Icon>")]
     icon: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<String>")]
@@ -341,11 +341,11 @@ pub struct ConnectionView {
 }
 
 pub fn list() -> Result<Vec<ConnectionView>> {
-    let labels = crate::profiles::labels()?;
+    let labels = crate::kit::profiles::labels()?;
     Ok(read()?
         .into_iter()
         .map(|(id, c)| ConnectionView {
-            logo: crate::profiles::logo(&labels, &format!("opencode:{id}")),
+            logo: crate::kit::profiles::logo(&labels, &format!("opencode:{id}")),
             id,
             name: c.name,
             base_url: c.base_url,
@@ -541,11 +541,11 @@ pub fn remove(id: &str, model: Option<&str>) -> Result<()> {
         connections.remove(id);
         save(&connections)?;
     }
-    crate::profiles::forget(&format!("opencode:{id}"))
+    crate::kit::profiles::forget(&format!("opencode:{id}"))
 }
 
 pub fn prepare_env(cmd: &mut tokio::process::Command, model: Option<&str>) -> Result<()> {
-    crate::prepare_env(cmd);
+    crate::kit::prepare_env(cmd);
     let connections = read()?;
     let records = providers()?;
     let hosted = crate::hooks::hooks().hosted_endpoints();

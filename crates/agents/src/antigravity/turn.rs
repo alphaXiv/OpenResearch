@@ -580,7 +580,9 @@ fn turn_model(events: &dyn SessionEvents, started: i64) -> Option<String> {
         })
         .ok()?;
     match models.as_slice() {
-        [model] => Some(crate::model_routes::without_variant("antigravity", model).to_string()),
+        [model] => Some(
+            crate::kit::model_names::without_variant(&super::spec::SPEC.caps, model).to_string(),
+        ),
         _ => None,
     }
 }

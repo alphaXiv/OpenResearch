@@ -7,9 +7,22 @@ use serde_json::Value;
 
 use crate::api::{AgentCaps, AgentSpec};
 use crate::detect::resolve_symlinks;
+use crate::kit::copies::ManagedCopy;
 use crate::options::{HarnessOptions, OptionChoice, PlanActivation};
 use system::error::{anyhow, Result};
 use system::shell_env::installs;
+
+pub static COPY: ManagedCopy = ManagedCopy {
+    key: "codex",
+    source: "releases.openai.com",
+    package: None,
+    executable: Some(|release| {
+        release
+            .join("bin")
+            .join(format!("codex{}", std::env::consts::EXE_SUFFIX))
+    }),
+    major: None,
+};
 
 pub(super) static SPEC: AgentSpec = AgentSpec {
     id: Cow::Borrowed("codex"),
@@ -26,6 +39,8 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         service_tiers: true,
         plan_reset: true,
         spells_variants: false,
+        context_suffix: false,
+        flagship: Some(crate::kit::selection::Family::Sol),
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,
@@ -160,7 +175,7 @@ fn codex_install_dirs(home: Option<&Path>) -> Vec<PathBuf> {
 }
 
 pub fn find_codex() -> Option<PathBuf> {
-    crate::detect::selected_bin("codex", codex_candidates())
+    crate::detect::selected_bin("codex", Some(&crate::codex::spec::COPY), codex_candidates())
 }
 
 pub fn find_codex_required() -> Result<PathBuf> {

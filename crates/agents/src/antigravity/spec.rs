@@ -7,9 +7,18 @@ use serde_json::{json, Value};
 use crate::acp::spec::{Definition, SESSION_SKILLS_DIR};
 use crate::api::{AgentCaps, AgentSpec};
 use crate::detect::resolve_symlinks;
+use crate::kit::copies::ManagedCopy;
 use crate::options::{HarnessOptions, OptionChoice, PlanActivation};
 use system::error::{anyhow, Result};
 use system::shell_env::installs;
+
+pub static COPY: ManagedCopy = ManagedCopy {
+    key: "antigravity",
+    source: "antigravity-cli-auto-updater-974169037036.us-central1.run.app",
+    package: None,
+    executable: Some(|release| release.join(format!("agy{}", std::env::consts::EXE_SUFFIX))),
+    major: None,
+};
 
 pub(super) static SPEC: AgentSpec = AgentSpec {
     id: Cow::Borrowed("antigravity"),
@@ -26,6 +35,8 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         service_tiers: false,
         plan_reset: false,
         spells_variants: true,
+        context_suffix: false,
+        flagship: None,
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,
@@ -59,7 +70,11 @@ pub fn agy_candidates() -> Vec<PathBuf> {
 }
 
 pub fn find_agy() -> Option<PathBuf> {
-    crate::detect::selected_bin("antigravity", agy_candidates())
+    crate::detect::selected_bin(
+        "antigravity",
+        Some(&crate::antigravity::spec::COPY),
+        agy_candidates(),
+    )
 }
 
 pub fn log_path(session_id: &str) -> PathBuf {

@@ -20,8 +20,8 @@ use account::{detect, plugin_skills_dirs};
 pub use process::host::host;
 use process::{codex_exec_one_shot, codex_one_shot};
 pub use process::{reroute_key, running_turn_model};
-pub use spec::find_codex;
 use spec::SPEC;
+pub use spec::{find_codex, COPY};
 use system::error::{anyhow, Result};
 use turn::{interrupt, reply_to_prompt, run_turn};
 
@@ -39,15 +39,23 @@ impl Agent for Codex {
 
     async fn read_plan(
         &self,
-        account: &crate::usage::Reader,
+        account: &crate::kit::usage::Reader,
         home: Option<PathBuf>,
-    ) -> crate::usage::Read {
+    ) -> crate::kit::usage::Read {
         let profile = account.profile.as_deref();
         account::read_plan(host(), profile, &account.bin, home.as_deref()).await
     }
 
     fn sign_in_sources(&self, profile: Option<&str>) -> Result<(Vec<PathBuf>, Vec<String>)> {
         account::sign_in_sources(profile)
+    }
+
+    fn prepare_profile_home(&self, root: &std::path::Path) -> Result<()> {
+        process::home::prepare_profile_home(root)
+    }
+
+    fn profile_login_env(&self, profile: &str) -> Result<Vec<(&'static str, std::ffi::OsString)>> {
+        process::home::profile_login_env(profile)
     }
 
     fn profile_snapshot(&self, info: &mut HarnessInfo, profile: &str, pending: bool) {
@@ -58,7 +66,7 @@ impl Agent for Codex {
         &self,
         base: &HarnessInfo,
         home: &std::path::Path,
-        identity: crate::profiles::ProfileIdentity,
+        identity: crate::kit::profiles::ProfileIdentity,
     ) -> HarnessInfo {
         account::detect_profile(base, home, identity).await
     }

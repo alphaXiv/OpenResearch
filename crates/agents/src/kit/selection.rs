@@ -1,7 +1,8 @@
-use serde::Deserialize;
 use serde_json::Value;
 
-use super::{HarnessInfo, ModelInfo};
+use crate::api::AgentCaps;
+use crate::detect::{HarnessInfo, ModelInfo};
+use crate::kit::model_names::{self, ModelName};
 use system::error::Result;
 
 #[derive(Debug)]
@@ -19,8 +20,15 @@ pub fn concrete_model(model: &str) -> bool {
     !model.trim().is_empty() && !matches!(model, "default" | "opusplan")
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Family {
+    Opus,
+    Sol,
+    Other,
+}
+
 pub fn resolve_models(
-    harness: &str,
+    caps: &AgentCaps,
     models: &mut Vec<ModelInfo>,
     configured: Option<&str>,
 ) -> Option<String> {
@@ -44,19 +52,19 @@ pub fn resolve_models(
     let ranked: Vec<_> = models
         .iter()
         .map(|model| {
-            let name = crate::model_routes::parse(
-                harness,
+            let name = model_names::parse(
+                caps,
                 &model.id,
                 model.display_name.as_deref(),
                 model.resolved_model.as_deref(),
             );
             let words: Vec<&str> = name.family.split(' ').collect();
             let family = if words.contains(&"opus") {
-                0
+                Family::Opus
             } else if words.contains(&"sol") && words.contains(&"gpt") {
-                1
+                Family::Sol
             } else {
-                2
+                Family::Other
             };
             let mut version = name.version.clone().unwrap_or_default();
             while version.last() == Some(&0) {
@@ -65,19 +73,16 @@ pub fn resolve_models(
             (model, family, version, name)
         })
         .collect();
-    let preferred = match harness {
-        "codex" => 1,
-        "claude-code" => 0,
-        _ => ranked.iter().map(|row| row.1).min()?,
+    let preferred = match caps.flagship {
+        Some(family) => family,
+        None => ranked.iter().map(|row| row.1).min()?,
     };
     let has_preferred = ranked.iter().any(|row| row.1 == preferred);
     ranked
         .into_iter()
         .filter(|row| !has_preferred || row.1 == preferred)
         .max_by(|a, b| {
-            let plain = |name: &crate::model_routes::ModelName| {
-                (name.variant_rank, name.family != name.series)
-            };
+            let plain = |name: &ModelName| (name.variant_rank, name.family != name.series);
             a.2.cmp(&b.2)
                 .then_with(|| plain(&b.3).cmp(&plain(&a.3)))
                 .then_with(|| b.3.label.len().cmp(&a.3.label.len()))
@@ -87,8 +92,8 @@ pub fn resolve_models(
         .map(|row| row.0.id.clone())
 }
 
-pub fn resolve_model(info: &mut HarnessInfo, configured: Option<&str>) {
-    info.default_model = resolve_models(&info.id, &mut info.models, configured)
+pub fn resolve_model(caps: &AgentCaps, info: &mut HarnessInfo, configured: Option<&str>) {
+    info.default_model = resolve_models(caps, &mut info.models, configured)
         .filter(|_| info.agent_ready && !info.catalog_pending);
 }
 
@@ -140,27 +145,4 @@ pub fn selected_model(
         .filter(|m| concrete_model(m))
         .map(str::to_owned)
         .or_else(|| catalog_default(payload, harness, profile)))
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize, schemars::JsonSchema)]
-pub struct StarterAgent {
-    pub profile: Option<String>,
-    pub harness: String,
-    pub model: Option<String>,
-}
-
-impl StarterAgent {
-    pub fn missing_opencode_model(&self) -> bool {
-        self.harness == "opencode"
-            && self
-                .model
-                .as_deref()
-                .is_none_or(|model| model.trim().is_empty())
-    }
-
-    pub fn effective_model(&self) -> Option<&str> {
-        let honours =
-            crate::get(&self.harness).is_some_and(|agent| agent.spec().caps.one_shot_honours_model);
-        honours.then_some(self.model.as_deref()).flatten()
-    }
 }

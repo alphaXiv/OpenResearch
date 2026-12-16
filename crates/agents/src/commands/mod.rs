@@ -131,7 +131,7 @@ impl schemars::JsonSchema for HarnessEntry {
     }
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        let label = generator.subschema_for::<crate::profiles::LabelView>();
+        let label = generator.subschema_for::<crate::kit::profiles::LabelView>();
         let strings = schemars::json_schema!({ "type": "array", "items": { "type": "string" } });
         let found = schemars::json_schema!({
             "type": "array",
@@ -155,8 +155,8 @@ impl schemars::JsonSchema for HarnessEntry {
             },
         });
         let mut properties = serde_json::json!({
-            "id": generator.subschema_for::<crate::HarnessId>(),
-            "profile": generator.subschema_for::<crate::profiles::ProfileView>(),
+            "id": generator.subschema_for::<system::settings::HarnessId>(),
+            "profile": generator.subschema_for::<crate::kit::profiles::ProfileView>(),
             "label": label,
             "off": { "type": "boolean" },
             "hasChats": { "type": "boolean" },
@@ -169,7 +169,7 @@ impl schemars::JsonSchema for HarnessEntry {
             "managed": { "type": "boolean" },
             "version": { "type": "string" },
             "authenticated": { "type": "boolean" },
-            "authState": generator.subschema_for::<crate::HarnessAuthState>(),
+            "authState": generator.subschema_for::<crate::detect::HarnessAuthState>(),
             "authMethod": { "enum": ["oauth", "apiKey", "thirdParty", "local"] },
             "authProvider": { "type": "string" },
             "loginEligible": { "type": "boolean" },
@@ -196,10 +196,10 @@ impl schemars::JsonSchema for HarnessEntry {
             "fullAccessNeedsRootConsent": { "type": "boolean" },
             "models": {
                 "type": "array",
-                "items": generator.subschema_for::<crate::ModelView>(),
+                "items": generator.subschema_for::<crate::detect::ModelView>(),
             },
             "defaultModel": { "type": "string" },
-            "options": generator.subschema_for::<crate::HarnessOptions>(),
+            "options": generator.subschema_for::<crate::options::HarnessOptions>(),
         });
         if let (Some(properties), Value::Object(rest)) = (properties.as_object_mut(), rest) {
             properties.extend(rest);
@@ -245,7 +245,7 @@ impl Command for HarnessSnapshot {
         EntryPath { id }: EntryPath,
         (): (),
     ) -> std::result::Result<HarnessEntry, ApiError> {
-        let info = crate::detect_harness_snapshot(&id)
+        let info = crate::roster::detect_harness_snapshot(&id)
             .await
             .ok_or_else(|| not_found("harness"))?;
         Ok(HarnessEntry(json!(info)))

@@ -25,7 +25,7 @@ pub(in crate::codex) async fn app_server_supported() -> bool {
         return true;
     }
     let supported = match find_codex() {
-        Some(bin) => bin_version(&bin)
+        Some(bin) => bin_version(&bin, &crate::codex::spec::COPY)
             .await
             .as_deref()
             .and_then(parse_version)
@@ -1097,7 +1097,7 @@ impl CodexHost {
         let (codex_home, skills) = tokio::task::spawn_blocking(move || {
             let skills = crate::hooks::hooks().skills_fingerprint("codex");
             match preparing_profile {
-                Some(id) => crate::profiles::prepare(&id, "codex"),
+                Some(id) => super::home::prepare_profile(&id),
                 None => native_store::prepare_codex(native_store),
             }
             .map(|home| (home, skills))

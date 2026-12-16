@@ -1,4 +1,9 @@
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
 use serde::Serialize;
+
+use crate::kit::copies::{installed, key_of, node, preferred, root, version_of, ManagedCopy, NODE};
 
 use crate::options::HarnessOptions;
 use crate::options::OptionChoice;
@@ -167,7 +172,74 @@ pub fn executable_path(executable: &str) -> Option<std::path::PathBuf> {
     if std::path::Path::new(executable).is_absolute() {
         return own;
     }
-    crate::kit::copies::preferred(executable, own)
+    preferred(executable, copy_of(executable), own)
+}
+
+pub static COPIES: [ManagedCopy; 10] = [
+    npm("dsh", "@deepseek-ai/dsh"),
+    npm("mcode", "@minimax-ai/code"),
+    npm("pi-acp", "pi-acp"),
+    npm("pi", "@earendil-works/pi-coding-agent"),
+    npm("zcode-acp-server", "zcode-acp-server"),
+    binary("kimi", "code.kimi.com", None),
+    binary("grok", "storage.googleapis.com", None),
+    binary(
+        "devin",
+        "static.devin.ai",
+        Some(|release| {
+            release
+                .join("bin")
+                .join(format!("devin{}", std::env::consts::EXE_SUFFIX))
+        }),
+    ),
+    binary("omp", "build.stencil.so", None),
+    binary("fx", "releases.fx.sh", None),
+];
+
+const fn npm(key: &'static str, package: &'static str) -> ManagedCopy {
+    ManagedCopy {
+        key,
+        source: "registry.npmjs.org",
+        package: Some(package),
+        executable: None,
+        major: None,
+    }
+}
+
+const fn binary(
+    key: &'static str,
+    source: &'static str,
+    executable: Option<fn(&Path) -> PathBuf>,
+) -> ManagedCopy {
+    ManagedCopy {
+        key,
+        source,
+        package: None,
+        executable,
+        major: None,
+    }
+}
+
+static OTHER_COPIES: OnceLock<fn(&str) -> Option<&'static ManagedCopy>> = OnceLock::new();
+
+pub fn install_copies(lookup: fn(&str) -> Option<&'static ManagedCopy>) {
+    OTHER_COPIES.get_or_init(|| lookup);
+}
+
+pub(crate) fn copy_of(key: &str) -> Option<&'static ManagedCopy> {
+    COPIES
+        .iter()
+        .chain([&NODE])
+        .find(|copy| copy.key == key)
+        .or_else(|| {
+            OTHER_COPIES
+                .get()
+                .expect("orx installs the agent hooks before it starts")(key)
+        })
+}
+
+pub(crate) fn managed_version(bin: &Path) -> Option<semver::Version> {
+    version_of(copy_of(&key_of(bin)?)?, bin)
 }
 
 pub fn user_executable_path(executable: &str) -> Option<std::path::PathBuf> {
@@ -245,4 +317,59 @@ pub fn approval_options() -> HarnessOptions {
         default_permission_mode: Some("ask".into()),
         ..HarnessOptions::none()
     }
+}
+
+pub fn command(bin: &Path) -> tokio::process::Command {
+    let mut command = if managed_version(bin).is_some()
+        && bin.components().any(|c| c.as_os_str() == "node_modules")
+    {
+        let mut cmd =
+            system::process::tokio_command(node().unwrap_or_else(|| root().join("missing-node")));
+        cmd.arg(bin);
+        cmd
+    } else {
+        system::process::tokio_command(bin)
+    };
+    crate::kit::prepare_env(&mut command);
+    environment(&mut command, bin);
+    command
+}
+
+pub fn environment(command: &mut tokio::process::Command, bin: &Path) {
+    if managed_version(bin).is_none() {
+        return;
+    }
+    let mut paths = Vec::new();
+    if let Some(node) = node() {
+        paths.extend(node.parent().map(Path::to_path_buf));
+    }
+    if let Some(root) = bin
+        .ancestors()
+        .find(|path| path.file_name().is_some_and(|name| name == "node_modules"))
+    {
+        paths.push(root.join(".bin"));
+    } else {
+        paths.extend(bin.parent().map(Path::to_path_buf));
+    }
+    if let Some((pi, _)) = copy_of("pi").and_then(installed) {
+        if let Some(modules) = pi
+            .ancestors()
+            .find(|path| path.file_name().is_some_and(|name| name == "node_modules"))
+        {
+            paths.push(modules.join(".bin"));
+        }
+    }
+    let prepared = command
+        .as_std()
+        .get_envs()
+        .find(|(name, _)| *name == "PATH")
+        .and_then(|(_, value)| value.map(ToOwned::to_owned))
+        .or_else(|| system::shell_env::var("PATH"));
+    if let Some(path) = prepared {
+        paths.extend(std::env::split_paths(&path));
+    }
+    if let Ok(path) = std::env::join_paths(paths) {
+        command.env("PATH", path);
+    }
+    command.env_remove("NODE_OPTIONS").env_remove("NODE_PATH");
 }

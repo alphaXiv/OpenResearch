@@ -24,7 +24,7 @@ pub use account::overlay_auth;
 pub use process::host::host;
 use spec::check_full_access;
 use spec::SPEC;
-pub use spec::{find_claude, full_access, profile_args, FullAccess};
+pub use spec::{find_claude, full_access, profile_args, FullAccess, COPY};
 use system::error::Result;
 pub use turn::cards::question_prompt;
 
@@ -42,14 +42,22 @@ impl Agent for ClaudeCode {
 
     async fn read_plan(
         &self,
-        account: &crate::usage::Reader,
+        account: &crate::kit::usage::Reader,
         home: Option<PathBuf>,
-    ) -> crate::usage::Read {
+    ) -> crate::kit::usage::Read {
         account::read_plan(account.bin.clone(), home, account.subscription).await
     }
 
     fn sign_in_sources(&self, profile: Option<&str>) -> Result<(Vec<PathBuf>, Vec<String>)> {
         account::sign_in_sources(profile)
+    }
+
+    fn prepare_profile_home(&self, root: &std::path::Path) -> Result<()> {
+        process::home::prepare_profile_home(root)
+    }
+
+    fn profile_login_env(&self, profile: &str) -> Result<Vec<(&'static str, std::ffi::OsString)>> {
+        process::home::profile_login_env(profile)
     }
 
     fn profile_snapshot(&self, info: &mut HarnessInfo, profile: &str, pending: bool) {
@@ -60,7 +68,7 @@ impl Agent for ClaudeCode {
         &self,
         base: &HarnessInfo,
         home: &std::path::Path,
-        identity: crate::profiles::ProfileIdentity,
+        identity: crate::kit::profiles::ProfileIdentity,
     ) -> HarnessInfo {
         account::detect_profile(base, home, identity).await
     }

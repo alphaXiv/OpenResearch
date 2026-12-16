@@ -9,27 +9,56 @@ use tokio::io::AsyncWriteExt;
 
 use system::error::{anyhow, bail, Context, Result};
 
-use crate::kit::copies::{self, executable, node, package, parse, root, AGENTS};
+use crate::kit::copies::{self, node, parse, root, ManagedCopy, NODE};
+use crate::roster::builtin;
+use crate::{acp, antigravity, claude, codex, cursor, opencode};
 
 mod catalog;
-pub use crate::kit::copies::{version_of, OPENCODE_IN_USE};
+pub use crate::opencode::IN_USE as OPENCODE_IN_USE;
 pub use catalog::{key, supported};
 
+fn catalog() -> impl Iterator<Item = &'static ManagedCopy> {
+    acp::COPIES
+        .iter()
+        .chain([&cursor::COPY, &antigravity::COPY, &NODE])
+}
+
+pub fn product(key: &str) -> Option<&'static ManagedCopy> {
+    [&claude::COPY, &codex::COPY, &opencode::COPY]
+        .into_iter()
+        .chain(catalog())
+        .find(|copy| copy.key == key)
+}
+
+fn package(harness: &str) -> Option<&'static str> {
+    product(harness)?.package
+}
+
+fn executable(harness: &str, release: &Path) -> PathBuf {
+    match product(harness) {
+        Some(copy) => copies::executable(copy, release),
+        None => release.join(format!("{harness}{}", std::env::consts::EXE_SUFFIX)),
+    }
+}
+
 pub fn source(harness: &str) -> Option<&'static str> {
-    copies::source(&key(harness))
+    Some(product(&key(harness))?.source)
 }
 
 pub fn installed(harness: &str) -> Option<(PathBuf, semver::Version)> {
-    copies::installed(&key(harness))
+    copies::installed(product(&key(harness))?)
+}
+
+pub fn version_of(bin: &Path) -> Option<semver::Version> {
+    copies::version_of(product(&copies::key_of(bin)?)?, bin)
 }
 
 pub fn harnesses() -> impl Iterator<Item = &'static str> {
-    ["claude-code", "codex", "opencode"].into_iter().chain(
-        AGENTS
-            .iter()
-            .map(|(id, _, _)| *id)
-            .filter(|id| *id != "node"),
-    )
+    [&claude::COPY, &codex::COPY, &opencode::COPY]
+        .into_iter()
+        .chain(catalog())
+        .map(|copy| copy.key)
+        .filter(|id| *id != "node")
 }
 
 pub fn runtime(harness: &str) -> Option<&'static str> {
@@ -89,13 +118,11 @@ pub async fn user_install_broken(harness: &str) -> bool {
 }
 
 async fn user_probe(harness: &str) -> Option<(PathBuf, super::detect::BinProbe)> {
-    let candidates = match crate::builtin(harness) {
+    let candidates = match builtin(harness) {
         Some(agent) => agent.candidates(),
-        None => crate::acp::user_executable_path(harness)
-            .into_iter()
-            .collect(),
+        None => acp::user_executable_path(harness).into_iter().collect(),
     };
-    super::detect::select_working_from(candidates, None, None).await
+    super::detect::select_working_from(candidates, None, product(harness), None).await
 }
 
 pub struct Release {
@@ -118,7 +145,7 @@ pub async fn latest(harness: &str) -> Result<Release> {
     let client = client()?;
     let harness = key(harness);
     let harness = harness.as_str();
-    if AGENTS.iter().any(|(id, _, _)| *id == harness) {
+    if catalog().any(|copy| copy.key == harness) {
         return catalog::latest(&client, harness).await;
     }
     let asset = asset(harness).ok_or_else(|| {
@@ -416,11 +443,9 @@ pub fn removable_key(harness: &str) -> Result<String> {
     if matches!(key.as_str(), "claude-code" | "codex" | "opencode") {
         bail!("This agent supports other accounts and providers. Turn it off in Settings → Agents instead.");
     }
-    let runtime_only = key == "node"
-        || AGENTS
-            .iter()
-            .any(|(id, _, _)| runtime(id) == Some(key.as_str()));
-    if runtime_only || !AGENTS.iter().any(|(id, _, _)| *id == key) {
+    let runtime_only =
+        key == "node" || catalog().any(|copy| runtime(copy.key) == Some(key.as_str()));
+    if runtime_only || !catalog().any(|copy| copy.key == key) {
         bail!("Choose an agent installed by OpenResearch to remove.");
     }
     Ok(key)
@@ -645,7 +670,7 @@ pub async fn verify(harness: &str, bin: &Path, version: &semver::Version) -> Res
             .arg("--version")
             .env("NO_COLOR", "1")
             .stdin(std::process::Stdio::null());
-        let output = super::detect_spawn_output_timed(command, Duration::from_secs(60))
+        let output = super::detect::detect_spawn_output_timed(command, Duration::from_secs(60))
             .await
             .ok_or_else(|| anyhow!("The downloaded {harness} did not answer `--version`."))?
             .with_context(|| format!("Could not run the downloaded {harness}"))?;

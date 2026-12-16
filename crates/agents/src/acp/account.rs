@@ -1,9 +1,10 @@
 use crate::acp::process::{
     advertised_models, conclusive_launch_failure, current_model, discover_models, test_connection,
 };
-use crate::acp::spec::{executable_path, presets, user_executable_path, Definition};
+use crate::acp::spec::{
+    executable_path, managed_version, presets, user_executable_path, Definition, COPIES,
+};
 use crate::detect::{detect_spawn_output_timed, select_working, HarnessAuthState, HarnessInfo};
-use crate::kit::copies::AGENTS;
 use serde_json::Value;
 use std::time::Duration;
 
@@ -20,7 +21,7 @@ fn detection(launch: &Definition) -> HarnessInfo {
     info.managed = info
         .bin_path
         .as_deref()
-        .is_some_and(|bin| crate::kit::copies::version_of(std::path::Path::new(bin)).is_some());
+        .is_some_and(|bin| managed_version(std::path::Path::new(bin)).is_some());
     if let Some(preset) = presets().into_iter().find(|preset| {
         preset.launch.id == launch.id
             || (std::path::Path::new(&launch.executable)
@@ -54,9 +55,9 @@ pub(super) async fn detect(launch: &Definition, snapshot: bool) -> Option<Harnes
         return Some(detection(launch));
     }
     if presets().iter().any(|preset| preset.launch.id == launch.id) {
-        if let Some((key, _, _)) = AGENTS.iter().find(|(id, _, _)| *id == launch.executable) {
-            let candidates = user_executable_path(key).into_iter().collect();
-            select_working(key, candidates, None).await;
+        if let Some(copy) = COPIES.iter().find(|copy| copy.key == launch.executable) {
+            let candidates = user_executable_path(copy.key).into_iter().collect();
+            select_working(copy, candidates, None).await;
         }
     }
     let mut info = detection(launch);
@@ -75,7 +76,7 @@ pub(super) async fn detect(launch: &Definition, snapshot: bool) -> Option<Harnes
             info.version = info
                 .bin_path
                 .as_deref()
-                .and_then(|bin| crate::kit::copies::version_of(std::path::Path::new(bin)))
+                .and_then(|bin| managed_version(std::path::Path::new(bin)))
                 .map(|version| version.to_string())
                 .or_else(|| connection.agent_info["version"].as_str().map(str::to_owned));
             detect_auth(launch, &mut info).await;
@@ -204,7 +205,7 @@ async fn detect_auth(definition: &Definition, info: &mut HarnessInfo) {
 }
 
 async fn native_output(executable: &str, args: &[&str]) -> Option<std::process::Output> {
-    let mut command = crate::kit::copies::command(&executable_path(executable)?);
+    let mut command = crate::acp::spec::command(&executable_path(executable)?);
     command.args(args).stdin(std::process::Stdio::null());
     command.env("NO_COLOR", "1");
     let output = detect_spawn_output_timed(command, Duration::from_secs(20))
@@ -227,7 +228,7 @@ async fn deepseek(definition: &Definition) -> Status {
         .arg(serde_json::to_string(&definition.arguments).unwrap_or_default());
     command.stdin(std::process::Stdio::null());
     crate::kit::prepare_env(&mut command);
-    crate::kit::copies::environment(&mut command, &executable);
+    crate::acp::spec::environment(&mut command, &executable);
     match detect_spawn_output_timed(command, Duration::from_secs(15)).await {
         Some(Ok(output)) if output.status.success() => match output.stdout.as_slice() {
             b"configured" => Status::Configured,
@@ -254,7 +255,7 @@ async fn zcode(definition: &Definition) -> Status {
     command.args(["-e", &script]).arg(&executable);
     command.stdin(std::process::Stdio::null());
     crate::kit::prepare_env(&mut command);
-    crate::kit::copies::environment(&mut command, &executable);
+    crate::acp::spec::environment(&mut command, &executable);
     match detect_spawn_output_timed(command, Duration::from_secs(10)).await {
         Some(Ok(output)) if output.status.success() => match output.stdout.as_slice() {
             b"configured" => Status::Configured,

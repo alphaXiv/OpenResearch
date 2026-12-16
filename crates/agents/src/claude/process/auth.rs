@@ -179,7 +179,7 @@ pub async fn current_auth_state() -> AuthProbe {
     let sequence = next_auth_sequence();
     match find_claude() {
         Some(bin) => {
-            let version = bin_version(&bin).await;
+            let version = bin_version(&bin, &crate::claude::spec::COPY).await;
             gate_oauth_version(
                 effective_auth_probe(&bin, sequence).await,
                 version.as_deref(),

@@ -26,7 +26,7 @@ pub(in crate::codex) async fn run(
         return Ok(CompactOutcome::Fallback);
     }
     if let Some(profile) = &input.profile {
-        crate::profiles::prepare(profile, "codex")?;
+        crate::codex::process::home::prepare_profile(profile)?;
     }
     let live = host().client_for(&input.session_id).await;
     let client = match live {

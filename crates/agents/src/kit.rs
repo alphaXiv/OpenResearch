@@ -1,9 +1,13 @@
 mod cards;
 pub mod copies;
 mod env;
+pub mod model_names;
 mod one_shot;
 mod playbook;
+pub mod profiles;
+pub mod selection;
 mod turn;
+pub mod usage;
 
 pub use cards::{
     plan_answer, plan_rejected_without_note, should_synthesize_plan, synthesize_resume,

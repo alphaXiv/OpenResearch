@@ -95,8 +95,8 @@ async fn claude_one_shot_output(
     prepare_env(&mut cmd);
     cmd.env("CLAUDE_CODE_ENTRYPOINT", CLAUDE_ENTRYPOINT);
     let (home, name) = if let Some(profile) = request.profile {
-        crate::profiles::home(profile, "claude-code")?;
-        let env = crate::profiles::login_env(profile)?;
+        super::home::profile_home(profile)?;
+        let env = super::home::profile_login_env(profile)?;
         let home = env
             .iter()
             .find(|(key, _)| *key == "CLAUDE_CONFIG_DIR")

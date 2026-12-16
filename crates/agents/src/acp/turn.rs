@@ -127,7 +127,7 @@ pub(super) async fn run_turn(ctx: &mut Turn<'_>, definition: &Definition) -> Res
     if let Some(model) = ctx
         .model
         .as_deref()
-        .filter(|model| apply_model && crate::selection::concrete_model(model))
+        .filter(|model| apply_model && crate::kit::selection::concrete_model(model))
     {
         let configuration = ctx
             .events

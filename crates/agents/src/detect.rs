@@ -6,6 +6,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::kit::copies::{installed, version_of, ManagedCopy};
+
 pub(super) const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn detect_spawn() -> &'static tokio::sync::Semaphore {
@@ -114,8 +116,8 @@ impl schemars::JsonSchema for ModelView {
                 "imageInput": { "type": "boolean" },
                 "resolvedModel": { "type": "string" },
                 "free": { "type": "boolean" },
-                "icon": generator.subschema_for::<crate::profiles::IconImage>(),
-                "parsed": generator.subschema_for::<crate::model_routes::ModelName>(),
+                "icon": generator.subschema_for::<crate::kit::profiles::IconImage>(),
+                "parsed": generator.subschema_for::<crate::kit::model_names::ModelName>(),
             },
             "required": ["id", "parsed"],
         })
@@ -186,7 +188,7 @@ impl ModelInfo {
 
     pub fn is_free(&self) -> bool {
         self.free
-            .unwrap_or_else(|| crate::model_routes::free(&self.id))
+            .unwrap_or_else(|| crate::kit::model_names::free(&self.id))
     }
 
     pub(super) fn with_free(mut self, free: bool) -> Self {
@@ -246,7 +248,7 @@ fn deserialize_auth_method<'de, D: serde::Deserializer<'de>>(
 pub struct HarnessInfo {
     pub id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub profile: Option<super::profiles::ProfileIdentity>,
+    pub profile: Option<crate::kit::profiles::ProfileIdentity>,
     pub name: String,
     pub installed: bool,
     pub install_broken: bool,
@@ -311,7 +313,7 @@ pub struct HarnessInfo {
     #[serde(skip)]
     pub configured_model: Option<String>,
     pub models: Vec<ModelInfo>,
-    pub options: super::HarnessOptions,
+    pub options: super::options::HarnessOptions,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub found_providers: Vec<FoundProvider>,
 }
@@ -408,10 +410,10 @@ impl HarnessInfo {
         self
     }
 
-    pub(super) fn record_bin(&mut self, bin: &Path, probe: BinProbe) {
+    pub(super) fn record_bin(&mut self, copy: &ManagedCopy, bin: &Path, probe: BinProbe) {
         self.installed = true;
         self.bin_path = Some(bin.to_string_lossy().into_owned());
-        self.managed = crate::kit::copies::version_of(bin).is_some();
+        self.managed = version_of(copy, bin).is_some();
         match probe {
             BinProbe::Answered(version) => self.version = version,
             BinProbe::Broken(evidence) => {
@@ -446,14 +448,13 @@ pub(super) fn resolve_symlinks(path: PathBuf) -> PathBuf {
 }
 
 pub(super) async fn select_working(
-    key: &'static str,
+    copy: &'static ManagedCopy,
     candidates: Vec<PathBuf>,
     minimum: Option<(u64, u64, u64)>,
 ) -> Option<(PathBuf, BinProbe)> {
-    let selected =
-        select_working_from(candidates, minimum, crate::kit::copies::installed(key)).await;
+    let selected = select_working_from(candidates, minimum, Some(copy), installed(copy)).await;
     if let Some((path, _)) = &selected {
-        remember_selected(key, path);
+        remember_selected(copy.key, path);
     }
     selected
 }
@@ -465,8 +466,12 @@ pub(super) fn remember_selected(key: &'static str, path: &Path) {
         .insert(key, path.to_path_buf());
 }
 
-pub(super) fn selected_bin(key: &str, candidates: Vec<PathBuf>) -> Option<PathBuf> {
-    let managed = crate::kit::copies::installed(key).map(|(bin, _)| bin);
+pub(super) fn selected_bin(
+    key: &str,
+    copy: Option<&ManagedCopy>,
+    candidates: Vec<PathBuf>,
+) -> Option<PathBuf> {
+    let managed = copy.and_then(installed).map(|(bin, _)| bin);
     remembered_bin(key)
         .filter(|path| candidates.contains(path) || managed.as_ref() == Some(path))
         .or(managed)
@@ -492,10 +497,11 @@ fn selected_bins() -> &'static std::sync::Mutex<std::collections::HashMap<&'stat
 pub(super) async fn select_working_from(
     candidates: Vec<PathBuf>,
     minimum: Option<(u64, u64, u64)>,
+    copy: Option<&ManagedCopy>,
     managed: Option<(PathBuf, semver::Version)>,
 ) -> Option<(PathBuf, BinProbe)> {
     let candidates = unique(candidates);
-    let probes = futures::future::join_all(candidates.iter().map(|c| probe_bin(c))).await;
+    let probes = futures::future::join_all(candidates.iter().map(|c| probe_bin(c, copy))).await;
     let mut fallback: Option<(PathBuf, BinProbe)> = None;
     let mut working = None;
     for (candidate, probe) in candidates.into_iter().zip(probes) {
@@ -515,7 +521,7 @@ pub(super) async fn select_working_from(
         working = Some((candidate, probe));
         break;
     }
-    let Some((copy, version)) = managed else {
+    let Some((managed, version)) = managed else {
         return working.or(fallback);
     };
     let own = working.as_ref().and_then(|(_, probe)| match probe {
@@ -525,10 +531,10 @@ pub(super) async fn select_working_from(
     if own.is_some_and(|own| own >= version) {
         return working;
     }
-    let probe = probe_bin(&copy).await;
+    let probe = probe_bin(&managed, copy).await;
     match probe {
-        BinProbe::Answered(_) => Some((copy, probe)),
-        _ => working.or(fallback).or(Some((copy, probe))),
+        BinProbe::Answered(_) => Some((managed, probe)),
+        _ => working.or(fallback).or(Some((managed, probe))),
     }
 }
 
@@ -541,7 +547,7 @@ pub fn unique(mut candidates: Vec<PathBuf>) -> Vec<PathBuf> {
 }
 
 pub(super) async fn select_and_speculate<F, Fut, Out>(
-    key: &'static str,
+    copy: &'static ManagedCopy,
     candidates: Vec<PathBuf>,
     minimum: Option<(u64, u64, u64)>,
     probes: F,
@@ -550,10 +556,11 @@ where
     F: Fn(PathBuf) -> Fut,
     Fut: Future<Output = Out>,
 {
-    let spec_bin = selected_bin(key, candidates.clone());
+    let key = copy.key;
+    let spec_bin = selected_bin(key, Some(copy), candidates.clone());
     let speculated = spec_bin.clone().map(&probes);
     let (selected, speculated) = tokio::join!(
-        timed_probe(key, "select", select_working(key, candidates, minimum)),
+        timed_probe(key, "select", select_working(copy, candidates, minimum)),
         async move {
             match speculated {
                 Some(fut) => Some(timed_probe(key, "spec", fut).await),
@@ -585,18 +592,18 @@ where
 pub(super) async fn record_selected(
     info: &mut HarnessInfo,
     snapshot: bool,
-    key: &'static str,
+    copy: &'static ManagedCopy,
     discover: impl FnOnce() -> Option<PathBuf>,
     working: impl Future<Output = Option<(PathBuf, BinProbe)>>,
 ) {
     let selected = if snapshot {
         discover().map(|bin| (bin, BinProbe::Unknown))
     } else {
-        timed_probe(key, "select", working).await
+        timed_probe(copy.key, "select", working).await
     };
     if let Some((bin, probe)) = selected {
-        remember_selected(key, &bin);
-        info.record_bin(&bin, probe);
+        remember_selected(copy.key, &bin);
+        info.record_bin(copy, &bin, probe);
     }
 }
 
@@ -713,8 +720,8 @@ pub(super) fn is_broken_spawn_io(error: &std::io::Error) -> bool {
     }
 }
 
-pub(super) async fn probe_bin(bin: &Path) -> BinProbe {
-    let managed = crate::kit::copies::version_of(bin).is_some();
+pub(super) async fn probe_bin(bin: &Path, copy: Option<&ManagedCopy>) -> BinProbe {
+    let managed = copy.is_some_and(|copy| version_of(copy, bin).is_some());
     if !managed {
         if let Some(version) = path_version(bin).or_else(|| pe_version(bin)) {
             return BinProbe::Answered(Some(version));
@@ -722,7 +729,7 @@ pub(super) async fn probe_bin(bin: &Path) -> BinProbe {
     }
     let mut cmd = system::process::tokio_command(bin);
     cmd.arg("--version").stdin(std::process::Stdio::null());
-    crate::prepare_env(&mut cmd);
+    crate::kit::prepare_env(&mut cmd);
     cmd.env("NO_COLOR", "1");
     let Some(result) = detect_spawn_output_timed(cmd, VERSION_TIMEOUT).await else {
         return BinProbe::Unknown;
@@ -763,8 +770,8 @@ fn broken(evidence: &str) -> BinProbe {
     )
 }
 
-pub(super) async fn bin_version(bin: &Path) -> Option<String> {
-    match probe_bin(bin).await {
+pub(super) async fn bin_version(bin: &Path, copy: &ManagedCopy) -> Option<String> {
+    match probe_bin(bin, Some(copy)).await {
         BinProbe::Answered(version) => version,
         BinProbe::Broken(_) | BinProbe::Unknown => None,
     }

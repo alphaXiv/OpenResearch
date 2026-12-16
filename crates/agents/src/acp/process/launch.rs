@@ -221,10 +221,10 @@ fn command(
             .arg(&executable)
             .arg("--orx-launch");
         crate::kit::prepare_env(&mut command);
-        crate::kit::copies::environment(&mut command, &executable);
+        crate::acp::spec::environment(&mut command, &executable);
         command
     } else {
-        crate::kit::copies::command(&executable)
+        crate::acp::spec::command(&executable)
     };
     command.args(&definition.arguments).current_dir(cwd);
     Ok((command, executable))

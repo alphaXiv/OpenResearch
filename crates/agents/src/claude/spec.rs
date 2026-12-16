@@ -4,11 +4,20 @@ use serde_json::{json, Value};
 
 use crate::api::{AgentCaps, AgentSpec, OrxTools};
 use crate::detect::read_json;
+use crate::kit::copies::ManagedCopy;
 use crate::options::{
     HarnessOptions, OptionChoice, PermissionMode, PlanActivation, REASONING_DEFAULT_ID,
 };
 use system::error::{anyhow, Result};
 use system::shell_env::installs;
+
+pub static COPY: ManagedCopy = ManagedCopy {
+    key: "claude-code",
+    source: "downloads.claude.ai",
+    package: None,
+    executable: Some(|release| release.join(format!("claude{}", std::env::consts::EXE_SUFFIX))),
+    major: None,
+};
 
 pub(super) static SPEC: AgentSpec = AgentSpec {
     id: std::borrow::Cow::Borrowed("claude-code"),
@@ -25,6 +34,8 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         service_tiers: false,
         plan_reset: false,
         spells_variants: false,
+        context_suffix: true,
+        flagship: Some(crate::kit::selection::Family::Opus),
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,
@@ -81,7 +92,7 @@ pub(super) fn configured_model(home: &Path) -> Option<String> {
             read_json(home.join("settings.json"))
                 .and_then(|settings| settings["model"].as_str().map(str::to_owned))
         })
-        .filter(|model| crate::selection::concrete_model(model))
+        .filter(|model| crate::kit::selection::concrete_model(model))
 }
 
 pub(crate) fn claude_candidates() -> Vec<PathBuf> {
@@ -90,7 +101,11 @@ pub(crate) fn claude_candidates() -> Vec<PathBuf> {
 }
 
 pub fn find_claude() -> Option<PathBuf> {
-    crate::detect::selected_bin("claude-code", claude_candidates())
+    crate::detect::selected_bin(
+        "claude-code",
+        Some(&crate::claude::spec::COPY),
+        claude_candidates(),
+    )
 }
 
 pub fn claude_permission_mode(mode: Option<PermissionMode>) -> &'static str {

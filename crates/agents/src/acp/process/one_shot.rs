@@ -274,11 +274,11 @@ async fn prompt_once(
             .as_array()
             .is_some_and(|options| options.iter().any(|option| option["category"] == "model"));
     let model = model
-        .filter(|model| crate::selection::concrete_model(model))
+        .filter(|model| crate::kit::selection::concrete_model(model))
         .map(str::to_owned)
         .or_else(|| {
-            crate::selection::resolve_models(
-                "",
+            crate::kit::selection::resolve_models(
+                &crate::api::AgentCaps::default(),
                 &mut advertised_models(&session),
                 current_model(&session),
             )

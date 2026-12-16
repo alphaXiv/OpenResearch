@@ -65,7 +65,7 @@ pub(in crate::codex) async fn codex_exec_one_shot(
         .current_dir(std::env::temp_dir());
     crate::kit::prepare_env(&mut cmd);
     let (home, name) = match request.profile {
-        Some(id) => (crate::profiles::prepare(id, "codex")?, id),
+        Some(id) => (super::home::prepare_profile(id)?, id),
         None => (native_store::prepare_codex(NativeStore::Isolated)?, "codex"),
     };
     let sqlite = native_store::codex_home(NativeStore::Isolated);

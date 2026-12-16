@@ -19,6 +19,7 @@ use crate::kit::{
 };
 use crate::native_store::{self, NativeStore};
 use process::cursor_one_shot;
+pub use spec::COPY;
 use spec::{find_cursor, SPEC};
 use std::sync::Arc;
 use system::error::{anyhow, Result};

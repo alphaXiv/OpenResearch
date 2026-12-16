@@ -797,7 +797,7 @@ impl AgentHost {
         model: Option<&str>,
     ) -> Result<()> {
         let operation = async {
-            let _in_use = crate::kit::copies::OPENCODE_IN_USE.read().await;
+            let _in_use = super::runtime::IN_USE.read().await;
             match self.summarize(session_id, native_id, model).await? {
                 SummarizeOutcome::Compacted => return Ok(()),
                 SummarizeOutcome::NoModel => {
@@ -1049,7 +1049,7 @@ impl AgentHost {
             ));
         }
         let resuming = match adoption.resume_at {
-            Some(_) => Some(crate::kit::copies::OPENCODE_IN_USE.read().await),
+            Some(_) => Some(super::runtime::IN_USE.read().await),
             None => None,
         };
         let mut inner = self.inner.lock().await;

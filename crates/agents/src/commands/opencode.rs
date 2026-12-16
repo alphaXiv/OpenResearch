@@ -150,7 +150,7 @@ impl Command for RemoveFoundProvider {
         let key = format!("opencode:{id}");
         tokio::task::spawn_blocking(move || {
             crate::opencode::delete_found_provider(&id)?;
-            crate::profiles::forget(&key)
+            crate::kit::profiles::forget(&key)
         })
         .await
         .map_err(|e| anyhow!("Provider removal failed: {e}"))?

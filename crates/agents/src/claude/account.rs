@@ -17,8 +17,10 @@ use super::spec::{
 };
 use crate::detect::AuthProbe;
 use crate::detect::{nonempty_str, read_json, HarnessAuthState, HarnessInfo, ModelInfo};
+use crate::kit::usage::{
+    remaining_percent, PlanExtraUsage, PlanWindow, Read, Snapshot, Unanswered,
+};
 use crate::native_store::{self, NativeStore};
-use crate::usage::{remaining_percent, PlanExtraUsage, PlanWindow, Read, Snapshot, Unanswered};
 
 pub(super) fn populate_account(
     info: &mut HarnessInfo,
@@ -324,7 +326,7 @@ fn parse_claude_model_list(result: &Value, ultracode: bool) -> Vec<ModelInfo> {
         .iter()
         .filter_map(|m| {
             let value = m.get("value").and_then(Value::as_str)?;
-            if !crate::selection::concrete_model(value) {
+            if !crate::kit::selection::concrete_model(value) {
                 return None;
             }
             let mut efforts: Vec<&str> = m
@@ -401,7 +403,7 @@ pub(super) fn sign_in_sources(
             super::spec::CLAUDE_CREDENTIAL_VARS.map(String::from).into(),
         ),
         Some(id) => {
-            let home = crate::profiles::home(id, "claude-code")?;
+            let home = super::process::home::profile_home(id)?;
             (
                 vec![home.join(".credentials.json"), home.join(".claude.json")],
                 Vec::new(),
@@ -411,13 +413,13 @@ pub(super) fn sign_in_sources(
 }
 
 pub(super) fn profile_snapshot(info: &mut HarnessInfo, profile: &str, pending: bool) {
-    crate::profiles::await_catalog(info, pending);
+    crate::kit::profiles::await_catalog(info, pending);
     if info.auth_state != HarnessAuthState::Unknown {
         return;
     }
-    match crate::profiles::home(profile, "claude-code") {
+    match super::process::home::profile_home(profile) {
         Ok(home) => apply_local_identity(info, home.join(".claude.json"), Some(&home)),
-        Err(error) if crate::profiles::invalid_home(&error) => {
+        Err(error) if crate::kit::profiles::invalid_home(&error) => {
             info.catalog_pending = false;
             info.needs_config_repair = true;
             info.agent_note = Some(error.to_string());
@@ -444,9 +446,9 @@ fn apply_local_identity(info: &mut HarnessInfo, config_file: PathBuf, home: Opti
 pub async fn detect_profile(
     base: &HarnessInfo,
     home: &Path,
-    identity: crate::profiles::ProfileIdentity,
+    identity: crate::kit::profiles::ProfileIdentity,
 ) -> HarnessInfo {
-    let mut info = crate::profiles::profile_base(base, identity);
+    let mut info = crate::kit::profiles::profile_base(base, identity);
     if !info.installed || info.install_broken {
         return info;
     }
@@ -485,7 +487,11 @@ pub async fn detect_profile(
         );
         apply_claude_models(&mut info, home, catalog.as_ref(), ultracode, false);
         let configured = info.configured_model.take();
-        crate::selection::resolve_model(&mut info, configured.as_deref());
+        crate::kit::selection::resolve_model(
+            &super::spec::SPEC.caps,
+            &mut info,
+            configured.as_deref(),
+        );
     } else if info.auth_state == HarnessAuthState::Unknown && !probe.token {
         apply_local_identity(&mut info, home.join(".claude.json"), Some(home));
     }
@@ -635,10 +641,10 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
         crate::detect::record_selected(
             &mut info,
             true,
-            "claude-code",
+            &crate::claude::spec::COPY,
             find_claude,
             crate::detect::select_working(
-                "claude-code",
+                &crate::claude::spec::COPY,
                 claude_candidates(),
                 Some(MIN_CLAUDE_VERSION),
             ),
@@ -647,14 +653,14 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
     } else {
         let sequence = next_auth_sequence();
         let (selected, probes) = crate::detect::select_and_speculate(
-            "claude-code",
+            &crate::claude::spec::COPY,
             claude_candidates(),
             Some(MIN_CLAUDE_VERSION),
             |bin| claude_spec_probes(bin, sequence),
         )
         .await;
         if let Some((bin, probe)) = selected {
-            info.record_bin(&bin, probe);
+            info.record_bin(&crate::claude::spec::COPY, &bin, probe);
         }
         spec_probes = probes;
     }

@@ -745,7 +745,7 @@ impl Ctx<'_> {
 }
 
 pub(super) async fn run_turn(ctx: &mut Ctx<'_>) -> Result<()> {
-    let _in_use = crate::kit::copies::OPENCODE_IN_USE.read().await;
+    let _in_use = crate::opencode::process::IN_USE.read().await;
     host().release_resume(&ctx.session_id).await;
     if let Some(resume) = ctx.resume.take() {
         return resume_turn(ctx, resume).await;

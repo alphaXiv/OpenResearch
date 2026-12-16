@@ -13,6 +13,8 @@ use crate::opencode::spec::{agent_log_path, not_found, opencode_candidates};
 use remote::keep::{self, KeptHandle};
 use system::error::{anyhow, Result};
 
+pub static IN_USE: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+
 #[derive(Debug)]
 pub struct VersionCheckTimedOut;
 
@@ -81,7 +83,7 @@ impl ProbeEnvironment {
 
 pub async fn resolve_binary() -> Result<ResolvedBinary> {
     let user = user_binary().await;
-    let Some((path, version)) = crate::kit::copies::installed("opencode") else {
+    let Some((path, version)) = crate::kit::copies::installed(&crate::opencode::spec::COPY) else {
         return user;
     };
     let current = user.as_ref().is_ok_and(|binary| {

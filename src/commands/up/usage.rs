@@ -134,7 +134,7 @@ async fn readers(state: &AppState) -> Vec<Reader> {
     entries
         .filter_map(|entry| {
             entry["off"] = json!(agents::model_routes::turned_off(entry, &hidden));
-            Reader::from_entry(entry)
+            agents::usage::reader(entry)
         })
         .collect()
 }

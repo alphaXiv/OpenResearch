@@ -148,27 +148,31 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
         crate::detect::record_selected(
             &mut info,
             true,
-            "cursor",
+            &crate::cursor::spec::COPY,
             find_cursor,
-            crate::detect::select_working("cursor", cursor_candidates(), None),
+            crate::detect::select_working(&crate::cursor::spec::COPY, cursor_candidates(), None),
         )
         .await;
     } else {
         let mut candidates: Option<Vec<PathBuf>> = None;
-        let shim_pick = if crate::kit::copies::installed("cursor").is_some() {
+        let shim_pick = if crate::kit::copies::installed(&crate::cursor::spec::COPY).is_some() {
             None
         } else {
             crate::detect::remembered_bin("cursor")
                 .and_then(|b| bundled_launch(&b).map(|l| (b, l)))
                 .or_else(|| {
                     let discovered = cursor_candidates();
-                    let pick = crate::detect::selected_bin("cursor", discovered.clone())
-                        .and_then(|b| bundled_launch(&b).map(|l| (b, l)))
-                        .or_else(|| {
-                            discovered
-                                .iter()
-                                .find_map(|c| bundled_launch(c).map(|l| (c.clone(), l)))
-                        });
+                    let pick = crate::detect::selected_bin(
+                        "cursor",
+                        Some(&crate::cursor::spec::COPY),
+                        discovered.clone(),
+                    )
+                    .and_then(|b| bundled_launch(&b).map(|l| (b, l)))
+                    .or_else(|| {
+                        discovered
+                            .iter()
+                            .find_map(|c| bundled_launch(c).map(|l| (c.clone(), l)))
+                    });
                     candidates = Some(discovered);
                     pick
                 })
@@ -184,7 +188,7 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
             }
             None => {
                 crate::detect::select_and_speculate(
-                    "cursor",
+                    &crate::cursor::spec::COPY,
                     candidates.unwrap_or_else(cursor_candidates),
                     None,
                     cursor_spec_probes,
@@ -193,7 +197,7 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
             }
         };
         if let Some((bin, probe)) = selected {
-            info.record_bin(&bin, probe);
+            info.record_bin(&crate::cursor::spec::COPY, &bin, probe);
         }
         spec = probes;
     }

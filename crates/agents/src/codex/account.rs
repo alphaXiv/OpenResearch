@@ -13,11 +13,11 @@ use super::spec::{
 use crate::detect::{
     jwt_payload, nonempty_str, parse_version, read_json, title_case, HarnessInfo, ModelInfo,
 };
-use crate::native_store::{self, NativeStore};
-use crate::options::OptionChoice;
-use crate::usage::{
+use crate::kit::usage::{
     remaining_percent, PlanCredits, PlanResets, PlanWindow, Read, ResetCredit, Snapshot, Unanswered,
 };
+use crate::native_store::{self, NativeStore};
+use crate::options::OptionChoice;
 use system::error::{anyhow, Result};
 
 pub(super) async fn codex_model_list(bin: &Path, home: Option<&Path>) -> Option<Value> {
@@ -31,7 +31,7 @@ pub(super) async fn codex_model_list(bin: &Path, home: Option<&Path>) -> Option<
 pub async fn codex_luna(profile: Option<&str>) -> Result<Option<(String, String)>> {
     let bin = find_codex().ok_or_else(|| anyhow!("Codex is not installed"))?;
     let home = profile
-        .map(|id| crate::profiles::prepare(id, "codex"))
+        .map(super::process::home::prepare_profile)
         .transpose()?;
     let catalog = codex_model_list(&bin, home.as_deref())
         .await
@@ -39,7 +39,7 @@ pub async fn codex_luna(profile: Option<&str>) -> Result<Option<(String, String)
     let mut lunas: Vec<_> = parse_model_list(&catalog, None)
         .into_iter()
         .filter(|model| {
-            crate::model_routes::canonical(&model.id)
+            crate::kit::model_names::canonical(&model.id)
                 .split('-')
                 .any(|part| part == "luna")
         })
@@ -471,7 +471,7 @@ pub(super) fn sign_in_sources(
     profile: Option<&str>,
 ) -> system::error::Result<(Vec<PathBuf>, Vec<String>)> {
     let home = profile
-        .map(|id| crate::profiles::home(id, "codex"))
+        .map(super::process::home::profile_home)
         .transpose()?
         .unwrap_or_else(|| native_store::codex_home(NativeStore::Legacy));
     let config = home.join("config.toml");
@@ -481,16 +481,16 @@ pub(super) fn sign_in_sources(
 }
 
 pub(super) fn profile_snapshot(info: &mut HarnessInfo, profile: &str, pending: bool) {
-    match crate::profiles::home(profile, "codex") {
+    match super::process::home::profile_home(profile) {
         Ok(home) => {
             read_profile_auth(&home, info);
             info.catalog_pending = info.auth_state != crate::detect::HarnessAuthState::NeedsLogin;
         }
-        Err(error) if crate::profiles::invalid_home(&error) => {
+        Err(error) if crate::kit::profiles::invalid_home(&error) => {
             info.needs_config_repair = true;
             info.agent_note = Some(error.to_string());
         }
-        Err(_) => crate::profiles::await_catalog(info, pending),
+        Err(_) => crate::kit::profiles::await_catalog(info, pending),
     }
 }
 
@@ -545,9 +545,9 @@ pub(super) fn apply_codex_catalog(
 pub async fn detect_profile(
     base: &HarnessInfo,
     home: &Path,
-    identity: crate::profiles::ProfileIdentity,
+    identity: crate::kit::profiles::ProfileIdentity,
 ) -> HarnessInfo {
-    let mut info = crate::profiles::profile_base(base, identity);
+    let mut info = crate::kit::profiles::profile_base(base, identity);
     if !info.installed || info.install_broken {
         return info;
     }
@@ -563,7 +563,7 @@ pub async fn detect_profile(
     let raw = std::fs::read_to_string(home.join("config.toml")).ok();
     apply_codex_catalog(&mut info, raw.as_deref(), catalog.as_ref(), true, false);
     let configured = info.configured_model.take();
-    crate::selection::resolve_model(&mut info, configured.as_deref());
+    crate::kit::selection::resolve_model(&SPEC.caps, &mut info, configured.as_deref());
     info
 }
 
@@ -578,7 +578,7 @@ pub(super) fn codex_plan_label(plan: &str) -> String {
 
 pub(super) fn has_chatgpt_oauth(native_store: NativeStore, profile: Option<&str>) -> bool {
     let home = match profile {
-        Some(id) => match crate::profiles::home(id, "codex") {
+        Some(id) => match super::process::home::profile_home(id) {
             Ok(home) => home,
             Err(_) => return false,
         },
@@ -641,14 +641,14 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
         crate::detect::record_selected(
             &mut info,
             true,
-            "codex",
+            &crate::codex::spec::COPY,
             find_codex,
-            crate::detect::select_working("codex", codex_candidates(), None),
+            crate::detect::select_working(&crate::codex::spec::COPY, codex_candidates(), None),
         )
         .await;
     } else {
         let (selected, probed) = crate::detect::select_and_speculate(
-            "codex",
+            &crate::codex::spec::COPY,
             codex_candidates(),
             None,
             move |bin| async move {
@@ -661,7 +661,7 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
         )
         .await;
         if let Some((bin, probe)) = selected {
-            info.record_bin(&bin, probe);
+            info.record_bin(&crate::codex::spec::COPY, &bin, probe);
         }
         catalog = probed.flatten();
     }

@@ -21,10 +21,10 @@ use crate::kit::{
 pub use account::signin;
 pub use process::{
     free_port, host, prepare_database, resolve_binary, resolve_binary_at, user_binary, AgentHost,
-    AgentStatus, ResolvedBinary,
+    AgentStatus, ResolvedBinary, IN_USE,
 };
 use spec::SPEC;
-pub use spec::{delete_found_provider, FoundProviderGone};
+pub use spec::{delete_found_provider, FoundProviderGone, COPY};
 use system::error::Result;
 pub use turn::to_wire_part;
 

@@ -1006,8 +1006,8 @@ async fn spawn_client(
         cmd.env("CLAUDE_CODE_PROMPT_CACHE_TTL", ttl);
     }
     if let Some(profile) = spec.config.profile.as_deref() {
-        crate::profiles::home(profile, "claude-code")?;
-        cmd.envs(crate::profiles::login_env(profile)?);
+        super::home::profile_home(profile)?;
+        cmd.envs(super::home::profile_login_env(profile)?);
     } else {
         let native_store = spec.config.native_store;
         let config_home =
@@ -1527,7 +1527,7 @@ impl ClaudeHost {
         }
         let profile = spec.config.profile.is_some();
         if let Some(id) = spec.config.profile.as_deref() {
-            crate::profiles::prepare(id, "claude-code")
+            super::home::prepare_profile(id)
                 .map_err(|e| SetupFailure::tag("claude_setup_profile", e))?;
         }
         let mut auth = self.auth_snapshot();

@@ -17,7 +17,7 @@ use crate::kit::{
     Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnFailure, TurnOutcome,
     TurnResult,
 };
-pub use spec::{approvals_path, stop_error_path};
+pub use spec::{approvals_path, stop_error_path, COPY};
 use spec::{log_path, SPEC};
 use system::error::{anyhow, Result};
 use turn::{compact, permission_choice, run_turn, Turn, DIALECT};

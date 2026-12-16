@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
+use std::ffi::OsString;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -11,10 +12,9 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::{
-    Adoption, CompactOutcome, HarnessAuthState, HarnessInfo, HarnessOptions, OneShot, OneShotReply,
-    PermissionMode, ResumeAction, TurnResult,
-};
+use crate::detect::{HarnessAuthState, HarnessInfo};
+use crate::kit::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
+use crate::options::{HarnessOptions, PermissionMode};
 use remote::keep::KeptHandle;
 use system::error::{Error, Result};
 
@@ -530,6 +530,8 @@ pub struct AgentCaps {
     pub service_tiers: bool,
     pub plan_reset: bool,
     pub spells_variants: bool,
+    pub context_suffix: bool,
+    pub flagship: Option<crate::kit::selection::Family>,
 }
 
 #[derive(Debug, Clone)]
@@ -663,7 +665,7 @@ pub struct DetectInput {
 #[derive(Debug, Clone, Default)]
 pub struct NativeOptions {
     pub model: Option<String>,
-    pub models: Vec<super::ModelInfo>,
+    pub models: Vec<crate::detect::ModelInfo>,
 }
 
 pub enum NativeConfiguration<'a> {
@@ -1000,27 +1002,35 @@ pub trait Agent: Send + Sync {
 
     async fn read_plan(
         &self,
-        _account: &crate::usage::Reader,
+        _account: &crate::kit::usage::Reader,
         _home: Option<PathBuf>,
-    ) -> crate::usage::Read {
-        crate::usage::Read::Unsupported
+    ) -> crate::kit::usage::Read {
+        crate::kit::usage::Read::Unsupported
     }
 
     fn sign_in_sources(&self, _profile: Option<&str>) -> Result<(Vec<PathBuf>, Vec<String>)> {
         Ok(Default::default())
     }
 
+    fn prepare_profile_home(&self, _root: &Path) -> Result<()> {
+        Ok(())
+    }
+
+    fn profile_login_env(&self, _profile: &str) -> Result<Vec<(&'static str, OsString)>> {
+        Ok(Vec::new())
+    }
+
     fn profile_snapshot(&self, info: &mut HarnessInfo, _profile: &str, pending: bool) {
-        crate::profiles::await_catalog(info, pending);
+        crate::kit::profiles::await_catalog(info, pending);
     }
 
     async fn detect_profile(
         &self,
         base: &HarnessInfo,
         _home: &Path,
-        identity: crate::profiles::ProfileIdentity,
+        identity: crate::kit::profiles::ProfileIdentity,
     ) -> HarnessInfo {
-        crate::profiles::profile_base(base, identity)
+        crate::kit::profiles::profile_base(base, identity)
     }
 }
 
