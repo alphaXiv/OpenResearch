@@ -553,6 +553,19 @@ pub struct AgentSpec {
     pub wait_limit_secs: Option<u64>,
 }
 
+impl AgentSpec {
+    pub fn owns_profile(&self, id: &str) -> bool {
+        let Some((prefix, suffix)) = id.split_once('-') else {
+            return false;
+        };
+        self.profile_prefix == Some(prefix)
+            && suffix.len() == 10
+            && suffix
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+    }
+}
+
 pub type CliCommand = (&'static str, &'static [&'static str]);
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -567,6 +580,7 @@ pub struct AgentCaps {
     pub fresh_branches: bool,
     pub service_tiers: bool,
     pub plan_reset: bool,
+    pub native_permissions: bool,
     pub spells_variants: bool,
     pub context_suffix: bool,
     pub flagship: Option<crate::kit::selection::Family>,

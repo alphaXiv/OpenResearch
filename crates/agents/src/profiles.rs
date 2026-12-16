@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -5,12 +6,30 @@ use serde_json::Value;
 
 use crate::detect::{HarnessAuthState, HarnessInfo};
 use crate::kit::profiles::{
-    await_catalog, forget, invalid_home, label, labels, profile_base, read, removed, save,
-    validate_name, Profile, ProfileIdentity, WRITE_LOCK,
+    await_catalog, forget, invalid_home, label, labels, profile_base, removed, save, validate_name,
+    Profile, ProfileIdentity, WRITE_LOCK,
 };
-pub use crate::kit::profiles::{harness_of, present, validate_icon, Edit, Icon};
-use crate::roster::{builtin, get};
+pub use crate::kit::profiles::{present, validate_icon, Edit, Icon};
+use crate::roster::{builtin, builtin_agents, get};
 use system::error::{anyhow, bail, Context, Result};
+
+pub fn harness_of(id: &str) -> Option<&'static str> {
+    builtin_agents()
+        .into_iter()
+        .map(crate::api::Agent::spec)
+        .find(|spec| spec.owns_profile(id))
+        .map(|spec| &*spec.id)
+}
+
+fn read() -> Result<BTreeMap<String, Profile>> {
+    let profiles = crate::kit::profiles::read()?;
+    for (id, profile) in &profiles {
+        if harness_of(id) != Some(profile.harness.as_str()) {
+            bail!("Agent profile has an incorrect id: {id}");
+        }
+    }
+    Ok(profiles)
+}
 
 fn validate_logo(logo: &str) -> Result<()> {
     let valid = logo.len() <= 40

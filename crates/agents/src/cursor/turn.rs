@@ -54,6 +54,7 @@ fn first_turn_prompt(text: &str) -> String {
 
 pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
     let mut ctx = Turn {
+        spec: &super::spec::SPEC,
         input,
         sink,
         steering: None,

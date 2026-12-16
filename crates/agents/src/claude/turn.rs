@@ -457,6 +457,7 @@ fn abandon_fork(ctx: &mut Turn<'_>, spec: &SpawnSpec, log: &Path) -> system::err
 pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
     let steering = sink.take_steering();
     let mut ctx = Turn {
+        spec: &SPEC,
         input,
         sink,
         steering,

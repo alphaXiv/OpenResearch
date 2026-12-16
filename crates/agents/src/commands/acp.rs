@@ -183,12 +183,14 @@ impl Command for TestAcpHarness {
         input: AcpHarnessInput,
     ) -> std::result::Result<crate::acp::TestResult, ApiError> {
         let definition = input.definition(format!("acp:{}", uuid::Uuid::new_v4()));
-        let mut result = crate::acp::test_connection(&definition)
+        let mut result = crate::acp::test_connection(&definition, crate::managed::product)
             .await
             .map_err(bad_request)?;
         result.harness_id = crate::acp::registered_definitions()
             .into_iter()
-            .find(|registered| crate::acp::same_launch(registered, &definition))
+            .find(|registered| {
+                crate::acp::same_launch(registered, &definition, crate::managed::product)
+            })
             .map(|registered| registered.id);
         Ok(result)
     }

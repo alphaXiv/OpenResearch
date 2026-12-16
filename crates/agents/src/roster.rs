@@ -201,8 +201,6 @@ pub fn permission_id_for_mode(harness_id: &str, mode: PermissionMode) -> Option<
 
 pub fn install(hooks: &'static dyn hooks::Hooks) {
     hooks::install_hooks(hooks);
-    acp::spec::install_copies(crate::managed::product);
-    crate::kit::profiles::install_owners(builtin_agents().map(api::Agent::spec));
 }
 
 pub fn registry() -> Vec<Box<dyn api::Agent>> {
@@ -217,11 +215,9 @@ fn registry_with_acp(definitions: Vec<crate::acp::Definition>) -> Vec<Box<dyn ap
         Box::new(cursor::Cursor),
         Box::new(antigravity::Antigravity),
     ];
-    harnesses.extend(
-        definitions
-            .into_iter()
-            .map(|definition| Box::new(acp::Acp::new(definition)) as Box<dyn api::Agent>),
-    );
+    harnesses.extend(definitions.into_iter().map(|definition| {
+        Box::new(acp::Acp::new(definition, crate::managed::product)) as Box<dyn api::Agent>
+    }));
     harnesses
 }
 
@@ -315,9 +311,9 @@ pub fn get(id: &str) -> Option<Box<dyn api::Agent>> {
 
 pub fn resolve(id: &str, launch: Option<crate::acp::Definition>) -> Option<Box<dyn api::Agent>> {
     match launch {
-        Some(launch) => {
-            (launch.id == id).then(|| Box::new(acp::Acp::new(launch)) as Box<dyn api::Agent>)
-        }
+        Some(launch) => (launch.id == id).then(|| {
+            Box::new(acp::Acp::new(launch, crate::managed::product)) as Box<dyn api::Agent>
+        }),
         None if id.starts_with("acp:") => None,
         None => get(id),
     }
@@ -382,7 +378,7 @@ pub async fn detect_harnesses() -> Vec<HarnessInfo> {
 }
 
 fn catalog_harnesses() -> impl Iterator<Item = Box<dyn api::Agent>> {
-    registry_with_acp(crate::acp::catalog_definitions()).into_iter()
+    registry_with_acp(crate::acp::catalog_definitions(crate::managed::product)).into_iter()
 }
 
 pub fn catalog_harness_ids() -> Vec<String> {

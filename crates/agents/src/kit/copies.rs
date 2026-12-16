@@ -10,6 +10,8 @@ pub struct ManagedCopy {
     pub major: Option<u64>,
 }
 
+pub type Copies = fn(&str) -> Option<&'static ManagedCopy>;
+
 pub static NODE: ManagedCopy = ManagedCopy {
     key: "node",
     source: "nodejs.org",

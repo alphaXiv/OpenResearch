@@ -4,13 +4,15 @@ use std::time::Duration;
 use serde::Serialize;
 
 use crate::api::{
-    ContextUsage, DeliveryState, FlushDue, SteerMessage, Steering, TurnInput, TurnSink, WirePart,
+    AgentSpec, ContextUsage, DeliveryState, FlushDue, SteerMessage, Steering, TurnInput, TurnSink,
+    WirePart,
 };
 use crate::options::PermissionMode;
 use remote::keep::KeptHandle;
 use system::error::Result;
 
 pub struct Turn<'a, H = ()> {
+    pub spec: &'a AgentSpec,
     pub input: TurnInput,
     pub sink: &'a mut dyn TurnSink,
     pub steering: Option<Steering>,

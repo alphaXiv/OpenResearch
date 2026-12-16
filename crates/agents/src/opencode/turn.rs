@@ -650,6 +650,7 @@ impl Turn<'_> {
 pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
     let steering = sink.take_steering();
     let mut ctx = Turn {
+        spec: &super::spec::SPEC,
         input,
         sink,
         steering,

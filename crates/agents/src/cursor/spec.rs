@@ -37,6 +37,7 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         requires_model: false,
         service_tiers: false,
         plan_reset: false,
+        native_permissions: false,
         spells_variants: true,
         context_suffix: false,
         flagship: None,

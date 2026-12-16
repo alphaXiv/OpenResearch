@@ -30,6 +30,7 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         fresh_branches: false,
         service_tiers: false,
         plan_reset: false,
+        native_permissions: true,
         spells_variants: true,
         context_suffix: false,
         flagship: None,
@@ -130,4 +131,8 @@ fn options() -> HarnessOptions {
         "bypass",
         PlanActivation::Command,
     )
+}
+
+pub(super) fn copies(key: &str) -> Option<&'static ManagedCopy> {
+    (key == COPY.key).then_some(&COPY)
 }

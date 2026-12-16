@@ -23,7 +23,7 @@ pub(in crate::acp) async fn answer(
 }
 
 pub(super) fn approve_permissions(ctx: &mut Turn<'_>, client: &Client) -> Result<Vec<String>> {
-    if ctx.harness.is_some() || !client.awaiting_permission() {
+    if ctx.spec.caps.native_permissions || !client.awaiting_permission() {
         return Ok(Vec::new());
     }
     if ctx.events.permission_id()?.as_deref() != Some("auto-approve") {

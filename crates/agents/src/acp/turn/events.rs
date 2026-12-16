@@ -156,12 +156,12 @@ fn render_tool(ctx: &mut Turn<'_>, id: &str, tool: &Value, terminals: &HashMap<S
         _ => "running",
     };
     let raw_input = tool.get("rawInput");
-    let dialect = ctx.harness;
-    let native = dialect.zip(tool["name"].as_str());
+    let dialect = ctx.harness.dialect;
+    let native = dialect.native_tools.as_ref().zip(tool["name"].as_str());
     let (name, input) = match (tool["title"].as_str(), native) {
         (Some("subagent" | "task" | "Agent" | "Task"), _) => ("task".into(), raw_input.cloned()),
         (Some("SubagentHandback"), _) => ("SubagentHandback".into(), raw_input.cloned()),
-        (_, Some((dialect, native))) => (dialect.tool)(native, raw_input),
+        (_, Some((tools, native))) => (tools.tool)(native, raw_input),
         _ => (
             match tool["kind"].as_str() {
                 Some("execute") => "bash",
@@ -174,8 +174,8 @@ fn render_tool(ctx: &mut Turn<'_>, id: &str, tool: &Value, terminals: &HashMap<S
     };
     let part_id = format!("acp-tool-{id}");
     let questions = match native {
-        Some((dialect, native)) => {
-            match (dialect.questions)(ctx, native, id, &part_id, input.as_ref()) {
+        Some((tools, native)) => {
+            match (tools.questions)(ctx, native, id, &part_id, input.as_ref()) {
                 Some(questions) => questions,
                 None => return,
             }
@@ -189,10 +189,7 @@ fn render_tool(ctx: &mut Turn<'_>, id: &str, tool: &Value, terminals: &HashMap<S
             .filter(|title| native.is_none_or(|(_, native)| !title.contains(native)))
             .map(str::to_owned);
         state.input = input;
-        state.output = match (tool_output(tool, terminals), dialect) {
-            (Some(output), Some(dialect)) => Some((dialect.tool_output)(&output)),
-            (output, _) => output,
-        };
+        state.output = tool_output(tool, terminals).map(|output| (dialect.tool_output)(&output));
     }
     ctx.sink.upsert(part);
     for question in questions {

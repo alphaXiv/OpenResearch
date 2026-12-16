@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -21,33 +21,6 @@ pub(crate) struct Profile {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) icon: Option<Value>,
     pub(crate) created_at: i64,
-}
-
-static OWNERS: OnceLock<Vec<(&'static str, &'static str)>> = OnceLock::new();
-
-pub(crate) fn install_owners(specs: impl IntoIterator<Item = &'static AgentSpec>) {
-    OWNERS.get_or_init(|| {
-        specs
-            .into_iter()
-            .filter_map(|spec| Some((spec.profile_prefix?, &*spec.id)))
-            .collect()
-    });
-}
-
-pub fn harness_of(id: &str) -> Option<&'static str> {
-    let (prefix, suffix) = id.split_once('-')?;
-    if suffix.len() != 10
-        || !suffix
-            .bytes()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-    {
-        return None;
-    }
-    OWNERS
-        .get()
-        .expect("orx installs the agent profile prefixes before it starts")
-        .iter()
-        .find_map(|(owned, harness)| (*owned == prefix).then_some(*harness))
 }
 
 pub fn validate_icon(icon: &Value) -> Result<()> {
@@ -288,10 +261,7 @@ pub(crate) fn read() -> Result<BTreeMap<String, Profile>> {
                 .with_context(|| format!("Could not read agent accounts in {}", path.display()))
         }
     };
-    for (id, profile) in &profiles {
-        if harness_of(id) != Some(profile.harness.as_str()) {
-            bail!("Agent profile has an incorrect id: {id}");
-        }
+    for profile in profiles.values() {
         validate_identity(&profile.name, profile.icon.as_ref())?;
     }
     Ok(profiles)
@@ -402,7 +372,7 @@ pub(crate) fn removed(name: &str) -> system::error::Error {
 
 pub fn home(id: &str, spec: &AgentSpec) -> Result<PathBuf> {
     let harness = &*spec.id;
-    if harness_of(id) != Some(harness) {
+    if !spec.owns_profile(id) {
         return Err(removed(&spec.name));
     }
     if read()?

@@ -12,11 +12,12 @@ use serde_json::{json, Value};
 
 use crate::acp::process::host::{host, Client, Event, Stop};
 use crate::acp::spec::{Definition, SESSION_SKILLS_DIR};
-use crate::api::SteerMessage;
 use crate::api::{
     next_steer, DeliveryState, NativeConfiguration, NativeUsage, OrxTools, SessionEvents,
     SessionRef, TurnInput, TurnSink, WirePart,
 };
+use crate::api::{AgentSpec, SteerMessage};
+use crate::kit::copies::Copies;
 use crate::kit::{TurnFailure, TurnOutcome, TurnResult};
 use system::error::{anyhow, Result};
 
@@ -28,11 +29,12 @@ mod usage;
 pub(super) use cards::answer;
 use cards::approve_permissions;
 use events::{apply_event, ToolUpdates};
-pub use state::{Dialect, Turn};
+pub use state::{Dialect, Driver, NativeTools, Turn, PLAIN};
 use usage::prompt_token_usage;
 
 pub(super) async fn configure(
     launch: &Definition,
+    copies: Copies,
     session: &SessionRef,
     tools: OrxTools,
     option_id: &str,
@@ -56,7 +58,9 @@ pub(super) async fn configure(
                 .as_deref()
                 .ok_or_else(|| anyhow!("Start the conversation before changing agent options"))?;
             let (cwd, _) = events.playbook(Some(SESSION_SKILLS_DIR)).await?;
-            let client = host().get(session_id, launch, &cwd, events, None).await?;
+            let client = host()
+                .get(session_id, launch, &cwd, events, None, copies)
+                .await?;
             match client
                 .restore(native_id, &cwd, orx_mcp_servers(&tools)?)
                 .await
@@ -118,15 +122,21 @@ pub fn orx_mcp_servers(tools: &OrxTools) -> system::error::Result<Vec<McpServer>
 pub(super) async fn run(
     input: TurnInput,
     sink: &mut dyn TurnSink,
+    spec: &AgentSpec,
     definition: &Definition,
+    copies: Copies,
 ) -> TurnResult {
     let session_id = input.session_id.clone();
     let steering = sink.take_steering();
     let mut turn = Turn {
+        spec,
         input,
         sink,
         steering,
-        harness: None,
+        harness: Driver {
+            dialect: &PLAIN,
+            copies,
+        },
     };
     match run_turn(&mut turn, definition).await {
         Ok(()) => Ok(TurnOutcome::Completed),
@@ -217,12 +227,26 @@ pub async fn open_session(
     ctx.sink.resolve_stale_prompts()?;
     let host = host();
     let mut client = host
-        .get(&ctx.session_id, definition, cwd, &ctx.events, log)
+        .get(
+            &ctx.session_id,
+            definition,
+            cwd,
+            &ctx.events,
+            log,
+            ctx.harness.copies,
+        )
         .await?;
     if client.native_id().is_some() && client.native_id() != ctx.native_session_id {
         host.stop(&ctx.session_id).await;
         client = host
-            .get(&ctx.session_id, definition, cwd, &ctx.events, log)
+            .get(
+                &ctx.session_id,
+                definition,
+                cwd,
+                &ctx.events,
+                log,
+                ctx.harness.copies,
+            )
             .await?;
     }
     let mut prompt = ctx.text.clone();

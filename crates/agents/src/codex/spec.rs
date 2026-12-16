@@ -39,6 +39,7 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         fresh_branches: false,
         service_tiers: true,
         plan_reset: true,
+        native_permissions: false,
         spells_variants: false,
         context_suffix: false,
         flagship: Some(crate::kit::selection::Family::Sol),
