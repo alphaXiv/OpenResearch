@@ -8,20 +8,31 @@ use futures::{FutureExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::cards::prompts;
-use super::events::{
+mod cards;
+mod events;
+mod review;
+mod usage;
+
+use crate::api::SteerMessage;
+use crate::api::{
+    next_steer, CompactInput, DeliveryState, InterruptOutcome, PromptAnswers, Resume,
+    SessionEvents, TurnInput, TurnSink, WirePart,
+};
+use crate::kit::Turn;
+use crate::kit::{CompactOutcome, TurnFailure, TurnOutcome, TurnResult};
+use crate::native_store::NativeStore;
+use crate::opencode::process::{
+    delete, get, host, post, resolve_binary, steer_inbox_id, AgentEndpoint, AgentStatus, Launch,
+    ResolvedBinary, ResolvedRuntime,
+};
+use crate::options::REASONING_DEFAULT_ID;
+pub(super) use cards::answer;
+use cards::prompts;
+pub use events::to_wire_part;
+use events::{
     error_retry_after_ms, error_text, fold, merge_projection, messages, projected_parts, subscribe,
     Events, Folded,
 };
-use crate::api::{
-    next_steer, CompactInput, DeliveryState, PromptAnswers, Resume, SessionEvents, Steering,
-    TurnInput, TurnSink, WirePart,
-};
-use crate::native_store::{self, NativeStore};
-use crate::opencode::host::{delete, get, host, post, steer_inbox_id, AgentEndpoint, Launch};
-use crate::options::{PermissionMode, REASONING_DEFAULT_ID};
-use crate::CompactOutcome;
-use crate::SteerMessage;
 use remote::keep::KeptHandle;
 use system::error::{anyhow, Result};
 
@@ -63,16 +74,12 @@ fn opencode_agent(plan_mode: bool) -> &'static str {
     }
 }
 
-pub(super) fn opencode_auto_approve(mode: Option<PermissionMode>) -> bool {
-    matches!(mode, Some(PermissionMode::Bypass))
-}
-
 async fn ensure_runtime(
-    ctx: &mut Ctx<'_>,
+    ctx: &mut Turn<'_>,
     store: NativeStore,
-    binary: crate::opencode::host::ResolvedBinary,
+    binary: ResolvedBinary,
     database: PathBuf,
-) -> Result<crate::opencode::host::AgentStatus> {
+) -> Result<AgentStatus> {
     let launch = ctx.launch();
     let session = ctx.session_id.clone();
     let model = ctx.model.clone();
@@ -81,7 +88,7 @@ async fn ensure_runtime(
         &launch,
         &session,
         model.as_deref(),
-        crate::opencode::host::ResolvedRuntime {
+        ResolvedRuntime {
             binary,
             database,
             store,
@@ -116,104 +123,6 @@ async fn ensure_runtime(
     result
 }
 
-async fn start_turn(
-    ctx: &mut Ctx<'_>,
-    store: NativeStore,
-    binary: crate::opencode::host::ResolvedBinary,
-    database: PathBuf,
-) -> Result<()> {
-    ensure_runtime(ctx, store, binary, database).await?;
-    let (endpoint, keeper) = host()
-        .server_for(&ctx.session_id)
-        .await
-        .ok_or_else(|| anyhow!("OpenCode stopped during setup"))?;
-    let mut model = ctx
-        .model
-        .as_deref()
-        .and_then(|id| id.split_once('/'))
-        .map(|(provider, id)| json!({"providerID":provider,"id":id}));
-    if let (Some(model), Some(variant)) = (
-        model.as_mut(),
-        opencode_variant(ctx.reasoning_level.as_deref()),
-    ) {
-        model["variant"] = json!(variant);
-    }
-    let native_id = if let Some(id) = &ctx.native_session_id {
-        get(&endpoint, &format!("/api/session/{id}")).await?;
-        id.clone()
-    } else {
-        let directory = ctx.events.workdir()?;
-        let mut body =
-            json!({"agent":opencode_agent(ctx.plan_mode),"location":{"directory":directory}});
-        if let Some(model) = &model {
-            body["model"] = model.clone();
-        }
-        let session: Value = endpoint
-            .client
-            .post(format!("{}/api/session", endpoint.base_url))
-            .json(&body)
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
-        let id = session
-            .pointer("/data/id")
-            .and_then(Value::as_str)
-            .ok_or_else(|| anyhow!("OpenCode V2 session response has no id"))?
-            .to_owned();
-        ctx.persist_native_session_id(&id)?;
-        id
-    };
-    let path = format!("/api/session/{native_id}");
-    post(
-        &endpoint,
-        &format!("{path}/agent"),
-        &json!({"agent":opencode_agent(ctx.plan_mode)}),
-    )
-    .await?;
-    if let Some(model) = model {
-        post(&endpoint, &format!("{path}/model"), &json!({"model":model})).await?;
-    }
-    let events = subscribe(&endpoint).await?;
-    let checkpoint = Checkpoint {
-        prompt_id: format!("msg_{}", uuid::Uuid::new_v4().simple()),
-        steers: Vec::new(),
-        retry: None,
-    };
-    ctx.sink.persist_delivery(DeliveryState::Unknown)?;
-    // A transport failure can follow durable admission. Never replay this POST.
-    let admission = post(
-        &endpoint,
-        &format!("{path}/prompt"),
-        &json!({"id":checkpoint.prompt_id,"text":ctx.text}),
-    )
-    .await;
-    if admission.is_ok() {
-        ctx.sink.persist_delivery(DeliveryState::Accepted)?;
-    }
-    let mut turn = Turn {
-        endpoint: &endpoint,
-        keeper: &keeper,
-        checkpoint,
-        native_id: &native_id,
-        path: &path,
-        delivered: false,
-        steps: Vec::new(),
-        recorded: HashSet::new(),
-        surfaced: HashSet::new(),
-    };
-    turn.commit(ctx)?;
-    let answered = ctx.sink.prompt_answers();
-    turn.reconcile(ctx).await?;
-    let ended = admission.is_err() && turn.idle().await?;
-    let outcome = turn.follow(ctx, events, answered, ended, admission).await;
-    if outcome.is_err() && !remote::keep::handing_off() {
-        let _ = turn.settle_steers(ctx).await;
-    }
-    outcome
-}
-
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Checkpoint {
@@ -224,7 +133,7 @@ struct Checkpoint {
     retry: Option<Value>,
 }
 
-async fn resume_turn(ctx: &mut Ctx<'_>, resume: Resume) -> Result<()> {
+async fn resume_turn(ctx: &mut Turn<'_>, resume: Resume) -> Result<()> {
     let (endpoint, keeper) = host()
         .server_for(&ctx.session_id)
         .await
@@ -256,7 +165,7 @@ async fn resume_turn(ctx: &mut Ctx<'_>, resume: Resume) -> Result<()> {
         .iter()
         .filter_map(|part| part.prompt.as_ref()?.native_id.clone())
         .collect();
-    let mut turn = Turn {
+    let mut turn = Attempt {
         endpoint: &endpoint,
         keeper: &keeper,
         checkpoint,
@@ -287,7 +196,7 @@ enum Waited {
     Steer(SteerMessage),
 }
 
-struct Turn<'a> {
+struct Attempt<'a> {
     endpoint: &'a AgentEndpoint,
     keeper: &'a KeptHandle,
     checkpoint: Checkpoint,
@@ -299,14 +208,14 @@ struct Turn<'a> {
     surfaced: HashSet<String>,
 }
 
-impl Turn<'_> {
-    fn commit(&self, ctx: &mut Ctx<'_>) -> Result<()> {
+impl Attempt<'_> {
+    fn commit(&self, ctx: &mut Turn<'_>) -> Result<()> {
         ctx.checkpoint(self.keeper, &self.checkpoint)
     }
 
     async fn follow(
         &mut self,
-        ctx: &mut Ctx<'_>,
+        ctx: &mut Turn<'_>,
         mut events: Events,
         mut answered: PromptAnswers,
         mut ended: bool,
@@ -456,7 +365,7 @@ impl Turn<'_> {
         ))
     }
 
-    async fn steer(&mut self, ctx: &mut Ctx<'_>, steer: SteerMessage) -> Result<()> {
+    async fn steer(&mut self, ctx: &mut Turn<'_>, steer: SteerMessage) -> Result<()> {
         if !ctx.sink.steer_pending(&steer.id) {
             return Ok(());
         }
@@ -499,7 +408,7 @@ impl Turn<'_> {
         Ok(())
     }
 
-    async fn settle_steers(&mut self, ctx: &mut Ctx<'_>) -> Result<bool> {
+    async fn settle_steers(&mut self, ctx: &mut Turn<'_>) -> Result<bool> {
         if self.checkpoint.steers.is_empty() {
             return Ok(false);
         }
@@ -596,7 +505,7 @@ impl Turn<'_> {
         Ok(delivered && !self.idle().await?)
     }
 
-    async fn reconcile(&mut self, ctx: &mut Ctx<'_>) -> Result<(Value, bool)> {
+    async fn reconcile(&mut self, ctx: &mut Turn<'_>) -> Result<(Value, bool)> {
         let projection = get(self.endpoint, &self.endpoint.v2_export_path(self.native_id)).await?;
         let exported = messages(&projection)?;
         let mut recorded_steer = false;
@@ -682,7 +591,7 @@ impl Turn<'_> {
             .any(|message| message["id"].as_str() == Some(self.checkpoint.prompt_id.as_str())))
     }
 
-    async fn finished(&mut self, ctx: &mut Ctx<'_>) -> Result<bool> {
+    async fn finished(&mut self, ctx: &mut Turn<'_>) -> Result<bool> {
         if self.delivered {
             return Ok(true);
         }
@@ -712,27 +621,7 @@ impl Turn<'_> {
     }
 }
 
-pub(super) struct Ctx<'a> {
-    pub(super) input: TurnInput,
-    pub(super) sink: &'a mut dyn TurnSink,
-    pub(super) steering: Option<Steering>,
-}
-
-impl std::ops::Deref for Ctx<'_> {
-    type Target = TurnInput;
-
-    fn deref(&self) -> &TurnInput {
-        &self.input
-    }
-}
-
-impl std::ops::DerefMut for Ctx<'_> {
-    fn deref_mut(&mut self) -> &mut TurnInput {
-        &mut self.input
-    }
-}
-
-impl Ctx<'_> {
+impl Turn<'_> {
     fn launch(&self) -> Launch {
         Launch {
             project_id: self.input.project_id.clone(),
@@ -758,8 +647,33 @@ impl Ctx<'_> {
     }
 }
 
-pub(super) async fn run_turn(ctx: &mut Ctx<'_>) -> Result<()> {
-    let _in_use = crate::managed::OPENCODE_IN_USE.read().await;
+pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
+    let steering = sink.take_steering();
+    let mut ctx = Turn {
+        input,
+        sink,
+        steering,
+        harness: (),
+    };
+    run_turn(&mut ctx)
+        .await
+        .map(|()| TurnOutcome::Completed)
+        .map_err(|error| TurnFailure::adapter(error, ctx.sink.delivery()))
+}
+
+pub(super) async fn interrupt(
+    session_id: &str,
+    native_session_id: Option<&str>,
+    steers: &[String],
+) -> InterruptOutcome {
+    match native_session_id {
+        Some(native_id) => host().interrupt(session_id, native_id, steers).await,
+        None => InterruptOutcome::default(),
+    }
+}
+
+async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
+    let _in_use = crate::opencode::process::IN_USE.read().await;
     host().release_resume(&ctx.session_id).await;
     if let Some(resume) = ctx.resume.take() {
         return resume_turn(ctx, resume).await;
@@ -767,7 +681,7 @@ pub(super) async fn run_turn(ctx: &mut Ctx<'_>) -> Result<()> {
     ctx.sink.resolve_stale_prompts()?;
 
     let native_session = match ctx.native_session_id.clone() {
-        Some(id) => tokio::task::spawn_blocking(move || native_store::opencode_session(&id))
+        Some(id) => tokio::task::spawn_blocking(move || super::process::opencode_session(&id))
             .await
             .map_err(|error| anyhow!("OpenCode session lookup failed: {error}"))??,
         None => None,
@@ -783,12 +697,101 @@ pub(super) async fn run_turn(ctx: &mut Ctx<'_>) -> Result<()> {
         ctx.native_session_id = None;
     }
 
-    let binary = crate::opencode::host::resolve_binary().await?;
+    let binary = resolve_binary().await?;
     let database = match native_session {
         Some(session) => session.path,
-        None => native_store::prepare_opencode(store)?,
+        None => super::process::prepare_opencode(store)?,
     };
-    start_turn(ctx, store, binary, database).await
+    ensure_runtime(ctx, store, binary, database).await?;
+    let (endpoint, keeper) = host()
+        .server_for(&ctx.session_id)
+        .await
+        .ok_or_else(|| anyhow!("OpenCode stopped during setup"))?;
+    let mut model = ctx
+        .model
+        .as_deref()
+        .and_then(|id| id.split_once('/'))
+        .map(|(provider, id)| json!({"providerID":provider,"id":id}));
+    if let (Some(model), Some(variant)) = (
+        model.as_mut(),
+        opencode_variant(ctx.reasoning_level.as_deref()),
+    ) {
+        model["variant"] = json!(variant);
+    }
+    let native_id = if let Some(id) = &ctx.native_session_id {
+        get(&endpoint, &format!("/api/session/{id}")).await?;
+        id.clone()
+    } else {
+        let directory = ctx.events.workdir()?;
+        let mut body =
+            json!({"agent":opencode_agent(ctx.plan_mode),"location":{"directory":directory}});
+        if let Some(model) = &model {
+            body["model"] = model.clone();
+        }
+        let session: Value = endpoint
+            .client
+            .post(format!("{}/api/session", endpoint.base_url))
+            .json(&body)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let id = session
+            .pointer("/data/id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| anyhow!("OpenCode V2 session response has no id"))?
+            .to_owned();
+        ctx.persist_native_session_id(&id)?;
+        id
+    };
+    let path = format!("/api/session/{native_id}");
+    post(
+        &endpoint,
+        &format!("{path}/agent"),
+        &json!({"agent":opencode_agent(ctx.plan_mode)}),
+    )
+    .await?;
+    if let Some(model) = model {
+        post(&endpoint, &format!("{path}/model"), &json!({"model":model})).await?;
+    }
+    let events = subscribe(&endpoint).await?;
+    let checkpoint = Checkpoint {
+        prompt_id: format!("msg_{}", uuid::Uuid::new_v4().simple()),
+        steers: Vec::new(),
+        retry: None,
+    };
+    ctx.sink.persist_delivery(DeliveryState::Unknown)?;
+    // A transport failure can follow durable admission. Never replay this POST.
+    let admission = post(
+        &endpoint,
+        &format!("{path}/prompt"),
+        &json!({"id":checkpoint.prompt_id,"text":ctx.text}),
+    )
+    .await;
+    if admission.is_ok() {
+        ctx.sink.persist_delivery(DeliveryState::Accepted)?;
+    }
+    let mut turn = Attempt {
+        endpoint: &endpoint,
+        keeper: &keeper,
+        checkpoint,
+        native_id: &native_id,
+        path: &path,
+        delivered: false,
+        steps: Vec::new(),
+        recorded: HashSet::new(),
+        surfaced: HashSet::new(),
+    };
+    turn.commit(ctx)?;
+    let answered = ctx.sink.prompt_answers();
+    turn.reconcile(ctx).await?;
+    let ended = admission.is_err() && turn.idle().await?;
+    let outcome = turn.follow(ctx, events, answered, ended, admission).await;
+    if outcome.is_err() && !remote::keep::handing_off() {
+        let _ = turn.settle_steers(ctx).await;
+    }
+    outcome
 }
 
 pub(super) async fn compact(

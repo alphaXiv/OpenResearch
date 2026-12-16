@@ -4,14 +4,12 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::config::{
-    bundled_launch, cursor_candidates, cursor_command, cursor_configured_model, find_cursor,
-    find_cursor_working,
-};
+use super::process::cursor_command;
+use super::spec::{bundled_launch, cursor_candidates, cursor_configured_model, find_cursor};
 use crate::detect::{api_key, nonempty_str, read_json, HarnessAuthState, HarnessInfo, ModelInfo};
-use crate::native_store::{self, NativeStore};
+use crate::kit::prepare_env;
+use crate::native_store::NativeStore;
 use crate::options::REASONING_DEFAULT_ID;
-use crate::prepare_env;
 use system::error::Result;
 
 const CURSOR_REINSTALL: &str = "Reinstall it from cursor.com/install";
@@ -40,35 +38,6 @@ async fn account_details(bin: &Path) -> Option<Value> {
     cursor_command_json(bin, &["about", "--format", "json"])
         .await
         .ok()
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CursorStatusError {
-    Timeout,
-    Process,
-    UnsuccessfulExit,
-    InvalidJson,
-    MissingVerdict,
-}
-
-impl CursorStatusError {
-    pub const ALL: [Self; 5] = [
-        Self::Timeout,
-        Self::Process,
-        Self::UnsuccessfulExit,
-        Self::InvalidJson,
-        Self::MissingVerdict,
-    ];
-
-    pub fn excerpt(self) -> &'static str {
-        match self {
-            Self::Timeout => "Cursor status probe timed out",
-            Self::Process => "Cursor status process could not run",
-            Self::UnsuccessfulExit => "Cursor status exited without a usable response",
-            Self::InvalidJson => "Cursor status did not return JSON",
-            Self::MissingVerdict => "Cursor status response had no login verdict",
-        }
-    }
 }
 
 async fn cursor_command_json(bin: &Path, args: &[&str]) -> Result<Value, CursorStatusError> {
@@ -177,27 +146,34 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
         crate::detect::record_selected(
             &mut info,
             true,
-            "cursor",
+            &crate::cursor::spec::COPY,
             find_cursor,
-            find_cursor_working(),
+            async {
+                crate::detect::select_working(&crate::cursor::spec::COPY, cursor_candidates(), None)
+                    .await
+            },
         )
         .await;
     } else {
         let mut candidates: Option<Vec<PathBuf>> = None;
-        let shim_pick = if crate::managed::installed("cursor").is_some() {
+        let shim_pick = if crate::kit::copies::installed(&crate::cursor::spec::COPY).is_some() {
             None
         } else {
             crate::detect::remembered_bin("cursor")
                 .and_then(|b| bundled_launch(&b).map(|l| (b, l)))
                 .or_else(|| {
                     let discovered = cursor_candidates();
-                    let pick = crate::detect::selected_bin("cursor", discovered.clone())
-                        .and_then(|b| bundled_launch(&b).map(|l| (b, l)))
-                        .or_else(|| {
-                            discovered
-                                .iter()
-                                .find_map(|c| bundled_launch(c).map(|l| (c.clone(), l)))
-                        });
+                    let pick = crate::detect::selected_bin(
+                        "cursor",
+                        Some(&crate::cursor::spec::COPY),
+                        discovered.clone(),
+                    )
+                    .and_then(|b| bundled_launch(&b).map(|l| (b, l)))
+                    .or_else(|| {
+                        discovered
+                            .iter()
+                            .find_map(|c| bundled_launch(c).map(|l| (c.clone(), l)))
+                    });
                     candidates = Some(discovered);
                     pick
                 })
@@ -213,7 +189,7 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
             }
             None => {
                 crate::detect::select_and_speculate(
-                    "cursor",
+                    &crate::cursor::spec::COPY,
                     candidates.unwrap_or_else(cursor_candidates),
                     None,
                     cursor_spec_probes,
@@ -222,7 +198,7 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
             }
         };
         if let Some((bin, probe)) = selected {
-            info.record_bin(&bin, probe);
+            info.record_bin(&crate::cursor::spec::COPY, &bin, probe);
         }
         spec = probes;
     }
@@ -233,7 +209,7 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
     if info.installed && !info.install_broken {
         apply_auth(&mut info, status.and_then(Result::ok));
         if info.auth_state == HarnessAuthState::Unknown {
-            info.cursor_status_error = status.and_then(Result::err);
+            info.auth_unknown_cause = status.and_then(Result::err).map(CursorStatusError::excerpt);
         }
     }
 
@@ -251,7 +227,7 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
         }
         let (models, default) = models.unwrap_or_default();
         info.configured_model =
-            read_json(native_store::cursor_home(NativeStore::Legacy).join("cli-config.json"))
+            read_json(super::spec::cursor_home(NativeStore::Legacy).join("cli-config.json"))
                 .as_ref()
                 .and_then(cursor_configured_model)
                 .or(default);
@@ -288,9 +264,38 @@ pub(super) fn apply_auth(info: &mut HarnessInfo, logged_in: Option<bool>) {
         info.auth_state = HarnessAuthState::NeedsLogin;
     }
 
-    let cfg = read_json(native_store::cursor_home(NativeStore::Legacy).join("cli-config.json"));
+    let cfg = read_json(super::spec::cursor_home(NativeStore::Legacy).join("cli-config.json"));
     info.account = cfg
         .as_ref()
         .and_then(|cfg| cfg.get("authInfo"))
         .and_then(|auth| nonempty_str(auth, "email"));
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CursorStatusError {
+    Timeout,
+    Process,
+    UnsuccessfulExit,
+    InvalidJson,
+    MissingVerdict,
+}
+
+impl CursorStatusError {
+    pub const ALL: [Self; 5] = [
+        Self::Timeout,
+        Self::Process,
+        Self::UnsuccessfulExit,
+        Self::InvalidJson,
+        Self::MissingVerdict,
+    ];
+
+    pub fn excerpt(self) -> &'static str {
+        match self {
+            Self::Timeout => "Cursor status probe timed out",
+            Self::Process => "Cursor status process could not run",
+            Self::UnsuccessfulExit => "Cursor status exited without a usable response",
+            Self::InvalidJson => "Cursor status did not return JSON",
+            Self::MissingVerdict => "Cursor status response had no login verdict",
+        }
+    }
 }

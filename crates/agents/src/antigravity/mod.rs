@@ -1,56 +1,34 @@
 mod account;
-mod cards;
-mod config;
-mod events;
+mod spec;
 mod turn;
-mod usage;
 
-use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use super::acp::Turn;
-use super::detect::HarnessInfo;
-use super::options::{HarnessOptions, OptionChoice, PlanActivation};
-use super::{
-    Adoption, CompactOutcome, Harness, OneShot, OneShotReply, ResumeAction, TurnFailure,
-    TurnOutcome, TurnResult,
-};
-use crate::acp::runtime::host::host;
+use crate::acp::process::host::host;
 use crate::api::{
-    Agent, AgentCaps, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome,
-    PromptAnswer, SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
+    Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, PromptAnswer,
+    SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
 };
-use cards::permission_choice;
-pub(crate) use cards::{question_parts, question_shown_before};
-pub use config::{agy_candidates, approvals_path, find_agy, log_path, stop_error_path};
-pub use events::{normalize_tool, without_hook_notice};
+use crate::detect::HarnessInfo;
+use crate::kit::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
+use spec::SPEC;
+pub use spec::{approvals_path, stop_error_path, COPY};
 use system::error::{anyhow, Result};
-use turn::{compact, run_turn};
-pub use usage::invocation_sample_id;
+pub use turn::{invocation_sample_id, normalize_tool, without_hook_notice};
 
 pub struct Antigravity;
-
-static SPEC: AgentSpec = AgentSpec {
-    id: Cow::Borrowed("antigravity"),
-    name: Cow::Borrowed("Google Antigravity"),
-    caps: AgentCaps {
-        steering: true,
-        resume: true,
-        compaction: true,
-        one_shot_without_tools: false,
-        requires_model: false,
-        forks_at_message: false,
-        fresh_branches: false,
-    },
-};
 
 #[async_trait]
 impl Agent for Antigravity {
     fn spec(&self) -> &AgentSpec {
         &SPEC
+    }
+
+    fn candidates(&self) -> Vec<PathBuf> {
+        spec::agy_candidates()
     }
 
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
@@ -62,25 +40,7 @@ impl Agent for Antigravity {
     }
 
     async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
-        let session_id = input.session_id.clone();
-        let steering = sink.take_steering();
-        let mut ctx = Turn {
-            input,
-            sink,
-            steering,
-            antigravity: true,
-        };
-        let mut prompted = false;
-        match run_turn(&mut ctx, &mut prompted).await {
-            Ok(()) => Ok(TurnOutcome::Completed),
-            Err(error) => {
-                host().stop(&session_id).await;
-                if !prompted && !remote::keep::handing_off() {
-                    ctx.sink.release_steers();
-                }
-                Err(TurnFailure::adapter(error, ctx.sink.delivery()))
-            }
-        }
+        turn::run(input, sink).await
     }
 
     async fn answer(
@@ -89,37 +49,7 @@ impl Agent for Antigravity {
         prompt: &WirePrompt,
         answer: &PromptAnswer,
     ) -> Result<ResumeAction> {
-        if prompt.kind == "permission" {
-            let id = prompt
-                .native_id
-                .as_deref()
-                .ok_or_else(|| anyhow!("This approval is no longer pending"))?;
-            let selected = match answer.answers.as_slice() {
-                [selected] => selected.clone(),
-                _ => permission_choice(prompt, answer.approve)
-                    .ok_or_else(|| anyhow!("Select an agent permission option"))?,
-            };
-            host().answer(&session.session_id, id, &selected).await?;
-            return Ok(ResumeAction::Handled { plan_mode: None });
-        }
-        if prompt.kind == "question" {
-            if answer.approve {
-                let (text, shown) = answer.as_written(answer.async_question_text(prompt)?);
-                session.events.steer(text, shown).await?;
-            }
-            return Ok(ResumeAction::Handled { plan_mode: None });
-        }
-        if prompt.kind != "plan" {
-            return Ok(ResumeAction::Nothing);
-        }
-        if !answer.approve && answer.note.as_deref().is_none_or(|s| s.trim().is_empty()) {
-            return Ok(ResumeAction::Nothing);
-        }
-        Ok(ResumeAction::SendMessage {
-            text: super::synthesize_resume("plan", answer).0,
-            mode: None,
-            plan_mode: Some(!answer.approve),
-        })
+        turn::answer(session, prompt, answer).await
     }
 
     async fn interrupt(
@@ -132,7 +62,7 @@ impl Agent for Antigravity {
     }
 
     async fn adopt(&self, adoption: Adoption, events: Arc<dyn SessionEvents>) -> Result<()> {
-        host().adopt(adoption, events).await
+        turn::adopt(adoption, events).await
     }
 
     async fn compact(
@@ -140,19 +70,15 @@ impl Agent for Antigravity {
         input: CompactInput,
         events: Arc<dyn SessionEvents>,
     ) -> Result<CompactOutcome> {
-        let native_id = input
-            .native_session_id
-            .clone()
-            .ok_or_else(|| anyhow!("This Antigravity chat has no saved conversation to compact"))?;
-        let result = compact(&input, events, &native_id).await;
-        if result.is_err() {
-            host().stop(&input.session_id).await;
-        }
-        result.map(|()| CompactOutcome::Native)
+        turn::compact(input, events).await
     }
 
-    async fn one_shot(&self, _request: OneShot<'_>, _tools: bool) -> Result<OneShotReply> {
-        Err(anyhow!("{} cannot run one-shot requests", SPEC.name))
+    async fn one_shot(&self, _request: OneShot<'_>, tools: bool) -> Result<OneShotReply> {
+        Err(if tools {
+            anyhow!("{} cannot run one-shot requests", SPEC.name)
+        } else {
+            anyhow!("{} cannot run a request without tools", SPEC.name)
+        })
     }
 
     async fn end_session(&self, session_id: &str, _why: EndReason) {
@@ -167,76 +93,12 @@ impl Agent for Antigravity {
         host().stop(session_id).await;
         Ok(())
     }
-}
-
-#[async_trait]
-impl Harness for Antigravity {
-    fn id(&self) -> &'static str {
-        &SPEC.id
-    }
-
-    fn name(&self) -> &'static str {
-        &SPEC.name
-    }
-
-    fn supports_chat(&self) -> bool {
-        true
-    }
-
-    fn agent(&self) -> Option<&dyn Agent> {
-        Some(self)
-    }
-
-    fn supports_steering(&self) -> bool {
-        SPEC.caps.steering
-    }
-
-    fn supports_compaction(&self) -> bool {
-        SPEC.caps.compaction
-    }
-
-    fn supports_resume(&self) -> bool {
-        SPEC.caps.resume
-    }
-
-    fn options(&self) -> HarnessOptions {
-        HarnessOptions::none().with_permission_choices(
-            vec![
-                OptionChoice::described(
-                    "default",
-                    "Ask for approval",
-                    "Ask before changes; allow read-only planning",
-                ),
-                OptionChoice::described(
-                    "bypass",
-                    "Bypass permissions",
-                    "Allow commands and skip tool confirmation prompts",
-                ),
-            ],
-            "bypass",
-            PlanActivation::Command,
-        )
-    }
 
     fn config_home(&self) -> Option<PathBuf> {
-        Some(
-            system::config::home_dir()?
-                .join(".gemini")
-                .join("antigravity-cli"),
-        )
+        spec::config_home()
     }
 
     fn native_skill_roots(&self) -> Vec<PathBuf> {
-        self.config_home()
-            .map(|home| vec![home.join("skills")])
-            .unwrap_or_default()
-    }
-
-    fn skill_shim(&self) -> Option<&'static str> {
-        Some(super::CLAUDE_SKILL)
-    }
-
-    fn session_skills_dir(&self) -> Option<&'static str> {
-        Some(super::acp::SESSION_SKILLS_DIR)
+        spec::native_skill_roots()
     }
 }

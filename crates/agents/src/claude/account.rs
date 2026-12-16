@@ -1,3 +1,5 @@
+pub(super) mod chats;
+
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -6,17 +8,20 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-use super::config::{
-    claude_candidates, configured_model, find_claude, find_claude_working, probe_command,
-    CLAUDE_CREDENTIAL_VARS, MIN_CLAUDE_VERSION,
+use super::process::auth::{
+    apply_env_credential_override, auth_recovery_note, gate_oauth_version, has_api_credential,
+    login_eligible_state, next_auth_sequence, parse_auth_status, probe_auth_at, probe_command,
+    token_method, AuthProbe, AUTH_STATUS_TIMEOUT,
 };
-use super::CLAUDE_ULTRACODE;
-use crate::claude::host::AuthSnapshot;
-use crate::detect::{
-    bin_version, nonempty_str, parse_version, read_json, HarnessAuthState, HarnessInfo, ModelInfo,
+use super::process::host::AuthSnapshot;
+use super::spec::{
+    claude_candidates, configured_model, find_claude, CLAUDE_ULTRACODE, MIN_CLAUDE_VERSION,
 };
-use crate::native_store::{self, NativeStore};
-use crate::usage::{remaining_percent, PlanExtraUsage, PlanWindow, Read, Snapshot, Unanswered};
+use crate::detect::{nonempty_str, read_json, HarnessAuthState, HarnessInfo, ModelInfo};
+use crate::kit::usage::{
+    remaining_percent, PlanExtraUsage, PlanWindow, Read, Snapshot, Unanswered,
+};
+use crate::native_store::NativeStore;
 
 pub(super) fn populate_account(
     info: &mut HarnessInfo,
@@ -322,7 +327,7 @@ fn parse_claude_model_list(result: &Value, ultracode: bool) -> Vec<ModelInfo> {
         .iter()
         .filter_map(|m| {
             let value = m.get("value").and_then(Value::as_str)?;
-            if !crate::concrete_model(value) {
+            if !crate::kit::selection::concrete_model(value) {
                 return None;
             }
             let mut efforts: Vec<&str> = m
@@ -378,46 +383,6 @@ fn billing_label(
     }
 }
 
-const AUTH_STATUS_TIMEOUT: Duration = Duration::from_secs(10);
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AuthProbe {
-    pub state: HarnessAuthState,
-    pub method: Option<&'static str>,
-    pub provider: Option<String>,
-    pub(super) subscription_type: Option<String>,
-    pub sequence: u64,
-    pub failed_check: bool,
-    reported_method_present: bool,
-    pub(super) token: bool,
-    pub credential_conflict: bool,
-}
-
-pub(super) fn next_auth_sequence() -> u64 {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-}
-
-pub fn auth_barrier_sequence() -> u64 {
-    next_auth_sequence()
-}
-
-impl AuthProbe {
-    pub(super) fn unknown(sequence: u64) -> Self {
-        Self {
-            state: HarnessAuthState::Unknown,
-            method: None,
-            provider: None,
-            subscription_type: None,
-            sequence,
-            failed_check: true,
-            reported_method_present: false,
-            token: false,
-            credential_conflict: false,
-        }
-    }
-}
-
 pub fn login_eligible(probe: &AuthProbe) -> bool {
     login_eligible_state(
         probe.state,
@@ -427,82 +392,44 @@ pub fn login_eligible(probe: &AuthProbe) -> bool {
     )
 }
 
-pub fn login_eligible_state(
-    state: HarnessAuthState,
-    method: Option<&str>,
-    provider: Option<&str>,
-    conflict: bool,
-) -> bool {
-    state == HarnessAuthState::NeedsLogin
-        && !conflict
-        && method != Some("thirdParty")
-        && (provider == Some("firstParty") || (provider.is_none() && method == Some("oauth")))
+pub(super) fn sign_in_sources(
+    profile: Option<&str>,
+) -> system::error::Result<(Vec<PathBuf>, Vec<String>)> {
+    Ok(match profile {
+        None => (
+            vec![
+                super::spec::claude_home(NativeStore::Legacy).join(".credentials.json"),
+                super::spec::claude_config_file(),
+            ],
+            super::spec::CLAUDE_CREDENTIAL_VARS.map(String::from).into(),
+        ),
+        Some(id) => {
+            let home = super::process::home::profile_home(id)?;
+            (
+                vec![home.join(".credentials.json"), home.join(".claude.json")],
+                Vec::new(),
+            )
+        }
+    })
 }
 
-pub fn parse_auth_status(exit_code: Option<i32>, stdout: &[u8], sequence: u64) -> AuthProbe {
-    let value = serde_json::from_slice::<Value>(stdout).ok();
-    let logged_in = value
-        .as_ref()
-        .and_then(|value| value.get("loggedIn"))
-        .and_then(Value::as_bool);
-    let reported_method = value
-        .as_ref()
-        .and_then(|value| value.get("authMethod"))
-        .and_then(Value::as_str);
-    let method = reported_method.and_then(|method| match method.to_ascii_lowercase().as_str() {
-        "oauth" | "claude.ai" => Some("oauth"),
-        "api-key" | "api_key" | "apikey" | "api_key_helper" => Some("apiKey"),
-        "third_party" | "third-party" => Some("thirdParty"),
-        _ => None,
-    });
-    let state = match (exit_code, logged_in) {
-        (Some(0), Some(true)) => HarnessAuthState::Ready,
-        (Some(0 | 1), Some(false)) => HarnessAuthState::NeedsLogin,
-        _ => HarnessAuthState::Unknown,
-    };
-    AuthProbe {
-        state,
-        method,
-        provider: value
-            .as_ref()
-            .and_then(|value| value.get("apiProvider"))
-            .and_then(Value::as_str)
-            .filter(|provider| {
-                !provider.is_empty()
-                    && provider.len() <= 64
-                    && provider
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
-            })
-            .map(str::to_string),
-        subscription_type: value
-            .as_ref()
-            .and_then(|value| nonempty_str(value, "subscriptionType")),
-        sequence,
-        failed_check: state == HarnessAuthState::Unknown,
-        reported_method_present: reported_method.is_some(),
-        token: reported_method == Some("oauth_token"),
-        credential_conflict: false,
+pub(super) fn profile_snapshot(info: &mut HarnessInfo, profile: &str, pending: bool) {
+    crate::kit::profiles::await_catalog(info, pending);
+    if info.auth_state != HarnessAuthState::Unknown {
+        return;
+    }
+    match super::process::home::profile_home(profile) {
+        Ok(home) => apply_local_identity(info, home.join(".claude.json"), Some(&home)),
+        Err(error) if crate::kit::profiles::invalid_home(&error) => {
+            info.catalog_pending = false;
+            info.needs_config_repair = true;
+            info.agent_note = Some(error.to_string());
+        }
+        Err(_) => {}
     }
 }
 
-async fn probe_auth_at(bin: &Path, sequence: u64, home: Option<&Path>) -> AuthProbe {
-    let mut cmd = probe_command(bin, home);
-    cmd.args(["auth", "status", "--json"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-    match crate::detect::detect_spawn_output_timed(cmd, AUTH_STATUS_TIMEOUT).await {
-        Some(Ok(out)) => parse_auth_status(out.status.code(), &out.stdout, sequence),
-        _ => AuthProbe::unknown(sequence),
-    }
-}
-
-pub(crate) fn apply_local_identity(
-    info: &mut HarnessInfo,
-    config_file: PathBuf,
-    home: Option<&Path>,
-) {
+fn apply_local_identity(info: &mut HarnessInfo, config_file: PathBuf, home: Option<&Path>) {
     let local_method = if home.is_some() { None } else { token_method() };
     if info.auth_method.is_none() {
         info.auth_method = local_method;
@@ -520,9 +447,9 @@ pub(crate) fn apply_local_identity(
 pub async fn detect_profile(
     base: &HarnessInfo,
     home: &Path,
-    identity: crate::profiles::ProfileIdentity,
+    identity: crate::kit::profiles::ProfileIdentity,
 ) -> HarnessInfo {
-    let mut info = crate::profiles::profile_base(base, identity);
+    let mut info = crate::kit::profiles::profile_base(base, identity);
     if !info.installed || info.install_broken {
         return info;
     }
@@ -561,7 +488,11 @@ pub async fn detect_profile(
         );
         apply_claude_models(&mut info, home, catalog.as_ref(), ultracode, false);
         let configured = info.configured_model.take();
-        crate::resolve_model(&mut info, configured.as_deref());
+        crate::kit::selection::resolve_model(
+            &super::spec::SPEC.caps,
+            &mut info,
+            configured.as_deref(),
+        );
     } else if info.auth_state == HarnessAuthState::Unknown && !probe.token {
         apply_local_identity(&mut info, home.join(".claude.json"), Some(home));
     }
@@ -584,6 +515,13 @@ pub(super) fn auth_failure_note(
         HarnessAuthState::NeedsLogin | HarnessAuthState::Ready => auth_recovery_note(method, provider),
     }
     .into()
+}
+
+pub fn observe_detection(info: &HarnessInfo) {
+    let probe = info.auth_observation.as_deref();
+    if let Some(probe) = probe.and_then(|probe| probe.downcast_ref::<AuthProbe>()) {
+        super::process::host::host().observe_auth_probe(probe);
+    }
 }
 
 pub fn overlay_auth(info: &mut HarnessInfo, snapshot: &AuthSnapshot) {
@@ -635,102 +573,9 @@ pub fn overlay_auth(info: &mut HarnessInfo, snapshot: &AuthSnapshot) {
     ));
 }
 
-fn apply_env_credential_override(mut probe: AuthProbe) -> AuthProbe {
-    if probe.token {
-        probe.method = token_method();
-        return probe;
-    }
-    if has_api_credential()
-        && probe.state == HarnessAuthState::Ready
-        && probe.method == Some("oauth")
-        && probe
-            .provider
-            .as_deref()
-            .is_none_or(|provider| provider == "firstParty")
-    {
-        probe.credential_conflict = true;
-        probe.state = HarnessAuthState::Unknown;
-        probe.failed_check = false;
-    }
-    probe
-}
-
-fn token_method() -> Option<&'static str> {
-    let home = native_store::claude_home(NativeStore::Legacy);
-    let settings = read_json(home.join("settings.json"));
-    let set = |key: &str| {
-        crate::detect::api_key(key).is_some()
-            || settings
-                .as_ref()
-                .and_then(|settings| settings["env"][key].as_str())
-                .is_some_and(|value| !value.trim().is_empty())
-    };
-    if CLAUDE_CREDENTIAL_VARS.iter().any(|key| set(key)) {
-        Some("apiKey")
-    } else if set("CLAUDE_CODE_OAUTH_TOKEN") {
-        Some("oauth")
-    } else {
-        None
-    }
-}
-
-async fn effective_auth_probe(bin: &Path, sequence: u64) -> AuthProbe {
-    apply_env_credential_override(probe_auth_at(bin, sequence, None).await)
-}
-
 fn has_oauth_credentials() -> bool {
-    let path = native_store::claude_home(NativeStore::Legacy).join(".credentials.json");
+    let path = super::spec::claude_home(NativeStore::Legacy).join(".credentials.json");
     read_json(path).is_some_and(|creds| creds.get("claudeAiOauth").is_some())
-}
-
-pub(super) fn gate_oauth_version(mut probe: AuthProbe, version: Option<&str>) -> AuthProbe {
-    let direct_route = probe
-        .provider
-        .as_deref()
-        .is_none_or(|provider| provider == "firstParty");
-    if probe.state == HarnessAuthState::Ready
-        && direct_route
-        && (probe.method == Some("oauth")
-            || (!probe.reported_method_present && probe.method.is_none()))
-    {
-        probe.state = match version.and_then(parse_version) {
-            Some(version) if version >= MIN_CLAUDE_VERSION => HarnessAuthState::Ready,
-            Some(_) => HarnessAuthState::Unsupported,
-            None => HarnessAuthState::Unknown,
-        };
-        probe.failed_check = probe.state == HarnessAuthState::Unknown;
-    }
-    probe
-}
-
-pub async fn current_auth_state() -> AuthProbe {
-    let sequence = next_auth_sequence();
-    match find_claude() {
-        Some(bin) => {
-            let version = bin_version(&bin).await;
-            gate_oauth_version(
-                effective_auth_probe(&bin, sequence).await,
-                version.as_deref(),
-            )
-        }
-        None => AuthProbe::unknown(sequence),
-    }
-}
-
-pub fn auth_recovery_note(method: Option<&str>, provider: Option<&str>) -> &'static str {
-    if external_provider(method, provider) {
-        "Check the configured Claude Code provider and run `claude auth status`, then re-check this agent."
-    } else if has_api_credential() {
-        "Claude Code rejected the configured `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`. Replace or unset it, then re-check this agent."
-    } else if method == Some("oauth") || provider == Some("firstParty") {
-        "Sign in with `claude auth login`, then re-check this agent."
-    } else {
-        "Check Claude Code authentication with `claude auth status`, then re-check this agent."
-    }
-}
-
-fn external_provider(method: Option<&str>, provider: Option<&str>) -> bool {
-    method == Some("thirdParty") || provider.is_some_and(|provider| provider != "firstParty")
 }
 
 async fn probe_auth_and_ultracode(
@@ -798,34 +643,35 @@ pub(super) async fn claude_spec_probes(
     (auth, ultracode, models)
 }
 
-fn has_api_credential() -> bool {
-    CLAUDE_CREDENTIAL_VARS
-        .iter()
-        .any(|key| crate::detect::api_key(key).is_some())
-}
-
 pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<HarnessInfo> {
     let mut spec_probes = None;
     if snapshot {
         crate::detect::record_selected(
             &mut info,
             true,
-            "claude-code",
+            &crate::claude::spec::COPY,
             find_claude,
-            find_claude_working(),
+            async {
+                crate::detect::select_working(
+                    &crate::claude::spec::COPY,
+                    claude_candidates(),
+                    Some(MIN_CLAUDE_VERSION),
+                )
+                .await
+            },
         )
         .await;
     } else {
         let sequence = next_auth_sequence();
         let (selected, probes) = crate::detect::select_and_speculate(
-            "claude-code",
+            &crate::claude::spec::COPY,
             claude_candidates(),
             Some(MIN_CLAUDE_VERSION),
             |bin| claude_spec_probes(bin, sequence),
         )
         .await;
         if let Some((bin, probe)) = selected {
-            info.record_bin(&bin, probe);
+            info.record_bin(&crate::claude::spec::COPY, &bin, probe);
         }
         spec_probes = probes;
     }
@@ -845,7 +691,7 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
         info.auth_state = probe.state;
         info.auth_method = probe.method;
         info.auth_provider = probe.provider.clone();
-        info.auth_observation = (!snapshot).then_some(probe.clone());
+        info.auth_observation = (!snapshot).then(|| std::sync::Arc::new(probe.clone()) as _);
         info.login_eligible = login_eligible(&probe);
         info.auth_check_failed = probe.failed_check;
         info.needs_config_repair = probe.credential_conflict;
@@ -855,21 +701,21 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
                 populate_account(
                     &mut info,
                     &probe,
-                    native_store::claude_config_file(),
+                    super::spec::claude_config_file(),
                     (!cfg!(target_os = "macos")).then(|| {
-                        native_store::claude_home(NativeStore::Legacy).join(".credentials.json")
+                        super::spec::claude_home(NativeStore::Legacy).join(".credentials.json")
                     }),
                 );
             }
         } else if info.auth_state == HarnessAuthState::Unknown && !probe.token {
-            apply_local_identity(&mut info, native_store::claude_config_file(), None);
+            apply_local_identity(&mut info, super::spec::claude_config_file(), None);
         }
     }
 
     info.agent_ready = info.ready();
     if info.agent_ready {
         info.supports_steering = true;
-        let home = crate::native_store::claude_home(crate::native_store::NativeStore::Legacy);
+        let home = super::spec::claude_home(NativeStore::Legacy);
         apply_claude_models(&mut info, &home, spec_models.as_ref(), ultracode, snapshot);
     } else if info.install_broken {
         info.agent_note = Some(info.broken_note("Reinstall it"));

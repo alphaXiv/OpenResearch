@@ -525,8 +525,8 @@ async fn update(
     previous: Option<&str>,
     (harness, profile, model, label): (&str, Option<&str>, Option<&str>, &str),
 ) -> Result<Ended> {
-    let agent = agents::chat_harness(harness)
-        .ok_or_else(|| anyhow!("{harness} is not an agent this orx knows"))?;
+    let agent =
+        agents::get(harness).ok_or_else(|| anyhow!("{harness} is not an agent this orx knows"))?;
     let known = Known::of(&given);
     let prompt = format!("{PREAMBLE}{given}");
     let mut correction = String::new();
@@ -536,20 +536,23 @@ async fn update(
         }
         let revision = sign_in_revision(harness, profile)?;
         let answer = agent
-            .one_shot_without_tools(OneShot {
-                profile,
-                system: SYSTEM,
-                prompt: &format!("{prompt}{correction}"),
-                quality: OneShotQuality::Cheap,
-                model,
-                timeout: WRITE_TIMEOUT,
-            })
+            .one_shot(
+                OneShot {
+                    profile,
+                    system: SYSTEM,
+                    prompt: &format!("{prompt}{correction}"),
+                    quality: OneShotQuality::Cheap,
+                    model,
+                    timeout: WRITE_TIMEOUT,
+                },
+                false,
+            )
             .await;
         let answer = match answer {
             Ok(answer) => answer,
             Err(error) if error.is::<OneShotAuthError>() => {
                 Store::open()?.record_watch_auth_refusal(harness, profile, &revision)?;
-                let signed_out = Watching::NeedsSignIn(agent.name().into());
+                let signed_out = Watching::NeedsSignIn(agent.spec().name.to_string());
                 return Ok(Ended::Blocked(blocked(&signed_out).unwrap_or_default()));
             }
             Err(error) => {

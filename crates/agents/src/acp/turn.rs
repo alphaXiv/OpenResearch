@@ -10,20 +10,26 @@ use futures::stream::FuturesUnordered;
 use futures::StreamExt;
 use serde_json::{json, Value};
 
-use super::cards::approve_permissions;
-use super::events::{apply_event, ToolUpdates};
-use super::usage::prompt_token_usage;
-use super::SESSION_SKILLS_DIR;
-use crate::acp::runtime::{
-    host::{host, Client, Event, Stop},
-    Definition,
-};
+use crate::acp::process::host::{host, Client, Event, Stop};
+use crate::acp::spec::{Definition, SESSION_SKILLS_DIR};
+use crate::api::SteerMessage;
 use crate::api::{
     next_steer, DeliveryState, NativeConfiguration, NativeUsage, OrxTools, SessionEvents,
-    SessionRef, Steering, TurnInput, TurnSink, WirePart,
+    SessionRef, TurnInput, TurnSink, WirePart,
 };
-use crate::SteerMessage;
+use crate::kit::{TurnFailure, TurnOutcome, TurnResult};
 use system::error::{anyhow, Result};
+
+mod cards;
+mod events;
+mod state;
+mod usage;
+
+pub(super) use cards::answer;
+use cards::approve_permissions;
+use events::{apply_event, ToolUpdates};
+pub use state::{Dialect, Turn};
+use usage::prompt_token_usage;
 
 pub(super) async fn configure(
     launch: &Definition,
@@ -50,7 +56,7 @@ pub(super) async fn configure(
                 .as_deref()
                 .ok_or_else(|| anyhow!("Start the conversation before changing agent options"))?;
             let (cwd, _) = events.playbook(Some(SESSION_SKILLS_DIR)).await?;
-            let client = host().get(session_id, launch, &cwd, events).await?;
+            let client = host().get(session_id, launch, &cwd, events, None).await?;
             match client
                 .restore(native_id, &cwd, orx_mcp_servers(&tools)?)
                 .await
@@ -70,21 +76,6 @@ pub(super) async fn configure(
     client.configure(events.as_ref(), option_id, value).await
 }
 
-pub struct Turn<'a> {
-    pub input: TurnInput,
-    pub sink: &'a mut dyn TurnSink,
-    pub steering: Option<Steering>,
-    pub antigravity: bool,
-}
-
-impl std::ops::Deref for Turn<'_> {
-    type Target = TurnInput;
-
-    fn deref(&self) -> &TurnInput {
-        &self.input
-    }
-}
-
 struct ActiveTurn {
     client: Arc<Client>,
     events: Arc<dyn SessionEvents>,
@@ -99,8 +90,15 @@ impl Drop for ActiveTurn {
     }
 }
 
+fn alphaxiv_mcp_servers() -> system::error::Result<Vec<McpServer>> {
+    Ok(vec![McpServer::Stdio(
+        McpServerStdio::new("alphaxiv", system::paths::spawnable_exe()?)
+            .args(vec!["alphaxiv-mcp".to_owned()]),
+    )])
+}
+
 pub fn orx_mcp_servers(tools: &OrxTools) -> system::error::Result<Vec<McpServer>> {
-    let mut servers = crate::acp::runtime::alphaxiv_mcp_servers()?;
+    let mut servers = alphaxiv_mcp_servers()?;
     let Some(server) = &tools.mcp else {
         return Ok(servers);
     };
@@ -117,7 +115,29 @@ pub fn orx_mcp_servers(tools: &OrxTools) -> system::error::Result<Vec<McpServer>
     Ok(servers)
 }
 
-pub(super) async fn run_turn(ctx: &mut Turn<'_>, definition: &Definition) -> Result<()> {
+pub(super) async fn run(
+    input: TurnInput,
+    sink: &mut dyn TurnSink,
+    definition: &Definition,
+) -> TurnResult {
+    let session_id = input.session_id.clone();
+    let steering = sink.take_steering();
+    let mut turn = Turn {
+        input,
+        sink,
+        steering,
+        harness: None,
+    };
+    match run_turn(&mut turn, definition).await {
+        Ok(()) => Ok(TurnOutcome::Completed),
+        Err(error) => {
+            host().stop(&session_id).await;
+            Err(TurnFailure::adapter(error, turn.sink.delivery()))
+        }
+    }
+}
+
+async fn run_turn(ctx: &mut Turn<'_>, definition: &Definition) -> Result<()> {
     if ctx.resume.is_some() {
         let session = resumed_session(ctx).await?;
         prompt_session(ctx, &session).await?;
@@ -127,11 +147,11 @@ pub(super) async fn run_turn(ctx: &mut Turn<'_>, definition: &Definition) -> Res
     let apply_model = ctx.native_session_id.is_none() || ctx.events.handed_off()?;
 
     let (cwd, _) = ctx.events.playbook(Some(SESSION_SKILLS_DIR)).await?;
-    let session = open_session(ctx, definition, &cwd, true).await?;
+    let session = open_session(ctx, definition, &cwd, true, None).await?;
     if let Some(model) = ctx
         .model
         .as_deref()
-        .filter(|model| apply_model && crate::concrete_model(model))
+        .filter(|model| apply_model && crate::kit::selection::concrete_model(model))
     {
         let configuration = ctx
             .events
@@ -192,16 +212,17 @@ pub async fn open_session(
     definition: &Definition,
     cwd: &std::path::Path,
     persist_configuration: bool,
+    log: Option<&std::path::Path>,
 ) -> Result<OpenSession> {
     ctx.sink.resolve_stale_prompts()?;
     let host = host();
     let mut client = host
-        .get(&ctx.session_id, definition, cwd, &ctx.events)
+        .get(&ctx.session_id, definition, cwd, &ctx.events, log)
         .await?;
     if client.native_id().is_some() && client.native_id() != ctx.native_session_id {
         host.stop(&ctx.session_id).await;
         client = host
-            .get(&ctx.session_id, definition, cwd, &ctx.events)
+            .get(&ctx.session_id, definition, cwd, &ctx.events, log)
             .await?;
     }
     let mut prompt = ctx.text.clone();
@@ -261,10 +282,7 @@ pub async fn open_session(
             client.set_native_id(native_id)?;
             ctx.sink.persist_native_session(native_id)?;
             configuration = Some(response);
-            prompt = format!(
-                "Read and follow {}.\n\n{prompt}",
-                crate::opencode::host::PLAYBOOK_REL
-            );
+            prompt = format!("Read and follow {}.\n\n{prompt}", crate::kit::PLAYBOOK_REL);
         }
         restored = !created;
         if let Some(configuration) = configuration.filter(|_| persist_configuration) {
@@ -318,7 +336,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
         .unwrap_or_default();
     let mut steers: Vec<(u64, SteerMessage, usize)> = Vec::new();
     if let Some(resume) = &resume {
-        let mut state: crate::acp::runtime::wire::State =
+        let mut state: crate::acp::process::wire::State =
             serde_json::from_value(resume.state["rpc"].clone())?;
         let existing = client.wire.state.lock().unwrap().clone();
         state.answered.extend(existing.answered);
@@ -408,7 +426,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
     let mut approved_permissions = HashSet::new();
     let mut watchdog =
         tokio::time::interval(system::config::paced(std::time::Duration::from_secs(5)));
-    let mut deadline = tokio::time::Instant::now() + crate::TURN_WATCHDOG;
+    let mut deadline = tokio::time::Instant::now() + crate::kit::TURN_WATCHDOG;
     let mut results = Vec::new();
     let loop_result: Result<Vec<Value>> = async {
         loop {
@@ -539,11 +557,11 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                         || client.running_a_command()
                         || tools.command_running()
                     {
-                        deadline = tokio::time::Instant::now() + crate::TURN_WATCHDOG;
+                        deadline = tokio::time::Instant::now() + crate::kit::TURN_WATCHDOG;
                     } else if tokio::time::Instant::now() >= deadline {
                         let silence = format!(
                             "stopped responding for {} minutes",
-                            crate::TURN_WATCHDOG.as_secs() / 60
+                            crate::kit::TURN_WATCHDOG.as_secs() / 60
                         );
                         return Err(anyhow!(client.end(Stop::Failure(silence)).await));
                     }
@@ -552,7 +570,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                     let Some(event) = event else {
                         return Err(client.connection_error().await);
                     };
-                    deadline = tokio::time::Instant::now() + crate::TURN_WATCHDOG;
+                    deadline = tokio::time::Instant::now() + crate::kit::TURN_WATCHDOG;
                     ctx.sink.mark_delivery(DeliveryState::Accepted);
                     approved_permissions.extend(approve_permissions(ctx, client)?);
                     if matches!(&event, Event::Permission { id, .. } if approved_permissions.remove(id))
@@ -604,7 +622,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
 
 async fn settle_steers_on_error(
     ctx: &mut Turn<'_>,
-    client: &crate::acp::runtime::host::Client,
+    client: &Client,
     steers: &mut Vec<(u64, SteerMessage, usize)>,
 ) {
     client.wire.fence_steers().await;
@@ -667,10 +685,7 @@ async fn settle_steers_on_error(
     ctx.sink.release_steers_except(&keep_held);
 }
 
-fn is_explicit_rpc_rejection(
-    client: &crate::acp::runtime::host::Client,
-    error: &system::error::Error,
-) -> bool {
+fn is_explicit_rpc_rejection(client: &Client, error: &system::error::Error) -> bool {
     if client.is_closed() {
         return false;
     }

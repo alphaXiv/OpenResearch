@@ -2,10 +2,10 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-use super::config::{find_agy, find_agy_working};
+use super::spec::{agy_candidates, find_agy};
 use crate::detect::{HarnessAuthState, HarnessInfo, ModelInfo};
+use crate::kit::prepare_env;
 use crate::options::REASONING_DEFAULT_ID;
-use crate::prepare_env;
 use system::error::{anyhow, Result};
 
 const AGY_REINSTALL: &str =
@@ -107,9 +107,12 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
     crate::detect::record_selected(
         &mut info,
         snapshot,
-        "antigravity",
+        &crate::antigravity::spec::COPY,
         find_agy,
-        find_agy_working(),
+        async {
+            crate::detect::select_working(&crate::antigravity::spec::COPY, agy_candidates(), None)
+                .await
+        },
     )
     .await;
     if snapshot && info.installed {

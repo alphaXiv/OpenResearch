@@ -39,7 +39,7 @@ impl ChatHost {
                 .get(session_id)
                 .map_or(1, |(revision, _)| revision + 1);
             let reset_pending = !plan_mode
-                && session.harness == "codex"
+                && agents::resets_plan(&session.harness)
                 && (session.plan_mode || session.plan_reset_pending);
             store.set_chat_session_plan_state(session_id, plan_mode, reset_pending)?;
             changes.insert(session_id.to_string(), (revision, plan_mode));
@@ -139,16 +139,16 @@ impl ChatHost {
     ) {
         let host = self.clone();
         tokio::spawn(async move {
-            let Some(harness) = agents::chat_harness(&harness_id) else {
+            let Some(agent) = agents::get(&harness_id) else {
                 return;
             };
-            let Some(title) = harness
-                .generate_name(
-                    &agents::title::title_prompt(&first_message),
-                    model.as_deref(),
-                    profile.as_deref(),
-                )
-                .await
+            let Some(title) = agents::generate_name(
+                agent.as_ref(),
+                &agents::title::title_prompt(&first_message),
+                model.as_deref(),
+                profile.as_deref(),
+            )
+            .await
             else {
                 return;
             };
@@ -172,13 +172,17 @@ impl ChatHost {
             else {
                 return;
             };
-            let Some(harness) = agents::chat_harness(&harness_id) else {
+            let Some(agent) = agents::get(&harness_id) else {
                 return;
             };
             let prompt = agents::title::project_name_prompt(&conversation);
-            let Some(name) = harness
-                .generate_name(&prompt, model.as_deref(), profile.as_deref())
-                .await
+            let Some(name) = agents::generate_name(
+                agent.as_ref(),
+                &prompt,
+                model.as_deref(),
+                profile.as_deref(),
+            )
+            .await
             else {
                 return;
             };

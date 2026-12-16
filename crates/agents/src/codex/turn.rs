@@ -1,35 +1,49 @@
+pub(super) mod compact;
+
+mod cards;
+mod events;
+mod parts;
+mod state;
+mod subagents;
+mod usage;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::process::Command;
 
 use super::account::has_chatgpt_oauth;
-use super::cards::{approval_card, plan_card, request_part_id, resolve_card, user_input_card};
-use super::events::{
-    apply_notification, event_turn_id, event_turn_mismatch, has_error_part, json_key,
-    reconcile_turn_items,
+use super::process::host::{
+    app_server_supported, host, CodexClient, JsonRpcError, ServerReqKind, TurnEvent,
 };
-use super::subagents::{
+use super::process::{event_turn_id, record_unowned};
+use super::spec::{SESSION_SKILLS_DIR, UNRENDERED_SKILLS};
+use crate::api::{
+    next_steer, DeliveryState, InterruptOutcome, OrxTools, Reconcile, SessionEvents, SteerMessage,
+    TurnInput, TurnSink, WirePart,
+};
+use crate::kit::Turn;
+use crate::kit::{TurnFailure, TurnOutcome, TurnResult, Waited, ORX_MAX_ATTEMPTS, TURN_WATCHDOG};
+use crate::native_store::{self, NativeStore};
+use crate::options::{PermissionMode, REASONING_DEFAULT_ID};
+pub(super) use cards::answer;
+use cards::{approval_card, plan_card, request_part_id, resolve_card, user_input_card};
+use events::{
+    apply_notification, event_turn_mismatch, has_error_part, json_key, reconcile_items,
+    reconcile_turn_items, settle_interrupted_parts,
+};
+use state::TurnEnd;
+use subagents::{
     classify_event_thread, register_sub_threads_from, route_sub_event, settle_running_subagents,
     EventScope, SubThread,
 };
-use super::usage::{capture_token_notification, record_unowned};
-use super::Codex;
-use crate::api::{
-    next_steer, ContextUsage, DeliveryState, FlushDue, OrxTools, SessionEvents, SteerMessage,
-    Steering, TurnInput, TurnSink, WirePart,
-};
-use crate::codex::host::{host, CodexClient, JsonRpcError, ServerReqKind, TurnEvent};
-use crate::native_store::{self, NativeStore};
-use crate::options::{PermissionMode, REASONING_DEFAULT_ID};
-use crate::{Harness, Waited, ORX_MAX_ATTEMPTS, TURN_WATCHDOG};
-use remote::keep::KeptHandle;
 use system::error::{anyhow, Result};
+use usage::capture_token_notification;
 
 fn codex_policies(
     mode: Option<PermissionMode>,
@@ -45,7 +59,7 @@ fn codex_policies(
     }
 }
 
-pub(super) fn config_supports_auto_review(response: &Value) -> bool {
+fn config_supports_auto_review(response: &Value) -> bool {
     let Some(config) = response.get("config").and_then(Value::as_object) else {
         return false;
     };
@@ -62,7 +76,7 @@ pub(super) fn config_supports_auto_review(response: &Value) -> bool {
     first_party_provider && first_party_url
 }
 
-pub(super) async fn codex_turn_config(client: &CodexClient, workspace: &Path) -> Result<Value> {
+async fn codex_turn_config(client: &CodexClient, workspace: &Path) -> Result<Value> {
     client
         .request(
             "config/read",
@@ -155,125 +169,7 @@ fn collaboration_mask_mode(
     }
 }
 
-pub(super) enum TurnEnd {
-    Done { interrupted: bool },
-    Failed(String),
-}
-
-pub(super) struct Turn<'a> {
-    pub(super) input: TurnInput,
-    pub(super) sink: &'a mut dyn TurnSink,
-    pub(super) steering: Option<Steering>,
-}
-
-impl std::ops::Deref for Turn<'_> {
-    type Target = TurnInput;
-
-    fn deref(&self) -> &TurnInput {
-        &self.input
-    }
-}
-
-impl std::ops::DerefMut for Turn<'_> {
-    fn deref_mut(&mut self) -> &mut TurnInput {
-        &mut self.input
-    }
-}
-
 impl Turn<'_> {
-    pub(super) fn parts(&mut self) -> &mut Vec<WirePart> {
-        self.sink.parts()
-    }
-
-    fn flush_at(&mut self, keeper: &KeptHandle, offset: u64, state: &impl Serialize) -> Result<()> {
-        let state = serde_json::to_value(state)?;
-        self.sink.checkpoint(keeper, offset, &state)
-    }
-
-    fn maybe_flush_at(&mut self, keeper: &KeptHandle, offset: u64, state: &impl Serialize) {
-        match serde_json::to_value(state) {
-            Ok(state) => self.sink.maybe_checkpoint(keeper, offset, &state),
-            Err(error) => eprintln!("orx up: could not save turn {}: {error:#}", self.turn_id),
-        }
-    }
-
-    fn flush_due(&self) -> FlushDue {
-        self.sink.flush_due()
-    }
-
-    pub(super) fn delivery_state(&self) -> DeliveryState {
-        self.sink.delivery()
-    }
-
-    pub(super) fn mark_delivery(&mut self, delivery: DeliveryState) {
-        self.sink.mark_delivery(delivery);
-    }
-
-    fn persist_delivery(&mut self, delivery: DeliveryState) -> Result<()> {
-        self.sink.persist_delivery(delivery)
-    }
-
-    pub(super) fn mark_terminal_failure(&mut self, kind: &str, message: impl Into<String>) {
-        self.sink.fail(kind, message.into());
-    }
-
-    fn mark_setup_failure(&mut self, kind: &'static str, error: &system::error::Error) {
-        self.sink.fail_setup(kind, error);
-    }
-
-    pub(super) fn upsert_part(&mut self, part: WirePart) {
-        self.sink.upsert(part);
-    }
-
-    pub(super) fn append_part_text(&mut self, part_id: &str, delta: &str) {
-        self.sink.append(part_id, delta);
-    }
-
-    pub(super) fn push_error(&mut self, message: String) {
-        self.sink.push_error(message);
-    }
-
-    pub(super) fn report_usage(&mut self, usage: ContextUsage) {
-        self.sink.context_usage(usage);
-    }
-
-    pub(super) fn show_retry_status(
-        &mut self,
-        owner: &str,
-        reason: &str,
-        attempt: i64,
-        max_attempts: Option<i64>,
-        next_retry_at: Option<i64>,
-    ) {
-        self.sink
-            .show_retry(owner, reason, attempt, max_attempts, next_retry_at);
-    }
-
-    pub(super) fn clear_retry_status(&mut self) {
-        self.sink.clear_retry();
-    }
-
-    pub(super) fn mark_native_retry_exhausted(&mut self) {
-        self.sink.native_retry_exhausted();
-    }
-
-    fn schedule_orx_retry(&mut self, explicit: Option<Duration>) -> Option<(u32, Duration)> {
-        self.sink.schedule_retry(explicit)
-    }
-
-    fn orx_retry_remaining(&self) -> Option<Duration> {
-        self.sink.retry_remaining()
-    }
-
-    fn record_steer(&mut self, steer: &SteerMessage) {
-        self.sink.record_steer(steer);
-    }
-
-    fn set_native_session_id(&mut self, native_id: &str) {
-        self.input.native_session_id = Some(native_id.to_string());
-        self.sink.native_session(Some(native_id));
-    }
-
     fn forget_native_session(&mut self) {
         self.input.native_session_id = None;
         self.sink.native_session(None);
@@ -379,20 +275,18 @@ async fn ensure_codex_pre_accept(
     }
 }
 
-pub(super) async fn codex_playbook(events: &dyn SessionEvents) -> Result<(PathBuf, String)> {
-    events.playbook(Codex.session_skills_dir()).await
+async fn codex_playbook(events: &dyn SessionEvents) -> Result<(PathBuf, String)> {
+    events.playbook(Some(SESSION_SKILLS_DIR)).await
 }
 
-const UNRENDERED_SKILLS: &[&str] = &["visualize:visualize"];
-
-pub(super) fn add_orx_servers(
+fn add_orx_servers(
     setup: &mut Value,
     codex_config: &Value,
     tools: &OrxTools,
     chatgpt_auth: bool,
 ) -> Result<()> {
     setup["config"] = json!({
-        "mcp_servers": crate::codex::host::alphaxiv_config(
+        "mcp_servers": super::process::host::alphaxiv_config(
             &codex_config["config"]["mcp_servers"],
             &tools.alphaxiv_write_tools,
         )?,
@@ -447,7 +341,7 @@ pub(super) fn add_orx_servers(
     Ok(())
 }
 
-pub(super) fn codex_thread_setup(
+fn codex_thread_setup(
     repo: &Path,
     playbook_md: &str,
     permission_mode: Option<PermissionMode>,
@@ -482,7 +376,7 @@ struct AppTurnState {
     finished: bool,
 }
 
-pub(super) async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
+async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
     let (client, thread_id, mut turn_id, mut rx, _route, mut state, mut offset) =
         if let Some(resume) = ctx.resume.clone() {
             let client = host()
@@ -875,7 +769,7 @@ pub(super) async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                 }
             }
             TurnEvent::Request { id, method, params } => {
-                let kind = crate::codex::host::server_req_kind(&method);
+                let kind = super::process::host::server_req_kind(&method);
                 if event_turn_mismatch(turn_id.as_deref(), &params) {
                     settle_request(&client, &id, kind).await;
                 } else {
@@ -1250,13 +1144,13 @@ fn codex_reasoning(level: Option<&str>) -> Option<&str> {
     level.filter(|l| *l != REASONING_DEFAULT_ID)
 }
 
-pub(super) async fn codex_native_session(
+async fn codex_native_session(
     native_id: &str,
     profile: bool,
 ) -> Result<Option<native_store::NativeSessionLocation>> {
     let native_id = native_id.to_string();
     tokio::task::spawn_blocking(move || {
-        native_store::codex_session(&native_id).map(|session| {
+        super::process::home::codex_session(&native_id).map(|session| {
             session.filter(|location| !profile || location.store == NativeStore::Isolated)
         })
     })
@@ -1264,9 +1158,9 @@ pub(super) async fn codex_native_session(
     .map_err(|error| anyhow!("codex rollout lookup failed: {error}"))?
 }
 
-pub(super) const COMPACT_TURN_TIMEOUT: Duration = Duration::from_secs(300);
+const COMPACT_TURN_TIMEOUT: Duration = Duration::from_secs(300);
 
-pub(super) async fn resume_for_compaction(
+async fn resume_for_compaction(
     client: &CodexClient,
     thread_id: &str,
     path: &Path,
@@ -1286,4 +1180,38 @@ pub(super) async fn resume_for_compaction(
     client.set_thread_model(resumed.get("model").and_then(Value::as_str));
     client.set_resumed_thread(thread_id);
     Ok(())
+}
+
+pub(super) async fn run_turn(input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
+    let steering = sink.take_steering();
+    let mut ctx = Turn {
+        input,
+        sink,
+        steering,
+        harness: (),
+    };
+    if ctx.resume.is_none() && !app_server_supported().await {
+        ctx.mark_delivery(DeliveryState::NotSent);
+        return Err(TurnFailure::adapter(
+            anyhow!("OpenResearch needs Codex 0.144 or newer. Update Codex, then send the message again."),
+            ctx.delivery_state(),
+        ));
+    }
+    run_turn_app_server(&mut ctx)
+        .await
+        .map(|()| TurnOutcome::Completed)
+        .map_err(|error| TurnFailure::adapter(error, ctx.delivery_state()))
+}
+
+pub(super) async fn interrupt(session_id: &str) -> InterruptOutcome {
+    let items = host().interrupt_session(session_id).await;
+    InterruptOutcome {
+        reconcile: items.map(|items| -> Reconcile {
+            Box::new(move |parts: &mut Vec<WirePart>| {
+                reconcile_items(parts, &items);
+                settle_interrupted_parts(parts);
+            })
+        }),
+        ..Default::default()
+    }
 }

@@ -41,6 +41,90 @@ impl Command for CreateAgentProfile {
     }
 }
 
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SetAgentProfileKeyReq {
+    api_key: String,
+}
+
+pub struct SetAgentProfileKey;
+
+impl Command for SetAgentProfileKey {
+    const NAME: &'static str = "agentProfiles.setKey";
+    const METHOD: Option<Method> = Some(Method::PUT);
+    const PATH: &'static str = "/api/agent-profiles/{id}/key";
+    type Path = EntryPath;
+    type Input = SetAgentProfileKeyReq;
+    type Output = OkReply;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        cx: Cx,
+        EntryPath { id }: EntryPath,
+        req: SetAgentProfileKeyReq,
+    ) -> std::result::Result<OkReply, ApiError> {
+        use tokio::io::AsyncWriteExt;
+
+        cx.app.reject_if_moving()?;
+        if crate::profiles::harness_of(&id) != Some("codex") {
+            return Err(bad_request("Choose an existing OpenAI Codex account"));
+        }
+        let key = req.api_key.trim();
+        if key.is_empty() {
+            return Err(bad_request("Enter your OpenAI API key."));
+        }
+        let bin = crate::codex::find_codex()
+            .ok_or_else(|| bad_request("Install OpenAI Codex before adding an OpenAI API key."))?;
+        let env = crate::profiles::login_env(&id).map_err(bad_request)?;
+
+        let mut command = system::process::tokio_command(&bin);
+        command.args(["login", "--with-api-key"]);
+        crate::kit::prepare_env(&mut command);
+        command
+            .envs(env)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .kill_on_drop(true);
+        let mut child = command
+            .spawn()
+            .map_err(|e| anyhow!("Could not run {} login: {e}", bin.display()))?;
+        let mut stdin = child.stdin.take().expect("stdin is piped");
+        stdin
+            .write_all(key.as_bytes())
+            .await
+            .map_err(|e| anyhow!("Could not pass the API key to codex login: {e}"))?;
+        drop(stdin);
+        let output =
+            tokio::time::timeout(std::time::Duration::from_secs(30), child.wait_with_output())
+                .await
+                .map_err(|_| {
+                    anyhow!("codex login --with-api-key did not finish within 30 seconds")
+                })?
+                .map_err(|e| anyhow!("codex login --with-api-key failed: {e}"))?;
+        if !output.status.success() {
+            let said = String::from_utf8_lossy(&output.stderr);
+            let said = said.trim();
+            return Err(anyhow!(
+                "Codex couldn't save the API key ({}): {}",
+                output.status,
+                if said.is_empty() {
+                    "it printed no error"
+                } else {
+                    said
+                }
+            )
+            .into());
+        }
+
+        cx.app.refresh_harness("codex", false).await;
+        crate::usage::PLANS.accounts_changed();
+        cx.app.usage_changed();
+        Ok(OK)
+    }
+}
+
 #[derive(Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AgentKeyPath {
     pub key: String,
@@ -114,7 +198,7 @@ impl Command for DeleteAgentProfile {
                 } else {
                     command.arg("logout");
                 }
-                crate::prepare_env(&mut command);
+                crate::kit::prepare_env(&mut command);
                 command
                     .envs(env)
                     .stdin(std::process::Stdio::null())

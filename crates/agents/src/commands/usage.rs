@@ -46,9 +46,9 @@ impl Command for ResetUsage {
                 "This Codex account isn't signed in on this machine anymore.".into(),
             ));
         };
-        let home = reader.home()?;
+        let home = crate::usage::home(&reader)?;
         let consumed = crate::codex::consume_reset(
-            crate::codex::host::host(),
+            crate::codex::host(),
             profile,
             &reader.bin,
             home.as_deref(),
@@ -58,7 +58,7 @@ impl Command for ResetUsage {
         .await;
 
         let claimed = PLANS.claim(Some(("codex", profile)), std::time::Instant::now(), true);
-        PLANS.read(claimed, crate::codex::host::host()).await;
+        PLANS.read(claimed).await;
         cx.app.usage_changed();
 
         let outcome = consumed.map_err(|error| match error {

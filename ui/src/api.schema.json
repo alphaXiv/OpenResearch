@@ -106,6 +106,27 @@
       }
     },
     {
+      "name": "agentProfiles.setKey",
+      "method": "PUT",
+      "path": "/api/agent-profiles/{id}/key",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/EntryPath"
+      },
+      "input": {
+        "$ref": "#/$defs/SetAgentProfileKeyReq"
+      },
+      "output": {
+        "$ref": "#/$defs/OkReply"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "agents.edit",
       "method": "PATCH",
       "path": "/api/agents/{key}",
@@ -17177,6 +17198,17 @@
           ]
         }
       }
+    },
+    "SetAgentProfileKeyReq": {
+      "type": "object",
+      "properties": {
+        "apiKey": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "apiKey"
+      ]
     },
     "SetAutoUpdateReq": {
       "type": "object",

@@ -1,4 +1,9 @@
-use std::collections::HashMap;
+pub(super) mod cards;
+mod events;
+mod state;
+mod subagents;
+mod usage;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -6,191 +11,32 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::account::login_eligible_state;
-use super::cards::should_synthesize_plan;
-use super::config::{claude_effort, find_claude, uses_permission_bridge, RootBypassUnconfirmed};
-use super::events::apply_event;
-use super::{ClaudeCode, SPEC};
-use crate::api::{
-    find_part_mut, next_steer, upsert_preserving_children, CompactInput, ContextUsage,
-    DeliveryState, FlushDue, MessagePhase, SessionEvents, SteerMessage, Steering, TurnInput,
-    TurnSink, WirePart, WirePrompt,
+use super::process::auth::login_eligible_state;
+use super::process::host::{
+    host, started_command, starts_segment, ClaudeClient, SpawnConfig, SpawnSpec, TurnEvent,
 };
-use crate::claude::host::{
-    host, started_command, starts_segment, SpawnConfig, SpawnSpec, TurnEvent,
+use super::spec::{
+    claude_effort, find_claude, uses_permission_bridge, RootBypassUnconfirmed, SESSION_SKILLS_DIR,
+    SPEC,
+};
+use crate::api::{
+    next_steer, CompactInput, DeliveryState, SessionEvents, SteerMessage, TurnInput, TurnSink,
+    WirePart, WirePrompt,
 };
 use crate::detect::HarnessAuthState;
-use crate::native_store::{self, NativeStore};
+use crate::kit::Turn;
+use crate::kit::{CompactOutcome, TurnFailure, TurnOutcome, TurnResult, Waited, ORX_MAX_ATTEMPTS};
+use crate::native_store::NativeStore;
 use crate::options::PermissionMode;
-use crate::{CompactOutcome, Harness, Waited, ORX_MAX_ATTEMPTS};
-use remote::keep::KeptHandle;
+use events::apply_event;
+use state::TurnState;
 use system::error::{anyhow, Result};
-
-pub(super) struct Turn<'a> {
-    pub(super) input: TurnInput,
-    pub(super) sink: &'a mut dyn TurnSink,
-    pub(super) steering: Option<Steering>,
-}
-
-impl std::ops::Deref for Turn<'_> {
-    type Target = TurnInput;
-
-    fn deref(&self) -> &TurnInput {
-        &self.input
-    }
-}
-
-impl std::ops::DerefMut for Turn<'_> {
-    fn deref_mut(&mut self) -> &mut TurnInput {
-        &mut self.input
-    }
-}
-
-impl Turn<'_> {
-    pub(super) fn parts(&mut self) -> &mut Vec<WirePart> {
-        self.sink.parts()
-    }
-
-    fn flush_at(&mut self, keeper: &KeptHandle, offset: u64, state: &impl Serialize) -> Result<()> {
-        let state = serde_json::to_value(state)?;
-        self.sink.checkpoint(keeper, offset, &state)
-    }
-
-    fn maybe_flush_at(&mut self, keeper: &KeptHandle, offset: u64, state: &impl Serialize) {
-        match serde_json::to_value(state) {
-            Ok(state) => self.sink.maybe_checkpoint(keeper, offset, &state),
-            Err(error) => eprintln!("orx up: could not save turn {}: {error:#}", self.turn_id),
-        }
-    }
-
-    pub(super) fn delivery_state(&self) -> DeliveryState {
-        self.sink.delivery()
-    }
-
-    pub(super) fn mark_terminal_failure(&mut self, kind: &str, message: impl Into<String>) {
-        self.sink.fail(kind, message.into());
-    }
-
-    fn mark_setup_failure(&mut self, kind: &'static str, error: &system::error::Error) {
-        self.sink.fail_setup(kind, error);
-    }
-
-    fn mark_delivery(&mut self, delivery: DeliveryState) {
-        self.sink.mark_delivery(delivery);
-    }
-
-    fn persist_delivery(&mut self, delivery: DeliveryState) -> Result<()> {
-        self.sink.persist_delivery(delivery)
-    }
-
-    fn flush_due(&self) -> FlushDue {
-        self.sink.flush_due()
-    }
-
-    pub(super) fn push_error(&mut self, message: String) {
-        self.sink.push_error(message);
-    }
-
-    pub(super) fn report_usage(&mut self, usage: ContextUsage) {
-        self.sink.context_usage(usage);
-    }
-
-    pub(super) fn pending_steer(
-        &self,
-        sent: impl Fn(&SteerMessage) -> bool,
-    ) -> Option<SteerMessage> {
-        self.sink.pending_steer(&sent)
-    }
-
-    pub(super) fn record_steer(&mut self, steer: &SteerMessage) {
-        self.sink.record_steer(steer);
-    }
-
-    fn schedule_orx_retry(&mut self, explicit: Option<Duration>) -> Option<(u32, Duration)> {
-        self.sink.schedule_retry(explicit)
-    }
-
-    fn orx_retry_remaining(&self) -> Option<Duration> {
-        self.sink.retry_remaining()
-    }
-
-    fn show_retry_status(
-        &mut self,
-        owner: &str,
-        reason: &str,
-        attempt: i64,
-        max_attempts: Option<i64>,
-        next_retry_at: Option<i64>,
-    ) {
-        self.sink
-            .show_retry(owner, reason, attempt, max_attempts, next_retry_at);
-    }
-
-    fn clear_retry_status(&mut self) {
-        self.sink.clear_retry();
-    }
-
-    pub(super) fn upsert_part(&mut self, part: WirePart) {
-        self.sink.upsert(part);
-    }
-
-    pub(super) fn append_part_text(&mut self, part_id: &str, delta: &str) {
-        self.sink.append(part_id, delta);
-    }
-
-    pub(super) fn upsert_child(&mut self, parent_id: &str, part: WirePart) {
-        self.sink.clear_retry();
-        if let Some(parent) = find_part_mut(self.parts(), parent_id) {
-            upsert_preserving_children(&mut parent.children, part);
-        }
-    }
-
-    pub(super) fn append_child_text(
-        &mut self,
-        parent_id: &str,
-        child_id: &str,
-        delta: &str,
-        make: impl FnOnce() -> WirePart,
-    ) {
-        self.sink.clear_retry();
-        let Some(parent) = find_part_mut(self.parts(), parent_id) else {
-            return;
-        };
-        if !parent.children.iter().any(|p| p.id == child_id) {
-            parent.children.push(make());
-        }
-        if let Some(child) = parent.children.iter_mut().find(|p| p.id == child_id) {
-            child.text.get_or_insert_with(String::new).push_str(delta);
-        }
-    }
-
-    pub(super) fn mark_final_text(&mut self, matches: impl Fn(&WirePart) -> bool) {
-        for part in self.parts() {
-            if part.kind == "text" {
-                part.phase = Some(if matches(part) {
-                    MessagePhase::FinalAnswer
-                } else {
-                    MessagePhase::Commentary
-                });
-            }
-        }
-    }
-
-    fn set_native_session_id(&mut self, native_id: &str) {
-        self.input.native_session_id = Some(native_id.to_string());
-        self.input.native_fork_at = None;
-        self.sink.native_session(Some(native_id));
-    }
-
-    pub(super) fn usage_prefix(&self) -> String {
-        format!("claude-{}:", self.sink.usage_attempt())
-    }
-}
 
 fn commit_attempt_session(ctx: &mut Turn<'_>, state: &TurnState) {
     if !state.auth_failed || state.had_activity {
         if let Some(sid) = state.native_session_id.as_deref() {
             ctx.set_native_session_id(sid);
+            ctx.native_fork_at = None;
         }
         if state.native_message_id.is_some() {
             if let Some(id) = state.native_message_id.as_deref() {
@@ -305,7 +151,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                 }
                 Err(error) => {
                     host().kill_session(&ctx.session_id).await;
-                    let signed_out = error.downcast_ref::<crate::SignedOut>().is_some();
+                    let signed_out = error.downcast_ref::<crate::kit::SignedOut>().is_some();
                     let refused = error.downcast_ref::<RootBypassUnconfirmed>().is_some();
                     let retry = (!signed_out && !refused)
                         .then(|| ctx.schedule_orx_retry(None))
@@ -372,7 +218,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
 
     let mut deadline = tokio::time::Instant::now()
         + if progress.saw_event {
-            crate::TURN_WATCHDOG
+            crate::kit::TURN_WATCHDOG
         } else {
             FIRST_EVENT_TIMEOUT
         };
@@ -450,13 +296,13 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                 continue;
             }
             Waited::Event(Ok(event)) => {
-                deadline = tokio::time::Instant::now() + crate::TURN_WATCHDOG;
+                deadline = tokio::time::Instant::now() + crate::kit::TURN_WATCHDOG;
                 event
             }
             Waited::Event(Err(_)) if ctx.sink.permission_pending() => {
                 deadline = tokio::time::Instant::now()
                     + if progress.saw_event {
-                        crate::TURN_WATCHDOG
+                        crate::kit::TURN_WATCHDOG
                     } else {
                         FIRST_EVENT_TIMEOUT
                     };
@@ -470,7 +316,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                     (
                         format!(
                             "went quiet for {} minutes",
-                            crate::TURN_WATCHDOG.as_secs() / 60
+                            crate::kit::TURN_WATCHDOG.as_secs() / 60
                         ),
                         "",
                     )
@@ -567,7 +413,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
     Ok((state, auth_generation))
 }
 
-async fn report_compact_at(ctx: &mut Turn<'_>, client: &crate::claude::host::ClaudeClient) {
+async fn report_compact_at(ctx: &mut Turn<'_>, client: &ClaudeClient) {
     let request = client.control_request(json!({ "subtype": "get_context_usage" }));
     let Ok(Ok(Ok(context))) = tokio::time::timeout(Duration::from_secs(2), request).await else {
         return;
@@ -607,7 +453,21 @@ fn abandon_fork(ctx: &mut Turn<'_>, spec: &SpawnSpec, log: &Path) -> system::err
     }
 }
 
-pub(super) async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
+pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
+    let steering = sink.take_steering();
+    let mut ctx = Turn {
+        input,
+        sink,
+        steering,
+        harness: (),
+    };
+    run_turn(&mut ctx)
+        .await
+        .map(|()| TurnOutcome::Completed)
+        .map_err(|error| TurnFailure::adapter(error, ctx.delivery_state()))
+}
+
+async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     let (skills, (repo, playbook)) = session_files(ctx.events.as_ref()).await?;
 
     let plan_mode = ctx.permission_mode == Some(PermissionMode::Plan);
@@ -617,7 +477,7 @@ pub(super) async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     }
 
     let native_session = match ctx.native_session_id.clone() {
-        Some(id) => tokio::task::spawn_blocking(move || native_store::claude_session(&id))
+        Some(id) => tokio::task::spawn_blocking(move || super::process::home::claude_session(&id))
             .await
             .map_err(|error| anyhow!("Claude session lookup failed: {error}"))??,
         None => None,
@@ -736,7 +596,12 @@ pub(super) async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     }
 
     let saw_prompt = state.saw_prompt || ctx.sink.take_prompted();
-    if should_synthesize_plan(plan_mode, saw_prompt, state.turn_errored, &state.last_text) {
+    if crate::kit::should_synthesize_plan(
+        plan_mode,
+        saw_prompt,
+        state.turn_errored,
+        &state.last_text,
+    ) {
         ctx.upsert_part(WirePart::prompt(
             format!("plan-synth-{}", ctx.sink.message_id()),
             WirePrompt {
@@ -765,36 +630,6 @@ pub(super) async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     Ok(())
 }
 
-#[derive(Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub(super) struct TurnState {
-    pub(super) bridge_active: bool,
-    pub(super) saw_result: bool,
-    pub(super) saw_prompt: bool,
-    pub(super) turn_errored: bool,
-    pub(super) auth_failed: bool,
-    pub(super) usage_limited: bool,
-    pub(super) model_limited: bool,
-    pub(super) had_activity: bool,
-    pub(super) cache_warmed_this_turn: bool,
-    pub(super) cache_ttl_seen_this_turn: bool,
-    #[serde(skip)]
-    pub(super) last_text: String,
-    pub(super) native_session_id: Option<String>,
-    pub(super) native_message_id: Option<String>,
-    pub(super) stream_mid: Option<String>,
-    pub(super) sub_stream_mid: std::collections::HashMap<String, String>,
-    pub(super) assistant_blocks_seen: HashMap<String, usize>,
-    pub(super) pending_tasks: HashMap<String, PendingTask>,
-    pub(super) saw_background_task: bool,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct PendingTask {
-    pub(super) tool_use_id: Option<String>,
-}
-
 const CLAUDE_COMPACT_TIMEOUT: Duration = Duration::from_secs(180);
 
 pub(super) async fn compact(
@@ -806,7 +641,7 @@ pub(super) async fn compact(
     };
     let lookup_id = native_id.clone();
     let native_session =
-        tokio::task::spawn_blocking(move || native_store::claude_session(&lookup_id))
+        tokio::task::spawn_blocking(move || super::process::home::claude_session(&lookup_id))
             .await
             .map_err(|error| anyhow!("Claude session lookup failed: {error}"))??
             .ok_or_else(|| {
@@ -847,8 +682,6 @@ pub(super) async fn session_files(
     let skills = tokio::task::spawn_blocking(|| crate::hooks::hooks().skills_fingerprint(&SPEC.id))
         .await
         .map_err(|error| anyhow!("playbook task failed: {error}"))?;
-    let files = events
-        .playbook_file(ClaudeCode.session_skills_dir())
-        .await?;
+    let files = events.playbook_file(Some(SESSION_SKILLS_DIR)).await?;
     Ok((skills, files))
 }

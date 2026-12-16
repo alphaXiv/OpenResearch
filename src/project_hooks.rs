@@ -1,23 +1,22 @@
 use std::path::{Path, PathBuf};
 
-use agents::Harness;
 use projects::{Hooks, SkillAgent};
 
 pub(crate) struct Orx;
 
-struct Agent(Box<dyn Harness>);
+struct Agent(Box<dyn agents::api::Agent>);
 
 impl SkillAgent for Agent {
     fn id(&self) -> &str {
-        self.0.id()
+        &self.0.spec().id
     }
 
     fn name(&self) -> &str {
-        self.0.name()
+        &self.0.spec().name
     }
 
-    fn session_skills_dir(&self) -> Option<&'static str> {
-        self.0.session_skills_dir()
+    fn session_skills_dir(&self) -> &'static str {
+        self.0.spec().session_skills_dir
     }
 
     fn native_skill_roots(&self) -> Vec<PathBuf> {
@@ -43,7 +42,8 @@ impl Hooks for Orx {
     }
 
     fn relocate_agent_sessions(&self, from: &Path, to: &Path) {
-        use agents::native_store::{opencode_db, opencode_relocation, NativeStore};
+        use agents::native_store::NativeStore;
+        use agents::opencode::{opencode_db, opencode_relocation};
         for database in [
             opencode_db(NativeStore::Isolated),
             opencode_db(NativeStore::Legacy),
@@ -54,7 +54,7 @@ impl Hooks for Orx {
                     .unwrap_or_else(|_| path.to_path_buf())
             })
             .and_then(|changes| {
-                changes.map_or(Ok(()), agents::native_store::OpenCodeRelocation::apply)
+                changes.map_or(Ok(()), agents::opencode::OpenCodeRelocation::apply)
             });
             if let Err(error) = relocated {
                 eprintln!(
@@ -69,11 +69,11 @@ impl Hooks for Orx {
     fn skill_agents(&self) -> Vec<Box<dyn SkillAgent>> {
         agents::registry()
             .into_iter()
-            .map(|harness| Box::new(Agent(harness)) as Box<dyn SkillAgent>)
+            .map(|agent| Box::new(Agent(agent)) as Box<dyn SkillAgent>)
             .collect()
     }
 
     fn chat_skill_agent(&self, id: &str) -> Option<Box<dyn SkillAgent>> {
-        agents::chat_harness(id).map(|harness| Box::new(Agent(harness)) as Box<dyn SkillAgent>)
+        agents::get(id).map(|agent| Box::new(Agent(agent)) as Box<dyn SkillAgent>)
     }
 }

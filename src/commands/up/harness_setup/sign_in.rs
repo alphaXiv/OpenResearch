@@ -28,12 +28,10 @@ enum ClientMessage {
 
 impl SignInPage {
     pub(in crate::commands::up) fn for_login(harness: &str) -> Option<Self> {
-        let hosts: &'static [&'static str] = match harness {
-            "claude-code" => &["claude.ai", "claude.com", "anthropic.com"],
-            "codex" => &["auth.openai.com"],
-            "cursor" => &["cursor.com"],
-            _ => return None,
-        };
+        let hosts = agents::builtin(harness)?.spec().sign_in_hosts;
+        if hosts.is_empty() {
+            return None;
+        }
         Some(Self {
             hosts,
             history: String::new(),

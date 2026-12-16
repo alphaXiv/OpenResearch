@@ -55,7 +55,7 @@ One builder (`crates/chats/src/handoff.rs`) renders this handoff and also feeds 
 
 An agent runs in the chat's worktree. **orx never edits the user's agent configuration.** What it adds (hooks, an MCP server, sandbox roots) goes through the agent's command line or a settings file of orx's own. Two exceptions stand: starting OpenCode rewrites the `orx` skill shim in the user's OpenCode skills directory, and removing a provider found in OpenCode deletes it from the user's OpenCode, as the user asked. orx's worktree files are Git-excluded, and a project's tracked agent config wins over orx's.
 
-Homes (`crates/agents/src/native_store.rs`) let an agent behave as the user set it up while its sessions stay out of the user's own:
+Homes (each agent's `spec` and `process`, linked by `crates/agents/src/native_store.rs`) let an agent behave as the user set it up while its sessions stay out of the user's own:
 
 | Agent | orx's own | Reused from the user |
 | --- | --- | --- |
@@ -68,7 +68,7 @@ Profiles add more Claude Code and Codex accounts: each keeps its sign-in in a pr
 
 ## Local models
 
-OpenCode runs local inference over connections to OpenAI-compatible servers (`crates/agents/src/local_models.rs`), kept owner-only in the data directory.
+OpenCode runs local inference over connections to OpenAI-compatible servers (`crates/agents/src/opencode/spec/local_models.rs`), kept owner-only in the data directory.
 
 - **Loopback or HTTPS.** Loopback is relative to the machine running `orx up`; a remote endpoint requires HTTPS.
 - **No silent fallback to a cloud model.** A chat pins OpenCode's helper models to its selected model, and the start fails if the effective configuration disagrees.
@@ -121,7 +121,7 @@ Queued messages are persisted before they are acknowledged and run in order as e
 
 Every agent whose harness takes an MCP server gets `orx mcp` (`src/commands/mcp.rs`, tools in `src/commands/up/agent_tools.rs`). It speaks stdio, the one transport every harness accepts, and relays to the owning dashboard, which knows the calling chat by a token derived from a key the dashboard keeps for as long as an agent it started survives. A call that is safe to repeat waits out a restart and goes to the next server.
 
-Through it an agent delegates (`crates/chats/src/delegation.rs`). It names a versioned model, and orx picks a route unless the agent names one: the vendor's own agent first, then flat-rate plans, direct APIs, and resellers last. Every agent and provider spells a model differently, so routes join on a canonical id derived from each spelling (`crates/agents/src/model_routes.rs`).
+Through it an agent delegates (`crates/chats/src/delegation.rs`). It names a versioned model, and orx picks a route unless the agent names one: the vendor's own agent first, then flat-rate plans, direct APIs, and resellers last. Every agent and provider spells a model differently, so routes join on a canonical id derived from each spelling (`crates/agents/src/kit/model_names.rs`).
 
 **A delegate is a side chat of the chat that started it,** in the same worktree unless it asks for its own, and out of the sidebar. It starts with only its task, runs with a permission mode no broader than its delegator's, and records who delegated to it. Stopping a chat stops every delegate below it. A retry finds the chat the first attempt started, by an id derived from the request.
 

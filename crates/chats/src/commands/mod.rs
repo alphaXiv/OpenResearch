@@ -1176,7 +1176,7 @@ impl Command for CreateChatSession {
         let harness = req
             .harness
             .ok_or_else(|| bad_request("no agent selected"))?;
-        if !agents::is_chat_harness(&harness) {
+        if agents::get(&harness).is_none() {
             return Err(bad_request(format!("unknown harness: {harness}")));
         }
         let nonempty = |s: Option<String>| s.filter(|v| !v.trim().is_empty());
@@ -1528,7 +1528,7 @@ impl Command for SetChatConfiguration {
 }
 
 pub fn check_agent(agent: &store::StoredAgentSelection) -> Result<(), ApiError> {
-    if !agents::is_chat_harness(&agent.harness) {
+    if agents::get(&agent.harness).is_none() {
         return Err(bad_request("Choose an available agent"));
     }
     if let Some(profile) = &agent.profile {
@@ -1689,12 +1689,11 @@ impl Command for UpdateChatSession {
                 .get_chat_session(&id)?
                 .ok_or_else(|| not_found("chat session"))?
                 .harness;
-            if harness == "claude-code" {
-                agents::claude::check_full_access(agents::permission_mode_for(
-                    &harness,
-                    &permission_mode,
-                ))
-                .map_err(bad_request)?;
+            if let (Some(agent), Some(mode)) = (
+                agents::builtin(&harness),
+                agents::permission_mode_for(&harness, &permission_mode),
+            ) {
+                agent.check_mode(mode).map_err(bad_request)?;
             }
             state
                 .chat

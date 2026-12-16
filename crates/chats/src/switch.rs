@@ -21,7 +21,7 @@ use turns::{message_event, sink, stored_to_wire};
 
 pub fn fresh_branches(session: &StoredChatSession) -> bool {
     sink::session_harness(&session.harness, &session.id)
-        .is_some_and(|harness| harness.fresh_branches())
+        .is_some_and(|agent| agent.spec().caps.fresh_branches)
 }
 
 pub fn refuse_acp_switch(store: &Store, session_id: &str, harness: &str) -> Result<()> {
@@ -112,7 +112,7 @@ impl ChatHost {
         });
         let store = Store::open()?;
         refuse_acp_switch(&store, session_id, &agent.harness)?;
-        let target = agents::chat_harness(&agent.harness)
+        let target = agents::get(&agent.harness)
             .ok_or_else(|| anyhow!("unknown harness `{}`", agent.harness))?;
         let plan_mode = if agents::supports_command_plan(&session.harness) {
             session.plan_mode
@@ -123,7 +123,8 @@ impl ChatHost {
                 .and_then(|mode| agents::permission_mode_for(&session.harness, mode))
                 == Some(agents::PermissionMode::Plan)
         };
-        if plan_mode && target.options().plan_activation == Some(agents::PlanActivation::Permission)
+        if plan_mode
+            && (target.spec().options)().plan_activation == Some(agents::PlanActivation::Permission)
         {
             agent.permission_mode = Some("plan".into());
         }
@@ -158,7 +159,7 @@ impl ChatHost {
             "fromProfile": session.profile_id,
             "profile": agent.profile,
             "harness": agent.harness,
-            "name": target.name(),
+            "name": target.spec().name,
             "model": agent.model,
             "contextWindow": context_window,
         }));

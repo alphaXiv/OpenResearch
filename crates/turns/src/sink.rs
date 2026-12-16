@@ -10,24 +10,16 @@ use crate::ctx::TurnCtx;
 use crate::steer::SteerReceiver;
 use crate::{stored_to_wire, Turns};
 use agents::api::{
-    CompactInput, ContextUsage, DeliveryState, FlushDue, InterruptOutcome, NativeUsage, OrxMcp,
-    OrxTools, PromptAnswer, PromptAnswers, Reconcile, SessionRef, SteerMessage, SteerSource,
-    Steering, TokenCounts, TurnInput, TurnSink, UsageEvent, UsageSample, WireMessage, WirePart,
-    WirePrompt,
+    Agent, CompactInput, ContextUsage, DeliveryState, FlushDue, NativeUsage, OrxMcp, OrxTools,
+    PromptAnswer, PromptAnswers, Reconcile, SessionRef, SteerMessage, SteerSource, Steering,
+    TokenCounts, TurnInput, TurnSink, UsageEvent, UsageSample, WireMessage, WirePart, WirePrompt,
 };
-use agents::{Adoption, CompactOutcome, Harness, ResumeAction, TurnFailure, TurnResult};
+use agents::{Adoption, CompactOutcome, ResumeAction, TurnFailure, TurnResult};
 use remote::keep::KeptHandle;
 use store::{Store, StoredChatMessage, TokenUsage};
 use system::error::{anyhow, Error, Result};
 
-pub async fn run_turn(harness: &dyn Harness, ctx: &mut TurnCtx) -> TurnResult {
-    let Some(agent) = harness.agent() else {
-        return Err(TurnFailure {
-            kind: "unsupported",
-            message: format!("{} cannot run chat turns", harness.id()),
-            delivery: DeliveryState::Rejected,
-        });
-    };
+pub async fn run_turn(agent: &dyn Agent, ctx: &mut TurnCtx) -> TurnResult {
     if let Some(model) = ctx.model.as_deref().filter(|_| ctx.resume.is_none()) {
         if let Err(error) = crate::hooks::hooks().and_then(|hooks| hooks.ensure_offered(model)) {
             return Err(TurnFailure::adapter(error, ctx.delivery_state));
@@ -65,24 +57,18 @@ pub async fn run_turn(harness: &dyn Harness, ctx: &mut TurnCtx) -> TurnResult {
     agent.run_turn(input, ctx).await
 }
 
-pub async fn adopt(harness: &dyn Harness, chat: &Arc<Turns>, adoption: Adoption) -> Result<()> {
-    let Some(agent) = harness.agent() else {
-        return Err(anyhow!("{} cannot take back a kept agent", harness.name()));
-    };
+pub async fn adopt(agent: &dyn Agent, chat: &Arc<Turns>, adoption: Adoption) -> Result<()> {
     let events = chat
         .observer()
-        .session_events(&adoption.session_id, harness.id(), None);
+        .session_events(&adoption.session_id, &agent.spec().id, None);
     agent.adopt(adoption, events).await
 }
 
 pub async fn compact(
-    harness: &dyn Harness,
+    agent: &dyn Agent,
     ctx: &CompactCtx,
     harness_id: &str,
 ) -> Result<CompactOutcome> {
-    let Some(agent) = harness.agent() else {
-        return Ok(CompactOutcome::Fallback);
-    };
     let input = CompactInput {
         session_id: ctx.session_id.clone(),
         project_id: ctx.project.id.clone(),
@@ -103,49 +89,20 @@ pub async fn compact(
 }
 
 pub async fn answer(
-    harness: &dyn Harness,
+    agent: &dyn Agent,
     ctx: &crate::answer::ResumeCtx,
     prompt: &WirePrompt,
     answer: &PromptAnswer,
 ) -> Result<ResumeAction> {
-    let Some(agent) = harness.agent() else {
-        return Ok(ResumeAction::Nothing);
-    };
     let session = SessionRef {
         session_id: ctx.session_id.clone(),
         native_session_id: ctx.native_session_id.clone(),
         events: ctx
             .host
             .observer()
-            .session_events(&ctx.session_id, harness.id(), None),
+            .session_events(&ctx.session_id, &agent.spec().id, None),
     };
     agent.answer(&session, prompt, answer).await
-}
-
-pub async fn interrupt(
-    harness: &dyn Harness,
-    session_id: &str,
-    native_session_id: Option<&str>,
-    steers: &[String],
-) -> Option<InterruptOutcome> {
-    let agent = harness.agent()?;
-    Some(agent.interrupt(session_id, native_session_id, steers).await)
-}
-
-pub async fn compact_ready(
-    harness: &dyn Harness,
-    session_id: &str,
-    model: Option<&str>,
-    native_session_id: Option<&str>,
-) -> Result<()> {
-    match harness.agent() {
-        Some(agent) => {
-            agent
-                .compact_ready(session_id, model, native_session_id)
-                .await
-        }
-        None => Ok(()),
-    }
 }
 
 pub async fn configure(
@@ -154,11 +111,8 @@ pub async fn configure(
     option_id: &str,
     value: &str,
 ) -> Result<()> {
-    let harness = session_harness(&session.harness, &session.id)
+    let agent = session_harness(&session.harness, &session.id)
         .ok_or_else(|| anyhow!("This chat's agent is no longer configured"))?;
-    let agent = harness
-        .agent()
-        .ok_or_else(|| anyhow!("This agent has no options to change"))?;
     let reference = SessionRef {
         session_id: session.id.clone(),
         native_session_id: session.native_session_id.clone(),
@@ -190,7 +144,7 @@ pub fn native_sessions(harness: &str) -> Result<Vec<String>> {
     Ok(ids)
 }
 
-pub fn session_harness(id: &str, session_id: &str) -> Option<Box<dyn Harness>> {
+pub fn session_harness(id: &str, session_id: &str) -> Option<Box<dyn Agent>> {
     let launch = if id.starts_with("acp:") {
         let state = Store::open()
             .ok()?

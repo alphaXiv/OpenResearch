@@ -58,10 +58,11 @@ export function HarnessSetupDialog({ cancel, isDisabled, onBack, ...props }: Dia
     </DialogContent>;
 }
 
-export function HarnessSetup({ harness, commands, action: forced, profile, onReady, onAuth, onBack, close, disabled = false }: SetupProps & {
+export function HarnessSetup({ harness, commands, action: forced, profile, onReady, onAuth, onBack, close, disabled = false, installOnly = false }: SetupProps & {
   close?: () => void;
   onBack?: () => void;
   disabled?: boolean;
+  installOnly?: boolean;
 }) {
   const { refreshHarnesses, readHarnesses } = useWorkspace().queries;
 
@@ -98,7 +99,8 @@ export function HarnessSetup({ harness, commands, action: forced, profile, onRea
       if (isCancelled()) return;
       const current = selectionHarness(harnesses, { harness: harness.id, profile });
       setNeedsRepair(current?.needsConfigRepair ?? false);
-      if (current?.agentReady && (action !== "login" || current.authenticated)) {
+      const installed = installOnly && current?.installed && !current.installBroken && current.authState !== "unsupported";
+      if (current && (installed || (current.agentReady && (action !== "login" || current.authenticated)))) {
         onReady?.(current);
         close?.();
       } else if (action !== "login" && current?.installed && !current.installBroken && !current.needsConfigRepair && (current.authState === "needsLogin" || (current.id.startsWith("acp:") && !current.adapterMissing))) {

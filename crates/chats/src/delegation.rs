@@ -36,16 +36,15 @@ fn mode_rank(mode: PermissionMode) -> u8 {
 
 pub fn delegate_permission(parent: &StoredChatSession, harness_id: &str) -> Result<Option<String>> {
     let ceiling = permission_rank(parent).unwrap_or(0);
-    let child =
-        agents::chat_harness(harness_id).ok_or_else(|| anyhow!("unknown agent {harness_id}"))?;
-    let choices = child.options().permission_modes;
+    let child = agents::get(harness_id).ok_or_else(|| anyhow!("unknown agent {harness_id}"))?;
+    let choices = (child.spec().options)().permission_modes;
     if choices.is_empty() {
         return if ceiling == mode_rank(PermissionMode::Bypass) {
             Ok(None)
         } else {
             Err(anyhow!(
                 "{} has no permission modes orx can hold to this chat's; pick another `route`, or ask the user.",
-                child.name()
+                child.spec().name
             ))
         };
     }
@@ -54,11 +53,7 @@ pub fn delegate_permission(parent: &StoredChatSession, harness_id: &str) -> Resu
         .filter_map(|choice| {
             PermissionMode::from_id(&choice.id)
                 .filter(|mode| *mode != PermissionMode::Plan)
-                .filter(|mode| {
-                    child
-                        .agent()
-                        .is_none_or(|agent| agent.check_mode(*mode).is_ok())
-                })
+                .filter(|mode| child.check_mode(*mode).is_ok())
                 .map(|mode| (mode_rank(mode), choice.id.clone()))
         })
         .filter(|(rank, _)| *rank <= ceiling)
@@ -67,7 +62,7 @@ pub fn delegate_permission(parent: &StoredChatSession, harness_id: &str) -> Resu
         .ok_or_else(|| {
             anyhow!(
                 "{} has no permission mode as narrow as this chat's",
-                child.name()
+                child.spec().name
             )
         })
 }

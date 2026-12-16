@@ -9,16 +9,55 @@ use tokio::io::AsyncWriteExt;
 
 use system::error::{anyhow, bail, Context, Result};
 
+use crate::kit::copies::{self, node, parse, root, ManagedCopy, NODE};
+use crate::roster::builtin;
+use crate::{acp, antigravity, claude, codex, cursor, opencode};
+
 mod catalog;
-pub use catalog::{command, environment, key, node, preferred, select, supported};
+pub use catalog::{key, supported};
+
+fn catalog() -> impl Iterator<Item = &'static ManagedCopy> {
+    acp::COPIES
+        .iter()
+        .chain([&cursor::COPY, &antigravity::COPY, &NODE])
+}
+
+pub fn product(key: &str) -> Option<&'static ManagedCopy> {
+    [&claude::COPY, &codex::COPY, &opencode::COPY]
+        .into_iter()
+        .chain(catalog())
+        .find(|copy| copy.key == key)
+}
+
+fn package(harness: &str) -> Option<&'static str> {
+    product(harness)?.package
+}
+
+fn executable(harness: &str, release: &Path) -> PathBuf {
+    match product(harness) {
+        Some(copy) => copies::executable(copy, release),
+        None => release.join(format!("{harness}{}", std::env::consts::EXE_SUFFIX)),
+    }
+}
+
+pub fn source(harness: &str) -> Option<&'static str> {
+    Some(product(&key(harness))?.source)
+}
+
+pub fn installed(harness: &str) -> Option<(PathBuf, semver::Version)> {
+    copies::installed(product(&key(harness))?)
+}
+
+pub fn version_of(bin: &Path) -> Option<semver::Version> {
+    copies::version_of(product(&copies::key_of(bin)?)?, bin)
+}
 
 pub fn harnesses() -> impl Iterator<Item = &'static str> {
-    ["claude-code", "codex", "opencode"].into_iter().chain(
-        catalog::AGENTS
-            .iter()
-            .map(|(id, _, _)| *id)
-            .filter(|id| *id != "node"),
-    )
+    [&claude::COPY, &codex::COPY, &opencode::COPY]
+        .into_iter()
+        .chain(catalog())
+        .map(|copy| copy.key)
+        .filter(|id| *id != "node")
 }
 
 pub fn runtime(harness: &str) -> Option<&'static str> {
@@ -28,24 +67,6 @@ pub fn runtime(harness: &str) -> Option<&'static str> {
 const CLAUDE_RELEASES: &str = "https://downloads.claude.ai/claude-code-releases";
 const CODEX_CHANNEL: &str = "https://releases.openai.com/codex/channels/latest";
 const NPM_REGISTRY: &str = "https://registry.npmjs.org";
-
-pub static OPENCODE_IN_USE: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
-
-pub fn source(harness: &str) -> Option<&'static str> {
-    match key(harness).as_str() {
-        "claude-code" => Some("downloads.claude.ai"),
-        "codex" => Some("releases.openai.com"),
-        "opencode" => Some("registry.npmjs.org"),
-        other => catalog::AGENTS
-            .iter()
-            .find(|(id, _, _)| *id == other)
-            .map(|(_, host, _)| *host),
-    }
-}
-
-fn root() -> PathBuf {
-    system::config::cache_root().join("managed-agents")
-}
 
 pub fn lock_installations() -> Result<system::file_lock::FileLock> {
     try_lock_installations()?.ok_or_else(|| {
@@ -74,80 +95,10 @@ pub fn try_lock_installations() -> Result<Option<system::file_lock::FileLock>> {
     }
 }
 
-fn executable(harness: &str, release: &Path) -> PathBuf {
-    let exe = |name: &str| format!("{name}{}", std::env::consts::EXE_SUFFIX);
-    match harness {
-        "codex" => release.join("bin").join(exe("codex")),
-        "opencode" => release.join(exe("opencode")),
-        "claude-code" => release.join(exe("claude")),
-        other => catalog::executable(other, release),
-    }
-}
-
-pub fn installed(harness: &str) -> Option<(PathBuf, semver::Version)> {
-    let harness = key(harness);
-    let harness = harness.as_str();
-    source(harness)?;
-    std::fs::read_dir(root().join(harness))
-        .ok()?
-        .flatten()
-        .filter_map(|entry| {
-            let version = semver::Version::parse(entry.file_name().to_str()?).ok()?;
-            if harness == "opencode" && version.major != 2 {
-                return None;
-            }
-            let bin = executable(harness, &entry.path());
-            bin.is_file().then_some((bin, version))
-        })
-        .max_by(|a, b| a.1.cmp(&b.1))
-}
-
-pub fn version_of(bin: &Path) -> Option<semver::Version> {
-    let root = root();
-    let canonical = system::paths::canonicalize(&root).ok();
-    let relative = bin
-        .strip_prefix(&root)
-        .ok()
-        .or_else(|| bin.strip_prefix(canonical.as_ref()?).ok())?;
-    let mut parts = relative.components();
-    let harness = parts.next()?.as_os_str().to_str()?;
-    let release = parts.next()?.as_os_str().to_str()?;
-    let version = semver::Version::parse(release).ok()?;
-    let expected = executable(harness, &root.join(harness).join(release));
-    (source(harness).is_some() && relative == expected.strip_prefix(&root).ok()?).then_some(version)
-}
-
-pub fn parse(line: &str) -> Option<semver::Version> {
-    line.split_whitespace()
-        .find_map(|token| catalog_version(token.rsplit('/').next()?))
-}
-
-fn catalog_version(token: &str) -> Option<semver::Version> {
-    semver::Version::parse(token.trim_start_matches('v'))
-        .ok()
-        .or_else(|| {
-            let (date, suffix) = token.split_once('-')?;
-            let parts = date
-                .split('.')
-                .map(str::parse::<u64>)
-                .collect::<std::result::Result<Vec<_>, _>>()
-                .ok()?;
-            (parts.len() == 3)
-                .then(|| {
-                    semver::Version::parse(&format!(
-                        "{}.{}.{}-{suffix}",
-                        parts[0], parts[1], parts[2]
-                    ))
-                    .ok()
-                })
-                .flatten()
-        })
-}
-
 pub async fn user_install(harness: &str) -> Option<(PathBuf, semver::Version)> {
     let harness = key(harness);
     if harness == "opencode" {
-        let binary = crate::opencode::host::user_binary().await.ok()?;
+        let binary = crate::opencode::user_binary().await.ok()?;
         return Some((binary.path.clone(), parse(&binary.version)?));
     }
     match user_probe(&harness).await? {
@@ -166,16 +117,11 @@ pub async fn user_install_broken(harness: &str) -> bool {
 }
 
 async fn user_probe(harness: &str) -> Option<(PathBuf, super::detect::BinProbe)> {
-    let candidates = match harness {
-        "claude-code" => super::claude::claude_candidates(),
-        "codex" => super::codex::codex_candidates(),
-        "cursor" => super::cursor::cursor_candidates(),
-        "antigravity" => super::antigravity::agy_candidates(),
-        other => crate::acp::runtime::user_executable_path(other)
-            .into_iter()
-            .collect(),
+    let candidates = match builtin(harness) {
+        Some(agent) => agent.candidates(),
+        None => acp::user_executable_path(harness).into_iter().collect(),
     };
-    super::detect::select_working_from(candidates, None, None).await
+    super::detect::select_working_from(candidates, None, product(harness), None).await
 }
 
 pub struct Release {
@@ -198,7 +144,7 @@ pub async fn latest(harness: &str) -> Result<Release> {
     let client = client()?;
     let harness = key(harness);
     let harness = harness.as_str();
-    if catalog::AGENTS.iter().any(|(id, _, _)| *id == harness) {
+    if catalog().any(|copy| copy.key == harness) {
         return catalog::latest(&client, harness).await;
     }
     let asset = asset(harness).ok_or_else(|| {
@@ -262,8 +208,8 @@ async fn opencode_release(
 }
 
 async fn claude_release(client: &reqwest::Client, platform: &str) -> Result<Release> {
-    let settings = crate::native_store::claude_home(crate::native_store::NativeStore::Legacy)
-        .join("settings.json");
+    let settings =
+        crate::claude::claude_home(crate::native_store::NativeStore::Legacy).join("settings.json");
     let stable = std::fs::read(settings)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
@@ -403,7 +349,7 @@ pub async fn install(
     harness: &str,
     release: &Release,
     progress: &mut (dyn FnMut(u64, Option<u64>) + Send),
-    opencode_host: Option<&crate::opencode::host::AgentHost>,
+    opencode_host: Option<&crate::opencode::AgentHost>,
 ) -> Result<PathBuf> {
     let harness = key(harness);
     let harness = harness.as_str();
@@ -453,7 +399,7 @@ pub async fn install(
             .map_err(|error| anyhow!("Unpacking failed: {error}"))??;
         verify(harness, &executable(harness, &unpacked), &release.version).await?;
         let _activation = if harness == "opencode" {
-            let guard = OPENCODE_IN_USE.try_write().map_err(|_| {
+            let guard = opencode::IN_USE.try_write().map_err(|_| {
                 anyhow!("OpenCode is in use. Retry the update after its active chats finish.")
             })?;
             Some(guard)
@@ -496,11 +442,9 @@ pub fn removable_key(harness: &str) -> Result<String> {
     if matches!(key.as_str(), "claude-code" | "codex" | "opencode") {
         bail!("This agent supports other accounts and providers. Turn it off in Settings → Agents instead.");
     }
-    let runtime_only = key == "node"
-        || catalog::AGENTS
-            .iter()
-            .any(|(id, _, _)| runtime(id) == Some(key.as_str()));
-    if runtime_only || !catalog::AGENTS.iter().any(|(id, _, _)| *id == key) {
+    let runtime_only =
+        key == "node" || catalog().any(|copy| runtime(copy.key) == Some(key.as_str()));
+    if runtime_only || !catalog().any(|copy| copy.key == key) {
         bail!("Choose an agent installed by OpenResearch to remove.");
     }
     Ok(key)
@@ -704,7 +648,7 @@ fn unpack(harness: &str, format: &Format, archive: &Path, into: &Path) -> Result
 
 pub async fn verify(harness: &str, bin: &Path, version: &semver::Version) -> Result<()> {
     let reported = if harness == "opencode" {
-        crate::opencode::host::resolve_binary_at(bin.to_path_buf())
+        crate::opencode::resolve_binary_at(bin.to_path_buf())
             .await?
             .version
     } else {
@@ -725,7 +669,7 @@ pub async fn verify(harness: &str, bin: &Path, version: &semver::Version) -> Res
             .arg("--version")
             .env("NO_COLOR", "1")
             .stdin(std::process::Stdio::null());
-        let output = super::detect_spawn_output_timed(command, Duration::from_secs(60))
+        let output = super::detect::detect_spawn_output_timed(command, Duration::from_secs(60))
             .await
             .ok_or_else(|| anyhow!("The downloaded {harness} did not answer `--version`."))?
             .with_context(|| format!("Could not run the downloaded {harness}"))?;

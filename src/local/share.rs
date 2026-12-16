@@ -39,6 +39,10 @@ impl account::openresearch::PublishedSummary for Manifest {
         &self.project.name
     }
 
+    fn paper_id(&self) -> Option<&str> {
+        self.project.paper_id.as_deref()
+    }
+
     fn experiments(&self) -> usize {
         self.experiments.len()
     }
@@ -720,7 +724,7 @@ fn import_staged(
         .map(|run| (run.id.as_str(), new_id()))
         .collect();
     let chat = |id: &Option<String>| id.as_deref().and_then(|id| chat_ids.get(id)).cloned();
-    let acp = agents::acp::runtime::registered_definitions();
+    let acp = agents::acp::registered_definitions();
     let known = |harness: &str| {
         !harness.starts_with("acp:") || acp.iter().any(|definition| definition.id == harness)
     };

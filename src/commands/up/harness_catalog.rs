@@ -116,8 +116,7 @@ fn merge(previous: Option<&HarnessInfo>, mut fresh: HarnessInfo) -> HarnessInfo 
         fresh.models_failed = false;
         fresh.catalog_pending = false;
         fresh.catalog_empty = prev.catalog_empty;
-        fresh.supports_steering = prev.supports_steering
-            && agents::chat_harness(&fresh.id).is_some_and(|h| h.supports_steering());
+        fresh.supports_steering = prev.supports_steering && agents::supports_steering(&fresh.id);
         fresh.models = prev.models.clone();
         if fresh.id == "opencode" {
             for prev_fp in &prev.found_providers {
@@ -883,8 +882,8 @@ fn apply_base(state: &AppState, seq: u64, info: HarnessInfo) -> (bool, Option<Ha
         if switched {
             let auth = agents::claude::host().auth_snapshot();
             agents::claude::host().defer_auth_verification(auth.generation);
-        } else if let Some(probe) = info.auth_observation.as_ref() {
-            agents::claude::host().observe_auth_probe(probe);
+        } else {
+            agents::claude::observe_detection(&info);
         }
     }
     if !inner.put(seq, info, state.agent.model_override()) {
@@ -892,7 +891,8 @@ fn apply_base(state: &AppState, seq: u64, info: HarnessInfo) -> (bool, Option<Ha
     }
     inner.persist();
     inner.publish();
-    let base = (key.1.is_none() && matches!(id.as_str(), "claude-code" | "codex"))
+    let profiles = agents::builtin(&id).is_some_and(|agent| agent.spec().profile_prefix.is_some());
+    let base = (key.1.is_none() && profiles)
         .then(|| {
             inner
                 .entries

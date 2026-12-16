@@ -6,12 +6,12 @@ const TITLE_MAX_CHARS: usize = 80;
 
 const TITLE_TIMEOUT: Duration = Duration::from_secs(30);
 
-pub fn title_request(prompt: &str) -> super::OneShot<'_> {
-    super::OneShot {
+pub fn title_request(prompt: &str) -> crate::kit::OneShot<'_> {
+    crate::kit::OneShot {
         profile: None,
         system: "You generate short names.",
         prompt,
-        quality: super::OneShotQuality::Cheap,
+        quality: crate::kit::OneShotQuality::Cheap,
         model: None,
         timeout: TITLE_TIMEOUT,
     }

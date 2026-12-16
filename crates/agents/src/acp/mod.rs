@@ -1,41 +1,30 @@
-use std::borrow::Cow;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde_json::Value;
 
-use super::{
-    CompactOutcome, Harness, HarnessAuthState, HarnessInfo, HarnessOptions, OneShot, OneShotReply,
-    ResumeAction, TurnFailure, TurnOutcome, TurnResult,
-};
-use crate::acp::runtime::{host::host, Definition};
 use crate::api::{
-    Agent, AgentCaps, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome,
-    NativeOptions, OrxTools, PromptAnswer, SessionEvents, SessionRef, TurnInput, TurnSink,
-    WirePrompt,
+    Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, NativeOptions,
+    OrxTools, PromptAnswer, SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
 };
+use crate::detect::HarnessInfo;
+use crate::kit::{CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use system::error::{anyhow, Result};
 
 mod account;
-mod auth;
-mod cards;
-mod events;
-pub mod runtime;
-mod turn;
-mod usage;
+pub(crate) mod process;
+pub(crate) mod spec;
+pub(crate) mod turn;
 
-pub use account::advertised_models;
-use account::current_model;
-pub use auth::is_acp_auth_required;
-pub use cards::approval_options;
-use runtime::conclusive_launch_failure;
-use turn::{configure, run_turn};
-pub use turn::{open_session, orx_mcp_servers, prompt_session, resumed_session, OpenSession, Turn};
+use process::host::host;
+pub use spec::{approval_options, Definition};
+use turn::configure;
 
-pub const SESSION_SKILLS_DIR: &str = ".agents/skills";
-
-static DISCOVERY_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
-
+pub use process::{stop_one_shots, test_connection, TestResult};
+pub use spec::{
+    catalog_definitions, definitions, executable_path, presets, registered_definitions, remove,
+    same_launch, save, telemetry_id, user_executable_path, Preset, COPIES,
+};
 pub struct Acp {
     launch: Definition,
     spec: AgentSpec,
@@ -43,57 +32,10 @@ pub struct Acp {
 
 impl Acp {
     pub fn new(launch: Definition) -> Self {
-        let spec = AgentSpec {
-            id: Cow::Owned(launch.id.clone()),
-            name: Cow::Owned(launch.name.clone()),
-            caps: AgentCaps {
-                steering: false,
-                resume: true,
-                compaction: false,
-                one_shot_without_tools: false,
-                requires_model: false,
-                forks_at_message: false,
-                fresh_branches: true,
-            },
-        };
-        Self { launch, spec }
-    }
-
-    fn detection(&self) -> HarnessInfo {
-        let mut info = HarnessInfo::new(self.id(), self.name());
-        info.bin_path = crate::acp::runtime::executable_path(&self.launch.executable)
-            .map(|path| path.to_string_lossy().into_owned());
-        info.installed = info.bin_path.is_some();
-        info.managed = info
-            .bin_path
-            .as_deref()
-            .is_some_and(|bin| super::managed::version_of(std::path::Path::new(bin)).is_some());
-        if let Some(preset) = crate::acp::runtime::presets().into_iter().find(|preset| {
-            preset.launch.id == self.launch.id
-                || (std::path::Path::new(&self.launch.executable)
-                    .file_name()
-                    .is_some_and(|name| name == preset.launch.executable.as_str())
-                    && self.launch.arguments == preset.launch.arguments)
-        }) {
-            info.setup_url = Some(preset.setup_url);
-            info.needs_connection_adapter = preset.needs_connection_adapter;
-            info.logo = Some(preset.launch.executable.clone());
-            let native_installed = match preset.launch.executable.as_str() {
-                "pi-acp" => crate::acp::runtime::executable_path("pi").is_some(),
-                "zcode-acp-server" => {
-                    crate::acp::runtime::executable_path("zcode").is_some()
-                        || system::config::home_dir()
-                            .is_some_and(|home| home.join("Applications/ZCode.app").is_dir())
-                        || std::path::Path::new("/Applications/ZCode.app").is_dir()
-                        || system::config::data_local_dir()
-                            .is_some_and(|home| home.join("Programs/ZCode/ZCode.exe").is_file())
-                }
-                _ => false,
-            };
-            info.adapter_missing = !info.installed && native_installed;
-            info.installed |= native_installed;
+        Self {
+            spec: spec::agent_spec(&launch),
+            launch,
         }
-        info
     }
 }
 
@@ -104,79 +46,11 @@ impl Agent for Acp {
     }
 
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
-        if input.snapshot {
-            return Some(self.detection());
-        }
-        super::managed::select(&self.launch.id).await;
-        let mut info = self.detection();
-        if info.adapter_missing {
-            auth::detect(&self.launch, &mut info).await;
-            return Some(info);
-        }
-        if !info.installed && info.setup_url.is_some() {
-            return Some(info);
-        }
-        let _discovery = DISCOVERY_SLOTS.acquire().await.ok()?;
-        match crate::acp::runtime::test_connection(&self.launch).await {
-            Ok(connection) => {
-                info.installed = true;
-                info.agent_ready = true;
-                info.version = info
-                    .bin_path
-                    .as_deref()
-                    .and_then(|bin| super::managed::version_of(std::path::Path::new(bin)))
-                    .map(|version| version.to_string())
-                    .or_else(|| connection.agent_info["version"].as_str().map(str::to_owned));
-                auth::detect(&self.launch, &mut info).await;
-                match crate::acp::runtime::discover_models(&self.launch).await {
-                    Ok(configuration) => {
-                        info.configured_model = current_model(&configuration).map(str::to_owned);
-                        let models = advertised_models(&configuration);
-                        if !models.is_empty() {
-                            info.models = models;
-                        }
-                    }
-                    Err(error) if is_acp_auth_required(&error) => {
-                        info.agent_ready = false;
-                        info.auth_state = HarnessAuthState::NeedsLogin;
-                        info.agent_note = Some(error.to_string());
-                    }
-                    Err(error) => {
-                        info.models_failed = true;
-                        if info.agent_ready {
-                            info.agent_note = Some(format!("Could not load agent models: {error}"));
-                        }
-                    }
-                }
-            }
-            Err(error) => {
-                if is_acp_auth_required(&error) {
-                    info.auth_state = HarnessAuthState::NeedsLogin;
-                } else if conclusive_launch_failure(&error) {
-                    info.install_broken = true;
-                }
-                info.agent_note = Some(error.to_string());
-            }
-        }
-        Some(info)
+        account::detect(&self.launch, input.snapshot).await
     }
 
     async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
-        let session_id = input.session_id.clone();
-        let steering = sink.take_steering();
-        let mut turn = Turn {
-            input,
-            sink,
-            steering,
-            antigravity: false,
-        };
-        match run_turn(&mut turn, &self.launch).await {
-            Ok(()) => Ok(TurnOutcome::Completed),
-            Err(error) => {
-                host().stop(&session_id).await;
-                Err(TurnFailure::adapter(error, turn.sink.delivery()))
-            }
-        }
+        turn::run(input, sink, &self.launch).await
     }
 
     async fn answer(
@@ -185,15 +59,7 @@ impl Agent for Acp {
         prompt: &WirePrompt,
         answer: &PromptAnswer,
     ) -> Result<ResumeAction> {
-        let id = prompt
-            .native_id
-            .as_deref()
-            .ok_or_else(|| anyhow!("This approval is no longer pending"))?;
-        let [selected] = answer.answers.as_slice() else {
-            return Err(anyhow!("Select an agent permission option"));
-        };
-        host().answer(&session.session_id, id, selected).await?;
-        Ok(ResumeAction::Handled { plan_mode: None })
+        turn::answer(session, prompt, answer).await
     }
 
     async fn interrupt(
@@ -205,8 +71,12 @@ impl Agent for Acp {
         host().stop_and_settle_steers(session_id, steers).await
     }
 
-    async fn adopt(&self, adoption: super::Adoption, events: Arc<dyn SessionEvents>) -> Result<()> {
-        host().adopt(adoption, events).await
+    async fn adopt(
+        &self,
+        adoption: crate::kit::Adoption,
+        events: Arc<dyn SessionEvents>,
+    ) -> Result<()> {
+        host().adopt(adoption, events, None).await
     }
 
     async fn compact(
@@ -218,16 +88,7 @@ impl Agent for Acp {
     }
 
     async fn one_shot(&self, request: OneShot<'_>, tools: bool) -> Result<OneShotReply> {
-        if !tools {
-            return Err(anyhow!(
-                "{} cannot run a request without tools",
-                self.launch.name
-            ));
-        }
-        Ok(OneShotReply {
-            text: crate::acp::runtime::one_shot(&self.launch, request).await?,
-            usage: None,
-        })
+        process::one_shot(&self.launch, request, tools).await
     }
 
     async fn end_session(&self, session_id: &str, _why: EndReason) {
@@ -244,10 +105,7 @@ impl Agent for Acp {
     }
 
     fn native_options(&self, configuration: &Value) -> Option<NativeOptions> {
-        Some(NativeOptions {
-            model: current_model(configuration).map(str::to_owned),
-            models: advertised_models(configuration),
-        })
+        Some(process::native_options(configuration))
     }
 
     fn missing_prompt(&self) -> Result<()> {
@@ -264,38 +122,5 @@ impl Agent for Acp {
         value: &str,
     ) -> Result<()> {
         configure(&self.launch, session, tools, option_id, value).await
-    }
-}
-
-#[async_trait]
-impl Harness for Acp {
-    fn id(&self) -> &str {
-        &self.launch.id
-    }
-    fn name(&self) -> &str {
-        &self.launch.name
-    }
-    fn supports_chat(&self) -> bool {
-        true
-    }
-
-    fn agent(&self) -> Option<&dyn Agent> {
-        Some(self)
-    }
-
-    fn options(&self) -> HarnessOptions {
-        approval_options()
-    }
-
-    fn session_skills_dir(&self) -> Option<&'static str> {
-        Some(SESSION_SKILLS_DIR)
-    }
-
-    fn supports_resume(&self) -> bool {
-        self.spec.caps.resume
-    }
-
-    async fn run_one_shot(&self, request: OneShot<'_>) -> Result<String> {
-        Ok(Agent::one_shot(self, request, true).await?.text)
     }
 }

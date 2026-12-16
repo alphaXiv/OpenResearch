@@ -29,7 +29,7 @@ use crate::updates;
 use crate::workspace_state::{GlobalWorkspaceState, ProjectWorkspace, WorkspaceState};
 use crate::{browser, UpArgs};
 use agents::commands::HarnessQuery;
-use agents::opencode::host::AgentHost;
+use agents::opencode::AgentHost;
 use chats::ChatHost;
 use remote::gateway::RemoteSessionStatus;
 use remote::host::HostDescriptor;
@@ -222,7 +222,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let data_dir_move_in_progress = Arc::new(AtomicBool::new(false));
     let stopping = Arc::new(AtomicBool::new(false));
 
-    let agent = agents::opencode::host::host().clone();
+    let agent = agents::opencode::host().clone();
     agent.set_model_override(args.model.clone());
     agent.start_reaper();
     let events = UiEvents::default();

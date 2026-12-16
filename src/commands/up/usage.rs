@@ -93,7 +93,7 @@ async fn read_plans(state: AppState, force: bool, sweep: Sweep<'static>) {
     PLANS.sync(readers(&state).await);
     let started = std::time::Instant::now();
     let readers = PLANS.claim(None, started, force);
-    let plans = PLANS.read(readers, agents::codex::host::host()).await;
+    let plans = PLANS.read(readers).await;
     for plan in plans {
         state.chat.reconcile_usage_limit(&plan, started);
     }
@@ -134,7 +134,7 @@ async fn readers(state: &AppState) -> Vec<Reader> {
     entries
         .filter_map(|entry| {
             entry["off"] = json!(agents::model_routes::turned_off(entry, &hidden));
-            Reader::from_entry(entry)
+            agents::usage::reader(entry)
         })
         .collect()
 }

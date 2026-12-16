@@ -6,7 +6,7 @@ pub(crate) use agents::BUILTIN_HARNESSES as IDS;
 
 pub(crate) fn wire_id(id: &str) -> Option<&'static str> {
     if id.starts_with("acp:") {
-        return Some(agents::acp::runtime::telemetry_id(id).unwrap_or("acp:custom"));
+        return Some(agents::acp::telemetry_id(id).unwrap_or("acp:custom"));
     }
     IDS.into_iter().find(|known| *known == id)
 }
@@ -459,9 +459,7 @@ fn safe_error_excerpt_with_step(output: &str, step: Option<InstallStep>) -> Opti
     for phrase in PHRASES
         .iter()
         .copied()
-        .chain(
-            agents::cursor::CursorStatusError::ALL.map(agents::cursor::CursorStatusError::excerpt),
-        )
+        .chain(agents::CursorStatusError::ALL.map(agents::CursorStatusError::excerpt))
         .filter(|phrase| output.contains(&phrase.to_ascii_lowercase()))
     {
         let separator = if excerpt.is_empty() { "" } else { "; " };
@@ -477,7 +475,7 @@ fn safe_error_excerpt_with_step(output: &str, step: Option<InstallStep>) -> Opti
 #[cfg(test)]
 pub(super) async fn assert_production_contract() {
     let mut settings = Settings::default();
-    let preset = &agents::acp::runtime::presets()[0].launch;
+    let preset = &agents::acp::presets()[0].launch;
     ensure_initial(
         &mut settings,
         "cli-release-contract-test",

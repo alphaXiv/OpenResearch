@@ -213,10 +213,7 @@ impl ChatHost {
     }
 
     pub async fn leave_branch(&self, session: &StoredChatSession) -> Result<()> {
-        if let Some(agent) = sink::session_harness(&session.harness, &session.id)
-            .as_deref()
-            .and_then(|harness| harness.agent())
-        {
+        if let Some(agent) = sink::session_harness(&session.harness, &session.id) {
             agent.stop_idle(&session.id).await?;
         }
         Ok(())
@@ -271,10 +268,7 @@ impl ChatHost {
 }
 
 pub fn forks_at_message(harness: &str) -> bool {
-    agents::chat_harness(harness)
-        .as_deref()
-        .and_then(|harness| harness.agent())
-        .is_some_and(|agent| agent.spec().caps.forks_at_message)
+    agents::get(harness).is_some_and(|agent| agent.spec().caps.forks_at_message)
 }
 
 pub fn fork_point(

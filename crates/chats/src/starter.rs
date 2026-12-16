@@ -197,7 +197,7 @@ async fn generate_uncached(
     agent: &StarterAgent,
     locale: &str,
 ) -> Option<Vec<StarterPrompt>> {
-    let harness = agents::chat_harness(&agent.harness)?;
+    let harness = agents::get(&agent.harness)?;
     if let Some(paper_id) = paper_id {
         if let Some(text) = paper_text(paper_id).await {
             push(&mut brief, "Paper overview", &head(&text, PAPER_CHARS));
@@ -213,17 +213,19 @@ async fn generate_uncached(
         .acquire()
         .await
         .ok()?;
-    let raw = harness
-        .one_shot(OneShot {
+    let raw = agents::one_shot(
+        harness.as_ref(),
+        OneShot {
             profile: agent.profile.as_deref(),
             system: SYSTEM_PROMPT,
             prompt: &prompt,
             quality: OneShotQuality::Standard,
             model: agent.effective_model(),
             timeout: GENERATION_TIMEOUT,
-        })
-        .await
-        .ok()?;
+        },
+    )
+    .await
+    .ok()?;
     parse_prompts(&raw)
 }
 
@@ -237,12 +239,12 @@ pub fn preferred_agent() -> Option<StarterAgent> {
             harness: agent.harness,
             model: agent.model,
         })
-        .filter(|agent| agents::is_chat_harness(&agent.harness))
+        .filter(|agent| agents::get(&agent.harness).is_some())
 }
 
 pub async fn resolve_agent(selection: Option<StarterAgent>) -> Option<StarterAgent> {
     if let Some(agent) = selection {
-        return (agents::is_chat_harness(&agent.harness)
+        return (agents::get(&agent.harness).is_some()
             && agent.model.as_deref().is_some_and(agents::concrete_model))
         .then_some(agent);
     }
@@ -251,9 +253,7 @@ pub async fn resolve_agent(selection: Option<StarterAgent>) -> Option<StarterAge
         .ok()
         .flatten();
     if let Some(mut agent) = agent {
-        if !agents::is_chat_harness(&agent.harness) {
-            return None;
-        }
+        agents::get(&agent.harness)?;
         if agent.model.as_deref().is_some_and(agents::concrete_model) {
             return Some(agent);
         }

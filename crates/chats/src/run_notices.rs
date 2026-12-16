@@ -61,7 +61,7 @@ pub async fn send_run_notice_batch(
                 match store.acp_session_state(session_id)? {
                     Some(state) => Some(state),
                     None if session.native_session_id.is_some()
-                        || !agents::acp::runtime::registered_definitions()
+                        || !agents::acp::registered_definitions()
                             .iter()
                             .any(|definition| definition.id == session.harness) =>
                     {

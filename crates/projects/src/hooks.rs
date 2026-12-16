@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 pub trait SkillAgent {
     fn id(&self) -> &str;
     fn name(&self) -> &str;
-    fn session_skills_dir(&self) -> Option<&'static str>;
+    fn session_skills_dir(&self) -> &'static str;
     fn native_skill_roots(&self) -> Vec<PathBuf>;
     fn plugin_skills_dirs(&self) -> Vec<(String, PathBuf)>;
 }

@@ -15,7 +15,7 @@ impl store::Hooks for Orx {
     }
 
     fn acp_definitions(&self) -> Vec<AcpDefinition> {
-        agents::acp::runtime::registered_definitions()
+        agents::acp::registered_definitions()
     }
 
     fn run_processes_alive(&self, dir: &Path) -> Result<bool> {
@@ -42,7 +42,7 @@ impl store::Hooks for Orx {
         settle: Duration,
         budget: Duration,
     ) -> Result<bool> {
-        agents::native_store::sweep_isolated_sessions(agents, referenced, settle, budget)
+        agents::sweep_isolated_sessions(agents, referenced, settle, budget)
     }
 
     fn flag_wake(&self, run: &StoredRun, flag: &Value) -> String {

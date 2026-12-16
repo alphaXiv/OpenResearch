@@ -1,7 +1,8 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
+use std::ffi::OsString;
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
@@ -11,10 +12,9 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::{
-    Adoption, CompactOutcome, HarnessAuthState, HarnessInfo, OneShot, OneShotReply, PermissionMode,
-    ResumeAction, TurnResult,
-};
+use crate::detect::{HarnessAuthState, HarnessInfo};
+use crate::kit::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
+use crate::options::{HarnessOptions, PermissionMode};
 use remote::keep::KeptHandle;
 use system::error::{Error, Result};
 
@@ -502,7 +502,20 @@ pub struct AgentSpec {
     pub id: Cow<'static, str>,
     pub name: Cow<'static, str>,
     pub caps: AgentCaps,
+    pub options: fn() -> HarnessOptions,
+    pub session_skills_dir: &'static str,
+    pub skill_shim: Option<&'static str>,
+    pub login: Option<CliCommand>,
+    pub update: Option<CliCommand>,
+    pub plan_provider: Option<&'static str>,
+    pub profile_prefix: Option<&'static str>,
+    pub model_maker: Option<&'static str>,
+    pub aliases: &'static [&'static str],
+    pub sign_in_hosts: &'static [&'static str],
+    pub wait_limit_secs: Option<u64>,
 }
+
+pub type CliCommand = (&'static str, &'static [&'static str]);
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AgentCaps {
@@ -510,9 +523,15 @@ pub struct AgentCaps {
     pub resume: bool,
     pub compaction: bool,
     pub one_shot_without_tools: bool,
+    pub one_shot_honours_model: bool,
     pub forks_at_message: bool,
     pub requires_model: bool,
     pub fresh_branches: bool,
+    pub service_tiers: bool,
+    pub plan_reset: bool,
+    pub spells_variants: bool,
+    pub context_suffix: bool,
+    pub flagship: Option<crate::kit::selection::Family>,
 }
 
 #[derive(Debug, Clone)]
@@ -646,7 +665,7 @@ pub struct DetectInput {
 #[derive(Debug, Clone, Default)]
 pub struct NativeOptions {
     pub model: Option<String>,
-    pub models: Vec<super::ModelInfo>,
+    pub models: Vec<crate::detect::ModelInfo>,
 }
 
 pub enum NativeConfiguration<'a> {
@@ -950,6 +969,72 @@ pub trait Agent: Send + Sync {
         Err(system::error::anyhow!(
             "This agent has no options to change"
         ))
+    }
+
+    fn config_home(&self) -> Option<PathBuf> {
+        None
+    }
+
+    fn native_skill_roots(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
+    fn skill_target(&self) -> Option<PathBuf> {
+        Some(
+            self.native_skill_roots()
+                .first()?
+                .join("orx")
+                .join("SKILL.md"),
+        )
+    }
+
+    fn extra_skill_targets(&self) -> Vec<(PathBuf, &'static str)> {
+        Vec::new()
+    }
+
+    fn plugin_skills_dirs(&self) -> Vec<(String, PathBuf)> {
+        Vec::new()
+    }
+
+    fn candidates(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
+    async fn read_plan(
+        &self,
+        _account: &crate::kit::usage::Reader,
+        _home: Option<PathBuf>,
+    ) -> crate::kit::usage::Read {
+        crate::kit::usage::Read::Unsupported
+    }
+
+    fn sign_in_sources(&self, _profile: Option<&str>) -> Result<(Vec<PathBuf>, Vec<String>)> {
+        Ok(Default::default())
+    }
+
+    fn prepare_profile_home(&self, _root: &Path) -> Result<()> {
+        Ok(())
+    }
+
+    fn native_chats(&self) -> Option<&'static dyn crate::kit::native_chats::NativeChats> {
+        None
+    }
+
+    fn profile_login_env(&self, _profile: &str) -> Result<Vec<(&'static str, OsString)>> {
+        Ok(Vec::new())
+    }
+
+    fn profile_snapshot(&self, info: &mut HarnessInfo, _profile: &str, pending: bool) {
+        crate::kit::profiles::await_catalog(info, pending);
+    }
+
+    async fn detect_profile(
+        &self,
+        base: &HarnessInfo,
+        _home: &Path,
+        identity: crate::kit::profiles::ProfileIdentity,
+    ) -> HarnessInfo {
+        crate::kit::profiles::profile_base(base, identity)
     }
 }
 

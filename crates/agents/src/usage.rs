@@ -1,225 +1,65 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
 use serde_json::Value;
 
-use crate::codex::host::CodexHost;
-
-#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct PlanUsage {
-    #[schemars(with = "system::settings::HarnessId")]
-    pub harness: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub profile: Option<String>,
-    #[schemars(schema_with = "system::schema::nullable::<String>")]
-    pub plan: Option<String>,
-    #[schemars(schema_with = "system::schema::nullable::<String>")]
-    pub account: Option<String>,
-    pub windows: Vec<PlanWindow>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub credits: Option<PlanCredits>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub extra_usage: Option<PlanExtraUsage>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub resets: Option<PlanResets>,
-    #[schemars(schema_with = "system::schema::nullable::<String>")]
-    pub read_at: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<PlanError>,
-}
-
-#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct PlanWindow {
-    #[schemars(schema_with = "system::schema::nullable::<u64>")]
-    pub minutes: Option<u64>,
-    #[schemars(schema_with = "system::schema::nullable::<String>")]
-    pub model: Option<String>,
-    pub remaining_percent: f64,
-    #[schemars(schema_with = "system::schema::nullable::<String>")]
-    pub resets_at: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct PlanCredits {
-    pub balance: Option<String>,
-    pub unlimited: bool,
-}
-
-#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct PlanExtraUsage {
-    pub used_micros: u64,
-    #[schemars(schema_with = "system::schema::nullable::<u64>")]
-    pub limit_micros: Option<u64>,
-    pub currency: String,
-}
-
-#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct PlanResets {
-    pub available: u64,
-    #[schemars(schema_with = "system::schema::nullable::<Vec<ResetCredit>>")]
-    pub credits: Option<Vec<ResetCredit>>,
-}
-
-#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ResetCredit {
-    pub id: String,
-    #[schemars(schema_with = "system::schema::nullable::<String>")]
-    pub title: Option<String>,
-    #[schemars(schema_with = "system::schema::nullable::<String>")]
-    pub description: Option<String>,
-    #[schemars(schema_with = "system::schema::nullable::<String>")]
-    pub expires_at: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase", tag = "kind")]
-pub enum PlanError {
-    Unsupported { version: String },
-    Failed { message: String },
-}
+use crate::kit::usage::{provider_plan, PlanError, Read};
+pub use crate::kit::usage::{PlanUsage, Reader};
+use crate::roster::builtin;
 
 pub const STALE_AFTER: Duration = Duration::from_secs(60);
 
 pub static PLANS: LazyLock<Plans> = LazyLock::new(Plans::default);
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Reader {
-    pub harness: String,
-    pub profile: Option<String>,
-    pub bin: PathBuf,
-    pub version: Option<String>,
-    pub plan: Option<String>,
-    pub email: Option<String>,
-    pub subscription: bool,
-}
-
-impl Reader {
-    fn same_account(&self, other: &Reader) -> bool {
-        match (&self.email, &other.email) {
-            (Some(mine), Some(theirs)) => mine == theirs,
-            _ => true,
-        }
+pub fn reader(entry: &Value) -> Option<Reader> {
+    let harness = entry["id"].as_str()?;
+    let provider = builtin(harness)?.spec().plan_provider?;
+    let api_key = matches!(
+        entry["authMethod"].as_str(),
+        Some("apiKey" | "thirdParty" | "local")
+    );
+    if api_key
+        || entry["authState"] == "needsLogin"
+        || entry["installed"] == false
+        || entry["off"] == true
+    {
+        return None;
     }
-
-    pub fn from_entry(entry: &Value) -> Option<Reader> {
-        let harness = entry["id"]
+    Some(Reader {
+        harness: harness.to_string(),
+        profile: entry["profile"]["id"].as_str().map(str::to_string),
+        bin: PathBuf::from(entry["binPath"].as_str()?),
+        version: entry["version"].as_str().and_then(|line| {
+            line.split_whitespace()
+                .find(|word| word.starts_with(|c: char| c.is_ascii_digit()))
+                .map(str::to_string)
+        }),
+        plan: entry["plan"]
             .as_str()
-            .filter(|id| matches!(*id, "claude-code" | "codex"))?;
-        let api_key = matches!(
-            entry["authMethod"].as_str(),
-            Some("apiKey" | "thirdParty" | "local")
-        );
-        if api_key
-            || entry["authState"] == "needsLogin"
-            || entry["installed"] == false
-            || entry["off"] == true
-        {
-            return None;
-        }
-        Some(Reader {
-            harness: harness.to_string(),
-            profile: entry["profile"]["id"].as_str().map(str::to_string),
-            bin: PathBuf::from(entry["binPath"].as_str()?),
-            version: entry["version"].as_str().and_then(|line| {
-                line.split_whitespace()
-                    .find(|word| word.starts_with(|c: char| c.is_ascii_digit()))
-                    .map(str::to_string)
-            }),
-            plan: entry["plan"]
-                .as_str()
-                .map(|plan| provider_plan(harness, plan)),
-            email: entry["account"].as_str().map(str::to_string),
-            subscription: entry["authMethod"] == "oauth" && entry["authState"] == "ready",
-        })
-    }
-
-    fn is(&self, harness: &str, profile: Option<&str>) -> bool {
-        self.harness == harness && self.profile.as_deref() == profile
-    }
-
-    pub fn home(&self) -> system::error::Result<Option<PathBuf>> {
-        self.profile
-            .as_deref()
-            .map(|id| crate::profiles::home(id, &self.harness))
-            .transpose()
-    }
-
-    async fn read(&self, codex: &CodexHost) -> Read {
-        let home = match self.home() {
-            Ok(home) => home,
-            Err(error) => return Read::Failed(format!("{error:#}")),
-        };
-        if self.harness == "claude-code" {
-            crate::claude::read_plan(self.bin.clone(), home, self.subscription).await
-        } else {
-            let profile = self.profile.as_deref();
-            crate::codex::read_plan(codex, profile, &self.bin, home.as_deref()).await
-        }
-    }
+            .map(|plan| provider_plan(provider, plan)),
+        email: entry["account"].as_str().map(str::to_string),
+        subscription: entry["authMethod"] == "oauth" && entry["authState"] == "ready",
+    })
 }
 
-fn provider_plan(harness: &str, plan: &str) -> String {
-    let provider = if harness == "codex" {
-        "ChatGPT"
-    } else {
-        "Claude"
+pub fn home(reader: &Reader) -> system::error::Result<Option<PathBuf>> {
+    reader
+        .profile
+        .as_deref()
+        .map(|id| crate::profiles::home(id, &reader.harness))
+        .transpose()
+}
+
+async fn read(reader: &Reader) -> Read {
+    let home = match home(reader) {
+        Ok(home) => home,
+        Err(error) => return Read::Failed(format!("{error:#}")),
     };
-    if plan.starts_with(provider) {
-        plan.to_string()
-    } else {
-        format!("{provider} {plan}")
+    match builtin(&reader.harness) {
+        Some(agent) => agent.read_plan(reader, home).await,
+        None => Read::Unsupported,
     }
-}
-
-#[derive(Debug)]
-pub enum Unanswered {
-    Spawn(std::io::Error),
-    Closed,
-    TimedOut,
-}
-
-impl Unanswered {
-    pub fn message(self, agent: &str, bin: &Path) -> String {
-        match self {
-            Unanswered::Spawn(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                format!("{agent} isn't installed at {} anymore.", bin.display())
-            }
-            Unanswered::Spawn(error) => {
-                format!("{agent} at {} couldn't start: {error}.", bin.display())
-            }
-            Unanswered::Closed => format!("{agent} exited without answering."),
-            Unanswered::TimedOut => format!("{agent} didn't answer within 15 seconds."),
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Read {
-    Plan(Snapshot),
-    NoPlan,
-    Unsupported,
-    Failed(String),
-}
-
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Snapshot {
-    pub plan: Option<String>,
-    pub windows: Vec<PlanWindow>,
-    pub credits: Option<PlanCredits>,
-    pub extra_usage: Option<PlanExtraUsage>,
-    pub resets: Option<PlanResets>,
-}
-
-pub fn remaining_percent(used: f64) -> f64 {
-    (100.0 - used).clamp(0.0, 100.0)
 }
 
 #[derive(Default)]
@@ -451,13 +291,13 @@ impl Plans {
         None
     }
 
-    pub async fn read(&self, readers: Vec<Reader>, codex: &CodexHost) -> Vec<PlanUsage> {
+    pub async fn read(&self, readers: Vec<Reader>) -> Vec<PlanUsage> {
         futures::future::join_all(readers.iter().map(|reader| async move {
             let mut claim = Claim {
                 plans: self,
                 reader: Some(reader),
             };
-            let read = reader.read(codex).await;
+            let read = read(reader).await;
             claim.reader = None;
             self.finish(
                 reader,
@@ -533,7 +373,7 @@ pub fn observed(harness: &str, profile: Option<&str>, changed: impl FnOnce() + S
         if claimed.is_empty() {
             return;
         }
-        PLANS.read(claimed, crate::codex::host::host()).await;
+        PLANS.read(claimed).await;
         changed();
     });
 }
@@ -546,6 +386,6 @@ pub fn exhausted_until(harness: &str, profile: Option<&str>) -> Option<i64> {
     plan.windows
         .iter()
         .filter(|window| window.model.is_none() && window.remaining_percent <= 0.0)
-        .filter_map(|window| crate::native_chats::parse_iso_ms(window.resets_at.as_deref()?))
+        .filter_map(|window| system::parse_iso_ms(window.resets_at.as_deref()?))
         .max()
 }
