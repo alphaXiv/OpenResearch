@@ -148,7 +148,10 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
             true,
             &crate::cursor::spec::COPY,
             find_cursor,
-            crate::detect::select_working(&crate::cursor::spec::COPY, cursor_candidates(), None),
+            async {
+                crate::detect::select_working(&crate::cursor::spec::COPY, cursor_candidates(), None)
+                    .await
+            },
         )
         .await;
     } else {

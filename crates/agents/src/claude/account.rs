@@ -651,11 +651,14 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
             true,
             &crate::claude::spec::COPY,
             find_claude,
-            crate::detect::select_working(
-                &crate::claude::spec::COPY,
-                claude_candidates(),
-                Some(MIN_CLAUDE_VERSION),
-            ),
+            async {
+                crate::detect::select_working(
+                    &crate::claude::spec::COPY,
+                    claude_candidates(),
+                    Some(MIN_CLAUDE_VERSION),
+                )
+                .await
+            },
         )
         .await;
     } else {

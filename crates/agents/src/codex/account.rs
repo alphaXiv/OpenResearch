@@ -645,7 +645,10 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
             true,
             &crate::codex::spec::COPY,
             find_codex,
-            crate::detect::select_working(&crate::codex::spec::COPY, codex_candidates(), None),
+            async {
+                crate::detect::select_working(&crate::codex::spec::COPY, codex_candidates(), None)
+                    .await
+            },
         )
         .await;
     } else {

@@ -109,7 +109,10 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
         snapshot,
         &crate::antigravity::spec::COPY,
         find_agy,
-        crate::detect::select_working(&crate::antigravity::spec::COPY, agy_candidates(), None),
+        async {
+            crate::detect::select_working(&crate::antigravity::spec::COPY, agy_candidates(), None)
+                .await
+        },
     )
     .await;
     if snapshot && info.installed {
