@@ -23,10 +23,16 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         requires_model: false,
         forks_at_message: false,
         fresh_branches: false,
+        service_tiers: false,
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,
     skill_shim: Some(crate::kit::CLAUDE_SKILL),
+    login: Some(("agy", &[])),
+    update: Some(("agy update", &["update"])),
+    plan_provider: None,
+    profile_prefix: None,
+    model_maker: Some("google"),
 };
 
 pub fn agy_candidates() -> Vec<PathBuf> {

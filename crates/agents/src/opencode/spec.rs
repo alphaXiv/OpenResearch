@@ -23,10 +23,16 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         forks_at_message: false,
         requires_model: true,
         fresh_branches: false,
+        service_tiers: false,
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,
     skill_shim: Some(crate::kit::CLAUDE_SKILL),
+    login: Some(("opencode auth login", &["auth", "login"])),
+    update: Some(("opencode upgrade", &["upgrade"])),
+    plan_provider: None,
+    profile_prefix: None,
+    model_maker: None,
 };
 
 pub(super) const SESSION_SKILLS_DIR: &str = ".opencode/skills";
@@ -81,7 +87,7 @@ pub(super) fn not_found() -> system::error::Error {
 }
 
 pub(super) fn find_opencode() -> Result<PathBuf> {
-    crate::managed::installed("opencode")
+    crate::kit::copies::installed("opencode")
         .map(|(bin, _)| bin)
         .or_else(|| opencode_candidates().into_iter().next())
         .ok_or_else(not_found)
@@ -305,14 +311,6 @@ const CONFIG_GROUPS: [(&str, &str, &str); 2] = [
     ("provider", "/options/baseURL", "/npm"),
     ("providers", "/settings/baseURL", "/package"),
 ];
-
-pub fn is_found_provider_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 128
-        && id != "opencode"
-        && !id.contains('/')
-        && !id.chars().any(char::is_control)
-}
 
 fn add_source<'a>(
     found: &'a mut std::collections::BTreeMap<String, FoundProvider>,

@@ -1,4 +1,5 @@
 mod cards;
+pub mod copies;
 mod env;
 mod one_shot;
 mod playbook;

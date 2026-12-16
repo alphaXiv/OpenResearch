@@ -23,10 +23,16 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         forks_at_message: false,
         requires_model: false,
         fresh_branches: false,
+        service_tiers: true,
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,
     skill_shim: Some(crate::kit::CLAUDE_SKILL),
+    login: Some(("codex login", &["login"])),
+    update: Some(("codex update", &["update"])),
+    plan_provider: Some("ChatGPT"),
+    profile_prefix: Some("codex"),
+    model_maker: Some("openai"),
 };
 
 pub(super) const CODEX_REASONING_LEVELS: [&str; 4] = ["low", "medium", "high", "xhigh"];

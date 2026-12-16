@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use system::error::{anyhow, Result};
 
-static WRITE_LOCK: Mutex<()> = Mutex::new(());
+pub(crate) static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -193,6 +193,14 @@ pub fn is_provider_id(id: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '.')
 }
 
+pub fn is_found_provider_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id != "opencode"
+        && !id.contains('/')
+        && !id.chars().any(char::is_control)
+}
+
 pub fn validate_key(key: &str) -> Result<()> {
     if key.is_empty() || key.len() > 512 || key.chars().any(char::is_whitespace) {
         return Err(anyhow!("Paste the API key on its own, without spaces."));
@@ -200,7 +208,7 @@ pub fn validate_key(key: &str) -> Result<()> {
     Ok(())
 }
 
-fn alias_id(base: &str, records: &BTreeMap<String, Provider>) -> String {
+pub(crate) fn alias_id(base: &str, records: &BTreeMap<String, Provider>) -> String {
     loop {
         let suffix: String = uuid::Uuid::new_v4()
             .simple()
@@ -212,53 +220,6 @@ fn alias_id(base: &str, records: &BTreeMap<String, Provider>) -> String {
         if !records.contains_key(&id) {
             return id;
         }
-    }
-}
-
-pub async fn add_provider(
-    binary: Option<&crate::opencode::host::ResolvedBinary>,
-    req: AddProvider,
-) -> Result<String> {
-    if !is_provider_id(&req.provider) {
-        return Err(anyhow!("{} is not an OpenCode provider id.", req.provider));
-    }
-    validate_key(&req.api_key)?;
-    validate_identity(&req.name, req.icon.as_ref())?;
-    let mut models = None;
-    loop {
-        {
-            let _lock = WRITE_LOCK
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let mut records = providers()?;
-            let duplicate = records.contains_key(&req.provider);
-            if !duplicate || models.is_some() {
-                let id = if duplicate {
-                    alias_id(&req.provider, &records)
-                } else {
-                    req.provider.clone()
-                };
-                records.insert(
-                    id.clone(),
-                    Provider {
-                        credential: ProviderCredential::Key {
-                            key: req.api_key,
-                            canonical: duplicate.then_some(req.provider),
-                            models: if duplicate { models } else { None },
-                        },
-                        name: req.name.trim().to_owned(),
-                        icon: req.icon,
-                    },
-                );
-                save_providers(&records)?;
-                return Ok(id);
-            }
-        }
-        let binary = binary
-            .ok_or_else(|| anyhow!("Install OpenCode to add another key for this provider."))?;
-        models = Some(
-            crate::opencode::signin::provider_models(binary, &req.provider, &req.api_key).await?,
-        );
     }
 }
 
@@ -344,7 +305,7 @@ pub fn remove_provider(id: &str) -> Result<()> {
     crate::profiles::forget(&format!("opencode:{id}"))
 }
 
-fn save_providers(records: &BTreeMap<String, Provider>) -> Result<()> {
+pub(crate) fn save_providers(records: &BTreeMap<String, Provider>) -> Result<()> {
     write_providers(&providers_path(), records)
 }
 
@@ -354,40 +315,6 @@ fn write_providers(path: &Path, records: &BTreeMap<String, Provider>) -> Result<
             .ok_or_else(|| anyhow!("Provider settings have no directory"))?,
     )?;
     system::atomic_write_with_mode(path, &serde_json::to_vec_pretty(records)?, Some(0o600))
-}
-
-pub async fn refresh_alias_models(binary: &crate::opencode::host::ResolvedBinary) -> Result<()> {
-    for (id, record) in providers()? {
-        let ProviderCredential::Key {
-            ref key,
-            canonical: Some(ref base),
-            ..
-        } = record.credential
-        else {
-            continue;
-        };
-        let refreshed = crate::opencode::signin::provider_models(binary, base, key).await?;
-        let _lock = WRITE_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut records = providers()?;
-        if let Some(Provider {
-            credential:
-                ProviderCredential::Key {
-                    key: current_key,
-                    canonical,
-                    models,
-                },
-            ..
-        }) = records.get_mut(&id)
-        {
-            if current_key == key && canonical.as_deref() == Some(base.as_str()) {
-                *models = Some(refreshed);
-                save_providers(&records)?;
-            }
-        }
-    }
-    Ok(())
 }
 
 pub fn read() -> Result<BTreeMap<String, Connection>> {

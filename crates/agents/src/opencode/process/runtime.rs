@@ -81,11 +81,11 @@ impl ProbeEnvironment {
 
 pub async fn resolve_binary() -> Result<ResolvedBinary> {
     let user = user_binary().await;
-    let Some((path, version)) = crate::managed::installed("opencode") else {
+    let Some((path, version)) = crate::kit::copies::installed("opencode") else {
         return user;
     };
     let current = user.as_ref().is_ok_and(|binary| {
-        crate::managed::parse(&binary.version).is_some_and(|own| own >= version)
+        crate::kit::copies::parse(&binary.version).is_some_and(|own| own >= version)
     });
     if current {
         return user;

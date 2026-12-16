@@ -20,16 +20,13 @@ use crate::kit::{
 };
 use crate::native_store::{self, NativeStore};
 use crate::options::PermissionMode;
-pub(crate) use account::apply_local_identity;
-pub use account::{claude_default_model, read_plan};
-pub use account::{detect_profile, login_eligible, overlay_auth};
+pub use account::{claude_default_model, login_eligible, overlay_auth};
 pub use process::auth::{
     auth_barrier_sequence, auth_recovery_note, current_auth_state, login_eligible_state,
     parse_auth_status,
 };
 pub use process::host::{host, AuthSnapshot};
 pub(crate) use spec::claude_candidates;
-pub(super) use spec::CLAUDE_CREDENTIAL_VARS;
 use spec::SPEC;
 pub use spec::{
     check_full_access, claude_permission_mode, full_access, uses_permission_bridge,
@@ -45,6 +42,31 @@ pub struct ClaudeCode;
 impl Agent for ClaudeCode {
     fn spec(&self) -> &AgentSpec {
         &SPEC
+    }
+
+    async fn read_plan(
+        &self,
+        account: &crate::usage::Reader,
+        home: Option<PathBuf>,
+    ) -> crate::usage::Read {
+        account::read_plan(account.bin.clone(), home, account.subscription).await
+    }
+
+    fn sign_in_sources(&self, profile: Option<&str>) -> Result<(Vec<PathBuf>, Vec<String>)> {
+        account::sign_in_sources(profile)
+    }
+
+    fn profile_snapshot(&self, info: &mut HarnessInfo, profile: &str, pending: bool) {
+        account::profile_snapshot(info, profile, pending);
+    }
+
+    async fn detect_profile(
+        &self,
+        base: &HarnessInfo,
+        home: &std::path::Path,
+        identity: crate::profiles::ProfileIdentity,
+    ) -> HarnessInfo {
+        account::detect_profile(base, home, identity).await
     }
 
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {

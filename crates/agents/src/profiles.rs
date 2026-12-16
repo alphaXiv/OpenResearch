@@ -31,11 +31,10 @@ pub fn harness_of(id: &str) -> Option<&'static str> {
     {
         return None;
     }
-    match prefix {
-        "claude" => Some("claude-code"),
-        "codex" => Some("codex"),
-        _ => None,
-    }
+    crate::builtin_agents().into_iter().find_map(|agent| {
+        let spec = agent.spec();
+        (spec.profile_prefix == Some(prefix)).then_some(&*spec.id)
+    })
 }
 
 pub fn validate_icon(icon: &Value) -> Result<()> {
@@ -276,7 +275,7 @@ pub fn edit(key: &str, edit: &Edit) -> Result<bool> {
     }
     let identity = edit.name.is_some() || edit.icon.is_some();
     let (recorded, relabels) = if let Some(id) = key.strip_prefix("opencode:") {
-        if !crate::opencode::is_found_provider_id(id) {
+        if !crate::local_models::is_found_provider_id(id) {
             bail!("Choose an existing agent");
         }
         let recorded = crate::local_models::providers()?.contains_key(id)
@@ -296,13 +295,7 @@ pub fn edit(key: &str, edit: &Edit) -> Result<bool> {
             save(&profiles)?;
         }
         (true, false)
-    } else if matches!(
-        key,
-        "claude-code" | "codex" | "opencode" | "cursor" | "antigravity"
-    ) || crate::acp::runtime::registered_definitions()
-        .iter()
-        .any(|definition| definition.id == key)
-    {
+    } else if crate::get(key).is_some() {
         (false, false)
     } else {
         bail!("Choose an existing agent");
@@ -425,11 +418,9 @@ pub fn forget(key: &str) -> Result<()> {
 }
 
 pub fn create(harness: &str, name: &str, icon: Option<Value>) -> Result<String> {
-    let prefix = match harness {
-        "claude-code" => "claude",
-        "codex" => "codex",
-        _ => bail!("Choose Claude Code or Codex for this account"),
-    };
+    let prefix = crate::builtin(harness)
+        .and_then(|agent| agent.spec().profile_prefix)
+        .ok_or_else(|| anyhow!("Choose Claude Code or Codex for this account"))?;
     let name = validate_name(name)?;
     icon.as_ref().map(validate_icon).transpose()?;
     let _guard = WRITE_LOCK
@@ -774,59 +765,41 @@ pub fn snapshot_entry(
     if !base.installed || base.install_broken {
         return info;
     }
-    if profile.harness == "codex" {
-        match home(&profile.identity.id, "codex") {
-            Ok(home) => {
-                crate::codex::read_profile_auth(&home, &mut info);
-                info.catalog_pending = info.auth_state != crate::HarnessAuthState::NeedsLogin;
-                return info;
-            }
-            Err(error) if error.downcast_ref::<InvalidProfileHome>().is_some() => {
-                info.needs_config_repair = true;
-                info.agent_note = Some(error.to_string());
-                return info;
-            }
-            Err(_) => {}
-        }
+    let pending = startup || base.catalog_pending;
+    match crate::builtin(&profile.harness) {
+        Some(agent) => agent.profile_snapshot(&mut info, &profile.identity.id, pending),
+        None => await_catalog(&mut info, pending),
     }
-    info.catalog_pending = startup || base.catalog_pending;
-    info.auth_state = if info.catalog_pending {
+    info
+}
+
+pub(crate) fn await_catalog(info: &mut crate::HarnessInfo, pending: bool) {
+    info.catalog_pending = pending;
+    info.auth_state = if pending {
         crate::HarnessAuthState::Unknown
     } else {
         crate::HarnessAuthState::NeedsLogin
     };
-    if profile.harness == "claude-code" && info.auth_state == crate::HarnessAuthState::Unknown {
-        match home(&profile.identity.id, "claude-code") {
-            Ok(home) => {
-                crate::claude::apply_local_identity(
-                    &mut info,
-                    home.join(".claude.json"),
-                    Some(&home),
-                );
-            }
-            Err(error) if error.downcast_ref::<InvalidProfileHome>().is_some() => {
-                info.catalog_pending = false;
-                info.needs_config_repair = true;
-                info.agent_note = Some(error.to_string());
-            }
-            Err(_) => {}
-        }
-    }
-    info
+}
+
+pub(crate) fn invalid_home(error: &system::error::Error) -> bool {
+    error.downcast_ref::<InvalidProfileHome>().is_some()
 }
 
 pub async fn detect_entry(
     base: &crate::HarnessInfo,
     profile: &StoredProfile,
 ) -> crate::HarnessInfo {
-    match home(&profile.identity.id, &profile.harness) {
-        Ok(home) if profile.harness == "claude-code" => {
-            crate::claude::detect_profile(base, &home, profile.identity.clone()).await
-        }
-        Ok(home) => crate::codex::detect_profile(base, &home, profile.identity.clone()).await,
-        Err(error) => {
-            let mut info = profile_base(base, profile.identity.clone());
-            if error.downcast_ref::<InvalidProfileHome>().is_some() {
+    let identity = profile.identity.clone();
+    match (
+        home(&profile.identity.id, &profile.harness),
+        crate::builtin(&profile.harness),
+    ) {
+        (Ok(home), Some(agent)) => agent.detect_profile(base, &home, identity).await,
+        (Ok(_), None) => profile_base(base, identity),
+        (Err(error), _) => {
+            let mut info = profile_base(base, identity);
+            if invalid_home(&error) {
                 info.needs_config_repair = true;
                 info.agent_note = Some(error.to_string());
             } else {

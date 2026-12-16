@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
@@ -505,7 +505,14 @@ pub struct AgentSpec {
     pub options: fn() -> HarnessOptions,
     pub session_skills_dir: &'static str,
     pub skill_shim: Option<&'static str>,
+    pub login: Option<CliCommand>,
+    pub update: Option<CliCommand>,
+    pub plan_provider: Option<&'static str>,
+    pub profile_prefix: Option<&'static str>,
+    pub model_maker: Option<&'static str>,
 }
+
+pub type CliCommand = (&'static str, &'static [&'static str]);
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AgentCaps {
@@ -517,6 +524,7 @@ pub struct AgentCaps {
     pub forks_at_message: bool,
     pub requires_model: bool,
     pub fresh_branches: bool,
+    pub service_tiers: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -979,6 +987,31 @@ pub trait Agent: Send + Sync {
 
     fn plugin_skills_dirs(&self) -> Vec<(String, PathBuf)> {
         Vec::new()
+    }
+
+    async fn read_plan(
+        &self,
+        _account: &crate::usage::Reader,
+        _home: Option<PathBuf>,
+    ) -> crate::usage::Read {
+        crate::usage::Read::Unsupported
+    }
+
+    fn sign_in_sources(&self, _profile: Option<&str>) -> Result<(Vec<PathBuf>, Vec<String>)> {
+        Ok(Default::default())
+    }
+
+    fn profile_snapshot(&self, info: &mut HarnessInfo, _profile: &str, pending: bool) {
+        crate::profiles::await_catalog(info, pending);
+    }
+
+    async fn detect_profile(
+        &self,
+        base: &HarnessInfo,
+        _home: &Path,
+        identity: crate::profiles::ProfileIdentity,
+    ) -> HarnessInfo {
+        crate::profiles::profile_base(base, identity)
     }
 }
 

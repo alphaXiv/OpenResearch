@@ -65,7 +65,7 @@ async fn detect(
     offer_free_models: fn() -> bool,
 ) -> HarnessInfo {
     let (config, unresolved) = snapshot_config();
-    let refreshed = crate::local_models::refresh_alias_models(&binary).await;
+    let refreshed = signin::refresh_alias_models(&binary).await;
     let records = crate::local_models::providers().unwrap_or_default();
     let catalog = tokio::spawn(async move {
         let db = native_store::prepare_opencode(NativeStore::Isolated)?;

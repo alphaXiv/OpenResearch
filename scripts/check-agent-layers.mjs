@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const ROSTER = ['lib.rs', 'managed.rs', 'profiles.rs', 'usage.rs', 'local_models.rs', 'commands/']
+const ROSTER = ['lib.rs', 'managed.rs', 'commands/']
 const CROSS_HARNESS = [['antigravity', 'acp']]
 const ROLES = ['spec', 'process', 'account', 'turn', 'mod']
 

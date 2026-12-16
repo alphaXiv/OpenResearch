@@ -24,10 +24,16 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         forks_at_message: true,
         fresh_branches: false,
         requires_model: false,
+        service_tiers: false,
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,
     skill_shim: Some(crate::kit::CLAUDE_SKILL),
+    login: Some(("claude auth login", &["auth", "login"])),
+    update: Some(("claude update", &["update"])),
+    plan_provider: Some("Claude"),
+    profile_prefix: Some("claude"),
+    model_maker: Some("anthropic"),
 };
 
 const CLAUDE_EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];

@@ -213,7 +213,9 @@ pub fn effective_permission_id(harness_id: &str, stored: Option<&str>) -> Option
 }
 
 pub fn service_tier_for<'a>(harness_id: &str, id: &'a str) -> Option<&'a str> {
-    (harness_id == "codex" && matches!(id, "default" | "priority")).then_some(id)
+    (builtin(harness_id).is_some_and(|agent| agent.spec().caps.service_tiers)
+        && matches!(id, "default" | "priority"))
+    .then_some(id)
 }
 
 pub fn supports_steering(harness_id: &str) -> bool {
@@ -253,6 +255,12 @@ fn registry_with_acp(
             .map(|definition| Box::new(acp::Acp::new(definition)) as Box<dyn api::Agent>),
     );
     harnesses
+}
+
+pub fn builtin(id: &str) -> Option<&'static dyn api::Agent> {
+    builtin_agents()
+        .into_iter()
+        .find(|agent| agent.spec().id == id)
 }
 
 pub fn builtin_agents() -> [&'static dyn api::Agent; 5] {
@@ -314,36 +322,11 @@ impl OneShots {
 }
 
 pub fn sign_in_revision(harness: &str, profile: Option<&str>) -> Result<String> {
-    use crate::native_store::{claude_config_file, claude_home, codex_home, NativeStore};
-
     use sha2::{Digest, Sha256};
 
-    let mut vars: Vec<&str> = match harness {
-        "claude-code" if profile.is_none() => claude::CLAUDE_CREDENTIAL_VARS.into(),
-        "codex" => vec!["OPENAI_API_KEY", "CODEX_API_KEY"],
-        _ => Vec::new(),
-    };
-    let custom_key;
-    let files = match (harness, profile) {
-        ("claude-code", None) => vec![
-            claude_home(NativeStore::Legacy).join(".credentials.json"),
-            claude_config_file(),
-        ],
-        ("claude-code", Some(id)) => {
-            let home = crate::profiles::home(id, harness)?;
-            vec![home.join(".credentials.json"), home.join(".claude.json")]
-        }
-        ("codex", profile) => {
-            let home = profile
-                .map(|id| crate::profiles::home(id, harness))
-                .transpose()?
-                .unwrap_or_else(|| codex_home(NativeStore::Legacy));
-            let config = home.join("config.toml");
-            custom_key = codex::provider_env_key(&config);
-            vars.extend(custom_key.as_deref());
-            vec![home.join("auth.json"), config]
-        }
-        _ => Vec::new(),
+    let (files, vars) = match builtin(harness) {
+        Some(agent) => agent.sign_in_sources(profile)?,
+        None => Default::default(),
     };
     let mut times = Vec::new();
     for file in files {
@@ -353,7 +336,7 @@ pub fn sign_in_revision(harness: &str, profile: Option<&str>) -> Result<String> 
             Err(error) => return Err(anyhow!("Couldn't inspect {}: {error}", file.display())),
         }
     }
-    let configured: Vec<_> = vars.into_iter().map(detect::api_key).collect();
+    let configured: Vec<_> = vars.iter().map(|var| detect::api_key(var)).collect();
     let revision = serde_json::to_vec(&(times, configured))?;
     Ok(format!("{:x}", Sha256::digest(revision)))
 }

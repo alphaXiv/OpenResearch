@@ -390,11 +390,44 @@ pub fn login_eligible(probe: &AuthProbe) -> bool {
     )
 }
 
-pub(crate) fn apply_local_identity(
-    info: &mut HarnessInfo,
-    config_file: PathBuf,
-    home: Option<&Path>,
-) {
+pub(super) fn sign_in_sources(
+    profile: Option<&str>,
+) -> system::error::Result<(Vec<PathBuf>, Vec<String>)> {
+    Ok(match profile {
+        None => (
+            vec![
+                native_store::claude_home(NativeStore::Legacy).join(".credentials.json"),
+                native_store::claude_config_file(),
+            ],
+            super::spec::CLAUDE_CREDENTIAL_VARS.map(String::from).into(),
+        ),
+        Some(id) => {
+            let home = crate::profiles::home(id, "claude-code")?;
+            (
+                vec![home.join(".credentials.json"), home.join(".claude.json")],
+                Vec::new(),
+            )
+        }
+    })
+}
+
+pub(super) fn profile_snapshot(info: &mut HarnessInfo, profile: &str, pending: bool) {
+    crate::profiles::await_catalog(info, pending);
+    if info.auth_state != HarnessAuthState::Unknown {
+        return;
+    }
+    match crate::profiles::home(profile, "claude-code") {
+        Ok(home) => apply_local_identity(info, home.join(".claude.json"), Some(&home)),
+        Err(error) if crate::profiles::invalid_home(&error) => {
+            info.catalog_pending = false;
+            info.needs_config_repair = true;
+            info.agent_note = Some(error.to_string());
+        }
+        Err(_) => {}
+    }
+}
+
+fn apply_local_identity(info: &mut HarnessInfo, config_file: PathBuf, home: Option<&Path>) {
     let local_method = if home.is_some() { None } else { token_method() };
     if info.auth_method.is_none() {
         info.auth_method = local_method;

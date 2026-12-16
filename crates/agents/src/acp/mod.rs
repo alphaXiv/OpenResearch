@@ -53,10 +53,16 @@ impl Acp {
                 requires_model: false,
                 forks_at_message: false,
                 fresh_branches: true,
+                service_tiers: false,
             },
             options: approval_options,
             session_skills_dir: SESSION_SKILLS_DIR,
             skill_shim: None,
+            login: None,
+            update: None,
+            plan_provider: None,
+            profile_prefix: None,
+            model_maker: None,
         };
         Self { launch, spec }
     }

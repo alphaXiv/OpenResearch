@@ -49,7 +49,7 @@ impl Command for AddOpenCodeProvider {
         req: crate::local_models::AddProvider,
     ) -> std::result::Result<CreatedId, OpenCodeError> {
         let binary = crate::opencode::host::resolve_binary().await.ok();
-        let id = crate::local_models::add_provider(binary.as_ref(), req)
+        let id = crate::opencode::signin::add_provider(binary.as_ref(), req)
             .await
             .map_err(|e| bad_request(e.to_string()))?;
         cx.app.recheck_opencode().await;
@@ -109,7 +109,7 @@ impl Command for RemoveFoundProvider {
     ) -> std::result::Result<OkReply, ApiError> {
         let state = cx;
         state.app.reject_if_moving()?;
-        if !crate::opencode::is_found_provider_id(&id) {
+        if !crate::local_models::is_found_provider_id(&id) {
             return Err(bad_request("Choose a provider your OpenCode has."));
         }
         if crate::local_models::providers()?.contains_key(&id)

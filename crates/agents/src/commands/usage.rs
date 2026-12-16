@@ -58,7 +58,7 @@ impl Command for ResetUsage {
         .await;
 
         let claimed = PLANS.claim(Some(("codex", profile)), std::time::Instant::now(), true);
-        PLANS.read(claimed, crate::codex::host::host()).await;
+        PLANS.read(claimed).await;
         cx.app.usage_changed();
 
         let outcome = consumed.map_err(|error| match error {

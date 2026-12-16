@@ -5,8 +5,6 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::codex::host::CodexHost;
-
 #[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanUsage {
@@ -110,9 +108,8 @@ impl Reader {
     }
 
     pub fn from_entry(entry: &Value) -> Option<Reader> {
-        let harness = entry["id"]
-            .as_str()
-            .filter(|id| matches!(*id, "claude-code" | "codex"))?;
+        let harness = entry["id"].as_str()?;
+        let provider = crate::builtin(harness)?.spec().plan_provider?;
         let api_key = matches!(
             entry["authMethod"].as_str(),
             Some("apiKey" | "thirdParty" | "local")
@@ -135,7 +132,7 @@ impl Reader {
             }),
             plan: entry["plan"]
                 .as_str()
-                .map(|plan| provider_plan(harness, plan)),
+                .map(|plan| provider_plan(provider, plan)),
             email: entry["account"].as_str().map(str::to_string),
             subscription: entry["authMethod"] == "oauth" && entry["authState"] == "ready",
         })
@@ -152,26 +149,19 @@ impl Reader {
             .transpose()
     }
 
-    async fn read(&self, codex: &CodexHost) -> Read {
+    async fn read(&self) -> Read {
         let home = match self.home() {
             Ok(home) => home,
             Err(error) => return Read::Failed(format!("{error:#}")),
         };
-        if self.harness == "claude-code" {
-            crate::claude::read_plan(self.bin.clone(), home, self.subscription).await
-        } else {
-            let profile = self.profile.as_deref();
-            crate::codex::read_plan(codex, profile, &self.bin, home.as_deref()).await
+        match crate::builtin(&self.harness) {
+            Some(agent) => agent.read_plan(self, home).await,
+            None => Read::Unsupported,
         }
     }
 }
 
-fn provider_plan(harness: &str, plan: &str) -> String {
-    let provider = if harness == "codex" {
-        "ChatGPT"
-    } else {
-        "Claude"
-    };
+fn provider_plan(provider: &str, plan: &str) -> String {
     if plan.starts_with(provider) {
         plan.to_string()
     } else {
@@ -451,13 +441,13 @@ impl Plans {
         None
     }
 
-    pub async fn read(&self, readers: Vec<Reader>, codex: &CodexHost) -> Vec<PlanUsage> {
+    pub async fn read(&self, readers: Vec<Reader>) -> Vec<PlanUsage> {
         futures::future::join_all(readers.iter().map(|reader| async move {
             let mut claim = Claim {
                 plans: self,
                 reader: Some(reader),
             };
-            let read = reader.read(codex).await;
+            let read = reader.read().await;
             claim.reader = None;
             self.finish(
                 reader,
@@ -533,7 +523,7 @@ pub fn observed(harness: &str, profile: Option<&str>, changed: impl FnOnce() + S
         if claimed.is_empty() {
             return;
         }
-        PLANS.read(claimed, crate::codex::host::host()).await;
+        PLANS.read(claimed).await;
         changed();
     });
 }

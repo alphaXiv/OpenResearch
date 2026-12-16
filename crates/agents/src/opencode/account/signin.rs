@@ -131,6 +131,85 @@ async fn catalog(server: &Server, resource: &str) -> Result<Value> {
     }
 }
 
+pub async fn add_provider(
+    binary: Option<&ResolvedBinary>,
+    req: local_models::AddProvider,
+) -> Result<String> {
+    if !local_models::is_provider_id(&req.provider) {
+        return Err(anyhow!("{} is not an OpenCode provider id.", req.provider));
+    }
+    local_models::validate_key(&req.api_key)?;
+    crate::profiles::validate_identity(&req.name, req.icon.as_ref())?;
+    let mut models = None;
+    loop {
+        {
+            let _lock = local_models::WRITE_LOCK
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut records = local_models::providers()?;
+            let duplicate = records.contains_key(&req.provider);
+            if !duplicate || models.is_some() {
+                let id = if duplicate {
+                    local_models::alias_id(&req.provider, &records)
+                } else {
+                    req.provider.clone()
+                };
+                records.insert(
+                    id.clone(),
+                    local_models::Provider {
+                        credential: local_models::ProviderCredential::Key {
+                            key: req.api_key,
+                            canonical: duplicate.then_some(req.provider),
+                            models: if duplicate { models } else { None },
+                        },
+                        name: req.name.trim().to_owned(),
+                        icon: req.icon,
+                    },
+                );
+                local_models::save_providers(&records)?;
+                return Ok(id);
+            }
+        }
+        let binary = binary
+            .ok_or_else(|| anyhow!("Install OpenCode to add another key for this provider."))?;
+        models = Some(provider_models(binary, &req.provider, &req.api_key).await?);
+    }
+}
+
+pub async fn refresh_alias_models(binary: &ResolvedBinary) -> Result<()> {
+    for (id, record) in local_models::providers()? {
+        let local_models::ProviderCredential::Key {
+            ref key,
+            canonical: Some(ref base),
+            ..
+        } = record.credential
+        else {
+            continue;
+        };
+        let refreshed = provider_models(binary, base, key).await?;
+        let _lock = local_models::WRITE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut records = local_models::providers()?;
+        if let Some(local_models::Provider {
+            credential:
+                local_models::ProviderCredential::Key {
+                    key: current_key,
+                    canonical,
+                    models,
+                },
+            ..
+        }) = records.get_mut(&id)
+        {
+            if current_key == key && canonical.as_deref() == Some(base.as_str()) {
+                *models = Some(refreshed);
+                local_models::save_providers(&records)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub async fn provider_models(
     binary: &ResolvedBinary,
     base: &str,

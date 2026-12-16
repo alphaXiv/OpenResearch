@@ -17,16 +17,14 @@ use crate::kit::{
     synthesize_resume, Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult,
 };
 use crate::native_store::{self, NativeStore};
-pub use account::detect_profile;
-pub(crate) use account::read_profile_auth;
-pub use account::{codex_luna, consume_reset, read_plan, AccountError, ResetOutcome};
+pub use account::{codex_luna, consume_reset, AccountError, ResetOutcome};
 use account::{detect, plugin_skills_dirs};
 use process::host::host;
 use process::{codex_exec_one_shot, codex_one_shot};
 pub use process::{host, reroute_key, running_turn_model};
+pub(crate) use spec::codex_candidates;
 pub use spec::find_codex;
 use spec::SPEC;
-pub(crate) use spec::{codex_candidates, provider_env_key};
 use system::error::{anyhow, Result};
 use turn::{interrupt, reply_to_prompt, run_turn};
 
@@ -36,6 +34,32 @@ pub struct Codex;
 impl Agent for Codex {
     fn spec(&self) -> &AgentSpec {
         &SPEC
+    }
+
+    async fn read_plan(
+        &self,
+        account: &crate::usage::Reader,
+        home: Option<PathBuf>,
+    ) -> crate::usage::Read {
+        let profile = account.profile.as_deref();
+        account::read_plan(host(), profile, &account.bin, home.as_deref()).await
+    }
+
+    fn sign_in_sources(&self, profile: Option<&str>) -> Result<(Vec<PathBuf>, Vec<String>)> {
+        account::sign_in_sources(profile)
+    }
+
+    fn profile_snapshot(&self, info: &mut HarnessInfo, profile: &str, pending: bool) {
+        account::profile_snapshot(info, profile, pending);
+    }
+
+    async fn detect_profile(
+        &self,
+        base: &HarnessInfo,
+        home: &std::path::Path,
+        identity: crate::profiles::ProfileIdentity,
+    ) -> HarnessInfo {
+        account::detect_profile(base, home, identity).await
     }
 
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {

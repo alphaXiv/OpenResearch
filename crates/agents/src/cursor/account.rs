@@ -157,7 +157,7 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
         .await;
     } else {
         let mut candidates: Option<Vec<PathBuf>> = None;
-        let shim_pick = if crate::managed::installed("cursor").is_some() {
+        let shim_pick = if crate::kit::copies::installed("cursor").is_some() {
             None
         } else {
             crate::detect::remembered_bin("cursor")

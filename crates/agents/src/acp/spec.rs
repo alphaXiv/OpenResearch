@@ -167,7 +167,7 @@ pub fn executable_path(executable: &str) -> Option<std::path::PathBuf> {
     if std::path::Path::new(executable).is_absolute() {
         return own;
     }
-    crate::managed::preferred(executable, own)
+    crate::kit::copies::preferred(executable, own)
 }
 
 pub fn user_executable_path(executable: &str) -> Option<std::path::PathBuf> {

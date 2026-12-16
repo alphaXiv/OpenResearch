@@ -212,7 +212,7 @@ fn command(
         .is_some_and(|name| name == "zcode-acp-server")
         && definition.arguments.is_empty();
     let mut command = if zcode {
-        let node = crate::managed::node()
+        let node = crate::kit::copies::node()
             .or_else(|| executable_path("node"))
             .ok_or_else(|| anyhow!("ZCode ACP requires Node.js on PATH"))?;
         let mut command = system::process::tokio_command(node);
@@ -221,10 +221,10 @@ fn command(
             .arg(&executable)
             .arg("--orx-launch");
         crate::kit::prepare_env(&mut command);
-        crate::managed::environment(&mut command, &executable);
+        crate::kit::copies::environment(&mut command, &executable);
         command
     } else {
-        crate::managed::command(&executable)
+        crate::kit::copies::command(&executable)
     };
     command.args(&definition.arguments).current_dir(cwd);
     Ok((command, executable))

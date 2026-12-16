@@ -66,12 +66,7 @@ impl PriceList {
         if let Some((maker, id)) = model.split_once('/') {
             return entry(maker, id);
         }
-        let own = match harness {
-            "claude-code" => Some("anthropic"),
-            "codex" => Some("openai"),
-            "antigravity" => Some("google"),
-            _ => None,
-        };
+        let own = crate::builtin(harness).and_then(|agent| agent.spec().model_maker);
         if let Some(cost) = own.and_then(|maker| entry(maker, model)) {
             return Some(cost);
         }

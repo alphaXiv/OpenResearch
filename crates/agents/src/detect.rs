@@ -411,7 +411,7 @@ impl HarnessInfo {
     pub(super) fn record_bin(&mut self, bin: &Path, probe: BinProbe) {
         self.installed = true;
         self.bin_path = Some(bin.to_string_lossy().into_owned());
-        self.managed = super::managed::version_of(bin).is_some();
+        self.managed = crate::kit::copies::version_of(bin).is_some();
         match probe {
             BinProbe::Answered(version) => self.version = version,
             BinProbe::Broken(evidence) => {
@@ -450,7 +450,8 @@ pub(super) async fn select_working(
     candidates: Vec<PathBuf>,
     minimum: Option<(u64, u64, u64)>,
 ) -> Option<(PathBuf, BinProbe)> {
-    let selected = select_working_from(candidates, minimum, super::managed::installed(key)).await;
+    let selected =
+        select_working_from(candidates, minimum, crate::kit::copies::installed(key)).await;
     if let Some((path, _)) = &selected {
         remember_selected(key, path);
     }
@@ -465,7 +466,7 @@ pub(super) fn remember_selected(key: &'static str, path: &Path) {
 }
 
 pub(super) fn selected_bin(key: &str, candidates: Vec<PathBuf>) -> Option<PathBuf> {
-    let managed = super::managed::installed(key).map(|(bin, _)| bin);
+    let managed = crate::kit::copies::installed(key).map(|(bin, _)| bin);
     remembered_bin(key)
         .filter(|path| candidates.contains(path) || managed.as_ref() == Some(path))
         .or(managed)
@@ -518,7 +519,7 @@ pub(super) async fn select_working_from(
         return working.or(fallback);
     };
     let own = working.as_ref().and_then(|(_, probe)| match probe {
-        BinProbe::Answered(Some(line)) => super::managed::parse(line),
+        BinProbe::Answered(Some(line)) => crate::kit::copies::parse(line),
         _ => None,
     });
     if own.is_some_and(|own| own >= version) {
@@ -713,7 +714,7 @@ pub(super) fn is_broken_spawn_io(error: &std::io::Error) -> bool {
 }
 
 pub(super) async fn probe_bin(bin: &Path) -> BinProbe {
-    let managed = super::managed::version_of(bin).is_some();
+    let managed = crate::kit::copies::version_of(bin).is_some();
     if !managed {
         if let Some(version) = path_version(bin).or_else(|| pe_version(bin)) {
             return BinProbe::Answered(Some(version));

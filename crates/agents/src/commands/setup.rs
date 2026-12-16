@@ -4,25 +4,16 @@ use super::Cx;
 use crate::managed;
 
 pub fn login_command(harness: &str) -> Option<(&'static str, Vec<String>)> {
-    match harness {
-        "claude-code" => Some(("claude auth login", vec!["auth".into(), "login".into()])),
-        "codex" => Some(("codex login", vec!["login".into()])),
-        "opencode" => Some(("opencode auth login", vec!["auth".into(), "login".into()])),
-        "antigravity" => Some(("agy", vec![])),
-        "cursor" => Some(("agent login", vec!["login".into()])),
-        _ => None,
-    }
+    cli_command(crate::builtin(harness)?.spec().login)
 }
 
 pub fn update_command(harness: &str) -> Option<(&'static str, Vec<String>)> {
-    match harness {
-        "claude-code" => Some(("claude update", vec!["update".into()])),
-        "codex" => Some(("codex update", vec!["update".into()])),
-        "opencode" => Some(("opencode upgrade", vec!["upgrade".into()])),
-        "antigravity" => Some(("agy update", vec!["update".into()])),
-        "cursor" => Some(("agent update", vec!["update".into()])),
-        _ => None,
-    }
+    cli_command(crate::builtin(harness)?.spec().update)
+}
+
+fn cli_command(command: Option<crate::api::CliCommand>) -> Option<(&'static str, Vec<String>)> {
+    let (label, arguments) = command?;
+    Some((label, arguments.iter().copied().map(String::from).collect()))
 }
 
 pub struct SetupCommands;

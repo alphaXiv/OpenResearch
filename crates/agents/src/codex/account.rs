@@ -467,7 +467,34 @@ pub(super) fn read_auth(home: &Path, info: &mut HarnessInfo) {
     }
 }
 
-pub(crate) fn read_profile_auth(home: &Path, info: &mut HarnessInfo) {
+pub(super) fn sign_in_sources(
+    profile: Option<&str>,
+) -> system::error::Result<(Vec<PathBuf>, Vec<String>)> {
+    let home = profile
+        .map(|id| crate::profiles::home(id, "codex"))
+        .transpose()?
+        .unwrap_or_else(|| native_store::codex_home(NativeStore::Legacy));
+    let config = home.join("config.toml");
+    let mut vars = vec!["OPENAI_API_KEY".to_string(), "CODEX_API_KEY".to_string()];
+    vars.extend(super::spec::provider_env_key(&config));
+    Ok((vec![home.join("auth.json"), config], vars))
+}
+
+pub(super) fn profile_snapshot(info: &mut HarnessInfo, profile: &str, pending: bool) {
+    match crate::profiles::home(profile, "codex") {
+        Ok(home) => {
+            read_profile_auth(&home, info);
+            info.catalog_pending = info.auth_state != crate::detect::HarnessAuthState::NeedsLogin;
+        }
+        Err(error) if crate::profiles::invalid_home(&error) => {
+            info.needs_config_repair = true;
+            info.agent_note = Some(error.to_string());
+        }
+        Err(_) => crate::profiles::await_catalog(info, pending),
+    }
+}
+
+fn read_profile_auth(home: &Path, info: &mut HarnessInfo) {
     read_auth(home, info);
     info.auth_state = if info.authenticated {
         crate::detect::HarnessAuthState::Ready

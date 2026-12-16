@@ -9,7 +9,7 @@ use crate::native_store::{self, NativeStore};
 use system::error::{anyhow, Result};
 
 pub(in crate::opencode) async fn one_shot(request: OneShot<'_>) -> Result<OneShotReply> {
-    let _in_use = crate::managed::OPENCODE_IN_USE.read().await;
+    let _in_use = crate::kit::copies::OPENCODE_IN_USE.read().await;
     let model = selected_generation_model(request.model)?.to_owned();
     let binary = resolve_binary().await?;
     let message = format!("{}\n\n{}", request.system, request.prompt);

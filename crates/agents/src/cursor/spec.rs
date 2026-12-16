@@ -20,10 +20,16 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         forks_at_message: false,
         fresh_branches: false,
         requires_model: false,
+        service_tiers: false,
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,
     skill_shim: Some(crate::kit::CLAUDE_SKILL),
+    login: Some(("agent login", &["login"])),
+    update: Some(("agent update", &["update"])),
+    plan_provider: None,
+    profile_prefix: None,
+    model_maker: None,
 };
 
 pub(super) const SESSION_SKILLS_DIR: &str = ".cursor/skills";

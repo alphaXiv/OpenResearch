@@ -22,7 +22,7 @@ pub use account::signin;
 pub use process as host;
 use process::host;
 use spec::SPEC;
-pub use spec::{delete_found_provider, is_found_provider_id, FoundProviderGone};
+pub use spec::{delete_found_provider, FoundProviderGone};
 use system::error::Result;
 pub use turn::to_wire_part;
 
