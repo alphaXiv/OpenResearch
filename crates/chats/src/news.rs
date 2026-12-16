@@ -195,7 +195,7 @@ fn answer_text(
         text.push_str(&format!(
             " Its answer is {}:\n\n{}\n",
             message_ref(&ready.assistant_message_id),
-            inline(&answer)
+            inline(&answer, &ready.assistant_message_id)
         ));
     }
     let error = turn
@@ -234,7 +234,11 @@ fn answer_text(
         for id in &untold {
             let earlier = super::delegation::answer(store, id)?;
             if !earlier.is_empty() {
-                text.push_str(&format!("\n\n{}:\n\n{}", message_ref(id), inline(&earlier)));
+                text.push_str(&format!(
+                    "\n\n{}:\n\n{}",
+                    message_ref(id),
+                    inline(&earlier, id)
+                ));
             }
         }
         text.push('\n');
@@ -249,11 +253,25 @@ fn answer_text(
         text: if answer.is_empty() {
             error.unwrap_or_default()
         } else {
-            inline(&answer)
+            inline(&answer, &ready.assistant_message_id)
         },
         source: source(OrxKind::Answer, Some(id), Some(&ready.turn_state)),
     };
     Ok((text.trim_end().to_string(), shown))
+}
+
+pub fn tell(store: &Store, items: Vec<News>) -> Result<Vec<String>> {
+    let mut claimed = Vec::new();
+    for item in items {
+        if let Some(token) = item.claim(store)? {
+            claimed.push((item, token));
+        }
+    }
+    let rendered = messages(store, claimed.iter().map(|(item, _)| item));
+    for (item, token) in &claimed {
+        item.settle(store, token, rendered.is_ok())?;
+    }
+    Ok(rendered?.into_iter().map(|(text, _)| text).collect())
 }
 
 pub fn mark_told(store: &Store, subscriber: &str, target: &str) -> Result<()> {

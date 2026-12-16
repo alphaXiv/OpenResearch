@@ -341,6 +341,7 @@
   "chat_notify_parent": "Notify the parent agent on completion",
   "agent_message_other_chat": "Another chat",
   "agent_message_from": "from {sender}:",
+  "agent_message_from_subagents": "from {count} sub-agents:",
   "agent_message_openresearch": "OpenResearch",
   "run_done_in": "Done in {duration}",
   "run_failed_after": "Failed after {duration}",
