@@ -1,11 +1,9 @@
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::{json, Value};
-use tokio::process::Command;
 
 use crate::api::{AgentCaps, AgentSpec, OrxTools};
 use crate::detect::read_json;
-use crate::kit::prepare_env;
 use crate::options::{
     HarnessOptions, OptionChoice, PermissionMode, PlanActivation, REASONING_DEFAULT_ID,
 };
@@ -76,17 +74,6 @@ pub fn profile_args() -> [String; 2] {
     ["--settings".into(), launch_settings(true).to_string()]
 }
 
-pub(super) fn probe_command(bin: &Path, home: Option<&Path>) -> Command {
-    let mut cmd = system::process::tokio_command(bin);
-    prepare_env(&mut cmd);
-    if let Some(home) = home {
-        cmd.args(profile_args())
-            .env("CLAUDE_CONFIG_DIR", home)
-            .env("CLAUDE_SECURESTORAGE_CONFIG_DIR", home);
-    }
-    cmd
-}
-
 pub(super) fn configured_model(home: &Path) -> Option<String> {
     system::shell_env::var("ANTHROPIC_MODEL")
         .and_then(|model| model.into_string().ok())
@@ -104,11 +91,6 @@ pub(crate) fn claude_candidates() -> Vec<PathBuf> {
 
 pub fn find_claude() -> Option<PathBuf> {
     crate::detect::selected_bin("claude-code", claude_candidates())
-}
-
-pub(super) async fn find_claude_working() -> Option<(PathBuf, crate::detect::BinProbe)> {
-    crate::detect::select_working("claude-code", claude_candidates(), Some(MIN_CLAUDE_VERSION))
-        .await
 }
 
 pub fn claude_permission_mode(mode: Option<PermissionMode>) -> &'static str {

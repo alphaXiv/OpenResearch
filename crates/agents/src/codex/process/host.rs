@@ -12,11 +12,31 @@ use tokio::sync::{mpsc, oneshot, Mutex};
 
 use super::accounting::{capture_reroute, unowned_usage};
 use crate::api::{SessionEvents, UsageEvent};
-use crate::codex::spec::{find_codex, find_codex_required};
+use crate::codex::spec::{find_codex, find_codex_required, MIN_APP_SERVER_VERSION};
+use crate::detect::{bin_version, parse_version};
 use crate::kit::SetupFailure;
 use crate::lifecycle::{IdlePolicy, REAPER_INTERVAL};
 use crate::native_store::{self, NativeStore};
 use system::error::{anyhow, Result};
+
+pub(in crate::codex) async fn app_server_supported() -> bool {
+    static SUPPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if SUPPORTED.load(std::sync::atomic::Ordering::Relaxed) {
+        return true;
+    }
+    let supported = match find_codex() {
+        Some(bin) => bin_version(&bin)
+            .await
+            .as_deref()
+            .and_then(parse_version)
+            .is_some_and(|v| v >= MIN_APP_SERVER_VERSION),
+        None => false,
+    };
+    if supported {
+        SUPPORTED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    supported
+}
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(150);
 const HISTORY_READ_TIMEOUT: Duration = Duration::from_secs(2);

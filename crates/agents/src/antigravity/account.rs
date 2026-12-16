@@ -2,7 +2,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-use super::spec::{find_agy, find_agy_working};
+use super::spec::{agy_candidates, find_agy};
 use crate::detect::{HarnessAuthState, HarnessInfo, ModelInfo};
 use crate::kit::prepare_env;
 use crate::options::REASONING_DEFAULT_ID;
@@ -109,7 +109,7 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
         snapshot,
         "antigravity",
         find_agy,
-        find_agy_working(),
+        crate::detect::select_working("antigravity", agy_candidates(), None),
     )
     .await;
     if snapshot && info.installed {

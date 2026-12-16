@@ -4,10 +4,8 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::spec::{
-    bundled_launch, cursor_candidates, cursor_command, cursor_configured_model, find_cursor,
-    find_cursor_working,
-};
+use super::process::cursor_command;
+use super::spec::{bundled_launch, cursor_candidates, cursor_configured_model, find_cursor};
 use crate::detect::{
     api_key, nonempty_str, read_json, CursorStatusError, HarnessAuthState, HarnessInfo, ModelInfo,
 };
@@ -152,7 +150,7 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
             true,
             "cursor",
             find_cursor,
-            find_cursor_working(),
+            crate::detect::select_working("cursor", cursor_candidates(), None),
         )
         .await;
     } else {

@@ -2,11 +2,29 @@ use std::path::Path;
 use std::process::Stdio;
 
 use tokio::io::AsyncWriteExt;
+use tokio::process::Command;
+
+use super::spec::bundled_launch;
 
 use crate::kit::prepare_env;
 use crate::kit::{OneShot, OneShotQuality, TURN_WATCHDOG};
 use crate::native_store::{self, NativeStore};
 use system::error::{anyhow, Result};
+
+pub(super) fn cursor_command(bin: &Path) -> Command {
+    if let Some(launch) = bundled_launch(bin) {
+        let mut cmd = system::process::tokio_command(launch.node);
+        cmd.arg(launch.index);
+        if let Some(name) = bin.file_name() {
+            cmd.env("CURSOR_INVOKED_AS", name);
+        }
+        if let Some(local) = system::config::data_local_dir() {
+            cmd.env("NODE_COMPILE_CACHE", local.join("cursor-compile-cache"));
+        }
+        return cmd;
+    }
+    system::process::tokio_command(bin)
+}
 
 pub(super) async fn cursor_one_shot(bin: &Path, request: OneShot<'_>) -> Result<String> {
     let message = format!("{}\n\n{}", request.system, request.prompt);

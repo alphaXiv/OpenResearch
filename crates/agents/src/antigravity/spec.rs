@@ -62,10 +62,6 @@ pub fn find_agy() -> Option<PathBuf> {
     crate::detect::selected_bin("antigravity", agy_candidates())
 }
 
-pub(super) async fn find_agy_working() -> Option<(PathBuf, crate::detect::BinProbe)> {
-    crate::detect::select_working("antigravity", agy_candidates(), None).await
-}
-
 pub fn log_path(session_id: &str) -> PathBuf {
     system::data_dir::data_dir().join(format!("agent-antigravity-{session_id}.log"))
 }

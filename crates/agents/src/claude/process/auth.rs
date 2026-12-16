@@ -3,14 +3,27 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use serde_json::Value;
+use tokio::process::Command;
 
-use crate::claude::spec::{find_claude, probe_command, CLAUDE_CREDENTIAL_VARS, MIN_CLAUDE_VERSION};
+use crate::claude::spec::{find_claude, profile_args, CLAUDE_CREDENTIAL_VARS, MIN_CLAUDE_VERSION};
 use crate::detect::{
     bin_version, nonempty_str, parse_version, read_json, AuthProbe, HarnessAuthState,
 };
+use crate::kit::prepare_env;
 use crate::native_store::{self, NativeStore};
 
 pub(in crate::claude) const AUTH_STATUS_TIMEOUT: Duration = Duration::from_secs(10);
+
+pub(in crate::claude) fn probe_command(bin: &Path, home: Option<&Path>) -> Command {
+    let mut cmd = system::process::tokio_command(bin);
+    prepare_env(&mut cmd);
+    if let Some(home) = home {
+        cmd.args(profile_args())
+            .env("CLAUDE_CONFIG_DIR", home)
+            .env("CLAUDE_SECURESTORAGE_CONFIG_DIR", home);
+    }
+    cmd
+}
 
 pub(in crate::claude) fn next_auth_sequence() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);

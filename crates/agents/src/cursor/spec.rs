@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
-use tokio::process::Command;
 
 use crate::api::{AgentCaps, AgentSpec};
 use crate::detect::resolve_symlinks;
@@ -71,10 +70,6 @@ pub fn find_cursor() -> Option<PathBuf> {
     crate::detect::selected_bin("cursor", cursor_candidates())
 }
 
-pub(super) async fn find_cursor_working() -> Option<(PathBuf, crate::detect::BinProbe)> {
-    crate::detect::select_working("cursor", cursor_candidates(), None).await
-}
-
 fn looks_like_cursor(path: &Path) -> bool {
     let mentions_cursor = |p: &Path| p.to_string_lossy().to_ascii_lowercase().contains("cursor");
     mentions_cursor(path)
@@ -82,8 +77,8 @@ fn looks_like_cursor(path: &Path) -> bool {
 }
 
 pub(super) struct BundledLaunch {
-    node: PathBuf,
-    index: PathBuf,
+    pub(super) node: PathBuf,
+    pub(super) index: PathBuf,
     pub(super) version: Option<String>,
 }
 
@@ -146,21 +141,6 @@ fn version_dir_key(name: &str) -> Option<(u64, u64)> {
         _ => return None,
     };
     Some((y * 10000 + m * 100 + d, time))
-}
-
-pub(super) fn cursor_command(bin: &Path) -> Command {
-    if let Some(launch) = bundled_launch(bin) {
-        let mut cmd = system::process::tokio_command(launch.node);
-        cmd.arg(launch.index);
-        if let Some(name) = bin.file_name() {
-            cmd.env("CURSOR_INVOKED_AS", name);
-        }
-        if let Some(local) = system::config::data_local_dir() {
-            cmd.env("NODE_COMPILE_CACHE", local.join("cursor-compile-cache"));
-        }
-        return cmd;
-    }
-    system::process::tokio_command(bin)
 }
 
 pub(super) fn cursor_configured_model(config: &Value) -> Option<String> {

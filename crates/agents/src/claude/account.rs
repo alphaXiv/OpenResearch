@@ -8,13 +8,12 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 
 use super::process::auth::{
     apply_env_credential_override, auth_recovery_note, gate_oauth_version, has_api_credential,
-    login_eligible_state, next_auth_sequence, parse_auth_status, probe_auth_at, token_method,
-    AUTH_STATUS_TIMEOUT,
+    login_eligible_state, next_auth_sequence, parse_auth_status, probe_auth_at, probe_command,
+    token_method, AUTH_STATUS_TIMEOUT,
 };
 use super::process::host::AuthSnapshot;
 use super::spec::{
-    claude_candidates, configured_model, find_claude, find_claude_working, probe_command,
-    CLAUDE_ULTRACODE, MIN_CLAUDE_VERSION,
+    claude_candidates, configured_model, find_claude, CLAUDE_ULTRACODE, MIN_CLAUDE_VERSION,
 };
 use crate::detect::AuthProbe;
 use crate::detect::{nonempty_str, read_json, HarnessAuthState, HarnessInfo, ModelInfo};
@@ -638,7 +637,11 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
             true,
             "claude-code",
             find_claude,
-            find_claude_working(),
+            crate::detect::select_working(
+                "claude-code",
+                claude_candidates(),
+                Some(MIN_CLAUDE_VERSION),
+            ),
         )
         .await;
     } else {

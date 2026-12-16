@@ -9,9 +9,8 @@ use super::{
 };
 use crate::api::{CompactInput, SessionEvents};
 use crate::codex::account::has_chatgpt_oauth;
-use crate::codex::process::host::{host, TurnEvent};
+use crate::codex::process::host::{app_server_supported, host, TurnEvent};
 use crate::codex::process::{event_turn_id, record_unowned};
-use crate::codex::spec::app_server_supported;
 use crate::kit::CompactOutcome;
 use crate::options::PermissionMode;
 use system::error::{anyhow, Result};

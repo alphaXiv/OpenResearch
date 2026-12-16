@@ -6,7 +6,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::api::{AgentCaps, AgentSpec};
-use crate::detect::{bin_version, parse_version, resolve_symlinks};
+use crate::detect::resolve_symlinks;
 use crate::options::{HarnessOptions, OptionChoice, PlanActivation};
 use system::error::{anyhow, Result};
 use system::shell_env::installs;
@@ -163,10 +163,6 @@ pub fn find_codex() -> Option<PathBuf> {
     crate::detect::selected_bin("codex", codex_candidates())
 }
 
-pub(crate) async fn find_codex_working() -> Option<(PathBuf, crate::detect::BinProbe)> {
-    crate::detect::select_working("codex", codex_candidates(), None).await
-}
-
 pub fn find_codex_required() -> Result<PathBuf> {
     find_codex().ok_or_else(|| {
         anyhow!("codex not found on PATH — install Codex and run `codex login` first")
@@ -174,25 +170,6 @@ pub fn find_codex_required() -> Result<PathBuf> {
 }
 
 pub(super) const MIN_APP_SERVER_VERSION: (u64, u64, u64) = (0, 144, 0);
-
-pub(super) async fn app_server_supported() -> bool {
-    static SUPPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if SUPPORTED.load(std::sync::atomic::Ordering::Relaxed) {
-        return true;
-    }
-    let supported = match find_codex() {
-        Some(bin) => bin_version(&bin)
-            .await
-            .as_deref()
-            .and_then(parse_version)
-            .is_some_and(|v| v >= MIN_APP_SERVER_VERSION),
-        None => false,
-    };
-    if supported {
-        SUPPORTED.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    supported
-}
 
 fn options() -> HarnessOptions {
     HarnessOptions::none()

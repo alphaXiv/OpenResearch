@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 use super::spec::{
-    codex_candidates, codex_default_model, find_codex, find_codex_working, parse_configured_effort,
+    codex_candidates, codex_default_model, find_codex, parse_configured_effort,
     parse_custom_provider, CodexConfig, MIN_APP_SERVER_VERSION, SPEC,
 };
 use crate::detect::{
@@ -638,8 +638,14 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
             .is_none_or(|provider| provider.has_model_catalog);
     let mut catalog = None;
     if snapshot {
-        crate::detect::record_selected(&mut info, true, "codex", find_codex, find_codex_working())
-            .await;
+        crate::detect::record_selected(
+            &mut info,
+            true,
+            "codex",
+            find_codex,
+            crate::detect::select_working("codex", codex_candidates(), None),
+        )
+        .await;
     } else {
         let (selected, probed) = crate::detect::select_and_speculate(
             "codex",
