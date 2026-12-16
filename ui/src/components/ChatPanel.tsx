@@ -177,7 +177,6 @@ import { RunBanner } from "./run/RunBanner";
 import { BackgroundTaskBanner } from "./BackgroundTaskBanner";
 import { StatusReport } from "./StatusReport";
 import { LimitBanner } from "./LimitBanner";
-import { sessionLeadRun } from "../runMonitor/model";
 import type { ShownRun } from "../runMonitor/types";
 import { SettingsHeader, harnessSetupPath, type SettingsTab } from "./SettingsPage";
 import { SkillMenu } from "./SkillMenu";
@@ -3479,7 +3478,6 @@ export function ChatPanel({
         kind: "inbox",
         section,
         ...chat,
-        run: sessionLeadRun(chatRuns(chat), chat.session.id, chat.session.lastRun),
         swarm: chatSwarm(chat)?.status === "running",
       }));
       return collapsed;
@@ -3898,7 +3896,7 @@ export function ChatPanel({
         </div>
       );
     }
-    const sessionRow = (chat: InboxChat, variant: "list" | "inbox" | "done", leadRun: ShownRun | null, markBelowDone: boolean) => {
+    const sessionRow = (chat: InboxChat, variant: "list" | "inbox" | "done", markBelowDone: boolean) => {
       const { machine, project, session: s } = chat;
       const element = (
         <SidebarSessionRow
@@ -3915,7 +3913,6 @@ export function ChatPanel({
           waiting={chatWaiting(chat)}
           runs={chatRuns(chat)}
           swarm={chatSwarm(chat)}
-          leadRun={leadRun}
           markBelowDone={markBelowDone}
           variant={variant}
           revealTitle={machine ? undefined : titleReveals.get(s.id)}
@@ -3971,7 +3968,7 @@ export function ChatPanel({
           return rowMachine ? <WorkspaceContext value={rowMachine.workspace}>{card}</WorkspaceContext> : card;
         })() : s ? (
           <div className={sidebarGrouping === "projects" && !project.unnamed ? "ms-5.5" : undefined}>
-            {sessionRow({ machine: row.machine ?? null, project, session: s }, row.kind === "inbox" ? "inbox" : row.kind === "done" ? "done" : "list", row.kind === "inbox" ? row.run : null, row.kind === "inbox" && row.section === "inbox" && (!row.machine?.status || usable(row.machine.status)))}
+            {sessionRow({ machine: row.machine ?? null, project, session: s }, row.kind === "inbox" ? "inbox" : row.kind === "done" ? "done" : "list", row.kind === "inbox" && row.section === "inbox" && (!row.machine?.status || usable(row.machine.status)))}
           </div>
         ) : row.kind === "more" ? (() => {
           const moreGroup = `${machineRowPrefix(row.machine)}${sidebarGroup(project)}`;

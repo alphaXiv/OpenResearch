@@ -38,17 +38,6 @@ const OPEN_FLAG: &str = "(f.kind = 'flag' AND r.cancel_requested = 0
                      AND json_extract(c.body_json, '$.c') IN ('keep', 'stop')))";
 
 impl Store {
-    pub fn latest_chat_run(&self, session_id: &str) -> Result<Option<StoredRun>> {
-        use schema::runs;
-        let run = runs::table
-            .filter(runs::chat_session_id.eq(session_id))
-            .order((runs::created_at.desc(), runs::id.desc()))
-            .select(StoredRun::as_select())
-            .first(&mut *self.conn())
-            .optional()?;
-        Ok(run)
-    }
-
     pub fn chat_active_runs(&self) -> Result<Vec<(String, StoredRun)>> {
         #[derive(QueryableByName)]
         struct ChatRunRow {
