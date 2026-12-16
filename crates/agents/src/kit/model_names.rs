@@ -50,9 +50,7 @@ pub fn canonical(id: &str) -> String {
 }
 
 const EFFORTS: &[&str] = &["none", "minimal", "low", "medium", "high", "xhigh", "max"];
-
 const CLAUDE_TIERS: &[&str] = &["mythos", "fable", "opus", "sonnet", "haiku"];
-
 const TIER_WORDS: &[&str] = &[
     "flash",
     "pro",
