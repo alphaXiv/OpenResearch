@@ -226,7 +226,6 @@ function fileBranchLabel(tab: FileViewDef, baselineBranch?: string): string | un
   return tab.ref ?? tab.branchLabel ?? baselineBranch;
 }
 
-const WORKSPACE_CARD_MIN_WIDTH = 1420;
 const FULLSCREEN_SNAP_SLOP = 80;
 const FULLSCREEN_RESTORE_DRAG = 48;
 
@@ -470,8 +469,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const [panelWidth, setPanelWidth] = useState(initialPanelWidth);
   const [railWidth, setRailWidth] = useState(RAIL_DEFAULT_WIDTH);
   const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
-  const workspaceWide = windowWidth >= WORKSPACE_CARD_MIN_WIDTH;
-  const workspaceCardVisible = mainView === "chat" && !panelOpen && workspaceWide;
   const [railOpen, setRailOpen] = useState(true);
   const mainFind = useState<number | null>(null);
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
@@ -1878,6 +1875,22 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     else if (fileTab) activeWorkspaceView = fileTab.source === "artifacts" ? "artifacts" : "files";
     else if (rightTab === "files" || rightTab === "artifacts" || rightTab === "experiments" || rightTab === "terminal") activeWorkspaceView = rightTab;
   }
+  const workspaceToolProps = {
+    activeView: activeWorkspaceView,
+    sessionId: activeSessionId,
+    onCompute: () => focusOpenedView("compute"),
+    onFiles: () => focusOpenedTab("files", () => { setFilesView("files"); openWorktreeTab(); }),
+    onTerminal: () => focusOpenedTab("terminal", openTerminalTab),
+    findOpen: mainFind[0] !== null,
+    onFind: () => mainFind[1](Date.now()),
+    onArtifacts: () => focusOpenedTab("artifacts", openArtifactsTab),
+    onExperiments: () => focusOpenedTab("experiments", openExperimentsTab),
+    onSideChat: activeSessionId ? () => void startSideChat(activeSessionId, "") : undefined,
+    sessions: sessionsQuery.data ?? [],
+    onSelectSideChat: focusSideTab,
+    onRenameSideChat: renameSideChat,
+    onDeleteSideChat: deleteSideChat,
+  };
   const contentTabByKey = new Map<string, ContentTab>();
   for (const tab of [...expTabs, ...fileTabs, ...planTabs, ...subagentTabs, ...sideTabs, ...codeTabs]) {
     contentTabByKey.set(rightTabKey(tab), tab);
@@ -2091,7 +2104,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       {/* Pointing at the desktop app is noise on the dev server. */}
       {!import.meta.env.DEV && <DesktopAppBanner />}
       {workspaceError && <div role="alert" className="flex items-center gap-2 px-4 mac-titlebar:ps-titlebar-sidebar-controls mac-titlebar:min-h-titlebar win-titlebar:pe-win-controls py-2 text-subtext"><span>{workspaceError}</span><Button onClick={retryWorkspace}>{m.app_retry()}</Button></div>}
-      <div ref={bodyRef} className={`app-body workspace-body relative flex flex-1 min-h-0 ${stackPanel ? "flex-col [&>.chat-pane]:overflow-y-auto [&_.chat-empty]:min-h-0 [&_.chat-empty]:overflow-y-auto [&_.chat-empty]:justify-start [&_.chat-empty]:p-0" : ""} ${workspaceCardVisible ? "workspace-card-visible" : ""} ${mainView === "chat" && workspaceReady && !conversationError ? "has-workspace-tools" : ""}`}>
+      <div ref={bodyRef} className={`app-body workspace-body relative flex flex-1 min-h-0 ${stackPanel ? "flex-col [&>.chat-pane]:overflow-y-auto [&_.chat-empty]:min-h-0 [&_.chat-empty]:overflow-y-auto [&_.chat-empty]:justify-start [&_.chat-empty]:p-0" : ""} ${mainView === "chat" && workspaceReady && !conversationError ? "has-workspace-tools" : ""}`}>
         {projectId && (
           <SwarmBoardContext value={mainSwarmCtx}>
           <SwarmMentions members={mainSwarmCtx?.detail.members}>
@@ -2203,31 +2216,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
           </SwarmBoardContext>
         )}
         {mainView === "chat" && workspaceReady && !conversationError && (
-          <WorkspaceTools
-            expanded={workspaceCardVisible}
-            experiments={experiments}
-            runs={runs}
-            onOpenExperiment={(id, runId) => openExperimentTab(id, "overview", "preview", runId)}
-            rightOffset={panelOpen && !stackPanel ? visiblePanelWidth + 14 : undefined}
-            activeView={activeWorkspaceView}
-            projectId={activeProject.id}
-            onCompute={() => focusOpenedView("compute")}
-            sessionId={activeSessionId}
-            busy={sessionsQuery.data?.some((session) => session.id === activeSessionId && session.busy) ?? false}
-            onChanges={() => focusOpenedTab("files", () => { setFilesView("changes"); openWorktreeTab(); })}
-            onFiles={() => focusOpenedTab("files", () => { setFilesView("files"); openWorktreeTab(); })}
-            onTerminal={() => focusOpenedTab("terminal", openTerminalTab)}
-            findOpen={mainFind[0] !== null}
-            onFind={() => mainFind[1](Date.now())}
-            onArtifacts={() => focusOpenedTab("artifacts", openArtifactsTab)}
-            onExperiments={() => focusOpenedTab("experiments", openExperimentsTab)}
-            onSideChat={activeSessionId ? () => void startSideChat(activeSessionId, "") : undefined}
-            sessions={sessionsQuery.data ?? []}
-            onSelectSideChat={focusSideTab}
-            onRenameSideChat={renameSideChat}
-            onDeleteSideChat={deleteSideChat}
-            onOpenDelegate={openDelegate}
-          />
+          <WorkspaceTools placement="corner" panelOpen={panelOpen} {...workspaceToolProps} />
         )}
         {mainView === "chat" && panelOpen && (
           <aside
@@ -2240,7 +2229,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
               title={panelMax ? m.app_drag_to_restore_panel() : m.app_drag_to_resize_panel()}
               onPointerDown={resizePanel}
             />}
-            <div className={`tabs relative flex items-end gap-0 pt-1 pe-1.5 pb-0 ps-2 h-10 mac-titlebar:h-titlebar bg-background shrink-0 after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-border ${panelMax ? "mac-titlebar:ps-titlebar-controls" : ""}`}>
+            <div className={`tabs relative flex items-end gap-0 pt-1.5 pe-1.5 pb-0 ps-2 h-9.5 mac-titlebar:pt-2 mac-titlebar:h-[calc(2.5rem/min(1,var(--desktop-page-zoom,1)))] bg-background shrink-0 after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-border ${panelMax ? "mac-titlebar:ps-titlebar-controls" : ""}`}>
               <TabStrip activeKey={activeSwarmTab ? activeSwarmTab.key : rightTabKey(rightTab)}>
                 {shownSwarmTabs.map(({ key, swarmId, member }) => {
                   const session = member ? sessionsQuery.data?.find((item) => item.id === member.sessionId) : undefined;
@@ -2268,9 +2257,12 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                     onSelect={() => selectRightTab(tab)} onClose={() => closeHomeTab(tab)} />;
                 })}
               </TabStrip>
-              <div className="panel-controls inline-flex items-center gap-0.5 self-center py-0 px-1.5 shrink-0">
+              {workspaceReady && !conversationError && <div className="flex h-8 shrink-0 items-center self-end ps-1"><WorkspaceTools placement="tabs" {...workspaceToolProps} /></div>}
+              <div className="panel-controls ms-auto inline-flex items-center gap-0.5 self-center py-0 ps-1.5 pe-0.5 mac-titlebar:pe-1 shrink-0">
                 <Tooltip interactive content={panelMax ? m.app_restore_panel() : m.app_expand_panel()}>
                   <IconButton
+                    size="small"
+                    className="rounded-md"
                     aria-label={panelMax ? m.app_restore_panel() : m.app_expand_panel()}
                     onClick={() => setPanelMax((m) => !m)}
                   >
@@ -2279,6 +2271,8 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                 </Tooltip>
                 <Tooltip interactive content={m.app_close_panel()}>
                   <IconButton
+                    size="small"
+                    className="rounded-md"
                     aria-label={m.app_close_panel()}
                     onClick={() => {
                       setActiveSwarmTabKey(null);

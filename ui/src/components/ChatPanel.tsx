@@ -4006,20 +4006,17 @@ export function ChatPanel({
       />}
       {railHeader}
       <div data-titlebar-drag className="rail-section-head @container flex items-center justify-between gap-2 shrink-0 pt-0 pe-2 pb-0.5 ps-3.25 select-none mac-titlebar:-mt-1">
-        <div className="rail-section-label min-w-0 truncate p-0 text-sm font-medium text-subtext">
-          {sidebarGrouping === "projects" ? m.projects_home_projects() : m.sidebar_chats()}
-        </div>
+        <Button variant="ghost" size="small" className="-ms-2 min-w-0 px-2 font-normal text-subtext hover:text-text" aria-label={m.chat_panel_new_chat()} onClick={() => { void startNewTask(); }}>
+          <SquarePen size={14} aria-hidden="true" />
+          {/* Beside the new project button, a rail at its narrowest has room for the icon only. */}
+          <span className={sidebarGrouping === "projects" ? "@max-[16.5rem]:hidden" : "@max-[14.5rem]:hidden"}>{m.chat_panel_new_chat()}</span>
+        </Button>
         <div className="rail-section-actions flex shrink-0 items-center gap-1">
           {sidebarGrouping === "projects" && <Tooltip interactive content={m.projects_home_new_project()} className="rounded-sm">
             <IconButton size="small" className="text-subtext" aria-label={m.projects_home_new_project()} onClick={startNewProject}>
               <FolderPlus size={16} className="text-subtext" />
             </IconButton>
           </Tooltip>}
-          <Button variant="ghost" size="small" className="px-2 font-normal text-subtext hover:text-text" aria-label={m.chat_panel_new_chat()} onClick={() => { void startNewTask(); }}>
-            <SquarePen size={14} aria-hidden="true" />
-            {/* Beside the new project button, a rail at its narrowest has room for the icon only. */}
-            <span className={sidebarGrouping === "projects" ? "@max-[16.5rem]:hidden" : "@max-[14.5rem]:hidden"}>{m.chat_panel_new_chat()}</span>
-          </Button>
           {ownMachineVisible && <SidebarProjectFilter
             projects={sortedProjects}
             activity={projectActivity}
@@ -5255,7 +5252,7 @@ export function ChatPanel({
                 </div>
               </div>
             </div>
-            <div className="composer-actions flex min-w-0 items-center gap-1 px-1.5 py-1">
+            <div className="composer-actions @container flex min-w-0 items-center gap-1 px-1.5 py-1">
               {composerLeading && (
                 <div className="inline-flex shrink-0 items-center pe-1 me-0.5 border-e border-border-variant">
                   {composerLeading}
@@ -5317,7 +5314,7 @@ export function ChatPanel({
                       }}
                     >
                       <SwarmIcon size={15} />
-                      <span>{m.swarm_mode_label()}</span>
+                      <span className="@max-2xl:sr-only">{m.swarm_mode_label()}</span>
                     </Button>
                   </Tooltip>
                   <Tooltip interactive content={m.lit_review_composer_button_tooltip()}>
@@ -5343,7 +5340,7 @@ export function ChatPanel({
                       }}
                     >
                       <BookOpen size={15} strokeWidth={1.75} aria-hidden="true" />
-                      <span>{m.lit_review_mode_label()}</span>
+                      <span className="@max-2xl:sr-only">{m.lit_review_mode_label()}</span>
                     </Button>
                   </Tooltip>
                 </>
