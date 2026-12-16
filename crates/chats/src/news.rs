@@ -256,6 +256,20 @@ fn answer_text(
     Ok((text.trim_end().to_string(), shown))
 }
 
+pub fn tell(store: &Store, items: Vec<News>) -> Result<Vec<String>> {
+    let mut claimed = Vec::new();
+    for item in items {
+        if let Some(token) = item.claim(store)? {
+            claimed.push((item, token));
+        }
+    }
+    let rendered = messages(store, claimed.iter().map(|(item, _)| item));
+    for (item, token) in &claimed {
+        item.settle(store, token, rendered.is_ok())?;
+    }
+    Ok(rendered?.into_iter().map(|(text, _)| text).collect())
+}
+
 pub fn mark_told(store: &Store, subscriber: &str, target: &str) -> Result<()> {
     let Some(turn) = store.latest_chat_turn(target)? else {
         return Ok(());
