@@ -2029,6 +2029,10 @@ export function ChatPanel({
   else if (launch?.sessionId && !launch.reached && activeId === launch.sessionId) setLaunch({ ...launch, reached: true });
   const launching = launch && !launch.left && launchHere ? launch : null;
   const launchingMessage = launching?.message;
+  const saveProject = savesProject && activeSession && currentProject && !launching
+    ? { project: currentProject, session: activeSession }
+    : null;
+  const bottomThreshold = saveProject ? 14 : 60;
   const launchMessages = useMemo(() => launchingMessage ? [launchingMessage] : null, [launchingMessage]);
   const firstTurnStarting = launching !== null || (busy && allMessages.length === 1);
   const statusLine = firstTurnStarting ? (activeSession?.sideParentSessionId || sideParentSessionId ? m.chat_starting() : m.chat_setting_up_worktree())
@@ -2092,7 +2096,8 @@ export function ChatPanel({
     projectId === DEMO_PROJECT_ID && draft === DEMO_RUN_EXPERIMENT_PROMPT && !demoHintDismissed;
   const updateTranscriptBottom = useCallback((el: HTMLDivElement) => {
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const atBottom = distance < 60;
+    const atBottom = distance < bottomThreshold;
+    const nearBottom = distance < 60;
     const programmatic = programmaticScroll.current !== null && Math.abs(el.scrollTop - programmaticScroll.current) <= 1;
     const movedUp = el.scrollTop < lastTranscriptTop.current;
     // Chromium can reset the offset while the pane resizes; that is no user scroll, and the resize re-pins.
@@ -2101,9 +2106,9 @@ export function ChatPanel({
     programmaticScroll.current = null;
     lastTranscriptTop.current = el.scrollTop;
     lastTranscriptSize.current = size;
-    if (!programmatic && !resized) stickToBottom.current = distance <= 1 || (atBottom && !movedUp);
+    if (!programmatic && !resized) stickToBottom.current = distance <= 1 || (nearBottom && !movedUp);
     setTranscriptAtBottom(atBottom);
-  }, []);
+  }, [bottomThreshold]);
   const pinTranscriptToBottom = useCallback(() => {
     stickToBottom.current = true;
     setTranscriptAtBottom(true);
@@ -2116,14 +2121,16 @@ export function ChatPanel({
     const el = threadRef.current;
     const inner = threadInnerRef.current;
     if (!el || !inner) return;
-    const observer = new ResizeObserver(() => {
+    const sync = () => {
       if (stickToBottom.current) scrollToEndRef.current?.();
-      else setTranscriptAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 60);
-    });
+      else setTranscriptAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < bottomThreshold);
+    };
+    sync();
+    const observer = new ResizeObserver(sync);
     observer.observe(el);
     observer.observe(inner);
     return () => observer.disconnect();
-  }, [threadMounted]);
+  }, [threadMounted, bottomThreshold]);
 
   const scrollToTranscriptBottom = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
     event.currentTarget.blur();
@@ -4398,7 +4405,7 @@ export function ChatPanel({
           >
             {/* Clips the rows' bleed, and the launch rise at the composer, since a transform still extends the scroll range. */}
             <div className="min-h-full overflow-hidden supports-[overflow:clip]:overflow-clip">
-            <div className="chat-thread-inner max-w-readable my-0 mx-auto pt-4 px-4 pb-8 flex flex-col gap-4" ref={threadInnerRef}>
+            <div className={`chat-thread-inner max-w-readable my-0 mx-auto pt-4 px-4 ${saveProject ? "pb-14" : "pb-8"} flex flex-col gap-4`} ref={threadInnerRef}>
               <ChatImageScope projectId={projectId} sessionId={activeId}>
                 <ChatLinksContext value={chatLinks}>
                 <Transcript
@@ -4508,7 +4515,7 @@ export function ChatPanel({
           scroll away. Actions mirror the (now compact) inline card's wire. */}
         <div inert={contentLoading || Boolean(contentError) || historyLoading} className={`composer flex flex-col px-3 pb-3 ${questions.part ? "min-h-0" : "shrink-0"} relative z-4 bg-background w-full max-w-readable my-0 mx-auto`}>
           {threadMounted && (
-            <Tooltip interactive content={m.chat_scroll_to_bottom()} className={`absolute bottom-full left-1/2 z-5 mb-6 -translate-x-1/2 transition-opacity duration-150 ease-standard ${transcriptAtBottom ? "pointer-events-none opacity-0" : "opacity-100"}`}>
+            <Tooltip interactive content={m.chat_scroll_to_bottom()} className={`absolute bottom-full left-1/2 z-5 ${saveProject ? "mb-14" : "mb-6"} -translate-x-1/2 transition-opacity duration-150 ease-standard ${transcriptAtBottom ? "pointer-events-none opacity-0" : "opacity-100"}`}>
               <IconButton
                 className="h-9 w-9 rounded-full border border-border bg-background shadow-control"
                 aria-label={m.chat_scroll_to_bottom()}
@@ -4522,6 +4529,17 @@ export function ChatPanel({
                 )}
               </IconButton>
             </Tooltip>
+          )}
+          {saveProject && (
+            <div className="pointer-events-none absolute inset-x-3 bottom-full z-5 mb-2.5 flex items-center">
+              <div className="pointer-events-auto flex w-fit max-w-full items-center rounded-md shadow-control">
+                {saveProject.session.pendingProject ? <PendingProjectMove session={saveProject.session} /> : (
+                  <Button className="gap-2 font-normal" onClick={() => showCreateProject(workspace, saveProject.project, saveProject.session)}>
+                    <FolderPlus size={14} aria-hidden="true" />{m.create_project_save()}
+                  </Button>
+                )}
+              </div>
+            </div>
           )}
           {activeId && (
             <RunBanner
@@ -4756,15 +4774,6 @@ export function ChatPanel({
               />
             );
           })()}
-          {savesProject && activeSession && currentProject && !launching && (
-            <div className="relative mb-2 flex w-fit max-w-full items-center gap-1.5">
-              {activeSession.pendingProject ? <PendingProjectMove session={activeSession} /> : (
-                <Button className="gap-2 font-normal" onClick={() => showCreateProject(workspace, currentProject, activeSession)}>
-                  <FolderPlus size={14} aria-hidden="true" />{m.create_project_save()}
-                </Button>
-              )}
-            </div>
-          )}
           <RemoteConnectionStrip />
           {limitName && (
             <LimitBanner
