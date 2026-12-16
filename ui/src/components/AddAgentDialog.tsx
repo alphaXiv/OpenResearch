@@ -641,6 +641,8 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
   const picking = step === "signin" && held && runsInCodex && !gate;
   const envSaving = Boolean(fromEnv) && step === "signin" && !gate && !picking;
   const loaded = !fromEnv || Boolean(harnessQuery.data && providers.data && endpoints.data);
+  const loadFailed = loaded ? undefined : [harnessQuery, providers, endpoints].find((query) => query.isError && !query.data);
+  const shownError = error ?? loadFailed?.error.message ?? null;
   const resumeSave = useRef(() => {});
   resumeSave.current = () => {
     if (held && (runner || !runsInCodex) && loaded && !gated && !signedIn && !busy && running?.kind === "key") void saveKey(running);
@@ -750,7 +752,7 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
       </p>
     );
   } else if (envSaving) {
-    body = !error ? (
+    body = !shownError ? (
       <p role="status" className="m-0 flex items-center gap-2 text-sm text-subtext"><Spinner />{m.add_agent_models_loading()}</p>
     ) : null;
     retry = error && running?.kind === "key" ? () => void saveKey(running) : null;
@@ -903,6 +905,7 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
       {busy && <Spinner />}{m.add_agent_finish({ name: label })}
     </Button>;
   }
+  if (!error && loadFailed) retry = () => void loadFailed.refetch();
 
   const index = STEPS.indexOf(step);
   const canGoBack = index > 0 && !fromEnv;
@@ -921,9 +924,9 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
       </div>
       <div ref={bodyRef} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto px-5 py-4 outline-none">
         {body}
-        {error && (
+        {shownError && (
           <p role="alert" className="mt-4 mb-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-accent-red first:mt-0">
-            {renderNote(error)}
+            {renderNote(shownError)}
             {retry && <Button size="small" onClick={retry} disabled={disabled}>{m.app_retry()}</Button>}
           </p>
         )}
