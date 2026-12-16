@@ -44,8 +44,8 @@ use crate::settings::{resolve_permission_change, resolve_plan_change, stamp_turn
 use crate::shell::{pending_shell_exchanges, shell_context};
 use agents::api::with_selected_chat_context;
 use agents::api::{
-    DeliveryState, EndReason, OrxDisplay, OrxKind, OrxSource, PromptAnswer, SteerMessage,
-    TextAnnotation, WireMessage, WirePart, ORX_MESSAGE_PREFIX,
+    DeliveryState, EndReason, OrxDisplay, OrxKind, OrxSource, PromptAnswer, SteerAttachment,
+    SteerMessage, TextAnnotation, WireMessage, WirePart, ORX_MESSAGE_PREFIX,
 };
 use agents::ResumeAction;
 use store::{
@@ -240,6 +240,12 @@ pub fn session_json_with(
             .map_err(|error| eprintln!("orx up: limit timer of {}: {error}", s.id))
             .ok()
     });
+    let paused = store.is_some_and(|store| {
+        let paused_at = store
+            .chat_paused_at(&s.id)
+            .map_err(|error| eprintln!("orx up: pause of {}: {error}", s.id));
+        !matches!(paused_at, Ok(None))
+    });
     ChatSessionView {
         id: s.id.clone(),
         project_id: s.project_id.clone(),
@@ -265,6 +271,7 @@ pub fn session_json_with(
         created_at: s.created_at,
         updated_at: s.updated_at,
         busy,
+        paused,
         context_usage,
         active_leaf_id: s.active_leaf_id.clone(),
         side_parent_session_id: s.side_parent_session_id.clone(),
@@ -392,6 +399,28 @@ pub struct ChatHost {
     pub pending_steers: std::sync::Mutex<HashMap<String, Vec<SteerMessage>>>,
     pub last_steered_at: std::sync::Mutex<HashMap<String, i64>>,
     pub queue_dispatch_in_flight: std::sync::Mutex<HashMap<String, String>>,
+    news_waiters: std::sync::Mutex<NewsWaiters>,
+    next_waiter_id: std::sync::atomic::AtomicU64,
+}
+
+type NewsWaiters = HashMap<String, Vec<(u64, HashSet<String>)>>;
+
+pub struct NewsWaitGuard {
+    host: Arc<ChatHost>,
+    session_id: String,
+    id: u64,
+}
+
+impl Drop for NewsWaitGuard {
+    fn drop(&mut self) {
+        let mut waiters = self.host.news_waiters.lock().unwrap();
+        if let Some(entries) = waiters.get_mut(&self.session_id) {
+            entries.retain(|(id, _)| *id != self.id);
+            if entries.is_empty() {
+                waiters.remove(&self.session_id);
+            }
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -422,6 +451,7 @@ pub struct SendTurnRequest {
 
 pub enum TurnAdmission {
     QueueIfBusy,
+    Queue,
     RejectIfBusy,
     Preclaimed(TurnGuard),
     FlagWake(TurnGuard),
@@ -429,6 +459,15 @@ pub enum TurnAdmission {
         previous_client_turn_id: String,
         flag_input: Option<String>,
     },
+}
+
+pub struct QueueMessageRequest {
+    pub text: String,
+    pub overrides: TurnOverrides,
+    pub attachments: Vec<AttachmentRef>,
+    pub annotations: Vec<TextAnnotation>,
+    pub client_turn_id: Option<String>,
+    pub orx: Option<OrxDisplay>,
 }
 
 pub enum TurnAttachments {
@@ -492,6 +531,114 @@ pub struct SendMessageResult {
     pub turn_id: String,
     pub queued: bool,
     pub existing: bool,
+}
+
+fn append_attached_files(text: &mut String, saved_images: &[SavedAttachment]) {
+    if saved_images.is_empty() {
+        return;
+    }
+    let list: String = saved_images
+        .iter()
+        .map(|att| format!("- {} — {}\n", att.display_name, att.path.display()))
+        .collect();
+    if !text.is_empty() {
+        text.push_str("\n\n");
+    }
+    text.push_str(&format!(
+        "<attached-files>\nThe user attached {} file(s) to this message, saved on disk at:\n{list}\
+         Open each before responding — your file-reading tool (Read) handles text, PDFs and images, and video/audio tools accept the local path.\n</attached-files>",
+        saved_images.len()
+    ));
+}
+
+pub(crate) struct SteerInput {
+    pub id: String,
+    pub text: String,
+    pub transcript_text: Option<String>,
+    pub orx: Option<OrxDisplay>,
+    pub attachments: Vec<AttachmentRef>,
+    pub annotations: Vec<TextAnnotation>,
+    pub client_turn_id: Option<String>,
+}
+
+pub(crate) async fn build_steer_message(
+    session: &StoredChatSession,
+    input: SteerInput,
+) -> Result<SteerMessage> {
+    let SteerInput {
+        id,
+        text,
+        transcript_text,
+        orx,
+        attachments,
+        annotations,
+        client_turn_id,
+    } = input;
+    let saved = if attachments.is_empty() {
+        Vec::new()
+    } else {
+        resolve_attachments(&attachments)?
+    };
+    let (project, worktree) = {
+        let store = Store::open()?;
+        let project = store.get_local_project(&session.project_id)?;
+        let worktree = project
+            .as_ref()
+            .map(|project| {
+                projects::git::existing_session_worktree_path(&store, project, &session.id)
+            })
+            .transpose()?;
+        (project, worktree)
+    };
+    if orx.is_none() {
+        if let (Some(project), Some(worktree)) = (&project, &worktree) {
+            prepare_project_slash_worktree(project, &text, &session.id, worktree).await;
+        }
+    }
+    let store = Store::open()?;
+    let mut expanded = if orx.is_some() {
+        text.clone()
+    } else {
+        let expanded = project
+            .map(|project| {
+                let text = expand_slash_skills(
+                    &project,
+                    &text,
+                    Some(&session.harness),
+                    worktree.as_deref(),
+                );
+                delegation::expand_refs(&store, &text).unwrap_or(text)
+            })
+            .unwrap_or_else(|| text.clone());
+        with_selected_chat_context(expanded, &annotations)
+    };
+    append_attached_files(&mut expanded, &saved);
+    let display = orx.as_ref().map_or_else(
+        || {
+            transcript_text
+                .or_else(|| message_transcript(&text, &annotations).text)
+                .unwrap_or_else(|| text.clone())
+        },
+        |orx| orx.text.clone(),
+    );
+    let raw_text = (orx.is_none() && text != display).then_some(text);
+    Ok(SteerMessage {
+        id,
+        text: expanded,
+        display,
+        raw_text,
+        client_turn_id,
+        orx: orx.map(|orx| orx.source),
+        attachments: attachments
+            .into_iter()
+            .map(|a| SteerAttachment {
+                file_name: a.file_name,
+                display_name: a.display_name,
+            })
+            .collect(),
+        annotations,
+        sent_at: now_ms(),
+    })
 }
 
 fn contextualize_messages(
@@ -735,6 +882,8 @@ impl ChatHost {
             pending_steers: std::sync::Mutex::new(HashMap::new()),
             last_steered_at: std::sync::Mutex::new(HashMap::new()),
             queue_dispatch_in_flight: std::sync::Mutex::new(HashMap::new()),
+            news_waiters: std::sync::Mutex::new(HashMap::new()),
+            next_waiter_id: std::sync::atomic::AtomicU64::new(1),
         })
     }
 
@@ -748,6 +897,29 @@ impl ChatHost {
 
     pub fn set_session_teardown(&self, teardown: SessionTeardown) {
         let _ = self.session_teardown.set(teardown);
+    }
+
+    pub fn is_paused(&self, session_id: &str) -> bool {
+        self.turns.stopped.lock().unwrap().contains(session_id)
+            || Store::open()
+                .and_then(|store| store.chat_paused_at(session_id))
+                .map(|paused_at| paused_at.is_some())
+                .unwrap_or_else(|error| {
+                    eprintln!("orx up: could not tell whether chat {session_id} is paused, so it holds: {error:#}");
+                    true
+                })
+    }
+
+    pub(crate) async fn unpause(&self, session_id: &str, paused_at: Option<i64>) -> Result<bool> {
+        let store = Store::open()?;
+        let cleared = store.unpause_chat(session_id, paused_at)?;
+        if cleared || paused_at.is_none() {
+            self.turns.stopped.lock().unwrap().remove(session_id);
+        }
+        if cleared {
+            self.emit_session(store.get_chat_session(session_id)?).await;
+        }
+        Ok(cleared)
     }
 
     pub fn is_deleting(&self, session_id: &str) -> bool {
@@ -924,6 +1096,75 @@ impl ChatHost {
         }
     }
 
+    pub fn enter_news_wait(
+        self: &Arc<Self>,
+        session_id: &str,
+        targets: &[String],
+    ) -> NewsWaitGuard {
+        let id = self
+            .next_waiter_id
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let set: HashSet<String> = targets.iter().cloned().collect();
+        self.news_waiters
+            .lock()
+            .unwrap()
+            .entry(session_id.to_string())
+            .or_default()
+            .push((id, set));
+        NewsWaitGuard {
+            host: self.clone(),
+            session_id: session_id.to_string(),
+            id,
+        }
+    }
+
+    pub fn is_waiting_on_news(&self, session_id: &str, target: &str) -> bool {
+        self.news_waiters
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .is_some_and(|entries| entries.iter().any(|(_, targets)| targets.contains(target)))
+    }
+
+    pub async fn try_steer_orx(
+        self: &Arc<Self>,
+        session_id: &str,
+        text: String,
+        shown: OrxDisplay,
+    ) -> Result<bool> {
+        let lock = self
+            .submission_locks
+            .lock()
+            .await
+            .entry(session_id.to_string())
+            .or_default()
+            .clone();
+        let _submission = lock.lock().await;
+        let sink = self
+            .turns
+            .steering
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .map(|sink| sink.tx.clone());
+        let Some(sink) = sink else {
+            return Ok(false);
+        };
+        let store = Store::open()?;
+        let message = SteerMessage {
+            id: new_queued_id(),
+            display: shown.text,
+            text,
+            raw_text: None,
+            client_turn_id: None,
+            orx: Some(shown.source),
+            attachments: Vec::new(),
+            annotations: Vec::new(),
+            sent_at: now_ms(),
+        };
+        send_live_steer(self, &store, session_id, None, "", &sink, message)
+    }
+
     pub fn begin_session_delete(&self, session_id: &str) -> Option<SessionDeletionLease> {
         let mut deleting = self.turns.deleting_sessions.lock().unwrap();
         if !deleting.insert(session_id.to_string()) {
@@ -976,18 +1217,21 @@ impl ChatHost {
                 return self
                     .send_message_locked(
                         session_id,
-                        text,
-                        overrides,
-                        attachments,
-                        annotations,
-                        client_turn_id,
-                        orx,
+                        QueueMessageRequest {
+                            text,
+                            overrides,
+                            attachments,
+                            annotations,
+                            client_turn_id,
+                            orx,
+                        },
+                        TurnAdmission::QueueIfBusy,
                     )
                     .await
                     .map(Some);
             }
         }
-        if !text.trim().is_empty() && attachments.is_empty() && annotations.is_empty() {
+        if !text.trim().is_empty() || !attachments.is_empty() || !annotations.is_empty() {
             let sink = {
                 let steering = self.turns.steering.lock().unwrap();
                 steering
@@ -999,37 +1243,19 @@ impl ChatHost {
                 let session = store
                     .get_chat_session(session_id)?
                     .ok_or_else(|| anyhow!("chat session not found"))?;
-                let project = store.get_local_project(&session.project_id)?;
-                let worktree = project
-                    .as_ref()
-                    .map(|project| {
-                        projects::git::existing_session_worktree_path(&store, project, session_id)
-                    })
-                    .transpose()?;
-                if let (Some(project), Some(worktree)) = (&project, &worktree) {
-                    prepare_project_slash_worktree(project, &text, session_id, worktree).await;
-                }
-                let message = SteerMessage {
-                    id: new_queued_id(),
-                    text: project
-                        .filter(|_| orx.is_none())
-                        .map(|project| {
-                            let text = expand_slash_skills(
-                                &project,
-                                &text,
-                                Some(&session.harness),
-                                worktree.as_deref(),
-                            );
-                            delegation::expand_refs(&store, &text).unwrap_or(text)
-                        })
-                        .unwrap_or_else(|| text.clone()),
-                    display: orx
-                        .as_ref()
-                        .map_or_else(|| text.clone(), |orx| orx.text.clone()),
-                    client_turn_id: id.map(str::to_string),
-                    orx: orx.as_ref().map(|orx| orx.source.clone()),
-                    sent_at: now_ms(),
-                };
+                let message = build_steer_message(
+                    &session,
+                    SteerInput {
+                        id: new_queued_id(),
+                        text: text.clone(),
+                        transcript_text: None,
+                        orx: orx.clone(),
+                        attachments: attachments.clone(),
+                        annotations: annotations.clone(),
+                        client_turn_id: id.map(str::to_string),
+                    },
+                )
+                .await?;
                 if send_live_steer(self, &store, session_id, id, &request_hash, &sink, message)? {
                     return Ok(None);
                 }
@@ -1037,12 +1263,15 @@ impl ChatHost {
         }
         self.send_message_locked(
             session_id,
-            text,
-            overrides,
-            attachments,
-            annotations,
-            client_turn_id,
-            orx,
+            QueueMessageRequest {
+                text,
+                overrides,
+                attachments,
+                annotations,
+                client_turn_id,
+                orx,
+            },
+            TurnAdmission::QueueIfBusy,
         )
         .await
         .map(Some)
@@ -1069,27 +1298,50 @@ impl ChatHost {
         let _submission = lock.lock().await;
         self.send_message_locked(
             session_id,
+            QueueMessageRequest {
+                text,
+                overrides,
+                attachments,
+                annotations,
+                client_turn_id,
+                orx,
+            },
+            TurnAdmission::QueueIfBusy,
+        )
+        .await
+    }
+
+    pub async fn queue_message(
+        self: &Arc<Self>,
+        session_id: &str,
+        req: QueueMessageRequest,
+    ) -> Result<SendMessageResult> {
+        let lock = self
+            .submission_locks
+            .lock()
+            .await
+            .entry(session_id.to_string())
+            .or_default()
+            .clone();
+        let _submission = lock.lock().await;
+        self.send_message_locked(session_id, req, TurnAdmission::Queue)
+            .await
+    }
+
+    async fn send_message_locked(
+        self: &Arc<Self>,
+        session_id: &str,
+        req: QueueMessageRequest,
+        admission: TurnAdmission,
+    ) -> Result<SendMessageResult> {
+        let QueueMessageRequest {
             text,
             overrides,
             attachments,
             annotations,
             client_turn_id,
             orx,
-        )
-        .await
-    }
-
-    #[expect(clippy::too_many_arguments)]
-    async fn send_message_locked(
-        self: &Arc<Self>,
-        session_id: &str,
-        text: String,
-        overrides: TurnOverrides,
-        attachments: Vec<AttachmentRef>,
-        annotations: Vec<TextAnnotation>,
-        client_turn_id: Option<String>,
-        orx: Option<OrxDisplay>,
-    ) -> Result<SendMessageResult> {
+        } = req;
         if let Some(id) = client_turn_id.as_deref().filter(|id| !id.trim().is_empty()) {
             if let Some((hash, delivered)) = Store::open()?.steer_receipt(session_id, id)? {
                 if hash != message_request_hash(&text, &overrides, &attachments, &annotations)? {
@@ -1140,7 +1392,7 @@ impl ChatHost {
                     transcript,
                     overrides,
                     images: TurnAttachments::Attached(attachments),
-                    admission: TurnAdmission::QueueIfBusy,
+                    admission,
                     client_turn_id,
                     request_hash: None,
                     continuation: false,
@@ -1242,6 +1494,40 @@ impl ChatHost {
         Ok(())
     }
 
+    pub async fn resume_chat(
+        self: &Arc<Self>,
+        session_id: &str,
+        explicit_overrides: RecoveryOverrides,
+    ) -> Result<Option<SendMessageResult>> {
+        let store = Store::open()?;
+        let Some(paused_at) = store.chat_paused_at(session_id)? else {
+            return Err(anyhow!(
+                "This chat is not stopped, so there is nothing to resume."
+            ));
+        };
+        let stopped_turn = store
+            .latest_chat_turn(session_id)?
+            .filter(|turn| turn.state == "interrupted" && turn.recovered_by_turn_id.is_none());
+        let resumed = match stopped_turn {
+            Some(turn) => {
+                let action = if matches!(turn.delivery_state.as_str(), "not_sent" | "rejected") {
+                    "retry"
+                } else {
+                    "continue"
+                };
+                Some(
+                    self.recover_turn(session_id, &turn.id, action, explicit_overrides)
+                        .await?,
+                )
+            }
+            None => None,
+        };
+        if self.unpause(session_id, Some(paused_at)).await? {
+            self.kick_queue(session_id.to_string(), Duration::ZERO);
+        }
+        Ok(resumed)
+    }
+
     pub async fn recover_turn(
         self: &Arc<Self>,
         session_id: &str,
@@ -1286,7 +1572,10 @@ impl ChatHost {
         if !matches!(action, "retry" | "continue") {
             return Err(anyhow!("recovery action must be retry or continue"));
         }
-        if turn.state != "failed" || turn.recovery_action.as_deref() != Some(action) {
+        let interrupted = turn.state == "interrupted";
+        if !interrupted
+            && (turn.state != "failed" || turn.recovery_action.as_deref() != Some(action))
+        {
             return Err(anyhow!("this recovery action is no longer available"));
         }
         if action == "retry" && !matches!(turn.delivery_state.as_str(), "not_sent" | "rejected") {
@@ -1350,7 +1639,7 @@ impl ChatHost {
             }
         }
         match action {
-            "retry" if !agent_switched => {
+            "retry" if !agent_switched && !interrupted => {
                 let project = store
                     .get_local_project(&session.project_id)?
                     .ok_or_else(|| anyhow!("project not found"))?;
@@ -1475,6 +1764,14 @@ impl ChatHost {
             "retry" | "continue" => {
                 let prompt = if action == "retry" {
                     rebase_prepared_attachment_paths(&turn.prepared_input)
+                } else if interrupted {
+                    format!(
+                        "<orx-recovery>\nThe user paused this turn and just resumed it. \
+                         Inspect the current repository and transcript state before acting. Do not \
+                         repeat completed tool actions. Continue the unfinished request safely.\n\n\
+                         Original request:\n{}\n</orx-recovery>",
+                        rebase_prepared_attachment_paths(&turn.prepared_input)
+                    )
                 } else {
                     format!(
                     "<orx-recovery>\nA previous turn ended after the request may have been accepted. \
@@ -1704,6 +2001,7 @@ impl ChatHost {
         if overrides.plan_mode.is_some() && !agents::supports_command_plan(&session.harness) {
             return Err(anyhow!("this agent activates Plan through permissions"));
         }
+        let mut lifted_pause = false;
         let (mut guard, mut pending_client_turn) = match admission {
             TurnAdmission::Preclaimed(guard) | TurnAdmission::FlagWake(guard) => (guard, None),
             TurnAdmission::RejectIfBusy | TurnAdmission::Recovery { .. } => {
@@ -1712,7 +2010,8 @@ impl ChatHost {
                     None => return Err(anyhow!("session is busy — interrupt it first")),
                 }
             }
-            TurnAdmission::QueueIfBusy => {
+            TurnAdmission::QueueIfBusy | TurnAdmission::Queue => {
+                let explicit_queue = matches!(admission, TurnAdmission::Queue);
                 let mut turns = self.turns.slots.lock().await;
                 if self
                     .turns
@@ -1777,12 +2076,22 @@ impl ChatHost {
                             overrides.selected_model(&session),
                         )?
                         .is_some();
-                if turns.contains_key(session_id) || has_queued || limited {
+                let paused = self.is_paused(session_id);
+                let lifts_pause = paused && !explicit_queue && orx.is_empty();
+                let should_queue = turns.contains_key(session_id)
+                    || (paused && !lifts_pause)
+                    || (has_queued && !lifts_pause)
+                    || limited;
+                if should_queue {
                     if matches!(turns.get(session_id), Some(TurnState::Switching)) {
                         return Err(anyhow!("This chat is switching its agent or moving to a new project. Send again once it finishes."));
                     }
                     if matches!(turns.get(session_id), Some(TurnState::Cancelling)) {
                         return Err(anyhow!("session is stopping — send again once it is idle"));
+                    }
+                    if lifts_pause {
+                        store.unpause_chat(session_id, None)?;
+                        self.turns.stopped.lock().unwrap().remove(session_id);
                     }
                     let TurnAttachments::Attached(attachments) = images else {
                         return Err(anyhow!("a re-sampled turn cannot be queued"));
@@ -1873,10 +2182,17 @@ impl ChatHost {
                             session: Box::new(session_json(&session, busy)),
                         });
                     }
+                    if lifts_pause {
+                        self.kick_queue(session_id.to_string(), Duration::ZERO);
+                    }
                     return Ok(TurnSubmission::Queued(client_turn_id));
                 }
                 if !self.turns.claim_durable_turn(session_id) {
                     return Err(anyhow!("session is busy in another `orx up` process"));
+                }
+                if lifts_pause {
+                    store.unpause_chat(session_id, None)?;
+                    lifted_pause = true;
                 }
                 turns.insert(
                     session_id.to_string(),
@@ -1913,6 +2229,9 @@ impl ChatHost {
         session = store
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
+        if lifted_pause {
+            self.emit_session(Some(session.clone())).await;
+        }
         let reset_codex_model = if overrides.clear_model && session.harness == "codex" {
             match session.native_session_id.as_deref() {
                 Some(native_id) => {
@@ -2138,17 +2457,7 @@ impl ChatHost {
                 expanded,
             )
         });
-        if !saved_images.is_empty() {
-            let list: String = saved_images
-                .iter()
-                .map(|att| format!("- {} — {}\n", att.display_name, att.path.display()))
-                .collect();
-            turn_text.push_str(&format!(
-                "\n\n<attached-files>\nThe user attached {} file(s) to this message, saved on disk at:\n{list}\
-                 Open each before responding — your file-reading tool (Read) handles text, PDFs and images, and video/audio tools accept the local path.\n</attached-files>",
-                saved_images.len()
-            ));
-        }
+        append_attached_files(&mut turn_text, &saved_images);
 
         let turn_id = candidate_turn_id;
         let assistant_message_id = format!("msg_{}", uuid::Uuid::new_v4());
@@ -2344,9 +2653,12 @@ impl ChatHost {
     }
 
     pub async fn interrupt_by_user(self: &Arc<Self>, session_id: &str) -> Result<()> {
+        Store::open()?.pause_chat(session_id)?;
         if !self.turns.stop_turn(session_id, StopMode::User).await? {
             self.stop_delegates_of_stopped(session_id).await;
         }
+        self.emit_session(Store::open()?.get_chat_session(session_id)?)
+            .await;
         Ok(())
     }
 
@@ -2391,7 +2703,7 @@ impl ChatHost {
             if !req.approve {
                 let told = "The user declined the proposed Swarm setup.";
                 let _ = self
-                    .send_message(
+                    .steer_message(
                         &session.id,
                         format!("{ORX_MESSAGE_PREFIX}{told}"),
                         TurnOverrides::default(),

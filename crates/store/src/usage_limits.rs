@@ -115,6 +115,38 @@ impl Store {
         Ok(())
     }
 
+    pub fn pause_chat(&self, session_id: &str) -> Result<()> {
+        diesel::update(chat_sessions::table.filter(chat_sessions::id.eq(session_id)))
+            .set(chat_sessions::paused_at.eq(now_ms()))
+            .execute(&mut *self.conn())?;
+        Ok(())
+    }
+
+    pub fn unpause_chat(&self, session_id: &str, paused_at: Option<i64>) -> Result<bool> {
+        let paused = chat_sessions::table
+            .filter(chat_sessions::id.eq(session_id))
+            .filter(chat_sessions::paused_at.is_not_null());
+        let unpause = chat_sessions::paused_at.eq(None::<i64>);
+        let changed = match paused_at {
+            Some(at) => diesel::update(paused.filter(chat_sessions::paused_at.eq(at)))
+                .set(unpause)
+                .execute(&mut *self.conn())?,
+            None => diesel::update(paused)
+                .set(unpause)
+                .execute(&mut *self.conn())?,
+        };
+        Ok(changed > 0)
+    }
+
+    pub fn chat_paused_at(&self, session_id: &str) -> Result<Option<i64>> {
+        Ok(chat_sessions::table
+            .filter(chat_sessions::id.eq(session_id))
+            .select(chat_sessions::paused_at)
+            .first::<Option<i64>>(&mut *self.conn())
+            .optional()?
+            .flatten())
+    }
+
     pub fn chat_limit_timer_stopped(&self, session_id: &str) -> Result<bool> {
         Ok(chat_sessions::table
             .filter(chat_sessions::id.eq(session_id))

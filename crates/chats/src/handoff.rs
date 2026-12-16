@@ -47,6 +47,23 @@ fn tool_counts(parts: &[WirePart]) -> usize {
         .sum()
 }
 
+fn write_inputs(text: &mut String, parts: &[WirePart]) {
+    for part in parts {
+        let Some(value) = &part.text else {
+            continue;
+        };
+        match part.kind.as_str() {
+            "image" => {
+                let _ = write!(text, "\nAttachment: {value} (read this ref for its path)");
+            }
+            "annotation" => {
+                let _ = write!(text, "\nSelected text: {value}");
+            }
+            _ => {}
+        }
+    }
+}
+
 pub fn snapshot<'a>(
     messages: impl IntoIterator<Item = &'a StoredChatMessage>,
     bytes: usize,
@@ -55,45 +72,35 @@ pub fn snapshot<'a>(
     let users: Vec<_> = messages
         .iter()
         .enumerate()
-        .filter(|(_, message)| {
-            message.role == "user"
-                || stored_to_wire(message)
-                    .parts
-                    .iter()
-                    .any(|part| part.kind == "steer")
-        })
-        .map(|(index, message)| {
+        .flat_map(|(index, message)| {
             let wire = stored_to_wire(message);
-            let mut text = if message.role == "user" {
-                delegation::message_text(message)
-            } else {
-                String::new()
-            };
-            for part in &wire.parts {
-                if part.kind == "steer" {
-                    if let Some(steer) = &part.text {
-                        let _ = write!(text, "\n{steer}");
-                    }
-                }
-                if part.kind == "image" {
-                    if let Some(name) = &part.text {
-                        let _ = write!(text, "\nAttachment: {name} (read this ref for its path)");
-                    }
-                }
+            let reference = delegation::message_ref(&message.id);
+            if message.role == "user" {
+                let mut text = delegation::message_text(message);
+                write_inputs(&mut text, &wire.parts);
+                return vec![(
+                    index,
+                    format!("{reference} {}:\n", delegation::author(message)),
+                    text,
+                )];
             }
-            (
-                index,
-                format!(
-                    "{} {}:\n",
-                    delegation::message_ref(&message.id),
-                    if message.role == "user" {
-                        delegation::author(message)
-                    } else {
-                        "the user, during this turn".into()
-                    }
-                ),
-                text,
-            )
+            wire.parts
+                .iter()
+                .filter(|part| part.kind == "steer")
+                .map(|steer| {
+                    let author = steer
+                        .orx
+                        .as_ref()
+                        .map_or_else(|| "the user".into(), delegation::orx_author);
+                    let mut text = steer.text.clone().unwrap_or_default();
+                    write_inputs(&mut text, &steer.children);
+                    (
+                        index,
+                        format!("{reference} {author}, during this turn:\n"),
+                        text,
+                    )
+                })
+                .collect()
         })
         .collect();
     let latest = messages.iter().enumerate().rev().find(|(_, message)| {

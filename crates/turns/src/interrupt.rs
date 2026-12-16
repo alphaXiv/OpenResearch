@@ -56,7 +56,8 @@ impl Turns {
     }
 
     pub async fn stop_turn(self: &Arc<Self>, session_id: &str, mode: StopMode) -> Result<bool> {
-        let user = matches!(mode, StopMode::User | StopMode::TakeOver(_));
+        let takeover = matches!(mode, StopMode::TakeOver(_));
+        let user = mode == StopMode::User || takeover;
         let cancel = user || matches!(mode, StopMode::Cancel | StopMode::Hold);
         let active = {
             let mut turns = self.slots.lock().await;
@@ -70,7 +71,7 @@ impl Turns {
                     return Ok(false);
                 }
             }
-            if user || mode == StopMode::Hold {
+            if matches!(mode, StopMode::User | StopMode::Hold) {
                 self.stopped.lock().unwrap().insert(session_id.to_string());
             }
             if let StopMode::LeaseLost(token) = &mode {
@@ -313,7 +314,7 @@ impl Turns {
                 host.record_interruption(&session_id);
                 host.observer().stopped_by_user(&session_id).await;
             }
-            host.finish_turn(&session_id, None, user).await;
+            host.finish_turn(&session_id, None, takeover).await;
         });
         let _ = settlement.await;
         Ok(true)

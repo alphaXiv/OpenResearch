@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
 import type { Orx } from '../src/orx.ts'
-import { expect, send, test } from '../src/test.ts'
+import { composer, expect, send, test } from '../src/test.ts'
 
 type Logged = { direction: '→' | '←'; message: { id?: number; method?: string; params?: any; result?: any } }
 
@@ -78,6 +78,56 @@ test('a Codex steer reaches the running turn once', async ({ page, agent, launch
   expect(agent.steers()).toHaveLength(1)
   expect(agent.steers()[0]).toContain('Skip rates above 1e-3.')
   expect(requests(orx, 'turn/start')).toHaveLength(1)
+})
+
+test('a Codex message with an image steers on Enter, and Mod+Enter queues with Send now', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true })
+  await openCodex(orx, page, 'codex-steer-attach')
+  agent.script('Tune the learning rate.', [{ say: 'Sweeping the learning rate. ' }, { hold: 'sweeping' }, { say: 'The sweep finished.' }])
+  await send(page, 'Tune the learning rate.')
+  await agent.reached('sweeping')
+
+  await composer(page).click()
+  await composer(page).evaluate(async (editor) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 160
+    canvas.height = 80
+    const context = canvas.getContext('2d')!
+    context.fillStyle = '#4f46e5'
+    context.fillRect(0, 0, canvas.width, canvas.height)
+    const blob = await new Promise<Blob>((resolve) => canvas.toBlob((png) => resolve(png!), 'image/png'))
+    const data = new DataTransfer()
+    data.items.add(new File([blob], 'curve.png', { type: 'image/png' }))
+    editor.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  })
+  await expect(page.getByTitle('curve.png', { exact: true })).toBeVisible()
+  await composer(page).pressSequentially(' Check this loss curve.')
+  await composer(page).press('Enter')
+
+  await expect(page.getByText('Queued', { exact: true })).toBeHidden()
+  await expect(page.getByRole('img', { name: 'curve.png' })).toBeVisible()
+  await expect.poll(() => agent.steers().length).toBe(1)
+  expect(agent.steers()[0]).toContain('Check this loss curve.')
+  expect(agent.steers()[0]).toContain('curve.png')
+
+  await composer(page).fill('Compare against cosine decay.')
+  await composer(page).press('ControlOrMeta+Enter')
+  const sendNow = page.getByRole('button', { name: /Send queued message now:.*Compare against cosine decay\./ })
+  await expect(sendNow).toBeVisible()
+  await expect(page.getByText('Queued', { exact: true })).toBeHidden()
+
+  await sendNow.click()
+  await expect(sendNow).toBeHidden()
+  await expect.poll(() => agent.steers().length).toBe(2)
+  expect(agent.steers()[1]).toContain('Compare against cosine decay.')
+
+  agent.release('sweeping')
+  await expect(page.getByText('The sweep finished.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  await expect(page.getByText('Check this loss curve.', { exact: true })).toBeVisible()
+  await expect(page.getByRole('img', { name: 'curve.png' })).toBeVisible()
+  await expect(page.getByText('Compare against cosine decay.', { exact: true })).toBeVisible()
+  await expect(page.locator('[data-work-toggle]')).toHaveCount(2)
 })
 
 for (const { title, name, restart } of [

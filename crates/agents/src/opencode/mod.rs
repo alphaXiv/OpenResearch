@@ -879,6 +879,7 @@ pub fn to_wire_part(part: &Value) -> Option<WirePart> {
             phase: None,
             children: Vec::new(),
             orx: None,
+            sent_at: None,
         }),
         "tool" => {
             let state = part.get("state");
@@ -911,6 +912,7 @@ pub fn to_wire_part(part: &Value) -> Option<WirePart> {
                 phase: None,
                 children: Vec::new(),
                 orx: None,
+                sent_at: None,
             })
         }
         _ => None,
