@@ -119,12 +119,10 @@ function useTree(list, start, prefix, leaves) {
 
 function parse(file) {
   const source = readFileSync(join(src, file), 'utf8')
-  const mounts = new Map()
-  for (const match of source.matchAll(/#\[path\s*=\s*"([^"]+)"\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;/g)) mounts.set(match[2], match[1])
   const strings = []
   const list = tokens(blank(source, strings))
   const between = (from, to) => strings.filter(string => string.at > from && string.at < to)
-  const fresh = inline => ({ inline, children: [], uses: [], paths: [], includes: [], selves: [], defined: new Set() })
+  const fresh = inline => ({ inline, children: [], uses: [], paths: [], includes: [], selves: [], opaque: [], aliases: new Map(), defined: new Set() })
   const scopes = [fresh([])]
   const open = [{ scope: scopes[0], depth: 0 }]
   let depth = 0
@@ -138,6 +136,7 @@ function parse(file) {
       for (; j < list.length; j++) {
         if (list[j].text === '[') nested++
         else if (list[j].text === ']' && !--nested) break
+        else if (list[j].text === 'path' && list[j + 1]?.text === '=') scope.opaque.push({ line: list[j].line, text: '#[path] mounts a file where this check does not look' })
       }
       for (const string of between(token.at, list[j]?.at ?? Infinity)) {
         for (const match of string.text.matchAll(/[A-Za-z_]\w*(?:\s*::\s*[A-Za-z_]\w*)+/g)) scope.paths.push({ path: match[0].split('::').map(part => part.trim()), line: token.line })
@@ -157,7 +156,7 @@ function parse(file) {
     } else if (token.text === 'mod' && isName(list[i + 1]) && before !== '::') {
       const name = list[i + 1].text
       scope.defined.add(name)
-      if (list[i + 2]?.text === ';') scope.children.push({ name, mount: mounts.get(name) })
+      if (list[i + 2]?.text === ';') scope.children.push({ name })
       else if (list[i + 2]?.text === '{') {
         const child = fresh([...scope.inline, name])
         scope.children.push({ name, inline: true })
@@ -186,6 +185,29 @@ function parse(file) {
     } else if (DEFINERS.includes(token.text) && before !== '::') {
       const name = token.text === 'macro_rules' ? list[i + 2] : list[i + 1]
       if (isName(name)) scope.defined.add(name.text)
+      if (token.text === 'type' && isName(name)) {
+        const targets = scope.aliases.get(name.text) ?? []
+        scope.aliases.set(name.text, targets)
+        let nested = 0
+        for (let j = i + 2; list[j] && nested >= 0 && (nested || list[j].text !== ';'); j++) {
+          if ('([{'.includes(list[j].text)) nested++
+          else if (')]}'.includes(list[j].text)) nested--
+          else if (isName(list[j]) && list[j - 1].text !== '::' && list[j - 1].text !== '.') {
+            const path = [list[j].text]
+            for (let k = j + 1; list[k]?.text === '::' && isName(list[k + 1]); k += 2) path.push(list[k + 1].text)
+            targets.push(path)
+          }
+        }
+      } else if (token.text === 'macro_rules' && isName(name)) {
+        let nested = 0
+        for (let j = i + 3; list[j]; j++) {
+          if ('([{'.includes(list[j].text)) nested++
+          else if (')]}'.includes(list[j].text) && !--nested) break
+          else if (list[j].text === '::' && (list[j + 1]?.text === '$' || list[j - 1].text === ')' || (list[j - 2]?.text === '$' && list[j - 1].text !== 'crate'))) {
+            scope.opaque.push({ line: list[j].line, text: `macro_rules! ${name.text} builds a path from a metavariable` })
+          }
+        }
+      }
     }
   }
   return scopes
@@ -208,7 +230,7 @@ function mount(file, path) {
     for (const child of scope.children) {
       if (child.inline) continue
       const dir = join(base, ...scope.inline)
-      const candidates = child.mount ? [join(scope.inline.length ? dir : dirname(file), child.mount)] : [join(dir, `${child.name}.rs`), join(dir, child.name, 'mod.rs')]
+      const candidates = [join(dir, `${child.name}.rs`), join(dir, child.name, 'mod.rs')]
       const found = candidates.map(candidate => candidate.replaceAll('\\', '/').replace(/^\.\//, '')).find(candidate => existsSync(join(src, candidate)))
       if (found) mount(found, [...here, child.name])
     }
@@ -272,10 +294,24 @@ function follow(scope, path, seen = new Set()) {
       i++
       continue
     }
-    if (found.length === before) found.push({ files: [here.file], items: [{ file: here.file, name }], module: key(at) })
+    if (found.length === before) found.push({ files: [here.file], items: [{ file: here.file, name, module: key(at) }], module: key(at) })
     break
   }
   return merge(found)
+}
+
+function named(scope, path, seen = new Set()) {
+  const target = follow(scope, path) ?? (scope.defined.has(path[0]) ? follow(scope, ['self', ...path]) : null)
+  const found = []
+  for (const item of target?.items ?? []) {
+    found.push(item)
+    const mark = `${item.module} ${item.name}`
+    if (seen.has(mark)) continue
+    seen.add(mark)
+    const home = modules.get(item.module)
+    for (const alias of home.aliases.get(item.name) ?? []) found.push(...named(home, alias, seen).map(to => ({ ...to, alias: item.name })))
+  }
+  return found
 }
 
 function once(seen, scope, leaf) {
@@ -329,6 +365,12 @@ for (const child of root.children) {
 for (const name of listed) {
   if (!root.children.some(child => child.name === name)) fail(6, 'lib.rs', 1, `TIERS lists ${name}, which lib.rs does not declare`)
 }
+for (const entry of readdirSync(src, { recursive: true })) {
+  const file = entry.replaceAll('\\', '/')
+  if (!file.endsWith('.rs')) continue
+  if (!files.has(file)) fail(7, file, 1, 'no mod line reaches this file from lib.rs')
+  else if (!tierOf(file)) fail(6, file, 1, 'this file has no tier in TIERS')
+}
 
 for (const [file, { scopes }] of files) {
   for (const scope of scopes) {
@@ -340,11 +382,12 @@ for (const [file, { scopes }] of files) {
       else if (ref.glob && !target.items.length && target.files.some(to => to !== file)) fail(7, file, ref.line, `${text} imports every name of another file`)
       for (const to of target.files) if (to !== file) edges.push({ from: file, to, line: ref.line, text })
       if (harnessOf(file) && roleOf(file) === 'process') {
-        for (const item of target.items) {
-          if (TURN_ITEMS.includes(item.name) && item.file !== file) fail(8, file, ref.line, `${text} -> ${shown(item.file)}: process names ${item.name}`)
+        for (const item of named(scope, ref.path)) {
+          if (TURN_ITEMS.includes(item.name) && item.file !== file) fail(8, file, ref.line, `${text} -> ${shown(item.file)}: process names ${item.name}${item.alias ? ` through the alias ${item.alias}` : ''}`)
         }
       }
     }
+    for (const { line, text } of scope.opaque) fail(7, file, line, text)
     for (const include of scope.includes) {
       const text = `${include.macro}!(${include.target === null ? '…' : JSON.stringify(include.target)})`
       if (include.macro === 'include') fail(7, file, include.line, `${text} brings in code this check cannot read`)
