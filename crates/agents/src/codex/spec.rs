@@ -176,7 +176,7 @@ fn codex_install_dirs(home: Option<&Path>) -> Vec<PathBuf> {
 }
 
 pub fn find_codex() -> Option<PathBuf> {
-    crate::detect::selected_bin("codex", Some(&crate::codex::spec::COPY), codex_candidates())
+    crate::detect::selected_bin("codex", Some(&COPY), codex_candidates())
 }
 
 pub fn find_codex_required() -> Result<PathBuf> {

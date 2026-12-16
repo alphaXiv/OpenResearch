@@ -66,11 +66,7 @@ pub fn agy_candidates() -> Vec<PathBuf> {
 }
 
 pub fn find_agy() -> Option<PathBuf> {
-    crate::detect::selected_bin(
-        "antigravity",
-        Some(&crate::antigravity::spec::COPY),
-        agy_candidates(),
-    )
+    crate::detect::selected_bin("antigravity", Some(&COPY), agy_candidates())
 }
 
 pub fn log_path(session_id: &str) -> PathBuf {

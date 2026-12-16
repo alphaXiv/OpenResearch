@@ -103,11 +103,7 @@ pub(crate) fn claude_candidates() -> Vec<PathBuf> {
 }
 
 pub fn find_claude() -> Option<PathBuf> {
-    crate::detect::selected_bin(
-        "claude-code",
-        Some(&crate::claude::spec::COPY),
-        claude_candidates(),
-    )
+    crate::detect::selected_bin("claude-code", Some(&COPY), claude_candidates())
 }
 
 pub fn claude_permission_mode(mode: Option<PermissionMode>) -> &'static str {

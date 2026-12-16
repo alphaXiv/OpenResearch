@@ -119,7 +119,7 @@ pub(super) fn not_found() -> system::error::Error {
 }
 
 pub(super) fn find_opencode() -> Result<PathBuf> {
-    crate::kit::copies::installed(&crate::opencode::spec::COPY)
+    crate::kit::copies::installed(&COPY)
         .map(|(bin, _)| bin)
         .or_else(|| opencode_candidates().into_iter().next())
         .ok_or_else(not_found)

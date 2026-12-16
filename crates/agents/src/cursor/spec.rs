@@ -85,11 +85,7 @@ pub fn cursor_candidates() -> Vec<PathBuf> {
 }
 
 pub fn find_cursor() -> Option<PathBuf> {
-    crate::detect::selected_bin(
-        "cursor",
-        Some(&crate::cursor::spec::COPY),
-        cursor_candidates(),
-    )
+    crate::detect::selected_bin("cursor", Some(&COPY), cursor_candidates())
 }
 
 fn looks_like_cursor(path: &Path) -> bool {
