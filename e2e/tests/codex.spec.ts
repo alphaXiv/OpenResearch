@@ -224,6 +224,29 @@ test('Codex enables the video understanding connector on ChatGPT OAuth', async (
   })
 })
 
+test('an OpenAI API key entered before choosing its agent signs in a new Codex account', async ({ page, launchOrx }) => {
+  const orx = await launchOrx({ codex: true })
+  await page.goto(orx.url)
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await page.getByRole('button', { name: /^Other providers/ }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'More providers and agents' }).click()
+  await dialog.getByRole('button', { name: 'OpenAI', exact: true }).click()
+  await dialog.getByRole('button', { name: /^API key/ }).click()
+  await dialog.getByLabel('OpenAI API key').fill('sk-e2e-new-account')
+  await dialog.getByRole('button', { name: 'Continue' }).click()
+  await expect(dialog.getByText('Which agent should use this key?')).toBeVisible()
+  await dialog.getByRole('button', { name: /^OpenAI Codex/ }).click()
+  await dialog.getByRole('button', { name: 'Add OpenAI Codex 2' }).click()
+  await expect(dialog).toBeHidden()
+
+  const { harnesses } = await (await page.request.get(`${orx.url}/api/harnesses`)).json()
+  const added = harnesses.find((h: { profile?: { name: string } }) => h.profile?.name === 'OpenAI Codex 2')
+  expect(added.authMethod).toBe('apiKey')
+  const auth = readFileSync(path.join(orx.data, 'agents', 'profiles', added.profile.id, 'auth.json'), 'utf8')
+  expect(JSON.parse(auth)).toEqual({ OPENAI_API_KEY: 'sk-e2e-new-account' })
+})
+
 function codexSubscription(root: string) {
   const claims = Buffer.from(JSON.stringify({ email: 'researcher@example.com' })).toString('base64url')
   writeFileSync(root + '/home/.codex/auth.json', JSON.stringify({ tokens: { id_token: 'fake.' + claims + '.fake' } }))

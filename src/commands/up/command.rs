@@ -832,6 +832,7 @@ commands![
     chats::commands::SelectChatBranch,
     chats::commands::SendChatMessage,
     agents::commands::opencode::SendOpenCodeSignInCode,
+    agents::commands::profiles::SetAgentProfileKey,
     super::self_update::SetAutoUpdate,
     super::telemetry_settings::SetBugReportSettings,
     chats::commands::SetChatConfiguration,
