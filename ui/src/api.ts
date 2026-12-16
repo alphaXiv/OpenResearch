@@ -190,7 +190,7 @@ export type SessionExperiment = Omit<SessionExperimentRow, "currentRun"> & {
   currentRun: (Omit<SessionCurrentRun, keyof RunProjections> & RunProjections) | null;
 };
 export type ChatActiveRun = Omit<GeneratedActiveRun, "run"> & { run: Run };
-export type ChatSession = SessionView & Partial<Omit<SidebarSession, keyof SessionView | "lastRun">> & { lastRun?: Run | null };
+export type ChatSession = SessionView & Partial<Omit<SidebarSession, keyof SessionView>>;
 export type SwarmDetail = Omit<GeneratedSwarmDetail, "shownRuns"> & { shownRuns: ChatShownRun[] };
 export type SidebarCard = Omit<GeneratedSidebarCard, "session"> & { session?: ChatSession | null };
 

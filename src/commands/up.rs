@@ -77,7 +77,7 @@ use ::runs::commands::refused;
 use ::runs::run::ApiRun;
 pub(crate) use api::ProjectIdPath;
 use api::{bad_request, blocking_api, not_found, Acknowledged, ApiError, OkReply, OK};
-use chats::commands::{chat_shown_runs_json, sidebar_row_json, sidebar_totals, SessionPath};
+use chats::commands::{chat_shown_runs_json, sidebar_session_json, sidebar_totals, SessionPath};
 use command_terminal::{
     close_socket, command_terminal, continue_in_shell, interactive_shell, reject_cross_origin,
     run_settings_command, send_terminal_error,
