@@ -230,7 +230,7 @@ impl Delegated {
             system::process::tokio_command(program)
         };
         command.args(request.args).current_dir(cwd);
-        crate::prepare_env(&mut command);
+        crate::kit::prepare_env(&mut command);
         for variable in request.env {
             command.env(variable.name, variable.value);
         }

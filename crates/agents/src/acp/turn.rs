@@ -12,11 +12,11 @@ use serde_json::{json, Value};
 
 use crate::acp::process::host::{host, Client, Event, Stop};
 use crate::acp::spec::{Definition, SESSION_SKILLS_DIR};
+use crate::api::SteerMessage;
 use crate::api::{
     next_steer, DeliveryState, NativeConfiguration, NativeUsage, OrxTools, SessionEvents,
     SessionRef, WirePart,
 };
-use crate::SteerMessage;
 use system::error::{anyhow, Result};
 
 mod cards;
@@ -127,7 +127,7 @@ pub(super) async fn run_turn(ctx: &mut Turn<'_>, definition: &Definition) -> Res
     if let Some(model) = ctx
         .model
         .as_deref()
-        .filter(|model| apply_model && crate::concrete_model(model))
+        .filter(|model| apply_model && crate::selection::concrete_model(model))
     {
         let configuration = ctx
             .events
@@ -402,7 +402,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
     let mut approved_permissions = HashSet::new();
     let mut watchdog =
         tokio::time::interval(system::config::paced(std::time::Duration::from_secs(5)));
-    let mut deadline = tokio::time::Instant::now() + crate::TURN_WATCHDOG;
+    let mut deadline = tokio::time::Instant::now() + crate::kit::TURN_WATCHDOG;
     let mut results = Vec::new();
     let loop_result: Result<Vec<Value>> = async {
         loop {
@@ -533,11 +533,11 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                         || client.running_a_command()
                         || tools.command_running()
                     {
-                        deadline = tokio::time::Instant::now() + crate::TURN_WATCHDOG;
+                        deadline = tokio::time::Instant::now() + crate::kit::TURN_WATCHDOG;
                     } else if tokio::time::Instant::now() >= deadline {
                         let silence = format!(
                             "stopped responding for {} minutes",
-                            crate::TURN_WATCHDOG.as_secs() / 60
+                            crate::kit::TURN_WATCHDOG.as_secs() / 60
                         );
                         return Err(anyhow!(client.end(Stop::Failure(silence)).await));
                     }
@@ -546,7 +546,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                     let Some(event) = event else {
                         return Err(client.connection_error().await);
                     };
-                    deadline = tokio::time::Instant::now() + crate::TURN_WATCHDOG;
+                    deadline = tokio::time::Instant::now() + crate::kit::TURN_WATCHDOG;
                     ctx.sink.mark_delivery(DeliveryState::Accepted);
                     approved_permissions.extend(approve_permissions(ctx, client)?);
                     if matches!(&event, Event::Permission { id, .. } if approved_permissions.remove(id))

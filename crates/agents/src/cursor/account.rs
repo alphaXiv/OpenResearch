@@ -8,10 +8,12 @@ use super::spec::{
     bundled_launch, cursor_candidates, cursor_command, cursor_configured_model, find_cursor,
     find_cursor_working,
 };
-use crate::detect::{api_key, nonempty_str, read_json, HarnessAuthState, HarnessInfo, ModelInfo};
+use crate::detect::{
+    api_key, nonempty_str, read_json, CursorStatusError, HarnessAuthState, HarnessInfo, ModelInfo,
+};
+use crate::kit::prepare_env;
 use crate::native_store::{self, NativeStore};
 use crate::options::REASONING_DEFAULT_ID;
-use crate::prepare_env;
 use system::error::Result;
 
 const CURSOR_REINSTALL: &str = "Reinstall it from cursor.com/install";
@@ -40,35 +42,6 @@ async fn account_details(bin: &Path) -> Option<Value> {
     cursor_command_json(bin, &["about", "--format", "json"])
         .await
         .ok()
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CursorStatusError {
-    Timeout,
-    Process,
-    UnsuccessfulExit,
-    InvalidJson,
-    MissingVerdict,
-}
-
-impl CursorStatusError {
-    pub const ALL: [Self; 5] = [
-        Self::Timeout,
-        Self::Process,
-        Self::UnsuccessfulExit,
-        Self::InvalidJson,
-        Self::MissingVerdict,
-    ];
-
-    pub fn excerpt(self) -> &'static str {
-        match self {
-            Self::Timeout => "Cursor status probe timed out",
-            Self::Process => "Cursor status process could not run",
-            Self::UnsuccessfulExit => "Cursor status exited without a usable response",
-            Self::InvalidJson => "Cursor status did not return JSON",
-            Self::MissingVerdict => "Cursor status response had no login verdict",
-        }
-    }
 }
 
 async fn cursor_command_json(bin: &Path, args: &[&str]) -> Result<Value, CursorStatusError> {

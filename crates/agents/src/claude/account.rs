@@ -9,13 +9,14 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use super::process::auth::{
     apply_env_credential_override, auth_recovery_note, gate_oauth_version, has_api_credential,
     login_eligible_state, next_auth_sequence, parse_auth_status, probe_auth_at, token_method,
-    AuthProbe, AUTH_STATUS_TIMEOUT,
+    AUTH_STATUS_TIMEOUT,
 };
 use super::process::host::AuthSnapshot;
 use super::spec::{
     claude_candidates, configured_model, find_claude, find_claude_working, probe_command,
     CLAUDE_ULTRACODE, MIN_CLAUDE_VERSION,
 };
+use crate::detect::AuthProbe;
 use crate::detect::{nonempty_str, read_json, HarnessAuthState, HarnessInfo, ModelInfo};
 use crate::native_store::{self, NativeStore};
 use crate::usage::{remaining_percent, PlanExtraUsage, PlanWindow, Read, Snapshot, Unanswered};
@@ -324,7 +325,7 @@ fn parse_claude_model_list(result: &Value, ultracode: bool) -> Vec<ModelInfo> {
         .iter()
         .filter_map(|m| {
             let value = m.get("value").and_then(Value::as_str)?;
-            if !crate::concrete_model(value) {
+            if !crate::selection::concrete_model(value) {
                 return None;
             }
             let mut efforts: Vec<&str> = m
@@ -452,7 +453,7 @@ pub async fn detect_profile(
         );
         apply_claude_models(&mut info, home, catalog.as_ref(), ultracode, false);
         let configured = info.configured_model.take();
-        crate::resolve_model(&mut info, configured.as_deref());
+        crate::selection::resolve_model(&mut info, configured.as_deref());
     } else if info.auth_state == HarnessAuthState::Unknown && !probe.token {
         apply_local_identity(&mut info, home.join(".claude.json"), Some(home));
     }

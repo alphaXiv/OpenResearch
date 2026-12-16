@@ -15,7 +15,7 @@ use crate::api::{InterruptOutcome, OrxTools, SessionEvents};
 use crate::kit::PLAYBOOK_REL;
 use crate::native_store::{self, NativeStore};
 use crate::opencode::spec::{native_skill_root, SESSION_SKILLS_DIR, SPEC};
-use crate::PermissionMode;
+use crate::options::PermissionMode;
 use system::error::{anyhow, Context, Result};
 
 const HARNESS: &str = "opencode";
@@ -209,7 +209,7 @@ async fn install_shim() -> Result<()> {
     if let Some(parent) = target.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
-    tokio::fs::write(&target, crate::CLAUDE_SKILL).await?;
+    tokio::fs::write(&target, crate::kit::CLAUDE_SKILL).await?;
     Ok(())
 }
 
@@ -1019,7 +1019,7 @@ impl AgentHost {
 
     pub async fn adopt(
         &self,
-        adoption: crate::Adoption,
+        adoption: crate::kit::Adoption,
         events: Arc<dyn SessionEvents>,
     ) -> Result<()> {
         let session_id = adoption.session_id;

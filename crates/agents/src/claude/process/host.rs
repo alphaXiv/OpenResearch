@@ -10,16 +10,19 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot, Mutex, Notify};
 
 use super::auth::{
-    auth_barrier_sequence, auth_recovery_note, current_auth_state, login_eligible_state, AuthProbe,
+    auth_barrier_sequence, auth_recovery_note, current_auth_state, login_eligible_state,
 };
 use crate::api::{BackgroundTasks, HeldReply, HostEvents, OrxTools, SessionEvents, SteerMessage};
 use crate::claude::spec::{
     chat_settings, check_full_access, claude_permission_mode, full_access, uses_permission_bridge,
     write_mcp_config, FullAccess, CLAUDE_ENTRYPOINT, SPEC,
 };
+use crate::detect::AuthProbe;
+use crate::detect::HarnessAuthState;
+use crate::kit::SetupFailure;
 use crate::lifecycle::{IdlePolicy, REAPER_INTERVAL};
 use crate::native_store::NativeStore;
-use crate::{HarnessAuthState, PermissionMode, SetupFailure};
+use crate::options::PermissionMode;
 use remote::keep::{self, KeptHandle, KeptLines, KeptStdin};
 use system::error::{anyhow, Result};
 
@@ -989,7 +992,7 @@ async fn spawn_client(
     if access != FullAccess::NeedsRootConsent {
         cmd.arg("--allow-dangerously-skip-permissions");
     }
-    crate::prepare_env(&mut cmd);
+    crate::kit::prepare_env(&mut cmd);
     if access == FullAccess::RootConsented {
         cmd.env("IS_SANDBOX", "1");
     }
@@ -1542,7 +1545,7 @@ impl ClaudeHost {
                     auth.provider.as_deref(),
                     auth.credential_conflict,
                 ) {
-                    crate::SignedOut(note.into()).into()
+                    crate::kit::SignedOut(note.into()).into()
                 } else {
                     anyhow!("{note}")
                 };
@@ -1700,7 +1703,7 @@ impl ClaudeHost {
 
     pub async fn adopt(
         self: &Arc<Self>,
-        adoption: crate::Adoption,
+        adoption: crate::kit::Adoption,
         events: Arc<dyn SessionEvents>,
     ) -> Result<()> {
         let session = adoption.session_id;

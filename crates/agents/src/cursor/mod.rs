@@ -7,18 +7,17 @@ use std::path::PathBuf;
 
 use async_trait::async_trait;
 
-use super::detect::HarnessInfo;
-use super::{
-    Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnFailure, TurnOutcome,
-    TurnResult,
-};
 use crate::api::{
     Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, PromptAnswer,
     SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
 };
+use crate::detect::HarnessInfo;
 use crate::kit::Turn;
+use crate::kit::{
+    Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnFailure, TurnOutcome,
+    TurnResult,
+};
 use crate::native_store::{self, NativeStore};
-pub use account::CursorStatusError;
 use process::cursor_one_shot;
 use spec::SPEC;
 pub use spec::{cursor_candidates, find_cursor};
@@ -71,7 +70,7 @@ impl Agent for Cursor {
             }
             (text, false)
         } else {
-            (super::synthesize_resume("plan", answer).0, true)
+            (crate::kit::synthesize_resume("plan", answer).0, true)
         };
         Ok(ResumeAction::SendMessage {
             text,

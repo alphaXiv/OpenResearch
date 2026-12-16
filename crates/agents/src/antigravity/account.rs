@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use super::spec::{find_agy, find_agy_working};
 use crate::detect::{HarnessAuthState, HarnessInfo, ModelInfo};
+use crate::kit::prepare_env;
 use crate::options::REASONING_DEFAULT_ID;
-use crate::prepare_env;
 use system::error::{anyhow, Result};
 
 const AGY_REINSTALL: &str =

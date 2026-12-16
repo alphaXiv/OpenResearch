@@ -77,7 +77,7 @@ async fn codex_rpc(
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        crate::prepare_env(&mut cmd);
+        crate::kit::prepare_env(&mut cmd);
         if let Some(home) = &home {
             cmd.env("CODEX_HOME", home);
         }
@@ -470,11 +470,11 @@ pub(super) fn read_auth(home: &Path, info: &mut HarnessInfo) {
 pub(crate) fn read_profile_auth(home: &Path, info: &mut HarnessInfo) {
     read_auth(home, info);
     info.auth_state = if info.authenticated {
-        crate::HarnessAuthState::Ready
+        crate::detect::HarnessAuthState::Ready
     } else if home.join("auth.json").exists() && read_json(home.join("auth.json")).is_none() {
-        crate::HarnessAuthState::Unknown
+        crate::detect::HarnessAuthState::Unknown
     } else {
-        crate::HarnessAuthState::NeedsLogin
+        crate::detect::HarnessAuthState::NeedsLogin
     };
 }
 
@@ -504,7 +504,7 @@ pub(super) fn apply_codex_catalog(
     let parsed = info.version.as_deref().and_then(parse_version);
     if parsed.is_some_and(|v| v < MIN_APP_SERVER_VERSION) {
         info.agent_ready = false;
-        info.auth_state = crate::HarnessAuthState::Unsupported;
+        info.auth_state = crate::detect::HarnessAuthState::Unsupported;
         info.agent_note = Some(
             "OpenResearch needs Codex 0.144 or newer. Update Codex, then check it again."
                 .to_string(),
@@ -536,7 +536,7 @@ pub async fn detect_profile(
     let raw = std::fs::read_to_string(home.join("config.toml")).ok();
     apply_codex_catalog(&mut info, raw.as_deref(), catalog.as_ref(), true, false);
     let configured = info.configured_model.take();
-    crate::resolve_model(&mut info, configured.as_deref());
+    crate::selection::resolve_model(&mut info, configured.as_deref());
     info
 }
 
@@ -635,14 +635,14 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
 
     if info.installed && !info.install_broken {
         info.auth_state = if info.authenticated {
-            crate::HarnessAuthState::Ready
+            crate::detect::HarnessAuthState::Ready
         } else if custom_provider.is_none()
             && home.join("auth.json").exists()
             && read_json(home.join("auth.json")).is_none()
         {
-            crate::HarnessAuthState::Unknown
+            crate::detect::HarnessAuthState::Unknown
         } else {
-            crate::HarnessAuthState::NeedsLogin
+            crate::detect::HarnessAuthState::NeedsLogin
         };
     }
     info.agent_ready = info.ready();

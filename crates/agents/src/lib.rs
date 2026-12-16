@@ -23,22 +23,24 @@ mod selection;
 pub mod title;
 pub mod usage;
 
-use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
 use std::time::Duration;
 
 use futures::StreamExt;
 
-use crate::api::{DeliveryState, SteerMessage};
-use system::error::{anyhow, Error, Result};
+use system::error::{anyhow, Result};
 
-pub use claude::{
-    question_prompt, should_synthesize_plan, synthesize_resume, SKIPPED_QUESTION_MESSAGE,
-};
+pub use claude::question_prompt;
 pub use codex::codex_luna;
 pub use detect::{detect_spawn_output_timed, spawn_retrying_busy, unique as unique_bins};
-pub use detect::{HarnessAuthState, HarnessInfo, ModelInfo, ModelView};
-pub use kit::PLAYBOOK_REL;
+pub use detect::{CursorStatusError, HarnessAuthState, HarnessInfo, ModelInfo, ModelView};
+pub use kit::{
+    child_path, one_line, one_shot_exit_error, orx_bin_dir, orx_retry_delay, prepare_env,
+    should_synthesize_plan, synthesize_resume, xdg_config_home, Adoption, CompactOutcome, OneShot,
+    OneShotAuthError, OneShotQuality, OneShotReply, OneShotUsage, ResumeAction, SetupFailure,
+    SignedOut, TurnFailure, TurnOutcome, TurnResult, Waited, CLAUDE_SKILL, CODEX_PROMPT,
+    ORX_MAX_ATTEMPTS, ORX_MAX_RETRIES, ORX_RETRY_BUDGET, PLAYBOOK_REL, SKIPPED_QUESTION_MESSAGE,
+    TURN_WATCHDOG,
+};
 pub use options::{HarnessOptions, PermissionMode, PlanActivation, REASONING_DEFAULT_ID};
 pub use plan_gate::command_is_readonly;
 pub use plan_gate::decide as plan_gate_decide;
@@ -51,72 +53,6 @@ pub use system::settings::HarnessId;
 
 pub const BUILTIN_HARNESSES: [&str; 5] =
     ["claude-code", "codex", "opencode", "cursor", "antigravity"];
-
-pub const TURN_WATCHDOG: Duration = Duration::from_secs(30 * 60);
-
-pub const ORX_MAX_RETRIES: u32 = 3;
-pub const ORX_MAX_ATTEMPTS: u32 = ORX_MAX_RETRIES + 1;
-pub const ORX_RETRY_BUDGET: Duration = Duration::from_secs(15);
-
-pub fn orx_retry_delay(
-    turn_id: &str,
-    retry_number: u32,
-    explicit: Option<Duration>,
-) -> Option<Duration> {
-    if retry_number == 0 || retry_number > ORX_MAX_RETRIES {
-        return None;
-    }
-    let base = Duration::from_secs(1 << (retry_number - 1));
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    turn_id.hash(&mut hasher);
-    retry_number.hash(&mut hasher);
-    let unit = (hasher.finish() % 10_001) as f64 / 10_000.0;
-    let jittered = base.mul_f64(0.75 + unit * 0.5);
-    let delay = explicit.unwrap_or(jittered);
-    (delay <= ORX_RETRY_BUDGET).then_some(delay)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TurnOutcome {
-    Completed,
-}
-
-#[derive(Debug)]
-pub struct SetupFailure {
-    pub reason: &'static str,
-    message: String,
-}
-
-impl SetupFailure {
-    pub fn tag(reason: &'static str, error: system::error::Error) -> system::error::Error {
-        let message = error.to_string();
-        error.context(Self { reason, message })
-    }
-}
-
-impl std::fmt::Display for SetupFailure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-#[derive(Debug)]
-pub struct TurnFailure {
-    pub kind: &'static str,
-    pub message: String,
-    pub delivery: DeliveryState,
-}
-
-#[derive(Debug)]
-pub struct SignedOut(pub String);
-
-impl std::fmt::Display for SignedOut {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for SignedOut {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -223,47 +159,6 @@ pub fn failure_cause(kind: &str, message: &str) -> Option<FailureCause> {
     }
 }
 
-impl TurnFailure {
-    pub fn adapter(error: system::error::Error, delivery: DeliveryState) -> Self {
-        Self {
-            kind: "adapter_error",
-            message: error.to_string(),
-            delivery,
-        }
-    }
-}
-
-impl std::fmt::Display for TurnFailure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-impl std::error::Error for TurnFailure {}
-
-pub type TurnResult = std::result::Result<TurnOutcome, TurnFailure>;
-
-pub enum ResumeAction {
-    SendMessage {
-        text: String,
-        mode: Option<PermissionMode>,
-        plan_mode: Option<bool>,
-    },
-    Handled {
-        plan_mode: Option<bool>,
-    },
-    Nothing,
-}
-
-#[derive(Debug, Clone)]
-pub struct Adoption {
-    pub keep_id: String,
-    pub session_id: String,
-    pub state: serde_json::Value,
-    pub resume_at: Option<u64>,
-    pub commands: Vec<(String, String, serde_json::Value)>,
-}
-
 pub async fn generate_name(
     agent: &dyn api::Agent,
     prompt: &str,
@@ -319,12 +214,6 @@ pub fn effective_permission_id(harness_id: &str, stored: Option<&str>) -> Option
 
 pub fn service_tier_for<'a>(harness_id: &str, id: &'a str) -> Option<&'a str> {
     (harness_id == "codex" && matches!(id, "default" | "priority")).then_some(id)
-}
-
-pub enum Waited<T> {
-    Event(T),
-    Steer(SteerMessage),
-    Flush,
 }
 
 pub fn supports_steering(harness_id: &str) -> bool {
@@ -424,30 +313,6 @@ impl OneShots {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct OneShot<'a> {
-    pub profile: Option<&'a str>,
-    pub system: &'a str,
-    pub prompt: &'a str,
-    pub quality: OneShotQuality,
-    pub model: Option<&'a str>,
-    pub timeout: Duration,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct OneShotReply {
-    pub text: String,
-    pub usage: Option<OneShotUsage>,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OneShotUsage {
-    pub input_tokens: u64,
-    pub output_tokens: u64,
-    pub cost_usd: Option<f64>,
-}
-
 pub fn sign_in_revision(harness: &str, profile: Option<&str>) -> Result<String> {
     use crate::native_store::{claude_config_file, claude_home, codex_home, NativeStore};
 
@@ -491,98 +356,6 @@ pub fn sign_in_revision(harness: &str, profile: Option<&str>) -> Result<String> 
     let configured: Vec<_> = vars.into_iter().map(detect::api_key).collect();
     let revision = serde_json::to_vec(&(times, configured))?;
     Ok(format!("{:x}", Sha256::digest(revision)))
-}
-
-#[derive(Debug)]
-pub struct OneShotAuthError;
-
-impl std::fmt::Display for OneShotAuthError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Sign-in was refused")
-    }
-}
-
-impl std::error::Error for OneShotAuthError {}
-
-fn one_shot_request_error(detail: &str) -> Error {
-    let lower = detail.trim().to_ascii_lowercase();
-    if lower.starts_with("not logged in")
-        || lower.starts_with("invalid api key")
-        || lower.starts_with("api error: 401")
-        || lower.contains("unexpected status 401")
-        || lower.contains("refresh token was already used")
-    {
-        OneShotAuthError.into()
-    } else {
-        anyhow!("{detail}")
-    }
-}
-
-pub fn one_shot_exit_error(status: std::process::ExitStatus, outputs: &[&[u8]]) -> Error {
-    outputs
-        .iter()
-        .map(|bytes| one_line(&String::from_utf8_lossy(bytes), 300))
-        .find(|text| !text.is_empty())
-        .map_or_else(|| anyhow!("{status}"), |text| anyhow!("{text}"))
-}
-
-pub fn one_line(text: &str, max_chars: usize) -> String {
-    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    match flat.char_indices().nth(max_chars) {
-        Some((end, _)) => format!("{}…", &flat[..end]),
-        None => flat,
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OneShotQuality {
-    Cheap,
-    Standard,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum CompactOutcome {
-    Native,
-    Fallback,
-}
-
-pub fn child_path() -> Option<std::ffi::OsString> {
-    let mut path = orx_bin_dir()?.into_os_string();
-    if let Some(existing) = system::shell_env::search_path().filter(|p| !p.is_empty()) {
-        path.push(system::shell_env::PATH_LIST_SEPARATOR);
-        path.push(existing);
-    }
-    Some(path)
-}
-
-pub fn prepare_env(cmd: &mut tokio::process::Command) {
-    if let Some(path) = child_path() {
-        cmd.env("PATH", path);
-    }
-    system::shell_env::restore_host_gui_env(cmd.as_std_mut());
-    for (key, value) in system::synced_env::list_synced_env() {
-        if system::shell_env::var(&key).is_none() {
-            cmd.env(key, value);
-        }
-    }
-    remote::ssh::prepare_sharing_env(cmd);
-    cmd.env("DISABLE_AUTOUPDATER", "1");
-    cmd.env_remove("ORX_INVOCATION_CONTEXT");
-}
-
-pub fn orx_bin_dir() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    // A rebuild under a live `orx up` leaves current_exe unresolvable on Linux;
-    // the un-canonicalized path still names the right directory.
-    let exe = system::paths::canonicalize(&exe).unwrap_or(exe);
-    exe.parent()
-        .filter(|dir| {
-            dir.is_absolute()
-                && !dir
-                    .to_string_lossy()
-                    .contains(system::shell_env::PATH_LIST_SEPARATOR)
-        })
-        .map(std::path::Path::to_path_buf)
 }
 
 pub fn get(id: &str) -> Option<Box<dyn api::Agent>> {
@@ -691,73 +464,3 @@ async fn detect_all(snapshot: bool) -> Vec<HarnessInfo> {
         .flatten()
         .collect()
 }
-
-pub fn xdg_config_home() -> PathBuf {
-    // Ignore an unset *or* empty value — a set-but-empty XDG_CONFIG_HOME would
-    // otherwise resolve to a relative `opencode/` path under the cwd.
-    system::config::test_contained(
-        system::shell_env::var("XDG_CONFIG_HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                system::config::home_dir()
-                    .unwrap_or_else(|| PathBuf::from("."))
-                    .join(".config")
-            }),
-    )
-}
-
-pub const CLAUDE_SKILL: &str = r#"---
-name: orx
-description: Drive ML research with OpenResearch's `orx` CLI. Use whenever the user works on or asks about an OpenResearch project, runs experiments or auto-research, or mentions orx or OpenResearch.
----
-
-# OpenResearch (`orx`)
-
-You drive OpenResearch through the `orx` command-line tool. The authoritative
-operating manual is bundled inside the CLI, so **load it at the start of every
-session** instead of relying on this file or prior memory.
-
-## 1. Load the bundled guide
-
-```bash
-orx skill
-```
-
-This prints the current manual followed by a **bundled index of modules**, each
-with when to load it. Read it before taking any action, then run
-`orx skill <name>` for the module that matches the task (e.g.
-`orx skill experiment-tree`, `orx skill compute`).
-
-## 2. Carry out the user's research goal
-
-Follow the auto-research loop from the guide: create the baseline experiment
-first when the project is empty, branch variants off it, fill the user's available
-GPU capacity with useful parallel runs, wait on completions, and analyze each result before deciding
-to repair, refill, promote, or stop.
-
-Local research commands do not require an OpenResearch login. If a managed
-compute or account command reports `Not logged in`, ask the user to run
-`orx login`.
-"#;
-
-pub const CODEX_PROMPT: &str = r#"Drive automated ML research on OpenResearch using the `orx` CLI.
-
-Start by running `orx skill` to load the current operating manual and its
-bundled index of modules. Always read it
-at the start of a session rather than relying on memory. Pull up a
-module's detail with `orx skill <name>` (e.g. `orx skill experiment-tree`,
-`orx skill compute`).
-
-Then carry out the user's research goal, following the auto-research loop from that
-guide: create the baseline experiment first when the project is empty, branch
-variants off it, fill the available GPU capacity with useful parallel runs, wait on completions, and
-analyze each result before deciding to repair, refill, promote, or stop.
-
-Local research commands do not require an OpenResearch login. If a managed
-compute or account command reports `Not logged in`, ask the user to run
-`orx login`.
-
-Research goal:
-$ARGUMENTS
-"#;

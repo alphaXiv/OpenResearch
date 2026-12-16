@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use crate::api::{AgentCaps, AgentSpec};
-use crate::detect::read_json;
+use crate::detect::{read_json, FoundProvider};
 use crate::local_models::is_loopback_url;
 use crate::native_store::{self, NativeStore};
 use crate::options::{HarnessOptions, OptionChoice, PermissionMode, PlanActivation};
@@ -26,7 +26,7 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,
-    skill_shim: Some(crate::CLAUDE_SKILL),
+    skill_shim: Some(crate::kit::CLAUDE_SKILL),
 };
 
 pub(super) const SESSION_SKILLS_DIR: &str = ".opencode/skills";
@@ -56,7 +56,7 @@ pub(super) fn opencode_auto_approve(mode: Option<PermissionMode>) -> bool {
 }
 
 pub(super) fn config_home() -> PathBuf {
-    crate::xdg_config_home().join("opencode")
+    crate::kit::xdg_config_home().join("opencode")
 }
 
 pub(super) fn native_skill_root() -> PathBuf {
@@ -65,7 +65,7 @@ pub(super) fn native_skill_root() -> PathBuf {
 
 pub(super) fn opencode_candidates() -> Vec<PathBuf> {
     let own = system::config::home_dir().map(|home| home.join(".opencode").join("bin"));
-    crate::unique_bins(
+    crate::detect::unique(
         system::shell_env::installs("opencode", own)
             .into_iter()
             .map(|path| system::paths::canonicalize(&path).unwrap_or(path))
@@ -100,26 +100,6 @@ fn opencode_auth_path() -> Option<PathBuf> {
     ))
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FoundProvider {
-    pub id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub base_url: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub npm: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub env: Vec<String>,
-    #[serde(default)]
-    pub sources: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub config_path: Option<PathBuf>,
-    #[serde(default)]
-    pub removable: bool,
-}
-
 struct UserConfig {
     path: Option<PathBuf>,
     value: Value,
@@ -127,7 +107,7 @@ struct UserConfig {
 }
 
 fn user_configs() -> (Vec<UserConfig>, Vec<String>) {
-    let stock = crate::xdg_config_home().join("opencode");
+    let stock = crate::kit::xdg_config_home().join("opencode");
     let custom = system::config::env_path("OPENCODE_CONFIG").map(system::config::test_contained);
     let dir = system::config::env_path("OPENCODE_CONFIG_DIR").map(system::config::test_contained);
     let files = [stock.join("opencode.json"), stock.join("opencode.jsonc")]
@@ -477,7 +457,7 @@ pub(super) fn snapshot_config() -> (Value, bool) {
     } else {
         let dir = system::shell_env::var("OPENCODE_CONFIG_DIR")
             .map(|dir| system::config::test_contained(dir.into()))
-            .unwrap_or_else(|| crate::xdg_config_home().join("opencode"));
+            .unwrap_or_else(|| crate::kit::xdg_config_home().join("opencode"));
         let json = dir.join("opencode.json");
         let parsed = std::fs::read_to_string(&json)
             .ok()

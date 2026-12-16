@@ -5,23 +5,12 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::claude::spec::{find_claude, probe_command, CLAUDE_CREDENTIAL_VARS, MIN_CLAUDE_VERSION};
-use crate::detect::{bin_version, nonempty_str, parse_version, read_json, HarnessAuthState};
+use crate::detect::{
+    bin_version, nonempty_str, parse_version, read_json, AuthProbe, HarnessAuthState,
+};
 use crate::native_store::{self, NativeStore};
 
 pub(in crate::claude) const AUTH_STATUS_TIMEOUT: Duration = Duration::from_secs(10);
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AuthProbe {
-    pub state: HarnessAuthState,
-    pub method: Option<&'static str>,
-    pub provider: Option<String>,
-    pub(in crate::claude) subscription_type: Option<String>,
-    pub sequence: u64,
-    pub failed_check: bool,
-    reported_method_present: bool,
-    pub(in crate::claude) token: bool,
-    pub credential_conflict: bool,
-}
 
 pub(in crate::claude) fn next_auth_sequence() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -30,22 +19,6 @@ pub(in crate::claude) fn next_auth_sequence() -> u64 {
 
 pub fn auth_barrier_sequence() -> u64 {
     next_auth_sequence()
-}
-
-impl AuthProbe {
-    pub(in crate::claude) fn unknown(sequence: u64) -> Self {
-        Self {
-            state: HarnessAuthState::Unknown,
-            method: None,
-            provider: None,
-            subscription_type: None,
-            sequence,
-            failed_check: true,
-            reported_method_present: false,
-            token: false,
-            credential_conflict: false,
-        }
-    }
 }
 
 pub fn login_eligible_state(

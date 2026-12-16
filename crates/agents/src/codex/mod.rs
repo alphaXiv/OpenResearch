@@ -8,12 +8,12 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use super::api::{
+use crate::api::{
     Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, PromptAnswer,
     SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
 };
-use super::detect::HarnessInfo;
-use super::{
+use crate::detect::HarnessInfo;
+use crate::kit::{
     synthesize_resume, Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult,
 };
 use crate::native_store::{self, NativeStore};
@@ -133,7 +133,7 @@ impl Agent for Codex {
         host().shutdown().await;
     }
 
-    fn start(&self, _events: Arc<dyn super::api::HostEvents>) {
+    fn start(&self, _events: Arc<dyn crate::api::HostEvents>) {
         host().start_reaper();
     }
 
@@ -166,7 +166,7 @@ impl Agent for Codex {
             native_store::codex_home(NativeStore::Legacy)
                 .join("prompts")
                 .join("orx.md"),
-            super::CODEX_PROMPT,
+            crate::kit::CODEX_PROMPT,
         )]
     }
 

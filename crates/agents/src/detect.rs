@@ -270,9 +270,9 @@ pub struct HarnessInfo {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub auth_check_failed: bool,
     #[serde(skip)]
-    pub auth_observation: Option<super::claude::AuthProbe>,
+    pub auth_observation: Option<AuthProbe>,
     #[serde(skip)]
-    pub cursor_status_error: Option<super::cursor::CursorStatusError>,
+    pub cursor_status_error: Option<CursorStatusError>,
     #[serde(skip)]
     pub models_failed: bool,
     #[serde(skip)]
@@ -313,7 +313,85 @@ pub struct HarnessInfo {
     pub models: Vec<ModelInfo>,
     pub options: super::HarnessOptions,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub found_providers: Vec<super::opencode::FoundProvider>,
+    pub found_providers: Vec<FoundProvider>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthProbe {
+    pub state: HarnessAuthState,
+    pub method: Option<&'static str>,
+    pub provider: Option<String>,
+    pub(crate) subscription_type: Option<String>,
+    pub sequence: u64,
+    pub failed_check: bool,
+    pub(crate) reported_method_present: bool,
+    pub(crate) token: bool,
+    pub credential_conflict: bool,
+}
+
+impl AuthProbe {
+    pub(crate) fn unknown(sequence: u64) -> Self {
+        Self {
+            state: HarnessAuthState::Unknown,
+            method: None,
+            provider: None,
+            subscription_type: None,
+            sequence,
+            failed_check: true,
+            reported_method_present: false,
+            token: false,
+            credential_conflict: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CursorStatusError {
+    Timeout,
+    Process,
+    UnsuccessfulExit,
+    InvalidJson,
+    MissingVerdict,
+}
+
+impl CursorStatusError {
+    pub const ALL: [Self; 5] = [
+        Self::Timeout,
+        Self::Process,
+        Self::UnsuccessfulExit,
+        Self::InvalidJson,
+        Self::MissingVerdict,
+    ];
+
+    pub fn excerpt(self) -> &'static str {
+        match self {
+            Self::Timeout => "Cursor status probe timed out",
+            Self::Process => "Cursor status process could not run",
+            Self::UnsuccessfulExit => "Cursor status exited without a usable response",
+            Self::InvalidJson => "Cursor status did not return JSON",
+            Self::MissingVerdict => "Cursor status response had no login verdict",
+        }
+    }
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundProvider {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub npm: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub env: Vec<String>,
+    #[serde(default)]
+    pub sources: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_path: Option<PathBuf>,
+    #[serde(default)]
+    pub removable: bool,
 }
 
 impl HarnessInfo {

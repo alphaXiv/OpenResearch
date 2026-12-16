@@ -13,9 +13,11 @@ mod events;
 mod review;
 mod usage;
 
+use crate::api::SteerMessage;
 use crate::api::{
     next_steer, CompactInput, DeliveryState, PromptAnswers, Resume, SessionEvents, WirePart,
 };
+use crate::kit::CompactOutcome;
 use crate::kit::Turn as Ctx;
 use crate::native_store::{self, NativeStore};
 use crate::opencode::process::{
@@ -23,8 +25,6 @@ use crate::opencode::process::{
     ResolvedBinary, ResolvedRuntime,
 };
 use crate::options::REASONING_DEFAULT_ID;
-use crate::CompactOutcome;
-use crate::SteerMessage;
 pub(super) use cards::answer;
 use cards::prompts;
 pub use events::to_wire_part;

@@ -68,18 +68,18 @@ pub fn current_model(configuration: &Value) -> Option<&str> {
         .and_then(|options| options.iter().find(|o| o["category"] == "model"))
         .and_then(|o| o["currentValue"].as_str())
         .or_else(|| configuration["models"]["currentModelId"].as_str())
-        .filter(|id| crate::concrete_model(id))
+        .filter(|id| crate::selection::concrete_model(id))
 }
 
-pub fn advertised_models(configuration: &Value) -> Vec<crate::ModelInfo> {
-    fn choices(options: &Value, models: &mut Vec<crate::ModelInfo>, current: Option<&str>) {
+pub fn advertised_models(configuration: &Value) -> Vec<crate::detect::ModelInfo> {
+    fn choices(options: &Value, models: &mut Vec<crate::detect::ModelInfo>, current: Option<&str>) {
         for option in options.as_array().into_iter().flatten() {
             if option["options"].is_array() {
                 choices(&option["options"], models, current);
             } else if let (Some(id), Some(name)) =
                 (option["value"].as_str(), option["name"].as_str())
             {
-                if !crate::concrete_model(id) {
+                if !crate::selection::concrete_model(id) {
                     continue;
                 }
                 let normalized = |name: &str| {
@@ -98,7 +98,7 @@ pub fn advertised_models(configuration: &Value) -> Vec<crate::ModelInfo> {
                     continue;
                 }
                 models.push(
-                    crate::ModelInfo::new(id)
+                    crate::detect::ModelInfo::new(id)
                         .with_label(Some(name), option["description"].as_str()),
                 );
             }
@@ -124,11 +124,11 @@ pub fn advertised_models(configuration: &Value) -> Vec<crate::ModelInfo> {
         .flatten()
         .filter_map(|model| {
             let id = model["modelId"].as_str()?;
-            if !crate::concrete_model(id) {
+            if !crate::selection::concrete_model(id) {
                 return None;
             }
             Some(
-                crate::ModelInfo::new(id)
+                crate::detect::ModelInfo::new(id)
                     .with_label(model["name"].as_str(), model["description"].as_str()),
             )
         })

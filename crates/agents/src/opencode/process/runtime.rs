@@ -119,10 +119,10 @@ pub async fn resolve_binary_at(path: PathBuf) -> Result<ResolvedBinary> {
     let metadata = std::fs::metadata(&path)?;
     let probe = ProbeEnvironment::new()?;
     let mut cmd = system::process::tokio_command(&path);
-    crate::prepare_env(&mut cmd);
+    crate::kit::prepare_env(&mut cmd);
     probe.configure(&mut cmd);
     cmd.arg("--version");
-    let output = crate::detect_spawn_output_timed(cmd, Duration::from_secs(15))
+    let output = crate::detect::detect_spawn_output_timed(cmd, Duration::from_secs(15))
         .await
         .ok_or(VersionCheckTimedOut)??;
     if !output.status.success() {
@@ -437,7 +437,7 @@ pub async fn start_server(
         }
     }
     binary.check_unchanged()?;
-    let mut child = ServerChild::new(crate::spawn_retrying_busy(|| cmd.spawn())?);
+    let mut child = ServerChild::new(crate::detect::spawn_retrying_busy(|| cmd.spawn())?);
     let stdout = child.child.stdout.take();
     let first_line = async move {
         let stdout = stdout.ok_or_else(|| anyhow!("OpenCode readiness pipe missing"))?;

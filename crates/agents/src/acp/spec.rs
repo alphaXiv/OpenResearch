@@ -1,7 +1,7 @@
 use serde::Serialize;
 
+use crate::options::HarnessOptions;
 use crate::options::OptionChoice;
-use crate::HarnessOptions;
 use system::error::{bail, Result};
 pub use system::settings::AcpDefinition as Definition;
 

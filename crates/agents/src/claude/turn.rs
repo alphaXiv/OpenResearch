@@ -24,10 +24,9 @@ use crate::api::{
 };
 use crate::detect::HarnessAuthState;
 use crate::kit::Turn;
+use crate::kit::{CompactOutcome, Waited, ORX_MAX_ATTEMPTS};
 use crate::native_store::{self, NativeStore};
 use crate::options::PermissionMode;
-use crate::{CompactOutcome, Waited, ORX_MAX_ATTEMPTS};
-use cards::should_synthesize_plan;
 use events::apply_event;
 use state::TurnState;
 use system::error::{anyhow, Result};
@@ -151,7 +150,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                 }
                 Err(error) => {
                     host().kill_session(&ctx.session_id).await;
-                    let signed_out = error.downcast_ref::<crate::SignedOut>().is_some();
+                    let signed_out = error.downcast_ref::<crate::kit::SignedOut>().is_some();
                     let refused = error.downcast_ref::<RootBypassUnconfirmed>().is_some();
                     let retry = (!signed_out && !refused)
                         .then(|| ctx.schedule_orx_retry(None))
@@ -218,7 +217,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
 
     let mut deadline = tokio::time::Instant::now()
         + if progress.saw_event {
-            crate::TURN_WATCHDOG
+            crate::kit::TURN_WATCHDOG
         } else {
             FIRST_EVENT_TIMEOUT
         };
@@ -296,13 +295,13 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                 continue;
             }
             Waited::Event(Ok(event)) => {
-                deadline = tokio::time::Instant::now() + crate::TURN_WATCHDOG;
+                deadline = tokio::time::Instant::now() + crate::kit::TURN_WATCHDOG;
                 event
             }
             Waited::Event(Err(_)) if ctx.sink.permission_pending() => {
                 deadline = tokio::time::Instant::now()
                     + if progress.saw_event {
-                        crate::TURN_WATCHDOG
+                        crate::kit::TURN_WATCHDOG
                     } else {
                         FIRST_EVENT_TIMEOUT
                     };
@@ -316,7 +315,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                     (
                         format!(
                             "went quiet for {} minutes",
-                            crate::TURN_WATCHDOG.as_secs() / 60
+                            crate::kit::TURN_WATCHDOG.as_secs() / 60
                         ),
                         "",
                     )
@@ -582,7 +581,12 @@ pub(super) async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     }
 
     let saw_prompt = state.saw_prompt || ctx.sink.take_prompted();
-    if should_synthesize_plan(plan_mode, saw_prompt, state.turn_errored, &state.last_text) {
+    if crate::kit::should_synthesize_plan(
+        plan_mode,
+        saw_prompt,
+        state.turn_errored,
+        &state.last_text,
+    ) {
         ctx.upsert_part(WirePart::prompt(
             format!("plan-synth-{}", ctx.sink.message_id()),
             WirePrompt {

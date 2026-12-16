@@ -13,9 +13,9 @@ use tokio::sync::{mpsc, oneshot, Mutex};
 use super::accounting::{capture_reroute, unowned_usage};
 use crate::api::{SessionEvents, UsageEvent};
 use crate::codex::spec::{find_codex, find_codex_required};
+use crate::kit::SetupFailure;
 use crate::lifecycle::{IdlePolicy, REAPER_INTERVAL};
 use crate::native_store::{self, NativeStore};
-use crate::SetupFailure;
 use system::error::{anyhow, Result};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(150);
@@ -871,7 +871,7 @@ async fn spawn_client(
         cmd.args(["-c", &override_arg]);
     }
 
-    crate::prepare_env(&mut cmd);
+    crate::kit::prepare_env(&mut cmd);
     cmd.env("CODEX_HOME", codex_home);
     events.prepare_command(&mut cmd)?;
     let state = ClientState {
@@ -1020,7 +1020,7 @@ impl CodexHost {
 
     pub async fn adopt(
         &self,
-        adoption: crate::Adoption,
+        adoption: crate::kit::Adoption,
         events: Arc<dyn SessionEvents>,
     ) -> Result<()> {
         let _spawning = self.spawn_lock.lock().await;

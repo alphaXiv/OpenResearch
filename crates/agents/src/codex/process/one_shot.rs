@@ -4,8 +4,8 @@ use std::process::Stdio;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
+use crate::kit::{OneShot, OneShotQuality, OneShotReply, OneShotUsage};
 use crate::native_store::{self, NativeStore};
-use crate::{OneShot, OneShotQuality, OneShotReply, OneShotUsage};
 use system::error::{anyhow, Result};
 
 pub(in crate::codex) async fn codex_one_shot(bin: &Path, request: OneShot<'_>) -> Result<String> {
@@ -63,7 +63,7 @@ pub(in crate::codex) async fn codex_exec_one_shot(
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .current_dir(std::env::temp_dir());
-    crate::prepare_env(&mut cmd);
+    crate::kit::prepare_env(&mut cmd);
     let (home, name) = match request.profile {
         Some(id) => (crate::profiles::prepare(id, "codex")?, id),
         None => (native_store::prepare_codex(NativeStore::Isolated)?, "codex"),
@@ -114,7 +114,7 @@ pub(in crate::codex) async fn codex_exec_one_shot(
     })
     .await??;
     match (status.success(), last, error) {
-        (_, _, Some(error)) if error.is::<crate::OneShotAuthError>() => Err(error),
+        (_, _, Some(error)) if error.is::<crate::kit::OneShotAuthError>() => Err(error),
         (true, Some(text), _) => Ok(OneShotReply { text, usage }),
         (_, _, Some(error)) => Err(error),
         (true, None, None) => Err(anyhow!("returned no reply")),
@@ -175,12 +175,12 @@ fn exec_line_error(line: &str) -> Option<system::error::Error> {
     if nested.as_ref().is_some_and(|body| {
         body["status"] == 401 || body["error"]["type"] == "authentication_error"
     }) {
-        return Some(crate::OneShotAuthError.into());
+        return Some(crate::kit::OneShotAuthError.into());
     }
     let inner = nested
         .as_ref()
         .and_then(|body| body["error"]["message"].as_str());
-    Some(crate::one_shot_request_error(inner.unwrap_or(message)))
+    Some(crate::kit::one_shot_request_error(inner.unwrap_or(message)))
 }
 
 fn exec_line_agent_message(line: &str) -> Option<String> {

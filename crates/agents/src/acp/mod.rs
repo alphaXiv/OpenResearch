@@ -4,14 +4,14 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::Value;
 
-use super::{
-    CompactOutcome, HarnessInfo, OneShot, OneShotReply, ResumeAction, TurnFailure, TurnOutcome,
-    TurnResult,
-};
 use crate::api::{
     Agent, AgentCaps, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome,
     NativeOptions, OrxTools, PromptAnswer, SessionEvents, SessionRef, TurnInput, TurnSink,
     WirePrompt,
+};
+use crate::detect::HarnessInfo;
+use crate::kit::{
+    CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnFailure, TurnOutcome, TurnResult,
 };
 use system::error::{anyhow, Result};
 
@@ -116,7 +116,11 @@ impl Agent for Acp {
         host().stop_and_settle_steers(session_id, steers).await
     }
 
-    async fn adopt(&self, adoption: super::Adoption, events: Arc<dyn SessionEvents>) -> Result<()> {
+    async fn adopt(
+        &self,
+        adoption: crate::kit::Adoption,
+        events: Arc<dyn SessionEvents>,
+    ) -> Result<()> {
         host().adopt(adoption, events, None).await
     }
 

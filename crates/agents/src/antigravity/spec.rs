@@ -26,7 +26,7 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,
-    skill_shim: Some(crate::CLAUDE_SKILL),
+    skill_shim: Some(crate::kit::CLAUDE_SKILL),
 };
 
 pub fn agy_candidates() -> Vec<PathBuf> {

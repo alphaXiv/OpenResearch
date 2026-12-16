@@ -3,9 +3,9 @@ use std::process::Stdio;
 
 use tokio::io::AsyncWriteExt;
 
+use crate::kit::prepare_env;
+use crate::kit::{OneShot, OneShotQuality, TURN_WATCHDOG};
 use crate::native_store::{self, NativeStore};
-use crate::prepare_env;
-use crate::{OneShot, OneShotQuality, TURN_WATCHDOG};
 use system::error::{anyhow, Result};
 
 pub(super) async fn cursor_one_shot(bin: &Path, request: OneShot<'_>) -> Result<String> {
@@ -47,8 +47,8 @@ pub(super) async fn cursor_one_shot(bin: &Path, request: OneShot<'_>) -> Result<
     if !out.status.success() {
         let detail = cursor_cli_error(&String::from_utf8_lossy(&out.stderr));
         return Err(match detail {
-            Some(detail) => anyhow!("{}", crate::one_line(&detail, 300)),
-            None => crate::one_shot_exit_error(out.status, &[&out.stdout]),
+            Some(detail) => anyhow!("{}", crate::kit::one_line(&detail, 300)),
+            None => crate::kit::one_shot_exit_error(out.status, &[&out.stdout]),
         });
     }
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();

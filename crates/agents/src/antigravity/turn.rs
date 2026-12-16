@@ -391,7 +391,7 @@ fn plan_card(parts: &[WirePart], assistant_id: &str) -> Option<WirePart> {
                     .flatten()
                     .filter(|text| !text.trim().is_empty())
             })?;
-            if !crate::should_synthesize_plan(true, false, false, last_text) {
+            if !crate::kit::should_synthesize_plan(true, false, false, last_text) {
                 return None;
             }
             last_text

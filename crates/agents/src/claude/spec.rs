@@ -5,10 +5,10 @@ use tokio::process::Command;
 
 use crate::api::{AgentCaps, AgentSpec, OrxTools};
 use crate::detect::read_json;
+use crate::kit::prepare_env;
 use crate::options::{
     HarnessOptions, OptionChoice, PermissionMode, PlanActivation, REASONING_DEFAULT_ID,
 };
-use crate::prepare_env;
 use system::error::{anyhow, Result};
 use system::shell_env::installs;
 
@@ -27,7 +27,7 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,
-    skill_shim: Some(crate::CLAUDE_SKILL),
+    skill_shim: Some(crate::kit::CLAUDE_SKILL),
 };
 
 const CLAUDE_EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
@@ -83,7 +83,7 @@ pub(super) fn configured_model(home: &Path) -> Option<String> {
             read_json(home.join("settings.json"))
                 .and_then(|settings| settings["model"].as_str().map(str::to_owned))
         })
-        .filter(|model| crate::concrete_model(model))
+        .filter(|model| crate::selection::concrete_model(model))
 }
 
 pub(crate) fn claude_candidates() -> Vec<PathBuf> {

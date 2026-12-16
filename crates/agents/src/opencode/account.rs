@@ -239,7 +239,7 @@ async fn catalog_get(endpoint: &AgentEndpoint, path: &str) -> Result<Option<Valu
     if !status.is_success() {
         return Err(anyhow!(
             "OpenCode {path} returned {status}: {}",
-            crate::one_line(&text, 300)
+            crate::kit::one_line(&text, 300)
         ));
     }
     let body = body?;

@@ -23,7 +23,7 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,
-    skill_shim: Some(crate::CLAUDE_SKILL),
+    skill_shim: Some(crate::kit::CLAUDE_SKILL),
 };
 
 pub(super) const SESSION_SKILLS_DIR: &str = ".cursor/skills";
@@ -155,11 +155,11 @@ pub(super) fn cursor_command(bin: &Path) -> Command {
 pub(super) fn cursor_configured_model(config: &Value) -> Option<String> {
     config["model"]["displayModelId"]
         .as_str()
-        .filter(|model| crate::concrete_model(model))
+        .filter(|model| crate::selection::concrete_model(model))
         .or_else(|| {
             config["model"]["modelId"]
                 .as_str()
-                .filter(|model| crate::concrete_model(model))
+                .filter(|model| crate::selection::concrete_model(model))
         })
         .map(str::to_owned)
 }

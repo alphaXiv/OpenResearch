@@ -459,9 +459,7 @@ fn safe_error_excerpt_with_step(output: &str, step: Option<InstallStep>) -> Opti
     for phrase in PHRASES
         .iter()
         .copied()
-        .chain(
-            agents::cursor::CursorStatusError::ALL.map(agents::cursor::CursorStatusError::excerpt),
-        )
+        .chain(agents::CursorStatusError::ALL.map(agents::CursorStatusError::excerpt))
         .filter(|phrase| output.contains(&phrase.to_ascii_lowercase()))
     {
         let separator = if excerpt.is_empty() { "" } else { "; " };

@@ -8,21 +8,21 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use super::detect::HarnessInfo;
-use super::{
-    Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnFailure, TurnOutcome,
-    TurnResult,
-};
 use crate::api::{
     Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, PromptAnswer,
     SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
 };
+use crate::detect::HarnessInfo;
 use crate::kit::Turn as Ctx;
+use crate::kit::{
+    Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnFailure, TurnOutcome,
+    TurnResult,
+};
 pub use account::signin;
 pub use process as host;
 use process::host;
 use spec::SPEC;
-pub use spec::{delete_found_provider, is_found_provider_id, FoundProvider, FoundProviderGone};
+pub use spec::{delete_found_provider, is_found_provider_id, FoundProviderGone};
 use system::error::Result;
 pub use turn::to_wire_part;
 

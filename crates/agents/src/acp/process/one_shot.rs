@@ -153,7 +153,7 @@ pub async fn stop_one_shots() {
     }
 }
 
-pub async fn one_shot(definition: &Definition, request: crate::OneShot<'_>) -> Result<String> {
+pub async fn one_shot(definition: &Definition, request: crate::kit::OneShot<'_>) -> Result<String> {
     let (answer, _cleanup) = spawn_one_shot(definition, request);
     answer.await.unwrap_or_else(|_| {
         Err(system::error::anyhow!(
@@ -165,7 +165,7 @@ pub async fn one_shot(definition: &Definition, request: crate::OneShot<'_>) -> R
 
 fn spawn_one_shot(
     definition: &Definition,
-    request: crate::OneShot<'_>,
+    request: crate::kit::OneShot<'_>,
 ) -> (
     tokio::sync::oneshot::Receiver<Result<String>>,
     tokio::task::JoinHandle<()>,
@@ -274,10 +274,10 @@ async fn prompt_once(
             .as_array()
             .is_some_and(|options| options.iter().any(|option| option["category"] == "model"));
     let model = model
-        .filter(|model| crate::concrete_model(model))
+        .filter(|model| crate::selection::concrete_model(model))
         .map(str::to_owned)
         .or_else(|| {
-            crate::resolve_models(
+            crate::selection::resolve_models(
                 "",
                 &mut advertised_models(&session),
                 current_model(&session),

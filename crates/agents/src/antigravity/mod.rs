@@ -7,15 +7,15 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use super::detect::HarnessInfo;
-use super::{
-    Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnFailure, TurnOutcome,
-    TurnResult,
-};
 use crate::acp::process::host::host;
 use crate::api::{
     Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, PromptAnswer,
     SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
+};
+use crate::detect::HarnessInfo;
+use crate::kit::{
+    Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnFailure, TurnOutcome,
+    TurnResult,
 };
 pub use spec::{agy_candidates, approvals_path, stop_error_path};
 use spec::{log_path, SPEC};
@@ -94,7 +94,7 @@ impl Agent for Antigravity {
             return Ok(ResumeAction::Nothing);
         }
         Ok(ResumeAction::SendMessage {
-            text: super::synthesize_resume("plan", answer).0,
+            text: crate::kit::synthesize_resume("plan", answer).0,
             mode: None,
             plan_mode: Some(!answer.approve),
         })

@@ -69,7 +69,7 @@ impl Host {
 
     pub async fn adopt(
         self: &Arc<Self>,
-        adoption: crate::Adoption,
+        adoption: crate::kit::Adoption,
         events: Arc<dyn SessionEvents>,
         log: Option<&Path>,
     ) -> Result<()> {

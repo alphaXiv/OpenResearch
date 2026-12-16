@@ -8,24 +8,24 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use super::detect::HarnessInfo;
-use super::options::PermissionMode;
-use super::Adoption;
-use super::{
-    CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnFailure, TurnOutcome, TurnResult,
-};
 use crate::api::{
     Agent, AgentSpec, BackgroundTasks, CompactInput, DetectInput, EndReason, HeldReply, HostEvents,
     InterruptOutcome, PromptAnswer, SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
 };
+use crate::detect::HarnessInfo;
+use crate::kit::Adoption;
 use crate::kit::Turn;
+use crate::kit::{
+    CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnFailure, TurnOutcome, TurnResult,
+};
 use crate::native_store::{self, NativeStore};
+use crate::options::PermissionMode;
 pub(crate) use account::apply_local_identity;
 pub use account::{claude_default_model, read_plan};
 pub use account::{detect_profile, login_eligible, overlay_auth};
 pub use process::auth::{
     auth_barrier_sequence, auth_recovery_note, current_auth_state, login_eligible_state,
-    parse_auth_status, AuthProbe,
+    parse_auth_status,
 };
 pub use process::host::{host, AuthSnapshot};
 pub(crate) use spec::claude_candidates;
@@ -37,9 +37,7 @@ pub use spec::{
 };
 pub use spec::{find_claude, profile_args, CLAUDE_ENTRYPOINT};
 use system::error::Result;
-pub use turn::cards::{
-    question_prompt, should_synthesize_plan, synthesize_resume, SKIPPED_QUESTION_MESSAGE,
-};
+pub use turn::cards::question_prompt;
 
 pub struct ClaudeCode;
 
