@@ -22,7 +22,7 @@ pub use process::host::host;
 use spec::check_full_access;
 pub(crate) use spec::claude_home;
 use spec::SPEC;
-pub use spec::{find_claude, full_access, profile_args, FullAccess, COPY};
+pub use spec::{find_claude, full_access, profile_args, sign_in_vars, FullAccess, COPY};
 use system::error::Result;
 pub use turn::cards::question_prompt;
 

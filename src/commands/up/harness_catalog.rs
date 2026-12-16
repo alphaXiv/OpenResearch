@@ -679,32 +679,6 @@ pub(super) async fn prune_opencode_provider(state: &AppState, provider: &str, mo
     refresh_harness(state, "opencode", false).await;
 }
 
-pub(super) async fn prune_opencode_env(state: &AppState, key: &str) {
-    prune_opencode(state, |info| {
-        let removed: HashSet<String> = info
-            .found_providers
-            .iter()
-            .filter(|fp| {
-                !fp.sources.is_empty()
-                    && fp.sources.iter().all(|s| s == "env")
-                    && fp.env.iter().any(|var| var == key)
-            })
-            .map(|fp| fp.id.clone())
-            .collect();
-        if removed.is_empty() {
-            return false;
-        }
-        info.models.retain(|m| {
-            m.id.split_once('/')
-                .is_none_or(|(provider, _)| !removed.contains(provider))
-        });
-        info.found_providers.retain(|fp| !removed.contains(&fp.id));
-        true
-    })
-    .await;
-    refresh_harness(state, "opencode", false).await;
-}
-
 pub(super) async fn refresh_harness(state: &AppState, id: &str, reset: bool) {
     let snapshot = if reset {
         agents::detect_harness_snapshot(id).await

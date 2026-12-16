@@ -35,7 +35,7 @@ const appMenu: AppMenu[] = [
     command(appHotkeys["app.quit"]),
   ] },
   { id: "file", label: m.menu_file(), items: [
-    command(appHotkeys["task.new"]), command(appHotkeys["tab.keepOpen"]),
+    command(appHotkeys["task.new"]), command(appHotkeys["tab.new"]), command(appHotkeys["tab.keepOpen"]),
     command(appHotkeys["settings.open"], { windowsOnly: true }),
     { kind: "separator" },
     command(appHotkeys["tab.close"]), command(appHotkeys["window.close"], { macOnly: true }),

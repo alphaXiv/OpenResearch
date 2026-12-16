@@ -37,18 +37,6 @@ export function delegateAncestors(sessions: ChatSession[], session: ChatSession 
   return ancestors;
 }
 
-export function delegateLineage(sessions: ChatSession[], rootId: string): { session: ChatSession; level: number }[] {
-  const rows: { session: ChatSession; level: number }[] = [];
-  const visit = (parentId: string, level: number) => {
-    for (const session of delegatesOf(sessions, parentId)) {
-      rows.push({ session, level });
-      visit(session.id, level + 1);
-    }
-  };
-  visit(rootId, 1);
-  return rows;
-}
-
 export function delegateModelLabel(session: ChatSession, modelName: (session: ChatSession) => string | null): string {
   return modelName(session) ?? (session.model?.split("/").pop() ?? "").replace(/-free$/, "");
 }

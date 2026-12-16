@@ -23,7 +23,7 @@ use turn::configure;
 pub use process::{stop_one_shots, test_connection, TestResult};
 pub use spec::{
     catalog_definitions, definitions, executable_path, presets, registered_definitions, remove,
-    same_launch, save, telemetry_id, user_executable_path, Preset, COPIES,
+    same_launch, save, save_key, telemetry_id, user_executable_path, Preset, COPIES,
 };
 pub struct Acp {
     launch: Definition,

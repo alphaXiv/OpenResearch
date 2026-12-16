@@ -1,6 +1,6 @@
 import { memo, useState, useSyncExternalStore } from "react";
 import { useWorkspace } from "../../workspace";
-import { AgentMessageCard } from "../AgentMessageCard";
+import { AgentMessageCards } from "../AgentMessageCard";
 import { LOCAL_PREFIX, SHELL_TOOL } from "../../queries/chatState";
 import { m } from "../../paraglide/messages.js";
 import { copyToClipboard } from "../../clipboard";
@@ -322,16 +322,13 @@ export const Message = memo(({
     if (sent.length > 0) {
       return (
         <div className="msg-agent-group flex flex-col items-start gap-2">
-          {sent.map((part) => (
-            <AgentMessageCard
-              key={part.id}
-              part={part}
-              messageCreatedAt={message.createdAt}
-              runExperimentName={runExperimentName}
-              onOpenFile={onOpenFile}
-              onOpenRun={onOpenRun}
-            />
-          ))}
+          <AgentMessageCards
+            parts={sent}
+            messageCreatedAt={message.createdAt}
+            runExperimentName={runExperimentName}
+            onOpenFile={onOpenFile}
+            onOpenRun={onOpenRun}
+          />
         </div>
       );
     }

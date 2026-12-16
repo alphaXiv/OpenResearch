@@ -35,8 +35,8 @@ when a text summary communicates the result better.
 
 | The figure is for | Write it to | Cite it as |
 | --- | --- | --- |
-| A paper (`.tex`) | `figs/` beside the `.tex` in the working tree, since `\includegraphics` resolves paths relative to the source | `<file path="figs/loss_curve.pdf" />`, **no** `artifacts/` prefix |
-| A report, a summary, an answer in chat | The topic or deliverable folder under the artifacts directory chosen per `orx-reports`, e.g. `transformer-sweep/figures/` | `<file path="artifacts/transformer-sweep/figures/loss_curve.pdf" />` |
+| A paper (`.tex`) | `figs/` beside the `.tex` in the working tree, since `\includegraphics` resolves paths relative to the source | `[loss_curve.pdf](figs/loss_curve.pdf)`, **no** `artifacts/` prefix |
+| A report, a summary, an answer in chat | The topic or deliverable folder under the artifacts directory chosen per `orx-reports`, e.g. `transformer-sweep/figures/` | `[loss_curve.pdf](artifacts/transformer-sweep/figures/loss_curve.pdf)` |
 
 **The tag must match the destination**: a worktree figure cited with an
 `artifacts/` prefix is in neither root, and the user gets "File not found".

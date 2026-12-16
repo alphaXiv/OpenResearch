@@ -223,6 +223,13 @@ pub fn validate_identity(name: &str, icon: Option<&Value>) -> Result<()> {
     Ok(())
 }
 
+pub fn validate_key(key: &str) -> Result<()> {
+    if key.is_empty() || key.len() > 512 || key.chars().any(char::is_whitespace) {
+        return Err(anyhow!("Paste the API key on its own, without spaces."));
+    }
+    Ok(())
+}
+
 #[derive(Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Edit {
     #[serde(

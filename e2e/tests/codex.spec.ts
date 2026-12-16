@@ -263,7 +263,9 @@ test('an external Codex reset resumes a held thread after restart, while a parti
   agent.script('Review the results.', [{ usageLimit: 'account' }])
   await send(page, 'Review the results.')
   const timer = page.getByRole('button', { name: 'Stop timer' })
+  const limitReached = page.getByText('Session limit reached')
   await expect(timer).toBeVisible()
+  await expect(limitReached).toBeVisible()
   const url = page.url()
   const thread = requests(orx, 'turn/start')[0]!.message.params.threadId
   await page.goto('about:blank')
@@ -279,6 +281,7 @@ test('an external Codex reset resumes a held thread after restart, while a parti
   await page.keyboard.press('Escape')
   await expect(page.getByText('The results are ready.')).toBeVisible()
   await expect(timer).toHaveCount(0)
+  await expect(limitReached).toHaveCount(0)
   expect(requests(orx, 'turn/start').map(({ message }) => message.params.threadId)).toEqual([thread, thread])
 })
 

@@ -284,7 +284,7 @@ tool!(
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[schemars(
-    description = "Read whether a chat is working, waiting on a question or an approval, and the answer its latest turn ended with."
+    description = "Read whether a chat is working, waiting on a question or an approval, and the answer its latest turn ended with. News from a chat you subscribe to that `status` returns does not arrive again as a message."
 )]
 pub struct StatusArgs {
     #[schemars(description = "A chat's id, such as `chat_…`.")]
@@ -302,7 +302,19 @@ tool!(
         let store = Store::open()?;
         let target = chat(&store, required(&args.chat_id, "chatId")?)?;
         let working = cx.chat.turns.is_busy(&target.id).await;
-        delegation::status(&store, &target, working, &caller.id)?
+
+        let unread: Vec<news::News> = news::chat_news(&store, Some(&caller.id))?
+            .into_iter()
+            .filter(|item| item.target() == target.id)
+            .filter(|item| !(working && matches!(item, news::News::Answer(_))))
+            .collect();
+        let told = news::tell(&store, unread)?;
+
+        if told.is_empty() {
+            delegation::status(&store, &target, working, &caller.id)?
+        } else {
+            told.join("\n\n---\n\n")
+        }
     }
 );
 
@@ -1893,23 +1905,13 @@ async fn wait(state: &Cx, caller: &StoredChatSession, args: WaitArgs) -> Result<
         };
         let steered = state.chat.steered_since(&caller.id, started);
         if asked || done || steered || waiting.is_empty() || std::time::Instant::now() >= deadline {
-            let mut told = Vec::new();
-            for item in collected {
-                if let Some(token) = item.claim(&store)? {
-                    item.settle(&store, &token, true)?;
-                    told.push(item);
-                }
-            }
+            let told = news::tell(&store, collected)?;
             let mut text = if told.is_empty() && steered {
                 "A message for this chat arrived; it follows this result.".to_string()
             } else if told.is_empty() {
                 format!("No news after {timeout} seconds.")
             } else {
-                news::messages(&store, &told)?
-                    .into_iter()
-                    .map(|(text, _)| text)
-                    .collect::<Vec<_>>()
-                    .join("\n\n---\n\n")
+                told.join("\n\n---\n\n")
             };
             let list = |ids: &[String]| {
                 ids.iter()
