@@ -179,7 +179,6 @@
   "csv_table_summary_filtered": "{shown} de {rows} filas × {columns} columnas",
   "csv_table_no_rows": "Sin filas",
   "csv_table_no_matches": "Ninguna fila coincide",
-  "file_viewer_html_partial": "La página se corta a mitad — no se pudo cargar el archivo completo.",
   "file_viewer_html_preview": "HTML renderizado: {name}",
   "file_viewer_loading": "Cargando…",
   "file_viewer_open_in_default_editor": "Abrir en el editor predeterminado",

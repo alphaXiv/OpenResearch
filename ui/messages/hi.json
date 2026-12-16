@@ -179,7 +179,6 @@
   "csv_table_summary_filtered": "{rows} में से {shown} पंक्तियाँ × {columns} कॉलम",
   "csv_table_no_rows": "कोई पंक्ति नहीं",
   "csv_table_no_matches": "कोई मिलती-जुलती पंक्ति नहीं",
-  "file_viewer_html_partial": "नीचे का पेज बीच में रुक जाता है — पूरी फ़ाइल लोड नहीं हो सकी।",
   "file_viewer_html_preview": "रेंडर किया गया HTML: {name}",
   "file_viewer_loading": "लोड हो रहा है…",
   "file_viewer_open_in_default_editor": "डिफ़ॉल्ट एडिटर में खोलें",

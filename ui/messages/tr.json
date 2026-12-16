@@ -179,7 +179,6 @@
   "csv_table_summary_filtered": "{rows} satırın {shown} tanesi × {columns} sütun",
   "csv_table_no_rows": "Satır yok",
   "csv_table_no_matches": "Eşleşen satır yok",
-  "file_viewer_html_partial": "Aşağıdaki sayfa yarıda kesiliyor — dosyanın tamamı yüklenemedi.",
   "file_viewer_html_preview": "Oluşturulmuş HTML: {name}",
   "file_viewer_loading": "Yükleniyor…",
   "file_viewer_open_in_default_editor": "Varsayılan düzenleyicide aç",

@@ -1142,10 +1142,18 @@ fn router(
             get(raw_files::project_raw_file),
         )
         .route(
+            "/api/projects/{id}/view/{root}/{*path}",
+            get(raw_files::project_view_file),
+        )
+        .route(
             "/api/projects/{id}/file/overleaf/upload",
             get(raw_files::overleaf_upload),
         )
         .route("/api/files/abs/raw", get(raw_files::absolute_raw_file))
+        .route(
+            "/api/files/abs/view/{*path}",
+            get(raw_files::absolute_view_file),
+        )
         .route(
             "/api/projects/{id}/files/file",
             get(raw_files::serve_artifact),
@@ -1979,7 +1987,7 @@ async fn chat_attachment(
     crate::commands::file_serve::disk_response(
         &type_path,
         file,
-        projects::files::presentation_for_path(&type_path),
+        crate::commands::file_serve::Serve::Raw,
         &method,
         &headers,
         "max-age=31536000, immutable",

@@ -186,8 +186,11 @@ export function FileViewer({
   const { queryClient } = workspace;
   const {
     absoluteFileUrl,
+    absoluteFileViewUrl,
     artifactUrl,
+    artifactViewUrl,
     projectFileUrl,
+    projectFileViewUrl,
     openFileInEditor,
     revealFileInManager,
   } = useWorkspace().api;
@@ -244,30 +247,29 @@ export function FileViewer({
           : projectFileUrl(projectId, target, { sessionId, ref: gitRef }),
     [artifactsMode, gitRef, isAbsolute, projectId, sessionId, absoluteFileUrl, artifactUrl, projectFileUrl],
   );
-  const resolveAssetSrc = useCallback(
-    (src: string) => {
-      if (isExternalMarkdownTarget(src)) return src;
-      const target = resolveMarkdownTarget(parentFolder, src, isAbsolute);
-      if (!target) return null;
-      return markdownTargetUrl(rawFileUrl(target.path), target);
-    },
-    [isAbsolute, parentFolder, rawFileUrl],
+  const viewFileUrl = useCallback(
+    (target: string) =>
+      isAbsolute
+        ? absoluteFileViewUrl(target)
+        : artifactsMode
+          ? artifactViewUrl(projectId, target)
+          : projectFileViewUrl(projectId, target, { sessionId, ref: gitRef }),
+    [artifactsMode, gitRef, isAbsolute, projectId, sessionId, absoluteFileViewUrl, artifactViewUrl, projectFileViewUrl],
   );
   const resolveImageCandidates = useCallback(
     (src: string): ImageCandidate[] => {
-      const url = resolveAssetSrc(src);
-      if (!url) return [];
-      const target = isExternalMarkdownTarget(src) ? null : resolveMarkdownTarget(parentFolder, src, isAbsolute);
+      if (isExternalMarkdownTarget(src)) return [{ url: src, viewUrl: src, resolveLink: () => null }];
+      const target = resolveMarkdownTarget(parentFolder, src, isAbsolute);
+      if (!target) return [];
+
+      const viewQuery = target.query ? `?${target.query}` : "";
       return [{
-        url,
-        resolveAsset: (child) => {
-          const asset = target && documentAssetTarget(target.path, child, isAbsolute);
-          return asset ? rawFileUrl(asset.path) + asset.hash : null;
-        },
-        resolveLink: (href) => (target && documentAssetTarget(target.path, href, isAbsolute)?.path) ?? null,
+        url: markdownTargetUrl(rawFileUrl(target.path), target),
+        viewUrl: `${viewFileUrl(target.path)}${viewQuery}${target.hash}`,
+        resolveLink: (href) => documentAssetTarget(target.path, href, isAbsolute)?.path ?? null,
       }];
     },
-    [isAbsolute, parentFolder, rawFileUrl, resolveAssetSrc],
+    [isAbsolute, parentFolder, rawFileUrl, viewFileUrl],
   );
   const onOpenFileRef = useRef(onOpenFile);
   onOpenFileRef.current = onOpenFile;
@@ -501,7 +503,8 @@ export function FileViewer({
     return () => window.clearInterval(timer);
   }, [error, gitRef, reload]);
 
-  const rawUrl = `${rawFileUrl(filePath)}&v=${encodeURIComponent(diskVersion ?? artifactVersion ?? "")}&reload=${nonce}`;
+  const versionQuery = `v=${encodeURIComponent(diskVersion ?? artifactVersion ?? "")}&reload=${nonce}`;
+  const rawUrl = `${rawFileUrl(filePath)}&${versionQuery}`;
 
   useEffect(() => {
     if (!loaded || bufferSession.saving) return;
@@ -907,14 +910,14 @@ export function FileViewer({
                 onOpenFile={onOpenFile && openMarkdownFile}
               />
             )}
+            {data.truncated && (
+              <div className="file-view-note py-2.5 text-sm text-muted">{m.file_viewer_file_truncated({ size: fmtBytes(FILE_PREVIEW_BYTES) })}</div>
+            )}
           </div>
         ) : isHtml && !showSource ? (
           <HtmlPreview
-            html={data.content}
-            truncated={data.truncated}
-            url={rawUrl}
+            url={`${viewFileUrl(filePath)}?${versionQuery}`}
             name={filePath}
-            resolveSrc={resolveAssetSrc}
             onOpenLink={onOpenFile && openHtmlLink}
             onFind={openFind}
           />

@@ -179,7 +179,6 @@
   "csv_table_summary_filtered": "Строк: {shown} из {rows} × столбцов: {columns}",
   "csv_table_no_rows": "Нет строк",
   "csv_table_no_matches": "Нет подходящих строк",
-  "file_viewer_html_partial": "Страница ниже обрывается — весь файл загрузить не удалось.",
   "file_viewer_html_preview": "Отрисованный HTML: {name}",
   "file_viewer_loading": "Загрузка…",
   "file_viewer_open_in_default_editor": "Открыть в редакторе по умолчанию",

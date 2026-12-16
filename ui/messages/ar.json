@@ -179,7 +179,6 @@
   "csv_table_summary_filtered": "{shown} من {rows} صفًا × {columns} عمودًا",
   "csv_table_no_rows": "لا توجد صفوف",
   "csv_table_no_matches": "لا توجد صفوف مطابقة",
-  "file_viewer_html_partial": "عرض الصفحة أدناه غير مكتمل — تعذّر تحميل الملف كاملًا.",
   "file_viewer_html_preview": "HTML المعروض: {name}",
   "file_viewer_loading": "جارٍ التحميل…",
   "file_viewer_open_in_default_editor": "فتح في المحرر الافتراضي",

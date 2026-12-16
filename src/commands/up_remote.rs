@@ -255,11 +255,11 @@ fn secure_response(mut response: Response) -> Response {
         "cross-origin-opener-policy",
         HeaderValue::from_static("same-origin"),
     );
-    if headers
+    let html = headers
         .get(header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.starts_with("text/html"))
-    {
+        .is_some_and(|value| value.starts_with("text/html"));
+    if html && !headers.contains_key(header::CONTENT_SECURITY_POLICY) {
         headers.insert("x-frame-options", HeaderValue::from_static("DENY"));
         headers.insert(
             "content-security-policy",
