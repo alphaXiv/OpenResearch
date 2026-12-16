@@ -22,13 +22,7 @@ pub fn harness_of(id: &str) -> Option<&'static str> {
 }
 
 fn read() -> Result<BTreeMap<String, Profile>> {
-    let profiles = crate::kit::profiles::read()?;
-    for (id, profile) in &profiles {
-        if harness_of(id) != Some(profile.harness.as_str()) {
-            bail!("Agent profile has an incorrect id: {id}");
-        }
-    }
-    Ok(profiles)
+    crate::kit::profiles::read(|id, harness| harness_of(id) == Some(harness))
 }
 
 fn validate_logo(logo: &str) -> Result<()> {
@@ -127,7 +121,13 @@ pub fn create(harness: &str, name: &str, icon: Option<Value>) -> Result<String> 
 
 pub fn home(id: &str, harness: &str) -> Result<PathBuf> {
     match builtin(harness).filter(|agent| agent.spec().profile_prefix.is_some()) {
-        Some(agent) => crate::kit::profiles::home(id, agent.spec()),
+        Some(agent) => {
+            if !agent.spec().owns_profile(id) {
+                return Err(removed(&agent.spec().name));
+            }
+            read()?;
+            crate::kit::profiles::home(id, agent.spec())
+        }
         None => Err(removed("OpenAI Codex")),
     }
 }

@@ -249,7 +249,7 @@ impl Edit {
     }
 }
 
-pub(crate) fn read() -> Result<BTreeMap<String, Profile>> {
+pub(crate) fn read(owned: impl Fn(&str, &str) -> bool) -> Result<BTreeMap<String, Profile>> {
     let path = system::data_dir::data_dir().join("agent-profiles.json");
     let profiles: BTreeMap<String, Profile> = match std::fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes)
@@ -260,7 +260,10 @@ pub(crate) fn read() -> Result<BTreeMap<String, Profile>> {
                 .with_context(|| format!("Could not read agent accounts in {}", path.display()))
         }
     };
-    for profile in profiles.values() {
+    for (id, profile) in &profiles {
+        if !owned(id, &profile.harness) {
+            bail!("Agent profile has an incorrect id: {id}");
+        }
         validate_identity(&profile.name, profile.icon.as_ref())?;
     }
     Ok(profiles)
@@ -374,7 +377,7 @@ pub fn home(id: &str, spec: &AgentSpec) -> Result<PathBuf> {
     if !spec.owns_profile(id) {
         return Err(removed(&spec.name));
     }
-    if read()?
+    if read(|_, _| true)?
         .get(id)
         .is_none_or(|profile| profile.harness != harness)
     {

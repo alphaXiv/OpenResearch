@@ -24,10 +24,10 @@ mod roster;
 pub mod title;
 pub mod usage;
 
-pub use api::FailureCause;
 pub use api::{
-    Adoption, CompactOutcome, HarnessAuthState, HarnessInfo, OneShot, OneShotAuthError,
-    OneShotQuality, OneShotUsage, ResumeAction, SetupFailure, TurnFailure, TurnOutcome, TurnResult,
+    Adoption, CompactOutcome, FailureCause, HarnessAuthState, HarnessInfo, OneShot,
+    OneShotAuthError, OneShotQuality, OneShotUsage, ResumeAction, SetupFailure, TurnFailure,
+    TurnOutcome, TurnResult,
 };
 pub use claude::question_prompt;
 pub use codex::codex_luna;
