@@ -17,7 +17,7 @@ use crate::kit::{
     Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnFailure, TurnOutcome,
     TurnResult,
 };
-pub use spec::{agy_candidates, approvals_path, stop_error_path};
+pub use spec::{approvals_path, stop_error_path};
 use spec::{log_path, SPEC};
 use system::error::{anyhow, Result};
 use turn::{compact, permission_choice, run_turn, Turn, DIALECT};
@@ -29,6 +29,10 @@ pub struct Antigravity;
 impl Agent for Antigravity {
     fn spec(&self) -> &AgentSpec {
         &SPEC
+    }
+
+    fn candidates(&self) -> Vec<PathBuf> {
+        spec::agy_candidates()
     }
 
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {

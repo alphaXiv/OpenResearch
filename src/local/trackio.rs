@@ -847,7 +847,7 @@ async fn start_local() -> Result<(LocalChild, String), String> {
     use system::shell_env::find;
     let install = "Install uv, or run `pip install trackio`, to see local runs in Trackio.";
     let dir = local_dir().ok_or("No home directory for Trackio's local store")?;
-    let port = agents::opencode::host::free_port()
+    let port = agents::opencode::free_port()
         .map_err(|error| error.to_string())?
         .to_string();
     let mut cmd = if let Some(uvx) = find("uvx") {

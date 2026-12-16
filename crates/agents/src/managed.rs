@@ -70,7 +70,7 @@ pub fn try_lock_installations() -> Result<Option<system::file_lock::FileLock>> {
 pub async fn user_install(harness: &str) -> Option<(PathBuf, semver::Version)> {
     let harness = key(harness);
     if harness == "opencode" {
-        let binary = crate::opencode::host::user_binary().await.ok()?;
+        let binary = crate::opencode::user_binary().await.ok()?;
         return Some((binary.path.clone(), parse(&binary.version)?));
     }
     match user_probe(&harness).await? {
@@ -89,12 +89,9 @@ pub async fn user_install_broken(harness: &str) -> bool {
 }
 
 async fn user_probe(harness: &str) -> Option<(PathBuf, super::detect::BinProbe)> {
-    let candidates = match harness {
-        "claude-code" => super::claude::claude_candidates(),
-        "codex" => super::codex::codex_candidates(),
-        "cursor" => super::cursor::cursor_candidates(),
-        "antigravity" => super::antigravity::agy_candidates(),
-        other => crate::acp::runtime::user_executable_path(other)
+    let candidates = match crate::builtin(harness) {
+        Some(agent) => agent.candidates(),
+        None => crate::acp::user_executable_path(harness)
             .into_iter()
             .collect(),
     };
@@ -326,7 +323,7 @@ pub async fn install(
     harness: &str,
     release: &Release,
     progress: &mut (dyn FnMut(u64, Option<u64>) + Send),
-    opencode_host: Option<&crate::opencode::host::AgentHost>,
+    opencode_host: Option<&crate::opencode::AgentHost>,
 ) -> Result<PathBuf> {
     let harness = key(harness);
     let harness = harness.as_str();
@@ -627,7 +624,7 @@ fn unpack(harness: &str, format: &Format, archive: &Path, into: &Path) -> Result
 
 pub async fn verify(harness: &str, bin: &Path, version: &semver::Version) -> Result<()> {
     let reported = if harness == "opencode" {
-        crate::opencode::host::resolve_binary_at(bin.to_path_buf())
+        crate::opencode::resolve_binary_at(bin.to_path_buf())
             .await?
             .version
     } else {

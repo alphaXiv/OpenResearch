@@ -5,8 +5,8 @@ use system::error::anyhow;
 use super::{CreatedId, Cx, EntryPath, OpenCodeError};
 
 pub async fn require_opencode(
-) -> std::result::Result<crate::opencode::host::ResolvedBinary, OpenCodeError> {
-    Ok(crate::opencode::host::resolve_binary().await?)
+) -> std::result::Result<crate::opencode::ResolvedBinary, OpenCodeError> {
+    Ok(crate::opencode::resolve_binary().await?)
 }
 
 pub struct ListOpenCodeProviders;
@@ -48,7 +48,7 @@ impl Command for AddOpenCodeProvider {
         (): (),
         req: crate::local_models::AddProvider,
     ) -> std::result::Result<CreatedId, OpenCodeError> {
-        let binary = crate::opencode::host::resolve_binary().await.ok();
+        let binary = crate::opencode::resolve_binary().await.ok();
         let id = crate::opencode::signin::add_provider(binary.as_ref(), req)
             .await
             .map_err(|e| bad_request(e.to_string()))?;

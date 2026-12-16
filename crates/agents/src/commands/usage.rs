@@ -48,7 +48,7 @@ impl Command for ResetUsage {
         };
         let home = reader.home()?;
         let consumed = crate::codex::consume_reset(
-            crate::codex::host::host(),
+            crate::codex::host(),
             profile,
             &reader.bin,
             home.as_deref(),

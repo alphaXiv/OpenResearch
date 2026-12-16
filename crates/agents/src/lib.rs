@@ -236,12 +236,10 @@ pub fn permission_id_for_mode(harness_id: &str, mode: PermissionMode) -> Option<
 }
 
 pub fn registry() -> Vec<Box<dyn api::Agent>> {
-    registry_with_acp(crate::acp::runtime::registered_definitions())
+    registry_with_acp(crate::acp::registered_definitions())
 }
 
-fn registry_with_acp(
-    definitions: Vec<crate::acp::runtime::Definition>,
-) -> Vec<Box<dyn api::Agent>> {
+fn registry_with_acp(definitions: Vec<crate::acp::Definition>) -> Vec<Box<dyn api::Agent>> {
     let mut harnesses: Vec<Box<dyn api::Agent>> = vec![
         Box::new(claude::ClaudeCode),
         Box::new(codex::Codex),
@@ -317,7 +315,7 @@ impl OneShots {
         let mut running = self.running.subscribe();
         let _ = tokio::time::timeout(Self::GRACE, running.wait_for(|running| *running == 0)).await;
         self.ended.send_replace(true);
-        crate::acp::runtime::stop_one_shots().await;
+        crate::acp::stop_one_shots().await;
     }
 }
 
@@ -345,10 +343,7 @@ pub fn get(id: &str) -> Option<Box<dyn api::Agent>> {
     registry().into_iter().find(|agent| agent.spec().id == id)
 }
 
-pub fn resolve(
-    id: &str,
-    launch: Option<crate::acp::runtime::Definition>,
-) -> Option<Box<dyn api::Agent>> {
+pub fn resolve(id: &str, launch: Option<crate::acp::Definition>) -> Option<Box<dyn api::Agent>> {
     match launch {
         Some(launch) => {
             (launch.id == id).then(|| Box::new(acp::Acp::new(launch)) as Box<dyn api::Agent>)
@@ -417,7 +412,7 @@ pub async fn detect_harnesses() -> Vec<HarnessInfo> {
 }
 
 fn catalog_harnesses() -> impl Iterator<Item = Box<dyn api::Agent>> {
-    registry_with_acp(crate::acp::runtime::catalog_definitions()).into_iter()
+    registry_with_acp(crate::acp::catalog_definitions()).into_iter()
 }
 
 pub fn catalog_harness_ids() -> Vec<String> {

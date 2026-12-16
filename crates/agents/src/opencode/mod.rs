@@ -1,5 +1,5 @@
 mod account;
-pub mod process;
+mod process;
 mod spec;
 mod turn;
 
@@ -19,8 +19,10 @@ use crate::kit::{
     TurnResult,
 };
 pub use account::signin;
-pub use process as host;
-use process::host;
+pub use process::{
+    free_port, host, prepare_database, resolve_binary, resolve_binary_at, user_binary, AgentHost,
+    AgentStatus, ResolvedBinary,
+};
 use spec::SPEC;
 pub use spec::{delete_found_provider, FoundProviderGone};
 use system::error::Result;

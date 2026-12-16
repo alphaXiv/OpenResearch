@@ -22,18 +22,15 @@ pub(crate) mod turn;
 
 use process::host::host;
 use process::{advertised_models, current_model};
-pub use spec::approval_options;
-use spec::{Definition, SESSION_SKILLS_DIR};
+use spec::SESSION_SKILLS_DIR;
+pub use spec::{approval_options, Definition};
 use turn::{configure, run_turn, Turn};
 
-pub mod runtime {
-    pub use crate::acp::process::{stop_one_shots, test_connection, TestResult};
-    pub use crate::acp::spec::{
-        catalog_definitions, definitions, executable_path, presets, registered_definitions, remove,
-        same_launch, save, telemetry_id, user_executable_path, Definition, Preset,
-    };
-}
-
+pub use process::{stop_one_shots, test_connection, TestResult};
+pub use spec::{
+    catalog_definitions, definitions, executable_path, presets, registered_definitions, remove,
+    same_launch, save, telemetry_id, user_executable_path, Preset,
+};
 pub struct Acp {
     launch: Definition,
     spec: AgentSpec,

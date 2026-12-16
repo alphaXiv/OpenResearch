@@ -19,8 +19,7 @@ use crate::kit::{
 };
 use crate::native_store::{self, NativeStore};
 use process::cursor_one_shot;
-use spec::SPEC;
-pub use spec::{cursor_candidates, find_cursor};
+use spec::{find_cursor, SPEC};
 use std::sync::Arc;
 use system::error::{anyhow, Result};
 use turn::run_turn;
@@ -31,6 +30,10 @@ pub struct Cursor;
 impl Agent for Cursor {
     fn spec(&self) -> &AgentSpec {
         &SPEC
+    }
+
+    fn candidates(&self) -> Vec<PathBuf> {
+        spec::cursor_candidates()
     }
 
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {

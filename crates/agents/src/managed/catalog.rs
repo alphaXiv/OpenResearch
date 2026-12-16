@@ -1,7 +1,7 @@
 use super::*;
 
 pub fn key(harness: &str) -> String {
-    crate::acp::runtime::presets()
+    crate::acp::presets()
         .into_iter()
         .find(|preset| preset.launch.id == harness)
         .map(|preset| preset.launch.executable)

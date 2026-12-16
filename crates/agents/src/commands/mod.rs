@@ -17,8 +17,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use system::error::{anyhow, Result};
 
-use crate::opencode::host::AgentHost;
 use crate::opencode::signin::SignIns;
+use crate::opencode::AgentHost;
 
 #[async_trait]
 pub trait App: Send + Sync {
@@ -338,7 +338,7 @@ impl Command for RemoveHarnessInstall {
 #[derive(Serialize, schemars::JsonSchema)]
 pub struct AgentStatusReply {
     running: bool,
-    agents: Vec<crate::opencode::host::AgentStatus>,
+    agents: Vec<crate::opencode::AgentStatus>,
 }
 
 pub struct AgentStatus;

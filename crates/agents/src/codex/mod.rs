@@ -19,10 +19,9 @@ use crate::kit::{
 use crate::native_store::{self, NativeStore};
 pub use account::{codex_luna, consume_reset, AccountError, ResetOutcome};
 use account::{detect, plugin_skills_dirs};
-use process::host::host;
+pub use process::host::host;
 use process::{codex_exec_one_shot, codex_one_shot};
-pub use process::{host, reroute_key, running_turn_model};
-pub(crate) use spec::codex_candidates;
+pub use process::{reroute_key, running_turn_model};
 pub use spec::find_codex;
 use spec::SPEC;
 use system::error::{anyhow, Result};
@@ -34,6 +33,10 @@ pub struct Codex;
 impl Agent for Codex {
     fn spec(&self) -> &AgentSpec {
         &SPEC
+    }
+
+    fn candidates(&self) -> Vec<PathBuf> {
+        spec::codex_candidates()
     }
 
     async fn read_plan(

@@ -989,6 +989,10 @@ pub trait Agent: Send + Sync {
         Vec::new()
     }
 
+    fn candidates(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
     async fn read_plan(
         &self,
         _account: &crate::usage::Reader,

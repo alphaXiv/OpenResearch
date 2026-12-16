@@ -231,11 +231,11 @@ async fn run(
         };
         let lease = if request.harness == "opencode" && matches!(request.action, Action::Login) {
             let prepared = async {
-                let binary = agents::opencode::host::resolve_binary().await?;
+                let binary = agents::opencode::resolve_binary().await?;
                 let db = agents::native_store::prepare_opencode(
                     agents::native_store::NativeStore::Isolated,
                 )?;
-                agents::opencode::host::prepare_database(&binary, &db)
+                agents::opencode::prepare_database(&binary, &db)
                     .await
                     .map(Some)
             }
@@ -474,7 +474,7 @@ async fn managed_setup(
     attempt: &SetupAttempt,
     size: &mut PtySize,
     follow_up: &mut FollowUp,
-    opencode_host: &agents::opencode::host::AgentHost,
+    opencode_host: &agents::opencode::AgentHost,
 ) -> Result<Option<CommandFailure>, String> {
     let _setup = wait_for_installations(socket, attempt).await?;
     let harness = request.harness.as_str();
@@ -554,7 +554,7 @@ async fn install_with_progress(
     socket: &mut WebSocket,
     harness: &str,
     release: &managed::Release,
-    opencode_host: Option<&agents::opencode::host::AgentHost>,
+    opencode_host: Option<&agents::opencode::AgentHost>,
 ) -> Option<system::error::Result<std::path::PathBuf>> {
     let name = agents::get(harness).map_or_else(
         || harness.to_string(),
@@ -685,7 +685,7 @@ const UPDATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10 * 
 
 pub(super) async fn keep_current(
     harness: &'static str,
-    opencode_host: &agents::opencode::host::AgentHost,
+    opencode_host: &agents::opencode::AgentHost,
 ) -> system::error::Result<bool> {
     let _setup = managed::lock_installations()?;
     if !matches!(harness, "claude-code" | "codex" | "opencode")

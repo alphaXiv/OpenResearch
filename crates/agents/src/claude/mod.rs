@@ -20,19 +20,10 @@ use crate::kit::{
 };
 use crate::native_store::{self, NativeStore};
 use crate::options::PermissionMode;
-pub use account::{claude_default_model, login_eligible, overlay_auth};
-pub use process::auth::{
-    auth_barrier_sequence, auth_recovery_note, current_auth_state, login_eligible_state,
-    parse_auth_status,
-};
-pub use process::host::{host, AuthSnapshot};
-pub(crate) use spec::claude_candidates;
+pub use account::overlay_auth;
+pub use process::host::host;
 use spec::SPEC;
-pub use spec::{
-    check_full_access, claude_permission_mode, full_access, uses_permission_bridge,
-    write_mcp_config, FullAccess, RootBypassUnconfirmed,
-};
-pub use spec::{find_claude, profile_args, CLAUDE_ENTRYPOINT};
+pub use spec::{check_full_access, find_claude, full_access, profile_args, FullAccess};
 use system::error::Result;
 pub use turn::cards::question_prompt;
 
@@ -42,6 +33,10 @@ pub struct ClaudeCode;
 impl Agent for ClaudeCode {
     fn spec(&self) -> &AgentSpec {
         &SPEC
+    }
+
+    fn candidates(&self) -> Vec<PathBuf> {
+        spec::claude_candidates()
     }
 
     async fn read_plan(

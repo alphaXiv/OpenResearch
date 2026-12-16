@@ -103,7 +103,7 @@ impl Command for SetupCommands {
                 SetupCommand::managed(host.to_string(), login, update),
             );
         }
-        for preset in crate::acp::runtime::presets() {
+        for preset in crate::acp::presets() {
             let id = preset.launch.id;
             if let Some(host) = managed::source(&id).filter(|_| managed::supported(&id)) {
                 insert(id, SetupCommand::managed(host.to_string(), "", ""));
