@@ -1,6 +1,7 @@
 import { OpenResearchAccountError } from "../api";
 import type { CurrentUser } from "../api.gen";
 import { m } from "../paraglide/messages.js";
+import { useOwnName } from "./swarm/YouMark";
 
 export function accountErrorMessage(error: Error | null): string | null {
   if (!error) return null;
@@ -11,8 +12,8 @@ export function accountErrorMessage(error: Error | null): string | null {
 }
 
 export function OpenResearchAccount({ user }: { user: CurrentUser | null }) {
+  const name = useOwnName();
   if (!user) return <span>{m.settings_openresearch_account_unavailable()}</span>;
 
-  const name = [user.firstName, user.lastName].filter(Boolean).join(" ");
   return <span dir="auto" className="min-w-0"><span className="block font-medium">{name}</span><span className="block overflow-x-auto whitespace-nowrap text-subtext">{user.email}</span></span>;
 }
