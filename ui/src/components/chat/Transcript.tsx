@@ -2,13 +2,13 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, 
 import { useWorkspace } from "../../workspace";
 import { chatSearchRanges } from "../../chatSearch";
 import { DelegateCard } from "../DelegateCard";
-import type { DelegateStatus } from "../../delegates";
+import type { DelegateRow } from "../../delegates";
 import { useVirtualizer, defaultRangeExtractor, elementScroll, measureElement as measureVirtualElement, type Range as VirtualRange } from "@tanstack/react-virtual";
 import { LOCAL_PREFIX } from "../../queries/chatState";
 import { m } from "../../paraglide/messages.js";
 import { autoDir } from "../../i18n";
 import { useLocale } from "../../locale";
-import { fmtNumber, type ChatMessage, type ChatPart, type ChatSession, type SkillInfo } from "../../api";
+import { fmtNumber, type ChatMessage, type ChatPart, type SkillInfo } from "../../api";
 import type { RespondReq } from "../../api.gen";
 import { forkPositions } from "../../transcriptTree";
 import {
@@ -26,8 +26,6 @@ import type { TabOpenIntent } from "../../tabPreview";
 import { DisclosureState } from "./Disclosure";
 import { findPartById, type OpenSubagent, type FailureActions } from "./ToolRows";
 import { messageHasVisibleContent, Message, startsTurn } from "./Message";
-
-export type DelegateRow = { session: ChatSession; status: DelegateStatus };
 
 interface AnnouncedToolState {
   status: string;
@@ -274,14 +272,30 @@ export const Transcript = memo(({
     [messages, activePermissionId, checkinFrom],
   );
   const delegatesByRow = useMemo(() => {
-    const rows = new Map<number, DelegateRow[]>();
+    const rows = new Map<number, { atEnd: DelegateRow[]; inline: Map<string, DelegateRow[]> }>();
+    const rowOf = (index: number) => {
+      const row = rows.get(index) ?? { atEnd: [], inline: new Map<string, DelegateRow[]>() };
+      rows.set(index, row);
+      return row;
+    };
     for (const delegate of delegates) {
-      const { session } = delegate;
+      const { session, status } = delegate;
+      const settled = status === "finished" || status === "failed" || status === "stopped";
+      const launchedBy = (part: ChatPart) => part.type === "tool" && Boolean(part.state?.output?.includes(session.id))
+        && Boolean(toolActivity(part).spawnedSessionIds?.includes(session.id));
+      const launchRow = settled ? visibleMessages.findIndex((group) => group.some((message) => message.parts.some(launchedBy))) : -1;
+      const launch = visibleMessages[launchRow]?.flatMap((message) => message.parts).find(launchedBy);
+      if (launch) {
+        const { inline } = rowOf(launchRow);
+        inline.set(launch.id, [...(inline.get(launch.id) ?? []), delegate]);
+        continue;
+      }
+
       let index = -1;
       visibleMessages.forEach((group, row) => {
         if (group[0].createdAt <= session.createdAt) index = row;
       });
-      if (index >= 0) rows.set(index, [...(rows.get(index) ?? []), delegate]);
+      if (index >= 0) rowOf(index).atEnd.push(delegate);
     }
     return rows;
   }, [visibleMessages, delegates]);
@@ -545,6 +559,7 @@ export const Transcript = memo(({
 
         const recoveryDisabled = busy || recoveringTurnId !== null;
         const latest = item.index === latestTurnRow;
+        const rowDelegates = onOpenDelegate ? delegatesByRow.get(item.index) : undefined;
         return (
           <div
             key={rowId}
@@ -604,6 +619,8 @@ export const Transcript = memo(({
             onRespond={onRespond}
             onOpenPlan={onOpenPlan}
             onOpenSubagent={onOpenSubagent}
+            delegatesAt={rowDelegates?.inline}
+            onOpenDelegate={onOpenDelegate}
             busy={recoveryDisabled}
             recoveringTurnId={recoveringTurnId}
             onRecover={latest ? onRecover : undefined}
@@ -612,13 +629,13 @@ export const Transcript = memo(({
             predictTextTail={busy && m === activeMessage && m.role === "assistant"}
           />
           </DisclosureState>
-          {onOpenDelegate && delegatesByRow.has(item.index) && (
+          {rowDelegates?.atEnd.length && onOpenDelegate ? (
             <div className="mt-3 flex flex-col gap-2">
-              {delegatesByRow.get(item.index)?.map(({ session, status }) => (
+              {rowDelegates.atEnd.map(({ session, status }) => (
                 <DelegateCard key={session.id} session={session} status={status} onOpen={onOpenDelegate} />
               ))}
             </div>
-          )}
+          ) : null}
           </div>
           </div>
         );

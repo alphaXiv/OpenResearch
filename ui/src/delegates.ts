@@ -2,6 +2,8 @@ import type { ChatSession } from "./api";
 
 export type DelegateStatus = "running" | "asking" | "approval" | "finished" | "failed" | "stopped";
 
+export type DelegateRow = { session: ChatSession; status: DelegateStatus };
+
 export function delegateStatus(session: ChatSession, sessions: ChatSession[]): DelegateStatus {
   if (session.delegate?.asking === "question" || session.delegate?.asking === "env") return "asking";
   if (session.delegate?.asking) return "approval";
