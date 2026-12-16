@@ -341,6 +341,7 @@
   "chat_notify_parent": "పూర్తయినప్పుడు పేరెంట్ ఏజెంట్‌కు తెలియజేయండి",
   "agent_message_other_chat": "మరో చాట్",
   "agent_message_from": "{sender} నుండి:",
+  "agent_message_from_subagents": "సబ్-ఏజెంట్‌ల నుండి ({count}):",
   "agent_message_openresearch": "OpenResearch",
   "run_done_in": "{duration}లో పూర్తయింది",
   "run_failed_after": "{duration} తర్వాత విఫలమైంది",
