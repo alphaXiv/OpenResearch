@@ -184,6 +184,19 @@ impl ChatHost {
         #[cfg(unix)]
         spawn.process_group(0);
         agents::prepare_env(&mut spawn);
+        let mut saved_env: std::collections::BTreeMap<String, String> =
+            system::synced_env::list_synced_env().into_iter().collect();
+        let store = Store::open()?;
+        if let Some(session) = store.get_chat_session(session_id)? {
+            for var in store.project_env(&session.project_id)? {
+                saved_env.insert(var.key, var.value);
+            }
+        }
+        for (key, value) in saved_env {
+            if system::shell_env::var(&key).is_none() {
+                spawn.env(key, value);
+            }
+        }
         if let Some(path) = system::bash::path_with_toolchain(
             agents::child_path().or_else(system::shell_env::search_path),
         ) {

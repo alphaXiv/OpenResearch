@@ -322,7 +322,7 @@ export interface ComposerStash {
   attachments: ComposerAttachment[];
   annotations: ComposerAnnotation[];
   unconfirmedSend: string | null;
-  pendingClientTurn: { signature: string; id: string; mode: "steer" | null; options: TurnOptions; invalidated?: boolean } | null;
+  pendingClientTurn: { signature: string; id: string; mode: "steer" | "queue" | null; options: TurnOptions; invalidated?: boolean } | null;
 }
 
 export const EMPTY_COMPOSER_STASH: ComposerStash = {

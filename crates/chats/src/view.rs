@@ -47,6 +47,8 @@ impl schemars::JsonSchema for QueuedItem {
                 "id": { "type": "string" },
                 "text": { "type": "string" },
                 "orx": orx,
+                "images": { "type": "array", "items": { "type": "string" } },
+                "annotations": { "type": "array", "items": { "type": "string" } },
                 "target": {
                     "type": ["object", "null"],
                     "properties": {

@@ -657,7 +657,7 @@ impl Store {
             chat_turns::table
                 .find(id)
                 .filter(chat_turns::recovered_by_turn_id.is_null())
-                .filter(chat_turns::state.eq("failed")),
+                .filter(chat_turns::state.eq_any(["failed", "interrupted"])),
         )
         .set((
             chat_turns::recovered_by_turn_id.eq(recovered_by),

@@ -45,6 +45,7 @@ import {
   mutPatchChatSession,
   mutRecoverChatTurn,
   mutRespondChat,
+  mutResumeChat,
   mutRetryQueuedMessage,
   mutRunShellCommand,
   mutSelectChatBranch,
@@ -94,6 +95,7 @@ import {
   MoreHorizontal,
   Paperclip,
   Pencil,
+  Play,
   Search,
   Square,
   SquareTerminal,
@@ -156,6 +158,7 @@ import { pluralMessage } from "./ResearchCards";
 import { ChatLitSources, useChatLitSources } from "./LitSourcesPicker";
 import type { LitSource } from "./LitSourceLogo";
 import { ChatImageScope } from "./Md";
+import { SteerUserBubble } from "./chat/MessageAttachments";
 import { ChatLinksContext, type ChatLinks } from "./ChatLinks";
 import { CITED_ID } from "../agentMessages";
 import { PlanStrip } from "./PlanStrip";
@@ -217,7 +220,7 @@ import {
 import { isSignInFailure, findPartById, type FailureInput, type FailureActions } from "./chat/ToolRows";
 import { USER_MESSAGE_BUBBLE_CLASS_NAME } from "./chat/AssistantTurn";
 import { latestTurnIndex, shellExchangePart } from "./chat/Message";
-import { firstPendingPermission, Transcript, type FocusedMessage } from "./chat/Transcript";
+import { Transcript, type FocusedMessage } from "./chat/Transcript";
 import {
   TitleReveal,
   EMPTY_HARNESSES,
@@ -941,6 +944,9 @@ export function ChatPanel({
 
   const serverBusy = activeId ? state.busySessions.has(activeId) : false;
   const busy = serverBusy || messages.some((m) => m.id.startsWith(LOCAL_UPLOAD_PREFIX));
+  const paused = !busy && Boolean(openSession?.paused);
+  const [resumingSessionId, setResumingSessionId] = useState<string | null>(null);
+  const resuming = resumingSessionId !== null && resumingSessionId === activeId;
   const usage = useQuery(getUsageQuery()).data;
   const limitTimerStopped = openSession?.limitTimerStopped ?? false;
   const limitTurn = messages[latestTurnIndex(messages)]?.parts
@@ -1549,9 +1555,10 @@ export function ChatPanel({
     }
   }, [queued]);
   const historyLoading = !!activeId && historyQuery.isPending;
-  const awaitingInput = busy && messages.some((message) => message.parts.some(
-    (part) => part.type === "prompt" && part.prompt && !part.prompt.resolved && part.prompt.nativeId,
-  ));
+  const pendingNativePrompts = busy ? messages.flatMap((message) => message.parts.flatMap((part) =>
+    part.type === "prompt" && part.prompt && !part.prompt.resolved && part.prompt.nativeId ? [part.prompt] : [],
+  )) : [];
+  const awaitingInput = pendingNativePrompts.length > 0;
   const pendingQuestions = useMemo(() => messages.flatMap((message) => message.parts.filter((part) =>
     part.type === "prompt" && part.prompt?.kind === "question" && !part.prompt.resolved && (!part.prompt.nativeId || busy),
   )), [messages, busy]);
@@ -1639,18 +1646,12 @@ export function ChatPanel({
     if (!stillBusy || replaced) setRevising(null);
   }, [revising, pendingPlan, state.busySessions, activeId]);
 
-  const pendingPermission = useMemo(() => firstPendingPermission(messages), [messages]);
   const canSteerTurn =
     busy &&
     !!activeHarness?.supportsSteering &&
     !!activeHarness.agentReady &&
     !pendingPlan &&
-    !awaitingInput &&
-    !pendingPermission;
-  const steering =
-    canSteerTurn &&
-    cited.attachments.length === 0 &&
-    annotations.length === 0;
+    pendingNativePrompts.every((prompt) => prompt.kind === "permission");
 
   const openPlan = useMemo(
     () =>
@@ -1708,6 +1709,10 @@ export function ChatPanel({
   else if (launch?.sessionId && !launch.reached && activeId === launch.sessionId) setLaunch({ ...launch, reached: true });
   const launching = launch && !launch.left && launchHere ? launch : null;
   const launchingMessage = launching?.message;
+  const saveProject = savesProject && activeSession && currentProject && !launching
+    ? { project: currentProject, session: activeSession }
+    : null;
+  const bottomThreshold = saveProject ? 14 : 60;
   const launchMessages = useMemo(() => launchingMessage ? [launchingMessage] : null, [launchingMessage]);
   const firstTurnStarting = launching !== null || (busy && allMessages.length === 1);
   const statusLine = firstTurnStarting ? (activeSession?.sideParentSessionId || sideParentSessionId ? m.chat_starting() : m.chat_setting_up_worktree())
@@ -1782,7 +1787,8 @@ export function ChatPanel({
     projectId === DEMO_PROJECT_ID && draft === DEMO_RUN_EXPERIMENT_PROMPT && !demoHintDismissed;
   const updateTranscriptBottom = useCallback((el: HTMLDivElement) => {
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const atBottom = distance < 60;
+    const atBottom = distance < bottomThreshold;
+    const nearBottom = distance < 60;
     const programmatic = programmaticScroll.current !== null && Math.abs(el.scrollTop - programmaticScroll.current) <= 1;
     const movedUp = el.scrollTop < lastTranscriptTop.current;
     // Chromium can reset the offset while the pane resizes; that is no user scroll, and the resize re-pins.
@@ -1791,9 +1797,9 @@ export function ChatPanel({
     programmaticScroll.current = null;
     lastTranscriptTop.current = el.scrollTop;
     lastTranscriptSize.current = size;
-    if (!programmatic && !resized) stickToBottom.current = distance <= 1 || (atBottom && !movedUp);
+    if (!programmatic && !resized) stickToBottom.current = distance <= 1 || (nearBottom && !movedUp);
     setTranscriptAtBottom(atBottom);
-  }, []);
+  }, [bottomThreshold]);
   const pinTranscriptToBottom = useCallback(() => {
     stickToBottom.current = true;
     setTranscriptAtBottom(true);
@@ -1806,14 +1812,16 @@ export function ChatPanel({
     const el = threadRef.current;
     const inner = threadInnerRef.current;
     if (!el || !inner) return;
-    const observer = new ResizeObserver(() => {
+    const sync = () => {
       if (stickToBottom.current) scrollToEndRef.current?.();
-      else setTranscriptAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 60);
-    });
+      else setTranscriptAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < bottomThreshold);
+    };
+    sync();
+    const observer = new ResizeObserver(sync);
     observer.observe(el);
     observer.observe(inner);
     return () => observer.disconnect();
-  }, [threadMounted]);
+  }, [threadMounted, bottomThreshold]);
 
   const scrollToTranscriptBottom = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
     event.currentTarget.blur();
@@ -2041,7 +2049,13 @@ export function ChatPanel({
     const clientTurnId = retry?.id ?? `ct_${crypto.randomUUID()}`;
     const takeover = openSession && effective && (effective.harness !== openSession.harness
       || (effective.profile ?? null) !== (openSession.profile ?? null)) ? effective : undefined;
-    const mode = retry ? retry.mode : busy && steering && !queue && !takeover && !planRequested && !goalRequested ? "steer" : null;
+    const mode = retry
+      ? retry.mode
+      : queue && (busy || paused) && !takeover
+        ? "queue"
+        : busy && canSteerTurn && !queue && !takeover && !planRequested && !goalRequested
+          ? "steer"
+          : null;
     const compactFirst = autoCompactOffered && !fullContext && !retry && !takeover;
     const turnOpts = retry?.options ?? (effective ? {
       agent: takeover,
@@ -2116,7 +2130,7 @@ export function ChatPanel({
         );
       });
     };
-    if (busy || turnOpts.agent || compactFirst) {
+    if (busy || (paused && mode === "queue") || turnOpts.agent || compactFirst) {
       if (!activeId || !activeHarness?.agentReady || confirmedEmpty) {
         clearFailedPlanCommand();
         return;
@@ -2265,7 +2279,7 @@ export function ChatPanel({
       }
       if (!isCurrentScope(sessionsOptions.queryKey) || deletedSessionIds.has(sid)
         || (sideParentSessionId && deletedSessionIds.has(sideParentSessionId))) return;
-      if (!usageLimit && !queued.length && !(retry && mode === "steer")) {
+      if (!usageLimit && (!queued.length || paused) && mode !== "queue" && !(retry && mode === "steer")) {
         if (activeId !== null && inSourceScope()) riseIntoPlace(threadRef, threadInnerRef, sentTail(), 500);
         dispatch({
           type: "optimisticUser",
@@ -2471,6 +2485,28 @@ export function ChatPanel({
     mutInterruptChat.runWithOptions(workspace, activeId, {
       onError: (error) => setSettingsError(m.chat_stop_failed({ error: ltr(error instanceof Error ? error.message : String(error)) })),
     });
+  }
+
+  async function resume() {
+    if (!activeId || resuming) return;
+    const sessionId = activeId;
+    setSettingsError(null);
+    setResumingSessionId(sessionId);
+    try {
+      const turnOpts = composerSelection && !pendingAgent ? {
+        model: composerSelection.model,
+        serviceTier: composerSelection.serviceTier,
+        permissionMode: composerSelection.permissionMode,
+        planMode: planActivation === "command" ? (planModeOverride ?? openSession?.planMode) : undefined,
+        reasoningLevel: composerSelection.reasoningLevel,
+      } : {};
+      const response = await mutResumeChat.runAsHeadlessPromise(workspace, sessionId, turnOpts, {});
+      if (response.turn?.existing) await reseedSession(sessionId);
+    } catch (error) {
+      setSettingsError(m.chat_resume_failed({ error: ltr(error instanceof Error ? error.message : String(error)) }));
+    } finally {
+      setResumingSessionId((current) => current === sessionId ? null : current);
+    }
   }
 
   const recoverFailedTurn = useCallback(
@@ -2849,11 +2885,11 @@ export function ChatPanel({
     });
   }
 
-  function steerQueued(itemId: string) {
+  function sendQueuedNow(itemId: string) {
     if (!activeId) return;
     setSettingsError(null);
-    mutSteerQueuedMessage.runWithOptions(workspace, activeId, itemId, {
-      onError: (error) => setSettingsError(m.chat_steer_queued_failed({ error: ltr(error instanceof Error ? error.message : String(error)) })),
+    mutSteerQueuedMessage.runWithOptions(workspace, activeId, itemId, busy, {
+      onError: (error) => setSettingsError(m.chat_send_queued_failed({ error: ltr(error instanceof Error ? error.message : String(error)) })),
     });
   }
 
@@ -3210,7 +3246,7 @@ export function ChatPanel({
           >
             {/* Clips the rows' bleed, and the launch rise at the composer, since a transform still extends the scroll range. */}
             <div className="min-h-full overflow-hidden supports-[overflow:clip]:overflow-clip">
-            <div className="chat-thread-inner max-w-readable my-0 mx-auto pt-4 px-4 pb-8 flex flex-col gap-4" ref={threadInnerRef}>
+            <div className={`chat-thread-inner max-w-readable my-0 mx-auto pt-4 px-4 ${saveProject ? "pb-14" : "pb-8"} flex flex-col gap-4`} ref={threadInnerRef}>
               <ChatImageScope projectId={projectId} sessionId={activeId}>
                 <ChatLinksContext value={chatLinks}>
                 <Transcript
@@ -3272,9 +3308,14 @@ export function ChatPanel({
                       />
                     </ChatLinksContext>
                   ) : (
-                    <div key={item.id} dir="auto" role="note" aria-label={m.chat_panel_you_mid_task()} className={`ms-auto w-fit max-w-[88%] ${USER_MESSAGE_BUBBLE_CLASS_NAME}`}>
-                      {item.text}
-                    </div>
+                    <SteerUserBubble
+                      key={item.id}
+                      text={item.text}
+                      images={item.images}
+                      annotations={item.annotations?.map((text, idx) => ({ id: `${item.id}-ann-${idx}`, text }))}
+                      className="ms-auto w-fit max-w-[88%]"
+                      bubbleClassName={USER_MESSAGE_BUBBLE_CLASS_NAME}
+                    />
                   ))}
                   {unreadSteers.length > 0 || !sentBehindCompaction ? (
                     <span role="status" className="tool-running-shimmer -mt-3 ms-auto px-1 text-xs">{m.chat_steering()}</span>
@@ -3320,7 +3361,7 @@ export function ChatPanel({
           scroll away. Actions mirror the (now compact) inline card's wire. */}
         <div inert={contentLoading || Boolean(contentError) || historyLoading} className={`composer flex flex-col px-3 pb-3 ${questions.part ? "min-h-0" : "shrink-0"} relative z-4 bg-background w-full max-w-readable my-0 mx-auto`}>
           {threadMounted && (
-            <Tooltip interactive content={m.chat_scroll_to_bottom()} className={`absolute bottom-full left-1/2 z-5 mb-6 -translate-x-1/2 transition-opacity duration-150 ease-standard ${transcriptAtBottom ? "pointer-events-none opacity-0" : "opacity-100"}`}>
+            <Tooltip interactive content={m.chat_scroll_to_bottom()} className={`absolute bottom-full left-1/2 z-5 ${saveProject ? "mb-14" : "mb-6"} -translate-x-1/2 transition-opacity duration-150 ease-standard ${transcriptAtBottom ? "pointer-events-none opacity-0" : "opacity-100"}`}>
               <IconButton
                 className="h-9 w-9 rounded-full border border-border bg-background shadow-control"
                 aria-label={m.chat_scroll_to_bottom()}
@@ -3334,6 +3375,17 @@ export function ChatPanel({
                 )}
               </IconButton>
             </Tooltip>
+          )}
+          {saveProject && (
+            <div className="pointer-events-none absolute inset-x-3 bottom-full z-5 mb-2.5 flex items-center">
+              <div className="pointer-events-auto flex w-fit max-w-full items-center rounded-md shadow-control">
+                {saveProject.session.pendingProject ? <PendingProjectMove session={saveProject.session} /> : (
+                  <Button className="gap-2 font-normal" onClick={() => showCreateProject(workspace, saveProject.project, saveProject.session)}>
+                    <FolderPlus size={14} aria-hidden="true" />{m.create_project_save()}
+                  </Button>
+                )}
+              </div>
+            </div>
           )}
           {activeId && (
             <RunBanner
@@ -3390,7 +3442,10 @@ export function ChatPanel({
           )}
           {parked.length > 0 && (
             <div className="composer-queued flex flex-col gap-1 mb-2.5">
-              {parked.map((q, index) => (
+              {parked.map((q, index) => {
+                const canStartPaused = paused && !usageLimit && !limitTimerStopped && !(limitTurn && !usageLimit);
+                const canSendNow = q.dispatchState === "queued" && ((canSteerTurn && q.canSteer === true) || canStartPaused);
+                return (
                 <div
                   key={q.id}
                   className="queued-chip flex flex-wrap items-center gap-x-2 gap-y-1 py-1.5 px-2.5 text-sm text-subtext bg-background border border-border rounded-sm"
@@ -3402,7 +3457,7 @@ export function ChatPanel({
                   <span className="flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-text">
                     {q.text}
                   </span>
-                  {q.dispatchState !== "blocked" && (
+                  {q.dispatchState !== "blocked" && !canSendNow && (
                     <span className="shrink-0 text-sm text-muted">
                       {q.dispatchState === "retrying" ? queuedRetryLabel(q.nextRetryAt, queueClock)
                         : limitTimerStopped || (limitTurn && !usageLimit) ? m.chat_queued_waiting()
@@ -3434,14 +3489,14 @@ export function ChatPanel({
                     </>
                   ) : (
                     <>
-                      {canSteerTurn && q.dispatchState === "queued" && q.canSteer === true && (
+                      {canSendNow && (
                         <Button
                           type="button"
                           size="compact"
-                          onClick={() => steerQueued(q.id)}
-                          aria-label={m.a11y_steer_queued_message({ text: autoDir(q.text) })}
+                          onClick={() => sendQueuedNow(q.id)}
+                          aria-label={m.a11y_send_queued_now({ text: autoDir(q.text) })}
                         >
-                          {m.chat_queued_steer()}
+                          {m.chat_queued_send_now()}
                         </Button>
                       )}
                       <button
@@ -3455,7 +3510,8 @@ export function ChatPanel({
                     </>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
           {demoHintVisible && (
@@ -3555,15 +3611,6 @@ export function ChatPanel({
               />
             );
           })()}
-          {savesProject && activeSession && currentProject && !launching && (
-            <div className="relative mb-2 flex w-fit max-w-full items-center gap-1.5">
-              {activeSession.pendingProject ? <PendingProjectMove session={activeSession} /> : (
-                <Button className="gap-2 font-normal" onClick={() => showCreateProject(workspace, currentProject, activeSession)}>
-                  <FolderPlus size={14} aria-hidden="true" />{m.create_project_save()}
-                </Button>
-              )}
-            </div>
-          )}
           <RemoteConnectionStrip />
           {limitName && (
             <LimitBanner
@@ -4031,6 +4078,18 @@ export function ChatPanel({
                         }}
                       >
                         <X size={16} />
+                      </IconButton>
+                    </Tooltip>
+                  ) : paused && !bashMode && !draft.trim() && attachments.length === 0 && annotations.length === 0 ? (
+                    <Tooltip interactive content={m.chat_panel_resume()}>
+                      <IconButton
+                        className="send-btn"
+                        variant="primary"
+                        aria-label={m.chat_panel_resume()}
+                        onClick={() => void resume()}
+                        disabled={switchingAgent || !canRun || resuming}
+                      >
+                        <Play size={16} className="ms-0.5 fill-current" />
                       </IconButton>
                     </Tooltip>
                   ) : (

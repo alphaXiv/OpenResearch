@@ -99,11 +99,10 @@ impl command::Command for SetEnvVar {
     type Cx = command::Cx;
 
     async fn handle(
-        cx: command::Cx,
+        _: command::Cx,
         (): (),
         req: SetEnvVarReq,
     ) -> std::result::Result<EnvSettings, ApiError> {
-        let state = cx.state;
         let key = req.key.trim().to_string();
         if let Some(error) = system::shell_env::env_key_error(&key) {
             return Err(bad_request(error));
@@ -116,7 +115,6 @@ impl command::Command for SetEnvVar {
             return Err(bad_request("give a value, a description, or both"));
         }
 
-        let rechecks = req.project_id.is_none() && value.is_some();
         let response =
             tokio::task::spawn_blocking(move || -> std::result::Result<EnvSettings, ApiError> {
                 let store = Store::open()?;
@@ -144,9 +142,6 @@ impl command::Command for SetEnvVar {
             })
             .await
             .map_err(|e| ApiError::from(anyhow!("env task failed: {e}")))??;
-        if rechecks {
-            recheck_opencode(&state).await;
-        }
         Ok(response)
     }
 }
@@ -169,17 +164,14 @@ impl command::Command for DeleteEnvVar {
     type Cx = command::Cx;
 
     async fn handle(
-        cx: command::Cx,
+        _: command::Cx,
         EnvVarKey { key }: EnvVarKey,
         scope: EnvQuery,
     ) -> std::result::Result<EnvSettings, ApiError> {
-        let state = cx.state;
         if !system::shell_env::valid_env_key(&key) {
             return Err(bad_request("invalid key"));
         }
 
-        let rechecks = scope.project_id.is_none();
-        let pruned_key = key.clone();
         let response =
             tokio::task::spawn_blocking(move || -> std::result::Result<EnvSettings, ApiError> {
                 let store = Store::open()?;
@@ -195,9 +187,109 @@ impl command::Command for DeleteEnvVar {
             })
             .await
             .map_err(|e| ApiError::from(anyhow!("env task failed: {e}")))??;
-        if rechecks {
-            prune_opencode_env(&state, &pruned_key).await;
-        }
         Ok(response)
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SavedEnvVar {
+    env_key: String,
+    project_id: Option<String>,
+}
+
+async fn saved_value(var: SavedEnvVar) -> std::result::Result<String, ApiError> {
+    let env_key = var.env_key.trim().to_string();
+    if let Some(error) = system::shell_env::env_key_error(&env_key) {
+        return Err(bad_request(error));
+    }
+    tokio::task::spawn_blocking(move || {
+        let value = match var.project_id.as_deref() {
+            Some(project) => {
+                let store = Store::open()?;
+                ::runs::resolve::resolve_project(&store, project)?;
+                store
+                    .project_env(project)?
+                    .into_iter()
+                    .find(|saved| saved.key == env_key)
+                    .map(|saved| saved.value)
+            }
+            None => crate::config::synced_env_var(&env_key),
+        };
+        value
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| bad_request(format!("{env_key} is not saved in Environment settings.")))
+    })
+    .await
+    .map_err(|e| ApiError::from(anyhow!("env task failed: {e}")))?
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AddProviderFromEnvReq {
+    provider: String,
+    #[serde(flatten)]
+    var: SavedEnvVar,
+    name: String,
+    icon: Option<serde_json::Value>,
+}
+
+pub(super) struct AddOpenCodeProviderFromEnv;
+
+impl command::Command for AddOpenCodeProviderFromEnv {
+    const NAME: &'static str = "opencode.providers.addFromEnv";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/opencode/providers/from-env";
+    type Path = ();
+    type Input = AddProviderFromEnvReq;
+    type Output = agents::commands::CreatedId;
+    type Error = agents::commands::OpenCodeError;
+    type Cx = command::Cx;
+
+    async fn handle(
+        cx: command::Cx,
+        (): (),
+        req: AddProviderFromEnvReq,
+    ) -> std::result::Result<agents::commands::CreatedId, agents::commands::OpenCodeError> {
+        let api_key = saved_value(req.var).await?;
+        agents::commands::opencode::AddOpenCodeProvider::handle(
+            cx.into(),
+            (),
+            agents::local_models::AddProvider {
+                provider: req.provider,
+                api_key,
+                name: req.name,
+                icon: req.icon,
+            },
+        )
+        .await
+    }
+}
+
+pub(super) struct SetAgentProfileKeyFromEnv;
+
+impl command::Command for SetAgentProfileKeyFromEnv {
+    const NAME: &'static str = "agentProfiles.setKeyFromEnv";
+    const METHOD: Option<Method> = Some(Method::PUT);
+    const PATH: &'static str = "/api/agent-profiles/{id}/key/from-env";
+    type Path = agents::commands::EntryPath;
+    type Input = SavedEnvVar;
+    type Output = OkReply;
+    type Error = ApiError;
+    type Cx = command::Cx;
+
+    async fn handle(
+        cx: command::Cx,
+        path: agents::commands::EntryPath,
+        var: SavedEnvVar,
+    ) -> std::result::Result<OkReply, ApiError> {
+        let api_key = saved_value(var).await?;
+        agents::commands::profiles::SetAgentProfileKey::handle(
+            cx.into(),
+            path,
+            agents::commands::profiles::SetAgentProfileKeyReq { api_key },
+        )
+        .await
     }
 }

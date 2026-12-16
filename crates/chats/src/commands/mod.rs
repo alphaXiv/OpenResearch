@@ -247,7 +247,7 @@ pub struct SidebarSession {
     last_turn: Option<LastTurn>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(with = "Option<ApiRun>")]
-    last_run: Option<Option<ApiRun>>,
+    last_run: Option<ApiRun>,
 }
 
 pub fn sidebar_session_json(
@@ -273,38 +273,10 @@ pub fn sidebar_session_json(
     })
 }
 
-pub fn sidebar_row_json(
-    store: &Store,
-    session: &StoredChatSession,
-    busy: bool,
-    background: Option<&Value>,
-    catalog: &Value,
-) -> Result<SidebarSession> {
-    let mut row = sidebar_session_json(store, session, busy, background, catalog)?;
-    row.last_run = Some(last_run_json(store, &session.id)?);
-    Ok(row)
-}
-
 pub fn sidebar_totals(store: &Store) -> Result<SidebarTotals> {
     Ok(SidebarTotals {
         active: store.count_sidebar_chat_sessions(Some(false))?,
         archived: store.count_sidebar_chat_sessions(Some(true))?,
-    })
-}
-
-pub fn last_run_json(store: &Store, session_id: &str) -> Result<Option<ApiRun>> {
-    let Some(run) = store.latest_chat_run(session_id)? else {
-        return Ok(None);
-    };
-    Ok(match ApiRun::new(store, &run) {
-        Ok(run) => Some(run),
-        Err(error) => {
-            eprintln!(
-                "orx up: could not show run {} on chat {session_id}'s card: {error:#}",
-                run.id
-            );
-            None
-        }
     })
 }
 
@@ -597,7 +569,7 @@ impl Command for ListChatSessions {
             let sessions: Vec<SidebarSession> = sessions
                 .iter()
                 .map(|session| {
-                    sidebar_row_json(
+                    sidebar_session_json(
                         &store,
                         session,
                         busy.contains(&session.id),
@@ -1942,6 +1914,7 @@ pub struct TakeOverChatReq {
 #[serde(rename_all = "lowercase")]
 pub enum SendMode {
     Steer,
+    Queue,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -2165,6 +2138,7 @@ pub async fn submit_chat_message(
             agent.model.as_deref(),
         )
         .map_err(bad_request)?;
+        state.chat.unpause(&id, None).await?;
         let result = state
             .chat
             .take_over(
@@ -2177,6 +2151,33 @@ pub async fn submit_chat_message(
                 req.client_turn_id,
                 None,
                 true,
+            )
+            .await
+            .map_err(conflict_or)?;
+        if result.existing {
+            state.chat.kick_queue(id.clone(), std::time::Duration::ZERO);
+        }
+        let capture = !result.existing;
+        (
+            Submitted::Turn {
+                ok: true,
+                turn: result,
+            },
+            capture,
+        )
+    } else if matches!(req.mode, Some(SendMode::Queue)) {
+        let result = state
+            .chat
+            .queue_message(
+                &id,
+                crate::QueueMessageRequest {
+                    text,
+                    overrides,
+                    attachments: req.attachments,
+                    annotations,
+                    client_turn_id: req.client_turn_id,
+                    orx: None,
+                },
             )
             .await
             .map_err(conflict_or)?;
@@ -2428,6 +2429,71 @@ impl Command for SelectChatBranch {
             .await
             .map_err(bad_request)?;
         Ok(OK)
+    }
+}
+
+#[derive(Deserialize, Default, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ResumeChatReq {
+    #[serde(default, deserialize_with = "present_nullable_string")]
+    #[schemars(with = "Option<String>")]
+    model: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present_nullable_string")]
+    #[schemars(with = "Option<String>")]
+    service_tier: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present_nullable_string")]
+    #[schemars(with = "Option<String>")]
+    permission_mode: Option<Option<String>>,
+    plan_mode: Option<bool>,
+    #[serde(default, deserialize_with = "present_nullable_string")]
+    #[schemars(with = "Option<String>")]
+    reasoning_level: Option<Option<String>>,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct Resumed {
+    ok: bool,
+    turn: Option<crate::SendMessageResult>,
+}
+
+pub struct ResumeChat;
+
+impl Command for ResumeChat {
+    const NAME: &'static str = "chats.resume";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/chat/sessions/{id}/resume";
+    type Path = SessionPath;
+    type Input = ResumeChatReq;
+    type Output = Resumed;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        cx: Cx,
+        SessionPath { id }: SessionPath,
+        req: ResumeChatReq,
+    ) -> std::result::Result<Resumed, ApiError> {
+        let state = cx;
+        state.app.reject_if_stopping()?;
+        state.app.reject_if_moving()?;
+        let result = state
+            .chat
+            .resume_chat(
+                &id,
+                crate::RecoveryOverrides {
+                    model: req.model,
+                    service_tier: req.service_tier,
+                    permission_mode: req.permission_mode,
+                    plan_mode: req.plan_mode,
+                    reasoning_level: req.reasoning_level,
+                },
+            )
+            .await
+            .map_err(|error| ApiError(StatusCode::CONFLICT, error.to_string()))?;
+        Ok(Resumed {
+            ok: true,
+            turn: result,
+        })
     }
 }
 
@@ -2727,6 +2793,10 @@ impl Command for SteerQueuedChat {
             crate::queue::SteerQueuedOutcome::Steered => Ok(QueueSteered {
                 ok: true,
                 steered: true,
+            }),
+            crate::queue::SteerQueuedOutcome::Started => Ok(QueueSteered {
+                ok: true,
+                steered: false,
             }),
             crate::queue::SteerQueuedOutcome::Conflict(reason) => {
                 Err(ApiError(StatusCode::CONFLICT, reason.into()))
