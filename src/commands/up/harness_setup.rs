@@ -60,7 +60,7 @@ fn provider_allowed(request: &SetupRequest) -> bool {
     request.provider.as_deref().is_none_or(|provider| {
         request.harness == "opencode"
             && matches!(request.action, Action::Login)
-            && agents::local_models::is_provider_id(provider)
+            && agents::opencode::local_models::is_provider_id(provider)
     })
 }
 
@@ -704,7 +704,7 @@ pub(super) async fn keep_current(
     }
     let mut swap = None;
     if harness == "opencode" {
-        match managed::OPENCODE_IN_USE.try_write() {
+        match agents::opencode::IN_USE.try_write() {
             Ok(guard) => swap = Some(guard),
             Err(_) => return Ok(false),
         }

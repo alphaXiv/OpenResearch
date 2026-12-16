@@ -14,7 +14,6 @@ use crate::roster::builtin;
 use crate::{acp, antigravity, claude, codex, cursor, opencode};
 
 mod catalog;
-pub use crate::opencode::IN_USE as OPENCODE_IN_USE;
 pub use catalog::{key, supported};
 
 fn catalog() -> impl Iterator<Item = &'static ManagedCopy> {
@@ -400,7 +399,7 @@ pub async fn install(
             .map_err(|error| anyhow!("Unpacking failed: {error}"))??;
         verify(harness, &executable(harness, &unpacked), &release.version).await?;
         let _activation = if harness == "opencode" {
-            let guard = OPENCODE_IN_USE.try_write().map_err(|_| {
+            let guard = opencode::IN_USE.try_write().map_err(|_| {
                 anyhow!("OpenCode is in use. Retry the update after its active chats finish.")
             })?;
             Some(guard)

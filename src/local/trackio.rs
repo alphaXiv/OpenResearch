@@ -77,7 +77,7 @@ fn base_url(raw: &str) -> Option<String> {
 }
 
 pub fn is_local_only(url: &str) -> bool {
-    agents::local_models::is_loopback_url(url)
+    agents::opencode::local_models::is_loopback_url(url)
         || reqwest::Url::parse(url).is_ok_and(|url| {
             url.host_str()
                 .and_then(|host| {

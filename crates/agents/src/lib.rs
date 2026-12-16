@@ -9,7 +9,6 @@ mod detect;
 pub mod hooks;
 mod kit;
 pub mod lifecycle;
-pub use opencode::local_models;
 pub mod managed;
 pub mod model_routes;
 pub mod native_chats;
