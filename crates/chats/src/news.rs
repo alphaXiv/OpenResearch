@@ -195,7 +195,7 @@ fn answer_text(
         text.push_str(&format!(
             " Its answer is {}:\n\n{}\n",
             message_ref(&ready.assistant_message_id),
-            inline(&answer)
+            inline(&answer, &ready.assistant_message_id)
         ));
     }
     let error = turn
@@ -234,7 +234,11 @@ fn answer_text(
         for id in &untold {
             let earlier = super::delegation::answer(store, id)?;
             if !earlier.is_empty() {
-                text.push_str(&format!("\n\n{}:\n\n{}", message_ref(id), inline(&earlier)));
+                text.push_str(&format!(
+                    "\n\n{}:\n\n{}",
+                    message_ref(id),
+                    inline(&earlier, id)
+                ));
             }
         }
         text.push('\n');
@@ -249,7 +253,7 @@ fn answer_text(
         text: if answer.is_empty() {
             error.unwrap_or_default()
         } else {
-            inline(&answer)
+            inline(&answer, &ready.assistant_message_id)
         },
         source: source(OrxKind::Answer, Some(id), Some(&ready.turn_state)),
     };
