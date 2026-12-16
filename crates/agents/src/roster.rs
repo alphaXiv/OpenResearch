@@ -482,25 +482,12 @@ fn remove_isolated_sessions(
     Ok(())
 }
 
-const ISOLATED_HOMES: [fn(&Path) -> Result<SessionFiles>; 3] = [
-    claude::isolated_session_files,
-    codex::isolated_session_files,
-    cursor::isolated_session_files,
-];
+type IsolatedHome = fn(&Path) -> Result<SessionFiles>;
 
-#[derive(Clone, Copy)]
-enum SweepTarget {
-    Claude,
-    Codex,
-    Cursor,
-    OpenCode,
-}
-
-const SWEEP_ORDER: [SweepTarget; 4] = [
-    SweepTarget::Claude,
-    SweepTarget::Codex,
-    SweepTarget::Cursor,
-    SweepTarget::OpenCode,
+const ISOLATED_HOMES: [(IsolatedHome, bool); 3] = [
+    (claude::isolated_session_files, false),
+    (codex::isolated_session_files, true),
+    (cursor::isolated_session_files, false),
 ];
 
 static NEXT_SWEEP_TARGET: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -521,36 +508,15 @@ pub fn sweep_isolated_sessions(
     };
     let first = NEXT_SWEEP_TARGET.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut failure = None;
-    for step in 0..SWEEP_ORDER.len() {
+    let targets = ISOLATED_HOMES.len() + 1;
+    for step in 0..targets {
         if std::time::Instant::now() >= deadline {
             return Ok(true);
         }
-        let swept = match SWEEP_ORDER[(first + step) % SWEEP_ORDER.len()] {
-            SweepTarget::Codex if !codex_readable => Ok(false),
-            SweepTarget::Claude => sweep_isolated_home(
-                agents,
-                claude::isolated_session_files,
-                &referenced,
-                settle,
-                deadline,
-            ),
-            SweepTarget::Codex => sweep_isolated_home(
-                agents,
-                codex::isolated_session_files,
-                &referenced,
-                settle,
-                deadline,
-            ),
-            SweepTarget::Cursor => sweep_isolated_home(
-                agents,
-                cursor::isolated_session_files,
-                &referenced,
-                settle,
-                deadline,
-            ),
-            SweepTarget::OpenCode => {
-                opencode::sweep_opencode(agents, &referenced, settle).map(|()| false)
-            }
+        let swept = match ISOLATED_HOMES.get((first + step) % targets) {
+            Some((_, spawns)) if *spawns && !codex_readable => Ok(false),
+            Some((home, _)) => sweep_isolated_home(agents, *home, &referenced, settle, deadline),
+            None => opencode::sweep_opencode(agents, &referenced, settle).map(|()| false),
         };
         match swept {
             Ok(true) => return Ok(true),
@@ -565,7 +531,7 @@ pub fn sweep_isolated_sessions(
 
 fn sweep_isolated_home(
     agents: &Path,
-    home: fn(&Path) -> Result<SessionFiles>,
+    home: IsolatedHome,
     referenced: &std::collections::HashSet<String>,
     settle: std::time::Duration,
     deadline: std::time::Instant,
@@ -590,7 +556,7 @@ fn sweep_isolated_home(
 
 fn isolated_session_files(agents: &Path) -> Result<SessionFiles> {
     let mut sessions = SessionFiles::new();
-    for home in ISOLATED_HOMES {
+    for (home, _) in ISOLATED_HOMES {
         for (id, paths) in home(agents)? {
             sessions.entry(id).or_default().extend(paths);
         }
