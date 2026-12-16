@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use system::error::{anyhow, Result};
 
-use crate::kit::OneShot;
+use crate::api::OneShot;
 use crate::{api, title};
 
 pub async fn generate_name(

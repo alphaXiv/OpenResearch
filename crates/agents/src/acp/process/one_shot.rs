@@ -156,10 +156,10 @@ pub async fn stop_one_shots() {
 
 pub async fn one_shot(
     definition: &Definition,
-    request: crate::kit::OneShot<'_>,
+    request: crate::api::OneShot<'_>,
     tools: bool,
     copies: Copies,
-) -> Result<crate::kit::OneShotReply> {
+) -> Result<crate::api::OneShotReply> {
     if !tools {
         bail!("{} cannot run a request without tools", definition.name);
     }
@@ -170,12 +170,12 @@ pub async fn one_shot(
             definition.name
         ))
     })?;
-    Ok(crate::kit::OneShotReply { text, usage: None })
+    Ok(crate::api::OneShotReply { text, usage: None })
 }
 
 fn spawn_one_shot(
     definition: &Definition,
-    request: crate::kit::OneShot<'_>,
+    request: crate::api::OneShot<'_>,
     copies: Copies,
 ) -> (
     tokio::sync::oneshot::Receiver<Result<String>>,

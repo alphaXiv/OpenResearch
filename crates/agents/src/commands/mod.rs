@@ -168,7 +168,7 @@ impl schemars::JsonSchema for HarnessEntry {
             "managed": { "type": "boolean" },
             "version": { "type": "string" },
             "authenticated": { "type": "boolean" },
-            "authState": generator.subschema_for::<crate::detect::HarnessAuthState>(),
+            "authState": generator.subschema_for::<crate::api::HarnessAuthState>(),
             "authMethod": { "enum": ["oauth", "apiKey", "thirdParty", "local"] },
             "authProvider": { "type": "string" },
             "loginEligible": { "type": "boolean" },

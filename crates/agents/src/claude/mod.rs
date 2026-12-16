@@ -8,13 +8,13 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
+use crate::api::Adoption;
+use crate::api::HarnessInfo;
 use crate::api::{
     Agent, AgentSpec, BackgroundTasks, CompactInput, DetectInput, EndReason, HeldReply, HostEvents,
     InterruptOutcome, PromptAnswer, SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
 };
-use crate::detect::HarnessInfo;
-use crate::kit::Adoption;
-use crate::kit::{CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
+use crate::api::{CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::options::PermissionMode;
 pub use account::{observe_detection, overlay_auth};
 pub(crate) use process::home::isolated_session_files;
@@ -40,9 +40,9 @@ impl Agent for ClaudeCode {
 
     async fn read_plan(
         &self,
-        account: &crate::kit::usage::Reader,
+        account: &crate::api::usage::Reader,
         home: Option<PathBuf>,
-    ) -> crate::kit::usage::Read {
+    ) -> crate::api::usage::Read {
         account::read_plan(account.bin.clone(), home, account.subscription).await
     }
 
@@ -54,7 +54,7 @@ impl Agent for ClaudeCode {
         process::home::prepare_profile_home(root)
     }
 
-    fn native_chats(&self) -> Option<&'static dyn crate::kit::native_chats::NativeChats> {
+    fn native_chats(&self) -> Option<&'static dyn crate::api::native_chats::NativeChats> {
         Some(&account::chats::Chats)
     }
 
@@ -70,7 +70,7 @@ impl Agent for ClaudeCode {
         &self,
         base: &HarnessInfo,
         home: &std::path::Path,
-        identity: crate::kit::profiles::ProfileIdentity,
+        identity: crate::api::ProfileIdentity,
     ) -> HarnessInfo {
         account::detect_profile(base, home, identity).await
     }

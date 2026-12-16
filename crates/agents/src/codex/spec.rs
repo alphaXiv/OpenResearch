@@ -42,7 +42,7 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         native_permissions: false,
         spells_variants: false,
         context_suffix: false,
-        flagship: Some(crate::kit::selection::Family::Sol),
+        flagship: Some(crate::api::Family::Sol),
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,

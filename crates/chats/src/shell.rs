@@ -198,7 +198,7 @@ impl ChatHost {
             }
         }
         if let Some(path) = system::bash::path_with_toolchain(
-            agents::child_path().or_else(system::shell_env::search_path),
+            system::shell_env::child_path().or_else(system::shell_env::search_path),
         ) {
             spawn.env("PATH", path);
         }

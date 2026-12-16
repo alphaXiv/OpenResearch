@@ -1,41 +1,6 @@
-use std::time::Duration;
-
 use system::error::{anyhow, Error};
 
-#[derive(Debug, Clone, Copy)]
-pub struct OneShot<'a> {
-    pub profile: Option<&'a str>,
-    pub system: &'a str,
-    pub prompt: &'a str,
-    pub quality: OneShotQuality,
-    pub model: Option<&'a str>,
-    pub timeout: Duration,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct OneShotReply {
-    pub text: String,
-    pub usage: Option<OneShotUsage>,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OneShotUsage {
-    pub input_tokens: u64,
-    pub output_tokens: u64,
-    pub cost_usd: Option<f64>,
-}
-
-#[derive(Debug)]
-pub struct OneShotAuthError;
-
-impl std::fmt::Display for OneShotAuthError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Sign-in was refused")
-    }
-}
-
-impl std::error::Error for OneShotAuthError {}
+use crate::api::OneShotAuthError;
 
 pub(crate) fn one_shot_request_error(detail: &str) -> Error {
     let lower = detail.trim().to_ascii_lowercase();
@@ -65,10 +30,4 @@ pub fn one_line(text: &str, max_chars: usize) -> String {
         Some((end, _)) => format!("{}…", &flat[..end]),
         None => flat,
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OneShotQuality {
-    Cheap,
-    Standard,
 }

@@ -12,13 +12,12 @@ use super::spec::{
     codex_candidates, codex_default_model, find_codex, parse_configured_effort,
     parse_custom_provider, CodexConfig, MIN_APP_SERVER_VERSION, SPEC,
 };
-use crate::detect::{
-    jwt_payload, nonempty_str, parse_version, read_json, title_case, HarnessInfo, ModelInfo,
-};
-use crate::kit::usage::{
-    remaining_percent, PlanCredits, PlanResets, PlanWindow, Read, ResetCredit, Snapshot, Unanswered,
-};
+use crate::api::usage::{PlanCredits, PlanResets, PlanWindow, Read, ResetCredit, Snapshot};
+use crate::api::{HarnessInfo, ModelInfo};
+use crate::detect::{jwt_payload, nonempty_str, parse_version, read_json};
+use crate::kit::usage::{remaining_percent, Unanswered};
 use crate::native_store::NativeStore;
+use crate::options::title_case;
 use crate::options::OptionChoice;
 use system::error::{anyhow, Result};
 
@@ -486,24 +485,24 @@ pub(super) fn profile_snapshot(info: &mut HarnessInfo, profile: &str, pending: b
     match super::process::home::profile_home(profile) {
         Ok(home) => {
             read_profile_auth(&home, info);
-            info.catalog_pending = info.auth_state != crate::detect::HarnessAuthState::NeedsLogin;
+            info.catalog_pending = info.auth_state != crate::api::HarnessAuthState::NeedsLogin;
         }
         Err(error) if crate::kit::profiles::invalid_home(&error) => {
             info.needs_config_repair = true;
             info.agent_note = Some(error.to_string());
         }
-        Err(_) => crate::kit::profiles::await_catalog(info, pending),
+        Err(_) => info.await_catalog(pending),
     }
 }
 
 fn read_profile_auth(home: &Path, info: &mut HarnessInfo) {
     read_auth(home, info);
     info.auth_state = if info.authenticated {
-        crate::detect::HarnessAuthState::Ready
+        crate::api::HarnessAuthState::Ready
     } else if home.join("auth.json").exists() && read_json(home.join("auth.json")).is_none() {
-        crate::detect::HarnessAuthState::Unknown
+        crate::api::HarnessAuthState::Unknown
     } else {
-        crate::detect::HarnessAuthState::NeedsLogin
+        crate::api::HarnessAuthState::NeedsLogin
     };
 }
 
@@ -533,7 +532,7 @@ pub(super) fn apply_codex_catalog(
     let parsed = info.version.as_deref().and_then(parse_version);
     if parsed.is_some_and(|v| v < MIN_APP_SERVER_VERSION) {
         info.agent_ready = false;
-        info.auth_state = crate::detect::HarnessAuthState::Unsupported;
+        info.auth_state = crate::api::HarnessAuthState::Unsupported;
         info.agent_note = Some(
             "OpenResearch needs Codex 0.144 or newer. Update Codex, then check it again."
                 .to_string(),
@@ -547,9 +546,9 @@ pub(super) fn apply_codex_catalog(
 pub async fn detect_profile(
     base: &HarnessInfo,
     home: &Path,
-    identity: crate::kit::profiles::ProfileIdentity,
+    identity: crate::api::ProfileIdentity,
 ) -> HarnessInfo {
-    let mut info = crate::kit::profiles::profile_base(base, identity);
+    let mut info = base.profile_base(identity);
     if !info.installed || info.install_broken {
         return info;
     }
@@ -673,14 +672,14 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
 
     if info.installed && !info.install_broken {
         info.auth_state = if info.authenticated {
-            crate::detect::HarnessAuthState::Ready
+            crate::api::HarnessAuthState::Ready
         } else if custom_provider.is_none()
             && home.join("auth.json").exists()
             && read_json(home.join("auth.json")).is_none()
         {
-            crate::detect::HarnessAuthState::Unknown
+            crate::api::HarnessAuthState::Unknown
         } else {
-            crate::detect::HarnessAuthState::NeedsLogin
+            crate::api::HarnessAuthState::NeedsLogin
         };
     }
     info.agent_ready = info.ready();

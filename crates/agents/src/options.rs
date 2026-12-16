@@ -68,7 +68,7 @@ pub const REASONING_DEFAULT_ID: &str = "default";
 fn reasoning_label(id: &str) -> String {
     match id {
         "xhigh" => "XHigh".to_string(),
-        other => super::detect::title_case(other),
+        other => title_case(other),
     }
 }
 
@@ -138,5 +138,13 @@ impl HarnessOptions {
             .iter()
             .find(|choice| PermissionMode::from_id(&choice.id) == Some(mode))
             .map(|choice| choice.id.clone())
+    }
+}
+
+pub(crate) fn title_case(word: &str) -> String {
+    let mut chars = word.chars();
+    match chars.next() {
+        Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
     }
 }

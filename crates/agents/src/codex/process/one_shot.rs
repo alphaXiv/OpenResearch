@@ -4,8 +4,8 @@ use std::process::Stdio;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
+use crate::api::{OneShot, OneShotQuality, OneShotReply, OneShotUsage};
 use crate::codex::spec::{find_codex, SPEC};
-use crate::kit::{OneShot, OneShotQuality, OneShotReply, OneShotUsage};
 use crate::native_store::NativeStore;
 use system::error::{anyhow, Result};
 
@@ -125,7 +125,7 @@ async fn codex_exec_one_shot(
     })
     .await??;
     match (status.success(), last, error) {
-        (_, _, Some(error)) if error.is::<crate::kit::OneShotAuthError>() => Err(error),
+        (_, _, Some(error)) if error.is::<crate::api::OneShotAuthError>() => Err(error),
         (true, Some(text), _) => Ok(OneShotReply { text, usage }),
         (_, _, Some(error)) => Err(error),
         (true, None, None) => Err(anyhow!("returned no reply")),
@@ -186,7 +186,7 @@ fn exec_line_error(line: &str) -> Option<system::error::Error> {
     if nested.as_ref().is_some_and(|body| {
         body["status"] == 401 || body["error"]["type"] == "authentication_error"
     }) {
-        return Some(crate::kit::OneShotAuthError.into());
+        return Some(crate::api::OneShotAuthError.into());
     }
     let inner = nested
         .as_ref()

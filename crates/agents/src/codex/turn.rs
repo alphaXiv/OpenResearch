@@ -27,8 +27,9 @@ use crate::api::{
     next_steer, DeliveryState, InterruptOutcome, OrxTools, Reconcile, SessionEvents, SteerMessage,
     TurnInput, TurnSink, WirePart,
 };
+use crate::api::{TurnFailure, TurnOutcome, TurnResult};
 use crate::kit::Turn;
-use crate::kit::{TurnFailure, TurnOutcome, TurnResult, Waited, ORX_MAX_ATTEMPTS, TURN_WATCHDOG};
+use crate::kit::{Waited, ORX_MAX_ATTEMPTS, TURN_WATCHDOG};
 use crate::native_store::{self, NativeStore};
 use crate::options::{PermissionMode, REASONING_DEFAULT_ID};
 pub(super) use cards::answer;

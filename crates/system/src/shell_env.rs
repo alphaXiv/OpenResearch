@@ -359,3 +359,22 @@ pub fn env_key_error(key: &str) -> Option<String> {
         format!("{key} is reserved by OpenResearch. To change it, set {key} in your shell and restart OpenResearch.")
     })
 }
+
+pub fn child_path() -> Option<OsString> {
+    let mut path = orx_bin_dir()?.into_os_string();
+    if let Some(existing) = search_path().filter(|p| !p.is_empty()) {
+        path.push(PATH_LIST_SEPARATOR);
+        path.push(existing);
+    }
+    Some(path)
+}
+
+pub fn orx_bin_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    // A rebuild under a live `orx up` leaves current_exe unresolvable on Linux;
+    // the un-canonicalized path still names the right directory.
+    let exe = crate::paths::canonicalize(&exe).unwrap_or(exe);
+    exe.parent()
+        .filter(|dir| dir.is_absolute() && !dir.to_string_lossy().contains(PATH_LIST_SEPARATOR))
+        .map(std::path::Path::to_path_buf)
+}

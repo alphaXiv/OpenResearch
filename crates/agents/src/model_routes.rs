@@ -1,8 +1,9 @@
 use serde_json::Value;
 
 use crate::api::AgentCaps;
+pub use crate::api::{free, hosted, HOSTED_PROVIDER_PREFIX};
 use crate::kit::model_names;
-pub use crate::kit::model_names::{canonical, free, hosted, ModelName, HOSTED_PROVIDER_PREFIX};
+pub use crate::kit::model_names::{canonical, ModelName};
 use crate::roster::builtin;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

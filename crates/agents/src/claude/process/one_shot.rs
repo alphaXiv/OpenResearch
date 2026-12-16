@@ -3,8 +3,9 @@ use std::process::Stdio;
 
 use serde_json::{json, Value};
 
+use crate::api::{OneShot, OneShotQuality, OneShotReply, OneShotUsage};
 use crate::claude::spec::{find_claude, launch_settings, CLAUDE_ENTRYPOINT, SPEC};
-use crate::kit::{prepare_env, OneShot, OneShotQuality, OneShotReply, OneShotUsage};
+use crate::kit::prepare_env;
 use crate::native_store::NativeStore;
 use system::error::{anyhow, Result};
 
@@ -31,7 +32,7 @@ fn claude_result_reply(out: &[u8]) -> Result<OneShotReply> {
     })?;
     let text = result["result"].as_str().unwrap_or_default().to_owned();
     if result["error"] == "authentication_failed" {
-        return Err(crate::kit::OneShotAuthError.into());
+        return Err(crate::api::OneShotAuthError.into());
     }
     if result["is_error"] == true {
         return Err(crate::kit::one_shot_request_error(&crate::kit::one_line(
@@ -129,7 +130,7 @@ async fn claude_one_shot_output(
             .as_ref()
             .is_some_and(|said| said["error"] == "authentication_failed")
         {
-            return Err(crate::kit::OneShotAuthError.into());
+            return Err(crate::api::OneShotAuthError.into());
         }
         if let Some(why) = said
             .as_ref()

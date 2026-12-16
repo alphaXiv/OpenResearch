@@ -3,10 +3,11 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const TIERS = {
-  kit: ['api', 'kit', 'detect', 'hooks', 'lifecycle', 'native_store', 'options', 'plan_gate', 'title'],
+  api: ['api', 'options'],
+  kit: ['kit', 'detect', 'hooks', 'lifecycle', 'native_store', 'plan_gate', 'title'],
   roster: ['commands', 'isolated_sessions', 'managed', 'model_routes', 'native_chats', 'one_shots', 'prices', 'profiles', 'roster', 'usage'],
 }
-const ORDER = ['kit', 'harness', 'roster', 'lib']
+const ORDER = ['api', 'kit', 'harness', 'roster', 'lib']
 const CROSS_HARNESS = [['antigravity', 'acp']]
 const ROLES = ['spec', 'process', 'account', 'turn', 'mod']
 const TURN_ITEMS = ['Turn', 'TurnInput', 'TurnSink']

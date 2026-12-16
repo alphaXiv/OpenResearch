@@ -13,6 +13,8 @@ use super::auth::AuthProbe;
 use super::auth::{
     auth_barrier_sequence, auth_recovery_note, current_auth_state, login_eligible_state,
 };
+use crate::api::HarnessAuthState;
+use crate::api::SetupFailure;
 use crate::api::{
     BackgroundTasks, EndReason, HeldReply, HostEvents, OrxTools, SessionEvents, SteerMessage,
 };
@@ -20,8 +22,6 @@ use crate::claude::spec::{
     chat_settings, check_full_access, claude_permission_mode, full_access, uses_permission_bridge,
     write_mcp_config, FullAccess, CLAUDE_ENTRYPOINT, SPEC,
 };
-use crate::detect::HarnessAuthState;
-use crate::kit::SetupFailure;
 use crate::lifecycle::{IdlePolicy, REAPER_INTERVAL};
 use crate::native_store::NativeStore;
 use crate::options::PermissionMode;
@@ -1705,7 +1705,7 @@ impl ClaudeHost {
 
     pub async fn adopt(
         self: &Arc<Self>,
-        adoption: crate::kit::Adoption,
+        adoption: crate::api::Adoption,
         events: Arc<dyn SessionEvents>,
     ) -> Result<()> {
         let session = adoption.session_id;

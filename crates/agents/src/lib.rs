@@ -25,22 +25,22 @@ pub mod title;
 pub mod usage;
 
 pub use api::FailureCause;
+pub use api::{
+    Adoption, CompactOutcome, HarnessAuthState, HarnessInfo, OneShot, OneShotAuthError,
+    OneShotQuality, OneShotUsage, ResumeAction, SetupFailure, TurnFailure, TurnOutcome, TurnResult,
+};
 pub use claude::question_prompt;
 pub use codex::codex_luna;
 pub use cursor::CursorStatusError;
+pub use detect::ModelView;
 pub use detect::{detect_spawn_output_timed, spawn_retrying_busy, unique as unique_bins};
-pub use detect::{HarnessAuthState, HarnessInfo, ModelInfo, ModelView};
 pub use isolated_sessions::{delete_isolated_sessions, sweep_isolated_sessions};
 pub use kit::selection::{
     catalog_default, catalog_entry, concrete_model, selected_model, ModelSelectionError,
 };
 pub use kit::{
-    child_path, one_line, one_shot_exit_error, orx_bin_dir, orx_retry_delay, prepare_env,
-    should_synthesize_plan, synthesize_resume, xdg_config_home, Adoption, CompactOutcome, OneShot,
-    OneShotAuthError, OneShotQuality, OneShotReply, OneShotUsage, ResumeAction, SetupFailure,
-    SignedOut, TurnFailure, TurnOutcome, TurnResult, Waited, CLAUDE_SKILL, CODEX_PROMPT,
-    ORX_MAX_ATTEMPTS, ORX_MAX_RETRIES, ORX_RETRY_BUDGET, PLAYBOOK_REL, SKIPPED_QUESTION_MESSAGE,
-    TURN_WATCHDOG,
+    orx_retry_delay, prepare_env, CLAUDE_SKILL, CODEX_PROMPT, ORX_RETRY_BUDGET, PLAYBOOK_REL,
+    SKIPPED_QUESTION_MESSAGE,
 };
 pub use one_shots::{generate_name, one_shot, OneShots, ONE_SHOTS};
 pub use options::{HarnessOptions, PermissionMode, PlanActivation, REASONING_DEFAULT_ID};

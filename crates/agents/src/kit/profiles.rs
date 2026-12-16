@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::api::AgentSpec;
-use crate::detect::{HarnessAuthState, HarnessInfo};
 use crate::native_store;
 use system::error::{anyhow, bail, Context, Result};
 
@@ -468,40 +467,6 @@ pub(crate) fn link_trees(root: &Path, isolated: &Path, trees: &[&str]) -> Result
         std::fs::create_dir_all(path)?;
     }
     native_store::prepare_links(root, isolated, &sources)
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ProfileIdentity {
-    pub id: String,
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub icon: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub logo: Option<String>,
-}
-
-pub fn profile_base(base: &HarnessInfo, identity: ProfileIdentity) -> HarnessInfo {
-    let mut info = HarnessInfo::new(&base.id, &base.name);
-    info.profile = Some(identity);
-    info.installed = base.installed;
-    info.install_broken = base.install_broken;
-    info.bin_path = base.bin_path.clone();
-    info.managed = base.managed;
-    info.version = base.version.clone();
-    info.login_eligible = true;
-    info.supports_compaction = base.supports_compaction;
-    info.options = base.options.clone();
-    info
-}
-
-pub(crate) fn await_catalog(info: &mut HarnessInfo, pending: bool) {
-    info.catalog_pending = pending;
-    info.auth_state = if pending {
-        HarnessAuthState::Unknown
-    } else {
-        HarnessAuthState::NeedsLogin
-    };
 }
 
 pub(crate) fn invalid_home(error: &system::error::Error) -> bool {

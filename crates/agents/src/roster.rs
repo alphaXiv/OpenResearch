@@ -3,7 +3,7 @@ use futures::StreamExt;
 use system::error::{anyhow, Result};
 
 use crate::api::FailureCause;
-use crate::detect::{HarnessAuthState, HarnessInfo};
+use crate::api::{HarnessAuthState, HarnessInfo};
 use crate::options::HarnessOptions;
 use crate::{acp, antigravity, api, claude, codex, cursor, detect, hooks, opencode};
 

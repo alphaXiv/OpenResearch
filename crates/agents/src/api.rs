@@ -12,11 +12,24 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::detect::{HarnessAuthState, HarnessInfo};
-use crate::kit::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::options::{HarnessOptions, PermissionMode};
 use remote::keep::KeptHandle;
 use system::error::{Error, Result};
+
+mod info;
+pub mod native_chats;
+mod one_shot;
+mod outcome;
+pub mod usage;
+
+pub use info::{
+    free, hosted, FoundProvider, HarnessAuthState, HarnessInfo, ModelInfo, ProfileIdentity,
+    HOSTED_PROVIDER_PREFIX,
+};
+pub use one_shot::{OneShot, OneShotAuthError, OneShotQuality, OneShotReply, OneShotUsage};
+pub use outcome::{
+    Adoption, CompactOutcome, ResumeAction, SetupFailure, TurnFailure, TurnOutcome, TurnResult,
+};
 
 pub fn find_part_mut<'a>(parts: &'a mut [WirePart], id: &str) -> Option<&'a mut WirePart> {
     for part in parts.iter_mut() {
@@ -597,7 +610,14 @@ pub struct AgentCaps {
     pub native_permissions: bool,
     pub spells_variants: bool,
     pub context_suffix: bool,
-    pub flagship: Option<crate::kit::selection::Family>,
+    pub flagship: Option<Family>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Family {
+    Opus,
+    Sol,
+    Other,
 }
 
 impl AgentCaps {
@@ -737,7 +757,7 @@ pub struct DetectInput {
 #[derive(Debug, Clone, Default)]
 pub struct NativeOptions {
     pub model: Option<String>,
-    pub models: Vec<crate::detect::ModelInfo>,
+    pub models: Vec<ModelInfo>,
 }
 
 pub enum NativeConfiguration<'a> {
@@ -1072,12 +1092,8 @@ pub trait Agent: Send + Sync {
         Vec::new()
     }
 
-    async fn read_plan(
-        &self,
-        _account: &crate::kit::usage::Reader,
-        _home: Option<PathBuf>,
-    ) -> crate::kit::usage::Read {
-        crate::kit::usage::Read::Unsupported
+    async fn read_plan(&self, _account: &usage::Reader, _home: Option<PathBuf>) -> usage::Read {
+        usage::Read::Unsupported
     }
 
     fn sign_in_sources(&self, _profile: Option<&str>) -> Result<(Vec<PathBuf>, Vec<String>)> {
@@ -1088,7 +1104,7 @@ pub trait Agent: Send + Sync {
         Ok(())
     }
 
-    fn native_chats(&self) -> Option<&'static dyn crate::kit::native_chats::NativeChats> {
+    fn native_chats(&self) -> Option<&'static dyn native_chats::NativeChats> {
         None
     }
 
@@ -1097,16 +1113,16 @@ pub trait Agent: Send + Sync {
     }
 
     fn profile_snapshot(&self, info: &mut HarnessInfo, _profile: &str, pending: bool) {
-        crate::kit::profiles::await_catalog(info, pending);
+        info.await_catalog(pending);
     }
 
     async fn detect_profile(
         &self,
         base: &HarnessInfo,
         _home: &Path,
-        identity: crate::kit::profiles::ProfileIdentity,
+        identity: ProfileIdentity,
     ) -> HarnessInfo {
-        crate::kit::profiles::profile_base(base, identity)
+        base.profile_base(identity)
     }
 }
 

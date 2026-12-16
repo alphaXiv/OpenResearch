@@ -6,8 +6,9 @@ use tokio::process::Command;
 
 use super::spec::{bundled_launch, cursor_home, cursor_skills_dir, find_cursor, SPEC};
 
+use crate::api::{Adoption, OneShot, OneShotQuality, OneShotReply};
 use crate::kit::prepare_env;
-use crate::kit::{Adoption, OneShot, OneShotQuality, OneShotReply, TURN_WATCHDOG};
+use crate::kit::TURN_WATCHDOG;
 use crate::native_store::{
     add_session_file, child_dirs, child_paths, file_name, prepare_links, same_home,
     NativeSessionLocation, NativeStore, SessionFiles,

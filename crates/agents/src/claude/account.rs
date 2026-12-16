@@ -17,10 +17,10 @@ use super::process::host::AuthSnapshot;
 use super::spec::{
     claude_candidates, configured_model, find_claude, CLAUDE_ULTRACODE, MIN_CLAUDE_VERSION,
 };
-use crate::detect::{nonempty_str, read_json, HarnessAuthState, HarnessInfo, ModelInfo};
-use crate::kit::usage::{
-    remaining_percent, PlanExtraUsage, PlanWindow, Read, Snapshot, Unanswered,
-};
+use crate::api::usage::{PlanExtraUsage, PlanWindow, Read, Snapshot};
+use crate::api::{HarnessAuthState, HarnessInfo, ModelInfo};
+use crate::detect::{nonempty_str, read_json};
+use crate::kit::usage::{remaining_percent, Unanswered};
 use crate::native_store::NativeStore;
 
 pub(super) fn populate_account(
@@ -414,7 +414,7 @@ pub(super) fn sign_in_sources(
 }
 
 pub(super) fn profile_snapshot(info: &mut HarnessInfo, profile: &str, pending: bool) {
-    crate::kit::profiles::await_catalog(info, pending);
+    info.await_catalog(pending);
     if info.auth_state != HarnessAuthState::Unknown {
         return;
     }
@@ -447,9 +447,9 @@ fn apply_local_identity(info: &mut HarnessInfo, config_file: PathBuf, home: Opti
 pub async fn detect_profile(
     base: &HarnessInfo,
     home: &Path,
-    identity: crate::kit::profiles::ProfileIdentity,
+    identity: crate::api::ProfileIdentity,
 ) -> HarnessInfo {
-    let mut info = crate::kit::profiles::profile_base(base, identity);
+    let mut info = base.profile_base(identity);
     if !info.installed || info.install_broken {
         return info;
     }

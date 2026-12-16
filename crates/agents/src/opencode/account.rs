@@ -16,7 +16,8 @@ use super::spec::{
     find_opencode, local_providers, model_provider, provider_enabled, snapshot_config, SPEC,
 };
 use crate::api::DetectInput;
-use crate::detect::{BinProbe, HarnessAuthState, HarnessInfo, ModelInfo};
+use crate::api::{HarnessAuthState, HarnessInfo, ModelInfo};
+use crate::detect::BinProbe;
 use crate::native_store::NativeStore;
 use providers::{env_only_providers, found_providers, opencode_providers};
 use system::error::{anyhow, Result};

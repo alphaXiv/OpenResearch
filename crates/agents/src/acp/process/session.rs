@@ -78,8 +78,8 @@ pub fn native_options(configuration: &Value) -> crate::api::NativeOptions {
     }
 }
 
-pub fn advertised_models(configuration: &Value) -> Vec<crate::detect::ModelInfo> {
-    fn choices(options: &Value, models: &mut Vec<crate::detect::ModelInfo>, current: Option<&str>) {
+pub fn advertised_models(configuration: &Value) -> Vec<crate::api::ModelInfo> {
+    fn choices(options: &Value, models: &mut Vec<crate::api::ModelInfo>, current: Option<&str>) {
         for option in options.as_array().into_iter().flatten() {
             if option["options"].is_array() {
                 choices(&option["options"], models, current);
@@ -105,7 +105,7 @@ pub fn advertised_models(configuration: &Value) -> Vec<crate::detect::ModelInfo>
                     continue;
                 }
                 models.push(
-                    crate::detect::ModelInfo::new(id)
+                    crate::api::ModelInfo::new(id)
                         .with_label(Some(name), option["description"].as_str()),
                 );
             }
@@ -135,7 +135,7 @@ pub fn advertised_models(configuration: &Value) -> Vec<crate::detect::ModelInfo>
                 return None;
             }
             Some(
-                crate::detect::ModelInfo::new(id)
+                crate::api::ModelInfo::new(id)
                     .with_label(model["name"].as_str(), model["description"].as_str()),
             )
         })

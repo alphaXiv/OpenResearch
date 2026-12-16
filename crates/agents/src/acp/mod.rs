@@ -3,13 +3,13 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::Value;
 
+use crate::api::HarnessInfo;
 use crate::api::{
     Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, NativeOptions,
     OrxTools, PromptAnswer, SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
 };
-use crate::detect::HarnessInfo;
+use crate::api::{CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::kit::copies::Copies;
-use crate::kit::{CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use system::error::{anyhow, Result};
 
 mod account;
@@ -76,7 +76,7 @@ impl Agent for Acp {
 
     async fn adopt(
         &self,
-        adoption: crate::kit::Adoption,
+        adoption: crate::api::Adoption,
         events: Arc<dyn SessionEvents>,
     ) -> Result<()> {
         host().adopt(adoption, events, None, self.copies).await
