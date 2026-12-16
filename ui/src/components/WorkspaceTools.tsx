@@ -83,7 +83,7 @@ function WorkspaceAddMenu({ tools, sideChats, onSelectSideChat, compact = false 
   const triggerRef = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   useHotkey(appHotkeys["tab.new"], (event) => {
-    if (!triggerRef.current?.offsetParent) return;
+    if (!triggerRef.current?.offsetParent || triggerRef.current.closest('[aria-hidden="true"], [inert]')) return;
     if (event.ctrlKey && !event.metaKey && event.target instanceof Element && event.target.closest(".xterm")) return;
     event.preventDefault();
     if (open) {
