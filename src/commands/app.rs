@@ -17,7 +17,7 @@ pub(crate) fn is_bundle_exe_launch(exe: &std::path::Path, argv0: Option<&std::ff
 /// process was *launched as*, symlink and all, so it is canonicalized first.
 #[cfg(target_os = "macos")]
 pub fn launched_as_app_bundle() -> bool {
-    let Ok(exe) = std::env::current_exe().and_then(crate::paths::canonicalize) else {
+    let Ok(exe) = std::env::current_exe().and_then(system::paths::canonicalize) else {
         return false;
     };
     is_bundle_exe_launch(&exe, std::env::args_os().next().as_deref())
@@ -78,7 +78,7 @@ fn app_link(arg: &str) -> Option<String> {
 fn install_desktop_entry() {
     let (Some(appimage), Some(data)) = (
         crate::updates::running_appimage(),
-        crate::config::data_local_dir(),
+        system::config::data_local_dir(),
     ) else {
         return;
     };
@@ -102,9 +102,9 @@ fn install_desktop_entry() {
     };
     match registration_changed() {
         Ok(true) => {
-            let mut update_mime = crate::process::command("update-mime-database");
+            let mut update_mime = system::process::command("update-mime-database");
             update_mime.arg(&mime);
-            let mut handler = crate::process::command("xdg-mime");
+            let mut handler = system::process::command("xdg-mime");
             handler.args([
                 "default",
                 "openresearch.desktop",
@@ -112,7 +112,7 @@ fn install_desktop_entry() {
                 "application/x-openresearch-project",
             ]);
             for command in [&mut update_mime, &mut handler] {
-                crate::local::shell_env::restore_host_gui_env(command);
+                system::shell_env::restore_host_gui_env(command);
             }
             std::thread::spawn(move || {
                 for mut command in [update_mime, handler] {
@@ -184,8 +184,8 @@ enum CloseAnswer {
 }
 
 #[cfg_attr(not(desktop_app), allow(dead_code))]
-fn close_alert_description(work: &crate::store::PendingWork) -> String {
-    use crate::store::AfterQuit;
+fn close_alert_description(work: &store::PendingWork) -> String {
+    use store::AfterQuit;
 
     let mut lines = Vec::new();
     if work.blocks_quit() {
@@ -231,12 +231,6 @@ fn close_alert_description(work: &crate::store::PendingWork) -> String {
             .map(|run| run.name.clone())
             .collect(),
     );
-    section(
-        "Finished experiments whose results haven't been sent to their chat yet:",
-        runs(AfterQuit::Reports)
-            .map(|run| run.name.clone())
-            .collect(),
-    );
     lines.join("\n").trim_start().to_string()
 }
 
@@ -272,7 +266,7 @@ pub async fn run() {
     hydrate_shell_env().await;
     #[cfg(target_os = "linux")]
     install_desktop_entry();
-    let _telemetry = crate::telemetry::TelemetrySession::start_app();
+    let _telemetry = account::telemetry::TelemetrySession::start_app();
     #[cfg(target_os = "linux")]
     let media_available = media::available().await;
     let discovered = match crate::commands::remote_host::canonical_data_dir() {
@@ -341,15 +335,15 @@ fn start_server(port: u16) -> std::io::Result<std::process::Child> {
     #[cfg(target_os = "linux")]
     let mut server = match crate::updates::running_appimage() {
         Some(appimage) => {
-            let mut server = crate::process::command(appimage);
-            crate::local::shell_env::restore_host_gui_env(&mut server);
+            let mut server = system::process::command(appimage);
+            system::shell_env::restore_host_gui_env(&mut server);
             server.arg("server");
             server
         }
-        None => crate::process::command(crate::paths::spawnable_exe()?),
+        None => system::process::command(system::paths::spawnable_exe()?),
     };
     #[cfg(not(target_os = "linux"))]
-    let mut server = crate::process::command(crate::paths::spawnable_exe()?);
+    let mut server = system::process::command(system::paths::spawnable_exe()?);
     #[cfg(not(target_os = "macos"))]
     if std::env::var_os(APP_NO_TELEMETRY_ENV).is_some() {
         server.arg("--no-telemetry");
@@ -362,14 +356,13 @@ fn start_server(port: u16) -> std::io::Result<std::process::Child> {
 }
 
 #[cfg(desktop_app)]
-async fn ask_server(
+async fn ask_server<C: crate::commands::up::command::Command>(
     port: u16,
-    method: reqwest::Method,
-    path: &str,
 ) -> anyhow::Result<reqwest::Response> {
-    let response = crate::net::loopback_client()
+    let method = C::METHOD.ok_or_else(|| anyhow::anyhow!("{} has no route", C::NAME))?;
+    let response = system::net::loopback_client()
         .build()?
-        .request(method, format!("http://127.0.0.1:{port}{path}"))
+        .request(method, format!("http://127.0.0.1:{port}{}", C::PATH))
         .timeout(std::time::Duration::from_secs(5))
         .send()
         .await?;
@@ -379,10 +372,11 @@ async fn ask_server(
 #[cfg(desktop_app)]
 async fn server_busy(port: u16) -> bool {
     let busy = async {
-        let state: serde_json::Value = ask_server(port, reqwest::Method::GET, "/api/app-window")
-            .await?
-            .json()
-            .await?;
+        let state: serde_json::Value =
+            ask_server::<crate::commands::up::app_window::AppWindowState>(port)
+                .await?
+                .json()
+                .await?;
         anyhow::Ok(state["busy"].as_bool())
     };
     busy.await.ok().flatten().unwrap_or(true)
@@ -400,17 +394,17 @@ pub(crate) async fn hydrate_shell_env() {
         "/bin/sh"
     };
     let shell = std::env::var_os("SHELL").unwrap_or_else(|| fallback.into());
-    let reads = crate::local::shell_env::IMPORTED
+    let reads = system::shell_env::IMPORTED
         .map(|key| format!(r#""${key}""#))
         .join(" ");
-    let template = "%s\\0".repeat(crate::local::shell_env::IMPORTED.len());
+    let template = "%s\\0".repeat(system::shell_env::IMPORTED.len());
     let script = format!(r#"/bin/sh -c 'printf "{marker}{template}{marker}" {reads}'"#);
-    let mut probe = crate::process::tokio_command(&shell);
+    let mut probe = system::process::tokio_command(&shell);
     probe
         .args(["-ilc".to_string(), script])
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
-    crate::local::shell_env::restore_host_gui_env(probe.as_std_mut());
+    system::shell_env::restore_host_gui_env(probe.as_std_mut());
     let mut answer = tokio::spawn(tokio::time::timeout(
         std::time::Duration::from_secs(60),
         probe.output(),
@@ -462,12 +456,12 @@ fn adopt_probe(
     };
     // The markers are the success signal, not the exit status — an interactive
     // rc file routinely ends on a failing command.
-    match crate::local::shell_env::parse_probe(&String::from_utf8_lossy(&out.stdout), marker) {
+    match system::shell_env::parse_probe(&String::from_utf8_lossy(&out.stdout), marker) {
         Some(mut vars) => {
             if late {
                 vars.retain(|key, _| *key == "PATH");
             }
-            let adopted: Vec<String> = crate::local::shell_env::IMPORTED
+            let adopted: Vec<String> = system::shell_env::IMPORTED
                 .iter()
                 .filter_map(|key| Some(format!("{key}={:?}", vars.get(key)?)))
                 .collect();
@@ -476,7 +470,7 @@ fn adopt_probe(
                 if late { " late (PATH only)" } else { "" },
                 adopted.join(" ")
             );
-            crate::local::shell_env::set(vars);
+            system::shell_env::set(vars);
         }
         None => eprintln!(
             "openresearch app: the environment probe returned nothing usable; using the inherited \
@@ -520,7 +514,7 @@ fn deep_link_path(url: &url::Url) -> Option<String> {
     }
     let path = url.path();
     if url.scheme() == "openresearch" && url.host_str() == Some("p") {
-        let slug = crate::client::published_project_slug(path.trim_start_matches('/'))?;
+        let slug = account::openresearch::published_project_slug(path.trim_start_matches('/'))?;
         return Some(format!("/open?shared={slug}"));
     }
     if url.scheme() != "openresearch" || url.host_str() != Some("reproduce") || path.len() < 2 {
@@ -585,7 +579,7 @@ mod instance {
     unsafe impl Send for FocusRequests {}
 
     pub(super) fn claim(link: Option<&str>) -> Option<FocusRequests> {
-        let link_dir = crate::config::data_local_dir().map(|dir| dir.join("OpenResearch"));
+        let link_dir = system::config::data_local_dir().map(|dir| dir.join("OpenResearch"));
         // Bound before the calls, so no drop runs between CreateMutexW and GetLastError.
         let (event_name, mutex_name) = (super::wide(FOCUS_EVENT), super::wide(MUTEX));
         // SAFETY: both names are NUL-terminated and outlive the calls; null security
@@ -650,7 +644,7 @@ mod instance {
             return Some((dir, "openresearch-app".to_string()));
         }
         let host = std::fs::read_to_string("/proc/sys/kernel/hostname").ok()?;
-        let dir = crate::config::cache_dir()?.join("openresearch");
+        let dir = system::config::cache_dir()?.join("openresearch");
         Some((dir, format!("openresearch-app-{}", host.trim())))
     }
 
@@ -726,11 +720,11 @@ mod instance {
         socket: &Path,
         wait: Duration,
         link: Option<&str>,
-    ) -> std::io::Result<Option<crate::file_lock::FileLock>> {
+    ) -> std::io::Result<Option<system::file_lock::FileLock>> {
         let deadline = Instant::now() + wait;
         loop {
             match file.try_lock() {
-                Ok(()) => return Ok(Some(crate::file_lock::FileLock::new(file))),
+                Ok(()) => return Ok(Some(system::file_lock::FileLock::new(file))),
                 Err(TryLockError::Error(error)) => return Err(error),
                 Err(TryLockError::WouldBlock) => {}
             }
@@ -1325,7 +1319,7 @@ mod imp {
                         return;
                     }
                     tokio::spawn(async move {
-                        if let Err(error) = super::ask_server(port, reqwest::Method::POST, "/api/app-window/quit").await {
+                        if let Err(error) = super::ask_server::<crate::commands::up::app_window::QuitAppWindow>(port).await {
                             eprintln!("openresearch app: could not ask the server to quit: {error:#}");
                         }
                     });
@@ -2020,7 +2014,7 @@ mod imp {
         let read = tokio::task::block_in_place(|| {
             tokio::runtime::Handle::current().block_on(async {
                 let work: serde_json::Value =
-                    super::ask_server(port, reqwest::Method::GET, "/api/pending-work")
+                    super::ask_server::<crate::commands::up::api_v2::PendingWork>(port)
                         .await?
                         .json()
                         .await?;
@@ -2129,7 +2123,7 @@ mod imp {
 
     fn ask_natively(window: &Window, pending: &serde_json::Value) {
         let title = "Work is still running";
-        let pending = serde_json::from_value::<crate::store::PendingWork>(pending.clone());
+        let pending = serde_json::from_value::<store::PendingWork>(pending.clone());
         let description = pending.as_ref().map_or_else(
             |_| "Agents or experiments are still running.".to_string(),
             super::close_alert_description,

@@ -2,7 +2,7 @@ import { useTerminalSession } from "./useTerminalSession";
 import { useWorkspace } from "../workspace";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { Check, X } from "lucide-react";
-import type { SlurmPreflight, SshPreflight } from "../api";
+import type { SlurmPreflight, SshPreflight } from "../api.gen";
 import { ltr } from "../i18n";
 import { m } from "../paraglide/messages.js";
 import { isRecord } from "../workspaceState";

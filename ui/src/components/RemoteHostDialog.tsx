@@ -5,13 +5,14 @@ import { useWorkspace, WorkspaceContext, type Workspace } from "../workspace";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Server, Trash2, X } from "lucide-react";
 
-import type { RemoteSessionInfo, RuntimeInfo, SshHost, SshPreflight } from "../api";
+import type { RuntimeInfo, SshHost } from "../api";
+import type { RemoteSessionInfo, SshPreflight } from "../api.gen";
 import { createDialogs, type DialogContentProps } from "../dialog";
 import { autoDir, ltr } from "../i18n";
 import { getLocale } from "../paraglide/runtime.js";
 import { m } from "../paraglide/messages.js";
 import { mutAddComputeHost, mutAddRemoteHost } from "../queries/settings";
-import { RemoteSetupBody, RuntimeContext, usable } from "../RemoteRuntime";
+import { RemoteSetupBody, RemoteUpdateAction, RuntimeContext, usable } from "../RemoteRuntime";
 
 import { StepBar } from "./AddAgentDialog";
 import { ProgressBar } from "./ProgressBar";
@@ -25,6 +26,7 @@ import { Badge, Button, DialogContent, DialogDescription, DialogTitle, IconButto
 
 interface RemoteHostDialogOptions {
   initialHost?: string;
+  onboarding?: boolean;
   forCompute?: boolean;
   onConnected?: (session: RemoteSessionInfo, workspace: Workspace) => void;
 }
@@ -126,6 +128,7 @@ function ScopedRemoteWorkspace({
 
 function RemoteHostDialog({
   initialHost,
+  onboarding: resumedOnboarding = false,
   forCompute = false,
   onConnected,
   confirm,
@@ -181,7 +184,7 @@ function RemoteHostDialog({
     initialHost ? sessions.find((entry) => entry.host === initialHost) ?? null : null,
   );
   const [retriedInteractiveError, setRetriedInteractiveError] = useState<string | null>(null);
-  const [onboarding, setOnboarding] = useState(false);
+  const [onboarding, setOnboarding] = useState(resumedOnboarding);
 
   const connectAttempt = useRef(0);
   const autoStartedInitial = useRef(false);
@@ -699,6 +702,15 @@ function RemoteHostDialog({
             </>
           ) : step === "agents" || (step === "connect" && computeReady) ? (
             <Button variant="primary" onClick={finish} disabled={isDisabled}>{m.status_done()}</Button>
+          ) : step === "connect" && liveSession && remoteMachine && (liveSession.status === "needsUpdate" || liveSession.status === "needsLocalUpdate") ? (
+            <ScopedRemoteWorkspace
+              key={remoteMachine.workspace.identity}
+              workspace={remoteMachine.workspace}
+              session={liveSession}
+              pollRuntime={false}
+            >
+              <RemoteUpdateAction session={liveSession} />
+            </ScopedRemoteWorkspace>
           ) : (
             <Button onClick={cancel} disabled={isDisabled}>{m.tour_close()}</Button>
           )}

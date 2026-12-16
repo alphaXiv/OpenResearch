@@ -1,14 +1,14 @@
 import { useWorkspace } from "../workspace";
 import { useQuery } from "@tanstack/react-query";
-import { useRouter } from "@tanstack/react-router";
 import { askBeforeRestarting, stoppedByRestart } from "../closeDialog";
+import { useMachines } from "../machineSelection";
 
 import { m } from "../paraglide/messages.js";
 import { ltr } from "../i18n";
 import { RefreshCw, X } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import type { Changes, UpdateStatus } from "../api";
+import { dashboardProtocol, type Changes, type UpdateStatus } from "../api.gen";
 import type { Workspace } from "../workspace";
 import { getLocale } from "../paraglide/runtime.js";
 import { mutRestartApp } from "../queries/settings";
@@ -62,7 +62,7 @@ export function useRestartApp(status: UpdateStatus | null): RestartState {
   const workspace = useWorkspace();
   const { getUpdateStatusQuery, getPendingWorkQuery } = workspace.queries;
   const { isCurrentScope, queryClient, dialogs } = workspace;
-  const router = useRouter();
+  const machines = useMachines();
 
   const [restarting, setRestarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -84,7 +84,8 @@ export function useRestartApp(status: UpdateStatus | null): RestartState {
     void (async () => {
       const work = await queryClient.fetchQuery({ ...getPendingWorkQuery(), staleTime: 0 }).catch(() => null);
       const agents = stoppedByRestart(work?.agents ?? []);
-      const open = (href: string) => void router.navigate({ href });
+      const machine = machines.machines.find((entry) => entry.workspace === workspace)?.id ?? "local";
+      const open = (href: string) => void machines.open(machine, href);
       const agreed = agents.length === 0 || (await askBeforeRestarting(dialogs, agents, { machine: workspace, open }));
       asking.current = false;
       if (!agreed || retired()) return;
@@ -138,6 +139,8 @@ export function useRestartApp(status: UpdateStatus | null): RestartState {
 
 const versionLabel = (version: string) => ltr(/^\d/.test(version) ? `v${version}` : version);
 
+const PROTOCOL_RELOAD = "orx:protocol-reload";
+
 export function UpdateHandoff({ workspace }: { workspace: Workspace }) {
   const { data: status } = useQuery(workspace.queries.getUpdateStatusQuery());
   const build = useRef<string | null>(null);
@@ -145,6 +148,11 @@ export function UpdateHandoff({ workspace }: { workspace: Workspace }) {
 
   useEffect(() => {
     if (!status) return;
+    if (status.dashboardProtocol !== dashboardProtocol && sessionStorage.getItem(PROTOCOL_RELOAD) !== status.instance) {
+      sessionStorage.setItem(PROTOCOL_RELOAD, status.instance);
+      window.location.reload();
+      return;
+    }
     if (build.current === null) {
       build.current = status.build;
       const overlay = window.orxUpdateOverlay;
@@ -276,7 +284,7 @@ export function UpdateBanner({ status, hasSidebar = false }: { status: UpdateSta
 
   // `installedVersion`, not `latest`: a release can land between the install and
   // the restart, and the banner must name what is actually on disk.
-  const version = status?.restartRequired ? status.installedVersion : null;
+  const version = status?.restartRequired ? status.installedVersion ?? null : null;
   const { restarting, error, restart } = useRestartApp(status);
   const onScreen = shown !== null && dismissed !== shown;
   if (version !== shown && (!version || !held || onScreen)) setShown(version);

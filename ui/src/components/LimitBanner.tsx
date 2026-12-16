@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useMutate } from "@clo/react-mutation";
 import { Gauge } from "lucide-react";
-import { fmtDuration, type PlanResets, type PlanUsage } from "../api";
+import { fmtDuration, type PlanUsage } from "../api";
+import type { PlanResets } from "../api.gen";
 import { fmtClock } from "../i18n";
 import { m } from "../paraglide/messages.js";
 import { mutSetChatLimitTimer } from "../queries/chat";
@@ -10,13 +11,15 @@ import { useSpendReset } from "./Usage";
 import { Button } from "./ui";
 import { errorText } from "../errorText";
 
-export function LimitBanner({ agent, resetAt, sessionId, stopped, queued, plan }: {
+export function LimitBanner({ agent, resetAt, sessionId, stopped, queued, plan, retry, clear }: {
   agent: string;
   resetAt: number | null;
   sessionId?: string;
   stopped: boolean;
   queued: number;
   plan?: PlanUsage;
+  retry?: { run: () => void; busy: boolean; recovering: boolean };
+  clear?: { run: () => void; busy: boolean };
 }) {
   const workspace = useWorkspace();
   const [now, setNow] = useState(Date.now);
@@ -30,11 +33,12 @@ export function LimitBanner({ agent, resetAt, sessionId, stopped, queued, plan }
   if (resetAt === null && !(stopped && queued > 0)) return null;
   const wait = resetAt !== null && resetAt > now ? fmtDuration(resetAt - now) : null;
   const time = resetAt === null ? "" : fmtClock(resetAt);
-  const detail = resetAt === null ? m.chat_limit_back_waits()
-    : !sessionId ? m.chat_limit_new_chat({ time })
+  const waiting = queued > 0 || !!retry;
+  const detail = resetAt === null ? null
+    : !waiting ? m.chat_limit_new_chat({ time })
     : stopped ? m.chat_limit_waits({ time })
     : m.chat_limit_continues({ time });
-  const toggle = sessionId && (resetAt === null
+  const toggle = sessionId && waiting && (resetAt === null
     ? { label: m.chat_limit_send_now(), stop: false }
     : { label: stopped ? m.chat_limit_start_timer() : m.chat_limit_stop_timer(), stop: !stopped });
   const resets = resetAt !== null && plan?.resets && plan.resets.available > 0 ? plan.resets : undefined;
@@ -42,20 +46,30 @@ export function LimitBanner({ agent, resetAt, sessionId, stopped, queued, plan }
   return (
     <div role="status" className="limit-banner mb-2.5 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-border bg-accent-amber-subtle px-3 py-2 text-sm text-text">
       <Gauge size={16} className="shrink-0 text-accent-amber" aria-hidden="true" />
-      <div className="min-w-0 flex-1">
-        <p className="m-0 font-medium">{resetAt === null ? m.chat_limit_back_title({ agent }) : m.chat_limit_title({ agent })}</p>
-        <p className="m-0 text-subtext">{detail}</p>
+      <div className="min-w-0 flex-1 basis-48">
+        <p className="m-0 font-medium">{resetAt === null ? m.chat_limit_back_waits() : m.chat_limit_title({ agent })}</p>
+        {detail && <p className="m-0 text-subtext">{detail}</p>}
         {timer.error !== undefined && (
           <p role="alert" dir="auto" className="m-0 text-accent-red">{errorText(timer.error)}</p>
         )}
       </div>
-      {(wait || resets || toggle) && (
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+      {(wait || resets || toggle || retry || clear) && (
+        <div className="flex max-w-full flex-wrap items-center gap-2">
           {wait && <span className="tabular-nums text-subtext">{wait}</span>}
           {resets && plan && <UseReset plan={plan} resets={resets} />}
           {toggle && (
             <Button type="button" size="small" disabled={timer.isPending} onClick={() => timer.run(workspace, sessionId, toggle.stop)}>
               {toggle.label}
+            </Button>
+          )}
+          {retry && (
+            <Button type="button" size="small" disabled={timer.isPending || retry.busy} onClick={retry.run}>
+              {retry.recovering ? m.chat_starting() : m.chat_try_again()}
+            </Button>
+          )}
+          {clear && (
+            <Button type="button" size="small" disabled={timer.isPending || clear.busy} onClick={clear.run}>
+              {m.chat_try_again()}
             </Button>
           )}
         </div>

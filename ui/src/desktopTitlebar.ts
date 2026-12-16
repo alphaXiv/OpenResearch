@@ -24,7 +24,7 @@ if (DRAG_STRIP_HEIGHT) {
     const target = event.target instanceof Element ? event.target : null;
     if (event.button !== 0 || event.defaultPrevented) return;
     if (event.clientY >= height && !target?.closest("[data-titlebar-drag]")) return;
-    if (target?.closest(INTERACTIVE)) return;
+    if (target?.closest(INTERACTIVE) || target?.closest(".right-pane > :not(.tabs)")) return;
     event.preventDefault();
     if (event.detail === 2) window.ipc?.postMessage("titlebar:zoom");
     else pressed = true;

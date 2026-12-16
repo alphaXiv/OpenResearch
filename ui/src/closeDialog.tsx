@@ -56,7 +56,7 @@ function agentRows(agents: PendingAgent[], disabled: boolean, go: (href: string)
         key={agent.sessionId}
         icon={<HarnessLogo harness={agent.harness} />}
         name={agent.title ?? untitled}
-        project={agent.project}
+        project={agent.project ?? null}
         disabled={disabled}
         onOpen={() => go(href)}
       />
@@ -99,10 +99,10 @@ function CloseDialogContent({ minimizes, machine, open, confirm, cancel, isDisab
         key={run.runId}
         icon={<BackendLogo kind={run.backend ?? ""} />}
         name={run.name}
-        project={run.project}
+        project={run.project ?? null}
         detail={reason}
         disabled={isDisabled}
-        onOpen={() => go(taskLocation(run.projectId, run.sessionId, pane))}
+        onOpen={() => go(taskLocation(run.projectId, run.sessionId ?? null, pane))}
       />
     );
   };
@@ -110,7 +110,6 @@ function CloseDialogContent({ minimizes, machine, open, confirm, cancel, isDisab
     { heading: m.close_pending_agents(), rows: agentRows(work?.agents ?? [], isDisabled, go) },
     { heading: m.close_pending_needs_open(), rows: runs("needsApp").map(runRow) },
     { heading: m.close_pending_continues(), rows: runs("continues").map(runRow) },
-    { heading: m.close_pending_unsent(), rows: runs("reports").map(runRow) },
   ].filter((group) => group.rows.length > 0);
 
   return (

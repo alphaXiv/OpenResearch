@@ -1,6 +1,6 @@
-use crate::error::{anyhow, Result};
 use std::process::Stdio;
 use std::time::Duration;
+use system::error::{anyhow, Result};
 
 const SLOW_SCAN_GRACE: Duration = Duration::from_secs(30);
 
@@ -28,7 +28,7 @@ pub fn check() -> Result<()> {
 
 pub async fn available() -> bool {
     let result = async {
-        let mut command = crate::process::tokio_command(std::env::current_exe()?);
+        let mut command = system::process::tokio_command(std::env::current_exe()?);
         match std::env::var_os("LD_LIBRARY_PATH") {
             Some(path) => command.env("LD_LIBRARY_PATH", path),
             None => command.env_remove("LD_LIBRARY_PATH"),

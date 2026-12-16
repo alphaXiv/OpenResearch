@@ -1,9 +1,12 @@
 use clap::Subcommand;
 use serde_json::{json, Value};
 
-use crate::error::{anyhow, bail, Result};
-use crate::output::print_table;
+use crate::commands::up;
 use crate::plane::local_plane::ApiClient;
+use agents::local_models::{Connect, Probe};
+use agents::profiles::Edit;
+use system::error::{anyhow, bail, Result};
+use system::output::print_table;
 
 #[derive(Subcommand, Debug)]
 pub enum AgentsCommand {
@@ -74,23 +77,17 @@ pub async fn run(args: crate::AgentsArgs) -> Result<()> {
             clear_name,
             clear_logo,
         }) => {
-            let mut edit = json!({});
-            if let Some(name) = name {
-                edit["name"] = json!(name);
-            } else if clear_name {
-                edit["name"] = Value::Null;
-            }
-            if let Some(logo) = logo {
-                edit["logo"] = json!(logo);
-            } else if clear_logo {
-                edit["logo"] = Value::Null;
-            }
-            if let Some(emoji) = emoji {
-                edit["icon"] = json!({"emoji": emoji});
-                if let Some(color) = color {
-                    edit["icon"]["color"] = json!(color);
-                }
-            }
+            let edit = Edit {
+                name: name.map(Some).or(clear_name.then_some(None)),
+                logo: logo.map(Some).or(clear_logo.then_some(None)),
+                icon: emoji.map(|emoji| {
+                    let mut icon = json!({"emoji": emoji});
+                    if let Some(color) = color {
+                        icon["color"] = json!(color);
+                    }
+                    Some(icon)
+                }),
+            };
             let row = label(&client, &key, edit).await?;
             show(&row, args.json)?;
         }
@@ -109,9 +106,16 @@ pub async fn run(args: crate::AgentsArgs) -> Result<()> {
                 })?,
                 None => key.unwrap_or_default(),
             };
-            let request = json!({
-                "name": name, "baseUrl": url, "apiKey": key, "model": model, "contextWindow": context,
-            });
+            let request = Connect {
+                name,
+                icon: None,
+                probe: Probe {
+                    base_url: url,
+                    api_key: key,
+                },
+                model,
+                context_window: context,
+            };
             let row = add_endpoint(&client, request, logo).await?;
             show(&row, args.json)?;
         }
@@ -120,12 +124,18 @@ pub async fn run(args: crate::AgentsArgs) -> Result<()> {
 }
 
 async fn rows(client: &ApiClient) -> Result<Vec<Value>> {
-    let get = reqwest::Method::GET;
     let (harnesses, providers, endpoints, ui) = tokio::try_join!(
-        client.call::<Value>(get.clone(), "harnesses", None),
-        client.call::<Value>(get.clone(), "opencode/providers", None),
-        client.call::<Value>(get.clone(), "local-models", None),
-        client.call::<Value>(get, "settings/ui-state", None),
+        client.relay::<agents::commands::ListHarnesses>(
+            &(),
+            &agents::commands::HarnessQuery {
+                refresh: None,
+                retry: None,
+                harness: None,
+            }
+        ),
+        client.relay::<agents::commands::opencode::ListOpenCodeProviders>(&(), &()),
+        client.relay::<agents::commands::models::ListLocalModels>(&(), &()),
+        client.relay::<up::ui_state::GetUiState>(&(), &()),
     )?;
     let harnesses = harnesses["harnesses"]
         .as_array()
@@ -251,24 +261,28 @@ async fn find(client: &ApiClient, key: &str) -> Result<Value> {
         .ok_or_else(|| anyhow!("No row `{key}`. Run `orx agents` for the keys."))
 }
 
-async fn label(client: &ApiClient, key: &str, edit: Value) -> Result<Value> {
-    if edit.as_object().is_some_and(serde_json::Map::is_empty) {
+async fn label(client: &ApiClient, key: &str, edit: Edit) -> Result<Value> {
+    if edit.name.is_none() && edit.logo.is_none() && edit.icon.is_none() {
         bail!("Pass --name, --logo, --emoji, --clear-name or --clear-logo.");
     }
-    let path = format!("agents/{}", urlencoding::encode(key));
     client
-        .call::<Value>(reqwest::Method::PATCH, &path, Some(&edit))
+        .relay::<agents::commands::profiles::EditAgent>(
+            &agents::commands::profiles::AgentKeyPath {
+                key: key.to_owned(),
+            },
+            &edit,
+        )
         .await?;
     find(client, key).await
 }
 
-async fn add_endpoint(client: &ApiClient, request: Value, logo: Option<String>) -> Result<Value> {
-    let added: Value = client
-        .call(reqwest::Method::POST, "local-models", Some(&request))
+async fn add_endpoint(client: &ApiClient, request: Connect, logo: Option<String>) -> Result<Value> {
+    let added = client
+        .invoke::<agents::commands::models::ConnectLocalModel>(&(), &request)
         .await?;
-    let id = added["model"]
-        .as_str()
-        .and_then(|model| model.split_once('/'))
+    let id = added
+        .model
+        .split_once('/')
         .map(|(id, _)| id)
         .ok_or_else(|| {
             anyhow!(
@@ -277,7 +291,17 @@ async fn add_endpoint(client: &ApiClient, request: Value, logo: Option<String>) 
         })?;
     let key = format!("opencode:{id}");
     match logo {
-        Some(logo) => label(client, &key, json!({"logo": logo})).await,
+        Some(logo) => {
+            label(
+                client,
+                &key,
+                Edit {
+                    logo: Some(Some(logo)),
+                    ..Edit::default()
+                },
+            )
+            .await
+        }
         None => find(client, &key).await,
     }
 }

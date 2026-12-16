@@ -2,7 +2,7 @@ import { m } from "../paraglide/messages.js";
 import { ltr } from "../i18n";
 import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { FilePresentation } from "../api";
+import type { FilePresentation } from "../api.gen";
 import { ImageMenu } from "./ImageMenu";
 import { MediaCopyButton, MediaDownloadButton, MediaToolbarSlot } from "./mediaToolbar";
 import { MediaUnavailable, mediaUnavailable } from "./MediaUnavailable";

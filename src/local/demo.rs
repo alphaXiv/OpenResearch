@@ -4,11 +4,12 @@ use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::error::{anyhow, Context, Result};
-use crate::store::{now_ms, Store, StoredChatMessage, StoredChatSession, StoredRun};
+use store::{Store, StoredChatMessage, StoredChatSession, StoredRun};
+use system::error::{anyhow, Context, Result};
+use system::now_ms;
 
-use super::chat::{WirePart, WireToolState};
-use super::model::{LocalExperiment, LocalProject};
+use agents::api::{WirePart, WireToolState};
+use store::{LocalExperiment, LocalProject};
 
 pub const PROJECT_ID: &str = "demo_nanochat_v1";
 pub const PROJECT_SLUG: &str = "nanochat";
@@ -175,7 +176,7 @@ struct EvidenceAssets;
 const BOTTLENECK_REPORT: &str =
     include_str!("../../demo/nanochat/reports/nanochat-bottleneck-diagnosis.md");
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DemoSelection {
     pub profile: Option<String>,
@@ -194,8 +195,8 @@ pub struct DemoCompletion {
 
 pub fn complete_onboarding(selection: DemoSelection) -> Result<DemoCompletion> {
     let store = Store::open()?;
-    let data_root = crate::store::data_dir();
-    let repo = super::git::clone_path(OWNER, REPO);
+    let data_root = system::data_dir::data_dir();
+    let repo = projects::git::clone_path(OWNER, REPO);
     seed_at(&store, &data_root, &repo, selection)
 }
 
@@ -231,7 +232,8 @@ pub fn prewarm(
     if !onboarding_pending || move_in_progress.load(std::sync::atomic::Ordering::SeqCst) {
         return;
     }
-    if let Err(error) = prewarm_repository(&super::git::clone_path(OWNER, REPO), &demo_bare_path())
+    if let Err(error) =
+        prewarm_repository(&projects::git::clone_path(OWNER, REPO), &demo_bare_path())
     {
         eprintln!("orx up: demo pre-install failed: {error}");
     }
@@ -242,13 +244,13 @@ fn prewarm_repository(repo: &Path, bare: &Path) -> Result<()> {
         install_repository(repo, bare)?;
         return Ok(());
     }
-    let staging = super::git::TemporaryDirectory::new("orx-demo-prewarm")?;
+    let staging = projects::git::TemporaryDirectory::new("orx-demo-prewarm")?;
     install_repository(&staging.path().join(REPO), bare)?;
     Ok(())
 }
 
 fn demo_bare_path() -> PathBuf {
-    demo_bare_path_in(&crate::store::data_dir())
+    demo_bare_path_in(&system::data_dir::data_dir())
 }
 
 fn demo_bare_path_in(data_root: &std::path::Path) -> PathBuf {
@@ -325,9 +327,9 @@ fn repair_installed_origin_at(data_root: &Path, repo: &Path) -> Result<()> {
 
 fn same_path(stored: &str, path: &Path) -> bool {
     Path::new(stored) == path
-        || crate::paths::canonicalize(stored)
+        || system::paths::canonicalize(stored)
             .ok()
-            .zip(crate::paths::canonicalize(path).ok())
+            .zip(system::paths::canonicalize(path).ok())
             .is_some_and(|(left, right)| left == right)
 }
 
@@ -346,7 +348,7 @@ fn seed_at(
         if !same_path(&project.repo_path, repo)
             || project.github_owner != OWNER
             || project.github_repo != REPO
-            || !super::git::is_repository(repo)
+            || !projects::git::is_repository(repo)
         {
             return Err(anyhow!(
                 "The existing demo repository could not be located; its files have been preserved."
@@ -382,16 +384,16 @@ fn seed_at(
                 newly_created: false,
             });
         }
-        if !super::git::is_repository_root(repo)
+        if !projects::git::is_repository_root(repo)
             || git(repo, &["merge-base", "--is-ancestor", BASELINE_SHA, "HEAD"]).is_err()
         {
             return Err(anyhow!("The reserved demo path at {} contains an unrecognized repository; its files have been preserved.", repo.display()));
         }
-        let project = super::projects::create_project(
+        let project = projects::create_project(
             store,
             "nanochat (demo)",
             &repo.to_string_lossy(),
-            super::projects::CreateProjectOptions::default(),
+            projects::CreateProjectOptions::default(),
         )?;
         return Ok(DemoCompletion {
             project,
@@ -679,17 +681,17 @@ fn seed_at(
         .join("worktrees")
         .join(PROJECT_ID)
         .join(SESSION_ID);
-    super::git::ensure_worktree_at(repo, &worktree, &commit_sha)?;
+    projects::git::ensure_worktree_at(repo, &worktree, &commit_sha)?;
     let figure_worktree = data_root
         .join("worktrees")
         .join(PROJECT_ID)
         .join(FIGURE_SESSION_ID);
-    super::git::ensure_worktree_at(repo, &figure_worktree, &commit_sha)?;
+    projects::git::ensure_worktree_at(repo, &figure_worktree, &commit_sha)?;
     let literature_worktree = data_root
         .join("worktrees")
         .join(PROJECT_ID)
         .join(LITERATURE_SESSION_ID);
-    super::git::ensure_worktree_at(repo, &literature_worktree, &commit_sha)?;
+    projects::git::ensure_worktree_at(repo, &literature_worktree, &commit_sha)?;
     let newly_created = store.create_demo_snapshot(
         &project,
         &[experiment, lr_probe, vocab_probe],
@@ -751,16 +753,16 @@ fn draw_run(checkpoint: &Path, ended_at: i64) -> Result<()> {
         }
     }
 
-    crate::engine::adapters::local::signals::publish(checkpoint, &snapshot)?;
+    compute::adapters::local::signals::publish(checkpoint, &snapshot)?;
     Ok(())
 }
 
 fn seed_monitor(store: &Store, data_root: &Path, vocab_probe_config: &Value) -> Result<()> {
-    use crate::engine::view::{self, Refusal, Source};
+    use runs::view::{self, Refusal, Source};
 
     let signals = data_root.join("run-signals");
     let checkpoint = signals.join(format!("{RUN_ID}.json"));
-    if crate::engine::adapters::local::signals::load(&checkpoint)?.is_none() {
+    if compute::adapters::local::signals::load(&checkpoint)?.is_none() {
         store.with_run_artifacts_shared(|| {
             let run = store
                 .get_run(RUN_ID)?
@@ -1507,7 +1509,7 @@ fn install_repository(repo: &Path, bare: &Path) -> Result<String> {
         validate_worktree(repo)?;
     } else if bare.join("HEAD").is_file() {
         validate_bare_origin(bare)?;
-        super::git::restore_local_repository(repo, bare, "main")?;
+        projects::git::restore_local_repository(repo, bare, "main")?;
         validate_worktree(repo)?;
     } else {
         let parent = repo
@@ -1726,7 +1728,7 @@ fn write_assets<T: RustEmbed>(root: &Path) -> Result<()> {
 fn commit(repo: &Path, message: &str) -> Result<()> {
     let hooks = format!(
         "core.hooksPath={}",
-        crate::local::git::empty_config_file().display()
+        projects::git::empty_config_file().display()
     );
     git(
         repo,
@@ -1748,7 +1750,7 @@ fn commit(repo: &Path, message: &str) -> Result<()> {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let mut command = super::git::git_command();
+    let mut command = projects::git::git_command();
     #[cfg(windows)]
     if BACKGROUND_BUILD.get() && !FOREGROUND_WANTED.load(std::sync::atomic::Ordering::Relaxed) {
         use std::os::windows::process::CommandExt;
@@ -1772,7 +1774,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
     ] {
         command.env_remove(name);
     }
-    let empty_file = crate::local::git::empty_config_file();
+    let empty_file = projects::git::empty_config_file();
     let empty = empty_file.display();
     let (attributes, excludes, hooks) = (
         format!("core.attributesFile={empty}"),

@@ -1,6 +1,7 @@
 import type { WorkspaceClient } from "./client";
 import type { InfiniteData, Query, QueryClient, QueryFilters, QueryKey } from "@tanstack/react-query";
-import type { ChatSession, Experiment, Run, SidebarChatPage } from "../api";
+import type { ChatSession, Run, SidebarChatPage } from "../api";
+import { commands, type Commands, type LocalExperiment } from "../api.gen";
 
 import { markLiveUpdate } from "./live";
 
@@ -28,24 +29,9 @@ const fileBodies = ["resolvedFile", "getProjectFile", "getArtifactFileText", "ge
 export const artifactFamilies = ["getArtifacts", "getArtifactFileText", "getArtifactFileMetadata"];
 export const liveFamilies = ["getSessionExperiments", "getSubagentTranscript", "listChatShownRuns", "getChatReport", "getRunMonitor", "listProjects", "listProjectActivity", "listSidebarChatSessions", "listExperiments", "listRuns", "listChatSessions", "getChatMessages", "getHarnesses", "getUpdateStatus", "getUsage", "getSessionSwarm", "getSwarm", "listProjectSwarms", ...artifactFamilies, ...fileBodies, "getAbsoluteFile", "fileVersion", "getCodeTree", "getSessionWorktree", "getRunDiff", "getExperimentDiff", "listEngineHosts"];
 
-const settingsFamilies: Record<string, readonly string[]> = {
-  hf: ["getHfSettings", "getComputeSettings", "getEnvVars", "getTrackioRuns"],
-  tinker: ["getTinkerSettings", "getComputeSettings", "getEnvVars"],
-  k8s: ["getK8sSettings", "getComputeSettings"],
-  modal: ["getModalSettings", "getComputeSettings", "getEnvVars"],
-  vercel: ["getVercelSettings", "getComputeSettings", "getEnvVars"],
-  slurm: ["getSlurmSettings", "getComputeSettings"],
-  ray: ["getRaySettings", "getComputeSettings"],
-  env: ["getEnvVars", "getHfSettings", "getTinkerSettings", "getModalSettings", "getVercelSettings", "getSlurmSettings", "getRaySettings", "getK8sSettings", "getOpenResearchSettings", "getComputeSettings", "getHarnesses", "getTrackioRuns"],
-  "data-dir": ["getDataDir"],
-  ssh: ["getSshSettings", "getSshConfig", "getSshMasterStatus", "getComputeSettings"],
-  compute: ["getComputeSettings"],
-  openresearch: ["getOpenResearchSettings", "getOpenResearchAccount", "getComputeSettings", "getProjectLink"],
-  git: ["githubAccount", "repoAccess", "getProjectGitStatus"],
-  "lit-sources": ["getLitSources"],
-  projects: ["getProjectDefaults", "getProjectGitStatus"],
-  telemetry: ["getTelemetry"],
-};
+type WriteCommand = { [K in keyof typeof commands]: (typeof commands)[K]["method"] extends "GET" ? never : K }[keyof typeof commands];
+type Params = Record<string, unknown> | null;
+
 export function createInvalidation(client: WorkspaceClient) {
   const {
     queryClient,
@@ -53,7 +39,6 @@ export function createInvalidation(client: WorkspaceClient) {
     isCurrentScope,
     deletedSessionIds,
     cancelAndRemove,
-    url,
   } = client;
 
   let repairing: Promise<void> | undefined;
@@ -93,7 +78,7 @@ export function createInvalidation(client: WorkspaceClient) {
   ) {
     const sessions = queryClient.getQueryData<ChatSession[]>([...scope, "listChatSessions", projectId]) ?? [];
     const runs = queryClient.getQueryData<Run[]>([...scope, "listRuns", projectId]) ?? [];
-    const experiments = queryClient.getQueryData<Experiment[]>([...scope, "listExperiments", projectId]) ?? [];
+    const experiments = queryClient.getQueryData<LocalExperiment[]>([...scope, "listExperiments", projectId]) ?? [];
     invalidateFamilies(
       [
         ...fileBodies,
@@ -113,11 +98,6 @@ export function createInvalidation(client: WorkspaceClient) {
         if (family === "getRunDiff") return runs.some((run) => run.id === query.queryKey[3]);
         if (family === "getExperimentDiff") return experiments.some((experiment) => experiment.id === query.queryKey[3]);
         if (family === "getSessionWorktree") return sessions.some((session) => session.id === query.queryKey[3]);
-        if (family === "fileVersion")
-          return (
-            typeof query.queryKey[3] === "string" &&
-            query.queryKey[3].startsWith(url(`/api/projects/${projectId}/`))
-          );
         return query.queryKey[3] === projectId;
       },
       cancelReads,
@@ -139,49 +119,225 @@ export function createInvalidation(client: WorkspaceClient) {
     void cancelAndRemove({ queryKey: scope, predicate: (query) => query.queryKey.slice(3).includes(projectId) });
   }
 
-  function invalidateWrite(url: string, scope: ReturnType<typeof workspaceScope>) {
-    if (!isCurrentScope(scope)) return;
-    const invalidate = (families: readonly string[], target = scope, predicate?: QueryFilters["predicate"]) => invalidateFamilies(families, target, predicate, true);
-    const path = url.split("?")[0];
-    if (/^\/api\/(experiments|runs)\//.test(path) || /^\/api\/projects\/[^/]+$/.test(path)) invalidate(["getSessionExperiments"], scope);
-    if (/\/(ui-state|open|reveal|prewarm|validate|preflight|scopes|share)$/.test(path)) return;
-    const setting = /^\/api\/settings\/([^/]+)/.exec(path)?.[1];
-    if (setting) { invalidate(settingsFamilies[setting] ?? [], scope); return; }
-    if (path.startsWith("/api/local-models") && !/\/(discover|check)$/.test(path)) { invalidate(["getLocalModels", "getHarnesses"], scope); return; }
-    if (path.startsWith("/api/opencode/providers")) { invalidate(["getOpenCodeProviders", "getHarnesses"], scope); return; }
-    if (path.startsWith("/api/agent-profiles")) { invalidate(["getHarnesses"], scope); return; }
-    if (path === "/api/user-skills" || /^\/api\/user-skills\/[^/]+$/.test(path)) { invalidate(["listUserSkills", "getSkills", "getSkillContent"], scope); return; }
-    if (path === "/api/latex-templates") { invalidate(["listLatexTemplates"], scope); return; }
-    if (path === "/api/overleaf/token") { invalidate(["getOverleafSettings", "getOverleafState", "getOverleafStatus"], scope); return; }
-    if (path.startsWith("/api/update/")) { invalidate(["getUpdateStatus", "getLocalMachine"], scope); return; }
-    if (path.startsWith("/api/remote/") || path.startsWith("/_orx/")) {
-      invalidate(["listRemoteSessions", "getRuntime"], scope);
-      return;
-    }
-    if (path.startsWith("/api/swarms/")) {
-      invalidate(["getSessionSwarm", "getSwarm", "listProjectSwarms"], scope);
-      return;
-    }
-    if (/^\/api\/chat\/sessions\/[^/]+\/report\//.test(path)) return;
-    if (path.startsWith("/api/chat/")) {
-      if (!streamsSidebarRows(queryClient, scope)) invalidate(["listSidebarChatSessions"], scope);
-      if (path.endsWith("/respond")) invalidate(["getEnvVars"], scope);
-      if (path === "/api/chat/sessions") invalidate(["getProjectStarterPrompts", "listProjectActivity"], scope);
-      return;
-    }
-    const project = /^\/api\/projects\/([^/]+)(.*)$/.exec(path);
-    if (project) {
-      const [, projectId, action] = project;
-      if (action.startsWith("/file")) { invalidateProjectFiles(projectId, scope, true); return; }
-      if (action === "/settings") {
-        invalidate(["getProjectSettings", "getComputeSettings"], scope, (query) => query.queryKey[3] === projectId);
-        return;
-      }
-      invalidate(["listProjects", "listProjectActivity", "listSidebarChatSessions"], scope);
-      invalidate(["getProjectGitStatus", "getCodeTree", "getProjectStarterPrompts"], scope, (query) => query.queryKey[3] === projectId);
-      return;
-    }
-    if (path === "/api/projects" || path === "/api/onboarding/complete") invalidate(["listProjects", "listProjectActivity", "getUiState"], scope);
+  type Scope = ReturnType<typeof workspaceScope>;
+  type Effect = (params: Params, scope: Scope) => void;
+  const invalidate = (families: readonly string[], scope: Scope, predicate?: QueryFilters["predicate"]) => invalidateFamilies(families, scope, predicate, true);
+  const families = (...names: string[]): Effect => (_, scope) => invalidate(names, scope);
+  const both = (...effects: Effect[]): Effect => (params, scope) => effects.forEach((effect) => effect(params, scope));
+  const none: Effect = () => {};
+  const chat = (...extra: string[]): Effect => (_, scope) => {
+    if (!streamsSidebarRows(queryClient, scope)) invalidate(["listSidebarChatSessions"], scope);
+    invalidate(extra, scope);
+  };
+  const projects = families("listProjects", "listProjectActivity", "listSidebarChatSessions");
+  const project: Effect = (params, scope) => {
+    projects(params, scope);
+    invalidate(["getProjectGitStatus", "getCodeTree", "getProjectStarterPrompts"], scope, (query) => query.queryKey[3] === params?.id);
+  };
+  const projectFiles: Effect = (params, scope) => {
+    if (typeof params?.id === "string") invalidateProjectFiles(params.id, scope, true);
+  };
+  const runs = families("getSessionExperiments");
+  const hostEnv = ["getEnvVars", "getComputeSettings"];
+  const settings = {
+    hf: families("getHfSettings", "getComputeSettings", "getEnvVars", "getTrackioRuns"),
+    tinker: families("getTinkerSettings", ...hostEnv),
+    k8s: families("getK8sSettings", "getComputeSettings"),
+    modal: families("getModalSettings", ...hostEnv),
+    vercel: families("getVercelSettings", ...hostEnv),
+    slurm: families("getSlurmSettings", "getComputeSettings"),
+    ray: families("getRaySettings", "getComputeSettings"),
+    env: families("getEnvVars", "getHfSettings", "getTinkerSettings", "getModalSettings", "getVercelSettings", "getSlurmSettings", "getRaySettings", "getK8sSettings", "getOpenResearchSettings", "getComputeSettings", "getHarnesses", "getTrackioRuns"),
+    dataDir: families("getDataDir"),
+    ssh: families("getSshSettings", "getSshConfig", "getSshMasterStatus", "getComputeSettings"),
+    openresearch: families("getOpenResearchSettings", "getOpenResearchAccount", "getComputeSettings", "getProjectLink"),
+  };
+  const remote = families("listRemoteSessions", "getRuntime");
+  const swarms = families("getSessionSwarm", "getSwarm", "listProjectSwarms");
+  const update = families("getUpdateStatus", "getLocalMachine");
+  const userSkills = families("listUserSkills", "getSkills", "getSkillContent");
+  const localModels = families("getLocalModels", "getHarnesses");
+  const openCodeProviders = families("getOpenCodeProviders", "getHarnesses");
+  const overleafToken = families("getOverleafSettings", "getOverleafState", "getOverleafStatus");
+
+  const writes: Record<WriteCommand, Effect> = {
+    "account.openresearch.logout": settings.openresearch,
+    "agentProfiles.create": families("getHarnesses"),
+    "agentProfiles.delete": families("getHarnesses"),
+    "agentProfiles.setKey": families("getHarnesses"),
+    "agents.edit": none,
+    "announcement.dismiss": none,
+    "appWindow.quit": none,
+    "artifacts.delete": projectFiles,
+    "artifacts.manage": projectFiles,
+    "artifacts.reveal": none,
+    "chat.milestone": chat(),
+    "chats.cancelProjectMove": chat(),
+    "chats.compact": chat(),
+    "chats.configure": chat(),
+    "chats.create": chat("getProjectStarterPrompts", "listProjectActivity"),
+    "chats.delete": chat(),
+    "chats.dismissShownRun": chat(),
+    "chats.fork": chat(),
+    "chats.interrupt": chat(),
+    "chats.litSources.set": chat(),
+    "chats.moveToProject": chat(),
+    "chats.native.import": chat(),
+    "chats.openSide": chat(),
+    "chats.queue.cancel": chat(),
+    "chats.queue.retry": chat(),
+    "chats.queue.steer": chat(),
+    "chats.recoverTurn": chat(),
+    "chats.report.markRead": none,
+    "chats.report.refresh": none,
+    "chats.report.setEnabled": none,
+    "chats.report.setModel": none,
+    "chats.respond": chat("getEnvVars"),
+    "chats.selectBranch": chat(),
+    "chats.send": chat(),
+    "chats.setLimitTimer": chat(),
+    "chats.shell": chat(),
+    "chats.stopAndArchive": chat(),
+    "chats.stopBackground": chat(),
+    "chats.takeOver": chat(),
+    "chats.update": chat(),
+    "compute.check": none,
+    "compute.configure": none,
+    "compute.retryHost": none,
+    "experiments.archive": runs,
+    "experiments.create": project,
+    "experiments.delete": runs,
+    "experiments.estimate": runs,
+    "experiments.update": runs,
+    "experiments.wake": runs,
+    "files.manage": projectFiles,
+    "files.open": none,
+    "files.reveal": none,
+    "files.write": projectFiles,
+    "git.install": none,
+    "harnesses.acp.create": none,
+    "harnesses.acp.delete": none,
+    "harnesses.acp.test": none,
+    "harnesses.acp.update": none,
+    "harnesses.claude.allowRootFullAccess": none,
+    "harnesses.install.remove": none,
+    "headless.stopIfIdle": none,
+    "latex.compile": projectFiles,
+    "latexTemplates.delete": families("listLatexTemplates"),
+    "latexTemplates.upload": families("listLatexTemplates"),
+    "localModels.check": none,
+    "localModels.connect": localModels,
+    "localModels.discover": none,
+    "localModels.remove": localModels,
+    "onboarding.complete": families("listProjects", "listProjectActivity", "getUiState"),
+    "opencode.foundProviders.remove": none,
+    "opencode.providers.add": openCodeProviders,
+    "opencode.providers.remove": openCodeProviders,
+    "opencode.providers.replaceKey": openCodeProviders,
+    "opencode.signIn.cancel": none,
+    "opencode.signIn.code": none,
+    "opencode.signIn.start": none,
+    "overleaf.deleteSession": none,
+    "overleaf.deleteToken": overleafToken,
+    "overleaf.importSession": none,
+    "overleaf.linkProject": projectFiles,
+    "overleaf.setSession": none,
+    "overleaf.setToken": overleafToken,
+    "overleaf.startLive": projectFiles,
+    "overleaf.stopLive": projectFiles,
+    "overleaf.sync": projectFiles,
+    "overleaf.unlink": projectFiles,
+    "projectPath.pick": none,
+    "projects.create": families("listProjects", "listProjectActivity", "getUiState"),
+    "projects.createScratch": projects,
+    "projects.delete": both(runs, project),
+    "projects.github.disable": project,
+    "projects.github.enable": project,
+    "projects.github.push": project,
+    "projects.initGit": project,
+    "projects.open": none,
+    "projects.prewarmStarterPrompts": none,
+    "projects.terminals.close": none,
+    "projects.uiState.set": none,
+    "projects.update": both(runs, project),
+    "projects.updateSettings": (params, scope) => invalidate(["getProjectSettings", "getComputeSettings"], scope, (query) => query.queryKey[3] === params?.id),
+    "remote.addHost": remote,
+    "remote.createSession": remote,
+    "remote.disconnect": remote,
+    "remote.reconnect": remote,
+    "remote.removeHost": remote,
+    "remote.update": remote,
+    "remote.updateHost": remote,
+    "runs.abandon": runs,
+    "runs.cancel": runs,
+    "runs.cleanup": runs,
+    "runs.create": none,
+    "runs.flag": runs,
+    "runs.look": runs,
+    "runs.readLog": runs,
+    "runs.revise": runs,
+    "settings.addOpenresearchSshKey": settings.openresearch,
+    "settings.addSshHost": settings.ssh,
+    "settings.bugReports.set": none,
+    "settings.dataDir.move": settings.dataDir,
+    "settings.dataDir.set": settings.dataDir,
+    "settings.dataDir.validate": none,
+    "settings.env.delete": settings.env,
+    "settings.env.set": settings.env,
+    "settings.git.set": families("githubAccount", "repoAccess", "getProjectGitStatus"),
+    "settings.instructions.save": none,
+    "settings.litSources.set": families("getLitSources"),
+    "settings.profile.set": none,
+    "settings.projects.set": families("getProjectDefaults", "getProjectGitStatus"),
+    "settings.rayPreflight": none,
+    "settings.removeSshHost": settings.ssh,
+    "settings.saveSsh": settings.ssh,
+    "settings.saveSshConfig": settings.ssh,
+    "settings.setComputeDefault": families("getComputeSettings"),
+    "settings.setHf": settings.hf,
+    "settings.setHfNamespace": settings.hf,
+    "settings.setK8s": settings.k8s,
+    "settings.setModal": settings.modal,
+    "settings.setRay": settings.ray,
+    "settings.setRunEngine": none,
+    "settings.setSlurm": settings.slurm,
+    "settings.setTinker": settings.tinker,
+    "settings.setVercel": settings.vercel,
+    "settings.slurmPreflight": none,
+    "settings.sshDefault": settings.ssh,
+    "settings.sshPreflight": none,
+    "settings.telemetry.set": families("getTelemetry"),
+    "settings.uiState.set": none,
+    "settings.vercelScopes": none,
+    "swarms.answerQuestion": swarms,
+    "swarms.checkin": swarms,
+    "swarms.control": swarms,
+    "swarms.create": project,
+    "swarms.markRead": swarms,
+    "swarms.post": swarms,
+    "swarms.switchMemberAgent": swarms,
+    "telemetry.event": none,
+    "telemetry.locale": none,
+    "trackio.metrics": none,
+    "trackio.preflight": none,
+    "update.apply": update,
+    "update.auto": update,
+    "update.channel": update,
+    "update.installCli": update,
+    "update.restart": update,
+    "usage.antigravityInvocation": none,
+    "usage.limit.clear": none,
+    "usage.refresh": none,
+    "usage.reset": none,
+    "userSkills.delete": userSkills,
+    "userSkills.update": userSkills,
+    "userSkills.upload": userSkills,
+  };
+
+  const isWrite = (name: keyof Commands): name is WriteCommand => commands[name].method !== "GET";
+
+  function invalidateWrite(name: keyof Commands, params: Params, scope: Scope) {
+    if (isCurrentScope(scope) && isWrite(name)) writes[name](params, scope);
   }
 
   return {
@@ -191,6 +347,10 @@ export function createInvalidation(client: WorkspaceClient) {
     removeSession,
     removeProject,
     invalidateWrite,
+    invalidateProject: (projectId: string, scope: Scope) => project({ id: projectId }, scope),
+    invalidateProjects: (scope: Scope) => projects(null, scope),
+    invalidateRemote: (scope: Scope) => remote(null, scope),
+    invalidateDataDir: (scope: Scope) => settings.dataDir(null, scope),
   };
 }
 

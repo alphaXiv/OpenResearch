@@ -104,3 +104,35 @@ test('a server restart keeps an ended run whose result reply was interrupted', a
   await banner.getByRole('button', { name: 'Dismiss', exact: true }).click()
   await expect(banner).toHaveCount(0)
 })
+
+test('a finished run leaves the strip once read while a run from the same turn keeps going', async ({ page, project, agent, runs }) => {
+  const gate = `slow-${project.id}`
+  const quick = runs.script([{ log: 'finished' }])
+  const slow = runs.script([{ hold: gate }, { log: 'finished' }])
+  const launch = (title: string, command: string) => [
+    `id=$(orx create-experiment ${project.id} --title ${title} --run-command '${command}' | sed -n 's/^ *id: *//p')`,
+    'orx exp run "$id" --backend local',
+    'orx exp wake "$id"',
+  ]
+  agent.script('Launch both runs.', [
+    { run: ['set -e', ...launch('Quick', quick), ...launch('Slow', slow)].join('\n') },
+    { say: 'Launched both runs.' },
+  ])
+  const read = `quick-result-${project.id}`
+  agent.script('finished with status **done**', [{ hold: read }, { say: 'Read the quick result.' }])
+  await project.open(page)
+  await send(page, 'Launch both runs.')
+  await agent.reached(read)
+
+  const banner = page.getByRole('region', { name: 'Runs in this chat' })
+  await expect(banner.getByRole('button', { name: 'Dismiss', exact: true })).toBeVisible()
+  agent.release(read)
+  await expect(page.getByText('Read the quick result.', { exact: true })).toBeVisible()
+  await expect(banner.getByRole('button', { name: 'Stop the run', exact: true })).toBeVisible()
+  await expect(banner.getByRole('button', { name: 'Dismiss', exact: true })).toHaveCount(0)
+
+  agent.script('finished with status **done**', [{ say: 'Read the slow result.' }])
+  runs.release(gate)
+  await expect(page.getByText('Read the slow result.', { exact: true })).toBeVisible()
+  await expect(banner).toHaveCount(0)
+})

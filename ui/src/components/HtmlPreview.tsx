@@ -1,200 +1,50 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { m } from "../paraglide/messages.js";
 import { ltr } from "../i18n";
 import { isExternalMarkdownTarget } from "../markdownTarget";
 import { MediaUnavailable, mediaUnavailable } from "./MediaUnavailable";
-import { Spinner } from "./ui";
 import { OptionPicker } from "./ModelPicker";
 import { inlineHtmlHeight } from "../htmlPreviewSizing";
 
-const MEDIA_MARKUP = /<(video|audio)\b|\bnew Audio\b|createElement\(\s*["'`](video|audio)\b|AudioContext|MediaSource/i;
-
-/** Elements whose relative URLs name a project file, each with the response
- * types it may legitimately be. The gate is the security boundary: the parent
- * can read every file the backend serves, so without it a document could name a
- * key file and have its own scripts read back the inlined bytes. It rests on the
- * server typing a response by its resolved path, not by the name asked for. */
-const INLINABLE: { selector: string; attribute: string; typePrefixes: string[] }[] = [
-  { selector: "img[src]", attribute: "src", typePrefixes: ["image/"] },
-  { selector: "source[src]", attribute: "src", typePrefixes: ["image/", "audio/", "video/"] },
-  { selector: "video[poster]", attribute: "poster", typePrefixes: ["image/"] },
-  { selector: "video[src]", attribute: "src", typePrefixes: ["video/"] },
-  { selector: "audio[src]", attribute: "src", typePrefixes: ["audio/"] },
-  { selector: 'link[rel~="stylesheet"][href]', attribute: "href", typePrefixes: ["text/css"] },
-  { selector: "script[src]", attribute: "src", typePrefixes: ["text/javascript"] },
-];
-const MAX_INLINE_BYTES = 4_000_000;
-const MAX_INLINE_FILES = 200;
-const MAX_DOCUMENT_BYTES = 16_000_000;
-
-const asDataUrl = (blob: Blob) =>
-  new Promise<string | null>((resolve) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : null);
-    reader.onerror = () => resolve(null);
-    reader.readAsDataURL(blob);
-  });
-
 const withScheme = (value: string) => (value.startsWith("//") ? `https:${value}` : value);
-
-type Asset = { element: Element; attribute: string; url: string; typePrefixes: string[] };
-
-/** Replace each project-local asset with its bytes. The frame renders in an
- * opaque origin, which this browser refuses to let reach a loopback URL — a
- * rewritten URL never even leaves — so the bytes have to travel in the document.
- * Sequential, so the budget spends in the order they were collected rather than
- * by whichever response lands first. */
-async function inlineAssets(assets: Asset[], signal: AbortSignal) {
-  let budget = MAX_INLINE_BYTES;
-  const inlined = new Map<string, string | null>();
-  for (const { element, attribute, url, typePrefixes } of assets) {
-    if (inlined.has(url)) {
-      const cached = inlined.get(url);
-      if (cached) element.setAttribute(attribute, cached);
-      continue;
-    }
-    if (signal.aborted) return;
-    if (inlined.size >= MAX_INLINE_FILES) continue;
-    inlined.set(url, null);
-    const response = await fetch(url, { signal }).catch(() => null);
-    if (!response?.ok) continue;
-    const type = response.headers.get("content-type") ?? "";
-    const size = Number(response.headers.get("content-length"));
-    if (
-      !typePrefixes.some((prefix) => type.startsWith(prefix)) ||
-      !(Number.isFinite(size) && size > 0 && size <= budget)
-    ) {
-      await response.body?.cancel().catch(() => {});
-      continue;
-    }
-    const blob = await response.blob().catch(() => null);
-    const dataUrl = blob && (await asDataUrl(blob));
-    if (!blob || !dataUrl) continue;
-    budget -= blob.size;
-    inlined.set(url, dataUrl);
-    element.setAttribute(attribute, dataUrl);
-  }
-}
-
-async function assembleDocument(
-  html: string,
-  resolveSrc: (src: string) => string | null,
-  signal: AbortSignal,
-): Promise<string> {
-  const doc = new DOMParser().parseFromString(html, "text/html");
-
-  const assets: Asset[] = [];
-  for (const element of doc.querySelectorAll(INLINABLE.map((rule) => rule.selector).join(", "))) {
-    for (const { selector, attribute, typePrefixes } of INLINABLE) {
-      if (!element.matches(selector)) continue;
-      const value = element.getAttribute(attribute);
-      if (!value) continue;
-      const url = isExternalMarkdownTarget(value) ? value : resolveSrc(value);
-      if (!url) continue;
-      if (url === value) element.setAttribute(attribute, withScheme(value));
-      else assets.push({ element, attribute, url, typePrefixes });
-    }
-  }
-  await inlineAssets(assets, signal);
-
-  for (const anchor of doc.querySelectorAll("a[href]")) {
-    const href = anchor.getAttribute("href");
-    if (!href || !isExternalMarkdownTarget(href)) continue;
-    anchor.setAttribute("href", withScheme(href));
-    anchor.setAttribute("target", "_blank");
-    anchor.setAttribute("rel", "noopener noreferrer");
-  }
-
-  // Left to itself a `srcdoc` document inherits the dashboard's base URL, so a
-  // report's `#section` link navigates the frame into the SPA and the page is
-  // gone. `about:` can't be a base, so what this pass missed resolves to nothing
-  // instead. A document's own base counts only when it names an origin — a bare
-  // `<base href="/">` would hand it the dashboard's back.
-  const authored = doc.querySelector("base[href]")?.getAttribute("href") ?? "";
-  if (!/^https?:\/\//i.test(authored)) {
-    const base = doc.createElement("base");
-    base.setAttribute("href", "about:srcdoc");
-    doc.head.prepend(base);
-  }
-  // `outerHTML` drops the doctype, and a page without one renders in quirks
-  // mode. The name alone: no generated report turns on a legacy identifier.
-  return `${doc.doctype ? `<!DOCTYPE ${doc.doctype.name}>` : ""}${doc.documentElement.outerHTML}`;
-}
 
 const OPENABLE = /^(https?|mailto):/i;
 
-const LINK_SCRIPT = `<script>
-  // Without navigator.userActivation the dashboard refuses every link, so leave them to the browser.
-  if (navigator.userActivation) window.addEventListener("click", (event) => {
-    const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
-    if (!anchor || event.defaultPrevented || event.button !== 0 || anchor.hasAttribute("download")) return;
-    const raw = anchor.getAttribute("href");
-    if (!raw || raw.startsWith("#")) return;
-    // Absolute only under the page's own http(s) base; an SVG link's href is an object.
-    const href = /^https?:/i.test(anchor.href) ? anchor.href : raw;
-    if (/^[a-z][a-z0-9+.-]*:/i.test(href) && !${OPENABLE}.test(href)) return;
-    // A page's own \`var parent\` replaces window.parent; the browser then handles the click.
-    try {
-      // The dashboard takes links only from its focused frame, and a plot's drag layer cancels that focus.
-      window.focus();
-      window.parent.postMessage({type: "orx-html-link", href}, "*");
-      event.preventDefault();
-    } catch {}
-  });
-</script>`;
-
-async function completeSource(
-  html: string,
-  truncated: boolean,
-  url: string,
-  signal: AbortSignal,
-): Promise<{ text: string; partial: boolean }> {
-  if (!truncated) return { text: html, partial: false };
-  const response = await fetch(url, {
-    signal,
-    headers: { Range: `bytes=0-${MAX_DOCUMENT_BYTES - 1}` },
-  }).catch(() => null);
-  const body = response?.ok ? await response.text().catch(() => null) : null;
-  if (body === null) return { text: html, partial: true };
-  const total = Number(response?.headers.get("content-range")?.split("/").pop());
-  return { text: body, partial: Number.isFinite(total) && total > MAX_DOCUMENT_BYTES };
-}
-
 export function HtmlPreview({
-  html,
-  truncated,
   url,
   name,
-  resolveSrc,
   onOpenLink,
+  onFind,
   fitContent = false,
 }: {
-  html: string;
-  truncated: boolean;
   url: string;
   name: string;
-  resolveSrc: (src: string) => string | null;
   onOpenLink?: (href: string) => void;
+  onFind?: () => void;
   fitContent?: boolean;
 }) {
-  const prepared = useMemo<{ inputs: unknown[]; page: { source: string; partial: boolean } | null }>(() => ({ inputs: [html, truncated, url, resolveSrc, fitContent], page: null }), [html, truncated, url, resolveSrc, fitContent]);
-  const [page, setPage] = useState<{ source: string; partial: boolean } | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(360);
   const [metricPicker, setMetricPicker] = useState<{
     choices: { id: string; label: string }[]; value: string; left: number; top: number; width: number;
   } | null>(null);
+  const [blockedMedia, setBlockedMedia] = useState(false);
 
   const onOpenLinkRef = useRef(onOpenLink);
   onOpenLinkRef.current = onOpenLink;
+  const onFindRef = useRef(onFind);
+  onFindRef.current = onFind;
   useEffect(() => {
     const follow = ({ source, data }: MessageEvent<unknown>) => {
       if (source !== frame.current?.contentWindow || typeof data !== "object" || data === null
-        || !("type" in data) || data.type !== "orx-html-link" || !("href" in data) || typeof data.href !== "string") return;
+        || !("type" in data)) return;
+      if (data.type === "orx-html-media") { setBlockedMedia(mediaUnavailable()); return; }
       // The frame's scripts can post this unprompted: a click in it both focuses it and activates this page.
       // Older WebKit has no userActivation: refuse rather than trust the frame.
       if (document.activeElement !== frame.current || !("userActivation" in navigator) || !navigator.userActivation.isActive) return;
+      if (data.type === "orx-html-find") { onFindRef.current?.(); return; }
+      if (data.type !== "orx-html-link" || !("href" in data) || typeof data.href !== "string") return;
       const href = withScheme(data.href);
       if (OPENABLE.test(href)) window.open(href, "_blank", "noopener,noreferrer");
       else if (!isExternalMarkdownTarget(href)) onOpenLinkRef.current?.(href);
@@ -232,43 +82,14 @@ export function HtmlPreview({
   }, [fitContent]);
 
   useEffect(() => {
-    if (prepared.page) { setPage(prepared.page); return; }
-    let cancelled = false;
-    const controller = new AbortController();
-    setPage(null);
-    setHeight(360);
     setMetricPicker(null);
-    void completeSource(html, truncated, url, controller.signal)
-      .then(async ({ text, partial }) => ({
-        source: await assembleDocument(text, resolveSrc, controller.signal) + LINK_SCRIPT + (fitContent ? `<script>
-          new ResizeObserver(() => parent.postMessage({type: "orx-html-size", height: document.body.scrollHeight}, "*")).observe(document.body);
-          const metricSelect = document.querySelector('#metrics');
-          if (document.querySelector('#data') && document.querySelector('#chart') && metricSelect instanceof HTMLSelectElement && metricSelect.options.length > 1) {
-            metricSelect.style.visibility = 'hidden';
-            const publishPicker = () => {
-              const rect = metricSelect.getBoundingClientRect();
-              parent.postMessage({type: 'orx-chart-picker', choices: [...metricSelect.options].map(option => ({id: option.value, label: option.text})), value: metricSelect.value, left: rect.left, top: rect.top, width: rect.width}, '*');
-            };
-            new ResizeObserver(publishPicker).observe(document.body);
-            metricSelect.addEventListener('change', publishPicker);
-            window.addEventListener('message', event => {
-              if (event.source !== parent || event.data?.type !== 'orx-chart-metric' || typeof event.data.value !== 'string') return;
-              if (![...metricSelect.options].some(option => option.value === event.data.value)) return;
-              metricSelect.value = event.data.value;
-              metricSelect.dispatchEvent(new Event('change'));
-            });
-          }
-        </script>` : ""),
-        partial,
-      }))
-      .then((next) => {
-        if (!cancelled) { prepared.page = next; setPage(next); }
-      });
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [html, truncated, url, resolveSrc, fitContent, prepared]);
+    setBlockedMedia(false);
+  }, [url]);
+
+  const src = new URL(url, window.location.href);
+  if (fitContent) src.searchParams.set("fit", "");
+  if (onFind) src.searchParams.set("find", "");
+  if (mediaUnavailable()) src.searchParams.set("media", "");
 
   useLayoutEffect(() => {
     const element = viewport.current;
@@ -285,26 +106,11 @@ export function HtmlPreview({
     observer.observe(iframe);
     resize();
     return () => observer.disconnect();
-  }, [page, fitContent]);
-
-  if (page === null || page !== prepared.page) {
-    return (
-      <div className="file-view-note flex items-center gap-2 py-2.5 px-4 text-sm text-muted">
-        <Spinner /> {m.file_viewer_loading()}
-      </div>
-    );
-  }
-
-  const blockedMedia = mediaUnavailable() && MEDIA_MARKUP.test(page.source);
+  }, [fitContent]);
 
   return (
     <div ref={viewport} className={fitContent ? "flex flex-col" : "flex h-full min-h-0 flex-col"}>
       {blockedMedia && <MediaUnavailable />}
-      {page.partial && (
-        <div className="file-view-note shrink-0 border-b border-b-border-variant py-2 px-4 text-sm text-muted">
-          {m.file_viewer_html_partial()}
-        </div>
-      )}
       {/* The picker's coordinates come from inside the frame, so it shares the frame's box. */}
       <div className={fitContent ? "relative flex flex-col" : "relative flex min-h-0 flex-1 flex-col"}>
         {metricPicker && metricPicker.choices.length > 1 && <div className="absolute z-10" style={{ left: metricPicker.left, top: metricPicker.top, width: metricPicker.width }}>
@@ -317,12 +123,10 @@ export function HtmlPreview({
           className={`block min-h-0 w-full border-0 bg-white ${fitContent ? "shrink-0" : "flex-1"}`}
           title={m.file_viewer_html_preview({ name: ltr(name) })}
           // Never allow-same-origin: it would hand a repo's or an agent's HTML
-          // this page's origin and the unauthenticated loopback API. Popups for
-          // the links LINK_SCRIPT can't take (they inherit the sandbox),
-          // downloads so plot toolbars save.
+          // this page's origin and the unauthenticated loopback API.
           sandbox="allow-scripts allow-popups allow-downloads"
           referrerPolicy="no-referrer"
-          srcDoc={page.source}
+          src={src.href}
        />
       </div>
     </div>

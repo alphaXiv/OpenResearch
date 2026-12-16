@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 
 import { agentTranscript } from "../chatRendering";
 
-import { SubagentTranscript } from "./ChatPanel";
+import { SubagentTranscript } from "./chat/SubagentTranscript";
 import type { TabOpenIntent } from "../tabPreview";
 import { ChatImageScope } from "./Md";
 import { TabBody } from "./layout/TabBody";

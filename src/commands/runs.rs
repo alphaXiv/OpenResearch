@@ -1,29 +1,30 @@
-use std::collections::HashMap;
-
-use crate::error::Result;
-use crate::output::{format_duration, print_table};
-use crate::plane::local_plane::api;
-use crate::plane::Run;
-
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Listing {
-    runs: Vec<Run>,
-    experiment_titles: HashMap<String, String>,
-    stages: HashMap<String, Vec<orx_signals::Phase>>,
-}
+use crate::commands::up::ProjectIdPath;
+use crate::plane::local_plane::invoke;
+use runs::commands::{ListProjectRuns, ProjectRunsQuery};
+use runs::run::Run;
+use system::error::Result;
+use system::output::{format_duration, print_table};
 
 pub async fn run(args: crate::RunsArgs) -> Result<()> {
     let project = args
         .project_id
         .as_deref()
         .unwrap_or(crate::local::resolve::CURRENT_PROJECT);
-    let mut path = format!("projects/{}/runs?stages=true", urlencoding::encode(project));
-    if let Some(experiment) = &args.experiment {
-        path.push_str(&format!("&experiment={}", urlencoding::encode(experiment)));
-    }
-    let listing: Listing = api(reqwest::Method::GET, &path, None).await?;
-    let filtered = listing.runs;
+    let listing = invoke::<ListProjectRuns>(
+        &ProjectIdPath {
+            id: project.to_owned(),
+        },
+        &ProjectRunsQuery {
+            stages: true,
+            experiment: args.experiment.clone(),
+        },
+    )
+    .await?;
+    let filtered: Vec<Run> = listing.runs.into_iter().map(|run| run.run).collect();
+    let stages: std::collections::HashMap<String, Vec<orx_signals::Phase>> =
+        serde_json::from_value(serde_json::Value::Object(
+            listing.stages.unwrap_or_default(),
+        ))?;
 
     if filtered.is_empty() {
         println!("No runs found.");
@@ -44,8 +45,8 @@ pub async fn run(args: crate::RunsArgs) -> Result<()> {
                 listing
                     .experiment_titles
                     .get(&r.experiment_id)
-                    .cloned()
-                    .unwrap_or_else(|| r.experiment_id.clone()),
+                    .and_then(serde_json::Value::as_str)
+                    .map_or_else(|| r.experiment_id.clone(), str::to_owned),
                 match &r.commit_sha {
                     Some(sha) => sha.chars().take(7).collect::<String>(),
                     None => "—".to_string(),
@@ -73,7 +74,7 @@ pub async fn run(args: crate::RunsArgs) -> Result<()> {
     );
 
     for run in &filtered {
-        if let Some(phases) = listing.stages.get(&run.id) {
+        if let Some(phases) = stages.get(&run.id) {
             let stages: Vec<String> = phases
                 .iter()
                 .map(|phase| {

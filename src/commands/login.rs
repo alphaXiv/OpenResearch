@@ -5,13 +5,13 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::browser::open_browser;
-use crate::config::{default_api_url, load_credentials, Credentials};
-use crate::error::{anyhow, Result};
+use account::credentials::{default_api_url, load_credentials, Credentials};
+use system::error::{anyhow, Result};
 
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 pub async fn run(args: crate::LoginArgs) -> Result<()> {
-    let device = args.device || crate::remote::detect_ssh_session().is_some();
+    let device = args.device || system::ssh_session::detect_ssh_session().is_some();
     let command = if args.alphaxiv {
         "orx login --alphaxiv"
     } else {
@@ -65,7 +65,7 @@ async fn sign_in(
     show: impl FnOnce(Prompt),
 ) -> Result<Credentials> {
     if device {
-        let authorization = crate::alphaxiv::DeviceAuthorization::start().await?;
+        let authorization = account::alphaxiv::DeviceAuthorization::start().await?;
         show(Prompt::Device {
             url: &authorization.url,
             code: &authorization.code,
@@ -75,7 +75,7 @@ async fn sign_in(
     }
 
     let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let authorization = crate::alphaxiv::Authorization::new(listener.local_addr()?.port())?;
+    let authorization = account::alphaxiv::Authorization::new(listener.local_addr()?.port())?;
     show(Prompt::Browser(&authorization.url));
     open_browser(&authorization.url, None);
     tokio::time::timeout(
@@ -87,7 +87,7 @@ async fn sign_in(
 }
 
 async fn keep(
-    tokens: crate::alphaxiv::Tokens,
+    tokens: account::alphaxiv::Tokens,
     id_token: String,
     api_url: String,
     linking: Option<String>,
@@ -96,23 +96,24 @@ async fn keep(
         match linking {
             Some(token) => {
                 let creds = Credentials { api_url, token };
-                crate::client::link_alphaxiv(&creds, &id_token).await?;
-                crate::alphaxiv::store(&tokens, None).await?;
+                account::openresearch::link_alphaxiv(&creds, &id_token).await?;
+                account::alphaxiv::store(&tokens, None).await?;
                 Ok(creds)
             }
             None => {
-                let token = crate::client::alphaxiv_desktop_token(&api_url, &id_token).await?;
+                let token =
+                    account::openresearch::alphaxiv_desktop_token(&api_url, &id_token).await?;
                 let creds = Credentials { api_url, token };
-                crate::alphaxiv::store(&tokens, Some(&creds)).await?;
+                account::alphaxiv::store(&tokens, Some(&creds)).await?;
                 Ok(creds)
             }
         }
     }
     .await;
     if kept.is_err() {
-        crate::alphaxiv::revoke(&tokens).await;
+        account::alphaxiv::revoke(&tokens).await;
     } else if is_team_email(&id_token) {
-        if let Err(error) = crate::telemetry::set_persisted_disabled(true) {
+        if let Err(error) = account::telemetry::set_persisted_disabled(true) {
             eprintln!("Could not turn off usage analytics for this alphaXiv account: {error}");
         }
     }
@@ -120,13 +121,13 @@ async fn keep(
 }
 
 fn is_team_email(id_token: &str) -> bool {
-    crate::alphaxiv::jwt_claim(id_token, "email")
+    account::alphaxiv::jwt_claim(id_token, "email")
         .is_some_and(|email| email.trim().to_ascii_lowercase().ends_with("@alphaxiv.org"))
 }
 
 async fn complete(
     listener: &TcpListener,
-    authorization: &crate::alphaxiv::Authorization,
+    authorization: &account::alphaxiv::Authorization,
     api_url: String,
     linking: Option<String>,
 ) -> Result<Credentials> {
@@ -139,7 +140,7 @@ async fn complete(
 
     let _ = match &finished {
         Ok(_) => {
-            let alpha_url = crate::config::alphaxiv_web_url()
+            let alpha_url = account::credentials::alphaxiv_web_url()
                 .replace('&', "&amp;")
                 .replace('"', "&quot;")
                 .replace('<', "&lt;");

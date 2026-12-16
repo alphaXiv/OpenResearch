@@ -77,7 +77,7 @@ function Brand() {
       : status.selfUpdates ? { label: checking ? m.chat_working() : status.updateAvailable ? m.settings_update_now() : m.settings_check_now(), run: check }
         : null;
   const currentTag = status && !canary && !dev ? `v${status.current}` : null;
-  const changes = status && (status.updateAvailable || status.restartRequired) ? describeChanges(status.changes) : null;
+  const changes = status && (status.updateAvailable || status.restartRequired) ? describeChanges(status.changes ?? null) : null;
   const shownError = restart.error ? m.update_banner_restart_failed({ error: restart.error }) : error;
 
   return (

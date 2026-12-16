@@ -54,19 +54,19 @@ export function opencodeMajor(opencode: Harness | undefined) {
   return opencode?.installed && !opencode.installBroken ? Number(opencodeVersion(opencode)?.split(".")[0] ?? 0) : 0;
 }
 
-type KeySignIn = { kind: "key"; id: string; platform: string; keyUrl?: string; plan?: string };
+export type KeySignIn = { kind: "key"; id: string; platform: string; keyUrl?: string; plan?: string; harness?: "codex" };
 type OAuthSignIn = { kind: "oauth"; integration: string; method?: string; plan?: string; label?: string };
 
 type SignIn =
   | KeySignIn
   | OAuthSignIn
   | { kind: "opencode"; id: string; keyUrl?: string }
-  | { kind: "profile"; harness: "claude-code" | "codex" }
+  | { kind: "profile"; harness: "claude-code" | "codex"; plan?: string }
   | { kind: "agent"; harness: HarnessId; plan?: string; via?: string }
   | { kind: "native"; logo: string; key?: true }
   | { kind: "endpoint"; guide?: true };
 
-type AgentTile = {
+export type AgentTile = {
   id: string;
   name: string;
   mark: { brand: Brand } | { harness: HarnessId; logo?: string } | { icon: "endpoint" | "local" | "custom" } | { letter: string };
@@ -75,7 +75,12 @@ type AgentTile = {
 };
 
 const CLAUDE: AgentTile = { id: "claude-code", name: "Claude Code", mark: { harness: "claude-code" }, blurb: m.add_agent_claude_blurb, methods: [{ kind: "profile", harness: "claude-code" }] };
-const CODEX: AgentTile = { id: "codex", name: "OpenAI Codex", mark: { harness: "codex" }, blurb: m.add_agent_codex_blurb, methods: [{ kind: "profile", harness: "codex" }] };
+const OPENAI_KEY: KeySignIn = { kind: "key", id: "openai", platform: "OpenAI", keyUrl: "https://platform.openai.com/api-keys" };
+export const CODEX_KEY: KeySignIn = { ...OPENAI_KEY, harness: "codex" };
+const CODEX: AgentTile = {
+  id: "codex", name: "OpenAI Codex", mark: { harness: "codex" }, blurb: m.add_agent_codex_plan_or_key,
+  methods: [{ kind: "profile", harness: "codex", plan: "ChatGPT" }, CODEX_KEY],
+};
 const OPENCODE_GO: AgentTile = {
   id: "opencode-go", name: "OpenCode Go", mark: { harness: "opencode" }, blurb: m.add_agent_opencode_go_blurb,
   methods: [{ kind: "key", id: "opencode-go", platform: "OpenCode Go", keyUrl: "https://opencode.ai/console" }],
@@ -140,7 +145,7 @@ const OPENROUTER: AgentTile = {
 const listedTile = (id: string, name: string, mark: AgentTile["mark"], keyUrl?: string): AgentTile => ({ id, name, mark, methods: [{ kind: "opencode", id, keyUrl }] });
 const MORE_PROVIDERS = [
   listedTile("github-copilot", "GitHub Copilot", { brand: "github-copilot" }),
-  listedTile("openai", "OpenAI", { harness: "codex" }, "https://platform.openai.com/api-keys"),
+  { id: "openai", name: "OpenAI", mark: { harness: "codex" }, methods: [{ kind: "oauth", integration: "openai", plan: "ChatGPT" }, OPENAI_KEY] } satisfies AgentTile,
   listedTile("anthropic", "Anthropic", { brand: "anthropic" }, "https://platform.claude.com/settings/keys"),
   listedTile("huggingface", "Hugging Face", { brand: "huggingface" }, "https://huggingface.co/settings/tokens"),
   listedTile("amazon-bedrock", "Amazon Bedrock", { brand: "bedrock" }, "https://console.aws.amazon.com/bedrock/home#/api-keys"),
@@ -167,7 +172,7 @@ const PROVIDER_MARKS: Record<string, AgentTile["mark"]> = {
 };
 
 function providerIds(tile: AgentTile) {
-  return tile.methods.flatMap((method) => method.kind === "key" || method.kind === "opencode" ? [method.id] : method.kind === "oauth" ? [method.integration] : []);
+  return tile.methods.flatMap((method) => (method.kind === "key" && !method.harness) || method.kind === "opencode" ? [method.id] : method.kind === "oauth" ? [method.integration] : []);
 }
 
 export function providerTile(provider: Pick<OpenCodeProvider, "id" | "canonical" | "name"> & Partial<Pick<OpenCodeProvider, "kind">>): { tile: AgentTile; key?: KeySignIn } {
@@ -178,7 +183,7 @@ export function providerTile(provider: Pick<OpenCodeProvider, "id" | "canonical"
     return { tile: listedTile(id, provider.name, variant?.[1] ?? { letter: provider.name.slice(0, 1).toUpperCase() }) };
   }
   if (provider.kind !== "key") return { tile };
-  const signIn = tile.methods.find((method) => (method.kind === "key" || method.kind === "opencode") && method.id === id);
+  const signIn = tile.methods.find((method) => ((method.kind === "key" && !method.harness) || method.kind === "opencode") && method.id === id);
   if (signIn?.kind === "opencode") return { tile, key: { kind: "key", id, platform: tile.name, keyUrl: signIn.keyUrl } };
   return { tile, key: signIn?.kind === "key" ? signIn : undefined };
 }
@@ -272,6 +277,8 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
   const [key, setKey] = useState("");
   const [saved, setSaved] = useState<Saved | null>(null);
   const [signedIn, setSignedIn] = useState(false);
+  const [held, setHeld] = useState(false);
+  const [runner, setRunner] = useState<"codex" | "opencode" | null>(null);
   const [oauth, setOauth] = useState<(OpenCodeSignIn & { replaced: boolean }) | null>(null);
   const [questions, setQuestions] = useState<{ signIn: OAuthSignIn; from: AgentTile; fields: OpenCodeFormField[] } | null>(null);
   const [answers, setAnswers] = useState<Partial<Record<string, OpenCodeAnswer>>>({});
@@ -305,16 +312,16 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
   const listing = tile?.methods.find((signIn) => signIn.kind === "opencode");
   const entry = listing && integrations.data?.find((item) => item.id === listing.id);
   const ways: (OAuthSignIn | KeySignIn)[] = entry && tile ? [
-    ...entry.methods.flatMap((item): OAuthSignIn[] => item.type === "oauth" && !item.label.endsWith("(legacy)") ? [{ kind: "oauth", integration: entry.id, method: item.id, label: item.label }] : []),
+    ...entry.methods.flatMap((item): OAuthSignIn[] => item.type === "oauth" && item.id != null && item.label != null && !item.label.endsWith("(legacy)") ? [{ kind: "oauth", integration: entry.id, method: item.id, label: item.label }] : []),
     ...entry.methods.flatMap((item): KeySignIn[] => item.type === "key" ? [{ kind: "key", id: entry.id, platform: tile.name, keyUrl: listing.keyUrl }] : []),
   ] : [];
 
   const harnessFor = (signIn: SignIn) =>
-    signIn.kind === "agent" || signIn.kind === "profile" ? harnesses.find((h) => h.id === signIn.harness && !h.profile)
+    signIn.kind === "agent" || signIn.kind === "profile" || (signIn.kind === "key" && signIn.harness) ? harnesses.find((h) => h.id === signIn.harness && !h.profile)
       : signIn.kind === "native" ? harnesses.find((h) => h.logo === signIn.logo)
         : undefined;
   const offered = (candidate: AgentTile): AgentTile | null => {
-    const methods = candidate.methods.filter((signIn) => !(signIn.kind === "agent" || signIn.kind === "profile" || signIn.kind === "native") || harnessFor(signIn));
+    const methods = candidate.methods.filter((signIn) => !(signIn.kind === "agent" || signIn.kind === "profile" || signIn.kind === "native" || (signIn.kind === "key" && signIn.harness)) || harnessFor(signIn));
     return methods.length ? { ...candidate, methods } : null;
   };
   const shelf: AgentTile[] = (presets.data ?? []).flatMap((preset) => {
@@ -330,7 +337,9 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
   };
   const customAcp: AgentTile = { id: "custom-acp", name: m.harness_custom_acp(), mark: { icon: "custom" }, methods: [] };
 
-  const methodHarness = method ? harnessFor(method) : undefined;
+  const runsInCodex = method?.kind === "key" && !method.harness && method.id === CODEX_KEY.id && Boolean(harnessFor(CODEX_KEY));
+  const running: SignIn | null = runsInCodex && runner === "codex" ? CODEX_KEY : method;
+  const methodHarness = running ? harnessFor(running) : undefined;
   const recheck = useAgentRefresh(methodHarness?.id ?? "opencode", step);
   const workingAtStart = useRef(new Map<string, boolean>());
   if (methodHarness && !workingAtStart.current.has(methodHarness.id)) workingAtStart.current.set(methodHarness.id, methodHarness.agentReady && !methodHarness.authCheckFailed);
@@ -342,9 +351,10 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
   onAddingRef.current = onAdding;
   useEffect(() => { onAddingRef.current?.(adding); }, [adding]);
   useEffect(() => () => { onAddingRef.current?.(null); }, []);
-  const backedByOpenCode = method?.kind === "key" || method?.kind === "oauth" || method?.kind === "opencode" || method?.kind === "endpoint";
+  const backedByOpenCode = (running?.kind === "key" && !running.harness) || method?.kind === "oauth" || method?.kind === "opencode" || method?.kind === "endpoint";
   const profileEntry = saved?.kind === "profile" ? harnesses.find((h) => h.profile?.id === saved.id) : undefined;
-  const modelsReady = !checking && (backedByOpenCode ? opencodeReady && !opencode?.catalogPending : Boolean((profileEntry ?? methodHarness)?.agentReady));
+  const agentEntry = saved?.kind === "profile" ? profileEntry : methodHarness;
+  const modelsReady = !checking && (backedByOpenCode ? opencodeReady && !opencode?.catalogPending : Boolean(agentEntry?.agentReady));
   const takenNames = (except?: string) => [
     ...harnesses.flatMap((h) => h.profile ? [h.profile.name] : (h.id === "claude-code" || h.id === "codex") && (h.agentReady || h.authenticated || h.catalogPending) ? [h.label?.name ?? h.name] : []),
     ...(providers.data ?? []).filter((provider) => provider.id !== except).map((provider) => provider.name),
@@ -354,7 +364,7 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
   useEffect(() => {
     const target = bodyRef.current?.querySelector<HTMLElement>("input:not([type=hidden]), [data-autofocus]") ?? bodyRef.current;
     target?.focus();
-  }, [step, method, ways.length]);
+  }, [step, method, ways.length, held]);
 
   const backedByOpenCodeRef = useRef(backedByOpenCode);
   backedByOpenCodeRef.current = backedByOpenCode;
@@ -376,13 +386,15 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
     finally { setBusy(false); }
   };
 
-  const createProfile = (signIn: Extract<SignIn, { kind: "profile" }>, from: AgentTile) => run(async () => {
-    const agentName = harnesses.find((h) => h.id === signIn.harness && !h.profile)?.name ?? from.name;
+  const addProfile = async (harness: "claude-code" | "codex", fallbackName: string) => {
+    const agentName = harnesses.find((h) => h.id === harness && !h.profile)?.name ?? fallbackName;
     const profileName = freeName(agentName, takenNames());
-    const { id } = await api.createAgentProfile({ harness: signIn.harness, name: profileName });
+    const { id } = await api.createAgentProfile({ harness, name: profileName });
     setSaved({ kind: "profile", id, name: profileName });
     setName(profileName);
-  });
+    return id;
+  };
+  const createProfile = (signIn: Extract<SignIn, { kind: "profile" }>, from: AgentTile) => run(async () => { await addProfile(signIn.harness, from.name); });
   const startOAuth = (signIn: OAuthSignIn, from: AgentTile, answer?: Record<string, OpenCodeAnswer>) => run(async () => {
     const known = integrations.data ?? await api.getOpenCodeIntegrations();
     const target = known.find((item) => item.id === signIn.integration);
@@ -420,6 +432,8 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
     setLocalFound(false);
     setKey("");
     setSignedIn(false);
+    setHeld(false);
+    setRunner(null);
     setOauth(null);
     setQuestions(null);
     setError(null);
@@ -463,6 +477,7 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
     if (target === "close" || (target === "provider" && opening)) { cancel(); return; }
     if (target === "choices") { choose(listing ?? null); return; }
     if (target === "provider") { setTile(null); choose(null); }
+    setHeld(false);
     setStep(target);
   };
   const leave = (target: Step | "choices" | "close") => {
@@ -472,12 +487,20 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
   const back = () => {
     if (step === "signin" && method?.kind === "endpoint" && endpoint.back()) return;
     if (step === "name") leave("signin");
+    else if (held) { setHeld(false); setRunner(null); }
     else if (method && method.kind !== "opencode" && (listing ? ways : tile?.methods ?? []).length > 1) leave("choices");
     else leave("provider");
   };
 
   const saveKey = (signIn: KeySignIn) => run(async () => {
-    if (saved?.kind === "provider") await api.replaceOpenCodeProviderKey(saved.id, key.trim());
+    if (!signIn.harness && saved?.kind === "profile") {
+      await api.removeAgentProfile(saved.id);
+      setSaved(null);
+    }
+    if (signIn.harness) {
+      const id = saved?.kind === "profile" ? saved.id : await addProfile(signIn.harness, tile?.name ?? signIn.platform);
+      await api.setAgentProfileKey(id, key.trim());
+    } else if (saved?.kind === "provider") await api.replaceOpenCodeProviderKey(saved.id, key.trim());
     else {
       const recordName = freeName(tile?.name ?? signIn.platform, takenNames());
       const { id } = await api.addOpenCodeProvider({ provider: signIn.id, apiKey: key.trim(), name: recordName });
@@ -485,6 +508,7 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
       setName(recordName);
     }
     setSignedIn(true);
+    setHeld(false);
     setStep("name");
   });
   const connectEndpoint = () => run(async () => {
@@ -513,7 +537,7 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
     if (turnedOn && hiddenAgents.includes(turnedOn)) mutUpdateUiState.run(workspace, { hiddenAgents: hiddenAgents.filter((id) => id !== turnedOn) });
     if (tile?.id === "opencode-go" && uiState.data?.opencodeFreeModels && hideFreeModels)
       mutUpdateUiState.runWithOptions(workspace, { opencodeFreeModels: false }, { onSuccessData: () => void refreshHarness("opencode").catch(() => {}) });
-    confirm(saved?.kind === "profile" && method?.kind === "profile" ? { harness: method.harness, profile: saved.id }
+    confirm(saved?.kind === "profile" && methodHarness ? { harness: methodHarness.id, profile: saved.id }
       : backedByOpenCode ? { harness: "opencode", ...(saved && saved.kind !== "own" ? { provider: saved.id } : {}) }
         : { harness: methodHarness?.id ?? "opencode" });
   });
@@ -569,7 +593,24 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
     return <HarnessSetup key="opencode-install" harness={opencode} commands={commands} action="install" disabled={isDisabled} onReady={ready} />;
   };
 
-  const gate = step === "signin" && backedByOpenCode ? opencodeGate() : null;
+  const harnessGate = (): ReactNode => {
+    const commands = methodHarness && setupCommands.data?.[methodHarness.id];
+    if (!methodHarness || (methodHarness.installed && !methodHarness.installBroken && methodHarness.authState !== "unsupported")) return null;
+    if (remote || !commands) return <AgentSignIn harness={methodHarness} remote={remote} disabled={isDisabled} onReady={() => {}} onEdit={() => {}} />;
+    return <HarnessSetup key={`${methodHarness.id}-install`} harness={methodHarness} commands={commands} disabled={isDisabled} installOnly onReady={() => {}} />;
+  };
+
+  const gate = step !== "signin" || (runsInCodex && !runner) ? null : backedByOpenCode ? opencodeGate() : method?.kind === "key" ? harnessGate() : null;
+  const gated = Boolean(gate);
+  const resumeSave = useRef(() => {});
+  resumeSave.current = () => {
+    if (held && runner && !gated && !signedIn && !busy && running?.kind === "key") void saveKey(running);
+  };
+  useEffect(() => { resumeSave.current(); }, [runner, gated]);
+  const pickRunner = (next: "codex" | "opencode") => {
+    if (next === runner) resumeSave.current();
+    else setRunner(next);
+  };
   let body: ReactNode;
   let primary: ReactNode = null;
   let retry: (() => void) | null = null;
@@ -635,9 +676,18 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
       return signIn.kind === "key" && versusAgent ? { label: m.add_agent_opencode_recommended(), detail: signIn.plan ?? m.add_agent_key_with({ platform: signIn.platform }), mark: <HarnessLogo harness="opencode" size={20} />, select: () => choose(signIn) }
         : signIn.kind === "key" ? { label: keyKind(signIn), detail: signIn.plan ?? m.add_agent_api_key_detail({ platform: signIn.platform }), mark: signIn.plan ? <CreditCard size={20} /> : <KeyRound size={20} />, select: () => choose(signIn) }
         : signIn.kind === "native" ? { label: harness?.name ?? "", detail: signIn.key ? m.add_agent_native_key_detail({ lab: tile.name }) : m.add_agent_native_detail({ lab: tile.name }), mark: harness && <HarnessLogo harness={harness.id} logo={harness.logo} size={20} />, select: () => choose(signIn) }
-          : (signIn.kind === "agent" || signIn.kind === "oauth") && signIn.plan ? { label: m.add_agent_subscription(), detail: signIn.kind === "agent" && signIn.via ? m.add_agent_subscription_in({ plan: signIn.plan, agent: signIn.via }) : signIn.plan, mark: <CreditCard size={20} />, select: () => choose(signIn) }
+          : (signIn.kind === "agent" || signIn.kind === "oauth" || signIn.kind === "profile") && signIn.plan ? { label: m.add_agent_subscription(), detail: signIn.kind === "agent" && signIn.via ? m.add_agent_subscription_in({ plan: signIn.plan, agent: signIn.via }) : signIn.plan, mark: <CreditCard size={20} />, select: () => choose(signIn) }
             : { label: harness?.name ?? "", detail: "", mark: null, select: () => choose(signIn) };
     })} disabled={disabled} />;
+  } else if (step === "signin" && held && !gate) {
+    const codex = harnessFor(CODEX_KEY);
+    body = <>
+      <p className="mt-0 mb-3 text-sm text-subtext">{m.add_agent_key_runner()}</p>
+      <MethodList methods={[
+      { label: codex?.name ?? CODEX.name, detail: m.add_agent_native_detail({ lab: tile.name }), mark: <HarnessLogo harness="codex" size={20} />, select: () => pickRunner("codex") },
+      { label: opencode?.name ?? "OpenCode", detail: m.add_agent_opencode_detail({ lab: tile.name }), mark: <HarnessLogo harness="opencode" size={20} />, select: () => pickRunner("opencode") },
+      ]} disabled={disabled} />
+    </>;
   } else if (gate) {
     body = gate;
   } else if (step === "signin" && method?.kind === "opencode") {
@@ -659,13 +709,14 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
     body = <form id={formId} className="flex flex-col gap-4" onSubmit={(event) => {
       event.preventDefault();
       if (disabled) return;
-      if (key.trim()) void saveKey(method);
-      else if (saved) setStep("name");
+      if (key.trim() && runsInCodex && !signedIn) setHeld(true);
+      else if (key.trim() && running?.kind === "key") void saveKey(running);
+      else if (signedIn) setStep("name");
     }}>
-      {saved?.kind === "provider" && <SignedIn />}
+      {signedIn && <SignedIn />}
       <KeyField method={method} name={tile.name} value={key} disabled={disabled} onChange={setKey} />
     </form>;
-    primary = <Button type="submit" form={formId} variant="primary" disabled={(!key.trim() && !saved) || disabled}>{busy && <Spinner />}{m.onboarding_continue()}</Button>;
+    primary = <Button type="submit" form={formId} variant="primary" disabled={(!key.trim() && !signedIn) || disabled}>{busy && <Spinner />}{m.onboarding_continue()}</Button>;
   } else if (step === "signin" && method?.kind === "oauth" && questions && !oauth) {
     const shown = askedFields(questions.fields, answers);
     const answered = Object.fromEntries(shown.flatMap((field) => {
@@ -751,7 +802,7 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
     const listed: HarnessModel[] =
       saved?.kind === "provider" ? opencode?.models.filter((model) => model.id.startsWith(`${saved.id}/`)) ?? []
         : saved?.kind === "endpoint" ? opencode?.models.filter((model) => model.id === `${saved.id}/${saved.model}`) ?? []
-          : (profileEntry ?? methodHarness)?.models ?? [];
+          : agentEntry?.models ?? [];
     const noModels = modelsReady && listed.length === 0;
     const recheckLabel = noModels || recheck.isPending || recheck.error ? m.onboarding_re_check() : null;
     body = <div className="space-y-5">

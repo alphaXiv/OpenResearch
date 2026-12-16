@@ -2,7 +2,8 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import type { createDialogs, DialogContentProps } from "../dialog";
-import type { RemoteSessionInfo, RemoteStopPreview } from "../api";
+import type { RemoteStopPreview } from "../api";
+import type { RemoteSessionInfo } from "../api.gen";
 import { autoDir, fmtNumber } from "../i18n";
 import { useMachines, type MachineSelection } from "../machineSelection";
 import { m } from "../paraglide/messages.js";
@@ -41,50 +42,6 @@ function stopImpacts(preview: RemoteStopPreview, currentClientAttached: boolean)
       : m.remote_stop_experiments({ count: fmtNumber(preview.activeRunCount) }));
   }
   return impacts;
-}
-
-export function RemoteStopDialog({
-  host,
-  preview,
-  currentClientAttached,
-  isDisabled,
-  isPending,
-  errorMessage,
-  cancel,
-  confirm,
-}: DialogContentProps<void> & {
-  host: string;
-  preview: RemoteStopPreview;
-  currentClientAttached: boolean;
-}) {
-  const { id: elementId } = useContext(WorkspaceDomContext);
-
-  const impacts = stopImpacts(preview, currentClientAttached);
-
-  return <DialogContent
-    aria-labelledby={elementId("remote-stop-dialog-title")}
-    aria-describedby={impacts.length > 0 ? elementId("remote-stop-dialog-impact") : undefined}
-  >
-    <DialogTitle id={elementId("remote-stop-dialog-title")}>
-      {m.remote_stop_confirm_title({ host: autoDir(host) })}
-    </DialogTitle>
-    {impacts.length > 0 && (
-      <div id={elementId("remote-stop-dialog-impact")} className="mt-4 text-sm text-text">
-        <p className="m-0 font-medium">{m.remote_stop_impact_intro()}</p>
-        <ul className="mt-2 mb-0 space-y-1 ps-5">
-          {impacts.map((impact) => <li key={impact}>{impact}</li>)}
-        </ul>
-      </div>
-    )}
-    {errorMessage !== null && <p role="alert" className="mt-3 mb-0 text-sm text-accent-red">{errorMessage}</p>}
-    <DialogFooter>
-      <Button disabled={isDisabled} onClick={cancel}>{m.settings_page_cancel()}</Button>
-      <Button variant="danger" disabled={isDisabled} onClick={() => confirm()}>
-        {isPending && <Spinner />}
-        {isPending ? m.remote_stopping_host() : m.remote_stop_confirm_action()}
-      </Button>
-    </DialogFooter>
-  </DialogContent>;
 }
 
 interface StopHost {
@@ -136,7 +93,6 @@ export function disconnectMachine(
           sessions?.map((entry) => entry.id === disconnected.id ? disconnected : entry),
         );
       }
-      if (machines.activeId === session.id) machines.selectLocal();
     },
     onCancel: "close",
   });

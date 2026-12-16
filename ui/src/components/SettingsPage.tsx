@@ -33,10 +33,10 @@ import { OpenResearchSshKey } from "./OpenResearchSshKey";
 import { HarnessSetupDialog, useAgentSignIn } from "./HarnessSetupDialog";
 import { RefreshAgents, useAgentRefresh } from "./RefreshAgents";
 import { AcpHarnessDialog } from "./AcpHarnessDialog";
-import { AddAgentDialog, canConfigureHarness, ChoiceGrid, keyKind, OpenCodeSignInDialog, opencodeVersion, providerRank, providerTile, RECOMMENDED_TILES, sortHarnesses, TileMark, type AddedAgent } from "./AddAgentDialog";
+import { AddAgentDialog, canConfigureHarness, ChoiceGrid, CODEX_KEY, keyKind, OpenCodeSignInDialog, opencodeVersion, profileTile, providerRank, providerTile, RECOMMENDED_TILES, sortHarnesses, TileMark, type AddedAgent } from "./AddAgentDialog";
 import { AgentIconButton, AgentIconTile, BRAND_ICON, type Logo } from "./AgentIcon";
 import type { SetupAction } from "./harnessSetupState";
-import { OpenCodeKeyDialog } from "./OpenCodeKeyDialog";
+import { KeyDialog } from "./KeyDialog";
 
 import { useMutation, useQuery, useQueries } from "@tanstack/react-query";
 import { useMutate } from "@clo/react-mutation";
@@ -103,21 +103,18 @@ import {
   type AcpDefinition,
   fmtDuration,
   fmtNumber,
-  type DataDirSettings,
-  type DataDirValidation,
   timeAgo,
-  type EngineHost,
   type ComputeSettings,
   type ComputeDefault,
   type ProjectSettingsEdit,
   type ProjectSettings,
   type ComputeTargetId,
   type ComputeTargetSummary,
-  type EnvVar,
   type FoundProvider,
   type Project,
   type ProjectIcon,
   type AgentIcon,
+  type AgentProfile,
   modelLabel,
   tidyModelName,
   type Harness,
@@ -126,22 +123,14 @@ import {
   type HfSettings,
   type LocalModelConnection,
   type OpenCodeProvider,
-  type K8sSettings,
-  type VercelPlan,
-  type RayPreflight,
-  type TrackioPreflight,
-  type RaySettings,
   type Run,
-  type SlurmPreflight,
   type SlurmSettings,
-  type SshPreflight,
-  type SshExecutionPreflight,
   type InstallChannel,
-  type InstalledCli,
   AlphaXivNotConnectedError,
   FieldErrors,
   reasoningFor,
 } from "../api";
+import type { DataDirSettings, EnvVarView, InstalledCli, TrackioPreflight, DataDirValidation, HostView, K8sSettings, TeamPlan, RayPreflight, RaySettings, SlurmPreflight, SshPreflight } from "../api.gen";
 import { selectionHarness } from "../modelSelection";
 
 import { releaseNotesUrl, useRestartApp, useUpdateStatus } from "./UpdateBanner";
@@ -409,7 +398,7 @@ export function harnessSetupPath(h: Harness, setup: HarnessSetupCommands | undef
   // Install notes quote the vendor one-liner (`curl … | bash`) while the shown
   // setup command fetches to a temp file first, so exact equality would drop the
   // play button from every install note. The shared bootstrap URL identifies it.
-  const installsSameSource = setup.installUrl !== undefined && command.includes(setup.installUrl);
+  const installsSameSource = setup.installUrl !== null && command.includes(setup.installUrl);
   const action = command === setup.login ? "login" : command === setup.install ? "install" : command === setup.update ? "update" : installsSameSource ? "install" : null;
   if (!action) return undefined;
   if (action !== "install" && (!h.installed || h.installBroken)) return undefined;
@@ -521,16 +510,32 @@ export function AgentList({ remote, host, onboarding, onOpenEnvVar }: {
       onCancel: "close",
     });
   };
-  const openReplaceKey = (provider: OpenCodeProvider) => showCustomDialog({
-    component: OpenCodeKeyDialog,
-    props: { provider },
-    onConfirm: (save) => save(),
-    onCancel: "close",
-  });
+  const openReplaceKey = (provider: OpenCodeProvider) => {
+    const { tile, key } = providerTile(provider);
+    const save = async (apiKey: string) => {
+      await api.replaceOpenCodeProviderKey(provider.id, apiKey);
+      void refreshHarness("opencode").catch(() => {});
+    };
+    showCustomDialog({
+      component: KeyDialog,
+      props: { name: provider.name, icon: provider.icon ?? undefined, tile, method: key, save },
+      onConfirm: (run) => run(),
+      onCancel: "close",
+    });
+  };
+  const openReplaceProfileKey = (profile: AgentProfile) => {
+    const save = async (apiKey: string) => { await api.setAgentProfileKey(profile.id, apiKey); };
+    showCustomDialog({
+      component: KeyDialog,
+      props: { name: profile.name, icon: profile.icon, tile: profileTile("codex"), method: CODEX_KEY, save },
+      onConfirm: (run) => run(),
+      onCancel: "close",
+    });
+  };
   const signInAgain = async (provider: OpenCodeProvider) => {
     const start = async () => {
       const method = (await api.getOpenCodeIntegrations()).find((item) => item.id === provider.id)?.methods.find((item) => item.type === "oauth");
-      if (!method) throw new Error(m.add_agent_oauth_unavailable({ name: provider.name }));
+      if (!method?.id) throw new Error(m.add_agent_oauth_unavailable({ name: provider.name }));
       return api.startOpenCodeSignIn({ integration: provider.id, method: method.id, name: provider.name, ...(provider.icon ? { icon: provider.icon } : {}) });
     };
     await withAlert(async () => {
@@ -615,7 +620,7 @@ export function AgentList({ remote, host, onboarding, onOpenEnvVar }: {
     if (h.profile) {
       const { profile } = h;
       const remove = () => confirmRemove(profile.name, () => api.removeAgentProfile(profile.id));
-      const account = [h.accountName ?? h.account, h.plan].filter(Boolean).join(" · ") || status.label;
+      const account = [h.accountName ?? h.account, h.plan].filter(Boolean).join(" · ") || (h.authMethod === "apiKey" ? m.onboarding_api_key() : status.label);
       return (
         <RecordRow
           key={profile.id}
@@ -639,6 +644,7 @@ export function AgentList({ remote, host, onboarding, onOpenEnvVar }: {
             <span className="v">{h.models.length > 0 ? <ModelCount harness={h.id} models={h.models} /> : h.agentReady ? m.settings_no_models() : m.settings_none()}</span>
           </div>
           <div className="mt-3 flex items-center gap-2">
+            {!remote && h.id === "codex" && h.authMethod === "apiKey" && <Button size="small" onClick={() => openReplaceProfileKey(profile)} aria-haspopup="dialog">{m.settings_replace_key()}</Button>}
             <Button size="small" onClick={remove} aria-haspopup="dialog">{m.chat_panel_remove()}</Button>
           </div>
         </RecordRow>
@@ -697,7 +703,7 @@ export function AgentList({ remote, host, onboarding, onOpenEnvVar }: {
           {(acp || !h.managed) && (
             <>
               <span className="k">{acp ? m.acp_executable() : m.settings_page_binary()}</span>
-              <span className="v">{acp ? formatAcpCommand(acp.executable, acp.arguments) : h.binPath ?? m.settings_not_found_on_path()}</span>
+              <span className="v">{acp ? formatAcpCommand(acp.executable, acp.arguments ?? []) : h.binPath ?? m.settings_not_found_on_path()}</span>
             </>
           )}
           <span className="k">{m.settings_page_version()}</span>
@@ -772,7 +778,7 @@ export function AgentList({ remote, host, onboarding, onOpenEnvVar }: {
           {installs && <Button size="small" onClick={() => openSetup(opencode)} aria-haspopup="dialog"><SquareTerminal size={14} />{m.harness_setup_install()}</Button>}
           {agentSwitch(`opencode:${provider.id}`, provider.name)}
         </>}
-        logo={provider.logo}
+        logo={provider.logo ?? undefined}
         onRemove={remove}
         onSave={saver((changes) => api.updateAgent(`opencode:${provider.id}`, changes), providersOptions.queryKey)}
       >
@@ -1109,7 +1115,7 @@ function EndpointRow({ connection, harnessReady, availableModels, checking, unkn
       detail={[status, modelIds.join(", ")].filter(Boolean).join(" · ")}
       warn={!pending && !unknown && !connected && !row.off}
       action={action}
-      logo={connection.logo}
+      logo={connection.logo ?? undefined}
       onRemove={disabled ? undefined : onRemove}
       onSave={onSave}
     >
@@ -1230,21 +1236,19 @@ export function RunWatchingRow() {
           onClick={() => mutUpdateUiState.run(workspace, { runWatching: !uiState.runWatching })}
         />
       </div>
-      {forNewChats !== undefined && (
-        <div className={cn(PROJECT_DEFAULT_ROW_CLASS_NAME, "mt-4")}>
-          <div>
-            <div className="project-default-title text-base font-medium">{m.settings_status_new_chats()}</div>
-            <p>{uiState.runWatching ? m.settings_status_new_chats_description() : m.settings_status_new_chats_needs_watching({ setting: m.settings_watch_runs() })}</p>
-          </div>
-          <Switch
-            type="button"
-            checked={uiState.runWatching && forNewChats}
-            disabled={!uiState.runWatching}
-            aria-label={m.settings_status_new_chats()}
-            onClick={() => mutUpdateUiState.run(workspace, { statusForNewChats: !forNewChats })}
-          />
+      <div className={cn(PROJECT_DEFAULT_ROW_CLASS_NAME, "mt-4")}>
+        <div>
+          <div className="project-default-title text-base font-medium">{m.settings_status_new_chats()}</div>
+          <p>{uiState.runWatching ? m.settings_status_new_chats_description() : m.settings_status_new_chats_needs_watching({ setting: m.settings_watch_runs() })}</p>
         </div>
-      )}
+        <Switch
+          type="button"
+          checked={uiState.runWatching && forNewChats}
+          disabled={!uiState.runWatching}
+          aria-label={m.settings_status_new_chats()}
+          onClick={() => mutUpdateUiState.run(workspace, { statusForNewChats: !forNewChats })}
+        />
+      </div>
     </>
   );
 }
@@ -1532,7 +1536,7 @@ function ModalSection() {
 
 const VERCEL_NEW_PROJECT = "openresearch";
 
-const VERCEL_PLAN_LIMITS: Record<VercelPlan, () => string> = {
+const VERCEL_PLAN_LIMITS: Record<TeamPlan, () => string> = {
   hobby: m.settings_vercel_plan_hobby,
   pro: m.settings_vercel_plan_pro,
   enterprise: m.settings_vercel_plan_enterprise,
@@ -1715,7 +1719,7 @@ function useSshMasterStatuses(hosts: string[]) {
   return [statuses, markRunning] as const;
 }
 
-function EngineHostCell({ host }: { host: EngineHost }) {
+function EngineHostCell({ host }: { host: HostView }) {
   let badge = <Badge className="rounded-sm" variant="success">{m.settings_host_connected()}</Badge>;
   let note: string | null = null;
 
@@ -1737,9 +1741,9 @@ function EngineHostCell({ host }: { host: EngineHost }) {
   );
 }
 
-const ENGINE_HOST_SHOWN: ReadonlySet<EngineHost["status"]> = new Set(["live", "backoff", "needs_auth"]);
+const ENGINE_HOST_SHOWN: ReadonlySet<HostView["status"]> = new Set(["live", "backoff", "needs_auth"]);
 
-function HostTestCell({ test, connecting, masterRunning, containerFailed = false }: { test: SshPreflight | undefined; connecting: boolean; masterRunning: boolean | null | undefined; containerFailed?: boolean }) {
+function HostTestCell({ test, connecting, masterRunning, containerFailed = false }: { test: Omit<SshPreflight, "container"> | undefined; connecting: boolean; masterRunning: boolean | null | undefined; containerFailed?: boolean }) {
   if (connecting)
     return (
       <span role="status">
@@ -1747,7 +1751,7 @@ function HostTestCell({ test, connecting, masterRunning, containerFailed = false
       </span>
     );
   if (test === undefined) return <Badge className={CONNECTION_BADGE_IDLE_CLASS}>{m.settings_page_not_checked()}</Badge>;
-  const missingTools = test.missingTools ?? [];
+  const { missingTools } = test;
   const disconnected = test.reachable && test.toolsFound && masterRunning === false;
   const badge = !test.reachable || containerFailed ? (
     <Badge className="rounded-sm" variant="error">{m.settings_page_failed()}</Badge>
@@ -1781,7 +1785,7 @@ function SshSection() {
   const hostsOptions = getSshSettingsQuery();
   const hostsQuery = useQuery(hostsOptions);
   const hosts = hostsQuery.data?.hosts ?? (hostsQuery.isError ? [] : null);
-  const [tests, setTests] = useState<Partial<Record<string, SshExecutionPreflight>>>({});
+  const [tests, setTests] = useState<Partial<Record<string, SshPreflight>>>({});
   const [drafts, setDrafts] = useState<Partial<Record<string, string | null>>>({});
   const activeAttempt = useRef(0);
   const [probing, setProbing] = useState(false);
@@ -2091,8 +2095,8 @@ function SlurmSection() {
     setTimeLimit(s.timeLimit ?? "");
     setCpusPerTask(s.cpusPerTask === null ? "" : String(s.cpusPerTask));
     setMem(s.mem ?? "");
-    setSbatchArgs((s.sbatchArgs ?? []).join("\n"));
-    setRequestOneTask(s.requestOneTask ?? true);
+    setSbatchArgs(s.sbatchArgs.join("\n"));
+    setRequestOneTask(s.requestOneTask);
   };
   const sbatchArgList = sbatchArgs.split("\n").map((line) => line.trim()).filter(Boolean);
   const edited = (field: string, set: (value: string) => void) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
@@ -2118,8 +2122,8 @@ function SlurmSection() {
     && timeLimit.trim() === (s.timeLimit ?? "")
     && cpusPerTask.trim() === (s.cpusPerTask === null ? "" : String(s.cpusPerTask))
     && mem.trim() === (s.mem ?? "")
-    && sbatchArgList.join("\n") === (s.sbatchArgs ?? []).join("\n")
-    && requestOneTask === (s.requestOneTask ?? true);
+    && sbatchArgList.join("\n") === s.sbatchArgs.join("\n")
+    && requestOneTask === s.requestOneTask;
   const launchOptions = settings?.sbatchArgs !== undefined;
 
   const previousSettings = useRef<SlurmSettings | null>(null);
@@ -2588,7 +2592,7 @@ function OpenResearchSection({ remote }: { remote: boolean }) {
               {m.settings_login_help({ command: ltr("orx login") })}
             </p>
           )}
-          {!remote && !signedOut && s?.sshKeyToAdd && <OpenResearchSshKey sshKey={s.sshKeyToAdd} />}
+          {!remote && !signedOut && s?.loggedIn && s.sshKeyToAdd && <OpenResearchSshKey sshKey={s.sshKeyToAdd} />}
           {remote && s?.loggedIn && s.sshKeyStatus === "none_registered" &&
             (s.sshKeyPath ? (
               <p dir="auto" className={SETTINGS_NOTE_CLASS_NAME}>
@@ -2694,7 +2698,7 @@ function isCustomFlavor(backend: string, flavor: string) {
 
 function machineDefault(settings: ComputeSettings): ComputeDefault {
   return {
-    backend: settings.configuredDefaultBackend ?? settings.defaultBackend ?? "local",
+    backend: settings.configuredDefaultBackend ?? settings.defaultBackend,
     flavor: settings.configuredDefaultFlavor ?? settings.defaultFlavor,
   };
 }
@@ -2704,7 +2708,7 @@ function useTargetHost() {
   const { identity } = useWorkspace();
   const runtime = useContext(RuntimeContext);
   const session = machines.machines.find((entry) => entry.workspace.identity === identity)?.session;
-  const standaloneHost = !machines.canSwitch && runtime?.kind === "ssh" ? runtime.session.host : null;
+  const standaloneHost = machines.oneMachine && runtime?.kind === "ssh" ? runtime.session.host : null;
   return session?.host ?? standaloneHost;
 }
 
@@ -3544,7 +3548,7 @@ export function HfSection({ remote }: { remote: boolean }) {
                 {settings.username}
               </dd>
             </div>}
-            {settings.username && settings.orgs && settings.orgs.length > 0 && !(settings.namespaceError && settings.namespaceSource === "env") && (
+            {settings.username && settings.orgs.length > 0 && !(settings.namespaceError && settings.namespaceSource === "env") && (
               <div className="flex items-center justify-between gap-4">
                 <dt id={namespaceLabelId} className="font-medium text-subtext">{m.settings_hf_namespace()}</dt>
                 <dd className="m-0 min-w-0">
@@ -3703,7 +3707,7 @@ function EnvRow({
   projectId,
 }: {
   name: string;
-  entry: EnvVar | undefined;
+  entry: EnvVarView | undefined;
   projectId?: string;
 }) {
   const workspace = useWorkspace();
@@ -5008,7 +5012,7 @@ function StorageTab() {
       confirmLabel: m.storage_move_here(),
       onCancel: "close",
       onConfirm: async () => {
-        setMove({ kind: "moving", phase: "preparing", copied: 0, total: validation?.treeBytes ?? 0 });
+        setMove({ kind: "moving", phase: "preparing", copied: 0, total: validation && "treeBytes" in validation ? validation.treeBytes : 0 });
         try {
           await moveDataDir(trimmed);
         } catch (err) {
@@ -5064,14 +5068,14 @@ function StorageTab() {
                 />
               </label>
 
-              {validation && !validation.error && validation.ok && (
+              {validation && "treeBytes" in validation && validation.ok && (
                 <p className={SETTINGS_NOTE_CLASS_NAME}>
-                  {m.settings_page_ready_to_move()} {fmtBytes(validation.treeBytes ?? 0)}
+                  {m.settings_page_ready_to_move()} {fmtBytes(validation.treeBytes)}
                   {validation.freeBytes != null && ` — ${m.storage_free_at_target({ size: ltr(fmtBytes(validation.freeBytes)) })}`}
                   {validation.sameFilesystem ? m.storage_same_disk() : ""}.
                 </p>
               )}
-              {validation && ! validation.ok && validation.error && (
+              {validation && ! validation.ok && "error" in validation && (
                 <div className="error">{validation.error}</div>
               )}
               {error && <div className="error">{error}</div>}
@@ -5585,7 +5589,7 @@ function SettingsScopeBanner({ scope, projects }: {
   const machines = useMachines();
   const { dialogs } = useWorkspace();
   const { portalContainer } = useContext(WorkspaceDomContext);
-  if (!machines.canSwitch && scope !== "environment") return null;
+  if (machines.oneMachine && scope !== "environment") return null;
 
   const options = [
     { key: "local", host: null, workspace: machines.owner, connected: true },
@@ -5681,7 +5685,7 @@ function SettingsScopeBanner({ scope, projects }: {
     </Menu.Root>
   );
 
-  const sentence = !machines.canSwitch
+  const sentence = machines.oneMachine
     ? m.settings_scope_environment_projects({ projects: PROJECTS_SLOT })
     : scope === "environment"
       ? m.settings_scope_environment({ machine: MACHINE_SLOT, projects: PROJECTS_SLOT })
@@ -5808,16 +5812,16 @@ export function SettingsView({
     };
   }, [tab, project?.id]);
 
-  const ownerIsRemote = !machines.canSwitch && remote;
+  const ownerIsRemote = machines.oneMachine && remote;
 
-  const targetHost = machines.canSwitch ? machines.settingsMachine : null;
+  const targetHost = !machines.oneMachine ? machines.settingsMachine : null;
   const targetSession = targetHost ? machines.sessions.find((entry) => entry.host === targetHost) ?? null : null;
   const targetMachine = targetHost
     ? machines.machines.find((entry) => entry.id === targetSession?.id) ?? null
     : machines.machines.find((entry) => entry.id === "local") ?? null;
   const targetConnected = targetHost === null || Boolean(targetSession && targetMachine && usable(targetSession.status));
   const targetWorkspace = targetHost === null
-    ? (machines.canSwitch ? machines.owner : activeWorkspace)
+    ? (!machines.oneMachine ? machines.owner : activeWorkspace)
     : targetMachine?.workspace ?? null;
   const targetRemote = targetHost !== null || ownerIsRemote;
   const targetProject = targetWorkspace === activeWorkspace ? project : null;
@@ -5836,7 +5840,7 @@ export function SettingsView({
   return (
     <div className="settings-view max-w-readable my-0 mx-auto pt-4 px-8 pb-15 [&_h1]:mt-0 [&_h1]:mx-0 [&_h1]:mb-1.5 [&_h1]:text-3xl [&_>_.error]:text-accent-red [&_>_.error]:text-base [&_>_.error]:whitespace-pre-wrap [&_>_.error]:mt-0 [&_>_.error]:mx-0 [&_>_.error]:mb-3">
       {showsGeneral && (
-        <ScopedSettingsWorkspace workspace={machines.canSwitch ? machines.owner : activeWorkspace}>
+        <ScopedSettingsWorkspace workspace={!machines.oneMachine ? machines.owner : activeWorkspace}>
           <div className="settings-stack">
             {!ownerIsRemote && (
               <section ref={tab === "storage" ? sectionRef : undefined} className={SETTINGS_STACK_SECTION_CLASS_NAME}>
