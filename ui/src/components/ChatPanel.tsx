@@ -29,7 +29,7 @@ import { mutCreateScratchProject, mutUpdateProject } from "../queries/projects";
 import { mutSetChatLitSources, mutClearUsageLimit } from "../queries/settings";
 import { sessionNeedsSetup, showRemoteHostDialog } from "./RemoteHostDialog";
 import { AgentMessageCard } from "./AgentMessageCard";
-import { delegateAncestors, delegateModelLabel, delegateStatus, delegatesOf } from "../delegates";
+import { delegateAncestors, delegateModelLabel, delegateStatus, delegatesOf, type DelegateRow } from "../delegates";
 import { taskLocation } from "../workspaceState";
 import { useShell } from "./Shell";
 import { markLiveUpdate } from "../queries/live";
@@ -220,7 +220,7 @@ import {
 import { isSignInFailure, findPartById, type FailureInput, type FailureActions } from "./chat/ToolRows";
 import { USER_MESSAGE_BUBBLE_CLASS_NAME } from "./chat/AssistantTurn";
 import { latestTurnIndex, shellExchangePart } from "./chat/Message";
-import { Transcript, type DelegateRow, type FocusedMessage } from "./chat/Transcript";
+import { Transcript, type FocusedMessage } from "./chat/Transcript";
 import {
   TitleReveal,
   EMPTY_HARNESSES,

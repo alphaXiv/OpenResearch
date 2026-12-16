@@ -1,6 +1,7 @@
 import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useWorkspace } from "../../workspace";
 import { AgentMessageCard } from "../AgentMessageCard";
+import { DelegateCard } from "../DelegateCard";
 import { useQuery } from "@tanstack/react-query";
 import { m } from "../../paraglide/messages.js";
 import { fmtClock } from "../../i18n";
@@ -29,6 +30,7 @@ import {
   type OpenSubagent,
 } from "./ToolRows";
 import { PromptCard } from "./PromptCard";
+import type { DelegateRow } from "../../delegates";
 import { SteerUserBubble } from "./MessageAttachments";
 
 export const USER_MESSAGE_BUBBLE_CLASS_NAME = "bg-panel rounded-2xl py-2.5 px-4 text-base leading-normal whitespace-pre-wrap wrap-anywhere";
@@ -414,6 +416,8 @@ export function renderParts(
     onRespond?: (answer: RespondReq) => Promise<boolean>;
     onOpenPlan?: (plan: string, promptId: string, intent: TabOpenIntent) => void;
     onOpenSubagent?: OpenSubagent;
+    delegatesAt?: ReadonlyMap<string, DelegateRow[]>;
+    onOpenDelegate?: (sessionId: string) => void;
     predictTextTail?: boolean;
   },
 ): React.ReactNode[] {
@@ -433,6 +437,8 @@ export function renderParts(
     onRespond,
     onOpenPlan,
     onOpenSubagent,
+    delegatesAt,
+    onOpenDelegate,
     predictTextTail = false,
   } = opts;
   const visibleTail = parts
@@ -476,7 +482,20 @@ export function renderParts(
       continue;
     }
     if (part.type === "tool") {
+      const spawned = onOpenDelegate && delegatesAt?.get(part.id);
+      if (!spawned) {
+        toolRun.push(part);
+        continue;
+      }
+
+      flushTools();
       toolRun.push(part);
+      flushTools();
+      rendered.push(
+        <div key={`delegates-${part.id}`} className="my-3 flex flex-col gap-2">
+          {spawned.map(({ session, status }) => <DelegateCard key={session.id} session={session} status={status} onOpen={onOpenDelegate} />)}
+        </div>,
+      );
       continue;
     }
     flushTools();
