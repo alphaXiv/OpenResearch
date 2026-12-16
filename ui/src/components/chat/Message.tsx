@@ -41,6 +41,7 @@ import { MessageWithChips } from "../SkillChips";
 import { useModelName } from "../pickerAgents";
 import { canonicalSkillName } from "../../composerCommands";
 import type { TabOpenIntent } from "../../tabPreview";
+import type { DelegateRow } from "../../delegates";
 import { Button, IconButton, Tooltip } from "../ui";
 import { AnnotationsPopover } from "./Annotations";
 import {
@@ -251,6 +252,8 @@ export const Message = memo(({
   onRespond,
   onOpenPlan,
   onOpenSubagent,
+  delegatesAt,
+  onOpenDelegate,
   busy = false,
   recoveringTurnId,
   onRecover,
@@ -285,6 +288,8 @@ export const Message = memo(({
   onRespond?: (answer: RespondReq) => Promise<boolean>;
   onOpenPlan?: (plan: string, promptId: string, intent: TabOpenIntent) => void;
   onOpenSubagent?: OpenSubagent;
+  delegatesAt?: ReadonlyMap<string, DelegateRow[]>;
+  onOpenDelegate?: (sessionId: string) => void;
   busy?: boolean;
   recoveringTurnId?: string | null;
   onRecover?: (turnId: string, action: "retry" | "continue") => void;
@@ -568,6 +573,8 @@ export const Message = memo(({
         onRespond,
         onOpenPlan,
         onOpenSubagent,
+        delegatesAt,
+        onOpenDelegate,
         predictTextTail,
       }} />}
       {responseTurns.map(({ message: turn, turnStatus, usageLimit, temporaryApiError }, index) => turnStatus && (
