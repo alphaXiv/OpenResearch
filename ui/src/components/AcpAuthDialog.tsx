@@ -7,7 +7,7 @@ import type { Harness } from "../api";
 import { m } from "../paraglide/messages.js";
 import { HarnessLogo } from "./HarnessLogo";
 import { CommandTerminal } from "./SshConnectTerminal";
-import { Button, DialogContent, DialogTitle, Input, Spinner } from "./ui";
+import { Button, DialogActions, DialogContent, DialogTitle, Input, Spinner } from "./ui";
 
 type AuthProps = {
   harness: Harness;
@@ -102,10 +102,10 @@ export function AcpAuth({ harness, remote = false, onReady, close, disabled = fa
       {command && <CommandTerminal key={`${command}:${attempt}`} path={`/api/settings/commands/run?${new URLSearchParams({ command })}`} label={command} command={command} shellAfter heightClass="h-64"
         onComplete={(message) => { if (typeof message === "object" && message !== null && "type" in message && message.type === "complete") { void verify(); return true; } return false; }}
         onError={(message) => setError(message)} />}
-      <div className="flex justify-end gap-2 mt-4">
+      <DialogActions className="flex justify-end gap-2 mt-4">
         {close && <Button onClick={() => { cancelled.current = true; close(); }}>{m.window_close()}</Button>}
         <Button onClick={() => void verify()} disabled={busy}>{busy && <Spinner />}{m.onboarding_re_check()}</Button>
-      </div>
+      </DialogActions>
     </>}
     {error && <p className="mt-3 mb-0 text-sm text-accent-red" role="alert">{error}</p>}
   </>;

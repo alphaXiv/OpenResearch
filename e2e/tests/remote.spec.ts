@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
-import { expect, test } from '../src/test.ts'
+import { composer, expect, test } from '../src/test.ts'
 
 test.skip(process.platform === 'win32', 'a persistent remote host needs a Unix socket')
 
@@ -114,4 +114,21 @@ test('the project sidebar groups remote chats and reconnects without hiding loca
   await reconnect.click()
   await expect(host).toHaveAttribute('aria-expanded', 'true', { timeout: 30_000 })
   await expect(renamed).toBeVisible()
+})
+
+test('a remote that fails to connect offers a chat on this computer to debug it', async ({ page, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx()
+  await orx.onboard()
+  const project = await orx.createProject('remote')
+  await project.open(page)
+
+  const dialog = await addRemote(page, 'offline-box')
+  await dialog.getByRole('button', { name: 'Install', exact: true }).click()
+  await expect(dialog.getByRole('heading', { name: /^Could not connect to \W?offline-box\W?$/ }), 'the remote has no network to fetch OpenResearch').toBeVisible({ timeout: 60_000 })
+  await expect(dialog.getByRole('button', { name: 'Reconnect' })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Debug with agent' }).click()
+
+  await expect(dialog).toBeHidden()
+  await expect(composer(page), 'the new chat holds the host, the error and the goal, waiting for Send').toHaveText(/remote machine offline-box\.[\s\S]*Could not find the latest canary build[\s\S]*Find out why and get the machine ready to connect again/)
 })

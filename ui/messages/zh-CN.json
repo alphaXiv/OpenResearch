@@ -1626,6 +1626,8 @@
   "remote_repair_copied": "已复制",
   "remote_repair_terminal": "修复终端",
   "remote_reconnect": "重新连接",
+  "remote_debug_with_agent": "用代理调试",
+  "remote_debug_prompt": "这台电脑上的 OpenResearch 无法连接到远程机器 `{host}`。上一次尝试失败,错误如下:\n\n{error}\n\n找出原因,让这台机器可以重新连接。请从这台电脑通过 SSH 检查它。在机器上做任何更改之前,先告诉我你发现了什么、打算改什么。修好后,告诉我点击“重新连接”。",
   "remote_check_again": "再次检查",
   "remote_not_installed_description": "{user} 尚未在 {host} 上安装 OpenResearch。现在安装吗？",
   "remote_install_location": "OpenResearch 将为你的远程 SSH 用户使用以下位置，无需 sudo。",

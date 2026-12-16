@@ -1663,6 +1663,8 @@
   "remote_repair_copied": "Kopyalandı",
   "remote_repair_terminal": "Onarım terminali",
   "remote_reconnect": "Yeniden bağlan",
+  "remote_debug_with_agent": "Ajanla hata ayıkla",
+  "remote_debug_prompt": "Bu bilgisayardaki OpenResearch, uzak makine `{host}` ile bağlantı kuramıyor. Son deneme şu hatayla başarısız oldu:\n\n{error}\n\nNedenini bul ve makineyi yeniden bağlanmaya hazır hale getir. Makineyi bu bilgisayardan SSH ile incele. Makinede herhangi bir şeyi değiştirmeden önce ne bulduğunu ve neyi değiştirmeyi planladığını bana söyle. Düzelince bana Yeniden bağlan'a basmamı söyle.",
   "remote_check_again": "Yeniden denetle",
   "remote_not_installed_description": "{host} üzerinde {user} için OpenResearch yüklü değil. Şimdi yüklensin mi?",
   "remote_install_location": "OpenResearch bu konumları uzak SSH kullanıcınız için kullanacak ve sudo gerektirmez.",

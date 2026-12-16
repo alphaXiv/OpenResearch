@@ -171,6 +171,8 @@ import {
   Badge,
   Button,
   ButtonLink,
+  DialogActions,
+  DialogActionsSlot,
   IconButton,
   IconButtonLink,
   Input,
@@ -1298,6 +1300,7 @@ function K8sSection({
   const workspace = useWorkspace();
   const { getK8sSettingsQuery } = workspace.queries;
   const { queryClient } = workspace;
+  const formId = useId();
 
   const settingsQuery = useQuery(getK8sSettingsQuery());
   const settings = settingsQuery.data ?? null;
@@ -1383,7 +1386,7 @@ function K8sSection({
           {unchanged && !checking && !saving && settings.preflight.error && (
             <p className={`${COMPUTE_DIAGNOSTIC_CLASS_NAME} break-words`}>{settings.preflight.error}</p>
           )}
-          <form className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
+          <form id={formId} className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
             <label className="flex flex-col gap-2 text-sm font-medium text-subtext">
               {m.settings_page_context()}
               <OptionPicker
@@ -1417,14 +1420,14 @@ function K8sSection({
               />
             </label>
             {error && <p className="m-0 text-sm text-accent-red whitespace-pre-wrap break-words">{error}</p>}
-            <div className="flex justify-end gap-2">
+            <DialogActions className="flex justify-end gap-2">
               <Button type="button" onClick={() => void checkAgain()} disabled={saving || checking || !unchanged}>
                 <RefreshCw size={14} /> {checking ? m.common_checking() : m.settings_check_again()}
               </Button>
-              <Button variant="primary" type="submit" disabled={saving || checking || unchanged}>
+              <Button variant="primary" type="submit" form={formId} disabled={saving || checking || unchanged}>
                 {saving ? m.common_saving() : m.common_save()}
               </Button>
-            </div>
+            </DialogActions>
           </form>
         </>
       )}
@@ -1436,6 +1439,7 @@ function ModalSection() {
   const workspace = useWorkspace();
   const { getModalSettingsQuery } = workspace.queries;
   const { queryClient } = workspace;
+  const formId = useId();
 
   const sQuery = useQuery(getModalSettingsQuery());
   const s = sQuery.data ?? null;
@@ -1493,7 +1497,7 @@ function ModalSection() {
         </dl>
       )}
       {s?.processEnv && <p className="mt-2 mb-0 text-sm text-subtext">{m.settings_modal_env_override()}</p>}
-      <form className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
+      <form id={formId} className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
         <label className="flex flex-col gap-2 text-sm font-medium text-subtext">
           {s?.tokenConfigured ? m.settings_modal_replace_id() : m.settings_modal_token_id()}
           <Input type="password" value={tokenId} onChange={(event) => setTokenId(event.target.value)}
@@ -1508,14 +1512,14 @@ function ModalSection() {
           {m.settings_modal_setup_help()}
         </a>
         {error && <p className="m-0 text-sm text-accent-red">{error}</p>}
-        <div className="flex justify-end gap-2">
+        <DialogActions className="flex justify-end gap-2">
           <Button type="button" disabled={loading || saving} onClick={() => void refresh()}>
             <RefreshCw size={14} /> {m.settings_page_refresh()}
           </Button>
-          <Button variant="primary" type="submit" disabled={!tokenId.trim() || !tokenSecret.trim() || loading || saving || s?.processEnv}>
+          <Button variant="primary" type="submit" form={formId} disabled={!tokenId.trim() || !tokenSecret.trim() || loading || saving || s?.processEnv}>
             {saving ? m.common_saving() : m.common_save()}
           </Button>
-        </div>
+        </DialogActions>
       </form>
     </>
   );
@@ -1533,6 +1537,7 @@ function VercelSection() {
   const workspace = useWorkspace();
   const { getVercelScopes } = workspace.api;
   const { getVercelSettingsQuery } = workspace.queries;
+  const formId = useId();
 
   const sQuery = useQuery(getVercelSettingsQuery());
   const s = sQuery.data ?? null;
@@ -1622,7 +1627,7 @@ function VercelSection() {
       </dl>
       {locked && <p className={SETTINGS_NOTE_CLASS_NAME}>{m.settings_vercel_env_override()}</p>}
       {!locked && s.oidc && <p className={SETTINGS_NOTE_CLASS_NAME}>{m.settings_vercel_replaces_oidc()}</p>}
-      <form className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
+      <form id={formId} className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
         <label className="flex flex-col gap-2 text-sm font-medium text-subtext">
           {s.maskedToken ? m.settings_replace_token() : m.settings_vercel_access_token()}
           <Input
@@ -1678,11 +1683,11 @@ function VercelSection() {
           </>
         )}
         {saveError && <p className="m-0 text-sm text-accent-red break-words">{saveError}</p>}
-        <div className="flex justify-end gap-2">
-          <Button variant="primary" type="submit" disabled={!canSave}>
+        <DialogActions className="flex justify-end gap-2">
+          <Button variant="primary" type="submit" form={formId} disabled={!canSave}>
             {saving ? m.common_saving() : m.common_save()}
           </Button>
-        </div>
+        </DialogActions>
       </form>
     </>
   );
@@ -2042,6 +2047,7 @@ const SLURM_FIELDS_WITH_ERRORS = ["qos", "timeLimit", "mem", "sbatchArgs"];
 const SBATCH_OPTION_EXAMPLE = "--rsc p=1:g=1";
 
 function SlurmSection() {
+  const formId = useId();
   const { id: elementId } = useContext(WorkspaceDomContext);
 
   const workspace = useWorkspace();
@@ -2162,7 +2168,7 @@ function SlurmSection() {
       ) : (
         <>
           {!connecting && test?.error && <p className={COMPUTE_DIAGNOSTIC_CLASS_NAME}>{test.error}</p>}
-          <form className={FORM_CLASS_NAME} onSubmit={(e) => void submit(e)}>
+          <form id={formId} className={FORM_CLASS_NAME} onSubmit={(e) => void submit(e)}>
             <div className="max-w-xl">
               <label>
                 {m.settings_page_login_node()}
@@ -2344,11 +2350,11 @@ function SlurmSection() {
               )}
             </div>
             {error && <div className="error">{error}</div>}
-            <div className="actions">
-              <Button variant="primary" type="submit" disabled={saving || unchanged || connecting}>
+            <DialogActions className="actions">
+              <Button variant="primary" type="submit" form={formId} disabled={saving || unchanged || connecting}>
                 {saving ? m.common_saving() : m.common_save()}
               </Button>
-            </div>
+            </DialogActions>
           </form>
           {connecting && (
             <SshConnectTerminal
@@ -2381,6 +2387,7 @@ function SlurmSection() {
 }
 
 function RaySection() {
+  const formId = useId();
   const workspace = useWorkspace();
   const { rayPreflight } = workspace.api;
 
@@ -2444,7 +2451,7 @@ function RaySection() {
       ) : (
         <>
           {preflight?.error && <p className={COMPUTE_DIAGNOSTIC_CLASS_NAME}>{preflight.error}</p>}
-          <form className={FORM_CLASS_NAME} onSubmit={(e) => void submit(e)}>
+          <form id={formId} className={FORM_CLASS_NAME} onSubmit={(e) => void submit(e)}>
             <label>
               {m.settings_page_jobs_dashboard_url()}
               <Input
@@ -2463,20 +2470,15 @@ function RaySection() {
               {m.settings_page_effective_url()}: {ltr(settings.resolvedAddress)} · {m.settings_page_source()}: {settings.source}
             </p>
             {error && <div className="error">{error}</div>}
-            <div className="actions">
-              <Button variant="primary" type="submit" disabled={saving || unchanged}>
-                {saving ? m.common_saving() : m.common_save()}
-              </Button>
-              <Button
-                type="button"
-
-                onClick={() => void runPreflight()}
-                disabled={test === "testing"}
-              >
+            <DialogActions className="actions items-center">
+              <PreflightBadge test={test} />
+              <Button type="button" onClick={() => void runPreflight()} disabled={test === "testing"}>
                 {m.settings_page_test_connection()}
               </Button>
-              <PreflightBadge test={test} />
-            </div>
+              <Button variant="primary" type="submit" form={formId} disabled={saving || unchanged}>
+                {saving ? m.common_saving() : m.common_save()}
+              </Button>
+            </DialogActions>
             {preflight?.reachable && preflight.rayVersion && (
               <p className="m-0 text-sm text-subtext">
                 {m.settings_page_ray_version()}: {preflight.rayVersion}
@@ -2607,7 +2609,7 @@ function OpenResearchSection({ remote }: { remote: boolean }) {
           {!busy && (expired || accountError || loadError || s?.error) && <p role="status" dir="auto" className="mt-4 mb-0 text-sm text-accent-red whitespace-pre-wrap break-words">{expired ? m.account_sign_in_expired() : accountError || loadError || s?.error}</p>}
         </>
       )}
-      <div className="mt-4 flex flex-wrap justify-end gap-2">
+      <DialogActions className="mt-4 flex flex-wrap justify-end gap-2">
         {(account?.apiUrl || s?.apiUrl) && <ButtonLink href={`${(account?.apiUrl || s?.apiUrl || "").replace(/\/$/, "")}/auth/login`} target="_blank" rel="noreferrer">{m.settings_openresearch_dashboard()} <ExternalLink size={14} /></ButtonLink>}
         {!remote && !signedOut && (account?.loggedIn || s?.loggedIn) && <Button disabled={busy} onClick={() => confirmOpenResearchSignOut(dialogs, () => mutSignOutOpenResearch.runAsHeadlessPromise(owner, {}))}>{m.settings_openresearch_sign_out()}</Button>}
         <Button onClick={() => void refresh()} disabled={busy}>
@@ -2618,7 +2620,7 @@ function OpenResearchSection({ remote }: { remote: boolean }) {
             {m.account_sign_in_alphaxiv()}
           </Button>
         )}
-      </div>
+      </DialogActions>
     </>
   );
 }
@@ -3116,6 +3118,7 @@ function ComputeSetupDialog({ targetId: openedTarget, projectId, remote, cancel,
   const settings = settingsQuery.data ?? null;
   const [targetId, setTargetId] = useState(openedTarget);
   const [editState, setEditState] = useState<EditState>({ dirty: false, saving: false });
+  const [actions, setActions] = useState<HTMLDivElement | null>(null);
   const target = settings?.targets.find((item) => item.id === targetId);
 
   const updateEditState = useCallback((state: EditState) => {
@@ -3173,9 +3176,12 @@ function ComputeSetupDialog({ targetId: openedTarget, projectId, remote, cancel,
   });
 
   return (
-    <DialogContent className={cn("flex max-h-[calc(100vh_-_40px)] max-w-full flex-col p-0 text-text", openedTarget ? "w-140" : "w-180")}>
+    <DialogContent className={cn("relative flex max-h-[calc(100vh_-_40px)] max-w-full flex-col p-0 text-text", openedTarget ? "w-140" : "w-180")}>
       <div className="shrink-0 border-b border-border px-5 pt-5 pb-4">
-        <DialogTitle className="m-0 flex items-center gap-2.5 text-xl font-medium">
+        <IconButton className="absolute end-3.5 top-3.5" aria-label={m.window_close()} onClick={cancel} disabled={isDisabled || editState.saving}>
+          <X size={16} />
+        </IconButton>
+        <DialogTitle className="m-0 flex items-center gap-2.5 pe-8 text-xl font-medium">
           {targetId && <TargetLogo id={targetId} size={24} />}
           {targetId ? TARGET_LABELS[targetId]() : m.compute_add()}
         </DialogTitle>
@@ -3186,7 +3192,7 @@ function ComputeSetupDialog({ targetId: openedTarget, projectId, remote, cancel,
         ) : !settings ? (
           <LoadingRow><Spinner /> {m.settings_page_checking_compute_targets()}</LoadingRow>
         ) : targetId === null ? catalog : (
-          <>
+          <DialogActionsSlot value={actions}>
             {targetId === "tinker" && target && <TinkerSection target={target} />}
             {targetId === "hf" && <HfSection remote={remote} />}
             {targetId === "modal" && <ModalSection />}
@@ -3195,18 +3201,19 @@ function ComputeSetupDialog({ targetId: openedTarget, projectId, remote, cancel,
             {targetId === "vercel" && <VercelSection />}
             {targetId === "slurm" && <div className={BACKEND_SECTION_CLASS_NAME}><SlurmSection /></div>}
             {targetId === "openresearch" && <div className={BACKEND_SECTION_CLASS_NAME}><OpenResearchSection remote={remote} /></div>}
-          </>
+          </DialogActionsSlot>
         )}
       </div>
-      <div className="flex shrink-0 items-center gap-2 border-t border-border px-5 py-3">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border px-5 py-3">
         {targetId && !openedTarget && (
           <Button variant="ghost" onClick={back} disabled={isDisabled || editState.saving}>
             <ArrowLeft size={14} />{m.onboarding_back()}
           </Button>
         )}
-        <div className="ms-auto flex gap-2">
+        <div className="ms-auto flex flex-wrap items-center justify-end gap-2">
+          <div ref={setActions} className="peer contents" />
           {targetId ? (
-            <Button variant="primary" onClick={cancel} disabled={isDisabled || editState.saving}>{m.status_done()}</Button>
+            <Button variant="primary" className="peer-[:not(:empty)]:hidden" onClick={cancel} disabled={isDisabled || editState.saving}>{m.status_done()}</Button>
           ) : (
             <Button onClick={cancel} disabled={isDisabled}>{m.settings_page_cancel()}</Button>
           )}
@@ -3347,6 +3354,7 @@ function ComputeTab({
 }
 
 function TinkerSection({ target }: { target: ComputeTargetSummary }) {
+  const formId = useId();
   const workspace = useWorkspace();
   const { getTinkerSettingsQuery } = workspace.queries;
   const { queryClient } = workspace;
@@ -3408,7 +3416,7 @@ function TinkerSection({ target }: { target: ComputeTargetSummary }) {
         </p>
       )}
       {settings?.processEnv && <p className="mt-2 mb-0 text-sm text-subtext">{m.settings_tinker_env_override()}</p>}
-      <form className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
+      <form id={formId} className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
         <label className="flex flex-col gap-2 text-sm font-medium text-subtext">
           {target.configured || (settings !== null && settings.validationStatus !== "missing") ? m.settings_replace_key() : m.onboarding_api_key()}
           <Input
@@ -3420,14 +3428,14 @@ function TinkerSection({ target }: { target: ComputeTargetSummary }) {
           />
         </label>
         {error && <p className="m-0 text-sm text-accent-red">{error}</p>}
-        <div className="flex justify-end gap-2">
+        <DialogActions className="flex justify-end gap-2">
           <Button type="button" disabled={saving || checking} onClick={() => void refresh()}>
             <RefreshCw size={14} /> {checking ? m.common_checking() : m.settings_check_again()}
           </Button>
-          <Button variant="primary" type="submit" disabled={!apiKey.trim() || saving || checking}>
+          <Button variant="primary" type="submit" form={formId} disabled={!apiKey.trim() || saving || checking}>
             {saving ? m.settings_validating() : m.common_save()}
           </Button>
-        </div>
+        </DialogActions>
       </form>
     </>
   );
@@ -3461,6 +3469,7 @@ function HfStatusBadge({ settings }: { settings: HfSettings }) {
 }
 
 export function HfSection({ remote }: { remote: boolean }) {
+  const formId = useId();
   const workspace = useWorkspace();
   const { getHfSettingsQuery } = workspace.queries;
   const { queryClient } = workspace;
@@ -3605,7 +3614,7 @@ export function HfSection({ remote }: { remote: boolean }) {
           <CommandRunTerminal run={login.run} onComplete={() => void settingsQuery.refetch()} onClose={login.clear} />
         </>
       )}
-      <form className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
+      <form id={formId} className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
         <label className="flex flex-col gap-2 text-sm font-medium text-subtext">
           {settings?.configured ? m.settings_replace_token() : m.settings_new_token()}
           <Input
@@ -3617,14 +3626,14 @@ export function HfSection({ remote }: { remote: boolean }) {
           />
         </label>
         {error && <div className="error">{error}</div>}
-        <div className="flex justify-end gap-2">
+        <DialogActions className="flex justify-end gap-2">
           <Button type="button" disabled={busy || (!settings && !loadError)} onClick={() => void refresh()}>
             <RefreshCw size={14} /> {refreshing ? m.common_checking() : m.settings_check_again()}
           </Button>
-          <Button variant="primary" type="submit" disabled={!token.trim() || busy || (!settings && !loadError)}>
+          <Button variant="primary" type="submit" form={formId} disabled={!token.trim() || busy || (!settings && !loadError)}>
             {saving ? m.settings_validating() : m.common_save()}
           </Button>
-        </div>
+        </DialogActions>
       </form>
     </>
   );
