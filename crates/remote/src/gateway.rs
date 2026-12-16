@@ -26,8 +26,9 @@ use system::error::{anyhow, Context, Result};
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(60);
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const PREPARE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-pub const DASHBOARD_PROTOCOL: u32 = 9;
+pub const DASHBOARD_PROTOCOL: u32 = 10;
 pub const BUILD_HEADER: &str = "x-orx-build";
+pub const PROTOCOL_HEADER: &str = "x-orx-protocol";
 
 pub trait Hooks: Send + Sync {
     fn build_id(&self) -> &'static str;
@@ -62,6 +63,13 @@ enum Build {
     Same,
     Older,
     Newer,
+}
+
+fn compatible(build: Build, protocol: Option<u32>) -> bool {
+    match protocol {
+        Some(protocol) => protocol == DASHBOARD_PROTOCOL,
+        None => build == Build::Same,
+    }
 }
 
 fn compare_build(version: &str, build_id: Option<&str>) -> Build {
@@ -154,6 +162,7 @@ pub struct RemoteSessionInfo {
     pub install_paths: Option<RemoteInstallPathsInfo>,
     pub ui_preferences: RemoteUiPreferences,
     pub can_start_new_host: bool,
+    pub can_update: bool,
 }
 
 impl RemoteSessionInfo {
@@ -366,6 +375,7 @@ impl RemoteSessionManager {
             install_paths: None,
             ui_preferences: preferences,
             can_start_new_host: false,
+            can_update: false,
         };
         let client = system::net::loopback_client()
             .redirect(reqwest::redirect::Policy::none())
@@ -466,7 +476,7 @@ impl RemoteSessionManager {
     pub async fn update(&self, id: &str) -> Result<RemoteSessionInfo> {
         let session = self.session(id).await?;
         set_keeps_matched(&session.info.read().await.host, true)?;
-        install_and_connect(session, None).await
+        update_session(session).await
     }
 
     pub async fn update_saved_remotes(&self) {
@@ -757,23 +767,37 @@ async fn prepare_remote_session_inner(session: Arc<RemoteSession>, generation: u
         .await;
         return;
     }
+    let attach = match &running {
+        Some(descriptor) => RemoteOrx {
+            path: remote_orx.path.clone(),
+            version: descriptor.version.clone(),
+            build_id: descriptor.build_id.clone(),
+            protocol: Some(descriptor.dashboard_protocol),
+        },
+        None => remote_orx.clone(),
+    };
+    let build = compare_build(&attach.version, attach.build_id.as_deref());
     let installed_newer =
         compare_build(&remote_orx.version, remote_orx.build_id.as_deref()) == Build::Newer;
-    let (version, build_id) = match &running {
-        Some(descriptor) if !installed_newer => {
-            (descriptor.version.clone(), descriptor.build_id.clone())
-        }
-        _ => (remote_orx.version.clone(), remote_orx.build_id.clone()),
-    };
-    let build = compare_build(&version, build_id.as_deref());
-    if build != Build::Same {
-        let keep_matched = build == Build::Older && keeps_matched(&host);
+    if !compatible(build, attach.protocol) {
+        let newer = installed_newer || build == Build::Newer;
+        let newest = if installed_newer {
+            &remote_orx
+        } else {
+            &attach
+        };
+        let keep_matched = !newer && keeps_matched(&host);
         if !update_session_if_current(&session, generation, |info| {
-            info.set_build(&version, build_id.as_deref());
+            info.set_build(&newest.version, newest.build_id.as_deref());
             info.error = None;
-            if build == Build::Newer {
+            info.can_update = false;
+            if newer {
                 info.status = RemoteSessionStatus::NeedsLocalUpdate;
-                info.error = Some(laptop_outdated(&host, build_id.as_deref(), &version));
+                info.error = Some(laptop_outdated(
+                    &host,
+                    newest.build_id.as_deref(),
+                    &newest.version,
+                ));
                 info.install_paths = None;
             } else {
                 let mut update_paths = paths.clone();
@@ -796,6 +820,7 @@ async fn prepare_remote_session_inner(session: Arc<RemoteSession>, generation: u
         }
         return;
     }
+    let can_update = build == Build::Older && !installed_newer;
     let descriptor = match running {
         Some(descriptor) => descriptor,
         None => match ensure_remote_host(
@@ -827,6 +852,7 @@ async fn prepare_remote_session_inner(session: Arc<RemoteSession>, generation: u
         info.set_build(&descriptor.version, descriptor.build_id.as_deref());
         info.install_paths = None;
         info.can_start_new_host = false;
+        info.can_update = can_update;
     })
     .await
     {
@@ -841,6 +867,45 @@ async fn prepare_remote_session_inner(session: Arc<RemoteSession>, generation: u
         false,
     )
     .await;
+    if can_update && keeps_matched(&host) {
+        drop(operation);
+        tokio::spawn(async move {
+            if let Err(error) = update_connected(session).await {
+                eprintln!("orx up: could not update OpenResearch on {host}; it updates when you next connect: {error:#}");
+            }
+        });
+    }
+}
+
+async fn update_connected(session: Arc<RemoteSession>) -> Result<()> {
+    let _operation = session.operation.lock().await;
+    let (host, generation) = {
+        let mut info = session.info.write().await;
+        if !info.can_update {
+            return Ok(());
+        }
+        info.can_update = false;
+        (info.host.clone(), session.generation.load(Ordering::SeqCst))
+    };
+    let updated = tokio::time::timeout(INSTALL_TIMEOUT, update_saved_remote(&host))
+        .await
+        .map_err(|_| anyhow!("Timed out updating OpenResearch on '{host}'."))
+        .and_then(|result| result);
+    match updated {
+        Ok(()) => recheck_session(session.clone(), generation).await,
+        Err(_) => {
+            update_session_if_current(&session, generation, |info| info.can_update = true).await;
+        }
+    }
+    updated
+}
+
+async fn update_session(session: Arc<RemoteSession>) -> Result<RemoteSessionInfo> {
+    if session.info.read().await.can_update {
+        update_connected(session.clone()).await?;
+        return Ok(session.info.read().await.clone());
+    }
+    install_and_connect(session, None).await
 }
 
 async fn install_matching_build(
@@ -860,6 +925,7 @@ async fn install_matching_build(
                 path: orx.path.clone(),
                 version: running.version,
                 build_id: running.build_id,
+                protocol: Some(running.dashboard_protocol),
             }),
         None => None,
     };
@@ -879,9 +945,10 @@ async fn install_matching_build(
         Some(orx) if compare_build(&orx.version, orx.build_id.as_deref()) == Build::Same => orx,
         _ => install_remote_orx(target, host, paths).await?,
     };
-    if compare_build(&remote_orx.version, remote_orx.build_id.as_deref()) != Build::Same {
+    let build = compare_build(&remote_orx.version, remote_orx.build_id.as_deref());
+    if !compatible(build, remote_orx.protocol) {
         return Err(anyhow!(
-            "After installing, OpenResearch at {} on '{host}' runs {}, not this computer's {}. Replace that binary and try again.",
+            "After installing, OpenResearch at {} on '{host}' runs {}, which doesn't work with this computer's {}. Replace that binary and try again.",
             remote_orx.path,
             remote_orx.build_id.as_deref().unwrap_or(&remote_orx.version),
             hooks().build_id()
@@ -1238,17 +1305,7 @@ async fn supervise_connection(
         {
             ConnectionEnd::Cancelled => return,
             ConnectionEnd::Recheck => {
-                *session.route.write().await = None;
-                let next = {
-                    let mut info = session.info.write().await;
-                    if session.generation.load(Ordering::SeqCst) != generation {
-                        return;
-                    }
-                    info.status = RemoteSessionStatus::Connecting;
-                    info.error = None;
-                    advance_generation(&session, false)
-                };
-                tokio::spawn(prepare_remote_session(session, next));
+                recheck_session(session, generation).await;
                 return;
             }
             ConnectionEnd::Terminal(error) => {
@@ -1285,6 +1342,20 @@ async fn supervise_connection(
             }
         }
     }
+}
+
+async fn recheck_session(session: Arc<RemoteSession>, generation: u64) {
+    *session.route.write().await = None;
+    let next = {
+        let mut info = session.info.write().await;
+        if session.generation.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        info.status = RemoteSessionStatus::Connecting;
+        info.error = None;
+        advance_generation(&session, false)
+    };
+    tokio::spawn(prepare_remote_session(session, next));
 }
 
 enum ConnectionEnd {
@@ -1324,7 +1395,7 @@ async fn connect_once(
             };
         }
     };
-    if compare_build(&descriptor.version, descriptor.build_id.as_deref()) != Build::Same {
+    if (&descriptor.version, &descriptor.build_id) != (&expected.version, &expected.build_id) {
         return ConnectionEnd::Recheck;
     }
     let local_port = match reserve_loopback_port() {
@@ -1652,7 +1723,7 @@ async fn gateway_update(State(session): State<Arc<RemoteSession>>) -> Response {
     if let Err(error) = set_keeps_matched(&host, true) {
         return gateway_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
     }
-    match install_and_connect(session, None).await {
+    match update_session(session).await {
         Ok(info) => Json(serde_json::json!(info)).into_response(),
         Err(error) => gateway_error(StatusCode::BAD_REQUEST, error.to_string()),
     }
@@ -1909,6 +1980,7 @@ fn sanitized_request_headers(source: HeaderMap, origin: &str, bearer: Option<&st
                     | "origin"
                     | "referer"
                     | BUILD_HEADER
+                    | PROTOCOL_HEADER
             )
         {
             continue;
@@ -1938,6 +2010,7 @@ fn sanitized_request_headers(source: HeaderMap, origin: &str, bearer: Option<&st
             headers.insert(header::AUTHORIZATION, value);
         }
         headers.insert(BUILD_HEADER, HeaderValue::from_static(hooks().build_id()));
+        headers.insert(PROTOCOL_HEADER, HeaderValue::from(DASHBOARD_PROTOCOL));
     }
     headers
 }
@@ -2046,11 +2119,13 @@ pub struct RemoteOrx {
     pub path: String,
     pub version: String,
     pub build_id: Option<String>,
+    pub protocol: Option<u32>,
 }
 
 const REMOTE_PATH_MARKER: &str = "ORX_REMOTE_PATH=";
 const REMOTE_VERSION_MARKER: &str = "ORX_REMOTE_VERSION=";
 const REMOTE_BUILD_MARKER: &str = "ORX_REMOTE_BUILD=";
+const REMOTE_PROTOCOL_MARKER: &str = "ORX_REMOTE_PROTOCOL=";
 const REMOTE_UNAME_MARKER: &str = "ORX_REMOTE_UNAME=";
 const CANARY_INSTALL_MARKER: &str = "ORX_CANARY_INSTALL=";
 const REMOTE_REJECTED_MARKER: &str = "ORX_REMOTE_REJECTED=";
@@ -2110,10 +2185,15 @@ fn parse_remote_orx(output: &str) -> Option<RemoteOrx> {
         .find_map(|line| line.strip_prefix(REMOTE_VERSION_MARKER))?;
     let version = version.strip_prefix("orx ").unwrap_or(version).to_string();
     let build_id = marker_text(output, REMOTE_BUILD_MARKER);
+    let protocol = marker_text(output, REMOTE_PROTOCOL_MARKER)
+        .as_deref()
+        .and_then(|line| line.strip_prefix("ORX_DASHBOARD_PROTOCOL="))
+        .and_then(|protocol| protocol.parse().ok());
     (!version.is_empty()).then_some(RemoteOrx {
         path,
         version,
         build_id,
+        protocol,
     })
 }
 
@@ -2454,9 +2534,11 @@ fn remote_orx_probe(resolve_candidate: &str) -> String {
          if [ -n \"$owner\" ] && [ -z \"$unsafe\" ]; then \
          v=$(\"$p\" --version 2>/dev/null || true); \
          b=$(\"$p\" --no-telemetry version --build-id 2>/dev/null || true); \
+         d=$(\"$p\" --no-telemetry version --dashboard-protocol 2>/dev/null || true); \
          printf '%s\\n' \"$p\" | orx_probe_emit '{REMOTE_PATH_MARKER}'; \
          printf '%s\\n' \"$v\" | orx_probe_emit '{REMOTE_VERSION_MARKER}'; \
          printf '%s\\n' \"$b\" | orx_probe_emit '{REMOTE_BUILD_MARKER}'; \
+         printf '%s\\n' \"$d\" | orx_probe_emit '{REMOTE_PROTOCOL_MARKER}'; \
          else \
          printf '%s\\n' \"$p\" | orx_probe_emit '{REMOTE_REJECTED_MARKER}'; \
          if [ -z \"$owner\" ]; then printf '%s\\n' \"$p\" | orx_probe_emit '{REMOTE_REJECTED_OWNER_MARKER}'; fi; \
@@ -2549,10 +2631,12 @@ fn canary_cli_target(uname: &str) -> Option<&'static str> {
 }
 
 async fn install_canary_orx(target: &SshTarget, host: &str, binary: &str, tag: &str) -> Result<()> {
-    if let RemoteOrxProbe::Trusted(orx) = probe_remote_orx_path(target, host, binary).await? {
-        if orx.build_id.as_deref() == Some(tag) {
-            return Ok(());
-        }
+    let installed = match probe_remote_orx_path(target, host, binary).await? {
+        RemoteOrxProbe::Trusted(orx) => orx.build_id,
+        _ => None,
+    };
+    if installed.as_deref() == Some(tag) {
+        return Ok(());
     }
 
     let command = remote_orx_cmd(&format!(
@@ -2571,13 +2655,29 @@ async fn install_canary_orx(target: &SshTarget, host: &str, binary: &str, tag: &
     })?;
 
     let url = hooks().canary_cli_url(tag, triple);
-    let sha256 = match hooks().published_sha256(&url).await? {
-        Some(sha256) => sha256,
+    let (tag, url, sha256) = match hooks().published_sha256(&url).await? {
+        Some(sha256) => (tag.to_string(), url, sha256),
         None => {
             let reference = hooks().canary_cli_url(tag, CANARY_REFERENCE_TARGET);
             let published =
                 reference != url && hooks().published_sha256(&reference).await?.is_some();
-            return Err(canary_cli_missing(host, tag, triple, published));
+            if published {
+                return Err(canary_cli_missing(host, tag, triple, true));
+            }
+            let latest = hooks()
+                .latest_canary_tag(Duration::from_secs(15))
+                .await
+                .with_context(|| {
+                    format!("Could not find the latest canary build to install on '{host}'")
+                })?;
+            if installed.as_deref() == Some(latest.as_str()) {
+                return Ok(());
+            }
+            let latest_url = hooks().canary_cli_url(&latest, triple);
+            match hooks().published_sha256(&latest_url).await? {
+                Some(sha256) if latest != tag => (latest, latest_url, sha256),
+                _ => return Err(canary_cli_missing(host, tag, triple, false)),
+            }
         }
     };
 
@@ -2585,7 +2685,7 @@ async fn install_canary_orx(target: &SshTarget, host: &str, binary: &str, tag: &
     let output = crate::ssh::direct_run(target, &command, None)
         .await
         .map_err(|error| anyhow!("Could not install OpenResearch on '{host}': {error}"))?;
-    canary_install_result(host, &url, &sha256, binary, &output)
+    canary_install_result(host, &tag, &url, &sha256, binary, &output)
 }
 
 fn canary_cli_missing(
@@ -2628,14 +2728,19 @@ fn canary_cli_installer(url: &str, sha256: &str, binary: &str) -> Result<String>
          tar -xzf \"$tmp/orx.tar.gz\" -C \"$tmp\" orx 2>\"$tmp/err\" \
          || report unpack \"$(tail -n 1 \"$tmp/err\")\"; \
          staged=; \
-         {{ mkdir -p {dir} && staged=$(mktemp {staged}.XXXXXX) && cat \"$tmp/orx\" > \"$staged\" && chmod 755 \"$staged\" && mv -f \"$staged\" {binary}; }} 2>\"$tmp/err\" \
+         {{ mkdir -p {dir} && staged=$(mktemp {staged}.XXXXXX) && cat \"$tmp/orx\" > \"$staged\" && chmod 755 \"$staged\"; }} 2>\"$tmp/err\" \
          || {{ [ -z \"$staged\" ] || rm -f \"$staged\"; report write \"$(tail -n 1 \"$tmp/err\")\"; }}; \
+         protocol=$(\"$staged\" --no-telemetry version --dashboard-protocol 2>/dev/null); \
+         [ \"$protocol\" = 'ORX_DASHBOARD_PROTOCOL={DASHBOARD_PROTOCOL}' ] || {{ rm -f \"$staged\"; report protocol; }}; \
+         mv -f \"$staged\" {binary} 2>\"$tmp/err\" \
+         || {{ rm -f \"$staged\"; report write \"$(tail -n 1 \"$tmp/err\")\"; }}; \
          report ok"
     ))
 }
 
 fn canary_install_result(
     host: &str,
+    tag: &str,
     url: &str,
     sha256: &str,
     binary: &str,
@@ -2667,6 +2772,10 @@ fn canary_install_result(
         )),
         "write" => Err(anyhow!(
             "Couldn't install `orx` at {binary} on '{host}': {detail}. Choose a binary path you can write to, then try again."
+        )),
+        "protocol" => Err(anyhow!(
+            "OpenResearch {tag} doesn't work with this computer's {}, so it wasn't installed on '{host}'. Update OpenResearch on this computer, then reconnect.",
+            hooks().build_id()
         )),
         _ => Err(anyhow!(
             "The install on '{host}' reported an unknown result: {report}. Try again."

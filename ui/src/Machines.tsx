@@ -13,7 +13,8 @@ import { Shell } from "./components/Shell";
 import { showAlert, Spinner } from "./components/ui";
 import { mutCreateRemoteSession, mutStartRemoteHost } from "./queries/settings";
 import { QueryEvents } from "./queries/Events";
-import { usable } from "./RemoteRuntime";
+import { takeResumedConnect, usable } from "./RemoteRuntime";
+import { showRemoteHostDialog } from "./components/RemoteHostDialog";
 import { defaultLocalName } from "./localMachine";
 import { Laptop, Monitor } from "lucide-react";
 import { getThemePreference } from "./theme";
@@ -162,6 +163,10 @@ function MachineWorkspaces({
     ...owner.queries.listRemoteHostsQuery(),
     enabled: !oneMachine,
   });
+  useEffect(() => {
+    const host = takeResumedConnect();
+    if (host) showRemoteHostDialog(owner.dialogs, { initialHost: host, onboarding: true });
+  }, [owner]);
   const sessions = sessionsQuery.data ?? [];
   const savedHosts = savedHostsQuery.data ?? [];
   const hosts = savedHosts.map((saved) => saved.host);

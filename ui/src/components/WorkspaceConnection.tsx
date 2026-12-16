@@ -43,7 +43,7 @@ export function remoteConnection(status: RemoteSessionStatus) {
   return { state: "disconnected", label: m.remote_machine_disconnected() } as const;
 }
 
-export const canUpdate = (session: RemoteSessionInfo | null) => session?.status === "needsUpdate";
+export const canUpdate = (session: RemoteSessionInfo | null) => session?.status === "needsUpdate" || (session?.status === "connected" && session.canUpdate);
 
 function SessionStatus({ status, needsSetup = false }: { status: RemoteSessionStatus; needsSetup?: boolean }) {
   if (needsSetup) {
