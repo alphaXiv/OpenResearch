@@ -54,7 +54,8 @@ export async function startOrx({ agent, outside, claude, codex, cursor, env: ext
   }
   if (codex) {
     const serve = `[ "$1" = app-server ] && exec '${process.execPath}' '${FAKE_CODEX}' "$@"\n`
-    writeFileSync(path.join(bin, 'codex'), `#!/bin/sh\n[ "$1" = --version ] && echo "codex-cli 0.150.0" && exit 0\n${serve}exit 1\n`, { mode: 0o755 })
+    const login = `[ "$1" = login ] && [ "$2" = --with-api-key ] && printf '{"OPENAI_API_KEY":"%s"}' "$(cat)" > "$CODEX_HOME/auth.json" && exit 0\n`
+    writeFileSync(path.join(bin, 'codex'), `#!/bin/sh\n[ "$1" = --version ] && echo "codex-cli 0.150.0" && exit 0\n${serve}${login}exit 1\n`, { mode: 0o755 })
     mkdirSync(path.join(home, '.codex'))
     writeFileSync(path.join(home, '.codex', 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'sk-e2e' }))
   }

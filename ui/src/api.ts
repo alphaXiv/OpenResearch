@@ -1994,6 +1994,7 @@ export function createApi(
   const createAgentProfile = (body: { harness: "claude-code" | "codex"; name: string; icon?: AgentIcon }) => call("agentProfiles.create", null, body);
   const updateAgent = (key: string, body: { name?: string | null; icon?: AgentIcon | null; logo?: string | null }) => call("agents.edit", { key }, body);
   const removeAgentProfile = (id: string) => call("agentProfiles.delete", { id }, null);
+  const setAgentProfileKey = (id: string, apiKey: string) => call("agentProfiles.setKey", { id }, { apiKey });
 
   const getOpenCodeProviders = (signal?: AbortSignal) => call("opencode.providers.list", null, null, signal);
   const addOpenCodeProvider = (body: { provider: string; apiKey: string; name: string; icon?: AgentIcon }) => call("opencode.providers.add", null, body);
@@ -2364,6 +2365,7 @@ export function createApi(
     createAgentProfile,
     updateAgent,
     removeAgentProfile,
+    setAgentProfileKey,
     getOpenCodeProviders,
     getModelFeed,
     getAnnouncement,
