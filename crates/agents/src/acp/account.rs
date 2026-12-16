@@ -54,11 +54,13 @@ pub(super) async fn detect(launch: &Definition, snapshot: bool) -> Option<Harnes
     if snapshot {
         return Some(detection(launch));
     }
-    if presets().iter().any(|preset| preset.launch.id == launch.id) {
-        if let Some(copy) = COPIES.iter().find(|copy| copy.key == launch.executable) {
-            let candidates = user_executable_path(copy.key).into_iter().collect();
-            select_working(copy, candidates, None).await;
-        }
+    let key = presets()
+        .into_iter()
+        .find(|preset| preset.launch.id == launch.id)
+        .map_or_else(|| launch.id.clone(), |preset| preset.launch.executable);
+    if let Some(copy) = COPIES.iter().find(|copy| copy.key == key) {
+        let candidates = user_executable_path(copy.key).into_iter().collect();
+        select_working(copy, candidates, None).await;
     }
     let mut info = detection(launch);
     if info.adapter_missing {
