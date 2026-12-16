@@ -224,7 +224,7 @@ const fn binary(
 
 static OTHER_COPIES: OnceLock<fn(&str) -> Option<&'static ManagedCopy>> = OnceLock::new();
 
-pub fn install_copies(lookup: fn(&str) -> Option<&'static ManagedCopy>) {
+pub(crate) fn install_copies(lookup: fn(&str) -> Option<&'static ManagedCopy>) {
     OTHER_COPIES.get_or_init(|| lookup);
 }
 
@@ -236,7 +236,9 @@ pub(crate) fn copy_of(key: &str) -> Option<&'static ManagedCopy> {
         .or_else(|| {
             OTHER_COPIES
                 .get()
-                .expect("orx installs the agent hooks before it starts")(key)
+                .expect("orx installs the managed copies of other agents before it starts")(
+                key
+            )
         })
 }
 

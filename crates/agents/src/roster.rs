@@ -201,7 +201,7 @@ pub fn permission_id_for_mode(harness_id: &str, mode: PermissionMode) -> Option<
 
 pub fn install(hooks: &'static dyn hooks::Hooks) {
     hooks::install_hooks(hooks);
-    acp::install_copies(crate::managed::product);
+    acp::spec::install_copies(crate::managed::product);
     crate::kit::profiles::install_owners(builtin_agents().map(api::Agent::spec));
 }
 
