@@ -424,7 +424,7 @@ pub fn service_tier_for<'a>(harness_id: &str, id: &'a str) -> Option<&'a str> {
 
 pub enum Waited<T> {
     Event(T),
-    Steer(SteerMessage),
+    Steer(Box<SteerMessage>),
     Flush,
 }
 

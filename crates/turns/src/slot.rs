@@ -85,7 +85,8 @@ impl TurnGuard {
                     .iter()
                     .any(|queued| queued == session_id)
             || (matches!(reservation, TurnState::Reserved { .. })
-                && host.stopped.lock().unwrap().contains(session_id))
+                && (host.stopped.lock().unwrap().contains(session_id)
+                    || host.observer().is_paused(session_id)))
         {
             return None;
         }

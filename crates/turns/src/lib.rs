@@ -164,6 +164,7 @@ pub trait TurnObserver: Send + Sync {
     fn reserved(&self, session_id: &str, overrides: &mut TurnOverrides);
     fn refresh_queue(&self, session_id: &str) -> bool;
     fn drains_queue(&self, session_id: &str) -> bool;
+    fn is_paused(&self, session_id: &str) -> bool;
     fn queued_sessions(&self) -> Vec<String>;
     fn dispatching(&self, session_id: &str) -> bool;
     fn steering_changed(&self, session_id: &str);

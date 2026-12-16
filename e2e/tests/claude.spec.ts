@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
 import type { Orx } from '../src/orx.ts'
-import { expect, send, test } from '../src/test.ts'
+import { composer, expect, send, test } from '../src/test.ts'
 
 type Line = { pid: number; direction: string; body: string }
 
@@ -107,6 +107,41 @@ test('a Claude permission prompt reaches orx through its MCP bridge and is answe
   expect(residents(orx).at(-1)!.argv).toEqual(expect.arrayContaining(['--permission-mode', 'manual', '--permission-prompt-tool', 'mcp__orx__approve']))
   const answered = messages(orx, '→', 'user').flatMap((message) => message.message.content).find((block: { type: string }) => block.type === 'tool_result')
   expect(answered).toMatchObject({ content: 'approved', is_error: false })
+})
+
+test('Enter steers a Claude turn waiting on a permission, and Stop there holds the queue through a restart until Resume', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await openClaude(orx, page, 'claude-permission-pause')
+  await page.getByRole('button', { name: /^Permissions:/ }).click()
+  await page.getByRole('menuitemradio', { name: /^Manual(?:\s|$)/ }).click()
+  agent.script('Delete the stale checkpoints.', [{ permission: 'rm -rf checkpoints/stale' }, { say: 'The stale checkpoints are gone.' }])
+  agent.script('Then plot the loss.', [{ say: 'Plotted the loss.' }])
+  await send(page, 'Delete the stale checkpoints.')
+  await expect(page.getByRole('button', { name: 'Allow', exact: true })).toBeVisible()
+
+  await send(page, 'Keep the latest two.')
+  await expect.poll(() => agent.steers().length).toBe(1)
+  expect(agent.steers()[0]).toContain('Keep the latest two.')
+  await composer(page).fill('Then plot the loss.')
+  await composer(page).press('ControlOrMeta+Enter')
+  const queued = page.getByText('Then plot the loss.', { exact: true })
+  await expect(queued).toBeVisible()
+
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  const resume = page.getByRole('button', { name: 'Resume', exact: true })
+  await expect(resume).toBeVisible()
+
+  await orx.restart('SIGTERM')
+  await page.reload()
+  await expect(resume).toBeVisible()
+  await expect(page.getByRole('button', { name: /Send queued message now:.*Then plot the loss\./ })).toBeVisible()
+  await expect(page.getByText('Plotted the loss.')).toBeHidden()
+
+  agent.script('The user paused this turn', [{ say: 'Resumed the cleanup.' }])
+  await resume.click()
+  await expect(page.getByText('Resumed the cleanup.')).toBeVisible()
+  await expect(page.getByText('Plotted the loss.')).toBeVisible()
+  await expect(resume).toBeHidden()
 })
 
 test('Stop ends a Claude turn and its process', async ({ page, agent, launchOrx }) => {

@@ -78,6 +78,10 @@ impl TurnObserver for ChatHost {
         ChatHost::drains_queue(self, session_id)
     }
 
+    fn is_paused(&self, session_id: &str) -> bool {
+        ChatHost::is_paused(self, session_id)
+    }
+
     fn queued_sessions(&self) -> Vec<String> {
         self.queued
             .lock()

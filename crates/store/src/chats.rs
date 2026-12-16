@@ -438,6 +438,13 @@ impl Store {
              WHERE chat_messages.role = 'user' AND json_extract(p.value, '$.type') = 'image'
                AND json_extract(p.value, '$.text') IS NOT NULL AND {filter}
              UNION
+             SELECT DISTINCT json_extract(c.value, '$.text') AS id
+             FROM chat_messages, json_each(chat_messages.parts_json) p,
+               json_each(p.value, '$.children') c
+             WHERE json_extract(p.value, '$.type') = 'steer'
+               AND json_extract(c.value, '$.type') = 'image'
+               AND json_extract(c.value, '$.text') IS NOT NULL AND {filter}
+             UNION
              SELECT DISTINCT json_extract(a.value, '$.fileName') AS id
              FROM chat_queued_messages, json_each(chat_queued_messages.payload_json, '$.attachments') a
              WHERE json_extract(a.value, '$.fileName') IS NOT NULL AND {filter}"

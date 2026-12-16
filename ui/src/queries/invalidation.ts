@@ -203,6 +203,7 @@ export function createInvalidation(client: WorkspaceClient) {
     "chats.report.setEnabled": none,
     "chats.report.setModel": none,
     "chats.respond": chat("getEnvVars"),
+    "chats.resume": chat(),
     "chats.selectBranch": chat(),
     "chats.send": chat(),
     "chats.setLimitTimer": chat(),

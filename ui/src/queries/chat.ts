@@ -607,6 +607,16 @@ export const mutRecoverChatTurn = mutations.define({
   describeResult: null,
 });
 
+export const mutResumeChat = mutations.define({
+  id: "chat/resume",
+  mutate: (ws: Workspace, sessionId: string, options: TurnOptions) =>
+    ws.api.resumeChat(sessionId, options),
+  optimistic: () => {},
+  key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
+  describe: "resume the chat",
+  describeResult: null,
+});
+
 export const mutForkChatTurn = mutations.define({
   id: "chat/turn/fork",
   mutate: (ws: Workspace, session: Pick<ChatSession, "id" | "projectId">, messageId: string, text: string) =>
@@ -668,22 +678,22 @@ export const mutRetryQueuedMessage = mutations.define({
 
 export const mutSteerQueuedMessage = mutations.define({
   id: "chat/queue/steer",
-  mutate: (ws: Workspace, sessionId: string, itemId: string) => ws.api.steerQueuedMessage(sessionId, itemId),
-  optimistic({ helpers, args: [ws, sessionId, itemId] }) {
+  mutate: (ws: Workspace, sessionId: string, itemId: string, _steerLive: boolean) => ws.api.steerQueuedMessage(sessionId, itemId),
+  optimistic({ helpers, args: [ws, sessionId, itemId, steerLive] }) {
     helpers(ws.queryClient).updateExisting(ws.queries.getChatMessagesQuery(sessionId), (snapshot) => {
       const target = snapshot.queued.find((item) => item.id === itemId);
       if (!target) return snapshot;
+      const remaining = snapshot.queued.filter((item) => item.id !== itemId);
       return {
         ...snapshot,
-        queued: [
-          ...snapshot.queued.filter((item) => item.id !== itemId),
-          { ...target, dispatchState: "steering" as const, canSteer: false },
-        ],
+        queued: steerLive
+          ? [...remaining, { ...target, dispatchState: "steering" as const, canSteer: false }]
+          : remaining,
       };
     });
   },
   key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
-  describe: "steer with the queued message",
+  describe: "send the queued message now",
   describeResult: null,
 });
 

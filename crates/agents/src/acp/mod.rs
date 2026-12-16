@@ -678,7 +678,7 @@ pub async fn open_session(
 pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result<Vec<Value>> {
     enum Waited {
         Prompt(u64, Result<Value>),
-        Steer(SteerMessage),
+        Steer(Box<SteerMessage>),
         Watchdog,
         Event(Option<Event>),
     }
@@ -801,13 +801,14 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                     // A completed turn cancels late permissions before any automatic decision.
                     biased;
                     Some((seq, result)) = prompts.next() => Waited::Prompt(seq, result),
-                    steer = next_steer(steering) => Waited::Steer(steer),
+                    steer = next_steer(steering) => Waited::Steer(Box::new(steer)),
                     _ = watchdog.tick() => Waited::Watchdog,
                     event = events.recv() => Waited::Event(event),
                 }
             };
             match waited {
                 Waited::Steer(steer) => {
+                    let steer = *steer;
                     if !ctx.sink.steer_pending(&steer.id) {
                         continue;
                     }
