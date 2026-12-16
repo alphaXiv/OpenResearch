@@ -244,7 +244,7 @@ pub struct Adoption {
 
 pub enum Waited<T> {
     Event(T),
-    Steer(SteerMessage),
+    Steer(Box<SteerMessage>),
     Flush,
 }
 

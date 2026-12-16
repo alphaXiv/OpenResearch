@@ -37,20 +37,31 @@ impl ChatHost {
         let anchor = turn_anchor(&messages, target)
             .ok_or_else(|| anyhow!("this message is not part of a turn that can be re-sampled"))?;
         let anchor_parts: Vec<WirePart> = Deserialize::deserialize(&anchor.parts_json)?;
-        let text = match &kind {
-            ForkKind::Edit(edited) => edited.trim().to_string(),
+        let steers: Vec<WirePart> = match &kind {
+            ForkKind::Edit(_) => Vec::new(),
             ForkKind::Retry => {
-                let steered: Vec<WirePart> = Deserialize::deserialize(&target.parts_json)?;
-                anchor_parts
-                    .iter()
-                    .filter(|part| part.kind == "text")
-                    .chain(steered.iter().filter(|part| part.kind == "steer"))
-                    .filter_map(|part| part.text.as_deref())
-                    .collect::<Vec<_>>()
-                    .join("\n")
+                let target_parts: Vec<WirePart> = Deserialize::deserialize(&target.parts_json)?;
+                target_parts
+                    .into_iter()
+                    .filter(|part| part.kind == "steer")
+                    .collect()
             }
         };
-        let annotations = anchor_parts
+        let inputs: Vec<&WirePart> = anchor_parts
+            .iter()
+            .chain(steers.iter().flat_map(|steer| &steer.children))
+            .collect();
+        let text = match &kind {
+            ForkKind::Edit(edited) => edited.trim().to_string(),
+            ForkKind::Retry => anchor_parts
+                .iter()
+                .filter(|part| part.kind == "text")
+                .chain(&steers)
+                .filter_map(|part| part.text.as_deref())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        };
+        let annotations = inputs
             .iter()
             .filter(|part| part.kind == "annotation")
             .filter_map(|part| part.text.clone())
@@ -58,7 +69,7 @@ impl ChatHost {
             .collect::<Vec<_>>();
         let attachments = match &kind {
             ForkKind::Edit(_) => Vec::new(),
-            ForkKind::Retry => replayed_attachments(&anchor_parts)?,
+            ForkKind::Retry => replayed_attachments(inputs.iter().copied())?,
         };
         let orx_input = match kind {
             ForkKind::Retry if anchor_parts.iter().any(|part| part.orx.is_some()) => store
@@ -209,6 +220,7 @@ impl ChatHost {
             session_id: session_id.to_string(),
             active_leaf_id: Some(tip.id.clone()),
         });
+        self.emit_session(store.get_chat_session(session_id)?).await;
         Ok(())
     }
 
@@ -457,10 +469,12 @@ pub fn side_chat_session(
     }
 }
 
-pub fn replayed_attachments(parts: &[WirePart]) -> Result<Vec<SavedAttachment>> {
+pub fn replayed_attachments<'a>(
+    parts: impl IntoIterator<Item = &'a WirePart>,
+) -> Result<Vec<SavedAttachment>> {
     let dir = attachments_dir()?;
     let mut saved = Vec::new();
-    for part in parts.iter().filter(|part| part.kind == "image") {
+    for part in parts.into_iter().filter(|part| part.kind == "image") {
         let Some(file_name) = part.text.clone() else {
             continue;
         };

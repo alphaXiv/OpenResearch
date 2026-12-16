@@ -50,7 +50,7 @@ test('a message sent during a turn waits in the queue and runs when the turn end
   await expect(transcript).toContainText(/The loader is done\.[\s\S]*Then add a validation split\.[\s\S]*Added a 10% validation split\./)
 })
 
-test('Stop ends the turn and the queued messages run next, in order', async ({ page, project, agent }) => {
+test('Stop pauses the turn and holds queued messages until Resume continues the turn', async ({ page, project, agent }) => {
   agent.script('Train for ten epochs.', [{ say: 'Epoch 1 of 10. ' }, { hold: 'training' }, { say: 'Epoch 2 of 10.' }])
   agent.script('Plot the loss.', [{ say: 'Plotted the loss.' }])
   agent.script('Then save a checkpoint.', [{ say: 'Saved the checkpoint.' }])
@@ -62,10 +62,73 @@ test('Stop ends the turn and the queued messages run next, in order', async ({ p
   const queued = page.getByText('Queued', { exact: true })
   await expect(queued).toHaveCount(2)
 
-  await page.getByRole('button', { name: 'Stop' }).click()
-  await expect(page.getByText('Saved the checkpoint.')).toBeVisible()
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  const resume = page.getByRole('button', { name: 'Resume', exact: true })
+  await expect(resume).toBeVisible()
   await expect(queued).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /Send queued message now:.*Plot the loss\./ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Send queued message now:.*Then save a checkpoint\./ })).toBeVisible()
+  await expect(page.getByText('Plotted the loss.')).toBeHidden()
   await expect(page.getByText('Epoch 2 of 10.')).toBeHidden()
+
+  agent.script('The user paused this turn', [{ say: 'Resumed from epoch 2.' }])
+  await resume.click()
+  await expect(page.getByText('Resumed from epoch 2.')).toBeVisible()
+  await expect(page.getByText('Saved the checkpoint.')).toBeVisible()
+  await expect(resume).toBeHidden()
+  const transcript = page.getByRole('region', { name: 'Train for ten epochs.' })
+  await expect(transcript).toContainText(/Epoch 1 of 10\.[\s\S]*Resumed from epoch 2\.[\s\S]*Plot the loss\.[\s\S]*Plotted the loss\.[\s\S]*Then save a checkpoint\.[\s\S]*Saved the checkpoint\./)
+})
+
+test('a message from another chat waits in a stopped chat\'s queue until Resume', async ({ page, project, agent }) => {
+  agent.script('Train for ten epochs.', [{ say: 'Epoch 1 of 10. ' }, { hold: 'training' }, { say: 'Epoch 2 of 10.' }])
+  await project.open(page)
+  await send(page, 'Train for ten epochs.')
+  await agent.reached('training')
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  const resume = page.getByRole('button', { name: 'Resume', exact: true })
+  await expect(resume).toBeVisible()
+  const trainer = page.url()
+  const trainerId = /\/tasks\/([^/?#]+)/.exec(trainer)?.[1]
+  expect(trainerId).toBeTruthy()
+
+  const body = `{"sessionId":"$ORX_SESSION_ID","token":"$ORX_AGENT_TOKEN","method":"tools/call","params":{"name":"send","arguments":{"chatId":"${trainerId}","message":"The eval set is ready."}}}`
+  agent.script('Tell the trainer the eval set is ready.', [
+    { run: `curl -sf --noproxy '*' -H 'content-type: application/json' -d "${body.replaceAll('"', '\\"')}" "http://127.0.0.1:$ORX_UP_PORT/api/internal/mcp" | grep -q 'Queued for chat'` },
+    { say: 'Told the trainer.' },
+  ])
+  await page.getByRole('button', { name: 'New Chat' }).first().click()
+  await send(page, 'Tell the trainer the eval set is ready.')
+  await expect(page.getByText('Told the trainer.')).toBeVisible()
+
+  await page.goto(trainer)
+  await expect(page.getByRole('button', { name: /Send queued message now:.*The eval set is ready\./ })).toBeVisible()
+  await expect(resume).toBeVisible()
+
+  agent.script('The user paused this turn', [{ say: 'Resumed from epoch 2.' }])
+  agent.script('The eval set is ready.', [{ say: 'Evaluating on the new set.' }])
+  await resume.click()
+  await expect(page.getByText('Resumed from epoch 2.')).toBeVisible()
+  await expect(page.getByText('Evaluating on the new set.')).toBeVisible()
+  await expect(resume).toBeHidden()
+})
+
+test('Send now runs a queued message immediately from a paused chat', async ({ page, project, agent }) => {
+  agent.script('Train for ten epochs.', [{ say: 'Epoch 1 of 10. ' }, { hold: 'training' }, { say: 'Epoch 2 of 10.' }])
+  agent.script('Plot the loss.', [{ say: 'Plotted the loss.' }])
+  agent.script('Then save a checkpoint.', [{ say: 'Saved the checkpoint.' }])
+  await project.open(page)
+  await send(page, 'Train for ten epochs.')
+  await agent.reached('training')
+  await send(page, 'Plot the loss.')
+  await send(page, 'Then save a checkpoint.')
+
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: /Send queued message now:.*Plot the loss\./ }).click()
+  await expect(page.getByText('Saved the checkpoint.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeHidden()
   const transcript = page.getByRole('region', { name: 'Train for ten epochs.' })
   await expect(transcript).toContainText(/Epoch 1 of 10\.[\s\S]*Plot the loss\.[\s\S]*Plotted the loss\.[\s\S]*Then save a checkpoint\.[\s\S]*Saved the checkpoint\./)
 })

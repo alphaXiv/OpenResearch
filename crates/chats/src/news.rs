@@ -358,6 +358,63 @@ async fn deliver_session_news(
     deliver_claimed_news(chat, session_id, items, guard).await
 }
 
+async fn steer_claimed_news(
+    chat: &Arc<ChatHost>,
+    session_id: &str,
+    items: Vec<News>,
+) -> Result<()> {
+    let prepared: Result<_> = (|| {
+        let store = Store::open()?;
+        let mut claimed = Vec::new();
+        for item in items {
+            if let Some(token) = item.claim(&store)? {
+                claimed.push((item, token));
+            }
+        }
+        if claimed.is_empty() {
+            return Ok(None);
+        }
+        match messages(&store, claimed.iter().map(|(item, _)| item)) {
+            Ok(pieces) => Ok(Some((claimed, pieces))),
+            Err(error) => {
+                for (item, token) in &claimed {
+                    item.settle(&store, token, false)?;
+                }
+                Err(error)
+            }
+        }
+    })();
+    let Some((claimed, pieces)) = prepared? else {
+        return Ok(());
+    };
+    let mut settled = Vec::with_capacity(claimed.len());
+    let mut active = true;
+    for ((item, token), (text, shown)) in claimed.into_iter().zip(pieces) {
+        let told = if active {
+            match chat.try_steer_orx(session_id, text, shown).await {
+                Ok(true) => true,
+                Ok(false) => {
+                    active = false;
+                    false
+                }
+                Err(error) => {
+                    eprintln!("orx up: steer news for {session_id}: {error}");
+                    active = false;
+                    false
+                }
+            }
+        } else {
+            false
+        };
+        settled.push((item, token, told));
+    }
+    let store = Store::open()?;
+    for (item, token, told) in settled {
+        item.settle(&store, &token, told)?;
+    }
+    Ok(())
+}
+
 pub async fn deliver_news(
     chat: &Arc<ChatHost>,
     store: Store,
@@ -386,6 +443,21 @@ pub async fn deliver_news(
         )
         .await
         else {
+            if chat
+                .turns
+                .steering
+                .lock()
+                .unwrap()
+                .contains_key(&session_id)
+            {
+                let steerable: Vec<News> = items
+                    .into_iter()
+                    .filter(|item| !chat.is_waiting_on_news(&session_id, item.target()))
+                    .collect();
+                if !steerable.is_empty() && !moving() {
+                    steer_claimed_news(chat, &session_id, steerable).await?;
+                }
+            }
             continue;
         };
         if moving() {

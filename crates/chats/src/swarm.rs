@@ -1957,6 +1957,7 @@ pub async fn switch_member_agent(
     );
     let to = describe(&agent.harness, &model, agent.reasoning_level.as_deref());
     let when = if waits { " after its current turn" } else { "" };
+    let by_user = matches!(by, SwapBy::User);
     let (body, told) = match by {
         SwapBy::Director { reason } => (
             format!(
@@ -1999,6 +2000,9 @@ pub async fn switch_member_agent(
                 post_ids: Vec::new(),
             },
         };
+        if by_user {
+            chat.unpause(&member.session_id, None).await?;
+        }
         chat.take_over(
             &member.session_id,
             agent,
@@ -2902,7 +2906,7 @@ async fn trigger_companion_checkin(
             post_ids: Vec::new(),
         },
     };
-    chat.send_message(
+    chat.steer_message(
         &companion_id,
         prompt,
         TurnOverrides::default(),
@@ -3175,15 +3179,8 @@ pub async fn coordinator_sweep(
                 busy_sessions.insert(member.session_id.clone());
             }
         }
-        if let Err(err) = deliver_answered_questions(
-            chat,
-            &swarm,
-            &members,
-            &busy_sessions,
-            &held,
-            &mut woken_member_ids,
-        )
-        .await
+        if let Err(err) =
+            deliver_answered_questions(chat, &swarm, &members, &held, &mut woken_member_ids).await
         {
             eprintln!(
                 "orx swarm: question answer delivery for {}: {err}",
@@ -3191,10 +3188,7 @@ pub async fn coordinator_sweep(
             );
         }
         for member in &members {
-            if busy_sessions.contains(&member.session_id)
-                || held.contains(&member.session_id)
-                || woken_member_ids.contains(&member.id)
-            {
+            if held.contains(&member.session_id) || woken_member_ids.contains(&member.id) {
                 continue;
             }
             let pending = store.pending_member_mentions(&swarm.id, member)?;
@@ -3225,7 +3219,7 @@ pub async fn coordinator_sweep(
                 },
             };
             match chat
-                .send_message(
+                .steer_message(
                     &member.session_id,
                     wake_text,
                     TurnOverrides::default(),
@@ -3354,7 +3348,7 @@ pub async fn coordinator_sweep(
                             },
                         };
                         if let Err(err) = chat
-                            .send_message(
+                            .steer_message(
                                 &member.session_id,
                                 wake_text,
                                 TurnOverrides::default(),
@@ -3428,7 +3422,7 @@ pub async fn coordinator_sweep(
                         },
                     };
                     if let Err(err) = chat
-                        .send_message(
+                        .steer_message(
                             &member.session_id,
                             wake_text,
                             TurnOverrides::default(),
@@ -4523,7 +4517,7 @@ async fn deliver_director_question_answer(
     } else {
         format!("ct_swarm_q_ans_{}", q.id)
     };
-    chat.send_message(
+    chat.steer_message(
         &companion_id,
         prompt,
         TurnOverrides::default(),
@@ -4546,7 +4540,6 @@ async fn deliver_answered_questions(
     chat: &Arc<ChatHost>,
     swarm: &StoredSwarm,
     members: &[StoredSwarmMember],
-    busy_sessions: &HashSet<String>,
     held: &HashSet<String>,
     woken_member_ids: &mut HashSet<String>,
 ) -> Result<()> {
@@ -4583,10 +4576,7 @@ async fn deliver_answered_questions(
                 .as_deref()
                 .and_then(|id| by_id.get(id).copied())
             {
-                if !busy_sessions.contains(&member.session_id)
-                    && !held.contains(&member.session_id)
-                    && !woken_member_ids.contains(&member.id)
-                {
+                if !held.contains(&member.session_id) && !woken_member_ids.contains(&member.id) {
                     let wake_text = format!(
                         "{ORX_MESSAGE_PREFIX}**{responder} {verb} your question** (`{}`)\n\n\
                          **Question:** {}\n{}\n\n\
@@ -4604,7 +4594,7 @@ async fn deliver_answered_questions(
                         },
                     };
                     match chat
-                        .send_message(
+                        .steer_message(
                             &member.session_id,
                             wake_text,
                             TurnOverrides::default(),
@@ -4658,10 +4648,7 @@ async fn deliver_answered_questions(
                 )?;
                 continue;
             };
-            if busy_sessions.contains(&member.session_id)
-                || held.contains(&member.session_id)
-                || woken_member_ids.contains(&member.id)
-            {
+            if held.contains(&member.session_id) || woken_member_ids.contains(&member.id) {
                 continue;
             }
             let wake_text = format!(
@@ -4684,7 +4671,7 @@ async fn deliver_answered_questions(
                 },
             };
             match chat
-                .send_message(
+                .steer_message(
                     &member.session_id,
                     wake_text,
                     TurnOverrides::default(),

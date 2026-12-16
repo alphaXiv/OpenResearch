@@ -26,6 +26,7 @@ pub(super) fn tool_part(
         phase: None,
         children: Vec::new(),
         orx: None,
+        sent_at: None,
     }
 }
 

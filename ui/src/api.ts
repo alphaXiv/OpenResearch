@@ -783,6 +783,7 @@ export interface ChatPart {
   prompt?: ChatPrompt;
   children?: ChatPart[];
   orx?: OrxSource;
+  sentAt?: number | null;
 }
 
 
@@ -1001,7 +1002,7 @@ export function createApi(
     const scope = workspaceScope();
     const response = await fetch(url, init);
     if (!isCurrentScope(scope)) throw new DOMException("Workspace changed", "AbortError");
-    if (response.ok) invalidate?.(scope);
+    if (response.ok || response.status === 409) invalidate?.(scope);
     return response;
   }
   const writeJson = <T>(method: string, url: string, body?: unknown, invalidate?: (scope: ReturnType<typeof workspaceScope>) => void) =>
@@ -1942,7 +1943,7 @@ export function createApi(
     attachments?: AttachmentRef[],
     annotations?: TextAnnotation[],
     clientTurnId?: string,
-    mode?: "steer",
+    mode?: "steer" | "queue",
   ) => {
     const message = {
       text,
@@ -1979,6 +1980,9 @@ export function createApi(
     opts: TurnOptions = {},
   ) =>
     call("chats.recoverTurn", { id: sessionId, turnId }, { action, ...opts }) as Promise<{ ok: boolean; turn: SendMessageResult }>;
+
+  const resumeChat = (sessionId: string, opts: TurnOptions = {}) =>
+    call("chats.resume", { id: sessionId }, opts);
 
   const forkChatTurn = (sessionId: string, messageId: string, text?: string) =>
     call("chats.fork", { id: sessionId }, { messageId, text });
@@ -2372,6 +2376,7 @@ export function createApi(
     compactChatSession,
     runShellCommand,
     recoverChatTurn,
+    resumeChat,
     forkChatTurn,
     selectChatBranch,
     interruptChat,

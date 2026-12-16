@@ -1913,6 +1913,7 @@ pub struct TakeOverChatReq {
 #[serde(rename_all = "lowercase")]
 pub enum SendMode {
     Steer,
+    Queue,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -2136,6 +2137,7 @@ pub async fn submit_chat_message(
             agent.model.as_deref(),
         )
         .map_err(bad_request)?;
+        state.chat.unpause(&id, None).await?;
         let result = state
             .chat
             .take_over(
@@ -2148,6 +2150,33 @@ pub async fn submit_chat_message(
                 req.client_turn_id,
                 None,
                 true,
+            )
+            .await
+            .map_err(conflict_or)?;
+        if result.existing {
+            state.chat.kick_queue(id.clone(), std::time::Duration::ZERO);
+        }
+        let capture = !result.existing;
+        (
+            Submitted::Turn {
+                ok: true,
+                turn: result,
+            },
+            capture,
+        )
+    } else if matches!(req.mode, Some(SendMode::Queue)) {
+        let result = state
+            .chat
+            .queue_message(
+                &id,
+                crate::QueueMessageRequest {
+                    text,
+                    overrides,
+                    attachments: req.attachments,
+                    annotations,
+                    client_turn_id: req.client_turn_id,
+                    orx: None,
+                },
             )
             .await
             .map_err(conflict_or)?;
@@ -2399,6 +2428,71 @@ impl Command for SelectChatBranch {
             .await
             .map_err(bad_request)?;
         Ok(OK)
+    }
+}
+
+#[derive(Deserialize, Default, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ResumeChatReq {
+    #[serde(default, deserialize_with = "present_nullable_string")]
+    #[schemars(with = "Option<String>")]
+    model: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present_nullable_string")]
+    #[schemars(with = "Option<String>")]
+    service_tier: Option<Option<String>>,
+    #[serde(default, deserialize_with = "present_nullable_string")]
+    #[schemars(with = "Option<String>")]
+    permission_mode: Option<Option<String>>,
+    plan_mode: Option<bool>,
+    #[serde(default, deserialize_with = "present_nullable_string")]
+    #[schemars(with = "Option<String>")]
+    reasoning_level: Option<Option<String>>,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct Resumed {
+    ok: bool,
+    turn: Option<crate::SendMessageResult>,
+}
+
+pub struct ResumeChat;
+
+impl Command for ResumeChat {
+    const NAME: &'static str = "chats.resume";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/chat/sessions/{id}/resume";
+    type Path = SessionPath;
+    type Input = ResumeChatReq;
+    type Output = Resumed;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        cx: Cx,
+        SessionPath { id }: SessionPath,
+        req: ResumeChatReq,
+    ) -> std::result::Result<Resumed, ApiError> {
+        let state = cx;
+        state.app.reject_if_stopping()?;
+        state.app.reject_if_moving()?;
+        let result = state
+            .chat
+            .resume_chat(
+                &id,
+                crate::RecoveryOverrides {
+                    model: req.model,
+                    service_tier: req.service_tier,
+                    permission_mode: req.permission_mode,
+                    plan_mode: req.plan_mode,
+                    reasoning_level: req.reasoning_level,
+                },
+            )
+            .await
+            .map_err(|error| ApiError(StatusCode::CONFLICT, error.to_string()))?;
+        Ok(Resumed {
+            ok: true,
+            turn: result,
+        })
     }
 }
 
@@ -2698,6 +2792,10 @@ impl Command for SteerQueuedChat {
             crate::queue::SteerQueuedOutcome::Steered => Ok(QueueSteered {
                 ok: true,
                 steered: true,
+            }),
+            crate::queue::SteerQueuedOutcome::Started => Ok(QueueSteered {
+                ok: true,
+                steered: false,
             }),
             crate::queue::SteerQueuedOutcome::Conflict(reason) => {
                 Err(ApiError(StatusCode::CONFLICT, reason.into()))

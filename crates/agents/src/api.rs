@@ -163,6 +163,8 @@ pub struct WirePart {
     pub children: Vec<WirePart>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub orx: Option<OrxSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -207,6 +209,7 @@ impl WirePart {
             phase: None,
             children: Vec::new(),
             orx: None,
+            sent_at: None,
         }
     }
 
@@ -238,6 +241,25 @@ impl WirePart {
         }
     }
 
+    pub fn from_steer(id: impl Into<String>, steer: &SteerMessage) -> Self {
+        let mut children = Vec::with_capacity(steer.attachments.len() + steer.annotations.len());
+        for (i, attachment) in steer.attachments.iter().enumerate() {
+            children.push(Self::image(format!("img{i}"), attachment.file_name.clone()));
+        }
+        for (i, annotation) in steer.annotations.iter().enumerate() {
+            children.push(Self::annotation(
+                format!("annotation{i}"),
+                annotation.text.trim(),
+            ));
+        }
+        Self {
+            orx: steer.orx.clone(),
+            children,
+            sent_at: Some(steer.sent_at),
+            ..Self::steer(id, &steer.display)
+        }
+    }
+
     pub fn tool(
         id: impl Into<String>,
         tool: impl Into<String>,
@@ -260,6 +282,7 @@ impl WirePart {
             phase: None,
             children: Vec::new(),
             orx: None,
+            sent_at: None,
         }
     }
 
@@ -274,6 +297,7 @@ impl WirePart {
             phase: None,
             children: Vec::new(),
             orx: None,
+            sent_at: None,
         }
     }
 }
@@ -340,12 +364,26 @@ impl PermissionDecision {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SteerAttachment {
+    pub file_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SteerMessage {
     pub id: String,
     pub display: String,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_text: Option<String>,
     pub client_turn_id: Option<String>,
     pub orx: Option<OrxSource>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<SteerAttachment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub annotations: Vec<TextAnnotation>,
     pub sent_at: i64,
 }
 

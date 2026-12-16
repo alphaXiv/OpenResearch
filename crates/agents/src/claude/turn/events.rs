@@ -292,6 +292,7 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                                 phase: None,
                                 children: Vec::new(),
                                 orx: None,
+                                sent_at: None,
                             });
                         }
                     }

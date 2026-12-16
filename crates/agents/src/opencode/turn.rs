@@ -193,7 +193,7 @@ enum Waited {
     Event(Option<Result<Value>>),
     Flush,
     Answer,
-    Steer(SteerMessage),
+    Steer(Box<SteerMessage>),
 }
 
 struct Attempt<'a> {
@@ -233,7 +233,7 @@ impl Attempt<'_> {
                     event = events.next() => Waited::Event(event),
                     _ = flush_due => Waited::Flush,
                     _ = answered.next() => Waited::Answer,
-                    steer = next_steer(steering) => Waited::Steer(steer),
+                    steer = next_steer(steering) => Waited::Steer(Box::new(steer)),
                 }
             };
             let event = match waited {
@@ -248,7 +248,7 @@ impl Attempt<'_> {
                     continue;
                 }
                 Waited::Steer(steer) => {
-                    self.steer(ctx, steer).await?;
+                    self.steer(ctx, *steer).await?;
                     continue;
                 }
             };

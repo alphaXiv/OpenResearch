@@ -1111,6 +1111,27 @@
       }
     },
     {
+      "name": "chats.resume",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/resume",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/SessionPath"
+      },
+      "input": {
+        "$ref": "#/$defs/ResumeChatReq"
+      },
+      "output": {
+        "$ref": "#/$defs/Resumed"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "chats.selectBranch",
       "method": "POST",
       "path": "/api/chat/sessions/{id}/branch",
@@ -7822,6 +7843,10 @@
         },
         "busy": {
           "type": "boolean"
+        },
+        "paused": {
+          "type": "boolean",
+          "default": false
         },
         "contextUsage": {
           "anyOf": [
@@ -15456,6 +15481,18 @@
             }
           ]
         },
+        "images": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "annotations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "target": {
           "type": [
             "object",
@@ -16249,6 +16286,66 @@
         "version"
       ]
     },
+    "ResumeChatReq": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "serviceTier": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "permissionMode": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "planMode": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "reasoningLevel": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      }
+    },
+    "Resumed": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "turn": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SendMessageResult"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "ok"
+      ]
+    },
     "ReviseRequest": {
       "type": "object",
       "properties": {
@@ -17015,7 +17112,8 @@
     "SendMode": {
       "type": "string",
       "enum": [
-        "steer"
+        "steer",
+        "queue"
       ]
     },
     "SessionCurrentRun": {
@@ -18066,6 +18164,10 @@
         },
         "busy": {
           "type": "boolean"
+        },
+        "paused": {
+          "type": "boolean",
+          "default": false
         },
         "contextUsage": {
           "anyOf": [
@@ -22399,6 +22501,13 @@
               "type": "null"
             }
           ]
+        },
+        "sentAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
         }
       },
       "required": [
