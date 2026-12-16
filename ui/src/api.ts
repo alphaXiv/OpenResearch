@@ -1001,7 +1001,7 @@ export function createApi(
     const scope = workspaceScope();
     const response = await fetch(url, init);
     if (!isCurrentScope(scope)) throw new DOMException("Workspace changed", "AbortError");
-    if (response.ok) invalidate?.(scope);
+    if (response.ok || response.status === 409) invalidate?.(scope);
     return response;
   }
   const writeJson = <T>(method: string, url: string, body?: unknown, invalidate?: (scope: ReturnType<typeof workspaceScope>) => void) =>

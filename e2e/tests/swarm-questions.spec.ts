@@ -1,3 +1,4 @@
+import type { Page, Request, Response } from '@playwright/test'
 import { expect, test } from '../src/test.ts'
 
 interface SwarmDetailResponse {
@@ -15,6 +16,31 @@ interface SwarmDetailResponse {
     answerText: string | null
     answerDeliveredAt?: number | null
   }[]
+}
+
+async function holdRequests(page: Page, url: string) {
+  const held: (() => void)[] = []
+  let holding = true
+  let heldOne!: () => void
+  const first = new Promise<void>((resolve) => { heldOne = resolve })
+  await page.route(url, async (route) => {
+    if (holding) {
+      await new Promise<void>((release) => {
+        held.push(release)
+        heldOne()
+      })
+    }
+    await route.continue()
+  })
+  return {
+    first,
+    releaseFirst: () => held[0](),
+    passThrough: () => { holding = false },
+    async stop() {
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
+      for (const release of held) release()
+    },
+  }
 }
 
 test('swarm members ask non-blocking questions with short IDs, self-dismiss, dedupe, and surface in the integrated composer', async ({ page, project, orx, agent }) => {
@@ -159,7 +185,30 @@ test('swarm members ask non-blocking questions with short IDs, self-dismiss, ded
 
   await page.getByRole('textbox', { name: /^Ask a follow-up/ }).fill('Keep this chat draft intact')
 
-  await api(`/api/swarms/${detail.swarm.id}/checkin`, { action: 'now' })
+  const swarmRead = `**/api/chat/sessions/${detail.swarm.sessionId}/swarm`
+
+  await test.step('a slow swarm read still lands while the swarm keeps changing', async () => {
+    const reads = await holdRequests(page, swarmRead)
+    let listReads = 0
+    const countListReads = (request: Request) => {
+      if (request.url().endsWith(`/api/projects/${project.id}/swarms`)) listReads += 1
+    }
+    page.on('request', countListReads)
+
+    await api(`/api/swarms/${detail.swarm.id}/checkin`, { action: 'now' })
+    await expect(page.getByText('Escalated @blip and queued the decode choice for you.')).toBeVisible({ timeout: 30_000 })
+    await reads.first
+
+    const before = listReads
+    await api(`/api/swarms/${detail.swarm.id}/posts`, { body: 'Still sweeping fan-noise WER.' })
+    await expect.poll(() => listReads).toBeGreaterThan(before)
+
+    reads.releaseFirst()
+    await expect(page.getByRole('button', { name: '2 questions waiting' })).toBeVisible()
+
+    page.off('request', countListReads)
+    await reads.stop()
+  })
 
   await test.step('escalated and Director questions surface in the integrated composer with Ask Director and Submit to swarm', async () => {
     const chip = page.getByRole('button', { name: '2 questions waiting' })
@@ -199,7 +248,24 @@ test('swarm members ask non-blocking questions with short IDs, self-dismiss, ded
     await expect(chip).toHaveAttribute('aria-pressed', 'true')
     await expect(firstQuestion).toBeVisible()
 
-    await firstQuestion.getByRole('button', { name: 'Run now (~15 min low priority)' }).click()
+    await test.step('a card answered elsewhere clears when its answer is refused', async () => {
+      const reads = await holdRequests(page, swarmRead)
+      const noteRefusal = (response: Response) => {
+        if (response.url().endsWith(`/api/swarms/${detail.swarm.id}/questions/q1/answer`) && response.status() === 409) reads.passThrough()
+      }
+      page.on('response', noteRefusal)
+
+      await api(`/api/swarms/${detail.swarm.id}/questions/q1/answer`, { answers: ['Run now (~15 min low priority)'] })
+      await reads.first
+      await expect(firstQuestion).toBeVisible()
+
+      await firstQuestion.getByRole('button', { name: 'Run now (~15 min low priority)' }).click()
+      await expect(page.getByText('This question was already answered.')).toBeVisible()
+      await expect(firstQuestion).toBeHidden()
+
+      page.off('response', noteRefusal)
+      await reads.stop()
+    })
 
     const oneChip = page.getByRole('button', { name: '1 question waiting' })
     await expect(oneChip).toBeVisible({ timeout: 15_000 })
