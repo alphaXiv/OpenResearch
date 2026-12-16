@@ -290,6 +290,8 @@ test('a Codex refresh cannot clear a newer rejection of the same account', async
   const retry = page.getByRole('button', { name: 'Try again', exact: true })
   await expect(retry).toBeEnabled()
   await expect.poll(() => usageWindows(page, orx)).toBe(1)
+  const report = await (await page.request.get(orx.url + '/api/usage')).json()
+  expect(report.plans.find((plan: { harness: string }) => plan.harness === 'codex').plan).toBe('ChatGPT Pro 200')
 
   const resetAt = async () => {
     const report = await (await page.request.get(orx.url + '/api/usage')).json()

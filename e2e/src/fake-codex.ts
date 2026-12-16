@@ -188,7 +188,7 @@ async function handle(message: Message) {
       const window = { usedPercent: 5, resetsAt: Math.ceil(Date.now() / 1000) + 3600 }
       const primary = { ...window, windowDurationMins: 300 }
       const secondary = reset ? { ...window, windowDurationMins: 10080 } : undefined
-      return reply({ rateLimits: { limitId: 'codex', primary, secondary } })
+      return reply({ rateLimits: { limitId: 'codex', planType: 'pro', primary, secondary } })
     }
     case 'config/read':
       return reply({ config: { model_provider: null, openai_base_url: null } })

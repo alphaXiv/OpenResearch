@@ -267,7 +267,8 @@ impl Plans {
                 slot.usage = Some(PlanUsage {
                     plan: unread.plan.or_else(|| {
                         let read = snapshot.plan?;
-                        Some(provider_plan(&reader.harness, &read))
+                        let provider = builtin(&reader.harness)?.spec().plan_provider?;
+                        Some(provider_plan(provider, &read))
                     }),
                     windows: snapshot.windows,
                     credits: snapshot.credits,
