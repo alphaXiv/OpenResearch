@@ -83,12 +83,11 @@ export function useRestartApp(status: UpdateStatus | null): RestartState {
     asking.current = true;
     void (async () => {
       const work = await queryClient.fetchQuery({ ...getPendingWorkQuery(), staleTime: 0 }).catch(() => null);
-      const agents = stoppedByRestart(work?.agents ?? []);
       const machine = machines.machines.find((entry) => entry.workspace === workspace)?.id ?? "local";
       const open = (href: string) => void machines.open(machine, href);
-      const agreed = agents.length === 0 || (await askBeforeRestarting(dialogs, agents, { machine: workspace, open }));
+      const stops = work ? await askBeforeRestarting(dialogs, stoppedByRestart(work), { machine: workspace, open }) : { agents: [], sessions: [] };
       asking.current = false;
-      if (!agreed || retired()) return;
+      if (!stops || retired()) return;
 
       setRestarting(true);
       setError(null);
@@ -109,7 +108,8 @@ export function useRestartApp(status: UpdateStatus | null): RestartState {
       const isStopped = () => stopped;
       const done = () => stopped || retired();
       try {
-        await mutRestartApp.runAsHeadlessPromise(workspace, work !== null, {});
+        const stop = { stopAgents: stops.agents.length > 0, stopSessions: stops.sessions.length > 0 };
+        await mutRestartApp.runAsHeadlessPromise(workspace, stop, {});
         if (done()) return;
         const deadline = Date.now() + RESTART_TIMEOUT_MS;
         while (Date.now() < deadline) {
