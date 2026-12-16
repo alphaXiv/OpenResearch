@@ -16,7 +16,7 @@ use crate::detect::HarnessInfo;
 use crate::kit::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use spec::SPEC;
 pub use spec::{approvals_path, stop_error_path, COPY};
-use system::error::Result;
+use system::error::{anyhow, Result};
 pub use turn::{invocation_sample_id, normalize_tool, without_hook_notice};
 
 pub struct Antigravity;
@@ -74,7 +74,11 @@ impl Agent for Antigravity {
     }
 
     async fn one_shot(&self, _request: OneShot<'_>, tools: bool) -> Result<OneShotReply> {
-        Err(spec::one_shot_refusal(tools))
+        Err(if tools {
+            anyhow!("{} cannot run one-shot requests", SPEC.name)
+        } else {
+            anyhow!("{} cannot run a request without tools", SPEC.name)
+        })
     }
 
     async fn end_session(&self, session_id: &str, _why: EndReason) {

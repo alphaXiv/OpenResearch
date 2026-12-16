@@ -113,14 +113,6 @@ pub(super) fn native_skill_roots() -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-pub(super) fn one_shot_refusal(tools: bool) -> system::error::Error {
-    if tools {
-        system::error::anyhow!("{} cannot run one-shot requests", SPEC.name)
-    } else {
-        system::error::anyhow!("{} cannot run a request without tools", SPEC.name)
-    }
-}
-
 fn options() -> HarnessOptions {
     HarnessOptions::none().with_permission_choices(
         vec![
