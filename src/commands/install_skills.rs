@@ -13,6 +13,13 @@ fn installable() -> Vec<Box<dyn Agent>> {
         .collect()
 }
 
+fn present(all: &[Box<dyn Agent>]) -> Vec<&dyn Agent> {
+    all.iter()
+        .map(Box::as_ref)
+        .filter(|h| h.config_home().is_some_and(|home| home.exists()))
+        .collect()
+}
+
 async fn write_shim(harness: &dyn Agent) -> Result<Vec<PathBuf>> {
     let primary = harness
         .skill_target()
@@ -50,11 +57,7 @@ pub async fn run(args: crate::InstallSkillsArgs) -> Result<()> {
             selected
         }
         None => {
-            let present: Vec<&dyn Agent> = all
-                .iter()
-                .map(Box::as_ref)
-                .filter(|h| h.config_home().is_some_and(|home| home.exists()))
-                .collect();
+            let present = present(&all);
             if present.is_empty() {
                 all.iter().map(Box::as_ref).collect()
             } else {
@@ -176,11 +179,7 @@ pub async fn offer_install_after_login() {
     use std::io::IsTerminal;
 
     let all = installable();
-    let present: Vec<&dyn Agent> = all
-        .iter()
-        .map(Box::as_ref)
-        .filter(|h| h.config_home().is_some_and(|home| home.exists()))
-        .collect();
+    let present = present(&all);
     if present.is_empty() || !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
         return;
     }
