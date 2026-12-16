@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use crate::hooks::HostedEndpoint;
 use crate::kit::profiles::{validate_identity, Edit};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -562,20 +563,6 @@ pub fn prepare_env(cmd: &mut tokio::process::Command, model: Option<&str>) -> Re
     )?;
     cmd.env("OPENCODE_CONFIG_CONTENT", serde_json::to_string(&config)?);
     Ok(())
-}
-
-pub struct HostedEndpoint {
-    pub id: String,
-    pub base_url: reqwest::Url,
-    pub key: String,
-    pub models: Vec<HostedModel>,
-}
-
-pub struct HostedModel {
-    pub id: String,
-    pub name: String,
-    pub context: u64,
-    pub output: u64,
 }
 
 const IDENTIFIED_HOSTS: &[&str] = &["openresearch.sh", "alphaxiv.org"];

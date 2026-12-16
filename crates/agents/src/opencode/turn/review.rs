@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::local_models::is_loopback_url;
+use super::super::spec::local_models::is_loopback_url;
 use crate::opencode::process::{get, AgentEndpoint};
 use system::error::anyhow;
 

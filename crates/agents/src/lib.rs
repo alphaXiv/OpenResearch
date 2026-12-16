@@ -9,7 +9,7 @@ mod detect;
 pub mod hooks;
 mod kit;
 pub mod lifecycle;
-pub mod local_models;
+pub use opencode::local_models;
 pub mod managed;
 pub mod model_routes;
 pub mod native_chats;
@@ -25,8 +25,9 @@ pub mod usage;
 
 pub use claude::question_prompt;
 pub use codex::codex_luna;
+pub use cursor::CursorStatusError;
 pub use detect::{detect_spawn_output_timed, spawn_retrying_busy, unique as unique_bins};
-pub use detect::{CursorStatusError, HarnessAuthState, HarnessInfo, ModelInfo, ModelView};
+pub use detect::{HarnessAuthState, HarnessInfo, ModelInfo, ModelView};
 pub use kit::selection::{
     catalog_default, catalog_entry, concrete_model, selected_model, ModelSelectionError,
 };

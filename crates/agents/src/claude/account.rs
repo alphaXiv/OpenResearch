@@ -1,3 +1,5 @@
+pub(super) mod chats;
+
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -9,13 +11,12 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use super::process::auth::{
     apply_env_credential_override, auth_recovery_note, gate_oauth_version, has_api_credential,
     login_eligible_state, next_auth_sequence, parse_auth_status, probe_auth_at, probe_command,
-    token_method, AUTH_STATUS_TIMEOUT,
+    token_method, AuthProbe, AUTH_STATUS_TIMEOUT,
 };
 use super::process::host::AuthSnapshot;
 use super::spec::{
     claude_candidates, configured_model, find_claude, CLAUDE_ULTRACODE, MIN_CLAUDE_VERSION,
 };
-use crate::detect::AuthProbe;
 use crate::detect::{nonempty_str, read_json, HarnessAuthState, HarnessInfo, ModelInfo};
 use crate::kit::usage::{
     remaining_percent, PlanExtraUsage, PlanWindow, Read, Snapshot, Unanswered,
@@ -516,6 +517,13 @@ pub(super) fn auth_failure_note(
     .into()
 }
 
+pub fn observe_detection(info: &HarnessInfo) {
+    let probe = info.auth_observation.as_deref();
+    if let Some(probe) = probe.and_then(|probe| probe.downcast_ref::<AuthProbe>()) {
+        super::process::host::host().observe_auth_probe(probe);
+    }
+}
+
 pub fn overlay_auth(info: &mut HarnessInfo, snapshot: &AuthSnapshot) {
     if !info.installed || info.install_broken || info.catalog_pending {
         return;
@@ -680,7 +688,7 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
         info.auth_state = probe.state;
         info.auth_method = probe.method;
         info.auth_provider = probe.provider.clone();
-        info.auth_observation = (!snapshot).then_some(probe.clone());
+        info.auth_observation = (!snapshot).then(|| std::sync::Arc::new(probe.clone()) as _);
         info.login_eligible = login_eligible(&probe);
         info.auth_check_failed = probe.failed_check;
         info.needs_config_repair = probe.credential_conflict;

@@ -18,6 +18,7 @@ use crate::kit::{
     TurnResult,
 };
 use crate::native_store::{self, NativeStore};
+pub use account::CursorStatusError;
 use process::cursor_one_shot;
 pub use spec::COPY;
 use spec::{find_cursor, SPEC};

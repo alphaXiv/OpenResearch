@@ -1,9 +1,13 @@
 use std::future::Future;
+
 use std::io::ErrorKind;
+
 use std::path::{Path, PathBuf};
+
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+
 use serde_json::Value;
 
 use crate::kit::copies::{installed, version_of, ManagedCopy};
@@ -272,9 +276,9 @@ pub struct HarnessInfo {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub auth_check_failed: bool,
     #[serde(skip)]
-    pub auth_observation: Option<AuthProbe>,
+    pub auth_observation: Option<std::sync::Arc<dyn std::any::Any + Send + Sync>>,
     #[serde(skip)]
-    pub cursor_status_error: Option<CursorStatusError>,
+    pub auth_unknown_cause: Option<&'static str>,
     #[serde(skip)]
     pub models_failed: bool,
     #[serde(skip)]
@@ -316,64 +320,6 @@ pub struct HarnessInfo {
     pub options: super::options::HarnessOptions,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub found_providers: Vec<FoundProvider>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AuthProbe {
-    pub state: HarnessAuthState,
-    pub method: Option<&'static str>,
-    pub provider: Option<String>,
-    pub(crate) subscription_type: Option<String>,
-    pub sequence: u64,
-    pub failed_check: bool,
-    pub(crate) reported_method_present: bool,
-    pub(crate) token: bool,
-    pub credential_conflict: bool,
-}
-
-impl AuthProbe {
-    pub(crate) fn unknown(sequence: u64) -> Self {
-        Self {
-            state: HarnessAuthState::Unknown,
-            method: None,
-            provider: None,
-            subscription_type: None,
-            sequence,
-            failed_check: true,
-            reported_method_present: false,
-            token: false,
-            credential_conflict: false,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CursorStatusError {
-    Timeout,
-    Process,
-    UnsuccessfulExit,
-    InvalidJson,
-    MissingVerdict,
-}
-
-impl CursorStatusError {
-    pub const ALL: [Self; 5] = [
-        Self::Timeout,
-        Self::Process,
-        Self::UnsuccessfulExit,
-        Self::InvalidJson,
-        Self::MissingVerdict,
-    ];
-
-    pub fn excerpt(self) -> &'static str {
-        match self {
-            Self::Timeout => "Cursor status probe timed out",
-            Self::Process => "Cursor status process could not run",
-            Self::UnsuccessfulExit => "Cursor status exited without a usable response",
-            Self::InvalidJson => "Cursor status did not return JSON",
-            Self::MissingVerdict => "Cursor status response had no login verdict",
-        }
-    }
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]

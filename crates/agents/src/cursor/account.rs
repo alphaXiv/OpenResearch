@@ -6,9 +6,7 @@ use serde_json::Value;
 
 use super::process::cursor_command;
 use super::spec::{bundled_launch, cursor_candidates, cursor_configured_model, find_cursor};
-use crate::detect::{
-    api_key, nonempty_str, read_json, CursorStatusError, HarnessAuthState, HarnessInfo, ModelInfo,
-};
+use crate::detect::{api_key, nonempty_str, read_json, HarnessAuthState, HarnessInfo, ModelInfo};
 use crate::kit::prepare_env;
 use crate::native_store::{self, NativeStore};
 use crate::options::REASONING_DEFAULT_ID;
@@ -208,7 +206,7 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
     if info.installed && !info.install_broken {
         apply_auth(&mut info, status.and_then(Result::ok));
         if info.auth_state == HarnessAuthState::Unknown {
-            info.cursor_status_error = status.and_then(Result::err);
+            info.auth_unknown_cause = status.and_then(Result::err).map(CursorStatusError::excerpt);
         }
     }
 
@@ -268,4 +266,33 @@ pub(super) fn apply_auth(info: &mut HarnessInfo, logged_in: Option<bool>) {
         .as_ref()
         .and_then(|cfg| cfg.get("authInfo"))
         .and_then(|auth| nonempty_str(auth, "email"));
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CursorStatusError {
+    Timeout,
+    Process,
+    UnsuccessfulExit,
+    InvalidJson,
+    MissingVerdict,
+}
+
+impl CursorStatusError {
+    pub const ALL: [Self; 5] = [
+        Self::Timeout,
+        Self::Process,
+        Self::UnsuccessfulExit,
+        Self::InvalidJson,
+        Self::MissingVerdict,
+    ];
+
+    pub fn excerpt(self) -> &'static str {
+        match self {
+            Self::Timeout => "Cursor status probe timed out",
+            Self::Process => "Cursor status process could not run",
+            Self::UnsuccessfulExit => "Cursor status exited without a usable response",
+            Self::InvalidJson => "Cursor status did not return JSON",
+            Self::MissingVerdict => "Cursor status response had no login verdict",
+        }
+    }
 }

@@ -6,9 +6,7 @@ use serde_json::Value;
 use tokio::process::Command;
 
 use crate::claude::spec::{find_claude, profile_args, CLAUDE_CREDENTIAL_VARS, MIN_CLAUDE_VERSION};
-use crate::detect::{
-    bin_version, nonempty_str, parse_version, read_json, AuthProbe, HarnessAuthState,
-};
+use crate::detect::{bin_version, nonempty_str, parse_version, read_json, HarnessAuthState};
 use crate::kit::prepare_env;
 use crate::native_store::{self, NativeStore};
 
@@ -209,4 +207,33 @@ pub(in crate::claude) fn has_api_credential() -> bool {
     CLAUDE_CREDENTIAL_VARS
         .iter()
         .any(|key| crate::detect::api_key(key).is_some())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuthProbe {
+    pub state: HarnessAuthState,
+    pub method: Option<&'static str>,
+    pub provider: Option<String>,
+    pub(in crate::claude) subscription_type: Option<String>,
+    pub sequence: u64,
+    pub failed_check: bool,
+    pub(in crate::claude) reported_method_present: bool,
+    pub(in crate::claude) token: bool,
+    pub credential_conflict: bool,
+}
+
+impl AuthProbe {
+    pub(in crate::claude) fn unknown(sequence: u64) -> Self {
+        Self {
+            state: HarnessAuthState::Unknown,
+            method: None,
+            provider: None,
+            subscription_type: None,
+            sequence,
+            failed_check: true,
+            reported_method_present: false,
+            token: false,
+            credential_conflict: false,
+        }
+    }
 }

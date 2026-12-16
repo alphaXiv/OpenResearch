@@ -54,6 +54,10 @@ impl Agent for Codex {
         process::home::prepare_profile_home(root)
     }
 
+    fn native_chats(&self) -> Option<&'static dyn crate::kit::native_chats::NativeChats> {
+        Some(&account::chats::Chats)
+    }
+
     fn profile_login_env(&self, profile: &str) -> Result<Vec<(&'static str, std::ffi::OsString)>> {
         process::home::profile_login_env(profile)
     }

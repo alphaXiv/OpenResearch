@@ -852,10 +852,8 @@ fn verify_reason(
         HarnessAuthState::NeedsLogin => ("not_ready", "agent is not signed in"),
         HarnessAuthState::Unknown => (
             "not_ready",
-            h.cursor_status_error
-                .map_or("agent sign-in could not be verified", |cause| {
-                    cause.excerpt()
-                }),
+            h.auth_unknown_cause
+                .unwrap_or("agent sign-in could not be verified"),
         ),
         HarnessAuthState::Unsupported => ("not_ready", "agent version is unsupported"),
         HarnessAuthState::Ready if matches!(action, Action::Login) && !h.authenticated => {

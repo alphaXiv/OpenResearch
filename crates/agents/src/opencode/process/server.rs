@@ -322,8 +322,11 @@ fn prepare_chat_env(
     model: Option<&str>,
     mode: Option<PermissionMode>,
 ) -> Result<()> {
-    crate::local_models::prepare_generation_env(cmd, model)?;
-    crate::local_models::merge_permission_asks(cmd, asks(mode.unwrap_or(PermissionMode::Bypass)))
+    super::super::spec::local_models::prepare_generation_env(cmd, model)?;
+    super::super::spec::local_models::merge_permission_asks(
+        cmd,
+        asks(mode.unwrap_or(PermissionMode::Bypass)),
+    )
 }
 
 fn launch_config(cmd: &tokio::process::Command) -> Option<String> {

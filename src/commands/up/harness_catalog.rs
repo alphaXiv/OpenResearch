@@ -882,8 +882,8 @@ fn apply_base(state: &AppState, seq: u64, info: HarnessInfo) -> (bool, Option<Ha
         if switched {
             let auth = agents::claude::host().auth_snapshot();
             agents::claude::host().defer_auth_verification(auth.generation);
-        } else if let Some(probe) = info.auth_observation.as_ref() {
-            agents::claude::host().observe_auth_probe(probe);
+        } else {
+            agents::claude::observe_detection(&info);
         }
     }
     if !inner.put(seq, info, state.agent.model_override()) {

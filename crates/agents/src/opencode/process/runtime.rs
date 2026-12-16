@@ -569,7 +569,7 @@ async fn prepare_database_waiting(
         ));
     }
     let mut cmd = system::process::tokio_command(&binary.path);
-    crate::local_models::prepare_env(&mut cmd, None)?;
+    super::super::spec::local_models::prepare_env(&mut cmd, None)?;
     cmd.current_dir(
         lease
             .path()

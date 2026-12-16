@@ -18,7 +18,7 @@ impl Command for ListOpenCodeProviders {
     const AGENT: Agent = Agent::CLI;
     type Path = ();
     type Input = ();
-    type Output = Vec<crate::local_models::ProviderView>;
+    type Output = Vec<crate::opencode::local_models::ProviderView>;
     type Error = OpenCodeError;
     type Cx = Cx;
 
@@ -26,8 +26,8 @@ impl Command for ListOpenCodeProviders {
         _: Cx,
         (): (),
         (): (),
-    ) -> std::result::Result<Vec<crate::local_models::ProviderView>, OpenCodeError> {
-        Ok(crate::local_models::provider_list()?)
+    ) -> std::result::Result<Vec<crate::opencode::local_models::ProviderView>, OpenCodeError> {
+        Ok(crate::opencode::local_models::provider_list()?)
     }
 }
 
@@ -38,7 +38,7 @@ impl Command for AddOpenCodeProvider {
     const METHOD: Option<Method> = Some(Method::POST);
     const PATH: &'static str = "/api/opencode/providers";
     type Path = ();
-    type Input = crate::local_models::AddProvider;
+    type Input = crate::opencode::local_models::AddProvider;
     type Output = CreatedId;
     type Error = OpenCodeError;
     type Cx = Cx;
@@ -46,7 +46,7 @@ impl Command for AddOpenCodeProvider {
     async fn handle(
         cx: Cx,
         (): (),
-        req: crate::local_models::AddProvider,
+        req: crate::opencode::local_models::AddProvider,
     ) -> std::result::Result<CreatedId, OpenCodeError> {
         let binary = crate::opencode::resolve_binary().await.ok();
         let id = crate::opencode::signin::add_provider(binary.as_ref(), req)
@@ -80,10 +80,10 @@ impl Command for ReplaceOpenCodeKey {
         EntryPath { id }: EntryPath,
         req: SaveOpenCodeKeyReq,
     ) -> std::result::Result<OkReply, OpenCodeError> {
-        if !crate::local_models::providers()?.contains_key(&id) {
+        if !crate::opencode::local_models::providers()?.contains_key(&id) {
             return Err(not_found("provider").into());
         }
-        crate::local_models::replace_key(&id, &req.api_key)
+        crate::opencode::local_models::replace_key(&id, &req.api_key)
             .map_err(|e| bad_request(e.to_string()))?;
         cx.app.recheck_opencode().await;
         Ok(OK)
@@ -109,11 +109,11 @@ impl Command for RemoveFoundProvider {
     ) -> std::result::Result<OkReply, ApiError> {
         let state = cx;
         state.app.reject_if_moving()?;
-        if !crate::local_models::is_found_provider_id(&id) {
+        if !crate::opencode::local_models::is_found_provider_id(&id) {
             return Err(bad_request("Choose a provider your OpenCode has."));
         }
-        if crate::local_models::providers()?.contains_key(&id)
-            || crate::local_models::read()?.contains_key(&id)
+        if crate::opencode::local_models::providers()?.contains_key(&id)
+            || crate::opencode::local_models::read()?.contains_key(&id)
         {
             return Err(bad_request(
                 "OpenResearch added this provider. Remove it from its own row in Settings → Agents.",
@@ -188,15 +188,15 @@ impl Command for RemoveOpenCodeProvider {
         (): (),
     ) -> std::result::Result<OkReply, OpenCodeError> {
         cx.opencode_signins.cancel_integration(&id).await;
-        if let Some(record) = crate::local_models::providers()?.get(&id) {
+        if let Some(record) = crate::opencode::local_models::providers()?.get(&id) {
             if matches!(
                 record.credential,
-                crate::local_models::ProviderCredential::Oauth
+                crate::opencode::local_models::ProviderCredential::Oauth
             ) {
                 crate::opencode::signin::sign_out(&require_opencode().await?, &id).await?;
             }
         }
-        crate::local_models::remove_provider(&id)?;
+        crate::opencode::local_models::remove_provider(&id)?;
         cx.app.prune_opencode_provider(&id, None).await;
         Ok(OK)
     }

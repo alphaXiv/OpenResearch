@@ -2,6 +2,7 @@ mod cards;
 pub mod copies;
 mod env;
 pub mod model_names;
+pub mod native_chats;
 mod one_shot;
 mod playbook;
 pub mod profiles;

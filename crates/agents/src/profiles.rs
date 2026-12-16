@@ -43,12 +43,12 @@ pub fn edit(key: &str, edit: &Edit) -> Result<bool> {
     }
     let identity = edit.name.is_some() || edit.icon.is_some();
     let (recorded, relabels) = if let Some(id) = key.strip_prefix("opencode:") {
-        if !crate::local_models::is_found_provider_id(id) {
+        if !crate::opencode::local_models::is_found_provider_id(id) {
             bail!("Choose an existing agent");
         }
-        let recorded = crate::local_models::providers()?.contains_key(id)
-            || crate::local_models::read()?.contains_key(id);
-        let relabels = recorded && identity && crate::local_models::edit(id, edit)?;
+        let recorded = crate::opencode::local_models::providers()?.contains_key(id)
+            || crate::opencode::local_models::read()?.contains_key(id);
+        let relabels = recorded && identity && crate::opencode::local_models::edit(id, edit)?;
         (recorded, relabels)
     } else if harness_of(key).is_some() {
         let _guard = WRITE_LOCK

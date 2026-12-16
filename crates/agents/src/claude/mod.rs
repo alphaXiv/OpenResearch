@@ -20,7 +20,7 @@ use crate::kit::{
 };
 use crate::native_store::{self, NativeStore};
 use crate::options::PermissionMode;
-pub use account::overlay_auth;
+pub use account::{observe_detection, overlay_auth};
 pub use process::host::host;
 use spec::check_full_access;
 use spec::SPEC;
@@ -54,6 +54,10 @@ impl Agent for ClaudeCode {
 
     fn prepare_profile_home(&self, root: &std::path::Path) -> Result<()> {
         process::home::prepare_profile_home(root)
+    }
+
+    fn native_chats(&self) -> Option<&'static dyn crate::kit::native_chats::NativeChats> {
+        Some(&account::chats::Chats)
     }
 
     fn profile_login_env(&self, profile: &str) -> Result<Vec<(&'static str, std::ffi::OsString)>> {

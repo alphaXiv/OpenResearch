@@ -66,12 +66,12 @@ async fn detect(
 ) -> HarnessInfo {
     let (config, unresolved) = snapshot_config();
     let refreshed = signin::refresh_alias_models(&binary).await;
-    let records = crate::local_models::providers().unwrap_or_default();
+    let records = super::spec::local_models::providers().unwrap_or_default();
     let catalog = tokio::spawn(async move {
         let db = native_store::prepare_opencode(NativeStore::Isolated)?;
         let _lease = prepare_database(&binary, &db).await?;
         let mut cmd = system::process::tokio_command(&binary.path);
-        crate::local_models::prepare_env(&mut cmd, None)?;
+        super::spec::local_models::prepare_env(&mut cmd, None)?;
         cmd.env("OPENCODE_DB", _lease.path())
             .env("OPENCODE_CONFIG_PROJECT_DISABLE", "1")
             .current_dir(
@@ -104,11 +104,11 @@ async fn detect(
                 .into_iter()
                 .map(|(id, _)| id)
                 .collect();
-            let endpoints = crate::local_models::read().unwrap_or_default();
+            let endpoints = super::spec::local_models::read().unwrap_or_default();
             let expects_models = unresolved
                 || integrations["data"].as_array().is_none_or(Vec::is_empty)
                 || !connected.is_empty()
-                || crate::local_models::configures_remote()
+                || super::spec::local_models::configures_remote()
                 || !local_configured.is_empty()
                 || free;
             if *timed_out && expects_models {
@@ -149,7 +149,7 @@ async fn detect(
                             .flatten()
                             .filter_map(|v| v["id"].as_str())
                             .collect();
-                        let label = crate::local_models::model_label(
+                        let label = super::spec::local_models::model_label(
                             provider,
                             model["name"].as_str().unwrap_or(id),
                             &records,
@@ -170,7 +170,7 @@ async fn detect(
                         .then(|| configured.to_owned())
                 });
                 info.authenticated =
-                    !connected.is_empty() || crate::local_models::configures_remote();
+                    !connected.is_empty() || super::spec::local_models::configures_remote();
                 info.agent_ready = !info.models.is_empty();
                 info.auth_state = if info.authenticated || info.agent_ready {
                     HarnessAuthState::Ready
@@ -367,7 +367,7 @@ pub(super) async fn detect_at(input: &DetectInput) -> Option<HarnessInfo> {
         ("deepseek", "DEEPSEEK_API_KEY"),
     ];
     if !info.authenticated
-        && (crate::local_models::configures_remote()
+        && (super::spec::local_models::configures_remote()
             || PROVIDER_KEYS.iter().any(|(id, key)| {
                 provider_enabled(&config, id) && crate::detect::api_key(key).is_some()
             }))
@@ -389,7 +389,7 @@ pub(super) async fn detect_at(input: &DetectInput) -> Option<HarnessInfo> {
     if info.authenticated {
         info.auth_state = HarnessAuthState::Ready;
     }
-    if let Err(error) = crate::local_models::read() {
+    if let Err(error) = super::spec::local_models::read() {
         info.agent_note = Some(error.to_string());
     }
     info.found_providers = found_providers([], &Value::Null);

@@ -24,7 +24,7 @@ pub use process::{
     AgentStatus, ResolvedBinary, IN_USE,
 };
 use spec::SPEC;
-pub use spec::{delete_found_provider, FoundProviderGone, COPY};
+pub use spec::{delete_found_provider, local_models, FoundProviderGone, COPY};
 use system::error::Result;
 pub use turn::to_wire_part;
 

@@ -60,7 +60,7 @@ impl TryFrom<EndpointWire> for HostedEndpoint {
         let id_ok = wire
             .id
             .starts_with(crate::model_routes::HOSTED_PROVIDER_PREFIX)
-            && crate::local_models::is_provider_id(&wire.id);
+            && crate::opencode::local_models::is_provider_id(&wire.id);
         if !id_ok {
             return Err(format!("{:?} is not a hosted endpoint id", wire.id));
         }

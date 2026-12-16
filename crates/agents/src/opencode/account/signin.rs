@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot, watch};
 
-use crate::local_models;
+use super::super::spec::local_models;
 use crate::native_store::{self, opencode_database::DatabaseLease, NativeStore};
 use crate::opencode::process::{
     prepare_database, start_server, AgentEndpoint, ResolvedBinary, ServerChild,

@@ -1016,6 +1016,10 @@ pub trait Agent: Send + Sync {
         Ok(())
     }
 
+    fn native_chats(&self) -> Option<&'static dyn crate::kit::native_chats::NativeChats> {
+        None
+    }
+
     fn profile_login_env(&self, _profile: &str) -> Result<Vec<(&'static str, OsString)>> {
         Ok(Vec::new())
     }

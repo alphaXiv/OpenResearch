@@ -42,7 +42,7 @@ async fn generate(
         let db = native_store::prepare_opencode(NativeStore::Isolated)?;
         let lease = prepare_database(&binary, &db).await?;
         let mut cmd = system::process::tokio_command(&binary.path);
-        crate::local_models::prepare_generation_env(&mut cmd, Some(&model))?;
+        super::super::spec::local_models::prepare_generation_env(&mut cmd, Some(&model))?;
         cmd.env("OPENCODE_DB", lease.path())
             .env("OPENCODE_CONFIG_PROJECT_DISABLE", "1")
             .current_dir(std::env::temp_dir());

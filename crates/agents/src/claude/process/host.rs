@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot, Mutex, Notify};
 
+use super::auth::AuthProbe;
 use super::auth::{
     auth_barrier_sequence, auth_recovery_note, current_auth_state, login_eligible_state,
 };
@@ -17,7 +18,6 @@ use crate::claude::spec::{
     chat_settings, check_full_access, claude_permission_mode, full_access, uses_permission_bridge,
     write_mcp_config, FullAccess, CLAUDE_ENTRYPOINT, SPEC,
 };
-use crate::detect::AuthProbe;
 use crate::detect::HarnessAuthState;
 use crate::kit::SetupFailure;
 use crate::lifecycle::{IdlePolicy, REAPER_INTERVAL};

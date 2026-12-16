@@ -1,3 +1,5 @@
+pub mod local_models;
+
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -7,9 +9,9 @@ use serde_json::{json, Value};
 use crate::api::{AgentCaps, AgentSpec};
 use crate::detect::{read_json, FoundProvider};
 use crate::kit::copies::ManagedCopy;
-use crate::local_models::is_loopback_url;
 use crate::native_store::{self, NativeStore};
 use crate::options::{HarnessOptions, OptionChoice, PermissionMode, PlanActivation};
+use local_models::is_loopback_url;
 use system::error::{anyhow, Result};
 
 pub static COPY: ManagedCopy = ManagedCopy {
@@ -239,8 +241,8 @@ pub(super) fn found_providers<'a>(
     integrations: &Value,
 ) -> Vec<FoundProvider> {
     let (layers, _) = user_configs();
-    let records = crate::local_models::providers().unwrap_or_default();
-    let endpoints = crate::local_models::read().unwrap_or_default();
+    let records = local_models::providers().unwrap_or_default();
+    let endpoints = local_models::read().unwrap_or_default();
     let owned = |id: &str| {
         id == "opencode"
             || id.starts_with(crate::kit::model_names::HOSTED_PROVIDER_PREFIX)
@@ -450,7 +452,7 @@ fn rewrite_json(path: &Path, mode: Option<u32>, change: impl FnOnce(&mut Value))
 }
 
 pub(super) fn snapshot_config() -> (Value, bool) {
-    let (connections, connections_err) = match crate::local_models::read() {
+    let (connections, connections_err) = match local_models::read() {
         Ok(connections) => (connections, false),
         Err(_) => (Default::default(), true),
     };
@@ -480,7 +482,7 @@ pub(super) fn snapshot_config() -> (Value, bool) {
         parsed.unwrap_or(Value::Null)
     };
     if !connections.is_empty() && config.is_object() {
-        let _ = crate::local_models::merge_config(&mut config, &connections, None);
+        let _ = local_models::merge_config(&mut config, &connections, None);
     }
     (config, unresolved)
 }
