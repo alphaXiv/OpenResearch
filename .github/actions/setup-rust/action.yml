@@ -1,0 +1,75 @@
+name: Setup Rust
+description: Configure Rust toolchain, Cargo home, and target directory on repo-scoped sticky disks
+inputs:
+  cache-key:
+    description: Sticky disk scope for CARGO_TARGET_DIR
+    required: true
+  commit:
+    description: Sticky disk commit mode for CARGO_TARGET_DIR
+    required: false
+    default: 'false'
+  commit-home:
+    description: Sticky disk commit mode for RUSTUP_HOME and CARGO_HOME
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Mount Rust toolchain and Cargo cache
+      uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
+      with:
+        key: ${{ github.repository }}-rust-home-v1-${{ runner.os }}-${{ runner.arch }}
+        path: /mnt/orx-rust-home
+        commit: ${{ inputs.commit-home }}
+
+    - name: Mount Cargo target cache
+      uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
+      with:
+        key: ${{ github.repository }}-rust-target-v1-${{ inputs.cache-key }}-${{ runner.os }}-${{ runner.arch }}
+        path: /mnt/orx-target
+        commit: ${{ inputs.commit }}
+
+    - name: Prepare Rust toolchain and offline registry
+      shell: bash
+      run: |
+        set -euo pipefail
+
+        for dir in /mnt/orx-rust-home /mnt/orx-target; do
+          if [ ! -w "$dir" ]; then
+            sudo chown -R "$USER" "$dir"
+          fi
+        done
+
+        mkdir -p /mnt/orx-rust-home/rustup /mnt/orx-rust-home/cargo /mnt/orx-target
+        export RUSTUP_HOME=/mnt/orx-rust-home/rustup
+        export CARGO_HOME=/mnt/orx-rust-home/cargo
+        export CARGO_TARGET_DIR=/mnt/orx-target
+
+        {
+          echo "RUSTUP_HOME=$RUSTUP_HOME"
+          echo "CARGO_HOME=$CARGO_HOME"
+          echo "CARGO_TARGET_DIR=$CARGO_TARGET_DIR"
+        } >> "$GITHUB_ENV"
+
+        channel="$(sed -nE 's/^channel = "([^"]+)"$/\1/p' rust-toolchain.toml)"
+        if [ -z "$channel" ]; then
+          echo "::error::Could not parse channel from rust-toolchain.toml"
+          exit 1
+        fi
+
+        if ! rustup toolchain list 2>/dev/null | grep -q "^${channel}-" \
+          || ! rustup component list --installed --toolchain "$channel" 2>/dev/null | grep -q '^clippy-' \
+          || ! rustup component list --installed --toolchain "$channel" 2>/dev/null | grep -q '^rustfmt-'; then
+          rustup toolchain install --no-self-update
+        fi
+        rustup default "$channel"
+
+        stamp_file="$CARGO_TARGET_DIR/.orx-cache-toolchain"
+        if [ ! -f "$stamp_file" ] || [ "$(cat "$stamp_file")" != "$channel" ]; then
+          find "$CARGO_TARGET_DIR" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+          printf '%s\n' "$channel" > "$stamp_file"
+        fi
+
+        if cargo fetch --locked --offline >/dev/null 2>&1; then
+          echo "CARGO_NET_OFFLINE=true" >> "$GITHUB_ENV"
+        fi
