@@ -208,13 +208,12 @@ pub async fn run(args: UpArgs) -> Result<()> {
     turns::env::set_agent_key(lineage.agent_key);
     let remote_auth = persistent_host.then(|| RemoteAuth::new(&token));
     let clock: Arc<dyn system::clock::Clock> = Arc::new(system::clock::SystemClock::new());
-    let engine = Arc::new(::runs::Engine::new(Store::open()?, clock.clone()));
-    let runtime = ::runs::runtime::Runtime::new(
-        engine.clone(),
+    let runs = ::runs::Runs::new(
         clock.clone(),
         system::data_dir::data_dir(),
         Some(remote::ssh::hosts::ssh_config()),
-    );
+        Arc::new(command::ComputeApp::default()),
+    )?;
     let instance = uuid::Uuid::new_v4().to_string();
     let project_lifecycle = Arc::new(ProjectLifecycle::default());
     let data_dir_move_in_progress = Arc::new(AtomicBool::new(false));
@@ -264,8 +263,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let api = Arc::new(api_v2::Api::new(
         instance.clone(),
         token.clone(),
-        engine.clone(),
-        runtime.clone(),
+        runs.clone(),
         launch_admission(
             project_lifecycle.clone(),
             data_dir_move_in_progress.clone(),
@@ -372,7 +370,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     tokio::spawn(sidebar::publish_sidebar_rows(
         state.clone(),
         state.events.subscribe(),
-        engine.bus.subscribe(),
+        runs.events(),
     ));
     tokio::spawn(chats::keep_turn_leases(
         state.chat.clone(),
@@ -381,18 +379,18 @@ pub async fn run(args: UpArgs) -> Result<()> {
     ));
     tokio::spawn(chats::run_notices::watch_run_notices(
         state.chat.clone(),
-        engine.bus.subscribe(),
+        runs.events(),
         state.data_dir_move_in_progress.clone(),
         state.data_dir_gate.clone(),
     ));
     tokio::spawn(chats::swarm::run_coordinator(
         state.chat.clone(),
         state.swarm_coordinator.clone(),
-        engine.bus.subscribe(),
+        runs.events(),
         state.data_dir_move_in_progress.clone(),
         state.data_dir_gate.clone(),
     ));
-    runtime.start();
+    runs.start();
     tokio::spawn(reclaim_orphaned_run_artifacts(
         state.data_dir_move_in_progress.clone(),
         state.data_dir_gate.clone(),
@@ -524,12 +522,13 @@ pub async fn run(args: UpArgs) -> Result<()> {
     }
     let restart = state.restart.clone();
     let (stop_monitoring, stop) = tokio::sync::watch::channel(());
-    let monitor = tokio::spawn(::runs::monitor::keep_current(engine, stop.clone()));
+    let monitor = tokio::spawn(::runs::monitor::keep_current(runs.clone(), stop.clone()));
     let reporter = tokio::spawn(chats::report::keep_reporting(
         state.chat.clone(),
         stop.clone(),
     ));
     let watcher = tokio::spawn(::runs::watch::keep_watching(
+        runs.clone(),
         {
             let state = state.clone();
             move || {

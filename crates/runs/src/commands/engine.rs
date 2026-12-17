@@ -13,19 +13,12 @@ use serde_json::{json, Value};
 use store::{Contact, Store, StoredRun};
 use system::error::{anyhow, Context, Result};
 
-use super::{refused, App, Cx, ExperimentPath, RunHost, RunPath};
-use crate::bus::RunEvent;
+use super::{refused, App, Cx, ExperimentPath, RunPath, Runs};
 use crate::logs::{kept_log, kept_page};
 use crate::run::ApiRun;
 use crate::runtime::{ComputeAction, ComputeArgs};
 use crate::submit::ExpRunArgs;
 use crate::Phase;
-
-fn notices_queued(api: &RunHost, chats: Vec<String>) {
-    if !chats.is_empty() {
-        api.engine.bus.publish(RunEvent::Notices { chats });
-    }
-}
 
 pub struct Look;
 
@@ -151,7 +144,7 @@ impl Filter {
                 .is_none_or(|id| *id == run.experiment_id)
             && self.run.as_ref().is_none_or(|id| *id == run.id)
     }
-    pub fn rows(&self, api: &RunHost) -> Result<Vec<StoredRun>> {
+    pub fn rows(&self, api: &Runs) -> Result<Vec<StoredRun>> {
         let store = Store::open_at(api.data_dir.clone())?;
         if let Some(id) = &self.experiment {
             crate::resolve::resolve_experiment(&store, id)?;
@@ -381,7 +374,7 @@ impl Command for ExperimentStatus {
 async fn slurm_scheduler(backend: &Value) -> Value {
     let Some(backend) = serde_json::from_value::<compute::jobs::BackendDescriptor>(backend.clone())
         .ok()
-        .filter(|backend| backend.is_slurm())
+        .filter(compute::jobs::BackendDescriptor::is_slurm)
     else {
         return Value::Null;
     };
@@ -467,7 +460,7 @@ impl Command for Wake {
                     if store
                         .insert_run_notice(&run.id, session_id, terminal, terminal, &body, now)?
                     {
-                        notices_queued(&api, vec![session_id.to_owned()]);
+                        api.engine.notices_queued(vec![session_id.to_owned()]);
                         WakeOutcome::Queued
                     } else {
                         WakeOutcome::Delivered
@@ -625,7 +618,7 @@ pub struct FlagRequest {
 
 async fn choose(
     app: &dyn App,
-    api: &RunHost,
+    api: &Runs,
     id: &str,
     chat: Option<&str>,
     request: FlagRequest,
@@ -671,7 +664,7 @@ async fn choose(
         }
         store::Chosen::Repeated => {}
         store::Chosen::Recorded if choice == "stop" => {
-            if let Err(error) = api.commands.cancel(&run, &stop_words, Some(&stop)).await {
+            if let Err(error) = api.runtime.cancel(&run, &stop_words, Some(&stop)).await {
                 eprintln!("orx up: stopping run {id} at flag {flag_id}: {error:#}");
             }
         }
@@ -683,7 +676,7 @@ async fn choose(
         .flat_map(|choice| choice.wakes.iter().map(|(chat, _)| chat.clone()))
         .collect();
     app.resume_chats(&woken);
-    notices_queued(api, woken);
+    api.engine.notices_queued(woken);
     for touched in &touched {
         let Some(touched) = &store.get_run(&touched.id)? else {
             continue;
@@ -858,7 +851,7 @@ impl Command for ChooseFlag {
     }
 }
 
-fn abandon_run(api: &RunHost, id: &str) -> ApiResult<()> {
+fn abandon_run(api: &Runs, id: &str) -> ApiResult<()> {
     let ended = |run: &StoredRun| {
         ApiError(
             StatusCode::CONFLICT,
@@ -877,7 +870,7 @@ fn abandon_run(api: &RunHost, id: &str) -> ApiResult<()> {
         .store()
         .engine_run_state(id)?
         .map_or(Contact::Live, |state| state.contact);
-    if contact == Contact::Live && api.engine.cancel_error(id).is_none() {
+    if contact == Contact::Live && crate::cancel_error(id).is_none() {
         return Err(ApiError(
             StatusCode::CONFLICT,
             format!("OpenResearch can reach run {id} again. Cancel it instead: `orx exp cancel --run {id}`."),
@@ -1008,7 +1001,7 @@ impl Command for RetryHost {
     async fn handle(cx: Cx, HostAliasPath { alias }: HostAliasPath, (): ()) -> ApiResult<HostView> {
         use remote::transport::{HostClass, Status};
         let api = cx.app.runs()?;
-        let states = api.commands.host_states(&alias);
+        let states = api.runtime.host_states(&alias);
         if states.is_empty() {
             return Err(ApiError(StatusCode::NOT_FOUND, "Host not in use".into()));
         }
@@ -1022,8 +1015,8 @@ impl Command for RetryHost {
                 "Host requires Connect".into(),
             ));
         }
-        api.commands.retry_host(&alias).await;
-        let states = api.commands.host_states(&alias);
+        api.runtime.retry_host(&alias).await;
+        let states = api.runtime.host_states(&alias);
         let (root, state) = states
             .iter()
             .max_by_key(|(_, state)| state.status.severity())
@@ -1070,7 +1063,7 @@ impl Command for Cleanup {
             ));
         }
         Ok(CleanedUp(
-            api.commands.cleanup(&WatchedRun { id, handle }).await?,
+            api.runtime.cleanup(&WatchedRun { id, handle }).await?,
         ))
     }
 }
@@ -1161,7 +1154,7 @@ impl Command for Compute {
         } else {
             None
         };
-        api.commands
+        api.runtime
             .compute(action, args, prompt)
             .await
             .map(ComputeCheck)
@@ -1337,7 +1330,7 @@ impl Command for ReadLog {
 }
 
 pub async fn read_log(
-    api: &RunHost,
+    api: &Runs,
     id: &str,
     range: ByteRange,
     expected: Option<compute::backend::FileIdent>,
@@ -1421,7 +1414,7 @@ pub async fn read_log(
         return Err(ApiError(StatusCode::NOT_FOUND, message.into()));
     };
     let fetch = async {
-        let backend = api.commands.backend(&run)?;
+        let backend = api.runtime.backend(&run)?;
         let watched = WatchedRun {
             id: id.to_owned(),
             handle,

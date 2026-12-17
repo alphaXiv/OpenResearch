@@ -19,14 +19,11 @@ use tokio::sync::broadcast;
 use super::command::{Agent, Command, Cx};
 use super::ApiError;
 use super::SessionPath;
-use ::runs::bus::RunEvent;
 use ::runs::commands::engine::{read_log, Filter, Unavailable};
-use ::runs::commands::RunHost;
-use ::runs::logs::{kept_log, kept_page};
-pub(crate) use ::runs::runtime::{Commands, ComputeAction, ComputeArgs, PromptEndpoint};
+use ::runs::RunEvent;
+use ::runs::Runs;
+pub(crate) use ::runs::{ComputeAction, ComputeArgs, PromptEndpoint};
 use axum::http::Method;
-use compute::backend::{ByteRange, LogPage};
-use runs::Engine;
 use schemars::JsonSchema;
 use store::{Store, StoredRun};
 use system::error::{anyhow, Context, Result};
@@ -38,7 +35,9 @@ pub(crate) type Admit = Box<dyn Fn(&str) -> Result<Box<dyn Send>> + Send + Sync>
 pub(crate) struct Api {
     instance: String,
     token: String,
-    pub(crate) runs: Arc<RunHost>,
+    pub(crate) runs: Arc<Runs>,
+    store: std::sync::Mutex<Store>,
+    data_dir: PathBuf,
     admit: Admit,
     chat: Arc<chats::ChatHost>,
     clients: AtomicUsize,
@@ -48,8 +47,7 @@ impl Api {
     pub fn new(
         instance: String,
         token: String,
-        engine: Arc<Engine>,
-        commands: Arc<dyn Commands>,
+        runs: Arc<Runs>,
         admit: Admit,
         chat: Arc<chats::ChatHost>,
         data_dir: PathBuf,
@@ -57,7 +55,9 @@ impl Api {
         Ok(Self {
             instance,
             token,
-            runs: Arc::new(RunHost::new(engine, commands, data_dir)?),
+            runs,
+            store: std::sync::Mutex::new(Store::open_at(data_dir.clone())?),
+            data_dir,
             admit,
             chat,
             clients: AtomicUsize::new(0),
@@ -73,7 +73,7 @@ impl Api {
         let admission = (self.admit)(&project)?;
         let defaulted = args.backend.is_none();
         crate::local::apply_compute_default(
-            &self.runs.store(),
+            &self.store(),
             &project,
             &mut args.backend,
             &mut args.flavor,
@@ -99,7 +99,7 @@ impl Api {
         }
         compute::validate_run_args(&args.run_spec())?;
         let warnings = {
-            let store = self.runs.store();
+            let store = self.store();
             let mut warnings = crate::local::trackio::launch_warnings(&store, &project, &backend)?;
             warnings.extend(store.get_local_project(&project)?.and_then(|project| {
                 ::runs::experiments::legacy_root_warning(&project, experiment)
@@ -117,22 +117,26 @@ impl Api {
             .await
             .map_err(warned)?;
         let chat = args.chat_session_id.clone();
-        let id = self
-            .runs
-            .commands
-            .run(args, admission)
-            .await
-            .map_err(warned)?;
+        let id = self.runs.launch(args, admission).await.map_err(warned)?;
         if let Some(chat) = chat {
-            if let Err(error) = chats::report::after_turn(&self.runs.store(), &chat) {
+            if let Err(error) = chats::report::after_turn(&self.store(), &chat) {
                 eprintln!("orx up: report: marking chat {chat}'s launch of run {id}: {error:#}");
             }
         }
         Ok((id, backend, warnings))
     }
 
+    pub(crate) fn store(&self) -> std::sync::MutexGuard<'_, Store> {
+        self.store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn view(&self, run: &StoredRun) -> Result<Value> {
-        Ok(serde_json::to_value(self.runs.api_run(run)?)?)
+        Ok(serde_json::to_value(::runs::run::ApiRun::new(
+            &self.store(),
+            run,
+        )?)?)
     }
 
     pub(crate) async fn force_stop_runs(&self, wait: Duration) {
@@ -154,7 +158,7 @@ impl Api {
                     if run.after_quit != store::AfterQuit::NeedsApp {
                         continue;
                     }
-                    let stored = match self.runs.run(&run.run_id) {
+                    let stored = match ::runs::resolve::resolve_run(&self.store(), &run.run_id) {
                         Ok(stored) => stored,
                         Err(error) => {
                             eprintln!("orx up: could not stop run {}: {error:#}", run.run_id);
@@ -162,14 +166,13 @@ impl Api {
                         }
                     };
                     let launched = compute::handle::handle_of(&stored).is_some();
-                    unsettled |= !launched || self.runs.engine.delivering_cancel(&stored.id);
+                    unsettled |= !launched || self.runs.stopping(&stored.id);
                     if !asked.insert((run.run_id, launched)) {
                         continue;
                     }
                     stops.push(async move {
                         if let Err(error) = self
                             .runs
-                            .commands
                             .cancel(&stored, "Stopped when OpenResearch was force quit.", None)
                             .await
                         {
@@ -196,7 +199,7 @@ impl Api {
     pub(crate) async fn pending_work(&self) -> Result<store::PendingWork> {
         let working = self.chat.turns.busy_sessions().await;
         let stopped = self.chat.turns.stopped_by_restart().await;
-        let mut work = self.runs.store().pending_work(&working)?;
+        let mut work = self.store().pending_work(&working)?;
         for agent in &mut work.agents {
             agent.resumes_after_restart = !stopped.contains(&agent.session_id);
         }
@@ -205,7 +208,7 @@ impl Api {
 
     pub(super) async fn busy(&self) -> Result<bool> {
         Ok(!self.pending_work().await?.is_empty()
-            || self.runs.store().has_unsent_run_notices()?
+            || self.store().has_unsent_run_notices()?
             || self.sse_clients() != 0)
     }
 
@@ -267,32 +270,6 @@ async fn run_image(
 
 type ApiResult<T> = std::result::Result<T, ApiError>;
 
-pub(crate) async fn run_log(
-    id: &str,
-    range: ByteRange,
-    expected: Option<compute::backend::FileIdent>,
-) -> Result<LogPage> {
-    let Ok(api) = installed() else {
-        let data_dir = system::data_dir::data_dir();
-        return kept_page(&kept_log(&data_dir, id)?, &range, expected.as_ref())?
-            .ok_or_else(|| anyhow!("This computer keeps none of run {id}'s log"));
-    };
-    match read_log(&api.runs, id, range, expected).await {
-        Ok(Ok(page)) => Ok(page),
-        Ok(Err(Unavailable { host, .. })) => Err(anyhow!(
-            "The log is on {}, which is out of contact",
-            host.as_deref().unwrap_or("the run's machine")
-        )),
-        Err(ApiError(_, message)) => Err(anyhow!("{message}")),
-    }
-}
-
-pub(crate) fn notices_queued(chats: Vec<String>) {
-    if let (Ok(api), false) = (installed(), chats.is_empty()) {
-        api.runs.engine.bus.publish(RunEvent::Notices { chats });
-    }
-}
-
 pub(crate) fn flag_turn_changed(store: &Store, turn_id: &str) {
     match store.flag_wake_runs_for_turn(turn_id) {
         Ok(runs) => runs.into_iter().for_each(flag_changed),
@@ -302,12 +279,8 @@ pub(crate) fn flag_turn_changed(store: &Store, turn_id: &str) {
 
 pub(crate) fn flag_changed(run_id: String) {
     if let Ok(api) = installed() {
-        api.runs.engine.bus.publish(RunEvent::FlagReview { run_id });
+        api.runs.flag_changed(run_id);
     }
-}
-
-pub(crate) fn cancel_error(run_id: &str) -> Option<String> {
-    installed().ok()?.runs.engine.cancel_error(run_id)
 }
 
 pub(super) fn installed() -> Result<&'static Arc<Api>> {
@@ -332,15 +305,15 @@ pub(crate) async fn cancel_run(
     reason: &str,
     stop: Option<&store::StopContext>,
 ) -> Result<()> {
-    installed()?.runs.commands.cancel(run, reason, stop).await
+    installed()?.runs.cancel(run, reason, stop).await
 }
 
 pub(crate) fn host_target(host: &str, slurm: bool) -> Result<remote::ssh::SshTarget> {
-    installed()?.runs.commands.host_target(host, slurm)
+    installed()?.runs.host_target(host, slurm)
 }
 
 pub(crate) fn host_states(host: &str) -> Result<Vec<(String, remote::transport::HostState)>> {
-    Ok(installed()?.runs.commands.host_states(host))
+    Ok(installed()?.runs.host_states(host))
 }
 
 pub(crate) async fn check_compute(
@@ -348,19 +321,15 @@ pub(crate) async fn check_compute(
     args: ComputeArgs,
     prompt: Option<remote::transport::Prompt>,
 ) -> Result<Value> {
-    installed()?
-        .runs
-        .commands
-        .compute(action, args, prompt)
-        .await
+    installed()?.runs.compute(action, args, prompt).await
 }
 
 pub(crate) fn follow_log(run: &str) -> Result<Box<dyn Send>> {
-    installed()?.runs.commands.follow_log(run)
+    installed()?.runs.follow_log(run)
 }
 
 pub(crate) fn run_events() -> Result<broadcast::Receiver<RunEvent>> {
-    Ok(installed()?.runs.engine.bus.subscribe())
+    Ok(installed()?.runs.events())
 }
 
 pub(crate) fn event_client() -> Result<impl Send> {
@@ -446,7 +415,7 @@ impl Command for Milestone {
                 ),
             ));
         }
-        let store = api.runs.store();
+        let store = api.store();
         // Not 404, which `orx milestone` reads as an `orx up` older than this route.
         let chat = store.get_chat_session(&id)?.ok_or_else(|| {
             ApiError(
@@ -510,7 +479,7 @@ async fn blocking_view(
 }
 
 async fn view(State(api): State<Arc<Api>>, Path(id): Path<String>) -> Response {
-    blocking_view(move || ::runs::view::described(&Store::open_at(api.runs.data_dir.clone())?, &id))
+    blocking_view(move || ::runs::view::described(&Store::open_at(api.data_dir.clone())?, &id))
         .await
 }
 
@@ -540,7 +509,7 @@ fn save_view(
     expected: Option<&str>,
     body: ViewBody,
 ) -> std::result::Result<Value, ::runs::view::Refusal> {
-    let store = api.runs.store();
+    let store = api.store();
     let current = ::runs::view::etag(store.experiment_monitor_settings(id)?.as_ref());
     let source = ::runs::view::Source {
         file: body.file.as_deref(),
@@ -557,7 +526,7 @@ fn save_view(
         &source,
     )?;
     if body.patterns.is_some() {
-        api.runs.commands.collect_signals_now();
+        api.runs.collect_signals_now();
     }
     match store.list_runs_by_experiment(id) {
         Ok(runs) => {
@@ -597,7 +566,7 @@ async fn edit_chart(
             )
         };
         let (experiment, expected) = {
-            let store = api.runs.store();
+            let store = api.store();
             let run = store
                 .get_run(&id)?
                 .ok_or_else(|| Refusal::Missing(format!("Run {id} not found.")))?;
@@ -669,7 +638,6 @@ async fn show_view(
             )
         })?;
         let runs: Vec<String> = reading
-            .runs
             .store()
             .chat_shown_runs()?
             .into_iter()
@@ -707,7 +675,7 @@ async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) ->
     let (given, run) = (body.clone(), id.clone());
     let reading = api.clone();
     let patterns = tokio::task::spawn_blocking(move || {
-        let store = reading.runs.store();
+        let store = reading.store();
         let row = store
             .get_run(&run)?
             .ok_or_else(|| Refusal::Missing(format!("Run {run} not found.")))?;
@@ -775,7 +743,7 @@ async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) ->
         None => None,
     };
     blocking_view(move || {
-        let store = api.runs.store();
+        let store = api.store();
         if show {
             let run = store.get_run(&id)?
                 .ok_or_else(|| Refusal::Missing(format!("Run {id} not found.")))?;
@@ -836,7 +804,7 @@ async fn monitor(
     headers: axum::http::HeaderMap,
 ) -> Response {
     let read = tokio::task::spawn_blocking(move || -> Result<Option<_>> {
-        let store = Store::open_at(api.runs.data_dir.clone())?;
+        let store = Store::open_at(api.data_dir.clone())?;
         let Some(run) = store.get_run(&id)? else {
             return Ok(None);
         };
@@ -893,7 +861,7 @@ async fn events(
     Query(filter): Query<Filter>,
 ) -> ApiResult<Sse<impl Stream<Item = std::result::Result<Event, Infallible>>>> {
     // Subscribe before taking the snapshot so a concurrent commit cannot be lost.
-    let receiver = api.runs.engine.bus.subscribe();
+    let receiver = api.runs.events();
     let rows = filter.rows(&api.runs)?;
     let snapshot = if filter.wait {
         let values: Result<Vec<_>> = rows.iter().map(|run| api.view(run)).collect();
@@ -924,7 +892,7 @@ async fn events(
     };
     let log = if filter.follow {
         Some(
-            api.runs.commands.follow_log(
+            api.runs.follow_log(
                 filter
                     .run
                     .as_deref()
@@ -962,7 +930,7 @@ async fn events(
                             }
                             _ => unreachable!(),
                         };
-                        api.runs.run(run_id).and_then(|run| {
+                        ::runs::resolve::resolve_run(&api.store(), run_id).and_then(|run| {
                             if !filter.matches(&run) || filter.wait && completed.contains(run_id) {
                                 return Ok(None);
                             }

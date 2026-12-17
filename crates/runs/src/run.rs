@@ -64,7 +64,7 @@ impl Run {
             contact,
             cancelling: !store::is_terminal_status(&run.status)
                 && (run.cancel_requested || accepted),
-            cancel_error: super::hooks().cancel_error(&run.id),
+            cancel_error: super::cancel_error(&run.id),
             cancel_unconfirmed,
             waiting_reason,
             host: run_host(store, run)?,

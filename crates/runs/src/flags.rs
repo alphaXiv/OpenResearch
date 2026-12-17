@@ -254,7 +254,11 @@ fn unrouted(events: &[FlagEvent]) -> impl Iterator<Item = (&str, &Value)> {
     })
 }
 
-pub fn follow_up_flags(store: &Store, now: i64) -> Result<()> {
+pub fn follow_up_flags(
+    store: &Store,
+    now: i64,
+    mut flag_changed: impl FnMut(String),
+) -> Result<()> {
     for run_id in store.flag_follow_up_runs(None)? {
         let Some(run) = store.get_run(&run_id)? else {
             continue;
@@ -332,7 +336,7 @@ pub fn follow_up_flags(store: &Store, now: i64) -> Result<()> {
             }
         }
         if changed {
-            crate::hooks().flag_changed(run_id);
+            flag_changed(run_id);
         }
     }
     Ok(())

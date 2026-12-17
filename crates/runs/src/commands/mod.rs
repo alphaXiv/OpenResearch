@@ -17,13 +17,14 @@ use store::{is_terminal_status, LaunchSpec, LocalExperiment, Store, StoredChatSe
 use system::error::Result;
 
 use crate::run::ApiRun;
-use crate::runtime::Commands;
+use crate::runtime::{ComputeAction, ComputeArgs, Runtime};
 use crate::submit::ExpRunArgs;
 use crate::Engine;
+use compute::backend::{ByteRange, FileIdent, LogPage};
 
 #[async_trait]
 pub trait App: Send + Sync {
-    fn runs(&self) -> Result<Arc<RunHost>>;
+    fn runs(&self) -> Result<Arc<Runs>>;
     fn admit_project(&self, project_id: &str) -> std::result::Result<Box<dyn Send>, ApiError>;
     fn reject_if_moving(&self) -> std::result::Result<(), ApiError>;
     async fn emit_session(&self, session: Option<StoredChatSession>);
@@ -42,39 +43,117 @@ pub struct Cx {
     pub chat: std::result::Result<Option<String>, ApiError>,
 }
 
-pub struct RunHost {
-    pub engine: Arc<Engine>,
-    pub commands: Arc<dyn Commands>,
-    pub data_dir: PathBuf,
+pub struct Runs {
+    pub(crate) engine: Arc<Engine>,
+    pub(crate) runtime: Arc<Runtime>,
+    pub(crate) data_dir: PathBuf,
     store: Mutex<Store>,
 }
 
-impl RunHost {
+impl Runs {
     pub fn new(
-        engine: Arc<Engine>,
-        commands: Arc<dyn Commands>,
+        clock: Arc<dyn system::clock::Clock>,
         data_dir: PathBuf,
-    ) -> Result<Self> {
+        ssh_config: Option<PathBuf>,
+        compute: Arc<dyn compute::commands::App>,
+    ) -> Result<Arc<Self>> {
+        let engine = Arc::new(Engine::new(
+            Store::open_at(data_dir.clone())?,
+            clock.clone(),
+        ));
+        let runtime = Runtime::new(engine.clone(), clock, data_dir.clone(), ssh_config, compute);
         let store = Mutex::new(Store::open_at(data_dir.clone())?);
-        Ok(Self {
+        Ok(Arc::new(Self {
             engine,
-            commands,
+            runtime,
             data_dir,
             store,
-        })
+        }))
     }
 
-    pub fn store(&self) -> MutexGuard<'_, Store> {
+    pub fn start(&self) {
+        self.runtime.start();
+    }
+
+    pub fn events(&self) -> tokio::sync::broadcast::Receiver<crate::RunEvent> {
+        self.engine.bus.subscribe()
+    }
+
+    pub async fn launch(&self, args: ExpRunArgs, admission: Box<dyn Send>) -> Result<String> {
+        self.runtime.run(args, admission).await
+    }
+
+    pub async fn cancel(
+        &self,
+        run: &StoredRun,
+        reason: &str,
+        stop: Option<&store::StopContext>,
+    ) -> Result<()> {
+        self.runtime.cancel(run, reason, stop).await
+    }
+
+    pub fn flag_changed(&self, run_id: String) {
+        self.engine
+            .bus
+            .publish(crate::RunEvent::FlagReview { run_id });
+    }
+
+    pub fn stopping(&self, run_id: &str) -> bool {
+        self.engine.delivering_cancel(run_id)
+    }
+
+    pub async fn log(
+        &self,
+        id: &str,
+        range: ByteRange,
+        expected: Option<FileIdent>,
+    ) -> Result<LogPage> {
+        match engine::read_log(self, id, range, expected).await {
+            Ok(Ok(page)) => Ok(page),
+            Ok(Err(engine::Unavailable { host, .. })) => Err(system::error::anyhow!(
+                "The log is on {}, which is out of contact",
+                host.as_deref().unwrap_or("the run's machine")
+            )),
+            Err(ApiError(_, message)) => Err(system::error::anyhow!("{message}")),
+        }
+    }
+
+    pub fn follow_log(&self, run: &str) -> Result<Box<dyn Send>> {
+        self.runtime.follow_log(run)
+    }
+
+    pub fn collect_signals_now(&self) {
+        self.runtime.collect_signals_now();
+    }
+
+    pub async fn compute(
+        &self,
+        action: ComputeAction,
+        args: ComputeArgs,
+        prompt: Option<remote::transport::Prompt>,
+    ) -> Result<Value> {
+        self.runtime.compute(action, args, prompt).await
+    }
+
+    pub fn host_states(&self, alias: &str) -> Vec<(String, remote::transport::HostState)> {
+        self.runtime.host_states(alias)
+    }
+
+    pub fn host_target(&self, host: &str, slurm: bool) -> Result<remote::ssh::SshTarget> {
+        self.runtime.host_target(host, slurm)
+    }
+
+    pub(crate) fn store(&self) -> MutexGuard<'_, Store> {
         self.store
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    pub fn run(&self, id: &str) -> Result<StoredRun> {
+    pub(crate) fn run(&self, id: &str) -> Result<StoredRun> {
         crate::resolve::resolve_run(&self.store(), id)
     }
 
-    pub fn api_run(&self, run: &StoredRun) -> Result<ApiRun> {
+    pub(crate) fn api_run(&self, run: &StoredRun) -> Result<ApiRun> {
         ApiRun::new(&self.store(), run)
     }
 }
@@ -735,7 +814,7 @@ impl Command for CancelRun {
         };
         cx.app
             .runs()?
-            .commands
+            .runtime
             .cancel(&run, &reason, Some(&stop))
             .await?;
         let run = crate::resolve::resolve_run(&store, &id)?;

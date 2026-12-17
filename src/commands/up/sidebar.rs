@@ -41,10 +41,10 @@ impl SidebarChanges {
 
     fn run_event(
         &mut self,
-        event: std::result::Result<::runs::bus::RunEvent, broadcast::error::RecvError>,
+        event: std::result::Result<::runs::RunEvent, broadcast::error::RecvError>,
     ) {
         match event {
-            Ok(::runs::bus::RunEvent::Changed { run_id, .. }) => {
+            Ok(::runs::RunEvent::Changed { run_id, .. }) => {
                 self.runs.insert(run_id);
             }
             Err(broadcast::error::RecvError::Lagged(_)) => self.lagged = true,
@@ -56,7 +56,7 @@ impl SidebarChanges {
 pub(super) async fn publish_sidebar_rows(
     state: AppState,
     mut events: broadcast::Receiver<UiEvent>,
-    mut runs: broadcast::Receiver<::runs::bus::RunEvent>,
+    mut runs: broadcast::Receiver<::runs::RunEvent>,
 ) {
     loop {
         let mut changes = SidebarChanges::default();

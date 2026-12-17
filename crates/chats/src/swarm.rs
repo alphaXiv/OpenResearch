@@ -2989,7 +2989,7 @@ pub async fn control_swarm_checkin(
 pub async fn run_coordinator(
     chat: Arc<ChatHost>,
     coordinator: SwarmCoordinatorHandle,
-    mut runs: broadcast::Receiver<runs::bus::RunEvent>,
+    mut runs: broadcast::Receiver<runs::RunEvent>,
     data_dir_move_in_progress: Arc<AtomicBool>,
     data_dir_gate: Arc<Mutex<()>>,
 ) {

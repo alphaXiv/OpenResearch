@@ -21,7 +21,7 @@ Agents are taught that a run's command and environment are a fixed contract inhe
 
 ## Backends
 
-Every backend implements one lifecycle: launch, recover a launch whose outcome is unknown, observe, cancel and serve logs (`Backend` in `crates/compute/src/api.rs`, adapters in `crates/compute/src/adapters/`, provider clients in `crates/compute/src/jobs/`). `ComputeBackend` in `crates/compute/src/api.rs` is the half before a run exists: preflight, staging and the launch spec.
+Every backend implements one lifecycle: launch, recover a launch whose outcome is unknown, observe, cancel and serve logs (`Backend` in `crates/compute/src/backend.rs`, adapters in `crates/compute/src/adapters/`, provider clients in `crates/compute/src/jobs/`). `ComputeBackend` in `crates/compute/src/backend.rs` is the half before a run exists: preflight, staging and the launch spec.
 
 Launching returns a **handle**, stored on the run with everything a later process needs to find the job again. Handles only ever grow; unknown stored data is preserved on rewrite or rejected, never dropped.
 

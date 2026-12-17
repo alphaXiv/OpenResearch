@@ -9,7 +9,6 @@ mod folder_picker;
 mod local;
 mod plane;
 mod project_hooks;
-mod run_hooks;
 mod store_hooks;
 mod store_import;
 mod telemetry;
@@ -1208,7 +1207,6 @@ fn main() {
     remote::gateway::install_hooks(&commands::up_remote::Orx);
     projects::install_hooks(&project_hooks::Orx);
     compute::install_hooks(&compute_hooks::Orx);
-    runs::install_hooks(&run_hooks::Orx);
     turns::hooks::install_hooks(&turn_hooks::Orx);
     chats::hooks::install_hooks(&chat_hooks::Orx);
     run_cli();

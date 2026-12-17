@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
-use async_trait::async_trait;
 use once_cell::sync::OnceCell;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -33,34 +32,6 @@ const KEEP_HEAD: u64 = 64 << 20;
 const KEEP_TAIL: u64 = 256 << 20;
 const COLLECTION_BUDGET: Duration = Duration::from_secs(120);
 const EARLY_COLLECTION_BUDGET: Duration = Duration::from_secs(3);
-
-#[async_trait]
-pub trait Commands: Send + Sync {
-    async fn run(
-        &self,
-        args: super::submit::ExpRunArgs,
-        admission: Box<dyn Send>,
-    ) -> Result<String>;
-    fn backend(&self, run: &StoredRun) -> Result<Arc<dyn Backend>>;
-    async fn cancel(
-        &self,
-        run: &StoredRun,
-        reason: &str,
-        stop: Option<&store::StopContext>,
-    ) -> Result<()>;
-    async fn cleanup(&self, run: &WatchedRun) -> Result<orx_host_proto::CleanupAck>;
-    async fn compute(
-        &self,
-        action: ComputeAction,
-        args: ComputeArgs,
-        prompt: Option<remote::transport::Prompt>,
-    ) -> Result<Value>;
-    fn follow_log(&self, run: &str) -> Result<Box<dyn Send>>;
-    fn collect_signals_now(&self);
-    fn host_states(&self, alias: &str) -> Vec<(String, remote::transport::HostState)>;
-    async fn retry_host(&self, alias: &str);
-    fn host_target(&self, host: &str, slurm: bool) -> Result<remote::ssh::SshTarget>;
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ComputeAction {
@@ -114,8 +85,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 type HostCell = Arc<OnceCell<HostConn>>;
 
-pub struct Runtime {
+pub(crate) struct Runtime {
     engine: Arc<Engine>,
+    compute: Arc<dyn compute::commands::App>,
     clock: Arc<dyn Clock>,
     data_dir: PathBuf,
     store: OnceCell<Mutex<Store>>,
@@ -135,14 +107,16 @@ pub struct Runtime {
 }
 
 impl Runtime {
-    pub fn new(
+    pub(crate) fn new(
         engine: Arc<Engine>,
         clock: Arc<dyn Clock>,
         data_dir: PathBuf,
         ssh_config: Option<PathBuf>,
+        compute: Arc<dyn compute::commands::App>,
     ) -> Arc<Self> {
         Arc::new_cyclic(|me| Self {
             engine,
+            compute,
             clock,
             data_dir,
             store: OnceCell::new(),
@@ -162,7 +136,7 @@ impl Runtime {
         })
     }
 
-    pub fn start(self: &Arc<Self>) {
+    pub(crate) fn start(self: &Arc<Self>) {
         tokio::spawn(self.clone().supervise());
         tokio::spawn(self.clone().collect_pending());
         tokio::spawn(self.clone().backfill_prices());
@@ -1438,9 +1412,8 @@ impl Runtime {
     }
 }
 
-#[async_trait]
-impl Commands for Runtime {
-    async fn run(
+impl Runtime {
+    pub(crate) async fn run(
         &self,
         args: super::submit::ExpRunArgs,
         admission: Box<dyn Send>,
@@ -1510,11 +1483,11 @@ impl Commands for Runtime {
         Ok(run_id)
     }
 
-    fn backend(&self, run: &StoredRun) -> Result<Arc<dyn Backend>> {
+    pub(crate) fn backend(&self, run: &StoredRun) -> Result<Arc<dyn Backend>> {
         self.backend_for(&self.key(run)?)
     }
 
-    async fn cancel(
+    pub(crate) async fn cancel(
         &self,
         run: &StoredRun,
         reason: &str,
@@ -1536,7 +1509,7 @@ impl Commands for Runtime {
         Ok(())
     }
 
-    async fn cleanup(&self, run: &WatchedRun) -> Result<orx_host_proto::CleanupAck> {
+    pub(crate) async fn cleanup(&self, run: &WatchedRun) -> Result<orx_host_proto::CleanupAck> {
         if run.handle.is_local() {
             return Local::new(self.data_dir.join("local-runs")).cleanup(run);
         }
@@ -1553,7 +1526,7 @@ impl Commands for Runtime {
         ssh.cleanup(run).await
     }
 
-    async fn compute(
+    pub(crate) async fn compute(
         &self,
         action: ComputeAction,
         args: ComputeArgs,
@@ -1600,19 +1573,19 @@ impl Commands for Runtime {
                 return Err(error);
             }
         }
-        super::hooks()
-            .check_compute(
-                backend,
-                host,
-                args.container.clone(),
-                args.no_container,
-                args.address.clone(),
-                &args.caller_python_overrides.clone().unwrap_or_default(),
-            )
-            .await
+        compute::commands::check(
+            &self.compute,
+            backend,
+            host,
+            args.container.clone(),
+            args.no_container,
+            args.address.clone(),
+            &args.caller_python_overrides.clone().unwrap_or_default(),
+        )
+        .await
     }
 
-    fn host_states(&self, alias: &str) -> Vec<(String, remote::transport::HostState)> {
+    pub(crate) fn host_states(&self, alias: &str) -> Vec<(String, remote::transport::HostState)> {
         let mut states: Vec<_> = lock(&self.conns)
             .iter()
             .filter(|((host, _), _)| host == alias)
@@ -1625,7 +1598,7 @@ impl Commands for Runtime {
         states
     }
 
-    async fn retry_host(&self, alias: &str) {
+    pub(crate) async fn retry_host(&self, alias: &str) {
         let connections: Vec<_> = lock(&self.conns)
             .iter()
             .filter(|((host, _), _)| host == alias)
@@ -1639,11 +1612,11 @@ impl Commands for Runtime {
         .await;
     }
 
-    fn host_target(&self, host: &str, slurm: bool) -> Result<SshTarget> {
+    pub(crate) fn host_target(&self, host: &str, slurm: bool) -> Result<SshTarget> {
         self.target(&Self::host_key(host, slurm)?)
     }
 
-    fn follow_log(&self, run: &str) -> Result<Box<dyn Send>> {
+    pub(crate) fn follow_log(&self, run: &str) -> Result<Box<dyn Send>> {
         let row = self
             .store()?
             .get_run(run)?
@@ -1655,7 +1628,7 @@ impl Commands for Runtime {
         })
     }
 
-    fn collect_signals_now(&self) {
+    pub(crate) fn collect_signals_now(&self) {
         self.collect_now.notify_one();
     }
 }

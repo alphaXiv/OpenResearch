@@ -629,7 +629,7 @@ impl Engine {
             }
             if phase.is_terminal() && !tombstone {
                 memory.cancels_sent.remove(run_id);
-                memory.cancel_errors.remove(run_id);
+                super::lock(&super::CANCEL_ERRORS).remove(run_id);
                 memory.verifying.remove(run_id);
                 super::locks::release(run_id);
             }

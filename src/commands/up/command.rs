@@ -258,7 +258,7 @@ impl From<Cx> for runs::commands::Cx {
 
 #[async_trait::async_trait]
 impl runs::commands::App for AppState {
-    fn runs(&self) -> system::error::Result<std::sync::Arc<runs::commands::RunHost>> {
+    fn runs(&self) -> system::error::Result<std::sync::Arc<runs::Runs>> {
         Ok(super::api_v2::installed()?.runs.clone())
     }
 

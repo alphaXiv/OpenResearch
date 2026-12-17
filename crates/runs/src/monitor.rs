@@ -1901,9 +1901,10 @@ fn reprojected(store: &Store, run: &StoredRun, now: i64) -> Result<Arc<Projectio
     })
 }
 
-pub async fn keep_current(engine: Arc<super::Engine>, mut stop: tokio::sync::watch::Receiver<()>) {
+pub async fn keep_current(runs: Arc<super::Runs>, mut stop: tokio::sync::watch::Receiver<()>) {
     use super::bus::RunEvent;
     use tokio::sync::broadcast::error::RecvError;
+    let engine = runs.engine.clone();
     let sink = engine.clone();
     install_events(move |run_id, event| sink.bus.publish(RunEvent::Monitor { run_id, event }));
     let mut events = engine.bus.subscribe();
@@ -2141,7 +2142,9 @@ fn check_rules(
             record(store)?;
         }
     }
-    crate::hooks().notices_queued(woken);
+    if let Some(engine) = engine {
+        engine.notices_queued(woken);
+    }
     Ok(())
 }
 
