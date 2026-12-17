@@ -38,7 +38,8 @@ impl command::Command for GetLitSources {
     ) -> std::result::Result<LitSourcesSettings, ApiError> {
         Ok(tokio::task::spawn_blocking(lit_sources_json)
             .await
-            .map_err(|e| ApiError::from(anyhow!("lit-sources task failed: {e}")))??)
+            .context("lit-sources task failed")
+            .map_err(ApiError::from)??)
     }
 }
 
@@ -113,10 +114,12 @@ impl command::Command for SetLitSources {
                 }
             }
             system::settings::update(|settings| settings.disabled_lit_sources = disabled)
-                .map_err(|e| ApiError::from(anyhow!("could not save literature sources: {e}")))?;
+                .context("could not save literature sources")
+                .map_err(ApiError::from)?;
             Ok(lit_sources_json()?)
         })
         .await
-        .map_err(|e| ApiError::from(anyhow!("lit-sources task failed: {e}")))?
+        .context("lit-sources task failed")
+        .map_err(ApiError::from)?
     }
 }

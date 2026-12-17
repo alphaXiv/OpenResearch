@@ -15,7 +15,7 @@ use api::{
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use system::error::{anyhow, Result};
+use system::error::{Context, Result};
 
 use crate::catalog::Catalog;
 use crate::opencode::signin::SignIns;
@@ -295,7 +295,7 @@ impl Command for AllowClaudeRootFullAccess {
 
     async fn handle(cx: Cx, (): (), (): ()) -> std::result::Result<Empty, ApiError> {
         system::settings::update(|settings| settings.claude_root_full_access = Some(true))
-            .map_err(|e| anyhow!("could not save the full access confirmation: {e}"))?;
+            .context("could not save the full access confirmation")?;
         cx.catalog.changed();
         Ok(Empty {})
     }

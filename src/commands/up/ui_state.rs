@@ -36,13 +36,15 @@ impl command::Command for SetDashboardLocale {
                 system::settings::update(|settings| {
                     settings.dashboard_locale = Some(locale.clone())
                 })
-                .map_err(|e| ApiError::from(anyhow!("could not save the dashboard locale: {e}")))?;
+                .context("could not save the dashboard locale")
+                .map_err(ApiError::from)?;
             }
             account::telemetry::capture(account::telemetry::Event::DashboardLocale);
             Ok(DashboardLocale { locale })
         })
         .await
-        .map_err(|e| ApiError::from(anyhow!("locale task failed: {e}")))?
+        .context("locale task failed")
+        .map_err(ApiError::from)?
     }
 }
 

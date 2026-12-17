@@ -154,7 +154,8 @@ impl command::Command for CompleteOnboarding {
             Ok(completion)
         })
         .await
-        .map_err(|e| ApiError::from(anyhow!("demo seed task failed: {e}")))??;
+        .context("demo seed task failed")
+        .map_err(ApiError::from)??;
         if completion.newly_created {
             account::telemetry::capture(account::telemetry::Event::OnboardingCompleted);
             if let Some(profile) = &profile_for_event {
@@ -190,7 +191,8 @@ impl command::Command for GetProfile {
         Ok(
             tokio::task::spawn_blocking(|| system::settings::read().map(|s| s.profile()))
                 .await
-                .map_err(|e| ApiError::from(anyhow!("profile task failed: {e}")))??,
+                .context("profile task failed")
+                .map_err(ApiError::from)??,
         )
     }
 }
@@ -249,10 +251,12 @@ impl command::Command for SetProfile {
         tokio::task::spawn_blocking(move || {
             let profile = profile_settings_update(req, system::settings::read()?.profile())?;
             system::settings::update(|settings| settings.set_profile(profile))
-                .map_err(|e| ApiError::from(anyhow!("could not save profile: {e}")))?;
+                .context("could not save profile")
+                .map_err(ApiError::from)?;
             Ok(system::settings::read()?.profile())
         })
         .await
-        .map_err(|e| ApiError::from(anyhow!("profile task failed: {e}")))?
+        .context("profile task failed")
+        .map_err(ApiError::from)?
     }
 }
