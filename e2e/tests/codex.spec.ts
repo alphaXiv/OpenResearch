@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
 import type { Orx } from '../src/orx.ts'
-import { composer, expect, send, test } from '../src/test.ts'
+import { chatState, composer, expect, send, test, told } from '../src/test.ts'
 
 type Logged = { direction: '→' | '←'; message: { id?: number; method?: string; params?: any; result?: any } }
 
@@ -78,6 +78,83 @@ test('a Codex steer reaches the running turn once', async ({ page, agent, launch
   expect(agent.steers()).toHaveLength(1)
   expect(agent.steers()[0]).toContain('Skip rates above 1e-3.')
   expect(requests(orx, 'turn/start')).toHaveLength(1)
+})
+
+test('a Codex steer that reaches the agent after its turn completed goes back to the queue and runs once as the next turn', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true })
+  await openCodex(orx, page, 'codex-steer-late')
+  agent.script('Tune the learning rate.', [{ say: 'Sweeping the learning rate. ' }, { hold: 'sweeping' }, { say: 'The sweep finished.' }])
+  agent.script('Skip rates above 1e-3.', [{ say: 'Skipping the high rates.' }])
+  agent.onSteer({ hold: 'steering' })
+  await send(page, 'Tune the learning rate.')
+  await agent.reached('sweeping')
+  await send(page, 'Skip rates above 1e-3.')
+  await agent.reached('steering')
+  agent.release('sweeping')
+  await expect.poll(() => codexLog(orx).filter(({ direction, message }) => direction === '→' && message.method === 'turn/completed').length).toBe(1)
+  agent.release('steering')
+
+  await expect(page.getByText('Skipping the high rates.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  const state = await chatState(page)
+  expect(told(state, 'Skip rates above 1e-3.')).toEqual({ sent: 1, steered: 0 })
+  expect(state.queued).toEqual([])
+  const started = requests(orx, 'turn/start')
+  expect(started).toHaveLength(2)
+  expect(JSON.stringify(started[1]!.message.params.input)).toContain('Skip rates above 1e-3.')
+})
+
+test('a Codex steer the app-server never confirms is recorded once with a warning and not sent again', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true })
+  await openCodex(orx, page, 'codex-steer-unconfirmed')
+  agent.script('Tune the learning rate.', [{ say: 'Sweeping the learning rate. ' }, { hold: 'sweeping' }, { say: 'The sweep finished.' }])
+  agent.onSteer({ hold: 'steering' })
+  await send(page, 'Tune the learning rate.')
+  await agent.reached('sweeping')
+  await send(page, 'Skip rates above 1e-3.')
+  await agent.reached('steering')
+  await expect(page.getByText(/codex did not confirm the steering message/), 'orx waits STEER_TIMEOUT (5s, unpaced) for turn/steer').toBeVisible({ timeout: 20_000 })
+  agent.release('steering')
+  agent.release('sweeping')
+  await expect(page.getByText('The sweep finished.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  const state = await chatState(page)
+  expect(told(state, 'Skip rates above 1e-3.')).toEqual({ sent: 0, steered: 1 })
+  expect(state.queued).toEqual([])
+  expect(requests(orx, 'turn/start')).toHaveLength(1)
+})
+
+test('a Codex CLI retry shows while it retries and clears when the turn goes on', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true })
+  await openCodex(orx, page, 'codex-native-retry')
+  agent.script('Fetch the dataset.', [{ say: 'Fetching the dataset. ' }, { nativeRetry: 'reconnecting' }, { say: 'The dataset is ready.' }])
+  await send(page, 'Fetch the dataset.')
+  await agent.reached('reconnecting')
+  await expect(page.getByText('CLI is retrying…')).toBeVisible()
+  agent.release('reconnecting')
+  await expect(page.getByText('The dataset is ready.')).toBeVisible()
+  await expect(page.getByText('CLI is retrying…')).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  const state = await chatState(page)
+  expect(state.messages.flatMap(({ parts }) => parts).filter((part) => part.id === 'turn-retry')).toEqual([])
+  expect(requests(orx, 'turn/start')).toHaveLength(1)
+})
+
+test('an overloaded Codex app-server is retried by orx, which shows the attempt and clears it once the turn starts', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true })
+  await openCodex(orx, page, 'codex-orx-retry')
+  agent.fault('turn/start', { error: { code: -32001, message: 'Server overloaded; retry later.' } })
+  agent.fault('turn/start', { hold: 'second-start' })
+  agent.script('Fetch the dataset.', [{ say: 'The dataset is ready.' }])
+  await send(page, 'Fetch the dataset.')
+  await agent.reached('second-start')
+  await expect(page.getByText(/^Retrying · attempt 2\/4/)).toBeVisible()
+  agent.release('second-start')
+  await expect(page.getByText('The dataset is ready.')).toBeVisible()
+  await expect(page.getByText(/^Retrying · attempt/)).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  await expect(page.getByText('Server overloaded')).toBeHidden()
+  expect(requests(orx, 'turn/start')).toHaveLength(2)
 })
 
 test('a Codex message with an image steers on Enter, and Mod+Enter queues with Send now', async ({ page, agent, launchOrx }) => {
@@ -198,6 +275,30 @@ test('a Codex turn survives orx up crashing and finishes without a second prompt
   await page.reload()
   await expect(page.getByText('Profiling the loader.', { exact: true })).toHaveCount(1)
   await expect(page.getByText('Decoding dominates.', { exact: true })).toHaveCount(1)
+  expect(requests(orx, 'turn/start')).toHaveLength(1)
+})
+
+test.fail('a Codex steer in flight when orx up crashes is recorded once and not sent again (bug: Codex keeps no steers in its checkpoint, so the successor runs the applied steer again as a new turn)', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true })
+  await openCodex(orx, page, 'codex-restart-steer')
+  agent.script('Profile the data loader.', [{ say: 'Profiling the loader. ' }, { hold: 'profiling' }, { say: 'Decoding dominates.' }])
+  agent.onSteer({ hold: 'steering' })
+  await send(page, 'Profile the data loader.')
+  await agent.reached('profiling')
+  await send(page, 'Check the JPEG decoder too.')
+  await agent.reached('steering')
+
+  await orx.restart('SIGKILL')
+  await page.reload()
+  await expect(page.getByText('Profiling the loader.')).toBeVisible()
+  agent.release('steering')
+  await expect(page.getByText('Steer received: Check the JPEG decoder too.')).toBeVisible()
+  agent.release('profiling')
+  await expect(page.getByText('Decoding dominates.', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  const state = await chatState(page)
+  expect(told(state, 'Check the JPEG decoder too.')).toEqual({ sent: 0, steered: 1 })
+  expect(state.queued).toEqual([])
   expect(requests(orx, 'turn/start')).toHaveLength(1)
 })
 

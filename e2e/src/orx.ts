@@ -32,7 +32,7 @@ async function freePort() {
   return port
 }
 
-export async function startOrx({ agent, outside, claude, codex, cursor, env: extra = {}, ownBuild, appWindow, prewarm, seed }: { agent: Agent; outside: Outside; claude?: boolean; codex?: boolean; cursor?: boolean; env?: Record<string, string>; ownBuild?: boolean; appWindow?: boolean; prewarm?: boolean; seed?: (root: string) => void }) {
+export async function startOrx({ agent, outside, claude, codex, cursor, antigravity, env: extra = {}, ownBuild, appWindow, prewarm, seed }: { agent: Agent; outside: Outside; claude?: boolean; codex?: boolean; cursor?: boolean; antigravity?: boolean; env?: Record<string, string>; ownBuild?: boolean; appWindow?: boolean; prewarm?: boolean; seed?: (root: string) => void }) {
   // Short and outside the checkout: orx keeps Unix sockets under its data directory.
   const root = realpathSync(mkdtempSync('/tmp/orx-e2e-'))
   const home = path.join(root, 'home')
@@ -51,6 +51,10 @@ export async function startOrx({ agent, outside, claude, codex, cursor, env: ext
   if (cursor) {
     const probes = `case "$1" in\n  --version) echo 2026.01.09-e2e ;;\n  status) echo '{"isAuthenticated":true}' ;;\n  about) echo '{"userEmail":"e2e@example.com"}' ;;\n  models) echo 'cursor-e2e - Cursor E2E (current, default)' ;;\n  *) exec '${process.execPath}' '${FAKE_CURSOR}' "$@" ;;\nesac\n`
     writeFileSync(path.join(bin, 'cursor-agent'), `#!/bin/sh\n${probes}`, { mode: 0o755 })
+  }
+  if (antigravity) {
+    const probes = `case "$1" in\n  --version) echo 1.0.0-e2e ;;\n  models) echo 'agy-e2e Antigravity E2E' ;;\n  acp) shift; exec '${process.execPath}' '${FAKE_AGENT}' "$@" ;;\n  *) exit 1 ;;\nesac\n`
+    writeFileSync(path.join(bin, 'agy'), `#!/bin/sh\n${probes}`, { mode: 0o755 })
   }
   if (codex) {
     const serve = `[ "$1" = app-server ] && exec '${process.execPath}' '${FAKE_CODEX}' "$@"\n`
@@ -139,7 +143,7 @@ export async function startOrx({ agent, outside, claude, codex, cursor, env: ext
     config: path.join(env.XDG_CONFIG_HOME, 'openresearch'),
     data: path.join(env.XDG_DATA_HOME, 'openresearch'),
     agentLog: env.ORX_E2E_AGENT_LOG,
-    async onboard(prefix = '', { harness: native }: { harness?: 'codex' | 'claude-code' | 'cursor' } = {}) {
+    async onboard(prefix = '', { harness: native }: { harness?: 'codex' | 'claude-code' | 'cursor' | 'antigravity' } = {}) {
       const agent = { name: 'E2E Agent', executable: process.execPath, arguments: [FAKE_AGENT] }
       const harness = native ?? (await api<{ id: string }>(`${prefix}/api/harnesses/acp`, agent)).id
       let model: string | undefined

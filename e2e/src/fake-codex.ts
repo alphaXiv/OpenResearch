@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
-import type { Step } from './agent.ts'
+import type { Fault, SteerFault, Step } from './agent.ts'
 
 type Id = number | string
 type Message = { id?: Id; method?: string; params?: any; result?: any; error?: any }
@@ -100,7 +100,10 @@ async function play(turn: Turn, text: string) {
         notify('turn/completed', { threadId: turn.threadId, turn: { id: turn.id, status: 'failed', error, items: [] } })
         return
       }
-      if ('say' in step) stream(turn, 'agentMessage', step.say)
+      if ('nativeRetry' in step) {
+        notify('error', { threadId: turn.threadId, turnId: turn.id, error: { message: 'Reconnecting... 1/5' }, willRetry: true })
+        await fetch(`${control}/hold/${encodeURIComponent(step.nativeRetry)}`, { method: 'POST', signal: turn.abort.signal })
+      } else if ('say' in step) stream(turn, 'agentMessage', step.say)
       else if ('think' in step) stream(turn, 'reasoning', step.think)
       else if ('plan' in step) {
         const id = `plan-${nextId++}`
@@ -120,7 +123,9 @@ async function play(turn: Turn, text: string) {
   }
 }
 
-function startTurn(request: Message) {
+async function startTurn(request: Message) {
+  const fault = await faultFor('turn/start')
+  if (fault.error) return send({ id: request.id, error: fault.error })
   const { threadId, input } = request.params
   const text = (input as { text?: string }[]).map((block) => block.text ?? '').join('\n')
   const turn: Turn = { id: `turn-${nextId++}`, threadId, items: [], abort: new AbortController() }
@@ -132,12 +137,20 @@ function startTurn(request: Message) {
 }
 
 async function steer(request: Message) {
-  const turn = turns.get(request.params.expectedTurnId)
-  if (!turn || turn !== active) return send({ id: request.id, error: { code: -32600, message: 'no active turn to steer' } })
   const text = (request.params.input as { text?: string }[]).map((block) => block.text ?? '').join('\n')
+  const fault: SteerFault = control ? await (await fetch(`${control}/steer`, { method: 'POST', body: JSON.stringify({ text }) })).json() : {}
+  if (fault.hold) await fetch(`${control}/hold/${encodeURIComponent(fault.hold)}`, { method: 'POST' })
+  const turn = turns.get(request.params.expectedTurnId)
+  if (fault.reject || !turn || turn !== active) return send({ id: request.id, error: { code: -32600, message: fault.reject ?? 'no active turn to steer' } })
   send({ id: request.id, result: { turnId: turn.id } })
-  if (control) await fetch(`${control}/steer`, { method: 'POST', body: JSON.stringify({ text }) })
   stream(turn, 'agentMessage', `Steer received: ${text.split('\n').at(-1)}`)
+}
+
+async function faultFor(method: string): Promise<Fault> {
+  if (!control) return {}
+  const fault: Fault = await (await fetch(`${control}/fault`, { method: 'POST', body: JSON.stringify({ method }) })).json()
+  if (fault.hold) await fetch(`${control}/hold/${encodeURIComponent(fault.hold)}`, { method: 'POST' })
+  return fault
 }
 
 function interrupt(request: Message) {
@@ -208,7 +221,7 @@ async function handle(message: Message) {
     case 'thread/compact/start':
       return void compact(message)
     case 'turn/start':
-      return startTurn(message)
+      return void startTurn(message)
     case 'turn/steer':
       return void steer(message)
     case 'turn/interrupt':

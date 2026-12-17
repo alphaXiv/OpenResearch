@@ -1,4 +1,4 @@
-import { composer, expect, send, test } from '../src/test.ts'
+import { chatState, composer, expect, send, test, told } from '../src/test.ts'
 
 test('a reply streams in as the agent writes it and is still there after a reload', async ({ page, project, agent }) => {
   agent.script('Which optimizer should the baseline use?', [
@@ -48,6 +48,25 @@ test('a message sent during a turn waits in the queue and runs when the turn end
   await expect(queued).toBeHidden()
   const transcript = page.getByRole('region', { name: 'Write the data loader.' })
   await expect(transcript).toContainText(/The loader is done\.[\s\S]*Then add a validation split\.[\s\S]*Added a 10% validation split\./)
+})
+
+test('a message queued behind a turn whose agent exits runs once after the failure', async ({ page, project, agent }) => {
+  agent.script('Write the data loader.', [{ say: 'Writing the loader. ' }, { hold: 'busy' }, { exit: 1 }])
+  agent.script('Then add a validation split.', [{ say: 'Added a 10% validation split.' }])
+  await project.open(page)
+  await send(page, 'Write the data loader.')
+  await agent.reached('busy')
+  await send(page, 'Then add a validation split.')
+  await expect(page.getByText('Queued', { exact: true })).toBeVisible()
+
+  agent.release('busy')
+  await expect(page.getByText('Added a 10% validation split.')).toBeVisible()
+  await expect(page.getByText('Queued', { exact: true })).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  const state = await chatState(page)
+  expect(told(state, 'Then add a validation split.')).toEqual({ sent: 1, steered: 0 })
+  expect(state.queued).toEqual([])
+  expect(state.messages.flatMap(({ parts }) => parts).some((part) => part.state?.status === 'error')).toBe(true)
 })
 
 test('Stop pauses the turn and holds queued messages until Resume continues the turn', async ({ page, project, agent }) => {
