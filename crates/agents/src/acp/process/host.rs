@@ -229,9 +229,12 @@ impl Host {
                 }
             }
         }
-        let over_limit = policy.over_limit(&idle.iter().map(|(_, age)| *age).collect::<Vec<_>>());
-        for (index, (slot, age)) in idle.into_iter().enumerate() {
-            if age < policy.idle_timeout && !over_limit.contains(&index) {
+        let picked = crate::lifecycle::pick_idle(
+            policy,
+            &idle.iter().map(|(_, age)| *age).collect::<Vec<_>>(),
+        );
+        for (index, (slot, _)) in idle.into_iter().enumerate() {
+            if !picked.iter().any(|(picked, _)| *picked == index) {
                 continue;
             }
             if let Ok(mut saved) = slot.try_lock() {

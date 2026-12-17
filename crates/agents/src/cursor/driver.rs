@@ -11,7 +11,7 @@ use tokio::io::AsyncWriteExt;
 use super::process::cursor_cli_error;
 use super::spec::{find_cursor, SESSION_SKILLS_DIR};
 use crate::contract::{DeliveryState, TurnInput, TurnSink};
-use crate::contract::{ResumeAction, TurnFailure, TurnOutcome, TurnResult};
+use crate::contract::{ResumeAction, TurnResult};
 use crate::native_store::NativeStore;
 use crate::options::PermissionMode;
 use crate::shared::prepare_env;
@@ -61,10 +61,8 @@ pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult
         steering: None,
         harness: (),
     };
-    run_turn(&mut ctx)
-        .await
-        .map(|()| TurnOutcome::Completed)
-        .map_err(|error| TurnFailure::adapter(error, ctx.sink.delivery()))
+    let result = run_turn(&mut ctx).await;
+    ctx.finish(result)
 }
 
 pub(super) fn answer(prompt: &WirePrompt, answer: &PromptAnswer) -> ResumeAction {
@@ -195,7 +193,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         .ok_or_else(|| anyhow!("Cursor keeper has no stdout"))?
         .lines();
     lines.skip_to(offset)?;
-    ctx.flush_at(&keeper, offset, &state)?;
+    ctx.save(&keeper, offset, &state)?;
 
     loop {
         let next = tokio::select! {
@@ -203,7 +201,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
             next = tokio::time::timeout(TURN_WATCHDOG, lines.next_line()) => next,
             _ = keeper.wait() => break,
             _ = ctx.sink.flush_due() => {
-                ctx.flush_at(&keeper, offset, &state)?;
+                ctx.save(&keeper, offset, &state)?;
                 continue;
             }
         };
@@ -218,7 +216,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
                 if let Some(sid) = state.native_session_id.as_deref() {
                     ctx.set_native_session_id(sid);
                 }
-                ctx.maybe_flush_at(&keeper, offset, &state);
+                ctx.maybe_save(&keeper, offset, &state);
                 if terminal {
                     break;
                 }
@@ -259,6 +257,6 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     } else if status.code == Some(0) {
         let _ = std::fs::remove_file(log_path);
     }
-    ctx.flush_at(&keeper, offset, &state)?;
+    ctx.save(&keeper, offset, &state)?;
     Ok(())
 }

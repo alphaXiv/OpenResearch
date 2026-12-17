@@ -17,7 +17,7 @@ use crate::contract::{
     next_steer, CompactInput, DeliveryState, InterruptOutcome, PromptAnswers, Resume,
     SessionEvents, TurnInput, TurnSink,
 };
-use crate::contract::{CompactOutcome, TurnFailure, TurnOutcome, TurnResult};
+use crate::contract::{CompactOutcome, TurnResult};
 use crate::native_store::NativeStore;
 use crate::opencode::process::{
     delete, get, host, post, resolve_binary, steer_inbox_id, AgentEndpoint, AgentStatus, Launch,
@@ -211,7 +211,7 @@ struct Attempt<'a> {
 
 impl Attempt<'_> {
     fn commit(&self, ctx: &mut Turn<'_>) -> Result<()> {
-        ctx.checkpoint(self.keeper, &self.checkpoint)
+        ctx.save(self.keeper, self.keeper.start(), &self.checkpoint)
     }
 
     async fn follow(
@@ -325,12 +325,7 @@ impl Attempt<'_> {
                 self.reconcile(ctx).await?;
                 stale = false;
             }
-            match serde_json::to_value(&self.checkpoint) {
-                Ok(state) => ctx
-                    .sink
-                    .maybe_checkpoint(self.keeper, self.keeper.start(), &state),
-                Err(error) => eprintln!("orx up: could not save turn {}: {error:#}", ctx.turn_id),
-            }
+            ctx.maybe_save(self.keeper, self.keeper.start(), &self.checkpoint);
         }
         self.steps.clear();
         self.checkpoint.retry = None;
@@ -632,15 +627,6 @@ impl Turn<'_> {
         }
     }
 
-    fn checkpoint(
-        &mut self,
-        keeper: &remote::keep::KeptHandle,
-        state: &impl serde::Serialize,
-    ) -> Result<()> {
-        let state = serde_json::to_value(state)?;
-        self.sink.checkpoint(keeper, keeper.start(), &state)
-    }
-
     fn persist_native_session_id(&mut self, id: &str) -> Result<()> {
         self.sink.persist_native_session(id)?;
         self.input.native_session_id = Some(id.to_string());
@@ -649,18 +635,9 @@ impl Turn<'_> {
 }
 
 pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
-    let steering = sink.take_steering();
-    let mut ctx = Turn {
-        spec: &super::spec::SPEC,
-        input,
-        sink,
-        steering,
-        harness: (),
-    };
-    run_turn(&mut ctx)
-        .await
-        .map(|()| TurnOutcome::Completed)
-        .map_err(|error| TurnFailure::adapter(error, ctx.sink.delivery()))
+    let mut ctx = Turn::begin(&super::spec::SPEC, input, sink, ());
+    let result = run_turn(&mut ctx).await;
+    ctx.finish(result)
 }
 
 pub(super) async fn interrupt(

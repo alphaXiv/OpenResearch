@@ -23,11 +23,11 @@ use super::process::host::{
 };
 use super::process::{event_turn_id, record_unowned};
 use super::spec::SESSION_SKILLS_DIR;
+use crate::contract::TurnResult;
 use crate::contract::{
     next_steer, DeliveryState, InterruptOutcome, OrxTools, Reconcile, SessionEvents, TurnInput,
     TurnSink,
 };
-use crate::contract::{TurnFailure, TurnOutcome, TurnResult};
 use crate::native_store::{self, NativeStore};
 use crate::options::{PermissionMode, REASONING_DEFAULT_ID};
 use crate::shared::Turn;
@@ -201,7 +201,7 @@ async fn finish_completed_turn(
         }
     }
     state.finished = true;
-    ctx.flush_at(client.keeper(), offset, state)?;
+    ctx.save(client.keeper(), offset, state)?;
     client.saved_through(offset)
 }
 
@@ -238,12 +238,7 @@ async fn ensure_codex_pre_accept(
             ctx.profile.as_deref(),
             ctx.events.clone(),
         );
-        let result = match ctx.sink.retry_remaining() {
-            Some(remaining) => tokio::time::timeout(remaining, ensure)
-                .await
-                .map_err(|_| anyhow!("Codex setup exceeded the ORX retry budget"))?,
-            None => ensure.await,
-        };
+        let result = ctx.within_budget("Codex setup", ensure).await?;
         match result {
             Ok(client) => {
                 ctx.sink.clear_retry();
@@ -255,23 +250,14 @@ async fn ensure_codex_pre_accept(
                 let retryable = !["JSON-RPC -32600", "JSON-RPC -32601", "JSON-RPC -32602"]
                     .iter()
                     .any(|code| detail.contains(code));
-                let retry = retryable.then(|| ctx.sink.schedule_retry(None)).flatten();
-                let Some((retry_number, delay)) = retry else {
+                if !(retryable && ctx.back_off("Restarting Codex app-server", None).await) {
                     ctx.sink.fail_setup("codex_setup", &error);
                     return Err(error);
-                };
+                }
                 eprintln!(
                     "orx up: Codex setup for turn {} failed, retrying: {error:#}",
                     ctx.turn_id
                 );
-                ctx.sink.show_retry(
-                    "orx",
-                    "Restarting Codex app-server",
-                    retry_number as i64 + 1,
-                    Some(ORX_MAX_ATTEMPTS as i64),
-                    Some(system::now_ms() + delay.as_millis() as i64),
-                );
-                tokio::time::sleep(delay).await;
             }
         }
     }
@@ -528,7 +514,7 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
             }
 
             client.preparing_turn()?;
-            ctx.flush_at(
+            ctx.save(
                 client.keeper(),
                 client.checkpoint_offset(),
                 &AppTurnState::default(),
@@ -564,7 +550,7 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
             (client, thread_id, turn_id, rx, _route, state, offset)
         };
     let plan_turn = ctx.plan_mode;
-    ctx.flush_at(client.keeper(), offset, &state)?;
+    ctx.save(client.keeper(), offset, &state)?;
     client.saved_through(offset)?;
     if state.finished {
         return Ok(());
@@ -599,7 +585,7 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
         };
         let event = match waited {
             Waited::Flush => {
-                ctx.flush_at(client.keeper(), offset, &state)?;
+                ctx.save(client.keeper(), offset, &state)?;
                 client.saved_through(offset)?;
                 continue;
             }
@@ -646,14 +632,14 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                 ctx.sink.push_error(message);
                 settle_running_subagents(ctx.sink.parts());
                 state.finished = true;
-                ctx.flush_at(client.keeper(), offset, &state)?;
+                ctx.save(client.keeper(), offset, &state)?;
                 client.saved_through(offset)?;
                 return Ok(());
             }
         };
         let Some(event) = event else {
             settle_running_subagents(ctx.sink.parts());
-            ctx.flush_at(client.keeper(), offset, &state)?;
+            ctx.save(client.keeper(), offset, &state)?;
             client.saved_through(offset)?;
             return Err(anyhow!("codex app-server event stream ended mid-turn"));
         };
@@ -704,7 +690,7 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                             &method,
                             &params,
                         );
-                        ctx.maybe_flush_at(client.keeper(), offset, &state);
+                        ctx.maybe_save(client.keeper(), offset, &state);
                         if state.parent_done && !state.sub_threads.values().any(|s| s.live) {
                             finish_completed_turn(
                                 ctx, &client, &thread_id, plan_turn, &mut state, offset,
@@ -722,7 +708,7 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                         let part_id = request_part_id(turn_id.as_deref(), request_id);
                         if state.open_requests.remove(&part_id).is_some() {
                             resolve_card(ctx, &part_id);
-                            ctx.flush_at(client.keeper(), offset, &state)?;
+                            ctx.save(client.keeper(), offset, &state)?;
                             client.saved_through(offset)?;
                         }
                     }
@@ -735,7 +721,7 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                             ctx.release_steers();
                             deadline =
                                 tokio::time::Instant::now() + turn_phase_quiet(state.parent_done);
-                            ctx.flush_at(client.keeper(), offset, &state)?;
+                            ctx.save(client.keeper(), offset, &state)?;
                             client.saved_through(offset)?;
                             continue;
                         }
@@ -757,7 +743,7 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                             ctx.sink.push_error(message);
                         }
                         state.finished = true;
-                        ctx.flush_at(client.keeper(), offset, &state)?;
+                        ctx.save(client.keeper(), offset, &state)?;
                         client.saved_through(offset)?;
                         return Ok(());
                     }
@@ -779,7 +765,7 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                                 } else {
                                     state.open_requests.insert(part_id, (id, kind));
                                     ctx.sink.upsert(part);
-                                    ctx.flush_at(client.keeper(), offset, &state)?;
+                                    ctx.save(client.keeper(), offset, &state)?;
                                     client.saved_through(offset)?;
                                 }
                             } else {
@@ -811,7 +797,7 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                                     Some((part_id, part)) => {
                                         state.open_requests.insert(part_id, (id, kind));
                                         ctx.sink.upsert(part);
-                                        ctx.flush_at(client.keeper(), offset, &state)?;
+                                        ctx.save(client.keeper(), offset, &state)?;
                                         client.saved_through(offset)?;
                                     }
                                     None => {
@@ -833,7 +819,7 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                     resolve_card(ctx, &part_id);
                 }
                 settle_running_subagents(ctx.sink.parts());
-                ctx.flush_at(client.keeper(), offset, &state)?;
+                ctx.save(client.keeper(), offset, &state)?;
                 client.saved_through(offset)?;
                 return Err(anyhow!(
                     "codex app-server exited mid-turn; see {}",
@@ -844,10 +830,10 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
             }
         }
         if server_request {
-            ctx.flush_at(client.keeper(), offset, &state)?;
+            ctx.save(client.keeper(), offset, &state)?;
             client.saved_through(offset)?;
         } else {
-            ctx.maybe_flush_at(client.keeper(), offset, &state);
+            ctx.maybe_save(client.keeper(), offset, &state);
         }
     }
 }
@@ -903,12 +889,9 @@ async fn codex_pre_accept_request(
             ctx.sink.persist_delivery(DeliveryState::Unknown)?;
         }
         let request = client.try_request(method, params.clone());
-        let result = match ctx.sink.retry_remaining() {
-            Some(remaining) => tokio::time::timeout(remaining, request)
-                .await
-                .map_err(|_| anyhow!("codex {method} exceeded the ORX retry budget"))?,
-            None => request.await,
-        };
+        let result = ctx
+            .within_budget(&format!("codex {method}"), request)
+            .await?;
         match result {
             Ok(Ok(value)) => {
                 ctx.sink.clear_retry();
@@ -916,20 +899,13 @@ async fn codex_pre_accept_request(
             }
             Ok(Err(error)) if error.code == -32001 => {
                 ctx.sink.mark_delivery(DeliveryState::Rejected);
-                let Some((retry_number, delay)) = ctx.sink.schedule_retry(retry_after(&error))
-                else {
+                if !ctx
+                    .back_off("Codex app-server is overloaded", retry_after(&error))
+                    .await
+                {
                     ctx.sink.fail("server_overloaded", error.to_string());
                     return Err(anyhow!("codex {method} failed: {error}"));
-                };
-                let next_retry_at = system::now_ms() + delay.as_millis() as i64;
-                ctx.sink.show_retry(
-                    "orx",
-                    "Codex app-server is overloaded",
-                    retry_number as i64 + 1,
-                    Some(ORX_MAX_ATTEMPTS as i64),
-                    Some(next_retry_at),
-                );
-                tokio::time::sleep(delay).await;
+                }
             }
             Ok(Err(error)) => {
                 ctx.sink.mark_delivery(DeliveryState::Rejected);
@@ -955,12 +931,7 @@ async fn codex_resume_thread(
 ) -> Result<(Arc<CodexClient>, std::result::Result<Value, JsonRpcError>)> {
     loop {
         let request = client.try_request("thread/resume", params.clone());
-        let result = match ctx.sink.retry_remaining() {
-            Some(remaining) => tokio::time::timeout(remaining, request)
-                .await
-                .map_err(|_| anyhow!("codex thread/resume exceeded the ORX retry budget"))?,
-            None => request.await,
-        };
+        let result = ctx.within_budget("codex thread/resume", request).await?;
         match result {
             Ok(Ok(value)) => {
                 ctx.sink.clear_retry();
@@ -968,19 +939,13 @@ async fn codex_resume_thread(
             }
             Ok(Err(error)) if error.code == -32001 => {
                 ctx.sink.mark_delivery(DeliveryState::Rejected);
-                let Some((retry_number, delay)) = ctx.sink.schedule_retry(retry_after(&error))
-                else {
+                if !ctx
+                    .back_off("Codex app-server is overloaded", retry_after(&error))
+                    .await
+                {
                     ctx.sink.fail("server_overloaded", error.to_string());
                     return Err(anyhow!("codex thread/resume failed: {error}"));
-                };
-                ctx.sink.show_retry(
-                    "orx",
-                    "Codex app-server is overloaded",
-                    retry_number as i64 + 1,
-                    Some(ORX_MAX_ATTEMPTS as i64),
-                    Some(system::now_ms() + delay.as_millis() as i64),
-                );
-                tokio::time::sleep(delay).await;
+                }
             }
             Ok(Err(error)) => {
                 ctx.sink.mark_delivery(DeliveryState::Rejected);
@@ -1054,7 +1019,7 @@ async fn steer_turn(
             ));
         }
     }
-    ctx.flush_at(client.keeper(), offset, state)?;
+    ctx.save(client.keeper(), offset, state)?;
     client.saved_through(offset)?;
     Ok(())
 }
@@ -1179,25 +1144,15 @@ async fn resume_for_compaction(
 }
 
 pub(super) async fn run_turn(input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
-    let steering = sink.take_steering();
-    let mut ctx = Turn {
-        spec: &super::spec::SPEC,
-        input,
-        sink,
-        steering,
-        harness: (),
-    };
+    let mut ctx = Turn::begin(&super::spec::SPEC, input, sink, ());
     if ctx.resume.is_none() && !app_server_supported().await {
         ctx.sink.mark_delivery(DeliveryState::NotSent);
-        return Err(TurnFailure::adapter(
-            anyhow!("OpenResearch needs Codex 0.144 or newer. Update Codex, then send the message again."),
-            ctx.sink.delivery(),
-        ));
+        return ctx.finish(Err(anyhow!(
+            "OpenResearch needs Codex 0.144 or newer. Update Codex, then send the message again."
+        )));
     }
-    run_turn_app_server(&mut ctx)
-        .await
-        .map(|()| TurnOutcome::Completed)
-        .map_err(|error| TurnFailure::adapter(error, ctx.sink.delivery()))
+    let result = run_turn_app_server(&mut ctx).await;
+    ctx.finish(result)
 }
 
 pub(super) async fn interrupt(session_id: &str) -> InterruptOutcome {

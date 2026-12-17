@@ -3,10 +3,14 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::contract::{AgentSpec, Steering, TurnInput, TurnSink};
+use std::future::Future;
+
+use crate::contract::{
+    AgentSpec, Steering, TurnFailure, TurnInput, TurnOutcome, TurnResult, TurnSink,
+};
 use crate::transcript::SteerMessage;
 use remote::keep::KeptHandle;
-use system::error::Result;
+use system::error::{anyhow, Result};
 
 pub struct Turn<'a, H = ()> {
     pub spec: &'a AgentSpec,
@@ -30,8 +34,55 @@ impl<H> std::ops::DerefMut for Turn<'_, H> {
     }
 }
 
+impl<'a, H> Turn<'a, H> {
+    pub(crate) fn begin(
+        spec: &'a AgentSpec,
+        input: TurnInput,
+        sink: &'a mut dyn TurnSink,
+        harness: H,
+    ) -> Self {
+        let steering = sink.take_steering();
+        Self {
+            spec,
+            input,
+            sink,
+            steering,
+            harness,
+        }
+    }
+}
+
 impl<H> Turn<'_, H> {
-    pub(crate) fn flush_at(
+    pub(crate) fn finish(&self, result: Result<()>) -> TurnResult {
+        result
+            .map(|()| TurnOutcome::Completed)
+            .map_err(|error| TurnFailure::adapter(error, self.sink.delivery()))
+    }
+
+    pub(crate) fn within_budget<T, F: Future<Output = T>>(
+        &self,
+        what: &str,
+        work: F,
+    ) -> impl Future<Output = Result<T>> {
+        within_retry_budget(self.sink.retry_remaining(), what.to_string(), work)
+    }
+
+    pub(crate) async fn back_off(&mut self, reason: &str, explicit: Option<Duration>) -> bool {
+        let Some((retry_number, delay)) = self.sink.schedule_retry(explicit) else {
+            return false;
+        };
+        self.sink.show_retry(
+            "orx",
+            reason,
+            retry_number as i64 + 1,
+            Some(ORX_MAX_ATTEMPTS as i64),
+            Some(system::now_ms() + delay.as_millis() as i64),
+        );
+        tokio::time::sleep(delay).await;
+        true
+    }
+
+    pub(crate) fn save(
         &mut self,
         keeper: &KeptHandle,
         offset: u64,
@@ -41,12 +92,7 @@ impl<H> Turn<'_, H> {
         self.sink.checkpoint(keeper, offset, &state)
     }
 
-    pub(crate) fn maybe_flush_at(
-        &mut self,
-        keeper: &KeptHandle,
-        offset: u64,
-        state: &impl Serialize,
-    ) {
+    pub(crate) fn maybe_save(&mut self, keeper: &KeptHandle, offset: u64, state: &impl Serialize) {
         match serde_json::to_value(state) {
             Ok(state) => self.sink.maybe_checkpoint(keeper, offset, &state),
             Err(error) => eprintln!("orx up: could not save turn {}: {error:#}", self.turn_id),
@@ -56,6 +102,19 @@ impl<H> Turn<'_, H> {
     pub(crate) fn set_native_session_id(&mut self, native_id: &str) {
         self.input.native_session_id = Some(native_id.to_string());
         self.sink.native_session(Some(native_id));
+    }
+}
+
+async fn within_retry_budget<T>(
+    remaining: Option<Duration>,
+    what: String,
+    work: impl Future<Output = T>,
+) -> Result<T> {
+    match remaining {
+        Some(remaining) => tokio::time::timeout(remaining, work)
+            .await
+            .map_err(|_| anyhow!("{what} exceeded the ORX retry budget")),
+        None => Ok(work.await),
     }
 }
 

@@ -758,9 +758,12 @@ impl AgentHost {
                 idle.push((id, used, age));
             }
         }
-        let over_limit = policy.over_limit(&idle.iter().map(|(.., age)| *age).collect::<Vec<_>>());
+        let picked = crate::lifecycle::pick_idle(
+            policy,
+            &idle.iter().map(|(.., age)| *age).collect::<Vec<_>>(),
+        );
         for (index, (id, used, age)) in idle.into_iter().enumerate() {
-            if age < policy.idle_timeout && !over_limit.contains(&index) {
+            if !picked.iter().any(|(picked, _)| *picked == index) {
                 continue;
             }
             let agent = {

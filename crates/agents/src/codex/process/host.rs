@@ -1363,23 +1363,7 @@ impl CodexHost {
             .iter()
             .map(|(_, _, idle_since)| now.duration_since(*idle_since))
             .collect::<Vec<_>>();
-        let (expired, warm): (Vec<usize>, Vec<usize>) =
-            (0..idle.len()).partition(|&index| idle_for[index] >= policy.idle_timeout);
-        let warm_idle_for = warm
-            .iter()
-            .map(|&index| idle_for[index])
-            .collect::<Vec<_>>();
-        let released = expired
-            .into_iter()
-            .map(|index| (index, "idle-expired"))
-            .chain(
-                policy
-                    .over_limit(&warm_idle_for)
-                    .into_iter()
-                    .map(|index| (warm[index], "idle-limit")),
-            )
-            .collect::<Vec<_>>();
-        for (index, reason) in released {
+        for (index, reason) in crate::lifecycle::pick_idle(policy, &idle_for) {
             let (session_id, client, idle_since) = idle[index].clone();
             doomed.push((session_id, client, idle_since, reason));
         }

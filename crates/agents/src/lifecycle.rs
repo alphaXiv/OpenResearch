@@ -50,6 +50,25 @@ impl IdlePolicy {
     }
 }
 
+pub fn pick_idle(policy: IdlePolicy, idle_for: &[Duration]) -> Vec<(usize, &'static str)> {
+    let (expired, warm): (Vec<usize>, Vec<usize>) =
+        (0..idle_for.len()).partition(|&index| idle_for[index] >= policy.idle_timeout);
+    let warm_idle_for = warm
+        .iter()
+        .map(|&index| idle_for[index])
+        .collect::<Vec<_>>();
+    expired
+        .into_iter()
+        .map(|index| (index, "idle-expired"))
+        .chain(
+            policy
+                .over_limit(&warm_idle_for)
+                .into_iter()
+                .map(|index| (warm[index], "idle-limit")),
+        )
+        .collect()
+}
+
 pub fn spawn_reaper<T, F>(
     host: &Arc<T>,
     reap: impl Fn(Arc<T>, Instant, IdlePolicy) -> F + Send + 'static,

@@ -14,11 +14,11 @@ use crate::accounts::installs::Copies;
 use crate::acp::process::host::{host, Client, Event, Stop};
 use crate::acp::spec::{Definition, SESSION_SKILLS_DIR};
 use crate::contract::AgentSpec;
+use crate::contract::TurnResult;
 use crate::contract::{
     next_steer, DeliveryState, NativeConfiguration, NativeUsage, OrxTools, SessionEvents,
     SessionRef, TurnInput, TurnSink,
 };
-use crate::contract::{TurnFailure, TurnOutcome, TurnResult};
 use crate::transcript::SteerMessage;
 use crate::transcript::WirePart;
 use system::error::{anyhow, Result};
@@ -129,24 +129,20 @@ pub(super) async fn run(
     copies: Copies,
 ) -> TurnResult {
     let session_id = input.session_id.clone();
-    let steering = sink.take_steering();
-    let mut turn = Turn {
+    let mut turn = Turn::begin(
         spec,
         input,
         sink,
-        steering,
-        harness: Driver {
+        Driver {
             dialect: &PLAIN,
             copies,
         },
-    };
-    match run_turn(&mut turn, definition).await {
-        Ok(()) => Ok(TurnOutcome::Completed),
-        Err(error) => {
-            host().stop(&session_id).await;
-            Err(TurnFailure::adapter(error, turn.sink.delivery()))
-        }
+    );
+    let result = run_turn(&mut turn, definition).await;
+    if result.is_err() {
+        host().stop(&session_id).await;
     }
+    turn.finish(result)
 }
 
 async fn run_turn(ctx: &mut Turn<'_>, definition: &Definition) -> Result<()> {
@@ -763,7 +759,7 @@ fn checkpoint(
         "steerPositions": steer_positions,
     });
     let offset = client.wire.offset.load(std::sync::atomic::Ordering::SeqCst);
-    ctx.sink.checkpoint(&client.wire.keeper, offset, &state)?;
+    ctx.save(&client.wire.keeper, offset, &state)?;
     {
         let mut rpc = client.wire.state.lock().unwrap();
         for id in &answered {

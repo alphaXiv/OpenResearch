@@ -13,9 +13,7 @@ use crate::acp::driver::{
 };
 use crate::acp::process::host::{host, Client, Event};
 use crate::acp::spec::{Definition, SESSION_SKILLS_DIR};
-use crate::contract::{
-    Adoption, CompactOutcome, ResumeAction, TurnFailure, TurnOutcome, TurnResult,
-};
+use crate::contract::{Adoption, CompactOutcome, ResumeAction, TurnResult};
 use crate::contract::{
     CompactInput, SessionEvents, SessionRef, TokenCounts, TurnInput, TurnSink, UsageSample,
 };
@@ -143,28 +141,24 @@ async fn prepare(
 
 pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
     let session_id = input.session_id.clone();
-    let steering = sink.take_steering();
-    let mut ctx = Turn {
-        spec: &super::spec::SPEC,
+    let mut ctx = Turn::begin(
+        &super::spec::SPEC,
         input,
         sink,
-        steering,
-        harness: Driver {
+        Driver {
             dialect: &DIALECT,
             copies,
         },
-    };
+    );
     let mut prompted = false;
-    match run_turn(&mut ctx, &mut prompted).await {
-        Ok(()) => Ok(TurnOutcome::Completed),
-        Err(error) => {
-            host().stop(&session_id).await;
-            if !prompted && !remote::keep::handing_off() {
-                ctx.sink.release_steers();
-            }
-            Err(TurnFailure::adapter(error, ctx.sink.delivery()))
+    let result = run_turn(&mut ctx, &mut prompted).await;
+    if result.is_err() {
+        host().stop(&session_id).await;
+        if !prompted && !remote::keep::handing_off() {
+            ctx.sink.release_steers();
         }
     }
+    ctx.finish(result)
 }
 
 pub(super) async fn answer(
