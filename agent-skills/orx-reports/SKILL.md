@@ -26,6 +26,5 @@ Load `orx-results` when the report makes claims derived from run results.
 
 Use relative links within reports, for example
 `![Final accuracy](final-accuracy.svg)` from `learning-rate-study.md`.
-In the chat handoff, link every finished output with the playbook's file tag
-and its full path, for example
-`<file path="artifacts/learning-rate-study/final-accuracy.svg" />`.
+In the chat handoff, link every finished output by its full path, for example
+`[final-accuracy.svg](artifacts/learning-rate-study/final-accuracy.svg)`.

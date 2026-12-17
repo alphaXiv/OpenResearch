@@ -6,10 +6,11 @@ use std::sync::LazyLock;
 use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 
-use super::git;
-use super::model::{LocalExperiment, LocalProject};
-use crate::error::{anyhow, Context, Result};
-use crate::store::{log_path, now_ms, Store, StoredChatMessage, StoredChatSession, StoredRun};
+use projects::git;
+use store::{log_path, Store, StoredChatMessage, StoredChatSession, StoredRun};
+use store::{LocalExperiment, LocalProject};
+use system::error::{anyhow, Context, Result};
+use system::now_ms;
 
 pub const EXTENSION: &str = "orx";
 const FORMAT: u32 = 1;
@@ -31,6 +32,28 @@ pub struct Manifest {
     pub chats: Vec<SharedChat>,
     #[serde(default)]
     pub skipped: Vec<String>,
+}
+
+impl account::openresearch::PublishedSummary for Manifest {
+    fn name(&self) -> &str {
+        &self.project.name
+    }
+
+    fn paper_id(&self) -> Option<&str> {
+        self.project.paper_id.as_deref()
+    }
+
+    fn experiments(&self) -> usize {
+        self.experiments.len()
+    }
+
+    fn runs(&self) -> usize {
+        self.runs.len()
+    }
+
+    fn chats(&self) -> usize {
+        self.chats.len()
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -139,10 +162,10 @@ pub fn export(
     options: &ShareOptions,
     out: &Path,
 ) -> Result<Manifest> {
-    let artifacts = super::files::files_dir(project);
+    let artifacts = projects::files::files_dir(project);
     export_from(
         store,
-        &crate::store::data_dir(),
+        &system::data_dir::data_dir(),
         &artifacts,
         project,
         options,
@@ -236,7 +259,7 @@ fn stage(
     let runs = store
         .list_runs_by_project(&project.id)?
         .into_iter()
-        .filter(|run| crate::store::is_terminal_status(&run.status))
+        .filter(|run| store::is_terminal_status(&run.status))
         .map(|run| {
             let log = options.logs
                 && copy_capped(
@@ -250,8 +273,8 @@ fn stage(
                 let source = data_root
                     .join("run-signals")
                     .join(format!("{}.json", run.id));
-                crate::engine::adapters::local::signals::validate_run(&run.id)?;
-                match crate::engine::adapters::local::signals::load(&source) {
+                compute::adapters::local::signals::validate_run(&run.id)?;
+                match compute::adapters::local::signals::load(&source) {
                     Ok(Some(_)) => {
                         copy_capped(&source, out, &relative, &mut skipped)?;
                     }
@@ -264,7 +287,7 @@ fn stage(
                     }
                 }
             }
-            let backend = crate::jobs::BackendDescriptor::from_value(&run.backend_json).ok();
+            let backend = compute::jobs::BackendDescriptor::from_value(&run.backend_json).ok();
             Ok(SharedRun {
                 backend: backend.as_ref().map(|b| b.kind.clone()),
                 flavor: backend.and_then(|b| b.flavor),
@@ -450,7 +473,7 @@ fn files_under(root: &Path) -> Result<Vec<String>> {
         for entry in std::fs::read_dir(root.join(&relative))? {
             let entry = entry?;
             let name = entry.file_name().to_string_lossy().into_owned();
-            if super::files::is_ignored(&name) {
+            if projects::files::is_ignored(&name) {
                 continue;
             }
             let kind = entry.file_type()?;
@@ -468,42 +491,6 @@ fn files_under(root: &Path) -> Result<Vec<String>> {
     }
     files.sort();
     Ok(files)
-}
-
-const TOKEN_PREFIXES: &[(&str, usize, &str)] = &[
-    ("sk-ant-", 20, "Anthropic API key"),
-    ("sk-", 32, "API key"),
-    ("ghp_", 30, "GitHub token"),
-    ("gho_", 30, "GitHub token"),
-    ("ghs_", 30, "GitHub token"),
-    ("github_pat_", 30, "GitHub token"),
-    ("hf_", 30, "Hugging Face token"),
-    ("AKIA", 16, "AWS access key"),
-    ("xoxb-", 20, "Slack token"),
-    ("xoxp-", 20, "Slack token"),
-];
-
-fn is_token_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'
-}
-
-pub(crate) fn find_secret(text: &str) -> Option<&'static str> {
-    if text.contains("-----BEGIN") && text.contains("PRIVATE KEY-----") {
-        return Some("private key");
-    }
-    let bytes = text.as_bytes();
-    TOKEN_PREFIXES.iter().find_map(|(prefix, min, label)| {
-        text.match_indices(prefix).find_map(|(at, _)| {
-            if at > 0 && is_token_byte(bytes[at - 1]) {
-                return None;
-            }
-            let length = bytes[at + prefix.len()..]
-                .iter()
-                .take_while(|byte| is_token_byte(**byte))
-                .count();
-            (length >= *min).then_some(*label)
-        })
-    })
 }
 
 fn scan_secrets(root: &Path) -> Result<Vec<String>> {
@@ -529,13 +516,15 @@ fn scan_secrets(root: &Path) -> Result<Vec<String>> {
                     }));
                 for value in encoded {
                     let decoded = STANDARD.decode(value)?;
-                    if let Some(label) = find_secret(&String::from_utf8_lossy(&decoded)) {
+                    if let Some(label) =
+                        system::secrets::find_secret(&String::from_utf8_lossy(&decoded))
+                    {
                         findings.push(format!("  {relative}: {label}"));
                     }
                 }
             }
         }
-        if let Some(label) = find_secret(&String::from_utf8_lossy(&bytes)) {
+        if let Some(label) = system::secrets::find_secret(&String::from_utf8_lossy(&bytes)) {
             findings.push(format!("  {relative}: {label}"));
         }
     }
@@ -563,10 +552,10 @@ pub fn import(
     target: &Path,
     on_progress: &mut dyn FnMut(ImportProgress),
 ) -> Result<Imported> {
-    let artifacts_root = super::files::files_root();
+    let artifacts_root = projects::files::files_root();
     import_into(
         store,
-        &crate::store::data_dir(),
+        &system::data_dir::data_dir(),
         &artifacts_root,
         file,
         target,
@@ -598,11 +587,11 @@ fn import_into(
         import_staged(store, data_root, artifacts_root, staging.path(), target)
     });
     let registered = || {
-        let target = crate::paths::canonicalize(target).ok();
+        let target = system::paths::canonicalize(target).ok();
         store.list_local_projects().is_ok_and(|projects| {
             projects
                 .iter()
-                .any(|project| crate::paths::canonicalize(&project.repo_path).ok() == target)
+                .any(|project| system::paths::canonicalize(&project.repo_path).ok() == target)
         })
     };
     if imported.is_err() && target.exists() && !registered() {
@@ -735,7 +724,7 @@ fn import_staged(
         .map(|run| (run.id.as_str(), new_id()))
         .collect();
     let chat = |id: &Option<String>| id.as_deref().and_then(|id| chat_ids.get(id)).cloned();
-    let acp = super::acp::registered_definitions();
+    let acp = agents::acp::runtime::registered_definitions();
     let known = |harness: &str| {
         !harness.starts_with("acp:") || acp.iter().any(|definition| definition.id == harness)
     };
@@ -747,11 +736,11 @@ fn import_staged(
         .unwrap_or_else(|| "claude-code".to_string());
 
     let tx = store.begin_immediate()?;
-    let project = super::projects::create_project(
+    let project = projects::create_project(
         store,
         &manifest.project.name,
         &target.to_string_lossy(),
-        super::projects::CreateProjectOptions {
+        projects::CreateProjectOptions {
             run_command: manifest.project.run_command.clone(),
             paper_id: manifest.project.paper_id.clone(),
             ..Default::default()
@@ -813,7 +802,7 @@ fn import_staged(
     for run in manifest
         .runs
         .iter()
-        .filter(|run| crate::store::is_terminal_status(&run.status))
+        .filter(|run| store::is_terminal_status(&run.status))
     {
         let Some(experiment_id) = experiment_ids.get(run.experiment_id.as_str()) else {
             continue;
@@ -941,9 +930,9 @@ fn shared_session(
         .and_then(|leaf| message_ids.get(leaf))
         .map(|(_, id)| id.clone())
         .or_else(|| messages.last().map(|message| message.id.clone()));
-    let snapshot = super::chat::handoff::snapshot(
-        super::chat::active_path(&messages, leaf.as_deref()),
-        super::chat::handoff::budget(None),
+    let snapshot = chats::handoff::snapshot(
+        chats::forks::active_path(&messages, leaf.as_deref()),
+        chats::handoff::budget(None),
     );
     let same_harness = harness == shared.harness;
     let session = StoredChatSession {
@@ -1042,12 +1031,12 @@ fn move_shared_files(
             continue;
         };
         let from = staging.join(format!("signals/{name}.json"));
-        match crate::engine::adapters::local::signals::load(&from) {
+        match compute::adapters::local::signals::load(&from) {
             Ok(Some(mut snapshot)) => {
                 snapshot.run_id = id.clone();
                 let to = data_root.join("run-signals").join(format!("{id}.json"));
                 std::fs::create_dir_all(to.parent().unwrap())?;
-                crate::engine::adapters::local::signals::publish(&to, &snapshot)?;
+                compute::adapters::local::signals::publish(&to, &snapshot)?;
                 placed.push(to);
             }
             Ok(None) => {}

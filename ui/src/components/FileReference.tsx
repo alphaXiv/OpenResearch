@@ -11,7 +11,7 @@ import { ARTIFACTS_PREFIX, artifactFiles, GLOB_CHARS, resolveArtifactReference, 
 import { splitMentionPath } from "../fileMentions";
 import { isWindowsDrivePath, splitLineSuffix } from "../markdownTarget";
 import { m } from "../paraglide/messages.js";
-import type { ProjectArtifacts } from "../api";
+import type { ArtifactsListing } from "../api.gen";
 
 import { tabOpenGestureHandlers, type TabOpenIntent } from "../tabPreview";
 import { copyPathText, filePathIn, FileContextMenu, fileContextMenuTarget, type FileContextMenuEvent, type FileContextMenuTarget } from "./FileTreeActions";
@@ -183,7 +183,7 @@ const isProjectRelative = (path: string) =>
 
 const NO_MATCH: FileResolution = { kind: "none" };
 
-const artifactListing = (data: ProjectArtifacts) => ({ files: artifactFiles(data.entries), truncated: data.truncated });
+const artifactListing = (data: ArtifactsListing) => ({ files: artifactFiles(data.entries), truncated: data.truncated });
 
 export function FileReference({ path, line, exp, optimistic, fallback, onOpenFile }: {
   path: string;

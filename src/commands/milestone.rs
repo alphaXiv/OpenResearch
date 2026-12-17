@@ -1,34 +1,30 @@
-use crate::error::{anyhow, Result};
+use crate::commands::up::api_v2::{Milestone, MilestoneNoted, MilestoneRequest};
+use chats::commands::SessionPath;
+use system::error::{anyhow, Result};
 
 pub async fn run(args: crate::MilestoneArgs) -> Result<()> {
     println!("{}", noted(&args.note).await?);
     Ok(())
 }
 
-#[derive(serde::Deserialize)]
-struct Answer {
-    noted: bool,
-    why: Option<String>,
-}
-
 pub(crate) async fn noted(note: &str) -> Result<String> {
-    let chat = crate::local::chat::launching_chat_session().ok_or_else(|| {
+    let chat = system::session::launching_chat_session().ok_or_else(|| {
         anyhow!("`orx milestone` notes a milestone in the status report of the chat it runs in; run it from the agent's shell in an OpenResearch chat.")
     })?;
-    let path = format!("chat/sessions/{}/milestone", urlencoding::encode(&chat));
-    let answer: Answer = crate::plane::local_plane::api(
-        reqwest::Method::POST,
-        &path,
-        Some(&serde_json::json!({ "note": note })),
+    let answer = crate::plane::local_plane::invoke::<Milestone>(
+        &SessionPath { id: chat },
+        &MilestoneRequest {
+            note: note.to_owned(),
+        },
     )
     .await?;
     Ok(match answer {
-        Answer { noted: true, .. } => {
+        MilestoneNoted::Skipped { noted: true, .. } | MilestoneNoted::Noted { noted: true } => {
             "Noted. The status report updates in the background; carry on.".into()
         }
-        Answer { why, .. } => format!(
-            "{} Nothing was noted; carry on.",
-            why.unwrap_or_else(|| "This chat keeps no status report.".into())
-        ),
+        MilestoneNoted::Skipped { why, .. } => format!("{why} Nothing was noted; carry on."),
+        MilestoneNoted::Noted { .. } => {
+            "This chat keeps no status report. Nothing was noted; carry on.".into()
+        }
     })
 }

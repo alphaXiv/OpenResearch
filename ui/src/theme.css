@@ -138,8 +138,6 @@
   --shadow-hairline: 0 1px 2px rgb(0 0 0 / 4%);
   --shadow-logo: 0 0 0 1px rgb(0 0 0 / 8%);
   --shadow-row-selected: inset 2px 0 0 var(--primary);
-  --shadow-tree-hover: 0 2px 8px rgb(0 0 0 / 8%);
-  --shadow-tree-live: 0 2px 12px color-mix(in oklab, var(--accent-teal) 20%, transparent);
   --shadow-file-line: inset 2px 0 0 var(--accent-blue);
   --shadow-diff-active: inset 2px 0 0 var(--text);
   --shadow-selected: 0 0 0 1px var(--text);

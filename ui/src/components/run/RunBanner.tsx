@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import type { Run, RunBannerLevel } from "../../api";
+import type { Run, SwarmMember } from "../../api";
+import type { RunBannerLevel } from "../../api.gen";
 import { hostForRun } from "../../engineHosts";
 import { m } from "../../paraglide/messages.js";
 import { mutUpdateUiState } from "../../queries/settings";
@@ -66,23 +67,25 @@ function useAnnouncement(models: RunModel[], names: string[] | null): string {
   return announcement;
 }
 
-export function RunBanner({ sessionId, agent, onOpenRun, onOpenRunPage }: {
+export function RunBanner({ sessionId, agent, members = [], onOpenRun, onOpenRunPage }: {
   sessionId: string;
   agent: string;
+  members?: readonly SwarmMember[];
   onOpenRun?: OpenRun;
   onOpenRunPage?: (run: Run, intent: TabOpenIntent) => void;
 }) {
   const workspace = useWorkspace();
   const { getUiStateQuery, getRunMonitorQuery, listChatShownRunsQuery, useEngineHosts } = workspace.queries;
   const list = useQuery(listChatShownRunsQuery());
-  const listFailed = list.isError || list.data?.failedSessions?.includes(sessionId);
+  const memberNames = new Map(members.map((member) => [member.sessionId, member.name]));
+  const listFailed = list.isError || list.data?.failedSessions?.some((id) => id === sessionId || memberNames.has(id));
   const preference = useQuery(getUiStateQuery());
   const remembered = preference.data?.runBanner ?? "strip";
   const hosts = useEngineHosts();
   const section = useRef<HTMLElement>(null);
   const refocus = useRef<string | null>(null);
   const [level, setLevel] = useState<RunBannerLevel | null>(null);
-  const collapseKey = `run-cards:${workspace.url("/api/")}:${sessionId}`;
+  const collapseKey = `run-cards:${workspace.storageScope}:${sessionId}`;
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => {
     try {
       const stored: unknown = JSON.parse(sessionStorage.getItem(collapseKey) ?? "[]");
@@ -94,9 +97,19 @@ export function RunBanner({ sessionId, agent, onOpenRun, onOpenRunPage }: {
   const [now, setNow] = useState(Date.now);
   const [visible, setVisible] = useState<ReadonlySet<string>>(() => new Set());
 
-  const runs = (list.data?.runs ?? []).filter((item) => item.sessionId === sessionId).sort((a, b) => a.run.createdAt - b.run.createdAt);
+  const byRun = new Map<string, ShownRun>();
+  for (const item of list.data?.runs ?? []) {
+    if (item.sessionId === sessionId) byRun.set(item.run.id, item);
+  }
+  for (const item of list.data?.runs ?? []) {
+    const launchedHere = item.sessionId === item.run.chatSessionId;
+    if (launchedHere && memberNames.has(item.sessionId) && runActive(item.run.status) && !byRun.has(item.run.id)) byRun.set(item.run.id, item);
+  }
+  const runs = [...byRun.values()].sort((a, b) => a.run.createdAt - b.run.createdAt);
+  const owners = runs.map(({ run }) => run.chatSessionId ? memberNames.get(run.chatSessionId) ?? null : null);
+  const withOwner = (index: number, text: string) => owners[index] ? `@${owners[index]} ${text}` : text;
   const shown = list.data?.source === "shown";
-  const single = runs.length === 1;
+  const single = runs.length === 1 && owners[0] === null;
   const live = runs.some((item) => runActive(item.run.status));
   const waiting = runs.filter((item) => {
     const cached = shown && item.run.monitor ? workspace.queryClient.getQueryData(getRunMonitorQuery(item.run.id).queryKey) ?? null : null;
@@ -142,15 +155,15 @@ export function RunBanner({ sessionId, agent, onOpenRun, onOpenRunPage }: {
       monitor: read && read.status !== "loading" ? read.data : null,
       monitorFailed: read?.status === "error",
       shown,
-      agent: item.run.chatSessionId === sessionId ? agent : m.chat_the_agent(),
+      agent: owners[index] ?? (item.run.chatSessionId === sessionId ? agent : m.chat_the_agent()),
       now,
       nextRetryMs: retryAt(item),
     });
   });
   const titles = runs.map((item) => item.experimentName ?? item.experimentSlug ?? item.run.experimentId);
   const named = shortLabels(titles);
-  const { labels, context } = named;
-  const announcement = useAnnouncement(models, single ? null : titles);
+  const labels = named.labels.map((label, index) => withOwner(index, label));
+  const announcement = useAnnouncement(models, single ? null : titles.map((title, index) => withOwner(index, title)));
 
   useEffect(() => {
     if (!live) return;
@@ -217,6 +230,8 @@ export function RunBanner({ sessionId, agent, onOpenRun, onOpenRunPage }: {
     step();
   }
 
+  const watch = runs.find((item) => item.sessionId === sessionId)?.watch;
+
   const strip = (model: RunModel, index: number, label?: RunLabel) => {
     const monitor = shown ? monitors[index] : null;
     return (
@@ -224,7 +239,7 @@ export function RunBanner({ sessionId, agent, onOpenRun, onOpenRunPage }: {
         model={model}
         open={isOpen(model.run.id)}
         monitor={monitor}
-        agent={model.run.chatSessionId === sessionId ? agent : null}
+        agent={owners[index] ?? (model.run.chatSessionId === sessionId ? agent : null)}
         label={label}
         onToggle={() => toggle(model.run.id)}
         onOpenRun={onOpenRun}
@@ -246,11 +261,11 @@ export function RunBanner({ sessionId, agent, onOpenRun, onOpenRunPage }: {
         strip(models[0], 0)
       ) : (
         <div data-run-frame="" className="@container relative mb-2.5 overflow-hidden rounded-lg border border-border bg-surface text-sm text-text">
-          <RunSummary models={models} context={context} {...summarize(models, named, runs[0].watch, now, rows)} open={rows} onToggle={toggleRows} />
+          <RunSummary models={models} context={named.context} {...summarize(models, { labels, groups: named.groups }, watch, now, rows)} open={rows} onToggle={toggleRows} />
           {rows && (
             <ul role="list" className="m-0 max-h-[35vh] list-none overflow-y-auto overscroll-y-contain p-0">
               {models.map((model, index) => {
-                const label = { text: labels[index], title: titles[index] };
+                const label = { text: labels[index], title: withOwner(index, titles[index]) };
                 return (
                   <li key={model.run.id} data-run={model.run.id} className="border-t border-border-variant">
                     {strip(model, index, label)}

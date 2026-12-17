@@ -19,19 +19,19 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use super::LatestRelease;
-use crate::error::{anyhow, Result};
+use account::updates::LatestRelease;
+use system::error::{anyhow, Result};
 
 pub(crate) async fn fetch_manifest(
     timeout: std::time::Duration,
-) -> Result<Option<super::SingleAssetManifest>> {
-    Ok(super::fetch_canary_manifest(timeout)
+) -> Result<Option<account::updates::SingleAssetManifest>> {
+    Ok(account::updates::fetch_canary_manifest(timeout)
         .await?
         .and_then(|mut manifest| {
             manifest
                 .assets
                 .remove("windows")
-                .map(|asset| super::SingleAssetManifest {
+                .map(|asset| account::updates::SingleAssetManifest {
                     version: manifest.version,
                     tag: manifest.tag,
                     asset: asset.asset,
@@ -47,7 +47,7 @@ pub(super) fn relaunch(args: Vec<std::ffi::OsString>) -> std::io::Error {
     let Ok(exe) = std::env::current_exe() else {
         return std::io::Error::other("could not resolve the running executable");
     };
-    let spawned = crate::process::command(exe)
+    let spawned = system::process::command(exe)
         .args(args)
         .env(RELAUNCH_WAIT_PID_ENV, std::process::id().to_string())
         .stderr(crate::commands::up::successor_stderr())
@@ -130,7 +130,7 @@ pub(crate) fn stage_binary(
     release: &LatestRelease,
     bytes: &[u8],
 ) -> Result<PathBuf> {
-    if crate::telemetry::build_channel() != "production" {
+    if account::telemetry::build_channel() != "production" {
         return Err(anyhow!("This OpenResearch app is not an official build."));
     }
     stage(installed, release, |scratch| {
@@ -176,7 +176,7 @@ fn new_scratch(installed: &Path) -> Result<PathBuf> {
 }
 
 fn launch_check(exe: &Path) -> Result<()> {
-    let mut child = crate::process::command(exe)
+    let mut child = system::process::command(exe)
         .args(["--no-telemetry", "version", "--build-id"])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())

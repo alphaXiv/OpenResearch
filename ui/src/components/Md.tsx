@@ -43,26 +43,23 @@ export function ChatImageScope({ projectId, sessionId, children }: {
   sessionId?: string | null;
   children: ReactNode;
 }) {
-  const { absoluteFileUrl, artifactUrl, projectFileUrl } = useWorkspace().api;
+  const { absoluteFileUrl, absoluteFileViewUrl, artifactUrl, artifactViewUrl, projectFileUrl, projectFileViewUrl } = useWorkspace().api;
 
   const resolver = useMemo(() => {
-    const url = (target: NonNullable<ReturnType<typeof chatImageTarget>>) => (target.source === "absolute" ? absoluteFileUrl(target.path)
-      : target.source === "artifact" ? artifactUrl(projectId, target.path)
-      : projectFileUrl(projectId, target.path, { sessionId: sessionId ?? undefined })) + target.hash;
+    const checkout = { sessionId: sessionId ?? undefined };
     return (src: string): ImageCandidate[] => chatImageTargets(src).map(target => ({
-      url: url(target),
-      resolveAsset: (child: string) => {
-        const absolute = chatImageTarget(child);
-        if (absolute?.source === "absolute") return url(absolute);
-        const asset = documentAssetTarget(target.path, child, true);
-        return asset ? url({ ...target, path: asset.path, hash: asset.hash }) : null;
-      },
+      url: (target.source === "absolute" ? absoluteFileUrl(target.path)
+        : target.source === "artifact" ? artifactUrl(projectId, target.path)
+        : projectFileUrl(projectId, target.path, checkout)) + target.hash,
+      viewUrl: (target.source === "absolute" ? absoluteFileViewUrl(target.path)
+        : target.source === "artifact" ? artifactViewUrl(projectId, target.path)
+        : projectFileViewUrl(projectId, target.path, checkout)) + target.hash,
       resolveLink: (href: string) => {
         const linked = documentAssetTarget(target.path, href, target.source === "absolute");
         return linked && (target.source === "artifact" ? `artifacts/${linked.path}` : linked.path);
       },
     }));
-  }, [projectId, sessionId, absoluteFileUrl, artifactUrl, projectFileUrl]);
+  }, [projectId, sessionId, absoluteFileUrl, absoluteFileViewUrl, artifactUrl, artifactViewUrl, projectFileUrl, projectFileViewUrl]);
   const files = useMemo(() => ({ projectId, sessionId }), [projectId, sessionId]);
   return <ImageResolverContext value={resolver}><FileScopeContext value={files}>{children}</FileScopeContext></ImageResolverContext>;
 }
@@ -517,7 +514,7 @@ export const Md = memo(({
   const onOpenFileRef = useRef(onOpenFile);
   onOpenFileRef.current = onOpenFile;
   const img = useMemo(() => function MarkdownImg({ node: _node, src, alt, className, ...rest }: ComponentProps<"img"> & ExtraProps) {
-    const sources = useMemo(() => typeof src === "string" && src ? imageSrc?.(src) ?? [{ url: src, resolveAsset: () => null, resolveLink: () => null }] : [], [src]);
+    const sources = useMemo(() => typeof src === "string" && src ? imageSrc?.(src) ?? [{ url: src, viewUrl: src, resolveLink: () => null }] : [], [src]);
     const resolved = sources[0]?.url;
     if (!resolved || !src) return null;
     if (imageSrc && chatImageTarget(src)?.path.match(/\.html?$/i)) {

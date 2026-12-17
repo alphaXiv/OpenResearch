@@ -2,7 +2,8 @@ import { useContext, useState, type ComponentProps, type MouseEvent } from "reac
 import { ArrowUpRight, ChevronDown, CircleAlert, CircleCheck, CircleX, Compass, MessagesSquare } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 
-import { fmtDuration, modelLabel, tidyModelName, type ChatPart, type OrxSource, type SwarmPost } from "../api";
+import { fmtDuration, modelLabel, tidyModelName, type ChatPart, type SwarmPost } from "../api";
+import type { OrxSource } from "../api.gen";
 import { useWorkspace } from "../workspace";
 import { CITED_ID, firstLine } from "../agentMessages";
 import { autoDir } from "../i18n";
@@ -29,8 +30,64 @@ type Props = {
   onOpenRun?: ComponentProps<typeof Md>["onOpenRun"];
 };
 
+type SentPart = ChatPart & { orx: OrxSource };
+
+const FOLDED_ANSWERS = 3;
+
+const SENDER_CLASS = "flex min-w-0 shrink-0 items-center gap-2 py-1.5 ps-3 pe-1 text-subtext";
+
+const CAPPED_SENDER_CLASS = `${SENDER_CLASS} max-w-[45%]`;
+
 export function AgentMessageCard(props: Props) {
   return props.part.orx.kind === "run" ? <RunCard {...props} /> : <SentCard {...props} />;
+}
+
+export function AgentMessageCards({ parts, ...props }: Omit<Props, "part"> & { parts: SentPart[] }) {
+  const answers = parts.filter((part) => part.orx.kind === "answer");
+  const folded = answers.length >= FOLDED_ANSWERS;
+  return parts.map((part) => {
+    if (!folded || part.orx.kind !== "answer") return <AgentMessageCard key={part.id} part={part} {...props} />;
+    return part === answers[0] ? <AnswersCard key={part.id} answers={answers} {...props} /> : null;
+  });
+}
+
+function AnswersCard({ answers, ...props }: Omit<Props, "part"> & { answers: SentPart[] }) {
+  const [open, setOpen] = useState(false);
+  const links = useContext(ChatLinksContext);
+
+  const chats = answers.map((part) => (part.orx.from ? links?.chat(part.orx.from) : undefined));
+  const harnesses = [...new Set(chats.flatMap((chat) => (chat ? [chat.harness] : [])))];
+  const names = chats.map((chat) => (chat?.title ? autoDir(chat.title) : m.agent_message_other_chat()));
+  const preview = new Intl.ListFormat(getLocale(), { type: "conjunction" }).format(names);
+  const icon = harnesses.length === 1 && chats.every(Boolean)
+    ? <HarnessLogo harness={harnesses[0]} size={16} />
+    : <MessagesSquare size={16} aria-hidden="true" className="shrink-0 text-subtext" />;
+
+  return (
+    <>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-label={open ? undefined : `${m.agent_message_from_subagents({ count: answers.length })} ${preview}`}
+        className={`agent-message me-auto flex w-fit min-w-0 max-w-[88%] cursor-pointer items-center rounded-full text-start text-base focus-visible:outline-2 focus-visible:outline-focus ${open ? "" : "bg-panel hover:bg-surface"}`}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className={open ? SENDER_CLASS : CAPPED_SENDER_CLASS}>
+          {icon}
+          <span className="min-w-0 truncate">{m.agent_message_from_subagents({ count: answers.length })}</span>
+        </span>
+        <span className="flex min-w-0 items-center gap-2 py-1.5 ps-1 pe-2.5">
+          {!open && <span className="min-w-0 truncate text-text">{preview}</span>}
+          <ChevronDown
+            size={14}
+            aria-hidden="true"
+            className={`shrink-0 text-muted transition-transform duration-200 ease-standard motion-reduce:transition-none ${open ? "rotate-180" : ""}`}
+          />
+        </span>
+      </button>
+      {open && answers.map((part) => <SentCard key={part.id} part={part} {...props} />)}
+    </>
+  );
 }
 
 function RunCard({ part, runExperimentName, onOpenRun }: Props) {
@@ -102,7 +159,6 @@ function SentCard({ part, messageCreatedAt, onOpenFile, onOpenRun }: Props) {
       : <MessagesSquare size={16} aria-hidden="true" className="shrink-0 text-subtext" />;
   const preview = firstLine(text);
   const expandable = preview !== text.trim();
-  const senderClass = "flex min-w-0 max-w-[45%] shrink-0 items-center gap-2 py-1.5 ps-3 pe-1 text-subtext";
   const previewText = preview && <span className="min-w-0 truncate text-text"><PreviewText text={preview} /></span>;
   return (
     <div className="agent-message me-auto flex w-fit min-w-0 max-w-[88%] flex-col items-start gap-1.5">
@@ -110,14 +166,14 @@ function SentCard({ part, messageCreatedAt, onOpenFile, onOpenRun }: Props) {
         {chat && from && !isCurrentSwarm ? (
           <button
             type="button"
-            className={`${senderClass} cursor-pointer hover:text-text hover:underline focus-visible:outline-2 focus-visible:outline-focus`}
+            className={`${CAPPED_SENDER_CLASS} cursor-pointer hover:text-text hover:underline focus-visible:outline-2 focus-visible:outline-focus`}
             onClick={() => links?.onOpenChat(from)}
           >
             {icon}
             <span className="min-w-0 truncate">{m.agent_message_from({ sender })}</span>
           </button>
         ) : (
-          <span className={senderClass}>
+          <span className={CAPPED_SENDER_CLASS}>
             {icon}
             <span className="min-w-0 truncate">{m.agent_message_from({ sender })}</span>
           </span>

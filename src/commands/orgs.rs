@@ -1,6 +1,7 @@
-use crate::client::list_orgs;
-use crate::error::{require_credentials, Result};
-use crate::output::print_table;
+use account::credentials::require_credentials;
+use account::openresearch::list_orgs;
+use system::error::Result;
+use system::output::print_table;
 
 pub async fn run(args: crate::OrgsArgs) -> Result<()> {
     let creds = require_credentials().await;
