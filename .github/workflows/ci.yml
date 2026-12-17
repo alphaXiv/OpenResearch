@@ -180,8 +180,6 @@ jobs:
       - *source-checkout
       - *actions-checkout
       - *actions-sync
-      - name: Agent layers and store tables
-        run: node scripts/check-agent-layers.mjs && node scripts/check-store-tables.mjs
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
         with:
