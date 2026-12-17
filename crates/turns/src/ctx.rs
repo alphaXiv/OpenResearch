@@ -364,7 +364,7 @@ impl TurnCtx {
         kind: &'a str,
     ) -> Option<account::telemetry::Retry<'a>> {
         self.retry_exhausted.then(|| account::telemetry::Retry {
-            harness: &self.harness,
+            harness: agents::telemetry_id(&self.harness).unwrap_or(&self.harness),
             owner,
             reason: self.setup_failure_reason.unwrap_or(kind),
             attempt: self.attempt_count,
@@ -403,7 +403,7 @@ impl TurnCtx {
             self.retry_started_emitted = true;
             account::telemetry::capture(account::telemetry::Event::ChatRetryStarted(
                 account::telemetry::Retry {
-                    harness: &self.harness,
+                    harness: agents::telemetry_id(&self.harness).unwrap_or(&self.harness),
                     owner,
                     reason: if owner == "native" {
                         "provider_transient"

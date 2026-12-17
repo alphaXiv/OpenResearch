@@ -67,6 +67,7 @@ pub struct TurnsConfig {
     pub env: Arc<AgentEnv>,
     pub ensure_offered: EnsureOffered,
     pub lease_gate: LeaseGate,
+    pub readonly_orx: agents::contract::ReadonlyCommand,
 }
 
 #[derive(Clone)]
@@ -108,6 +109,7 @@ pub struct Turns {
     forward: Box<dyn Fn(TurnEvent) + Send + Sync>,
     env: Arc<AgentEnv>,
     ensure_offered: EnsureOffered,
+    readonly_orx: agents::contract::ReadonlyCommand,
     events: broadcast::Sender<TurnEvent>,
     slots: Mutex<HashMap<String, TurnState>>,
     durable_turns: std::sync::Mutex<HashMap<String, String>>,
@@ -134,6 +136,7 @@ impl Turns {
             forward: cfg.events,
             env: cfg.env,
             ensure_offered: cfg.ensure_offered,
+            readonly_orx: cfg.readonly_orx,
             events,
             slots: Mutex::new(HashMap::new()),
             durable_turns: std::sync::Mutex::new(HashMap::new()),

@@ -140,14 +140,6 @@ impl InstallChannel {
     }
 }
 
-fn app_bundle_root(exe: &Path) -> Option<PathBuf> {
-    let macos = exe.parent()?;
-    if !macos.ends_with("Contents/MacOS") {
-        return None;
-    }
-    macos.parent()?.parent().map(Path::to_path_buf)
-}
-
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn appimage_file(
     exe: &Path,
@@ -168,7 +160,7 @@ pub fn running_appimage() -> Option<PathBuf> {
 }
 
 pub fn detect_channel(exe: &Path) -> Result<InstallChannel> {
-    if let Some(root) = app_bundle_root(exe) {
+    if let Some(root) = system::paths::app_bundle_root(exe) {
         return Ok(InstallChannel::AppBundle(root));
     }
     #[cfg(target_os = "linux")]
@@ -187,7 +179,9 @@ pub fn detect_channel(exe: &Path) -> Result<InstallChannel> {
         return Ok(InstallChannel::Homebrew);
     }
     #[cfg(windows)]
-    if let Some(dir) = portable_dir(exe).filter(|dir| dir.join("OpenResearch.exe").is_file()) {
+    if let Some(dir) =
+        system::paths::portable_dir(exe).filter(|dir| dir.join("OpenResearch.exe").is_file())
+    {
         return Ok(InstallChannel::Portable(dir));
     }
     if let Some(receipt) = load_receipt()? {
@@ -203,19 +197,10 @@ pub fn detect_channel(exe: &Path) -> Result<InstallChannel> {
         return Ok(InstallChannel::Cargo);
     }
     #[cfg(windows)]
-    if let Some(dir) = portable_dir(exe) {
+    if let Some(dir) = system::paths::portable_dir(exe) {
         return Ok(InstallChannel::Portable(dir));
     }
     Ok(InstallChannel::Unknown)
-}
-
-#[cfg_attr(not(windows), allow(dead_code))]
-fn portable_dir(exe: &Path) -> Option<PathBuf> {
-    if exe.file_name().is_none_or(|name| name != "orx.exe") {
-        return None;
-    }
-    let dir = exe.parent()?;
-    (!package_manager_owns(dir)).then(|| dir.to_path_buf())
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -223,21 +208,7 @@ fn portable_outside_prefix(exe: &Path, prefix: &Path) -> Option<PathBuf> {
     if exe_matches_prefix(exe, prefix) {
         return None;
     }
-    portable_dir(exe)
-}
-
-#[cfg_attr(not(windows), allow(dead_code))]
-fn package_manager_owns(dir: &Path) -> bool {
-    let lower = dir.to_string_lossy().to_ascii_lowercase();
-    [
-        "\\scoop\\",
-        "\\chocolatey\\",
-        "\\winget\\",
-        "\\program files",
-        "\\target\\",
-    ]
-    .iter()
-    .any(|marker| lower.contains(marker))
+    system::paths::portable_dir(exe)
 }
 
 /// Where a replaced Windows binary is parked: `orx.exe.<id>.old` beside it. The

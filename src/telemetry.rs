@@ -34,7 +34,6 @@ mod tests {
         if !system::paths::in_test_child(TELEMETRY_ENV) {
             return;
         }
-        install_hooks(&crate::wiring::Orx);
         assert_eq!(build_channel(), "production");
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let host = format!("http://{}", listener.local_addr().unwrap());
@@ -93,7 +92,6 @@ mod tests {
     #[tokio::test]
     #[ignore = "release workflow production contract gate"]
     async fn production_contract_is_accepted() {
-        install_hooks(&crate::wiring::Orx);
         assert_eq!(build_channel(), "production");
         harness::assert_production_contract().await;
         let payloads = [

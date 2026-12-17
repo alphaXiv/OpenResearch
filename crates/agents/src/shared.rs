@@ -14,6 +14,7 @@ pub use cards::{
 pub use env::{prepare_env, xdg_config_home};
 pub(crate) use one_shot::one_shot_request_error;
 pub use one_shot::{one_line, one_shot_exit_error};
+pub(crate) use playbook::skills_changed;
 pub use playbook::{CLAUDE_SKILL, CODEX_PROMPT, PLAYBOOK_REL};
 pub(crate) use turn::within_budget;
 pub use turn::{

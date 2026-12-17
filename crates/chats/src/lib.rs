@@ -434,6 +434,7 @@ pub struct Deps {
     pub session_teardown: SessionTeardown,
     pub harnesses: Arc<std::sync::Mutex<Option<Value>>>,
     pub reachable: bool,
+    pub readonly_orx: agents::contract::ReadonlyCommand,
 }
 
 type Reporter = (tokio::sync::watch::Sender<()>, tokio::task::JoinHandle<()>);
@@ -965,6 +966,7 @@ impl Chats {
                     env: env.clone(),
                     ensure_offered: deps.ensure_offered,
                     lease_gate: deps.lease_gate.clone(),
+                    readonly_orx: deps.readonly_orx,
                 },
                 chat.clone(),
             ),
@@ -1832,7 +1834,7 @@ impl Chats {
                 );
                 account::telemetry::capture(account::telemetry::Event::ChatRecoveryAction {
                     retry: account::telemetry::Retry {
-                        harness: &session.harness,
+                        harness: agents::telemetry_id(&session.harness).unwrap_or(&session.harness),
                         owner: "orx",
                         reason: "terminal_turn",
                         attempt: turn.attempt_count,
@@ -1968,7 +1970,7 @@ impl Chats {
                 }
                 account::telemetry::capture(account::telemetry::Event::ChatRecoveryAction {
                     retry: account::telemetry::Retry {
-                        harness: &session.harness,
+                        harness: agents::telemetry_id(&session.harness).unwrap_or(&session.harness),
                         owner: "orx",
                         reason: "terminal_turn",
                         attempt: turn.attempt_count,
@@ -2763,7 +2765,7 @@ impl Chats {
             }
             if starts_session {
                 account::telemetry::capture(account::telemetry::Event::ChatSessionStarted {
-                    harness: &session.harness,
+                    harness: agents::telemetry_id(&session.harness).unwrap_or(&session.harness),
                 });
             }
             if let Some(user_msg) = user_msg.as_ref() {

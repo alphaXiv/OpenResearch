@@ -694,7 +694,7 @@ fn run_attribution(
         },
     };
     serde_json::json!({
-        "harness": harness,
+        "harness": harness.as_deref().map(|harness| agents::telemetry_id(harness).unwrap_or(harness)),
         "model": model,
         "provider": provider,
         "attribution": attribution,

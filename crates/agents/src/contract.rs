@@ -533,6 +533,8 @@ pub trait SessionHost: Send + Sync {
     fn notify(&self, note: SessionNote<'_>);
     fn prepare_command(&self, command: &mut tokio::process::Command) -> Result<()>;
     async fn playbook(&self, skills_dir: Option<&'static str>) -> Result<(PathBuf, PathBuf)>;
+    fn skills_fingerprint(&self, harness: &str) -> Option<u64>;
+    fn command_is_readonly(&self, command: &str) -> bool;
     fn provisions(&self) -> Provisions;
     fn delegated(&self) -> bool;
     fn idle_usage(&self, events: &[UsageEvent]) -> Result<()>;

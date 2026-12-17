@@ -13,22 +13,6 @@ pub const ANALYTICS_PATH: &str = "/analytics/v1/cli-events";
 
 const BUILD_CHANNEL: &str = env!("ORX_BUILD_CHANNEL");
 
-pub trait Hooks: Send + Sync {
-    fn harness_wire_id(&self, id: &str) -> Option<&'static str>;
-    fn app_bundle_install(&self) -> bool;
-    fn portable_install_dir(&self) -> Option<PathBuf>;
-}
-
-static HOOKS: OnceLock<&'static dyn Hooks> = OnceLock::new();
-
-pub fn install_hooks(hooks: &'static dyn Hooks) {
-    HOOKS.get_or_init(|| hooks);
-}
-
-fn harness_wire_id(id: &str) -> Option<&'static str> {
-    HOOKS.get().and_then(|hooks| hooks.harness_wire_id(id))
-}
-
 pub fn build_channel() -> &'static str {
     BUILD_CHANNEL
 }
@@ -226,15 +210,15 @@ fn spotlight_download_pages() -> Option<String> {
 
 #[cfg(target_os = "macos")]
 fn installer_click_id() -> Option<String> {
-    if !HOOKS.get()?.app_bundle_install() {
-        return None;
-    }
+    let exe = system::paths::canonicalize(std::env::current_exe().ok()?).ok()?;
+    system::paths::app_bundle_root(&exe)?;
     latest_click_id(&spotlight_download_pages()?).map(|id| id.to_string())
 }
 
 #[cfg(windows)]
 fn installer_click_id() -> Option<String> {
-    let dir = HOOKS.get()?.portable_install_dir()?;
+    let exe = system::paths::canonicalize(std::env::current_exe().ok()?).ok()?;
+    let dir = system::paths::portable_dir(&exe)?;
     if !dir.join("OpenResearch.exe").is_file() {
         return None;
     }
@@ -356,11 +340,8 @@ fn build_payload_with_id(
     event: &str,
     install_id: &str,
     event_id: uuid::Uuid,
-    mut properties: serde_json::Value,
+    properties: serde_json::Value,
 ) -> serde_json::Value {
-    if let Some(id) = properties["harness"].as_str().and_then(harness_wire_id) {
-        properties["harness"] = json!(id);
-    }
     let mut payload = json!({
         "schemaVersion": 1,
         "installId": install_id,
@@ -1253,8 +1234,7 @@ pub fn swarm_roster<'a>(
     harnesses: impl IntoIterator<Item = &'a str>,
     compute_backend: Option<&str>,
 ) -> serde_json::Value {
-    let harnesses: std::collections::BTreeSet<&str> =
-        harnesses.into_iter().filter_map(harness_wire_id).collect();
+    let harnesses: std::collections::BTreeSet<&str> = harnesses.into_iter().collect();
     let mut properties = json!({ "members": members, "harnesses": harnesses });
     if let Some(backend) = compute_backend {
         let kind = backend.strip_suffix("_job").unwrap_or(backend);

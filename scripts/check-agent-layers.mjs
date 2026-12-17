@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 
 const TIERS = {
   contract: ['contract', 'options', 'transcript'],
-  shared: ['shared', 'models', 'accounts', 'hooks', 'lifecycle', 'native_store', 'plan_gate', 'title'],
+  shared: ['shared', 'models', 'accounts', 'lifecycle', 'native_store', 'plan_gate', 'title'],
   registry: ['catalog', 'commands', 'isolated_sessions', 'setup', 'managed', 'models/prices', 'models/routes', 'native_chats', 'one_shots', 'profiles', 'registry', 'subagents', 'usage'],
 }
 const ORDER = ['contract', 'shared', 'harness', 'registry', 'lib']

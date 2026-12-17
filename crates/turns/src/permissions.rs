@@ -29,14 +29,16 @@ pub(crate) struct PendingPermission {
 /// so allow. File edits DENY: with a permission tool configured the CLI
 /// *delegates* plan mode's edit block to it (verified: an allow here creates
 /// files mid-plan), so this branch IS the plan-mode safety, not dead defense.
-fn plan_auto_policy(tool_name: &str, tool_input: &Value) -> Option<PermissionDecision> {
+fn plan_auto_policy(
+    tool_name: &str,
+    tool_input: &Value,
+    readonly_orx: agents::contract::ReadonlyCommand,
+) -> Option<PermissionDecision> {
     if tool_name == "Bash" {
         let readonly = tool_input
             .get("command")
             .and_then(Value::as_str)
-            .is_some_and(|command| {
-                agents::command_is_readonly(command, agents::hooks::readonly_orx)
-            });
+            .is_some_and(|command| agents::command_is_readonly(command, readonly_orx));
         if readonly {
             return Some(PermissionDecision::Allow {
                 updated_input: Some(tool_input.clone()),
@@ -157,6 +159,10 @@ impl Turns {
         token
     }
 
+    pub fn command_is_readonly(&self, command: &str) -> bool {
+        agents::command_is_readonly(command, self.readonly_orx)
+    }
+
     pub fn restore_gate_token(&self, session_id: &str, token: &str, plan_mode: bool, bypass: bool) {
         self.gate_tokens.lock().unwrap().insert(
             session_id.to_string(),
@@ -203,7 +209,7 @@ impl Turns {
         }
 
         if plan_mode {
-            if let Some(decision) = plan_auto_policy(tool_name, &tool_input) {
+            if let Some(decision) = plan_auto_policy(tool_name, &tool_input, self.readonly_orx) {
                 return Ok(decision);
             }
         }

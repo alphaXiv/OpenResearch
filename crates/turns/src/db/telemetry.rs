@@ -656,7 +656,8 @@ impl TurnsDb<'_> {
                 usage.validate()?;
                 let mut properties = serde_json::to_value(&usage)?;
                 properties["reportId"] = serde_json::json!(report_id);
-                properties["harness"] = serde_json::json!(harness);
+                properties["harness"] =
+                    serde_json::json!(agents::telemetry_id(&harness).unwrap_or(&harness));
                 properties["chatRef"] = serde_json::json!(chat_ref);
                 let (attribution, reason) = chat_attribution(
                     &harness,

@@ -10,6 +10,13 @@ use crate::{acp, antigravity, claude, codex, contract, cursor, opencode};
 pub const BUILTIN_HARNESSES: [&str; 5] =
     ["claude-code", "codex", "opencode", "cursor", "antigravity"];
 
+pub fn telemetry_id(id: &str) -> Option<&'static str> {
+    if id.starts_with("acp:") {
+        return Some(acp::telemetry_id(id).unwrap_or("acp:custom"));
+    }
+    BUILTIN_HARNESSES.into_iter().find(|known| *known == id)
+}
+
 pub fn known_origin(origin: &str) -> bool {
     ["claude-code", "codex", "opencode", "cursor", "unknown"].contains(&origin)
 }

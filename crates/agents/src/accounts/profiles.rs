@@ -352,7 +352,7 @@ pub fn forget(key: &str) -> Result<()> {
             save_labels(&labels)?;
         }
     }
-    crate::hooks::hooks().agent_forgotten(key)
+    store::Store::open()?.unhide_agent(key)
 }
 
 #[derive(Debug)]
