@@ -6,7 +6,6 @@ use std::sync::LazyLock;
 use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 
-use crate::db::AppDb;
 use chats::db::ChatsDb;
 use projects::db::ProjectsDb;
 use runs::db::RunsDb;
@@ -863,9 +862,11 @@ fn import_staged(
         if !artifacts_existed {
             let _ = std::fs::remove_dir_all(&artifacts);
         }
-        if let Err(cleanup) =
-            AppDb(store).delete_local_project_with(leases, &project.id, None::<fn() -> Result<()>>)
-        {
+        if let Err(cleanup) = chats::db::ChatsDb(store).delete_local_project_with(
+            leases,
+            &project.id,
+            None::<fn() -> Result<()>>,
+        ) {
             return Err(anyhow!(
                 "{} {} was added but is incomplete, and removing it failed ({cleanup}): delete it from OpenResearch.",
                 error.to_string().trim_end_matches('.').to_string() + ".",

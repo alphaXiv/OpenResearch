@@ -12,7 +12,6 @@ use turns::db::StoredChatMessage;
 use agents::transcript::{WirePart, WireToolState};
 use store::{LocalExperiment, LocalProject};
 
-use crate::db::AppDb;
 use projects::db::ProjectsDb;
 use projects::demo::{
     BRANCH, FIGURE_SESSION_ID, LITERATURE_SESSION_ID, OWNER, PROJECT_SLUG, REPO, SESSION_ID,
@@ -675,7 +674,7 @@ fn seed_at(
         .join(PROJECT_ID)
         .join(LITERATURE_SESSION_ID);
     projects::git::Repo::open(repo).ensure_worktree_at(&literature_worktree, &commit_sha)?;
-    let newly_created = AppDb(store).create_demo_snapshot(
+    let newly_created = chats::db::ChatsDb(store).create_demo_snapshot(
         &project,
         &[experiment, lr_probe, vocab_probe],
         &run,

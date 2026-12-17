@@ -1,11 +1,11 @@
-use super::AppDb;
+use super::ChatsDb;
 use diesel::prelude::*;
 use store::{schema, StoredChatSession, StoredRun};
 use store::{LocalExperiment, LocalProject};
 use system::error::Result;
 use turns::db::StoredChatMessage;
 
-impl AppDb<'_> {
+impl ChatsDb<'_> {
     pub fn create_demo_snapshot(
         self,
         project: &LocalProject,
@@ -15,21 +15,16 @@ impl AppDb<'_> {
         messages: &[StoredChatMessage],
     ) -> Result<bool> {
         let tx = self.begin_immediate()?;
-        let inserted = diesel::insert_or_ignore_into(schema::local_projects::table)
-            .values(project)
-            .execute(&mut *self.conn())?;
-        if inserted == 0 {
+        if !projects::db::ProjectsDb(self.0).create_local_project_if_absent(project)? {
             tx.commit()?;
             return Ok(false);
         }
         for experiment in experiments {
-            diesel::insert_into(schema::local_experiments::table)
-                .values(experiment)
-                .execute(&mut *self.conn())?;
+            runs::db::RunsDb(self.0).insert_local_experiment(experiment)?;
         }
         runs::db::RunsDb(self.0).insert_run(run)?;
         for session in sessions {
-            chats::db::ChatsDb(self.0).create_chat_session(session)?;
+            self.create_chat_session(session)?;
         }
         for message in messages {
             turns::db::TurnsDb(self.0).insert_chat_message(message)?;
@@ -57,7 +52,7 @@ impl AppDb<'_> {
     ) -> Result<()> {
         let _native_deletion = native_purge
             .is_some()
-            .then(|| chats::db::ChatsDb(self.0).lock_native_deletion())
+            .then(|| self.lock_native_deletion())
             .transpose()?;
         runs::db::RunsDb(self.0).cleanup_deleted_run_artifacts(
             &runs::db::RunsDb(self.0).list_runs_by_project(id)?,
@@ -68,7 +63,7 @@ impl AppDb<'_> {
         }
         // A deferred read-to-write upgrade can skip SQLite's busy timeout.
         let tx = self.begin_immediate()?;
-        let attachments = chats::db::ChatsDb(self.0)
+        let attachments = self
             .chat_attachment_names_where(
                 "session_id IN (SELECT id FROM chat_sessions WHERE project_id = ?1)",
                 Some(id),
@@ -79,13 +74,11 @@ impl AppDb<'_> {
         )
         .returning(schema::chat_sessions::id)
         .get_results(&mut *self.conn())?;
-        runs::db::RunsDb(self.0).queue_remote_cleanups("project_id", id, true)?;
-        diesel::delete(schema::runs::table.filter(schema::runs::project_id.eq(id)))
-            .execute(&mut *self.conn())?;
-        diesel::delete(schema::local_projects::table.find(id)).execute(&mut *self.conn())?;
+        runs::db::RunsDb(self.0).delete_project_runs(id)?;
+        projects::db::ProjectsDb(self.0).delete_local_project(id)?;
         tx.commit()?;
         leases.at(self.data_dir()).drop_chat_turn_leases(&chats)?;
-        chats::db::ChatsDb(self.0).remove_unreferenced_chat_attachments(leases, attachments);
+        self.remove_unreferenced_chat_attachments(leases, attachments);
         Ok(())
     }
 }
