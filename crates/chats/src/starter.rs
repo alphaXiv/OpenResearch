@@ -253,9 +253,7 @@ pub async fn resolve_agent(selection: Option<StarterAgent>) -> Option<StarterAge
         .ok()
         .flatten();
     if let Some(mut agent) = agent {
-        if agents::agent(&agent.harness).is_none() {
-            return None;
-        }
+        agents::agent(&agent.harness)?;
         if agent.model.as_deref().is_some_and(agents::concrete_model) {
             return Some(agent);
         }

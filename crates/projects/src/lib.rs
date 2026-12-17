@@ -700,7 +700,7 @@ fn split(
 
         unmark(&target, &id);
         if has_worktree {
-            relocate_agent_sessions(&worktree, &moved);
+            agents::native_chats::relocate_sessions(&worktree, &moved);
             if let Err(error) = system::git::run(
                 Some(Path::new(&project.repo_path)),
                 &["worktree", "remove", "--force", &worktree.to_string_lossy()],
@@ -782,7 +782,7 @@ fn recover_move(store: &Store, project_id: &str, state: MoveInFlight) -> Result<
             old_link,
         } => {
             if store.get_local_project(project_id)?.is_some() {
-                relocate_agent_sessions(&worktree, &moved);
+                agents::native_chats::relocate_sessions(&worktree, &moved);
                 system::git::run(Some(&source_repo), &["worktree", "prune"])?;
                 unmark(&target, project_id);
                 return Ok(());
@@ -830,29 +830,6 @@ fn recover_move(store: &Store, project_id: &str, state: MoveInFlight) -> Result<
         request.scratch,
     )?;
     Ok(())
-}
-
-fn relocate_agent_sessions(from: &Path, to: &Path) {
-    use agents::native_store::NativeStore;
-    use agents::opencode::{opencode_db, opencode_relocation};
-    for database in [
-        opencode_db(NativeStore::Isolated),
-        opencode_db(NativeStore::Legacy),
-    ] {
-        let relocated = opencode_relocation(&database, |path| {
-            path.strip_prefix(from)
-                .map(|rest| to.join(rest))
-                .unwrap_or_else(|_| path.to_path_buf())
-        })
-        .and_then(|changes| changes.map_or(Ok(()), agents::opencode::OpenCodeRelocation::apply));
-        if let Err(error) = relocated {
-            eprintln!(
-                "orx: {} still names {} for this chat: {error}",
-                database.display(),
-                from.display()
-            );
-        }
-    }
 }
 
 fn only_git_link(dir: &Path) -> Result<bool> {

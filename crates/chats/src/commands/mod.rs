@@ -1743,7 +1743,10 @@ impl Command for ChatSubagent {
                 agents::transcript::find_part_mut(&mut message.parts, &query.part_id)
             })
             .ok_or_else(|| not_found("subagent"))?;
-        Ok(turns::transcript::subagent_snapshot(&session, spawn)?)
+        Ok(agents::subagents::snapshot(
+            session.native_session_id.as_deref(),
+            spawn,
+        )?)
     }
 }
 

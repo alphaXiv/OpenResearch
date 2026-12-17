@@ -856,7 +856,7 @@ fn expand_slash_skills(
 
 impl ChatHost {
     pub fn start(deps: Deps) -> Arc<Self> {
-        agents::opencode::provide_chat_sessions(|| turns::native_sessions("opencode"));
+        agents::native_chats::provide_chat_sessions(turns::native_sessions);
         let mut restored_queue: HashMap<String, VecDeque<QueuedMessage>> = HashMap::new();
         if let Ok(rows) = Store::open().and_then(|store| store.list_queued_chat_messages()) {
             for row in rows {
@@ -3087,8 +3087,11 @@ impl ChatHost {
     }
 
     pub fn purge_native_history_blocking(store: &Store, session_ids: &[String]) -> Result<()> {
-        let (ids, retained) = store.native_sessions_for_deletion(session_ids, &["opencode"])?;
-        agents::opencode::delete_opencode_sessions(&ids, &retained)?;
+        let (ids, retained) = store.native_sessions_for_deletion(
+            session_ids,
+            agents::native_chats::SHARED_DATABASE_HARNESSES,
+        )?;
+        agents::native_chats::delete_shared_sessions(&ids, &retained)?;
         let harnesses = agents::builtin_agents().map(|agent| agent.spec().id.as_ref());
         let (ids, _) = store.native_sessions_for_deletion(session_ids, &harnesses)?;
         agents::delete_isolated_sessions(&ids, &store.native_ids_outside(session_ids)?)

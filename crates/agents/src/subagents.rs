@@ -3,11 +3,10 @@ use std::io::{BufRead, BufReader};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::Value;
 
-use agents::transcript::{WirePart, WireToolState};
-use store::StoredChatSession;
+use crate::transcript::{WirePart, WireToolState};
 use system::error::Result;
 
-pub fn snapshot(session: &StoredChatSession, spawn: &WirePart) -> Result<Option<WirePart>> {
+pub fn snapshot(native_session_id: Option<&str>, spawn: &WirePart) -> Result<Option<WirePart>> {
     if let Some(id) = spawn
         .state
         .as_ref()
@@ -15,15 +14,15 @@ pub fn snapshot(session: &StoredChatSession, spawn: &WirePart) -> Result<Option<
         .and_then(|input| input.pointer("/nativeTranscript/antigravityConversationId"))
         .and_then(Value::as_str)
     {
-        return antigravity(spawn, id, session.native_session_id.as_deref()).map(Some);
+        return antigravity(spawn, id, native_session_id).map(Some);
     }
     let Some(child) = opencode_child(spawn) else {
         return Ok(None);
     };
-    let Some(parent) = session.native_session_id.as_deref() else {
+    let Some(parent) = native_session_id else {
         return Ok(None);
     };
-    let Some(location) = agents::opencode::opencode_session(&child)? else {
+    let Some(location) = crate::opencode::opencode_session(&child)? else {
         return Ok(Some(with_children(spawn, Vec::new(), true)));
     };
     let db = Connection::open_with_flags(location.path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
@@ -109,7 +108,7 @@ pub fn snapshot(session: &StoredChatSession, spawn: &WirePart) -> Result<Option<
             let (id, data) = row?;
             let mut value: Value = serde_json::from_str(&data)?;
             value["id"] = Value::String(format!("{}:{id}", spawn.id));
-            if let Some(part) = agents::opencode::to_wire_part(&value) {
+            if let Some(part) = crate::opencode::to_wire_part(&value) {
                 children.push(part);
             }
         }
@@ -211,7 +210,7 @@ fn apply_antigravity_record(
                     Some(serde_json::json!({"message": args["Message"]})),
                 )
             } else {
-                agents::antigravity::normalize_tool(name, Some(&args))
+                crate::antigravity::normalize_tool(name, Some(&args))
             };
             let mut part = WirePart::tool(
                 format!("{}:{index}:{offset}", spawn.id),
@@ -236,7 +235,7 @@ fn apply_antigravity_record(
             .into();
             state.output = record["content"]
                 .as_str()
-                .map(agents::antigravity::without_hook_notice);
+                .map(crate::antigravity::without_hook_notice);
         }
     }
 }

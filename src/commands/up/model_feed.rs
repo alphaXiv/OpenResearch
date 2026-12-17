@@ -60,7 +60,7 @@ pub(super) static FEED: PublicFeed = PublicFeed {
 pub(super) fn spawn_refresh(state: super::AppState) {
     FEED.spawn_refresh::<ModelFeed, _, _>(move || {
         let state = state.clone();
-        async move { super::recheck_opencode(&state).await }
+        async move { state.harnesses.recheck_local_models().await }
     });
 }
 

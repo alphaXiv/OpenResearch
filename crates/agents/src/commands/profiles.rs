@@ -36,7 +36,7 @@ impl Command for CreateAgentProfile {
         .await
         .map_err(|e| anyhow!("Agent account creation failed: {e}"))?
         .map_err(bad_request)?;
-        cx.app.catalog_changed();
+        cx.catalog.changed();
         Ok(CreatedId { id })
     }
 }
@@ -118,7 +118,7 @@ impl Command for SetAgentProfileKey {
             .into());
         }
 
-        cx.app.refresh_harness("codex", false).await;
+        cx.catalog.refresh("codex", false).await;
         crate::usage::PLANS.accounts_changed();
         cx.app.usage_changed();
         Ok(OK)
@@ -155,9 +155,9 @@ impl Command for EditAgent {
             .map_err(|e| anyhow!("Agent update failed: {e}"))?
             .map_err(bad_request)?;
         if relabels {
-            state.app.recheck_opencode().await;
+            state.catalog.recheck_local_models().await;
         } else {
-            state.app.catalog_changed();
+            state.catalog.changed();
         }
         Ok(Empty {})
     }
@@ -213,7 +213,7 @@ impl Command for DeleteAgentProfile {
             .await
             .map_err(|e| anyhow!("Agent account removal failed: {e}"))?
             .map_err(bad_request)?;
-        cx.app.catalog_changed();
+        cx.catalog.changed();
         crate::usage::PLANS.accounts_changed();
         cx.app.usage_changed();
         Ok(OK)

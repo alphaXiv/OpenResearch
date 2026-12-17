@@ -529,10 +529,6 @@ impl CodexClient {
         self.native_store
     }
 
-    pub fn session_id(&self) -> &str {
-        &self.session_id
-    }
-
     pub fn turn_models(&self) -> &std::sync::Mutex<HashMap<(String, String), String>> {
         &self.turn_models
     }

@@ -167,8 +167,8 @@ impl projects::routes::App for AppState {
 impl From<Cx> for agents::commands::Cx {
     fn from(cx: Cx) -> Self {
         Self {
-            agent: cx.state.agent.clone(),
-            opencode_signins: cx.state.opencode_signins.clone(),
+            catalog: cx.state.harnesses.clone(),
+            sign_ins: cx.state.sign_ins.clone(),
             app: std::sync::Arc::new(cx.state),
         }
     }
@@ -178,24 +178,6 @@ impl From<Cx> for agents::commands::Cx {
 impl agents::commands::App for AppState {
     async fn catalog(&self, query: &agents::commands::HarnessQuery) -> serde_json::Value {
         super::harnesses_payload(self, query).await
-    }
-
-    async fn refresh_harness(&self, id: &str, reset: bool) {
-        super::refresh_harness(self, id, reset).await;
-    }
-
-    fn catalog_changed(&self) {
-        self.harnesses.republish();
-        self.events
-            .emit(crate::ui_event::UiEvent::HarnessCatalog {});
-    }
-
-    async fn recheck_opencode(&self) {
-        super::recheck_opencode(self).await
-    }
-
-    async fn prune_opencode_provider(&self, provider: &str, model: Option<&str>) {
-        super::prune_opencode_provider(self, provider, model).await
     }
 
     fn reject_if_moving(&self) -> Result<(), super::ApiError> {

@@ -10,7 +10,6 @@ mod restart;
 mod sink;
 mod slot;
 mod steer;
-mod subagent;
 mod targets;
 
 pub use crate::compaction::ResumeCompaction;
@@ -35,7 +34,6 @@ pub mod transcript {
         is_reseeded_compaction, COMPACTED_TOOL, COMPACT_SYSTEM_PROMPT,
         DIRECTOR_COMPACT_SYSTEM_PROMPT,
     };
-    pub use crate::subagent::snapshot as subagent_snapshot;
     pub use crate::targets::{
         cap_tool_text, cleanup_session_transcript_artifacts, record_chat_target,
     };

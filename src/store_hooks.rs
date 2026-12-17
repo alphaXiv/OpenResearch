@@ -15,7 +15,7 @@ impl store::Hooks for Orx {
     }
 
     fn acp_definitions(&self) -> Vec<AcpDefinition> {
-        agents::acp::registered_definitions()
+        agents::custom_agent_definitions()
     }
 
     fn run_processes_alive(&self, dir: &Path) -> Result<bool> {

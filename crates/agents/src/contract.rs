@@ -540,7 +540,7 @@ pub trait NativeState: Send + Sync {
     async fn reserve(&self) -> Result<Box<dyn Send>>;
 }
 
-pub trait HostEvents: Send + Sync {
+pub(crate) trait HostEvents: Send + Sync {
     fn auth_changed(&self, harness: &str, state: HarnessAuthState);
     fn catalog_changed(&self);
     fn catalog_filling(&self) -> bool;

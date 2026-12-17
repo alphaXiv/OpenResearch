@@ -2,7 +2,7 @@ use futures::StreamExt;
 
 use system::error::{anyhow, Result};
 
-use crate::contract::{Driver, FailureCause, Harness, HostEvents};
+use crate::contract::{Driver, FailureCause, Harness};
 use crate::contract::{HarnessAuthState, HarnessInfo};
 use crate::options::HarnessOptions;
 use crate::{acp, antigravity, claude, codex, contract, cursor, hooks, opencode};
@@ -116,8 +116,14 @@ pub fn launched(id: &str, launch: crate::acp::Definition) -> Option<Box<dyn Driv
         .then(|| Box::new(acp::Acp::new(launch, crate::managed::product)) as Box<dyn Driver>)
 }
 
-pub fn start(events: std::sync::Arc<dyn HostEvents>) {
-    claude::host().start(events);
+pub fn start_hosts(model_override: Option<String>) {
+    let host = opencode::host();
+    host.set_model_override(model_override);
+    host.start_reaper();
+}
+
+pub fn start(catalog: &std::sync::Arc<crate::catalog::Catalog>) {
+    claude::host().start(catalog.clone());
     codex::host().start_reaper();
 }
 
@@ -227,5 +233,13 @@ impl StarterAgent {
         let honours =
             agent(&self.harness).is_some_and(|agent| agent.spec().caps.one_shot_honours_model);
         honours.then_some(self.model.as_deref()).flatten()
+    }
+}
+
+pub fn skips_saved_env(harness: &str, key: &str) -> bool {
+    match harness {
+        "claude-code" => crate::claude::sign_in_vars().any(|var| var == key),
+        "codex" => matches!(key, "CODEX_API_KEY" | "OPENAI_BASE_URL"),
+        _ => false,
     }
 }

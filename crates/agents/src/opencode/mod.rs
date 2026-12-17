@@ -18,13 +18,12 @@ use crate::transcript::{PromptAnswer, WirePrompt};
 pub use account::providers::{delete_found_provider, FoundProviderGone};
 pub use account::{model_server, signin};
 pub use driver::to_wire_part;
-pub(crate) use process::sweep_opencode;
 pub use process::{
     delete_opencode_sessions, free_port, host, opencode_has_session, opencode_relocation,
     opencode_session, prepare_database, prepare_opencode, provide_chat_sessions, resolve_binary,
-    resolve_binary_at, user_binary, AgentHost, AgentStatus, OpenCodeRelocation, ResolvedBinary,
-    IN_USE,
+    resolve_binary_at, user_binary, AgentStatus, OpenCodeRelocation, ResolvedBinary, IN_USE,
 };
+pub(crate) use process::{sweep_opencode, DatabaseLease};
 use spec::SPEC;
 pub use spec::{local_models, opencode_db, COPY};
 use system::error::Result;

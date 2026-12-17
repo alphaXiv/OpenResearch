@@ -77,7 +77,7 @@ fn base_url(raw: &str) -> Option<String> {
 }
 
 pub fn is_local_only(url: &str) -> bool {
-    agents::opencode::local_models::is_loopback_url(url)
+    agents::local_models::is_loopback_url(url)
         || reqwest::Url::parse(url).is_ok_and(|url| {
             url.host_str()
                 .and_then(|host| {
@@ -847,7 +847,7 @@ async fn start_local() -> Result<(LocalChild, String), String> {
     use system::shell_env::find;
     let install = "Install uv, or run `pip install trackio`, to see local runs in Trackio.";
     let dir = local_dir().ok_or("No home directory for Trackio's local store")?;
-    let port = agents::opencode::free_port()
+    let port = agents::free_port()
         .map_err(|error| error.to_string())?
         .to_string();
     let mut cmd = if let Some(uvx) = find("uvx") {
