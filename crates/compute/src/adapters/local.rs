@@ -100,7 +100,7 @@ impl Local {
 
     pub fn cleanup(&self, run: &WatchedRun) -> Result<orx_host_proto::CleanupAck> {
         #[cfg(unix)]
-        return Ok(orx_host::wrapper::cleanup(self.dir(run)?)?);
+        return Ok(orx_host::RunDir::open(self.dir(run)?).clean_up()?);
         #[cfg(windows)]
         {
             localbox::windows::cancel(self.dir(run)?)?;
@@ -131,7 +131,7 @@ impl Local {
         let _ownership = system::file_lock::FileLock::new(ownership);
         let launch = dir.join("launch.json");
         #[cfg(unix)]
-        let existing = match orx_host::read_json::<orx_host_proto::LaunchIntent>(&launch) {
+        let existing = match orx_host::RunDir::open(&dir).launch_intent() {
             Ok(existing)
                 if existing.run == intent.run.id && existing.digest == intent.spec_digest =>
             {
@@ -232,8 +232,7 @@ impl Local {
                         String::from_utf8_lossy(&probe.stderr).trim()
                     );
                 }
-                orx_host::publish(
-                    &launch,
+                orx_host::RunDir::open(&dir).publish_intent(
                     &orx_host_proto::LaunchIntent {
                         run: intent.run.id.clone(),
                         digest: intent.spec_digest.clone(),
@@ -245,10 +244,10 @@ impl Local {
                 )?;
             }
             if !dir.join("run.sh").try_exists()? {
-                orx_host::publish_bytes(&dir.join("run.sh"), payload.as_bytes())?;
+                orx_host::RunDir::open(&dir).publish_run_sh(payload.as_bytes())?;
             }
             if cancelled() {
-                orx_host::wrapper::cancel(&dir)?;
+                orx_host::RunDir::open(&dir).cancel()?;
                 return Ok(self.handle(intent, &dir));
             }
             let diagnostics = OpenOptions::new()
@@ -272,7 +271,7 @@ impl Local {
             let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
             while !dir.join("started").try_exists()? && !dir.join("exit.json").try_exists()? {
                 if cancelled() {
-                    orx_host::wrapper::cancel(&dir)?;
+                    orx_host::RunDir::open(&dir).cancel()?;
                     return Ok(self.handle(intent, &dir));
                 }
                 if tokio::time::Instant::now() >= deadline {
@@ -376,7 +375,7 @@ impl Backend for Local {
             }
         };
         #[cfg(unix)]
-        return match orx_host::read_json::<orx_host_proto::LaunchIntent>(&dir.join("launch.json")) {
+        return match orx_host::RunDir::open(&dir).launch_intent() {
             Ok(accepted)
                 if accepted.run != intent.run.id || accepted.digest != intent.spec_digest =>
             {
@@ -440,20 +439,21 @@ impl Backend for Local {
                         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
                         Err(error) => Err(error),
                     };
-                    let mut state = orx_host::wrapper::state(dir)?;
+                    let host = orx_host::RunDir::open(dir);
+                    let mut state = host.state()?;
                     if matches!(state, orx_host_proto::RunState::Starting { .. })
                         && dir.join("cancel.req").try_exists()?
                     {
-                        orx_host::wrapper::cancel(dir)?;
-                        state = orx_host::wrapper::state(dir)?;
+                        host.cancel()?;
+                        state = host.state()?;
                     }
                     Ok(orx_host_proto::Summary {
                         signals: None,
-                        started_at: orx_host::wrapper::started_at(dir),
+                        started_at: host.started_at(),
                         state,
                         log_len: Some(len("log")?),
                         notify_len: len("notify")?,
-                        cleanup: orx_host::wrapper::cleanup_result(dir)?,
+                        cleanup: host.cleanup_result()?,
                     })
                 })();
                 match summary {
@@ -521,7 +521,7 @@ impl Backend for Local {
             }
         };
         #[cfg(unix)]
-        match orx_host::wrapper::cancel(&dir) {
+        match orx_host::RunDir::open(&dir).cancel() {
             Ok(_) => CancelOutcome::Pending,
             Err(error) => CancelOutcome::Undelivered {
                 detail: format!("Local cancel: {error}"),
@@ -578,7 +578,7 @@ impl Backend for Local {
         let run_id = run.id.clone();
         let scanned = tokio::task::spawn_blocking(move || -> Result<_> {
             #[cfg(unix)]
-            let started_at = orx_host::wrapper::started_at(&dir);
+            let started_at = orx_host::RunDir::open(&dir).started_at();
             #[cfg(windows)]
             let started_at = None;
             Ok(signals::scan(
