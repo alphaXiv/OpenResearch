@@ -283,17 +283,7 @@ pub async fn process_run_notices(
     if gate.moving() {
         return Ok(held);
     }
-    runs::Runs::expire_run_notice_batches(&store, now_ms())?;
-    runs::Runs::retire_unadmitted_flag_wakes(&store, now_ms())?;
-    for run in runs::Runs::retire_unconfirmed_flag_wakes(&store, None, now_ms())? {
-        chat.runs.flag_changed(run);
-    }
-    if let Err(error) =
-        runs::flags::follow_up_flags(&store, now_ms(), |run| chat.runs.flag_changed(run))
-    {
-        eprintln!("orx up: run notices: following up flags: {error:#}");
-    }
-    for session_id in runs::Runs::pending_run_notice_sessions(&store)? {
+    for session_id in chat.runs.notice_chats(&store, now_ms())? {
         if gate.moving() {
             return Ok(held);
         }

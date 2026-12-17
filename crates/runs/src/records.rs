@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use crate::db::*;
 use crate::Runs;
 use serde::de::DeserializeOwned;
@@ -66,10 +64,6 @@ impl Runs {
         RunsDb(store).experiment_monitor_settings(experiment)
     }
 
-    pub fn expire_run_notice_batches(store: &Store, now: i64) -> Result<()> {
-        RunsDb(store).expire_run_notice_batches(now)
-    }
-
     pub fn get_local_experiment(store: &Store, id: &str) -> Result<Option<LocalExperiment>> {
         RunsDb(store).get_local_experiment(id)
     }
@@ -134,10 +128,6 @@ impl Runs {
         RunsDb(store).mark_run_notice_batch_delivered(chat_session_id, client_turn_id, delivered_at)
     }
 
-    pub fn pending_run_notice_sessions(store: &Store) -> Result<Vec<String>> {
-        RunsDb(store).pending_run_notice_sessions()
-    }
-
     pub fn pending_work(
         store: &Store,
         working: &[String],
@@ -164,18 +154,6 @@ impl Runs {
         revision: &str,
     ) -> Result<()> {
         RunsDb(store).record_watch_auth_refusal(harness, profile, revision)
-    }
-
-    pub fn retire_unadmitted_flag_wakes(store: &Store, now: i64) -> Result<()> {
-        RunsDb(store).retire_unadmitted_flag_wakes(now)
-    }
-
-    pub fn retire_unconfirmed_flag_wakes(
-        store: &Store,
-        chat: Option<&str>,
-        now: i64,
-    ) -> Result<BTreeSet<String>> {
-        RunsDb(store).retire_unconfirmed_flag_wakes(chat, now)
     }
 
     pub fn run_followers(store: &Store, run_id: &str) -> Result<Vec<String>> {
@@ -217,7 +195,27 @@ impl Runs {
         RunsDb(store).reattach_flag_wakes(chat, previous, recovery)
     }
 
-    pub fn flag_wake_runs_for_turn(store: &Store, turn_id: &str) -> Result<Vec<String>> {
-        RunsDb(store).flag_wake_runs_for_turn(turn_id)
+    pub fn notice_chats(&self, store: &Store, now: i64) -> Result<Vec<String>> {
+        RunsDb(store).expire_run_notice_batches(now)?;
+        RunsDb(store).retire_unadmitted_flag_wakes(now)?;
+        for run in RunsDb(store).retire_unconfirmed_flag_wakes(None, now)? {
+            self.flag_changed(run);
+        }
+        if let Err(error) = crate::flags::follow_up_flags(store, now, |run| self.flag_changed(run))
+        {
+            eprintln!("orx up: run notices: following up flags: {error:#}");
+        }
+        RunsDb(store).pending_run_notice_sessions()
+    }
+
+    pub fn flag_wake_accepted(&self, turn_id: &str) {
+        match Store::open().and_then(|store| RunsDb(&store).flag_wake_runs_for_turn(turn_id)) {
+            Ok(runs) => runs
+                .into_iter()
+                .for_each(|run_id| self.flag_changed(run_id)),
+            Err(error) => {
+                eprintln!("orx up: could not refresh flags for turn {turn_id}: {error:#}")
+            }
+        }
     }
 }
