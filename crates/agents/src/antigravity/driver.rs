@@ -1,4 +1,4 @@
-use crate::contract::Report;
+use crate::contract::{Report, SteerFate, Write};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -148,7 +148,7 @@ pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult
     if result.is_err() {
         host().stop(&session_id).await;
         if !prompted && !keep::handing_off() {
-            ctx.sink.steers().release_all();
+            ctx.sink.steer(SteerFate::ReleasedAll);
         }
     }
     ctx.finish(result)
@@ -251,7 +251,7 @@ async fn turn(ctx: &mut Turn<'_>, log: &Path, logged: u64, prompted: &mut bool) 
         let _ = std::fs::remove_file(stop_error_path(&ctx.session_id));
     }
     let started = if resuming {
-        ctx.sink.started_at()
+        ctx.sink.view().started_at
     } else {
         system::now_ms()
     };
@@ -262,9 +262,12 @@ async fn turn(ctx: &mut Turn<'_>, log: &Path, logged: u64, prompted: &mut bool) 
         if let Some(usage) = turn_usage(result) {
             let model = model.get_or_insert_with(|| turn_model(ctx.events.as_ref(), started));
             let sample = if index == 0 {
-                format!("antigravity-acp-{}", ctx.sink.usage_attempt())
+                format!("antigravity-acp-{}", ctx.sink.view().usage_attempt)
             } else {
-                format!("antigravity-acp-{}-steer-{index}", ctx.sink.usage_attempt())
+                format!(
+                    "antigravity-acp-{}-steer-{index}",
+                    ctx.sink.view().usage_attempt
+                )
             };
             ctx.sink.report(Report::Sample(UsageSample {
                 id: sample,
@@ -289,13 +292,16 @@ async fn turn(ctx: &mut Turn<'_>, log: &Path, logged: u64, prompted: &mut bool) 
             Some(cause) => format!("Antigravity stopped with an error: {cause}"),
             None => format!("Antigravity stopped with an error; see {}", log.display()),
         };
-        ctx.sink.fail("antigravity_terminal", message);
+        ctx.sink.report(Report::Failed {
+            kind: "antigravity_terminal",
+            message,
+        });
         return Ok(());
     }
     if ctx.plan_mode {
-        let message_id = ctx.sink.message_id().to_string();
+        let message_id = ctx.sink.view().message_id.to_string();
         if let Some(card) = plan_card(ctx.sink.parts(), &message_id) {
-            ctx.sink.upsert(card);
+            ctx.sink.write(Write::Part(card));
         }
     }
     Ok(())
@@ -735,7 +741,7 @@ fn apply_text_edits(ctx: &mut Turn<'_>, edits: Vec<(String, String)>) {
         if kept.is_empty() {
             ctx.sink.parts().retain(|part| part.id != id);
         } else {
-            ctx.sink.upsert(WirePart::text(&id, kept));
+            ctx.sink.write(Write::Part(WirePart::text(&id, kept)));
         }
     }
 }
