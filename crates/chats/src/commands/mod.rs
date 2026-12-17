@@ -1034,7 +1034,7 @@ impl Command for SetChatReportModel {
                 .ok_or_else(|| not_found("chat session"))?;
             let routes = report_routes(&store, &catalog)?;
             runs::watch::check_pick(&chat, pick.as_deref(), &routes).map_err(bad_request)?;
-            RunsDb(&store).set_chat_watch_route(&chat.id, pick.as_deref())?;
+            ChatsDb(&store).set_chat_watch_route(&chat.id, pick.as_deref())?;
             runs::watch::remember_routes(&catalog);
             Ok(crate::report::picked_model(&state.chat, &store, &chat.id)?)
         })

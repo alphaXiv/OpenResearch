@@ -279,8 +279,7 @@ impl ProjectsDb<'_> {
         self,
         project_id: &str,
         state: &serde_json::Value,
-        session_id: &str,
-        requested_at: i64,
+        claim: &dyn Fn() -> Result<bool>,
     ) -> Result<bool> {
         use schema::project_moves;
         let tx = self.begin_immediate()?;
@@ -291,14 +290,7 @@ impl ProjectsDb<'_> {
                 "An earlier move of this project didn't finish. Restart OpenResearch to finish or undo it, then try again."
             ));
         }
-        let taken = diesel::sql_query(
-            "UPDATE chat_sessions SET project_move = NULL
-             WHERE id = ?1 AND project_move ->> '$.requestedAt' = ?2",
-        )
-        .bind::<Text, _>(session_id)
-        .bind::<BigInt, _>(requested_at)
-        .execute(&mut *self.conn())?;
-        if taken == 0 {
+        if !claim()? {
             return Ok(false);
         }
         diesel::insert_into(project_moves::table)
@@ -327,14 +319,11 @@ impl ProjectsDb<'_> {
     pub fn create_local_project_for_chats(
         self,
         p: &LocalProject,
-        session_ids: &[String],
+        adopt: &dyn Fn(&str) -> Result<()>,
     ) -> Result<()> {
-        use schema::chat_sessions;
         let tx = self.begin_immediate()?;
         self.create_local_project(p)?;
-        diesel::update(chat_sessions::table.filter(chat_sessions::id.eq_any(session_ids)))
-            .set(chat_sessions::project_id.eq(&p.id))
-            .execute(&mut *self.conn())?;
+        adopt(&p.id)?;
         tx.commit()
     }
 

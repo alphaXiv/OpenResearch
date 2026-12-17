@@ -665,6 +665,22 @@ impl ChatsDb<'_> {
         Ok(Some(taken))
     }
 
+    pub fn move_chats_to_project(self, session_ids: &[String], project_id: &str) -> Result<()> {
+        use schema::chat_sessions;
+        diesel::update(chat_sessions::table.filter(chat_sessions::id.eq_any(session_ids)))
+            .set(chat_sessions::project_id.eq(project_id))
+            .execute(&mut *self.conn())?;
+        Ok(())
+    }
+
+    pub fn set_chat_watch_route(self, chat: &str, route: Option<&str>) -> Result<()> {
+        use schema::chat_sessions;
+        diesel::update(chat_sessions::table.find(chat))
+            .set(chat_sessions::watch_model.eq(serde_json::json!({ "route": route })))
+            .execute(&mut *self.conn())?;
+        Ok(())
+    }
+
     pub fn record_chat_delegate(self, child: &str, parent: &str, may_delegate: bool) -> Result<()> {
         diesel::sql_query(
             "UPDATE chat_sessions SET delegate_parent_id = ?2, may_delegate = ?3, delegated_at = ?4

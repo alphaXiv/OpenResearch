@@ -9,7 +9,7 @@ const TABLES = {
   chat_report_versions: ['chats'],
   chat_reports: ['chats'],
   chat_runs: ['runs'],
-  chat_sessions: ['chats', 'projects', 'turns', 'runs'],
+  chat_sessions: ['chats', 'turns', 'runs'],
   chat_steer_receipts: ['turns'],
   chat_subscriptions: ['chats'],
   chat_turns: ['turns', 'chats'],

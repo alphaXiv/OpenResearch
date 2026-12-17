@@ -394,13 +394,6 @@ impl RunsDb<'_> {
         Ok(model.map(|model| model["route"].as_str().map(str::to_owned)))
     }
 
-    pub fn set_chat_watch_route(self, chat: &str, route: Option<&str>) -> Result<()> {
-        diesel::update(chat_sessions::table.find(chat))
-            .set(chat_sessions::watch_model.eq(serde_json::json!({ "route": route })))
-            .execute(&mut *self.conn())?;
-        Ok(())
-    }
-
     pub fn last_chat_watch_at(self, chat: &str) -> Result<Option<i64>> {
         Ok(watch_looks::table
             .filter(watch_looks::chat_session_id.eq(chat))

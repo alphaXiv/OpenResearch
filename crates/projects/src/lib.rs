@@ -405,15 +405,14 @@ enum MoveInFlight {
 
 pub const MOVE_CANCELLED: &str = "The move was cancelled.";
 
-fn begin_move(store: &Store, project_id: &str, state: &MoveInFlight) -> Result<()> {
-    let (MoveInFlight::Promote {
-        requester, request, ..
-    }
-    | MoveInFlight::Split {
-        requester, request, ..
-    }) = state;
+fn begin_move(
+    store: &Store,
+    project_id: &str,
+    state: &MoveInFlight,
+    claim: &dyn Fn() -> Result<bool>,
+) -> Result<()> {
     let json = serde_json::to_value(state)?;
-    if !ProjectsDb(store).begin_project_move(project_id, &json, requester, request.requested_at)? {
+    if !ProjectsDb(store).begin_project_move(project_id, &json, claim)? {
         return Err(system::error::anyhow!(MOVE_CANCELLED));
     }
     Ok(())
@@ -447,32 +446,32 @@ fn unmark(repo: &Path, project_id: &str) {
 pub struct Move<'a> {
     pub requester: &'a str,
     pub owner: &'a str,
-    pub sessions: &'a [String],
     pub request: &'a ChatProjectMove,
+    pub claim: &'a dyn Fn() -> Result<bool>,
+    pub adopt: &'a dyn Fn(&str) -> Result<()>,
 }
 
 pub fn relocate(store: &Store, project: &LocalProject, change: Move) -> Result<LocalProject> {
-    let Move {
-        requester,
-        owner,
-        sessions,
-        request,
-    } = change;
     if project.is_scratch() {
-        let worktree = git::existing_session_worktree_path(store, project, owner)?;
-        promote(store, project, requester, &worktree, request)
+        let worktree = git::existing_session_worktree_path(store, project, change.owner)?;
+        promote(store, project, &worktree, change)
     } else {
-        split(store, project, requester, owner, sessions, request)
+        split(store, project, change)
     }
 }
 
 fn promote(
     store: &Store,
     project: &LocalProject,
-    requester: &str,
     worktree: &Path,
-    request: &ChatProjectMove,
+    change: Move,
 ) -> Result<LocalProject> {
+    let Move {
+        requester,
+        request,
+        claim,
+        ..
+    } = change;
     let (name, target) = new_project_place(&request.name, &request.path)?;
     let repo = PathBuf::from(&project.repo_path);
     let branch = Repo::open(&repo).require_current_branch()?;
@@ -494,6 +493,7 @@ fn promote(
             target: target.clone(),
             tip: tip.clone(),
         },
+        claim,
     )?;
 
     let promoted = (|| -> Result<LocalProject> {
@@ -625,14 +625,14 @@ pub fn new_project_place(name: &str, path: &str) -> Result<(String, PathBuf)> {
     Ok((name.to_string(), target))
 }
 
-fn split(
-    store: &Store,
-    project: &LocalProject,
-    requester: &str,
-    owner: &str,
-    sessions: &[String],
-    request: &ChatProjectMove,
-) -> Result<LocalProject> {
+fn split(store: &Store, project: &LocalProject, change: Move) -> Result<LocalProject> {
+    let Move {
+        requester,
+        owner,
+        request,
+        claim,
+        adopt,
+    } = change;
     let (name, target) = new_project_place(&request.name, &request.path)?;
     let worktree = git::existing_session_worktree_path(store, project, owner)?;
     let has_worktree = worktree.join(".git").exists();
@@ -668,6 +668,7 @@ fn split(
             moved: moved.clone(),
             old_link: old_link.clone(),
         },
+        claim,
     )?;
     let created = (|| -> Result<LocalProject> {
         let staged = staged_copy(&target, &id);
@@ -731,7 +732,7 @@ fn split(
         };
         let done = relinked.and_then(|undo| {
             ProjectsDb(store)
-                .create_local_project_for_chats(&created, sessions)
+                .create_local_project_for_chats(&created, adopt)
                 .inspect_err(|_| {
                     if let Some(undo) = undo {
                         undo();
