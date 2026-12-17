@@ -339,6 +339,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
             }),
             harnesses: published_harnesses,
             reachable,
+            readonly_orx: crate::commands::plan_gate::readonly_orx,
         })
         .await?
     };

@@ -16,7 +16,7 @@ fn capture_invocation(skill: &str) {
     account::telemetry::capture(account::telemetry::Event::SkillInvoked {
         skill,
         source: "orx_skill",
-        harness: harness.as_deref(),
+        harness: harness.as_deref().map(agents::telemetry_harness),
     });
 }
 

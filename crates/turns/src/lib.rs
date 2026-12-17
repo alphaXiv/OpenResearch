@@ -20,7 +20,7 @@ pub use crate::interrupt::Stop;
 pub use crate::launch::{held_reply, interrupt_background};
 pub use crate::permissions::HeldPermission;
 pub use crate::restart::Adopt;
-pub use crate::sink::{native_sessions, record_native_invocation, record_unowned, session_harness};
+pub use crate::sink::{record_native_invocation, record_unowned, session_harness};
 pub use crate::slot::{
     Admission, DeletionLease, Launching, Occupied, Reservation, Reserve, SlotHolder, State,
     TurnStart,
@@ -66,6 +66,7 @@ pub struct TurnsConfig {
     pub env: Arc<AgentEnv>,
     pub ensure_offered: EnsureOffered,
     pub lease_gate: LeaseGate,
+    pub readonly_orx: agents::contract::ReadonlyCommand,
 }
 
 #[derive(Clone)]
@@ -107,6 +108,7 @@ pub struct Turns {
     forward: Box<dyn Fn(TurnEvent) + Send + Sync>,
     env: Arc<AgentEnv>,
     ensure_offered: EnsureOffered,
+    readonly_orx: agents::contract::ReadonlyCommand,
     events: broadcast::Sender<TurnEvent>,
     slots: Mutex<HashMap<String, TurnState>>,
     durable_turns: std::sync::Mutex<HashMap<String, String>>,
@@ -133,6 +135,7 @@ impl Turns {
             forward: cfg.events,
             env: cfg.env,
             ensure_offered: cfg.ensure_offered,
+            readonly_orx: cfg.readonly_orx,
             events,
             slots: Mutex::new(HashMap::new()),
             durable_turns: std::sync::Mutex::new(HashMap::new()),

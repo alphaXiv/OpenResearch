@@ -54,3 +54,7 @@ compute or account command reports `Not logged in`, ask the user to run
 Research goal:
 $ARGUMENTS
 "#;
+
+pub(crate) fn skills_changed(started: Option<u64>, current: Option<u64>) -> bool {
+    current.is_some() && current != started
+}

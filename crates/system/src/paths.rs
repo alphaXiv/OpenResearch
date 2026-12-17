@@ -330,3 +330,32 @@ pub fn digest_file(path: &Path) -> std::io::Result<(String, u64)> {
     }
     Ok((format!("{:x}", hasher.finalize()), size))
 }
+
+pub fn app_bundle_root(exe: &Path) -> Option<PathBuf> {
+    let macos = exe.parent()?;
+    if !macos.ends_with("Contents/MacOS") {
+        return None;
+    }
+    macos.parent()?.parent().map(Path::to_path_buf)
+}
+
+pub fn portable_dir(exe: &Path) -> Option<PathBuf> {
+    if exe.file_name().is_none_or(|name| name != "orx.exe") {
+        return None;
+    }
+    let dir = exe.parent()?;
+    (!package_manager_owns(dir)).then(|| dir.to_path_buf())
+}
+
+fn package_manager_owns(dir: &Path) -> bool {
+    let lower = dir.to_string_lossy().to_ascii_lowercase();
+    [
+        "\\scoop\\",
+        "\\chocolatey\\",
+        "\\winget\\",
+        "\\program files",
+        "\\target\\",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+}

@@ -173,6 +173,16 @@ impl SessionHost for ChatEvents {
         .map_err(|e| anyhow!("playbook task failed: {e}"))?
     }
 
+    fn skills_fingerprint(&self, harness: &str) -> Option<u64> {
+        projects::skills::fingerprint(harness)
+    }
+
+    fn command_is_readonly(&self, command: &str) -> bool {
+        self.host
+            .upgrade()
+            .is_some_and(|host| host.turns.command_is_readonly(command))
+    }
+
     fn provisions(&self) -> Provisions {
         Provisions {
             up_port: self.host.upgrade().and_then(|host| host.up_port()),

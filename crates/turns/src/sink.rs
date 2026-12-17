@@ -133,30 +133,13 @@ impl Turns {
     }
 }
 
-pub fn native_sessions(harness: &str) -> Result<Vec<String>> {
-    let store = Store::open()?;
-    let mut ids = Vec::new();
-    for (id, _) in store.list_chat_session_project_ids()? {
-        let Some(session) = store
-            .get_chat_session(&id)?
-            .filter(|session| session.harness == harness)
-        else {
-            continue;
-        };
-        ids.extend(session.native_session_id);
-        for message in Turns::messages(&store, &id)? {
-            ids.extend(message.base_native_session_id);
-            ids.extend(message.result_native_session_id);
-        }
-    }
-    Ok(ids)
-}
-
 pub fn session_harness(id: &str, session_id: &str) -> Option<Box<dyn Driver>> {
     if !id.starts_with("acp:") {
         return agents::agent(id);
     }
-    let state = Turns::ensure_acp_state(&Store::open().ok()?, session_id).ok()??;
+    let state = TurnsDb(&Store::open().ok()?)
+        .ensure_acp_session_state(session_id)
+        .ok()??;
     agents::launched(id, state.launch)
 }
 
@@ -166,20 +149,19 @@ pub(crate) fn reconcile_interrupted(
     reconcile: Reconcile,
 ) -> Option<WireMessage> {
     let store = Store::open().ok()?;
-    let stored = Turns::messages(&store, session_id)
+    let stored = TurnsDb(&store)
+        .list_chat_messages(session_id)
         .ok()?
         .into_iter()
         .find(|message| message.id == message_id)?;
     let mut message = stored_to_wire(&stored);
     reconcile(&mut message.parts);
-    Turns::upsert_message(
-        &store,
-        &StoredChatMessage {
+    TurnsDb(&store)
+        .upsert_chat_message(&StoredChatMessage {
             parts_json: serde_json::to_value(&message.parts).ok()?,
             ..stored
-        },
-    )
-    .ok()?;
+        })
+        .ok()?;
     Some(message)
 }
 

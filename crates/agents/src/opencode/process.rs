@@ -4,7 +4,6 @@ mod one_shot;
 mod runtime;
 mod server;
 
-pub use database::provide_chat_sessions;
 pub(crate) use database::DatabaseLease;
 pub(super) use database::{credential_integrations, sign_out_everywhere};
 pub(crate) use home::sweep_opencode;

@@ -113,4 +113,16 @@ impl Store {
             .select(StoredUiState::as_select())
             .first(&mut *self.conn())?)
     }
+
+    pub fn unhide_agent(&self, key: &str) -> Result<()> {
+        let mut hidden = self.ui_state()?.hidden_agents;
+        let before = hidden.len();
+        hidden.retain(|hidden| hidden != key);
+        if hidden.len() != before {
+            diesel::update(schema::ui_state::table.find(1))
+                .set(schema::ui_state::hidden_agents.eq(serde_json::to_value(hidden)?))
+                .execute(&mut *self.conn())?;
+        }
+        Ok(())
+    }
 }

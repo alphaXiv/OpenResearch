@@ -1558,7 +1558,7 @@ impl ClaudeHost {
             } else if !profile && !unverified && !live.matches_auth(&auth) {
                 self.inner.lock().await.remove(&session);
                 stop_client(live, "authentication-changed").await;
-            } else if crate::hooks::skills_changed(live.skills, spec.skills)
+            } else if crate::shared::skills_changed(live.skills, spec.skills)
                 && live.turn.lock().unwrap().idle(Instant::now())
             {
                 self.inner.lock().await.remove(&session);

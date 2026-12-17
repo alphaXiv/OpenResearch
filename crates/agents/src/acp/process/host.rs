@@ -38,10 +38,10 @@ impl Host {
     ) -> Result<Arc<Client>> {
         self.start_reaper();
         let id = definition.id.clone();
-        let skills =
-            tokio::task::spawn_blocking(move || crate::hooks::hooks().skills_fingerprint(&id))
-                .await
-                .map_err(|error| anyhow!("skill catalog task failed: {error}"))?;
+        let skills_host = events.clone();
+        let skills = tokio::task::spawn_blocking(move || skills_host.skills_fingerprint(&id))
+            .await
+            .map_err(|error| anyhow!("skill catalog task failed: {error}"))?;
         let slot = self
             .clients
             .lock()
@@ -53,7 +53,7 @@ impl Host {
         if let Some(client) = saved.as_ref().filter(|client| {
             client.closed.borrow().is_none()
                 && client.alphaxiv_signed_in == account::alphaxiv::signed_in()
-                && (!crate::hooks::skills_changed(client.skills, skills)
+                && (!crate::shared::skills_changed(client.skills, skills)
                     || client.running_a_command())
                 && client.launch == *definition
         }) {
