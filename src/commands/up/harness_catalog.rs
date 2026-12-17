@@ -25,7 +25,7 @@ struct DiskCache {
 }
 
 fn load_disk_cache() -> BTreeMap<Key, HarnessInfo> {
-    let path = system::data_dir::data_dir().join(CACHE_FILE);
+    let path = system::paths::data_dir().join(CACHE_FILE);
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return BTreeMap::new(),
@@ -292,7 +292,7 @@ impl CatalogState {
             self.dirty = true;
             return;
         }
-        let path = system::data_dir::data_dir().join(CACHE_FILE);
+        let path = system::paths::data_dir().join(CACHE_FILE);
         let entries: Vec<HarnessInfo> = self
             .entries
             .values()
@@ -318,7 +318,7 @@ impl CatalogState {
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            system::atomic_write_with_mode(&path, &bytes, Some(0o600))
+            system::paths::atomic_write_with_mode(&path, &bytes, Some(0o600))
         };
         match write() {
             Ok(()) => {

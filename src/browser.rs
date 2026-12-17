@@ -9,14 +9,16 @@ pub fn open_dashboard(
     mode: account::telemetry::UpLaunchMode,
 ) -> Option<tokio::task::JoinHandle<()>> {
     let Some(mut child) = launch(url, None) else {
-        account::telemetry::capture_browser_open_failed(mode);
+        account::telemetry::capture(account::telemetry::Event::BrowserOpenFailed(mode));
         return None;
     };
     Some(tokio::spawn(async move {
         for _ in 0..50 {
             match child.try_wait() {
                 Ok(Some(status)) if !status.success() => {
-                    return account::telemetry::capture_browser_open_failed(mode)
+                    return account::telemetry::capture(
+                        account::telemetry::Event::BrowserOpenFailed(mode),
+                    )
                 }
                 Ok(None) => tokio::time::sleep(std::time::Duration::from_millis(100)).await,
                 _ => return,

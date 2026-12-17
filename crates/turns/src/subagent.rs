@@ -150,7 +150,7 @@ fn opencode_child(spawn: &WirePart) -> Option<String> {
 
 fn antigravity(spawn: &WirePart, id: &str, parent: Option<&str>) -> Result<WirePart> {
     let id = uuid::Uuid::parse_str(id)?;
-    let path = system::config::home_dir()
+    let path = system::paths::home_dir()
         .unwrap_or_default()
         .join(".gemini/antigravity-cli/brain")
         .join(id.to_string())

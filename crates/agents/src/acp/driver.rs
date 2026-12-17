@@ -88,7 +88,7 @@ struct ActiveTurn {
 }
 impl Drop for ActiveTurn {
     fn drop(&mut self) {
-        if remote::keep::handing_off() {
+        if keep::handing_off() {
             return;
         }
         self.client.end_turn();
@@ -442,7 +442,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
 
     let mut approved_permissions = HashSet::new();
     let mut watchdog =
-        tokio::time::interval(system::config::paced(std::time::Duration::from_secs(5)));
+        tokio::time::interval(system::clock::paced(std::time::Duration::from_secs(5)));
     let mut deadline = tokio::time::Instant::now() + crate::shared::TURN_WATCHDOG;
     let mut results = Vec::new();
     let loop_result: Result<Vec<Value>> = async {
@@ -610,7 +610,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
     let results = match loop_result {
         Ok(results) => results,
         Err(error) => {
-            if !remote::keep::handing_off() {
+            if !keep::handing_off() {
                 settle_steers_on_error(ctx, client, &mut steers).await;
             }
             return Err(error);

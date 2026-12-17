@@ -53,12 +53,12 @@ pub struct Receipt {
 pub fn receipt_path() -> PathBuf {
     // Through `shell_env`, like `config::config_dir()`: in macOS app mode the
     // user's real XDG_CONFIG_HOME lives only in this process.
-    let base = system::config::env_path("XDG_CONFIG_HOME").unwrap_or_else(|| {
+    let base = system::paths::env_path("XDG_CONFIG_HOME").unwrap_or_else(|| {
         #[cfg(windows)]
-        if let Some(local) = system::config::env_path("LOCALAPPDATA") {
+        if let Some(local) = system::paths::env_path("LOCALAPPDATA") {
             return local;
         }
-        system::config::home_dir()
+        system::paths::home_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join(".config")
     });
@@ -319,9 +319,19 @@ pub fn current_channel() -> Result<&'static InstallChannel> {
     Ok(CHANNEL.get_or_init(|| channel))
 }
 
+fn auto_update_enabled() -> bool {
+    match system::settings::read() {
+        Ok(settings) => settings.auto_update(),
+        Err(error) => {
+            eprintln!("orx: not updating automatically: {error:#}");
+            false
+        }
+    }
+}
+
 pub fn auto_update_eligible() -> bool {
     !opted_out()
-        && crate::config::auto_update_enabled()
+        && auto_update_enabled()
         && current_channel()
             .map(InstallChannel::self_updates)
             .unwrap_or(false)
@@ -591,7 +601,7 @@ fn cache_path_for(release_channel: ReleaseChannel) -> PathBuf {
     } else {
         ""
     };
-    system::config::config_dir().join(format!("update-check-{channel}{suffix}.json"))
+    system::paths::config_dir().join(format!("update-check-{channel}{suffix}.json"))
 }
 
 fn now_unix() -> u64 {
@@ -602,7 +612,7 @@ fn now_unix() -> u64 {
 }
 
 fn legacy_cache_path() -> PathBuf {
-    system::config::config_dir().join("update-check.json")
+    system::paths::config_dir().join("update-check.json")
 }
 
 fn read_cache() -> Option<CheckCache> {
@@ -647,7 +657,7 @@ pub fn updater_lock_path() -> PathBuf {
     let channel = current_channel()
         .map(InstallChannel::as_str)
         .unwrap_or("unknown");
-    system::config::config_dir().join(format!("update-{channel}.lock"))
+    system::paths::config_dir().join(format!("update-{channel}.lock"))
 }
 
 static UPDATER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -809,7 +819,7 @@ fn mutate_cache_at(path: &Path, legacy: &Path, f: impl FnOnce(&mut CheckCache)) 
     if lock.lock().is_err() {
         return;
     }
-    let _lock = system::file_lock::FileLock::new(lock);
+    let _lock = system::lock::FileLock::new(lock);
     let mut cache = read_cache_from(path, legacy).unwrap_or_default();
     f(&mut cache);
     let Ok(body) = serde_json::to_string(&cache) else {
@@ -951,7 +961,7 @@ pub fn status() -> UpdateStatus {
         release_channel: account::updates::update_channel(),
         release_channels_available: desktop,
         self_updates: channel.map(InstallChannel::self_updates).unwrap_or(false),
-        auto_update: !opted_out() && crate::config::auto_update_enabled(),
+        auto_update: !opted_out() && auto_update_enabled(),
         env_disabled: opted_out(),
         current: if desktop {
             current_build_id().to_string()
@@ -1065,7 +1075,7 @@ fn open_lock(path: Option<PathBuf>) -> Option<std::fs::File> {
 }
 
 pub struct BackendLock {
-    _file: system::file_lock::FileLock,
+    _file: system::lock::FileLock,
 }
 
 impl BackendLock {
@@ -1073,13 +1083,13 @@ impl BackendLock {
         let file = open_lock(path)?;
         file.lock_shared().ok()?;
         Some(Self {
-            _file: system::file_lock::FileLock::new(file),
+            _file: system::lock::FileLock::new(file),
         })
     }
 }
 
 pub struct InstallClaim {
-    _file: Option<system::file_lock::FileLock>,
+    _file: Option<system::lock::FileLock>,
 }
 
 pub fn claim_install(target: &UpdateTarget) -> Option<InstallClaim> {
@@ -1088,7 +1098,7 @@ pub fn claim_install(target: &UpdateTarget) -> Option<InstallClaim> {
     };
     match file.try_lock() {
         Ok(()) => Some(InstallClaim {
-            _file: Some(system::file_lock::FileLock::new(file)),
+            _file: Some(system::lock::FileLock::new(file)),
         }),
         Err(std::fs::TryLockError::WouldBlock) => None,
         Err(std::fs::TryLockError::Error(_)) => Some(InstallClaim { _file: None }),
@@ -1112,7 +1122,7 @@ pub(crate) fn swap_locked<T>(
         .map_err(|e| anyhow!("Could not open {}: {e}", path.display()))?;
     file.lock()
         .map_err(|e| anyhow!("Could not lock {}: {e}", path.display()))?;
-    let _lock = system::file_lock::FileLock::new(file);
+    let _lock = system::lock::FileLock::new(file);
 
     let claim = claim_install(target);
     step(claim.is_none())
@@ -1447,9 +1457,9 @@ fn stale_up_warning() -> Option<String> {
         .ok()
         .and_then(|data_dir| crate::commands::remote_host::served_version(&data_dir));
     let up_version = served
-        .or_else(|| std::env::var(system::session::UP_VERSION_ENV).ok())
+        .or_else(|| std::env::var(system::shell_env::UP_VERSION_ENV).ok())
         .and_then(|version| Version::parse(&version).ok());
-    (matches!(system::session::trusted_up_port(), Ok(Some(_)))
+    (matches!(system::shell_env::trusted_up_port(), Ok(Some(_)))
         && up_version.is_none_or(|version| is_outdated(&version, &current_version())))
     .then(|| {
         format!(
@@ -1478,7 +1488,7 @@ impl UpdateWarning {
         if opted_out() {
             return UpdateWarning { refresh: None };
         }
-        let in_chat = system::session::in_local_session();
+        let in_chat = system::shell_env::in_local_session();
 
         let current = current_version();
         let cache = read_cache();
@@ -1498,7 +1508,7 @@ impl UpdateWarning {
                 warning_for(
                     &current,
                     latest,
-                    system::invocation::orx(),
+                    system::shell_env::orx(),
                     automatic,
                     cache
                         .as_ref()

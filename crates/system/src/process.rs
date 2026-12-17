@@ -80,7 +80,7 @@ pub const AGENT_EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs
 ///
 /// Killed outright, an agent can die between rotating its sign-in token and saving the
 /// new one, and the token left on disk no longer works: the user is signed out.
-pub async fn let_agent_exit(child: &mut tokio::process::Child, group: Option<u32>) {
+pub(crate) async fn let_agent_exit(child: &mut tokio::process::Child, group: Option<u32>) {
     if !exits_within_grace(child).await {
         ask_agent_to_stop(child, group).await;
     }
@@ -166,7 +166,7 @@ async fn exits_within_grace(child: &mut tokio::process::Child) -> bool {
 }
 
 #[cfg(not(unix))]
-pub fn wait_with_timeout(
+pub(crate) fn wait_with_timeout(
     child: &mut std::process::Child,
     timeout: std::time::Duration,
 ) -> std::io::Result<std::process::ExitStatus> {
@@ -316,7 +316,7 @@ pub fn runs_a_detached_command(_pid: u32) -> bool {
 }
 
 #[cfg(unix)]
-pub fn tree_child(line: &str, parent: libc::pid_t) -> Option<u32> {
+pub(crate) fn tree_child(line: &str, parent: libc::pid_t) -> Option<u32> {
     let mut fields = line.split_whitespace();
     let pid = fields.next()?.parse().ok()?;
     (fields.next()?.parse::<libc::pid_t>().ok()? == parent).then_some(pid)
@@ -426,3 +426,12 @@ fn stop_process_tree(pid: u32) {
         }
     }
 }
+
+pub fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+pub use crate::bash::{
+    bash_path, local_run_command, missing_toolchain, path_with_toolchain, program as bash_program,
+};
+pub use crate::editors::{file_manager_name, open_in_default_app, reveal_in_file_manager};

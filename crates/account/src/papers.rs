@@ -7,32 +7,32 @@ use serde::{Deserialize, Serialize};
 use crate::openresearch::{http, transport_error};
 use system::error::{anyhow, Result};
 
-pub fn openalex_api_url() -> String {
+pub(crate) fn openalex_api_url() -> String {
     std::env::var("OPENALEX_API_URL").unwrap_or_else(|_| "https://api.openalex.org".to_string())
 }
 
-pub fn biorxiv_api_url() -> String {
+pub(crate) fn biorxiv_api_url() -> String {
     std::env::var("BIORXIV_API_URL").unwrap_or_else(|_| "https://api.biorxiv.org".to_string())
 }
 
-pub fn pubmed_api_url() -> String {
+pub(crate) fn pubmed_api_url() -> String {
     std::env::var("PUBMED_API_URL")
         .unwrap_or_else(|_| "https://eutils.ncbi.nlm.nih.gov/entrez/eutils".to_string())
 }
 
-pub fn ncbi_email() -> String {
+pub(crate) fn ncbi_email() -> String {
     std::env::var("NCBI_EMAIL").unwrap_or_else(|_| "orx@alphaxiv.org".to_string())
 }
 
 /// No default: OpenAlex has pooled keyless requests by `mailto`, so a shared
 /// address would put every orx install on one daily budget.
-pub fn openalex_mailto() -> Option<String> {
+pub(crate) fn openalex_mailto() -> Option<String> {
     std::env::var("OPENALEX_MAILTO")
         .ok()
         .filter(|v| !v.trim().is_empty())
 }
 
-pub fn openalex_api_key() -> Option<String> {
+pub(crate) fn openalex_api_key() -> Option<String> {
     std::env::var("OPENALEX_API_KEY")
         .ok()
         .filter(|v| !v.trim().is_empty())
@@ -209,14 +209,14 @@ pub fn alphaxiv_paper_url(id: &str) -> String {
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct FastPaperHit {
+pub(crate) struct FastPaperHit {
     pub paper_id: String,
     pub title: String,
     #[serde(default)]
     pub snippet: Option<String>,
 }
 
-pub async fn search_papers_fast(query: &str) -> Result<Vec<FastPaperHit>> {
+pub(crate) async fn search_papers_fast(query: &str) -> Result<Vec<FastPaperHit>> {
     let base = crate::credentials::alphaxiv_api_url();
     let url = format!(
         "{}/search/v2/paper/fast?q={}&includePrivate=false",
@@ -243,7 +243,7 @@ pub async fn search_papers_fast(query: &str) -> Result<Vec<FastPaperHit>> {
 
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct ResolvedPaper {
+pub(crate) struct ResolvedPaper {
     pub paper_id: String,
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -274,7 +274,7 @@ fn bibtex_authors(bibtex: &str) -> Vec<String> {
         .collect()
 }
 
-pub async fn resolve_paper(paper_id: &str) -> Result<ResolvedPaper> {
+pub(crate) async fn resolve_paper(paper_id: &str) -> Result<ResolvedPaper> {
     let id = versionless_id(paper_id);
     let base = crate::credentials::alphaxiv_api_url();
     let url = format!("{}/papers/v3/{}", base, urlencoding::encode(id));

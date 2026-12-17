@@ -16,7 +16,7 @@ use crate::options::{HarnessOptions, PermissionMode};
 use crate::transcript::{
     ContextUsage, OrxDisplay, PromptAnswer, SteerMessage, WirePart, WirePrompt,
 };
-use remote::keep::KeptHandle;
+use keep::KeptHandle;
 use system::error::{Error, Result};
 
 mod info;

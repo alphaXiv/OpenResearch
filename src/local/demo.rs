@@ -192,7 +192,7 @@ pub struct DemoCompletion {
 
 pub fn complete_onboarding(selection: DemoSelection) -> Result<DemoCompletion> {
     let store = Store::open()?;
-    let data_root = system::data_dir::data_dir();
+    let data_root = system::paths::data_dir();
     let repo = projects::git::clone_path(OWNER, REPO);
     seed_at(&store, &data_root, &repo, selection)
 }
@@ -247,7 +247,7 @@ fn prewarm_repository(repo: &Path, bare: &Path) -> Result<()> {
 }
 
 fn demo_bare_path() -> PathBuf {
-    demo_bare_path_in(&system::data_dir::data_dir())
+    demo_bare_path_in(&system::paths::data_dir())
 }
 
 fn demo_bare_path_in(data_root: &std::path::Path) -> PathBuf {

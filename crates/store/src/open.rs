@@ -13,8 +13,8 @@ use diesel::sqlite::Sqlite;
 use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
 
 use super::owner::require_owner;
-use system::data_dir::data_dir;
 use system::error::{anyhow, bail, Context, Result};
+use system::paths::data_dir;
 
 pub const STORE_FILE: &str = "store.db";
 pub const IMPORTING_STORE_FILE: &str = "store.db.import";

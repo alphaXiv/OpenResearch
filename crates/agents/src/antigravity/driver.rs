@@ -64,7 +64,7 @@ fn write_hooks(repo: &Path) -> Result<()> {
     #[cfg(not(windows))]
     let command = format!(
         "{} antigravity-gate",
-        remote::ssh::sh_quote(&exe.to_string_lossy())
+        system::process::sh_quote(&exe.to_string_lossy())
     );
     #[cfg(windows)]
     let command = {
@@ -146,7 +146,7 @@ pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult
     let result = run_turn(&mut ctx, &mut prompted).await;
     if result.is_err() {
         host().stop(&session_id).await;
-        if !prompted && !remote::keep::handing_off() {
+        if !prompted && !keep::handing_off() {
             ctx.sink.release_steers();
         }
     }

@@ -9,9 +9,9 @@ const CONFIRM_DATABASE: &str = "DELETE DATABASE";
 const CONFIRM_CLI: &str = "DELETE CLI";
 const CONFIRM_ALL: &str = "DELETE ALL";
 const AGENT_SESSION_ENV_VARS: &[&str] = &[
-    system::session::CHAT_HARNESS_ENV,
-    system::session::CHAT_SESSION_ENV,
-    system::session::LOCAL_SESSION_ENV,
+    system::shell_env::CHAT_HARNESS_ENV,
+    system::shell_env::CHAT_SESSION_ENV,
+    system::shell_env::LOCAL_SESSION_ENV,
     "CODEX_THREAD_ID",
     "CLAUDECODE",
     "CLAUDE_CODE_ENTRYPOINT",
@@ -29,7 +29,7 @@ pub async fn run(args: DeleteArgs) -> Result<()> {
     confirmed_targets.print();
     confirm(args.command)?;
 
-    let mut lifecycle_lock = system::data_dir::open_lifecycle_lock()?;
+    let mut lifecycle_lock = system::lock::open_lifecycle_lock()?;
     let free = match lifecycle_lock.try_write() {
         Ok(_) => true,
         Err(error) if error.kind() == io::ErrorKind::WouldBlock => false,
@@ -233,7 +233,7 @@ impl DeleteTargets {
         };
         Ok(Self {
             databases: if delete_database {
-                let dir = system::data_dir::data_dir();
+                let dir = system::paths::data_dir();
                 let legacy = dir.join(store::LEGACY_STORE_FILE);
                 let importing = dir.join(store::IMPORTING_STORE_FILE);
                 let mut databases = Vec::new();

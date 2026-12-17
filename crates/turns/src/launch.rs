@@ -167,8 +167,10 @@ impl Turns {
                             );
                         }
                     }
-                    if let Some(properties) = ctx.exhausted_retry_properties(&retry_owner, &kind) {
-                        account::telemetry::capture("chat_retry_exhausted", properties);
+                    if let Some(retry) = ctx.exhausted_retry(&retry_owner, &kind) {
+                        account::telemetry::capture(account::telemetry::Event::ChatRetryExhausted(
+                            retry,
+                        ));
                     }
                 }
                 changed

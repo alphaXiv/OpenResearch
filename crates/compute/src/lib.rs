@@ -87,20 +87,20 @@ impl SourceSnapshot {
     ) -> Result<Self> {
         let repo = Path::new(&project.repo_path);
         let revision = system::git::local_head_sha(repo, &experiment.branch_name)?;
-        let dir = system::data_dir::data_dir().join("source-snapshots");
+        let dir = system::paths::data_dir().join("source-snapshots");
         prepare_snapshot_dir(&dir)?;
 
         let nonce = uuid::Uuid::new_v4();
         let tar_tmp = dir.join(format!(".{nonce}.tar"));
         archive(repo, &revision, "tar", &tar_tmp)?;
-        let (digest, size) = system::digest_file(&tar_tmp)?;
+        let (digest, size) = system::paths::digest_file(&tar_tmp)?;
         let path = dir.join(format!("{digest}.tar"));
         install_content_addressed(&tar_tmp, &path, &digest, size)?;
 
         let ray_package = if include_ray_package {
             let zip_tmp = dir.join(format!(".{nonce}.zip"));
             archive(repo, &revision, "zip", &zip_tmp)?;
-            let (zip_digest, zip_size) = system::digest_file(&zip_tmp)?;
+            let (zip_digest, zip_size) = system::paths::digest_file(&zip_tmp)?;
             let zip_path = dir.join(format!("{zip_digest}.zip"));
             install_content_addressed(&zip_tmp, &zip_path, &zip_digest, zip_size)?;
             Some((zip_digest, zip_path))
@@ -140,7 +140,7 @@ impl SourceSnapshot {
         let path = if recorded_path.is_file() {
             recorded_path
         } else {
-            system::data_dir::data_dir()
+            system::paths::data_dir()
                 .join("source-snapshots")
                 .join(format!("{digest}.tar"))
         };
@@ -155,7 +155,7 @@ impl SourceSnapshot {
             .source_size
             .or_else(|| std::fs::metadata(&path).ok().map(|m| m.len()))
             .unwrap_or(0);
-        let (actual_digest, actual_size) = system::digest_file(&path)?;
+        let (actual_digest, actual_size) = system::paths::digest_file(&path)?;
         if actual_digest != digest || (size != 0 && actual_size != size) {
             return Err(anyhow!(
                 "Run {} source archive failed its digest check.",
@@ -224,7 +224,7 @@ fn install_content_addressed(
     expected_size: u64,
 ) -> Result<()> {
     if destination.exists() {
-        let (digest, size) = system::digest_file(destination)?;
+        let (digest, size) = system::paths::digest_file(destination)?;
         if digest == expected_digest && size == expected_size {
             std::fs::remove_file(source)?;
             restrict_snapshot_file(destination)?;
@@ -235,7 +235,7 @@ fn install_content_addressed(
     match std::fs::rename(source, destination) {
         Ok(()) => restrict_snapshot_file(destination),
         Err(_err) if destination.exists() => {
-            let (digest, size) = system::digest_file(destination)?;
+            let (digest, size) = system::paths::digest_file(destination)?;
             std::fs::remove_file(source)?;
             if digest == expected_digest && size == expected_size {
                 restrict_snapshot_file(destination)
@@ -588,7 +588,7 @@ backend_adapter!(
         {
             if let Ok(Ok(catalog)) = tokio::time::timeout(
                 std::time::Duration::from_secs(10),
-                account::openresearch::list_catalog(&creds),
+                account::openresearch::OpenResearch::new(&creds).catalog(),
             )
             .await
             {

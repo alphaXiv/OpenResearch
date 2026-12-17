@@ -327,7 +327,11 @@ pub fn cache_root() -> PathBuf {
     crate::shell_env::var("ORX_CACHE_DIR")
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
-        .or_else(|| crate::settings::persisted_cache_dir().map(PathBuf::from))
+        .or_else(|| {
+            crate::settings::read_for_paths()?
+                .cache_dir()
+                .map(PathBuf::from)
+        })
         .unwrap_or_else(|| {
             crate::config::home_dir()
                 .unwrap_or_else(|| PathBuf::from("."))

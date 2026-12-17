@@ -34,6 +34,7 @@ toml = "0.8"
 uuid.workspace = true
 
 [target.'cfg(unix)'.dependencies]
+host-binary = { path = "../host-binary" }
 libc.workspace = true
 orx-host = { path = "../orx-host" }
 

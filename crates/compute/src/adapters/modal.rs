@@ -67,7 +67,7 @@ impl Api for ModalAccount {
         sink: &mut (dyn for<'b, 'c> FnMut(&'b [u8], Option<&'c modal::LogResume>) + Send),
     ) -> Result<bool> {
         let id = api::id(run, "modal_job", None, None)?;
-        let idle = system::config::paced(api::STREAM_IDLE);
+        let idle = system::clock::paced(api::STREAM_IDLE);
         let mut received = 0;
         let outcome = {
             let mut counted = |bytes: &[u8]| {

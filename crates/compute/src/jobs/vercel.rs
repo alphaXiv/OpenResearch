@@ -707,7 +707,7 @@ pub fn credential(key: &str) -> Option<(String, &'static str)> {
     resolve_credential(
         key,
         |k| std::env::var(k).ok(),
-        system::synced_env::synced_env_var,
+        system::shell_env::synced_env_var,
     )
 }
 
@@ -740,10 +740,7 @@ pub fn token_source() -> Option<&'static str> {
 }
 
 fn auth_env() -> Vec<(String, String)> {
-    auth_overrides(
-        |k| std::env::var(k).ok(),
-        system::synced_env::synced_env_var,
-    )
+    auth_overrides(|k| std::env::var(k).ok(), system::shell_env::synced_env_var)
 }
 
 pub fn strip_credentials(env: &mut HashMap<String, String>) {

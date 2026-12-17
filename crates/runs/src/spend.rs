@@ -189,7 +189,7 @@ pub async fn keep_modal_bills(data_dir: std::path::PathBuf) {
                 Duration::from_secs(6 * 60 * 60)
             }
         };
-        tokio::time::sleep(system::config::paced(wait)).await;
+        tokio::time::sleep(system::clock::paced(wait)).await;
     }
 }
 

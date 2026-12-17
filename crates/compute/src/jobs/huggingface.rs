@@ -83,10 +83,10 @@ pub fn resolve_token_with_source() -> Result<(String, TokenSource)> {
             return Ok((tok, TokenSource::Env));
         }
     }
-    if let Some(tok) = system::synced_env::synced_env_var("HF_TOKEN") {
+    if let Some(tok) = system::shell_env::synced_env_var("HF_TOKEN") {
         return Ok((tok, TokenSource::OpenresearchEnv));
     }
-    let path = system::config::home_dir()
+    let path = system::paths::home_dir()
         .unwrap_or_default()
         .join(".cache")
         .join("huggingface")
@@ -307,7 +307,7 @@ pub fn saved_namespace() -> Option<(String, &'static str)> {
         .and_then(present)
         .map(|v| (v, "env"))
         .or_else(|| {
-            system::synced_env::synced_env_var(NAMESPACE)
+            system::shell_env::synced_env_var(NAMESPACE)
                 .and_then(present)
                 .map(|v| (v, "syncedEnv"))
         })

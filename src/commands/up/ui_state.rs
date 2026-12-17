@@ -31,9 +31,13 @@ impl command::Command for SetDashboardLocale {
             return Err(bad_request(format!("invalid locale: {locale:?}")));
         }
         tokio::task::spawn_blocking(move || {
-            system::settings::set_dashboard_locale(&locale)
+            if system::settings::read()?.dashboard_locale.as_deref() != Some(locale.as_str()) {
+                system::settings::update(|settings| {
+                    settings.dashboard_locale = Some(locale.clone())
+                })
                 .map_err(|e| ApiError::from(anyhow!("could not save the dashboard locale: {e}")))?;
-            account::telemetry::capture("dashboard_locale", json!({}));
+            }
+            account::telemetry::capture(account::telemetry::Event::DashboardLocale);
             Ok(DashboardLocale { locale })
         })
         .await

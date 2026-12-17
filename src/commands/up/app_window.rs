@@ -29,7 +29,7 @@ impl command::Command for FileManager {
         input: FileManagerInput,
     ) -> std::result::Result<FileManagerOutput, ApiError> {
         let locale = input.locale.unwrap_or_default();
-        let name = tokio::task::spawn_blocking(move || system::editors::file_manager_name(&locale))
+        let name = tokio::task::spawn_blocking(move || system::process::file_manager_name(&locale))
             .await
             .ok()
             .flatten();

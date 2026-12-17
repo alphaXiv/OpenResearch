@@ -1204,7 +1204,6 @@ fn main() {
     store::install_hooks(&store_hooks::Orx);
     agents::hooks::install_hooks(&agent_hooks::Orx);
     account::telemetry::install_hooks(&telemetry::Orx);
-    remote::gateway::install_hooks(&commands::up_remote::Orx);
     compute::install_hooks(&compute_hooks::Orx);
     runs::install_hooks(&run_hooks::Orx);
     turns::hooks::install_hooks(&turn_hooks::Orx);
@@ -1275,7 +1274,7 @@ async fn run_cli() {
 
             let root = Cli::command();
             let mut command = &root;
-            let mut path = system::invocation::orx().to_owned();
+            let mut path = system::shell_env::orx().to_owned();
             for argument in std::env::args_os().skip(1) {
                 let Some(argument) = argument.to_str() else {
                     break;
@@ -1371,7 +1370,7 @@ async fn run_cli() {
     }
     if let Command::PublishBranch(args) = &command {
         let publish = || -> system::error::Result<()> {
-            let lock = system::data_dir::open_lifecycle_lock()?;
+            let lock = system::lock::open_lifecycle_lock()?;
             let _guard = lock.read()?;
             projects::git::Repo::open(&args.repo_path).push_branch(
                 &args.branch,
@@ -1613,7 +1612,7 @@ async fn dispatch(command: Command) -> system::error::Result<()> {
         local::storage::prepare().await?;
     }
     let lifecycle_lock = uses_lock
-        .then(system::data_dir::open_lifecycle_lock)
+        .then(system::lock::open_lifecycle_lock)
         .transpose()?;
     let _lifecycle_guard = lifecycle_lock
         .as_ref()

@@ -46,16 +46,14 @@ impl RepositoryState {
 }
 
 pub fn clone_path(owner: &str, repo: &str) -> PathBuf {
-    system::data_dir::data_dir()
+    system::paths::data_dir()
         .join("repos")
         .join(owner)
         .join(repo)
 }
 
 pub fn worktrees_root(project_id: &str) -> PathBuf {
-    system::data_dir::data_dir()
-        .join("worktrees")
-        .join(project_id)
+    system::paths::data_dir().join("worktrees").join(project_id)
 }
 
 pub(crate) fn session_worktree_path(project_id: &str, session_id: &str) -> PathBuf {
@@ -63,7 +61,7 @@ pub(crate) fn session_worktree_path(project_id: &str, session_id: &str) -> PathB
 }
 
 fn legacy_worktrees_root(owner: &str, repo: &str) -> PathBuf {
-    system::data_dir::data_dir()
+    system::paths::data_dir()
         .join("worktrees")
         .join(owner)
         .join(repo)
@@ -371,7 +369,7 @@ fn file_backup(path: &Path) -> Result<FileBackup> {
 }
 
 fn atomic_write(path: &Path, contents: &[u8]) -> Result<()> {
-    system::atomic_write_with_mode(path, contents, None)
+    system::paths::atomic_write_with_mode(path, contents, None)
 }
 
 fn restore_file(path: &Path, backup: &FileBackup) -> Result<()> {
@@ -1164,8 +1162,8 @@ pub(crate) const NULL_DEVICE: &str = "NUL";
 pub fn empty_config_file() -> PathBuf {
     static PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     PATH.get_or_init(|| {
-        let path = system::config::config_dir().join("empty.gitconfig");
-        let _ = std::fs::create_dir_all(system::config::config_dir());
+        let path = system::paths::config_dir().join("empty.gitconfig");
+        let _ = std::fs::create_dir_all(system::paths::config_dir());
         let _ = std::fs::OpenOptions::new()
             .write(true)
             .create(true)

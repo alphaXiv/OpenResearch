@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use system::config::config_dir;
 use system::error::Result;
+use system::paths::config_dir;
 
 /// Where the Overleaf Git authentication token and session cookie live. Deliberately *not*
 /// `~/.openresearch/env`: `list_synced_env` fans that file out to every compute

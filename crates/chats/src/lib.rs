@@ -1712,16 +1712,15 @@ impl ChatHost {
                 self.emit(message_event(&assistant, session_id));
                 self.turns
                     .emit_busy(session_id, true, Turns::delegator(&store, session_id));
-                account::telemetry::capture(
-                    "chat_recovery_action",
-                    json!({
-                        "harness": session.harness,
-                        "owner": "orx",
-                        "reason": "terminal_turn",
-                        "attempt": turn.attempt_count,
-                        "action": "retry",
-                    }),
-                );
+                account::telemetry::capture(account::telemetry::Event::ChatRecoveryAction {
+                    retry: account::telemetry::Retry {
+                        harness: &session.harness,
+                        owner: "orx",
+                        reason: "terminal_turn",
+                        attempt: turn.attempt_count,
+                    },
+                    action: "retry",
+                });
                 let launched = match turn_ctx_from_stored(
                     self.turns.clone(),
                     &store,
@@ -1859,16 +1858,15 @@ impl ChatHost {
                         existing: true,
                     });
                 }
-                account::telemetry::capture(
-                    "chat_recovery_action",
-                    json!({
-                        "harness": session.harness,
-                        "owner": "orx",
-                        "reason": "terminal_turn",
-                        "attempt": turn.attempt_count,
-                        "action": action,
-                    }),
-                );
+                account::telemetry::capture(account::telemetry::Event::ChatRecoveryAction {
+                    retry: account::telemetry::Retry {
+                        harness: &session.harness,
+                        owner: "orx",
+                        reason: "terminal_turn",
+                        attempt: turn.attempt_count,
+                    },
+                    action,
+                });
                 Ok(SendMessageResult {
                     turn_id: recovered_by,
                     queued: false,
@@ -2619,7 +2617,9 @@ impl ChatHost {
             pending.finish();
         }
         if starts_session {
-            account::telemetry::capture_chat_session_started(&session.harness);
+            account::telemetry::capture(account::telemetry::Event::ChatSessionStarted {
+                harness: &session.harness,
+            });
         }
         if let Some(user_msg) = user_msg.as_ref() {
             self.emit(message_event(user_msg, &session.id));
@@ -2923,11 +2923,11 @@ impl ChatHost {
                 let member_ids: Vec<String> = members.iter().map(|m| m.id.clone()).collect();
                 store.update_swarm_status(&fresh_swarm.id, "stopped", Some("Swarm deleted."))?;
                 if matches!(fresh_swarm.status.as_str(), "running" | "paused") {
-                    account::telemetry::capture_swarm_ended(
-                        "deleted",
-                        system::now_ms().saturating_sub(fresh_swarm.started_at),
-                        members.len(),
-                    );
+                    account::telemetry::capture(account::telemetry::Event::SwarmEnded {
+                        reason: "deleted",
+                        duration_ms: system::now_ms().saturating_sub(fresh_swarm.started_at),
+                        members: members.len(),
+                    });
                 }
                 crate::swarm::forget_swarm_runtime(&fresh_swarm.id, &member_ids);
                 (members, fresh_swarm.companion_session_id)
@@ -3114,7 +3114,7 @@ pub fn list_messages(session_id: &str) -> Result<Vec<WireMessage>> {
 
 impl ChatHost {
     pub async fn reconcile_expired_turn_leases(self: &Arc<Self>) -> Result<()> {
-        if remote::keep::handing_off() {
+        if keep::handing_off() {
             return Ok(());
         }
         let turns = adoption::resume_turns(&self.turns, false).await?;
@@ -3130,7 +3130,7 @@ pub async fn keep_turn_leases(
     data_dir_gate: Arc<tokio::sync::Mutex<()>>,
 ) {
     loop {
-        tokio::time::sleep(system::config::paced(Duration::from_secs(3))).await;
+        tokio::time::sleep(system::clock::paced(Duration::from_secs(3))).await;
         if data_dir_move_in_progress.load(std::sync::atomic::Ordering::SeqCst) {
             continue;
         }

@@ -51,7 +51,7 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
 };
 
 pub fn agy_candidates() -> Vec<PathBuf> {
-    let gemini = system::config::home_dir().map(|home| home.join(".gemini"));
+    let gemini = system::paths::home_dir().map(|home| home.join(".gemini"));
     let own = gemini
         .iter()
         .flat_map(|gemini| {
@@ -60,7 +60,7 @@ pub fn agy_candidates() -> Vec<PathBuf> {
                 gemini.join("antigravity-cli").join("bin"),
             ]
         })
-        .chain(system::config::data_local_dir().map(|dir| dir.join("agy").join("bin")))
+        .chain(system::paths::data_local_dir().map(|dir| dir.join("agy").join("bin")))
         .collect::<Vec<_>>();
     installs("agy", own)
         .into_iter()
@@ -73,7 +73,7 @@ pub fn find_agy() -> Option<PathBuf> {
 }
 
 pub fn log_path(session_id: &str) -> PathBuf {
-    system::data_dir::data_dir().join(format!("agent-antigravity-{session_id}.log"))
+    system::paths::data_dir().join(format!("agent-antigravity-{session_id}.log"))
 }
 
 pub(super) fn launch(bin: &Path, session_id: &str, skip_permissions: bool) -> Definition {
@@ -95,16 +95,16 @@ pub(super) fn launch(bin: &Path, session_id: &str, skip_permissions: bool) -> De
 }
 
 pub fn stop_error_path(session_id: &str) -> PathBuf {
-    system::data_dir::data_dir().join(format!("agent-antigravity-{session_id}.error.json"))
+    system::paths::data_dir().join(format!("agent-antigravity-{session_id}.error.json"))
 }
 
 pub fn approvals_path(session_id: &str) -> PathBuf {
-    system::data_dir::data_dir().join(format!("agent-antigravity-{session_id}.approvals"))
+    system::paths::data_dir().join(format!("agent-antigravity-{session_id}.approvals"))
 }
 
 pub(super) fn config_home() -> Option<PathBuf> {
     Some(
-        system::config::home_dir()?
+        system::paths::home_dir()?
             .join(".gemini")
             .join("antigravity-cli"),
     )

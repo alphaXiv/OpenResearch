@@ -164,7 +164,7 @@ pub fn export(
     let artifacts = projects::artifacts::dir(project);
     export_from(
         store,
-        &system::data_dir::data_dir(),
+        &system::paths::data_dir(),
         &artifacts,
         project,
         options,
@@ -554,7 +554,7 @@ pub fn import(
     let artifacts_root = projects::artifacts::root();
     import_into(
         store,
-        &system::data_dir::data_dir(),
+        &system::paths::data_dir(),
         &artifacts_root,
         file,
         target,

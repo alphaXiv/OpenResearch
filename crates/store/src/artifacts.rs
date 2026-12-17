@@ -5,8 +5,8 @@ use diesel::prelude::*;
 use diesel::sql_types::{Bool, Nullable, Text};
 
 use super::{is_terminal_status, schema, Store, StoredRun};
-use system::data_dir::open_lifecycle_lock_at;
 use system::error::{anyhow, Context, Result};
+use system::lock::open_lifecycle_lock_at;
 
 pub const RUN_ARTIFACTS_WAIT: Duration = Duration::from_secs(60);
 

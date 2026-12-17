@@ -128,7 +128,7 @@ impl Local {
             .truncate(false)
             .open(dir.join("launch.lock"))?;
         ownership.lock()?;
-        let _ownership = system::file_lock::FileLock::new(ownership);
+        let _ownership = system::lock::FileLock::new(ownership);
         let launch = dir.join("launch.json");
         #[cfg(unix)]
         let existing = match orx_host::read_json::<orx_host_proto::LaunchIntent>(&launch) {
@@ -170,8 +170,8 @@ impl Local {
                         crate::jobs::BackendDescriptor::from_value(&intent.run.backend_json)?;
                     match metadata.source_path {
                         Some(path) => crate::snapshot_script(
-                            &system::bash::bash_path(Path::new(&path)),
-                            &system::bash::local_run_command(&intent.run.command),
+                            &system::process::bash_path(Path::new(&path)),
+                            &system::process::local_run_command(&intent.run.command),
                         ),
                         None => intent.run.command.clone(),
                     }
@@ -195,7 +195,8 @@ impl Local {
                 );
             }
             let mut env = crate::jobs::default_python_env(&env);
-            if let Some(path) = system::bash::path_with_toolchain(system::shell_env::search_path())
+            if let Some(path) =
+                system::process::path_with_toolchain(system::shell_env::search_path())
             {
                 env.entry("PATH".into())
                     .or_insert_with(|| path.to_string_lossy().into_owned());
@@ -211,10 +212,10 @@ impl Local {
         let (payload, env) = prepare()?;
         #[cfg(unix)]
         {
-            let binary = remote::transport::local_binary(&self.root)?;
+            let binary = host_binary::local_binary(&self.root)?;
             if !launch.try_exists()? {
                 let sha = orx_host::sha(&fs::read(&binary)?);
-                let probe = system::process::command(system::bash::program())
+                let probe = system::process::command(system::process::bash_program())
                     .args(["-c", "\"$@\"", "orx-local"])
                     .arg(&binary)
                     .args(["verify-self", &sha])
@@ -255,7 +256,7 @@ impl Local {
                 .create(true)
                 .append(true)
                 .open(dir.join("wrapper.log"))?;
-            let status = system::process::command(system::bash::program())
+            let status = system::process::command(system::process::bash_program())
                 .args(["-c", "\"$@\" &", "orx-local"])
                 .arg(binary)
                 .args(["wrap", "--keep-awake"])
@@ -295,9 +296,9 @@ impl Local {
                 dir.join("pid_script"),
                 script_path.to_string_lossy().as_bytes(),
             )?;
-            let mut command = system::process::command(system::bash::program());
+            let mut command = system::process::command(system::process::bash_program());
             command
-                .arg(system::bash::bash_path(&script_path))
+                .arg(system::process::bash_path(&script_path))
                 .envs(&env)
                 .env("ORX_NOTIFY_FILE", dir.join("notify"))
                 .current_dir(&dir)

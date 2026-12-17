@@ -127,7 +127,11 @@ impl command::Command for CompleteOnboarding {
         let profile_for_event = profile.clone();
         let completion = tokio::task::spawn_blocking(move || -> Result<_> {
             if let Some(profile) = profile {
-                let _ = system::settings::set_profile(profile);
+                if let Err(error) =
+                    system::settings::update(|settings| settings.set_profile(profile))
+                {
+                    eprintln!("orx up: could not save the research profile: {error:#}");
+                }
             }
             let completion = local::demo::complete_onboarding(selection)?;
             let store = Store::open()?;
@@ -151,9 +155,11 @@ impl command::Command for CompleteOnboarding {
         .await
         .map_err(|e| ApiError::from(anyhow!("demo seed task failed: {e}")))??;
         if completion.newly_created {
-            account::telemetry::capture_onboarding_completed();
+            account::telemetry::capture(account::telemetry::Event::OnboardingCompleted);
             if let Some(profile) = &profile_for_event {
-                account::telemetry::capture_onboarding_research_profile(profile);
+                account::telemetry::capture(account::telemetry::Event::OnboardingResearchProfile(
+                    profile,
+                ));
             }
         }
         Ok(OnboardingCompletion {
@@ -180,9 +186,11 @@ impl command::Command for GetProfile {
         (): (),
         (): (),
     ) -> std::result::Result<system::settings::ResearchProfile, ApiError> {
-        tokio::task::spawn_blocking(system::settings::load_profile)
-            .await
-            .map_err(|e| ApiError::from(anyhow!("profile task failed: {e}")))
+        Ok(
+            tokio::task::spawn_blocking(|| system::settings::read().map(|s| s.profile()))
+                .await
+                .map_err(|e| ApiError::from(anyhow!("profile task failed: {e}")))??,
+        )
     }
 }
 
@@ -237,11 +245,11 @@ impl command::Command for SetProfile {
         (): (),
         req: SetProfileReq,
     ) -> std::result::Result<system::settings::ResearchProfile, ApiError> {
-        let profile = profile_settings_update(req, system::settings::load_profile())?;
         tokio::task::spawn_blocking(move || {
-            system::settings::set_profile(profile)
+            let profile = profile_settings_update(req, system::settings::read()?.profile())?;
+            system::settings::update(|settings| settings.set_profile(profile))
                 .map_err(|e| ApiError::from(anyhow!("could not save profile: {e}")))?;
-            Ok(system::settings::load_profile())
+            Ok(system::settings::read()?.profile())
         })
         .await
         .map_err(|e| ApiError::from(anyhow!("profile task failed: {e}")))?

@@ -29,7 +29,7 @@ pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
             .ok_or_else(|| {
                 anyhow!(
                     "{}",
-                    system::invocation::no_run_command(&experiment.project_id)
+                    system::shell_env::no_run_command(&experiment.project_id)
                 )
             })?;
     if plan.is_empty() {
@@ -70,7 +70,7 @@ pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
         None => format!("--backend {backend}"),
     };
     let compute = flags(&backend, args.flavor.as_deref());
-    let limit = system::config::paced(Duration::from_secs(60));
+    let limit = system::clock::paced(Duration::from_secs(60));
     let quote = tokio::runtime::Handle::current()
         .block_on(tokio::time::timeout(limit, price(&backend, &args)))
         .unwrap_or_else(|_| Err(anyhow!("no price within 60 s")));
@@ -147,7 +147,7 @@ async fn price(backend: &str, args: &crate::ExpRunArgs) -> Result<Option<Quote>>
                     disk_gb,
                     provider,
                 } => {
-                    let offers = account::openresearch::list_catalog(&creds).await?.offers;
+                    let offers = account::openresearch::OpenResearch::new(&creds).catalog().await?.offers;
                     let cheapest = offers
                         .iter()
                         .filter(|offer| {
@@ -176,7 +176,7 @@ async fn price(backend: &str, args: &crate::ExpRunArgs) -> Result<Option<Quote>>
                 SandboxTarget::NewCpu {
                     cpu_flavor,
                     vcpu_count,
-                } => account::openresearch::list_cpu_catalog(&creds)
+                } => account::openresearch::OpenResearch::new(&creds).cpu_catalog()
                     .await?
                     .offers
                     .into_iter()

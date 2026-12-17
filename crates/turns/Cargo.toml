@@ -17,7 +17,7 @@ anyhow.workspace = true
 async-trait.workspace = true
 fd-lock.workspace = true
 futures.workspace = true
-remote = { path = "../remote" }
+keep = { path = "../keep" }
 reqwest.workspace = true
 rusqlite.workspace = true
 schemars.workspace = true

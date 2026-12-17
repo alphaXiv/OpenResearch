@@ -47,9 +47,9 @@ impl command::Command for SetAutoUpdate {
     ) -> std::result::Result<updates::UpdateStatus, ApiError> {
         let enabled = req.enabled;
         tokio::task::spawn_blocking(move || {
-            crate::config::set_auto_update_enabled(enabled).map_err(|e| {
-                ApiError::from(anyhow!("could not save the auto-update setting: {e}"))
-            })?;
+            system::settings::update(|settings| settings.auto_update = Some(enabled)).map_err(
+                |e| ApiError::from(anyhow!("could not save the auto-update setting: {e}")),
+            )?;
             Ok(updates::status())
         })
         .await
@@ -114,7 +114,7 @@ impl command::Command for SetUpdateChannel {
                 }
                 updates::clear_deferred_update();
             }
-            system::settings::set_update_channel(req.channel)
+            system::settings::update(|settings| settings.set_update_channel(req.channel))
                 .map_err(|e| ApiError::from(anyhow!("could not save update channel: {e}")))
         })
         .await

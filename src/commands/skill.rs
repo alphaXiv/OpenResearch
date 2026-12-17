@@ -4,7 +4,7 @@ use system::error::{anyhow, Result};
 pub(crate) const SKILL_MD: &str = include_str!("../../SKILL.md");
 
 fn current_skill_set() -> SkillSet {
-    if system::session::in_local_session() {
+    if system::shell_env::in_local_session() {
         SkillSet::Local
     } else {
         SkillSet::Full
@@ -12,8 +12,12 @@ fn current_skill_set() -> SkillSet {
 }
 
 fn capture_invocation(skill: &str) {
-    let harness = system::session::launching_chat_harness();
-    account::telemetry::capture_skill_invoked(skill, "orx_skill", harness.as_deref());
+    let harness = system::shell_env::launching_chat_harness();
+    account::telemetry::capture(account::telemetry::Event::SkillInvoked {
+        skill,
+        source: "orx_skill",
+        harness: harness.as_deref(),
+    });
 }
 
 pub async fn run(args: crate::SkillArgs) -> Result<()> {

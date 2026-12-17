@@ -68,14 +68,14 @@ const CLAUDE_RELEASES: &str = "https://downloads.claude.ai/claude-code-releases"
 const CODEX_CHANNEL: &str = "https://releases.openai.com/codex/channels/latest";
 const NPM_REGISTRY: &str = "https://registry.npmjs.org";
 
-pub fn lock_installations() -> Result<system::file_lock::FileLock> {
+pub fn lock_installations() -> Result<system::lock::FileLock> {
     try_lock_installations()?.ok_or_else(|| {
         anyhow!("Another agent install or removal is in progress. Try again when it finishes.")
     })
 }
 
-pub fn try_lock_installations() -> Result<Option<system::file_lock::FileLock>> {
-    let root = system::config::config_dir();
+pub fn try_lock_installations() -> Result<Option<system::lock::FileLock>> {
+    let root = system::paths::config_dir();
     std::fs::create_dir_all(&root)
         .with_context(|| format!("Couldn't create {}", root.display()))?;
     let path = root.join("managed-agents.lock");
@@ -87,7 +87,7 @@ pub fn try_lock_installations() -> Result<Option<system::file_lock::FileLock>> {
         .open(&path)
         .with_context(|| format!("Couldn't open {}", path.display()))?;
     match lock.try_lock() {
-        Ok(()) => Ok(Some(system::file_lock::FileLock::new(lock))),
+        Ok(()) => Ok(Some(system::lock::FileLock::new(lock))),
         Err(std::fs::TryLockError::WouldBlock) => Ok(None),
         Err(std::fs::TryLockError::Error(error)) => {
             Err(anyhow!("Couldn't lock {}: {error}", path.display()))
@@ -379,7 +379,7 @@ pub async fn install(
         let lock = std::fs::File::create(&lock)
             .and_then(|file| file.lock().map(|()| file))
             .with_context(|| format!("Could not lock {}", lock.display()))?;
-        let _claim = system::file_lock::FileLock::new(lock);
+        let _claim = system::lock::FileLock::new(lock);
         let download = staging.join("download");
         let unpacked = staging.join("release");
         if matches!(release.format, Format::Npm) {
@@ -525,7 +525,7 @@ fn sweep_staging(parent: &Path) {
         let abandoned = match std::fs::File::open(&lock) {
             Ok(file) => match file.try_lock() {
                 Ok(()) => {
-                    drop(system::file_lock::FileLock::new(file));
+                    drop(system::lock::FileLock::new(file));
                     // An install creates its lock a moment before taking it.
                     older_than(&lock, Duration::from_secs(10))
                 }

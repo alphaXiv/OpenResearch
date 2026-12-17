@@ -151,7 +151,7 @@ pub(super) fn parse_custom_provider(raw: &str) -> Option<CustomProvider> {
 pub(crate) fn codex_candidates() -> Vec<PathBuf> {
     installs(
         "codex",
-        codex_install_dirs(system::config::home_dir().as_deref()),
+        codex_install_dirs(system::paths::home_dir().as_deref()),
     )
     .into_iter()
     .map(resolve_symlinks)
@@ -164,7 +164,7 @@ fn codex_install_dirs(home: Option<&Path>) -> Vec<PathBuf> {
         home.map(|home| home.join("Applications")),
     ];
     cfg!(windows)
-        .then(system::config::data_local_dir)
+        .then(system::paths::data_local_dir)
         .flatten()
         .map(|dir| dir.join("Programs/OpenAI/Codex/bin"))
         .into_iter()
@@ -194,8 +194,8 @@ pub(super) fn config_home() -> PathBuf {
 
 pub fn codex_home(store: NativeStore) -> PathBuf {
     match store {
-        NativeStore::Isolated => system::data_dir::data_dir().join("agents/codex"),
-        NativeStore::Legacy => system::config::test_contained(
+        NativeStore::Isolated => system::paths::data_dir().join("agents/codex"),
+        NativeStore::Legacy => system::paths::test_contained(
             user_env_path("CODEX_HOME").unwrap_or_else(|| home_dir().join(".codex")),
         ),
     }
@@ -203,7 +203,7 @@ pub fn codex_home(store: NativeStore) -> PathBuf {
 
 pub(super) fn native_skill_roots() -> Vec<PathBuf> {
     [
-        system::config::home_dir().map(|home| home.join(".agents/skills")),
+        system::paths::home_dir().map(|home| home.join(".agents/skills")),
         Some(config_home().join("skills")),
     ]
     .into_iter()
@@ -213,7 +213,7 @@ pub(super) fn native_skill_roots() -> Vec<PathBuf> {
 
 pub(super) fn skill_target() -> Option<PathBuf> {
     Some(
-        system::config::home_dir()?
+        system::paths::home_dir()?
             .join(".agents")
             .join("skills")
             .join("orx")

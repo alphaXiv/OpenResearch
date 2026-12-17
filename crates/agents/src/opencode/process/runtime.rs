@@ -10,7 +10,7 @@ use tokio::process::{Child, Command};
 
 use super::database::DatabaseLease;
 use crate::opencode::spec::{agent_log_path, not_found, opencode_candidates};
-use remote::keep::{self, KeptHandle};
+use keep::{self, KeptHandle};
 use system::error::{anyhow, Result};
 
 pub static IN_USE: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());

@@ -18,7 +18,7 @@ use agents::transcript::{
     ContextUsage, PromptAnswer, SteerMessage, WireMessage, WirePart, WirePrompt,
 };
 use agents::{Adoption, CompactOutcome, ResumeAction, TurnFailure, TurnResult};
-use remote::keep::KeptHandle;
+use keep::KeptHandle;
 use store::{Store, StoredChatMessage, TokenUsage};
 use system::error::{anyhow, Error, Result};
 

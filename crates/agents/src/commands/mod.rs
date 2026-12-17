@@ -303,7 +303,7 @@ impl Command for AllowClaudeRootFullAccess {
     type Cx = Cx;
 
     async fn handle(cx: Cx, (): (), (): ()) -> std::result::Result<Empty, ApiError> {
-        system::settings::set_claude_root_full_access(true)
+        system::settings::update(|settings| settings.claude_root_full_access = Some(true))
             .map_err(|e| anyhow!("could not save the full access confirmation: {e}"))?;
         cx.app.catalog_changed();
         Ok(Empty {})

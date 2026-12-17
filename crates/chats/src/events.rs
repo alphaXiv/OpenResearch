@@ -9,7 +9,7 @@ use crate::ChatHost;
 use agents::contract::{NativeConfiguration, PermissionDecision, SessionEvents, UsageEvent};
 use agents::transcript::{OrxDisplay, WirePart};
 use agents::{HarnessAuthState, PermissionMode};
-use remote::keep::KeptHandle;
+use keep::KeptHandle;
 use store::{InvocationIdentity, LocalProject, Store};
 use system::error::{anyhow, Result};
 use turns::sink::record_unowned;

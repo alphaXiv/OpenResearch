@@ -118,7 +118,7 @@ pub async fn run(args: crate::ExpArgs) -> Result<()> {
 }
 
 async fn launch(mut args: crate::ExpRunArgs) -> Result<()> {
-    let in_chat = system::session::launching_chat_session().is_some();
+    let in_chat = system::shell_env::launching_chat_session().is_some();
     args.agent_origin = crate::agent_origin();
     args.caller_config_dir = Some(crate::commands::up::absolute_config_dir());
     args.caller_python_overrides = compute::jobs::caller_python_overrides();
@@ -169,13 +169,23 @@ async fn launch(mut args: crate::ExpRunArgs) -> Result<()> {
     println!("\u{2713} Run {} submitted ({}).", run.id, run.status);
     println!(
         "{}",
-        system::invocation::follow_up(&run.experiment_id, &run.id, in_chat)
+        system::shell_env::follow_up(&run.experiment_id, &run.id, in_chat)
     );
     if launched.backend != "openresearch" {
-        account::telemetry::capture_experiment_started("run", true, Some(&launched.backend));
+        account::telemetry::capture(account::telemetry::Event::ExperimentStarted {
+            kind: "run",
+            local: true,
+            target: Some(&launched.backend),
+        });
         if let Some(label) = launched.demo_run_label {
-            account::telemetry::capture_demo_experiment_started("run", &label);
-            account::telemetry::capture_first_action("demo", "run_experiment");
+            account::telemetry::capture(account::telemetry::Event::DemoExperimentStarted {
+                kind: "run",
+                experiment: &label,
+            });
+            account::telemetry::capture(account::telemetry::Event::FirstAction {
+                surface: "demo",
+                action: "run_experiment",
+            });
         }
     }
     Ok(())

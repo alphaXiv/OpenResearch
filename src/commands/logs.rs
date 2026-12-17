@@ -83,14 +83,14 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
     })?;
     let acknowledge = || async {
         std::io::stdout().flush()?;
-        if system::session::launching_chat_session().is_some() {
+        if system::shell_env::launching_chat_session().is_some() {
             client
                 .relay::<ReadLog>(&RunPath { id: run.id.clone() }, &())
                 .await?;
         }
         Ok::<_, system::error::Error>(())
     };
-    let ranges = runs::logs::kept_ranges(&system::data_dir::data_dir(), &run.id)?;
+    let ranges = runs::logs::kept_ranges(&system::paths::data_dir(), &run.id)?;
     if let Some(tail) = ranges.iter().max_by_key(|range| range.offset) {
         let total = ranges
             .iter()
@@ -117,7 +117,7 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
         return acknowledge().await;
     }
 
-    let log_path = store::log_path(&system::data_dir::data_dir(), &run.id);
+    let log_path = store::log_path(&system::paths::data_dir(), &run.id);
     let (mut file, path, total) = match remote::ssh::service::logs::open_current(log_path) {
         Ok(current) => current,
         Err(error)
@@ -175,7 +175,7 @@ async fn host_preview(client: &ApiClient, run_id: &str) -> Result<()> {
     }
     println!(
         "Follow it with `{} logs -f {run_id}`. This preview is not proof of absence.",
-        system::invocation::orx()
+        system::shell_env::orx()
     );
     Ok(())
 }

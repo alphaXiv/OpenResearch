@@ -172,7 +172,7 @@ impl ChatHost {
         command: String,
         cwd: PathBuf,
     ) -> Result<WireMessage> {
-        let mut spawn = system::process::tokio_command(system::bash::program());
+        let mut spawn = system::process::tokio_command(system::process::bash_program());
         spawn
             .arg("-c")
             .arg(&command)
@@ -185,7 +185,7 @@ impl ChatHost {
         spawn.process_group(0);
         agents::prepare_env(&mut spawn);
         let mut saved_env: std::collections::BTreeMap<String, String> =
-            system::synced_env::list_synced_env().into_iter().collect();
+            system::shell_env::list_synced_env().into_iter().collect();
         let store = Store::open()?;
         if let Some(session) = store.get_chat_session(session_id)? {
             for var in store.project_env(&session.project_id)? {
@@ -197,7 +197,7 @@ impl ChatHost {
                 spawn.env(key, value);
             }
         }
-        if let Some(path) = system::bash::path_with_toolchain(
+        if let Some(path) = system::process::path_with_toolchain(
             system::shell_env::child_path().or_else(system::shell_env::search_path),
         ) {
             spawn.env("PATH", path);

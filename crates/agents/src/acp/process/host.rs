@@ -93,13 +93,13 @@ impl Host {
         }
         let definition: Definition = serde_json::from_value(adoption.state["definition"].clone())?;
         let cwd: std::path::PathBuf = serde_json::from_value(adoption.state["cwd"].clone())?;
-        let owner = remote::keep::Owner::Agent {
+        let owner = keep::Owner::Agent {
             harness: definition.id.clone(),
             session_id: adoption.session_id.clone(),
             state: adoption.state,
         }
         .to_value();
-        let kept = remote::keep::attach(&adoption.keep_id).await?;
+        let kept = keep::attach(&adoption.keep_id).await?;
         let offset = adoption.resume_at.unwrap_or_else(|| kept.handle().start());
         let client = connect(
             &definition,

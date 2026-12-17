@@ -34,7 +34,7 @@ use events::{
     error_retry_after_ms, error_text, fold, merge_projection, messages, projected_parts, subscribe,
     Events, Folded,
 };
-use remote::keep::KeptHandle;
+use keep::KeptHandle;
 use system::error::{anyhow, Result};
 
 enum PostSteer {
@@ -182,7 +182,7 @@ async fn resume_turn(ctx: &mut Turn<'_>, resume: Resume) -> Result<()> {
     turn.delivered = turn.holds_prompt(&projection)?;
     let ended = turn.idle().await? && !turn.settle_steers(ctx).await?;
     let outcome = turn.follow(ctx, events, answered, ended, Ok(())).await;
-    if outcome.is_err() && !remote::keep::handing_off() {
+    if outcome.is_err() && !keep::handing_off() {
         let _ = turn.settle_steers(ctx).await;
     }
     outcome
@@ -331,7 +331,7 @@ impl Attempt<'_> {
         self.checkpoint.retry = None;
         for read in 0..FINAL_READS {
             if read > 0 {
-                tokio::time::sleep(system::config::paced(Duration::from_millis(100))).await;
+                tokio::time::sleep(system::clock::paced(Duration::from_millis(100))).await;
             }
             let (projection, answered) = self.reconcile(ctx).await?;
             let delivered = self.holds_prompt(&projection)?;
@@ -767,7 +767,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     turn.reconcile(ctx).await?;
     let ended = admission.is_err() && turn.idle().await?;
     let outcome = turn.follow(ctx, events, answered, ended, admission).await;
-    if outcome.is_err() && !remote::keep::handing_off() {
+    if outcome.is_err() && !keep::handing_off() {
         let _ = turn.settle_steers(ctx).await;
     }
     outcome

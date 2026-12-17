@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::config::synced_env_var;
+use system::shell_env::synced_env_var;
 
 pub use compute::trackio::{PROJECT, SERVER_URL, SPACE_ID, WRITE_TOKEN};
 const DIR: &str = "TRACKIO_DIR";
@@ -94,14 +94,14 @@ pub fn local_dir() -> Option<PathBuf> {
         synced_env_var(key)
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
-            .or_else(|| system::config::env_path(key))
+            .or_else(|| system::paths::env_path(key))
     };
     if let Some(dir) = saved_or_env(DIR) {
         return Some(dir);
     }
     let hf_home = saved_or_env("HF_HOME").or_else(|| {
         saved_or_env("XDG_CACHE_HOME")
-            .or_else(|| system::config::home_dir().map(|home| home.join(".cache")))
+            .or_else(|| system::paths::home_dir().map(|home| home.join(".cache")))
             .map(|cache| cache.join("huggingface"))
     })?;
     Some(hf_home.join("trackio"))
@@ -212,7 +212,7 @@ impl Preflight {
 }
 
 pub async fn check() -> Result<Preflight, String> {
-    let saved = crate::config::list_synced_env().into_iter().collect();
+    let saved = system::shell_env::list_synced_env().into_iter().collect();
     match target(&saved) {
         Target::Space(id) => Ok(space_preflight(&id).await),
         Target::Server(base) => {
@@ -868,13 +868,13 @@ async fn start_local() -> Result<(LocalChild, String), String> {
     } else {
         return Err(install.to_string());
     };
-    let log_path = system::data_dir::data_dir().join("trackio.log");
+    let log_path = system::paths::data_dir().join("trackio.log");
     let log = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(&log_path)
         .map_err(|error| error.to_string())?;
-    cmd.envs(crate::config::list_synced_env())
+    cmd.envs(system::shell_env::list_synced_env())
         .env(DIR, &dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::from(

@@ -23,7 +23,7 @@ pub struct HostResult {
 }
 
 pub fn plan(store: &Store) -> Result<(Vec<HostBatch>, Failures)> {
-    let ssh = crate::config::ssh_settings()?;
+    let ssh = system::settings::read()?.ssh()?;
     let slurm_keeps = compute::jobs::slurm::load_settings()?
         .unwrap_or_default()
         .keep_remote_runs;

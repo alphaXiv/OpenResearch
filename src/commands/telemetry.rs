@@ -21,7 +21,7 @@ fn status() -> Result<()> {
     }
     println!("  Build channel: {}", telemetry::build_channel());
 
-    match system::settings::load_settings().and_then(|s| s.install_id) {
+    match system::settings::read()?.install_id {
         Some(id) => println!("  Anonymous install id: {id}"),
         None => println!("  Anonymous install id: (not yet generated)"),
     }

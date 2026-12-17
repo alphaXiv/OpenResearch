@@ -33,7 +33,7 @@ pub fn handing_off() -> bool {
 type Frame = (u8, Vec<u8>, Option<oneshot::Sender<()>>);
 
 pub fn root() -> PathBuf {
-    system::data_dir::data_dir().join("keep")
+    system::paths::data_dir().join("keep")
 }
 
 pub enum Io {
@@ -378,8 +378,7 @@ async fn keeper_program() -> Result<PathBuf> {
             }
         }
         let resolving = root.clone();
-        match tokio::task::spawn_blocking(move || crate::transport::local_binary(&resolving)).await
-        {
+        match tokio::task::spawn_blocking(move || host_binary::local_binary(&resolving)).await {
             Ok(Ok(host)) => {
                 *RESOLVED.lock().unwrap() = Some((root, host.clone()));
                 return Ok(host);
@@ -816,7 +815,7 @@ impl KeptHandle {
         if handing_off() {
             return None;
         }
-        let grace = system::config::paced(system::process::AGENT_EXIT_GRACE);
+        let grace = system::clock::paced(system::process::AGENT_EXIT_GRACE);
         if close_input {
             self.close_stdin();
             let _ = tokio::time::timeout(grace, self.wait()).await;

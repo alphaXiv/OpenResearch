@@ -582,7 +582,7 @@ where
     spec.project.repo_path = project.repo_path.clone();
     let command =
         crate::experiments::effective_run_command(&experiment, project.run_command.as_deref())
-            .ok_or_else(|| anyhow!("{}", system::invocation::no_run_command(&project.id)))?
+            .ok_or_else(|| anyhow!("{}", system::shell_env::no_run_command(&project.id)))?
             .to_string();
     let source = backend.stage_source(&project, &experiment).await?.0;
     let run_id = uuid::Uuid::new_v4().to_string();
@@ -608,7 +608,7 @@ where
         .flatten()
         .map(|(_, payload)| payload);
 
-    let dir = system::data_dir::data_dir().join("submission-locks");
+    let dir = system::paths::data_dir().join("submission-locks");
     std::fs::create_dir_all(&dir)?;
     let file = std::fs::OpenOptions::new()
         .create(true)

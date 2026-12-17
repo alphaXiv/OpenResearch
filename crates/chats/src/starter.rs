@@ -512,9 +512,17 @@ async fn researcher_profile() -> system::settings::ResearchProfile {
             }
         }
     }
-    tokio::task::spawn_blocking(system::settings::load_profile)
-        .await
-        .unwrap_or_default()
+    match tokio::task::spawn_blocking(|| system::settings::read().map(|s| s.profile())).await {
+        Ok(Ok(profile)) => profile,
+        Ok(Err(error)) => {
+            eprintln!("orx up: starting without the research profile: {error:#}");
+            Default::default()
+        }
+        Err(error) => {
+            eprintln!("orx up: starting without the research profile: {error}");
+            Default::default()
+        }
+    }
 }
 
 fn blank_brief(name: &str, profile: &system::settings::ResearchProfile) -> Option<String> {

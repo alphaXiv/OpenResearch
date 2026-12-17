@@ -81,12 +81,7 @@ struct Progress {
     steers: Vec<SteerMessage>,
 }
 
-fn checkpoint(
-    ctx: &mut Turn<'_>,
-    keeper: &remote::keep::KeptHandle,
-    applied: u64,
-    progress: &Progress,
-) {
+fn checkpoint(ctx: &mut Turn<'_>, keeper: &keep::KeptHandle, applied: u64, progress: &Progress) {
     if let Err(error) = ctx.save(keeper, applied, progress) {
         eprintln!("orx up: could not save turn {}: {error:#}", ctx.turn_id);
     }
@@ -193,7 +188,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
         ctx.sink.persist_delivery(DeliveryState::Unknown)?;
         if let Err(e) = client.send_user_message(&ctx.text, prompt_uuid).await {
             host().kill_session(&ctx.session_id).await;
-            let log = system::data_dir::data_dir().join("agent-claude.log");
+            let log = system::paths::data_dir().join("agent-claude.log");
             if forking {
                 return Err(abandon_fork(ctx, &spec, &log));
             }
@@ -319,9 +314,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                 return Err(anyhow!(
                     "claude {what} — killed the wedged child{hint}. Sending another message \
                      resumes the session; see {}",
-                    system::data_dir::data_dir()
-                        .join("agent-claude.log")
-                        .display()
+                    system::paths::data_dir().join("agent-claude.log").display()
                 ));
             }
         };
@@ -371,7 +364,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                 commit_attempt_session(ctx, &progress.turn);
                 host().kill_session(&ctx.session_id).await;
                 let _ = ctx.sink.save();
-                let log = system::data_dir::data_dir().join("agent-claude.log");
+                let log = system::paths::data_dir().join("agent-claude.log");
                 if forking && !progress.accepted {
                     return Err(abandon_fork(ctx, &spec, &log));
                 }
@@ -387,9 +380,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
         let _ = ctx.sink.save();
         return Err(anyhow!(
             "claude ended the turn without a result; see {}",
-            system::data_dir::data_dir()
-                .join("agent-claude.log")
-                .display()
+            system::paths::data_dir().join("agent-claude.log").display()
         ));
     }
 

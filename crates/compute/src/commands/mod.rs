@@ -369,7 +369,7 @@ async fn set_tinker_key(req: SetTinkerKeyReq) -> Answer<TinkerSettings> {
     };
     let masked_key = mask_token(process_key.as_deref().map(str::trim).unwrap_or(&key));
     tokio::task::spawn_blocking(move || {
-        system::synced_env::write_synced_env_var(tinker::API_KEY_ENV, &key)
+        system::shell_env::write_synced_env_var(tinker::API_KEY_ENV, &key)
     })
     .await
     .map_err(|e| anyhow!("env write task failed: {e}"))??;
@@ -440,10 +440,10 @@ async fn configure_hf(
             writes.push((huggingface::NAMESPACE, namespace.as_str()));
         }
         if !writes.is_empty() {
-            system::synced_env::write_synced_env_vars(&writes)?;
+            system::shell_env::write_synced_env_vars(&writes)?;
         }
         if let Some(None) = namespace {
-            system::synced_env::remove_synced_env_var(huggingface::NAMESPACE)?;
+            system::shell_env::remove_synced_env_var(huggingface::NAMESPACE)?;
         }
         Ok(())
     })
@@ -667,12 +667,12 @@ async fn set_vercel(req: SetVercelReq) -> Answer<VercelSettings> {
     };
     let team_id = req.team_id;
     tokio::task::spawn_blocking(move || {
-        system::synced_env::write_synced_env_vars(&[
+        system::shell_env::write_synced_env_vars(&[
             (vercel::TOKEN, &token),
             (vercel::TEAM_ID, &team_id),
             (vercel::PROJECT_ID, &project_id),
         ])?;
-        system::synced_env::remove_synced_env_var(vercel::OIDC_TOKEN)
+        system::shell_env::remove_synced_env_var(vercel::OIDC_TOKEN)
     })
     .await
     .map_err(|e| anyhow!("env write task failed: {e}"))??;
@@ -763,7 +763,7 @@ async fn set_modal_token(req: SetModalTokenReq) -> Answer<SavedModalToken> {
     let masked_id = mask_token(&id);
     let masked_secret = mask_token(&secret);
     tokio::task::spawn_blocking(move || {
-        system::synced_env::write_synced_env_vars(&[
+        system::shell_env::write_synced_env_vars(&[
             ("MODAL_TOKEN_ID", &id),
             ("MODAL_TOKEN_SECRET", &secret),
         ])
@@ -859,14 +859,14 @@ async fn set_k8s_settings(req: SetK8sSettingsReq) -> Answer<K8sSettings> {
 }
 
 pub fn list_ssh_hosts() -> Vec<Value> {
-    let Some(home) = system::config::home_dir() else {
+    let Some(home) = system::paths::home_dir() else {
         return Vec::new();
     };
     ssh_hosts_in(&home)
 }
 
 pub fn list_remote_hosts() -> Vec<Value> {
-    let home = system::config::home_dir().unwrap_or_default();
+    let home = system::paths::home_dir().unwrap_or_default();
     let mut reader = SshHostReader::new(&home);
     reader.read_file(&remote::ssh::hosts::List::Remotes.path());
     let commands: std::collections::HashMap<String, String> =
@@ -1221,7 +1221,7 @@ async fn ssh_settings(app: &Arc<dyn App>) -> Answer<SshSettings> {
     let app = app.clone();
     tokio::task::spawn_blocking(move || {
         let mut hosts = list_ssh_hosts();
-        let settings = system::settings::ssh_settings()?;
+        let settings = system::settings::read()?.ssh()?;
         for host in &mut hosts {
             let options = host
                 .get("host")
@@ -1289,7 +1289,8 @@ async fn save_ssh_settings(req: SaveSshSettingsReq) -> Answer<OkReply> {
     let host = req.host.trim().to_string();
     require_configured_ssh_host(&host).await?;
     blocking_api(move || {
-        let saved = system::settings::ssh_settings()?
+        let saved = system::settings::read()?
+            .ssh()?
             .hosts
             .get(&host)
             .cloned()
@@ -1305,7 +1306,7 @@ async fn save_ssh_settings(req: SaveSshSettingsReq) -> Answer<OkReply> {
         };
         system::settings::validate_host_options(&options).map_err(bad_request)?;
         system::settings::validate_host_options(&options)?;
-        system::settings::set_ssh_host(host, options).map_err(system::error::Error::from)?;
+        system::settings::update(|settings| settings.set_ssh_host(host, options))?;
         Ok(OK)
     })
     .await
@@ -1334,14 +1335,14 @@ async fn save_ssh_default(req: SaveSshDefaultReq) -> Answer<OkReply> {
         require_configured_ssh_host(host).await?;
     }
     blocking_api(move || {
-        system::settings::set_ssh_default(host).map_err(system::error::Error::from)?;
+        system::settings::update(|settings| settings.ssh.default_host = host)?;
         Ok(OK)
     })
     .await
 }
 
 pub fn ssh_config_path() -> Result<std::path::PathBuf> {
-    Ok(system::config::home_dir()
+    Ok(system::paths::home_dir()
         .ok_or_else(|| anyhow!("no home directory"))?
         .join(".ssh")
         .join("config"))
@@ -1446,7 +1447,7 @@ async fn save_ssh_config(req: SaveSshConfigReq) -> Answer<OkReply> {
             ));
         }
 
-        system::atomic_write_with_mode(&path, req.content.as_bytes(), Some(0o600))
+        system::paths::atomic_write_with_mode(&path, req.content.as_bytes(), Some(0o600))
             .map_err(|error| ApiError::from(anyhow!("could not save SSH config: {error}")))?;
         Ok(OK)
     })
@@ -1574,7 +1575,7 @@ pub fn remove_saved_host(list: remote::ssh::hosts::List, host: &str) -> Answer<O
         .chain(list_remote_hosts())
         .any(|entry| entry.get("host").and_then(Value::as_str) == Some(host));
     if !known {
-        if let Err(error) = system::keychain::save(host, &Default::default()) {
+        if let Err(error) = system::secrets::save(host, &Default::default()) {
             eprintln!("orx up: {error:#}");
         }
     }
@@ -2213,8 +2214,8 @@ pub struct ProjectRef {
     pub name: String,
 }
 
-fn compute_settings_view(ssh: SshReadiness) -> ComputeSettings {
-    let default = system::settings::compute_default();
+fn compute_settings_view(ssh: SshReadiness) -> Result<ComputeSettings> {
+    let default = system::settings::read()?.compute_default();
     let (default_backend, default_flavor) = match &default {
         Some((b, f)) => (Some(b.as_str()), f.as_deref()),
         None => (None, None),
@@ -2331,14 +2332,14 @@ fn compute_settings_view(ssh: SshReadiness) -> ComputeSettings {
             )
         },
     ];
-    ComputeSettings {
+    Ok(ComputeSettings {
         default_backend: default_backend.unwrap_or("local").to_string(),
         default_flavor: default_flavor.map(str::to_string),
         configured_default_backend: default_backend.map(str::to_string),
         configured_default_flavor: default_flavor.map(str::to_string),
         targets,
         project: None,
-    }
+    })
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2361,7 +2362,7 @@ command!(
         let ssh = openresearch_ssh_readiness().await;
         let app = cx.app;
         blocking_api(move || {
-            let mut payload = compute_settings_view(ssh);
+            let mut payload = compute_settings_view(ssh)?;
             payload.project = app.project_compute(query.project_id.as_deref())?;
             Ok(payload)
         })
@@ -2415,11 +2416,10 @@ async fn set_compute_default(
             flavor: flavor.clone(),
         });
         let Some(project) = app.set_project_compute(req.project_id.as_deref(), target)? else {
-            system::settings::set_compute_default(backend, flavor)
-                .map_err(system::error::Error::from)?;
-            return Ok(compute_settings_view(ssh));
+            system::settings::update(|settings| settings.set_compute_default(backend, flavor))?;
+            return Ok(compute_settings_view(ssh)?);
         };
-        let mut payload = compute_settings_view(ssh);
+        let mut payload = compute_settings_view(ssh)?;
         payload.project = Some(project);
         Ok(payload)
     })
@@ -2533,7 +2533,7 @@ async fn configure(app: &Arc<dyn App>, backend: String, body: Value) -> Answer<V
             _ => return Err(bad_request(format!("No saved credentials for {backend}."))),
         };
         for key in keys {
-            system::synced_env::remove_synced_env_var(key)?;
+            system::shell_env::remove_synced_env_var(key)?;
         }
         let mut value = show(app, backend)
             .await
@@ -2554,7 +2554,8 @@ async fn configure(app: &Arc<dyn App>, backend: String, body: Value) -> Answer<V
                     Some(container) => container.clone(),
                     None => {
                         let host = body["host"].as_str().unwrap_or_default().trim();
-                        json!(system::settings::ssh_settings()?
+                        json!(system::settings::read()?
+                            .ssh()?
                             .hosts
                             .get(host)
                             .and_then(|saved| saved.container.clone()))
@@ -2605,7 +2606,7 @@ pub async fn check(
 ) -> Result<Value> {
     let mut value = match backend {
         "ssh" => {
-            let settings = system::settings::ssh_settings()?;
+            let settings = system::settings::read()?.ssh()?;
             let host = host
                 .or(settings.default_host)
                 .ok_or_else(|| anyhow!("Pass --host or configure a default SSH host."))?;

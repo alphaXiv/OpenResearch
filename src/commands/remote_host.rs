@@ -25,8 +25,8 @@ use remote::host::{
     HOST_MARKER, HOST_NOT_RESPONDING,
 };
 use store::Store;
-pub(crate) use system::data_dir::canonical_data_dir;
 use system::error::{anyhow, Context, Result};
+pub(crate) use system::paths::canonical_data_dir;
 
 static RESTART_BINARY: Mutex<Option<PathBuf>> = Mutex::new(None);
 pub(crate) static RESTART: tokio::sync::Notify = tokio::sync::Notify::const_new();
@@ -160,9 +160,9 @@ impl ControlServer {
         task.abort();
         let _ = task.await;
         let _ = std::fs::remove_file(socket_path);
-        if read_descriptor(&descriptor_path).is_some_and(|descriptor| {
-            descriptor.instance_id == instance_id && !remote::keep::handing_off()
-        }) {
+        if read_descriptor(&descriptor_path)
+            .is_some_and(|descriptor| descriptor.instance_id == instance_id && !keep::handing_off())
+        {
             let _ = std::fs::remove_file(descriptor_path);
         }
     }
@@ -418,7 +418,7 @@ async fn stop_preview(chat: &ChatHost, auth: &RemoteAuth) -> StopPreview {
         queued_message_count: chat.queued_count(),
         pending_permission_count: chat.turns.pending_permission_count(),
         // Read-only: opening for writing queues behind every chat writer, past the control timeout.
-        active_run_count: Store::open_read_only(system::data_dir::data_dir())
+        active_run_count: Store::open_read_only(system::paths::data_dir())
             .and_then(|store| store.count_active_runs())
             .unwrap_or(0),
         attachment_count: auth.attachment_count(),
@@ -463,7 +463,7 @@ async fn ensure(expected_instance: Option<String>) -> Result<()> {
                 "Timed out waiting for the OpenResearch host to restart."
             ));
         }
-        tokio::time::sleep(system::config::paced(Duration::from_millis(100))).await;
+        tokio::time::sleep(system::clock::paced(Duration::from_millis(100))).await;
     }
     match live_descriptor(&data_dir).await? {
         LiveHost::Running(descriptor) => {
@@ -1169,7 +1169,7 @@ fn ensure_private_dir(path: &Path) -> Result<()> {
 
 #[cfg(unix)]
 fn write_descriptor(path: &Path, descriptor: &HostDescriptor) -> Result<()> {
-    system::atomic_write_with_mode(
+    system::paths::atomic_write_with_mode(
         path,
         serde_json::to_string(descriptor)?.as_bytes(),
         Some(0o600),
@@ -1248,7 +1248,7 @@ impl ServerDescriptor {
     }
 
     pub fn publish(&self, data_dir: &Path) -> Result<()> {
-        system::atomic_write_with_mode(
+        system::paths::atomic_write_with_mode(
             &runtime_path(data_dir, "server.json")?,
             &serde_json::to_vec(self)?,
             Some(0o600),
@@ -1279,7 +1279,7 @@ impl ServerDescriptor {
         if let Some(pid) = successor {
             announcement["pid"] = pid.into();
         }
-        system::atomic_write_with_mode(
+        system::paths::atomic_write_with_mode(
             &runtime_path(data_dir, "relaunch.json")?,
             &serde_json::to_vec(&announcement)?,
             Some(0o600),

@@ -24,7 +24,7 @@ use crate::lifecycle::{IdlePolicy, REAPER_INTERVAL};
 use crate::native_store::NativeStore;
 use crate::options::PermissionMode;
 use crate::transcript::SteerMessage;
-use remote::keep::{self, KeptHandle, KeptLines, KeptStdin};
+use keep::{self, KeptHandle, KeptLines, KeptStdin};
 use system::error::{anyhow, Result};
 
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(10);
@@ -1041,7 +1041,7 @@ async fn spawn_client(
     let kept = keep::spawn(keep::Keep {
         command: cmd.as_std(),
         io: keep::Io::Pipes {
-            stderr: Some(system::data_dir::data_dir().join("agent-claude.log")),
+            stderr: Some(system::paths::data_dir().join("agent-claude.log")),
         },
         retain: keep::LOSSLESS,
         owner: record.owner(&spec.session_id),
@@ -1070,7 +1070,7 @@ fn delegate_prompt_cache_ttl() -> Option<String> {
         system::shell_env::var(key)
             .map(|value| value.to_string_lossy().into_owned())
             .or_else(|| {
-                system::synced_env::list_synced_env()
+                system::shell_env::list_synced_env()
                     .into_iter()
                     .find_map(|(name, value)| (name == key).then_some(value))
             })

@@ -22,7 +22,7 @@ const SENTINELS: [&str; 3] = ["NaN", "Infinity", "-Infinity"];
 const PACE_NOTED: f64 = 2.0;
 
 fn interval(seconds: u64) -> i64 {
-    system::config::paced(Duration::from_secs(seconds)).as_millis() as i64
+    system::clock::paced(Duration::from_secs(seconds)).as_millis() as i64
 }
 
 #[derive(Clone)]
@@ -1910,7 +1910,7 @@ pub async fn keep_current(engine: Arc<super::Engine>, mut stop: tokio::sync::wat
     let sink = engine.clone();
     install_events(move |run_id, event| sink.bus.publish(RunEvent::Monitor { run_id, event }));
     let mut events = engine.bus.subscribe();
-    let mut tick = tokio::time::interval(system::config::paced(Duration::from_secs(1)));
+    let mut tick = tokio::time::interval(system::clock::paced(Duration::from_secs(1)));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut watched = BTreeSet::new();
     let mut store = None;

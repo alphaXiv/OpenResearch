@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use remote::keep::{self, KeptHandle, KeptStdin, KeptStdout};
+use keep::{self, KeptHandle, KeptStdin, KeptStdout};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
@@ -906,7 +906,7 @@ async fn spawn_client(
     let mut child = keep::spawn(keep::Keep {
         command: cmd.as_std(),
         io: keep::Io::Pipes {
-            stderr: Some(system::data_dir::data_dir().join("agent-codex.log")),
+            stderr: Some(system::paths::data_dir().join("agent-codex.log")),
         },
         retain: keep::LOSSLESS,
         owner: keep::Owner::Agent {
@@ -998,9 +998,7 @@ async fn handshake(client: &CodexClient) -> Result<()> {
             return Err(anyhow!(
                 "codex app-server did not answer initialize within {}s; see {}",
                 HANDSHAKE_TIMEOUT.as_secs(),
-                system::data_dir::data_dir()
-                    .join("agent-codex.log")
-                    .display()
+                system::paths::data_dir().join("agent-codex.log").display()
             ));
         }
     };

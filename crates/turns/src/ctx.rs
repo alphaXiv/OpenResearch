@@ -365,7 +365,7 @@ impl TurnCtx {
                 );
             }
             self.retry_delivery_at =
-                Some(Instant::now() + system::config::paced(Duration::from_secs(1)));
+                Some(Instant::now() + system::clock::paced(Duration::from_secs(1)));
             return Ok(());
         }
         saved
@@ -383,14 +383,16 @@ impl TurnCtx {
         self.mark_terminal_failure(kind, error.to_string());
     }
 
-    pub fn exhausted_retry_properties(&self, owner: &str, kind: &str) -> Option<Value> {
-        self.retry_exhausted.then(|| {
-            json!({
-                "harness": self.harness,
-                "owner": owner,
-                "reason": self.setup_failure_reason.unwrap_or(kind),
-                "attempt": self.attempt_count,
-            })
+    pub fn exhausted_retry<'a>(
+        &'a self,
+        owner: &'a str,
+        kind: &'a str,
+    ) -> Option<account::telemetry::Retry<'a>> {
+        self.retry_exhausted.then(|| account::telemetry::Retry {
+            harness: &self.harness,
+            owner,
+            reason: self.setup_failure_reason.unwrap_or(kind),
+            attempt: self.attempt_count,
         })
     }
 
@@ -406,7 +408,7 @@ impl TurnCtx {
             return None;
         }
         self.orx_retry_count = retry_number;
-        Some((retry_number, system::config::paced(delay)))
+        Some((retry_number, system::clock::paced(delay)))
     }
 
     pub fn orx_retry_remaining(&self) -> Option<Duration> {
@@ -424,19 +426,18 @@ impl TurnCtx {
     ) {
         if self.durable && !self.retry_started_emitted {
             self.retry_started_emitted = true;
-            account::telemetry::capture(
-                "chat_retry_started",
-                json!({
-                    "harness": self.harness,
-                    "owner": owner,
-                    "reason": if owner == "native" {
+            account::telemetry::capture(account::telemetry::Event::ChatRetryStarted(
+                account::telemetry::Retry {
+                    harness: &self.harness,
+                    owner,
+                    reason: if owner == "native" {
                         "provider_transient"
                     } else {
                         "local_control_plane"
                     },
-                    "attempt": attempt,
-                }),
-            );
+                    attempt,
+                },
+            ));
         }
         self.attempt_count = self.attempt_count.max(attempt);
         self.retry_owner = Some(owner.to_string());
@@ -862,7 +863,7 @@ impl TurnCtx {
 
     pub fn maybe_flush_at(
         &mut self,
-        keeper: &remote::keep::KeptHandle,
+        keeper: &keep::KeptHandle,
         offset: u64,
         state: &impl Serialize,
     ) {
@@ -881,7 +882,7 @@ impl TurnCtx {
 
     pub fn flush_at(
         &mut self,
-        keeper: &remote::keep::KeptHandle,
+        keeper: &keep::KeptHandle,
         offset: u64,
         state: &impl Serialize,
     ) -> Result<()> {

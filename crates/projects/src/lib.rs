@@ -36,10 +36,12 @@ pub fn compute_default(store: &Store, project_id: &str) -> Result<Option<Compute
             value: (own.backend, own.flavor),
             project: true,
         }),
-        None => system::settings::compute_default().map(|value| ComputeTarget {
-            value,
-            project: false,
-        }),
+        None => system::settings::read()?
+            .compute_default()
+            .map(|value| ComputeTarget {
+                value,
+                project: false,
+            }),
     })
 }
 
@@ -547,7 +549,7 @@ pub fn new_project_place(name: &str, path: &str) -> Result<(String, PathBuf)> {
         ));
     }
     let target = system::paths::expand_path(path)?;
-    if target.starts_with(system::data_dir::data_dir()) {
+    if target.starts_with(system::paths::data_dir()) {
         return Err(system::error::anyhow!(
             "{} is inside OpenResearch's data folder; choose a folder of your own.",
             target.display()

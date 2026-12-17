@@ -136,7 +136,7 @@ impl Api for HfAccount {
     ) -> Result<bool> {
         let token = hf::resolve_token()?;
         let id = self.id(run)?;
-        let idle = system::config::paced(api::STREAM_IDLE);
+        let idle = system::clock::paced(api::STREAM_IDLE);
         let mut received = 0;
         let outcome = {
             let mut counted = |bytes: &[u8], resume: &hf::LogResume| {

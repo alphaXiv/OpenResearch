@@ -18,9 +18,13 @@ pub use system::settings::AcpDefinition as Definition;
 pub const SESSION_SKILLS_DIR: &str = ".agents/skills";
 
 pub fn definitions() -> Vec<Definition> {
-    system::settings::load_settings()
-        .map(|settings| settings.acp_harnesses)
-        .unwrap_or_default()
+    match system::settings::read() {
+        Ok(settings) => settings.acp_harnesses,
+        Err(error) => {
+            eprintln!("orx: could not load the saved ACP agents: {error:#}");
+            Vec::new()
+        }
+    }
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -242,7 +246,7 @@ pub fn user_executable_path(executable: &str) -> Option<std::path::PathBuf> {
     if path.is_absolute() {
         return path.is_file().then(|| path.to_path_buf());
     }
-    let own = system::config::home_dir().into_iter().flat_map(|home| {
+    let own = system::paths::home_dir().into_iter().flat_map(|home| {
         [
             ".grok/bin",
             ".devin/bin",
@@ -265,7 +269,7 @@ pub fn save(definition: Definition, create: bool) -> Result<()> {
         bail!("Built-in coding agents cannot be edited; add a custom configuration instead");
     }
     let mut found = false;
-    system::settings::mutate_settings(|settings| {
+    system::settings::update(|settings| {
         if let Some(saved) = settings
             .acp_harnesses
             .iter_mut()
@@ -293,9 +297,7 @@ pub fn save(definition: Definition, create: bool) -> Result<()> {
 }
 
 pub fn remove(id: &str) -> Result<()> {
-    system::settings::mutate_settings(|settings| {
-        settings.acp_harnesses.retain(|saved| saved.id != id)
-    })?;
+    system::settings::update(|settings| settings.acp_harnesses.retain(|saved| saved.id != id))?;
     remove_key(id)?;
     Ok(())
 }
@@ -303,7 +305,7 @@ pub fn remove(id: &str) -> Result<()> {
 static KEY_LOCK: Mutex<()> = Mutex::new(());
 
 fn keys_path() -> PathBuf {
-    system::config::config_dir().join("acp-keys.json")
+    system::paths::config_dir().join("acp-keys.json")
 }
 
 fn read_keys() -> Result<BTreeMap<String, String>> {
@@ -326,7 +328,7 @@ fn write_keys(keys: &BTreeMap<String, String>) -> Result<()> {
         path.parent()
             .ok_or_else(|| anyhow!("ACP key settings have no directory"))?,
     )?;
-    system::atomic_write_with_mode(&path, &serde_json::to_vec_pretty(keys)?, Some(0o600))
+    system::paths::atomic_write_with_mode(&path, &serde_json::to_vec_pretty(keys)?, Some(0o600))
 }
 
 pub fn env_key_for(definition: &Definition) -> Option<&'static str> {

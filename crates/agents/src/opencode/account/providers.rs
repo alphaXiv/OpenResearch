@@ -237,7 +237,7 @@ fn rewrite_json(path: &Path, mode: Option<u32>, change: impl FnOnce(&mut Value))
     change(&mut value);
     let mut bytes = serde_json::to_vec_pretty(&value)?;
     bytes.push(b'\n');
-    system::atomic_write_with_mode(&path, &bytes, mode)
+    system::paths::atomic_write_with_mode(&path, &bytes, mode)
         .map_err(|error| anyhow!("Could not write {}: {error}", path.display()))
 }
 

@@ -6,14 +6,14 @@ pub(super) struct DataDirSettings {
     current: String,
     default_path: String,
     is_default: bool,
-    source: system::data_dir::DataDirSource,
+    source: system::paths::DataDirSource,
 }
 
 fn data_dir_json() -> DataDirSettings {
-    use system::data_dir::DataDirSource;
-    let current = system::data_dir::data_dir();
-    let default = system::data_dir::default_data_dir();
-    let source = system::data_dir::data_dir_source();
+    use system::paths::DataDirSource;
+    let current = system::paths::data_dir();
+    let default = system::paths::default_data_dir();
+    let source = system::paths::data_dir_source();
     DataDirSettings {
         current: current.to_string_lossy().into_owned(),
         default_path: default.to_string_lossy().into_owned(),
@@ -51,7 +51,7 @@ pub(super) struct DataDirReq {
 }
 
 fn ensure_not_env_forced() -> std::result::Result<(), ApiError> {
-    if system::data_dir::data_dir_source() == system::data_dir::DataDirSource::Env {
+    if system::paths::data_dir_source() == system::paths::DataDirSource::Env {
         return Err(ApiError(
             StatusCode::CONFLICT,
             "The data directory is pinned by the ORX_DATA_DIR environment \
@@ -164,9 +164,11 @@ impl command::Command for SetDataDir {
             .map_err(|error| ApiError(StatusCode::CONFLICT, error.to_string()))?;
 
         state.chat.shutdown_harnesses().await;
-        tokio::task::spawn_blocking(move || crate::config::set_settings_data_dir(Some(path)))
-            .await
-            .map_err(|e| ApiError::from(anyhow!("settings task failed: {e}")))??;
+        tokio::task::spawn_blocking(move || {
+            system::settings::update(|settings| settings.set_data_dir(Some(path)))
+        })
+        .await
+        .map_err(|e| ApiError::from(anyhow!("settings task failed: {e}")))??;
         state.dashboard_locks.lock().unwrap().push(next_lock);
         state.chat.shutdown_harnesses().await;
         state.reopen.store(true, Ordering::SeqCst);
@@ -237,14 +239,14 @@ async fn move_data_dir(
     };
 
     let data_dir_guard = state.data_dir_gate.clone().lock_owned().await;
-    let source_data_dir = system::data_dir::data_dir();
+    let source_data_dir = system::paths::data_dir();
     let move_token = uuid::Uuid::new_v4().to_string();
     if let Err(error) = remote::ssh::service::shutdown_idle().await {
         release(&state);
         return Err(ApiError(StatusCode::CONFLICT, error.to_string()));
     }
     let (move_store, move_lock) = match Store::open().and_then(|store| {
-        let lock = system::data_dir::acquire_data_dir_move_lock()?;
+        let lock = system::lock::acquire_data_dir_move_lock()?;
         Ok((store, lock))
     }) {
         Ok(claim) => claim,
@@ -293,7 +295,7 @@ async fn move_data_dir(
         ));
     }
 
-    let entries = match remote::keep::entries() {
+    let entries = match keep::entries() {
         Ok(entries) => entries,
         Err(error) => {
             release_move_claim(&move_token);
@@ -304,7 +306,7 @@ async fn move_data_dir(
     let terminals = entries
         .into_iter()
         .filter(|entry| {
-            use remote::keep::{Liveness, Owner, Record};
+            use keep::{Liveness, Owner, Record};
             entry.liveness != Liveness::Dead
                 && matches!(
                     entry.owner,
@@ -365,7 +367,7 @@ async fn move_data_dir(
     let events = state.events.clone();
     chat.shutdown_harnesses().await;
     turns::adoption::stop_kept(
-        |owner| !matches!(owner, Some(remote::keep::Owner::Terminal { .. })),
+        |owner| !matches!(owner, Some(keep::Owner::Terminal { .. })),
         "the data directory moved",
     )
     .await;

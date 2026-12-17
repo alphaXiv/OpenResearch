@@ -22,7 +22,7 @@ static LINK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub(crate) fn user_env(key: &str) -> Option<OsString> {
     system::shell_env::var(key)
-        .or_else(|| system::synced_env::synced_env_var(key).map(|value| value.trim().into()))
+        .or_else(|| system::shell_env::synced_env_var(key).map(|value| value.trim().into()))
 }
 
 pub(crate) fn user_env_path(key: &str) -> Option<PathBuf> {
@@ -32,7 +32,7 @@ pub(crate) fn user_env_path(key: &str) -> Option<PathBuf> {
 }
 
 pub(crate) fn home_dir() -> PathBuf {
-    system::config::home_dir().unwrap_or_else(|| PathBuf::from("."))
+    system::paths::home_dir().unwrap_or_else(|| PathBuf::from("."))
 }
 
 pub(crate) fn newest_modified(path: &Path) -> Option<std::time::SystemTime> {

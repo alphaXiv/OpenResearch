@@ -40,7 +40,7 @@ impl Default for K8sSettings {
 }
 
 fn settings_path() -> std::path::PathBuf {
-    system::config::config_dir().join("k8s.json")
+    system::paths::config_dir().join("k8s.json")
 }
 
 pub fn load_settings() -> Result<Option<K8sSettings>> {

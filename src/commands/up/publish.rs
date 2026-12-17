@@ -150,14 +150,11 @@ pub(super) async fn publish_project_link(
             .map_err(|error| anyhow!("Preparing the project stopped unexpectedly: {error}"))??;
             progress.phase("uploading");
             let reporter = progress.clone();
-            let link = account::openresearch::publish_project(
-                &creds,
-                &id,
-                &manifest,
-                &out,
-                move |sent, total| reporter.bytes(sent, Some(total)),
-            )
-            .await?;
+            let link = account::openresearch::OpenResearch::new(&creds)
+                .publish_project(&id, &manifest, &out, move |sent, total| {
+                    reporter.bytes(sent, Some(total))
+                })
+                .await?;
             Ok(json!({
                 "sharedProject": link,
                 "skipped": manifest.skipped,
@@ -200,7 +197,10 @@ impl command::Command for GetProjectLink {
         let Some(creds) = account::credentials::load_credentials().await? else {
             return Ok(signed_out);
         };
-        match account::openresearch::find_published_project(&creds, &id).await {
+        match account::openresearch::OpenResearch::new(&creds)
+            .find_published_project(&id)
+            .await
+        {
             Err(error)
                 if error
                     .downcast_ref::<account::openresearch::Unauthorized>()

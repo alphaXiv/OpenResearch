@@ -179,10 +179,13 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
                 .project
                 .project;
             let creds = signed_in().await?;
-            let link = account::openresearch::find_published_project(&creds, &project.id)
+            let link = account::openresearch::OpenResearch::new(&creds)
+                .find_published_project(&project.id)
                 .await?
                 .ok_or_else(|| anyhow!("{} has no published link.", project.name))?;
-            account::openresearch::delete_published_project(&creds, &link.id).await?;
+            account::openresearch::OpenResearch::new(&creds)
+                .delete_published_project(&link.id)
+                .await?;
             println!(
                 "Unpublished {}: {} no longer works.",
                 project.name, link.url
@@ -278,7 +281,7 @@ fn print_skipped(skipped: &[String]) {
     for skipped in skipped {
         println!(
             "Left out (over {}): {skipped}",
-            system::data_dir::human_bytes(crate::local::share::MAX_FILE_BYTES)
+            system::output::human_bytes(crate::local::share::MAX_FILE_BYTES)
         );
     }
 }

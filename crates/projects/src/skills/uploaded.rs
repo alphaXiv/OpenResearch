@@ -24,7 +24,7 @@ pub struct UserSkill {
 }
 
 fn root() -> PathBuf {
-    let root = system::data_dir::data_dir().join("user-skills");
+    let root = system::paths::data_dir().join("user-skills");
     migrate_project_scoped(&root);
     root
 }
@@ -841,7 +841,7 @@ fn update_markdown_in(root: &Path, name: &str, content: &str) -> Result<UserSkil
             "the `name:` in SKILL.md must stay `{name}`; duplicate the skill to rename it"
         ));
     }
-    system::atomic_write_with_mode(&md_path, content.as_bytes(), None)?;
+    system::paths::atomic_write_with_mode(&md_path, content.as_bytes(), None)?;
     read_uploaded_at(&dir)
 }
 

@@ -9,13 +9,13 @@ use projects::git::Repo;
 
 pub async fn prepare() -> Result<()> {
     tokio::task::spawn_blocking(|| {
-        let source = normalize(&system::config::cache_root())?;
-        let target = normalize(&system::data_dir::data_dir())?;
+        let source = normalize(&system::paths::cache_root())?;
+        let target = normalize(&system::paths::data_dir())?;
         if source == target {
             return Ok(());
         }
         let mappings = mappings(&source, &target);
-        let mut lock = system::data_dir::open_lifecycle_lock()?;
+        let mut lock = system::lock::open_lifecycle_lock()?;
         let needed = {
             let _guard = lock.read()?;
             mappings.iter().any(|(from, _)| from.exists())
@@ -400,7 +400,7 @@ fn scan(
 pub(crate) fn repair_paths(data: &Path, mappings: &[(PathBuf, PathBuf)]) -> Result<()> {
     let refs = references(data, mappings)?;
     for (repo, worktree, admin) in &refs.worktrees {
-        system::atomic_write_with_mode(
+        system::paths::atomic_write_with_mode(
             &worktree.join(".git"),
             format!("gitdir: {}\n", admin.display()).as_bytes(),
             None,

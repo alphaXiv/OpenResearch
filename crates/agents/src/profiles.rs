@@ -96,9 +96,7 @@ pub fn create(harness: &str, name: &str, icon: Option<Value>) -> Result<String> 
         "{prefix}-{}",
         &uuid::Uuid::new_v4().simple().to_string()[..10]
     );
-    let root = system::data_dir::data_dir()
-        .join("agents/profiles")
-        .join(&id);
+    let root = system::paths::data_dir().join("agents/profiles").join(&id);
     if root.symlink_metadata().is_ok() {
         bail!("Agent account already exists. Try adding it again.");
     }
@@ -153,9 +151,7 @@ pub fn remove(id: &str) -> Result<()> {
     if !profiles.contains_key(id) {
         return Err(removed(&agent.spec().name));
     }
-    let root = system::data_dir::data_dir()
-        .join("agents/profiles")
-        .join(id);
+    let root = system::paths::data_dir().join("agents/profiles").join(id);
     if root
         .parent()
         .unwrap()
@@ -172,9 +168,7 @@ pub fn remove(id: &str) -> Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.into()),
     }
-    let one_shot = system::data_dir::data_dir()
-        .join("agents/one-shot")
-        .join(id);
+    let one_shot = system::paths::data_dir().join("agents/one-shot").join(id);
     match std::fs::remove_dir_all(&one_shot) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
             return Err(e).with_context(|| format!("Could not remove {}", one_shot.display()));
@@ -244,7 +238,7 @@ pub async fn detect_entry(base: &HarnessInfo, profile: &StoredProfile) -> Harnes
                 info.auth_check_failed = true;
                 info.agent_note = Some(format!(
                     "Could not read agent account {}: {error:#}",
-                    system::data_dir::data_dir()
+                    system::paths::data_dir()
                         .join("agents/profiles")
                         .join(&profile.identity.id)
                         .display()

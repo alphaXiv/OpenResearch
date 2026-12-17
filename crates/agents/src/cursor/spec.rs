@@ -62,7 +62,7 @@ pub(super) const SESSION_SKILLS_DIR: &str = ".cursor/skills";
 pub fn cursor_candidates() -> Vec<PathBuf> {
     let own = || {
         cfg!(windows)
-            .then(system::config::data_local_dir)
+            .then(system::paths::data_local_dir)
             .flatten()
             .map(|dir| dir.join("cursor-agent"))
     };
@@ -194,8 +194,8 @@ fn options() -> HarnessOptions {
 
 pub fn cursor_home(store: NativeStore) -> PathBuf {
     match store {
-        NativeStore::Isolated => system::data_dir::data_dir().join("agents/cursor"),
-        NativeStore::Legacy => system::config::test_contained(
+        NativeStore::Isolated => system::paths::data_dir().join("agents/cursor"),
+        NativeStore::Legacy => system::paths::test_contained(
             user_env_path("CURSOR_CONFIG_DIR")
                 .or_else(|| user_env_path("XDG_CONFIG_HOME").map(|root| root.join("cursor")))
                 .unwrap_or_else(|| home_dir().join(".cursor")),
@@ -204,7 +204,7 @@ pub fn cursor_home(store: NativeStore) -> PathBuf {
 }
 
 pub fn cursor_skills_dir() -> PathBuf {
-    system::config::test_contained(cursor_skills_dir_in(
+    system::paths::test_contained(cursor_skills_dir_in(
         &home_dir(),
         user_env_path("CURSOR_CONFIG_DIR"),
     ))

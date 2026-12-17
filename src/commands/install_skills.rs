@@ -141,7 +141,7 @@ fn matches_agent(harness: &dyn Agent, name: &str) -> bool {
 
 fn tilde(path: &Path) -> String {
     let s = path.to_string_lossy();
-    match system::config::home_dir() {
+    match system::paths::home_dir() {
         Some(home) => match path.strip_prefix(&home) {
             Ok(rel) => format!("~/{}", rel.display()),
             Err(_) => s.into_owned(),

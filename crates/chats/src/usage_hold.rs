@@ -215,7 +215,7 @@ impl ChatHost {
                     break;
                 }
                 let slice = Duration::from_millis(left.min(60_000) as u64);
-                tokio::time::sleep(system::config::paced(slice)).await;
+                tokio::time::sleep(system::clock::paced(slice)).await;
             }
             if host.turns.exiting.load(std::sync::atomic::Ordering::SeqCst) {
                 return;

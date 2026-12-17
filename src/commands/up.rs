@@ -212,7 +212,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let runtime = ::runs::runtime::Runtime::new(
         engine.clone(),
         clock.clone(),
-        system::data_dir::data_dir(),
+        system::paths::data_dir(),
         Some(remote::ssh::hosts::ssh_config()),
     );
     let instance = uuid::Uuid::new_v4().to_string();
@@ -271,7 +271,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
             stopping.clone(),
         ),
         chat.clone(),
-        system::data_dir::data_dir(),
+        system::paths::data_dir(),
     )?);
     api_v2::install(api.clone())?;
 
@@ -287,7 +287,9 @@ pub async fn run(args: UpArgs) -> Result<()> {
         publication_locks: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
         data_dir_move_in_progress,
         data_dir_gate: Arc::new(tokio::sync::Mutex::new(())),
-        remote_sessions: remote::gateway::RemoteSessionManager::new(),
+        remote_sessions: remote::gateway::RemoteSessionManager::new(Arc::new(
+            crate::commands::up_remote::Orx,
+        )),
         remote_instance_id: remote_instance_id.clone(),
         stopping: stopping.clone(),
         dashboard_locks: Arc::new(std::sync::Mutex::new(vec![dashboard_lock])),
@@ -300,7 +302,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         terminals: Arc::default(),
         swarm_coordinator: chats::swarm::SwarmCoordinatorHandle::new(),
     };
-    state.terminals.adopt(remote::keep::entries()?).await;
+    state.terminals.adopt(keep::entries()?).await;
     if let Err(error) = state.remote_sessions.restore().await {
         eprintln!("orx up: {error:#}");
     }
@@ -338,7 +340,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         let gate = state.data_dir_gate.clone();
         tokio::spawn(async move {
             let interval =
-                system::config::paced(store::CHAT_TURN_LEASE_TTL + Duration::from_secs(1));
+                system::clock::paced(store::CHAT_TURN_LEASE_TTL + Duration::from_secs(1));
             loop {
                 tokio::time::sleep(interval).await;
                 if moving.load(std::sync::atomic::Ordering::SeqCst) {
@@ -483,11 +485,11 @@ pub async fn run(args: UpArgs) -> Result<()> {
             "orx up: serving your private network on port {actual_port}; it has no login, so anyone there can use it"
         );
     }
-    if let Some(session) = system::ssh_session::detect_ssh_session() {
+    if let Some(session) = system::shell_env::detect_ssh_session() {
         eprint!("{}", session.instructions(actual_port));
     } else {
         eprintln!("orx up: dashboard on {url}");
-        if let Some(warning) = system::bash::missing_toolchain() {
+        if let Some(warning) = system::process::missing_toolchain() {
             eprintln!("orx up: warning: {warning}");
         }
         if !args.app_window && !persistent_host && std::io::stderr().is_terminal() {
@@ -517,7 +519,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
                     state.restart.notify_one();
                     return;
                 }
-                tokio::time::sleep(system::config::paced(Duration::from_millis(100))).await;
+                tokio::time::sleep(system::clock::paced(Duration::from_millis(100))).await;
             }
         });
     }
@@ -660,7 +662,7 @@ struct Lineage {
 
 impl Lineage {
     fn path() -> std::path::PathBuf {
-        remote::keep::root().join("lineage.json")
+        keep::root().join("lineage.json")
     }
 
     fn fresh(port: u16) -> Self {
@@ -673,8 +675,8 @@ impl Lineage {
     }
 
     fn inherited() -> Result<Option<Self>> {
-        use remote::keep::{Liveness, Owner, Record};
-        let survives = remote::keep::entries()?.into_iter().any(|entry| {
+        use keep::{Liveness, Owner, Record};
+        let survives = keep::entries()?.into_iter().any(|entry| {
             entry.liveness != Liveness::Dead
                 && matches!(
                     entry.owner,
@@ -712,7 +714,7 @@ impl Lineage {
 
     fn record(&self) -> Result<()> {
         let path = Self::path();
-        let dir = remote::keep::root();
+        let dir = keep::root();
         std::fs::create_dir_all(&dir)
             .map_err(|error| anyhow!("Could not create {}: {error}", dir.display()))?;
         #[cfg(unix)]
@@ -721,7 +723,7 @@ impl Lineage {
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
                 .map_err(|error| anyhow!("Could not restrict {}: {error}", dir.display()))?;
         }
-        system::atomic_write_with_mode(&path, &serde_json::to_vec(self)?, Some(0o600))
+        system::paths::atomic_write_with_mode(&path, &serde_json::to_vec(self)?, Some(0o600))
             .map_err(|error| anyhow!("Could not write {}: {error:#}", path.display()))
     }
 }
@@ -1358,7 +1360,7 @@ fn project_json(p: &store::LocalProject) -> Value {
 }
 
 pub(crate) fn absolute_config_dir() -> std::path::PathBuf {
-    let dir = system::config::config_dir();
+    let dir = system::paths::config_dir();
     std::path::absolute(&dir).unwrap_or(dir)
 }
 

@@ -9,7 +9,7 @@ use crate::contract::{
     AgentSpec, Steering, TurnFailure, TurnInput, TurnOutcome, TurnResult, TurnSink,
 };
 use crate::transcript::SteerMessage;
-use remote::keep::KeptHandle;
+use keep::KeptHandle;
 use system::error::{anyhow, Result};
 
 pub struct Turn<'a, H = ()> {

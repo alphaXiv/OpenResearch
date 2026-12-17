@@ -46,7 +46,10 @@ pub fn disabled_lit_sources(
         Some(id) => store.project_settings(id)?.disabled_lit_sources,
         None => None,
     };
-    Ok(project.unwrap_or_else(crate::config::disabled_lit_sources))
+    match project {
+        Some(project) => Ok(project),
+        None => Ok(system::settings::read()?.disabled_lit_sources),
+    }
 }
 
 pub async fn disabled_lit_sources_here() -> Result<Vec<String>> {

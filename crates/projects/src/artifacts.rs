@@ -5,8 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
-use system::data_dir::data_dir;
 use system::error::{anyhow, Context as _, Result};
+use system::paths::data_dir;
 
 use store::LocalProject;
 

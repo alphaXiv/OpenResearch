@@ -77,7 +77,7 @@ impl CatalogRead {
             Err(_) => (CATALOG_RETRY * 2u32.saturating_pow(self.failures.saturating_sub(1)))
                 .min(CATALOG_TTL),
         };
-        self.at.elapsed() < system::config::paced(wait)
+        self.at.elapsed() < system::clock::paced(wait)
     }
 }
 
@@ -442,7 +442,7 @@ pub async fn refresh_catalogs(profiles: BTreeSet<Option<String>>) {
 }
 
 pub fn paced_ms(seconds: u64) -> i64 {
-    system::config::paced(Duration::from_secs(seconds)).as_millis() as i64
+    system::clock::paced(Duration::from_secs(seconds)).as_millis() as i64
 }
 
 fn gaps(settings: &Value) -> (i64, i64) {
@@ -829,7 +829,7 @@ pub async fn keep_watching<Agents, Detected>(
         );
     }
     let mut state = State::default();
-    let mut tick = tokio::time::interval(system::config::paced(Duration::from_secs(5)));
+    let mut tick = tokio::time::interval(system::clock::paced(Duration::from_secs(5)));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
@@ -2303,7 +2303,9 @@ async fn take(id: i64) -> Result<()> {
             ))
         })
         .collect();
-    let locale = system::settings::dashboard_locale().unwrap_or_else(|| "en".into());
+    let locale = system::settings::read()?
+        .dashboard_locale
+        .unwrap_or_else(|| "en".into());
     let previous: BTreeMap<String, Vec<(String, String)>> = runs
         .iter()
         .map(|run| {
@@ -3106,7 +3108,7 @@ pub(crate) fn run_facts(store: &Store, run: &StoredRun) -> Result<Value> {
     );
     let held = format!("{}\n{}", store.data_dir().display(), run.id);
     let fresh =
-        |at: std::time::Instant| at.elapsed() < system::config::paced(Duration::from_secs(5));
+        |at: std::time::Instant| at.elapsed() < system::clock::paced(Duration::from_secs(5));
     let cached = facts()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)

@@ -313,7 +313,7 @@ fn turn_ready(store: &Store, chat: &str, report: &ChatReport) -> Result<Option<i
 }
 
 pub async fn keep_reporting(host: Arc<ChatHost>, mut stop: tokio::sync::watch::Receiver<()>) {
-    let mut tick = tokio::time::interval(system::config::paced(Duration::from_secs(5)));
+    let mut tick = tokio::time::interval(system::clock::paced(Duration::from_secs(5)));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
@@ -937,7 +937,7 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
         milestones.push(field(&note, MAX_NOTE * 4));
     }
     Ok(json!({
-        "locale": system::settings::dashboard_locale().unwrap_or_else(|| "en".into()),
+        "locale": system::settings::read()?.dashboard_locale.unwrap_or_else(|| "en".into()),
         "goal": goal,
         "report": report.body.as_deref().filter(|_| !report.read).map(|body| field(body, REPORT_BYTES)),
         "read": report.body.as_deref().filter(|_| report.read).map(|body| field(body, REPORT_BYTES)),
