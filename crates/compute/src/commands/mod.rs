@@ -2126,8 +2126,14 @@ pub enum SshReadiness {
 
 pub async fn openresearch_ssh_readiness() -> SshReadiness {
     use crate::ssh_identity::KeyStatus;
-    let Ok(Some(creds)) = account::credentials::load_credentials().await else {
-        return SshReadiness::NoUsableKey;
+    let creds = match account::credentials::load_credentials().await {
+        Ok(Some(creds)) => creds,
+        Ok(None) => return SshReadiness::NoUsableKey,
+        Err(error) => {
+            return SshReadiness::Unverified {
+                reason: format!("{error:#}"),
+            }
+        }
     };
     match crate::ssh_identity::check(&creds).await {
         KeyStatus::Matched { .. } => SshReadiness::Ready,

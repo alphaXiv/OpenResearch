@@ -40,27 +40,29 @@ pub async fn load_credentials() -> Result<Option<Credentials>> {
         Ok(raw) => raw,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => {
-            return Err(anyhow!(
-                "Could not read your OpenResearch credentials at {}: {e}",
-                path.display()
+            return Err(api::bad_request(format!(
+                "Could not read your OpenResearch credentials at {}: {e}. Run `{} login` to sign in again.",
+                path.display(),
+                system::shell_env::orx()
             ))
+            .into())
         }
     };
     let creds = serde_json::from_str::<Credentials>(&raw).map_err(|e| {
-        anyhow!(
+        api::bad_request(format!(
             "Could not parse your OpenResearch credentials at {}: {e}. Run `{} login` to sign in again.",
             path.display(),
             system::shell_env::orx()
-        )
+        ))
     })?;
     Ok(Some(creds).filter(|creds| !creds.api_url.is_empty() && !creds.token.is_empty()))
 }
 
-pub async fn openresearch_api_url() -> String {
-    match load_credentials().await {
-        Ok(Some(creds)) => creds.api_url,
-        _ => default_api_url(),
-    }
+pub async fn openresearch_api_url() -> Result<String> {
+    Ok(match load_credentials().await? {
+        Some(creds) => creds.api_url,
+        None => default_api_url(),
+    })
 }
 
 pub(crate) async fn save_credentials(creds: &Credentials) -> Result<()> {

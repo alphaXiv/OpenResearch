@@ -248,7 +248,7 @@ impl command::Command for GetPublishedProject {
         let slug = account::openresearch::published_project_slug(&slug)
             .ok_or_else(|| not_found("project link"))?;
         let shared_project = account::openresearch::get_public_project(
-            &account::credentials::openresearch_api_url().await,
+            &account::credentials::openresearch_api_url().await?,
             slug,
         )
         .await
@@ -476,7 +476,7 @@ pub(super) async fn import_shared_project(
         move |progress| async move {
             if let Some(slug) = &slug {
                 account::openresearch::download_public_project(
-                    &account::credentials::openresearch_api_url().await,
+                    &account::credentials::openresearch_api_url().await?,
                     slug,
                     &file,
                     |received, total| progress.bytes(received, total),

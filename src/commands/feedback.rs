@@ -71,10 +71,13 @@ pub async fn run(args: crate::FeedbackArgs) -> Result<()> {
             install_id: account::telemetry::install_id(),
         },
     };
-    let creds = account::credentials::load_credentials()
-        .await
-        .ok()
-        .flatten();
+    let creds = match account::credentials::load_credentials().await {
+        Ok(creds) => creds,
+        Err(error) => {
+            eprintln!("Sending feedback without your account: {error:#}");
+            None
+        }
+    };
     account::openresearch::submit_feedback(creds.as_ref(), &feedback).await?;
     println!("Feedback submitted.");
     Ok(())

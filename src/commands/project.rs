@@ -209,7 +209,7 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
             let (source, default_folder) =
                 match account::openresearch::published_project_slug(&file) {
                     Some(slug) if !local.as_ref().is_ok_and(|local| local.exists()) => {
-                        let api = account::credentials::openresearch_api_url().await;
+                        let api = account::credentials::openresearch_api_url().await?;
                         let public = account::openresearch::get_public_project(&api, slug).await?;
                         let folder = public
                             .name
