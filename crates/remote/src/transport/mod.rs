@@ -1,7 +1,6 @@
 pub mod askpass;
 mod ssh;
 
-#[cfg(unix)]
 pub use host_binary::Unsupported;
 pub use ssh::read_stderr;
 

@@ -3,6 +3,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use host_binary::{Binary, MAX_BOOTSTRAP_BINARY_LEN};
 use orx_host_proto::{ErrorCode, Message, Request, Response, MAX_FRAME_LEN, PROTOCOL_VERSION};
 use sha2::{Digest, Sha256};
+#[cfg(unix)]
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
