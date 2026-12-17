@@ -1,4 +1,5 @@
 use super::*;
+use crate::db::AppDb;
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -135,7 +136,7 @@ impl command::Command for CompleteOnboarding {
             }
             let completion = local::demo::complete_onboarding(selection)?;
             let store = Store::open()?;
-            store.update_ui_state(&UiStateChanges {
+            AppDb(&store).update_ui_state(&UiStateChanges {
                 preferred_agent: Some(serde_json::to_value(StoredAgentSelection {
                     profile: completion.selection.profile.clone(),
                     harness: completion.selection.harness.clone(),

@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
+use crate::db::SearchRequest;
 use agents::models::routes as model_routes;
 use agents::transcript::ORX_MESSAGE_PREFIX;
 use agents::transcript::{OrxDisplay, OrxKind, OrxSource, PromptAnswer};
@@ -7,27 +8,38 @@ use api::{Agent, ApiError, Command, Method, StatusCode, SwarmToolAccess};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use store::search::SearchRequest;
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, bail, Result};
 use turns::TurnOverrides;
 
 use super::Cx;
+use crate::db::ChatsDb;
 use crate::{delegation, env_request, news};
+use projects::db::ProjectsDb;
+use runs::db::RunsDb;
+use turns::db::TurnsDb;
 
 pub fn access(caller: &StoredChatSession) -> Result<SwarmToolAccess> {
     let store = Store::open()?;
     Ok(
-        if store.get_swarm_member_by_session(&caller.id)?.is_some() {
+        if TurnsDb(&store)
+            .get_swarm_member_by_session(&caller.id)?
+            .is_some()
+        {
             SwarmToolAccess::Member
-        } else if store.get_swarm_by_companion_session(&caller.id)?.is_some() {
+        } else if ChatsDb(&store)
+            .get_swarm_by_companion_session(&caller.id)?
+            .is_some()
+        {
             SwarmToolAccess::Companion
         } else if caller
             .side_parent_session_id
             .as_deref()
-            .and_then(|parent| store.get_swarm_by_session(parent).ok().flatten())
+            .and_then(|parent| ChatsDb(&store).get_swarm_by_session(parent).ok().flatten())
             .is_some()
-            || !store.list_project_swarms(&caller.project_id)?.is_empty()
+            || !ChatsDb(&store)
+                .list_project_swarms(&caller.project_id)?
+                .is_empty()
         {
             SwarmToolAccess::Observer
         } else {
@@ -220,13 +232,13 @@ tool!(
             if target.id == caller.id {
                 return Err(anyhow!("A chat cannot subscribe to itself.").into());
             }
-            let told = store
+            let told = TurnsDb(&store)
                 .latest_chat_turn(&target.id)?
                 .filter(|turn| {
                     matches!(turn.state.as_str(), "completed" | "failed" | "interrupted")
                 })
                 .map(|turn| turn.id);
-            store.subscribe_chat(&caller.id, &target.id, told.as_deref())?;
+            ChatsDb(&store).subscribe_chat(&caller.id, &target.id, told.as_deref())?;
             let working = cx.chat.turns.state().occupied(&target.id).await.is_some();
             lines.push(delegation::status(&store, &target, working, &caller.id)?);
         }
@@ -253,7 +265,7 @@ tool!(
         let store = Store::open()?;
         let ids = chat_ids(&args.chat_ids)?;
         for id in &ids {
-            store.unsubscribe_chat(&caller.id, id)?;
+            ChatsDb(&store).unsubscribe_chat(&caller.id, id)?;
         }
         format!("Unsubscribed from {}.", ids.join(", "))
     }
@@ -1486,7 +1498,7 @@ async fn swarm_swap_model(
 
     let available = models(state, None).await?;
     let route = resolve_swarm_agent_route(&available, model_id, trimmed(&args.route))?;
-    let target = store::SwarmProvider {
+    let target = crate::db::SwarmProvider {
         harness: route.harness.clone(),
         profile: route.profile.clone(),
     };
@@ -1716,7 +1728,7 @@ async fn delegate(state: &Cx, caller: &StoredChatSession, args: DelegateArgs) ->
     }
     let request = trimmed(&args.client_request_id);
     let id = delegation::started_chat_id(caller, request);
-    if request.is_some() && store.latest_chat_turn(&id)?.is_some() {
+    if request.is_some() && TurnsDb(&store).latest_chat_turn(&id)?.is_some() {
         return Ok(format!(
             "Already started chat `{id}` for this clientRequestId."
         ));
@@ -1772,18 +1784,18 @@ async fn delegate(state: &Cx, caller: &StoredChatSession, args: DelegateArgs) ->
         title,
         own_worktree,
     );
-    let created = match store.create_chat_session(&child) {
+    let created = match ChatsDb(&store).create_chat_session(&child) {
         Ok(()) => true,
         Err(_) if request.is_some() && store.get_chat_session(&child.id)?.is_some() => false,
         Err(error) => return Err(error),
     };
     if notify {
-        if let Err(error) = store
+        if let Err(error) = ChatsDb(&store)
             .record_chat_delegate(&child.id, &caller.id, may_delegate)
-            .and_then(|()| store.subscribe_chat(&caller.id, &child.id, None))
+            .and_then(|()| ChatsDb(&store).subscribe_chat(&caller.id, &child.id, None))
         {
             if created {
-                store.delete_chat_session(&child.id)?;
+                ChatsDb(&store).delete_chat_session(&child.id)?;
             }
             return Err(error);
         }
@@ -1852,10 +1864,10 @@ async fn wait(state: &Cx, caller: &StoredChatSession, args: WaitArgs) -> Result<
                 if id == &caller.id {
                     bail!("A chat cannot wait on itself.");
                 }
-                store.subscribe_chat(&caller.id, id, None)?;
+                ChatsDb(&store).subscribe_chat(&caller.id, id, None)?;
             }
         }
-        store
+        ChatsDb(&store)
             .list_chat_subscriptions(Some(&caller.id))?
             .into_iter()
             .filter(|sub| sub.outstanding && !sub.paused)
@@ -1902,7 +1914,7 @@ async fn wait(state: &Cx, caller: &StoredChatSession, args: WaitArgs) -> Result<
             }
             collected.push(item);
         }
-        let subscriptions = store.list_chat_subscriptions(Some(&caller.id))?;
+        let subscriptions = ChatsDb(&store).list_chat_subscriptions(Some(&caller.id))?;
         waiting.retain(|id| {
             let Some(sub) = subscriptions
                 .iter()
@@ -1978,7 +1990,7 @@ async fn chats(state: &Cx, caller: &StoredChatSession, args: &ChatsArgs) -> Resu
     let store = Store::open()?;
     let listing = Listing {
         activity,
-        projects: store
+        projects: ProjectsDb(&store)
             .list_local_projects()?
             .into_iter()
             .map(|project| (project.id, project.name))
@@ -1992,7 +2004,7 @@ async fn chats(state: &Cx, caller: &StoredChatSession, args: &ChatsArgs) -> Resu
         (Some("inbox"), _, _) => {
             let mut before: Option<(i64, String)> = None;
             'pages: loop {
-                let page = store.list_sidebar_chat_sessions(
+                let page = ChatsDb(&store).list_sidebar_chat_sessions(
                     Some(false),
                     before.as_ref().map(|(at, id)| (*at, id.as_str())),
                 )?;
@@ -2015,7 +2027,7 @@ async fn chats(state: &Cx, caller: &StoredChatSession, args: &ChatsArgs) -> Resu
         }
         (Some("working"), _, _) => {
             let live: Vec<&str> = listing.activity.live().collect();
-            let mut sessions = store.sidebar_chat_sessions_at_work(Some(false), &live)?;
+            let mut sessions = ChatsDb(&store).sidebar_chat_sessions_at_work(Some(false), &live)?;
             sessions.sort_by_key(|session| std::cmp::Reverse(session.created_at));
             for session in &sessions {
                 let (line, working) = listing.line(session, None)?;
@@ -2033,7 +2045,7 @@ async fn chats(state: &Cx, caller: &StoredChatSession, args: &ChatsArgs) -> Resu
                 let request: SearchRequest = serde_json::from_value(
                     json!({ "q": query, "scope": "all", "limit": 100, "cursor": cursor }),
                 )?;
-                let page = store.search_chat_messages(&request.prepare()?)?;
+                let page = ChatsDb(&store).search_chat_messages(&request.prepare()?)?;
                 if page.requires_longer_query {
                     bail!("Search with at least one word of 3 or more characters.");
                 }
@@ -2154,7 +2166,7 @@ impl Activity {
         Ok(Self {
             busy: state.chat.turns.busy().await.into_iter().collect(),
             background: state.chat.waiting_on().await?.into_keys().collect(),
-            runs: Store::open()?
+            runs: RunsDb(&Store::open()?)
                 .chat_active_runs()?
                 .into_iter()
                 .map(|(chat, _)| chat)
@@ -2168,7 +2180,7 @@ impl Activity {
 
     fn state(&self, store: &Store, session: &StoredChatSession) -> Result<(String, bool)> {
         let busy = self.busy.contains(&session.id);
-        if store.chat_session_awaiting_input(&session.id, busy)? {
+        if ChatsDb(store).chat_session_awaiting_input(&session.id, busy)? {
             let text = match delegation::pending_prompt(store, &session.id)? {
                 Some(pending) if pending.kind() == "question" => {
                     format!("asks a question, prompt `{}`", pending.id)
@@ -2190,7 +2202,7 @@ impl Activity {
         if let Some(text) = at_work {
             return Ok((text.to_string(), true));
         }
-        let text = match store.latest_chat_turn(&session.id)? {
+        let text = match TurnsDb(store).latest_chat_turn(&session.id)? {
             _ if session.archived => "done",
             Some(turn) if turn.state == "failed" => "failed",
             Some(_) => "idle",
@@ -2248,8 +2260,8 @@ fn parent(store: &Store, id: &str) -> Result<Option<(String, &'static str)>> {
 }
 
 fn children(store: &Store, id: &str) -> Result<Vec<(String, &'static str)>> {
-    let delegates = store.chat_delegates_of(id)?;
-    let sides = store
+    let delegates = ChatsDb(store).chat_delegates_of(id)?;
+    let sides = ChatsDb(store)
         .side_chats_of(id)?
         .into_iter()
         .filter(|side| !delegates.contains(side))

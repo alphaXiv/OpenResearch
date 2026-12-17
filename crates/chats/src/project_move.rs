@@ -12,7 +12,9 @@ use turns::TurnOverrides;
 
 pub type ProjectChangeGuard = Box<dyn Fn(&str) -> Option<Box<dyn Send>> + Send + Sync>;
 
+use crate::db::ChatsDb;
 use projects::MOVE_CANCELLED as CANCELLED;
+use system::lease::Leases;
 const CHANGED: &str =
     "This chat's project changed in another window; open the chat again to try again.";
 const BUSY: &str = "A chat is busy.";
@@ -89,7 +91,7 @@ impl Chats {
         session_id: &str,
         requested_at: Option<i64>,
     ) -> Result<bool> {
-        let cancelled = Store::open()?
+        let cancelled = ChatsDb(&Store::open()?)
             .take_chat_project_move(session_id, requested_at)?
             .is_some();
         self.emit_sessions(&[session_id.to_string()]).await;
@@ -100,14 +102,15 @@ impl Chats {
         if !self.project_moves_waiting.swap(false, Ordering::SeqCst) {
             return;
         }
-        let waiting = match Store::open().and_then(|store| store.chat_project_move_sessions()) {
-            Ok(waiting) => waiting,
-            Err(error) => {
-                self.project_moves_waiting.store(true, Ordering::SeqCst);
-                eprintln!("orx up: could not read waiting project moves: {error}");
-                return;
-            }
-        };
+        let waiting =
+            match Store::open().and_then(|store| ChatsDb(&store).chat_project_move_sessions()) {
+                Ok(waiting) => waiting,
+                Err(error) => {
+                    self.project_moves_waiting.store(true, Ordering::SeqCst);
+                    eprintln!("orx up: could not read waiting project moves: {error}");
+                    return;
+                }
+            };
         for session_id in waiting {
             let Ok(store) = Store::open() else {
                 self.project_moves_waiting.store(true, Ordering::SeqCst);
@@ -116,7 +119,7 @@ impl Chats {
             let (source, sessions) = match scope(&store, &session_id) {
                 Ok((source, _, sessions)) => (source, sessions),
                 Err(_) if matches!(store.get_chat_session(&session_id), Ok(None)) => {
-                    let _ = store.take_chat_project_move(&session_id, None);
+                    let _ = ChatsDb(&store).take_chat_project_move(&session_id, None);
                     continue;
                 }
                 Err(error) => {
@@ -184,7 +187,7 @@ impl Chats {
         let busy = self.turns.busy().await;
         let store = Store::open()?;
         for id in sessions {
-            if busy.contains(id) || store.chat_turn_leased(id)? {
+            if busy.contains(id) || Leases(store.data_dir()).chat_turn_leased(id)? {
                 return Ok(false);
             }
         }
@@ -255,8 +258,8 @@ impl Chats {
                     .as_ref()
                     .is_err_and(|error| error.to_string() != CANCELLED)
                 {
-                    if let Err(error) =
-                        store.take_chat_project_move(&session_id, Some(request.requested_at))
+                    if let Err(error) = ChatsDb(&store)
+                        .take_chat_project_move(&session_id, Some(request.requested_at))
                     {
                         eprintln!(
                             "orx up: could not drop the failed move of chat {session_id}: {error}"

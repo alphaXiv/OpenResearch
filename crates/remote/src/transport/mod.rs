@@ -16,10 +16,11 @@ use std::time::Duration;
 use system::clock::{Clock, JumpDetector};
 use tokio::sync::{mpsc, oneshot, watch};
 
+pub use crate::db::AuthState;
+use crate::db::HostsDb;
+pub use crate::db::{HostClass, HostState, Status};
 pub use askpass::Prompt;
-pub use store::AuthState;
 use store::Store;
-pub use store::{HostClass, HostState, Status};
 
 fn deadline() -> Duration {
     system::clock::paced(Duration::from_secs(35))
@@ -105,7 +106,7 @@ impl Auth {
     pub fn new(store: &Store, alias: &str) -> Result<Arc<Self>> {
         Ok(Arc::new(Self {
             gate: tokio::sync::Mutex::new(()),
-            state: watch::channel(store.host_auth(alias)?).0,
+            state: watch::channel(HostsDb(store).host_auth(alias)?).0,
         }))
     }
 
@@ -119,7 +120,7 @@ impl Auth {
         self.state.send_if_modified(|current| {
             let mut next = current.clone();
             update(&mut next);
-            result = store.save_host_auth(alias, &next);
+            result = HostsDb(store).save_host_auth(alias, &next);
             if result.is_err() && current.blocked.is_some() && next.blocked.is_none() {
                 return false;
             }
@@ -172,7 +173,7 @@ impl HostConn {
         clock: Arc<dyn Clock>,
         auth: Arc<Auth>,
     ) -> Result<Self> {
-        let mut state = store
+        let mut state = HostsDb(&store)
             .host_root(&config.alias, &config.root)?
             .unwrap_or_default();
         let class = auth.state.borrow().class;
@@ -201,7 +202,7 @@ impl HostConn {
             state.cause = Some(cause.clone());
             state.next_retry_ms = None;
         }
-        if let Err(error) = store.save_host_root(&config.alias, &config.root, &state) {
+        if let Err(error) = HostsDb(&store).save_host_root(&config.alias, &config.root, &state) {
             eprintln!(
                 "Host {}: could not persist SSH connection state: {error:#}",
                 config.alias
@@ -352,8 +353,7 @@ impl Actor {
 
     fn save(&self) {
         if let Err(error) =
-            self.store
-                .save_host_root(&self.config.alias, &self.config.root, &self.state)
+            HostsDb(&self.store).save_host_root(&self.config.alias, &self.config.root, &self.state)
         {
             eprintln!(
                 "Host {}: could not persist SSH connection state: {error:#}",
@@ -459,8 +459,7 @@ impl Actor {
             self.state.since_ms = now;
         }
         self.state.status = Status::Connecting;
-        self.store
-            .save_host_root(&self.config.alias, &self.config.root, &self.state)?;
+        HostsDb(&self.store).save_host_root(&self.config.alias, &self.config.root, &self.state)?;
         self.publish.send_replace(self.state.clone());
         let route = match ssh::route(&self.config).await {
             Ok(route) => route,

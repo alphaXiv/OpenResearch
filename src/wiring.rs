@@ -1,99 +1,15 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
-use serde_json::Value;
-use store::{Cost, Store, StoredRun, TokenUsage};
+use store::StoredRun;
 use system::error::Result;
-use system::settings::AcpDefinition;
 
 pub(crate) struct Orx;
 
 pub(crate) fn install() {
-    store::install_hooks(&Orx);
     agents::hooks::install_hooks(&Orx);
     account::telemetry::install_hooks(&Orx);
     compute::install_hooks(&Orx);
-}
-
-impl store::Hooks for Orx {
-    fn import(&self, dir: &Path) -> Result<()> {
-        crate::store_import::prepare(dir)
-    }
-
-    fn acp_definitions(&self) -> Vec<AcpDefinition> {
-        agents::custom_agent_definitions()
-    }
-
-    fn run_processes_alive(&self, dir: &Path) -> Result<bool> {
-        compute::jobs::localbox::orphaned_job_is_running(dir)
-    }
-
-    fn run_held(&self, run_id: &str) -> bool {
-        runs::locks::held(run_id)
-    }
-
-    fn run_source_digest(&self, backend: &Value) -> Result<Option<String>> {
-        Ok(compute::jobs::BackendDescriptor::from_value(backend)?.source_digest)
-    }
-
-    fn chat_attachment_path(&self, dir: &Path, name: &str) -> Option<PathBuf> {
-        chats::wire::is_attachment_name(name).then(|| chats::wire::attachment_path(dir, name))
-    }
-
-    fn sweep_native_sessions(
-        &self,
-        agents: &Path,
-        referenced: HashSet<String>,
-        settle: Duration,
-        budget: Duration,
-    ) -> Result<bool> {
-        agents::sweep_isolated_sessions(agents, referenced, settle, budget)
-    }
-
-    fn flag_wake(&self, run: &StoredRun, flag: &Value) -> String {
-        runs::flags::wake(run, flag, true)
-    }
-
-    fn run_display_status(&self, store: &Store, run: &StoredRun) -> Result<(String, bool)> {
-        let view = runs::run::Run::from_store(store, run)?;
-        Ok((
-            view.display_status().into_owned(),
-            view.cancel_unconfirmed.is_some(),
-        ))
-    }
-
-    fn global_workspace(&self, stored: Value) -> Result<Option<Value>> {
-        Ok(
-            crate::workspace_state::GlobalWorkspaceState::from_stored(stored)
-                .map(serde_json::to_value)
-                .transpose()?,
-        )
-    }
-
-    fn accounting_reports_enabled(&self) -> bool {
-        account::telemetry::accounting_reports_enabled()
-    }
-
-    fn chat_ref(&self, chat_id: &str) -> Option<String> {
-        account::telemetry::chat_ref(chat_id)
-    }
-
-    fn telemetry_event(&self, event: &str, properties: Value) -> Option<(String, Value)> {
-        account::telemetry::pending_event_payload(event, properties)
-    }
-
-    fn price(
-        &self,
-        harness: &str,
-        model: &str,
-        provider: Option<&str>,
-        usage: &TokenUsage,
-        one_request: bool,
-    ) -> Option<Cost> {
-        agents::models::prices::current()
-            .and_then(|list| list.price(harness, model, provider, usage, one_request))
-    }
 }
 
 impl agents::hooks::Hooks for Orx {
@@ -140,7 +56,7 @@ impl agents::hooks::Hooks for Orx {
         let before = hidden.len();
         hidden.retain(|hidden| hidden != key);
         if hidden.len() != before {
-            store.update_ui_state(&store::UiStateChanges {
+            crate::db::AppDb(&store).update_ui_state(&crate::db::UiStateChanges {
                 hidden_agents: Some(serde_json::to_value(hidden)?),
                 ..Default::default()
             })?;

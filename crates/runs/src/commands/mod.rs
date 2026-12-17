@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use crate::db::is_terminal_status;
 use api::ProjectIdPath;
 use api::{bad_request, blocking_api, not_found, Agent, ApiError, Command, Method, StatusCode};
 use async_trait::async_trait;
@@ -14,14 +15,16 @@ use projects::routes::{diff_view, DiffView, ProjectView};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use store::{is_terminal_status, LaunchSpec, LocalExperiment, Store, StoredChatSession, StoredRun};
+use store::{LaunchSpec, LocalExperiment, Store, StoredChatSession, StoredRun};
 use system::error::Result;
 
+use crate::db::RunsDb;
 use crate::run::ApiRun;
 use crate::runtime::{ComputeAction, ComputeArgs, Runtime};
 use crate::submit::ExpRunArgs;
 use crate::Engine;
 use compute::backend::{ByteRange, FileIdent, LogPage};
+use projects::db::ProjectsDb;
 
 #[async_trait]
 pub trait App: Send + Sync {
@@ -88,7 +91,7 @@ impl Runs {
         &self,
         run: &StoredRun,
         reason: &str,
-        stop: Option<&store::StopContext>,
+        stop: Option<&crate::db::StopContext>,
     ) -> Result<()> {
         self.runtime.cancel(run, reason, stop).await
     }
@@ -173,7 +176,7 @@ pub const MAX_REASON: usize = 2048;
 pub fn exp_cancel_stop(
     chat_session_id: Option<&str>,
     reason: Option<&str>,
-) -> std::result::Result<(String, store::StopContext), String> {
+) -> std::result::Result<(String, crate::db::StopContext), String> {
     let reason = reason.map(str::trim);
     if let Some(reason) = reason.filter(|r| r.is_empty() || r.len() > MAX_REASON) {
         return Err(format!(
@@ -190,12 +193,12 @@ pub fn exp_cancel_stop(
         None => format!("{asked}."),
     };
     let by = match chat_session_id {
-        Some(_) => store::StopBy::Agent,
-        None => store::StopBy::User,
+        Some(_) => crate::db::StopBy::Agent,
+        None => crate::db::StopBy::User,
     };
-    let stop = store::StopContext {
+    let stop = crate::db::StopContext {
         reason: reason.map(str::to_owned),
-        ..store::StopContext::by(by)
+        ..crate::db::StopContext::by(by)
     };
     Ok((words, stop))
 }
@@ -302,7 +305,7 @@ impl Command for CreateExperiment {
             let project = crate::resolve::resolve_project(&store, &id)?;
             let _admission = state.admit_project(&project.id)?;
             let parent = match &req.parent {
-                Some(parent_id) => Some(store.get_local_experiment(parent_id)?.ok_or_else(|| {
+                Some(parent_id) => Some(RunsDb(&store).get_local_experiment(parent_id)?.ok_or_else(|| {
                     crate::resolve::not_found(format!(
                         "Parent experiment {parent_id} was not found. Choose an existing experiment from `orx project view {}`, or omit --parent to branch off the project root.",
                         project.id
@@ -438,7 +441,7 @@ impl Command for UpdateExperiment {
             };
             if let Some(description) = req.description {
                 experiment.description = Some(description);
-                store.update_local_experiment(&experiment)?;
+                RunsDb(&store).update_local_experiment(&experiment)?;
             }
             Ok(UpdatedExperiment {
                 experiment: crate::resolve::resolve_experiment(&store, &experiment.id)?,
@@ -533,8 +536,8 @@ impl Command for DeleteExperiment {
             let experiment = crate::resolve::resolve_experiment(&store, &id)?;
             let _admission = state.admit_project(&experiment.project_id)?;
             let mut chats = HashSet::new();
-            for run in store.list_runs_by_experiment(&experiment.id)? {
-                chats.extend(store.run_followers(&run.id)?);
+            for run in RunsDb(&store).list_runs_by_experiment(&experiment.id)? {
+                chats.extend(RunsDb(&store).run_followers(&run.id)?);
             }
             let deleted =
                 crate::experiments::delete_experiment(&store, &experiment.id).map_err(refused)?;
@@ -607,7 +610,7 @@ impl Command for ListProjectRuns {
                 .collect();
             let mut runs = Vec::new();
             let mut stages = serde_json::Map::new();
-            for run in store.list_runs_by_project(&project.id)? {
+            for run in RunsDb(&store).list_runs_by_project(&project.id)? {
                 if query
                     .experiment
                     .as_deref()
@@ -649,7 +652,7 @@ impl Command for RunTensorboard {
         blocking_api(move || {
             let store = Store::open()?;
             let run = crate::resolve::resolve_run(&store, &id)?;
-            let launch = store
+            let launch = RunsDb(&store)
                 .engine_run_state(&run.id)?
                 .and_then(|state| state.launch);
             run_dir(&run, launch.as_ref())?.ok_or_else(|| {
@@ -725,12 +728,12 @@ impl Command for ListInstances {
 
     async fn handle(_: Cx, (): (), (): ()) -> Answer<InstanceList> {
         let store = Store::open()?;
-        let names: HashMap<String, String> = store
+        let names: HashMap<String, String> = ProjectsDb(&store)
             .list_local_projects()?
             .into_iter()
             .map(|p| (p.id, p.name))
             .collect();
-        let instances = store
+        let instances = RunsDb(&store)
             .list_runs(INSTANCES_LIMIT)?
             .into_iter()
             .map(|run| {
@@ -758,7 +761,13 @@ impl Command for SshServiceActiveRuns {
     type Cx = Cx;
 
     async fn handle(_: Cx, (): (), (): ()) -> Answer<remote::ssh::service::ActiveRuns> {
-        blocking_api(|| Ok(remote::ssh::service::active_runs(&Store::open()?)?)).await
+        blocking_api(|| {
+            Ok(remote::ssh::service::active_runs(
+                &Store::open()?,
+                compute::jobs::localbox::orphaned_job_is_running,
+            )?)
+        })
+        .await
     }
 }
 
@@ -809,7 +818,7 @@ impl Command for CancelRun {
             }
             None => (
                 "Cancel requested through orx up (dashboard or an older orx CLI).".into(),
-                store::StopContext::by(store::StopBy::User),
+                crate::db::StopContext::by(crate::db::StopBy::User),
             ),
         };
         cx.app
@@ -855,9 +864,11 @@ impl Command for RunLogs {
 
     async fn handle(_: Cx, RunPath { id }: RunPath, q: LogsQuery) -> Answer<LogChunk> {
         let store = Store::open()?;
-        let run = store.get_run(&id)?.ok_or_else(|| not_found("run"))?;
+        let run = RunsDb(&store)
+            .get_run(&id)?
+            .ok_or_else(|| not_found("run"))?;
         let complete = is_terminal_status(&run.status)
-            && !store.collection_pending(&id, store::CollectionKind::Log)?;
+            && !RunsDb(&store).collection_pending(&id, crate::db::CollectionKind::Log)?;
         let snapshot = remote::ssh::service::logs::read(
             &run.id,
             q.cursor.unwrap_or(0),

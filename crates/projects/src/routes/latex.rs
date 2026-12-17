@@ -1,4 +1,5 @@
 use super::*;
+use crate::db::ProjectsDb;
 
 pub struct LatexEngine;
 
@@ -98,7 +99,7 @@ pub struct ImportedOverleafSession {
     source: String,
 }
 
-pub fn overleaf_state(link: Option<&store::OverleafLink>) -> OverleafState {
+pub fn overleaf_state(link: Option<&crate::db::OverleafLink>) -> OverleafState {
     OverleafState {
         has_token: crate::paper::overleaf::token().is_some(),
         has_session: crate::paper::live::session().is_some(),
@@ -355,7 +356,7 @@ pub fn overleaf_live_target(
     session_id: Option<&str>,
 ) -> std::result::Result<LiveTarget, ApiError> {
     let (rel, _, full) = resolve_project_tex(id, path, session_id)?;
-    let link = Store::open()?
+    let link = ProjectsDb(&Store::open()?)
         .overleaf_link(id, &rel)?
         .ok_or_else(|| bad_request("This paper is not linked to an Overleaf project yet."))?;
     let dir = paper_dir(&full)?.to_path_buf();
@@ -453,7 +454,7 @@ impl Command for GetOverleafLink {
         blocking_api(move || {
             let (rel, ..) = resolve_project_tex(&id, &q.path, q.session_id.as_deref())?;
             let store = Store::open()?;
-            let link = store.overleaf_link(&id, &rel)?;
+            let link = ProjectsDb(&store).overleaf_link(&id, &rel)?;
             Ok(overleaf_state(link.as_ref()))
         })
         .await
@@ -484,14 +485,14 @@ impl Command for LinkOverleaf {
             crate::paper::overleaf::probe(&project, &token)
                 .map_err(|e| bad_request(e.to_string()))?;
             let store = Store::open()?;
-            let link = store::OverleafLink {
+            let link = crate::db::OverleafLink {
                 overleaf_project_id: project.id,
                 host: project.host,
                 head: String::new(),
                 baseline: Default::default(),
                 root: String::new(),
             };
-            store.set_overleaf_link(&id, &rel, &link)?;
+            ProjectsDb(&store).set_overleaf_link(&id, &rel, &link)?;
             crate::paper::live::stop_dir(paper_dir(&full)?);
             Ok(overleaf_state(Some(&link)))
         })
@@ -520,7 +521,7 @@ impl Command for UnlinkOverleaf {
                 crate::paper::live::stop_dir(&target.dir);
             }
             let store = Store::open()?;
-            store.clear_overleaf_link(&id, &rel)?;
+            ProjectsDb(&store).clear_overleaf_link(&id, &rel)?;
             Ok(overleaf_state(None))
         })
         .await
@@ -574,10 +575,10 @@ impl Command for SyncOverleaf {
             drop(paused);
             let outcome = outcome.map_err(|e| bad_request(e.to_string()))?;
             let store = Store::open()?;
-            store.set_overleaf_link(
+            ProjectsDb(&store).set_overleaf_link(
                 &id,
                 &rel,
-                &store::OverleafLink {
+                &crate::db::OverleafLink {
                     head: outcome.head.clone(),
                     baseline: outcome.baseline.clone(),
                     root,
@@ -630,10 +631,10 @@ impl Command for OverleafRemoteStatus {
 pub fn linked(
     id: &str,
     path: &str,
-) -> std::result::Result<(String, store::OverleafLink), ApiError> {
+) -> std::result::Result<(String, crate::db::OverleafLink), ApiError> {
     let token = crate::paper::overleaf::token()
         .ok_or_else(|| bad_request("Add an Overleaf Git authentication token first."))?;
-    let link = Store::open()?
+    let link = ProjectsDb(&Store::open()?)
         .overleaf_link(id, path)?
         .ok_or_else(|| bad_request("This paper is not linked to an Overleaf project yet."))?;
     Ok((token, link))

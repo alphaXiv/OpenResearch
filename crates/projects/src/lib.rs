@@ -1,4 +1,5 @@
 pub mod artifacts;
+pub mod db;
 pub mod demo;
 pub mod git;
 pub mod github;
@@ -13,6 +14,7 @@ use store::{scratch_root, ChatProjectMove, LocalProject, Store, UNNAMED_SCRATCH}
 use system::error::Result;
 use system::now_ms;
 
+use crate::db::ProjectsDb;
 use git::Repo;
 
 #[derive(Debug, Clone)]
@@ -31,18 +33,20 @@ pub fn get(store: &Store, project_id: &str) -> Result<LocalProject> {
 }
 
 pub fn compute_default(store: &Store, project_id: &str) -> Result<Option<ComputeTarget>> {
-    Ok(match store.project_settings(project_id)?.compute {
-        Some(own) => Some(ComputeTarget {
-            value: (own.backend, own.flavor),
-            project: true,
-        }),
-        None => system::settings::read()?
-            .compute_default()
-            .map(|value| ComputeTarget {
-                value,
-                project: false,
+    Ok(
+        match ProjectsDb(store).project_settings(project_id)?.compute {
+            Some(own) => Some(ComputeTarget {
+                value: (own.backend, own.flavor),
+                project: true,
             }),
-    })
+            None => system::settings::read()?
+                .compute_default()
+                .map(|value| ComputeTarget {
+                    value,
+                    project: false,
+                }),
+        },
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,7 +118,7 @@ pub fn remove_checkout(project: &LocalProject, chat: &str) {
 }
 
 fn unique_project_slug(store: &Store, base: &str) -> Result<String> {
-    let taken: HashSet<String> = store
+    let taken: HashSet<String> = ProjectsDb(store)
         .list_local_projects()?
         .into_iter()
         .map(|p| p.slug)
@@ -251,7 +255,7 @@ pub fn create(
         shallow_clone,
         paper_pdf.as_deref(),
     )?;
-    if store
+    if ProjectsDb(store)
         .list_local_projects()?
         .iter()
         .any(|project| Path::new(&project.repo_path) == repo_path)
@@ -282,12 +286,12 @@ pub fn create(
         created_at: now,
         updated_at: now,
     };
-    store.create_local_project(&project)?;
+    ProjectsDb(store).create_local_project(&project)?;
     Ok(project)
 }
 
 pub fn scratch(store: &Store) -> Result<LocalProject> {
-    for project in store.list_local_projects()? {
+    for project in ProjectsDb(store).list_local_projects()? {
         if project.is_unnamed_scratch()
             && store.list_chat_sessions_by_project(&project.id)?.is_empty()
         {
@@ -315,7 +319,7 @@ pub fn scratch(store: &Store) -> Result<LocalProject> {
         created_at: now,
         updated_at: now,
     };
-    store.create_local_project(&project)?;
+    ProjectsDb(store).create_local_project(&project)?;
     Ok(project)
 }
 
@@ -352,14 +356,14 @@ fn begin_move(store: &Store, project_id: &str, state: &MoveInFlight) -> Result<(
         requester, request, ..
     }) = state;
     let json = serde_json::to_value(state)?;
-    if !store.begin_project_move(project_id, &json, requester, request.requested_at)? {
+    if !ProjectsDb(store).begin_project_move(project_id, &json, requester, request.requested_at)? {
         return Err(system::error::anyhow!(MOVE_CANCELLED));
     }
     Ok(())
 }
 
 fn end_move(store: &Store, project_id: &str) {
-    if let Err(error) = store.end_project_move(project_id) {
+    if let Err(error) = ProjectsDb(store).end_project_move(project_id) {
         eprintln!("orx: could not clear the record of moving project {project_id}: {error}");
     }
 }
@@ -493,7 +497,7 @@ fn record_promotion(
         updated_at: now,
         ..project.clone()
     };
-    store.promote_local_project(&promoted)?;
+    ProjectsDb(store).promote_local_project(&promoted)?;
     Ok(promoted)
 }
 
@@ -669,7 +673,7 @@ fn split(
             Ok(None)
         };
         let done = relinked.and_then(|undo| {
-            store
+            ProjectsDb(store)
                 .create_local_project_for_chats(&created, sessions)
                 .inspect_err(|_| {
                     if let Some(undo) = undo {
@@ -720,7 +724,7 @@ fn split(
 }
 
 pub fn recover_moves(store: &Store) {
-    let moves = match store.project_moves_in_flight() {
+    let moves = match ProjectsDb(store).project_moves_in_flight() {
         Ok(moves) => moves,
         Err(error) => {
             eprintln!("orx up: could not read interrupted project moves: {error}");

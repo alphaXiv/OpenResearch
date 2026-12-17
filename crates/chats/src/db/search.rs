@@ -1,11 +1,9 @@
-use std::collections::{HashMap, HashSet};
-
+use super::ChatsDb;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 use serde::{Deserialize, Serialize};
-
-use super::rows::IdRow;
-use super::Store;
+use std::collections::{HashMap, HashSet};
+use store::rows::IdRow;
 use system::error::{anyhow, Result};
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -140,8 +138,8 @@ struct SearchPart {
     spawn_part_id: Option<String>,
 }
 
-impl Store {
-    pub fn search_chat_messages(&self, query: &SearchQuery) -> Result<SearchPage> {
+impl ChatsDb<'_> {
+    pub fn search_chat_messages(self, query: &SearchQuery) -> Result<SearchPage> {
         self.conn().transaction::<_, system::error::Error, _>(|conn| {
         let mut page = SearchPage {
             hits: Vec::new(),

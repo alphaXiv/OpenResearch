@@ -1,12 +1,11 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use super::Store;
-use system::error::{anyhow, Result};
-use system::lock::data_dir_move_lock_path;
-use system::lock::open_lifecycle_lock_at;
+use crate::error::{anyhow, Result};
+use crate::lock::data_dir_move_lock_path;
+use crate::lock::open_lifecycle_lock_at;
 
 pub const CHAT_TURN_LEASE_TTL: Duration = Duration::from_secs(60);
 const CHAT_SUBSCRIPTION_CLAIM_TTL: Duration = Duration::from_secs(60);
@@ -17,30 +16,32 @@ struct Lease {
 }
 
 #[derive(Default)]
-struct Leases {
+struct Table {
     turns: HashMap<String, Lease>,
     data_dir_move: Option<String>,
     subscriptions: HashMap<(String, String), Lease>,
 }
 
-static LEASES: LazyLock<Mutex<HashMap<PathBuf, Leases>>> = LazyLock::new(Mutex::default);
+static LEASES: LazyLock<Mutex<HashMap<PathBuf, Table>>> = LazyLock::new(Mutex::default);
 
 fn expired(lease: &Lease, ttl: Duration) -> bool {
-    lease.heartbeat.elapsed() > system::clock::paced(ttl)
+    lease.heartbeat.elapsed() > crate::clock::paced(ttl)
 }
 
-fn expire_turn_leases(leases: &mut Leases, held: &[String]) {
+fn expire_turn_leases(leases: &mut Table, held: &[String]) {
     leases
         .turns
         .retain(|_, lease| !expired(lease, CHAT_TURN_LEASE_TTL) || held.contains(&lease.token));
 }
 
-impl Store {
-    fn leases<T>(&self, read: impl FnOnce(&mut Leases) -> T) -> Result<T> {
+pub struct Leases<'a>(pub &'a Path);
+
+impl Leases<'_> {
+    fn leases<T>(&self, read: impl FnOnce(&mut Table) -> T) -> Result<T> {
         let mut all = LEASES
             .lock()
             .map_err(|_| anyhow!("internal: the chat lease table was poisoned by a panic"))?;
-        Ok(read(all.entry(self.data_dir.clone()).or_default()))
+        Ok(read(all.entry(self.0.to_path_buf()).or_default()))
     }
 
     pub fn chat_turn_leased(&self, chat_session_id: &str) -> Result<bool> {
@@ -92,7 +93,7 @@ impl Store {
         })
     }
 
-    pub(super) fn drop_chat_turn_leases(&self, chats: &[String]) -> Result<()> {
+    pub fn drop_chat_turn_leases(&self, chats: &[String]) -> Result<()> {
         self.leases(|leases| leases.turns.retain(|chat, _| !chats.contains(chat)))
     }
 
@@ -141,7 +142,7 @@ impl Store {
         })
     }
 
-    pub(super) fn data_dir_move_claimed(&self) -> Result<bool> {
+    pub fn data_dir_move_claimed(&self) -> Result<bool> {
         self.clear_stale_data_dir_move_lease()?;
         self.data_dir_move_lease_exists()
     }
@@ -150,7 +151,7 @@ impl Store {
         self.leases(|leases| leases.data_dir_move.is_some())
     }
 
-    pub(super) fn hold_off_data_dir_move(&self) -> Result<Option<system::lock::FileLock>> {
+    pub fn hold_off_data_dir_move(&self) -> Result<Option<crate::lock::FileLock>> {
         if self.data_dir_move_claimed()? {
             return Ok(None);
         }
@@ -160,11 +161,11 @@ impl Store {
             Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
             Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
         }
-        let hold = system::lock::FileLock::new(hold);
+        let hold = crate::lock::FileLock::new(hold);
         Ok((!self.data_dir_move_lease_exists()?).then_some(hold))
     }
 
-    pub(super) fn chat_subscription_claimed(&self, subscriber: &str, target: &str) -> Result<bool> {
+    pub fn chat_subscription_claimed(&self, subscriber: &str, target: &str) -> Result<bool> {
         self.leases(|leases| {
             leases
                 .subscriptions
@@ -173,7 +174,7 @@ impl Store {
         })
     }
 
-    pub(super) fn claim_chat_subscription_lease(
+    pub fn claim_chat_subscription_lease(
         &self,
         subscriber: &str,
         target: &str,
@@ -199,7 +200,7 @@ impl Store {
         })
     }
 
-    pub(super) fn release_chat_subscription_lease(
+    pub fn release_chat_subscription_lease(
         &self,
         subscriber: &str,
         target: &str,

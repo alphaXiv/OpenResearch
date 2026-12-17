@@ -14,6 +14,7 @@ workspace = true
 anyhow.workspace = true
 api = { path = "../api" }
 base64 = "0.22"
+diesel.workspace = true
 futures = "0.3"
 httpdate = "1"
 reqwest.workspace = true

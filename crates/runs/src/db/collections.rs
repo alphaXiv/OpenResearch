@@ -1,15 +1,19 @@
+use super::RunsDb;
+use super::{runs_past_newest, REMOTE_RUNS};
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
-
-use super::artifacts::{runs_past_newest, REMOTE_RUNS};
-use super::{schema, Store};
+use store::schema;
 use system::error::Result;
 use system::now_ms;
 
 const COLLECTION_RETRY_MS: i64 = 60 * 1000;
+
 const COLLECTION_MAX_RETRY_MS: i64 = 60 * 60 * 1000;
+
 const COLLECTION_FAILED_AFTER: i64 = 7;
+
 const REMOTE_CLEANUP_RETRY_MS: i64 = 5 * 60 * 1000;
+
 const REMOTE_CLEANUP_MAX_RETRY_MS: i64 = 24 * 60 * 60 * 1000;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -79,8 +83,8 @@ fn remote_cleanup_eligibility() -> String {
     )
 }
 
-impl Store {
-    pub fn queue_collections(&self, run_id: &str) -> Result<()> {
+impl RunsDb<'_> {
+    pub fn queue_collections(self, run_id: &str) -> Result<()> {
         diesel::sql_query(
             "INSERT INTO run_collections (run_id, kind, next_attempt_at)
              SELECT id, ?2, ?3 FROM runs WHERE id = ?1
@@ -95,7 +99,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn finish_collection(&self, run_id: &str, kind: CollectionKind) -> Result<()> {
+    pub fn finish_collection(self, run_id: &str, kind: CollectionKind) -> Result<()> {
         diesel::sql_query(
             "INSERT INTO run_collections (run_id, kind, done, collected)
              SELECT id, ?2, 1, ?3 FROM runs WHERE id = ?1
@@ -109,7 +113,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn queue_signal_refolds(&self, experiment: &str) -> Result<()> {
+    pub fn queue_signal_refolds(self, experiment: &str) -> Result<()> {
         diesel::sql_query(
             "INSERT INTO run_collections (run_id, kind, done, refold)
              SELECT id, ?2, 1, 1 FROM runs WHERE experiment_id = ?1
@@ -123,7 +127,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn retry_collections_now(&self, kind: CollectionKind, run_id: Option<&str>) -> Result<()> {
+    pub fn retry_collections_now(self, kind: CollectionKind, run_id: Option<&str>) -> Result<()> {
         diesel::sql_query(
             "UPDATE run_collections SET next_attempt_at = 0
              WHERE kind = ?1 AND (done = 0 OR refold = 1) AND (?2 IS NULL OR run_id = ?2)",
@@ -135,7 +139,7 @@ impl Store {
     }
 
     pub fn defer_collection(
-        &self,
+        self,
         run_id: &str,
         kind: CollectionKind,
         error: Option<&str>,
@@ -153,7 +157,7 @@ impl Store {
         Ok(attempts >= COLLECTION_FAILED_AFTER)
     }
 
-    pub fn collection_pending(&self, run_id: &str, kind: CollectionKind) -> Result<bool> {
+    pub fn collection_pending(self, run_id: &str, kind: CollectionKind) -> Result<bool> {
         Ok(diesel::select(diesel::dsl::exists(
             unfinished_collections(kind).filter(schema::run_collections::run_id.eq(run_id)),
         ))
@@ -161,7 +165,7 @@ impl Store {
     }
 
     pub fn pending_collections(
-        &self,
+        self,
         kind: CollectionKind,
         due: bool,
         limit: i64,
@@ -188,7 +192,7 @@ impl Store {
             .load(&mut *self.conn())?)
     }
 
-    pub fn signal_refold_ready(&self, run: &str) -> Result<bool> {
+    pub fn signal_refold_ready(self, run: &str) -> Result<bool> {
         use diesel::dsl::{exists, not};
         use schema::run_collections;
         let refold = run_collections::table
@@ -203,13 +207,13 @@ impl Store {
     }
 
     pub fn finish_signal_refold(
-        &self,
+        self,
         run: &str,
-        unchanged: impl FnOnce(&Self) -> Result<bool>,
+        unchanged: impl FnOnce(&store::Store) -> Result<bool>,
     ) -> Result<()> {
         use schema::run_collections;
         let tx = self.begin_immediate()?;
-        if unchanged(self)? {
+        if unchanged(self.0)? {
             diesel::update(run_collections::table.find((run, CollectionKind::Signal.as_str())))
                 .set(run_collections::refold.eq(false))
                 .execute(&mut *self.conn())?;
@@ -217,7 +221,7 @@ impl Store {
         tx.commit()
     }
 
-    pub fn signal_collection_retry_at(&self, run_id: &str) -> Result<Option<i64>> {
+    pub fn signal_collection_retry_at(self, run_id: &str) -> Result<Option<i64>> {
         use schema::run_collections;
         Ok(unfinished_collections(CollectionKind::Signal)
             .filter(run_collections::run_id.eq(run_id))
@@ -226,7 +230,7 @@ impl Store {
             .optional()?)
     }
 
-    pub fn log_output_collected(&self, run_id: &str) -> Result<bool> {
+    pub fn log_output_collected(self, run_id: &str) -> Result<bool> {
         use schema::run_collections;
         Ok(run_collections::table
             .find((run_id, CollectionKind::Log.as_str()))
@@ -236,7 +240,7 @@ impl Store {
             .unwrap_or(false))
     }
 
-    pub fn checkpoint_log_collection(&self, run_id: &str) -> Result<()> {
+    pub fn checkpoint_log_collection(self, run_id: &str) -> Result<()> {
         use schema::run_collections;
         diesel::update(run_collections::table.find((run_id, CollectionKind::Log.as_str())))
             .set(run_collections::collected.eq(true))
@@ -244,7 +248,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn log_collection(&self, run_id: &str) -> Result<Option<(bool, Option<String>)>> {
+    pub fn log_collection(self, run_id: &str) -> Result<Option<(bool, Option<String>)>> {
         use schema::run_collections;
         Ok(unfinished_collections(CollectionKind::Log)
             .filter(run_collections::run_id.eq(run_id))
@@ -254,8 +258,8 @@ impl Store {
             .map(|(attempts, error)| (attempts >= COLLECTION_FAILED_AFTER, error)))
     }
 
-    pub(super) fn queue_remote_cleanups(
-        &self,
+    pub fn queue_remote_cleanups(
+        self,
         column: &'static str,
         value: &str,
         deleted: bool,
@@ -278,11 +282,11 @@ impl Store {
         Ok(())
     }
 
-    pub fn queue_finished_remote_cleanup(&self, run_id: &str) -> Result<()> {
+    pub fn queue_finished_remote_cleanup(self, run_id: &str) -> Result<()> {
         self.queue_remote_cleanups("id", run_id, false)
     }
 
-    pub fn due_remote_cleanups(&self, limit: usize) -> Result<Vec<RemoteCleanup>> {
+    pub fn due_remote_cleanups(self, limit: usize) -> Result<Vec<RemoteCleanup>> {
         use schema::remote_cleanups;
         Ok(remote_cleanups::table
             .filter(remote_cleanups::next_attempt_at.le(now_ms()))
@@ -293,7 +297,7 @@ impl Store {
             .load(&mut *self.conn())?)
     }
 
-    pub fn remote_cleanup_eligible(&self, run_id: &str, deleted: bool) -> Result<bool> {
+    pub fn remote_cleanup_eligible(self, run_id: &str, deleted: bool) -> Result<bool> {
         use schema::remote_cleanups;
         Ok(diesel::select(diesel::dsl::exists(
             remote_cleanups::table
@@ -304,7 +308,7 @@ impl Store {
         .get_result(&mut *self.conn())?)
     }
 
-    pub fn finish_remote_cleanup(&self, run_id: &str, deleted: bool) -> Result<()> {
+    pub fn finish_remote_cleanup(self, run_id: &str, deleted: bool) -> Result<()> {
         use schema::remote_cleanups;
         diesel::delete(
             remote_cleanups::table
@@ -315,7 +319,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn defer_remote_cleanup(&self, run_id: &str, deleted: bool, error: &str) -> Result<()> {
+    pub fn defer_remote_cleanup(self, run_id: &str, deleted: bool, error: &str) -> Result<()> {
         use schema::remote_cleanups;
         diesel::update(
             remote_cleanups::table

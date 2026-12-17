@@ -1,3 +1,4 @@
+use projects::db::ProjectsDb;
 use store::LocalProject;
 use store::Store;
 use system::error::Result;
@@ -24,7 +25,7 @@ pub fn current_project(
         return Ok(None);
     };
     let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
-    Ok(store
+    Ok(ProjectsDb(store)
         .list_local_projects()?
         .into_iter()
         .filter_map(|project| {

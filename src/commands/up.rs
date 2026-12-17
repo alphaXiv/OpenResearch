@@ -23,6 +23,7 @@ use tokio::sync::{broadcast, mpsc};
 
 use crate::commands::remote_host::{DashboardLock, RemoteAuth};
 use crate::commands::up_remote;
+use crate::db::UiStateChanges;
 use crate::local;
 use crate::ui_event::{UiEvent, UiEvents};
 use crate::updates;
@@ -31,7 +32,8 @@ use crate::{browser, UpArgs};
 use agents::commands::HarnessQuery;
 use chats::Chats;
 use remote::host::HostDescriptor;
-use store::{is_terminal_status, SshHostTest, Store, StoredAgentSelection, UiStateChanges};
+use runs::db::is_terminal_status;
+use store::{SshHostTest, Store, StoredAgentSelection};
 use system::error::{anyhow, Context as _, Result};
 use system::now_ms;
 
@@ -109,6 +111,7 @@ use pty::{
     apply_resize, relay_pty, same_origin, ssh_connect, start_pty_with_env, terminal_env,
     PtySession, DEFAULT_PTY_SIZE,
 };
+use runs::db::RunsDb;
 pub(crate) use server::{guard::*, restart::*, routes::*, state::*};
 
 pub async fn run(args: UpArgs) -> Result<()> {
@@ -151,6 +154,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let data_dir = crate::commands::remote_host::canonical_data_dir()?;
     let dashboard_lock = DashboardLock::acquire(&data_dir)?;
     let _store_owner = store::claim_owner();
+    crate::store_import::prepare(&system::paths::data_dir())?;
     if persistent_host {
         if let Err(error) = account::alphaxiv::forget_forwarded() {
             eprintln!("orx up: could not forget the alphaXiv sign-in forwarded to the previous host: {error}");
@@ -808,7 +812,7 @@ async fn reclaim_orphaned_run_artifacts(
             let _gate = gate.lock().await;
             if !moving.load(Ordering::SeqCst) {
                 match tokio::task::spawn_blocking(|| {
-                    Store::open()?.cleanup_orphaned_run_artifacts()
+                    RunsDb(&Store::open()?).cleanup_orphaned_run_artifacts()
                 })
                 .await
                 {
@@ -830,12 +834,13 @@ async fn reclaim_orphaned_run_artifacts(
                 let sweeps = [
                     (
                         "chat attachments",
-                        Store::cleanup_orphaned_chat_attachments as fn(&Store) -> Result<bool>,
+                        (|store: &Store| {
+                            ::chats::db::ChatsDb(store).cleanup_orphaned_chat_attachments()
+                        }) as fn(&Store) -> Result<bool>,
                     ),
-                    (
-                        "native chat history",
-                        Store::cleanup_orphaned_native_sessions,
-                    ),
+                    ("native chat history", |store: &Store| {
+                        ::chats::db::ChatsDb(store).cleanup_orphaned_native_sessions()
+                    }),
                 ];
                 for (label, sweep) in sweeps {
                     match tokio::task::spawn_blocking(move || sweep(&Store::open()?)).await {

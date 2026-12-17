@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 
+use crate::db::ChatsDb;
 use agents::PLAYBOOK_REL;
 use projects::git::Repo;
+use runs::db::RunsDb;
 use store::LocalProject;
 use system::error::{anyhow, Result};
 
@@ -25,7 +27,7 @@ impl ProjectState {
     fn load(project_id: &str) -> Result<Self> {
         let store = store::Store::open()?;
         let experiments = store.list_experiments_by_project(project_id)?.len();
-        let runs = store.list_runs_by_project(project_id)?;
+        let runs = RunsDb(&store).list_runs_by_project(project_id)?;
         let active_runs = runs
             .iter()
             .filter(|run| matches!(run.status.as_str(), "starting" | "running"))
@@ -163,7 +165,7 @@ pub fn playbook_md(project: &LocalProject, state: &ProjectState) -> String {
     )
 }
 
-fn append_director_playbook(playbook: String, swarm: &store::StoredSwarm) -> String {
+fn append_director_playbook(playbook: String, swarm: &turns::db::StoredSwarm) -> String {
     let mut facts = vec![
         format!(
             "- Swarm: **{}** (`{}` · status: `{}`)",
@@ -248,7 +250,7 @@ pub fn ensure_playbook(
     }
     let project_state = ProjectState::load(&project.id)?;
     let mut rendered = playbook_md(project, &project_state);
-    if let Some(swarm) = store.get_swarm_by_companion_session(session_id)? {
+    if let Some(swarm) = ChatsDb(&store).get_swarm_by_companion_session(session_id)? {
         rendered = append_director_playbook(rendered, &swarm);
     }
     std::fs::write(&playbook, rendered)

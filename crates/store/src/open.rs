@@ -226,9 +226,6 @@ impl Store {
             anyhow!("internal: the store's migration guard was poisoned by a panic")
         })?;
         let fresh = !migrated.contains(&dir);
-        if fresh {
-            super::hooks::hooks()?.import(&dir)?;
-        }
         let mut conn = connect(&db)?;
         if fresh {
             migrate(&mut conn, &db)?;

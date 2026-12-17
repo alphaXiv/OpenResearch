@@ -6,10 +6,16 @@ use std::sync::LazyLock;
 use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 
-use store::{log_path, Store, StoredChatMessage, StoredChatSession, StoredRun};
+use crate::db::AppDb;
+use chats::db::ChatsDb;
+use projects::db::ProjectsDb;
+use runs::db::RunsDb;
+use store::{log_path, Store, StoredChatSession, StoredRun};
 use store::{LocalExperiment, LocalProject};
 use system::error::{anyhow, Context, Result};
 use system::now_ms;
+use turns::db::StoredChatMessage;
+use turns::db::TurnsDb;
 
 pub const EXTENSION: &str = "orx";
 const FORMAT: u32 = 1;
@@ -229,7 +235,7 @@ fn stage(
         }
     }
     for chat in &chats {
-        let messages = store
+        let messages = TurnsDb(store)
             .list_chat_messages(&chat.id)?
             .into_iter()
             .map(|message| {
@@ -255,10 +261,10 @@ fn stage(
     };
 
     let experiments = store.list_experiments_by_project(&project.id)?;
-    let runs = store
+    let runs = RunsDb(store)
         .list_runs_by_project(&project.id)?
         .into_iter()
-        .filter(|run| store::is_terminal_status(&run.status))
+        .filter(|run| runs::db::is_terminal_status(&run.status))
         .map(|run| {
             let log = options.logs
                 && copy_capped(
@@ -587,11 +593,13 @@ fn import_into(
     });
     let registered = || {
         let target = system::paths::canonicalize(target).ok();
-        store.list_local_projects().is_ok_and(|projects| {
-            projects
-                .iter()
-                .any(|project| system::paths::canonicalize(&project.repo_path).ok() == target)
-        })
+        ProjectsDb(store)
+            .list_local_projects()
+            .is_ok_and(|projects| {
+                projects
+                    .iter()
+                    .any(|project| system::paths::canonicalize(&project.repo_path).ok() == target)
+            })
     };
     if imported.is_err() && target.exists() && !registered() {
         let _ = std::fs::remove_dir_all(target);
@@ -770,14 +778,15 @@ fn import_staged(
         else {
             continue;
         };
-        store.create_chat_session(&session)?;
+        ChatsDb(store).create_chat_session(&session)?;
         for message in &messages {
-            store.upsert_chat_message(message)?;
+            TurnsDb(store).upsert_chat_message(message)?;
         }
-        store.set_chat_session_active_leaf(&session.id, session.active_leaf_id.as_deref())?;
+        TurnsDb(store)
+            .set_chat_session_active_leaf(&session.id, session.active_leaf_id.as_deref())?;
     }
     for experiment in &manifest.experiments {
-        store.create_local_experiment(&LocalExperiment {
+        RunsDb(store).create_local_experiment(&LocalExperiment {
             agent_status: "idle".into(),
             id: experiment_ids[experiment.id.as_str()].clone(),
             project_id: project.id.clone(),
@@ -801,12 +810,12 @@ fn import_staged(
     for run in manifest
         .runs
         .iter()
-        .filter(|run| store::is_terminal_status(&run.status))
+        .filter(|run| runs::db::is_terminal_status(&run.status))
     {
         let Some(experiment_id) = experiment_ids.get(run.experiment_id.as_str()) else {
             continue;
         };
-        store.insert_run(&StoredRun {
+        RunsDb(store).insert_run(&StoredRun {
             id: run_ids[run.id.as_str()].clone(),
             experiment_id: experiment_id.clone(),
             project_id: project.id.clone(),
@@ -844,7 +853,7 @@ fn import_staged(
             let _ = std::fs::remove_dir_all(&artifacts);
         }
         if let Err(cleanup) =
-            store.delete_local_project_with(&project.id, None::<fn() -> Result<()>>)
+            AppDb(store).delete_local_project_with(&project.id, None::<fn() -> Result<()>>)
         {
             return Err(anyhow!(
                 "{} {} was added but is incomplete, and removing it failed ({cleanup}): delete it from OpenResearch.",

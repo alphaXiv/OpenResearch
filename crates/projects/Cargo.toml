@@ -18,6 +18,7 @@ api = { path = "../api" }
 async-trait.workspace = true
 base64.workspace = true
 compute = { path = "../compute" }
+diesel.workspace = true
 futures.workspace = true
 reqwest.workspace = true
 schemars.workspace = true

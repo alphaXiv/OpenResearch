@@ -8,6 +8,7 @@ mod file_lock;
 pub mod git;
 mod invocation;
 mod keychain;
+pub mod lease;
 pub mod net;
 pub mod output;
 pub mod paths;

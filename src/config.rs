@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use compute::RUN_ID_ENV;
+use runs::db::RunsDb;
 use system::error::{Context, Result};
 use system::paths::config_dir;
 use system::shell_env::list_synced_env;
@@ -96,9 +97,9 @@ fn stored_run_context(
 ) -> Result<Vec<(String, String)>> {
     let store = store::Store::open()?;
     let mut env = Vec::new();
-    if let Some(experiment) = store.get_local_experiment(&run.experiment_id)? {
+    if let Some(experiment) = RunsDb(&store).get_local_experiment(&run.experiment_id)? {
         let parent = match &experiment.parent_experiment_id {
-            Some(id) => store.get_local_experiment(id)?,
+            Some(id) => RunsDb(&store).get_local_experiment(id)?,
             None => None,
         };
         if let Some(parent) = parent {

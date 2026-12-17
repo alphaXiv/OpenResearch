@@ -3,13 +3,15 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use crate::ctx::{turn_ctx_from_stored, TurnCtx, TurnOverrides};
+use crate::db::StoredChatTurn;
 use crate::interrupt::StopMode;
 use crate::launch::held_reply;
 use crate::{LeaseGate, Turns};
 use agents::contract::DeliveryState;
 use agents::transcript::WireMessage;
-use store::{LocalProject, Store, StoredChatSession, StoredChatTurn};
+use store::{LocalProject, Store, StoredChatSession};
 use system::error::Result;
+use system::lease::Leases;
 
 pub(crate) struct ActiveTurn {
     pub(crate) handle: tokio::task::JoinHandle<()>,
@@ -470,7 +472,9 @@ impl Turns {
         let turns = self.slots.lock().await;
         let sessions = session_ids(&store)?;
         for session_id in &sessions {
-            if turns.contains_key(session_id) || store.chat_turn_leased(session_id)? {
+            if turns.contains_key(session_id)
+                || Leases(store.data_dir()).chat_turn_leased(session_id)?
+            {
                 return Ok(None);
             }
         }
@@ -494,7 +498,7 @@ impl Turns {
             return;
         };
         for (session_id, token) in claims {
-            let _ = store.release_chat_turn(&session_id, &token);
+            let _ = Leases(store.data_dir()).release_chat_turn(&session_id, &token);
         }
     }
 
@@ -511,7 +515,10 @@ impl Turns {
             return false;
         };
         let held: Vec<String> = claims.values().cloned().collect();
-        if !matches!(store.claim_chat_turn(session_id, &token, &held), Ok(true)) {
+        if !matches!(
+            Leases(store.data_dir()).claim_chat_turn(session_id, &token, &held),
+            Ok(true)
+        ) {
             return false;
         }
         claims.insert(session_id.to_string(), token);
@@ -521,7 +528,7 @@ impl Turns {
     pub(crate) fn release_durable_turn(&self, session_id: &str) {
         let token = self.durable_turns.lock().unwrap().remove(session_id);
         if let (Some(token), Ok(store)) = (token, Store::open()) {
-            let _ = store.release_chat_turn(session_id, &token);
+            let _ = Leases(store.data_dir()).release_chat_turn(session_id, &token);
         }
     }
 
@@ -532,7 +539,10 @@ impl Turns {
         };
         let mut lost = Vec::new();
         for (session_id, token) in claims {
-            if matches!(store.renew_chat_turn(&session_id, &token), Ok(false)) {
+            if matches!(
+                Leases(store.data_dir()).renew_chat_turn(&session_id, &token),
+                Ok(false)
+            ) {
                 lost.push((session_id, token));
             }
         }

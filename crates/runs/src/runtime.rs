@@ -15,15 +15,18 @@ use super::{
     handle_of, Backend, ByteRange, Engine, FileIdent, Handle, LogFile, LogPage, Observation, Phase,
     WatchedRun,
 };
+use crate::db::RunsDb;
+use crate::db::{CollectionKind, RunNotice, SubmittingRun, INCOMPLETE_SIGNAL_NOTICE};
 use compute::adapters::openresearch::LegacyTransport;
 use compute::adapters::ssh::{engine_root, DEFAULT_ROOT};
 use compute::adapters::{local::Local, ssh::Ssh};
 use compute::backend::{Release, Stop, PREPARATION_BUDGET};
 use compute::handle::Key;
 use orx_host_proto::LogInfo;
+use remote::db::HostsDb;
 use remote::ssh::SshTarget;
 use remote::transport::{Auth, Config, HostConn, Prompt, Status};
-use store::{CollectionKind, RunNotice, Store, StoredRun, SubmittingRun, INCOMPLETE_SIGNAL_NOTICE};
+use store::{Store, StoredRun};
 use system::clock::Clock;
 use system::error::{anyhow, bail, Result};
 
@@ -253,8 +256,7 @@ impl Runtime {
         if let Some(handle) = handle_of(run) {
             return Key::of_handle(&handle);
         }
-        let launch = self
-            .store()?
+        let launch = RunsDb(&*self.store()?)
             .engine_run_state(&run.id)?
             .and_then(|state| state.launch)
             .ok_or_else(|| anyhow!("Run {} has neither a handle nor a launch intent", run.id))?;
@@ -310,7 +312,7 @@ impl Runtime {
         loop {
             let deleted = |run: &str| {
                 self.store()
-                    .is_ok_and(|store| store.get_run(run).is_ok_and(|row| row.is_none()))
+                    .is_ok_and(|store| RunsDb(&store).get_run(run).is_ok_and(|row| row.is_none()))
             };
             let backends: Vec<_> = lock(&self.backends).values().cloned().collect();
             for backend in backends {
@@ -331,7 +333,7 @@ impl Runtime {
     fn tick(self: &Arc<Self>) -> Result<()> {
         self.engine.check_outages()?;
         let store = self.store()?;
-        let runs = store.list_engine_runs()?;
+        let runs = RunsDb(&store).list_engine_runs()?;
         drop(store);
         lock(&self.quoting).retain(|id| runs.iter().any(|run| run.id == *id));
         let mut watch: HashMap<Key, Vec<WatchedRun>> = HashMap::new();
@@ -347,7 +349,8 @@ impl Runtime {
             };
             #[cfg(windows)]
             {
-                local_unfinished |= key == Key::Local && !store::is_terminal_status(&run.status);
+                local_unfinished |=
+                    key == Key::Local && !crate::db::is_terminal_status(&run.status);
             }
             match handle_of(&run) {
                 Some(handle) => watch
@@ -387,7 +390,7 @@ impl Runtime {
             }
         }
         for run_id in self.engine.notify_due()? {
-            let row = self.store()?.get_run(&run_id)?;
+            let row = RunsDb(&*self.store()?).get_run(&run_id)?;
             let Some(key) = row.and_then(|run| self.key(&run).ok()) else {
                 continue;
             };
@@ -449,13 +452,18 @@ impl Runtime {
             .collect();
         let store = self.store()?;
         let mut needed = std::collections::HashSet::new();
-        for run in store.list_engine_runs()? {
+        for run in RunsDb(&store).list_engine_runs()? {
             needed.extend(box_of(&run));
         }
-        for run_id in store.pending_collections(CollectionKind::Log, false, i64::MAX)? {
-            needed.extend(store.get_run(&run_id)?.as_ref().and_then(box_of));
+        for run_id in RunsDb(&store).pending_collections(CollectionKind::Log, false, i64::MAX)? {
+            needed.extend(RunsDb(&store).get_run(&run_id)?.as_ref().and_then(box_of));
         }
-        retired.extend(store.host_roots()?.into_iter().map(|(alias, ..)| alias));
+        retired.extend(
+            HostsDb(&store)
+                .host_roots()?
+                .into_iter()
+                .map(|(alias, ..)| alias),
+        );
         retired.retain(|alias| remote::transport::managed(alias) && !needed.contains(alias));
         drop(store);
         if retired.is_empty() {
@@ -466,7 +474,7 @@ impl Runtime {
         lock(&self.auth).retain(|alias, _| !retired.contains(alias));
         let store = self.store()?;
         for alias in &retired {
-            store.forget_host_state(alias)?;
+            HostsDb(&store).forget_host_state(alias)?;
         }
         Ok(())
     }
@@ -539,7 +547,7 @@ impl Runtime {
             }
             let launch = match self
                 .store()
-                .and_then(|store| store.unpriced_launch(&run.id))
+                .and_then(|store| RunsDb(&store).unpriced_launch(&run.id))
             {
                 Ok(Some(launch)) => launch,
                 Ok(None) => continue,
@@ -567,7 +575,7 @@ impl Runtime {
                         Ok(Some(quote)) => match me.upgrade() {
                             Some(me) => match me
                                 .store()
-                                .and_then(|store| store.record_run_price(&run.id, &quote))
+                                .and_then(|store| RunsDb(&store).record_run_price(&run.id, &quote))
                             {
                                 Ok(_) => return,
                                 Err(error) => error,
@@ -592,7 +600,7 @@ impl Runtime {
     async fn backfill_prices(self: Arc<Self>) {
         let runs = match self
             .store()
-            .and_then(|store| store.unpriced_finished(&compute::handle::LIST_PRICED))
+            .and_then(|store| RunsDb(&store).unpriced_finished(&compute::handle::LIST_PRICED))
         {
             Ok(runs) => runs,
             Err(error) => {
@@ -604,7 +612,10 @@ impl Runtime {
             let priced = async {
                 let (run, launch) = {
                     let store = self.store()?;
-                    (store.get_run(&run_id)?, store.unpriced_launch(&run_id)?)
+                    (
+                        RunsDb(&store).get_run(&run_id)?,
+                        RunsDb(&store).unpriced_launch(&run_id)?,
+                    )
                 };
                 let (Some(run), Some(launch)) = (run, launch) else {
                     return Ok(());
@@ -621,7 +632,7 @@ impl Runtime {
                 .await
                 .unwrap_or_else(|_| Err(anyhow!("no answer within 2 minutes")))?;
                 if let Some(quote) = quote {
-                    self.store()?.record_run_price(&run_id, &quote)?;
+                    RunsDb(&*self.store()?).record_run_price(&run_id, &quote)?;
                 }
                 Ok::<_, system::error::Error>(())
             };
@@ -695,7 +706,7 @@ impl Runtime {
             };
             let terminal = self
                 .store()
-                .and_then(|store| store.get_run(&run.id))
+                .and_then(|store| RunsDb(&store).get_run(&run.id))
                 .ok()
                 .flatten()
                 .and_then(|row| Phase::parse(&row.status))
@@ -719,8 +730,7 @@ impl Runtime {
                     && local_exit
                     && self.engine.read_notify(backend, &run.id, true).await?
                 {
-                    self.store()?
-                        .finish_collection(&run.id, CollectionKind::Log)?;
+                    RunsDb(&*self.store()?).finish_collection(&run.id, CollectionKind::Log)?;
                 }
                 Ok::<_, system::error::Error>(())
             };
@@ -734,7 +744,7 @@ impl Runtime {
         for kind in CollectionKind::ALL {
             if let Err(error) = self
                 .store()
-                .and_then(|store| store.retry_collections_now(kind, None))
+                .and_then(|store| RunsDb(&store).retry_collections_now(kind, None))
             {
                 eprintln!("orx up: {kind} collection: {error:#}");
             }
@@ -744,7 +754,7 @@ impl Runtime {
             let due = self.store().and_then(|store| {
                 let mut due = Vec::new();
                 for kind in CollectionKind::ALL {
-                    due.extend(store.pending_collections(kind, true, 10)?);
+                    due.extend(RunsDb(&store).pending_collections(kind, true, 10)?);
                 }
                 due.sort();
                 due.dedup();
@@ -764,7 +774,7 @@ impl Runtime {
                         && self
                             .store()
                             .and_then(|store| {
-                                store.pending_collections(CollectionKind::Log, true, 10)
+                                RunsDb(&store).pending_collections(CollectionKind::Log, true, 10)
                             })
                             .is_ok_and(|next| due.iter().any(|id| !next.contains(id)))
                     {
@@ -794,19 +804,19 @@ impl Runtime {
     }
 
     async fn collect_finished(&self, run_id: &str) -> Result<()> {
-        let Some(run) = self.store()?.get_run(run_id)? else {
+        let Some(run) = RunsDb(&*self.store()?).get_run(run_id)? else {
             return Ok(());
         };
-        let refold = self.store()?.signal_refold_ready(run_id)?;
+        let refold = RunsDb(&*self.store()?).signal_refold_ready(run_id)?;
         let collected = async {
             let Some(handle) = handle_of(&run) else {
                 let store = self.store()?;
                 for kind in CollectionKind::ALL {
-                    store.finish_collection(run_id, kind)?;
+                    RunsDb(&store).finish_collection(run_id, kind)?;
                 }
-                if store.signal_refold_ready(run_id)? {
+                if RunsDb(&store).signal_refold_ready(run_id)? {
                     let config = super::view::run_patterns(&store, run_id)?;
-                    store.finish_signal_refold(run_id, |store| {
+                    RunsDb(&store).finish_signal_refold(run_id, |store| {
                         Ok(super::view::run_patterns(store, run_id)? == config)
                     })?;
                 }
@@ -818,7 +828,7 @@ impl Runtime {
             }
             let run = WatchedRun { id: run.id, handle };
             let backend = self.backend_for(&Key::of_handle(&run.handle)?)?;
-            if !self.store()?.log_output_collected(run_id)? {
+            if !RunsDb(&*self.store()?).log_output_collected(run_id)? {
                 if !self
                     .collect(backend.as_ref(), &run, COLLECTION_BUDGET)
                     .await?
@@ -832,13 +842,13 @@ impl Runtime {
                 if !self.engine.deliver_notify(backend.as_ref(), run_id).await? {
                     bail!("Final notify collection is still pending");
                 }
-                self.store()?.checkpoint_log_collection(run_id)?;
+                RunsDb(&*self.store()?).checkpoint_log_collection(run_id)?;
             }
-            let signals_pending = self
-                .store()?
+            let signals_pending = RunsDb(&*self
+                .store()?)
                 .collection_pending(run_id, CollectionKind::Signal)?;
-            if self
-                .store()?
+            if RunsDb(&*self
+                .store()?)
                 .collection_pending(run_id, CollectionKind::Log)?
             {
                 if signals_pending {
@@ -860,8 +870,8 @@ impl Runtime {
                 {
                     let store = self.store()?;
                     let tx = store.begin_immediate()?;
-                    store.finish_collection(run_id, CollectionKind::Log)?;
-                    store.queue_finished_remote_cleanup(run_id)?;
+                    RunsDb(&store).finish_collection(run_id, CollectionKind::Log)?;
+                    RunsDb(&store).queue_finished_remote_cleanup(run_id)?;
                     tx.commit()?;
                 }
                 backend.release(Release::Unwatched(&run)).await?;
@@ -879,12 +889,12 @@ impl Runtime {
         if let Err(error) = &collected {
             let error = format!("{error:#}");
             if !refold
-                && self
-                    .store()?
-                    .collection_pending(run_id, CollectionKind::Log)?
-                && self
-                    .store()?
-                    .defer_collection(run_id, CollectionKind::Log, Some(&error))?
+                && RunsDb(&*self.store()?).collection_pending(run_id, CollectionKind::Log)?
+                && RunsDb(&*self.store()?).defer_collection(
+                    run_id,
+                    CollectionKind::Log,
+                    Some(&error),
+                )?
             {
                 let body = format!(
                     "[orx] Run `{run_id}`'s output collection could not finish ({error}). orx keeps retrying hourly, and at once when its host reconnects."
@@ -892,9 +902,8 @@ impl Runtime {
                 self.engine.attention(run_id, "log-collection", &body)?;
             }
         }
-        if !refold && self.store()?.signal_refold_ready(run_id)? {
-            self.store()?
-                .retry_collections_now(CollectionKind::Signal, Some(run_id))?;
+        if !refold && RunsDb(&*self.store()?).signal_refold_ready(run_id)? {
+            RunsDb(&*self.store()?).retry_collections_now(CollectionKind::Signal, Some(run_id))?;
             self.collect_now.notify_one();
         }
         self.engine
@@ -909,8 +918,7 @@ impl Runtime {
         use super::signals::{availability, collect_kept, REFOLD_FAILED};
 
         let as_of = row.ended_at.unwrap_or(row.updated_at);
-        let started = self
-            .store()?
+        let started = RunsDb(&*self.store()?)
             .engine_run_state(&row.id)?
             .and_then(|state| state.started_at)
             .unwrap_or(row.created_at);
@@ -945,7 +953,7 @@ impl Runtime {
         let reason = match pass.await {
             Ok(Some(true)) => None,
             Ok(Some(false)) => {
-                self.store()?
+                RunsDb(&*self.store()?)
                     .retry_collections_now(CollectionKind::Signal, Some(&run.id))?;
                 self.collect_now.notify_one();
                 return Ok(());
@@ -962,7 +970,7 @@ impl Runtime {
                         return Ok(());
                     }
                     let notify =
-                        store.defer_collection(&run.id, CollectionKind::Signal, None)?;
+                        RunsDb(&store).defer_collection(&run.id, CollectionKind::Signal, None)?;
                     tx.commit()?;
                     notify
                 };
@@ -983,7 +991,7 @@ impl Runtime {
         if let Some(reason) = reason {
             availability(&self.data_dir, &run.id, REFOLD_FAILED, Some(&reason))?;
         }
-        self.store()?.finish_signal_refold(&run.id, |store| {
+        RunsDb(&*self.store()?).finish_signal_refold(&run.id, |store| {
             Ok(super::view::run_patterns(store, &run.id)? == config)
         })?;
         self.collect_now.notify_one();
@@ -1096,7 +1104,7 @@ impl Runtime {
         };
         let cause = match next {
             SignalNext::AskHost | SignalNext::FoldKept => {
-                self.store()?
+                RunsDb(&*self.store()?)
                     .retry_collections_now(CollectionKind::Signal, Some(&run.id))?;
                 self.collect_now.notify_one();
                 return Ok(());
@@ -1127,17 +1135,14 @@ impl Runtime {
         }
         let store = self.store()?;
         let tx = store.begin_immediate()?;
-        store.finish_collection(&run.id, CollectionKind::Signal)?;
-        store.queue_finished_remote_cleanup(&run.id)?;
+        RunsDb(&store).finish_collection(&run.id, CollectionKind::Signal)?;
+        RunsDb(&store).queue_finished_remote_cleanup(&run.id)?;
         tx.commit()?;
         Ok(())
     }
 
     fn defer_signals(&self, run: &WatchedRun, cause: &str) -> Result<()> {
-        if self
-            .store()?
-            .defer_collection(&run.id, CollectionKind::Signal, None)?
-        {
+        if RunsDb(&*self.store()?).defer_collection(&run.id, CollectionKind::Signal, None)? {
             let host = match Key::of_handle(&run.handle) {
                 Ok(Key::Ssh { host, .. } | Key::Slurm { host, .. }) => host,
                 Ok(Key::Local) => "this computer".into(),
@@ -1199,12 +1204,12 @@ impl Runtime {
         let store = self.store()?;
         let mut pending = Vec::new();
         for kind in CollectionKind::ALL {
-            pending.extend(store.pending_collections(kind, false, i64::MAX)?);
+            pending.extend(RunsDb(&store).pending_collections(kind, false, i64::MAX)?);
         }
         pending.sort();
         pending.dedup();
         for run_id in pending {
-            let on_host = store
+            let on_host = RunsDb(&store)
                 .get_run(&run_id)?
                 .is_some_and(|run| match box_of(&run) {
                     Some(host) => host == alias && root == DEFAULT_ROOT,
@@ -1217,7 +1222,7 @@ impl Runtime {
                 });
             if on_host {
                 for kind in CollectionKind::ALL {
-                    store.retry_collections_now(kind, Some(&run_id))?;
+                    RunsDb(&store).retry_collections_now(kind, Some(&run_id))?;
                 }
                 self.collect_now.notify_one();
             }
@@ -1491,7 +1496,7 @@ impl Runtime {
         &self,
         run: &StoredRun,
         reason: &str,
-        stop: Option<&store::StopContext>,
+        stop: Option<&crate::db::StopContext>,
     ) -> Result<()> {
         match self.key(run).and_then(|key| self.backend_for(&key)) {
             Ok(backend) => {
@@ -1501,7 +1506,7 @@ impl Runtime {
             }
             Err(_) => {
                 self.engine.accept_stop(&run.id, |store| {
-                    store.accept_run_stop(&run.id, Some(reason), stop)
+                    RunsDb(store).accept_run_stop(&run.id, Some(reason), stop)
                 })?;
             }
         }
@@ -1618,8 +1623,7 @@ impl Runtime {
     }
 
     pub(crate) fn follow_log(&self, run: &str) -> Result<Box<dyn Send>> {
-        let row = self
-            .store()?
+        let row = RunsDb(&*self.store()?)
             .get_run(run)?
             .ok_or_else(|| anyhow!("Run {run} not found"))?;
         let key = self.key(&row)?;

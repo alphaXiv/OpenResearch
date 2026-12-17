@@ -1,6 +1,7 @@
 mod browser;
 mod commands;
 mod config;
+mod db;
 mod folder_picker;
 #[allow(dead_code)]
 mod local;

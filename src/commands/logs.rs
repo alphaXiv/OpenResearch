@@ -125,7 +125,7 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
         {
-            if !store::is_terminal_status(&run.status) {
+            if !runs::db::is_terminal_status(&run.status) {
                 return host_preview(&client, &run.id).await;
             }
             eprintln!("[local file] no log captured yet for this run.");

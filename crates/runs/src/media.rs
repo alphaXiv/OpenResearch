@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::{json, Value};
 
+use crate::db::RunsDb;
 use projects::artifacts;
 use store::{Store, StoredRun};
 use system::error::{anyhow, Context as _, Error, Result};
@@ -138,7 +139,7 @@ fn scan(run: &Path, glob: &str, last: usize) -> Result<Gallery> {
 }
 
 pub(super) fn backend(store: &Store, run: &StoredRun) -> Result<String> {
-    let state = store
+    let state = RunsDb(store)
         .engine_run_state(&run.id)?
         .filter(|_| super::is_engine_row(run));
     let launch = state.as_ref().and_then(|state| state.launch.as_ref());

@@ -42,7 +42,7 @@ pub struct StagedUpload {
     pub display_name: String,
 }
 
-pub use store::CHAT_ATTACHMENTS_DIR as ATTACHMENTS_DIR;
+pub use crate::db::CHAT_ATTACHMENTS_DIR as ATTACHMENTS_DIR;
 
 pub fn attachments_dir() -> Result<std::path::PathBuf> {
     let dir = system::paths::data_dir().join(ATTACHMENTS_DIR);

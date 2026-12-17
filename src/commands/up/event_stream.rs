@@ -1,4 +1,7 @@
 use super::*;
+use projects::db::ProjectsDb;
+use remote::db::HostsDb;
+use runs::db::RunsDb;
 
 pub(super) async fn events(State(state): State<AppState>) -> Response {
     let Ok(client) = state.runs.event_client() else {
@@ -208,7 +211,7 @@ fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<UiEvent
         out.push(UiEvent::UpdateStatus(update.clone()));
     }
 
-    for project in store.list_local_projects()? {
+    for project in ProjectsDb(store).list_local_projects()? {
         if cursor.projects.get(&project.id) != Some(&project.updated_at) {
             cursor
                 .projects
@@ -268,9 +271,9 @@ fn run_events(
     use ::runs::RunEvent;
     let first = event.is_none() && cursor.runs.is_empty();
     let runs = match &event {
-        None => store.list_runs(200)?,
+        None => RunsDb(store).list_runs(200)?,
         Some(RunEvent::Changed { run_id, .. } | RunEvent::LogCollection { run_id }) => {
-            store.get_run(run_id)?.into_iter().collect()
+            RunsDb(store).get_run(run_id)?.into_iter().collect()
         }
         Some(RunEvent::Host { alias, root, state }) => {
             return Ok(vec![UiEvent::HostUpdated(
@@ -278,7 +281,7 @@ fn run_events(
             )])
         }
         Some(RunEvent::Monitor { run_id, .. }) => {
-            let Some(run) = store.get_run(run_id)? else {
+            let Some(run) = RunsDb(store).get_run(run_id)? else {
                 return Ok(Vec::new());
             };
             return Ok(vec![UiEvent::RunUpdated {
@@ -291,7 +294,7 @@ fn run_events(
     };
     let mut out = Vec::new();
     if event.is_none() {
-        for (alias, root, state) in store.host_roots()? {
+        for (alias, root, state) in HostsDb(store).host_roots()? {
             out.push(UiEvent::HostUpdated(::runs::commands::engine::host_view(
                 store, &alias, &root, &state,
             )?));

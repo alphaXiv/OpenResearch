@@ -48,7 +48,7 @@ pub trait LinkedProject {
     fn project(&self) -> Project;
 }
 
-impl LinkedProject for store::OverleafLink {
+impl LinkedProject for crate::db::OverleafLink {
     fn project(&self) -> Project {
         Project {
             id: self.overleaf_project_id.clone(),

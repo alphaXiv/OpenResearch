@@ -4,6 +4,7 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 
 use crate::ctx::TurnCtx;
+use crate::db::TurnsDb;
 use crate::slot::{ActiveTurn, Reservation, SlotHolder, TurnState};
 use crate::steer::{SteerReceiver, TurnSettings};
 use crate::targets::{
@@ -28,7 +29,7 @@ impl Turns {
             || !matches!(turns.get(&sid), Some(TurnState::Reserved { .. }))
         {
             drop(turns);
-            let _ = Store::open().and_then(|store| store.interrupt_chat_turn(&turn_id));
+            let _ = Store::open().and_then(|store| TurnsDb(&store).interrupt_chat_turn(&turn_id));
             guard.release_in_place().await;
             return Ok(None);
         }
@@ -74,7 +75,7 @@ impl Turns {
             });
         }
         if !resumed {
-            Store::open()?.begin_usage_execution(
+            TurnsDb(&Store::open()?).begin_usage_execution(
                 &ctx.usage_execution_id,
                 &ctx.turn_id,
                 &ctx.harness,
@@ -86,7 +87,7 @@ impl Turns {
                 ctx.attempt_count = 1;
             }
             if let Ok(true) = Store::open().and_then(|store| {
-                store.update_chat_turn_progress(
+                TurnsDb(&store).update_chat_turn_progress(
                     &ctx.turn_id,
                     "running",
                     ctx.delivery_state.as_str(),
@@ -146,7 +147,7 @@ impl Turns {
                 let failed_at = now_ms();
                 let changed = Store::open()
                     .and_then(|store| {
-                        store.fail_chat_turn(
+                        TurnsDb(&store).fail_chat_turn(
                             &ctx.turn_id,
                             ctx.delivery_state.as_str(),
                             &kind,
@@ -177,13 +178,16 @@ impl Turns {
                 changed
             } else if let Ok(store) = Store::open() {
                 ctx.clear_retry_status();
-                store.complete_chat_turn(&ctx.turn_id).unwrap_or(false)
+                TurnsDb(&store)
+                    .complete_chat_turn(&ctx.turn_id)
+                    .unwrap_or(false)
             } else {
                 false
             };
             if _terminal_won {
-                let _ = Store::open()
-                    .and_then(|store| store.finalize_turn_usage(&ctx.turn_id, usage_outcome));
+                let _ = Store::open().and_then(|store| {
+                    TurnsDb(&store).finalize_turn_usage(&ctx.turn_id, usage_outcome)
+                });
             }
             account::telemetry::retry_outbox();
             ctx.assistant.completed_at = Some(now_ms());
@@ -194,7 +198,7 @@ impl Turns {
             remove_target_pointer_if_matches(&ctx.session_id, &ctx.assistant.id);
             if let Some(usage) = &ctx.context_usage {
                 if let (Ok(store), Ok(json)) = (Store::open(), serde_json::to_value(usage)) {
-                    let _ = store.set_chat_session_context_usage(&ctx.session_id, &json);
+                    let _ = TurnsDb(&store).set_chat_session_context_usage(&ctx.session_id, &json);
                 }
             }
             let account = (ctx.harness.as_str(), ctx.profile.as_deref());
@@ -269,7 +273,7 @@ impl Turns {
         }
         self.cancel_pending_permissions(session_id);
         let (session, delegator) = if let Ok(store) = Store::open() {
-            let _ = store.touch_chat_session(session_id);
+            let _ = TurnsDb(&store).touch_chat_session(session_id);
             let session = store
                 .get_chat_session(session_id)
                 .ok()

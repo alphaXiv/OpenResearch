@@ -1,94 +1,22 @@
+use super::ChatsDb;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Jsonb, Nullable, Text};
 use diesel::sqlite::Sqlite;
 use diesel::OptionalExtension;
 use serde::{Deserialize, Serialize};
-
-use super::rows::{IdRow, Lossy};
-use super::schema::{
+use store::rows::{IdRow, Lossy};
+use store::schema::{
     chat_sessions, chat_turns, swarm_members, swarm_mentions, swarm_posts,
     swarm_question_subscribers, swarm_questions, swarm_run_posts, swarms,
 };
-use super::{Cost, Store};
 use system::error::{Context, Result};
 use system::now_ms;
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct SwarmAgentConfig {
-    #[schemars(with = "system::settings::HarnessId")]
-    pub harness: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub profile_id: Option<String>,
-    pub model: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reasoning_level: Option<String>,
-    pub count: u32,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct SwarmConfig {
-    #[serde(default)]
-    pub agents: Vec<SwarmAgentConfig>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub compute_backend: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_concurrent_runs: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub spend_limit_usd: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub compute_spend_limit_usd: Option<f64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub time_limit_ms: Option<i64>,
-    #[serde(default = "default_true")]
-    pub auto_post_runs: bool,
-    #[serde(default = "default_true")]
-    pub assign_reviewers: bool,
-    #[serde(default)]
-    pub allow_model_swap: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kickoff_notes: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub checkin_interval_ms: Option<i64>,
-}
-
-fn default_true() -> bool {
-    true
-}
-
-impl Default for SwarmConfig {
-    fn default() -> Self {
-        Self {
-            agents: Vec::new(),
-            compute_backend: None,
-            max_concurrent_runs: None,
-            spend_limit_usd: None,
-            compute_spend_limit_usd: None,
-            time_limit_ms: None,
-            auto_post_runs: true,
-            assign_reviewers: true,
-            allow_model_swap: false,
-            kickoff_notes: None,
-            checkin_interval_ms: None,
-        }
-    }
-}
-
-impl From<Lossy<Self>> for SwarmConfig {
-    fn from(json: Lossy<Self>) -> Self {
-        json.0
-    }
-}
-
-#[derive(schemars::JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum SwarmStatus {
-    Running,
-    Paused,
-    Stopped,
-    Completed,
-}
+use system::usage::Cost;
+use turns::db::StoredSwarm;
+use turns::db::StoredSwarmMember;
+use turns::db::SwarmConfig;
+use turns::db::SWARM_MEMBER_COLS;
+use turns::db::SWARM_MEMBER_FROM;
 
 #[derive(schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
@@ -96,89 +24,6 @@ pub enum SwarmQuestionStatus {
     Open,
     Answered,
     Dismissed,
-}
-
-const OPEN_OPERATOR_QUESTIONS: &str = "(SELECT COUNT(*) FROM swarm_questions q \
-     WHERE q.swarm_id = swarms.id AND q.status = 'open' AND q.audience = 'operator')";
-
-#[derive(
-    Debug, Clone, Serialize, Deserialize, PartialEq, Queryable, Selectable, schemars::JsonSchema,
-)]
-#[diesel(table_name = swarms, check_for_backend(Sqlite))]
-#[serde(rename_all = "camelCase")]
-pub struct StoredSwarm {
-    pub id: String,
-    pub project_id: String,
-    pub session_id: String,
-    pub title: String,
-    pub goal: String,
-    #[schemars(with = "SwarmStatus")]
-    pub status: String,
-    #[diesel(column_name = config_json, deserialize_as = Lossy<SwarmConfig>)]
-    pub config: SwarmConfig,
-    pub user_last_read_post_id: i64,
-    pub started_at: i64,
-    #[schemars(schema_with = "system::schema::nullable::<i64>")]
-    pub ends_at: Option<i64>,
-    #[schemars(schema_with = "system::schema::nullable::<i64>")]
-    pub ended_at: Option<i64>,
-    #[schemars(schema_with = "system::schema::nullable::<String>")]
-    pub stop_reason: Option<String>,
-    pub created_at: i64,
-    pub updated_at: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub companion_session_id: Option<String>,
-    #[serde(default)]
-    pub companion_last_read_post_id: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub checkin_interval_ms: Option<i64>,
-    #[serde(default)]
-    pub checkin_paused: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub next_checkin_at: Option<i64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_checkin_at: Option<i64>,
-    #[serde(default)]
-    #[diesel(select_expression = diesel::dsl::sql::<BigInt>(OPEN_OPERATOR_QUESTIONS))]
-    #[diesel(select_expression_type = diesel::expression::SqlLiteral<BigInt>)]
-    pub open_operator_questions: i64,
-}
-
-#[derive(
-    Debug,
-    Clone,
-    Serialize,
-    Deserialize,
-    PartialEq,
-    Eq,
-    QueryableByName,
-    Insertable,
-    schemars::JsonSchema,
-)]
-#[diesel(table_name = swarm_members, check_for_backend(Sqlite))]
-#[diesel(treat_none_as_default_value = false)]
-#[serde(rename_all = "camelCase")]
-pub struct StoredSwarmMember {
-    pub id: String,
-    pub swarm_id: String,
-    pub session_id: String,
-    pub name: String,
-    pub shape: String,
-    pub tone: String,
-    #[schemars(with = "system::settings::HarnessId")]
-    pub harness: String,
-    #[schemars(schema_with = "system::schema::nullable::<String>")]
-    pub profile_id: Option<String>,
-    pub model: String,
-    #[schemars(schema_with = "system::schema::nullable::<String>")]
-    pub reasoning_level: Option<String>,
-    pub status_line: String,
-    pub last_read_post_id: i64,
-    pub last_woken_post_id: i64,
-    pub review_count: i64,
-    #[schemars(schema_with = "system::schema::nullable::<i64>")]
-    pub last_reviewed_at: Option<i64>,
-    pub created_at: i64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
@@ -374,18 +219,8 @@ struct ProviderCost {
     micros: i64,
 }
 
-const SWARM_MEMBER_COLS: &str = "m.id, m.swarm_id, m.session_id, m.name, m.shape, m.tone, \
-    COALESCE(s.harness, m.harness) AS harness, \
-    CASE WHEN s.id IS NULL THEN m.profile_id ELSE s.profile_id END AS profile_id, \
-    COALESCE(s.model, m.model) AS model, \
-    CASE WHEN s.id IS NULL THEN m.reasoning_level ELSE s.reasoning_level END AS reasoning_level, \
-    m.status_line, m.last_read_post_id, m.last_woken_post_id, m.review_count, \
-    m.last_reviewed_at, m.created_at";
-
-const SWARM_MEMBER_FROM: &str = "swarm_members m LEFT JOIN chat_sessions s ON s.id = m.session_id";
-
-impl Store {
-    pub fn create_swarm(&self, swarm: &StoredSwarm, members: &[StoredSwarmMember]) -> Result<()> {
+impl ChatsDb<'_> {
+    pub fn create_swarm(self, swarm: &StoredSwarm, members: &[StoredSwarmMember]) -> Result<()> {
         let tx = self.begin_immediate()?;
         diesel::insert_into(swarms::table)
             .values((
@@ -418,15 +253,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn get_swarm(&self, swarm_id: &str) -> Result<Option<StoredSwarm>> {
-        Ok(swarms::table
-            .find(swarm_id)
-            .select(StoredSwarm::as_select())
-            .first(&mut *self.conn())
-            .optional()?)
-    }
-
-    pub fn get_swarm_by_session(&self, session_id: &str) -> Result<Option<StoredSwarm>> {
+    pub fn get_swarm_by_session(self, session_id: &str) -> Result<Option<StoredSwarm>> {
         Ok(swarms::table
             .filter(swarms::session_id.eq(session_id))
             .select(StoredSwarm::as_select())
@@ -434,7 +261,7 @@ impl Store {
             .optional()?)
     }
 
-    pub fn get_swarm_by_companion_session(&self, session_id: &str) -> Result<Option<StoredSwarm>> {
+    pub fn get_swarm_by_companion_session(self, session_id: &str) -> Result<Option<StoredSwarm>> {
         Ok(swarms::table
             .filter(swarms::companion_session_id.eq(session_id))
             .select(StoredSwarm::as_select())
@@ -442,7 +269,7 @@ impl Store {
             .optional()?)
     }
 
-    pub fn set_swarm_companion_session(&self, swarm_id: &str, session_id: &str) -> Result<()> {
+    pub fn set_swarm_companion_session(self, swarm_id: &str, session_id: &str) -> Result<()> {
         diesel::update(swarms::table.find(swarm_id))
             .set((
                 swarms::companion_session_id.eq(session_id),
@@ -452,7 +279,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn mark_swarm_companion_read(&self, swarm_id: &str, post_id: i64) -> Result<()> {
+    pub fn mark_swarm_companion_read(self, swarm_id: &str, post_id: i64) -> Result<()> {
         diesel::update(
             swarms::table
                 .find(swarm_id)
@@ -464,7 +291,7 @@ impl Store {
     }
 
     pub fn update_swarm_checkin(
-        &self,
+        self,
         swarm_id: &str,
         interval_ms: Option<i64>,
         paused: bool,
@@ -491,7 +318,7 @@ impl Store {
     }
 
     pub fn pull_swarm_checkin_earlier(
-        &self,
+        self,
         swarm_id: &str,
         interval_ms: i64,
         desired_at: i64,
@@ -514,7 +341,7 @@ impl Store {
         Ok(changed > 0)
     }
 
-    pub fn list_project_swarms(&self, project_id: &str) -> Result<Vec<StoredSwarm>> {
+    pub fn list_project_swarms(self, project_id: &str) -> Result<Vec<StoredSwarm>> {
         Ok(swarms::table
             .filter(swarms::project_id.eq(project_id))
             .order(swarms::updated_at.desc())
@@ -522,7 +349,7 @@ impl Store {
             .load(&mut *self.conn())?)
     }
 
-    pub fn list_active_swarms(&self) -> Result<Vec<StoredSwarm>> {
+    pub fn list_active_swarms(self) -> Result<Vec<StoredSwarm>> {
         Ok(swarms::table
             .filter(swarms::status.eq("running"))
             .order(swarms::created_at.asc())
@@ -530,7 +357,7 @@ impl Store {
             .load(&mut *self.conn())?)
     }
 
-    pub fn list_ended_swarms_since(&self, since_ms: i64) -> Result<Vec<StoredSwarm>> {
+    pub fn list_ended_swarms_since(self, since_ms: i64) -> Result<Vec<StoredSwarm>> {
         Ok(swarms::table
             .filter(swarms::status.ne("running"))
             .filter(
@@ -542,7 +369,7 @@ impl Store {
             .load(&mut *self.conn())?)
     }
 
-    pub fn list_ended_swarms_with_undelivered_director_answers(&self) -> Result<Vec<StoredSwarm>> {
+    pub fn list_ended_swarms_with_undelivered_director_answers(self) -> Result<Vec<StoredSwarm>> {
         Ok(swarms::table
             .filter(swarms::status.ne("running"))
             .filter(
@@ -572,7 +399,7 @@ impl Store {
             .load(&mut *self.conn())?)
     }
 
-    pub fn list_swarm_members(&self, swarm_id: &str) -> Result<Vec<StoredSwarmMember>> {
+    pub fn list_swarm_members(self, swarm_id: &str) -> Result<Vec<StoredSwarmMember>> {
         Ok(diesel::sql_query(format!(
             "SELECT {SWARM_MEMBER_COLS} FROM {SWARM_MEMBER_FROM} WHERE m.swarm_id = ?1 ORDER BY m.created_at ASC, m.name ASC"
         ))
@@ -580,19 +407,7 @@ impl Store {
         .load(&mut *self.conn())?)
     }
 
-    pub fn get_swarm_member_by_session(
-        &self,
-        session_id: &str,
-    ) -> Result<Option<StoredSwarmMember>> {
-        Ok(diesel::sql_query(format!(
-            "SELECT {SWARM_MEMBER_COLS} FROM {SWARM_MEMBER_FROM} WHERE m.session_id = ?1"
-        ))
-        .bind::<Text, _>(session_id)
-        .get_result(&mut *self.conn())
-        .optional()?)
-    }
-
-    pub fn swarm_id_of_session(&self, session_id: &str) -> Result<Option<String>> {
+    pub fn swarm_id_of_session(self, session_id: &str) -> Result<Option<String>> {
         Ok(diesel::sql_query(
             "SELECT swarm_id AS id FROM swarm_members WHERE session_id = ?1
              UNION ALL SELECT id FROM swarms WHERE companion_session_id = ?1
@@ -605,7 +420,7 @@ impl Store {
     }
 
     pub fn update_swarm_status(
-        &self,
+        self,
         swarm_id: &str,
         status: &str,
         stop_reason: Option<&str>,
@@ -640,14 +455,14 @@ impl Store {
         Ok(changed > 0)
     }
 
-    pub fn update_swarm_ends_at(&self, swarm_id: &str, ends_at: Option<i64>) -> Result<bool> {
+    pub fn update_swarm_ends_at(self, swarm_id: &str, ends_at: Option<i64>) -> Result<bool> {
         let changed = diesel::update(swarms::table.find(swarm_id))
             .set((swarms::ends_at.eq(ends_at), swarms::updated_at.eq(now_ms())))
             .execute(&mut *self.conn())?;
         Ok(changed > 0)
     }
 
-    pub fn update_swarm_config(&self, swarm_id: &str, config: &SwarmConfig) -> Result<bool> {
+    pub fn update_swarm_config(self, swarm_id: &str, config: &SwarmConfig) -> Result<bool> {
         let changed = diesel::update(swarms::table.find(swarm_id))
             .set((
                 swarms::config_json.eq(serde_json::to_value(config)?),
@@ -657,7 +472,7 @@ impl Store {
         Ok(changed > 0)
     }
 
-    pub fn mark_swarm_user_read(&self, swarm_id: &str, post_id: i64) -> Result<()> {
+    pub fn mark_swarm_user_read(self, swarm_id: &str, post_id: i64) -> Result<()> {
         diesel::update(
             swarms::table
                 .find(swarm_id)
@@ -669,7 +484,7 @@ impl Store {
     }
 
     pub fn create_swarm_post(
-        &self,
+        self,
         swarm_id: &str,
         author_kind: &str,
         author_member_id: Option<&str>,
@@ -739,7 +554,7 @@ impl Store {
     }
 
     pub fn list_swarm_posts(
-        &self,
+        self,
         swarm_id: &str,
         after_id: i64,
         limit: usize,
@@ -757,7 +572,7 @@ impl Store {
     }
 
     pub fn list_recent_swarm_posts(
-        &self,
+        self,
         swarm_id: &str,
         limit: usize,
     ) -> Result<Vec<StoredSwarmPost>> {
@@ -773,7 +588,7 @@ impl Store {
         Ok(posts)
     }
 
-    fn attach_swarm_mentions(&self, swarm_id: &str, posts: &mut [StoredSwarmPost]) -> Result<()> {
+    fn attach_swarm_mentions(self, swarm_id: &str, posts: &mut [StoredSwarmPost]) -> Result<()> {
         let (Some(first), Some(last)) = (posts.first(), posts.last()) else {
             return Ok(());
         };
@@ -798,7 +613,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn get_swarm_post(&self, swarm_id: &str, post_id: i64) -> Result<Option<StoredSwarmPost>> {
+    pub fn get_swarm_post(self, swarm_id: &str, post_id: i64) -> Result<Option<StoredSwarmPost>> {
         let post = swarm_posts::table
             .filter(swarm_posts::swarm_id.eq(swarm_id))
             .filter(swarm_posts::id.eq(post_id))
@@ -817,7 +632,7 @@ impl Store {
         Ok(Some(post))
     }
 
-    pub fn mark_member_read(&self, member_id: &str, post_id: i64) -> Result<()> {
+    pub fn mark_member_read(self, member_id: &str, post_id: i64) -> Result<()> {
         diesel::update(
             swarm_members::table
                 .find(member_id)
@@ -828,7 +643,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn mark_member_woken(&self, member_id: &str, post_id: i64) -> Result<()> {
+    pub fn mark_member_woken(self, member_id: &str, post_id: i64) -> Result<()> {
         diesel::update(
             swarm_members::table
                 .find(member_id)
@@ -840,7 +655,7 @@ impl Store {
     }
 
     pub fn list_swarm_notices(
-        &self,
+        self,
         swarm_id: &str,
         kind: &str,
         member_id: Option<&str>,
@@ -860,7 +675,7 @@ impl Store {
         Ok(rows.into_iter().map(StoredSwarmPost::from).collect())
     }
 
-    pub fn provider_served_turn_since(&self, provider: &SwarmProvider, since: i64) -> Result<bool> {
+    pub fn provider_served_turn_since(self, provider: &SwarmProvider, since: i64) -> Result<bool> {
         Ok(diesel::select(diesel::dsl::exists(
             chat_turns::table
                 .inner_join(chat_sessions::table.on(chat_sessions::id.eq(chat_turns::session_id)))
@@ -872,14 +687,14 @@ impl Store {
         .get_result(&mut *self.conn())?)
     }
 
-    pub fn update_member_status(&self, member_id: &str, status_line: &str) -> Result<()> {
+    pub fn update_member_status(self, member_id: &str, status_line: &str) -> Result<()> {
         diesel::update(swarm_members::table.find(member_id))
             .set(swarm_members::status_line.eq(status_line))
             .execute(&mut *self.conn())?;
         Ok(())
     }
 
-    pub fn record_member_review_assignment(&self, member_id: &str) -> Result<()> {
+    pub fn record_member_review_assignment(self, member_id: &str) -> Result<()> {
         diesel::update(swarm_members::table.find(member_id))
             .set((
                 swarm_members::review_count.eq(swarm_members::review_count + 1),
@@ -890,7 +705,7 @@ impl Store {
     }
 
     pub fn pending_member_mentions(
-        &self,
+        self,
         swarm_id: &str,
         member: &StoredSwarmMember,
     ) -> Result<Vec<StoredSwarmPost>> {
@@ -915,7 +730,7 @@ impl Store {
         Ok(rows.into_iter().map(StoredSwarmPost::from).collect())
     }
 
-    pub fn has_swarm_run_post(&self, swarm_id: &str, run_id: &str, phase: &str) -> Result<bool> {
+    pub fn has_swarm_run_post(self, swarm_id: &str, run_id: &str, phase: &str) -> Result<bool> {
         Ok(diesel::select(diesel::dsl::exists(
             swarm_run_posts::table.find((swarm_id, run_id, phase)),
         ))
@@ -923,7 +738,7 @@ impl Store {
     }
 
     pub fn record_swarm_run_post(
-        &self,
+        self,
         swarm_id: &str,
         run_id: &str,
         phase: &str,
@@ -943,7 +758,7 @@ impl Store {
     }
 
     pub fn swarm_chat_costs(
-        &self,
+        self,
         session_id: &str,
         since: i64,
     ) -> Result<Vec<(SwarmProvider, Cost)>> {
@@ -989,7 +804,7 @@ impl Store {
     }
 
     pub fn create_swarm_question(
-        &self,
+        self,
         question: &StoredSwarmQuestion,
         board_post_asker_name: Option<String>,
     ) -> Result<(String, String, Vec<StoredSwarmQuestion>)> {
@@ -1065,7 +880,7 @@ impl Store {
     }
 
     pub fn get_swarm_question(
-        &self,
+        self,
         swarm_id: &str,
         question_id: &str,
     ) -> Result<Option<StoredSwarmQuestion>> {
@@ -1076,7 +891,7 @@ impl Store {
         Ok(question)
     }
 
-    pub fn list_swarm_questions(&self, swarm_id: &str) -> Result<Vec<StoredSwarmQuestion>> {
+    pub fn list_swarm_questions(self, swarm_id: &str) -> Result<Vec<StoredSwarmQuestion>> {
         let mut questions = self.questions(
             swarm_questions::table
                 .filter(swarm_questions::swarm_id.eq(swarm_id))
@@ -1087,7 +902,7 @@ impl Store {
     }
 
     pub fn list_open_swarm_questions(
-        &self,
+        self,
         swarm_id: &str,
         audience: Option<&str>,
     ) -> Result<Vec<StoredSwarmQuestion>> {
@@ -1104,7 +919,7 @@ impl Store {
     }
 
     pub fn answer_swarm_question(
-        &self,
+        self,
         swarm_id: &str,
         question_id: &str,
         expected_audience: &str,
@@ -1150,7 +965,7 @@ impl Store {
     }
 
     pub fn dismiss_swarm_question(
-        &self,
+        self,
         swarm_id: &str,
         question_id: &str,
         note: Option<&str>,
@@ -1184,7 +999,7 @@ impl Store {
     }
 
     pub fn end_swarm_and_dismiss_questions(
-        &self,
+        self,
         swarm_id: &str,
         next_status: &str,
         reason: &str,
@@ -1241,7 +1056,7 @@ impl Store {
     }
 
     pub fn escalate_swarm_question(
-        &self,
+        self,
         swarm_id: &str,
         question_id: &str,
         director_note: Option<&str>,
@@ -1303,7 +1118,7 @@ impl Store {
     }
 
     pub fn dedupe_swarm_question(
-        &self,
+        self,
         swarm_id: &str,
         duplicate_id: &str,
         existing_id: &str,
@@ -1407,7 +1222,7 @@ impl Store {
     }
 
     pub fn list_undelivered_answered_questions(
-        &self,
+        self,
         swarm_id: &str,
     ) -> Result<Vec<StoredSwarmQuestion>> {
         let rows: Vec<QuestionRow> = diesel::sql_query(
@@ -1434,7 +1249,7 @@ impl Store {
     }
 
     pub fn list_undelivered_question_subscribers(
-        &self,
+        self,
         swarm_id: &str,
         question_id: &str,
     ) -> Result<Vec<String>> {
@@ -1450,7 +1265,7 @@ impl Store {
             .load(&mut *self.conn())?)
     }
 
-    pub fn mark_question_answer_delivered(&self, swarm_id: &str, question_id: &str) -> Result<()> {
+    pub fn mark_question_answer_delivered(self, swarm_id: &str, question_id: &str) -> Result<()> {
         diesel::update(
             swarm_questions::table
                 .filter(swarm_questions::swarm_id.eq(swarm_id))
@@ -1464,7 +1279,7 @@ impl Store {
     }
 
     pub fn mark_question_subscriber_delivered(
-        &self,
+        self,
         swarm_id: &str,
         question_id: &str,
         member_id: &str,
@@ -1482,7 +1297,7 @@ impl Store {
     }
 
     fn attach_swarm_question_subscribers(
-        &self,
+        self,
         swarm_id: &str,
         questions: &mut [StoredSwarmQuestion],
     ) -> Result<()> {
@@ -1514,7 +1329,7 @@ impl Store {
         Ok(())
     }
 
-    fn question(&self, swarm_id: &str, question_id: &str) -> Result<Option<StoredSwarmQuestion>> {
+    fn question(self, swarm_id: &str, question_id: &str) -> Result<Option<StoredSwarmQuestion>> {
         swarm_questions::table
             .filter(swarm_questions::swarm_id.eq(swarm_id))
             .filter(swarm_questions::id.eq(question_id))
@@ -1526,7 +1341,7 @@ impl Store {
     }
 
     fn questions(
-        &self,
+        self,
         query: swarm_questions::BoxedQuery<'_, Sqlite>,
     ) -> Result<Vec<StoredSwarmQuestion>> {
         query
@@ -1539,7 +1354,7 @@ impl Store {
     }
 
     fn insert_question_post(
-        &self,
+        self,
         swarm_id: &str,
         question_id: &str,
         title: &str,
@@ -1567,7 +1382,7 @@ impl Store {
             .get_result(&mut *self.conn())?)
     }
 
-    fn touch_swarm(&self, swarm_id: &str, now: i64) -> Result<()> {
+    fn touch_swarm(self, swarm_id: &str, now: i64) -> Result<()> {
         diesel::update(swarms::table.find(swarm_id))
             .set(swarms::updated_at.eq(now))
             .execute(&mut *self.conn())?;
