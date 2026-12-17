@@ -28,7 +28,7 @@ enum ClientMessage {
 
 impl SignInPage {
     pub(in crate::commands::up) fn for_login(harness: &str) -> Option<Self> {
-        let hosts = agents::builtin(harness)?.spec().sign_in_hosts;
+        let hosts = agents::agent(harness)?.spec().sign_in_hosts;
         if hosts.is_empty() {
             return None;
         }

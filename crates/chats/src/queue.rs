@@ -14,7 +14,7 @@ use crate::{
     build_steer_message, message_transcript, turn_request_hash, AnnotatedText, ChatHost,
     SendTurnRequest, SteerInput, TranscriptDisplay, TurnAdmission, TurnAttachments, TurnSubmission,
 };
-use agents::api::{OrxDisplay, SteerMessage, TextAnnotation};
+use agents::contract::{OrxDisplay, SteerMessage, TextAnnotation};
 use store::StoredQueuedChatMessage;
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};
@@ -1038,7 +1038,7 @@ impl ChatHost {
             if let Ok(store) = Store::open() {
                 if let Ok(Some(current)) = store.get_chat_session(session_id) {
                     let reset_pending = !plan_mode
-                        && agents::builtin(&current.harness)
+                        && agents::agent(&current.harness)
                             .is_some_and(|agent| agent.spec().caps.plan_reset)
                         && (current.plan_mode || current.plan_reset_pending);
                     if store

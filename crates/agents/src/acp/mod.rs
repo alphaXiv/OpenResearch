@@ -3,23 +3,23 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::api::HarnessInfo;
-use crate::api::{
+use crate::contract::HarnessInfo;
+use crate::contract::{
     Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, NativeOptions,
     OrxTools, PromptAnswer, SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
 };
-use crate::api::{CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
+use crate::contract::{CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::kit::copies::Copies;
 use system::error::{anyhow, Result};
 
 mod account;
+pub(crate) mod driver;
 pub(crate) mod process;
 pub(crate) mod spec;
-pub(crate) mod turn;
 
+use driver::configure;
 use process::host::host;
 pub use spec::{approval_options, Definition};
-use turn::configure;
 
 pub use process::{stop_one_shots, test_connection, TestResult};
 pub use spec::{
@@ -53,7 +53,7 @@ impl Agent for Acp {
     }
 
     async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
-        turn::run(input, sink, &self.spec, &self.launch, self.copies).await
+        driver::run(input, sink, &self.spec, &self.launch, self.copies).await
     }
 
     async fn answer(
@@ -62,7 +62,7 @@ impl Agent for Acp {
         prompt: &WirePrompt,
         answer: &PromptAnswer,
     ) -> Result<ResumeAction> {
-        turn::answer(session, prompt, answer).await
+        driver::answer(session, prompt, answer).await
     }
 
     async fn interrupt(
@@ -76,7 +76,7 @@ impl Agent for Acp {
 
     async fn adopt(
         &self,
-        adoption: crate::api::Adoption,
+        adoption: crate::contract::Adoption,
         events: Arc<dyn SessionEvents>,
     ) -> Result<()> {
         host().adopt(adoption, events, None, self.copies).await

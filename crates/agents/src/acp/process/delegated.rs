@@ -10,7 +10,7 @@ use agent_client_protocol::schema::v1::{
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
-use crate::api::SessionEvents;
+use crate::contract::SessionEvents;
 use system::error::{anyhow, bail, Result};
 
 const MAX_OUTPUT: usize = 1024 * 1024;

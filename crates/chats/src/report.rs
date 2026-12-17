@@ -525,8 +525,8 @@ async fn update(
     previous: Option<&str>,
     (harness, profile, model, label): (&str, Option<&str>, Option<&str>, &str),
 ) -> Result<Ended> {
-    let agent =
-        agents::get(harness).ok_or_else(|| anyhow!("{harness} is not an agent this orx knows"))?;
+    let agent = agents::agent(harness)
+        .ok_or_else(|| anyhow!("{harness} is not an agent this orx knows"))?;
     let known = Known::of(&given);
     let prompt = format!("{PREAMBLE}{given}");
     let mut correction = String::new();

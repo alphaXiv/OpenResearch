@@ -2,8 +2,8 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-pub use crate::api::native_chats::{NativeChat, NativeMessage};
-use crate::api::native_chats::{NativeChats, NativeSource};
+pub use crate::contract::native_chats::{NativeChat, NativeMessage};
+use crate::contract::native_chats::{NativeChats, NativeSource};
 pub use crate::kit::native_chats::LISTING_LIMIT;
 use system::error::{anyhow, Result};
 pub use system::parse_iso_ms;
@@ -11,7 +11,7 @@ pub use system::parse_iso_ms;
 const BACKFILL_MESSAGES: usize = 500;
 
 fn chats(harness: &str) -> Option<&'static dyn NativeChats> {
-    crate::roster::builtin(harness).and_then(crate::api::Agent::native_chats)
+    crate::registry::agent(harness).and_then(|agent| agent.native_chats())
 }
 
 pub fn is_importable(harness: &str) -> bool {
@@ -19,9 +19,9 @@ pub fn is_importable(harness: &str) -> bool {
 }
 
 pub fn list(owned: &HashSet<String>, limit: usize) -> Vec<NativeChat> {
-    let mut found: Vec<NativeSource> = crate::roster::builtin_agents()
+    let mut found: Vec<NativeSource> = crate::registry::builtin_agents()
         .into_iter()
-        .filter_map(crate::api::Agent::native_chats)
+        .filter_map(crate::contract::Agent::native_chats)
         .flat_map(NativeChats::sources)
         .filter(|source| !owned.contains(&source.native_id))
         .collect();

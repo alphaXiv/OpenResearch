@@ -1,9 +1,9 @@
 pub mod acp;
 pub mod antigravity;
-pub mod api;
 pub mod claude;
 pub mod codex;
 pub mod commands;
+pub mod contract;
 pub mod cursor;
 mod detect;
 pub mod hooks;
@@ -20,17 +20,17 @@ mod options;
 mod plan_gate;
 pub mod prices;
 pub mod profiles;
-mod roster;
+mod registry;
 pub mod title;
 pub mod usage;
 
-pub use api::{
+pub use claude::question_prompt;
+pub use codex::codex_luna;
+pub use contract::{
     Adoption, CompactOutcome, FailureCause, HarnessAuthState, HarnessInfo, OneShot,
     OneShotAuthError, OneShotQuality, OneShotUsage, ResumeAction, SetupFailure, TurnFailure,
     TurnOutcome, TurnResult,
 };
-pub use claude::question_prompt;
-pub use codex::codex_luna;
 pub use cursor::CursorStatusError;
 pub use detect::ModelView;
 pub use detect::{detect_spawn_output_timed, spawn_retrying_busy, unique as unique_bins};
@@ -47,10 +47,9 @@ pub use options::{HarnessOptions, PermissionMode, PlanActivation, REASONING_DEFA
 pub use plan_gate::command_is_readonly;
 pub use plan_gate::decide as plan_gate_decide;
 pub use plan_gate::subcommand as plan_gate_subcommand;
-pub use roster::{
-    builtin, builtin_agents, catalog_harness_ids, detect_harness, detect_harness_snapshot,
-    detect_harnesses, detect_harnesses_each, detect_harnesses_snapshot, detect_one, end_session,
-    failure_cause, get, harness_options, registry, resolve, resolve_model, shutdown,
-    sign_in_revision, StarterAgent, BUILTIN_HARNESSES,
+pub use registry::{
+    agent, all, builtin_agents, catalog_harness_ids, detect, detect_all, end_session,
+    failure_cause, harness_options, launched, resolve_model, shutdown, sign_in_revision, Depth,
+    StarterAgent, BUILTIN_HARNESSES,
 };
 pub use system::settings::HarnessId;

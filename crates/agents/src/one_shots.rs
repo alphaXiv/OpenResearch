@@ -2,11 +2,11 @@ use std::time::Duration;
 
 use system::error::{anyhow, Result};
 
-use crate::api::OneShot;
-use crate::{api, title};
+use crate::contract::OneShot;
+use crate::{contract, title};
 
 pub async fn generate_name(
-    agent: &dyn api::Agent,
+    agent: &dyn contract::Agent,
     prompt: &str,
     model: Option<&str>,
     profile: Option<&str>,
@@ -25,7 +25,7 @@ pub async fn generate_name(
     title::sanitize_title(&raw)
 }
 
-pub async fn one_shot(agent: &dyn api::Agent, request: OneShot<'_>) -> Result<String> {
+pub async fn one_shot(agent: &dyn contract::Agent, request: OneShot<'_>) -> Result<String> {
     ONE_SHOTS
         .run(&agent.spec().name, async {
             Ok(agent.one_shot(request, true).await?.text)

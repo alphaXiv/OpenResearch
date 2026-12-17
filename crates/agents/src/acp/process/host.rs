@@ -8,7 +8,7 @@ use super::launch::{connect, spawn, stderr_path, StderrLog};
 use super::one_shot::stop_one_shots;
 pub use super::session::Event;
 use crate::acp::spec::Definition;
-use crate::api::{InterruptOutcome, SessionEvents};
+use crate::contract::{InterruptOutcome, SessionEvents};
 use crate::kit::copies::Copies;
 use system::error::{anyhow, bail, Result};
 
@@ -80,7 +80,7 @@ impl Host {
 
     pub async fn adopt(
         self: &Arc<Self>,
-        adoption: crate::api::Adoption,
+        adoption: crate::contract::Adoption,
         events: Arc<dyn SessionEvents>,
         log: Option<&Path>,
         copies: Copies,

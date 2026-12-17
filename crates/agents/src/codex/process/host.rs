@@ -11,9 +11,9 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot, Mutex};
 
 use super::accounting::{capture_reroute, unowned_usage};
-use crate::api::SetupFailure;
-use crate::api::{SessionEvents, UsageEvent};
 use crate::codex::spec::{find_codex, find_codex_required, MIN_APP_SERVER_VERSION};
+use crate::contract::SetupFailure;
+use crate::contract::{SessionEvents, UsageEvent};
 use crate::detect::{bin_version, parse_version};
 use crate::lifecycle::IdlePolicy;
 use crate::native_store::NativeStore;
@@ -1040,7 +1040,7 @@ impl CodexHost {
 
     pub async fn adopt(
         &self,
-        adoption: crate::api::Adoption,
+        adoption: crate::contract::Adoption,
         events: Arc<dyn SessionEvents>,
     ) -> Result<()> {
         if adoption.state["per_turn"] == true {

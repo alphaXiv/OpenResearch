@@ -6,7 +6,7 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::api::AgentSpec;
+use crate::contract::AgentSpec;
 use crate::native_store;
 use system::error::{anyhow, bail, Context, Result};
 

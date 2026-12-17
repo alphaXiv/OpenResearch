@@ -1,22 +1,23 @@
 mod account;
+mod driver;
 mod process;
 mod spec;
-mod turn;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use crate::api::Adoption;
-use crate::api::HarnessInfo;
-use crate::api::{
+use crate::contract::Adoption;
+use crate::contract::HarnessInfo;
+use crate::contract::{
     Agent, AgentSpec, BackgroundTasks, CompactInput, DetectInput, EndReason, HeldReply, HostEvents,
     InterruptOutcome, PromptAnswer, SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
 };
-use crate::api::{CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
+use crate::contract::{CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::options::PermissionMode;
 pub use account::{observe_detection, overlay_auth};
+pub use driver::cards::question_prompt;
 pub(crate) use process::home::isolated_session_files;
 pub use process::host::host;
 use spec::check_full_access;
@@ -24,7 +25,6 @@ pub(crate) use spec::claude_home;
 use spec::SPEC;
 pub use spec::{find_claude, full_access, profile_args, sign_in_vars, FullAccess, COPY};
 use system::error::Result;
-pub use turn::cards::question_prompt;
 
 pub struct ClaudeCode;
 
@@ -40,9 +40,9 @@ impl Agent for ClaudeCode {
 
     async fn read_plan(
         &self,
-        account: &crate::api::usage::Reader,
+        account: &crate::contract::usage::Reader,
         home: Option<PathBuf>,
-    ) -> crate::api::usage::Read {
+    ) -> crate::contract::usage::Read {
         account::read_plan(account.bin.clone(), home, account.subscription).await
     }
 
@@ -54,7 +54,7 @@ impl Agent for ClaudeCode {
         process::home::prepare_profile_home(root)
     }
 
-    fn native_chats(&self) -> Option<&'static dyn crate::api::native_chats::NativeChats> {
+    fn native_chats(&self) -> Option<&'static dyn crate::contract::native_chats::NativeChats> {
         Some(&account::chats::Chats)
     }
 
@@ -70,7 +70,7 @@ impl Agent for ClaudeCode {
         &self,
         base: &HarnessInfo,
         home: &std::path::Path,
-        identity: crate::api::ProfileIdentity,
+        identity: crate::contract::ProfileIdentity,
     ) -> HarnessInfo {
         account::detect_profile(base, home, identity).await
     }
@@ -80,7 +80,7 @@ impl Agent for ClaudeCode {
     }
 
     async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
-        turn::run(input, sink).await
+        driver::run(input, sink).await
     }
 
     async fn answer(
@@ -89,7 +89,7 @@ impl Agent for ClaudeCode {
         prompt: &WirePrompt,
         answer: &PromptAnswer,
     ) -> Result<ResumeAction> {
-        turn::cards::answer(session, prompt, answer).await
+        driver::cards::answer(session, prompt, answer).await
     }
 
     async fn interrupt(
@@ -111,7 +111,7 @@ impl Agent for ClaudeCode {
         input: CompactInput,
         events: Arc<dyn SessionEvents>,
     ) -> Result<CompactOutcome> {
-        turn::compact(input, events).await
+        driver::compact(input, events).await
     }
 
     async fn one_shot(&self, request: OneShot<'_>, tools: bool) -> Result<OneShotReply> {

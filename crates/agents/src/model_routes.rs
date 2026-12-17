@@ -1,10 +1,10 @@
 use serde_json::Value;
 
-use crate::api::AgentCaps;
-pub use crate::api::{free, hosted, HOSTED_PROVIDER_PREFIX};
+use crate::contract::AgentCaps;
+pub use crate::contract::{free, hosted, HOSTED_PROVIDER_PREFIX};
 use crate::kit::model_names;
 pub use crate::kit::model_names::{canonical, ModelName};
-use crate::roster::builtin;
+use crate::registry::agent;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Route {
@@ -25,7 +25,7 @@ pub struct Model {
 const AGGREGATORS: &[&str] = &["openrouter"];
 
 fn caps(harness: &str) -> AgentCaps {
-    builtin(harness)
+    agent(harness)
         .map(|agent| agent.spec().caps)
         .unwrap_or_default()
 }

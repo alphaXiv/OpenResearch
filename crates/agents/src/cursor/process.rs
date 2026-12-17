@@ -6,7 +6,7 @@ use tokio::process::Command;
 
 use super::spec::{bundled_launch, cursor_home, cursor_skills_dir, find_cursor, SPEC};
 
-use crate::api::{Adoption, OneShot, OneShotQuality, OneShotReply};
+use crate::contract::{Adoption, OneShot, OneShotQuality, OneShotReply};
 use crate::kit::prepare_env;
 use crate::kit::TURN_WATCHDOG;
 use crate::native_store::{

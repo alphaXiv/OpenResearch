@@ -10,7 +10,7 @@ use crate::{
     client_turn_conflict, handoff, message_request_hash, message_transcript, ChatHost,
     SendMessageResult,
 };
-use agents::api::{OrxDisplay, TextAnnotation, WirePart};
+use agents::contract::{OrxDisplay, TextAnnotation, WirePart};
 use store::{Store, StoredChatMessage, StoredChatSession, StoredQueuedChatMessage};
 use system::error::{anyhow, Result};
 use system::now_ms;
@@ -110,9 +110,9 @@ impl ChatHost {
         });
         let store = Store::open()?;
         refuse_acp_switch(&store, session_id, &agent.harness)?;
-        let target = agents::get(&agent.harness)
+        let target = agents::agent(&agent.harness)
             .ok_or_else(|| anyhow!("unknown harness `{}`", agent.harness))?;
-        let plan_mode = if agents::get(&session.harness).is_some_and(|agent| {
+        let plan_mode = if agents::agent(&session.harness).is_some_and(|agent| {
             (agent.spec().options)().plan_activation == Some(agents::PlanActivation::Command)
         }) {
             session.plan_mode
@@ -176,7 +176,7 @@ impl ChatHost {
             native_harness: Some(session.harness.clone()),
         };
         let command_plan = plan_mode
-            && agents::get(&agent.harness).is_some_and(|agent| {
+            && agents::agent(&agent.harness).is_some_and(|agent| {
                 (agent.spec().options)().plan_activation == Some(agents::PlanActivation::Command)
             });
         store.switch_chat_agent(

@@ -4,7 +4,7 @@ use std::fmt::Write;
 use crate::attachments::{attachment_path, attachments_dir, stays_in_attachments_dir};
 use crate::delegation;
 use crate::forks::active_path;
-use agents::api::WirePart;
+use agents::contract::WirePart;
 use store::StoredChatTurn;
 use store::{Store, StoredChatMessage, StoredChatSession};
 use system::error::Result;

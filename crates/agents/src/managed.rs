@@ -10,7 +10,7 @@ use tokio::io::AsyncWriteExt;
 use system::error::{anyhow, bail, Context, Result};
 
 use crate::kit::copies::{self, node, parse, root, ManagedCopy, NODE};
-use crate::roster::builtin;
+use crate::registry::agent;
 use crate::{acp, antigravity, claude, codex, cursor, opencode};
 
 mod catalog;
@@ -117,7 +117,7 @@ pub async fn user_install_broken(harness: &str) -> bool {
 }
 
 async fn user_probe(harness: &str) -> Option<(PathBuf, super::detect::BinProbe)> {
-    let candidates = match builtin(harness) {
+    let candidates = match agent(harness) {
         Some(agent) => agent.candidates(),
         None => acp::user_executable_path(harness).into_iter().collect(),
     };

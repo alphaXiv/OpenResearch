@@ -1,28 +1,28 @@
 mod account;
+mod driver;
 mod process;
 mod spec;
-mod turn;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use crate::api::HarnessInfo;
-use crate::api::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
-use crate::api::{
+use crate::contract::HarnessInfo;
+use crate::contract::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
+use crate::contract::{
     Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, PromptAnswer,
     SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
 };
 pub use account::{codex_luna, consume_reset, AccountError, ResetOutcome};
 use account::{detect, plugin_skills_dirs};
+use driver::{interrupt, run_turn};
 pub(crate) use process::home::{codex_spawned_threads, isolated_session_files};
 pub use process::host::host;
 pub use process::{reroute_key, running_turn_model};
 use spec::SPEC;
 pub use spec::{find_codex, COPY};
 use system::error::Result;
-use turn::{interrupt, run_turn};
 
 pub struct Codex;
 
@@ -38,9 +38,9 @@ impl Agent for Codex {
 
     async fn read_plan(
         &self,
-        account: &crate::api::usage::Reader,
+        account: &crate::contract::usage::Reader,
         home: Option<PathBuf>,
-    ) -> crate::api::usage::Read {
+    ) -> crate::contract::usage::Read {
         account::read_plan(
             host(),
             account.profile.as_deref(),
@@ -58,7 +58,7 @@ impl Agent for Codex {
         process::home::prepare_profile_home(root)
     }
 
-    fn native_chats(&self) -> Option<&'static dyn crate::api::native_chats::NativeChats> {
+    fn native_chats(&self) -> Option<&'static dyn crate::contract::native_chats::NativeChats> {
         Some(&account::chats::Chats)
     }
 
@@ -74,7 +74,7 @@ impl Agent for Codex {
         &self,
         base: &HarnessInfo,
         home: &std::path::Path,
-        identity: crate::api::ProfileIdentity,
+        identity: crate::contract::ProfileIdentity,
     ) -> HarnessInfo {
         account::detect_profile(base, home, identity).await
     }
@@ -93,7 +93,7 @@ impl Agent for Codex {
         prompt: &WirePrompt,
         answer: &PromptAnswer,
     ) -> Result<ResumeAction> {
-        turn::answer(session, prompt, answer).await
+        driver::answer(session, prompt, answer).await
     }
 
     async fn interrupt(
@@ -114,7 +114,7 @@ impl Agent for Codex {
         input: CompactInput,
         events: Arc<dyn SessionEvents>,
     ) -> Result<CompactOutcome> {
-        turn::compact::run(input, events).await
+        driver::compact::run(input, events).await
     }
 
     async fn one_shot(&self, request: OneShot<'_>, tools: bool) -> Result<OneShotReply> {
@@ -129,7 +129,7 @@ impl Agent for Codex {
         host().shutdown().await;
     }
 
-    fn start(&self, _events: Arc<dyn crate::api::HostEvents>) {
+    fn start(&self, _events: Arc<dyn crate::contract::HostEvents>) {
         host().start_reaper();
     }
 

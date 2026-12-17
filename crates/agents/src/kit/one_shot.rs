@@ -1,6 +1,6 @@
 use system::error::{anyhow, Error};
 
-use crate::api::OneShotAuthError;
+use crate::contract::OneShotAuthError;
 
 pub(crate) fn one_shot_request_error(detail: &str) -> Error {
     let lower = detail.trim().to_ascii_lowercase();

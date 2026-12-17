@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 
 use super::ORX_MESSAGE_PREFIX;
 use crate::ChatHost;
-use agents::api::{OrxDisplay, OrxKind, OrxSource, PromptAnswer, WirePrompt};
+use agents::contract::{OrxDisplay, OrxKind, OrxSource, PromptAnswer, WirePrompt};
 use store::StoredChatSession;
 use system::error::{anyhow, bail, Context, Result};
 use turns::ctx::TurnOverrides;

@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use super::process::cursor_command;
 use super::spec::{bundled_launch, cursor_candidates, cursor_configured_model, find_cursor};
-use crate::api::{HarnessAuthState, HarnessInfo, ModelInfo};
+use crate::contract::{HarnessAuthState, HarnessInfo, ModelInfo};
 use crate::detect::{api_key, nonempty_str, read_json};
 use crate::kit::prepare_env;
 use crate::native_store::NativeStore;

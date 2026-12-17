@@ -117,7 +117,7 @@ fn merge(previous: Option<&HarnessInfo>, mut fresh: HarnessInfo) -> HarnessInfo 
         fresh.catalog_pending = false;
         fresh.catalog_empty = prev.catalog_empty;
         fresh.supports_steering = prev.supports_steering
-            && agents::get(&fresh.id).is_some_and(|agent| agent.spec().caps.steering);
+            && agents::agent(&fresh.id).is_some_and(|agent| agent.spec().caps.steering);
         fresh.models = prev.models.clone();
         if fresh.id == "opencode" {
             for prev_fp in &prev.found_providers {
@@ -599,7 +599,7 @@ pub(super) struct AgentHostEvents {
     pub(super) catalog: Arc<HarnessCatalog>,
 }
 
-impl agents::api::HostEvents for AgentHostEvents {
+impl agents::contract::HostEvents for AgentHostEvents {
     fn auth_changed(&self, harness: &str, auth_state: HarnessAuthState) {
         self.catalog.republish();
         self.events.emit(UiEvent::HarnessAuth {
@@ -682,7 +682,10 @@ pub(super) async fn prune_opencode_provider(state: &AppState, provider: &str, mo
 
 pub(super) async fn refresh_harness(state: &AppState, id: &str, reset: bool) {
     let snapshot = if reset {
-        agents::detect_harness_snapshot(id).await
+        match agents::agent(id) {
+            Some(agent) => agents::detect(agent.as_ref(), agents::Depth::Snapshot).await,
+            None => None,
+        }
     } else {
         None
     };
@@ -802,7 +805,12 @@ async fn seed_catalog(state: &AppState, telemetry_fill: Option<uuid::Uuid>) -> V
         return payload;
     }
     let started = std::time::Instant::now();
-    let snapshots = agents::detect_harnesses_snapshot().await;
+    let snapshots: Vec<_> =
+        futures::StreamExt::collect::<Vec<_>>(agents::detect_all(agents::Depth::Snapshot))
+            .await
+            .into_iter()
+            .map(|(_, info)| info)
+            .collect();
     let installed = snapshots.iter().filter(|h| h.installed).count();
     let payload = {
         let mut inner = state.harnesses.inner.lock().unwrap();
@@ -866,7 +874,7 @@ fn apply_base(state: &AppState, seq: u64, info: HarnessInfo) -> (bool, Option<Ha
     }
     inner.persist();
     inner.publish();
-    let profiles = agents::builtin(&id).is_some_and(|agent| agent.spec().profile_prefix.is_some());
+    let profiles = agents::agent(&id).is_some_and(|agent| agent.spec().profile_prefix.is_some());
     let base = (key.1.is_none() && profiles)
         .then(|| {
             inner
@@ -917,7 +925,11 @@ async fn detect_and_publish_one(state: &AppState, id: &str) {
     if id == "claude-code" {
         agents::claude::host().reserve_auth_check();
     }
-    if let Some(info) = agents::detect_harness(id).await {
+    let detected = match agents::agent(id) {
+        Some(agent) => agents::detect(agent.as_ref(), agents::Depth::Full).await,
+        None => None,
+    };
+    if let Some(info) = detected {
         apply_entry(state, seq, info).await;
     }
     state.events.emit(UiEvent::HarnessCatalog {});
@@ -964,9 +976,10 @@ async fn refresh_all_now(state: &AppState) -> Value {
     let seq = state.harnesses.probe_seq.fetch_add(1, Ordering::SeqCst);
     agents::claude::host().reserve_auth_check();
     futures::future::join_all(
-        agents::detect_harnesses()
+        futures::StreamExt::collect::<Vec<_>>(agents::detect_all(agents::Depth::Full))
             .await
             .into_iter()
+            .map(|(_, info)| info)
             .filter_map(|info| apply_base(state, seq, info).1)
             .map(|base| detect_profiles(state, seq, base)),
     )
@@ -984,7 +997,7 @@ fn spawn_catalog_fill(state: AppState, fill_id: uuid::Uuid) {
     tokio::spawn(async move {
         let _fill = _fill;
         let started = std::time::Instant::now();
-        let mut stream = std::pin::pin!(agents::detect_harnesses_each());
+        let mut stream = std::pin::pin!(agents::detect_all(agents::Depth::Full));
         let mut first_ready_ms = None;
         let mut profile_tasks = tokio::task::JoinSet::new();
         while let Some((_, info)) = futures::StreamExt::next(&mut stream).await {

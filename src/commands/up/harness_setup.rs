@@ -198,7 +198,10 @@ async fn run(
         let (program, mut args) = match request.action {
             Action::Install => return Err("Agent installation requires a managed release".into()),
             Action::Login | Action::Update => {
-                let harness = agents::detect_harness(&request.harness).await;
+                let harness = match agents::agent(&request.harness) {
+                    Some(agent) => agents::detect(agent.as_ref(), agents::Depth::Full).await,
+                    None => None,
+                };
                 let harness =
                     harness.ok_or_else(|| SetupBlock::NoDetection.record(attempt, "detect"))?;
                 if request.harness == "claude-code"
@@ -310,7 +313,10 @@ async fn run(
             None => completed_or_failure(attempt, status, output),
         };
     }
-    let mut harness = agents::detect_harness(&request.harness).await;
+    let mut harness = match agents::agent(&request.harness) {
+        Some(agent) => agents::detect(agent.as_ref(), agents::Depth::Full).await,
+        None => None,
+    };
     if let Some(profile_id) = request.profile.as_deref() {
         if let Some(failure) = command_failure {
             attempt.record(
@@ -556,7 +562,7 @@ async fn install_with_progress(
     release: &managed::Release,
     opencode_host: Option<&agents::opencode::AgentHost>,
 ) -> Option<system::error::Result<std::path::PathBuf>> {
-    let name = agents::get(harness).map_or_else(
+    let name = agents::agent(harness).map_or_else(
         || harness.to_string(),
         |agent| agent.spec().name.to_string(),
     );
@@ -788,7 +794,10 @@ fn fresh_install(
 }
 
 async fn was_installed(harness: &str) -> bool {
-    agents::detect_harness(harness)
+    let Some(agent) = agents::agent(harness) else {
+        return false;
+    };
+    agents::detect(agent.as_ref(), agents::Depth::Full)
         .await
         .is_some_and(|h| h.installed && h.bin_path.is_some())
 }

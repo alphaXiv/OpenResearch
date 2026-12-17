@@ -6,7 +6,7 @@ use crate::compaction::fail_running_compaction;
 use crate::slot::TurnState;
 use crate::targets::{reconcile_target_file, remove_target_pointer_if_matches, target_event_path};
 use crate::{message_event, sink, stored_to_wire, Turns};
-use agents::api::{EndReason, SteerMessage, WireMessage, WirePart};
+use agents::contract::{EndReason, SteerMessage, WireMessage, WirePart};
 use store::{Store, StoredChatMessage};
 use system::error::Result;
 use system::now_ms;
@@ -32,7 +32,7 @@ impl Turns {
         let Some(session) = Store::open()?.get_chat_session(session_id)? else {
             return Ok(());
         };
-        if let Some(agent) = agents::get(&session.harness) {
+        if let Some(agent) = agents::agent(&session.harness) {
             agent
                 .interrupt(session_id, session.native_session_id.as_deref(), &[])
                 .await;

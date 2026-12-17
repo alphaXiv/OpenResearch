@@ -1148,7 +1148,7 @@ impl Command for CreateChatSession {
         let harness = req
             .harness
             .ok_or_else(|| bad_request("no agent selected"))?;
-        if agents::get(&harness).is_none() {
+        if agents::agent(&harness).is_none() {
             return Err(bad_request(format!("unknown harness: {harness}")));
         }
         let nonempty = |s: Option<String>| s.filter(|v| !v.trim().is_empty());
@@ -1164,14 +1164,14 @@ impl Command for CreateChatSession {
             ));
         }
         if service_tier.as_deref().is_some_and(|tier| {
-            agents::builtin(&harness)
+            agents::agent(&harness)
                 .and_then(|agent| agent.spec().caps.service_tier(tier))
                 .is_none()
         }) {
             return Err(bad_request("invalid speed for the selected agent"));
         }
         if req.plan_mode
-            && !agents::get(&harness).is_some_and(|agent| {
+            && !agents::agent(&harness).is_some_and(|agent| {
                 (agent.spec().options)().plan_activation == Some(agents::PlanActivation::Command)
             })
         {
@@ -1506,7 +1506,7 @@ impl Command for SetChatConfiguration {
 }
 
 pub fn check_agent(agent: &store::StoredAgentSelection) -> Result<(), ApiError> {
-    if agents::get(&agent.harness).is_none() {
+    if agents::agent(&agent.harness).is_none() {
         return Err(bad_request("Choose an available agent"));
     }
     if let Some(profile) = &agent.profile {
@@ -1522,7 +1522,7 @@ pub fn check_agent(agent: &store::StoredAgentSelection) -> Result<(), ApiError> 
         ));
     }
     if agent.service_tier.as_deref().is_some_and(|tier| {
-        agents::builtin(&agent.harness)
+        agents::agent(&agent.harness)
             .and_then(|agent| agent.spec().caps.service_tier(tier))
             .is_none()
     }) {
@@ -1668,7 +1668,7 @@ impl Command for UpdateChatSession {
                 .ok_or_else(|| not_found("chat session"))?
                 .harness;
             if let (Some(agent), Some(mode)) = (
-                agents::builtin(&harness),
+                agents::agent(&harness),
                 agents::harness_options(&harness)
                     .and_then(|options| options.permission_mode(&permission_mode)),
             ) {
@@ -1719,7 +1719,7 @@ impl Command for ChatSubagent {
     const PATH: &'static str = "/api/chat/sessions/{id}/subagent";
     type Path = SessionPath;
     type Input = SubagentQuery;
-    type Output = Option<agents::api::WirePart>;
+    type Output = Option<agents::contract::WirePart>;
     type Error = ApiError;
     type Cx = Cx;
 
@@ -1727,14 +1727,14 @@ impl Command for ChatSubagent {
         _: Cx,
         SessionPath { id }: SessionPath,
         query: SubagentQuery,
-    ) -> std::result::Result<Option<agents::api::WirePart>, ApiError> {
+    ) -> std::result::Result<Option<agents::contract::WirePart>, ApiError> {
         let session = Store::open()?
             .get_chat_session(&id)?
             .ok_or_else(|| not_found("chat session"))?;
         let mut messages = crate::list_messages(&id)?;
         let spawn = messages
             .iter_mut()
-            .find_map(|message| agents::api::find_part_mut(&mut message.parts, &query.part_id))
+            .find_map(|message| agents::contract::find_part_mut(&mut message.parts, &query.part_id))
             .ok_or_else(|| not_found("subagent"))?;
         Ok(turns::subagent::snapshot(&session, spawn)?)
     }
@@ -1810,7 +1810,7 @@ impl Command for CitedChatMessage {
 #[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatMessages {
-    messages: Vec<agents::api::WireMessage>,
+    messages: Vec<agents::contract::WireMessage>,
     #[schemars(with = "Vec<crate::QueuedItem>")]
     queued: Vec<Value>,
     active_leaf_id: Option<String>,
@@ -1905,7 +1905,7 @@ pub struct SendChatReq {
     #[serde(default)]
     images: Vec<crate::attachments::LegacyImageAttachment>,
     #[serde(default)]
-    annotations: Vec<agents::api::TextAnnotation>,
+    annotations: Vec<agents::contract::TextAnnotation>,
     mode: Option<SendMode>,
 }
 
@@ -1930,7 +1930,7 @@ pub struct ShellCommandReq {
 
 #[derive(Serialize, schemars::JsonSchema)]
 pub struct MessageReply {
-    message: agents::api::WireMessage,
+    message: agents::contract::WireMessage,
 }
 
 pub struct RunShellCommand;
@@ -2824,9 +2824,9 @@ pub struct RespondReq {
     #[serde(default)]
     note: Option<String>,
     #[serde(default)]
-    annotations: Vec<agents::api::TextAnnotation>,
+    annotations: Vec<agents::contract::TextAnnotation>,
     #[serde(default)]
-    env: Vec<agents::api::EnvAnswer>,
+    env: Vec<agents::contract::EnvAnswer>,
 }
 
 pub fn default_true() -> bool {
@@ -2854,7 +2854,7 @@ impl Command for RespondChat {
         state.app.reject_if_stopping()?;
         state
             .chat
-            .respond(agents::api::PromptAnswer {
+            .respond(agents::contract::PromptAnswer {
                 session_id: id,
                 prompt_id: req.prompt_id,
                 approve: req.approve,

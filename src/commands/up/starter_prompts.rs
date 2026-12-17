@@ -95,7 +95,7 @@ impl command::Command for ProjectStarterPrompts {
             .harness
             .as_deref()
             .map(str::trim)
-            .filter(|h| agents::get(h).is_some());
+            .filter(|h| agents::agent(h).is_some());
         let Some(harness) = harness.filter(|_| experiment_count == 0) else {
             return Ok(StarterPrompts {
                 prompts: Some(Vec::new()),

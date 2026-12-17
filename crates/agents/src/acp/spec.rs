@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 
-use crate::api::{AgentCaps, AgentSpec};
+use crate::contract::{AgentCaps, AgentSpec};
 use crate::kit::copies::{
     installed, key_of, node, preferred, root, version_of, Copies, ManagedCopy, NODE,
 };

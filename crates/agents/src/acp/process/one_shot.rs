@@ -156,10 +156,10 @@ pub async fn stop_one_shots() {
 
 pub async fn one_shot(
     definition: &Definition,
-    request: crate::api::OneShot<'_>,
+    request: crate::contract::OneShot<'_>,
     tools: bool,
     copies: Copies,
-) -> Result<crate::api::OneShotReply> {
+) -> Result<crate::contract::OneShotReply> {
     if !tools {
         bail!("{} cannot run a request without tools", definition.name);
     }
@@ -170,12 +170,12 @@ pub async fn one_shot(
             definition.name
         ))
     })?;
-    Ok(crate::api::OneShotReply { text, usage: None })
+    Ok(crate::contract::OneShotReply { text, usage: None })
 }
 
 fn spawn_one_shot(
     definition: &Definition,
-    request: crate::api::OneShot<'_>,
+    request: crate::contract::OneShot<'_>,
     copies: Copies,
 ) -> (
     tokio::sync::oneshot::Receiver<Result<String>>,
@@ -289,7 +289,7 @@ async fn prompt_once(
         .map(str::to_owned)
         .or_else(|| {
             crate::kit::selection::resolve_models(
-                &crate::api::AgentCaps::default(),
+                &crate::contract::AgentCaps::default(),
                 &mut advertised_models(&session),
                 current_model(&session),
             )

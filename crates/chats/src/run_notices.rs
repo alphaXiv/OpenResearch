@@ -78,10 +78,12 @@ pub async fn send_run_notice_batch(
         } else {
             None
         };
-        let harness = agents::resolve(&session.harness, launch).ok_or_else(|| {
-            PermanentRunNoticeError("Chat harness is no longer configured".into())
-        })?;
-        let info = agents::detect_one(harness.as_ref(), true)
+        let harness = match launch {
+            Some(launch) => agents::launched(&session.harness, launch),
+            None => agents::agent(&session.harness),
+        }
+        .ok_or_else(|| PermanentRunNoticeError("Chat harness is no longer configured".into()))?;
+        let info = agents::detect(harness.as_ref(), agents::Depth::Snapshot)
             .await
             .ok_or_else(|| anyhow!("Could not determine chat harness availability"))?;
         if !info.installed {

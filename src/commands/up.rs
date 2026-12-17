@@ -252,7 +252,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         data_dir_move_in_progress.clone(),
     ));
     let _ = catalog_slot.set(harnesses.clone());
-    let host_events: Arc<dyn agents::api::HostEvents> = Arc::new(AgentHostEvents {
+    let host_events: Arc<dyn agents::contract::HostEvents> = Arc::new(AgentHostEvents {
         events: events.clone(),
         catalog: harnesses.clone(),
     });

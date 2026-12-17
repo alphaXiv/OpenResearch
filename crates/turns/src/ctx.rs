@@ -14,7 +14,7 @@ use crate::targets::{
 };
 use crate::TurnEvent;
 use crate::{classify_turn_failure, message_event, stored_parts, Turns};
-use agents::api::{
+use agents::contract::{
     find_part_mut, upsert_preserving_children, ContextUsage, DeliveryState, MessagePhase, Resume,
     SteerMessage, WireMessage, WirePart,
 };
@@ -92,7 +92,7 @@ pub struct TurnCtx {
     pub orx_retry_started: Option<Instant>,
     pub orx_retry_count: u32,
     pub terminal_error: Option<(String, String)>,
-    pub usage_resets: agents::api::UsageResets,
+    pub usage_resets: agents::contract::UsageResets,
     pub session_id: String,
     pub harness: String,
     pub native_session_id: Option<String>,
@@ -147,7 +147,7 @@ pub struct CtxCheckpoint {
     pub retry_exhausted: bool,
     pub orx_retry_count: u32,
     pub terminal_error: Option<(String, String)>,
-    pub usage_resets: agents::api::UsageResets,
+    pub usage_resets: agents::contract::UsageResets,
     pub native_session_id: Option<String>,
     pub native_message_id: Option<String>,
     pub context_usage: Option<ContextUsage>,

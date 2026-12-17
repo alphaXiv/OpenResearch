@@ -2,7 +2,7 @@ use sha2::{Digest as _, Sha256};
 
 use super::ORX_MESSAGE_PREFIX;
 use crate::attachments::{attachment_path, attachments_dir};
-use agents::api::{MessagePhase, OrxKind, OrxSource, WirePart, WirePrompt};
+use agents::contract::{MessagePhase, OrxKind, OrxSource, WirePart, WirePrompt};
 use agents::model_routes::Route;
 use agents::PermissionMode;
 use store::{Store, StoredChatMessage, StoredChatSession};
@@ -39,7 +39,7 @@ fn mode_rank(mode: PermissionMode) -> u8 {
 
 pub fn delegate_permission(parent: &StoredChatSession, harness_id: &str) -> Result<Option<String>> {
     let ceiling = permission_rank(parent).unwrap_or(0);
-    let child = agents::get(harness_id).ok_or_else(|| anyhow!("unknown agent {harness_id}"))?;
+    let child = agents::agent(harness_id).ok_or_else(|| anyhow!("unknown agent {harness_id}"))?;
     let choices = (child.spec().options)().permission_modes;
     if choices.is_empty() {
         return if ceiling == mode_rank(PermissionMode::Bypass) {

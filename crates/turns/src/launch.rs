@@ -11,7 +11,7 @@ use crate::targets::{
 };
 use crate::TurnEvent;
 use crate::{sink, Turns};
-use agents::api::DeliveryState;
+use agents::contract::DeliveryState;
 use store::Store;
 use system::error::Result;
 use system::now_ms;
@@ -64,7 +64,7 @@ impl Turns {
         }
         let message_id = ctx.assistant.id.clone();
         let active_turn_id = turn_id.clone();
-        if agents::get(&ctx.harness).is_some_and(|agent| agent.spec().caps.steering) {
+        if agents::agent(&ctx.harness).is_some_and(|agent| agent.spec().caps.steering) {
             let (tx, rx) = mpsc::unbounded_channel();
             let route = self.register_steering(&sid, tx, TurnSettings::of(&ctx));
             ctx.steering = Some(SteerReceiver {
@@ -293,13 +293,13 @@ impl Turns {
         turns: &mut HashMap<String, TurnState>,
         session_id: &str,
         drains: bool,
-        held: Option<&dyn agents::api::HeldReply>,
+        held: Option<&dyn agents::contract::HeldReply>,
     ) -> SlotHolder {
         let admitting = !self.exiting.load(std::sync::atomic::Ordering::SeqCst)
             && !self.deleting_sessions.lock().unwrap().contains(session_id);
         let next = if drains {
             SlotHolder::Queue
-        } else if admitting && held.is_some_and(agents::api::HeldReply::claim) {
+        } else if admitting && held.is_some_and(agents::contract::HeldReply::claim) {
             SlotHolder::HeldReply
         } else {
             SlotHolder::None
@@ -323,7 +323,7 @@ impl Turns {
     }
 }
 
-pub async fn held_reply(session_id: &str) -> Option<Arc<dyn agents::api::HeldReply>> {
+pub async fn held_reply(session_id: &str) -> Option<Arc<dyn agents::contract::HeldReply>> {
     for agent in agents::builtin_agents() {
         if let Some(held) = agent.held_reply(session_id).await {
             return Some(held);

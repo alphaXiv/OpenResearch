@@ -3,13 +3,13 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const TIERS = {
-  api: ['api', 'options'],
+  contract: ['contract', 'options'],
   kit: ['kit', 'detect', 'hooks', 'lifecycle', 'native_store', 'plan_gate', 'title'],
-  roster: ['commands', 'isolated_sessions', 'managed', 'model_routes', 'native_chats', 'one_shots', 'prices', 'profiles', 'roster', 'usage'],
+  registry: ['commands', 'isolated_sessions', 'managed', 'model_routes', 'native_chats', 'one_shots', 'prices', 'profiles', 'registry', 'usage'],
 }
-const ORDER = ['api', 'kit', 'harness', 'roster', 'lib']
+const ORDER = ['contract', 'kit', 'harness', 'registry', 'lib']
 const CROSS_HARNESS = [['antigravity', 'acp']]
-const ROLES = ['spec', 'process', 'account', 'turn', 'mod']
+const ROLES = ['spec', 'process', 'account', 'driver', 'mod']
 const TURN_ITEMS = ['Turn', 'TurnInput', 'TurnSink']
 const INCLUDES = ['include', 'include_str', 'include_bytes']
 const DEFINERS = ['fn', 'struct', 'enum', 'union', 'trait', 'type', 'const', 'static', 'macro_rules']

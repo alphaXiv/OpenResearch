@@ -17,8 +17,8 @@ use super::process::host::AuthSnapshot;
 use super::spec::{
     claude_candidates, configured_model, find_claude, CLAUDE_ULTRACODE, MIN_CLAUDE_VERSION,
 };
-use crate::api::usage::{PlanExtraUsage, PlanWindow, Read, Snapshot};
-use crate::api::{HarnessAuthState, HarnessInfo, ModelInfo};
+use crate::contract::usage::{PlanExtraUsage, PlanWindow, Read, Snapshot};
+use crate::contract::{HarnessAuthState, HarnessInfo, ModelInfo};
 use crate::detect::{nonempty_str, read_json};
 use crate::kit::usage::{remaining_percent, Unanswered};
 use crate::native_store::NativeStore;
@@ -447,7 +447,7 @@ fn apply_local_identity(info: &mut HarnessInfo, config_file: PathBuf, home: Opti
 pub async fn detect_profile(
     base: &HarnessInfo,
     home: &Path,
-    identity: crate::api::ProfileIdentity,
+    identity: crate::contract::ProfileIdentity,
 ) -> HarnessInfo {
     let mut info = base.profile_base(identity);
     if !info.installed || info.install_broken {

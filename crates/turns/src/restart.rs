@@ -7,7 +7,7 @@ use crate::adoption::{self, Survivors};
 use crate::interrupt::StopMode;
 use crate::slot::TurnState;
 use crate::{stored_to_wire, Turns};
-use agents::api::{upsert_preserving_children, WireMessage, WirePart};
+use agents::contract::{upsert_preserving_children, WireMessage, WirePart};
 use store::{Store, StoredChatMessage, StoredChatTurn};
 use system::error::Result;
 

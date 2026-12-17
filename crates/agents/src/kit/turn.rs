@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::api::{
+use crate::contract::{
     AgentSpec, ContextUsage, DeliveryState, FlushDue, SteerMessage, Steering, TurnInput, TurnSink,
     WirePart,
 };

@@ -3,7 +3,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use super::spec::{agy_candidates, find_agy};
-use crate::api::{HarnessAuthState, HarnessInfo, ModelInfo};
+use crate::contract::{HarnessAuthState, HarnessInfo, ModelInfo};
 use crate::kit::prepare_env;
 use crate::options::REASONING_DEFAULT_ID;
 use system::error::{anyhow, Result};

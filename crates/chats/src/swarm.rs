@@ -8,8 +8,8 @@ use serde_json::Value;
 use tokio::sync::{broadcast, Mutex, Notify};
 
 use crate::{ChatEvent, ChatHost};
-use agents::api::ORX_MESSAGE_PREFIX;
-use agents::api::{OrxDisplay, OrxKind, OrxSource, WirePrompt};
+use agents::contract::ORX_MESSAGE_PREFIX;
+use agents::contract::{OrxDisplay, OrxKind, OrxSource, WirePrompt};
 use agents::{FailureCause, PermissionMode};
 use store::{
     is_terminal_status, Store, StoredAgentSelection, StoredChatSession, StoredRun, StoredSwarm,
@@ -310,7 +310,7 @@ pub fn default_swarm_effort(model: &str) -> Option<String> {
 }
 
 fn swarm_permission_mode(harness_id: &str) -> Option<String> {
-    let child = agents::get(harness_id)?;
+    let child = agents::agent(harness_id)?;
     let choices = (child.spec().options)().permission_modes;
     if choices.is_empty() {
         return None;
@@ -1583,7 +1583,7 @@ pub fn provider_of(member: &StoredSwarmMember) -> SwarmProvider {
 }
 
 fn provider_name(harness_id: &str) -> String {
-    agents::get(harness_id)
+    agents::agent(harness_id)
         .map(|agent| agent.spec().name.to_string())
         .unwrap_or_else(|| harness_id.to_string())
 }

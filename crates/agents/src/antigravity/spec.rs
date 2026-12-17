@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use crate::acp::spec::{Definition, SESSION_SKILLS_DIR};
-use crate::api::{AgentCaps, AgentSpec};
+use crate::contract::{AgentCaps, AgentSpec};
 use crate::detect::resolve_symlinks;
 use crate::kit::copies::ManagedCopy;
 use crate::options::{HarnessOptions, OptionChoice, PlanActivation};

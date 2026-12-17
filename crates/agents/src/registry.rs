@@ -1,0 +1,201 @@
+use futures::StreamExt;
+
+use system::error::{anyhow, Result};
+
+use crate::contract::FailureCause;
+use crate::contract::{HarnessAuthState, HarnessInfo};
+use crate::options::HarnessOptions;
+use crate::{acp, antigravity, claude, codex, contract, cursor, hooks, opencode};
+
+pub const BUILTIN_HARNESSES: [&str; 5] =
+    ["claude-code", "codex", "opencode", "cursor", "antigravity"];
+
+pub fn failure_cause(kind: &str, message: &str) -> Option<FailureCause> {
+    let specs = builtin_agents().map(contract::Agent::spec);
+    specs
+        .iter()
+        .flat_map(|spec| spec.failure_kinds)
+        .find(|(known, _)| *known == kind)
+        .map(|(_, cause)| *cause)
+        .or_else(|| {
+            let signs_in = specs.iter().any(|spec| {
+                spec.failure_kind_prefix
+                    .is_some_and(|prefix| kind.starts_with(prefix))
+            });
+            crate::kit::failure::from_message(message, signs_in)
+        })
+}
+
+pub fn harness_options(harness_id: &str) -> Option<HarnessOptions> {
+    if harness_id.starts_with("acp:") {
+        Some(acp::approval_options())
+    } else {
+        Some((agent(harness_id)?.spec().options)())
+    }
+}
+
+pub fn all() -> Vec<Box<dyn contract::Agent>> {
+    registry_with_acp(crate::acp::registered_definitions())
+}
+
+fn registry_with_acp(definitions: Vec<crate::acp::Definition>) -> Vec<Box<dyn contract::Agent>> {
+    let mut harnesses: Vec<Box<dyn contract::Agent>> = vec![
+        Box::new(claude::ClaudeCode),
+        Box::new(codex::Codex),
+        Box::new(opencode::OpenCode),
+        Box::new(cursor::Cursor),
+        Box::new(antigravity::Antigravity),
+    ];
+    harnesses.extend(definitions.into_iter().map(|definition| {
+        Box::new(acp::Acp::new(definition, crate::managed::product)) as Box<dyn contract::Agent>
+    }));
+    harnesses
+}
+
+pub fn builtin_agents() -> [&'static dyn contract::Agent; 5] {
+    [
+        &claude::ClaudeCode,
+        &codex::Codex,
+        &cursor::Cursor,
+        &opencode::OpenCode,
+        &antigravity::Antigravity,
+    ]
+}
+
+pub fn sign_in_revision(harness: &str, profile: Option<&str>) -> Result<String> {
+    use sha2::{Digest, Sha256};
+
+    let (files, vars) = match agent(harness) {
+        Some(agent) => agent.sign_in_sources(profile)?,
+        None => Default::default(),
+    };
+    let mut times = Vec::new();
+    for file in files {
+        match std::fs::metadata(&file).and_then(|metadata| metadata.modified()) {
+            Ok(time) => times.push(Some(time)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => times.push(None),
+            Err(error) => return Err(anyhow!("Couldn't inspect {}: {error}", file.display())),
+        }
+    }
+    let configured: Vec<_> = vars.iter().map(|var| crate::detect::api_key(var)).collect();
+    let revision = serde_json::to_vec(&(times, configured))?;
+    Ok(format!("{:x}", Sha256::digest(revision)))
+}
+
+pub fn agent(id: &str) -> Option<Box<dyn contract::Agent>> {
+    let definitions = if id.starts_with("acp:") {
+        crate::acp::registered_definitions()
+    } else {
+        Vec::new()
+    };
+    registry_with_acp(definitions)
+        .into_iter()
+        .find(|agent| agent.spec().id == id)
+}
+
+pub fn launched(id: &str, launch: crate::acp::Definition) -> Option<Box<dyn contract::Agent>> {
+    (launch.id == id).then(|| {
+        Box::new(acp::Acp::new(launch, crate::managed::product)) as Box<dyn contract::Agent>
+    })
+}
+
+pub async fn end_session(session_id: &str, why: contract::EndReason) {
+    for agent in builtin_agents() {
+        agent.end_session(session_id, why).await;
+    }
+}
+
+pub async fn shutdown() {
+    futures::future::join_all(builtin_agents().map(contract::Agent::shutdown)).await;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Depth {
+    Snapshot,
+    Full,
+}
+
+pub async fn detect(agent: &dyn contract::Agent, depth: Depth) -> Option<HarnessInfo> {
+    let snapshot = depth == Depth::Snapshot;
+    let timing = crate::detect::detect_timing();
+    let start = std::time::Instant::now();
+    let spec = agent.spec();
+    let detected = agent
+        .detect(&contract::DetectInput {
+            snapshot,
+            offer_free_models: || hooks::hooks().free_models_offered(),
+        })
+        .await;
+    if timing {
+        eprintln!(
+            "orx detect: {} ({}): {}ms",
+            spec.id,
+            if snapshot { "snapshot" } else { "full" },
+            start.elapsed().as_millis()
+        );
+    }
+    detected.map(|mut info| {
+        if snapshot && (info.installed || info.catalog_pending) {
+            info.catalog_pending = true;
+            info.agent_ready = false;
+            info.supports_steering = false;
+        }
+        if info.auth_state == HarnessAuthState::Unknown && info.agent_ready {
+            info.auth_state = HarnessAuthState::Ready;
+        }
+        info.options = (spec.options)();
+        info.supports_compaction = spec.caps.compaction;
+        info.supports_steering &= spec.caps.steering;
+        let configured = info.configured_model.take();
+        crate::kit::selection::resolve_model(&spec.caps, &mut info, configured.as_deref());
+        info
+    })
+}
+
+fn catalog_harnesses() -> impl Iterator<Item = Box<dyn contract::Agent>> {
+    registry_with_acp(crate::acp::catalog_definitions(crate::managed::product)).into_iter()
+}
+
+pub fn catalog_harness_ids() -> Vec<String> {
+    catalog_harnesses()
+        .map(|agent| agent.spec().id.to_string())
+        .collect()
+}
+
+pub fn detect_all(depth: Depth) -> impl futures::Stream<Item = (usize, HarnessInfo)> {
+    catalog_harnesses()
+        .enumerate()
+        .map(|(i, h)| async move { detect(h.as_ref(), depth).await.map(|info| (i, info)) })
+        .collect::<futures::stream::FuturesUnordered<_>>()
+        .filter_map(std::future::ready)
+}
+
+pub fn resolve_model(info: &mut HarnessInfo, configured: Option<&str>) {
+    let caps = agent(&info.id)
+        .map(|agent| agent.spec().caps)
+        .unwrap_or_default();
+    crate::kit::selection::resolve_model(&caps, info, configured);
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize, schemars::JsonSchema)]
+pub struct StarterAgent {
+    pub profile: Option<String>,
+    pub harness: String,
+    pub model: Option<String>,
+}
+
+impl StarterAgent {
+    pub fn missing_opencode_model(&self) -> bool {
+        self.harness == "opencode"
+            && self
+                .model
+                .as_deref()
+                .is_none_or(|model| model.trim().is_empty())
+    }
+
+    pub fn effective_model(&self) -> Option<&str> {
+        let honours =
+            agent(&self.harness).is_some_and(|agent| agent.spec().caps.one_shot_honours_model);
+        honours.then_some(self.model.as_deref()).flatten()
+    }
+}

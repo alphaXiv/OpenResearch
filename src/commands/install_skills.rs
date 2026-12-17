@@ -2,12 +2,12 @@ use std::path::{Path, PathBuf};
 
 use tokio::fs;
 
-use agents::api::Agent;
-use agents::registry;
+use agents::all;
+use agents::contract::Agent;
 use system::error::{anyhow, Result};
 
 fn installable() -> Vec<Box<dyn Agent>> {
-    registry()
+    all()
         .into_iter()
         .filter(|h| h.skill_target().is_some())
         .collect()

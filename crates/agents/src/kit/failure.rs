@@ -1,4 +1,4 @@
-use crate::api::FailureCause;
+use crate::contract::FailureCause;
 
 pub fn from_message(message: &str, signs_in: bool) -> Option<FailureCause> {
     let text = message.to_lowercase();

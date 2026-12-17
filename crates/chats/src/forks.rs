@@ -11,7 +11,7 @@ use crate::{
     handoff, AnnotatedText, ChatHost, SendTurnRequest, TranscriptDisplay, TurnAdmission,
     TurnAttachments, TurnSubmission,
 };
-use agents::api::{TextAnnotation, WirePart};
+use agents::contract::{TextAnnotation, WirePart};
 use store::{Store, StoredChatMessage, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
@@ -280,7 +280,7 @@ impl ChatHost {
 }
 
 pub fn forks_at_message(harness: &str) -> bool {
-    agents::get(harness).is_some_and(|agent| agent.spec().caps.forks_at_message)
+    agents::agent(harness).is_some_and(|agent| agent.spec().caps.forks_at_message)
 }
 
 pub fn fork_point(

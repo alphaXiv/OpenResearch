@@ -4,7 +4,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::ChatHost;
-use agents::api::{EnvRequestVar, EnvScope, PermissionDecision, PromptAnswer, WirePrompt};
+use agents::contract::{EnvRequestVar, EnvScope, PermissionDecision, PromptAnswer, WirePrompt};
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, bail, Context, Result};
 use turns::answer::mark_prompt_resolved;

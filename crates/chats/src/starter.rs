@@ -197,7 +197,7 @@ async fn generate_uncached(
     agent: &StarterAgent,
     locale: &str,
 ) -> Option<Vec<StarterPrompt>> {
-    let harness = agents::get(&agent.harness)?;
+    let harness = agents::agent(&agent.harness)?;
     if let Some(paper_id) = paper_id {
         if let Some(text) = paper_text(paper_id).await {
             push(&mut brief, "Paper overview", &head(&text, PAPER_CHARS));
@@ -239,12 +239,12 @@ pub fn preferred_agent() -> Option<StarterAgent> {
             harness: agent.harness,
             model: agent.model,
         })
-        .filter(|agent| agents::get(&agent.harness).is_some())
+        .filter(|agent| agents::agent(&agent.harness).is_some())
 }
 
 pub async fn resolve_agent(selection: Option<StarterAgent>) -> Option<StarterAgent> {
     if let Some(agent) = selection {
-        return (agents::get(&agent.harness).is_some()
+        return (agents::agent(&agent.harness).is_some()
             && agent.model.as_deref().is_some_and(agents::concrete_model))
         .then_some(agent);
     }
@@ -253,11 +253,11 @@ pub async fn resolve_agent(selection: Option<StarterAgent>) -> Option<StarterAge
         .ok()
         .flatten();
     if let Some(mut agent) = agent {
-        agents::get(&agent.harness)?;
+        let harness = agents::agent(&agent.harness)?;
         if agent.model.as_deref().is_some_and(agents::concrete_model) {
             return Some(agent);
         }
-        let info = agents::detect_harness(&agent.harness).await?;
+        let info = agents::detect(harness.as_ref(), agents::Depth::Full).await?;
         let resolved = match agent.profile.as_deref() {
             Some(profile_id) => {
                 let profile = agents::profiles::list().ok()?.into_iter().find(|profile| {
@@ -273,9 +273,12 @@ pub async fn resolve_agent(selection: Option<StarterAgent>) -> Option<StarterAge
             .filter(|model| agents::concrete_model(model));
         return agent.model.is_some().then_some(agent);
     }
-    agents::detect_harnesses()
-        .await
+    let mut detected: Vec<_> =
+        futures::StreamExt::collect(agents::detect_all(agents::Depth::Full)).await;
+    detected.sort_by_key(|(position, _)| *position);
+    detected
         .into_iter()
+        .map(|(_, info)| info)
         .find(|info| info.default_model.is_some())
         .map(|info| StarterAgent {
             profile: None,

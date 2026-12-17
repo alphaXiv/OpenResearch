@@ -1,6 +1,6 @@
 mod account;
+mod driver;
 mod spec;
-mod turn;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -8,16 +8,16 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use crate::acp::process::host::host;
-use crate::api::HarnessInfo;
-use crate::api::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
-use crate::api::{
+use crate::contract::HarnessInfo;
+use crate::contract::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
+use crate::contract::{
     Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, PromptAnswer,
     SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
 };
+pub use driver::{invocation_sample_id, normalize_tool, without_hook_notice};
 use spec::SPEC;
 pub use spec::{approvals_path, stop_error_path, COPY};
 use system::error::{anyhow, Result};
-pub use turn::{invocation_sample_id, normalize_tool, without_hook_notice};
 
 pub struct Antigravity;
 
@@ -40,7 +40,7 @@ impl Agent for Antigravity {
     }
 
     async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
-        turn::run(input, sink).await
+        driver::run(input, sink).await
     }
 
     async fn answer(
@@ -49,7 +49,7 @@ impl Agent for Antigravity {
         prompt: &WirePrompt,
         answer: &PromptAnswer,
     ) -> Result<ResumeAction> {
-        turn::answer(session, prompt, answer).await
+        driver::answer(session, prompt, answer).await
     }
 
     async fn interrupt(
@@ -62,7 +62,7 @@ impl Agent for Antigravity {
     }
 
     async fn adopt(&self, adoption: Adoption, events: Arc<dyn SessionEvents>) -> Result<()> {
-        turn::adopt(adoption, events).await
+        driver::adopt(adoption, events).await
     }
 
     async fn compact(
@@ -70,7 +70,7 @@ impl Agent for Antigravity {
         input: CompactInput,
         events: Arc<dyn SessionEvents>,
     ) -> Result<CompactOutcome> {
-        turn::compact(input, events).await
+        driver::compact(input, events).await
     }
 
     async fn one_shot(&self, _request: OneShot<'_>, tools: bool) -> Result<OneShotReply> {

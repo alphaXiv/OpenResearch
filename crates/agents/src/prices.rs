@@ -66,7 +66,7 @@ impl PriceList {
         if let Some((maker, id)) = model.split_once('/') {
             return entry(maker, id);
         }
-        let own = crate::roster::builtin(harness).and_then(|agent| agent.spec().model_maker);
+        let own = crate::registry::agent(harness).and_then(|agent| agent.spec().model_maker);
         if let Some(cost) = own.and_then(|maker| entry(maker, model)) {
             return Some(cost);
         }

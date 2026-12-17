@@ -1,15 +1,15 @@
 mod account;
+mod driver;
 mod process;
 mod spec;
-mod turn;
 
 use std::path::PathBuf;
 
 use async_trait::async_trait;
 
-use crate::api::HarnessInfo;
-use crate::api::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
-use crate::api::{
+use crate::contract::HarnessInfo;
+use crate::contract::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
+use crate::contract::{
     Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, PromptAnswer,
     SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
 };
@@ -38,7 +38,7 @@ impl Agent for Cursor {
     }
 
     async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
-        turn::run(input, sink).await
+        driver::run(input, sink).await
     }
 
     async fn answer(
@@ -47,7 +47,7 @@ impl Agent for Cursor {
         prompt: &WirePrompt,
         answer: &PromptAnswer,
     ) -> Result<ResumeAction> {
-        Ok(turn::answer(prompt, answer))
+        Ok(driver::answer(prompt, answer))
     }
 
     async fn interrupt(

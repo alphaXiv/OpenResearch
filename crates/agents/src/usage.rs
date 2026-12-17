@@ -4,10 +4,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::api::usage::{PlanError, Read};
-pub use crate::api::usage::{PlanUsage, Reader};
+use crate::contract::usage::{PlanError, Read};
+pub use crate::contract::usage::{PlanUsage, Reader};
 use crate::kit::usage::provider_plan;
-use crate::roster::builtin;
+use crate::registry::agent;
 
 pub const STALE_AFTER: Duration = Duration::from_secs(60);
 
@@ -15,7 +15,7 @@ pub static PLANS: LazyLock<Plans> = LazyLock::new(Plans::default);
 
 pub fn reader(entry: &Value) -> Option<Reader> {
     let harness = entry["id"].as_str()?;
-    let provider = builtin(harness)?.spec().plan_provider?;
+    let provider = agent(harness)?.spec().plan_provider?;
     let api_key = matches!(
         entry["authMethod"].as_str(),
         Some("apiKey" | "thirdParty" | "local")
@@ -57,7 +57,7 @@ async fn read(reader: &Reader) -> Read {
         Ok(home) => home,
         Err(error) => return Read::Failed(format!("{error:#}")),
     };
-    match builtin(&reader.harness) {
+    match agent(&reader.harness) {
         Some(agent) => agent.read_plan(reader, home).await,
         None => Read::Unsupported,
     }
@@ -268,7 +268,7 @@ impl Plans {
                 slot.usage = Some(PlanUsage {
                     plan: unread.plan.or_else(|| {
                         let read = snapshot.plan?;
-                        let provider = builtin(&reader.harness)?.spec().plan_provider?;
+                        let provider = agent(&reader.harness)?.spec().plan_provider?;
                         Some(provider_plan(provider, &read))
                     }),
                     windows: snapshot.windows,

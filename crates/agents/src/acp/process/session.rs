@@ -71,15 +71,19 @@ pub fn current_model(configuration: &Value) -> Option<&str> {
         .filter(|id| crate::kit::selection::concrete_model(id))
 }
 
-pub fn native_options(configuration: &Value) -> crate::api::NativeOptions {
-    crate::api::NativeOptions {
+pub fn native_options(configuration: &Value) -> crate::contract::NativeOptions {
+    crate::contract::NativeOptions {
         model: current_model(configuration).map(str::to_owned),
         models: advertised_models(configuration),
     }
 }
 
-pub fn advertised_models(configuration: &Value) -> Vec<crate::api::ModelInfo> {
-    fn choices(options: &Value, models: &mut Vec<crate::api::ModelInfo>, current: Option<&str>) {
+pub fn advertised_models(configuration: &Value) -> Vec<crate::contract::ModelInfo> {
+    fn choices(
+        options: &Value,
+        models: &mut Vec<crate::contract::ModelInfo>,
+        current: Option<&str>,
+    ) {
         for option in options.as_array().into_iter().flatten() {
             if option["options"].is_array() {
                 choices(&option["options"], models, current);
@@ -105,7 +109,7 @@ pub fn advertised_models(configuration: &Value) -> Vec<crate::api::ModelInfo> {
                     continue;
                 }
                 models.push(
-                    crate::api::ModelInfo::new(id)
+                    crate::contract::ModelInfo::new(id)
                         .with_label(Some(name), option["description"].as_str()),
                 );
             }
@@ -135,7 +139,7 @@ pub fn advertised_models(configuration: &Value) -> Vec<crate::api::ModelInfo> {
                 return None;
             }
             Some(
-                crate::api::ModelInfo::new(id)
+                crate::contract::ModelInfo::new(id)
                     .with_label(model["name"].as_str(), model["description"].as_str()),
             )
         })

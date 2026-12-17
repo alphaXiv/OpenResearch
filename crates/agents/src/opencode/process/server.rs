@@ -11,7 +11,7 @@ use std::sync::Arc;
 use remote::keep::KeptHandle;
 
 use super::runtime::{self, AgentEndpoint, ResolvedBinary};
-use crate::api::{InterruptOutcome, OrxTools, SessionEvents};
+use crate::contract::{InterruptOutcome, OrxTools, SessionEvents};
 use crate::kit::PLAYBOOK_REL;
 use crate::native_store::NativeStore;
 use crate::opencode::spec::{native_skill_root, SESSION_SKILLS_DIR, SPEC};
@@ -1013,7 +1013,7 @@ impl AgentHost {
 
     pub async fn adopt(
         &self,
-        adoption: crate::api::Adoption,
+        adoption: crate::contract::Adoption,
         events: Arc<dyn SessionEvents>,
     ) -> Result<()> {
         let session_id = adoption.session_id;

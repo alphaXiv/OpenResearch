@@ -42,8 +42,8 @@ use crate::queue::{
 };
 use crate::settings::{resolve_permission_change, resolve_plan_change, stamp_turn_revisions};
 use crate::shell::{pending_shell_exchanges, shell_context};
-use agents::api::with_selected_chat_context;
-use agents::api::{
+use agents::contract::with_selected_chat_context;
+use agents::contract::{
     DeliveryState, EndReason, OrxDisplay, OrxKind, OrxSource, PromptAnswer, SteerAttachment,
     SteerMessage, TextAnnotation, WireMessage, WirePart, ORX_MESSAGE_PREFIX,
 };
@@ -286,14 +286,14 @@ pub fn session_json_with(
 fn native_harness(
     store: &Store,
     session: &StoredChatSession,
-) -> Result<Option<(Box<dyn agents::api::Agent>, Value)>> {
+) -> Result<Option<(Box<dyn agents::contract::Agent>, Value)>> {
     let Some(state) = store
         .acp_session_state(&session.id)?
         .filter(|state| state.launch.id == session.harness)
     else {
         return Ok(None);
     };
-    Ok(agents::resolve(&session.harness, Some(state.launch))
+    Ok(agents::launched(&session.harness, state.launch)
         .map(|harness| (harness, state.configuration)))
 }
 
@@ -1036,7 +1036,7 @@ impl ChatHost {
         if store.delegation(task_id)?.parent.as_deref() != Some(chat_id) {
             let Some(agent) = store
                 .get_chat_session(chat_id)?
-                .and_then(|session| agents::get(&session.harness))
+                .and_then(|session| agents::agent(&session.harness))
             else {
                 return Ok(false);
             };
@@ -1432,7 +1432,7 @@ impl ChatHost {
     ) -> Result<()> {
         let plan_state = settings.plan_mode.map(|plan_mode| {
             let reset_pending = !plan_mode
-                && agents::builtin(&session.harness)
+                && agents::agent(&session.harness)
                     .is_some_and(|agent| agent.spec().caps.plan_reset)
                 && (session.plan_mode || session.plan_reset_pending);
             (plan_mode, reset_pending)
@@ -1584,7 +1584,7 @@ impl ChatHost {
             ));
         }
 
-        let supports_command_plan = agents::get(&session.harness).is_some_and(|agent| {
+        let supports_command_plan = agents::agent(&session.harness).is_some_and(|agent| {
             (agent.spec().options)().plan_activation == Some(agents::PlanActivation::Command)
         });
         let anchor = turn
@@ -1636,7 +1636,7 @@ impl ChatHost {
             }
         }
         if let Some(tier) = settings.service_tier.as_deref() {
-            if agents::builtin(&session.harness)
+            if agents::agent(&session.harness)
                 .and_then(|agent| agent.spec().caps.service_tier(tier))
                 .is_none()
             {
@@ -2002,7 +2002,7 @@ impl ChatHost {
             .as_deref()
             .filter(|tier| !tier.is_empty())
         {
-            if agents::builtin(&session.harness)
+            if agents::agent(&session.harness)
                 .and_then(|agent| agent.spec().caps.service_tier(tier))
                 .is_none()
             {
@@ -2010,7 +2010,7 @@ impl ChatHost {
             }
         }
         if overrides.plan_mode.is_some()
-            && !agents::get(&session.harness).is_some_and(|agent| {
+            && !agents::agent(&session.harness).is_some_and(|agent| {
                 (agent.spec().options)().plan_activation == Some(agents::PlanActivation::Command)
             })
         {
@@ -2134,7 +2134,7 @@ impl ChatHost {
                             .get_chat_session(session_id)?
                             .ok_or_else(|| anyhow!("chat session not found"))?;
                         let reset_pending = !plan_mode
-                            && agents::builtin(&current.harness)
+                            && agents::agent(&current.harness)
                                 .is_some_and(|agent| agent.spec().caps.plan_reset)
                             && (current.plan_mode || current.plan_reset_pending);
                         if current.plan_mode != plan_mode
@@ -2349,7 +2349,7 @@ impl ChatHost {
                 overrides.plan_revision,
             );
             let reset_pending = !plan_mode
-                && agents::builtin(&current.harness)
+                && agents::agent(&current.harness)
                     .is_some_and(|agent| agent.spec().caps.plan_reset)
                 && (current.plan_mode || current.plan_reset_pending);
             if current.plan_mode != plan_mode || current.plan_reset_pending != reset_pending {
@@ -2516,7 +2516,7 @@ impl ChatHost {
                 service_tier: session.service_tier.clone(),
                 permission_mode: session.permission_mode.clone(),
                 permission_revision: None,
-                plan_mode: agents::get(&session.harness)
+                plan_mode: agents::agent(&session.harness)
                     .is_some_and(|agent| {
                         (agent.spec().options)().plan_activation
                             == Some(agents::PlanActivation::Command)
@@ -2848,7 +2848,8 @@ impl ChatHost {
                 self.turns.resolve_prompt_card(&req);
                 if prompt.native_id.is_some()
                     && req.from.is_some()
-                    && agents::get(&session.harness).is_some_and(|agent| agent.spec().caps.steering)
+                    && agents::agent(&session.harness)
+                        .is_some_and(|agent| agent.spec().caps.steering)
                 {
                     let (text, shown) = req.as_written(req.plain_answer_text());
                     self.steer_message(

@@ -5,7 +5,7 @@ use tokio::sync::mpsc;
 
 use crate::ctx::{TurnCtx, TurnOverrides};
 use crate::{message_event, stored_to_wire, Turns};
-use agents::api::{SteerMessage, WirePart};
+use agents::contract::{SteerMessage, WirePart};
 use store::{Store, StoredChatMessage, StoredChatSession};
 use system::now_ms;
 

@@ -4,7 +4,7 @@ use crate::acp::process::{
 use crate::acp::spec::{
     apply_key, executable_path, managed_version, presets, user_executable_path, Definition, COPIES,
 };
-use crate::api::{HarnessAuthState, HarnessInfo};
+use crate::contract::{HarnessAuthState, HarnessInfo};
 use crate::detect::{detect_spawn_output_timed, select_working};
 use crate::kit::copies::Copies;
 use serde_json::Value;

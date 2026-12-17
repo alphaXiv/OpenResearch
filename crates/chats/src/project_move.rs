@@ -4,7 +4,7 @@ use std::sync::Arc;
 use super::ORX_MESSAGE_PREFIX;
 use crate::ChatEvent;
 use crate::{session_json, ChatHost};
-use agents::api::{OrxDisplay, OrxKind, OrxSource};
+use agents::contract::{OrxDisplay, OrxKind, OrxSource};
 use store::{LocalProject, Store};
 use system::error::{anyhow, Result};
 use turns::ctx::TurnOverrides;
@@ -212,7 +212,7 @@ impl ChatHost {
                     return Err(anyhow!(BUSY));
                 }
             }
-            agents::end_session(id, agents::api::EndReason::Moved).await;
+            agents::end_session(id, agents::contract::EndReason::Moved).await;
         }
         let moving = {
             let (session_id, checked) = (session_id.to_string(), checked.clone());

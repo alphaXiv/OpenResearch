@@ -8,7 +8,7 @@ use tokio::sync::broadcast;
 use crate::slot::{ActiveTurn, TurnGuard, TurnState};
 use crate::TurnEvent;
 use crate::{message_event, sink, stored_to_wire, Turns};
-use agents::api::{ContextUsage, WireMessage, WirePart};
+use agents::contract::{ContextUsage, WireMessage, WirePart};
 use store::{Store, StoredChatMessage, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
@@ -643,7 +643,7 @@ impl Turns {
     pub async fn compaction_summary(
         &self,
         session: &StoredChatSession,
-        harness: &dyn agents::api::Agent,
+        harness: &dyn agents::contract::Agent,
         snapshot: &str,
     ) -> Result<String> {
         if harness.spec().caps.requires_model

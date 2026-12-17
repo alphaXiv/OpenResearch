@@ -9,7 +9,7 @@ use crate::compaction::CompactCtx;
 use crate::ctx::TurnCtx;
 use crate::steer::SteerReceiver;
 use crate::{stored_to_wire, Turns};
-use agents::api::{
+use agents::contract::{
     Agent, CompactInput, ContextUsage, DeliveryState, FlushDue, NativeUsage, OrxMcp, OrxTools,
     PromptAnswer, PromptAnswers, Reconcile, SessionRef, SteerMessage, SteerSource, Steering,
     TokenCounts, TurnInput, TurnSink, UsageEvent, UsageSample, WireMessage, WirePart, WirePrompt,
@@ -145,16 +145,14 @@ pub fn native_sessions(harness: &str) -> Result<Vec<String>> {
 }
 
 pub fn session_harness(id: &str, session_id: &str) -> Option<Box<dyn Agent>> {
-    let launch = if id.starts_with("acp:") {
-        let state = Store::open()
-            .ok()?
-            .ensure_acp_session_state(session_id)
-            .ok()??;
-        Some(state.launch)
-    } else {
-        None
-    };
-    agents::resolve(id, launch)
+    if !id.starts_with("acp:") {
+        return agents::agent(id);
+    }
+    let state = Store::open()
+        .ok()?
+        .ensure_acp_session_state(session_id)
+        .ok()??;
+    agents::launched(id, state.launch)
 }
 
 pub fn reconcile_interrupted(
@@ -393,7 +391,7 @@ impl TurnSink for TurnCtx {
         self.report_compact_at(compact_at);
     }
 
-    fn usage_resets(&mut self) -> &mut agents::api::UsageResets {
+    fn usage_resets(&mut self) -> &mut agents::contract::UsageResets {
         &mut self.usage_resets
     }
 

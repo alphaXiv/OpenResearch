@@ -3,7 +3,7 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use crate::api::{AgentCaps, AgentSpec, FailureCause, OrxTools};
+use crate::contract::{AgentCaps, AgentSpec, FailureCause, OrxTools};
 use crate::detect::read_json;
 use crate::kit::copies::ManagedCopy;
 use crate::native_store::{home_dir, user_env, user_env_path, NativeStore};
@@ -38,7 +38,7 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         native_permissions: false,
         spells_variants: false,
         context_suffix: true,
-        flagship: Some(crate::api::Family::Opus),
+        flagship: Some(crate::contract::Family::Opus),
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,

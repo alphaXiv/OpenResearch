@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use crate::api::{SessionEvents, TokenCounts, UsageEvent};
+use crate::contract::{SessionEvents, TokenCounts, UsageEvent};
 
 pub(in crate::codex) fn codex_native_usage(usage: &Value) -> TokenCounts {
     let field = |name| usage.get(name).and_then(Value::as_u64);

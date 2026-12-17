@@ -30,7 +30,7 @@ use crate::slot::{SlotHolder, TurnState};
 use crate::steer::SteerSink;
 use crate::targets::cap_tool_parts;
 use crate::view::ChatSessionView;
-use agents::api::{ContextUsage, SessionEvents, SteerMessage, WireMessage, WirePart};
+use agents::contract::{ContextUsage, SessionEvents, SteerMessage, WireMessage, WirePart};
 use store::{LocalProject, Store, StoredChatMessage, StoredChatSession, StoredChatTurn};
 use system::error::Result;
 

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
-use agents::api::ORX_MESSAGE_PREFIX;
-use agents::api::{OrxDisplay, OrxKind, OrxSource, PromptAnswer};
+use agents::contract::ORX_MESSAGE_PREFIX;
+use agents::contract::{OrxDisplay, OrxKind, OrxSource, PromptAnswer};
 use agents::model_routes;
 use api::{Agent, ApiError, Command, Method, StatusCode, SwarmToolAccess};
 use schemars::JsonSchema;
@@ -1225,7 +1225,7 @@ pub const WAIT_DEFAULT_SECONDS: u64 = 600;
 /// The longest `wait` under `harness`. Antigravity ends every MCP call after three minutes and
 /// takes no longer timeout.
 pub fn longest_wait(harness: &str) -> u64 {
-    agents::builtin(harness)
+    agents::agent(harness)
         .and_then(|agent| agent.spec().wait_limit_secs)
         .unwrap_or(turns::env::WAIT_MAX_SECONDS)
 }
@@ -1304,7 +1304,7 @@ async fn send(state: &Cx, caller: &StoredChatSession, args: &SendArgs) -> Result
         None => format!("Sent into chat `{}`'s running turn.", target.id),
         Some(result)
             if result.queued
-                && !agents::get(&target.harness)
+                && !agents::agent(&target.harness)
                     .is_some_and(|agent| agent.spec().caps.steering) =>
         {
             format!(

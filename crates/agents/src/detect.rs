@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::api::HarnessInfo;
+use crate::contract::HarnessInfo;
 use crate::kit::copies::{installed, version_of, ManagedCopy};
 
 pub(super) const VERSION_TIMEOUT: Duration = Duration::from_secs(10);

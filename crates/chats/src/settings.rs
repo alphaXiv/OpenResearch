@@ -27,7 +27,7 @@ impl ChatHost {
         let Some(session) = store.get_chat_session(session_id)? else {
             return Ok(None);
         };
-        if !agents::get(&session.harness).is_some_and(|agent| {
+        if !agents::agent(&session.harness).is_some_and(|agent| {
             (agent.spec().options)().plan_activation == Some(agents::PlanActivation::Command)
         }) {
             return Err(anyhow!("this agent activates Plan through permissions"));
@@ -41,7 +41,7 @@ impl ChatHost {
                 .get(session_id)
                 .map_or(1, |(revision, _)| revision + 1);
             let reset_pending = !plan_mode
-                && agents::builtin(&session.harness)
+                && agents::agent(&session.harness)
                     .is_some_and(|agent| agent.spec().caps.plan_reset)
                 && (session.plan_mode || session.plan_reset_pending);
             store.set_chat_session_plan_state(session_id, plan_mode, reset_pending)?;
@@ -150,7 +150,7 @@ impl ChatHost {
     ) {
         let host = self.clone();
         tokio::spawn(async move {
-            let Some(agent) = agents::get(&harness_id) else {
+            let Some(agent) = agents::agent(&harness_id) else {
                 return;
             };
             let Some(title) = agents::generate_name(
@@ -183,7 +183,7 @@ impl ChatHost {
             else {
                 return;
             };
-            let Some(agent) = agents::get(&harness_id) else {
+            let Some(agent) = agents::agent(&harness_id) else {
                 return;
             };
             let prompt = agents::title::project_name_prompt(&conversation);

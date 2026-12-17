@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
-use crate::api::{AgentCaps, AgentSpec};
+use crate::contract::{AgentCaps, AgentSpec};
 use crate::kit::copies::ManagedCopy;
 use crate::native_store::{home_dir, user_env_path, NativeStore};
 use crate::options::{HarnessOptions, OptionChoice, PermissionMode, PlanActivation};

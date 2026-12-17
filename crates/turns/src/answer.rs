@@ -6,7 +6,7 @@ use tokio::sync::Mutex;
 use crate::permissions::Posted;
 use crate::TurnEvent;
 use crate::{message_event, stored_parts, stored_to_wire, Turns};
-use agents::api::{PermissionDecision, PromptAnswer, WireMessage, WirePart, WirePrompt};
+use agents::contract::{PermissionDecision, PromptAnswer, WireMessage, WirePart, WirePrompt};
 use store::{Store, StoredChatMessage};
 use system::error::{anyhow, Result};
 use system::now_ms;

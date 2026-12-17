@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 use crate::answer::mark_prompt_resolved;
 use crate::{message_event, Turns};
-use agents::api::{PermissionDecision, WirePrompt};
+use agents::contract::{PermissionDecision, WirePrompt};
 use store::Store;
 use system::error::{anyhow, Result};
 

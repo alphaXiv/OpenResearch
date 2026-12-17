@@ -4,7 +4,7 @@ use projects::{Hooks, SkillAgent};
 
 pub(crate) struct Orx;
 
-struct Agent(Box<dyn agents::api::Agent>);
+struct Agent(Box<dyn agents::contract::Agent>);
 
 impl SkillAgent for Agent {
     fn id(&self) -> &str {
@@ -67,13 +67,13 @@ impl Hooks for Orx {
     }
 
     fn skill_agents(&self) -> Vec<Box<dyn SkillAgent>> {
-        agents::registry()
+        agents::all()
             .into_iter()
             .map(|agent| Box::new(Agent(agent)) as Box<dyn SkillAgent>)
             .collect()
     }
 
     fn chat_skill_agent(&self, id: &str) -> Option<Box<dyn SkillAgent>> {
-        agents::get(id).map(|agent| Box::new(Agent(agent)) as Box<dyn SkillAgent>)
+        agents::agent(id).map(|agent| Box::new(Agent(agent)) as Box<dyn SkillAgent>)
     }
 }

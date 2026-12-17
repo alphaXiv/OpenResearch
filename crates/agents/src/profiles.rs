@@ -4,19 +4,19 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
-use crate::api::ProfileIdentity;
-use crate::api::{HarnessAuthState, HarnessInfo};
+use crate::contract::ProfileIdentity;
+use crate::contract::{HarnessAuthState, HarnessInfo};
 use crate::kit::profiles::{
     forget, invalid_home, label, labels, removed, save, validate_name, Profile, WRITE_LOCK,
 };
 pub use crate::kit::profiles::{present, validate_icon, Edit, Icon};
-use crate::roster::{builtin, builtin_agents, get};
+use crate::registry::{agent, builtin_agents};
 use system::error::{anyhow, bail, Context, Result};
 
 pub fn harness_of(id: &str) -> Option<&'static str> {
     builtin_agents()
         .into_iter()
-        .map(crate::api::Agent::spec)
+        .map(crate::contract::Agent::spec)
         .find(|spec| spec.owns_profile(id))
         .map(|spec| &*spec.id)
 }
@@ -63,7 +63,7 @@ pub fn edit(key: &str, edit: &Edit) -> Result<bool> {
             save(&profiles)?;
         }
         (true, false)
-    } else if get(key).is_some() {
+    } else if agent(key).is_some() {
         (false, false)
     } else {
         bail!("Choose an existing agent");
@@ -80,8 +80,11 @@ pub fn edit(key: &str, edit: &Edit) -> Result<bool> {
 }
 
 pub fn create(harness: &str, name: &str, icon: Option<Value>) -> Result<String> {
-    let (agent, prefix) = builtin(harness)
-        .and_then(|agent| Some((agent, agent.spec().profile_prefix?)))
+    let (agent, prefix) = agent(harness)
+        .and_then(|agent| {
+            let prefix = agent.spec().profile_prefix?;
+            Some((agent, prefix))
+        })
         .ok_or_else(|| anyhow!("Choose Claude Code or Codex for this account"))?;
     let name = validate_name(name)?;
     icon.as_ref().map(validate_icon).transpose()?;
@@ -120,7 +123,7 @@ pub fn create(harness: &str, name: &str, icon: Option<Value>) -> Result<String> 
 }
 
 pub fn home(id: &str, harness: &str) -> Result<PathBuf> {
-    match builtin(harness).filter(|agent| agent.spec().profile_prefix.is_some()) {
+    match agent(harness).filter(|agent| agent.spec().profile_prefix.is_some()) {
         Some(agent) => {
             if !agent.spec().owns_profile(id) {
                 return Err(removed(&agent.spec().name));
@@ -134,14 +137,14 @@ pub fn home(id: &str, harness: &str) -> Result<PathBuf> {
 
 pub fn login_env(id: &str) -> Result<Vec<(&'static str, OsString)>> {
     harness_of(id)
-        .and_then(builtin)
+        .and_then(agent)
         .ok_or_else(|| anyhow!("Choose an existing agent account"))?
         .profile_login_env(id)
 }
 
 pub fn remove(id: &str) -> Result<()> {
     let agent = harness_of(id)
-        .and_then(builtin)
+        .and_then(agent)
         .ok_or_else(|| anyhow!("Choose an existing agent account"))?;
     let _guard = WRITE_LOCK
         .lock()
@@ -216,7 +219,7 @@ pub fn snapshot_entry(base: &HarnessInfo, profile: &StoredProfile, startup: bool
         return info;
     }
     let pending = startup || base.catalog_pending;
-    match builtin(&profile.harness) {
+    match agent(&profile.harness) {
         Some(agent) => agent.profile_snapshot(&mut info, &profile.identity.id, pending),
         None => info.await_catalog(pending),
     }
@@ -227,7 +230,7 @@ pub async fn detect_entry(base: &HarnessInfo, profile: &StoredProfile) -> Harnes
     let identity = profile.identity.clone();
     match (
         home(&profile.identity.id, &profile.harness),
-        builtin(&profile.harness),
+        agent(&profile.harness),
     ) {
         (Ok(home), Some(agent)) => agent.detect_profile(base, &home, identity).await,
         (Ok(_), None) => base.profile_base(identity),

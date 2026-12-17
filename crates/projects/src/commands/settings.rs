@@ -192,7 +192,7 @@ pub struct StoredAgentSelectionReq {
 }
 
 pub fn stored_agent_selection(selection: StoredAgentSelectionReq) -> Result<StoredAgentSelection> {
-    if agents::get(&selection.harness).is_none() {
+    if agents::agent(&selection.harness).is_none() {
         return Err(anyhow!("unknown agent: {}", selection.harness));
     }
     let nonempty = |value: Option<String>| value.filter(|item| !item.trim().is_empty());
@@ -206,7 +206,7 @@ pub fn stored_agent_selection(selection: StoredAgentSelectionReq) -> Result<Stor
         return Err(anyhow!("invalid permission mode for the selected agent"));
     }
     if service_tier.as_deref().is_some_and(|tier| {
-        agents::builtin(&selection.harness)
+        agents::agent(&selection.harness)
             .and_then(|agent| agent.spec().caps.service_tier(tier))
             .is_none()
     }) {

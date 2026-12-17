@@ -146,7 +146,7 @@ pub fn watch_routes(catalog: &Value, ui: &StoredUiState) -> Result<Option<Vec<Wa
         let Some(harness) = entry["id"].as_str() else {
             continue;
         };
-        if !agents::get(harness).is_some_and(|agent| agent.spec().caps.one_shot_without_tools) {
+        if !agents::agent(harness).is_some_and(|agent| agent.spec().caps.one_shot_without_tools) {
             continue;
         }
         if entry["catalogPending"] == true {
@@ -216,7 +216,7 @@ fn own_route(
     chat: &StoredChatSession,
     routes: Option<&[WatchRoute]>,
 ) -> std::result::Result<WatchRoute, String> {
-    let agent = agents::get(&chat.harness)
+    let agent = agents::agent(&chat.harness)
         .ok_or_else(|| format!("{} is not an agent this orx knows", chat.harness))?;
     let model = chat
         .model
@@ -354,7 +354,7 @@ pub fn watching_model(store: &Store, chat: &StoredChatSession) -> Result<Watchin
     else {
         return Ok(watching);
     };
-    let Some(agent) = agents::get(harness) else {
+    let Some(agent) = agents::agent(harness) else {
         return Ok(Watching::Unavailable(format!(
             "{harness} is not an agent this orx knows"
         )));
@@ -2487,8 +2487,8 @@ async fn take(id: i64) -> Result<()> {
         notes: kept_notes.as_deref(),
         summary: summary_wanted.then_some(&summary_previous[..]),
     };
-    let agent =
-        agents::get(harness).ok_or_else(|| anyhow!("{harness} is not an agent this orx knows"))?;
+    let agent = agents::agent(harness)
+        .ok_or_else(|| anyhow!("{harness} is not an agent this orx knows"))?;
     let versus: BTreeMap<&str, BTreeSet<String>> = keyed
         .iter()
         .map(|(key, run)| {

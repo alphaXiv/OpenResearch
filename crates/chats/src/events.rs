@@ -6,7 +6,7 @@ use serde_json::Value;
 
 use crate::ChatEvent;
 use crate::ChatHost;
-use agents::api::{
+use agents::contract::{
     NativeConfiguration, OrxDisplay, PermissionDecision, SessionEvents, UsageEvent, WirePart,
 };
 use agents::{HarnessAuthState, PermissionMode};

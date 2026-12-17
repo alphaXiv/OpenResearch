@@ -1,7 +1,7 @@
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::api::{free, AgentCaps};
+use crate::contract::{free, AgentCaps};
 
 pub fn canonical(id: &str) -> String {
     let id = id.rsplit('/').next().unwrap_or(id);

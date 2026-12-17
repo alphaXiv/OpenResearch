@@ -8,7 +8,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::session::{Event, SessionIo};
 use crate::acp::spec::Definition;
-use crate::api::{NativeConfiguration, SessionEvents};
+use crate::contract::{NativeConfiguration, SessionEvents};
 use system::error::{anyhow, bail, Result};
 
 pub struct Client {

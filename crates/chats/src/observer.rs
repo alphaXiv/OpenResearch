@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use crate::settings::stamp_turn_revisions;
 use crate::{handoff, session_json_with, ChatHost};
-use agents::api::{SessionEvents, SteerMessage};
+use agents::contract::{SessionEvents, SteerMessage};
 use store::{LocalProject, Store, StoredChatSession, StoredChatTurn};
 use system::error::Result;
 use turns::ctx::TurnOverrides;

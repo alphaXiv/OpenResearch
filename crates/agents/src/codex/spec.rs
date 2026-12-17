@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::api::{AgentCaps, AgentSpec, FailureCause};
+use crate::contract::{AgentCaps, AgentSpec, FailureCause};
 use crate::detect::resolve_symlinks;
 use crate::kit::copies::ManagedCopy;
 use crate::native_store::{home_dir, user_env_path, NativeStore};
@@ -42,7 +42,7 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         native_permissions: false,
         spells_variants: false,
         context_suffix: false,
-        flagship: Some(crate::api::Family::Sol),
+        flagship: Some(crate::contract::Family::Sol),
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,

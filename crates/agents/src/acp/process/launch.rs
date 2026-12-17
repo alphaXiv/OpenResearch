@@ -12,7 +12,7 @@ use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 use super::client::{closed_reason, Client, Stop};
 use super::session::{Event, Permission, SessionIo, MAX_OUTPUT_TAIL_BYTES};
 use crate::acp::spec::{apply_key, executable_path, Definition};
-use crate::api::{NativeConfiguration, SessionEvents};
+use crate::contract::{NativeConfiguration, SessionEvents};
 use crate::kit::copies::Copies;
 use system::error::{anyhow, bail, Result};
 

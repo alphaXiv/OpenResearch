@@ -1,7 +1,7 @@
 use serde_json::Value;
 
-use crate::api::AgentCaps;
-use crate::api::{Family, HarnessInfo, ModelInfo};
+use crate::contract::AgentCaps;
+use crate::contract::{Family, HarnessInfo, ModelInfo};
 use crate::kit::model_names::{self, ModelName};
 use system::error::Result;
 

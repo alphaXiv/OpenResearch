@@ -108,7 +108,7 @@ pub(super) async fn delete_project_inner(
     for session in &sessions {
         state.chat.clear_queue(&session.id)?;
         let _ = state.chat.turns.interrupt(&session.id).await;
-        agents::end_session(&session.id, agents::api::EndReason::Deleted).await;
+        agents::end_session(&session.id, agents::contract::EndReason::Deleted).await;
     }
     let projects = store.list_local_projects()?;
     let artifacts = projects::files::plan_project_artifact_cleanup(
@@ -145,7 +145,7 @@ pub(super) async fn delete_project_inner(
         );
     }
     for session in &sessions {
-        agents::end_session(&session.id, agents::api::EndReason::Deleted).await;
+        agents::end_session(&session.id, agents::contract::EndReason::Deleted).await;
         turns::targets::cleanup_session_transcript_artifacts(&session.id);
         chats::cleanup_session_worktree(&project, &session.id);
     }

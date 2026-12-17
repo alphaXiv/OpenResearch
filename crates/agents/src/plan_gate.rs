@@ -1,6 +1,6 @@
 use serde_json::{json, Value};
 
-use super::api::ReadonlyCommand;
+use super::contract::ReadonlyCommand;
 
 const READONLY_GLUE: &[&str] = &["echo", "true", ":"];
 
