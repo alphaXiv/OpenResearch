@@ -133,25 +133,6 @@ impl Turns {
     }
 }
 
-pub fn native_sessions(harness: &str) -> Result<Vec<String>> {
-    let store = Store::open()?;
-    let mut ids = Vec::new();
-    for (id, _) in store.list_chat_session_project_ids()? {
-        let Some(session) = store
-            .get_chat_session(&id)?
-            .filter(|session| session.harness == harness)
-        else {
-            continue;
-        };
-        ids.extend(session.native_session_id);
-        for message in TurnsDb(&store).list_chat_messages(&id)? {
-            ids.extend(message.base_native_session_id);
-            ids.extend(message.result_native_session_id);
-        }
-    }
-    Ok(ids)
-}
-
 pub fn session_harness(id: &str, session_id: &str) -> Option<Box<dyn Driver>> {
     if !id.starts_with("acp:") {
         return agents::agent(id);

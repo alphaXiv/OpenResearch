@@ -656,8 +656,7 @@ impl TurnsDb<'_> {
                 usage.validate()?;
                 let mut properties = serde_json::to_value(&usage)?;
                 properties["reportId"] = serde_json::json!(report_id);
-                properties["harness"] =
-                    serde_json::json!(agents::telemetry_id(&harness).unwrap_or(&harness));
+                properties["harness"] = serde_json::Value::Null;
                 properties["chatRef"] = serde_json::json!(chat_ref);
                 let (attribution, reason) = chat_attribution(
                     &harness,
@@ -683,9 +682,12 @@ impl TurnsDb<'_> {
                     } else {
                         "partial"
                     });
-                if let Some((id, payload)) = account::telemetry::staged(
-                    account::telemetry::Event::ChatModelUsage(properties),
-                ) {
+                if let Some((id, payload)) =
+                    account::telemetry::staged(account::telemetry::Event::ChatModelUsage {
+                        harness: agents::telemetry_harness(&harness),
+                        properties,
+                    })
+                {
                     self.stage_telemetry(&id, &payload)?;
                 }
             }

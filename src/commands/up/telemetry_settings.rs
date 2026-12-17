@@ -152,7 +152,7 @@ impl command::Command for RecordUiEvent {
                         kind,
                         action,
                         model,
-                        harness: agents::telemetry_id(harness).unwrap_or(harness),
+                        harness: agents::telemetry_harness(harness),
                     });
                 }
             }
@@ -164,7 +164,7 @@ impl command::Command for RecordUiEvent {
                     account::telemetry::capture(account::telemetry::Event::ModelPicked {
                         section,
                         model,
-                        harness: agents::telemetry_id(harness).unwrap_or(harness),
+                        harness: agents::telemetry_harness(harness),
                         new,
                         free,
                     });

@@ -175,7 +175,7 @@ impl SetupAttempt {
         );
         capture(Event::HarnessSetup(HarnessSetup {
             attempt_id: self.id,
-            harness: agents::telemetry_id(&self.harness).unwrap_or(&self.harness),
+            harness: agents::telemetry_harness(&self.harness),
             action: self.action,
             trigger: self.trigger,
             outcome,

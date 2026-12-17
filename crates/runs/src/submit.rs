@@ -589,13 +589,15 @@ where
     let identity = args.invocation_identity()?;
     let report = (backend_id != "openresearch")
         .then(|| {
-            account::telemetry::staged(account::telemetry::Event::ExperimentFinished(
-                run_attribution(
-                    identity.as_ref(),
-                    chat_harness,
-                    args.agent_origin.as_deref(),
-                ),
-            ))
+            let (harness, properties) = run_attribution(
+                identity.as_ref(),
+                chat_harness,
+                args.agent_origin.as_deref(),
+            );
+            account::telemetry::staged(account::telemetry::Event::ExperimentFinished {
+                harness: harness.as_deref().map(agents::telemetry_harness),
+                properties,
+            })
         })
         .flatten()
         .map(|(_, payload)| payload);
@@ -660,7 +662,7 @@ fn run_attribution(
     identity: Option<&store::InvocationIdentity>,
     chat_harness: Option<String>,
     agent_origin: Option<&str>,
-) -> serde_json::Value {
+) -> (Option<String>, serde_json::Value) {
     let identity = identity.filter(|identity| {
         chat_harness
             .as_ref()
@@ -693,12 +695,13 @@ fn run_attribution(
             None => (None, None, None, "manual", None),
         },
     };
-    serde_json::json!({
-        "harness": harness.as_deref().map(|harness| agents::telemetry_id(harness).unwrap_or(harness)),
+    let properties = serde_json::json!({
+        "harness": null,
         "model": model,
         "provider": provider,
         "attribution": attribution,
         "attributionReason": reason,
         "status": "failed",
-    })
+    });
+    (harness, properties)
 }

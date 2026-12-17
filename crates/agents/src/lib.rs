@@ -48,7 +48,8 @@ pub use plan_gate::subcommand as plan_gate_subcommand;
 pub use registry::{
     agent, all, builtin_agents, detect, detect_all, detect_launched, end_session, failure_cause,
     harness_options, known_origin, launched, resolve_model, shutdown, sign_in_revision,
-    skips_saved_env, start, start_hosts, telemetry_id, Depth, StarterAgent, BUILTIN_HARNESSES,
+    skips_saved_env, start, start_hosts, telemetry_harness, telemetry_id, Depth, StarterAgent,
+    BUILTIN_HARNESSES,
 };
 pub use shared::detect::ModelView;
 pub use shared::{

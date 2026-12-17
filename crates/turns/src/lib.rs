@@ -21,7 +21,7 @@ pub use crate::interrupt::Stop;
 pub use crate::launch::{held_reply, interrupt_background};
 pub use crate::permissions::HeldPermission;
 pub use crate::restart::Adopt;
-pub use crate::sink::{native_sessions, record_native_invocation, record_unowned, session_harness};
+pub use crate::sink::{record_native_invocation, record_unowned, session_harness};
 pub use crate::slot::{
     Admission, DeletionLease, Launching, Occupied, Reservation, Reserve, SlotHolder, State,
     TurnStart,

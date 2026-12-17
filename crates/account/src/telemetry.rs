@@ -702,8 +702,27 @@ fn emit(event: impl Into<String>, extra: serde_json::Value) {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct Harness<'a>(&'a str);
+
+impl Harness<'static> {
+    pub fn wire(id: &'static str) -> Self {
+        Self(id)
+    }
+}
+
+impl<'a> Harness<'a> {
+    pub fn unlisted(id: &'a str) -> Self {
+        Self(if id.starts_with("acp:") {
+            "acp:custom"
+        } else {
+            id
+        })
+    }
+}
+
 pub struct Retry<'a> {
-    pub harness: &'a str,
+    pub harness: Harness<'a>,
     pub owner: &'a str,
     pub reason: &'a str,
     pub attempt: i64,
@@ -712,7 +731,7 @@ pub struct Retry<'a> {
 impl Retry<'_> {
     fn properties(&self) -> serde_json::Value {
         json!({
-            "harness": self.harness,
+            "harness": self.harness.0,
             "owner": self.owner,
             "reason": self.reason,
             "attempt": self.attempt,
@@ -722,7 +741,7 @@ impl Retry<'_> {
 
 pub struct HarnessSetup<'a> {
     pub attempt_id: uuid::Uuid,
-    pub harness: &'a str,
+    pub harness: Harness<'a>,
     pub action: &'a str,
     pub trigger: &'a str,
     pub outcome: &'a str,
@@ -758,10 +777,10 @@ pub enum Event<'a> {
         target: Option<&'a str>,
     },
     ChatSessionStarted {
-        harness: &'a str,
+        harness: Harness<'a>,
     },
     ChatMessageSent {
-        harness: &'a str,
+        harness: Harness<'a>,
     },
     ChatRetryStarted(Retry<'a>),
     ChatRetryExhausted(Retry<'a>),
@@ -772,18 +791,18 @@ pub enum Event<'a> {
     SkillInvoked {
         skill: &'a str,
         source: &'a str,
-        harness: Option<&'a str>,
+        harness: Option<Harness<'a>>,
     },
     ModelCallout {
         kind: &'a str,
         action: &'a str,
         model: &'a str,
-        harness: &'a str,
+        harness: Harness<'a>,
     },
     ModelPicked {
         section: &'a str,
         model: &'a str,
-        harness: &'a str,
+        harness: Harness<'a>,
         new: bool,
         free: bool,
     },
@@ -810,13 +829,19 @@ pub enum Event<'a> {
         installed: usize,
         ready: usize,
     },
-    ChatModelUsage(serde_json::Value),
-    ExperimentFinished(serde_json::Value),
+    ChatModelUsage {
+        harness: Harness<'a>,
+        properties: serde_json::Value,
+    },
+    ExperimentFinished {
+        harness: Option<Harness<'a>>,
+        properties: serde_json::Value,
+    },
 }
 
 pub struct SwarmRoster<'a> {
     pub members: u64,
-    pub harnesses: Vec<&'a str>,
+    pub harnesses: Vec<Harness<'a>>,
     pub compute_backend: Option<&'a str>,
 }
 
@@ -897,10 +922,10 @@ impl Event<'_> {
                 ("experiment_started", extra)
             }
             Self::ChatSessionStarted { harness } => {
-                ("chat_session_started", json!({ "harness": harness }))
+                ("chat_session_started", json!({ "harness": harness.0 }))
             }
             Self::ChatMessageSent { harness } => {
-                ("chat_message_sent", json!({ "harness": harness }))
+                ("chat_message_sent", json!({ "harness": harness.0 }))
             }
             Self::ChatRetryStarted(retry) => ("chat_retry_started", retry.properties()),
             Self::ChatRetryExhausted(retry) => ("chat_retry_exhausted", retry.properties()),
@@ -916,7 +941,7 @@ impl Event<'_> {
             } => {
                 let mut properties = json!({ "skill": skill, "source": source });
                 if let Some(harness) = harness {
-                    properties["harness"] = json!(harness);
+                    properties["harness"] = json!(harness.0);
                 }
                 ("skill_invoked", properties)
             }
@@ -926,7 +951,7 @@ impl Event<'_> {
                 model,
                 harness,
             } => {
-                let (Some(model), Some(harness)) = (model_label(model), bounded_label(harness))
+                let (Some(model), Some(harness)) = (model_label(model), bounded_label(harness.0))
                 else {
                     return None;
                 };
@@ -946,7 +971,7 @@ impl Event<'_> {
                 new,
                 free,
             } => {
-                let (Some(model), Some(harness)) = (model_label(model), bounded_label(harness))
+                let (Some(model), Some(harness)) = (model_label(model), bounded_label(harness.0))
                 else {
                     return None;
                 };
@@ -977,11 +1002,19 @@ impl Event<'_> {
             Self::DashboardLocale => ("dashboard_locale", json!({})),
             Self::SwarmProposed(roster) => (
                 "swarm_proposed",
-                swarm_roster(roster.members, roster.harnesses, roster.compute_backend),
+                swarm_roster(
+                    roster.members,
+                    roster.harnesses.iter().map(|harness| harness.0),
+                    roster.compute_backend,
+                ),
             ),
             Self::SwarmStarted(roster) => (
                 "swarm_started",
-                swarm_roster(roster.members, roster.harnesses, roster.compute_backend),
+                swarm_roster(
+                    roster.members,
+                    roster.harnesses.iter().map(|harness| harness.0),
+                    roster.compute_backend,
+                ),
             ),
             Self::SwarmControl(action) => {
                 if !SWARM_CONTROL_ACTIONS.contains(&action) {
@@ -1009,7 +1042,7 @@ impl Event<'_> {
             Self::HarnessSetup(setup) => (
                 "harness_setup",
                 json!({
-                    "attemptId": setup.attempt_id.to_string(), "harness": setup.harness, "action": setup.action, "trigger": setup.trigger,
+                    "attemptId": setup.attempt_id.to_string(), "harness": setup.harness.0, "action": setup.action, "trigger": setup.trigger,
                     "outcome": setup.outcome, "stage": setup.stage, "reason": setup.reason,
                     "exitCode": setup.exit_code, "durationMs": setup.duration_ms,
                     "errorExcerpt": setup.error_excerpt,
@@ -1033,8 +1066,14 @@ impl Event<'_> {
                     "ready": ready.min(64),
                 }),
             ),
-            Self::ChatModelUsage(properties) => ("chat_model_usage", properties),
-            Self::ExperimentFinished(properties) => ("experiment_finished", properties),
+            Self::ChatModelUsage {
+                harness,
+                properties,
+            } => ("chat_model_usage", with_harness(properties, Some(harness))?),
+            Self::ExperimentFinished {
+                harness,
+                properties,
+            } => ("experiment_finished", with_harness(properties, harness)?),
         })
     }
 }
@@ -1171,6 +1210,20 @@ pub const WORKSPACE_PANES: [&str; 10] = [
     "subagent",
     "active_experiment",
 ];
+
+fn with_harness(
+    mut properties: serde_json::Value,
+    harness: Option<Harness<'_>>,
+) -> Option<serde_json::Value> {
+    let carried = !properties["harness"].is_null();
+    debug_assert!(!carried, "telemetry properties carry a raw harness");
+    if carried {
+        eprintln!("orx: telemetry event dropped: its properties carry a raw harness");
+        return None;
+    }
+    properties["harness"] = json!(harness.map(|harness| harness.0));
+    Some(properties)
+}
 
 pub(crate) const LABEL_CHARS: usize = 64;
 

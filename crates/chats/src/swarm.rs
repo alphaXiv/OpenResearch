@@ -702,6 +702,7 @@ pub async fn start_swarm(
             harnesses: members
                 .iter()
                 .filter_map(|member| agents::telemetry_id(&member.harness))
+                .map(account::telemetry::Harness::wire)
                 .collect(),
             compute_backend: swarm.config.compute_backend.as_deref(),
         },
@@ -1037,6 +1038,7 @@ pub async fn propose_swarm_setup(
                     .iter()
                     .filter(|a| a.count > 0)
                     .filter_map(|a| agents::telemetry_id(&a.harness))
+                    .map(account::telemetry::Harness::wire)
                     .collect(),
                 compute_backend: normalized.compute_backend.as_deref(),
             },

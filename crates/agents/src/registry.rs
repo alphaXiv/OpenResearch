@@ -17,6 +17,13 @@ pub fn telemetry_id(id: &str) -> Option<&'static str> {
     BUILTIN_HARNESSES.into_iter().find(|known| *known == id)
 }
 
+pub fn telemetry_harness(id: &str) -> account::telemetry::Harness<'_> {
+    match telemetry_id(id) {
+        Some(wire) => account::telemetry::Harness::wire(wire),
+        None => account::telemetry::Harness::unlisted(id),
+    }
+}
+
 pub fn known_origin(origin: &str) -> bool {
     ["claude-code", "codex", "opencode", "cursor", "unknown"].contains(&origin)
 }
