@@ -1,17 +1,15 @@
-mod agent_hooks;
 mod browser;
 mod commands;
-mod compute_hooks;
 mod config;
 mod folder_picker;
 #[allow(dead_code)]
 mod local;
 mod plane;
-mod store_hooks;
 mod store_import;
 mod telemetry;
 mod ui_event;
 mod updates;
+mod wiring;
 mod workspace_state;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -1198,10 +1196,7 @@ fn main() {
         eprintln!("Could not prepare server readiness: {error}");
         std::process::exit(1);
     }
-    store::install_hooks(&store_hooks::Orx);
-    agents::hooks::install_hooks(&agent_hooks::Orx);
-    account::telemetry::install_hooks(&telemetry::Orx);
-    compute::install_hooks(&compute_hooks::Orx);
+    wiring::install();
     run_cli();
     commands::up::flush_stderr();
 }
