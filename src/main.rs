@@ -1205,7 +1205,6 @@ fn main() {
     store::install_hooks(&store_hooks::Orx);
     agents::hooks::install_hooks(&agent_hooks::Orx);
     account::telemetry::install_hooks(&telemetry::Orx);
-    remote::gateway::install_hooks(&commands::up_remote::Orx);
     projects::install_hooks(&project_hooks::Orx);
     compute::install_hooks(&compute_hooks::Orx);
     runs::install_hooks(&run_hooks::Orx);

@@ -19,7 +19,7 @@ use system::error::{anyhow, Result};
 
 pub(crate) struct Orx;
 
-impl remote::gateway::Hooks for Orx {
+impl remote::gateway::Laptop for Orx {
     fn build_id(&self) -> &'static str {
         account::updates::current_build_id()
     }
@@ -300,7 +300,7 @@ fn private_address(address: std::net::IpAddr) -> bool {
 }
 
 pub async fn run(host: &str, args: UpArgs) -> Result<()> {
-    let manager = RemoteSessionManager::new();
+    let manager = RemoteSessionManager::new(Arc::new(Orx));
     eprintln!("orx up --remote: preparing {host}…");
     let (_, session) = manager
         .create(
@@ -335,6 +335,7 @@ pub async fn run(host: &str, args: UpArgs) -> Result<()> {
             }
             RemoteSessionStatus::NeedsLocalUpdate => {
                 return Err(anyhow!(laptop_outdated(
+                    &Orx,
                     host,
                     current.build_id.as_deref(),
                     current.version.as_deref().unwrap_or("unknown"),

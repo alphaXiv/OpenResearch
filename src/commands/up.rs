@@ -287,7 +287,9 @@ pub async fn run(args: UpArgs) -> Result<()> {
         publication_locks: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
         data_dir_move_in_progress,
         data_dir_gate: Arc::new(tokio::sync::Mutex::new(())),
-        remote_sessions: remote::gateway::RemoteSessionManager::new(),
+        remote_sessions: remote::gateway::RemoteSessionManager::new(Arc::new(
+            crate::commands::up_remote::Orx,
+        )),
         remote_instance_id: remote_instance_id.clone(),
         stopping: stopping.clone(),
         dashboard_locks: Arc::new(std::sync::Mutex::new(vec![dashboard_lock])),
