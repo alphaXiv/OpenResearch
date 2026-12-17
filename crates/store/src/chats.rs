@@ -1,7 +1,6 @@
-use super::rows::IdRow;
+use super::schema::{chat_sessions, swarm_members, swarms};
 use super::{schema, Store};
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 use serde::{Deserialize, Serialize};
 use system::error::{Context, Result};
 
@@ -35,10 +34,22 @@ pub struct StoredChatSession {
     pub updated_at: i64,
 }
 
-pub const TOP_LEVEL_CHATS: &str = "side_parent_session_id IS NULL
-     AND delegate_parent_id IS NULL
-     AND id NOT IN (SELECT session_id FROM swarm_members)
-     AND id NOT IN (SELECT companion_session_id FROM swarms WHERE companion_session_id IS NOT NULL)";
+#[diesel::dsl::auto_type]
+pub fn top_level_chat() -> _ {
+    let members: diesel::dsl::Select<swarm_members::table, swarm_members::session_id> =
+        swarm_members::table.select(swarm_members::session_id);
+    let companions: diesel::dsl::Select<
+        diesel::dsl::Filter<swarms::table, diesel::dsl::IsNotNull<swarms::companion_session_id>>,
+        swarms::companion_session_id,
+    > = swarms::table
+        .filter(swarms::companion_session_id.is_not_null())
+        .select(swarms::companion_session_id);
+    chat_sessions::side_parent_session_id
+        .is_null()
+        .and(chat_sessions::delegate_parent_id.is_null())
+        .and(chat_sessions::id.ne_all(members))
+        .and(chat_sessions::id.nullable().ne_all(companions))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -72,7 +83,6 @@ impl Store {
     }
 
     pub fn get_chat_session(&self, id: &str) -> Result<Option<StoredChatSession>> {
-        use schema::chat_sessions;
         Ok(chat_sessions::table
             .find(id)
             .select(StoredChatSession::as_select())
@@ -84,7 +94,6 @@ impl Store {
         &self,
         project_id: &str,
     ) -> Result<Vec<StoredChatSession>> {
-        use schema::chat_sessions;
         Ok(chat_sessions::table
             .filter(chat_sessions::project_id.eq(project_id))
             .order(chat_sessions::updated_at.desc())
@@ -93,19 +102,17 @@ impl Store {
     }
 
     pub fn chat_worktree_owner(&self, id: &str) -> Result<String> {
-        Ok(diesel::sql_query(
-            "WITH RECURSIVE chain(id, depth) AS (
-                 SELECT ?1, 0
-                 UNION ALL
-                 SELECT parent.id, chain.depth + 1 FROM chain
-                 JOIN chat_sessions side ON side.id = chain.id
-                 JOIN chat_sessions parent ON parent.id = side.side_parent_session_id
-             )
-             SELECT id FROM chain ORDER BY depth DESC LIMIT 1",
+        store_sql::ancestors(
+            chat_sessions::id,
+            chat_sessions::side_parent_session_id,
+            id,
+            true,
         )
-        .bind::<Text, _>(id)
-        .get_result::<IdRow>(&mut *self.conn())?
-        .id)
+        .load::<(String, i64)>(&mut *self.conn())?
+        .into_iter()
+        .max_by_key(|(_, depth)| *depth)
+        .map(|(id, _)| id)
+        .ok_or_else(|| diesel::result::Error::NotFound.into())
     }
 
     pub fn native_session_ids(&self, harness: &str) -> Result<Vec<String>> {
@@ -133,14 +140,12 @@ impl Store {
     }
 
     pub fn list_chat_session_project_ids(&self) -> Result<Vec<(String, String)>> {
-        use schema::chat_sessions;
         Ok(chat_sessions::table
             .select((chat_sessions::id, chat_sessions::project_id))
             .load(&mut *self.conn())?)
     }
 
     pub fn chat_project_move(&self, session_id: &str) -> Result<Option<ChatProjectMove>> {
-        use schema::chat_sessions;
         chat_sessions::table
             .find(session_id)
             .select(chat_sessions::project_move)
@@ -153,33 +158,37 @@ impl Store {
     }
 
     pub fn delegation(&self, id: &str) -> Result<Delegation> {
-        #[derive(QueryableByName)]
-        struct Chain {
-            #[diesel(sql_type = BigInt)]
-            depth: i64,
-            #[diesel(sql_type = Nullable<Text>)]
-            parent: Option<String>,
-            #[diesel(sql_type = Bool)]
-            may_delegate: bool,
-        }
-        let chain = diesel::sql_query(
-            "WITH RECURSIVE chain(id, depth) AS (
-                 SELECT ?1, 0
-                 UNION ALL
-                 SELECT d.delegate_parent_id, chain.depth + 1 FROM chain
-                 JOIN chat_sessions d ON d.id = chain.id AND d.delegate_parent_id IS NOT NULL
-             )
-             SELECT (SELECT MAX(depth) FROM chain) AS depth, d.delegate_parent_id AS parent,
-                    CASE WHEN d.delegate_parent_id IS NULL THEN 1
-                         ELSE COALESCE(d.may_delegate, 1) END AS may_delegate
-             FROM (SELECT 1) LEFT JOIN chat_sessions d ON d.id = ?1",
-        )
-        .bind::<Text, _>(id)
-        .get_result::<Chain>(&mut *self.conn())?;
+        let mut conn = self.conn();
+        let (depth, row) = conn.transaction(|conn| {
+            let depth = store_sql::ancestors(
+                chat_sessions::id,
+                chat_sessions::delegate_parent_id,
+                id,
+                false,
+            )
+            .load::<(String, i64)>(conn)?
+            .into_iter()
+            .map(|(_, depth)| depth)
+            .max();
+            let row = chat_sessions::table
+                .find(id)
+                .select((
+                    chat_sessions::delegate_parent_id,
+                    chat_sessions::may_delegate,
+                ))
+                .first::<(Option<String>, Option<bool>)>(conn)
+                .optional()?;
+            diesel::QueryResult::Ok((depth, row))
+        })?;
+        let parent = row.as_ref().and_then(|(parent, _)| parent.clone());
+        let may_delegate = match &row {
+            Some((Some(_), may_delegate)) => may_delegate.unwrap_or(true),
+            _ => true,
+        };
         Ok(Delegation {
-            depth: u32::try_from(chain.depth)?,
-            parent: chain.parent,
-            may_delegate: chain.may_delegate,
+            depth: u32::try_from(depth.unwrap_or(0))?,
+            parent,
+            may_delegate,
         })
     }
 }

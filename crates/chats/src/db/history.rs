@@ -1,12 +1,11 @@
 use super::ChatsDb;
 use diesel::prelude::*;
-use diesel::sql_types::Bool;
 use store::schema;
 use system::error::Result;
 use system::now_ms;
 use turns::db::StoredChatTurn;
 
-#[derive(Debug, Clone, QueryableByName)]
+#[derive(Debug, Clone, Queryable, QueryableByName, Selectable)]
 #[diesel(table_name = schema::chat_queued_messages, check_for_backend(diesel::sqlite::Sqlite))]
 pub struct StoredQueuedChatMessage {
     pub id: String,
@@ -33,7 +32,6 @@ impl ChatsDb<'_> {
         session_id: &str,
         native_session_id: &str,
     ) -> Result<bool> {
-        use diesel::dsl::sql;
         use schema::{chat_messages, chat_turns};
         Ok(diesel::select(diesel::dsl::exists(
             chat_turns::table
@@ -42,9 +40,13 @@ impl ChatsDb<'_> {
                 )
                 .filter(chat_turns::session_id.eq(session_id))
                 .filter(chat_messages::result_native_session_id.eq(native_session_id))
-                .filter(sql::<Bool>(
-                    "json_extract(chat_turns.settings_json, '$.model') IS NOT NULL",
-                )),
+                .filter(
+                    diesel::sqlite::expression::dsl::json_extract_string(
+                        chat_turns::settings_json,
+                        "$.model",
+                    )
+                    .is_not_null(),
+                ),
         ))
         .get_result(&mut *self.conn())?)
     }

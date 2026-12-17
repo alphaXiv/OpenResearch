@@ -5,7 +5,6 @@ use diesel::sql_types::{BigInt, Bool, Jsonb, Nullable, Text};
 use diesel::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use store::rows::IdRow;
 use store::schema::{
     chat_sessions, chat_turns, chat_usage_executions, chat_usage_samples,
     native_invocation_identities, native_usage_baselines, native_usage_totals,
@@ -20,22 +19,6 @@ pub(crate) enum SampleCost<'a> {
     Reported(&'a Cost),
     Unreported { one_request: bool },
 }
-
-/// A chat's cost per currency: its turns' samples, then those of Codex sub-agents that outlived
-/// their turn under a `codex-late:<chat>:` turn of their own. Each arm reaches the samples
-/// through an index; an OR across both would scan the whole ledger.
-const CHAT_COST: &str = "SELECT cost_currency, SUM(cost_micros) AS micros FROM (
-         SELECT s.cost_currency, s.cost_micros FROM chat_turns t
-         JOIN chat_usage_executions u ON u.turn_id = t.id
-         JOIN chat_usage_samples s ON s.execution_id = u.execution_id
-         WHERE t.session_id = ?1
-         UNION ALL
-         SELECT s.cost_currency, s.cost_micros FROM chat_usage_executions u
-         JOIN chat_usage_samples s ON s.execution_id = u.execution_id
-         WHERE u.turn_id >= ?2 AND u.turn_id < ?3
-     )
-     WHERE cost_micros IS NOT NULL
-     GROUP BY cost_currency ORDER BY SUM(cost_micros) DESC";
 
 fn reports_own_cost(harness: &str) -> bool {
     matches!(harness, "claude-code" | "opencode") || harness.starts_with("acp:")
@@ -80,34 +63,19 @@ fn chat_attribution(
     }
 }
 
-#[derive(QueryableByName)]
+#[derive(Queryable)]
 struct ExecutionSample {
-    #[diesel(sql_type = Nullable<Text>)]
     model: Option<String>,
-    #[diesel(sql_type = Nullable<Text>)]
     provider: Option<String>,
-    #[diesel(sql_type = Jsonb)]
     usage_json: Value,
-    #[diesel(sql_type = Bool)]
     complete: bool,
-    #[diesel(sql_type = Nullable<Jsonb>)]
     identity_json: Option<Value>,
 }
 
-#[derive(QueryableByName)]
+#[derive(Queryable)]
 struct ReportedModel {
-    #[diesel(sql_type = Text)]
     harness: String,
-    #[diesel(sql_type = Text)]
     model: String,
-}
-
-#[derive(QueryableByName)]
-struct CurrencyCost {
-    #[diesel(sql_type = Text)]
-    cost_currency: String,
-    #[diesel(sql_type = BigInt)]
-    micros: i64,
 }
 
 impl TurnsDb<'_> {
@@ -204,16 +172,14 @@ impl TurnsDb<'_> {
             return Ok(Some(serde_json::from_value(json)?));
         }
         let ids = format!("{native_scope}:{native_turn}:");
-        let rows = diesel::sql_query(
-            "SELECT substr(sample_id, length(?2) + 1) AS id FROM chat_usage_samples
-             WHERE harness = ?1 AND substr(sample_id, 1, length(?2)) = ?2",
-        )
-        .bind::<Text, _>(harness)
-        .bind::<Text, _>(ids)
-        .load::<IdRow>(&mut *self.conn())?;
+        let rows: Vec<String> = chat_usage_samples::table
+            .filter(chat_usage_samples::harness.eq(harness))
+            .filter(store_sql::has_prefix(chat_usage_samples::sample_id, &ids))
+            .select(store_sql::after_prefix(chat_usage_samples::sample_id, &ids))
+            .load(&mut *self.conn())?;
         let mut latest: Option<CumulativeBaseline> = None;
         for row in rows {
-            let Some((generation, total)) = row.id.split_once(':') else {
+            let Some((generation, total)) = row.split_once(':') else {
                 continue;
             };
             let recorded = CumulativeBaseline {
@@ -375,23 +341,28 @@ impl TurnsDb<'_> {
                     self.save_native_baseline(execution_id, prefix, &serde_json::json!({}))?;
                 }
                 let models: Vec<_> = samples.iter().map(|(model, _, _, _)| model).collect();
-                diesel::sql_query(
-                    "DELETE FROM chat_usage_samples
-                     WHERE execution_id = ?1 AND substr(sample_id, 1, length(?2)) = ?2
-                       AND (model IS NULL OR model IN (SELECT value FROM json_each(?3)))",
+                diesel::delete(
+                    chat_usage_samples::table
+                        .filter(chat_usage_samples::execution_id.eq(execution_id))
+                        .filter(store_sql::has_prefix(chat_usage_samples::sample_id, prefix))
+                        .filter(
+                            chat_usage_samples::model
+                                .is_null()
+                                .or(chat_usage_samples::model.eq_any(&models)),
+                        ),
                 )
-                .bind::<Text, _>(execution_id)
-                .bind::<Text, _>(prefix)
-                .bind::<Text, _>(serde_json::to_string(&models)?)
                 .execute(&mut *self.conn())?;
-                diesel::sql_query(
-                    "UPDATE chat_usage_samples
-                     SET usage_json = ?3, complete = 0, cost_micros = NULL, cost_currency = NULL
-                     WHERE execution_id = ?1 AND substr(sample_id, 1, length(?2)) = ?2",
+                diesel::update(
+                    chat_usage_samples::table
+                        .filter(chat_usage_samples::execution_id.eq(execution_id))
+                        .filter(store_sql::has_prefix(chat_usage_samples::sample_id, prefix)),
                 )
-                .bind::<Text, _>(execution_id)
-                .bind::<Text, _>(prefix)
-                .bind::<Jsonb, _>(serde_json::to_value(TokenUsage::default())?)
+                .set((
+                    chat_usage_samples::usage_json.eq(serde_json::to_value(TokenUsage::default())?),
+                    chat_usage_samples::complete.eq(false),
+                    chat_usage_samples::cost_micros.eq(None::<i64>),
+                    chat_usage_samples::cost_currency.eq(None::<String>),
+                ))
                 .execute(&mut *self.conn())?;
                 for (model, provider, usage, cost) in samples {
                     let zero = NativeTotal {
@@ -540,16 +511,25 @@ impl TurnsDb<'_> {
             if suppressed {
                 continue;
             }
-            let samples = diesel::sql_query(
-                "SELECT s.model, s.provider, s.usage_json, s.complete, n.identity_json
-                 FROM chat_usage_samples s
-                 LEFT JOIN native_invocation_identities n
-                     ON n.harness = s.harness AND n.call_id = s.sample_id
-                 WHERE s.execution_id = ?1 AND substr(s.sample_id, 1, 5) != 'cost:'
-                 ORDER BY s.sample_id",
-            )
-            .bind::<Text, _>(&execution_id)
-            .load::<ExecutionSample>(&mut *self.conn())?;
+            let samples = chat_usage_samples::table
+                .left_join(
+                    native_invocation_identities::table.on(native_invocation_identities::harness
+                        .eq(chat_usage_samples::harness)
+                        .and(
+                            native_invocation_identities::call_id.eq(chat_usage_samples::sample_id),
+                        )),
+                )
+                .filter(chat_usage_samples::execution_id.eq(&execution_id))
+                .filter(store_sql::substr(chat_usage_samples::sample_id, 1, 5).ne("cost:"))
+                .order(chat_usage_samples::sample_id)
+                .select((
+                    chat_usage_samples::model,
+                    chat_usage_samples::provider,
+                    chat_usage_samples::usage_json,
+                    chat_usage_samples::complete,
+                    native_invocation_identities::identity_json.nullable(),
+                ))
+                .load::<ExecutionSample>(&mut *self.conn())?;
             let mut grouped = std::collections::BTreeMap::<
                 (Option<String>, Option<String>, [bool; 5]),
                 Vec<(TokenUsage, bool)>,
@@ -681,40 +661,64 @@ impl TurnsDb<'_> {
         usage: &TokenUsage,
         cost: SampleCost,
     ) -> Result<()> {
-        #[derive(QueryableByName)]
+        #[derive(Queryable)]
         struct Written {
-            #[diesel(sql_type = Nullable<Text>)]
             model: Option<String>,
-            #[diesel(sql_type = Nullable<Text>)]
             provider: Option<String>,
-            #[diesel(sql_type = Jsonb)]
             usage_json: Value,
         }
         usage.validate()?;
         let model = model.filter(|label| valid_model_label(label));
         let provider = provider.filter(|label| valid_model_label(label));
-        let written = diesel::sql_query(
-            "INSERT INTO chat_usage_samples
-                 (execution_id, sample_id, harness, model, provider, usage_json, recorded_at)
-             SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?8 WHERE EXISTS (
-                 SELECT 1 FROM chat_usage_executions WHERE execution_id = ?1 AND outcome IS NULL)
-             ON CONFLICT(execution_id, sample_id) DO UPDATE SET
-                 model = COALESCE(excluded.model, model),
-                 provider = COALESCE(excluded.provider, provider),
-                 usage_json = CASE WHEN ?7 THEN excluded.usage_json ELSE usage_json END,
-                 recorded_at = COALESCE(recorded_at, excluded.recorded_at)
-             RETURNING model, provider, usage_json",
-        )
-        .bind::<Text, _>(execution_id)
-        .bind::<Text, _>(sample_id)
-        .bind::<Text, _>(harness)
-        .bind::<Nullable<Text>, _>(model)
-        .bind::<Nullable<Text>, _>(provider)
-        .bind::<Jsonb, _>(serde_json::to_value(usage)?)
-        .bind::<Bool, _>(usage != &TokenUsage::default())
-        .bind::<BigInt, _>(now_ms())
-        .get_result::<Written>(&mut *self.conn())
-        .optional()?;
+        use chat_usage_samples as s;
+        use diesel::upsert::excluded;
+        let written = diesel::insert_into(s::table)
+            .values(
+                diesel::select((
+                    execution_id.into_sql::<Text>(),
+                    sample_id.into_sql::<Text>(),
+                    harness.into_sql::<Text>(),
+                    model.into_sql::<Nullable<Text>>(),
+                    provider.into_sql::<Nullable<Text>>(),
+                    serde_json::to_value(usage)?.into_sql::<Jsonb>(),
+                    now_ms().into_sql::<Nullable<BigInt>>(),
+                ))
+                .filter(diesel::dsl::exists(
+                    chat_usage_executions::table
+                        .filter(chat_usage_executions::execution_id.eq(execution_id))
+                        .filter(chat_usage_executions::outcome.is_null()),
+                )),
+            )
+            .into_columns((
+                s::execution_id,
+                s::sample_id,
+                s::harness,
+                s::model,
+                s::provider,
+                s::usage_json,
+                s::recorded_at,
+            ))
+            .on_conflict((s::execution_id, s::sample_id))
+            .do_update()
+            .set((
+                s::model.eq(store_sql::coalesce_nullable(excluded(s::model), s::model)),
+                s::provider.eq(store_sql::coalesce_nullable(
+                    excluded(s::provider),
+                    s::provider,
+                )),
+                s::usage_json.eq(diesel::dsl::case_when(
+                    (usage != &TokenUsage::default()).into_sql::<Bool>(),
+                    excluded(s::usage_json),
+                )
+                .otherwise(s::usage_json)),
+                s::recorded_at.eq(store_sql::coalesce_nullable(
+                    s::recorded_at,
+                    excluded(s::recorded_at),
+                )),
+            ))
+            .returning((s::model, s::provider, s::usage_json))
+            .get_result::<Written>(&mut *self.conn())
+            .optional()?;
         let Some(written) = written else {
             return Ok(());
         };
@@ -855,14 +859,17 @@ impl Turns {
     }
 
     pub fn finalize_usage_turns(store: &Store, turn_prefix: &str, outcome: &str) -> Result<()> {
-        let turns = diesel::sql_query(
-            "SELECT DISTINCT turn_id AS id FROM chat_usage_executions
-             WHERE outcome IS NULL AND substr(turn_id, 1, length(?1)) = ?1",
-        )
-        .bind::<Text, _>(turn_prefix)
-        .load::<IdRow>(&mut *store.conn())?;
+        let turns: Vec<String> = chat_usage_executions::table
+            .filter(chat_usage_executions::outcome.is_null())
+            .filter(store_sql::has_prefix(
+                chat_usage_executions::turn_id,
+                turn_prefix,
+            ))
+            .select(chat_usage_executions::turn_id)
+            .distinct()
+            .load(&mut *store.conn())?;
         for turn in turns {
-            TurnsDb(store).finalize_turn_usage(&turn.id, outcome)?;
+            TurnsDb(store).finalize_turn_usage(&turn, outcome)?;
         }
         Ok(())
     }
@@ -870,31 +877,64 @@ impl Turns {
     pub fn chat_cost(store: &Store, session_id: &str) -> Result<Vec<Cost>> {
         let late = format!("codex-late:{session_id}:");
         let after_late = format!("codex-late:{session_id};");
-        let costs = diesel::sql_query(CHAT_COST)
-            .bind::<Text, _>(session_id)
-            .bind::<Text, _>(late)
-            .bind::<Text, _>(after_late)
-            .load::<CurrencyCost>(&mut *store.conn())?;
+        use chat_usage_executions as u;
+        use chat_usage_samples as s;
+        let arms = store.conn().transaction(|conn| {
+            let turns: Vec<(Option<String>, Option<i64>)> = chat_turns::table
+                .inner_join(u::table.on(u::turn_id.eq(chat_turns::id)))
+                .inner_join(s::table.on(s::execution_id.eq(u::execution_id)))
+                .filter(chat_turns::session_id.eq(session_id))
+                .filter(s::cost_micros.is_not_null())
+                .group_by(s::cost_currency)
+                .select((s::cost_currency, store_sql::sum_bigint(s::cost_micros)))
+                .load(conn)?;
+            let outlived: Vec<(Option<String>, Option<i64>)> = u::table
+                .inner_join(s::table.on(s::execution_id.eq(u::execution_id)))
+                .filter(u::turn_id.ge(&late))
+                .filter(u::turn_id.lt(&after_late))
+                .filter(s::cost_micros.is_not_null())
+                .group_by(s::cost_currency)
+                .select((s::cost_currency, store_sql::sum_bigint(s::cost_micros)))
+                .load(conn)?;
+            diesel::QueryResult::Ok([turns, outlived])
+        })?;
+        let mut totals = std::collections::BTreeMap::<String, i64>::new();
+        for (currency, micros) in arms.into_iter().flatten() {
+            let currency = currency.ok_or_else(|| {
+                anyhow!("internal: a usage sample in the store has a cost but no currency")
+            })?;
+            let total = totals.entry(currency).or_default();
+            *total = total
+                .checked_add(micros.unwrap_or_default())
+                .ok_or_else(|| anyhow!("internal: a chat's cost overflowed"))?;
+        }
+        let mut costs: Vec<(String, i64)> = totals.into_iter().collect();
+        costs.sort_by(|(_, left), (_, right)| right.cmp(left));
         Ok(costs
             .into_iter()
-            .map(|cost| Cost {
-                currency: cost.cost_currency,
-                micros: cost.micros as u64,
+            .map(|(currency, micros)| Cost {
+                currency,
+                micros: micros as u64,
             })
             .collect())
     }
 
     pub fn last_reported_model(store: &Store, session_id: &str) -> Result<Option<String>> {
-        let latest = diesel::sql_query(
-            "SELECT s.harness, s.model FROM chat_usage_samples s
-             JOIN chat_usage_executions u ON u.execution_id = s.execution_id
-             JOIN chat_turns t ON t.id = u.turn_id
-             WHERE t.session_id = ?1 AND s.model IS NOT NULL
-             ORDER BY s.rowid DESC LIMIT 1",
-        )
-        .bind::<Text, _>(session_id)
-        .get_result::<ReportedModel>(&mut *store.conn())
-        .optional()?;
+        let latest = chat_usage_samples::table
+            .inner_join(
+                chat_usage_executions::table
+                    .on(chat_usage_executions::execution_id.eq(chat_usage_samples::execution_id)),
+            )
+            .inner_join(chat_turns::table.on(chat_turns::id.eq(chat_usage_executions::turn_id)))
+            .filter(chat_turns::session_id.eq(session_id))
+            .filter(chat_usage_samples::model.is_not_null())
+            .order(store_sql::rowid(chat_usage_samples::table).desc())
+            .select((
+                chat_usage_samples::harness,
+                chat_usage_samples::model.assume_not_null(),
+            ))
+            .first::<ReportedModel>(&mut *store.conn())
+            .optional()?;
         Ok(latest.and_then(|latest| {
             let (attribution, _) =
                 chat_attribution(&latest.harness, Some(&latest.model), true, None);

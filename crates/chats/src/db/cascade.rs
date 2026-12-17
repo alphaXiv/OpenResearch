@@ -61,10 +61,7 @@ impl ChatsDb<'_> {
             },
             || {
                 let attachments = self
-                    .chat_attachment_names_where(
-                        "session_id IN (SELECT id FROM chat_sessions WHERE project_id = ?1)",
-                        Some(id),
-                    )
+                    .chat_attachment_names_where(super::sessions::AttachmentScope::Project(id))
                     .unwrap_or_default();
                 let chats: Vec<String> = diesel::delete(
                     schema::chat_sessions::table.filter(schema::chat_sessions::project_id.eq(id)),

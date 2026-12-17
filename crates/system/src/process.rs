@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 
 use crate::shell_env;
 
-#[allow(clippy::disallowed_methods)]
 pub fn command(program: impl AsRef<OsStr>) -> std::process::Command {
     let mut command = std::process::Command::new(resolve(program.as_ref()));
     if let Some(path) = shell_env::search_path() {

@@ -1,7 +1,7 @@
 use super::NewFlag;
 use super::RunsDb;
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Bool, Jsonb, Nullable, Text};
+use diesel::sql_types::{BigInt, Nullable, Text};
 use serde::{Deserialize, Serialize};
 use store::schema;
 use store::Contact;
@@ -67,23 +67,16 @@ pub enum AfterQuit {
     NeedsApp,
 }
 
-#[derive(Debug, PartialEq, Serialize, Deserialize, QueryableByName, schemars::JsonSchema)]
+#[derive(Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingAgent {
-    #[diesel(sql_type = Text)]
     pub project_id: String,
-    #[diesel(sql_type = Nullable<Text>)]
     pub project: Option<String>,
-    #[diesel(sql_type = Text)]
     pub session_id: String,
-    #[diesel(sql_type = Nullable<Text>)]
     pub side_parent_id: Option<String>,
-    #[diesel(sql_type = Text)]
     #[schemars(with = "system::settings::HarnessId")]
     pub harness: String,
-    #[diesel(sql_type = Nullable<Text>)]
     pub title: Option<String>,
-    #[diesel(sql_type = Bool)]
     pub resumes_after_restart: bool,
 }
 
@@ -156,54 +149,94 @@ impl RunsDb<'_> {
         working: &[String],
         mut sessions: Vec<system::holds::PendingSession>,
     ) -> Result<PendingWork> {
-        #[derive(QueryableByName)]
-        struct RunWorkRow {
-            #[diesel(sql_type = Text)]
-            status: String,
-            #[diesel(sql_type = Text)]
-            project_id: String,
-            #[diesel(sql_type = Nullable<Text>)]
-            project: Option<String>,
-            #[diesel(sql_type = Text)]
-            experiment_id: String,
-            #[diesel(sql_type = Text)]
-            run_id: String,
-            #[diesel(sql_type = Nullable<Text>)]
-            session_id: Option<String>,
-            #[diesel(sql_type = Text)]
-            name: String,
-            #[diesel(sql_type = Nullable<Text>)]
-            backend: Option<String>,
-        }
+        use diesel::sqlite::expression::dsl::json_extract_string;
+        use schema::{chat_sessions, local_experiments, local_projects, runs};
+        let mut conn = self.conn();
+        let agents = chat_sessions::table
+            .left_join(local_projects::table.on(local_projects::id.eq(chat_sessions::project_id)))
+            .filter(chat_sessions::id.eq_any(working))
+            .order(chat_sessions::updated_at.desc())
+            .select((
+                chat_sessions::project_id,
+                local_projects::name.nullable(),
+                chat_sessions::id,
+                chat_sessions::side_parent_session_id,
+                chat_sessions::harness,
+                chat_sessions::title,
+            ))
+            .load::<(
+                String,
+                Option<String>,
+                String,
+                Option<String>,
+                String,
+                Option<String>,
+            )>(&mut *conn)?
+            .into_iter()
+            .map(
+                |(project_id, project, session_id, side_parent_id, harness, title)| PendingAgent {
+                    project_id,
+                    project,
+                    session_id,
+                    side_parent_id,
+                    harness,
+                    title: title
+                        .map(|title| title.trim_matches(' ').to_string())
+                        .filter(|title| !title.is_empty()),
+                    resumes_after_restart: false,
+                },
+            )
+            .collect();
 
-        let agents = diesel::sql_query(
-            "SELECT s.project_id, p.name AS project, s.id AS session_id,
-                    s.side_parent_session_id AS side_parent_id, s.harness,
-                    NULLIF(TRIM(s.title), '') AS title, 0 AS resumes_after_restart
-             FROM chat_sessions s LEFT JOIN local_projects p ON p.id = s.project_id
-             WHERE s.id IN (SELECT value FROM json_each(?1))
-             ORDER BY s.updated_at DESC",
-        )
-        .bind::<Text, _>(serde_json::to_string(working)?)
-        .load(&mut *self.conn())?;
-
-        let rows = diesel::sql_query(
-            "SELECT r.status, r.project_id, p.name AS project, r.experiment_id, r.id AS run_id,
-                    COALESCE(r.chat_session_id, e.chat_session_id) AS session_id,
-                    COALESCE(NULLIF(e.title, ''), e.slug, r.id) AS name,
-                    COALESCE(json_extract(r.launch_spec, '$.kind'),
-                             json_extract(r.backend_json, '$.handle.descriptor.kind'),
-                             json_extract(r.backend_json, '$.kind')) AS backend
-             FROM runs r
-             LEFT JOIN local_experiments e ON e.id = r.experiment_id
-             LEFT JOIN local_projects p ON p.id = r.project_id
-             ORDER BY r.created_at",
-        )
-        .load::<RunWorkRow>(&mut *self.conn())?;
+        let rows = runs::table
+            .left_join(local_experiments::table.on(local_experiments::id.eq(runs::experiment_id)))
+            .left_join(local_projects::table.on(local_projects::id.eq(runs::project_id)))
+            .order(runs::created_at)
+            .select((
+                runs::status,
+                runs::project_id,
+                local_projects::name.nullable(),
+                runs::experiment_id,
+                runs::id,
+                runs::chat_session_id,
+                local_experiments::chat_session_id.nullable(),
+                local_experiments::title.nullable(),
+                local_experiments::slug.nullable(),
+                json_extract_string(runs::launch_spec, "$.kind"),
+                json_extract_string(runs::backend_json, "$.handle.descriptor.kind"),
+                json_extract_string(runs::backend_json, "$.kind"),
+            ))
+            .load::<(
+                String,
+                String,
+                Option<String>,
+                String,
+                String,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+            )>(&mut *conn)?;
         let mut runs = Vec::new();
-        for row in rows {
-            let status = row.status;
-            let backend = row.backend;
+        for (
+            status,
+            project_id,
+            project,
+            experiment_id,
+            run_id,
+            run_session,
+            experiment_session,
+            title,
+            slug,
+            launch_kind,
+            handle_kind,
+            backend_kind,
+        ) in rows
+        {
+            let backend = launch_kind.or(handle_kind).or(backend_kind);
             let phase =
                 Phase::parse(&status).ok_or_else(|| anyhow!("Unknown run status: {status}"))?;
             let after_quit = match (phase.is_terminal(), backend.as_deref()) {
@@ -213,30 +246,28 @@ impl RunsDb<'_> {
                 }
                 (false, _) => AfterQuit::Continues,
             };
+            let name = title
+                .filter(|title| !title.is_empty())
+                .or(slug)
+                .unwrap_or_else(|| run_id.clone());
             runs.push(PendingRun {
-                project_id: row.project_id,
-                project: row.project,
-                experiment_id: row.experiment_id,
-                run_id: row.run_id,
-                session_id: row.session_id,
-                name: row.name,
+                project_id,
+                project,
+                experiment_id,
+                run_id,
+                session_id: run_session.or(experiment_session),
+                name,
                 backend,
                 after_quit,
             });
         }
-        #[derive(QueryableByName)]
-        struct ProjectName {
-            #[diesel(sql_type = Text)]
-            name: String,
-        }
         for session in &mut sessions {
             if let Some(id) = &session.project_id {
-                session.project =
-                    diesel::sql_query("SELECT name FROM local_projects WHERE id = ?1")
-                        .bind::<Text, _>(id)
-                        .get_result::<ProjectName>(&mut *self.conn())
-                        .optional()?
-                        .map(|project| project.name);
+                session.project = local_projects::table
+                    .find(id)
+                    .select(local_projects::name)
+                    .first::<String>(&mut *conn)
+                    .optional()?;
             }
         }
         Ok(PendingWork {
@@ -379,16 +410,29 @@ impl RunsDb<'_> {
         else {
             return Ok(false);
         };
-        Ok(diesel::sql_query(
-            "UPDATE runs SET monitor_state =
-               jsonb_set(COALESCE(monitor_state, jsonb('{}')), '$.published', jsonb(?2))
-             WHERE id = ?1 AND COALESCE(monitor_state ->> '$.published.summary.rev', 0) = ?3",
-        )
-        .bind::<Text, _>(run_id)
-        .bind::<Jsonb, _>(published)
-        .bind::<BigInt, _>(predecessor)
-        .execute(&mut *self.conn())?
-            == 1)
+        let tx = self.begin_immediate()?;
+        let Some(state) = schema::runs::table
+            .find(run_id)
+            .select(schema::runs::monitor_state)
+            .first::<Option<serde_json::Value>>(&mut *self.conn())
+            .optional()?
+        else {
+            return Ok(false);
+        };
+        let rev = state
+            .as_ref()
+            .and_then(|state| state.pointer("/published/summary/rev"))
+            .filter(|rev| !rev.is_null());
+        let current = match rev {
+            None => Some(0),
+            Some(rev) => rev.as_i64(),
+        };
+        if current != Some(predecessor) {
+            return Ok(false);
+        }
+        self.set_monitor_state_field(run_id, state, "published", published)?;
+        tx.commit()?;
+        Ok(true)
     }
 
     pub fn insert_submitting_run(self, run: SubmittingRun<'_>) -> Result<()> {
@@ -595,24 +639,34 @@ impl RunsDb<'_> {
         attempt: u32,
         backend_json: impl FnOnce(&StoredRun) -> Result<serde_json::Value>,
     ) -> Result<bool> {
+        use diesel::sqlite::expression::dsl::json_extract_string;
+        use schema::runs;
         let tx = self.begin_immediate()?;
         let run = self
             .get_run(run_id)?
             .ok_or_else(|| anyhow!("Run {run_id} not found"))?;
         let json = backend_json(&run)?;
-        let changed = diesel::sql_query(
-            "UPDATE runs SET backend_json = ?3,
-               status = CASE WHEN status = 'submitting' THEN 'starting' ELSE status END,
-               updated_at = ?4
-             WHERE id = ?1 AND submission_attempt = ?2 AND submission_fence IS NOT NULL
-               AND json_extract(backend_json, '$.handle') IS NULL
-               AND (status = 'submitting' OR
-                 (status IN ('done','failed','cancelled','lost') AND contact IS NOT NULL))",
+        let changed = diesel::update(
+            runs::table
+                .find(run_id)
+                .filter(runs::submission_attempt.eq(i64::from(attempt)))
+                .filter(runs::submission_fence.is_not_null())
+                .filter(json_extract_string(runs::backend_json, "$.handle").is_null())
+                .filter(
+                    runs::status.eq("submitting").or(runs::status
+                        .eq_any(["done", "failed", "cancelled", "lost"])
+                        .and(runs::contact.is_not_null())),
+                ),
         )
-        .bind::<Text, _>(run_id)
-        .bind::<BigInt, _>(i64::from(attempt))
-        .bind::<Jsonb, _>(json)
-        .bind::<BigInt, _>(now_ms())
+        .set((
+            runs::backend_json.eq(json),
+            runs::status.eq(diesel::dsl::case_when(
+                runs::status.eq("submitting"),
+                "starting".into_sql::<Text>(),
+            )
+            .otherwise(runs::status)),
+            runs::updated_at.eq(now_ms()),
+        ))
         .execute(&mut *self.conn())?;
         if changed == 1 && is_terminal_status(&run.status) {
             self.queue_collections(run_id)?;
@@ -630,20 +684,21 @@ impl RunsDb<'_> {
         exit_code: Option<i64>,
         started_at: Option<i64>,
     ) -> Result<bool> {
-        let changed = diesel::sql_query(
-            "UPDATE runs SET status = ?3, updated_at = ?4, ended_at = COALESCE(?5, ended_at),
-                             exit_code = COALESCE(?6, exit_code),
-                             started_at = COALESCE(started_at, ?7)
-             WHERE id = ?1 AND status = ?2",
-        )
-        .bind::<Text, _>(run_id)
-        .bind::<Text, _>(from)
-        .bind::<Text, _>(to)
-        .bind::<BigInt, _>(now_ms())
-        .bind::<Nullable<BigInt>, _>(ended_at)
-        .bind::<Nullable<BigInt>, _>(exit_code)
-        .bind::<Nullable<BigInt>, _>(started_at)
-        .execute(&mut *self.conn())?
+        use schema::runs;
+        let changed = diesel::update(runs::table.find(run_id).filter(runs::status.eq(from)))
+            .set((
+                runs::status.eq(to),
+                runs::updated_at.eq(now_ms()),
+                ended_at.map(|at| runs::ended_at.eq(at)),
+                exit_code.map(|code| runs::exit_code.eq(code)),
+                started_at.map(|at| {
+                    runs::started_at.eq(store_sql::coalesce_nullable(
+                        runs::started_at,
+                        Some(at).into_sql::<Nullable<BigInt>>(),
+                    ))
+                }),
+            ))
+            .execute(&mut *self.conn())?
             == 1;
         if changed && is_terminal_status(to) {
             self.stage_run_terminal(run_id, to)?;
@@ -676,34 +731,37 @@ impl RunsDb<'_> {
         reason: Option<&str>,
         stop: Option<&StopContext>,
     ) -> Result<Option<i64>> {
-        #[derive(QueryableByName)]
-        struct Accepted {
-            #[diesel(sql_type = BigInt)]
-            cancel_accepted_at: i64,
-        }
-
+        use schema::runs;
         let now = now_ms();
         let stop = stop.map(serde_json::to_value).transpose()?;
-        let accepted = diesel::sql_query(
-            "UPDATE runs SET cancel_accepted_at = COALESCE(cancel_accepted_at, ?2),
-                             updated_at = CASE WHEN cancel_accepted_at IS NULL THEN ?2
-                                               ELSE updated_at END,
-                             cancel_reason = CASE WHEN cancel_requested = 0 AND cancel_accepted_at IS NULL
-                                                  THEN COALESCE(?3, cancel_reason)
-                                                  ELSE cancel_reason END,
-                             stop_context_json = CASE WHEN cancel_requested = 0 AND cancel_accepted_at IS NULL
-                                                      THEN ?4 ELSE stop_context_json END
-             WHERE id = ?1 AND status IN ('submitting', 'starting', 'running')
-               AND (cancel_requested = 1 OR cancel_accepted_at IS NOT NULL OR ?3 IS NOT NULL)
-             RETURNING cancel_accepted_at",
-        )
-        .bind::<Text, _>(run_id)
-        .bind::<BigInt, _>(now)
-        .bind::<Nullable<Text>, _>(reason)
-        .bind::<Nullable<Jsonb>, _>(stop)
-        .get_result::<Accepted>(&mut *self.conn())
-        .optional()?;
-        Ok(accepted.map(|row| row.cancel_accepted_at))
+        let tx = self.begin_immediate()?;
+        let Some((requested, accepted_at)) = runs::table
+            .find(run_id)
+            .filter(runs::status.eq_any(["submitting", "starting", "running"]))
+            .select((runs::cancel_requested, runs::cancel_accepted_at))
+            .first::<(bool, Option<i64>)>(&mut *self.conn())
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        if let Some(accepted_at) = accepted_at {
+            return Ok(Some(accepted_at));
+        }
+        if !requested && reason.is_none() {
+            return Ok(None);
+        }
+        diesel::update(runs::table.find(run_id))
+            .set((
+                runs::cancel_accepted_at.eq(now),
+                runs::updated_at.eq(now),
+                reason
+                    .filter(|_| !requested)
+                    .map(|reason| runs::cancel_reason.eq(reason)),
+                (!requested).then(|| runs::stop_context_json.eq(stop)),
+            ))
+            .execute(&mut *self.conn())?;
+        tx.commit()?;
+        Ok(Some(now))
     }
 
     pub fn record_rules(
@@ -745,14 +803,11 @@ impl RunsDb<'_> {
             Some((reason, stop)) => self.accept_run_stop(run_id, Some(reason), Some(stop))?,
             None => None,
         };
-        diesel::sql_query(
-            "UPDATE runs SET monitor_state =
-               jsonb_set(COALESCE(monitor_state, jsonb('{}')), '$.ruleState', jsonb(?2))
-             WHERE id = ?1",
-        )
-        .bind::<Text, _>(run_id)
-        .bind::<Jsonb, _>(counts)
-        .execute(&mut *self.conn())?;
+        let state = schema::runs::table
+            .find(run_id)
+            .select(schema::runs::monitor_state)
+            .first::<Option<serde_json::Value>>(&mut *self.conn())?;
+        self.set_monitor_state_field(run_id, state, "ruleState", counts)?;
         self.append_flags(flags, now)?;
         tx.commit()?;
         Ok(accepted)
@@ -788,4 +843,26 @@ impl RunsDb<'_> {
 
 pub fn is_terminal_status(status: &str) -> bool {
     Phase::parse(status).is_some_and(Phase::is_terminal)
+}
+
+impl RunsDb<'_> {
+    fn set_monitor_state_field(
+        self,
+        run_id: &str,
+        state: Option<serde_json::Value>,
+        field: &str,
+        value: &serde_json::Value,
+    ) -> Result<()> {
+        let mut state = state.unwrap_or_else(|| serde_json::json!({}));
+        let serde_json::Value::Object(object) = &mut state else {
+            return Err(anyhow!(
+                "Run {run_id} has a monitor state that is not a JSON object"
+            ));
+        };
+        object.insert(field.to_string(), value.clone());
+        diesel::update(schema::runs::table.find(run_id))
+            .set(schema::runs::monitor_state.eq(state))
+            .execute(&mut *self.conn())?;
+        Ok(())
+    }
 }

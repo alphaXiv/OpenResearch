@@ -1,6 +1,6 @@
 use super::ChatsDb;
 use diesel::prelude::*;
-use diesel::sql_types::{Nullable, Text};
+use diesel::sql_types::Text;
 use diesel::OptionalExtension;
 use serde::Serialize;
 use store::schema::{chat_sessions, usage_limits};
@@ -14,13 +14,13 @@ pub struct UsageLimit {
     #[schemars(with = "system::settings::HarnessId")]
     pub harness: String,
     #[diesel(
-        select_expression = diesel::dsl::sql::<Nullable<Text>>("NULLIF(profile, '')"),
-        select_expression_type = diesel::expression::SqlLiteral<Nullable<Text>>,
+        select_expression = store_sql::nullif(usage_limits::profile, ""),
+        select_expression_type = store_sql::nullif<Text, usage_limits::profile, diesel::dsl::AsExprOf<&'static str, Text>>,
     )]
     pub profile: Option<String>,
     #[diesel(
-        select_expression = diesel::dsl::sql::<Nullable<Text>>("NULLIF(model, '')"),
-        select_expression_type = diesel::expression::SqlLiteral<Nullable<Text>>,
+        select_expression = store_sql::nullif(usage_limits::model, ""),
+        select_expression_type = store_sql::nullif<Text, usage_limits::model, diesel::dsl::AsExprOf<&'static str, Text>>,
     )]
     pub model: Option<String>,
     pub reset_at: i64,

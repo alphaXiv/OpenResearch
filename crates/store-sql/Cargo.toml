@@ -1,0 +1,16 @@
+[package]
+name = "store-sql"
+version.workspace = true
+edition = "2021"
+publish = false
+
+[package.metadata.dist]
+dist = false
+
+[lints]
+workspace = true
+
+[dependencies]
+diesel.workspace = true
+regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "perf"] }
+system = { path = "../system" }

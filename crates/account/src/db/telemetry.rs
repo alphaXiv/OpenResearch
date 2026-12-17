@@ -1,7 +1,5 @@
 use super::AccountDb;
-use diesel::dsl::sql;
 use diesel::prelude::*;
-use diesel::sql_types::BigInt;
 use serde_json::Value;
 use store::schema::{chat_usage_executions, telemetry_pending_events};
 use system::error::Result;
@@ -20,7 +18,7 @@ pub fn stage(store: &store::Store, event_id: &str, payload: &Value) -> Result<()
 impl AccountDb<'_> {
     pub fn pending_telemetry(self) -> Result<Vec<(String, Value)>> {
         Ok(telemetry_pending_events::table
-            .order(sql::<BigInt>("rowid"))
+            .order(store_sql::rowid(telemetry_pending_events::table))
             .limit(100)
             .select((
                 telemetry_pending_events::event_id,

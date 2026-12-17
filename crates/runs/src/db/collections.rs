@@ -1,7 +1,7 @@
 use super::RunsDb;
-use super::{runs_past_newest, REMOTE_RUNS};
+use super::{remote_runs, runs_past_newest};
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Bool, Nullable, Text};
+use diesel::sql_types::{BigInt, Bool, Text};
 use store::schema;
 use system::error::Result;
 use system::now_ms;
@@ -39,6 +39,13 @@ impl std::fmt::Display for CollectionKind {
     }
 }
 
+#[derive(Clone, Copy)]
+pub enum RunsOf<'a> {
+    Run(&'a str),
+    Experiment(&'a str),
+    Project(&'a str),
+}
+
 #[derive(Queryable, Selectable)]
 #[diesel(table_name = schema::remote_cleanups, check_for_backend(diesel::sqlite::Sqlite))]
 pub struct RemoteCleanup {
@@ -61,80 +68,171 @@ fn unfinished_collections(
         .into_boxed()
 }
 
-fn backoff(retry_ms: i64, max_ms: i64) -> diesel::expression::SqlLiteral<BigInt> {
-    diesel::dsl::sql(&format!(
-        "{} + MIN({retry_ms} * (1 << MIN(attempts, 10)), {max_ms})",
-        now_ms()
-    ))
+macro_rules! backoff {
+    ($attempts:expr, $retry_ms:expr, $max_ms:expr $(,)?) => {
+        store_sql::least(
+            $retry_ms.into_sql::<BigInt>()
+                * store_sql::shift_left(
+                    1_i64.into_sql::<BigInt>(),
+                    store_sql::least($attempts, 10_i64.into_sql::<BigInt>()),
+                ),
+            $max_ms.into_sql::<BigInt>(),
+        ) + now_ms().into_sql::<BigInt>()
+    };
 }
 
-fn remote_collections_settled(run_id: &'static str) -> String {
-    format!("NOT EXISTS (SELECT 1 FROM run_collections WHERE run_id = {run_id} AND done = 0)")
+fn remote_collections_settled(conn: &mut SqliteConnection, run_id: &str) -> QueryResult<bool> {
+    use schema::run_collections;
+    diesel::select(diesel::dsl::not(diesel::dsl::exists(
+        run_collections::table
+            .filter(run_collections::run_id.eq(run_id))
+            .filter(run_collections::done.eq(false)),
+    )))
+    .get_result(conn)
 }
 
-fn remote_cleanup_eligibility() -> String {
-    let settled = remote_collections_settled("remote_cleanups.run_id");
-    format!(
-        "NOT EXISTS (SELECT 1 FROM runs WHERE id = run_id AND
-          (contact IS NOT NULL OR status IN ('submitting','starting','running')))
-        AND {settled}
-        AND (deleted = 1 OR run_id IN (SELECT id FROM ({})))",
-        runs_past_newest(REMOTE_RUNS)
-    )
+fn idle_remote_cleanups() -> schema::remote_cleanups::BoxedQuery<'static, diesel::sqlite::Sqlite> {
+    use schema::{remote_cleanups, run_collections, runs};
+    remote_cleanups::table
+        .filter(diesel::dsl::not(diesel::dsl::exists(
+            runs::table
+                .filter(runs::id.eq(remote_cleanups::run_id))
+                .filter(runs::contact.is_not_null().or(runs::status.eq_any([
+                    "submitting",
+                    "starting",
+                    "running",
+                ]))),
+        )))
+        .filter(diesel::dsl::not(diesel::dsl::exists(
+            run_collections::table
+                .filter(run_collections::run_id.eq(remote_cleanups::run_id))
+                .filter(run_collections::done.eq(false)),
+        )))
+        .into_boxed()
+}
+
+fn eligible_remote_cleanups(
+    conn: &mut SqliteConnection,
+    query: schema::remote_cleanups::BoxedQuery<'_, diesel::sqlite::Sqlite>,
+) -> QueryResult<Vec<RemoteCleanup>> {
+    let idle = query
+        .select(RemoteCleanup::as_select())
+        .load::<RemoteCleanup>(conn)?;
+    if idle.iter().all(|cleanup| cleanup.deleted) {
+        return Ok(idle);
+    }
+    let past_newest = runs_past_newest(conn, remote_runs())?
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect::<std::collections::HashSet<_>>();
+    Ok(idle
+        .into_iter()
+        .filter(|cleanup| cleanup.deleted || past_newest.contains(&cleanup.run_id))
+        .collect())
 }
 
 impl RunsDb<'_> {
     pub fn queue_collections(self, run_id: &str) -> Result<()> {
-        diesel::sql_query(
-            "INSERT INTO run_collections (run_id, kind, next_attempt_at)
-             SELECT id, ?2, ?3 FROM runs WHERE id = ?1
-             UNION ALL SELECT id, ?4, 0 FROM runs WHERE id = ?1
-             ON CONFLICT(run_id, kind) DO NOTHING",
-        )
-        .bind::<Text, _>(run_id)
-        .bind::<Text, _>(CollectionKind::Log.as_str())
-        .bind::<BigInt, _>(now_ms())
-        .bind::<Text, _>(CollectionKind::Signal.as_str())
-        .execute(&mut *self.conn())?;
-        Ok(())
+        use schema::{run_collections, runs};
+        let tx = self.begin_immediate()?;
+        for (kind, next_attempt_at) in
+            [(CollectionKind::Log, now_ms()), (CollectionKind::Signal, 0)]
+        {
+            diesel::insert_into(run_collections::table)
+                .values(runs::table.filter(runs::id.eq(run_id)).select((
+                    runs::id,
+                    kind.as_str().into_sql::<Text>(),
+                    next_attempt_at.into_sql::<BigInt>(),
+                )))
+                .into_columns((
+                    run_collections::run_id,
+                    run_collections::kind,
+                    run_collections::next_attempt_at,
+                ))
+                .on_conflict_do_nothing()
+                .execute(&mut *self.conn())?;
+        }
+        tx.commit()
     }
 
     pub fn finish_collection(self, run_id: &str, kind: CollectionKind) -> Result<()> {
-        diesel::sql_query(
-            "INSERT INTO run_collections (run_id, kind, done, collected)
-             SELECT id, ?2, 1, ?3 FROM runs WHERE id = ?1
-             ON CONFLICT(run_id, kind) DO UPDATE
-             SET done = 1, collected = excluded.collected, last_error = NULL",
-        )
-        .bind::<Text, _>(run_id)
-        .bind::<Text, _>(kind.as_str())
-        .bind::<Bool, _>(kind == CollectionKind::Log)
-        .execute(&mut *self.conn())?;
+        use diesel::upsert::excluded;
+        use schema::{run_collections, runs};
+        diesel::insert_into(run_collections::table)
+            .values(runs::table.filter(runs::id.eq(run_id)).select((
+                runs::id,
+                kind.as_str().into_sql::<Text>(),
+                true.into_sql::<Bool>(),
+                (kind == CollectionKind::Log).into_sql::<Bool>(),
+            )))
+            .into_columns((
+                run_collections::run_id,
+                run_collections::kind,
+                run_collections::done,
+                run_collections::collected,
+            ))
+            .on_conflict((run_collections::run_id, run_collections::kind))
+            .do_update()
+            .set((
+                run_collections::done.eq(true),
+                run_collections::collected.eq(excluded(run_collections::collected)),
+                run_collections::last_error.eq(None::<String>),
+            ))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn queue_signal_refolds(self, experiment: &str) -> Result<()> {
-        diesel::sql_query(
-            "INSERT INTO run_collections (run_id, kind, done, refold)
-             SELECT id, ?2, 1, 1 FROM runs WHERE experiment_id = ?1
-               AND status IN ('done', 'failed', 'cancelled', 'lost')
-               AND json_type(backend_json, '$.jobId') = 'text'
-             ON CONFLICT(run_id, kind) DO UPDATE SET refold = 1, attempts = 0, next_attempt_at = 0",
-        )
-        .bind::<Text, _>(experiment)
-        .bind::<Text, _>(CollectionKind::Signal.as_str())
-        .execute(&mut *self.conn())?;
+        use diesel::sqlite::expression::dsl::json_type_with_path;
+        use schema::{run_collections, runs};
+        diesel::insert_into(run_collections::table)
+            .values(
+                runs::table
+                    .filter(runs::experiment_id.eq(experiment))
+                    .filter(runs::status.eq_any(["done", "failed", "cancelled", "lost"]))
+                    .filter(json_type_with_path(runs::backend_json, "$.jobId").eq("text"))
+                    .select((
+                        runs::id,
+                        CollectionKind::Signal.as_str().into_sql::<Text>(),
+                        true.into_sql::<Bool>(),
+                        true.into_sql::<Bool>(),
+                    )),
+            )
+            .into_columns((
+                run_collections::run_id,
+                run_collections::kind,
+                run_collections::done,
+                run_collections::refold,
+            ))
+            .on_conflict((run_collections::run_id, run_collections::kind))
+            .do_update()
+            .set((
+                run_collections::refold.eq(true),
+                run_collections::attempts.eq(0),
+                run_collections::next_attempt_at.eq(0),
+            ))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn retry_collections_now(self, kind: CollectionKind, run_id: Option<&str>) -> Result<()> {
-        diesel::sql_query(
-            "UPDATE run_collections SET next_attempt_at = 0
-             WHERE kind = ?1 AND (done = 0 OR refold = 1) AND (?2 IS NULL OR run_id = ?2)",
-        )
-        .bind::<Text, _>(kind.as_str())
-        .bind::<Nullable<Text>, _>(run_id)
-        .execute(&mut *self.conn())?;
+        use schema::run_collections;
+        let unfinished = run_collections::table
+            .filter(run_collections::kind.eq(kind.as_str()))
+            .filter(
+                run_collections::done
+                    .eq(false)
+                    .or(run_collections::refold.eq(true)),
+            );
+        let retry = run_collections::next_attempt_at.eq(0);
+        match run_id {
+            Some(run_id) => diesel::update(unfinished.filter(run_collections::run_id.eq(run_id)))
+                .set(retry)
+                .execute(&mut *self.conn())?,
+            None => diesel::update(unfinished)
+                .set(retry)
+                .execute(&mut *self.conn())?,
+        };
         Ok(())
     }
 
@@ -149,8 +247,11 @@ impl RunsDb<'_> {
             .set((
                 run_collections::attempts.eq(run_collections::attempts + 1),
                 run_collections::last_error.eq(error),
-                run_collections::next_attempt_at
-                    .eq(backoff(COLLECTION_RETRY_MS, COLLECTION_MAX_RETRY_MS)),
+                run_collections::next_attempt_at.eq(backoff!(
+                    run_collections::attempts,
+                    COLLECTION_RETRY_MS,
+                    COLLECTION_MAX_RETRY_MS
+                )),
             ))
             .returning(run_collections::attempts)
             .get_result(&mut *self.conn())?;
@@ -171,17 +272,26 @@ impl RunsDb<'_> {
         limit: i64,
     ) -> Result<Vec<String>> {
         use schema::run_collections;
+        let log = diesel::alias!(run_collections as log);
         let mut jobs = unfinished_collections(kind);
         if due {
             jobs = jobs.filter(run_collections::next_attempt_at.le(now_ms()));
             if kind == CollectionKind::Signal {
                 jobs = jobs.filter(
-                    run_collections::refold.eq(true).or(diesel::dsl::sql::<Bool>(
-                        "NOT EXISTS (SELECT 1 FROM run_collections l WHERE l.run_id = run_collections.run_id
-                         AND l.done = 0 AND l.collected = 0 AND l.kind = ",
-                    )
-                    .bind::<Text, _>(CollectionKind::Log.as_str())
-                    .sql(")")),
+                    run_collections::refold
+                        .eq(true)
+                        .or(diesel::dsl::not(diesel::dsl::exists(
+                            log.filter(
+                                log.field(run_collections::run_id)
+                                    .eq(run_collections::run_id),
+                            )
+                            .filter(log.field(run_collections::done).eq(false))
+                            .filter(log.field(run_collections::collected).eq(false))
+                            .filter(
+                                log.field(run_collections::kind)
+                                    .eq(CollectionKind::Log.as_str()),
+                            ),
+                        ))),
                 );
             }
         }
@@ -259,60 +369,96 @@ impl RunsDb<'_> {
     }
 
     pub fn delete_project_runs(self, project_id: &str) -> Result<()> {
-        self.queue_remote_cleanups("project_id", project_id, true)?;
+        self.queue_remote_cleanups(RunsOf::Project(project_id), true)?;
         diesel::delete(schema::runs::table.filter(schema::runs::project_id.eq(project_id)))
             .execute(&mut *self.conn())?;
         Ok(())
     }
 
-    pub fn queue_remote_cleanups(
-        self,
-        column: &'static str,
-        value: &str,
-        deleted: bool,
-    ) -> Result<()> {
-        let settled = remote_collections_settled("runs.id");
-        diesel::sql_query(format!(
-            "INSERT INTO remote_cleanups (run_id, backend_json, deleted, next_attempt_at)
-             SELECT id, CASE WHEN json_extract(launch_spec, '$.options.container') IS NULL
-                 THEN backend_json ELSE jsonb_set(backend_json, '$.sshContainer',
-                   json(json_extract(launch_spec, '$.options.container'))) END, ?2, ?3
-             FROM runs WHERE {column} = ?1 AND {REMOTE_RUNS} AND (?2 OR {settled})
-             ON CONFLICT(run_id) DO UPDATE SET backend_json = excluded.backend_json,
-               deleted = MAX(deleted, excluded.deleted), attempts = 0,
-               next_attempt_at = excluded.next_attempt_at"
-        ))
-        .bind::<Text, _>(value)
-        .bind::<Bool, _>(deleted)
-        .bind::<BigInt, _>(now_ms())
-        .execute(&mut *self.conn())?;
-        Ok(())
+    pub fn queue_remote_cleanups(self, runs: RunsOf<'_>, deleted: bool) -> Result<()> {
+        use diesel::upsert::excluded;
+        use schema::remote_cleanups;
+        let tx = self.begin_immediate()?;
+        let selected = match runs {
+            RunsOf::Run(id) => schema::runs::table
+                .filter(schema::runs::id.eq(id))
+                .into_boxed(),
+            RunsOf::Experiment(id) => schema::runs::table
+                .filter(schema::runs::experiment_id.eq(id))
+                .into_boxed(),
+            RunsOf::Project(id) => schema::runs::table
+                .filter(schema::runs::project_id.eq(id))
+                .into_boxed(),
+        };
+        let found = selected
+            .filter(remote_runs())
+            .select((
+                schema::runs::id,
+                schema::runs::backend_json,
+                schema::runs::launch_spec,
+            ))
+            .load::<(String, serde_json::Value, Option<serde_json::Value>)>(&mut *self.conn())?;
+        let now = now_ms();
+        for (run_id, mut backend, launch_spec) in found {
+            if !deleted && !remote_collections_settled(&mut self.conn(), &run_id)? {
+                continue;
+            }
+            let container = launch_spec
+                .as_ref()
+                .and_then(|spec| spec.get("options"))
+                .and_then(|options| options.get("container"))
+                .filter(|container| !container.is_null());
+            if let (Some(container), Some(object)) = (container, backend.as_object_mut()) {
+                object.insert("sshContainer".to_string(), container.clone());
+            }
+            diesel::insert_into(remote_cleanups::table)
+                .values((
+                    remote_cleanups::run_id.eq(&run_id),
+                    remote_cleanups::backend_json.eq(&backend),
+                    remote_cleanups::deleted.eq(deleted),
+                    remote_cleanups::next_attempt_at.eq(now),
+                ))
+                .on_conflict(remote_cleanups::run_id)
+                .do_update()
+                .set((
+                    remote_cleanups::backend_json.eq(excluded(remote_cleanups::backend_json)),
+                    remote_cleanups::deleted.eq(store_sql::greatest(
+                        remote_cleanups::deleted,
+                        excluded(remote_cleanups::deleted),
+                    )),
+                    remote_cleanups::attempts.eq(0),
+                    remote_cleanups::next_attempt_at.eq(excluded(remote_cleanups::next_attempt_at)),
+                ))
+                .execute(&mut *self.conn())?;
+        }
+        tx.commit()
     }
 
     pub fn queue_finished_remote_cleanup(self, run_id: &str) -> Result<()> {
-        self.queue_remote_cleanups("id", run_id, false)
+        self.queue_remote_cleanups(RunsOf::Run(run_id), false)
     }
 
     pub fn due_remote_cleanups(self, limit: usize) -> Result<Vec<RemoteCleanup>> {
         use schema::remote_cleanups;
-        Ok(remote_cleanups::table
-            .filter(remote_cleanups::next_attempt_at.le(now_ms()))
-            .filter(diesel::dsl::sql::<Bool>(&remote_cleanup_eligibility()))
-            .order(remote_cleanups::next_attempt_at)
-            .limit(limit as i64)
-            .select(RemoteCleanup::as_select())
-            .load(&mut *self.conn())?)
+        let mut eligible = eligible_remote_cleanups(
+            &mut self.conn(),
+            idle_remote_cleanups()
+                .filter(remote_cleanups::next_attempt_at.le(now_ms()))
+                .order(remote_cleanups::next_attempt_at),
+        )?;
+        eligible.truncate(limit);
+        Ok(eligible)
     }
 
     pub fn remote_cleanup_eligible(self, run_id: &str, deleted: bool) -> Result<bool> {
         use schema::remote_cleanups;
-        Ok(diesel::select(diesel::dsl::exists(
-            remote_cleanups::table
-                .find(run_id)
-                .filter(remote_cleanups::deleted.eq(deleted))
-                .filter(diesel::dsl::sql::<Bool>(&remote_cleanup_eligibility())),
-        ))
-        .get_result(&mut *self.conn())?)
+        Ok(!eligible_remote_cleanups(
+            &mut self.conn(),
+            idle_remote_cleanups()
+                .filter(remote_cleanups::run_id.eq(run_id.to_string()))
+                .filter(remote_cleanups::deleted.eq(deleted)),
+        )?
+        .is_empty())
     }
 
     pub fn finish_remote_cleanup(self, run_id: &str, deleted: bool) -> Result<()> {
@@ -336,7 +482,8 @@ impl RunsDb<'_> {
         .set((
             remote_cleanups::attempts.eq(remote_cleanups::attempts + 1),
             remote_cleanups::last_error.eq(error),
-            remote_cleanups::next_attempt_at.eq(backoff(
+            remote_cleanups::next_attempt_at.eq(backoff!(
+                remote_cleanups::attempts,
                 REMOTE_CLEANUP_RETRY_MS,
                 REMOTE_CLEANUP_MAX_RETRY_MS,
             )),

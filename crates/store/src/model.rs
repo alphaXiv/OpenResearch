@@ -93,8 +93,8 @@ pub struct LocalExperiment {
     pub description: Option<String>,
     pub run_command: String,
     #[diesel(
-        select_expression = diesel::dsl::sql::<diesel::sql_types::Text>("'idle'"),
-        select_expression_type = diesel::expression::SqlLiteral<diesel::sql_types::Text>,
+        select_expression = diesel::IntoSql::into_sql::<diesel::sql_types::Text>("idle"),
+        select_expression_type = diesel::dsl::AsExprOf<&'static str, diesel::sql_types::Text>,
         skip_insertion,
         sql_type = diesel::sql_types::Text
     )]

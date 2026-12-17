@@ -1,0 +1,13 @@
+allow-expect-in-tests = true
+allow-unwrap-in-tests = true
+disallowed-methods = [
+  { path = "diesel::sql_query", reason = "write the query with the Diesel DSL; raw SQL lives only in the store-sql crate" },
+  { path = "diesel::dsl::sql", reason = "write the expression with the Diesel DSL; raw SQL lives only in the store-sql crate" },
+  { path = "diesel::connection::SimpleConnection::batch_execute", reason = "raw SQL lives only in the store-sql crate" },
+  { path = "diesel::connection::AnsiTransactionManager::begin_transaction_sql", reason = "use store::Store::begin_immediate(); raw SQL lives only in the store-sql crate" },
+]
+disallowed-macros = [
+  { path = "diesel::infix_operator", reason = "an operator that writes SQL belongs in the store-sql crate" },
+  { path = "diesel::prefix_operator", reason = "an operator that writes SQL belongs in the store-sql crate" },
+  { path = "diesel::postfix_operator", reason = "an operator that writes SQL belongs in the store-sql crate" },
+]

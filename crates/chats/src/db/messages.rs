@@ -13,32 +13,46 @@ impl ChatsDb<'_> {
         session_id: &str,
         message_id: &str,
     ) -> Result<Option<StoredChatTurn>> {
-        Ok(diesel::sql_query(
-            "SELECT * FROM chat_turns
-             WHERE session_id = ?1 AND user_message_id = ?2
-             ORDER BY created_at, rowid LIMIT 1",
-        )
-        .bind::<Text, _>(session_id)
-        .bind::<Text, _>(message_id)
-        .get_result::<StoredChatTurn>(&mut *self.conn())
-        .optional()?)
+        use schema::chat_turns as t;
+        Ok(t::table
+            .filter(t::session_id.eq(session_id))
+            .filter(t::user_message_id.eq(message_id))
+            .order((t::created_at, store_sql::rowid(t::table)))
+            .select(StoredChatTurn::as_select())
+            .first(&mut *self.conn())
+            .optional()?)
     }
 
     pub fn insert_queued_chat_message(self, message: &StoredQueuedChatMessage) -> Result<()> {
-        let changed = diesel::sql_query(
-            "INSERT INTO chat_queued_messages
-             (id, session_id, client_turn_id, request_hash, payload_json, created_at)
-             SELECT ?1, ?2, ?3, ?4, ?5, ?6
-             WHERE EXISTS (SELECT 1 FROM chat_sessions WHERE id = ?2)
-             AND NOT EXISTS (SELECT 1 FROM chat_steer_receipts WHERE session_id = ?2 AND client_turn_id = ?3)",
-        )
-        .bind::<Text, _>(&message.id)
-        .bind::<Text, _>(&message.session_id)
-        .bind::<Text, _>(&message.client_turn_id)
-        .bind::<Text, _>(&message.request_hash)
-        .bind::<Jsonb, _>(&message.payload_json)
-        .bind::<BigInt, _>(message.created_at)
-        .execute(&mut *self.conn())?;
+        use diesel::dsl::{exists, not};
+        use schema::{chat_queued_messages as q, chat_sessions as s, chat_steer_receipts as r};
+        let changed = diesel::insert_into(q::table)
+            .values(
+                s::table
+                    .find(&message.session_id)
+                    .filter(not(exists(
+                        r::table
+                            .filter(r::session_id.eq(&message.session_id))
+                            .filter(r::client_turn_id.eq(&message.client_turn_id)),
+                    )))
+                    .select((
+                        message.id.as_str().into_sql::<Text>(),
+                        s::id,
+                        message.client_turn_id.as_str().into_sql::<Text>(),
+                        message.request_hash.as_str().into_sql::<Text>(),
+                        (&message.payload_json).into_sql::<Jsonb>(),
+                        message.created_at.into_sql::<BigInt>(),
+                    )),
+            )
+            .into_columns((
+                q::id,
+                q::session_id,
+                q::client_turn_id,
+                q::request_hash,
+                q::payload_json,
+                q::created_at,
+            ))
+            .execute(&mut *self.conn())?;
         if changed == 0 {
             return Err(anyhow!(
                 "chat session not found or message already admitted as steering"
@@ -71,22 +85,23 @@ impl ChatsDb<'_> {
     }
 
     pub fn list_queued_chat_messages(self) -> Result<Vec<StoredQueuedChatMessage>> {
-        Ok(diesel::sql_query(
-            "SELECT * FROM chat_queued_messages ORDER BY created_at ASC, rowid ASC",
-        )
-        .load(&mut *self.conn())?)
+        use schema::chat_queued_messages as q;
+        Ok(q::table
+            .order((q::created_at.asc(), store_sql::rowid(q::table).asc()))
+            .select(StoredQueuedChatMessage::as_select())
+            .load(&mut *self.conn())?)
     }
 
     pub fn list_queued_chat_messages_for_session(
         self,
         session_id: &str,
     ) -> Result<Vec<StoredQueuedChatMessage>> {
-        Ok(diesel::sql_query(
-            "SELECT * FROM chat_queued_messages WHERE session_id = ?1
-             ORDER BY created_at ASC, rowid ASC",
-        )
-        .bind::<diesel::sql_types::Text, _>(session_id)
-        .load(&mut *self.conn())?)
+        use schema::chat_queued_messages as q;
+        Ok(q::table
+            .filter(q::session_id.eq(session_id))
+            .order((q::created_at.asc(), store_sql::rowid(q::table).asc()))
+            .select(StoredQueuedChatMessage::as_select())
+            .load(&mut *self.conn())?)
     }
 
     pub fn mark_chat_turn_recovered_with_message(
@@ -118,7 +133,7 @@ impl ChatsDb<'_> {
             return Ok(Vec::new());
         }
         Ok(chat_messages::table
-            .filter(diesel::dsl::sql::<Bool>("id GLOB ").bind::<Text, _>(format!("msg_{hex}*")))
+            .filter(store_sql::glob(format!("msg_{hex}*"), chat_messages::id))
             .select(chat_messages::id)
             .limit(2)
             .load(&mut *self.conn())?)
@@ -146,31 +161,54 @@ impl ChatsDb<'_> {
         client_turn_id: &str,
         request_hash: &str,
     ) -> Result<bool> {
-        Ok(diesel::sql_query(
-            "INSERT OR IGNORE INTO chat_steer_receipts (session_id, client_turn_id, request_hash)
-             SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM chat_sessions WHERE id = ?1)
-             AND NOT EXISTS (SELECT 1 FROM chat_turns WHERE session_id = ?1 AND client_turn_id = ?2)
-             AND NOT EXISTS (SELECT 1 FROM chat_queued_messages WHERE session_id = ?1 AND client_turn_id = ?2)",
-        )
-        .bind::<Text, _>(session_id)
-        .bind::<Text, _>(client_turn_id)
-        .bind::<Text, _>(request_hash)
-        .execute(&mut *self.conn())?
+        use diesel::dsl::{exists, not};
+        use schema::{
+            chat_queued_messages as q, chat_sessions as s, chat_steer_receipts as r,
+            chat_turns as t,
+        };
+        Ok(diesel::insert_or_ignore_into(r::table)
+            .values(
+                s::table
+                    .find(session_id)
+                    .filter(not(exists(
+                        t::table
+                            .filter(t::session_id.eq(session_id))
+                            .filter(t::client_turn_id.eq(client_turn_id)),
+                    )))
+                    .filter(not(exists(
+                        q::table
+                            .filter(q::session_id.eq(session_id))
+                            .filter(q::client_turn_id.eq(client_turn_id)),
+                    )))
+                    .select((
+                        s::id,
+                        client_turn_id.into_sql::<Text>(),
+                        request_hash.into_sql::<Text>(),
+                    )),
+            )
+            .into_columns((r::session_id, r::client_turn_id, r::request_hash))
+            .execute(&mut *self.conn())?
             == 1)
     }
 
     pub fn consume_queued_steer(self, id: &str) -> Result<()> {
-        use schema::chat_queued_messages;
+        use schema::{chat_queued_messages as q, chat_steer_receipts as r};
         let tx = self.begin_immediate()?;
-        diesel::sql_query(
-            "INSERT OR IGNORE INTO chat_steer_receipts (session_id, client_turn_id, request_hash, delivered)
-             SELECT session_id, client_turn_id, request_hash, 1
-             FROM chat_queued_messages
-             WHERE id = ?1",
-        )
-        .bind::<Text, _>(id)
-        .execute(&mut *self.conn())?;
-        diesel::delete(chat_queued_messages::table.find(id)).execute(&mut *self.conn())?;
+        diesel::insert_or_ignore_into(r::table)
+            .values(q::table.find(id).select((
+                q::session_id,
+                q::client_turn_id,
+                q::request_hash,
+                true.into_sql::<Bool>(),
+            )))
+            .into_columns((
+                r::session_id,
+                r::client_turn_id,
+                r::request_hash,
+                r::delivered,
+            ))
+            .execute(&mut *self.conn())?;
+        diesel::delete(q::table.find(id)).execute(&mut *self.conn())?;
         tx.commit()?;
         Ok(())
     }

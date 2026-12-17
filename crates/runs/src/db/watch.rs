@@ -1,13 +1,13 @@
 use super::RunsDb;
 use super::{NewFlag, Raise};
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Nullable, Text};
+use diesel::sql_types::{BigInt, Text};
 use diesel::sqlite::Sqlite;
 use diesel::OptionalExtension;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::collections::BTreeSet;
-use store::rows::{Exists, IdRow, Lossy};
+use store::rows::Lossy;
 use store::schema::{
     chat_sessions, runs, ui_state, watch_auth_refusals, watch_counts, watch_look_runs, watch_looks,
 };
@@ -65,14 +65,6 @@ impl WatchLook {
             .clone()
             .and_then(|json| serde_json::from_value(json).ok())
     }
-}
-
-#[derive(QueryableByName)]
-struct Company {
-    #[diesel(sql_type = BigInt)]
-    look_id: i64,
-    #[diesel(sql_type = Nullable<Text>)]
-    label: Option<String>,
 }
 
 impl RunsDb<'_> {
@@ -300,31 +292,64 @@ impl RunsDb<'_> {
     }
 
     pub fn watch_look_company(self, run_id: &str) -> Result<Vec<(i64, Option<String>)>> {
-        let rows = diesel::sql_query(
-            "SELECT o.look_id, COALESCE(NULLIF(TRIM(e.title), ''), e.slug, x.experiment_id) AS label
-             FROM watch_look_runs r
-             JOIN watch_look_runs o ON o.look_id = r.look_id AND o.run_id != r.run_id
-             LEFT JOIN runs x ON x.id = o.run_id
-             LEFT JOIN local_experiments e ON e.id = x.experiment_id
-             WHERE r.run_id = ?1 ORDER BY o.look_id, o.key",
-        )
-        .bind::<Text, _>(run_id)
-        .load::<Company>(&mut *self.conn())?;
+        use store::schema::local_experiments;
+        let subject_looks = watch_look_runs::table
+            .filter(watch_look_runs::run_id.eq(run_id))
+            .select(watch_look_runs::look_id)
+            .load::<i64>(&mut *self.conn())?;
+        let rows = watch_look_runs::table
+            .left_join(runs::table)
+            .left_join(local_experiments::table.on(local_experiments::id.eq(runs::experiment_id)))
+            .filter(watch_look_runs::look_id.eq_any(&subject_looks))
+            .filter(watch_look_runs::run_id.ne(run_id))
+            .order((watch_look_runs::look_id, watch_look_runs::key))
+            .select((
+                watch_look_runs::look_id,
+                local_experiments::title.nullable(),
+                local_experiments::slug.nullable(),
+                runs::experiment_id.nullable(),
+            ))
+            .load::<(i64, Option<String>, Option<String>, Option<String>)>(&mut *self.conn())?;
         Ok(rows
             .into_iter()
-            .map(|row| (row.look_id, row.label))
+            .map(|(look_id, title, slug, experiment_id)| {
+                let label = title
+                    .map(|title| title.trim_matches(' ').to_string())
+                    .filter(|title| !title.is_empty())
+                    .or(slug)
+                    .or(experiment_id);
+                (look_id, label)
+            })
             .collect())
     }
 
     pub fn run_watch_version(self, run_id: &str) -> Result<String> {
-        Ok(diesel::sql_query(
-            "SELECT (SELECT IFNULL(MAX(look_id), 0) || ':' || COUNT(result) FROM watch_look_runs WHERE run_id = ?1)
-                    || ':' || (SELECT IFNULL(SUM(lines), 0) || ':' || COUNT(*) FROM watch_counts WHERE run_id = ?1)
-                    AS id",
-        )
-        .bind::<Text, _>(run_id)
-        .get_result::<IdRow>(&mut *self.conn())?
-        .id)
+        let (look, results, lines, counts) = diesel::select((
+            watch_look_runs::table
+                .filter(watch_look_runs::run_id.eq(run_id))
+                .select(diesel::dsl::max(watch_look_runs::look_id))
+                .single_value(),
+            watch_look_runs::table
+                .filter(watch_look_runs::run_id.eq(run_id))
+                .select(diesel::dsl::count(watch_look_runs::result))
+                .single_value(),
+            watch_counts::table
+                .filter(watch_counts::run_id.eq(run_id))
+                .select(store_sql::sum_bigint(watch_counts::lines.nullable()))
+                .single_value(),
+            watch_counts::table
+                .filter(watch_counts::run_id.eq(run_id))
+                .select(diesel::dsl::count_star())
+                .single_value(),
+        ))
+        .get_result::<(Option<i64>, Option<i64>, Option<i64>, Option<i64>)>(&mut *self.conn())?;
+        Ok(format!(
+            "{}:{}:{}:{}",
+            look.unwrap_or(0),
+            results.unwrap_or(0),
+            lines.unwrap_or(0),
+            counts.unwrap_or(0)
+        ))
     }
 
     pub fn chat_has_watch_look_since(self, chat: &str, since: i64) -> Result<bool> {
@@ -461,30 +486,50 @@ impl RunsDb<'_> {
         offset: u64,
         ident: &str,
     ) -> Result<()> {
-        diesel::sql_query(
-            "INSERT INTO watch_counts (run_id, pattern, lines, offset, ident)
-             SELECT id, ?2, ?3, ?4, ?5 FROM runs WHERE id = ?1
-             ON CONFLICT(run_id, pattern) DO UPDATE SET lines = ?3, offset = ?4, ident = ?5",
-        )
-        .bind::<Text, _>(run_id)
-        .bind::<Text, _>(pattern)
-        .bind::<BigInt, _>(lines as i64)
-        .bind::<BigInt, _>(offset as i64)
-        .bind::<Text, _>(ident)
-        .execute(&mut *self.conn())?;
+        let (lines, offset) = (lines as i64, offset as i64);
+        diesel::insert_into(watch_counts::table)
+            .values(runs::table.filter(runs::id.eq(run_id)).select((
+                runs::id,
+                pattern.into_sql::<Text>(),
+                lines.into_sql::<BigInt>(),
+                offset.into_sql::<BigInt>(),
+                ident.into_sql::<Text>(),
+            )))
+            .into_columns((
+                watch_counts::run_id,
+                watch_counts::pattern,
+                watch_counts::lines,
+                watch_counts::offset,
+                watch_counts::ident,
+            ))
+            .on_conflict((watch_counts::run_id, watch_counts::pattern))
+            .do_update()
+            .set((
+                watch_counts::lines.eq(lines),
+                watch_counts::offset.eq(offset),
+                watch_counts::ident.eq(ident),
+            ))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn run_watch_terminal_done(self, run_id: &str) -> Result<bool> {
-        Ok(diesel::sql_query(
-            "SELECT COUNT(CASE WHEN r.result IS NULL OR r.result IN ('line', 'same', 'flag') THEN 1 END) > 0
-                    OR COUNT(CASE WHEN r.result IN ('error', 'interrupted') THEN 1 END) >= ?2 AS found
-             FROM watch_look_runs r JOIN watch_looks l ON l.id = r.look_id
-             WHERE r.run_id = ?1 AND l.kind = 'terminal' AND r.role = 'subject'",
-        )
-        .bind::<Text, _>(run_id)
-        .bind::<BigInt, _>(TERMINAL_TRIES)
-        .get_result::<Exists>(&mut *self.conn())?
-        .found)
+        let results = watch_look_runs::table
+            .inner_join(watch_looks::table.on(watch_looks::id.eq(watch_look_runs::look_id)))
+            .filter(watch_look_runs::run_id.eq(run_id))
+            .filter(watch_looks::kind.eq("terminal"))
+            .filter(watch_look_runs::role.eq("subject"))
+            .select(watch_look_runs::result)
+            .load::<Option<String>>(&mut *self.conn())?;
+        let waiting = results.iter().any(|result| {
+            result
+                .as_deref()
+                .is_none_or(|r| matches!(r, "line" | "same" | "flag"))
+        });
+        let failed = results
+            .iter()
+            .filter(|result| matches!(result.as_deref(), Some("error" | "interrupted")))
+            .count() as i64;
+        Ok(waiting || failed >= TERMINAL_TRIES)
     }
 }

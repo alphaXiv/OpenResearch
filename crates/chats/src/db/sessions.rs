@@ -1,12 +1,11 @@
 use super::ChatsDb;
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Bool, Nullable, Text};
+use diesel::sql_types::{Nullable, Text};
 use runs::ORPHAN_PASS_BUDGET;
 use std::time::Duration;
-use store::rows::{Exists, IdRow};
+use store::top_level_chat;
 use store::ChatProjectMove;
 use store::StoredChatSession;
-use store::TOP_LEVEL_CHATS;
 use store::{schema, StoredAgentSelection, LEGACY_STORE_FILE};
 use system::error::{anyhow, Context, Result};
 use system::lease::Leases;
@@ -19,27 +18,53 @@ const CHAT_ATTACHMENT_SETTLE: Duration = Duration::from_secs(24 * 60 * 60);
 
 const NATIVE_SESSION_SETTLE: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// Finds open cards through `idx_chat_messages_prompts` first, so the branch walk runs only for a
-/// chat that has one; the `instr` must match the index's condition for the index to apply.
-const AWAITING_INPUT_SQL: &str = "WITH RECURSIVE open_cards(id) AS (
-        SELECT m.id FROM chat_messages m, json_each(m.parts_json) p
-        WHERE m.session_id = ?1 AND instr(m.parts_json, 'prompt') > 0
-          AND json_extract(p.value, '$.type') = 'prompt'
-          AND COALESCE(json_extract(p.value, '$.prompt.resolved'), 0) = 0
-          AND CASE WHEN json_extract(p.value, '$.prompt.nativeId') IS NOT NULL
-            THEN ?2
-            ELSE json_extract(p.value, '$.prompt.kind') = 'question'
-          END
-     ),
-     active(id, parent_id) AS (
-        SELECT m.id, m.parent_id FROM chat_messages m
-        JOIN chat_sessions s ON s.active_leaf_id = m.id AND s.id = m.session_id
-        WHERE s.id = ?1 AND EXISTS (SELECT 1 FROM open_cards)
-        UNION ALL
-        SELECT m.id, m.parent_id FROM chat_messages m
-        JOIN active a ON a.parent_id = m.id WHERE m.session_id = ?1
-     )
-     SELECT EXISTS (SELECT 1 FROM active WHERE id IN open_cards) AS found";
+#[derive(Clone, Copy)]
+pub enum AttachmentScope<'a> {
+    Chat(&'a str),
+    Project(&'a str),
+    All,
+}
+
+fn json_each(value: &serde_json::Value) -> Vec<&serde_json::Value> {
+    match value {
+        serde_json::Value::Array(items) => items.iter().collect(),
+        serde_json::Value::Object(fields) => fields.values().collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn json_text(value: &serde_json::Value, key: &str) -> Option<String> {
+    match value.get(key)? {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(text) => Some(text.clone()),
+        serde_json::Value::Bool(flag) => Some(u8::from(*flag).to_string()),
+        other => Some(other.to_string()),
+    }
+}
+
+fn has_open_card(parts: &serde_json::Value, busy: bool) -> bool {
+    json_each(parts).into_iter().any(|part| {
+        let Some(prompt) = part
+            .get("type")
+            .filter(|kind| *kind == "prompt")
+            .and(part.get("prompt"))
+        else {
+            return false;
+        };
+        let resolved = match prompt.get("resolved") {
+            None | Some(serde_json::Value::Null) | Some(serde_json::Value::Bool(false)) => false,
+            Some(serde_json::Value::Number(n)) => n.as_f64() != Some(0.0),
+            Some(_) => true,
+        };
+        if resolved {
+            return false;
+        }
+        match prompt.get("nativeId") {
+            Some(id) if !id.is_null() => busy,
+            _ => prompt.get("kind").is_some_and(|kind| kind == "question"),
+        }
+    })
+}
 
 impl ChatsDb<'_> {
     pub fn chat_lit_sources(self, id: &str) -> Result<Option<Vec<String>>> {
@@ -99,20 +124,48 @@ impl ChatsDb<'_> {
     }
 
     pub fn get_sidebar_chat_session(self, id: &str) -> Result<Option<StoredChatSession>> {
-        Ok(diesel::sql_query(format!(
-            "SELECT * FROM chat_sessions WHERE id = ?1 AND {TOP_LEVEL_CHATS}"
-        ))
-        .bind::<Text, _>(id)
-        .get_result::<StoredChatSession>(&mut *self.conn())
-        .optional()?)
+        use schema::chat_sessions;
+        Ok(chat_sessions::table
+            .find(id)
+            .filter(top_level_chat())
+            .select(StoredChatSession::as_select())
+            .first(&mut *self.conn())
+            .optional()?)
     }
 
     pub fn chat_session_awaiting_input(self, session_id: &str, busy: bool) -> Result<bool> {
-        Ok(diesel::sql_query(AWAITING_INPUT_SQL)
-            .bind::<Text, _>(session_id)
-            .bind::<Bool, _>(busy)
-            .get_result::<Exists>(&mut *self.conn())?
-            .found)
+        use schema::{chat_messages as m, chat_sessions as s};
+        let candidates: Vec<(String, serde_json::Value)> = m::table
+            .filter(m::session_id.eq(session_id))
+            .filter(
+                store_sql::instr(m::parts_json, store_sql::text_literal("prompt"))
+                    .gt(store_sql::integer_literal(0)),
+            )
+            .select((m::id, m::parts_json))
+            .load(&mut *self.conn())?;
+        let open: std::collections::HashSet<String> = candidates
+            .into_iter()
+            .filter(|(_, parts)| has_open_card(parts, busy))
+            .map(|(id, _)| id)
+            .collect();
+        if open.is_empty() {
+            return Ok(false);
+        }
+        let Some(leaf) = s::table
+            .find(session_id)
+            .select(s::active_leaf_id)
+            .first::<Option<String>>(&mut *self.conn())
+            .optional()?
+            .flatten()
+        else {
+            return Ok(false);
+        };
+        Ok(
+            store_sql::ancestors_within(m::id, m::parent_id, m::session_id, &leaf, session_id)
+                .load::<(String, i64)>(&mut *self.conn())?
+                .into_iter()
+                .any(|(id, _)| open.contains(&id)),
+        )
     }
 
     pub fn chat_session_ids_for_agent(
@@ -120,25 +173,31 @@ impl ChatsDb<'_> {
         harness: &str,
         executable: &str,
     ) -> Result<Vec<String>> {
-        Ok(diesel::sql_query(
-            "SELECT id FROM chat_sessions
-             WHERE harness IN (?1, ?2)
-                OR (harness LIKE 'acp:%' AND json_extract(acp_launch, '$.executable') = ?2)",
-        )
-        .bind::<Text, _>(harness)
-        .bind::<Text, _>(executable)
-        .load::<IdRow>(&mut *self.conn())?
-        .into_iter()
-        .map(|row| row.id)
-        .collect())
+        use schema::chat_sessions as c;
+        Ok(c::table
+            .filter(
+                c::harness
+                    .eq_any([harness, executable])
+                    .or(c::harness.like("acp:%").and(
+                        diesel::sqlite::expression::dsl::json_extract_string(
+                            c::acp_launch,
+                            "$.executable",
+                        )
+                        .eq(executable),
+                    )),
+            )
+            .select(c::id)
+            .load(&mut *self.conn())?)
     }
 
     pub fn list_all_chat_sessions(self) -> Result<Vec<StoredChatSession>> {
-        Ok(diesel::sql_query(format!(
-            "SELECT * FROM chat_sessions WHERE {TOP_LEVEL_CHATS}
-             ORDER BY updated_at DESC LIMIT 500"
-        ))
-        .load::<StoredChatSession>(&mut *self.conn())?)
+        use schema::chat_sessions as c;
+        Ok(c::table
+            .filter(top_level_chat())
+            .order(c::updated_at.desc())
+            .limit(500)
+            .select(StoredChatSession::as_select())
+            .load(&mut *self.conn())?)
     }
 
     pub fn list_sidebar_chat_sessions(
@@ -146,24 +205,30 @@ impl ChatsDb<'_> {
         archived: Option<bool>,
         before: Option<(i64, &str)>,
     ) -> Result<Vec<StoredChatSession>> {
-        Ok(diesel::sql_query(format!(
-            "SELECT * FROM chat_sessions
-             WHERE {TOP_LEVEL_CHATS} AND (?1 IS NULL OR archived = ?1)
-               AND (?2 IS NULL OR updated_at < ?2 OR (updated_at = ?2 AND id < ?3))
-             ORDER BY updated_at DESC, id DESC LIMIT 51"
-        ))
-        .bind::<Nullable<Bool>, _>(archived)
-        .bind::<Nullable<BigInt>, _>(before.map(|cursor| cursor.0))
-        .bind::<Nullable<Text>, _>(before.map(|cursor| cursor.1))
-        .load::<StoredChatSession>(&mut *self.conn())?)
+        use schema::chat_sessions as c;
+        let mut query = c::table
+            .filter(top_level_chat())
+            .select(StoredChatSession::as_select())
+            .into_boxed();
+        if let Some(archived) = archived {
+            query = query.filter(c::archived.eq(archived));
+        }
+        if let Some((updated_at, id)) = before {
+            query = query.filter(
+                c::updated_at
+                    .lt(updated_at)
+                    .or(c::updated_at.eq(updated_at).and(c::id.lt(id))),
+            );
+        }
+        Ok(query
+            .order((c::updated_at.desc(), c::id.desc()))
+            .limit(51)
+            .load(&mut *self.conn())?)
     }
 
     pub fn count_sidebar_chat_sessions(self, archived: Option<bool>) -> Result<i64> {
         use schema::chat_sessions as c;
-        let mut query = c::table
-            .filter(diesel::dsl::sql::<Bool>(TOP_LEVEL_CHATS))
-            .count()
-            .into_boxed();
+        let mut query = c::table.filter(top_level_chat()).count().into_boxed();
         if let Some(archived) = archived {
             query = query.filter(c::archived.eq(archived));
         }
@@ -175,24 +240,40 @@ impl ChatsDb<'_> {
         archived: Option<bool>,
         live: &[&str],
     ) -> Result<Vec<StoredChatSession>> {
-        Ok(diesel::sql_query(format!(
-            "SELECT * FROM chat_sessions
-             WHERE {TOP_LEVEL_CHATS} AND (?1 IS NULL OR archived = ?1)
-               AND (id IN (
-                 SELECT chat_session_id FROM runs
-                 WHERE status IN ('submitting', 'starting', 'running')
-                 UNION SELECT s.chat_session_id FROM chat_runs s
-                 JOIN runs r ON r.id = s.run_id
-                 WHERE s.subscribed_at IS NOT NULL
-                   AND r.status IN ('submitting', 'starting', 'running')
-                 UNION SELECT session_id FROM swarms
-                 WHERE status = 'running'
-               ) OR id IN (SELECT value FROM json_each(?2)))
-             ORDER BY updated_at DESC, id DESC"
-        ))
-        .bind::<Nullable<Bool>, _>(archived)
-        .bind::<Text, _>(serde_json::to_string(live)?)
-        .load::<StoredChatSession>(&mut *self.conn())?)
+        use schema::{chat_runs, chat_sessions as c, runs, swarms};
+        const ACTIVE: [&str; 3] = ["submitting", "starting", "running"];
+        let mut query = c::table
+            .filter(top_level_chat())
+            .filter(
+                c::id
+                    .nullable()
+                    .eq_any(
+                        runs::table
+                            .filter(runs::status.eq_any(ACTIVE))
+                            .select(runs::chat_session_id),
+                    )
+                    .or(c::id.eq_any(
+                        chat_runs::table
+                            .inner_join(runs::table)
+                            .filter(chat_runs::subscribed_at.is_not_null())
+                            .filter(runs::status.eq_any(ACTIVE))
+                            .select(chat_runs::chat_session_id),
+                    ))
+                    .or(c::id.eq_any(
+                        swarms::table
+                            .filter(swarms::status.eq("running"))
+                            .select(swarms::session_id),
+                    ))
+                    .or(c::id.eq_any(live)),
+            )
+            .select(StoredChatSession::as_select())
+            .into_boxed();
+        if let Some(archived) = archived {
+            query = query.filter(c::archived.eq(archived));
+        }
+        Ok(query
+            .order((c::updated_at.desc(), c::id.desc()))
+            .load(&mut *self.conn())?)
     }
 
     pub fn side_chats_of(self, parent_id: &str) -> Result<Vec<String>> {
@@ -204,26 +285,24 @@ impl ChatsDb<'_> {
     }
 
     pub fn chat_agents_used(self) -> Result<Vec<(String, Option<String>)>> {
-        #[derive(QueryableByName)]
-        struct AgentUsed {
-            #[diesel(sql_type = Text)]
-            harness: String,
-            #[diesel(sql_type = Nullable<Text>)]
-            profile_id: Option<String>,
-        }
-        Ok(diesel::sql_query(
-            "SELECT harness, profile_id FROM chat_sessions AS s
-             WHERE native_session_id IS NOT NULL
-                OR EXISTS (SELECT 1 FROM chat_turns WHERE session_id = s.id)
-             UNION
-             SELECT m.native_harness, NULL FROM chat_messages AS m
-             JOIN chat_sessions AS s ON s.id = m.session_id
-             WHERE m.native_harness IS NOT NULL AND m.native_harness != s.harness",
-        )
-        .load::<AgentUsed>(&mut *self.conn())?
-        .into_iter()
-        .map(|agent| (agent.harness, agent.profile_id))
-        .collect())
+        use diesel::dsl::exists;
+        use schema::{chat_messages as m, chat_sessions as s, chat_turns};
+        Ok(s::table
+            .filter(s::native_session_id.is_not_null().or(exists(
+                chat_turns::table.filter(chat_turns::session_id.eq(s::id)),
+            )))
+            .select((s::harness, s::profile_id))
+            .union(
+                m::table
+                    .inner_join(s::table)
+                    .filter(m::native_harness.is_not_null())
+                    .filter(m::native_harness.ne(s::harness.nullable()))
+                    .select((
+                        m::native_harness.assume_not_null(),
+                        None::<String>.into_sql::<Nullable<Text>>(),
+                    )),
+            )
+            .load(&mut *self.conn())?)
     }
 
     pub fn lock_native_deletion(self) -> Result<system::lock::FileLock> {
@@ -253,42 +332,38 @@ impl ChatsDb<'_> {
         std::collections::BTreeSet<String>,
         std::collections::BTreeSet<String>,
     )> {
-        #[derive(QueryableByName)]
-        struct NativeRef {
-            #[diesel(sql_type = Text)]
-            native_id: String,
-            #[diesel(sql_type = Bool)]
-            belongs_to_chat: bool,
-            #[diesel(sql_type = Bool)]
-            shared: bool,
+        use schema::{chat_messages as m, chat_sessions as s};
+        let mut refs: Vec<(String, Option<String>)> = s::table
+            .filter(s::harness.eq_any(harnesses))
+            .select((s::id, s::native_session_id))
+            .load(&mut *self.conn())?;
+        let in_harness = store_sql::coalesce(m::native_harness, s::harness).eq_any(harnesses);
+        let messages: Vec<(String, Option<String>, Option<String>)> = m::table
+            .inner_join(s::table)
+            .filter(in_harness)
+            .select((
+                s::id,
+                m::base_native_session_id,
+                m::result_native_session_id,
+            ))
+            .load(&mut *self.conn())?;
+        for (chat, base, result) in messages {
+            refs.push((chat.clone(), base));
+            refs.push((chat, result));
         }
-        let refs = diesel::sql_query(
-            "WITH refs AS (
-                SELECT id AS chat_id, native_session_id AS native_id FROM chat_sessions
-                WHERE harness IN (SELECT value FROM json_each(?2))
-                UNION
-                SELECT s.id, m.base_native_session_id FROM chat_sessions s JOIN chat_messages m
-                ON m.session_id = s.id WHERE COALESCE(m.native_harness, s.harness) IN (SELECT value FROM json_each(?2))
-                UNION
-                SELECT s.id, m.result_native_session_id FROM chat_sessions s JOIN chat_messages m
-                ON m.session_id = s.id WHERE COALESCE(m.native_harness, s.harness) IN (SELECT value FROM json_each(?2))
-             )
-             SELECT native_id,
-                 MAX(chat_id IN (SELECT value FROM json_each(?1))) AS belongs_to_chat,
-                 MAX(chat_id NOT IN (SELECT value FROM json_each(?1))) AS shared FROM refs
-             WHERE native_id IS NOT NULL GROUP BY native_id",
-        )
-        .bind::<Text, _>(serde_json::to_string(chat_ids)?)
-        .bind::<Text, _>(serde_json::to_string(harnesses)?)
-        .load::<NativeRef>(&mut *self.conn())?;
+        let mut belongs = std::collections::BTreeMap::<String, (bool, bool)>::new();
+        for (chat, native) in refs {
+            let Some(native) = native else { continue };
+            let entry = belongs.entry(native).or_default();
+            if chat_ids.contains(&chat) {
+                entry.0 = true;
+            } else {
+                entry.1 = true;
+            }
+        }
         let mut deleting = std::collections::BTreeSet::new();
         let mut retained = std::collections::BTreeSet::new();
-        for NativeRef {
-            native_id,
-            belongs_to_chat,
-            shared,
-        } in refs
-        {
+        for (native_id, (belongs_to_chat, shared)) in belongs {
             if shared {
                 retained.insert(native_id);
             } else if belongs_to_chat {
@@ -309,7 +384,7 @@ impl ChatsDb<'_> {
             return Err(anyhow!("delete side chats before deleting their parent"));
         }
         let attachments = self
-            .chat_attachment_names_where("session_id = ?1", Some(id))
+            .chat_attachment_names_where(AttachmentScope::Chat(id))
             .unwrap_or_default();
         diesel::delete(chat_sessions::table.find(id)).execute(&mut *self.conn())?;
         tx.commit()?;
@@ -322,35 +397,51 @@ impl ChatsDb<'_> {
 
     pub fn chat_attachment_names_where(
         self,
-        filter: &'static str,
-        id: Option<&str>,
+        scope: AttachmentScope<'_>,
     ) -> Result<std::collections::HashSet<String>> {
-        let mut query = diesel::sql_query(format!(
-            "SELECT DISTINCT json_extract(p.value, '$.text') AS id
-             FROM chat_messages, json_each(chat_messages.parts_json) p
-             WHERE chat_messages.role = 'user' AND json_extract(p.value, '$.type') = 'image'
-               AND json_extract(p.value, '$.text') IS NOT NULL AND {filter}
-             UNION
-             SELECT DISTINCT json_extract(c.value, '$.text') AS id
-             FROM chat_messages, json_each(chat_messages.parts_json) p,
-               json_each(p.value, '$.children') c
-             WHERE json_extract(p.value, '$.type') = 'steer'
-               AND json_extract(c.value, '$.type') = 'image'
-               AND json_extract(c.value, '$.text') IS NOT NULL AND {filter}
-             UNION
-             SELECT DISTINCT json_extract(a.value, '$.fileName') AS id
-             FROM chat_queued_messages, json_each(chat_queued_messages.payload_json, '$.attachments') a
-             WHERE json_extract(a.value, '$.fileName') IS NOT NULL AND {filter}"
-        ))
-        .into_boxed();
-        if let Some(id) = id {
-            query = query.bind::<Text, _>(id);
+        use schema::{chat_messages as m, chat_queued_messages as q, chat_sessions as s};
+        let mut messages = m::table.select((m::role, m::parts_json)).into_boxed();
+        let mut queued = q::table.select(q::payload_json).into_boxed();
+        match scope {
+            AttachmentScope::Chat(id) => {
+                messages = messages.filter(m::session_id.eq(id));
+                queued = queued.filter(q::session_id.eq(id));
+            }
+            AttachmentScope::Project(id) => {
+                let chats = s::table.filter(s::project_id.eq(id)).select(s::id);
+                messages = messages.filter(m::session_id.eq_any(chats));
+                queued = queued.filter(
+                    q::session_id.eq_any(s::table.filter(s::project_id.eq(id)).select(s::id)),
+                );
+            }
+            AttachmentScope::All => {}
         }
-        Ok(query
-            .load::<IdRow>(&mut *self.conn())?
-            .into_iter()
-            .map(|attachment| attachment.id)
-            .collect())
+        let mut names = std::collections::HashSet::new();
+        for (role, parts) in messages.load::<(String, serde_json::Value)>(&mut *self.conn())? {
+            for part in json_each(&parts) {
+                if role == "user" && part.get("type").is_some_and(|kind| kind == "image") {
+                    names.extend(json_text(part, "text"));
+                }
+                if part.get("type").is_some_and(|kind| kind == "steer") {
+                    for child in part.get("children").map(json_each).into_iter().flatten() {
+                        if child.get("type").is_some_and(|kind| kind == "image") {
+                            names.extend(json_text(child, "text"));
+                        }
+                    }
+                }
+            }
+        }
+        for payload in queued.load::<serde_json::Value>(&mut *self.conn())? {
+            for attachment in payload
+                .get("attachments")
+                .map(json_each)
+                .into_iter()
+                .flatten()
+            {
+                names.extend(json_text(attachment, "fileName"));
+            }
+        }
+        Ok(names)
     }
 
     pub fn remove_unreferenced_chat_attachments(
@@ -364,7 +455,7 @@ impl ChatsDb<'_> {
         let Ok(Some(_move_hold)) = leases.at(self.data_dir()).hold_off_data_dir_move() else {
             return;
         };
-        let Ok(referenced) = self.chat_attachment_names_where("1", None) else {
+        let Ok(referenced) = self.chat_attachment_names_where(AttachmentScope::All) else {
             return;
         };
         let dir = self.data_dir().join(CHAT_ATTACHMENTS_DIR);
@@ -416,7 +507,7 @@ impl ChatsDb<'_> {
             };
             let referenced = match &mut referenced {
                 Some(referenced) => referenced,
-                None => referenced.insert(self.chat_attachment_names_where("1", None)?),
+                None => referenced.insert(self.chat_attachment_names_where(AttachmentScope::All)?),
             };
             if referenced.contains(&name) {
                 continue;
@@ -446,19 +537,25 @@ impl ChatsDb<'_> {
         self,
         chat_ids: &[String],
     ) -> Result<std::collections::HashSet<String>> {
-        let ids = diesel::sql_query(
-            "SELECT native_session_id AS id FROM chat_sessions
-             WHERE native_session_id IS NOT NULL AND id NOT IN (SELECT value FROM json_each(?1))
-             UNION SELECT base_native_session_id FROM chat_messages
-             WHERE base_native_session_id IS NOT NULL
-               AND session_id NOT IN (SELECT value FROM json_each(?1))
-             UNION SELECT result_native_session_id FROM chat_messages
-             WHERE result_native_session_id IS NOT NULL
-               AND session_id NOT IN (SELECT value FROM json_each(?1))",
-        )
-        .bind::<Text, _>(serde_json::to_string(chat_ids)?)
-        .load::<IdRow>(&mut *self.conn())?;
-        Ok(ids.into_iter().map(|row| row.id).collect())
+        use schema::{chat_messages as m, chat_sessions as s};
+        let ids: Vec<Option<String>> = s::table
+            .filter(s::native_session_id.is_not_null())
+            .filter(s::id.ne_all(chat_ids))
+            .select(s::native_session_id)
+            .union(
+                m::table
+                    .filter(m::base_native_session_id.is_not_null())
+                    .filter(m::session_id.ne_all(chat_ids))
+                    .select(m::base_native_session_id),
+            )
+            .union(
+                m::table
+                    .filter(m::result_native_session_id.is_not_null())
+                    .filter(m::session_id.ne_all(chat_ids))
+                    .select(m::result_native_session_id),
+            )
+            .load(&mut *self.conn())?;
+        Ok(ids.into_iter().flatten().collect())
     }
 
     pub fn switch_chat_agent(
@@ -512,15 +609,23 @@ impl ChatsDb<'_> {
     }
 
     pub fn chat_session_for_native_id(self, native_id: &str) -> Result<Option<StoredChatSession>> {
-        Ok(diesel::sql_query(
-            "SELECT * FROM chat_sessions WHERE native_session_id = ?1
-             OR id IN (SELECT session_id FROM chat_messages
-                 WHERE base_native_session_id = ?1 OR result_native_session_id = ?1)
-             ORDER BY created_at LIMIT 1",
-        )
-        .bind::<Text, _>(native_id)
-        .get_result::<StoredChatSession>(&mut *self.conn())
-        .optional()?)
+        use schema::{chat_messages as m, chat_sessions as s};
+        Ok(s::table
+            .filter(
+                s::native_session_id.eq(native_id).or(s::id.eq_any(
+                    m::table
+                        .filter(
+                            m::base_native_session_id
+                                .eq(native_id)
+                                .or(m::result_native_session_id.eq(native_id)),
+                        )
+                        .select(m::session_id),
+                )),
+            )
+            .order(s::created_at)
+            .select(StoredChatSession::as_select())
+            .first(&mut *self.conn())
+            .optional()?)
     }
 
     pub fn set_chat_session_goal(self, id: &str, goal: Option<&str>) -> Result<()> {
@@ -574,13 +679,20 @@ impl ChatsDb<'_> {
     }
 
     pub fn set_chat_session_title_if_placeholder(self, id: &str, title: &str) -> Result<bool> {
-        let n = diesel::sql_query(
-            "UPDATE chat_sessions SET title = ?2, title_source = 'generated', updated_at = ?3 \
-             WHERE id = ?1 AND (title IS NULL OR trim(title) = '' OR title_source = 'fallback')",
+        use schema::chat_sessions as c;
+        let n = diesel::update(
+            c::table.find(id).filter(
+                c::title
+                    .is_null()
+                    .or(store_sql::trim(c::title).eq(""))
+                    .or(c::title_source.eq("fallback")),
+            ),
         )
-        .bind::<Text, _>(id)
-        .bind::<Text, _>(title)
-        .bind::<BigInt, _>(now_ms())
+        .set((
+            c::title.eq(title),
+            c::title_source.eq("generated"),
+            c::updated_at.eq(now_ms()),
+        ))
         .execute(&mut *self.conn())?;
         Ok(n > 0)
     }
@@ -709,15 +821,21 @@ impl ChatsDb<'_> {
     }
 
     pub fn record_chat_delegate(self, child: &str, parent: &str, may_delegate: bool) -> Result<()> {
-        diesel::sql_query(
-            "UPDATE chat_sessions SET delegate_parent_id = ?2, may_delegate = ?3, delegated_at = ?4
-             WHERE id = ?1 AND delegate_parent_id IS NULL
-               AND EXISTS (SELECT 1 FROM chat_sessions WHERE id = ?2)",
+        use schema::chat_sessions as c;
+        let parents = diesel::alias!(schema::chat_sessions as parents);
+        diesel::update(
+            c::table
+                .find(child)
+                .filter(c::delegate_parent_id.is_null())
+                .filter(diesel::dsl::exists(
+                    parents.filter(parents.field(c::id).eq(parent)),
+                )),
         )
-        .bind::<Text, _>(child)
-        .bind::<Text, _>(parent)
-        .bind::<Bool, _>(may_delegate)
-        .bind::<BigInt, _>(now_ms())
+        .set((
+            c::delegate_parent_id.eq(parent),
+            c::may_delegate.eq(may_delegate),
+            c::delegated_at.eq(now_ms()),
+        ))
         .execute(&mut *self.conn())?;
         Ok(())
     }

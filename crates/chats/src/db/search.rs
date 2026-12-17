@@ -1,9 +1,8 @@
 use super::ChatsDb;
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use store::rows::IdRow;
+use store::schema::{chat_messages, chat_sessions};
 use system::error::{anyhow, Result};
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -100,229 +99,268 @@ pub struct SearchHit {
     pub snippet: String,
 }
 
-#[derive(QueryableByName)]
-struct Bounds {
-    #[diesel(sql_type = Nullable<BigInt>)]
-    lower: Option<i64>,
-    #[diesel(sql_type = Nullable<BigInt>)]
-    upper: Option<i64>,
-}
-
-#[derive(QueryableByName)]
+#[derive(Queryable)]
 struct Candidate {
-    #[diesel(sql_type = BigInt)]
     rowid: i64,
-    #[diesel(sql_type = Text)]
     id: String,
-    #[diesel(sql_type = Text)]
     session_id: String,
-    #[diesel(sql_type = Text)]
     project_id: String,
-    #[diesel(sql_type = Text)]
     role: String,
-    #[diesel(sql_type = BigInt)]
     created_at: i64,
-    #[diesel(sql_type = Nullable<Text>)]
     title: Option<String>,
-    #[diesel(sql_type = Bool)]
     archived: bool,
 }
 
-#[derive(QueryableByName)]
+#[derive(Queryable)]
 struct SearchPart {
-    #[diesel(sql_type = Text)]
     text: String,
-    #[diesel(sql_type = Nullable<Text>)]
     part_id: Option<String>,
-    #[diesel(sql_type = Nullable<Text>)]
     spawn_part_id: Option<String>,
 }
 
+diesel::table! {
+    chat_search (rowid) {
+        rowid -> BigInt,
+        text -> Text,
+    }
+}
+
+diesel::table! {
+    chat_search_parts (message_rowid) {
+        message_rowid -> BigInt,
+        part_id -> Nullable<Text>,
+        spawn_part_id -> Nullable<Text>,
+        text -> Text,
+    }
+}
+
+diesel::allow_tables_to_appear_in_same_query!(chat_search, chat_messages);
+diesel::allow_tables_to_appear_in_same_query!(chat_search, chat_sessions);
+
 impl ChatsDb<'_> {
     pub fn search_chat_messages(self, query: &SearchQuery) -> Result<SearchPage> {
-        self.conn().transaction::<_, system::error::Error, _>(|conn| {
-        let mut page = SearchPage {
-            hits: Vec::new(),
-            cursor: None,
-            requires_longer_query: false,
-        };
-        if query.terms.is_empty() {
-            return Ok(page);
-        }
-        let lowered: Vec<_> = query.terms.iter().map(|term| term.to_lowercase()).collect();
-        let indexed_terms: Vec<_> = query
-            .terms
-            .iter()
-            .filter(|term| term.chars().count() >= 3)
-            .collect();
-        let scan = indexed_terms.is_empty();
-        if scan && !matches!(query.filter, SearchFilter::Chat(_)) {
-            page.requires_longer_query = true;
-            return Ok(page);
-        }
-        let expression = indexed_terms
-            .iter()
-            .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
-            .collect::<Vec<_>>()
-            .join(" AND ");
-        let (scope_column, scope_id) = match &query.filter {
-            SearchFilter::Chat(id) => ("m.session_id", Some(id.as_str())),
-            SearchFilter::Project(id) => ("s.project_id", Some(id.as_str())),
-            SearchFilter::All => ("NULL", None),
-        };
-        let (lower, upper) = if scan || matches!(query.filter, SearchFilter::All) {
-            (i64::MIN, i64::MAX)
-        } else {
-            let sql = format!(
-                "SELECT min(m.rowid) AS lower, max(m.rowid) AS upper FROM chat_messages m
-                 JOIN chat_sessions s ON s.id = m.session_id WHERE {scope_column} = ?1"
-            );
-            let bounds = diesel::sql_query(sql)
-                .bind::<Nullable<Text>, _>(scope_id)
-                .get_result::<Bounds>(conn)?;
-            let (Some(lower), Some(upper)) = (bounds.lower, bounds.upper) else {
-                return Ok(page);
-            };
-            (lower, upper)
-        };
-        let (source, predicate, order) = if scan {
-            ("chat_messages m", "?1 = ''", "m.rowid")
-        } else {
-            (
-                "chat_search JOIN chat_messages m ON m.rowid = chat_search.rowid",
-                "chat_search MATCH ?1",
-                "chat_search.rowid",
-            )
-        };
-        let sql = format!(
-            "SELECT m.rowid AS rowid, m.id AS id, m.session_id AS session_id, s.project_id AS project_id, m.role AS role, m.created_at AS created_at, s.title AS title, s.archived AS archived
-             FROM {source} JOIN chat_sessions s ON s.id = m.session_id
-             WHERE {predicate} AND {scope_column} IS ?2
-               AND {order} >= ?3 AND {order} <= ?4
-             ORDER BY {order} DESC LIMIT ?5"
-        );
-        let streaming_sql = format!(
-            "SELECT m.rowid AS rowid, m.id AS id, m.session_id AS session_id, s.project_id AS project_id, m.role AS role, m.created_at AS created_at, s.title AS title, s.archived AS archived
-             FROM chat_messages m JOIN chat_sessions s ON s.id = m.session_id
-             WHERE m.role = 'assistant' AND m.completed_at IS NULL
-               AND {scope_column} IS ?1
-               AND m.rowid >= ?2 AND m.rowid <= ?3
-             ORDER BY m.rowid DESC LIMIT ?4"
-        );
-        let mut after = query.after;
-        let mut branches: HashMap<String, HashSet<String>> = HashMap::new();
-        let batch_size = query.limit + 1;
-        'pages: loop {
-            if after.is_some_and(|rowid| rowid <= lower) {
-                break;
-            }
-            let upper = after.map_or(upper, |rowid| upper.min(rowid - 1));
-            let mut candidates = diesel::sql_query(&sql)
-                .bind::<Text, _>(&expression)
-                .bind::<Nullable<Text>, _>(scope_id)
-                .bind::<BigInt, _>(lower)
-                .bind::<BigInt, _>(upper)
-                .bind::<BigInt, _>(batch_size as i64)
-                .load::<Candidate>(conn)?
-                .into_iter()
-                .map(|row| (row, scan))
-                .collect::<Vec<_>>();
-            let mut has_more = candidates.len() == batch_size;
-            if !scan {
-                let extra = diesel::sql_query(&streaming_sql)
-                    .bind::<Nullable<Text>, _>(scope_id)
-                    .bind::<BigInt, _>(lower)
-                    .bind::<BigInt, _>(upper)
-                    .bind::<BigInt, _>(batch_size as i64)
-                    .load::<Candidate>(conn)?;
-                has_more |= extra.len() == batch_size;
-                if !extra.is_empty() {
-                    candidates.extend(extra.into_iter().map(|row| (row, true)));
-                    candidates
-                        .sort_by(|a, b| b.0.rowid.cmp(&a.0.rowid).then_with(|| b.1.cmp(&a.1)));
-                    candidates.dedup_by_key(|item| item.0.rowid);
-                    if candidates.len() > batch_size {
-                        candidates.truncate(batch_size);
-                        has_more = true;
-                    }
+        self.conn()
+            .transaction::<_, system::error::Error, _>(|conn| {
+                let mut page = SearchPage {
+                    hits: Vec::new(),
+                    cursor: None,
+                    requires_longer_query: false,
+                };
+                if query.terms.is_empty() {
+                    return Ok(page);
                 }
-            }
-            for (row, unindexed) in candidates {
-                let parts = diesel::sql_query(
-                    "SELECT text, part_id, spawn_part_id FROM chat_search_parts WHERE message_rowid = ?1",
-                )
-                .bind::<BigInt, _>(row.rowid)
-                .load::<SearchPart>(conn)?;
-                let text = parts
+                let lowered: Vec<_> = query.terms.iter().map(|term| term.to_lowercase()).collect();
+                let indexed_terms: Vec<_> = query
+                    .terms
                     .iter()
-                    .map(|part| part.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                if parts.is_empty() || scan || unindexed || indexed_terms.len() != query.terms.len()
-                {
-                    let lower = text.to_lowercase();
-                    if !lowered.iter().all(|term| lower.contains(term)) {
-                        after = Some(row.rowid);
-                        continue;
-                    }
-                }
-                if page.hits.len() == query.limit {
-                    page.cursor = after.map(|rowid| rowid.to_string());
-                    break 'pages;
-                }
-                after = Some(row.rowid);
-                let target = parts
-                    .iter()
-                    .find(|part| {
-                        let text = part.text.to_lowercase();
-                        lowered.iter().all(|term| text.contains(term))
-                    })
-                    .or_else(|| {
-                        parts.iter().find(|part| {
-                            let text = part.text.to_lowercase();
-                            lowered.iter().any(|term| text.contains(term))
-                        })
-                    });
-                if !branches.contains_key(&row.session_id) {
-                    let ids = diesel::sql_query(
-                        "WITH RECURSIVE branch(id, parent_id) AS (
-                            SELECT id, parent_id FROM chat_messages WHERE session_id = ?1 AND id = coalesce(
-                                (SELECT active_leaf_id FROM chat_sessions WHERE id = ?1),
-                                (SELECT id FROM chat_messages WHERE session_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1))
-                            UNION
-                            SELECT m.id, m.parent_id FROM chat_messages m JOIN branch b ON m.id = b.parent_id WHERE m.session_id = ?1
-                         ) SELECT id FROM branch"
-                    )
-                    .bind::<Text, _>(&row.session_id)
-                    .load::<IdRow>(conn)?
-                    .into_iter()
-                    .map(|message| message.id)
+                    .filter(|term| term.chars().count() >= 3)
                     .collect();
-                    branches.insert(row.session_id.clone(), ids);
+                let scan = indexed_terms.is_empty();
+                if scan && !matches!(query.filter, SearchFilter::Chat(_)) {
+                    page.requires_longer_query = true;
+                    return Ok(page);
                 }
-                page.hits.push(SearchHit {
-                    on_active_branch: branches[&row.session_id].contains(&row.id),
-                    snippet: snippet(
-                        target.map_or(text.as_str(), |part| part.text.as_str()),
-                        &lowered,
-                    ),
-                    part_id: target.and_then(|part| part.part_id.clone()),
-                    spawn_part_id: target.and_then(|part| part.spawn_part_id.clone()),
-                    session_id: row.session_id,
-                    project_id: row.project_id,
-                    message_id: row.id,
-                    role: row.role,
-                    created_at: row.created_at,
-                    chat_title: row.title,
-                    archived: row.archived,
-                });
-            }
-            if !has_more {
-                break;
-            }
-        }
-        Ok(page)
-        })
+                let expression = indexed_terms
+                    .iter()
+                    .map(|term| format!("\"{}\"", term.replace('"', "\"\"")))
+                    .collect::<Vec<_>>()
+                    .join(" AND ");
+                use chat_messages as m;
+                use chat_sessions as s;
+                let query_filter = &query.filter;
+                macro_rules! scoped {
+                    ($query:expr) => {{
+                        let mut query = $query.into_boxed();
+                        match &query_filter {
+                            SearchFilter::Chat(id) => query = query.filter(m::session_id.eq(id)),
+                            SearchFilter::Project(id) => query = query.filter(s::project_id.eq(id)),
+                            SearchFilter::All => {}
+                        }
+                        query
+                    }};
+                }
+                let columns = (
+                    store_sql::rowid(m::table),
+                    m::id,
+                    m::session_id,
+                    s::project_id,
+                    m::role,
+                    m::created_at,
+                    s::title,
+                    s::archived,
+                );
+                let (lower, upper) = if scan || matches!(query.filter, SearchFilter::All) {
+                    (i64::MIN, i64::MAX)
+                } else {
+                    let bounds: (Option<i64>, Option<i64>) =
+                        scoped!(m::table.inner_join(s::table).select((
+                            diesel::dsl::min(store_sql::rowid(m::table)),
+                            diesel::dsl::max(store_sql::rowid(m::table)),
+                        )))
+                        .get_result(conn)?;
+                    let (Some(lower), Some(upper)) = bounds else {
+                        return Ok(page);
+                    };
+                    (lower, upper)
+                };
+                let mut after = query.after;
+                let mut branches: HashMap<String, HashSet<String>> = HashMap::new();
+                let batch_size = query.limit + 1;
+                'pages: loop {
+                    if after.is_some_and(|rowid| rowid <= lower) {
+                        break;
+                    }
+                    let upper = after.map_or(upper, |rowid| upper.min(rowid - 1));
+                    let found: Vec<Candidate> = if scan {
+                        scoped!(m::table
+                            .inner_join(s::table)
+                            .filter(store_sql::rowid(m::table).ge(lower))
+                            .filter(store_sql::rowid(m::table).le(upper))
+                            .select(columns)
+                            .order(store_sql::rowid(m::table).desc())
+                            .limit(batch_size as i64))
+                        .load(conn)?
+                    } else {
+                        scoped!(chat_search::table
+                            .inner_join(
+                                m::table.on(store_sql::rowid(m::table).eq(chat_search::rowid))
+                            )
+                            .inner_join(s::table.on(s::id.eq(m::session_id)))
+                            .filter(store_sql::fts_match(chat_search::table, &expression))
+                            .filter(chat_search::rowid.ge(lower))
+                            .filter(chat_search::rowid.le(upper))
+                            .select(columns)
+                            .order(chat_search::rowid.desc())
+                            .limit(batch_size as i64))
+                        .load(conn)?
+                    };
+                    let mut candidates =
+                        found.into_iter().map(|row| (row, scan)).collect::<Vec<_>>();
+                    let mut has_more = candidates.len() == batch_size;
+                    if !scan {
+                        let extra: Vec<Candidate> = scoped!(m::table
+                            .inner_join(s::table)
+                            .filter(m::role.eq("assistant"))
+                            .filter(m::completed_at.is_null())
+                            .filter(store_sql::rowid(m::table).ge(lower))
+                            .filter(store_sql::rowid(m::table).le(upper))
+                            .select(columns)
+                            .order(store_sql::rowid(m::table).desc())
+                            .limit(batch_size as i64))
+                        .load(conn)?;
+                        has_more |= extra.len() == batch_size;
+                        if !extra.is_empty() {
+                            candidates.extend(extra.into_iter().map(|row| (row, true)));
+                            candidates.sort_by(|a, b| {
+                                b.0.rowid.cmp(&a.0.rowid).then_with(|| b.1.cmp(&a.1))
+                            });
+                            candidates.dedup_by_key(|item| item.0.rowid);
+                            if candidates.len() > batch_size {
+                                candidates.truncate(batch_size);
+                                has_more = true;
+                            }
+                        }
+                    }
+                    for (row, unindexed) in candidates {
+                        let parts: Vec<SearchPart> = chat_search_parts::table
+                            .filter(chat_search_parts::message_rowid.eq(row.rowid))
+                            .select((
+                                chat_search_parts::text,
+                                chat_search_parts::part_id,
+                                chat_search_parts::spawn_part_id,
+                            ))
+                            .load(conn)?;
+                        let text = parts
+                            .iter()
+                            .map(|part| part.text.as_str())
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        if parts.is_empty()
+                            || scan
+                            || unindexed
+                            || indexed_terms.len() != query.terms.len()
+                        {
+                            let lower = text.to_lowercase();
+                            if !lowered.iter().all(|term| lower.contains(term)) {
+                                after = Some(row.rowid);
+                                continue;
+                            }
+                        }
+                        if page.hits.len() == query.limit {
+                            page.cursor = after.map(|rowid| rowid.to_string());
+                            break 'pages;
+                        }
+                        after = Some(row.rowid);
+                        let target = parts
+                            .iter()
+                            .find(|part| {
+                                let text = part.text.to_lowercase();
+                                lowered.iter().all(|term| text.contains(term))
+                            })
+                            .or_else(|| {
+                                parts.iter().find(|part| {
+                                    let text = part.text.to_lowercase();
+                                    lowered.iter().any(|term| text.contains(term))
+                                })
+                            });
+                        if !branches.contains_key(&row.session_id) {
+                            let leaf = s::table
+                                .find(&row.session_id)
+                                .select(s::active_leaf_id)
+                                .first::<Option<String>>(conn)
+                                .optional()?
+                                .flatten();
+                            let leaf = match leaf {
+                                Some(leaf) => Some(leaf),
+                                None => m::table
+                                    .filter(m::session_id.eq(&row.session_id))
+                                    .order((
+                                        m::created_at.desc(),
+                                        store_sql::rowid(m::table).desc(),
+                                    ))
+                                    .select(m::id)
+                                    .first::<String>(conn)
+                                    .optional()?,
+                            };
+                            let ids: HashSet<String> = match leaf {
+                                None => HashSet::new(),
+                                Some(leaf) => store_sql::ancestors_within(
+                                    m::id,
+                                    m::parent_id,
+                                    m::session_id,
+                                    &leaf,
+                                    &row.session_id,
+                                )
+                                .load::<(String, i64)>(conn)?
+                                .into_iter()
+                                .map(|(id, _)| id)
+                                .collect(),
+                            };
+                            branches.insert(row.session_id.clone(), ids);
+                        }
+                        page.hits.push(SearchHit {
+                            on_active_branch: branches[&row.session_id].contains(&row.id),
+                            snippet: snippet(
+                                target.map_or(text.as_str(), |part| part.text.as_str()),
+                                &lowered,
+                            ),
+                            part_id: target.and_then(|part| part.part_id.clone()),
+                            spawn_part_id: target.and_then(|part| part.spawn_part_id.clone()),
+                            session_id: row.session_id,
+                            project_id: row.project_id,
+                            message_id: row.id,
+                            role: row.role,
+                            created_at: row.created_at,
+                            chat_title: row.title,
+                            archived: row.archived,
+                        });
+                    }
+                    if !has_more {
+                        break;
+                    }
+                }
+                Ok(page)
+            })
     }
 }
 

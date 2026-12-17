@@ -1,25 +1,35 @@
 use super::TurnsDb;
 use crate::Turns;
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Jsonb, Nullable, Text};
-use store::rows::IdRow;
+use diesel::sql_types::{BigInt, Text};
 use store::schema;
 use store::{Store, UNFINISHED_TURN_STATES};
 use system::error::{anyhow, Result};
 use system::lease::Leases;
 use system::now_ms;
 
-const RECOVERY_ACTION_SQL: &str =
-    "CASE WHEN delivery_state IN ('not_sent', 'rejected') THEN 'retry' ELSE 'continue' END";
+type RecoveryAction = diesel::dsl::case_when<
+    diesel::dsl::EqAny<schema::chat_turns::delivery_state, [&'static str; 2]>,
+    diesel::dsl::AsExprOf<&'static str, Text>,
+    Text,
+>;
+
+fn recovery_action(
+) -> diesel::helper_types::Otherwise<RecoveryAction, diesel::dsl::AsExprOf<&'static str, Text>> {
+    diesel::dsl::case_when(
+        schema::chat_turns::delivery_state.eq_any(UNDELIVERED),
+        "retry".into_sql::<Text>(),
+    )
+    .otherwise("continue".into_sql::<Text>())
+}
+
+const UNDELIVERED: [&str; 2] = ["not_sent", "rejected"];
 
 pub(crate) const QUIT_ERROR_KIND: &str = "server_quit";
 
 const RESTARTED_ERROR_KIND: &str = "server_restarted";
 
-const RESTART_RETRY_SQL: &str =
-    "delivery_state IN ('not_sent', 'rejected') AND restart_retried = 0";
-
-#[derive(Debug, Clone, Queryable, QueryableByName, Selectable)]
+#[derive(Debug, Clone, Queryable, QueryableByName, Selectable, Insertable)]
 #[diesel(table_name = schema::chat_messages, check_for_backend(diesel::sqlite::Sqlite))]
 pub struct StoredChatMessage {
     pub id: String,
@@ -154,19 +164,46 @@ impl TurnsDb<'_> {
     }
 
     pub(crate) fn reattach_root_recovery_cards(self) -> Result<()> {
-        diesel::sql_query(
-            "UPDATE chat_messages AS m SET parent_id = (
-                   SELECT p.id FROM chat_messages p
-                   WHERE p.session_id = m.session_id
-                     AND (p.created_at, p.rowid) < (m.created_at, m.rowid)
-                   ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1
-               )
-               WHERE m.parent_id IS NULL AND m.role = 'assistant'
-                 AND EXISTS (SELECT 1 FROM json_each(m.parts_json)
-                     WHERE value ->> '$.id' = 'turn-recovery')",
-        )
-        .execute(&mut *self.conn())?;
-        Ok(())
+        use schema::chat_messages as m;
+        let tx = self.begin_immediate()?;
+        let roots = m::table
+            .filter(m::parent_id.is_null())
+            .filter(m::role.eq("assistant"))
+            .select((
+                m::id,
+                m::session_id,
+                m::created_at,
+                store_sql::rowid(m::table),
+                m::parts_json,
+            ))
+            .load::<(String, String, i64, i64, serde_json::Value)>(&mut *self.conn())?;
+        for (id, session_id, created_at, rowid, parts) in roots {
+            let elements: Vec<&serde_json::Value> = match &parts {
+                serde_json::Value::Array(parts) => parts.iter().collect(),
+                serde_json::Value::Object(parts) => parts.values().collect(),
+                _ => Vec::new(),
+            };
+            if !elements
+                .iter()
+                .any(|part| part.get("id").and_then(|id| id.as_str()) == Some("turn-recovery"))
+            {
+                continue;
+            }
+            let parent = m::table
+                .filter(m::session_id.eq(&session_id))
+                .filter(store_sql::row_lt(
+                    (m::created_at, store_sql::rowid(m::table)),
+                    (created_at.into_sql::<BigInt>(), rowid.into_sql::<BigInt>()),
+                ))
+                .order((m::created_at.desc(), store_sql::rowid(m::table).desc()))
+                .select(m::id)
+                .first::<String>(&mut *self.conn())
+                .optional()?;
+            diesel::update(m::table.find(&id))
+                .set(m::parent_id.eq(parent))
+                .execute(&mut *self.conn())?;
+        }
+        tx.commit()
     }
 
     pub(crate) fn upsert_chat_recovery_message_if_actionable(
@@ -275,17 +312,20 @@ impl TurnsDb<'_> {
     }
 
     pub(crate) fn fail_chat_turn_for_quit(self, turn_id: &str) -> Result<()> {
-        diesel::sql_query(format!(
-            "UPDATE chat_turns
-             SET state = 'failed', error_kind = '{QUIT_ERROR_KIND}',
-                 error_message = 'OpenResearch quit before this turn finished.',
-                 recovery_action = {RECOVERY_ACTION_SQL},
-                 next_retry_at = NULL, updated_at = ?1
-             WHERE state IN ('preparing', 'retrying', 'running')
-               AND id = ?2"
+        use schema::chat_turns as t;
+        diesel::update(
+            t::table
+                .filter(t::state.eq_any(["preparing", "retrying", "running"]))
+                .filter(t::id.eq(turn_id)),
+        )
+        .set((
+            t::state.eq("failed"),
+            t::error_kind.eq(QUIT_ERROR_KIND),
+            t::error_message.eq("OpenResearch quit before this turn finished."),
+            t::recovery_action.eq(recovery_action().nullable()),
+            t::next_retry_at.eq(None::<i64>),
+            t::updated_at.eq(now_ms()),
         ))
-        .bind::<BigInt, _>(now_ms())
-        .bind::<Text, _>(turn_id)
         .execute(&mut *self.conn())?;
         Ok(())
     }
@@ -315,24 +355,33 @@ impl TurnsDb<'_> {
         use schema::chat_turns;
         let transaction = self.begin_immediate()?;
         let leased = leases.at(self.data_dir()).leased_chats(held)?;
-        let newly_reconciled: std::collections::HashSet<String> = diesel::sql_query(format!(
-            "UPDATE chat_turns
-             SET state = 'failed',
-                 error_kind = CASE WHEN {RESTART_RETRY_SQL}
-                     THEN '{QUIT_ERROR_KIND}' ELSE '{RESTARTED_ERROR_KIND}' END,
-                 restart_retried = restart_retried OR ({RESTART_RETRY_SQL}),
-                 error_message = 'OpenResearch restarted before this turn finished.',
-                 recovery_action = {RECOVERY_ACTION_SQL},
-                 next_retry_at = NULL, updated_at = ?1
-             WHERE state IN ('preparing', 'retrying', 'running')
-               AND session_id NOT IN (SELECT value FROM json_each(?2))
-             RETURNING id"
+        let restart_retry = || {
+            chat_turns::delivery_state
+                .eq_any(UNDELIVERED)
+                .and(chat_turns::restart_retried.eq(false))
+        };
+        let newly_reconciled: std::collections::HashSet<String> = diesel::update(
+            chat_turns::table
+                .filter(chat_turns::state.eq_any(["preparing", "retrying", "running"]))
+                .filter(chat_turns::session_id.ne_all(&leased)),
+        )
+        .set((
+            chat_turns::state.eq("failed"),
+            chat_turns::error_kind.eq(diesel::dsl::case_when(
+                restart_retry(),
+                QUIT_ERROR_KIND.into_sql::<Text>(),
+            )
+            .otherwise(RESTARTED_ERROR_KIND.into_sql::<Text>())
+            .nullable()),
+            chat_turns::restart_retried.eq(chat_turns::restart_retried.or(restart_retry())),
+            chat_turns::error_message.eq("OpenResearch restarted before this turn finished."),
+            chat_turns::recovery_action.eq(recovery_action().nullable()),
+            chat_turns::next_retry_at.eq(None::<i64>),
+            chat_turns::updated_at.eq(now_ms()),
         ))
-        .bind::<BigInt, _>(now_ms())
-        .bind::<Text, _>(serde_json::to_string(&leased)?)
-        .load::<IdRow>(&mut *self.conn())?
+        .returning(chat_turns::id)
+        .get_results::<String>(&mut *self.conn())?
         .into_iter()
-        .map(|row| row.id)
         .collect();
         transaction.commit()?;
         self.recover_terminal_usage(leases, held)?;
@@ -354,51 +403,43 @@ impl TurnsDb<'_> {
     }
 }
 
-fn write_message(store: &Store, m: &StoredChatMessage, conflict: &str) -> Result<()> {
-    diesel::sql_query(format!(
-        "INSERT INTO chat_messages
-             (id, session_id, role, parts_json, created_at, parent_id,
-              base_native_session_id, result_native_session_id, completed_at, native_harness,
-              result_native_message_id)
-         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9,
-                 COALESCE(?10, (SELECT harness FROM chat_sessions WHERE id = ?2
-                     AND (?7 IS NOT NULL OR ?8 IS NOT NULL))), ?11
-         {conflict}"
-    ))
-    .bind::<Text, _>(&m.id)
-    .bind::<Text, _>(&m.session_id)
-    .bind::<Text, _>(&m.role)
-    .bind::<Jsonb, _>(&m.parts_json)
-    .bind::<BigInt, _>(m.created_at)
-    .bind::<Nullable<Text>, _>(m.parent_id.as_deref())
-    .bind::<Nullable<Text>, _>(m.base_native_session_id.as_deref())
-    .bind::<Nullable<Text>, _>(m.result_native_session_id.as_deref())
-    .bind::<Nullable<BigInt>, _>(m.completed_at)
-    .bind::<Nullable<Text>, _>(m.native_harness.as_deref())
-    .bind::<Nullable<Text>, _>(m.result_native_message_id.as_deref())
-    .execute(&mut *store.conn())?;
-    Ok(())
+fn message_row(store: &Store, m: &StoredChatMessage) -> Result<StoredChatMessage> {
+    use schema::chat_sessions;
+    let native_harness = match &m.native_harness {
+        Some(harness) => Some(harness.clone()),
+        None if m.base_native_session_id.is_some() || m.result_native_session_id.is_some() => {
+            chat_sessions::table
+                .find(&m.session_id)
+                .select(chat_sessions::harness)
+                .first::<String>(&mut *store.conn())
+                .optional()?
+        }
+        None => None,
+    };
+    Ok(StoredChatMessage {
+        native_harness,
+        ..m.clone()
+    })
 }
 
 fn messages_since(store: &Store, session_id: &str, since: i64) -> Result<Vec<StoredChatMessage>> {
-    Ok(diesel::sql_query(
-        // rowid tiebreak: a user message and its reply can share a millisecond.
-        "SELECT * FROM chat_messages
-         WHERE session_id = ?1 AND created_at >= ?2 ORDER BY created_at ASC, rowid ASC",
-    )
-    .bind::<diesel::sql_types::Text, _>(session_id)
-    .bind::<diesel::sql_types::BigInt, _>(since)
-    .load::<StoredChatMessage>(&mut *store.conn())?)
+    use schema::chat_messages as m;
+    Ok(m::table
+        .filter(m::session_id.eq(session_id))
+        .filter(m::created_at.ge(since))
+        .order((m::created_at.asc(), store_sql::rowid(m::table).asc()))
+        .select(StoredChatMessage::as_select())
+        .load(&mut *store.conn())?)
 }
 
 fn recent_turns(store: &Store, session_id: &str, limit: usize) -> Result<Vec<StoredChatTurn>> {
-    Ok(diesel::sql_query(
-        "SELECT * FROM chat_turns WHERE session_id = ?1
-         ORDER BY created_at DESC, rowid DESC LIMIT ?2",
-    )
-    .bind::<Text, _>(session_id)
-    .bind::<BigInt, _>(limit as i64)
-    .load::<StoredChatTurn>(&mut *store.conn())?)
+    use schema::chat_turns as t;
+    Ok(t::table
+        .filter(t::session_id.eq(session_id))
+        .order((t::created_at.desc(), store_sql::rowid(t::table).desc()))
+        .limit(limit as i64)
+        .select(StoredChatTurn::as_select())
+        .load(&mut *store.conn())?)
 }
 
 impl Turns {
@@ -464,34 +505,62 @@ impl Turns {
     }
 
     pub fn turns_to_resume(store: &Store) -> Result<Vec<StoredChatTurn>> {
-        Ok(diesel::sql_query(format!(
-            "SELECT * FROM chat_turns
-             WHERE state = 'failed' AND error_kind = '{QUIT_ERROR_KIND}'
-               AND recovery_action IS NOT NULL AND recovered_by_turn_id IS NULL
-               AND NOT EXISTS (
-                 SELECT 1 FROM chat_turns later
-                 WHERE later.session_id = chat_turns.session_id
-                   AND (later.created_at, later.rowid) > (chat_turns.created_at, chat_turns.rowid)
-               )
-             ORDER BY created_at ASC"
-        ))
-        .load::<StoredChatTurn>(&mut *store.conn())?)
+        use schema::chat_turns as t;
+        let later = diesel::alias!(schema::chat_turns as later);
+        Ok(t::table
+            .filter(t::state.eq("failed"))
+            .filter(t::error_kind.eq(QUIT_ERROR_KIND))
+            .filter(t::recovery_action.is_not_null())
+            .filter(t::recovered_by_turn_id.is_null())
+            .filter(diesel::dsl::not(diesel::dsl::exists(
+                later
+                    .filter(later.field(t::session_id).eq(t::session_id))
+                    .filter(store_sql::row_gt(
+                        (later.field(t::created_at), store_sql::alias_rowid(later)),
+                        (t::created_at, store_sql::rowid(t::table)),
+                    )),
+            )))
+            .order(t::created_at.asc())
+            .select(StoredChatTurn::as_select())
+            .load(&mut *store.conn())?)
     }
 
     pub fn upsert_message(store: &Store, m: &StoredChatMessage) -> Result<()> {
-        write_message(
-            store,
-            m,
-            "WHERE EXISTS (SELECT 1 FROM chat_sessions WHERE id = ?2)
-             ON CONFLICT(id) DO UPDATE SET
-                 parts_json = excluded.parts_json,
-                 completed_at = COALESCE(excluded.completed_at, completed_at),
-                 result_native_session_id = COALESCE(
-                     excluded.result_native_session_id, result_native_session_id),
-                 result_native_message_id = COALESCE(
-                     excluded.result_native_message_id, result_native_message_id),
-                 native_harness = COALESCE(excluded.native_harness, native_harness)",
-        )
+        use diesel::upsert::excluded;
+        use schema::{chat_messages as c, chat_sessions};
+        let tx = store.begin_immediate()?;
+        let session = diesel::select(diesel::dsl::exists(
+            chat_sessions::table.find(&m.session_id),
+        ))
+        .get_result::<bool>(&mut *store.conn())?;
+        if !session {
+            return tx.commit();
+        }
+        diesel::insert_into(c::table)
+            .values(message_row(store, m)?)
+            .on_conflict(c::id)
+            .do_update()
+            .set((
+                c::parts_json.eq(excluded(c::parts_json)),
+                c::completed_at.eq(store_sql::coalesce_nullable(
+                    excluded(c::completed_at),
+                    c::completed_at,
+                )),
+                c::result_native_session_id.eq(store_sql::coalesce_nullable(
+                    excluded(c::result_native_session_id),
+                    c::result_native_session_id,
+                )),
+                c::result_native_message_id.eq(store_sql::coalesce_nullable(
+                    excluded(c::result_native_message_id),
+                    c::result_native_message_id,
+                )),
+                c::native_harness.eq(store_sql::coalesce_nullable(
+                    excluded(c::native_harness),
+                    c::native_harness,
+                )),
+            ))
+            .execute(&mut *store.conn())?;
+        tx.commit()
     }
 
     pub fn upsert_message_on_branch(
@@ -562,12 +631,23 @@ impl Turns {
     ) -> Result<()> {
         use schema::chat_sessions as c;
         let tx = store.begin_immediate()?;
-        diesel::sql_query(
-            "UPDATE chat_messages SET native_harness = (SELECT harness FROM chat_sessions WHERE id = ?1)
-             WHERE session_id = ?1 AND native_harness IS NULL
-               AND (role = 'user' OR base_native_session_id IS NOT NULL OR result_native_session_id IS NOT NULL)",
+        let harness = c::table
+            .find(session_id)
+            .select(c::harness)
+            .first::<String>(&mut *store.conn())
+            .optional()?;
+        diesel::update(
+            schema::chat_messages::table
+                .filter(schema::chat_messages::session_id.eq(session_id))
+                .filter(schema::chat_messages::native_harness.is_null())
+                .filter(
+                    schema::chat_messages::role
+                        .eq("user")
+                        .or(schema::chat_messages::base_native_session_id.is_not_null())
+                        .or(schema::chat_messages::result_native_session_id.is_not_null()),
+                ),
         )
-        .bind::<Text, _>(session_id)
+        .set(schema::chat_messages::native_harness.eq(harness))
         .execute(&mut *store.conn())?;
         Self::upsert_message(store, marker)?;
         store.update_chat_session(
@@ -612,7 +692,9 @@ impl Turns {
             return Ok(ChatTurnAdmission::Conflict);
         }
         if let Some(message) = user_message {
-            write_message(store, message, "")?;
+            diesel::insert_into(schema::chat_messages::table)
+                .values(message_row(store, message)?)
+                .execute(&mut *store.conn())?;
             TurnsDb(store).set_chat_session_active_leaf(&message.session_id, Some(&message.id))?;
         }
         diesel::insert_into(chat_turns::table)

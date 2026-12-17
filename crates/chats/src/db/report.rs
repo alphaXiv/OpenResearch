@@ -2,8 +2,9 @@ use super::ChatsDb;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 use diesel::{OptionalExtension, SqliteExpressionMethods};
-use store::rows::IdRow;
-use store::schema::{chat_report_notes, chat_report_versions, chat_reports, run_notices};
+use store::schema::{
+    chat_report_notes, chat_report_versions, chat_reports, chat_sessions, run_notices,
+};
 use store::StoredRun;
 use system::error::Result;
 
@@ -38,152 +39,183 @@ pub enum ReportOutcome<'a> {
     Failed(&'a str),
 }
 
-#[derive(QueryableByName)]
-struct ReportRow {
-    #[diesel(sql_type = Nullable<Text>)]
-    body: Option<String>,
-    #[diesel(sql_type = Nullable<BigInt>)]
-    updated_at: Option<i64>,
-    #[diesel(sql_type = Nullable<Text>)]
-    error: Option<String>,
-    #[diesel(sql_type = Nullable<BigInt>)]
-    failed_at: Option<i64>,
-    #[diesel(sql_type = Nullable<BigInt>)]
-    due_at: Option<i64>,
-    #[diesel(sql_type = Nullable<BigInt>)]
-    turn_due_at: Option<i64>,
-    #[diesel(sql_type = Nullable<Bool>)]
-    enabled: Option<bool>,
-    #[diesel(sql_type = Nullable<BigInt>)]
-    version: Option<i64>,
-    #[diesel(sql_type = Nullable<Bool>)]
-    read: Option<bool>,
-}
-
 impl ChatsDb<'_> {
     pub fn chat_report(self, chat: &str) -> Result<Option<ChatReport>> {
-        let report = diesel::sql_query(
-            "SELECT v.body, MAX(COALESCE(v.written_at, r.confirmed_at),
-                                COALESCE(r.confirmed_at, v.written_at)) AS updated_at,
-                    r.error, r.error_at AS failed_at, r.due_at, r.turn_due_at, r.enabled,
-                    v.id AS version, r.read_version IS NOT NULL AND r.read_version = v.id AS read
-             FROM chat_reports r
-             LEFT JOIN chat_report_versions v ON v.id = (
-                 SELECT MAX(id) FROM chat_report_versions
-                 WHERE chat_session_id = r.chat_session_id)
-             WHERE r.chat_session_id = ?1",
-        )
-        .bind::<Text, _>(chat)
-        .get_result::<ReportRow>(&mut *self.conn())
-        .optional()?;
-        let Some(report) = report else {
+        use chat_report_versions as v;
+        use chat_reports as r;
+        let report = r::table
+            .find(chat)
+            .select((
+                r::error,
+                r::error_at,
+                r::due_at,
+                r::turn_due_at,
+                r::enabled,
+                r::confirmed_at,
+                r::read_version,
+            ))
+            .first::<(
+                Option<String>,
+                Option<i64>,
+                Option<i64>,
+                Option<i64>,
+                Option<bool>,
+                Option<i64>,
+                Option<i64>,
+            )>(&mut *self.conn())
+            .optional()?;
+        let Some((error, failed_at, due_at, turn_due_at, enabled, confirmed_at, read_version)) =
+            report
+        else {
             return Ok(None);
         };
+        let latest: Option<(i64, String, i64)> = v::table
+            .filter(v::chat_session_id.eq(chat))
+            .order(v::id.desc())
+            .select((v::id, v::body, v::written_at))
+            .first(&mut *self.conn())
+            .optional()?;
+        let written_at = latest.as_ref().map(|(_, _, at)| *at);
+        let version = latest.as_ref().map(|(id, _, _)| *id);
         let notes = chat_report_notes::table
             .filter(chat_report_notes::chat_session_id.eq(chat))
             .order(chat_report_notes::id)
             .select((chat_report_notes::id, chat_report_notes::note))
             .load(&mut *self.conn())?;
         Ok(Some(ChatReport {
-            body: report.body,
-            updated_at: report.updated_at,
-            error: report.error,
-            failed_at: report.failed_at,
-            due_at: report.due_at,
-            turn_due_at: report.turn_due_at,
-            enabled: report.enabled,
-            version: report.version,
-            read: report.read.unwrap_or(false),
+            body: latest.map(|(_, body, _)| body),
+            updated_at: written_at
+                .or(confirmed_at)
+                .zip(confirmed_at.or(written_at))
+                .map(|(a, b)| a.max(b)),
+            error,
+            failed_at,
+            due_at,
+            turn_due_at,
+            enabled,
+            version,
+            read: read_version.is_some() && read_version == version,
             notes,
         }))
     }
 
     pub fn mark_chat_report_read(self, chat: &str, version: i64) -> Result<bool> {
-        Ok(diesel::sql_query(
-            "UPDATE chat_reports SET read_version = MAX(COALESCE(read_version, 0), ?2)
-             WHERE chat_session_id = ?1 AND EXISTS (
-                 SELECT 1 FROM chat_report_versions WHERE chat_session_id = ?1 AND id = ?2)",
-        )
-        .bind::<Text, _>(chat)
-        .bind::<BigInt, _>(version)
-        .execute(&mut *self.conn())?
-            > 0)
+        use chat_report_versions as v;
+        use chat_reports as r;
+        let tx = self.begin_immediate()?;
+        let written = diesel::select(diesel::dsl::exists(
+            v::table
+                .filter(v::chat_session_id.eq(chat))
+                .filter(v::id.eq(version)),
+        ))
+        .get_result::<bool>(&mut *self.conn())?;
+        let changed = written
+            && diesel::update(r::table.find(chat))
+                .set(
+                    r::read_version.eq(store_sql::greatest(
+                        store_sql::coalesce(r::read_version, 0_i64),
+                        version,
+                    )
+                    .nullable()),
+                )
+                .execute(&mut *self.conn())?
+                > 0;
+        tx.commit()?;
+        Ok(changed)
     }
 
     pub fn chat_report_due(self, chat: &str, note: Option<&str>, now: i64) -> Result<()> {
+        use chat_report_notes as n;
+        use chat_reports as r;
         let tx = self.begin_immediate()?;
-        diesel::sql_query(
-            "INSERT INTO chat_reports (chat_session_id)
-             SELECT ?1 WHERE EXISTS (SELECT 1 FROM chat_sessions WHERE id = ?1)
-             ON CONFLICT(chat_session_id) DO NOTHING",
-        )
-        .bind::<Text, _>(chat)
-        .execute(&mut *self.conn())?;
-        if let Some(note) = note {
-            diesel::sql_query(
-                "INSERT INTO chat_report_notes (chat_session_id, note)
-                 SELECT ?1, ?2 FROM chat_reports WHERE chat_session_id = ?1 AND enabled IS NOT 0",
-            )
-            .bind::<Text, _>(chat)
-            .bind::<Text, _>(note)
+        diesel::insert_into(r::table)
+            .values(chat_sessions::table.find(chat).select(chat_sessions::id))
+            .into_columns(r::chat_session_id)
+            .on_conflict(r::chat_session_id)
+            .do_nothing()
             .execute(&mut *self.conn())?;
-            diesel::sql_query(
-                "DELETE FROM chat_report_notes WHERE chat_session_id = ?1 AND id NOT IN (
-                     SELECT id FROM chat_report_notes WHERE chat_session_id = ?1
-                     ORDER BY id DESC LIMIT ?2)",
+        if let Some(note) = note {
+            diesel::insert_into(n::table)
+                .values(
+                    r::table
+                        .filter(r::chat_session_id.eq(chat))
+                        .filter(r::enabled.is_not(false))
+                        .select((r::chat_session_id, note.into_sql::<Text>())),
+                )
+                .into_columns((n::chat_session_id, n::note))
+                .execute(&mut *self.conn())?;
+            let recent = diesel::alias!(store::schema::chat_report_notes as recent);
+            let kept = recent
+                .filter(recent.field(n::chat_session_id).eq(chat))
+                .order(recent.field(n::id).desc())
+                .select(recent.field(n::id))
+                .limit(NOTES_KEPT as i64);
+            diesel::delete(
+                n::table
+                    .filter(n::chat_session_id.eq(chat))
+                    .filter(n::id.ne_all(kept)),
             )
-            .bind::<Text, _>(chat)
-            .bind::<BigInt, _>(NOTES_KEPT as i64)
             .execute(&mut *self.conn())?;
         }
-        diesel::sql_query(
-            "UPDATE chat_reports
-             SET due_at = CASE WHEN enabled THEN MAX(COALESCE(due_at, 0), ?2) ELSE due_at END
-             WHERE chat_session_id = ?1",
-        )
-        .bind::<Text, _>(chat)
-        .bind::<BigInt, _>(now)
-        .execute(&mut *self.conn())?;
+        diesel::update(r::table.find(chat).filter(r::enabled.eq(true)))
+            .set(
+                r::due_at
+                    .eq(store_sql::greatest(store_sql::coalesce(r::due_at, 0_i64), now).nullable()),
+            )
+            .execute(&mut *self.conn())?;
         tx.commit()?;
         Ok(())
     }
 
     pub fn chat_report_due_after_turn(self, chat: &str, now: i64) -> Result<()> {
-        diesel::sql_query(
-            "UPDATE chat_reports SET turn_due_at = MAX(COALESCE(turn_due_at, 0), ?2)
-             WHERE chat_session_id = ?1 AND enabled",
-        )
-        .bind::<Text, _>(chat)
-        .bind::<BigInt, _>(now)
-        .execute(&mut *self.conn())?;
+        use chat_reports as r;
+        diesel::update(r::table.find(chat).filter(r::enabled.eq(true)))
+            .set(r::turn_due_at.eq(
+                store_sql::greatest(store_sql::coalesce(r::turn_due_at, 0_i64), now).nullable(),
+            ))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
     pub fn open_chat_report(self, chat: &str, now: i64) -> Result<()> {
-        diesel::sql_query(
-            "INSERT INTO chat_reports (chat_session_id, enabled, turn_due_at)
-             SELECT ?1, 1, ?2 WHERE EXISTS (SELECT 1 FROM chat_sessions WHERE id = ?1)
-             ON CONFLICT(chat_session_id) DO UPDATE SET enabled = 1, turn_due_at = ?2
-                 WHERE enabled IS NULL",
-        )
-        .bind::<Text, _>(chat)
-        .bind::<BigInt, _>(now)
-        .execute(&mut *self.conn())?;
+        use chat_reports as r;
+        let tx = self.begin_immediate()?;
+        diesel::insert_into(r::table)
+            .values(chat_sessions::table.find(chat).select((
+                chat_sessions::id,
+                Some(true).into_sql::<Nullable<Bool>>(),
+                Some(now).into_sql::<Nullable<BigInt>>(),
+            )))
+            .into_columns((r::chat_session_id, r::enabled, r::turn_due_at))
+            .on_conflict(r::chat_session_id)
+            .do_nothing()
+            .execute(&mut *self.conn())?;
+        diesel::update(r::table.find(chat).filter(r::enabled.is_null()))
+            .set((r::enabled.eq(true), r::turn_due_at.eq(now)))
+            .execute(&mut *self.conn())?;
+        tx.commit()?;
         Ok(())
     }
 
     pub fn set_chat_report_enabled(self, chat: &str, enabled: bool, now: i64) -> Result<()> {
+        use chat_reports as r;
+        let due_at = enabled.then_some(now);
         let tx = self.begin_immediate()?;
-        diesel::sql_query(
-            "INSERT INTO chat_reports (chat_session_id, enabled, due_at)
-             SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM chat_sessions WHERE id = ?1)
-             ON CONFLICT(chat_session_id) DO UPDATE SET enabled = ?2, due_at = ?3,
-                 turn_due_at = NULL",
-        )
-        .bind::<Text, _>(chat)
-        .bind::<Bool, _>(enabled)
-        .bind::<Nullable<BigInt>, _>(enabled.then_some(now))
-        .execute(&mut *self.conn())?;
+        diesel::insert_into(r::table)
+            .values(chat_sessions::table.find(chat).select((
+                chat_sessions::id,
+                Some(enabled).into_sql::<Nullable<Bool>>(),
+                due_at.into_sql::<Nullable<BigInt>>(),
+            )))
+            .into_columns((r::chat_session_id, r::enabled, r::due_at))
+            .on_conflict(r::chat_session_id)
+            .do_update()
+            .set((
+                r::enabled.eq(enabled),
+                r::due_at.eq(due_at),
+                r::turn_due_at.eq(None::<i64>),
+            ))
+            .execute(&mut *self.conn())?;
         if !enabled {
             diesel::delete(
                 chat_report_notes::table.filter(chat_report_notes::chat_session_id.eq(chat)),
@@ -195,35 +227,64 @@ impl ChatsDb<'_> {
     }
 
     pub fn chats_opening_reports(self, now: i64, after: i64, recent: i64) -> Result<Vec<String>> {
-        let rows = diesel::sql_query(
-            "SELECT DISTINCT t.session_id AS id FROM chat_turns t JOIN runs r
-                 ON r.chat_session_id = t.session_id
-                 OR r.id IN (SELECT run_id FROM chat_runs s
-                             WHERE s.chat_session_id = t.session_id AND s.subscribed_at IS NOT NULL)
-             WHERE r.ended_at IS NOT NULL
-               AND NOT EXISTS (SELECT 1 FROM chat_reports c
-                               WHERE c.chat_session_id = t.session_id AND c.enabled IS NOT NULL)
-               AND (t.state IN ('preparing', 'retrying', 'running') OR t.updated_at > ?1 - ?3)
-               AND CASE WHEN t.state IN ('preparing', 'retrying', 'running') THEN ?1
-                        ELSE t.updated_at END >= MAX(r.ended_at, t.created_at) + ?2
-             UNION
-             SELECT later.chat_session_id FROM runs later JOIN runs r
-                 ON r.chat_session_id = later.chat_session_id
-                 OR r.id IN (SELECT run_id FROM chat_runs s
-                             WHERE s.chat_session_id = later.chat_session_id
-                               AND s.subscribed_at IS NOT NULL)
-             WHERE later.chat_session_id IS NOT NULL AND later.created_at > ?1 - ?3
-               AND r.ended_at IS NOT NULL AND later.created_at > r.ended_at
-               AND later.id <> r.id
-               AND NOT EXISTS (SELECT 1 FROM chat_reports c
-                               WHERE c.chat_session_id = later.chat_session_id
-                                 AND c.enabled IS NOT NULL)",
-        )
-        .bind::<BigInt, _>(now)
-        .bind::<BigInt, _>(after)
-        .bind::<BigInt, _>(recent)
-        .load::<IdRow>(&mut *self.conn())?;
-        Ok(rows.into_iter().map(|row| row.id).collect())
+        use diesel::dsl::{case_when, exists, not};
+        use store::schema::{chat_runs as cr, chat_turns as t, runs as r};
+        const ACTIVE: [&str; 3] = ["preparing", "retrying", "running"];
+        let later = diesel::alias!(store::schema::runs as later);
+        let mut opening: std::collections::BTreeSet<String> = t::table
+            .inner_join(
+                r::table.on(r::chat_session_id
+                    .eq(t::session_id.nullable())
+                    .or(r::id.eq_any(
+                        cr::table
+                            .filter(cr::chat_session_id.eq(t::session_id))
+                            .filter(cr::subscribed_at.is_not_null())
+                            .select(cr::run_id),
+                    ))),
+            )
+            .filter(r::ended_at.is_not_null())
+            .filter(not(exists(
+                chat_reports::table
+                    .filter(chat_reports::chat_session_id.eq(t::session_id))
+                    .filter(chat_reports::enabled.is_not_null()),
+            )))
+            .filter(t::state.eq_any(ACTIVE).or(t::updated_at.gt(now - recent)))
+            .filter(
+                case_when(t::state.eq_any(ACTIVE), now.into_sql::<BigInt>())
+                    .otherwise(t::updated_at)
+                    .ge(store_sql::greatest(r::ended_at.assume_not_null(), t::created_at) + after),
+            )
+            .select(t::session_id)
+            .distinct()
+            .load::<String>(&mut *self.conn())?
+            .into_iter()
+            .collect();
+        let later_chat = later.field(r::chat_session_id);
+        opening.extend(
+            later
+                .inner_join(
+                    r::table.on(r::chat_session_id.eq(later_chat).or(r::id.eq_any(
+                        cr::table
+                            .filter(cr::chat_session_id.nullable().eq(later_chat))
+                            .filter(cr::subscribed_at.is_not_null())
+                            .select(cr::run_id),
+                    ))),
+                )
+                .filter(later_chat.is_not_null())
+                .filter(later.field(r::created_at).gt(now - recent))
+                .filter(r::ended_at.is_not_null())
+                .filter(later.field(r::created_at).nullable().gt(r::ended_at))
+                .filter(later.field(r::id).ne(r::id))
+                .filter(not(exists(
+                    chat_reports::table
+                        .filter(chat_reports::chat_session_id.nullable().eq(later_chat))
+                        .filter(chat_reports::enabled.is_not_null()),
+                )))
+                .select(later_chat.assume_not_null())
+                .distinct()
+                .load::<String>(&mut *self.conn())?,
+        );
+        Ok(opening.into_iter().collect())
     }
 
     pub fn due_chat_reports(self) -> Result<Vec<String>> {
@@ -263,19 +324,21 @@ impl ChatsDb<'_> {
                 return Ok(false);
             }
         }
-        let changed = diesel::sql_query(
-            "UPDATE chat_reports
-             SET due_at = NULLIF(due_at, ?2), turn_due_at = NULLIF(turn_due_at, ?3),
-                 error = ?4, error_at = ?5, confirmed_at = COALESCE(?6, confirmed_at)
-             WHERE chat_session_id = ?1",
-        )
-        .bind::<Text, _>(chat)
-        .bind::<Nullable<BigInt>, _>(taken.due_at)
-        .bind::<Nullable<BigInt>, _>(taken.turn_due_at)
-        .bind::<Nullable<Text>, _>(error)
-        .bind::<Nullable<BigInt>, _>(error_at)
-        .bind::<Nullable<BigInt>, _>(confirmed_at)
-        .execute(&mut *self.conn())?;
+        let changed = diesel::update(chat_reports::table.find(chat))
+            .set((
+                chat_reports::due_at.eq(store_sql::nullif_nullable(
+                    chat_reports::due_at,
+                    taken.due_at.into_sql::<Nullable<BigInt>>(),
+                )),
+                chat_reports::turn_due_at.eq(store_sql::nullif_nullable(
+                    chat_reports::turn_due_at,
+                    taken.turn_due_at.into_sql::<Nullable<BigInt>>(),
+                )),
+                chat_reports::error.eq(&error),
+                chat_reports::error_at.eq(error_at),
+                confirmed_at.map(|at| chat_reports::confirmed_at.eq(at)),
+            ))
+            .execute(&mut *self.conn())?;
         if let ReportOutcome::Written(body) = outcome {
             if changed > 0 {
                 diesel::insert_into(chat_report_versions::table)
@@ -321,18 +384,25 @@ impl ChatsDb<'_> {
     }
 
     pub fn chat_report_runs(self, chat: &str, since: i64, limit: usize) -> Result<Vec<StoredRun>> {
-        let rows = diesel::sql_query(
-            "SELECT * FROM runs WHERE (chat_session_id = ?1
-                     OR id IN (SELECT run_id FROM chat_runs
-                               WHERE chat_session_id = ?1 AND subscribed_at IS NOT NULL))
-                 AND (updated_at > ?2 OR status IN ('submitting', 'starting', 'running'))
-             ORDER BY created_at DESC LIMIT ?3",
-        )
-        .bind::<Text, _>(chat)
-        .bind::<BigInt, _>(since)
-        .bind::<BigInt, _>(i64::try_from(limit)?)
-        .load::<StoredRun>(&mut *self.conn())?;
-        Ok(rows)
+        use store::schema::{chat_runs as cr, runs as r};
+        Ok(r::table
+            .filter(
+                r::chat_session_id.eq(chat).or(r::id.eq_any(
+                    cr::table
+                        .filter(cr::chat_session_id.eq(chat))
+                        .filter(cr::subscribed_at.is_not_null())
+                        .select(cr::run_id),
+                )),
+            )
+            .filter(r::updated_at.gt(since).or(r::status.eq_any([
+                "submitting",
+                "starting",
+                "running",
+            ])))
+            .order(r::created_at.desc())
+            .limit(i64::try_from(limit)?)
+            .select(StoredRun::as_select())
+            .load(&mut *self.conn())?)
     }
 
     pub fn chat_report_notices(

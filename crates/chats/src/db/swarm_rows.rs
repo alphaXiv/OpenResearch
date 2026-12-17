@@ -5,7 +5,7 @@ use diesel::sqlite::Sqlite;
 use diesel::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use store::rows::Lossy;
-use store::schema::{swarm_members, swarms};
+use store::schema::{chat_sessions, swarm_members, swarm_questions, swarms};
 use system::error::Result;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, schemars::JsonSchema)]
@@ -85,8 +85,36 @@ pub enum SwarmStatus {
     Completed,
 }
 
-const OPEN_OPERATOR_QUESTIONS: &str = "(SELECT COUNT(*) FROM swarm_questions q \
-     WHERE q.swarm_id = swarms.id AND q.status = 'open' AND q.audience = 'operator')";
+type OpenOperatorCount = diesel::dsl::SingleValue<
+    diesel::dsl::Select<
+        diesel::dsl::Filter<
+            diesel::dsl::Filter<
+                diesel::dsl::Filter<
+                    swarm_questions::table,
+                    diesel::dsl::Eq<swarm_questions::swarm_id, swarms::id>,
+                >,
+                diesel::dsl::Eq<swarm_questions::status, &'static str>,
+            >,
+            diesel::dsl::Eq<swarm_questions::audience, &'static str>,
+        >,
+        diesel::dsl::count_star,
+    >,
+>;
+
+type OpenOperatorQuestions =
+    store_sql::coalesce<BigInt, OpenOperatorCount, diesel::dsl::AsExprOf<i64, BigInt>>;
+
+fn open_operator_questions() -> OpenOperatorQuestions {
+    store_sql::coalesce(
+        swarm_questions::table
+            .filter(swarm_questions::swarm_id.eq(swarms::id))
+            .filter(swarm_questions::status.eq("open"))
+            .filter(swarm_questions::audience.eq("operator"))
+            .select(diesel::dsl::count_star())
+            .single_value(),
+        0_i64.into_sql::<BigInt>(),
+    )
+}
 
 #[derive(
     Debug, Clone, Serialize, Deserialize, PartialEq, Queryable, Selectable, schemars::JsonSchema,
@@ -126,8 +154,8 @@ pub struct StoredSwarm {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_checkin_at: Option<i64>,
     #[serde(default)]
-    #[diesel(select_expression = diesel::dsl::sql::<BigInt>(OPEN_OPERATOR_QUESTIONS))]
-    #[diesel(select_expression_type = diesel::expression::SqlLiteral<BigInt>)]
+    #[diesel(select_expression = open_operator_questions())]
+    #[diesel(select_expression_type = OpenOperatorQuestions)]
     pub open_operator_questions: i64,
 }
 
@@ -138,6 +166,7 @@ pub struct StoredSwarm {
     Deserialize,
     PartialEq,
     Eq,
+    Queryable,
     QueryableByName,
     Insertable,
     schemars::JsonSchema,
@@ -168,16 +197,51 @@ pub struct StoredSwarmMember {
     pub created_at: i64,
 }
 
-pub const SWARM_MEMBER_COLS: &str = "m.id, m.swarm_id, m.session_id, m.name, m.shape, m.tone, \
-    COALESCE(s.harness, m.harness) AS harness, \
-    CASE WHEN s.id IS NULL THEN m.profile_id ELSE s.profile_id END AS profile_id, \
-    COALESCE(s.model, m.model) AS model, \
-    CASE WHEN s.id IS NULL THEN m.reasoning_level ELSE s.reasoning_level END AS reasoning_level, \
-    m.status_line, m.last_read_post_id, m.last_woken_post_id, m.review_count, \
-    m.last_reviewed_at, m.created_at";
-
-pub const SWARM_MEMBER_FROM: &str =
-    "swarm_members m LEFT JOIN chat_sessions s ON s.id = m.session_id";
+#[diesel::dsl::auto_type]
+pub(super) fn swarm_member_rows() -> _ {
+    let joined: diesel::dsl::LeftJoinOn<
+        swarm_members::table,
+        chat_sessions::table,
+        diesel::dsl::Eq<chat_sessions::id, swarm_members::session_id>,
+    > = swarm_members::table
+        .left_join(chat_sessions::table.on(chat_sessions::id.eq(swarm_members::session_id)));
+    let session_id: diesel::helper_types::Nullable<chat_sessions::id> =
+        chat_sessions::id.nullable();
+    let harness: store_sql::coalesce<
+        Text,
+        diesel::helper_types::Nullable<chat_sessions::harness>,
+        swarm_members::harness,
+    > = store_sql::coalesce(chat_sessions::harness.nullable(), swarm_members::harness);
+    let model: store_sql::coalesce<
+        Text,
+        diesel::helper_types::Nullable<chat_sessions::model>,
+        swarm_members::model,
+    > = store_sql::coalesce(chat_sessions::model.nullable(), swarm_members::model);
+    let profile_id: diesel::helper_types::Nullable<chat_sessions::profile_id> =
+        chat_sessions::profile_id.nullable();
+    let reasoning_level: diesel::helper_types::Nullable<chat_sessions::reasoning_level> =
+        chat_sessions::reasoning_level.nullable();
+    joined.select((
+        swarm_members::id,
+        swarm_members::swarm_id,
+        swarm_members::session_id,
+        swarm_members::name,
+        swarm_members::shape,
+        swarm_members::tone,
+        harness,
+        diesel::dsl::case_when(session_id.is_null(), swarm_members::profile_id)
+            .otherwise(profile_id),
+        model,
+        diesel::dsl::case_when(session_id.is_null(), swarm_members::reasoning_level)
+            .otherwise(reasoning_level),
+        swarm_members::status_line,
+        swarm_members::last_read_post_id,
+        swarm_members::last_woken_post_id,
+        swarm_members::review_count,
+        swarm_members::last_reviewed_at,
+        swarm_members::created_at,
+    ))
+}
 
 impl ChatsDb<'_> {
     pub fn get_swarm(self, swarm_id: &str) -> Result<Option<StoredSwarm>> {
@@ -192,11 +256,9 @@ impl ChatsDb<'_> {
         self,
         session_id: &str,
     ) -> Result<Option<StoredSwarmMember>> {
-        Ok(diesel::sql_query(format!(
-            "SELECT {SWARM_MEMBER_COLS} FROM {SWARM_MEMBER_FROM} WHERE m.session_id = ?1"
-        ))
-        .bind::<Text, _>(session_id)
-        .get_result(&mut *self.conn())
-        .optional()?)
+        Ok(swarm_member_rows()
+            .filter(swarm_members::session_id.eq(session_id))
+            .first(&mut *self.conn())
+            .optional()?)
     }
 }

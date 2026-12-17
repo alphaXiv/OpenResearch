@@ -1,7 +1,7 @@
 use super::validate_deleted_runs;
 use super::RunsDb;
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Nullable, Text};
+use diesel::sql_types::BigInt;
 use serde::Serialize;
 use store::LocalExperiment;
 use store::{schema, StoredRun};
@@ -48,55 +48,80 @@ impl RunsDb<'_> {
         self,
         session_id: &str,
     ) -> Result<Vec<SessionExperiment>> {
-        #[derive(QueryableByName)]
-        struct Related {
-            #[diesel(embed)]
-            experiment: LocalExperiment,
-            #[diesel(sql_type = Text)]
-            project_name: String,
-            #[diesel(sql_type = Nullable<Text>)]
-            current_run_id: Option<String>,
+        use schema::{chat_runs, local_experiments, local_projects, runs};
+        const ACTIVE: [&str; 3] = ["submitting", "starting", "running"];
+        let mut conn = self.conn();
+        let mut related = local_experiments::table
+            .filter(local_experiments::chat_session_id.eq(session_id))
+            .select(local_experiments::id)
+            .load::<String>(&mut *conn)?;
+        related.extend(
+            runs::table
+                .filter(runs::chat_session_id.eq(session_id))
+                .select(runs::experiment_id)
+                .load::<String>(&mut *conn)?,
+        );
+        related.extend(
+            chat_runs::table
+                .inner_join(runs::table.on(runs::id.eq(chat_runs::run_id)))
+                .filter(chat_runs::chat_session_id.eq(session_id))
+                .filter(
+                    chat_runs::subscribed_at
+                        .is_not_null()
+                        .or(chat_runs::woken_at.is_not_null()),
+                )
+                .select(runs::experiment_id)
+                .load::<String>(&mut *conn)?,
+        );
+        related.sort();
+        related.dedup();
+        let mut headlines = std::collections::HashMap::<String, (bool, i64, String, i64)>::new();
+        for (experiment_id, id, status, created_at, ended_at) in runs::table
+            .filter(runs::experiment_id.eq_any(&related))
+            .select((
+                runs::experiment_id,
+                runs::id,
+                runs::status,
+                runs::created_at,
+                runs::ended_at,
+            ))
+            .load::<(String, String, String, i64, Option<i64>)>(&mut *conn)?
+        {
+            let active = ACTIVE.contains(&status.as_str());
+            let candidate = (active, created_at, id, ended_at.unwrap_or(created_at));
+            match headlines.get(&experiment_id) {
+                Some(best) if (best.0, best.1, &best.2) >= (active, created_at, &candidate.2) => {}
+                _ => {
+                    headlines.insert(experiment_id, candidate);
+                }
+            }
         }
-        let related = diesel::sql_query(
-            "WITH related AS (
-                 SELECT id AS related_id FROM local_experiments WHERE chat_session_id = ?1
-                 UNION SELECT experiment_id FROM runs WHERE chat_session_id = ?1
-                 UNION SELECT runs.experiment_id FROM chat_runs c
-                       JOIN runs ON runs.id = c.run_id WHERE c.chat_session_id = ?1
-                       AND (c.subscribed_at IS NOT NULL OR c.woken_at IS NOT NULL)
-             ), headline AS (
-                 SELECT experiment_id AS current_experiment_id, id AS current_run_id, status AS current_status,
-                        created_at AS current_created_at, ended_at AS current_ended_at,
-                        ROW_NUMBER() OVER (
-                            PARTITION BY experiment_id
-                            ORDER BY status IN ('submitting', 'starting', 'running') DESC, created_at DESC, id DESC
-                        ) AS current_rank
-                 FROM runs WHERE experiment_id IN (SELECT related_id FROM related)
-             )
-             SELECT e.*, 'idle' AS agent_status, project_name, current_run_id
-             FROM local_experiments e
-             JOIN related ON related_id = e.id
-             JOIN (SELECT id AS owner_id, name AS project_name FROM local_projects)
-                  ON owner_id = e.project_id
-             LEFT JOIN headline ON current_experiment_id = e.id AND current_rank = 1
-             ORDER BY COALESCE(current_status IN ('submitting', 'starting', 'running'), 0) DESC,
-                      e.archived ASC,
-                      COALESCE(current_ended_at, current_created_at, e.created_at) DESC,
-                      e.id ASC",
-        )
-        .bind::<Text, _>(session_id)
-        .load::<Related>(&mut *self.conn())?;
-        related
+        let mut found = local_experiments::table
+            .inner_join(local_projects::table)
+            .filter(local_experiments::id.eq_any(&related))
+            .select((LocalExperiment::as_select(), local_projects::name))
+            .load::<(LocalExperiment, String)>(&mut *conn)?;
+        drop(conn);
+        let order = |experiment: &LocalExperiment| {
+            let headline = headlines.get(&experiment.id);
+            (
+                std::cmp::Reverse(headline.is_some_and(|run| run.0)),
+                experiment.archived,
+                std::cmp::Reverse(headline.map_or(experiment.created_at, |run| run.3)),
+            )
+        };
+        found.sort_by(|(a, _), (b, _)| order(a).cmp(&order(b)).then_with(|| a.id.cmp(&b.id)));
+        found
             .into_iter()
-            .map(|row| {
-                let current_run = row
-                    .current_run_id
-                    .map(|id| self.get_run(&id))
+            .map(|(experiment, project_name)| {
+                let current_run = headlines
+                    .get(&experiment.id)
+                    .map(|run| self.get_run(&run.2))
                     .transpose()?
                     .flatten();
                 Ok(SessionExperiment {
-                    experiment: row.experiment,
-                    project_name: row.project_name,
+                    experiment,
+                    project_name,
                     current_run,
                 })
             })
@@ -197,7 +222,7 @@ impl RunsDb<'_> {
         before_rows()?;
         self.cleanup_deleted_run_artifacts(&runs, "experiment")?;
         let tx = self.begin_immediate()?;
-        self.queue_remote_cleanups("experiment_id", id, true)?;
+        self.queue_remote_cleanups(super::RunsOf::Experiment(id), true)?;
         diesel::delete(schema::runs::table.filter(schema::runs::experiment_id.eq(id)))
             .execute(&mut *self.conn())?;
         diesel::delete(schema::local_experiments::table.find(id)).execute(&mut *self.conn())?;
@@ -258,6 +283,15 @@ impl RunsDb<'_> {
     }
 }
 
-fn bumped_updated_at() -> diesel::expression::SqlLiteral<BigInt> {
-    diesel::dsl::sql(&format!("MAX(updated_at + 1, {})", now_ms()))
+type BumpedUpdatedAt = store_sql::greatest<
+    BigInt,
+    diesel::helper_types::Add<schema::local_experiments::updated_at, i64>,
+    diesel::dsl::AsExprOf<i64, BigInt>,
+>;
+
+fn bumped_updated_at() -> BumpedUpdatedAt {
+    store_sql::greatest(
+        schema::local_experiments::updated_at + 1_i64,
+        now_ms().into_sql::<BigInt>(),
+    )
 }

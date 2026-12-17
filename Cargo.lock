@@ -21,6 +21,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "store",
+ "store-sql",
  "system",
  "tokio",
  "tokio-util",
@@ -781,6 +782,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "store",
+ "store-sql",
  "system",
  "tokio",
  "turns",
@@ -3225,6 +3227,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "store",
+ "store-sql",
  "system",
  "tao",
  "tokio",
@@ -3694,6 +3697,7 @@ dependencies = [
  "sha1",
  "sha2",
  "store",
+ "store-sql",
  "system",
  "tokio",
  "tokio-tungstenite",
@@ -4067,6 +4071,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "store",
+ "store-sql",
  "system",
  "tokio",
  "unicode-segmentation",
@@ -4637,6 +4642,16 @@ dependencies = [
  "schemars 1.2.2",
  "serde",
  "serde_json",
+ "store-sql",
+ "system",
+]
+
+[[package]]
+name = "store-sql"
+version = "0.2.32"
+dependencies = [
+ "diesel",
+ "regex",
  "system",
 ]
 
@@ -5249,6 +5264,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "store",
+ "store-sql",
  "system",
  "tokio",
  "uuid",

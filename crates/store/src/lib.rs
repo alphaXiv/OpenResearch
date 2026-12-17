@@ -15,7 +15,7 @@ mod telemetry;
 mod turns;
 mod ui_state;
 pub use artifacts::log_path;
-pub use chats::{ChatProjectMove, Delegation, StoredChatSession, TOP_LEVEL_CHATS};
+pub use chats::{top_level_chat, ChatProjectMove, Delegation, StoredChatSession};
 pub use env::ProjectEnvVar;
 pub use hosts::{SshHostTest, SOURCE_IDLE_MINUTES};
 pub use model::{scratch_root, LocalExperiment, LocalProject, UNNAMED_SCRATCH};
