@@ -31,6 +31,31 @@ test('a reply streams in as the agent writes it and is still there after a reloa
   })
 })
 
+test('a wide Mermaid reply can be zoomed and switched back to source', async ({ page, project, agent }) => {
+  const source = [
+    'flowchart LR',
+    '  A[Raw documents] --> B[Remove duplicates] --> C[Split into chunks] --> D[Tokenize corpus]',
+    '  D --> E[Generate embeddings] --> F[Train reranker] --> G[Evaluate on held-out queries] --> H[Publish metrics]',
+    '  click A "https://example.com/" "View documents"',
+  ].join('\n')
+  agent.script('Diagram the pipeline.', [{ say: '```mermaid\n' + source + '\n```' }, { hold: 'diagram' }])
+  await project.open(page)
+  await send(page, 'Diagram the pipeline.')
+
+  const reply = page.getByRole('feed')
+  await agent.reached('diagram')
+  await expect(reply.getByRole('code')).toHaveText(source)
+  agent.release('diagram')
+
+  await reply.getByRole('button', { name: 'Zoom in' }).click()
+  await expect(reply.getByRole('button', { name: 'Zoom out' })).toBeEnabled()
+  await expect(reply.getByRole('group', { name: 'Diagram' }).getByRole('link')).toHaveCount(0)
+  await reply.getByRole('button', { name: 'Show source' }).click()
+  await expect(reply.getByRole('code')).toHaveText(source)
+  await reply.getByRole('button', { name: 'Show diagram' }).click()
+  await expect(reply.getByRole('button', { name: 'Zoom in' })).toBeVisible()
+})
+
 test('a message sent during a turn waits in the queue and runs when the turn ends', async ({ page, project, agent }) => {
   agent.script('Write the data loader.', [{ say: 'Writing the loader. ' }, { hold: 'busy' }, { say: 'The loader is done.' }])
   agent.script('Then add a validation split.', [{ say: 'Added a 10% validation split.' }])
