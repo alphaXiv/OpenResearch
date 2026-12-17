@@ -33,10 +33,12 @@ async function script(text: string): Promise<Step[]> {
   return (await response.json()) as Step[]
 }
 
-async function run(sessionId: string, step: Extract<Step, { run: string }>) {
+async function run(sessionId: string, step: Extract<Step, { run: string } | { shell: string }>) {
   const toolCallId = `run-${nextReverse}`
-  update(sessionId, { sessionUpdate: 'tool_call', toolCallId, title: step.run, kind: 'execute', status: 'in_progress' })
-  const created = await ask('terminal/create', { sessionId, command: '/bin/sh', args: ['-c', step.run] })
+  const title = 'run' in step ? step.run : step.shell
+  update(sessionId, { sessionUpdate: 'tool_call', toolCallId, title, kind: 'execute', status: 'in_progress' })
+  const command = 'run' in step ? { command: '/bin/sh', args: ['-c', step.run] } : { command: step.shell }
+  const created = await ask('terminal/create', { sessionId, ...command })
   const terminalId = created.result.terminalId
   update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId, content: [{ type: 'terminal', terminalId }] })
   const exit = await ask('terminal/wait_for_exit', { sessionId, terminalId })
@@ -69,7 +71,7 @@ async function prompt(request: Message) {
       else if ('hold' in step) {
         turn.onCancel = step.onCancel
         await fetch(`${control}/hold/${encodeURIComponent(step.hold)}`, { method: 'POST', signal: abort.signal })
-      } else if ('run' in step) await run(sessionId, step)
+      } else if ('run' in step || 'shell' in step) await run(sessionId, step)
       else if ('permissionAfterReply' in step) {
         send({ id: request.id, result: { stopReason: 'end_turn' } })
         await ask('session/request_permission', {
@@ -111,6 +113,8 @@ async function steer(request: Message, sessionId: string, text: string) {
 }
 
 async function start(request: Message) {
+  const errorCode = Number(process.argv.find(arg => arg.startsWith('--session-error='))?.split('=')[1])
+  if (errorCode) return send({ id: request.id, error: { code: errorCode, message: 'Cannot open session' } })
   const sessionId = `e2e-${crypto.randomUUID()}`
   if (!request.params?.mcpServers?.length) oneShots.add(sessionId)
   else if (control) {

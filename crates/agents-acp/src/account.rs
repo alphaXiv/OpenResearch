@@ -87,7 +87,10 @@ pub(super) async fn detect(
                 .and_then(|bin| managed_version(std::path::Path::new(bin), copies))
                 .map(|version| version.to_string())
                 .or_else(|| connection.agent_info["version"].as_str().map(str::to_owned));
-            detect_auth(launch, &mut info, copies).await;
+            let kiro = info.logo.as_deref() == Some("kiro-cli");
+            if !kiro {
+                detect_auth(launch, &mut info, copies).await;
+            }
             match discover_models(launch, copies).await {
                 Ok(configuration) => {
                     info.configured_model = current_model(&configuration).map(str::to_owned);
@@ -99,6 +102,11 @@ pub(super) async fn detect(
                 Err(error) if is_acp_auth_required(&error) => {
                     info.agent_ready = false;
                     info.auth_state = HarnessAuthState::NeedsLogin;
+                    info.agent_note = Some(error.to_string());
+                }
+                Err(error) if kiro => {
+                    info.agent_ready = false;
+                    info.auth_check_failed = true;
                     info.agent_note = Some(error.to_string());
                 }
                 Err(error) => {
