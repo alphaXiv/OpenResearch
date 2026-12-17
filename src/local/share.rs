@@ -7,7 +7,6 @@ use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 
 use chats::db::ChatsDb;
-use projects::db::ProjectsDb;
 use runs::db::RunsDb;
 use store::{log_path, Store, StoredChatSession, StoredRun};
 use store::{LocalExperiment, LocalProject};
@@ -602,13 +601,11 @@ fn import_into(
     });
     let registered = || {
         let target = system::paths::canonicalize(target).ok();
-        ProjectsDb(store)
-            .list_local_projects()
-            .is_ok_and(|projects| {
-                projects
-                    .iter()
-                    .any(|project| system::paths::canonicalize(&project.repo_path).ok() == target)
-            })
+        projects::list(store).is_ok_and(|projects| {
+            projects
+                .iter()
+                .any(|project| system::paths::canonicalize(&project.repo_path).ok() == target)
+        })
     };
     if imported.is_err() && target.exists() && !registered() {
         let _ = std::fs::remove_dir_all(target);

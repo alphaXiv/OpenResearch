@@ -9,7 +9,7 @@ pub(crate) const RUN_ENV: RunEnv = RunEnv {
 
 fn saved_run_env(run: &store::StoredRun) -> Result<std::collections::HashMap<String, String>> {
     store::Store::open()
-        .and_then(|store| projects::saved_project_env(&store, &run.project_id))
+        .and_then(|store| projects::env::saved(&store, &run.project_id))
         .with_context(|| {
             format!(
                 "Couldn't read project {}'s environment for run {}.",

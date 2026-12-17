@@ -9,7 +9,6 @@ pub mod storage;
 pub mod trackio;
 
 use chats::db::ChatsDb;
-use projects::db::ProjectsDb;
 use store::Store;
 use system::error::Result;
 use system::now_ms;
@@ -42,14 +41,7 @@ pub fn disabled_lit_sources(
     {
         return Ok(own);
     }
-    let project = match project_id {
-        Some(id) => ProjectsDb(store).project_settings(id)?.disabled_lit_sources,
-        None => None,
-    };
-    match project {
-        Some(project) => Ok(project),
-        None => Ok(system::settings::read()?.disabled_lit_sources),
-    }
+    projects::disabled_lit_sources(store, project_id)
 }
 
 pub async fn disabled_lit_sources_here() -> Result<Vec<String>> {

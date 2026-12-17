@@ -20,7 +20,6 @@ use system::now_ms;
 use crate::db::ChatsDb;
 use crate::swarm::SwarmCoordinatorHandle;
 use crate::Chats;
-use projects::db::ProjectsDb;
 use runs::db::RunsDb;
 use turns::db::TurnsDb;
 
@@ -1158,7 +1157,7 @@ impl Command for CreateChatSession {
         }
         if req.harness.is_none() {
             let mut preferences = store.ui_state()?;
-            let project = ProjectsDb(&store).project_settings(&req.project_id)?;
+            let project = projects::settings(&store, &req.project_id)?;
             let pinned = project.agent;
             let from_project = pinned.is_some();
             if pinned.is_some() {

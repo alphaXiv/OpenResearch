@@ -12,7 +12,6 @@ use turns::db::StoredChatMessage;
 use agents::transcript::{WirePart, WireToolState};
 use store::{LocalExperiment, LocalProject};
 
-use projects::db::ProjectsDb;
 use projects::demo::{
     BRANCH, FIGURE_SESSION_ID, LITERATURE_SESSION_ID, OWNER, PROJECT_SLUG, REPO, SESSION_ID,
 };
@@ -355,8 +354,7 @@ fn seed_at(
         });
     }
     if repo.exists() {
-        if let Some(project) = ProjectsDb(store)
-            .list_local_projects()?
+        if let Some(project) = projects::list(store)?
             .into_iter()
             .find(|project| same_path(&project.repo_path, repo))
         {
@@ -812,18 +810,12 @@ fn demo_project_slug(store: &Store) -> Result<String> {
     if let Some(project) = store.get_local_project(PROJECT_ID)? {
         return Ok(project.slug);
     }
-    if ProjectsDb(store)
-        .get_local_project_by_slug(PROJECT_SLUG)?
-        .is_none()
-    {
+    if projects::by_slug(store, PROJECT_SLUG)?.is_none() {
         return Ok(PROJECT_SLUG.into());
     }
     let mut candidate = FALLBACK_PROJECT_SLUG.to_string();
     let mut suffix = 2;
-    while ProjectsDb(store)
-        .get_local_project_by_slug(&candidate)?
-        .is_some()
-    {
+    while projects::by_slug(store, &candidate)?.is_some() {
         candidate = format!("{FALLBACK_PROJECT_SLUG}_{suffix}");
         suffix += 1;
     }

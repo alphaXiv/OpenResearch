@@ -1,5 +1,4 @@
 use super::*;
-use projects::db::ProjectsDb;
 use runs::db::RunsDb;
 
 #[derive(Default, Deserialize, schemars::JsonSchema)]
@@ -97,7 +96,7 @@ pub(super) async fn delete_project_inner(
             in_flight.len()
         )));
     }
-    let projects = ProjectsDb(&store).list_local_projects()?;
+    let projects = projects::list(&store)?;
     let artifacts = projects::artifacts::plan_cleanup(&project, query.delete_artifacts, &projects)?;
     let terminals = state.terminals.clone();
     let closing = id.clone();

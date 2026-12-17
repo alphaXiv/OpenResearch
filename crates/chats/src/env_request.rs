@@ -6,7 +6,6 @@ use serde_json::{json, Value};
 use crate::Chats;
 use agents::contract::PermissionDecision;
 use agents::transcript::{EnvRequestVar, EnvScope, PromptAnswer, WirePrompt};
-use projects::db::ProjectsDb;
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, bail, Context, Result};
 
@@ -112,12 +111,9 @@ fn save(session: &StoredChatSession, prompt: &WirePrompt, req: &PromptAnswer) ->
         };
         let value = answer.value.trim();
         let project = (answer.scope == EnvScope::Project).then_some(session.project_id.as_str());
-        match project {
-            Some(project) => ProjectsDb(&store).set_project_env(project, &var.name, value)?,
-            None => system::shell_env::write_synced_env_var(&var.name, value)?,
-        }
+        projects::env::save(&store, project, &var.name, value)?;
         if let Some(description) = &var.description {
-            ProjectsDb(&store).describe_env(project, &var.name, description, true)?;
+            projects::env::describe(&store, project, &var.name, description, true)?;
         }
 
         let shown = if var.secret {

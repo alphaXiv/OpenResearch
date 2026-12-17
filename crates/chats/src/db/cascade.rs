@@ -15,7 +15,7 @@ impl ChatsDb<'_> {
         messages: &[StoredChatMessage],
     ) -> Result<bool> {
         let tx = self.begin_immediate()?;
-        if !projects::db::ProjectsDb(self.0).create_local_project_if_absent(project)? {
+        if !projects::create_if_absent(self.0, project)? {
             tx.commit()?;
             return Ok(false);
         }
@@ -75,7 +75,7 @@ impl ChatsDb<'_> {
         .returning(schema::chat_sessions::id)
         .get_results(&mut *self.conn())?;
         runs::db::RunsDb(self.0).delete_project_runs(id)?;
-        projects::db::ProjectsDb(self.0).delete_local_project(id)?;
+        projects::delete_row(self.0, id)?;
         tx.commit()?;
         leases.at(self.data_dir()).drop_chat_turn_leases(&chats)?;
         self.remove_unreferenced_chat_attachments(leases, attachments);

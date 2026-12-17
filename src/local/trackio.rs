@@ -25,7 +25,7 @@ pub fn project_for(
         .iter()
         .find(|var| var.key == "HF_TOKEN")
         .map(|var| var.value.clone());
-    let mut saved = projects::merge_saved_env(variables);
+    let mut saved = projects::env::merge(variables);
     Ok(ProjectTracker {
         name: saved.remove(PROJECT).unwrap_or(project.slug),
         target: target(&saved),
@@ -868,7 +868,7 @@ pub(crate) fn launch_warnings(
     {
         return Ok(Vec::new());
     }
-    let saved = projects::saved_project_env(store, project_id)
+    let saved = projects::env::saved(store, project_id)
         .with_context(|| format!("Couldn't read project {project_id}'s Trackio settings."))?;
     Ok(match target(&saved) {
         Target::Server(url) if is_local_only(&url) => vec![format!(

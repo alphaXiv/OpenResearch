@@ -26,7 +26,6 @@ use crate::runtime::Runtime;
 use crate::submit::ExpRunArgs;
 use crate::Engine;
 use compute::backend::{ByteRange, FileIdent, LogPage};
-use projects::db::ProjectsDb;
 
 type Launched = Result<(String, String, Vec<String>)>;
 type Launch = dyn Fn(LocalExperiment, ExpRunArgs) -> BoxFuture<'static, Launched> + Send + Sync;
@@ -720,8 +719,7 @@ impl Command for ListInstances {
 
     async fn handle(cx: Cx, (): (), (): ()) -> Answer<InstanceList> {
         let store = Store::open()?;
-        let names: HashMap<String, String> = ProjectsDb(&store)
-            .list_local_projects()?
+        let names: HashMap<String, String> = projects::list(&store)?
             .into_iter()
             .map(|p| (p.id, p.name))
             .collect();
