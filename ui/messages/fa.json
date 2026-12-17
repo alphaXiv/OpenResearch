@@ -1626,6 +1626,8 @@
   "remote_repair_copied": "کپی شد",
   "remote_repair_terminal": "ترمینال تعمیر",
   "remote_reconnect": "اتصال دوباره",
+  "remote_debug_with_agent": "اشکال‌زدایی با عامل",
+  "remote_debug_prompt": "OpenResearch روی این رایانه نمی‌تواند به ماشین راه دور `{host}` وصل شود. آخرین تلاش با این خطا ناموفق بود:\n\n{error}\n\nعلت را پیدا کن و ماشین را برای اتصال دوباره آماده کن. آن را از این رایانه با SSH بررسی کن. پیش از تغییر هر چیزی روی ماشین، بگو چه یافتی و چه چیزی را می‌خواهی تغییر دهی. وقتی درست شد، بگو «اتصال دوباره» را بزنم.",
   "remote_check_again": "بررسی دوباره",
   "remote_not_installed_description": "OpenResearch برای {user} روی {host} نصب نیست. اکنون نصب شود؟",
   "remote_install_location": "OpenResearch از این مسیرها برای کاربر SSH راه‌دور شما استفاده می‌کند و به sudo نیاز ندارد.",

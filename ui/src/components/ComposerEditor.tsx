@@ -436,7 +436,7 @@ function maxHeight(dom: HTMLElement): number {
   const pane = dom.closest<HTMLElement>(".chat-pane");
   const composer = dom.closest<HTMLElement>(".composer");
   const chrome = composer ? composer.offsetHeight - dom.offsetHeight : 0;
-  return Math.max(MIN_HEIGHT, ((pane?.clientHeight ?? window.innerHeight) - chrome) * 0.8);
+  return Math.max(MIN_HEIGHT, Math.round(((pane?.clientHeight ?? window.innerHeight) - chrome) * 0.8));
 }
 
 export interface ComposerEditorHandle {

@@ -1632,6 +1632,8 @@
   "remote_repair_copied": "コピー済み",
   "remote_repair_terminal": "修復用ターミナル",
   "remote_reconnect": "再接続",
+  "remote_debug_with_agent": "エージェントでデバッグ",
+  "remote_debug_prompt": "このコンピューターの OpenResearch がリモートマシン `{host}` に接続できません。直前の試行は次のエラーで失敗しました:\n\n{error}\n\n原因を調べて、マシンが再び接続できる状態にしてください。このコンピューターから SSH で調査してください。マシン上で何かを変更する前に、わかったことと変更する予定の内容を教えてください。直ったら「再接続」を押すよう伝えてください。",
   "remote_check_again": "再確認",
   "remote_not_installed_description": "{host} のユーザー {user} に OpenResearch がインストールされていません。今すぐインストールしますか？",
   "remote_install_location": "OpenResearch はリモートの SSH ユーザー用にこれらの場所を使用し、sudo は不要です。",
