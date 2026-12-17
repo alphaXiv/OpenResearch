@@ -1,9 +1,7 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ffi::OsString;
-use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -365,8 +363,6 @@ pub async fn next_steer(steering: &mut Option<Steering>) -> SteerMessage {
     }
 }
 
-pub type FlushDue = Pin<Box<dyn Future<Output = ()> + Send>>;
-
 pub trait HeldReply: Send + Sync {
     fn claim(&self) -> bool;
 }
@@ -504,68 +500,6 @@ pub async fn commit_due(due: Option<std::time::Instant>) {
     }
 }
 
-pub trait TurnSink: TurnHost {
-    fn message_id(&self) -> &str;
-    fn started_at(&self) -> i64;
-    fn upsert(&mut self, part: WirePart);
-    fn append(&mut self, part_id: &str, delta: &str);
-    fn push_error(&mut self, message: String);
-    fn save(&mut self) -> Result<()>;
-
-    fn checkpoint(&mut self, keeper: &KeptHandle, offset: u64, state: &Value) -> Result<()>;
-    fn maybe_checkpoint(&mut self, keeper: &KeptHandle, offset: u64, state: &Value);
-    fn flush_due(&self) -> FlushDue;
-
-    fn current_context_usage(&self) -> Option<ContextUsage>;
-    fn forget_native_session(&mut self) -> Result<()>;
-    fn persist_native_session(&mut self, id: &str) -> Result<()>;
-    fn usage_attempt(&self) -> i64;
-    fn begin_usage_attempt(&mut self, prefix: &str) -> Result<()>;
-    fn usage_resets(&mut self) -> &mut UsageResets;
-    fn plan_reset_applied(&mut self) -> Result<()>;
-
-    fn delivery(&self) -> DeliveryState;
-    fn mark_delivery(&mut self, delivery: DeliveryState);
-    fn persist_delivery(&mut self, delivery: DeliveryState) -> Result<()>;
-    fn fail(&mut self, kind: &str, message: String);
-    fn fail_setup(&mut self, kind: &'static str, error: &Error);
-    fn clear_failure(&mut self);
-    fn recovery_context(&self, agent: &str) -> Result<Option<String>>;
-
-    fn retry(&mut self) -> &mut dyn Retry;
-    fn steers(&mut self) -> &mut dyn Steers;
-}
-
-pub trait Retry {
-    fn schedule(&mut self, explicit: Option<Duration>) -> Option<(u32, Duration)>;
-    fn remaining(&self) -> Option<Duration>;
-    fn pause_budget(&mut self, paused: Duration);
-    fn show(
-        &mut self,
-        owner: &str,
-        reason: &str,
-        attempt: i64,
-        max_attempts: Option<i64>,
-        next_retry_at: Option<i64>,
-    );
-    fn clear(&mut self);
-    fn native_exhausted(&mut self);
-}
-
-pub trait Steers {
-    fn take(&mut self) -> Option<Steering>;
-    fn pending(&self, steer_id: &str) -> bool;
-    fn first_pending(&self, sent: &dyn Fn(&SteerMessage) -> bool) -> Option<SteerMessage>;
-    fn record(&mut self, steer: &SteerMessage);
-    fn record_at(&mut self, steer: &SteerMessage, index: usize);
-    fn hold(&mut self, steers: Vec<SteerMessage>) -> Result<Vec<SteerMessage>>;
-    fn release(&mut self, steer_id: &str);
-    fn release_all(&mut self);
-    fn release_except(&mut self, keep: &HashSet<String>);
-    fn forget(&mut self, steer_id: &str);
-    fn block_stop(&mut self, steer_id: &str, reason: &str) -> bool;
-}
-
 pub enum SessionNote<'a> {
     Closed,
     BackgroundChanged,
@@ -646,7 +580,7 @@ pub(crate) trait HostEvents: Send + Sync {
 #[async_trait]
 pub trait Driver: Send + Sync {
     fn spec(&self) -> &AgentSpec;
-    async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult;
+    async fn run_turn(&self, input: TurnInput, turn: &mut dyn TurnHost) -> TurnResult;
     async fn answer(
         &self,
         session: &SessionRef,

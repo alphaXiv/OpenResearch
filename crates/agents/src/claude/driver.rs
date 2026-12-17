@@ -24,7 +24,7 @@ use super::spec::{
 };
 use crate::contract::HarnessAuthState;
 use crate::contract::{
-    next_steer, CompactInput, DeliveryState, SessionEvents, TurnInput, TurnSink,
+    next_steer, CompactInput, DeliveryState, SessionEvents, TurnHost, TurnInput,
 };
 use crate::contract::{CompactOutcome, TurnResult};
 use crate::native_store::NativeStore;
@@ -449,7 +449,7 @@ fn abandon_fork(ctx: &mut Turn<'_>, spec: &SpawnSpec, log: &Path) -> system::err
     }
 }
 
-pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
+pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnHost) -> TurnResult {
     let mut ctx = Turn::begin(&SPEC, input, sink, ());
     let result = run_turn(&mut ctx).await;
     ctx.finish(result)

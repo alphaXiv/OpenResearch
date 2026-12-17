@@ -10,7 +10,7 @@ const TIERS = {
 const ORDER = ['contract', 'shared', 'harness', 'registry', 'lib']
 const CROSS_HARNESS = [['antigravity', 'acp']]
 const ROLES = ['spec', 'process', 'account', 'driver', 'mod']
-const TURN_ITEMS = ['Turn', 'TurnInput', 'TurnSink']
+const TURN_ITEMS = ['Turn', 'TurnInput', 'TurnHost']
 const INCLUDES = ['include', 'include_str', 'include_bytes']
 const DEFINERS = ['fn', 'struct', 'enum', 'union', 'trait', 'type', 'const', 'static', 'macro_rules']
 

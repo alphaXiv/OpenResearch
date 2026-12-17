@@ -27,8 +27,8 @@ use super::process::{event_turn_id, record_unowned};
 use super::spec::SESSION_SKILLS_DIR;
 use crate::contract::TurnResult;
 use crate::contract::{
-    next_steer, DeliveryState, InterruptOutcome, OrxTools, Reconcile, SessionEvents, TurnInput,
-    TurnSink,
+    next_steer, DeliveryState, InterruptOutcome, OrxTools, Reconcile, SessionEvents, TurnHost,
+    TurnInput,
 };
 use crate::native_store::{self, NativeStore};
 use crate::options::{PermissionMode, REASONING_DEFAULT_ID};
@@ -1172,7 +1172,7 @@ async fn resume_for_compaction(
     Ok(())
 }
 
-pub(super) async fn run_turn(input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
+pub(super) async fn run_turn(input: TurnInput, sink: &mut dyn TurnHost) -> TurnResult {
     let mut ctx = Turn::begin(&super::spec::SPEC, input, sink, ());
     if ctx.resume.is_none() && !app_server_supported().await {
         ctx.sink.report(Report::Delivery(DeliveryState::NotSent));

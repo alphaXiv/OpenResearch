@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use crate::contract::HarnessInfo;
 use crate::contract::{
     Account, AgentSpec, CompactInput, DetectInput, Driver, EndReason, InterruptOutcome,
-    SessionEvents, SessionRef, SkillPaths, TurnInput, TurnSink,
+    SessionEvents, SessionRef, SkillPaths, TurnHost, TurnInput,
 };
 use crate::contract::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::transcript::{PromptAnswer, WirePrompt};
@@ -87,7 +87,7 @@ impl Driver for Codex {
         &SPEC
     }
 
-    async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
+    async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnHost) -> TurnResult {
         run_turn(input, sink).await
     }
 

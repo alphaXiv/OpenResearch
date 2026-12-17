@@ -15,7 +15,7 @@ use crate::acp::process::host::{host, Client, Event};
 use crate::acp::spec::{Definition, SESSION_SKILLS_DIR};
 use crate::contract::{Adoption, CompactOutcome, ResumeAction, TurnResult};
 use crate::contract::{
-    CompactInput, SessionEvents, SessionRef, TokenCounts, TurnInput, TurnSink, UsageSample,
+    CompactInput, SessionEvents, SessionRef, TokenCounts, TurnHost, TurnInput, UsageSample,
 };
 use crate::options::{PermissionMode, REASONING_DEFAULT_ID};
 use crate::transcript::{PromptAnswer, WirePart, WirePrompt, WireQuestionOption};
@@ -140,7 +140,7 @@ async fn prepare(
     Ok((definition, repo))
 }
 
-pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
+pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnHost) -> TurnResult {
     let session_id = input.session_id.clone();
     let mut ctx = Turn::begin(&super::spec::SPEC, input, sink, FLAVOR);
     let mut prompted = false;

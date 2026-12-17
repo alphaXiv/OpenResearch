@@ -10,7 +10,7 @@ use tokio::io::AsyncWriteExt;
 
 use super::process::cursor_cli_error;
 use super::spec::{find_cursor, SESSION_SKILLS_DIR};
-use crate::contract::{commit_due, DeliveryState, Record, Report, TurnInput, TurnSink, Write};
+use crate::contract::{commit_due, DeliveryState, Record, Report, TurnHost, TurnInput, Write};
 use crate::contract::{ResumeAction, TurnResult};
 use crate::native_store::NativeStore;
 use crate::options::PermissionMode;
@@ -53,7 +53,7 @@ fn first_turn_prompt(text: &str) -> String {
     )
 }
 
-pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
+pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnHost) -> TurnResult {
     let mut ctx = Turn {
         spec: &super::spec::SPEC,
         input,

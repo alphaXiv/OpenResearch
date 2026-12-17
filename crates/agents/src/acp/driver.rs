@@ -20,7 +20,7 @@ use crate::contract::AgentSpec;
 use crate::contract::TurnResult;
 use crate::contract::{
     next_steer, DeliveryState, NativeConfiguration, NativeUsage, OrxTools, SessionEvents,
-    SessionRef, TurnInput, TurnSink,
+    SessionRef, TurnHost, TurnInput,
 };
 use crate::transcript::SteerMessage;
 use crate::transcript::WirePart;
@@ -127,7 +127,7 @@ pub fn orx_mcp_servers(tools: &OrxTools) -> system::error::Result<Vec<McpServer>
 
 pub(super) async fn run(
     input: TurnInput,
-    sink: &mut dyn TurnSink,
+    sink: &mut dyn TurnHost,
     spec: &AgentSpec,
     definition: &Definition,
     copies: Copies,

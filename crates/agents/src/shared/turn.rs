@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use std::future::Future;
 
-use crate::contract::{AgentSpec, TurnFailure, TurnInput, TurnOutcome, TurnResult, TurnSink};
+use crate::contract::{AgentSpec, TurnFailure, TurnHost, TurnInput, TurnOutcome, TurnResult};
 use crate::transcript::SteerMessage;
 use keep::KeptHandle;
 use system::error::{anyhow, Result};
@@ -14,7 +14,7 @@ use system::error::{anyhow, Result};
 pub struct Turn<'a, H = ()> {
     pub spec: &'a AgentSpec,
     pub input: TurnInput,
-    pub sink: &'a mut dyn TurnSink,
+    pub sink: &'a mut dyn TurnHost,
     pub harness: H,
 }
 
@@ -36,7 +36,7 @@ impl<'a, H> Turn<'a, H> {
     pub(crate) fn begin(
         spec: &'a AgentSpec,
         input: TurnInput,
-        sink: &'a mut dyn TurnSink,
+        sink: &'a mut dyn TurnHost,
         harness: H,
     ) -> Self {
         Self {

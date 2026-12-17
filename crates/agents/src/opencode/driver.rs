@@ -17,7 +17,7 @@ mod usage;
 
 use crate::contract::{
     next_steer, CompactInput, DeliveryState, InterruptOutcome, PromptAnswers, Resume,
-    SessionEvents, TurnInput, TurnSink,
+    SessionEvents, TurnHost, TurnInput,
 };
 use crate::contract::{CompactOutcome, TurnResult};
 use crate::native_store::NativeStore;
@@ -651,7 +651,7 @@ impl Turn<'_> {
     }
 }
 
-pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
+pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnHost) -> TurnResult {
     let mut ctx = Turn::begin(&super::spec::SPEC, input, sink, ());
     let result = run_turn(&mut ctx).await;
     ctx.finish(result)

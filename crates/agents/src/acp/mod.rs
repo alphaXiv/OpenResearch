@@ -7,8 +7,8 @@ use crate::accounts::installs::Copies;
 use crate::contract::HarnessInfo;
 use crate::contract::{
     Account, AgentSpec, CompactInput, DetectInput, Driver, EndReason, InterruptOutcome,
-    NativeConfig, NativeOptions, OrxTools, SessionEvents, SessionRef, SkillPaths, TurnInput,
-    TurnSink,
+    NativeConfig, NativeOptions, OrxTools, SessionEvents, SessionRef, SkillPaths, TurnHost,
+    TurnInput,
 };
 use crate::contract::{CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::transcript::{PromptAnswer, WirePrompt};
@@ -57,7 +57,7 @@ impl Driver for Acp {
         &self.spec
     }
 
-    async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
+    async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnHost) -> TurnResult {
         driver::run(input, sink, &self.spec, &self.launch, self.copies).await
     }
 

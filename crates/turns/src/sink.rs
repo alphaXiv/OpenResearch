@@ -1,9 +1,6 @@
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
-
-use serde_json::Value;
 
 use crate::compaction::CompactCtx;
 use crate::ctx::TurnCtx;
@@ -12,18 +9,14 @@ use crate::db::TurnsDb;
 use crate::steer::SteerReceiver;
 use crate::{stored_to_wire, Turns};
 use agents::contract::{
-    Commit, CompactInput, DeliveryState, Driver, FlushDue, NativeUsage, OrxMcp, OrxTools,
-    PendingSteer, PromptAnswers, PromptQuery, Reconcile, Record, Report, Retry, SessionRef,
-    SteerFate, SteerSource, Steering, Steers, TokenCounts, TurnHost, TurnInput, TurnSink, TurnView,
-    UsageEvent, UsageSample, Write,
+    Commit, CompactInput, Driver, NativeUsage, OrxMcp, OrxTools, PendingSteer, PromptAnswers,
+    PromptQuery, Reconcile, Record, Report, SessionRef, SteerFate, SteerSource, Steering,
+    TokenCounts, TurnHost, TurnInput, TurnView, UsageEvent, UsageSample, Write,
 };
-use agents::transcript::{
-    ContextUsage, PromptAnswer, SteerMessage, WireMessage, WirePart, WirePrompt,
-};
+use agents::transcript::{PromptAnswer, SteerMessage, WireMessage, WirePart, WirePrompt};
 use agents::{Adoption, CompactOutcome, ResumeAction, TurnFailure, TurnResult};
-use keep::KeptHandle;
 use store::Store;
-use system::error::{anyhow, Error, Result};
+use system::error::{anyhow, Result};
 use system::usage::TokenUsage;
 
 pub(crate) async fn run_turn(agent: &dyn Driver, ctx: &mut TurnCtx) -> TurnResult {
@@ -543,220 +536,5 @@ impl TurnHost for TurnCtx {
 
     fn answers(&self) -> PromptAnswers {
         PromptAnswers::new(&self.session_id, self.host.prompt_answered.subscribe())
-    }
-}
-
-impl TurnSink for TurnCtx {
-    fn message_id(&self) -> &str {
-        &self.assistant.id
-    }
-
-    fn started_at(&self) -> i64 {
-        self.assistant.created_at
-    }
-
-    fn upsert(&mut self, part: WirePart) {
-        self.upsert_part(part);
-    }
-
-    fn append(&mut self, part_id: &str, delta: &str) {
-        self.append_part_text(part_id, delta);
-    }
-
-    fn push_error(&mut self, message: String) {
-        TurnCtx::push_error(self, message);
-    }
-
-    fn save(&mut self) -> Result<()> {
-        self.flush()
-    }
-
-    fn checkpoint(&mut self, keeper: &KeptHandle, offset: u64, state: &Value) -> Result<()> {
-        self.flush_at(keeper, offset, state)
-    }
-
-    fn maybe_checkpoint(&mut self, keeper: &KeptHandle, offset: u64, state: &Value) {
-        self.maybe_flush_at(keeper, offset, state);
-    }
-
-    fn flush_due(&self) -> FlushDue {
-        Box::pin(agents::contract::commit_due(TurnCtx::flush_due(self)))
-    }
-
-    fn current_context_usage(&self) -> Option<ContextUsage> {
-        self.context_usage.clone()
-    }
-
-    fn forget_native_session(&mut self) -> Result<()> {
-        self.native_session_id = None;
-        self.native_fork_at = None;
-        TurnsDb(&Store::open()?).set_chat_session_native_id(&self.session_id, None)
-    }
-
-    fn persist_native_session(&mut self, id: &str) -> Result<()> {
-        self.persist_native_session_id(id)
-    }
-
-    fn usage_attempt(&self) -> i64 {
-        self.attempt_count_for_usage()
-    }
-
-    fn begin_usage_attempt(&mut self, prefix: &str) -> Result<()> {
-        let Some(execution) = self.usage_execution_id() else {
-            return Ok(());
-        };
-        TurnsDb(&Store::open()?).begin_native_usage_attempt(
-            execution,
-            prefix,
-            &self.harness,
-            self.native_session_id.as_deref(),
-        )
-    }
-
-    fn usage_resets(&mut self) -> &mut agents::contract::UsageResets {
-        &mut self.usage_resets
-    }
-
-    fn plan_reset_applied(&mut self) -> Result<()> {
-        if self.plan_reset_pending {
-            TurnsDb(&Store::open()?).clear_chat_session_plan_reset(&self.session_id)?;
-            self.plan_reset_pending = false;
-        }
-        Ok(())
-    }
-
-    fn delivery(&self) -> DeliveryState {
-        self.delivery_state
-    }
-
-    fn mark_delivery(&mut self, delivery: DeliveryState) {
-        TurnCtx::mark_delivery(self, delivery);
-    }
-
-    fn persist_delivery(&mut self, delivery: DeliveryState) -> Result<()> {
-        TurnCtx::persist_delivery(self, delivery)
-    }
-
-    fn fail(&mut self, kind: &str, message: String) {
-        self.mark_terminal_failure(kind, message);
-    }
-
-    fn fail_setup(&mut self, kind: &'static str, error: &Error) {
-        self.mark_setup_failure(kind, error);
-    }
-
-    fn clear_failure(&mut self) {
-        self.terminal_error = None;
-    }
-
-    fn recovery_context(&self, agent: &str) -> Result<Option<String>> {
-        crate::native_recovery_context(self, agent)
-    }
-
-    fn retry(&mut self) -> &mut dyn Retry {
-        self
-    }
-
-    fn steers(&mut self) -> &mut dyn Steers {
-        self
-    }
-}
-
-impl Retry for TurnCtx {
-    fn schedule(&mut self, explicit: Option<Duration>) -> Option<(u32, Duration)> {
-        self.schedule_orx_retry(explicit)
-    }
-
-    fn remaining(&self) -> Option<Duration> {
-        self.orx_retry_remaining()
-    }
-
-    fn pause_budget(&mut self, paused: Duration) {
-        if let Some(started) = self.orx_retry_started.as_mut() {
-            *started += paused;
-        }
-    }
-
-    fn show(
-        &mut self,
-        owner: &str,
-        reason: &str,
-        attempt: i64,
-        max_attempts: Option<i64>,
-        next_retry_at: Option<i64>,
-    ) {
-        self.show_retry_status(owner, reason, attempt, max_attempts, next_retry_at);
-    }
-
-    fn clear(&mut self) {
-        self.clear_retry_status();
-    }
-
-    fn native_exhausted(&mut self) {
-        self.mark_native_retry_exhausted();
-    }
-}
-
-impl Steers for TurnCtx {
-    fn take(&mut self) -> Option<Steering> {
-        self.steering.take().map(Steering::new)
-    }
-
-    fn pending(&self, steer_id: &str) -> bool {
-        self.host
-            .observer()
-            .pending_steers(&self.session_id)
-            .iter()
-            .any(|steer| steer.id == steer_id)
-    }
-
-    fn first_pending(&self, sent: &dyn Fn(&SteerMessage) -> bool) -> Option<SteerMessage> {
-        TurnCtx::pending_steer(self, sent)
-    }
-
-    fn record(&mut self, steer: &SteerMessage) {
-        TurnCtx::record_steer(self, steer);
-    }
-
-    fn record_at(&mut self, steer: &SteerMessage, index: usize) {
-        TurnCtx::record_steer_at(self, steer, index);
-    }
-
-    fn hold(&mut self, steers: Vec<SteerMessage>) -> Result<Vec<SteerMessage>> {
-        self.host.observer().hold_steers(&self.session_id, steers)
-    }
-
-    fn release(&mut self, steer_id: &str) {
-        self.host.observer().settle_steer(
-            &self.session_id,
-            crate::Settle::Release(crate::Release::One(steer_id)),
-        );
-    }
-
-    fn release_all(&mut self) {
-        self.host.observer().settle_steer(
-            &self.session_id,
-            crate::Settle::Release(crate::Release::All),
-        );
-    }
-
-    fn release_except(&mut self, keep: &HashSet<String>) {
-        self.host.observer().settle_steer(
-            &self.session_id,
-            crate::Settle::Release(crate::Release::AllExcept(keep)),
-        );
-    }
-
-    fn forget(&mut self, steer_id: &str) {
-        self.host
-            .observer()
-            .settle_steer(&self.session_id, crate::Settle::Forget(steer_id));
-    }
-
-    fn block_stop(&mut self, steer_id: &str, reason: &str) -> bool {
-        self.host.observer().settle_steer(
-            &self.session_id,
-            crate::Settle::BlockStop { steer_id, reason },
-        )
     }
 }

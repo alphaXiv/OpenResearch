@@ -11,7 +11,7 @@ use crate::acp::process::host::host;
 use crate::contract::HarnessInfo;
 use crate::contract::{
     Account, AgentSpec, CompactInput, DetectInput, Driver, EndReason, InterruptOutcome,
-    SessionEvents, SessionRef, SkillPaths, TurnInput, TurnSink,
+    SessionEvents, SessionRef, SkillPaths, TurnHost, TurnInput,
 };
 use crate::contract::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::transcript::{PromptAnswer, WirePrompt};
@@ -43,7 +43,7 @@ impl Driver for Antigravity {
         &SPEC
     }
 
-    async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
+    async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnHost) -> TurnResult {
         driver::run(input, sink).await
     }
 
