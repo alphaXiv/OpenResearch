@@ -475,6 +475,8 @@ fn collect_mirrored(
         skipped: Vec::new(),
         partial: false,
     };
+    let named_by_dir =
+        agents::agent(harness).is_some_and(|agent| agent.spec().caps.skill_name_from_dir);
     let only = (plugin && dir.join("SKILL.md").is_file()).then_some(dir);
     let entries = match fs::read_dir(only.and_then(Path::parent).unwrap_or(dir)) {
         Ok(entries) => entries,
@@ -527,7 +529,7 @@ fn collect_mirrored(
                 continue;
             }
         };
-        let fallback = (harness == "antigravity").then_some(dir_name.as_str());
+        let fallback = named_by_dir.then_some(dir_name.as_str());
         let fm = match parse_frontmatter_with_name(&content, fallback) {
             Ok(fm) => fm,
             Err(error) => {
@@ -1089,7 +1091,10 @@ fn instructions_selected_in(
             }
             // Cursor's skill loader can ignore CURSOR_CONFIG_DIR even when its config respects it.
             if mirrored.iter().any(|skill| {
-                skill.dir == dir && skill.harness == "cursor" && !skill.plugin
+                skill.dir == dir
+                    && !skill.plugin
+                    && agents::agent(&skill.harness)
+                        .is_some_and(|agent| agent.spec().caps.skills_ignore_config_dir)
             }) {
                 return Some(format!(
                     "Use the `{name}` skill at `{}`. Read that SKILL.md and follow it.",

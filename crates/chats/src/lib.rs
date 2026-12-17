@@ -2324,7 +2324,10 @@ impl ChatHost {
         if lifted_pause {
             self.emit_session(Some(session.clone())).await;
         }
-        let reset_codex_model = if overrides.clear_model && session.harness == "codex" {
+        let reset_codex_model = if overrides.clear_model
+            && agents::agent(&session.harness)
+                .is_some_and(|agent| agent.spec().caps.model_in_thread)
+        {
             match session.native_session_id.as_deref() {
                 Some(native_id) => {
                     session.model.is_some()

@@ -698,7 +698,12 @@ pub fn new_chat_settings(
     let tiers = metadata
         .and_then(|m| m.get("serviceTiers"))
         .and_then(Value::as_array);
-    let service_tier = if harness.as_deref() == Some("codex") && tiers.is_some() {
+    let service_tier = if harness
+        .as_deref()
+        .and_then(agents::agent)
+        .is_some_and(|agent| agent.spec().caps.service_tiers)
+        && tiers.is_some()
+    {
         Some(
             saved
                 .as_ref()

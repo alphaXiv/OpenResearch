@@ -142,6 +142,10 @@ pub struct AgentCaps {
     pub native_permissions: bool,
     pub spells_variants: bool,
     pub context_suffix: bool,
+    pub model_in_thread: bool,
+    pub watcher_catalog: bool,
+    pub skill_name_from_dir: bool,
+    pub skills_ignore_config_dir: bool,
     pub flagship: Option<Family>,
 }
 

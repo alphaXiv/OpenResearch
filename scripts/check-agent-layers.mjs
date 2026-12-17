@@ -474,6 +474,51 @@ for (const cycle of cycles([...harnesses], across.map(edge => ({ from: harnessOf
   fail(4, first.from, first.line, `${first.text} -> ${shown(first.to)}: closes an import cycle between the harnesses ${cycle.join(', ')}`)
 }
 
+const VENDOR_IDS_ALLOWED = {
+  'crates/account/src/alphaxiv.rs:cursor': 'the alphaXiv API pagination parameter, not the agent',
+  'crates/chats/src/commands/tools.rs:cursor': 'the alphaXiv API pagination parameter, not the agent',
+  'crates/store/src/chats.rs': 'store sits below agents and cannot read its specs',
+  'crates/store/src/telemetry.rs': 'store sits below agents and cannot read its specs',
+  'crates/system/src/settings.rs': 'serde names of the harness keys in the settings file',
+  'src/commands/agents.rs': 'orx agents reads vendor fields of the catalog payload it prints',
+  'src/commands/mcp.rs': 'the Antigravity gate hook records invocations under that agent',
+  'src/local/agent_surface.rs': 'the agent surface map names each agent it lists',
+  'src/local/demo.rs': 'the onboarding demo writes fixed chats',
+  'src/local/share.rs': 'imported shares with no saved agent fall back to Claude Code',
+  'src/main.rs': 'the environment markers each agent sets in the shell that runs orx',
+  'src/store_import/legacy_upgrade.rs': 'rows written by old builds carry fixed agent ids',
+  'src/telemetry.rs': 'the production telemetry contract fixtures',
+  'src/telemetry/harness.rs': 'telemetry wire values per agent',
+}
+if (!process.argv[2]) {
+  const registry = readFileSync(join(repo, 'crates/agents/src/registry.rs'), 'utf8')
+  const ids = [.../BUILTIN_HARNESSES[^=]*=\s*\[([^\]]*)\]/.exec(registry)[1].matchAll(/"([^"]+)"/g)].map(match => match[1])
+  const harnessPath = new RegExp(`\\bagents::(${[...harnesses].join('|')})::`)
+  const roots = [join(repo, 'src'), ...readdirSync(join(repo, 'crates')).filter(name => name !== 'agents').map(name => join(repo, 'crates', name, 'src'))]
+  for (const root of roots.filter(existsSync)) {
+    for (const entry of readdirSync(root, { recursive: true })) {
+      if (!entry.endsWith('.rs')) continue
+      const path = relative(repo, join(root, entry)).replaceAll('\\', '/')
+      const source = readFileSync(join(root, entry), 'utf8')
+      const strings = []
+      const code = blank(source, strings)
+      const lineAt = at => source.slice(0, at).split('\n').length
+      const report = (line, text) => {
+        const entryText = `${path}:${line}: ${text}`
+        violations.push({ rule: 9, file: path, line, entry: entryText })
+      }
+      for (const [index, text] of code.split('\n').entries()) {
+        const found = harnessPath.exec(text)
+        if (found) report(index + 1, `${found[0]} reaches into a harness; add a facade in crates/agents`)
+      }
+      if (VENDOR_IDS_ALLOWED[path]) continue
+      for (const string of strings) {
+        if (ids.includes(string.text) && !VENDOR_IDS_ALLOWED[`${path}:${string.text}`]) report(lineAt(string.at), `"${string.text}" names an agent; read its AgentSpec or AgentCaps, or add a facade in crates/agents`)
+      }
+    }
+  }
+}
+
 const RULES = {
   1: 'role order',
   2: 'mod.rs import',
@@ -483,6 +528,7 @@ const RULES = {
   6: 'crate tier',
   7: 'code this check cannot read',
   8: 'turn named in a process',
+  9: 'vendor id outside agents',
 }
 violations.sort((a, b) => a.rule - b.rule || a.file.localeCompare(b.file) || a.line - b.line)
 for (const violation of violations) console.log(`${violation.entry} [rule ${violation.rule}: ${RULES[violation.rule]}]`)
