@@ -150,7 +150,11 @@ impl command::Command for ApplyUpdate {
 #[serde(rename_all = "camelCase")]
 pub(super) struct RestartReq {
     stop_agents: bool,
+    #[serde(default)]
+    stop_sessions: bool,
 }
+
+const RESTART_WAIT: Duration = Duration::from_secs(10);
 
 pub(super) struct RestartAfterUpdate;
 
@@ -176,7 +180,8 @@ impl command::Command for RestartAfterUpdate {
         req: Option<RestartReq>,
     ) -> std::result::Result<Restarting, ApiError> {
         let state = cx.state;
-        let stop_agents = req.is_some_and(|req| req.stop_agents);
+        let (stop_agents, stop_sessions) =
+            req.map_or((false, false), |req| (req.stop_agents, req.stop_sessions));
         let status = tokio::task::spawn_blocking(updates::status)
             .await
             .map_err(|e| ApiError::from(anyhow!("update status task failed: {e}")))?;
@@ -186,25 +191,17 @@ impl command::Command for RestartAfterUpdate {
                 "no newer orx is installed to restart into".into(),
             ));
         };
-        let mut began = Err("");
-        for _ in 0..10 {
-            began = begin_restart(&state, 1, stop_agents).await;
-            if began.is_ok() {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-        if let Err(blocked) = began {
-            return Err(ApiError(
-                StatusCode::CONFLICT,
-                format!("OpenResearch can't restart yet: {blocked} Try again once it finishes."),
-            ));
-        }
-        let restart = state.restart.clone();
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(250)).await;
-            restart.notify_one();
-        });
+            begin_restart(&state, stop_agents, stop_sessions, RESTART_WAIT).await?;
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                state.restart.notify_one();
+            });
+            Ok(())
+        })
+        .await
+        .map_err(|e| ApiError::from(anyhow!("restart task failed: {e}")))?
+        .map_err(|blocked| ApiError(StatusCode::CONFLICT, blocked))?;
         Ok(Restarting {
             restarting: true,
             version,

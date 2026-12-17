@@ -254,7 +254,7 @@ test('a result waiting to be sent after a stopped flag wake never holds a quit',
 
   runs.release(nanGate)
   await expect(banner).toContainText('Done in')
-  await expect.poll(async () => (await page.request.get(`${orx.url}/api/pending-work`)).json()).toEqual({ agents: [], runs: [] })
+  await expect.poll(async () => (await page.request.get(`${orx.url}/api/pending-work`)).json()).toEqual({ agents: [], runs: [], sessions: [] })
   await expect(page.getByText('Flagged run finished.', { exact: true })).toBeHidden()
 
   await orx.restart('SIGTERM')

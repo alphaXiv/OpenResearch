@@ -92,6 +92,7 @@ import type {
   OptionChoice,
   PendingAgent,
   PendingRun,
+  PendingSession,
   PendingWork,
   PlanUsage,
   Preset,
@@ -99,6 +100,7 @@ import type {
   ProviderView,
   QueuedMessage,
   ReportView,
+  RestartReq,
   RunLogPage,
   RunStatus,
   SessionExperimentRow,
@@ -150,9 +152,11 @@ export type {
   OptionChoice,
   PendingAgent,
   PendingRun,
+  PendingSession,
   PendingWork,
   PlanUsage,
   QueuedMessage,
+  RestartReq,
   RunStatus,
   SessionWorktree,
   SlurmSettings,
@@ -1464,7 +1468,7 @@ export function createApi(
 
   const applyUpdate = () => call("update.apply", null, null);
 
-  const restartApp = (stopAgents = false) => call("update.restart", null, { stopAgents });
+  const restartApp = (stop: RestartReq) => call("update.restart", null, stop);
 
   const setAutoUpdate = (enabled: boolean) => call("update.auto", null, { enabled });
 

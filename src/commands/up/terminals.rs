@@ -15,6 +15,7 @@ use remote::keep::{
 };
 use store::Store;
 use system::error::{anyhow, Result};
+use system::holds::{Hold, PendingSession, SessionKind};
 
 const SCROLLBACK: usize = 2 << 20;
 const CURSOR_QUERY: &[u8] = b"\x1b[6n";
@@ -546,6 +547,12 @@ fn scan_queries(held: &mut Vec<u8>, offset: u64, bytes: &[u8], answered_until: u
 }
 
 async fn pump(terminal: Weak<Terminal>, mut output: KeptStdout) {
+    let _held = terminal.upgrade().map(|terminal| {
+        Hold::session(PendingSession::in_project(
+            SessionKind::Terminal,
+            &terminal.project_id,
+        ))
+    });
     let exit = loop {
         let Some(handle) = terminal.upgrade().map(|terminal| terminal.handle.clone()) else {
             return;
