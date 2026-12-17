@@ -10,7 +10,7 @@ each compares with the parent's run; it is the quick read while a run is live.
 The log is the evidence:
 
 ```sh
-orx runs                            # run ids
+orx runs --experiment <expId>       # run IDs for one experiment
 orx logs <runId>                    # where the log is kept, its size, and its end
 rg -n 'metric|summary' <log-path>   # search each file it printed
 ```
@@ -23,34 +23,31 @@ relevant lines are found. A live run's output stays on its compute host: `orx lo
 prints its size so far and the end of what is available, and `orx exp status`
 gives its stage and measures.
 
-## Validate before reporting
+## What can you conclude?
 
-Never infer a result from run status or memory. Before accepting or reporting a
-run-derived claim, confirm that:
+Verify the effective configuration and the outcome in the log, including
+the trajectory for a long run. A successful exit alone says nothing about
+the hypothesis. If a measurement is missing or the comparison is invalid,
+say which conclusion that prevents.
 
-- the log identifies the variant and effective configuration;
-- the final metric and compact summary are present;
-- the relevant trajectory is recoverable for a long run; and
-- the cited file lines actually contain the supporting output.
+Check that the baseline used comparable data, evaluation, hardware and
+budget where they matter. Could noise, leakage or a change in the evaluation
+explain the gain? Look at examples where the variants disagree. If a proxy
+improved, check the effect on the task the researcher cares about before
+building on it.
 
-Confirm a number from `orx exp status` in the log before citing it, and cite
-each claim with the playbook's run tags and file links. Once a result changes the
-plan, tell the status report orx keeps for the user what changed with
-`orx milestone "<what changed>"`.
+## Share the finding
 
-## Summarize an experiment
+Lead with what you learned and how it changes the next decision. Include
+negative results that narrow the search. Distinguish an observed effect from
+your explanation and say what would settle a remaining doubt. Cite the runs
+and files next to each claim as the playbook describes.
 
-Briefly explain what changed, what ran, and what the evidence shows, with the
-conclusion and limitations in prose. Give each measured comparison one
-representation: a graph, a table, or prose. A second one must offer a distinct
-reading, not the same data again: never a table and a graph of the same
-measurements, and a subset, condensation or derivation of them doesn't count as
-distinct. An interactive graph with linked source data already gives exact
-values, so put headline numbers in the prose instead of a table.
+Show the comparison once, in the form that makes it easiest to judge. A few
+examples can explain why an average moved. Reuse an existing run figure or
+use `orx-figures` for a new one. Save durable outputs with `orx-reports`.
 
-When the results suit an `orx-figures` template and a graph makes them easier
-to understand, prefer one interactive figure inline, reusing an existing one
-and linking its source data. Skip it when there is no structured data, no
-suitable template or no useful comparison; never invent data or runs to fill
-one, and a concise text summary can be the whole result. Add a dropdown only
-when several views of the same data answer distinct questions.
+When you run an experiment, record the finding on its node
+(`orx-experiment-tree`). In a solo chat,
+`orx milestone "<what changed>"` can request a status report update at a major
+turning point. In a swarm the director owns that report.

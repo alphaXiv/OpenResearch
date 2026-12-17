@@ -155,7 +155,7 @@ tool!(
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[schemars(
-    description = "Start a new chat on another model to do a task. Prefer it to doing an independent piece of your work or a long read of code, logs or runs yourself, and start independent delegates before you `wait` on any. Name a versioned model from `models`; orx picks the route unless you name one. The delegate sees only `task`, so include everything it needs; a message's ref, such as `msg_3fa9c1d2`, in `task` passes that message on word for word, with its attachments. This returns at once and subscribes you to the delegate: its answer arrives in this chat as a new message when it finishes, or sooner through `wait`."
+    description = "Start a new chat on another model for independent work or a second opinion. Name a versioned model from `models`; orx picks the route unless you name one. The delegate sees only `task`, so include everything it needs; a message's ref, such as `msg_3fa9c1d2`, in `task` passes that message on word for word, with its attachments. This returns at once and subscribes you to the delegate: its answer arrives in this chat as a new message when it finishes, or sooner through `wait`."
 )]
 pub struct DelegateArgs {
     #[schemars(description = "A versioned model id from `models`, such as `deepseek-v4.1-flash`.")]
@@ -262,7 +262,7 @@ tool!(
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[schemars(
-    description = "Block until chats you subscribe to have news, and return it: a finished turn's answer, or a question to `answer`. Without `chatIds`, waits on every subscribed chat still working; naming a chat subscribes you to it. News that `wait` returns does not arrive again as a message. When you have nothing else to do, ending your turn works as well: the news arrives as a new message."
+    description = "Wait for an answer or question from another chat. Experiment runs wake your chat automatically when idle. Without `chatIds`, wait on all subscribed chats still working. Naming a chat subscribes you to it. News returned here won't arrive again. You can also end your turn to receive news as a new message."
 )]
 pub struct WaitArgs {
     #[schemars(description = "Chat ids, such as `chat_…`.")]

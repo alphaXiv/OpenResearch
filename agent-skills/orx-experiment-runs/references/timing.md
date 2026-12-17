@@ -10,11 +10,8 @@ later stages are only unreached.
 
 ## When the user names a duration or a budget
 
-Size the run with the estimate `orx-compute` has you run before every launch.
-If the estimate falls below the user's requested window, add steps or data or
-run a short calibration before launching, and tell the user which you did.
-Resize the workload in the child's code or configuration and update its stage
-plan. Re-estimate until the total falls inside the user's range. If the
-estimate says "at least" or "unknown," report that and calibrate the untimed
-stages before promising a duration or cost; an unknown total cannot be
-re-estimated into the range.
+Use `orx exp run <expId> --estimate` as described in `orx-compute`. A budget
+is a ceiling. If a smaller test can answer the question, save the rest.
+For a requested training duration, size the workload in code, update its
+stage plan and re-estimate. If the estimate says "at least" or "unknown",
+identify the untimed stages and calibrate before promising a duration or cost.

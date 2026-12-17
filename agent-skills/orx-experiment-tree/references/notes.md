@@ -1,29 +1,24 @@
-# Experiment descriptions: `orx exp desc`
+# Experiment descriptions
 
-Each experiment node carries a **description** (markdown), the same field
-`create-experiment --description` sets. The user reads it at the top of the
-experiment's page, so keep it to a few lines:
+The description is shared across chats and appears on the experiment page.
+Write for someone deciding whether to try this idea again.
 
-- **On creation:** why the node exists, the question or hypothesis it tests,
-  and the change it makes, in two or three sentences.
-- **Once a run answers it:** one or two sentences of what it taught, after the
-  why: `Learned: …`. Say what the result means for the next step, not every
-  number; the run page shows the measures.
-
-Setup details (datasets, controls, formulas, leakage checks) belong in the code,
-the run's printed configuration, or a report (`orx-reports`), not here.
+On creation, name the question, what changes and why it matters. When the
+evidence is in, keep that context and add a few lines about the comparison,
+the result and its limits. Keep run IDs in full so another chat can open
+the logs, especially when attempts disagree. Record useful negative or
+inconclusive findings too.
 
 ```sh
-orx exp desc <expId>                          # print the description to stdout (empty → hint on stderr)
-orx exp desc <expId> --set "Is the default LR too high? Set it to 3e-5.
+orx exp desc <expId>
+orx exp desc <expId> --set "Will doubling the scorer width put the right paper first more often on real searches?
 
-Learned: 3e-5 converges 20% faster with no instability; the next round builds on it."
+Pairwise accuracy rose, but only 61 of 100 queries ranked the right paper
+first, down from 68 on the same candidate lists (<runId> vs <baselineRunId>).
+Check where the training pairs differ from real queries."
 ```
 
-- **Read** prints the text to **stdout** (pipe/redirect-friendly); when empty, a
-  hint is printed to **stderr** and stdout stays empty.
-- **Write** with exactly one of `--set` (inline) or `--stdin` (whole of stdin).
-  Passing both is an error. Writing **replaces** the entire description; to
-  add the learned line, read first, edit, and write back.
-- `<expId>` comes from `orx create-experiment` output or
-  `orx project view` (the experiment id, not a run or project id).
+`orx exp desc` prints the description to stdout. An empty one prints a hint
+to stderr. Both `--set` and `--stdin` **replace the whole description**.
+Read it just before writing, preserve earlier findings and other people's
+edits, and use only one of the flags.

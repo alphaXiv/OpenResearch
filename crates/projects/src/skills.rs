@@ -55,9 +55,9 @@ that fits the available compute. Create experiment nodes for meaningful variants
 make each change on its printed local branch, and commit it. Use the configured
 default compute target, or the explicit backend and flavor/host the user chose;
 source snapshots do not require GitHub. Keep the inherited run command fixed.
-Launch ready runs, then end your turn. Results and attention messages arrive
-in this chat. When one arrives, reconcile every newly terminal run with
-`orx runs <project-id>` and inspect the file located by `orx logs <run-id>`.
+Launch independent checks as they're ready within the agreed compute budget
+(`orx-compute`). Results and attention messages arrive in this chat. Verify
+each claim against the logs (`orx-results`).
 
 Give each node a short `orx exp desc`: the claim it tests and, once answered,
 an honest assessment against the paper's number in a sentence or two. Record the

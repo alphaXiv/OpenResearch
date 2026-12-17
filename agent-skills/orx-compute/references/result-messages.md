@@ -2,12 +2,9 @@
 
 ## A result arrives
 
-Read `orx runs` and reconcile every newly terminal run, including
-runs that finished while you were analyzing an earlier result. Read the file
-located by `orx logs <runId>` and compare metrics before deciding whether to
-repair, refill a slot, promote a result, or stop. A failed run is not a new
-node: repair and relaunch the same experiment as specified by
-`orx-experiment-tree`.
+Follow `orx-experiment-tree` for the experiments affected, including any
+related runs that finished in the meantime. Check whether other planned
+comparisons still make sense before reusing the freed capacity.
 
 ## Attention
 

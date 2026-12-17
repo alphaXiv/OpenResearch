@@ -25,23 +25,38 @@ orx metrics <runId> [<runId>…]         # what runs logged to Trackio
   configuration on child branches.
 - **Commit before launching.** Uncommitted files are excluded; no backend needs
   a GitHub push.
-- **Estimate before every launch,** unasked: run
-  `orx exp run <expId> --estimate` with the `--backend` and `--flavor` the
-  launch will use, and give the user its time, cost and hardware in one line
-  before launching, or in the plan when planning; name the hardware that timed
-  it when that differs from the launch's. Run it the same way when the user
-  asks what a run would cost on some compute.
-- `orx exp run` queues the run and returns immediately; follow the post-launch
-  check in `orx-experiment-runs`. Without `--force`, `orx` rejects a launch
-  while the experiment already has a run in flight; pass it only for a
-  deliberate concurrent run.
-- The launching chat is subscribed automatically: results arrive once it is
-  idle, possibly several in one message. Silence does not mean a run failed.
-  Never keep a turn waiting, with `orx exp wait` or with `sleep` over
-  `orx runs`: it holds back the user's next message.
-- A baseline reports its stages and measures (children inherit them) as
-  `orx-experiment-runs` describes, using `assets/orx_run.py`. Signals are
-  advisory: confirm trouble in the raw log before changing the experiment.
+
+## How much to launch
+
+The default says where a run goes. Take the budget, deadline and share of
+the machine from the researcher's instructions. Check `orx runs` for work
+already in flight. Account for GPUs per run, including jobs that could start
+together, and respect any separate concurrency limit. Other projects may
+share the hardware. If the allocation is unclear, clarify before scaling up.
+
+When time or spend affects a decision, or the researcher asks, use
+`orx exp run <expId> --estimate` with the intended launch options. This needs
+a stage plan (`orx-experiment-runs`). Explain material uncertainty, including
+timings measured on different hardware. An unknown price doesn't mean free.
+Reuse an estimate for comparable runs and consider their combined cost.
+If you can't establish that a launch fits the budget, ask before spending.
+
+`orx exp run` submits immediately and returns. Launch useful independent
+experiments as soon as they're ready, within the agreed limits.
+
+- A scheduler such as Slurm may queue jobs. Only submit ahead when the
+  scheduler enforces the agreed limits and the work will still be useful.
+- On local and plain SSH hosts, concurrent runs can contend for the same
+  GPU. Serialize GPU work unless you know how resources are isolated.
+- On metered backends, each additional run can incur a separate charge.
+- A second in-flight run on the same experiment requires `--force`. Reserve
+  it for an intentional repeat. If a launch was interrupted, check whether
+  it started before retrying.
+
+In an OpenResearch chat, results arrive automatically when the chat is idle.
+Continue independent work, then **end your turn** when you need a result.
+Sleeping, polling or calling `wait` or `orx exp wait` holds up delivery.
+Several results can arrive together while other experiments keep running.
 
 Read when:
 - references/tracking.md — before logging metrics or reading `ORX_*` variables in a run, and for `orx metrics` or `orx tensorboard`
@@ -51,7 +66,8 @@ Read when:
 
 ## Choose the backend, then read one guide
 
-Before configuring compute or constructing a launch command:
+Before using a target, read its configuration and any custom instructions.
+Reuse them for related runs unless the setup changes.
 
 ```sh
 orx compute status --json

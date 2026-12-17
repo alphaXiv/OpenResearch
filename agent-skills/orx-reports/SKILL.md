@@ -3,9 +3,15 @@ name: orx-reports
 description: "Write files meant to outlast the chat into the artifacts directory. Use before writing a report, a summary or any other artifact."
 ---
 
-An artifact is a project-wide deliverable that a human researcher will read and analyze. This can include reports, figures, and HTML pages, and more. Written files become project artifacts immediately. The Artifacts panel lists only the artifacts directory, never your worktree. If a script builds a deliverable in the worktree, such as a folder or a zip, move it into the artifacts directory before the handoff, or copy it if Git tracks it.
+Write deliverables to the absolute Artifacts directory in the playbook.
+It is shared by all chats in the project. The `artifacts/` prefix in a chat
+link refers to that directory. A similarly named folder in the worktree
+won't appear in the Artifacts panel.
 
-Keep the artifacts directory clean; avoid model checkpoints, rollouts, activations, etc. that are not project-wide that will bloat the artifacts directory.
+Keep scratch files, checkpoints and large intermediate outputs elsewhere.
+If a script writes the deliverable in the worktree, move it into the
+Artifacts directory or copy it if Git tracks it. Open the final copy and
+check that its links, data and images work there before sharing it.
 
 Use a descriptive filename for each output. For example:
 

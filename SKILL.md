@@ -14,11 +14,9 @@ this output. Load the matching module before acting in its area with
 `orx skill <name>`, and a reference it names with `orx skill <name>/<reference>`.
 For a command no module covers, run it with `--help`.
 
-To drive a project, start with `orx-experiment-tree`: its four rules govern
-every experiment, and its loop turns each finished run into one of four moves:
-**repair** a node whose run answered nothing, **refill** the round with another
-sibling, **promote** the winner and descend, or **stop**. `orx-project-admin` finds
-the project, experiment and run ids commands take.
+Start with `orx-experiment-tree` to find prior work, plan a comparison and
+decide what to try as results come in. `orx-project-admin` finds the project,
+experiment and run IDs commands take.
 
 Local commands need no sign-in. When a compute or account command reports
 `Not logged in`, ask the user to run `orx login`.

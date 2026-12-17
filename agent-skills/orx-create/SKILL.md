@@ -20,7 +20,8 @@ Prefer an existing implementation over starting from a blank repository. For a
 paper, use `orx paper <id>` and the `orx-lit-review` retrieval workflow to find the authors' or best
 community implementation, clone it, then import that checkout in `orx up`.
 
-Set the project's run command once before launching experiments:
+If the project has no run command, set it before creating the baseline.
+See `orx-experiment-tree` (`references/first-launch.md`) for setup.
 
 ```sh
 orx project edit --run-command '<command>'
@@ -49,9 +50,7 @@ orx create-experiment --title "Alternative baseline" --baseline
   command. Vary code or configuration on the child; keep the command fixed.
 - `--title` is what the user reads beside the node's progress among its
   siblings: short, the setting that varies first ("Depth 4 at 2e15 FLOPs").
-- `--description` says in two or three sentences why the node exists and the
-  change it makes (see `orx-experiment-tree`).
-- Before a baseline's first run, declare its stages, report its measures and
-  set its view (`orx-experiment-runs`).
+- Use `--description` to explain the experiment (`orx-experiment-tree`).
+- Before a baseline's first launch, check its measurements (`orx-experiment-runs`).
 - Commit the node's branch before launching. Runs use an immutable archive of
   that local commit.

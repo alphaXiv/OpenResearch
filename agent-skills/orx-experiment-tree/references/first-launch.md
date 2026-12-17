@@ -1,10 +1,11 @@
 # Before the first launch
 
-Load `orx-python-env` for the environment. Before launching, resolve the
-train/evaluation command and compute-specific requirements; ask only if the
-project setup leaves these or the chosen workflow unclear. Record the durable
-setup and execution recipe in the project's run command.
+Use the project's fixed run command if it has one. Otherwise identify the
+training or evaluation entry point and set the command before creating the
+baseline (`orx-create`). Ask only if a choice the researcher needs to make
+remains unclear. Use `orx-python-env` for Python setup.
 
-Make the baseline followable before its first launch: its stages, the
-measures that answer the question, and the view that draws them. Load
-`orx-experiment-runs` and follow it; children inherit all of it.
+Check that the baseline will report the configuration and measurements
+needed to judge the comparison (`orx-experiment-runs`). For a long run, make
+progress visible early enough to catch a broken setup. If you need an
+estimate, set the stage plan first.

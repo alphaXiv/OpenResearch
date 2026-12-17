@@ -8,11 +8,9 @@ visibility, but it is never part of compute transport. Follow the project
 playbook's publication status; do not push merely to launch compute and do not
 fetch from or publish back to the paper's upstream repository.
 
-Other chat sessions may work in sibling worktrees of the same clone. Before
-starting, inspect `git branch -a`, `orx runs`, and relevant `orx exp
-desc <expId>` descriptions so you do not duplicate their work. Branches and remotes are
-shared even though worktrees are separate. Add what each answered node taught
-to its description as soon as you know, so sibling sessions can orient from it.
+Branches and remotes are shared across the project's worktrees. Check for
+overlapping work in `orx runs` and the relevant experiment descriptions
+(`orx-experiment-tree`) before starting a competing change.
 
 One branch has one worktree owner. If checkout says a branch is already checked
 out, keep working only when the named path is your worktree; otherwise leave that
