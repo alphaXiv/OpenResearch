@@ -195,6 +195,7 @@ export function createInvalidation(client: WorkspaceClient) {
     "chats.native.import": chat(),
     "chats.openSide": chat(),
     "chats.queue.cancel": chat(),
+    "chats.queue.edit": chat(),
     "chats.queue.retry": chat(),
     "chats.queue.steer": chat(),
     "chats.recoverTurn": chat(),

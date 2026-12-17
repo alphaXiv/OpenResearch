@@ -1,5 +1,23 @@
 import { composer, expect, send, test } from '../src/test.ts'
 
+test("Rename in a chat's menu edits its name in the sidebar", async ({ page, project, agent }) => {
+  agent.script('Name this chat.', [{ say: 'Ready to be renamed.' }])
+  await project.open(page)
+  await send(page, 'Name this chat.')
+  await expect(page.getByText('Ready to be renamed.', { exact: true })).toBeVisible()
+
+  const sidebar = page.getByRole('complementary')
+  await sidebar.getByRole('button', { name: /^Name this chat\./ }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Rename', exact: true }).click()
+  const input = sidebar.getByRole('textbox', { name: 'Session title' })
+  await expect(input).toBeFocused()
+  await input.fill('Baseline sweep')
+  await input.press('Enter')
+
+  await expect(sidebar.getByRole('button', { name: /^Baseline sweep/ })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Session title' })).toHaveValue('Baseline sweep')
+})
+
 test('the sidebar filters its chats to one project', async ({ page, project, agent, orx }) => {
   const otherName = `loader-${test.info().testId.slice(-8)}-${test.info().repeatEachIndex}`
   const other = await orx.createProject(otherName)

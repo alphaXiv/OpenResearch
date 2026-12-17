@@ -1937,6 +1937,9 @@ export function createApi(
   const retryQueuedMessage = (sessionId: string, itemId: string) =>
     call("chats.queue.retry", { id: sessionId, itemId }, null);
 
+  const editQueuedMessage = (sessionId: string, itemId: string, text: string) =>
+    call("chats.queue.edit", { id: sessionId, itemId }, { text });
+
   const steerQueuedMessage = (sessionId: string, itemId: string) =>
     call("chats.queue.steer", { id: sessionId, itemId }, null);
 
@@ -2375,6 +2378,7 @@ export function createApi(
     cancelQueuedMessage,
     retryQueuedMessage,
     steerQueuedMessage,
+    editQueuedMessage,
     sendChatMessage,
     getChatSubmission,
     compactChatSession,

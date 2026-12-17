@@ -3,8 +3,8 @@ import { m } from "../paraglide/messages.js";
 import { ltr } from "../i18n";
 import { useLocale } from "../locale";
 
-import { Check, Copy, ScrollText } from "lucide-react";
-import { Children, cloneElement, createContext, Fragment, isValidElement, memo, useContext, useMemo, useRef, useState, type ComponentProps, type ImgHTMLAttributes, type ReactElement, type ReactNode } from "react";
+import { Check, CodeXml, Copy, Network, ScrollText } from "lucide-react";
+import { Children, cloneElement, createContext, Fragment, isValidElement, memo, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type ImgHTMLAttributes, type ReactElement, type ReactNode } from "react";
 import type { Components, ExtraProps } from "react-markdown";
 import { Markdown as StreamingMarkdown } from "@clo/react-markdown";
 import remarkGfm from "remark-gfm";
@@ -85,7 +85,7 @@ function MarkdownImage({ sources, downloadName, alt = "", ...props }: ImgHTMLAtt
 
 const HIGHLIGHT_MAX_BYTES = 100_000;
 
-function CodeBlock({ code, lang }: { code: string; lang: string | null }) {
+function CopyCodeButton({ code }: { code: string }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
     void writeClipboard(code).then((copied) => {
@@ -94,16 +94,91 @@ function CodeBlock({ code, lang }: { code: string; lang: string | null }) {
       setTimeout(() => setCopied(false), 1500);
     });
   };
+
+  return (
+    <Tooltip interactive content={m.md_copy()} className="md-code-copy absolute top-1.5 end-1.5 opacity-0 focus-within:opacity-100">
+      <IconButton size="small" className="bg-background" aria-description={m.md_copy()} aria-label={m.md_copy_code()} onClick={copy}>
+        {copied ? <Check size={14} /> : <Copy size={14} />}
+      </IconButton>
+    </Tooltip>
+  );
+}
+
+function CodeBlock({ code, lang }: { code: string; lang: string | null }) {
   return (
     <div className="md-code relative my-2.5 mx-0 [&_pre]:m-0 [&:hover_.md-code-copy]:opacity-100">
-      <Tooltip interactive content={m.md_copy()} className="md-code-copy absolute top-1.5 end-1.5 opacity-0 focus-within:opacity-100">
-        <IconButton size="small" className="bg-background" aria-description={m.md_copy()} aria-label={m.md_copy_code()} onClick={copy}>
-          {copied ? <Check size={14} /> : <Copy size={14} />}
-        </IconButton>
-      </Tooltip>
+      <CopyCodeButton code={code} />
       <pre>
         <code>{highlight(code, lang, HIGHLIGHT_MAX_BYTES)}</code>
       </pre>
+    </div>
+  );
+}
+
+const MERMAID_THEME = "[--pele-bg:var(--color-background)] [--pele-fg:var(--color-text)] [--pele-muted:var(--color-subtext)] [--pele-line:var(--color-subtext)] [--pele-surface:var(--color-surface)] [--pele-surface-alt:var(--color-panel)] [--pele-border:var(--color-border)] [--pele-accent:var(--color-accent-blue)] [--pele-font:var(--font-sans)] [--pele-font-mono:var(--font-mono)] [--pele-series-1:var(--color-accent-blue)] [--pele-series-2:var(--color-accent-green)] [--pele-series-3:var(--color-accent-amber)] [--pele-series-4:var(--color-accent-purple)] [--pele-series-5:var(--color-accent-teal)] [--pele-series-6:var(--color-accent-orange)] [--pele-series-7:var(--color-accent-pink)] [--pele-series-8:var(--color-accent-red)] [&_.pele-slice-labels[fill]]:fill-black";
+
+function MermaidDiagram({ code }: { code: string }) {
+  const streaming = useContext(StreamingContext);
+  const host = useRef<HTMLDivElement>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [showSource, setShowSource] = useState(false);
+
+  useEffect(() => {
+    const element = host.current;
+    if (!element) return;
+
+    let cancelled = false;
+    let mounted: { destroy: () => void } | undefined;
+    const fail = (error: unknown) => {
+      if (!cancelled) setFailed(error instanceof Error ? error.message : String(error));
+    };
+
+    import("pele/lazy")
+      .then(({ mountAsync }) => {
+        if (cancelled) return;
+        return mountAsync(element, code, {
+          images: false,
+          links: false,
+          responsive: true,
+          zoom: { labels: { zoomIn: m.image_zoom_in(), zoomOut: m.image_zoom_out(), reset: m.image_zoom_reset() } },
+          onError: fail,
+        });
+      })
+      .then((result) => {
+        if (!result) return;
+        if (cancelled) result.destroy();
+        else mounted = result;
+      }, fail);
+
+    return () => {
+      cancelled = true;
+      mounted?.destroy();
+    };
+  }, [code, streaming, showSource, failed]);
+
+  if (streaming) return <CodeBlock code={code} lang={null} />;
+
+  const toggle = showSource ? m.md_mermaid_show_diagram() : m.md_mermaid_show_source();
+  return (
+    <div className="md-mermaid relative my-2.5 mx-0 [&:hover_.md-code-copy]:opacity-100">
+      {failed === null && (
+        <Tooltip interactive content={toggle} className="md-code-copy absolute top-1.5 end-10 z-1 opacity-0 focus-within:opacity-100">
+          <IconButton size="small" className="bg-background" aria-label={toggle} aria-pressed={showSource} onClick={() => setShowSource(!showSource)}>
+            {showSource ? <Network size={14} /> : <CodeXml size={14} />}
+          </IconButton>
+        </Tooltip>
+      )}
+      {showSource || failed !== null ? (
+        <>
+          <CodeBlock code={code} lang={null} />
+          {failed !== null && <p role="status" className="m-0 font-mono text-xs whitespace-pre-wrap text-subtext">{m.md_mermaid_failed({ error: ltr(failed) })}</p>}
+        </>
+      ) : (
+        <div className="rounded-md border border-border-variant bg-background pt-8">
+          <CopyCodeButton code={code} />
+          <div ref={host} role="group" aria-label={m.md_mermaid_diagram()} className={cn("min-h-24 overflow-x-auto px-3 pb-4 [&>svg]:mx-auto [&>svg]:block", MERMAID_THEME)} />
+        </div>
+      )}
     </div>
   );
 }
@@ -362,6 +437,7 @@ export const mdCodeComponents = {
         </code>
       );
     }
+    if (/(?:^|\s)language-mermaid(?:\s|$)/i.test(cls)) return <MermaidDiagram key={raw} code={raw} />;
     const lang = match ? resolveSyntaxLanguage(match[1]) : null;
     return <CodeBlock code={raw} lang={lang} />;
   },
