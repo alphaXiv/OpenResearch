@@ -1,5 +1,5 @@
 pub mod adapters;
-pub mod api;
+pub mod backend;
 pub mod commands;
 pub mod handle;
 mod hooks;
@@ -13,6 +13,7 @@ pub use hooks::{install_hooks, Hooks};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -20,9 +21,9 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use async_trait::async_trait;
 
 use crate::jobs::BackendDescriptor;
-use api::{
+use backend::{
     Capabilities, ComputeBackend, LaunchSpec, LocalExperiment, LocalProject, Preflight, RunSpec,
-    StagedSource, StoredRun,
+    StoredRun,
 };
 use system::error::{anyhow, Result};
 
@@ -309,7 +310,7 @@ async fn stage_snapshot(
     project: &LocalProject,
     experiment: &LocalExperiment,
     include_ray_package: bool,
-) -> Result<StagedSource> {
+) -> Result<SourceSnapshot> {
     let project = project.clone();
     let experiment = experiment.clone();
     tokio::task::spawn_blocking(move || {
@@ -317,7 +318,6 @@ async fn stage_snapshot(
     })
     .await
     .map_err(|error| anyhow!("source snapshot task failed: {error}"))?
-    .map(StagedSource)
 }
 
 fn ready() -> Result<Preflight> {
@@ -334,7 +334,7 @@ macro_rules! backend_adapter {
         preflight |$preflight_args:ident| $preflight:expr,
         prepare |$prepare_args:ident, $source:ident, $run_id:ident, $command:ident| $prepare:expr
     ) => {
-        pub struct $name;
+        struct $name;
 
         #[async_trait]
         impl ComputeBackend for $name {
@@ -358,7 +358,7 @@ macro_rules! backend_adapter {
                 &self,
                 project: &LocalProject,
                 experiment: &LocalExperiment,
-            ) -> Result<StagedSource> {
+            ) -> Result<SourceSnapshot> {
                 stage_snapshot(project, experiment, $ray_package).await
             }
 
@@ -612,7 +612,7 @@ backend_adapter!(
     _command | prepare::openresearch::launch_spec(spec).await
 );
 
-pub fn backend(id: &str) -> Result<Box<dyn ComputeBackend>> {
+fn kind(id: &str) -> Result<Box<dyn ComputeBackend>> {
     match id {
         "local" => Ok(Box::new(LocalCompute)),
         "tinker" => Ok(Box::new(TinkerCompute)),
@@ -628,12 +628,59 @@ pub fn backend(id: &str) -> Result<Box<dyn ComputeBackend>> {
     }
 }
 
-pub fn capabilities() -> Vec<Capabilities> {
+pub fn kinds() -> Vec<Capabilities> {
     BACKENDS
         .iter()
-        .filter_map(|id| backend(id).ok())
+        .filter_map(|id| kind(id).ok())
         .map(|backend| backend.capabilities())
         .collect()
+}
+
+pub struct Deps<'a> {
+    pub clock: Arc<dyn system::clock::Clock>,
+    pub data_dir: &'a Path,
+    pub ledger: Arc<dyn backend::Ledger>,
+    pub ssh: &'a dyn Fn(&handle::Key) -> Result<Arc<adapters::ssh::Ssh>>,
+    pub boxes: adapters::openresearch::TransportFactory,
+}
+
+pub fn open(key: &handle::Key, deps: Deps<'_>) -> Result<Arc<dyn backend::Backend>> {
+    use handle::Key;
+    let clock = deps.clock;
+    let spools = deps.data_dir.join("run-logs");
+    Ok(match key {
+        Key::Ssh { .. } => (deps.ssh)(key)?,
+        Key::Slurm { .. } => Arc::new(adapters::slurm::Slurm::new((deps.ssh)(key)?, clock)),
+        Key::Local => Arc::new(adapters::local::Local::new(
+            deps.data_dir.join("local-runs"),
+        )),
+        Key::Api { provider, account } => {
+            (adapters::hosted::provider(provider)?.build)(account, clock, spools, deps.ledger)?
+        }
+        Key::OpenResearch { .. } => Arc::new(adapters::openresearch::OpenResearch::new(
+            deps.ledger,
+            deps.boxes,
+        )),
+    })
+}
+
+pub async fn check(spec: &RunSpec) -> Result<Preflight> {
+    kind(spec.backend.as_deref().unwrap_or("local"))?
+        .preflight(spec)
+        .await
+}
+
+pub async fn plan(
+    spec: &RunSpec,
+    project: &LocalProject,
+    experiment: &LocalExperiment,
+    run_id: &str,
+    command: &str,
+) -> Result<(SourceSnapshot, LaunchSpec)> {
+    let backend = kind(spec.backend.as_deref().unwrap_or("local"))?;
+    let source = backend.stage_source(project, experiment).await?;
+    let launch = backend.prepare(spec, &source, run_id, command).await?;
+    Ok((source, launch))
 }
 
 pub fn validate_run_args(spec: &RunSpec) -> Result<()> {

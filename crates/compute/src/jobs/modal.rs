@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::managed_env::ManagedEnv;
-use crate::api::{Per, Quote};
+use crate::backend::{Per, Quote};
 use system::error::{anyhow, Result};
 
 const LAUNCHER: &str = r#"
@@ -206,6 +206,8 @@ pub(crate) const MODAL_ENV: ManagedEnv = ManagedEnv {
     override_var: Some("ORX_MODAL_PYTHON"),
 };
 
+pub const KIND: &str = "modal_job";
+
 pub async fn ensure_env() -> Result<()> {
     if MODAL_ENV.override_python().is_some() {
         return Ok(());
@@ -292,7 +294,7 @@ async fn launcher_capture(
     args: &[&str],
     stdin: Option<&str>,
     limit: Option<Duration>,
-    fence: Option<&dyn crate::api::Fence>,
+    fence: Option<&dyn crate::backend::Fence>,
 ) -> Result<Vec<u8>> {
     let mut cmd = system::process::tokio_command(MODAL_ENV.interpreter());
     cmd.arg("-c")
@@ -398,7 +400,10 @@ pub struct ModalJobSpec {
     pub source_archive: Option<PathBuf>,
 }
 
-pub async fn run_job(spec: &ModalJobSpec, fence: Option<&dyn crate::api::Fence>) -> Result<String> {
+pub async fn run_job(
+    spec: &ModalJobSpec,
+    fence: Option<&dyn crate::backend::Fence>,
+) -> Result<String> {
     let env = super::default_python_env(&spec.env);
     let body = json!({
         "app": spec.app,

@@ -2,8 +2,8 @@ use std::path::Path;
 
 use super::reconcile::{is_tombstone, Change, ABANDONED};
 use super::{
-    handle_of, phase_of, process, Backend, Engine, Fence, Handle, LaunchError, Phase, Recovery,
-    RunIntent, StoreFence,
+    handle_of, phase_of, process, Backend, Engine, Handle, LaunchError, Phase, Recovery, RunIntent,
+    StoreFence,
 };
 use compute::SourceSnapshot;
 use store::{
@@ -175,10 +175,7 @@ impl Engine {
                 attempt,
                 taken_at: fence.taken_at,
             };
-            match backend
-                .recover_with_cancel(&intent, &|| recovery_fence.cancelled())
-                .await
-            {
+            match backend.recover(&intent, &recovery_fence).await {
                 Recovery::Found(handle) => {
                     return self.found(backend, run_id, attempt, handle).await
                 }
@@ -466,24 +463,23 @@ pub struct ExpRunArgs {
 }
 
 fn codex_running_turn_identity(thread: &str) -> Option<store::InvocationIdentity> {
-    let (turn, model) = agents::codex::running_turn_model(thread)?;
-    let key = agents::codex::reroute_key(thread, &turn);
+    let (harness, key, model) = agents::codex::running_turn_attribution(thread)?;
     let rerouted = store::Store::open()
         .ok()?
-        .native_invocation_identity("codex", &key)
+        .native_invocation_identity(harness, &key)
         .ok()
         .flatten()
         .map(|identity| identity.model);
     Some(store::InvocationIdentity {
-        harness: "codex".into(),
+        harness: harness.into(),
         model: rerouted.or(model)?,
         provider: None,
     })
 }
 
 impl ExpRunArgs {
-    pub fn run_spec(&self) -> compute::api::RunSpec {
-        compute::api::RunSpec {
+    pub fn run_spec(&self) -> compute::backend::RunSpec {
+        compute::backend::RunSpec {
             exp_id: self.exp_id.clone(),
             backend: self.backend.clone(),
             flavor: self.flavor.clone(),
@@ -542,12 +538,11 @@ where
     let mut spec = args.run_spec();
     compute::validate_run_args(&spec)?;
     let backend_id = spec.backend.as_deref().unwrap_or("local");
-    let backend = compute::backend(backend_id)?;
     let store = Store::open()?;
     let own = super::experiments::experiment_project_settings(&args.exp_id)?;
     spec.project.k8s_namespace = own.k8s_namespace;
     spec.project.slurm = own.slurm;
-    let preflight = backend.preflight(&spec).await?;
+    let preflight = compute::check(&spec).await?;
     if !preflight.ready {
         return Err(anyhow!(
             "{}",
@@ -586,9 +581,8 @@ where
         crate::experiments::effective_run_command(&experiment, project.run_command.as_deref())
             .ok_or_else(|| anyhow!("{}", system::invocation::no_run_command(&project.id)))?
             .to_string();
-    let source = backend.stage_source(&project, &experiment).await?.0;
     let run_id = uuid::Uuid::new_v4().to_string();
-    let launch = backend.prepare(&spec, &source, &run_id, &command).await?;
+    let (source, launch) = compute::plan(&spec, &project, &experiment, &run_id, &command).await?;
 
     let chat_session = args.chat_session_id.clone();
     let chat_harness = match &chat_session {
@@ -693,9 +687,7 @@ fn run_attribution(
             Some("invoker_not_linked"),
         ),
         // The origin can arrive over HTTP: only the known marker labels reach telemetry.
-        (None, None) => match agent_origin.filter(|origin| {
-            ["claude-code", "codex", "opencode", "cursor", "unknown"].contains(origin)
-        }) {
+        (None, None) => match agent_origin.filter(|origin| agents::known_origin(origin)) {
             Some(origin) => (
                 Some(origin.to_string()).filter(|origin| origin != "unknown"),
                 None,

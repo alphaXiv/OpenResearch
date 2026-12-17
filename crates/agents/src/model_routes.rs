@@ -296,3 +296,122 @@ pub fn listing(models: &[Model]) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+
+pub enum OwnWatcher {
+    Fixed {
+        label: &'static str,
+    },
+    Catalog {
+        agent: &'static str,
+        family: &'static str,
+    },
+}
+
+pub fn own_watcher(harness: &str) -> Option<OwnWatcher> {
+    match harness {
+        "claude-code" => Some(OwnWatcher::Fixed {
+            label: "Claude Haiku",
+        }),
+        "codex" => Some(OwnWatcher::Catalog {
+            agent: "Codex",
+            family: "GPT Luna",
+        }),
+        _ => None,
+    }
+}
+
+fn cheap_name(model: &str) -> Option<&'static str> {
+    let canonical = canonical(model);
+    if canonical.starts_with("claude-") {
+        Some("haiku")
+    } else if canonical.starts_with("gpt-") {
+        Some("luna")
+    } else {
+        None
+    }
+}
+
+fn cheap_kind(model: &str) -> Option<&'static str> {
+    let canonical = canonical(model);
+    if canonical == "haiku" {
+        return Some("haiku");
+    }
+    cheap_name(model).filter(|name| canonical.split('-').any(|part| part == *name))
+}
+
+pub fn watch_rank(harness: &str, model: &str) -> Option<u8> {
+    // Claude Code's one-shot runs Haiku whatever model it is given.
+    if harness == "claude-code" && cheap_kind(model) != Some("haiku") {
+        return None;
+    }
+    Some(match model {
+        model if cheap_kind(model).is_some() => 0,
+        model if free(model) => 1,
+        _ => 2,
+    })
+}
+
+pub enum WatchPick {
+    Own { harness: String, chat_profile: bool },
+    ChatModel,
+    Route(usize),
+    ReadingRoutes,
+    NeedsPick,
+}
+
+pub fn pick_watcher<R>(
+    harness: &str,
+    model: &str,
+    routes: Option<&[R]>,
+    route: impl Fn(&R) -> (&str, bool, &str),
+) -> WatchPick {
+    if own_watcher(harness).is_some() {
+        return WatchPick::Own {
+            harness: harness.into(),
+            chat_profile: true,
+        };
+    }
+    if let Some(agent) = std::env::var("ORX_WATCH_WITH")
+        .ok()
+        .filter(|id| !id.is_empty())
+    {
+        return WatchPick::Own {
+            harness: agent,
+            chat_profile: false,
+        };
+    }
+    if harness == "opencode" && free(model) {
+        return WatchPick::ChatModel;
+    }
+    let Some(cheap) = cheap_name(model) else {
+        return WatchPick::NeedsPick;
+    };
+    let Some(routes) = routes else {
+        return WatchPick::ReadingRoutes;
+    };
+    let provider = model.split_once('/').map(|(provider, _)| provider);
+    let same_provider = |(route_harness, _, route_model): (&str, bool, &str)| {
+        harness == "opencode"
+            && route_harness == "opencode"
+            && route_model.split_once('/').map(|(provider, _)| provider) == provider
+    };
+    let own_agent = if cheap == "haiku" {
+        "claude-code"
+    } else {
+        "codex"
+    };
+    routes
+        .iter()
+        .enumerate()
+        .filter(|(_, candidate)| cheap_kind(route(candidate).2) == Some(cheap))
+        .filter(|(_, candidate)| {
+            let candidate = route(candidate);
+            same_provider(candidate) || candidate.0 == own_agent
+        })
+        .min_by_key(|(_, candidate)| {
+            let candidate = route(candidate);
+            let newest = std::cmp::Reverse(canonical(candidate.2));
+            (!same_provider(candidate), candidate.1, newest)
+        })
+        .map_or(WatchPick::NeedsPick, |(index, _)| WatchPick::Route(index))
+}

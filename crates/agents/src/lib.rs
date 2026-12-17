@@ -50,7 +50,7 @@ pub use plan_gate::subcommand as plan_gate_subcommand;
 pub use roster::{
     builtin, builtin_agents, catalog_harness_ids, detect_harness, detect_harness_snapshot,
     detect_harnesses, detect_harnesses_each, detect_harnesses_snapshot, detect_one, end_session,
-    failure_cause, get, harness_options, registry, resolve, resolve_model, shutdown,
+    failure_cause, get, harness_options, known_origin, registry, resolve, resolve_model, shutdown,
     sign_in_revision, StarterAgent, BUILTIN_HARNESSES,
 };
 pub use system::settings::HarnessId;

@@ -1,8 +1,9 @@
-use crate::runtime::Key;
 use crate::{Backend, ByteRange, FileIdent, LogFile, LogPage, WatchedRun};
 use compute::adapters::local::signals::{
     configure, load, note_replaced, publish as publish_snapshot, validate_run,
 };
+use compute::backend::Fold;
+use compute::handle::Key;
 use orx_signals::{Config, Patterns, Snapshot};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -283,13 +284,19 @@ async fn collect_from(
             configure(&path, &config)?;
         }
         if reconfigured {
-            backend.configure_signals(run, &config).await?;
+            backend.signals(run, Fold::Configure(&config)).await?;
         }
         if matches!(key, Ok(Key::Local)) && reconfigured && previous.is_some() {
             None
         } else {
             backend
-                .signals(run, terminal, previous.as_ref())
+                .signals(
+                    run,
+                    Fold::Read {
+                        terminal,
+                        previous: previous.as_ref(),
+                    },
+                )
                 .await?
                 .map(|snapshot| (backend, snapshot))
         }
@@ -302,7 +309,7 @@ async fn collect_from(
         }
         if snapshot.config_hash != hash {
             if !reconfigured {
-                backend.configure_signals(run, &config).await?;
+                backend.signals(run, Fold::Configure(&config)).await?;
             }
             return Ok(false);
         }

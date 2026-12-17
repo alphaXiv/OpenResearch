@@ -18,16 +18,13 @@ use super::{
 };
 use compute::adapters::openresearch::LegacyTransport;
 use compute::adapters::ssh::{engine_root, DEFAULT_ROOT};
-use compute::adapters::{api, local::Local, openresearch, slurm::Slurm, ssh::Ssh};
-use compute::api::PREPARATION_BUDGET;
-use compute::handle::ApiAccount;
+use compute::adapters::{local::Local, ssh::Ssh};
+use compute::backend::{Release, Stop, PREPARATION_BUDGET};
+use compute::handle::Key;
 use orx_host_proto::LogInfo;
 use remote::ssh::SshTarget;
 use remote::transport::{Auth, Config, HostConn, Prompt, Status};
-use store::{
-    CollectionKind, LaunchSpec, RunNotice, Store, StoredRun, SubmittingRun,
-    INCOMPLETE_SIGNAL_NOTICE,
-};
+use store::{CollectionKind, RunNotice, Store, StoredRun, SubmittingRun, INCOMPLETE_SIGNAL_NOTICE};
 use system::clock::Clock;
 use system::error::{anyhow, bail, Result};
 
@@ -98,117 +95,7 @@ fn box_alias(target: &SshTarget) -> Result<String> {
 }
 
 fn box_of(run: &StoredRun) -> Option<String> {
-    match handle_of(run)? {
-        Handle::OpenResearch { descriptor } | Handle::Legacy { descriptor }
-            if descriptor.kind == "openresearch_job" =>
-        {
-            box_alias(&descriptor.openresearch_ssh_target()?).ok()
-        }
-        _ => None,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(super) enum Key {
-    Ssh {
-        host: String,
-        root: String,
-    },
-    Slurm {
-        host: String,
-        root: String,
-    },
-    Local,
-    Api {
-        provider: String,
-        account: ApiAccount,
-    },
-    OpenResearch {
-        rental: Option<String>,
-    },
-}
-
-impl Key {
-    fn of_kind(
-        kind: &str,
-        target: Option<String>,
-        root: String,
-        context: Option<String>,
-    ) -> Result<Self> {
-        let required_target = || {
-            target
-                .clone()
-                .ok_or_else(|| anyhow!("The {kind} run has no target"))
-        };
-        Ok(match kind {
-            "ssh_job" => Self::Ssh {
-                host: required_target()?,
-                root,
-            },
-            "slurm_job" => Self::Slurm {
-                host: required_target()?,
-                root,
-            },
-            "local_job" | "tinker_job" => Self::Local,
-            "openresearch_job" => Self::OpenResearch { rental: None },
-            kind => {
-                api::provider(kind)?;
-                Self::Api {
-                    provider: kind.into(),
-                    account: ApiAccount { target, context },
-                }
-            }
-        })
-    }
-
-    fn of_launch(launch: &LaunchSpec) -> Result<Self> {
-        let root = launch.options["root"].as_str().unwrap_or(DEFAULT_ROOT);
-        let context = launch.options["context"].as_str().map(str::to_owned);
-        Self::of_kind(&launch.kind, launch.target.clone(), root.into(), context)
-    }
-
-    pub(super) fn of_handle(handle: &Handle) -> Result<Self> {
-        Ok(match handle {
-            Handle::OpenResearch { descriptor } => Self::OpenResearch {
-                rental: descriptor.job_id.clone(),
-            },
-            Handle::Ssh { host, root } => Self::Ssh {
-                host: host.clone(),
-                root: root.clone(),
-            },
-            Handle::Slurm { host, root, .. } => Self::Slurm {
-                host: host.clone(),
-                root: root.clone(),
-            },
-            Handle::Local { .. } | Handle::Tinker { .. } => Self::Local,
-            Handle::Api {
-                provider, account, ..
-            } => Self::Api {
-                provider: provider.clone(),
-                account: account.clone(),
-            },
-            Handle::Legacy { descriptor } if descriptor.kind == "openresearch_job" => {
-                Self::OpenResearch {
-                    rental: descriptor.job_id.clone(),
-                }
-            }
-            Handle::Legacy { descriptor } => Self::of_kind(
-                &descriptor.kind,
-                descriptor.namespace.clone(),
-                engine_root(descriptor.remote_root.as_deref()),
-                descriptor.context.clone(),
-            )?,
-        })
-    }
-
-    fn budget(&self) -> Duration {
-        match self {
-            Self::Ssh { .. } | Self::Slurm { .. } => Duration::from_secs(25),
-            Self::Api { provider, .. } if provider == "k8s_job" => Duration::from_secs(25),
-            Self::Local => system::config::paced(Duration::from_secs(1)),
-            _ => Duration::from_secs(10),
-        }
-    }
+    box_alias(&handle_of(run)?.rental_box()?).ok()
 }
 
 fn missing_file(error: &system::error::Error) -> bool {
@@ -279,7 +166,6 @@ impl Runtime {
         tokio::spawn(self.clone().supervise());
         tokio::spawn(self.clone().collect_pending());
         tokio::spawn(self.clone().backfill_prices());
-        tokio::spawn(agents::prices::keep_fresh());
         tokio::spawn(super::spend::keep_modal_bills(self.data_dir.clone()));
     }
 
@@ -368,27 +254,21 @@ impl Runtime {
         if let Some(backend) = lock(&self.backends).get(key) {
             return Ok(backend.clone());
         }
-        let clock = self.clock.clone();
-        let spools = self.data_dir.join("run-logs");
-        let backend: Arc<dyn Backend> = match key {
-            Key::Ssh { .. } => self.ssh(key)?,
-            Key::Slurm { .. } => Arc::new(Slurm::new(self.ssh(key)?, clock)),
-            Key::Local => Arc::new(Local::new(self.data_dir.join("local-runs"))),
-            Key::Api { provider, account } => {
-                (api::provider(provider)?.build)(account, clock, spools, self.engine.clone())?
-            }
-            Key::OpenResearch { .. } => {
-                let me = self.me.clone();
-                Arc::new(openresearch::OpenResearch::new(
-                    self.engine.clone(),
-                    Arc::new(move |target: &SshTarget| {
-                        me.upgrade()
-                            .ok_or_else(|| anyhow!("The run engine stopped"))?
-                            .box_transport(target)
-                    }),
-                ))
-            }
-        };
+        let me = self.me.clone();
+        let backend = compute::open(
+            key,
+            compute::Deps {
+                clock: self.clock.clone(),
+                data_dir: &self.data_dir,
+                ledger: self.engine.clone(),
+                ssh: &|key| self.ssh(key),
+                boxes: Arc::new(move |target: &SshTarget| {
+                    me.upgrade()
+                        .ok_or_else(|| anyhow!("The run engine stopped"))?
+                        .box_transport(target)
+                }),
+            },
+        )?;
         Ok(lock(&self.backends)
             .entry(key.clone())
             .or_insert(backend)
@@ -454,6 +334,16 @@ impl Runtime {
             }
         }
         loop {
+            let deleted = |run: &str| {
+                self.store()
+                    .is_ok_and(|store| store.get_run(run).is_ok_and(|row| row.is_none()))
+            };
+            let backends: Vec<_> = lock(&self.backends).values().cloned().collect();
+            for backend in backends {
+                if let Err(error) = backend.release(Release::Forgotten(&deleted)).await {
+                    eprintln!("orx up: run engine: forgetting deleted runs' logs: {error:#}");
+                }
+            }
             if let Err(error) = self.tick() {
                 eprintln!("orx up: run engine: {error:#}");
             }
@@ -467,11 +357,6 @@ impl Runtime {
     fn tick(self: &Arc<Self>) -> Result<()> {
         self.engine.check_outages()?;
         let store = self.store()?;
-        let deleted = |run: &str| store.get_run(run).is_ok_and(|row| row.is_none());
-        let backends: Vec<_> = lock(&self.backends).values().cloned().collect();
-        for backend in backends {
-            backend.forget_logs(&deleted);
-        }
         let runs = store.list_engine_runs()?;
         drop(store);
         lock(&self.quoting).retain(|id| runs.iter().any(|run| run.id == *id));
@@ -733,7 +618,7 @@ impl Runtime {
     async fn backfill_prices(self: Arc<Self>) {
         let runs = match self
             .store()
-            .and_then(|store| store.unpriced_finished(&super::spend::LIST_PRICED))
+            .and_then(|store| store.unpriced_finished(&compute::handle::LIST_PRICED))
         {
             Ok(runs) => runs,
             Err(error) => {
@@ -987,7 +872,7 @@ impl Runtime {
                     let attempt = self.drive_signals(backend.as_ref(), &run, false, &SignalHost::Has, data_as_of, deadline);
                     let recorded = match tokio::time::timeout(EARLY_COLLECTION_BUDGET, attempt).await {
                         Ok(Ok(_)) => Ok(()),
-                        Ok(Err(error)) => match error.downcast_ref::<compute::api::HostGone>() {
+                        Ok(Err(error)) => match error.downcast_ref::<compute::backend::HostGone>() {
                             Some(gone) => super::signals::host_gone(&self.data_dir, run_id, &gone.0),
                             None => super::signals::delayed(&self.data_dir, run_id, &format!("{error:#}")),
                         },
@@ -997,7 +882,7 @@ impl Runtime {
                         eprintln!("orx up: run {run_id} signals: {error:#}");
                     }
                 }
-                backend.finish(&run).await?;
+                backend.release(Release::OutputKept(&run)).await?;
                 {
                     let store = self.store()?;
                     let tx = store.begin_immediate()?;
@@ -1005,7 +890,7 @@ impl Runtime {
                     store.queue_finished_remote_cleanup(run_id)?;
                     tx.commit()?;
                 }
-                backend.unwatch(&run).await;
+                backend.release(Release::Unwatched(&run)).await?;
             }
             if signals_pending {
                 if let Err(error) = self.settle_signals(backend.as_ref(), &run, data_as_of).await {
@@ -1374,7 +1259,7 @@ impl Runtime {
     ) -> Result<bool> {
         let mut progressed = false;
         let collected = async {
-            backend.drain_log(run).await?;
+            backend.release(Release::Draining(run)).await?;
             Self::collect_log(&self.data_dir, backend, run, &mut progressed).await
         };
         match tokio::time::timeout(budget, collected).await {
@@ -1563,17 +1448,18 @@ impl Commands for Runtime {
         let chat_session = args.chat_session_id.clone();
         let (durable, inserted) = tokio::sync::oneshot::channel::<()>();
         let submitted = super::submit::submit(&args, |mut submission| async move {
-            if submission.launch.kind == "ssh_job" {
+            let key = Key::of_launch(&submission.launch)?;
+            if matches!(key, Key::Ssh { .. }) {
                 let mut options: compute::adapters::ssh::LaunchOptions =
                     serde_json::from_value(submission.launch.options.clone())?;
                 if let Some(reference) = options.container_reference.take() {
-                    let target = self.target(&Key::of_launch(&submission.launch)?)?;
+                    let target = self.target(&key)?;
                     let container = remote::ssh::resolve_container(&target, &reference).await?;
                     options.container = Some(container.for_run(&submission.run_id));
                     submission.launch.options = serde_json::to_value(options)?;
                 }
             }
-            let backend = self.backend_for(&Key::of_launch(&submission.launch)?)?;
+            let backend = self.backend_for(&key)?;
             let mut metadata =
                 compute::jobs::BackendDescriptor::from_value(&json!({ "kind": "engine" }))?;
             submission.source.apply_to_descriptor(&mut metadata);
@@ -1651,14 +1537,14 @@ impl Commands for Runtime {
     }
 
     async fn cleanup(&self, run: &WatchedRun) -> Result<orx_host_proto::CleanupAck> {
-        if matches!(run.handle, Handle::Local { .. } | Handle::Tinker { .. }) {
+        if run.handle.is_local() {
             return Local::new(self.data_dir.join("local-runs")).cleanup(run);
         }
-        if matches!(&run.handle, Handle::OpenResearch { .. }) {
+        if run.handle.is_rental() {
             let backend = self.backend_for(&Key::of_handle(&run.handle)?)?;
-            return match backend.cleanup(run).await {
-                super::CancelOutcome::Verified => Ok(orx_host_proto::CleanupAck::NothingLingering),
-                super::CancelOutcome::Undelivered { detail } => bail!("{detail}"),
+            return match backend.stop(run, Stop::Leftovers).await {
+                super::StopProof::Verified => Ok(orx_host_proto::CleanupAck::NothingLingering),
+                super::StopProof::Undelivered { detail } => bail!("{detail}"),
                 _ => Ok(orx_host_proto::CleanupAck::Accepted),
             };
         }

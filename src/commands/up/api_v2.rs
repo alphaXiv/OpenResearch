@@ -25,7 +25,7 @@ use ::runs::commands::RunHost;
 use ::runs::logs::{kept_log, kept_page};
 pub(crate) use ::runs::runtime::{Commands, ComputeAction, ComputeArgs, PromptEndpoint};
 use axum::http::Method;
-use compute::api::{ByteRange, LogPage};
+use compute::backend::{ByteRange, LogPage};
 use runs::Engine;
 use schemars::JsonSchema;
 use store::{Store, StoredRun};
@@ -270,7 +270,7 @@ type ApiResult<T> = std::result::Result<T, ApiError>;
 pub(crate) async fn run_log(
     id: &str,
     range: ByteRange,
-    expected: Option<compute::api::FileIdent>,
+    expected: Option<compute::backend::FileIdent>,
 ) -> Result<LogPage> {
     let Ok(api) = installed() else {
         let data_dir = system::data_dir::data_dir();

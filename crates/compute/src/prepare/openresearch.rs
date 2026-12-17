@@ -1,4 +1,4 @@
-use crate::api::{LaunchSpec, RunSpec};
+use crate::backend::{LaunchSpec, RunSpec};
 use crate::jobs::openresearch;
 use crate::ssh_identity;
 use account::openresearch::list_orgs;

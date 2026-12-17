@@ -1853,8 +1853,8 @@ async fn cancel_metered_runs(swarm: &StoredSwarm, reason: &str) -> Result<()> {
     {
         let store = Store::open()?;
         for session in swarm_sessions(&store, swarm)? {
-            let billed = store.billed_runs::<compute::api::Quote>(
-                &runs::spend::BILLED,
+            let billed = store.billed_runs::<compute::backend::Quote>(
+                &compute::handle::BILLED,
                 swarm.started_at,
                 Some(&session),
             )?;

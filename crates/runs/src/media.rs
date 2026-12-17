@@ -158,7 +158,7 @@ pub(super) fn project(store: &Store, run: &StoredRun, backend: &str, view: &Valu
     if requested.is_empty() {
         return json!({});
     }
-    let root = (backend == "local_job").then(|| {
+    let root = compute::handle::runs_here(backend).then(|| {
         let project = store
             .get_local_project(&run.project_id)?
             .ok_or_else(|| anyhow!("Project {} was not found", run.project_id))?;
@@ -197,7 +197,7 @@ pub fn open_preview(
     path: &str,
     expected: &str,
 ) -> Result<Option<(&'static str, Vec<u8>)>> {
-    if backend(store, run)? != "local_job" {
+    if !compute::handle::runs_here(&backend(store, run)?) {
         return Ok(None);
     }
     let Some(project) = store.get_local_project(&run.project_id)? else {

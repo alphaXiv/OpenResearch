@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use compute::api::{ByteRange, LogPage};
+use compute::backend::{ByteRange, LogPage};
 use system::error::{Context, Result};
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -8,7 +8,7 @@ pub struct KeptRange {
     pub offset: u64,
     pub len: u64,
     pub file: PathBuf,
-    pub ident: compute::api::FileIdent,
+    pub ident: compute::backend::FileIdent,
     pub eof: bool,
 }
 
@@ -50,7 +50,7 @@ pub fn kept_log(data_dir: &std::path::Path, run: &str) -> Result<Vec<KeptRange>>
                     .with_context(|| format!("Read partial log range in {}", marker.display()))
             }
         };
-        let (ident, offset, synced): (compute::api::FileIdent, u64, u64) =
+        let (ident, offset, synced): (compute::backend::FileIdent, u64, u64) =
             serde_json::from_slice(&bytes)
                 .with_context(|| format!("Read the partial log range in {}", marker.display()))?;
         let part = directory.join(format!("{run}.{suffix}.part"));
@@ -100,7 +100,7 @@ pub fn kept_log(data_dir: &std::path::Path, run: &str) -> Result<Vec<KeptRange>>
 pub fn kept_page(
     kept: &[KeptRange],
     range: &ByteRange,
-    expected: Option<&compute::api::FileIdent>,
+    expected: Option<&compute::backend::FileIdent>,
 ) -> Result<Option<LogPage>> {
     use std::io::{Read, Seek, SeekFrom};
     let known_len = kept

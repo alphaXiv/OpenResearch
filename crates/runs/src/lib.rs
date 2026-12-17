@@ -29,9 +29,9 @@ use std::time::Duration;
 use tokio::sync::OwnedMutexGuard;
 
 use bus::Bus;
-use compute::api::{
-    phase_of, Backend, ByteRange, CancelOutcome, Fence, FileIdent, LaunchError, LogFile, LogPage,
-    Observation, Recovery, RunIntent, WatchedRun,
+use compute::backend::{
+    phase_of, Backend, ByteRange, Fence, FileIdent, LaunchError, LogFile, LogPage, Observation,
+    Recovery, RunIntent, Stop, StopProof, WatchedRun,
 };
 use compute::handle::{handle_of, is_engine_row, Handle};
 pub use store::Phase;
@@ -188,7 +188,7 @@ impl Engine {
         let deliverable = matches!(
             state.contact,
             Contact::Live | Contact::Unreconciled { .. } | Contact::Stopping { .. }
-        ) || matches!(&handle, Handle::OpenResearch { .. });
+        ) || handle.is_rental();
         if !wanted || !deliverable {
             return Ok(());
         }
@@ -207,18 +207,19 @@ impl Engine {
             id: run.id.clone(),
             handle,
         };
-        let outcome = if reconcile::is_tombstone(phase, &state.contact) {
-            backend.cleanup(&watched).await
+        let what = if reconcile::is_tombstone(phase, &state.contact) {
+            Stop::Leftovers
         } else {
-            backend.cancel(&watched).await
+            Stop::Run
         };
+        let outcome = backend.stop(&watched, what).await;
         let refused = match &outcome {
-            CancelOutcome::Undelivered { detail } if !phase.is_terminal() => Some(detail.clone()),
+            StopProof::Undelivered { detail } if !phase.is_terminal() => Some(detail.clone()),
             _ => None,
         };
         let changed = {
             let mut memory = self.memory();
-            if matches!(outcome, CancelOutcome::Undelivered { .. }) {
+            if matches!(outcome, StopProof::Undelivered { .. }) {
                 memory.cancels_sent.remove(run_id);
             }
             match refused {

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-use compute::api::Quote;
+use compute::backend::Quote;
 use compute::jobs::modal;
 use store::{BilledRun, Cost, Store};
 use system::error::Result;
@@ -26,10 +26,6 @@ pub struct ChatCompute {
     pub unpriced: u32,
 }
 
-pub const BILLED: [&str; 3] = ["openresearch_job", "hf_job", "modal_job"];
-
-pub const LIST_PRICED: [&str; 2] = ["hf_job", "modal_job"];
-
 const HOUR: i64 = 3_600_000;
 const BILL_SETTLE: i64 = HOUR;
 const REPORT_SPAN: i64 = 7 * 24 * HOUR;
@@ -41,7 +37,7 @@ pub fn compute_days(store: &Store, now: i64, midnights: &[i64]) -> Result<Vec<Ba
     let (from, to) = (midnights[0], midnights[7]);
     let mut backends: BTreeMap<(String, String), [u64; 7]> = BTreeMap::new();
     let mut unpriced: BTreeMap<String, u32> = BTreeMap::new();
-    for run in store.billed_runs::<Quote>(&BILLED, from, None)? {
+    for run in store.billed_runs::<Quote>(&compute::handle::BILLED, from, None)? {
         let running = running_time(&run, now);
         let Some((start, end)) = running.or(run.ended_at.map(|end| (end, end))) else {
             continue;
@@ -88,7 +84,7 @@ pub fn compute_days(store: &Store, now: i64, midnights: &[i64]) -> Result<Vec<Ba
 }
 
 pub fn chat_compute(store: &Store, chat_id: &str, now: i64) -> Result<Option<ChatCompute>> {
-    let runs = store.billed_runs::<Quote>(&BILLED, i64::MIN, Some(chat_id))?;
+    let runs = store.billed_runs::<Quote>(&compute::handle::BILLED, i64::MIN, Some(chat_id))?;
     if runs.is_empty() {
         return Ok(None);
     }
@@ -113,7 +109,7 @@ pub fn chat_compute(store: &Store, chat_id: &str, now: i64) -> Result<Option<Cha
 
 pub fn compute_cost_usd(store: &Store, chat_id: &str, since: i64, now: i64) -> Result<u64> {
     Ok(store
-        .billed_runs::<Quote>(&BILLED, since, Some(chat_id))?
+        .billed_runs::<Quote>(&compute::handle::BILLED, since, Some(chat_id))?
         .iter()
         .filter(|run| run.created_at >= since)
         .filter_map(|run| run_cost(run, now))
@@ -158,7 +154,7 @@ fn share(micros: u64, (start, end): (i64, i64), (from, to): (i64, i64)) -> u64 {
 pub async fn read_modal_bills(data_dir: &Path, now: i64) -> Result<()> {
     let settled = (now - BILL_SETTLE).div_euclid(HOUR) * HOUR;
     let runs: Vec<_> = Store::open_at(data_dir.to_path_buf())?
-        .unbilled_runs("modal_job", now - BILL_WINDOW)?
+        .unbilled_runs(modal::KIND, now - BILL_WINDOW)?
         .into_iter()
         .filter(|run| run.ended_at < settled && run.app == Some(modal::run_app(&run.id)))
         .collect();

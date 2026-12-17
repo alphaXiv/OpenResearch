@@ -259,6 +259,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     for harness in agents::builtin_agents() {
         harness.start(host_events.clone());
     }
+    tokio::spawn(agents::prices::keep_fresh());
 
     let api = Arc::new(api_v2::Api::new(
         instance.clone(),

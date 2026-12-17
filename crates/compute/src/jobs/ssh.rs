@@ -1,6 +1,6 @@
 pub mod cleanup;
 
-use crate::api::RunSpec;
+use crate::backend::RunSpec;
 use remote::ssh::sh_quote;
 use system::error::{anyhow, Result};
 

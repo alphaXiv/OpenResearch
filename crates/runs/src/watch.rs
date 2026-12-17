@@ -9,6 +9,7 @@ use futures::StreamExt;
 use serde_json::{json, Map, Value};
 
 use super::{lock, ByteRange, LogPage, Phase};
+use agents::model_routes::{OwnWatcher, WatchPick};
 use agents::{sign_in_revision, OneShot, OneShotAuthError, OneShotQuality, OneShotUsage};
 use store::{
     LookResult, Store, StoredChatSession, StoredRun, StoredUiState, WatchCount, WatchLook,
@@ -117,25 +118,6 @@ impl WatchRoute {
     }
 }
 
-fn cheap_name(model: &str) -> Option<&'static str> {
-    let canonical = agents::model_routes::canonical(model);
-    if canonical.starts_with("claude-") {
-        Some("haiku")
-    } else if canonical.starts_with("gpt-") {
-        Some("luna")
-    } else {
-        None
-    }
-}
-
-fn cheap_kind(model: &str) -> Option<&'static str> {
-    let canonical = agents::model_routes::canonical(model);
-    if canonical == "haiku" {
-        return Some("haiku");
-    }
-    cheap_name(model).filter(|name| canonical.split('-').any(|part| part == *name))
-}
-
 pub fn watch_routes(catalog: &Value, ui: &StoredUiState) -> Result<Option<Vec<WatchRoute>>> {
     use agents::model_routes;
 
@@ -163,8 +145,7 @@ pub fn watch_routes(catalog: &Value, ui: &StoredUiState) -> Result<Option<Vec<Wa
             let Some(id) = model["id"].as_str().filter(|id| agents::concrete_model(id)) else {
                 continue;
             };
-            // Claude Code's one-shot runs Haiku whatever model it is given.
-            if harness == "claude-code" && cheap_kind(id) != Some("haiku") {
+            if model_routes::watch_rank(harness, id).is_none() {
                 continue;
             }
             let name = model_routes::parse(
@@ -184,11 +165,7 @@ pub fn watch_routes(catalog: &Value, ui: &StoredUiState) -> Result<Option<Vec<Wa
             });
         }
     }
-    routes.sort_by_key(|route| match route.model.as_str() {
-        model if cheap_kind(model).is_some() => 0,
-        model if model_routes::free(model) => 1,
-        _ => 2,
-    });
+    routes.sort_by_key(|route| model_routes::watch_rank(&route.harness, &route.model));
     Ok(Some(routes))
 }
 
@@ -243,14 +220,14 @@ fn own_route(
 }
 
 fn own_cheap(harness: &str, profile: Option<String>) -> Watching {
-    match harness {
-        "claude-code" => Watching::Selected {
+    match agents::model_routes::own_watcher(harness) {
+        Some(OwnWatcher::Fixed { label }) => Watching::Selected {
             harness: harness.into(),
             profile,
             model: None,
-            label: "Claude Haiku".into(),
+            label: label.into(),
         },
-        "codex" => {
+        Some(OwnWatcher::Catalog { agent, family }) => {
             let known = luna()
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -259,10 +236,10 @@ fn own_cheap(harness: &str, profile: Option<String>) -> Watching {
             match known {
                 None => Watching::ReadingRoutes,
                 Some(Err(cause)) => Watching::Unavailable(format!(
-                    "Couldn't read which models Codex offers: {cause}"
+                    "Couldn't read which models {agent} offers: {cause}"
                 )),
                 Some(Ok(None)) => {
-                    Watching::Unavailable("Codex offers no GPT Luna to watch with".into())
+                    Watching::Unavailable(format!("{agent} offers no {family} to watch with"))
                 }
                 Some(Ok(Some((model, label)))) => Watching::Selected {
                     harness: harness.into(),
@@ -272,51 +249,29 @@ fn own_cheap(harness: &str, profile: Option<String>) -> Watching {
                 },
             }
         }
-        _ => Watching::Unavailable(format!("{harness} has no watching model")),
+        None => Watching::Unavailable(format!("{harness} has no watching model")),
     }
 }
 
 fn unpicked(chat: &StoredChatSession, routes: Option<&[WatchRoute]>) -> Watching {
-    if matches!(chat.harness.as_str(), "claude-code" | "codex") {
-        return own_cheap(&chat.harness, chat.profile_id.clone());
-    }
-    if let Some(agent) = std::env::var("ORX_WATCH_WITH")
-        .ok()
-        .filter(|id| !id.is_empty())
-    {
-        return own_cheap(&agent, None);
-    }
     let model = chat.model.as_deref().unwrap_or_default();
-    if chat.harness == "opencode" && agents::model_routes::free(model) {
-        return own_route(chat, routes)
-            .map_or_else(Watching::Unavailable, |route| route.watching());
+    let pick = agents::model_routes::pick_watcher(&chat.harness, model, routes, |route| {
+        (&route.harness, route.profile.is_some(), &route.model)
+    });
+    match pick {
+        WatchPick::Own {
+            harness,
+            chat_profile,
+        } => own_cheap(&harness, chat.profile_id.clone().filter(|_| chat_profile)),
+        WatchPick::ChatModel => {
+            own_route(chat, routes).map_or_else(Watching::Unavailable, |route| route.watching())
+        }
+        WatchPick::Route(index) => {
+            routes.map_or(Watching::NeedsPick, |routes| routes[index].watching())
+        }
+        WatchPick::ReadingRoutes => Watching::ReadingRoutes,
+        WatchPick::NeedsPick => Watching::NeedsPick,
     }
-    let Some(cheap) = cheap_name(model) else {
-        return Watching::NeedsPick;
-    };
-    let Some(routes) = routes else {
-        return Watching::ReadingRoutes;
-    };
-    let provider = model.split_once('/').map(|(provider, _)| provider);
-    let same_provider = |route: &WatchRoute| {
-        chat.harness == "opencode"
-            && route.harness == "opencode"
-            && route.model.split_once('/').map(|(provider, _)| provider) == provider
-    };
-    let own_agent = if cheap == "haiku" {
-        "claude-code"
-    } else {
-        "codex"
-    };
-    routes
-        .iter()
-        .filter(|route| cheap_kind(&route.model) == Some(cheap))
-        .filter(|route| same_provider(route) || route.harness == own_agent)
-        .min_by_key(|route| {
-            let newest = std::cmp::Reverse(agents::model_routes::canonical(&route.model));
-            (!same_provider(route), route.profile.is_some(), newest)
-        })
-        .map_or(Watching::NeedsPick, WatchRoute::watching)
 }
 
 pub fn watching_model(store: &Store, chat: &StoredChatSession) -> Result<Watching> {
@@ -365,7 +320,7 @@ pub fn watching_model(store: &Store, chat: &StoredChatSession) -> Result<Watchin
             agent.spec().name
         )));
     }
-    if matches!(harness.as_str(), "claude-code" | "codex") {
+    if agents::model_routes::own_watcher(harness).is_some() {
         if let Some(rejected) = store.watch_auth_refusal(harness, profile.as_deref())? {
             if rejected == sign_in_revision(harness, profile.as_deref())? {
                 return Ok(Watching::NeedsSignIn(agent.spec().name.to_string()));
@@ -960,10 +915,12 @@ async fn pass(state: &mut State) -> Result<()> {
             let live = !store::is_terminal_status(&run.status);
             let found = owner(&store, &run)?;
             for id in store.run_followers(&run.id)? {
-                if let Some(chat) = store
-                    .get_chat_session(&id)?
-                    .filter(|c| c.harness == "codex")
-                {
+                if let Some(chat) = store.get_chat_session(&id)?.filter(|c| {
+                    matches!(
+                        agents::model_routes::own_watcher(&c.harness),
+                        Some(OwnWatcher::Catalog { .. })
+                    )
+                }) {
                     codex.insert(chat.profile_id);
                 }
             }

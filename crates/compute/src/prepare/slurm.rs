@@ -1,4 +1,4 @@
-use crate::api::{LaunchSpec, RunSpec};
+use crate::backend::{LaunchSpec, RunSpec};
 use crate::jobs::{slurm, BackendDescriptor};
 use std::collections::BTreeMap;
 use system::error::{anyhow, Result};

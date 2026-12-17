@@ -5,8 +5,8 @@ use api::{
     bad_request, blocking_api, not_found, Agent, ApiError, Command, ErrorBody, ErrorDetail, Method,
     OkReply, StatusCode, OK,
 };
-use compute::api::{ByteRange, LogFile, LogPage, WatchedRun};
-use compute::handle::{handle_of, Handle};
+use compute::backend::{ByteRange, LogFile, LogPage, Release, WatchedRun};
+use compute::handle::handle_of;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -381,7 +381,7 @@ impl Command for ExperimentStatus {
 async fn slurm_scheduler(backend: &Value) -> Value {
     let Some(backend) = serde_json::from_value::<compute::jobs::BackendDescriptor>(backend.clone())
         .ok()
-        .filter(|backend| backend.kind == "slurm_job")
+        .filter(|backend| backend.is_slurm())
     else {
         return Value::Null;
     };
@@ -1060,9 +1060,7 @@ impl Command for Cleanup {
                 "This run never started, so there is nothing to clean up".into(),
             )
         })?;
-        if matches!(&handle, Handle::Legacy { descriptor }
-            if !matches!(descriptor.kind.as_str(), "ssh_job" | "slurm_job"))
-        {
+        if !handle.cleanable() {
             return Err(ApiError(
                 StatusCode::CONFLICT,
                 format!(
@@ -1221,7 +1219,7 @@ impl Command for RunLog {
         let api = cx.app.runs()?;
         let expected = query
             .ident
-            .map(compute::api::FileIdent::try_from)
+            .map(compute::backend::FileIdent::try_from)
             .transpose()
             .map_err(bad_request)?;
         let range = ByteRange {
@@ -1342,7 +1340,7 @@ pub async fn read_log(
     api: &RunHost,
     id: &str,
     range: ByteRange,
-    expected: Option<compute::api::FileIdent>,
+    expected: Option<compute::backend::FileIdent>,
 ) -> ApiResult<std::result::Result<LogPage, Unavailable>> {
     if range.end < range.start || range.end - range.start > orx_host_proto::MAX_PAGE_LEN {
         return Err(ApiError(
@@ -1392,7 +1390,7 @@ pub async fn read_log(
         )?;
         use sha2::{Digest, Sha256};
         let digest = Sha256::digest(snapshot.generation.as_bytes());
-        let ident = compute::api::FileIdent {
+        let ident = compute::backend::FileIdent {
             dev: 0,
             ino: u64::from_be_bytes(digest[..8].try_into().unwrap()),
         };
@@ -1432,7 +1430,7 @@ pub async fn read_log(
             .read_log(&watched, LogFile::Log, range, expected.as_ref())
             .await;
         if terminal {
-            backend.unwatch(&watched).await;
+            backend.release(Release::Unwatched(&watched)).await?;
         }
         page
     }

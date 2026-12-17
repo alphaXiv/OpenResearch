@@ -707,10 +707,7 @@ fn estimate_input(
         started_at: life.start() as f64,
         contact_lost: life.contact_lost(),
         ends_at: life.ends_at().map(|at| at as f64),
-        machine_cost_unknown: matches!(
-            life.kind.as_str(),
-            "openresearch_job" | "hf_job" | "modal_job" | "vercel_job"
-        ),
+        machine_cost_unknown: compute::handle::machine_cost_unknown(&life.kind),
     };
     let empty;
     let signals = match snapshot {

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use async_trait::async_trait;
-use compute::api::{ByteRange, FileIdent, LogPage};
+use compute::backend::{ByteRange, FileIdent, LogPage};
 use serde_json::Value;
 use system::error::Result;
 
