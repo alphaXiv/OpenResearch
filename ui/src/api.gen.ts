@@ -84,6 +84,10 @@ export type BackendSpend = { backend: string; currency: string; dayMicros: numbe
 
 export type BackgroundTaskPath = { id: string; task: string };
 
+export type BoxdKeyStatus = "missing" | "valid" | "invalid" | "unknown";
+
+export type BoxdSettings = { validationStatus: BoxdKeyStatus; processEnv: boolean; maskedKey: string | null; error?: string | null };
+
 export type BugReportSettings = { linear: boolean };
 
 export type BuildNotes = { base: string; commits: string[] };
@@ -174,9 +178,9 @@ export type ComputeSettingsQuery = { projectId?: string | null };
 
 export type ComputeTarget = { id: ComputeTargetId; configured: boolean; fromEnvironmentTab?: boolean | null; unverified?: boolean | null; signedIn?: boolean | null; summary: string; enabled: boolean; disabledReason?: string | null };
 
-export type ComputeTargetId = "local" | "tinker" | "hf" | "modal" | "k8s" | "ssh" | "slurm" | "ray" | "vercel" | "openresearch";
+export type ComputeTargetId = "local" | "tinker" | "hf" | "modal" | "k8s" | "ssh" | "slurm" | "ray" | "vercel" | "boxd" | "openresearch";
 
-export type ConfiguredBackend = { clearedSavedCredentials?: boolean } & SshSettings | { clearedSavedCredentials?: boolean } & SlurmSettings | { clearedSavedCredentials?: boolean } & RaySettings | { clearedSavedCredentials?: boolean } & K8sSettings | { clearedSavedCredentials?: boolean } & HfSettings | { clearedSavedCredentials?: boolean } & ModalSettings | { clearedSavedCredentials?: boolean } & SavedModalToken | { clearedSavedCredentials?: boolean } & TinkerSettings | { clearedSavedCredentials?: boolean } & { error: string };
+export type ConfiguredBackend = { clearedSavedCredentials?: boolean } & SshSettings | { clearedSavedCredentials?: boolean } & SlurmSettings | { clearedSavedCredentials?: boolean } & RaySettings | { clearedSavedCredentials?: boolean } & K8sSettings | { clearedSavedCredentials?: boolean } & HfSettings | { clearedSavedCredentials?: boolean } & ModalSettings | { clearedSavedCredentials?: boolean } & SavedModalToken | { clearedSavedCredentials?: boolean } & TinkerSettings | { clearedSavedCredentials?: boolean } & BoxdSettings | { clearedSavedCredentials?: boolean } & { error: string };
 
 export type Connect = { name: string; icon?: unknown; baseUrl: string; apiKey?: string; model: string; contextWindow: number };
 
@@ -847,6 +851,8 @@ export type SessionsQuery = { projectId?: string | null; scope?: string | null; 
 export type SetAgentProfileKeyReq = { apiKey: string };
 
 export type SetAutoUpdateReq = { enabled: boolean };
+
+export type SetBoxdKeyReq = { key: string };
 
 export type SetComputeDefaultReq = { backend?: string | null; flavor?: string | null; projectId?: string | null };
 
@@ -2347,6 +2353,12 @@ export interface Commands {
     output: HostAdded;
     error: ApiError;
   };
+  "settings.boxd": {
+    params: null;
+    input: null;
+    output: BoxdSettings;
+    error: ApiError;
+  };
   "settings.bugReports.get": {
     params: null;
     input: null;
@@ -2543,6 +2555,12 @@ export interface Commands {
     params: null;
     input: SaveSshConfigReq;
     output: OkReply;
+    error: ApiError;
+  };
+  "settings.setBoxd": {
+    params: null;
+    input: SetBoxdKeyReq;
+    output: BoxdSettings;
     error: ApiError;
   };
   "settings.setComputeDefault": {
@@ -3120,6 +3138,7 @@ export const commands = {
   "search": { method: "GET", path: "/api/search" },
   "settings.addOpenresearchSshKey": { method: "POST", path: "/api/settings/openresearch/ssh-key" },
   "settings.addSshHost": { method: "POST", path: "/api/settings/ssh/hosts" },
+  "settings.boxd": { method: "GET", path: "/api/settings/boxd" },
   "settings.bugReports.get": { method: "GET", path: "/api/settings/bug-reports" },
   "settings.bugReports.set": { method: "POST", path: "/api/settings/bug-reports" },
   "settings.compute": { method: "GET", path: "/api/settings/compute" },
@@ -3153,6 +3172,7 @@ export const commands = {
   "settings.runEngine": { method: "GET", path: "/api/settings/run-engine" },
   "settings.saveSsh": { method: "POST", path: "/api/settings/ssh" },
   "settings.saveSshConfig": { method: "PUT", path: "/api/settings/ssh/config" },
+  "settings.setBoxd": { method: "POST", path: "/api/settings/boxd" },
   "settings.setComputeDefault": { method: "POST", path: "/api/settings/compute/default" },
   "settings.setHf": { method: "POST", path: "/api/settings/hf" },
   "settings.setHfNamespace": { method: "POST", path: "/api/settings/hf/namespace" },

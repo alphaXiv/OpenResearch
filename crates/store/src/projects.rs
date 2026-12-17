@@ -81,6 +81,7 @@ pub enum ComputeTargetId {
     Slurm,
     Ray,
     Vercel,
+    Boxd,
     OpenResearch,
 }
 

@@ -679,6 +679,101 @@ async fn set_vercel(req: SetVercelReq) -> Answer<VercelSettings> {
     Ok(vercel_settings().await)
 }
 
+use crate::jobs::boxd;
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BoxdSettings {
+    validation_status: BoxdKeyStatus,
+    process_env: bool,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
+    masked_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum BoxdKeyStatus {
+    Missing,
+    Valid,
+    Invalid,
+    Unknown,
+}
+
+async fn boxd_settings() -> BoxdSettings {
+    let key = boxd::credential(boxd::API_KEY);
+    let mut settings = BoxdSettings {
+        validation_status: BoxdKeyStatus::Missing,
+        process_env: matches!(key, Some((_, "env"))),
+        masked_key: key.as_ref().map(|(key, _)| mask_token(key)),
+        error: None,
+    };
+    let Some((key, _)) = key else {
+        return settings;
+    };
+    let checked = async { boxd::Account::new(key).client("")?.org_defaults().await };
+    match checked.await {
+        Ok(_) => settings.validation_status = BoxdKeyStatus::Valid,
+        Err(error) => {
+            let rejected = error.downcast_ref::<boxd::AuthRejected>().is_some();
+            settings.validation_status = if rejected {
+                BoxdKeyStatus::Invalid
+            } else {
+                BoxdKeyStatus::Unknown
+            };
+            settings.error = Some(error.to_string());
+        }
+    }
+    settings
+}
+
+command!(
+    GetBoxdSettings,
+    "settings.boxd",
+    GET,
+    "/api/settings/boxd",
+    Agent::CLI,
+    (),
+    (),
+    BoxdSettings,
+    |_, (), ()| Ok(boxd_settings().await)
+);
+
+command!(
+    SetBoxdKey,
+    "settings.setBoxd",
+    POST,
+    "/api/settings/boxd",
+    Agent::NO,
+    (),
+    SetBoxdKeyReq,
+    BoxdSettings,
+    |_, (), req| set_boxd(req).await
+);
+
+#[derive(Deserialize, JsonSchema)]
+pub struct SetBoxdKeyReq {
+    key: String,
+}
+
+async fn set_boxd(req: SetBoxdKeyReq) -> Answer<BoxdSettings> {
+    let key = req.key.trim().to_string();
+    if key.is_empty() {
+        return Err(bad_request("Enter a boxd API key."));
+    }
+    let client = boxd::Account::new(key.clone()).client("")?;
+    if let Err(error) = client.check().await {
+        return Err(bad_request(format!("{error} Nothing was saved.")));
+    }
+    tokio::task::spawn_blocking(move || {
+        system::synced_env::write_synced_env_var(boxd::API_KEY, &key)
+    })
+    .await
+    .map_err(|e| anyhow!("env write task failed: {e}"))??;
+    Ok(boxd_settings().await)
+}
+
 use crate::jobs::modal;
 
 #[derive(Serialize, JsonSchema)]
@@ -2224,6 +2319,8 @@ fn compute_settings_view(ssh: SshReadiness) -> ComputeSettings {
     let tinker = crate::jobs::tinker::resolve_api_key_with_source().ok();
     let modal_source = crate::jobs::modal::token_source();
     let vercel_source = crate::jobs::vercel::token_source();
+    let boxd_source =
+        crate::jobs::boxd::credential(crate::jobs::boxd::API_KEY).map(|(_, source)| source);
     let k8s_settings = k8s::load_settings().ok().flatten();
     let ssh_hosts = list_ssh_hosts().len();
     let slurm_settings = crate::jobs::slurm::load_settings().ok().flatten();
@@ -2286,6 +2383,11 @@ fn compute_settings_view(ssh: SshReadiness) -> ComputeSettings {
         Some("syncedEnv") => "Token from Environment tab",
         _ => "No token",
     };
+    let boxd_summary = match boxd_source {
+        Some("env") => "BOXD_API_KEY env var",
+        Some("syncedEnv") => "Key from Environment tab",
+        _ => "No API key",
+    };
     let targets = vec![
         target("local", true, "Runs as a detached process on this machine"),
         target("ssh", ssh_hosts > 0, ssh_summary),
@@ -2320,6 +2422,10 @@ fn compute_settings_view(ssh: SshReadiness) -> ComputeSettings {
         ComputeTarget {
             from_environment_tab: Some(vercel_source == Some("syncedEnv")),
             ..target("vercel", vercel_source.is_some(), vercel_summary)
+        },
+        ComputeTarget {
+            from_environment_tab: Some(boxd_source == Some("syncedEnv")),
+            ..target("boxd", boxd_source.is_some(), boxd_summary)
         },
         ComputeTarget {
             unverified: Some(or_logged_in && matches!(ssh, SshReadiness::Unverified { .. })),
@@ -2461,6 +2567,7 @@ async fn show(app: &Arc<dyn App>, backend: &str) -> Answer<Value> {
         "hf" => value(Ok(hf_token_status().await)),
         "modal" => value(modal_settings()),
         "vercel" => value(Ok(vercel_settings().await)),
+        "boxd" => value(Ok(boxd_settings().await)),
         "tinker" => value(tinker_settings().await),
         "k8s" => value(Ok(k8s_settings().await)),
         "openresearch" => app.openresearch_settings().await,
@@ -2501,6 +2608,7 @@ impl JsonSchema for ConfiguredBackend {
             generator.subschema_for::<ModalSettings>(),
             generator.subschema_for::<SavedModalToken>(),
             generator.subschema_for::<TinkerSettings>(),
+            generator.subschema_for::<BoxdSettings>(),
         ];
         schemars::json_schema!({
             "type": "object",
@@ -2510,6 +2618,7 @@ impl JsonSchema for ConfiguredBackend {
             "anyOf": [
                 settings[0], settings[1], settings[2], settings[3],
                 settings[4], settings[5], settings[6], settings[7],
+                settings[8],
                 {
                     "type": "object",
                     "properties": { "error": { "type": "string" } },
@@ -2530,6 +2639,7 @@ async fn configure(app: &Arc<dyn App>, backend: String, body: Value) -> Answer<V
             "hf" => &["HF_TOKEN"],
             "tinker" => &["TINKER_API_KEY"],
             "modal" => &["MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"],
+            "boxd" => &[boxd::API_KEY],
             _ => return Err(bad_request(format!("No saved credentials for {backend}."))),
         };
         for key in keys {
@@ -2588,6 +2698,7 @@ async fn configure(app: &Arc<dyn App>, backend: String, body: Value) -> Answer<V
         }
         "modal" => value(set_modal_token(parsed(body)?).await),
         "tinker" => value(set_tinker_key(parsed(body)?).await),
+        "boxd" => value(set_boxd(parsed(body)?).await),
         _ => Err(bad_request(format!(
             "{backend} has no saved configuration; use compute connect or default set."
         ))),
@@ -2656,7 +2767,7 @@ pub async fn check(
                 && value["jobsWrite"] != false
                 && value["sourceStaging"] == true
         }
-        "tinker" => value["validationStatus"] == "valid",
+        "tinker" | "boxd" => value["validationStatus"] == "valid",
         "openresearch" => {
             value["loggedIn"] == true
                 && value["sshKeyStatus"] == "matched"

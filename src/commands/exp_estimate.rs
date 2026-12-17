@@ -121,7 +121,7 @@ pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
 }
 
 async fn price(backend: &str, args: &crate::ExpRunArgs) -> Result<Option<Quote>> {
-    use compute::jobs::{huggingface as hf, modal, openresearch};
+    use compute::jobs::{boxd, huggingface as hf, modal, openresearch};
 
     let flavor = || {
         args.flavor
@@ -130,6 +130,11 @@ async fn price(backend: &str, args: &crate::ExpRunArgs) -> Result<Option<Quote>>
     };
     let quote = match backend {
         "hf" => hf::hardware_price(&hf::endpoint(), flavor()?).await?,
+        "boxd" => boxd::hourly_price(boxd::resolve_flavor(Some(flavor()?))?.ok_or_else(|| {
+            anyhow!(
+                "pass the --flavor the run will use as cpu-<n>: boxd's default size is set per org"
+            )
+        })?),
         "modal" => modal::hourly_price(&modal::resolve_flavor(flavor()?)).await?,
         "openresearch" => {
             let creds = account::credentials::load_credentials()

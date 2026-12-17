@@ -1,0 +1,41 @@
+use crate::api::{LaunchSpec, RunSpec};
+use crate::jobs::{boxd, huggingface as hf};
+use crate::SourceSnapshot;
+use system::error::{anyhow, Result};
+
+pub async fn launch_spec(
+    spec: &RunSpec,
+    source: &SourceSnapshot,
+    run_id: &str,
+    command: &str,
+) -> Result<LaunchSpec> {
+    if spec.image.is_some() {
+        return Err(anyhow!(
+            "--image does not apply to --backend boxd: each run gets a fresh Ubuntu 24.04 machine \
+             with Python, uv, Node and Docker. Install what the run needs in its command."
+        ));
+    }
+    let vcpus = boxd::resolve_flavor(spec.flavor.as_deref())?;
+    let timeout = spec.timeout.as_deref().map(hf::parse_timeout).transpose()?;
+    let defaults = boxd::Account::from_env()?
+        .client("")?
+        .org_defaults()
+        .await?;
+    boxd::check_size(vcpus, &defaults)?;
+    let region = boxd::configured_region()?.or(Some(defaults.region).filter(|r| !r.is_empty()));
+    let job = boxd::BoxdJobSpec {
+        name: boxd::machine_name(run_id),
+        script: crate::gated_script(boxd::SOURCE_ARCHIVE, command),
+        vcpus,
+        env: Default::default(),
+        timeout_seconds: timeout.unwrap_or(boxd::DEFAULT_TIMEOUT_SECS),
+        region,
+        labels: super::run_labels(spec, run_id),
+        source_archive: Some(source.path.clone()),
+    };
+    Ok(LaunchSpec {
+        kind: "boxd_job".into(),
+        target: None,
+        options: serde_json::to_value(job)?,
+    })
+}

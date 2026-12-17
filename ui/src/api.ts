@@ -1447,6 +1447,8 @@ export function createApi(
   const saveHfNamespace = (namespace: string | null) => call("settings.setHfNamespace", null, { namespace });
 
   const getTinkerSettings = (signal?: AbortSignal) => call("settings.tinker", null, null, signal);
+  const getBoxdSettings = (signal?: AbortSignal) => call("settings.boxd", null, null, signal);
+  const saveBoxdKey = (key: string) => call("settings.setBoxd", null, { key });
   const saveTinkerKey = (key: string) => call("settings.setTinker", null, { key });
 
   const getUpdateStatus = (signal?: AbortSignal) => call("update.status", null, null, signal);
@@ -2235,6 +2237,8 @@ export function createApi(
     saveHfNamespace,
     getTinkerSettings,
     saveTinkerKey,
+    getBoxdSettings,
+    saveBoxdKey,
     getUpdateStatus,
     getUsage,
     refreshUsage,
