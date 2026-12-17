@@ -1,3 +1,4 @@
+use crate::contract::Report;
 use crate::shared::Turn;
 
 pub(super) enum TurnEnd {
@@ -7,6 +8,6 @@ pub(super) enum TurnEnd {
 
 impl Turn<'_> {
     pub(super) fn mark_native_retry_exhausted(&mut self) {
-        self.sink.retry().native_exhausted();
+        self.sink.report(Report::NativeRetryExhausted);
     }
 }

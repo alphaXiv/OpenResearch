@@ -1,4 +1,4 @@
-use crate::contract::Report;
+use crate::contract::{Report, Write};
 use serde_json::Value;
 
 use super::parts::{item_parts, part_text_is_empty, plan_part_id, streamed_text_kind, tool_part};
@@ -15,12 +15,14 @@ pub(super) fn apply_notification(
     params: &Value,
 ) -> Option<TurnEnd> {
     if method != "error" {
-        ctx.sink.retry().clear();
+        ctx.sink.report(Report::RetryCleared);
     }
     match method {
         "account/rateLimits/updated" => {
             if let Some(reset_at) = used_up_until(&params["rateLimits"]) {
-                ctx.sink.usage_resets().account = Some(reset_at);
+                let mut resets = ctx.sink.view().usage_resets.clone();
+                resets.account = Some(reset_at);
+                ctx.sink.report(Report::UsageResets(resets));
             }
             ctx.sink.report(Report::PlanLimitsChanged);
         }
@@ -55,10 +57,13 @@ pub(super) fn apply_notification(
             if let Some(item_id) = params.get("itemId").and_then(Value::as_str) {
                 let part_id = plan_part_id(item_id);
                 if !part_exists(ctx, &part_id) {
-                    ctx.sink.upsert(plan_delta(part_id.clone()));
+                    ctx.sink.write(Write::Part(plan_delta(part_id.clone())));
                 }
                 if let Some(delta) = params.get("delta").and_then(Value::as_str) {
-                    ctx.sink.append(&part_id, delta);
+                    ctx.sink.write(Write::Text {
+                        part_id: &part_id,
+                        delta,
+                    });
                 }
             }
         }
@@ -70,13 +75,13 @@ pub(super) fn apply_notification(
                 return None;
             };
             if !part_exists(ctx, item_id) {
-                ctx.sink.upsert(tool_part(
+                ctx.sink.write(Write::Part(tool_part(
                     item_id.to_string(),
                     "bash",
                     "running",
                     Some(serde_json::json!({ "command": "" })),
                     None,
-                ));
+                )));
             }
             if let Some(part) = ctx.sink.parts().iter_mut().find(|p| p.id == item_id) {
                 if let Some(state) = part.state.as_mut() {
@@ -91,12 +96,14 @@ pub(super) fn apply_notification(
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             if will_retry {
-                ctx.sink
-                    .retry()
-                    .show("native", "Codex CLI is retrying", 1, None, None);
+                ctx.sink.report(Report::NativeRetry {
+                    reason: "Codex CLI is retrying",
+                    attempt: 1,
+                    next_retry_at: None,
+                });
             } else {
                 ctx.mark_native_retry_exhausted();
-                ctx.sink.retry().clear();
+                ctx.sink.report(Report::RetryCleared);
                 let mut message = error_message(params.get("error"));
                 if let Some(info) = params.get("codexErrorInfo").or_else(|| {
                     params
@@ -105,15 +112,18 @@ pub(super) fn apply_notification(
                 }) {
                     message.push_str(&format!("\n\ncodexErrorInfo: {info}"));
                 }
-                ctx.sink.fail("codex_terminal", message.clone());
-                ctx.sink.push_error(message);
+                ctx.sink.report(Report::Failed {
+                    kind: "codex_terminal",
+                    message: message.clone(),
+                });
+                ctx.sink.write(Write::Error(message));
             }
         }
         // Codex 0.144 emits this before the typed review event; ignoring it avoids duplicate rows.
         "guardianWarning" => {}
         "item/autoApprovalReview/started" | "item/autoApprovalReview/completed" => {
             if let Some(message) = guardian_review_failure(params) {
-                ctx.sink.push_error(message);
+                ctx.sink.write(Write::Error(message));
             }
         }
         "turn/completed" => {
@@ -143,7 +153,10 @@ pub(super) fn apply_notification(
                 }) {
                     message.push_str(&format!("\n\ncodexErrorInfo: {info}"));
                 }
-                ctx.sink.fail("codex_terminal", message.clone());
+                ctx.sink.report(Report::Failed {
+                    kind: "codex_terminal",
+                    message: message.clone(),
+                });
                 return Some(TurnEnd::Failed(message));
             }
             if status == "inProgress" {
@@ -166,9 +179,12 @@ fn append_delta(ctx: &mut Turn<'_>, params: &Value, make: impl FnOnce(String) ->
         return;
     };
     if !part_exists(ctx, item_id) {
-        ctx.sink.upsert(make(item_id.to_string()));
+        ctx.sink.write(Write::Part(make(item_id.to_string())));
     }
-    ctx.sink.append(item_id, delta);
+    ctx.sink.write(Write::Text {
+        part_id: item_id,
+        delta,
+    });
 }
 
 fn part_exists(ctx: &mut Turn<'_>, id: &str) -> bool {
