@@ -635,7 +635,7 @@ impl Command for ManageProjectFile {
         ProjectIdPath { id }: ProjectIdPath,
         req: ManageFileReq,
     ) -> std::result::Result<ManagedFile, ApiError> {
-        cx.app.admit(None)?;
+        cx.host.admit(Admit::DataDir)?;
         blocking_api(move || {
             let store = Store::open()?;
             let project = crate::get(&store, &id)?;
@@ -675,7 +675,7 @@ impl Command for WriteProjectFile {
         ProjectIdPath { id }: ProjectIdPath,
         req: WriteProjectFileReq,
     ) -> std::result::Result<SavedProjectFile, SaveFileError> {
-        cx.app.admit(None)?;
+        cx.host.admit(Admit::DataDir)?;
         tokio::task::spawn_blocking(move || {
             let (rel, rel_path) = validated_project_file_path(&req.path)?;
             if touches_git_dir(&rel_path) {
@@ -970,7 +970,7 @@ impl Command for ListArtifacts {
         (): (),
     ) -> std::result::Result<crate::artifacts::ArtifactsListing, ApiError> {
         blocking_api(move || {
-            let _admission = cx.app.admit(Some(&id))?;
+            let _admission = cx.host.admit(Admit::Project(&id))?;
             let store = Store::open()?;
             let project = crate::get(&store, &id)?;
             crate::artifacts::list(&project).map_err(ApiError::from)
@@ -995,7 +995,7 @@ impl Command for ManageArtifactFile {
         req: ManageFileReq,
     ) -> std::result::Result<ManagedFile, ApiError> {
         blocking_api(move || {
-            let _admission = cx.app.admit(Some(&id))?;
+            let _admission = cx.host.admit(Admit::Project(&id))?;
             let store = Store::open()?;
             let project = crate::get(&store, &id)?;
             let root = crate::artifacts::ensure_dir(&project)?;
@@ -1033,7 +1033,7 @@ impl Command for RevealArtifactFile {
         req: ArtifactRevealReq,
     ) -> std::result::Result<Done, ApiError> {
         blocking_api(move || {
-            let _admission = cx.app.admit(Some(&id))?;
+            let _admission = cx.host.admit(Admit::Project(&id))?;
             let store = Store::open()?;
             let project = crate::get(&store, &id)?;
             let full = crate::artifacts::resolve(&crate::artifacts::dir(&project), &req.path)
@@ -1062,7 +1062,7 @@ impl Command for DeleteArtifact {
         q: ArtifactPathQuery,
     ) -> std::result::Result<Done, ApiError> {
         blocking_api(move || {
-            let _admission = cx.app.admit(Some(&id))?;
+            let _admission = cx.host.admit(Admit::Project(&id))?;
             let store = Store::open()?;
             let project = crate::get(&store, &id)?;
             crate::artifacts::delete(&project, &q.path)?;

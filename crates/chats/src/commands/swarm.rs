@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use api::{bad_request, not_found, ApiError, Command, Method, OkReply, StatusCode, OK};
+use api::{bad_request, not_found, Admit, ApiError, Command, Method, OkReply, StatusCode, OK};
 use runs::run::ApiRun;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -129,7 +129,7 @@ impl Command for CreateSwarm {
         body: CreateSwarmBody,
     ) -> Result<SwarmDetail, ApiError> {
         let state = cx;
-        let _admission = state.app.admit_project(&project_id)?;
+        let _admission = state.host.admit(Admit::Project(&project_id))?;
         let (swarm, _members) = swarm::start_swarm(
             &state.chat,
             &state.swarm_coordinator,
@@ -231,7 +231,7 @@ impl Command for PostSwarmMessage {
         body: CreatePostBody,
     ) -> Result<PostReply, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::DataDir)?;
         let post = swarm::post_as_user(
             &state.chat,
             &state.swarm_coordinator,
@@ -290,7 +290,7 @@ impl Command for ControlSwarm {
         body: ControlSwarmBody,
     ) -> Result<SwarmDetail, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::DataDir)?;
         let updated = swarm::control_swarm(
             &state.chat,
             &state.swarm_coordinator,
@@ -324,7 +324,7 @@ impl Command for ControlSwarmCheckin {
         body: CheckinControlBody,
     ) -> Result<SwarmDetail, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::DataDir)?;
         let updated = swarm::control_swarm_checkin(
             &state.chat,
             &state.swarm_coordinator,
@@ -379,10 +379,10 @@ impl Command for SwitchMemberAgent {
         body: SwitchMemberAgentBody,
     ) -> Result<SwarmDetail, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::DataDir)?;
         let mut agent = body.agent;
         check_agent(&agent)?;
-        let catalog = state.app.catalog().await;
+        let catalog = state.catalog.payload(&Default::default()).await;
         agent.model = agents::selected_model(
             &catalog,
             &agent.harness,
@@ -439,7 +439,7 @@ impl Command for AnswerSwarmQuestion {
         body: AnswerQuestionBody,
     ) -> Result<AnsweredQuestion, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::DataDir)?;
         let question = swarm::answer_question_as_operator(
             &state.chat,
             &state.swarm_coordinator,
@@ -606,7 +606,7 @@ pub async fn build_swarm_detail(
             if !listed.insert(item.run.id.clone()) {
                 return None;
             }
-            let run = ApiRun::new(&store, &item.run).ok()?;
+            let run = state.chat.runs.api_run(&store, &item.run).ok()?;
             Some(SwarmShownRun {
                 session_id: owner,
                 run,

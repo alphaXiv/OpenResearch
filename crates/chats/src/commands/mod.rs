@@ -5,9 +5,10 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use api::{
-    bad_request, blocking_api, not_found, ApiError, Command, Method, OkReply, StatusCode, OK,
+    bad_request, blocking_api, not_found, Admit, ApiError, Command, Host, Method, OkReply,
+    StatusCode, OK,
 };
-use async_trait::async_trait;
+use futures::future::BoxFuture;
 use projects::routes::ProjectView;
 use runs::run::ApiRun;
 use serde::{Deserialize, Serialize};
@@ -23,31 +24,36 @@ use projects::db::ProjectsDb;
 use runs::db::RunsDb;
 use turns::db::TurnsDb;
 
-#[async_trait]
-pub trait App: Send + Sync {
-    async fn catalog(&self) -> Value;
-    fn reject_if_moving(&self) -> std::result::Result<(), ApiError>;
-    fn reject_if_stopping(&self) -> std::result::Result<(), ApiError>;
-    fn admit_project(&self, project_id: &str) -> std::result::Result<Box<dyn Send>, ApiError>;
-    async fn scratch_lock(&self) -> tokio::sync::OwnedMutexGuard<()>;
-    async fn delete_unused_scratch(&self, project: LocalProject);
-    fn lit_sources(&self, names: Vec<String>) -> Result<Vec<String>>;
+pub struct Wiring {
+    pub scratch: Arc<tokio::sync::Mutex<()>>,
+    pub delete_unused_scratch: Box<dyn Fn(LocalProject) -> BoxFuture<'static, ()> + Send + Sync>,
+    pub lit_sources: fn(Vec<String>) -> Result<Vec<String>>,
 }
 
 #[derive(Clone)]
 pub struct Cx {
     pub(crate) chat: Arc<Chats>,
     pub(crate) swarm_coordinator: SwarmCoordinatorHandle,
-    pub(crate) app: Arc<dyn App>,
+    pub(crate) host: Arc<dyn Host>,
+    pub(crate) catalog: Arc<agents::catalog::Catalog>,
+    pub(crate) wiring: Arc<Wiring>,
     pub(crate) agent: Option<StoredChatSession>,
 }
 
 impl Cx {
-    pub fn new(chat: Arc<Chats>, app: Arc<dyn App>, agent: Option<StoredChatSession>) -> Self {
+    pub fn new(
+        chat: Arc<Chats>,
+        host: Arc<dyn Host>,
+        catalog: Arc<agents::catalog::Catalog>,
+        wiring: Arc<Wiring>,
+        agent: Option<StoredChatSession>,
+    ) -> Self {
         Self {
             swarm_coordinator: chat.swarm_coordinator.clone(),
             chat,
-            app,
+            host,
+            catalog,
+            wiring,
             agent,
         }
     }
@@ -104,7 +110,7 @@ impl Command for MoveChatToProject {
         req: ChatProjectReq,
     ) -> std::result::Result<ChatProjectMove, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::DataDir)?;
         let moved = state
             .chat
             .move_to_new_project(
@@ -306,7 +312,7 @@ pub struct ChatActiveRun {
     experiment_name: Option<String>,
 }
 
-pub fn chat_active_runs_json(store: &Store) -> Result<Vec<ChatActiveRun>> {
+pub fn chat_active_runs_json(store: &Store, runs: &runs::Runs) -> Result<Vec<ChatActiveRun>> {
     let mut rows = Vec::new();
     for (session_id, run) in RunsDb(store).chat_active_runs()? {
         let experiment_name = RunsDb(store)
@@ -314,7 +320,7 @@ pub fn chat_active_runs_json(store: &Store) -> Result<Vec<ChatActiveRun>> {
             .map(|experiment| experiment.display_name().to_string());
         rows.push(ChatActiveRun {
             session_id,
-            run: ApiRun::new(store, &run)?,
+            run: runs.api_run(store, &run)?,
             experiment_name,
         });
     }
@@ -333,8 +339,8 @@ impl Command for ChatActiveRuns {
     type Error = ApiError;
     type Cx = Cx;
 
-    async fn handle(_: Cx, (): (), (): ()) -> std::result::Result<Vec<ChatActiveRun>, ApiError> {
-        Ok(chat_active_runs_json(&Store::open()?)?)
+    async fn handle(cx: Cx, (): (), (): ()) -> std::result::Result<Vec<ChatActiveRun>, ApiError> {
+        Ok(chat_active_runs_json(&Store::open()?, &cx.chat.runs)?)
     }
 }
 
@@ -366,12 +372,12 @@ pub enum ShownRuns {
     WithFailures(ChatShownRunList),
 }
 
-pub fn chat_shown_runs_json(store: &Store) -> Result<ChatShownRunList> {
+pub fn chat_shown_runs_json(store: &Store, api: &runs::Runs) -> Result<ChatShownRunList> {
     let mut failed_sessions = std::collections::BTreeSet::new();
     let mut watched = std::collections::HashMap::new();
     let mut runs = Vec::new();
     for item in RunsDb(store).chat_shown_runs()? {
-        let run = match ApiRun::new(store, &item.run) {
+        let run = match api.api_run(store, &item.run) {
             Ok(run) => run,
             Err(error) => {
                 eprintln!(
@@ -430,12 +436,13 @@ impl Command for ChatShownRuns {
     type Cx = Cx;
 
     async fn handle(
-        _: Cx,
+        cx: Cx,
         (): (),
         query: ChatShownRunsQuery,
     ) -> std::result::Result<ShownRuns, ApiError> {
+        let api = cx.chat.runs.clone();
         blocking_api(move || {
-            let projection = chat_shown_runs_json(&Store::open()?)?;
+            let projection = chat_shown_runs_json(&Store::open()?, &api)?;
             Ok(if query.include_failures {
                 ShownRuns::WithFailures(projection)
             } else {
@@ -948,7 +955,7 @@ impl Command for ChatReportModels {
         SessionPath { id }: SessionPath,
         (): (),
     ) -> std::result::Result<ReportRoutes, ApiError> {
-        let catalog = cx.app.catalog().await;
+        let catalog = cx.catalog.payload(&Default::default()).await;
         blocking_api(move || {
             let store = Store::open()?;
             store
@@ -1020,7 +1027,7 @@ impl Command for SetChatReportModel {
                 ))
             }
         };
-        let catalog = state.app.catalog().await;
+        let catalog = state.catalog.payload(&Default::default()).await;
         blocking_api(move || {
             let store = Store::open()?;
             let chat = store
@@ -1074,7 +1081,7 @@ impl Command for ChatSessionExperiments {
     type Cx = Cx;
 
     async fn handle(
-        _: Cx,
+        cx: Cx,
         SessionPath { id }: SessionPath,
         (): (),
     ) -> std::result::Result<SessionExperiments, ApiError> {
@@ -1090,7 +1097,7 @@ impl Command for ChatSessionExperiments {
                     .current_run
                     .map(|run| {
                         Ok::<_, system::error::Error>(SessionCurrentRun {
-                            run: ApiRun::new(&store, &run)?,
+                            run: cx.chat.runs.api_run(&store, &run)?,
                             cancel_requested: run.cancel_requested,
                             ended_at: run.ended_at,
                         })
@@ -1127,11 +1134,11 @@ impl Command for CreateChatSession {
         mut req: CreateChatSessionReq,
     ) -> std::result::Result<SessionReply, ApiError> {
         let state = cx;
-        let _admission = state.app.admit_project(&req.project_id)?;
+        let _admission = state.host.admit(Admit::Project(&req.project_id))?;
         let store = Store::open()?;
         let project = runs::resolve::resolve_project(&store, &req.project_id)?;
         let _scratch_guard = if project.is_unnamed_scratch() {
-            let guard = state.app.scratch_lock().await;
+            let guard = state.wiring.scratch.clone().lock_owned().await;
             if !store.list_chat_sessions_by_project(&project.id)?.is_empty() {
                 req.project_id = projects::scratch(&store)?.id;
             }
@@ -1139,7 +1146,7 @@ impl Command for CreateChatSession {
         } else {
             None
         };
-        let catalog = state.app.catalog().await;
+        let catalog = state.catalog.payload(&Default::default()).await;
         if req.harness.is_none() {
             if let Some(profile) = req.profile.as_deref() {
                 req.harness = Some(
@@ -1211,7 +1218,7 @@ impl Command for CreateChatSession {
         .map_err(bad_request)?;
         let disabled_lit_sources = req
             .disabled_lit_sources
-            .map(|names| state.app.lit_sources(names))
+            .map(state.wiring.lit_sources)
             .transpose()
             .map_err(bad_request)?;
         let session = StoredChatSession {
@@ -1329,16 +1336,16 @@ impl Command for ImportNativeChat {
         req: ImportNativeChatReq,
     ) -> std::result::Result<SessionReply, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::DataDir)?;
         if !agents::native_chats::is_importable(&req.harness) {
             return Err(bad_request("that agent's chats cannot be adopted"));
         }
-        let catalog = state.app.catalog().await;
+        let catalog = state.catalog.payload(&Default::default()).await;
         let native_model =
             agents::native_chats::selection_model(&catalog, &req.harness, None, &req.native_id)?;
         let model = agents::selected_model(&catalog, &req.harness, None, native_model.as_deref())
             .map_err(bad_request)?;
-        let _admission = state.app.admit_project(&req.project_id)?;
+        let _admission = state.host.admit(Admit::Project(&req.project_id))?;
         let session = tokio::task::spawn_blocking(move || {
             crate::import_native_chat(
                 &Store::open()?,
@@ -1385,7 +1392,7 @@ impl Command for OpenSideChat {
         req: OpenSideChatReq,
     ) -> std::result::Result<SessionReply, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::DataDir)?;
         if let Some(agent) = &req.agent {
             check_agent(agent)?;
         }
@@ -1395,8 +1402,8 @@ impl Command for OpenSideChat {
         if parent.side_parent_session_id.is_some() {
             return Err(bad_request("a side chat cannot open its own side chat"));
         }
-        let _admission = state.app.admit_project(&parent.project_id)?;
-        state.app.catalog().await;
+        let _admission = state.host.admit(Admit::Project(&parent.project_id))?;
+        state.catalog.payload(&Default::default()).await;
         let session = state
             .chat
             .open_side_chat(&parent, req.agent)
@@ -1432,7 +1439,7 @@ impl Command for DeleteChatSession {
         (): (),
     ) -> std::result::Result<OkReply, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::DataDir)?;
         let chat = state.chat.clone();
         let store = Store::open()?;
         let scratch = store
@@ -1447,7 +1454,7 @@ impl Command for DeleteChatSession {
             let Some(project) = scratch else {
                 return Ok(());
             };
-            state.app.delete_unused_scratch(project).await;
+            (state.wiring.delete_unused_scratch)(project).await;
             Ok::<_, system::error::Error>(())
         })
         .await
@@ -1506,7 +1513,7 @@ impl Command for SetChatConfiguration {
         input: NativeConfigurationInput,
     ) -> std::result::Result<crate::ChatSessionView, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::DataDir)?;
         let store = Store::open()?;
         let session = store
             .get_chat_session(&id)?
@@ -1578,7 +1585,7 @@ impl Command for UpdateChatSession {
         req: UpdateChatSessionReq,
     ) -> std::result::Result<SessionReply, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::DataDir)?;
         let session = if req.agent.is_some() || req.harness.is_some() || req.profile.is_some() {
             let current = Store::open()?
                 .get_chat_session(&id)?
@@ -1630,7 +1637,7 @@ impl Command for UpdateChatSession {
                 }
             };
             check_agent(&selection)?;
-            let catalog = state.app.catalog().await;
+            let catalog = state.catalog.payload(&Default::default()).await;
             selection.model = agents::selected_model(
                 &catalog,
                 &selection.harness,
@@ -1985,8 +1992,8 @@ impl Command for RunShellCommand {
         req: ShellCommandReq,
     ) -> std::result::Result<MessageReply, ApiError> {
         let state = cx;
-        state.app.reject_if_stopping()?;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::Server)?;
+        state.host.admit(Admit::DataDir)?;
         let command = req.command.trim().to_string();
         if command.is_empty() {
             return Err(bad_request("command is required"));
@@ -2041,8 +2048,8 @@ impl Command for CompactChatSession {
         (): (),
     ) -> std::result::Result<MessageReply, ApiError> {
         let state = cx;
-        state.app.reject_if_stopping()?;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::Server)?;
+        state.host.admit(Admit::DataDir)?;
         if state.chat.turns.state().occupied(&id).await.is_some() {
             return Err(ApiError(StatusCode::CONFLICT, "session is busy".into()));
         }
@@ -2126,8 +2133,8 @@ pub async fn submit_chat_message(
     req: SendChatReq,
     agent: Option<store::StoredAgentSelection>,
 ) -> std::result::Result<Submitted, ApiError> {
-    state.app.reject_if_stopping()?;
-    state.app.reject_if_moving()?;
+    state.host.admit(Admit::Server)?;
+    state.host.admit(Admit::DataDir)?;
     if !req.images.is_empty() {
         return Err(bad_request(
             "This window is out of date for attachments. Reload the page and send again.",
@@ -2180,7 +2187,7 @@ pub async fn submit_chat_message(
     let (response, capture_message) = if let Some(mut agent) = takeover {
         check_agent(&agent)?;
         crate::switch::refuse_acp_switch(&store, &id, &agent.harness).map_err(bad_request)?;
-        let catalog = state.app.catalog().await;
+        let catalog = state.catalog.payload(&Default::default()).await;
         agent.model = agents::selected_model(
             &catalog,
             &agent.harness,
@@ -2357,8 +2364,8 @@ impl Command for RecoverChatTurn {
         req: RecoverChatReq,
     ) -> std::result::Result<Submitted, ApiError> {
         let state = cx;
-        state.app.reject_if_stopping()?;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::Server)?;
+        state.host.admit(Admit::DataDir)?;
         let latest = Store::open()
             .and_then(|store| TurnsDb(&store).latest_chat_turn(&id))
             .map_err(|error| ApiError(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
@@ -2416,8 +2423,8 @@ impl Command for ForkChatTurn {
         req: ForkChatReq,
     ) -> std::result::Result<OkReply, ApiError> {
         let state = cx;
-        state.app.reject_if_stopping()?;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::Server)?;
+        state.host.admit(Admit::DataDir)?;
         let edit_text = match req.text {
             Some(text) if !text.trim().is_empty() => Some(text),
             Some(_) => return Err(bad_request("text is required")),
@@ -2484,7 +2491,7 @@ impl Command for SelectChatBranch {
         req: SelectBranchReq,
     ) -> std::result::Result<OkReply, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::DataDir)?;
         state
             .chat
             .select_branch(&id, &req.leaf_id)
@@ -2536,8 +2543,8 @@ impl Command for ResumeChat {
         req: ResumeChatReq,
     ) -> std::result::Result<Resumed, ApiError> {
         let state = cx;
-        state.app.reject_if_stopping()?;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::Server)?;
+        state.host.admit(Admit::DataDir)?;
         let result = state
             .chat
             .resume_chat(
@@ -2605,7 +2612,7 @@ impl Command for SetChatLimitTimer {
         req: LimitTimerReq,
     ) -> std::result::Result<OkReply, ApiError> {
         let state = cx;
-        state.app.reject_if_stopping()?;
+        state.host.admit(Admit::Server)?;
         Store::open()?
             .get_chat_session(&id)?
             .ok_or_else(|| not_found("chat session"))?;
@@ -2632,7 +2639,7 @@ impl Command for StopAndArchiveChat {
         (): (),
     ) -> std::result::Result<crate::ChatSessionView, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::DataDir)?;
         let chat = state.chat;
         let swarm_coordinator = state.swarm_coordinator;
         tokio::spawn(async move {
@@ -2743,7 +2750,7 @@ impl Command for StopBackgroundTask {
         (): (),
     ) -> std::result::Result<OkReply, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::DataDir)?;
         if !state.chat.stop_background(&id, &task).await? {
             return Err(ApiError(
                 StatusCode::NOT_FOUND,
@@ -2814,8 +2821,8 @@ impl Command for RetryQueuedChat {
         (): (),
     ) -> std::result::Result<QueueRetried, ApiError> {
         let state = cx;
-        state.app.reject_if_stopping()?;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::Server)?;
+        state.host.admit(Admit::DataDir)?;
         let retried = state.chat.retry_queued(&id, &item_id)?;
         if !retried {
             return Err(ApiError(
@@ -2851,8 +2858,8 @@ impl Command for SteerQueuedChat {
         (): (),
     ) -> std::result::Result<QueueSteered, ApiError> {
         let state = cx;
-        state.app.reject_if_stopping()?;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::Server)?;
+        state.host.admit(Admit::DataDir)?;
         match state.chat.steer_queued(&id, &item_id).await? {
             crate::queue::SteerQueuedOutcome::Steered => Ok(QueueSteered {
                 ok: true,
@@ -2909,7 +2916,7 @@ impl Command for RespondChat {
         req: RespondReq,
     ) -> std::result::Result<OkReply, ApiError> {
         let state = cx;
-        state.app.reject_if_stopping()?;
+        state.host.admit(Admit::Server)?;
         state
             .chat
             .respond(agents::transcript::PromptAnswer {
@@ -2985,7 +2992,7 @@ impl Command for SetChatLitSources {
     ) -> std::result::Result<ChatLitSources, ApiError> {
         let disabled = req
             .disabled_lit_sources
-            .map(|names| cx.app.lit_sources(names))
+            .map(cx.wiring.lit_sources)
             .transpose()
             .map_err(bad_request)?;
         if !ChatsDb(&Store::open()?).set_chat_lit_sources(&id, disabled.as_deref())? {

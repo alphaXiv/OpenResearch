@@ -205,7 +205,7 @@ impl RunsDb<'_> {
         let run = self
             .get_run(run_id)?
             .ok_or_else(|| anyhow!("Run {run_id} not found"))?;
-        let view = crate::run::Run::from_store(self.0, &run)?;
+        let view = crate::run::Run::from_store(self.0, &run, None)?;
         let (status, unconfirmed) = (
             view.display_status().into_owned(),
             view.cancel_unconfirmed.is_some(),

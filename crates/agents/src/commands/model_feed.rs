@@ -1,12 +1,84 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
 
-use account::public_feed::{known_item, Day};
+use account::public_feed::{known_item, Day, PublicFeed};
 use api::{ApiError, Command, Method};
 use serde::de::{DeserializeOwned, Deserializer};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
+use system::error::{anyhow, Result};
 
 use super::Cx;
+use crate::catalog::Catalog;
+
+static FEED: PublicFeed = PublicFeed {
+    path: "/models/feed",
+    file: "model-feed.json",
+    what: "a model feed",
+    every: Duration::from_secs(6 * 60 * 60),
+    absent: None,
+};
+
+fn cached() -> Option<ModelFeed> {
+    FEED.read::<ModelFeed>().ok()
+}
+
+pub fn hosted_endpoints() -> Vec<HostedEndpoint> {
+    if !free_models_offered() {
+        return Vec::new();
+    }
+    cached().map(|feed| feed.endpoints).unwrap_or_default()
+}
+
+pub fn ensure_offered(model: &str) -> Result<()> {
+    let Some((provider, id)) = model
+        .split_once('/')
+        .filter(|_| crate::models::routes::hosted(model))
+    else {
+        return Ok(());
+    };
+    let feed = FEED.read::<ModelFeed>()?;
+    let listed = feed
+        .endpoints
+        .iter()
+        .filter(|endpoint| endpoint.id == provider)
+        .flat_map(|endpoint| &endpoint.models)
+        .find(|hosted| hosted.id == id);
+    match listed {
+        None => Err(anyhow!(
+            "{model} is no longer one of OpenResearch's free models. Choose another model for this chat."
+        )),
+        Some(hosted) if !free_models_offered() => Err(anyhow!(
+            "{} is one of OpenResearch's free models, which are turned off. Turn on Free Models in Settings → Agents, or choose another model for this chat.",
+            hosted.name
+        )),
+        Some(_) => Ok(()),
+    }
+}
+
+pub(crate) fn annotate_models(payload: &mut Value) {
+    if let Some(feed) = cached() {
+        annotate(payload, &feed);
+    }
+}
+
+pub fn spawn_refresh(catalog: Arc<Catalog>) {
+    FEED.spawn_refresh::<ModelFeed, _, _>(move || {
+        let catalog = catalog.clone();
+        async move { catalog.recheck_local_models().await }
+    });
+}
+
+pub fn free_models_offered() -> bool {
+    match store::Store::open().and_then(|store| store.ui_state()) {
+        Ok(state) => state.opencode_free_models,
+        Err(error) => {
+            eprintln!("orx up: could not read whether free models are offered: {error:#}");
+            true
+        }
+    }
+}
 
 #[derive(Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ModelFeed {
@@ -162,7 +234,7 @@ fn known_items<'de, D: Deserializer<'de>, T: DeserializeOwned>(
         .collect())
 }
 
-pub fn annotate(payload: &mut Value, feed: &ModelFeed) {
+fn annotate(payload: &mut Value, feed: &ModelFeed) {
     let harnesses = payload["harnesses"].as_array_mut().into_iter().flatten();
     for harness in harnesses {
         let claude = harness["id"] == "claude-code";
@@ -254,7 +326,7 @@ impl Command for GetModelFeed {
     type Error = ApiError;
     type Cx = Cx;
 
-    async fn handle(cx: Cx, (): (), (): ()) -> std::result::Result<ModelFeed, ApiError> {
-        Ok(cx.app.model_feed()?)
+    async fn handle(_: Cx, (): (), (): ()) -> std::result::Result<ModelFeed, ApiError> {
+        Ok(FEED.read()?)
     }
 }

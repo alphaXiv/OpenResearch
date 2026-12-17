@@ -34,7 +34,11 @@ pub struct Run {
 }
 
 impl Run {
-    pub fn new(store: &Store, run: &StoredRun) -> Result<Self> {
+    pub(crate) fn new(
+        store: &Store,
+        run: &StoredRun,
+        cancel_error: Option<String>,
+    ) -> Result<Self> {
         let state = RunsDb(store)
             .engine_run_state(&run.id)?
             .filter(|_| compute::handle::is_engine_row(run));
@@ -65,7 +69,7 @@ impl Run {
             contact,
             cancelling: !crate::db::is_terminal_status(&run.status)
                 && (run.cancel_requested || accepted),
-            cancel_error: super::cancel_error(&run.id),
+            cancel_error,
             cancel_unconfirmed,
             waiting_reason,
             host: run_host(store, run)?,
@@ -76,8 +80,12 @@ impl Run {
         })
     }
 
-    pub fn from_store(store: &Store, stored: &StoredRun) -> Result<Self> {
-        let mut run = Self::new(store, stored)?;
+    pub fn from_store(
+        store: &Store,
+        stored: &StoredRun,
+        cancel_error: Option<String>,
+    ) -> Result<Self> {
+        let mut run = Self::new(store, stored, cancel_error)?;
         let silent = run
             .result_markdown
             .as_deref()
@@ -375,14 +383,18 @@ pub struct RunOutcome {
 }
 
 impl ApiRun {
-    pub fn new(store: &Store, run: &StoredRun) -> Result<Self> {
+    pub(crate) fn new(
+        store: &Store,
+        run: &StoredRun,
+        cancel_error: Option<String>,
+    ) -> Result<Self> {
         let launch = RunsDb(store)
             .engine_run_state(&run.id)?
             .filter(|_| compute::handle::is_engine_row(run))
             .and_then(|state| state.launch);
         let collection = RunsDb(store).log_collection(&run.id)?;
         Ok(Self {
-            run: Run::new(store, run)?,
+            run: Run::new(store, run, cancel_error.clone())?,
             project_id: run.project_id.clone(),
             backend: store::public_backend(&run.backend_json, launch.as_ref()),
             command: Some(run.command.clone()).filter(|c| !c.is_empty()),
@@ -403,7 +415,7 @@ impl ApiRun {
                 .as_ref()
                 .map(|(failed, _)| if *failed { "failed" } else { "pending" }.to_owned()),
             log_collection_error: collection.and_then(|(_, error)| error),
-            monitor: run_monitor_summary(store, run),
+            monitor: run_monitor_summary(store, run, cancel_error),
             outcome: run_outcome(store, run),
         })
     }
@@ -431,8 +443,12 @@ fn run_outcome(store: &Store, run: &StoredRun) -> Option<RunOutcome> {
     })
 }
 
-fn run_monitor_summary(store: &Store, run: &StoredRun) -> Option<serde_json::Value> {
-    match crate::monitor::current(store, run) {
+fn run_monitor_summary(
+    store: &Store,
+    run: &StoredRun,
+    cancel_error: Option<String>,
+) -> Option<serde_json::Value> {
+    match crate::monitor::current(store, run, cancel_error) {
         Ok(projection) => projection.map(|projection| projection.summary().clone()),
         Err(error) => {
             eprintln!("orx up: run {} monitor: {error:#}", run.id);

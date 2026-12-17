@@ -69,7 +69,7 @@ impl command::Command for AppWindowState {
         (): (),
         (): (),
     ) -> std::result::Result<AppWindowBusy, ApiError> {
-        if !cx.state.app_window {
+        if !cx.state.mode.app_window {
             return Err(not_found("route"));
         }
         Ok(AppWindowBusy {
@@ -93,7 +93,7 @@ impl command::Command for QuitAppWindow {
     }
 
     async fn handle(cx: command::Cx, (): (), (): ()) -> std::result::Result<(), ApiError> {
-        if !cx.state.app_window {
+        if !cx.state.mode.app_window {
             return Err(not_found("route"));
         }
         let runs = cx.state.runs;
@@ -120,7 +120,7 @@ impl command::Command for StopHeadlessIfIdle {
         (): (),
         (): (),
     ) -> std::result::Result<HeadlessStopping, ApiError> {
-        if !cx.state.headless {
+        if !cx.state.mode.headless {
             return Err(not_found("route"));
         }
         let stopping = stop_admitting_if_idle(&cx.state.runs).await?;

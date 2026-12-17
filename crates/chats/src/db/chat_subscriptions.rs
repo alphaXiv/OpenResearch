@@ -4,6 +4,7 @@ use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 use store::rows::{Exists, IdRow};
 use store::schema;
 use system::error::Result;
+use system::lease::Leases;
 use system::now_ms;
 
 #[derive(Debug, Clone, PartialEq, Eq, QueryableByName)]
@@ -121,7 +122,10 @@ impl ChatsDb<'_> {
         .load(&mut *self.conn())?)
     }
 
-    pub fn list_ready_chat_subscriptions(self) -> Result<Vec<ReadyChatSubscription>> {
+    pub fn list_ready_chat_subscriptions(
+        self,
+        leases: &Leases,
+    ) -> Result<Vec<ReadyChatSubscription>> {
         let ready = diesel::sql_query(format!(
             "WITH {LATEST_SUBSCRIBED_TURNS}
              SELECT subscriber_session_id, target_session_id, turn_id, state AS turn_state,
@@ -141,7 +145,7 @@ impl ChatsDb<'_> {
         .load::<ReadyChatSubscription>(&mut *self.conn())?;
         let mut unclaimed = Vec::with_capacity(ready.len());
         for subscription in ready {
-            if !system::lease::Leases(self.data_dir()).chat_subscription_claimed(
+            if !leases.at(self.data_dir()).chat_subscription_claimed(
                 &subscription.subscriber_session_id,
                 &subscription.target_session_id,
             )? {
@@ -175,6 +179,7 @@ impl ChatsDb<'_> {
 
     pub fn claim_chat_subscription(
         self,
+        leases: &Leases,
         subscriber: &str,
         target: &str,
         event: ToldEvent,
@@ -206,7 +211,8 @@ impl ChatsDb<'_> {
         if !untold {
             return Ok(None);
         }
-        let token = system::lease::Leases(self.data_dir())
+        let token = leases
+            .at(self.data_dir())
             .claim_chat_subscription_lease(subscriber, target)?;
         tx.commit()?;
         Ok(token)
@@ -214,6 +220,7 @@ impl ChatsDb<'_> {
 
     pub fn settle_chat_subscription(
         self,
+        leases: &Leases,
         subscriber: &str,
         target: &str,
         token: &str,
@@ -236,7 +243,8 @@ impl ChatsDb<'_> {
         .bind::<Nullable<Text>, _>(turn)
         .bind::<Nullable<Text>, _>(prompt)
         .execute(&mut *self.conn())?;
-        if !system::lease::Leases(self.data_dir())
+        if !leases
+            .at(self.data_dir())
             .release_chat_subscription_lease(subscriber, target, token)?
         {
             return Ok(false);

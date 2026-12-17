@@ -533,6 +533,12 @@ impl Catalog {
         detected_harnesses(self, q).await
     }
 
+    pub async fn payload(self: &Arc<Self>, q: &HarnessQuery) -> Value {
+        let mut payload = detected_harnesses(self, q).await;
+        crate::commands::model_feed::annotate_models(&mut payload);
+        payload
+    }
+
     pub async fn publish(self: &Arc<Self>, info: &HarnessInfo) {
         publish_harness(self, info).await;
     }

@@ -55,7 +55,6 @@ mod harness_setup;
 mod install_cli;
 mod instructions;
 pub(crate) mod lit_sources;
-pub(crate) mod model_feed;
 mod network;
 mod onboarding;
 pub(crate) mod openresearch_settings;
@@ -82,7 +81,6 @@ mod server {
     pub(crate) mod state;
 }
 use ::runs::commands::refused;
-use ::runs::run::ApiRun;
 use agents::catalog::{payload_is_provisional, Catalog, CatalogChange};
 pub(crate) use api::ProjectIdPath;
 use api::{bad_request, blocking_api, not_found, Acknowledged, ApiError, OkReply, OK};
@@ -93,9 +91,7 @@ use command_terminal::{
 };
 use compute_settings::*;
 use delete_project::{delete_project_inner, DeleteProjectQuery};
-use harness_catalog::{
-    harnesses_payload, remove_harness_install, spawn_agent_preflight, spawn_agent_updates,
-};
+use harness_catalog::{remove_harness_install, spawn_agent_preflight, spawn_agent_updates};
 use project_terminal::project_terminal_root;
 use projects::routes::files::{
     validated_absolute_file_path, validated_project_file_path, AbsoluteFileQuery,
@@ -221,14 +217,19 @@ pub async fn run(args: UpArgs) -> Result<()> {
     ));
     let remote_auth = persistent_host.then(|| RemoteAuth::new(&token));
     let clock: Arc<dyn system::clock::Clock> = Arc::new(system::clock::SystemClock::new());
-    let compute_app = Arc::new(command::ComputeApp::default());
+    let leases = system::lease::Leases::default();
+    let bound_runs = Arc::new(std::sync::OnceLock::new());
+    let compute = Arc::new(command::compute_wiring(bound_runs.clone()));
     let runs = ::runs::Runs::new(
         clock.clone(),
         system::paths::data_dir(),
         Some(remote::ssh::hosts::ssh_config()),
-        compute_app.clone(),
+        compute.clone(),
+        leases.clone(),
     )?;
-    compute_app.bind(&runs);
+    if bound_runs.set(Arc::downgrade(&runs)).is_err() {
+        eprintln!("orx up: the run engine was already bound to its compute settings");
+    }
     let instance = uuid::Uuid::new_v4().to_string();
     let project_lifecycle = Arc::new(ProjectLifecycle::default());
     let data_dir_move_in_progress = Arc::new(AtomicBool::new(false));
@@ -312,11 +313,12 @@ pub async fn run(args: UpArgs) -> Result<()> {
                 }
                 events.emit(event);
             }),
-            env: agent_env.clone(),
+            env: agent_env,
             runs: runs.clone(),
             demo_turn_context: crate::local::demo::turn_context,
-            ensure_offered: Box::new(model_feed::ensure_offered),
+            ensure_offered: Box::new(agents::commands::model_feed::ensure_offered),
             lease_gate: turns::LeaseGate {
+                leases: leases.clone(),
                 moving: data_dir_move_in_progress.clone(),
                 lock: data_dir_gate.clone(),
             },
@@ -353,41 +355,46 @@ pub async fn run(args: UpArgs) -> Result<()> {
         system::paths::data_dir(),
     )?);
 
-    let state = AppState {
-        agent_env,
+    let state = Server {
         runs: api.clone(),
         chat: chat.clone(),
+        compute,
         events,
         harnesses,
-        project_lifecycle,
-        project_creation_lock: Arc::new(tokio::sync::Mutex::new(())),
-        operations: Default::default(),
-        publication_locks: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
-        data_dir_move_in_progress,
-        data_dir_gate,
+        lifecycle: Arc::new(Lifecycle {
+            projects: project_lifecycle,
+            project_creation_lock: Arc::new(tokio::sync::Mutex::new(())),
+            publication_locks: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
+            operations: Default::default(),
+            data_dir_move_in_progress,
+            data_dir_gate,
+            stopping: stopping.clone(),
+            dashboard_locks: Arc::new(std::sync::Mutex::new(vec![dashboard_lock])),
+            restart: Arc::new(tokio::sync::Notify::new()),
+            reopen: Arc::default(),
+            leases,
+        }),
         remote_sessions,
-        remote_instance_id: remote_instance_id.clone(),
-        stopping: stopping.clone(),
-        dashboard_locks: Arc::new(std::sync::Mutex::new(vec![dashboard_lock])),
-        restart: Arc::new(tokio::sync::Notify::new()),
-        app_window: args.app_window,
-        headless: args.headless,
-        reopen: Arc::default(),
         trackio: Arc::default(),
         sign_ins: Arc::default(),
         terminals,
+        mode: Mode {
+            app_window: args.app_window,
+            headless: args.headless,
+            remote_instance_id: remote_instance_id.clone(),
+        },
     };
 
     spawn_agent_preflight(state.clone());
     spawn_agent_updates(state.clone());
-    model_feed::spawn_refresh(state.clone());
+    agents::commands::model_feed::spawn_refresh(state.harnesses.clone());
     account::commands::announcement::spawn_refresh();
     let skip_demo_prewarm = cfg!(debug_assertions)
         && std::env::var_os("ORX_SKIP_DEMO_PREWARM")
             .is_some_and(|value| !value.is_empty() && value != "0");
     if !persistent_host && !skip_demo_prewarm {
-        let move_in_progress = state.data_dir_move_in_progress.clone();
-        let gate = state.data_dir_gate.clone();
+        let move_in_progress = state.lifecycle.data_dir_move_in_progress.clone();
+        let gate = state.lifecycle.data_dir_gate.clone();
         tokio::task::spawn_blocking(move || local::demo::prewarm(move_in_progress, gate));
     }
     tokio::spawn(sidebar::publish_sidebar_rows(
@@ -397,13 +404,14 @@ pub async fn run(args: UpArgs) -> Result<()> {
     ));
     runs.start();
     tokio::spawn(reclaim_orphaned_run_artifacts(
-        state.data_dir_move_in_progress.clone(),
-        state.data_dir_gate.clone(),
+        state.lifecycle.leases.clone(),
+        state.lifecycle.data_dir_move_in_progress.clone(),
+        state.lifecycle.data_dir_gate.clone(),
     ));
     tokio::spawn(reclaim_remote_run_dirs(
         runs.clone(),
-        state.data_dir_move_in_progress.clone(),
-        state.data_dir_gate.clone(),
+        state.lifecycle.data_dir_move_in_progress.clone(),
+        state.lifecycle.data_dir_gate.clone(),
     ));
     spawn_background_tasks(remote_auth.is_none());
     if !persistent_host && !args.app_window {
@@ -519,14 +527,14 @@ pub async fn run(args: UpArgs) -> Result<()> {
             crate::commands::remote_host::RESTART.notified().await;
             loop {
                 if begin_restart(&state, 0, true).await.is_ok() {
-                    state.restart.notify_one();
+                    state.lifecycle.restart.notify_one();
                     return;
                 }
                 tokio::time::sleep(system::clock::paced(Duration::from_millis(100))).await;
             }
         });
     }
-    let restart = state.restart.clone();
+    let restart = state.lifecycle.restart.clone();
     let (stop_monitoring, stop) = tokio::sync::watch::channel(());
     let monitor = tokio::spawn(::runs::monitor::keep_current(runs.clone(), stop.clone()));
     let watcher = tokio::spawn(::runs::watch::keep_watching(
@@ -566,7 +574,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
             }
         } => Ok(()),
     };
-    let hand_off = handing_off || restarting && !state.reopen.load(Ordering::SeqCst);
+    let hand_off = handing_off || restarting && !state.lifecycle.reopen.load(Ordering::SeqCst);
     if persistent_host {
         stopping.store(true, std::sync::atomic::Ordering::SeqCst);
     }
@@ -597,7 +605,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     if let Some(server) = control_server {
         server.shutdown().await;
     }
-    state.dashboard_locks.lock().unwrap().clear();
+    state.lifecycle.dashboard_locks.lock().unwrap().clear();
     served.map_err(|error| anyhow!("orx up: server error: {error}"))?;
     if hand_off {
         if let Err(error) =
@@ -618,7 +626,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
             let error = crate::commands::remote_host::relaunch(instance, actual_port);
             return Err(anyhow!("Could not restart the remote host: {error}"));
         }
-        if !state.reopen.load(Ordering::SeqCst) && !updates::updated_exe_on_disk().await {
+        if !state.lifecycle.reopen.load(Ordering::SeqCst) && !updates::updated_exe_on_disk().await {
             eprintln!("orx up: installing the update before restarting");
             let failures = updates::failure_count();
             if let Err(err) = updates::apply_now(false).await {
@@ -801,6 +809,7 @@ const ORPHANED_RUN_SCAN_INTERVAL: Duration = Duration::from_secs(60);
 const REMOTE_CLEANUP_INTERVAL: Duration = Duration::from_secs(60);
 
 async fn reclaim_orphaned_run_artifacts(
+    leases: system::lease::Leases,
     moving: Arc<AtomicBool>,
     gate: Arc<tokio::sync::Mutex<()>>,
 ) {
@@ -811,8 +820,9 @@ async fn reclaim_orphaned_run_artifacts(
         if !moving.load(Ordering::SeqCst) {
             let _gate = gate.lock().await;
             if !moving.load(Ordering::SeqCst) {
-                match tokio::task::spawn_blocking(|| {
-                    RunsDb(&Store::open()?).cleanup_orphaned_run_artifacts()
+                let held = leases.clone();
+                match tokio::task::spawn_blocking(move || {
+                    RunsDb(&Store::open()?).cleanup_orphaned_run_artifacts(&held)
                 })
                 .await
                 {
@@ -834,16 +844,18 @@ async fn reclaim_orphaned_run_artifacts(
                 let sweeps = [
                     (
                         "chat attachments",
-                        (|store: &Store| {
-                            ::chats::db::ChatsDb(store).cleanup_orphaned_chat_attachments()
-                        }) as fn(&Store) -> Result<bool>,
+                        (|store: &Store, leases: &system::lease::Leases| {
+                            ::chats::db::ChatsDb(store).cleanup_orphaned_chat_attachments(leases)
+                        })
+                            as fn(&Store, &system::lease::Leases) -> Result<bool>,
                     ),
-                    ("native chat history", |store: &Store| {
-                        ::chats::db::ChatsDb(store).cleanup_orphaned_native_sessions()
+                    ("native chat history", |store: &Store, leases| {
+                        ::chats::db::ChatsDb(store).cleanup_orphaned_native_sessions(leases)
                     }),
                 ];
                 for (label, sweep) in sweeps {
-                    match tokio::task::spawn_blocking(move || sweep(&Store::open()?)).await {
+                    let held = leases.clone();
+                    match tokio::task::spawn_blocking(move || sweep(&Store::open()?, &held)).await {
                         Ok(Ok(left)) => more |= left,
                         Ok(Err(error)) => {
                             if reported.insert(format!("{label}: {error}")) {

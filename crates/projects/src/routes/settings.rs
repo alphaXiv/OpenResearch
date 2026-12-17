@@ -67,15 +67,14 @@ impl Command for UpdateProjectSettings {
         let state = cx;
         let agent = match edit.agent {
             Some(Some(mut selection)) => {
-                selection.model = state
-                    .app
-                    .selected_chat_model(
-                        &selection.harness,
-                        selection.profile.as_deref(),
-                        selection.model.as_deref(),
-                    )
-                    .await
-                    .map_err(bad_request)?;
+                let payload = state.catalog.payload(&Default::default()).await;
+                selection.model = agents::selected_model(
+                    &payload,
+                    &selection.harness,
+                    selection.profile.as_deref(),
+                    selection.model.as_deref(),
+                )
+                .map_err(bad_request)?;
                 Some(Some(
                     stored_agent_selection(selection).map_err(bad_request)?,
                 ))
@@ -90,11 +89,7 @@ impl Command for UpdateProjectSettings {
             .map_err(bad_request)?;
         let disabled_lit_sources = edit
             .disabled_lit_sources
-            .map(|sources| {
-                sources
-                    .map(|names| state.app.lit_sources(names))
-                    .transpose()
-            })
+            .map(|sources| sources.map(state.wiring.lit_sources).transpose())
             .transpose()
             .map_err(bad_request)?;
 

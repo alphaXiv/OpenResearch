@@ -1675,6 +1675,7 @@ pub fn set(
 
 pub fn check(
     store: &store::Store,
+    runs: &crate::Runs,
     run: &str,
     markup: Option<&str>,
     folded: Option<&orx_signals::Snapshot>,
@@ -1745,7 +1746,7 @@ pub fn check(
             .map(|p| json!({"name": p.name, "done": p.done, "of": p.of, "unit": p.unit, "source": p.source}))
             .collect();
     }
-    let mut monitor = super::monitor::monitor(store, &row)?.1;
+    let mut monitor = super::monitor::monitor(store, &row, runs.cancel_error(&row.id))?.1;
     report["disagrees"] = monitor["disagrees"].take();
     if let Some(markup) = report["markup"].as_str().map(str::to_owned) {
         let compiled =

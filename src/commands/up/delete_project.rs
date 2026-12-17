@@ -44,16 +44,17 @@ impl command::Command for DeleteProject {
 }
 
 pub(super) async fn delete_project_inner(
-    state: AppState,
+    state: Server,
     id: String,
     query: DeleteProjectQuery,
 ) -> std::result::Result<ProjectDeleted, ApiError> {
-    reject_if_moving(&state)?;
+    state.lifecycle.reject_if_moving()?;
     let _deleting_project = state
-        .project_lifecycle
+        .lifecycle
+        .projects
         .begin_delete(&id)
         .ok_or_else(|| bad_request("project has an operation or deletion in progress"))?;
-    reject_if_moving(&state)?;
+    state.lifecycle.reject_if_moving()?;
     let store = Store::open()?;
     let project = ::runs::resolve::resolve_project(&store, &id)?;
     if query.only_unused_scratch
@@ -101,6 +102,7 @@ pub(super) async fn delete_project_inner(
     let artifacts = projects::artifacts::plan_cleanup(&project, query.delete_artifacts, &projects)?;
     let terminals = state.terminals.clone();
     let closing = id.clone();
+    let leases = state.lifecycle.leases.clone();
     state
         .chat
         .delete_project_chats(
@@ -109,8 +111,8 @@ pub(super) async fn delete_project_inner(
             async move {
                 terminals.close_where(|project, _| project == closing).await;
             },
-            |store, project_id, native_purge| {
-                AppDb(store).delete_local_project_with(project_id, native_purge)
+            move |store, project_id, native_purge| {
+                AppDb(store).delete_local_project_with(&leases, project_id, native_purge)
             },
         )
         .await?;

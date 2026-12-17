@@ -1,7 +1,7 @@
 use super::super::*;
 
 pub(in crate::commands::up) fn router(
-    state: AppState,
+    state: Server,
     api: Arc<api_v2::Api>,
     remote_auth: Option<RemoteAuth>,
     reach: up_remote::Reach,
@@ -95,7 +95,7 @@ impl command::Command for Health {
             ok: true,
             version: env!("CARGO_PKG_VERSION"),
             dashboard_protocol: remote::gateway::DASHBOARD_PROTOCOL,
-            instance_id: cx.state.remote_instance_id,
+            instance_id: cx.state.mode.remote_instance_id,
         })
     }
 }
@@ -105,7 +105,7 @@ pub(in crate::commands::up) fn project_json(p: &store::LocalProject) -> Value {
 }
 
 pub(in crate::commands::up) async fn remote_workspace(
-    State(state): State<AppState>,
+    State(state): State<Server>,
     Path((id, _)): Path<(String, String)>,
     request: axum::extract::Request,
 ) -> axum::response::Response {
@@ -134,12 +134,12 @@ pub(in crate::commands::up) fn lit_sources(mut names: Vec<String>) -> Result<Vec
 }
 
 pub(in crate::commands::up) async fn selected_chat_model(
-    state: &AppState,
+    state: &Server,
     harness: &str,
     profile: Option<&str>,
     model: Option<&str>,
 ) -> Result<Option<String>> {
-    let payload = harnesses_payload(state, &HarnessQuery::default()).await;
+    let payload = state.harnesses.payload(&HarnessQuery::default()).await;
     agents::selected_model(&payload, harness, profile, model)
 }
 
@@ -159,13 +159,13 @@ impl Drop for StagedFileGuard {
 }
 
 pub(in crate::commands::up) async fn upload_chat_attachment(
-    State(state): State<AppState>,
+    State(state): State<Server>,
     Query(query): Query<UploadAttachmentQuery>,
     headers: HeaderMap,
     body: axum::body::Body,
 ) -> std::result::Result<Json<chats::wire::UploadedAttachment>, ApiError> {
-    reject_if_stopping(&state)?;
-    reject_if_moving(&state)?;
+    state.lifecycle.reject_if_stopping()?;
+    state.lifecycle.reject_if_moving()?;
     let media_type = headers
         .get(header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
@@ -197,7 +197,7 @@ pub(in crate::commands::up) async fn upload_chat_attachment(
         .await
         .map_err(|error| ApiError::from(anyhow!("Could not finish the attachment: {error}")))?;
     drop(out);
-    reject_if_moving(&state)?;
+    state.lifecycle.reject_if_moving()?;
     let folder = staged.folder;
     let staging_path = staged.staging_path;
     let final_path = staged.final_path;
@@ -253,7 +253,7 @@ pub(in crate::commands::up) async fn chat_attachment(
 }
 
 pub(in crate::commands::up) async fn bridge_permission(
-    State(state): State<AppState>,
+    State(state): State<Server>,
     Json(req): Json<BridgePermissionReq>,
 ) -> ApiResult {
     let decision = state

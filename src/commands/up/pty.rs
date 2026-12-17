@@ -92,7 +92,7 @@ async fn send_ssh_connect_error(
 }
 
 pub(super) async fn ssh_connect(
-    State(state): State<AppState>,
+    State(state): State<Server>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
     Query(req): Query<SshConnectReq>,
@@ -468,7 +468,7 @@ pub(super) async fn relay_pty(
     session: PtySession,
     mut output: Option<&mut String>,
     size: &mut PtySize,
-    mut screen: Option<&mut harness_setup::TerminalScreen>,
+    mut screen: Option<&mut agents::setup::TerminalScreen>,
 ) -> Option<std::result::Result<portable_pty::ExitStatus, String>> {
     let PtySession {
         master,

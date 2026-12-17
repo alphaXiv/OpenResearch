@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 
-pub use axum::http::{Method, StatusCode};
+pub use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use schemars::JsonSchema;
@@ -220,6 +220,18 @@ impl From<system::error::Error> for ApiError {
         }
         Self(StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}"))
     }
+}
+
+pub enum Admit<'a> {
+    DataDir,
+    Server,
+    Project(&'a str),
+    Hold(&'a str),
+}
+
+pub trait Host: Send + Sync {
+    fn admit(&self, admit: Admit<'_>) -> Result<Box<dyn Send>, ApiError>;
+    fn usage_changed(&self);
 }
 
 #[derive(Debug)]

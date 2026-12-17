@@ -436,7 +436,7 @@ fn start(host: &Arc<Chats>, chat: &str, watching: Watching) {
     let chat = chat.to_owned();
     tokio::spawn(async move {
         emit(&host, &chat);
-        let written = write(&chat, &watching).await;
+        let written = write(&host.runs, &chat, &watching).await;
         let mut held = held().lock().unwrap_or_else(PoisonError::into_inner);
         match written {
             Ok(()) => {
@@ -469,7 +469,7 @@ enum Ended {
     Failed(String),
 }
 
-async fn write(chat_id: &str, watching: &Watching) -> Result<()> {
+async fn write(runs: &runs::Runs, chat_id: &str, watching: &Watching) -> Result<()> {
     let Watching::Selected {
         harness,
         profile,
@@ -504,7 +504,7 @@ async fn write(chat_id: &str, watching: &Watching) -> Result<()> {
                 turn_due_at: turn_ready(&store, chat_id, &report)?,
                 unread_version: (!report.read).then_some(report.version).flatten(),
             };
-            let given = inputs(&store, &chat, &report)?;
+            let given = inputs(&store, runs, &chat, &report)?;
             let previous = report.body.filter(|_| !report.read);
             (taken, given, previous)
         };
@@ -751,7 +751,12 @@ fn field(text: &str, max: usize) -> Value {
     }
 }
 
-fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Result<Value> {
+fn inputs(
+    store: &Store,
+    engine: &runs::Runs,
+    chat: &StoredChatSession,
+    report: &ChatReport,
+) -> Result<Value> {
     let since = report.updated_at.unwrap_or(0);
     let swarm = ChatsDb(store).get_swarm_by_session(&chat.id)?;
     let (goal, conversation, notices, listed, extra_milestone) = if let Some(swarm) = swarm.as_ref()
@@ -902,7 +907,7 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
             "parent": name(parent),
             "status": run.status,
         });
-        match runs::monitor::current(store, &run) {
+        match runs::monitor::current(store, &run, engine.cancel_error(&run.id)) {
             Ok(Some(projection)) => {
                 let summary = projection.summary();
                 let measures: serde_json::Map<String, Value> = summary["signals"]

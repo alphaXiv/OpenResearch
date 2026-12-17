@@ -1,29 +1,39 @@
 use super::super::*;
 
 #[derive(Clone)]
-pub(in crate::commands::up) struct AppState {
-    pub(in crate::commands::up) agent_env: Arc<turns::AgentEnv>,
-    pub(in crate::commands::up) runs: Arc<api_v2::Api>,
+pub(in crate::commands::up) struct Server {
     pub(in crate::commands::up) chat: Arc<Chats>,
-    pub(in crate::commands::up) events: UiEvents,
     pub(in crate::commands::up) harnesses: Arc<Catalog>,
-    pub(in crate::commands::up) project_lifecycle: Arc<ProjectLifecycle>,
-    pub(in crate::commands::up) project_creation_lock: Arc<tokio::sync::Mutex<()>>,
-    pub(in crate::commands::up) operations: publish::Operations,
-    pub(in crate::commands::up) publication_locks: projects::routes::Locks,
-    pub(in crate::commands::up) data_dir_move_in_progress: Arc<std::sync::atomic::AtomicBool>,
-    pub(in crate::commands::up) data_dir_gate: Arc<tokio::sync::Mutex<()>>,
+    pub(in crate::commands::up) sign_ins: Arc<agents::setup::SignIns>,
+    pub(in crate::commands::up) runs: Arc<api_v2::Api>,
+    pub(in crate::commands::up) compute: Arc<compute::commands::Wiring>,
+    pub(in crate::commands::up) events: UiEvents,
+    pub(in crate::commands::up) lifecycle: Arc<Lifecycle>,
+    pub(in crate::commands::up) terminals: Arc<terminals::Terminals>,
     pub(in crate::commands::up) remote_sessions: remote::gateway::RemoteSessionManager,
+    pub(in crate::commands::up) trackio: Arc<crate::local::trackio::LocalServer>,
+    pub(in crate::commands::up) mode: Mode,
+}
+
+#[derive(Clone)]
+pub(in crate::commands::up) struct Mode {
+    pub(in crate::commands::up) app_window: bool,
+    pub(in crate::commands::up) headless: bool,
     pub(in crate::commands::up) remote_instance_id: Option<String>,
+}
+
+pub(in crate::commands::up) struct Lifecycle {
+    pub(in crate::commands::up) projects: Arc<ProjectLifecycle>,
+    pub(in crate::commands::up) project_creation_lock: Arc<tokio::sync::Mutex<()>>,
+    pub(in crate::commands::up) publication_locks: projects::routes::Locks,
+    pub(in crate::commands::up) operations: publish::Operations,
+    pub(in crate::commands::up) data_dir_move_in_progress: Arc<AtomicBool>,
+    pub(in crate::commands::up) data_dir_gate: Arc<tokio::sync::Mutex<()>>,
     pub(in crate::commands::up) stopping: Arc<AtomicBool>,
     pub(in crate::commands::up) dashboard_locks: Arc<std::sync::Mutex<Vec<DashboardLock>>>,
     pub(in crate::commands::up) restart: Arc<tokio::sync::Notify>,
-    pub(in crate::commands::up) app_window: bool,
-    pub(in crate::commands::up) headless: bool,
     pub(in crate::commands::up) reopen: Arc<AtomicBool>,
-    pub(in crate::commands::up) trackio: Arc<crate::local::trackio::LocalServer>,
-    pub(in crate::commands::up) sign_ins: Arc<agents::setup::SignIns>,
-    pub(in crate::commands::up) terminals: Arc<terminals::Terminals>,
+    pub(in crate::commands::up) leases: system::lease::Leases,
 }
 
 #[derive(Default)]
@@ -164,40 +174,49 @@ pub(crate) async fn with_gated_store<T: Send + 'static>(
     )
 }
 
-impl AppState {
+impl Lifecycle {
     pub(in crate::commands::up) fn admit_project(
         &self,
         project_id: &str,
     ) -> std::result::Result<ProjectAdmissionLease, ApiError> {
-        let admission = self.project_lifecycle.admit(project_id)?;
-        reject_if_moving(self)?;
+        let admission = self.projects.admit(project_id)?;
+        self.reject_if_moving()?;
         Ok(admission)
     }
+
+    pub(in crate::commands::up) fn reject_if_moving(&self) -> std::result::Result<(), ApiError> {
+        if self.data_dir_move_in_progress.load(Ordering::SeqCst) {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "A data-directory move is in progress. Try again once it finishes.".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(in crate::commands::up) fn reject_if_stopping(&self) -> std::result::Result<(), ApiError> {
+        if self.stopping.load(Ordering::SeqCst) {
+            return Err(ApiError(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "The persistent OpenResearch host is stopping.".into(),
+            ));
+        }
+        Ok(())
+    }
 }
 
-pub(in crate::commands::up) fn reject_if_moving(
-    state: &AppState,
-) -> std::result::Result<(), ApiError> {
-    if state
-        .data_dir_move_in_progress
-        .load(std::sync::atomic::Ordering::SeqCst)
-    {
-        return Err(ApiError(
-            StatusCode::CONFLICT,
-            "A data-directory move is in progress. Try again once it finishes.".into(),
-        ));
+impl api::Host for Server {
+    fn admit(&self, admit: api::Admit<'_>) -> std::result::Result<Box<dyn Send>, ApiError> {
+        let lifecycle = &self.lifecycle;
+        Ok(match admit {
+            api::Admit::DataDir => Box::new(lifecycle.reject_if_moving()?),
+            api::Admit::Server => Box::new(lifecycle.reject_if_stopping()?),
+            api::Admit::Project(project_id) => Box::new(lifecycle.admit_project(project_id)?),
+            api::Admit::Hold(project_id) => Box::new(lifecycle.projects.admit(project_id)?),
+        })
     }
-    Ok(())
-}
 
-pub(in crate::commands::up) fn reject_if_stopping(
-    state: &AppState,
-) -> std::result::Result<(), ApiError> {
-    if state.stopping.load(Ordering::SeqCst) {
-        return Err(ApiError(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "The persistent OpenResearch host is stopping.".into(),
-        ));
+    fn usage_changed(&self) {
+        self.events.emit(UiEvent::UsageChanged {});
     }
-    Ok(())
 }

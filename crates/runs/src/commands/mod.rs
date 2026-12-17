@@ -6,9 +6,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::db::is_terminal_status;
 use api::ProjectIdPath;
-use api::{bad_request, blocking_api, not_found, Agent, ApiError, Command, Method, StatusCode};
-use async_trait::async_trait;
+use api::{
+    bad_request, blocking_api, not_found, Admit, Agent, ApiError, Command, Host, Method, StatusCode,
+};
 use base64::Engine as _;
+use futures::future::BoxFuture;
 use projects::git::{Diff, Repo};
 use projects::routes::double_option;
 use projects::routes::{diff_view, DiffView, ProjectView};
@@ -26,24 +28,22 @@ use crate::Engine;
 use compute::backend::{ByteRange, FileIdent, LogPage};
 use projects::db::ProjectsDb;
 
-#[async_trait]
-pub trait App: Send + Sync {
-    fn runs(&self) -> Result<Arc<Runs>>;
-    fn admit_project(&self, project_id: &str) -> std::result::Result<Box<dyn Send>, ApiError>;
-    fn reject_if_moving(&self) -> std::result::Result<(), ApiError>;
-    async fn emit_session(&self, session: Option<StoredChatSession>);
-    async fn launch(
-        &self,
-        experiment: &LocalExperiment,
-        args: ExpRunArgs,
-    ) -> Result<(String, String, Vec<String>)>;
-    fn demo_run_label(&self, experiment: &LocalExperiment) -> Option<&'static str>;
-    fn estimate(&self, args: ExpRunArgs) -> Result<String>;
-    async fn resume_chats(&self, chats: &[String]);
+type Launched = Result<(String, String, Vec<String>)>;
+type Launch = dyn Fn(LocalExperiment, ExpRunArgs) -> BoxFuture<'static, Launched> + Send + Sync;
+
+pub struct Wiring {
+    pub launch: Box<Launch>,
+    pub emit_session:
+        Box<dyn Fn(Option<StoredChatSession>) -> BoxFuture<'static, ()> + Send + Sync>,
+    pub resume_chats: Box<dyn Fn(Vec<String>) -> BoxFuture<'static, ()> + Send + Sync>,
+    pub demo_run_label: fn(&LocalExperiment) -> Option<&'static str>,
+    pub estimate: fn(ExpRunArgs) -> Result<String>,
 }
 
 pub struct Cx {
-    pub app: Arc<dyn App>,
+    pub runs: Arc<Runs>,
+    pub host: Arc<dyn Host>,
+    pub wiring: Arc<Wiring>,
     pub chat: std::result::Result<Option<String>, ApiError>,
 }
 
@@ -52,6 +52,7 @@ pub struct Runs {
     pub(crate) runtime: Arc<Runtime>,
     pub(crate) data_dir: PathBuf,
     store: Mutex<Store>,
+    leases: system::lease::Leases,
 }
 
 impl Runs {
@@ -59,7 +60,8 @@ impl Runs {
         clock: Arc<dyn system::clock::Clock>,
         data_dir: PathBuf,
         ssh_config: Option<PathBuf>,
-        compute: Arc<dyn compute::commands::App>,
+        compute: Arc<compute::commands::Wiring>,
+        leases: system::lease::Leases,
     ) -> Result<Arc<Self>> {
         let engine = Arc::new(Engine::new(
             Store::open_at(data_dir.clone())?,
@@ -72,6 +74,7 @@ impl Runs {
             runtime,
             data_dir,
             store,
+            leases,
         }))
     }
 
@@ -157,8 +160,12 @@ impl Runs {
         crate::resolve::resolve_run(&self.store(), id)
     }
 
-    pub(crate) fn api_run(&self, run: &StoredRun) -> Result<ApiRun> {
-        ApiRun::new(&self.store(), run)
+    pub fn api_run(&self, store: &Store, run: &StoredRun) -> Result<ApiRun> {
+        ApiRun::new(store, run, self.engine.cancel_error(&run.id))
+    }
+
+    pub fn cancel_error(&self, run_id: &str) -> Option<String> {
+        self.engine.cancel_error(run_id)
     }
 }
 
@@ -299,11 +306,11 @@ impl Command for CreateExperiment {
         req: CreateExperimentReq,
     ) -> Answer<CreatedExperiment> {
         let chat = cx.chat?;
-        let state = cx.app;
+        let host = cx.host;
         blocking_api(move || {
             let store = Store::open()?;
             let project = crate::resolve::resolve_project(&store, &id)?;
-            let _admission = state.admit_project(&project.id)?;
+            let _admission = host.admit(Admit::Project(&project.id))?;
             let parent = match &req.parent {
                 Some(parent_id) => Some(RunsDb(&store).get_local_experiment(parent_id)?.ok_or_else(|| {
                     crate::resolve::not_found(format!(
@@ -426,11 +433,11 @@ impl Command for UpdateExperiment {
         if req.description.is_none() && req.parent.is_none() {
             return Err(bad_request("nothing to update: pass description or parent"));
         }
-        let state = cx.app;
+        let host = cx.host;
         blocking_api(move || {
             let store = Store::open()?;
             let mut experiment = crate::resolve::resolve_experiment(&store, &id)?;
-            let _admission = state.admit_project(&experiment.project_id)?;
+            let _admission = host.admit(Admit::Project(&experiment.project_id))?;
             let previous_parent = match &req.parent {
                 Some(parent) => {
                     crate::experiments::move_experiment(&store, &experiment.id, parent.as_deref())
@@ -496,7 +503,7 @@ impl Command for ArchiveExperiment {
         };
         let mut store = Store::open()?;
         let project_id = crate::resolve::resolve_experiment(&store, &id)?.project_id;
-        let _admission = cx.app.admit_project(&project_id)?;
+        let _admission = cx.host.admit(Admit::Project(&project_id))?;
         let ids = crate::experiments::set_archived(&mut store, &id, direction, request.archived)?;
         Ok(ArchivedExperiments { ids })
     }
@@ -529,18 +536,19 @@ impl Command for DeleteExperiment {
         ExperimentPath { id }: ExperimentPath,
         (): (),
     ) -> Answer<DeletedExperiment> {
-        let state = cx.app;
-        let chat = state.clone();
+        let host = cx.host;
+        let runs = cx.runs.clone();
         let (response, chats) = blocking_api(move || {
             let store = Store::open()?;
             let experiment = crate::resolve::resolve_experiment(&store, &id)?;
-            let _admission = state.admit_project(&experiment.project_id)?;
+            let _admission = host.admit(Admit::Project(&experiment.project_id))?;
             let mut chats = HashSet::new();
             for run in RunsDb(&store).list_runs_by_experiment(&experiment.id)? {
                 chats.extend(RunsDb(&store).run_followers(&run.id)?);
             }
             let deleted =
-                crate::experiments::delete_experiment(&store, &experiment.id).map_err(refused)?;
+                crate::experiments::delete_experiment(&store, &runs.leases, &experiment.id)
+                    .map_err(refused)?;
             Ok((
                 DeletedExperiment {
                     ok: true,
@@ -555,7 +563,7 @@ impl Command for DeleteExperiment {
         for id in chats {
             match Store::open().and_then(|store| store.get_chat_session(&id)) {
                 Ok(session) => {
-                    chat.emit_session(session).await;
+                    (cx.wiring.emit_session)(session).await;
                 }
                 Err(error) => eprintln!(
                     "orx up: could not refresh chat {id}'s sidebar card after deleting its runs: {error:#}"
@@ -596,10 +604,11 @@ impl Command for ListProjectRuns {
     type Cx = Cx;
 
     async fn handle(
-        _: Cx,
+        cx: Cx,
         ProjectIdPath { id }: ProjectIdPath,
         query: ProjectRunsQuery,
     ) -> Answer<ProjectRunList> {
+        let api = cx.runs;
         blocking_api(move || {
             let store = Store::open()?;
             let project = crate::resolve::resolve_project(&store, &id)?;
@@ -623,7 +632,7 @@ impl Command for ListProjectRuns {
                         stages.insert(run.id.clone(), json!(snapshot.phases));
                     }
                 }
-                runs.push(ApiRun::new(&store, &run)?);
+                runs.push(api.api_run(&store, &run)?);
             }
             Ok(ProjectRunList {
                 runs,
@@ -682,7 +691,7 @@ impl Command for GetRun {
     type Error = ApiError;
     type Cx = Cx;
 
-    async fn handle(_: Cx, RunPath { id }: RunPath, (): ()) -> Answer<RunView> {
+    async fn handle(cx: Cx, RunPath { id }: RunPath, (): ()) -> Answer<RunView> {
         let store = Store::open()?;
         let run = crate::resolve::resolve_run(&store, &id)?;
         if is_terminal_status(&run.status) {
@@ -693,7 +702,7 @@ impl Command for GetRun {
             }
         }
         Ok(RunView {
-            run: ApiRun::new(&store, &run)?,
+            run: cx.runs.api_run(&store, &run)?,
         })
     }
 }
@@ -726,7 +735,7 @@ impl Command for ListInstances {
     type Error = ApiError;
     type Cx = Cx;
 
-    async fn handle(_: Cx, (): (), (): ()) -> Answer<InstanceList> {
+    async fn handle(cx: Cx, (): (), (): ()) -> Answer<InstanceList> {
         let store = Store::open()?;
         let names: HashMap<String, String> = ProjectsDb(&store)
             .list_local_projects()?
@@ -738,7 +747,7 @@ impl Command for ListInstances {
             .into_iter()
             .map(|run| {
                 Ok(Instance {
-                    run: ApiRun::new(&store, &run)?,
+                    run: cx.runs.api_run(&store, &run)?,
                     project_name: names.get(&run.project_id).cloned(),
                 })
             })
@@ -803,7 +812,7 @@ impl Command for CancelRun {
         req: Option<CancelRunReq>,
     ) -> Answer<CancelledRun> {
         let chat = cx.chat?;
-        cx.app.reject_if_moving()?;
+        cx.host.admit(Admit::DataDir)?;
         let store = Store::open()?;
         let run = crate::resolve::resolve_run(&store, &id)?;
         if is_terminal_status(&run.status) {
@@ -821,15 +830,11 @@ impl Command for CancelRun {
                 crate::db::StopContext::by(crate::db::StopBy::User),
             ),
         };
-        cx.app
-            .runs()?
-            .runtime
-            .cancel(&run, &reason, Some(&stop))
-            .await?;
+        cx.runs.runtime.cancel(&run, &reason, Some(&stop)).await?;
         let run = crate::resolve::resolve_run(&store, &id)?;
         Ok(CancelledRun::Cancelled {
             ok: true,
-            run: Box::new(ApiRun::new(&store, &run)?),
+            run: Box::new(cx.runs.api_run(&store, &run)?),
         })
     }
 }

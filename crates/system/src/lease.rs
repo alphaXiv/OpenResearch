@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::error::{anyhow, Result};
@@ -10,21 +10,19 @@ use crate::lock::open_lifecycle_lock_at;
 pub const CHAT_TURN_LEASE_TTL: Duration = Duration::from_secs(60);
 const CHAT_SUBSCRIPTION_CLAIM_TTL: Duration = Duration::from_secs(60);
 
-struct Lease {
+struct Held {
     token: String,
     heartbeat: Instant,
 }
 
 #[derive(Default)]
 struct Table {
-    turns: HashMap<String, Lease>,
+    turns: HashMap<String, Held>,
     data_dir_move: Option<String>,
-    subscriptions: HashMap<(String, String), Lease>,
+    subscriptions: HashMap<(String, String), Held>,
 }
 
-static LEASES: LazyLock<Mutex<HashMap<PathBuf, Table>>> = LazyLock::new(Mutex::default);
-
-fn expired(lease: &Lease, ttl: Duration) -> bool {
+fn expired(lease: &Held, ttl: Duration) -> bool {
     lease.heartbeat.elapsed() > crate::clock::paced(ttl)
 }
 
@@ -34,14 +32,31 @@ fn expire_turn_leases(leases: &mut Table, held: &[String]) {
         .retain(|_, lease| !expired(lease, CHAT_TURN_LEASE_TTL) || held.contains(&lease.token));
 }
 
-pub struct Leases<'a>(pub &'a Path);
+#[derive(Clone, Default)]
+pub struct Leases(Arc<Mutex<HashMap<PathBuf, Table>>>);
 
-impl Leases<'_> {
+impl Leases {
+    pub fn at<'a>(&'a self, data_dir: &'a Path) -> DataDirLeases<'a> {
+        DataDirLeases {
+            table: self,
+            data_dir,
+        }
+    }
+}
+
+pub struct DataDirLeases<'a> {
+    table: &'a Leases,
+    data_dir: &'a Path,
+}
+
+impl DataDirLeases<'_> {
     fn leases<T>(&self, read: impl FnOnce(&mut Table) -> T) -> Result<T> {
-        let mut all = LEASES
+        let mut all = self
+            .table
+            .0
             .lock()
             .map_err(|_| anyhow!("internal: the chat lease table was poisoned by a panic"))?;
-        Ok(read(all.entry(self.0.to_path_buf()).or_default()))
+        Ok(read(all.entry(self.data_dir.to_path_buf()).or_default()))
     }
 
     pub fn chat_turn_leased(&self, chat_session_id: &str) -> Result<bool> {
@@ -74,7 +89,7 @@ impl Leases<'_> {
             }
             leases.turns.insert(
                 chat_session_id.to_owned(),
-                Lease {
+                Held {
                     token: token.to_owned(),
                     heartbeat: Instant::now(),
                 },
@@ -191,7 +206,7 @@ impl Leases<'_> {
             let token = uuid::Uuid::new_v4().to_string();
             leases.subscriptions.insert(
                 key,
-                Lease {
+                Held {
                     token: token.clone(),
                     heartbeat: Instant::now(),
                 },

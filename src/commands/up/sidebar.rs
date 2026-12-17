@@ -56,7 +56,7 @@ impl SidebarChanges {
 }
 
 pub(super) async fn publish_sidebar_rows(
-    state: AppState,
+    state: Server,
     mut events: broadcast::Receiver<UiEvent>,
     mut runs: broadcast::Receiver<::runs::RunEvent>,
 ) {
@@ -77,7 +77,7 @@ pub(super) async fn publish_sidebar_rows(
                 event = runs.recv() => changes.run_event(event),
             }
         }
-        let _data_dir_guard = state.data_dir_gate.lock().await;
+        let _data_dir_guard = state.lifecycle.data_dir_gate.lock().await;
         if changes.lagged {
             state.events.emit(UiEvent::ResyncRequired {});
             continue;

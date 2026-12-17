@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt as _;
 use tokio::sync::mpsc;
 
-use super::{apply_resize, close_socket, send_terminal_error, AppState, DEFAULT_PTY_SIZE};
+use super::{apply_resize, close_socket, send_terminal_error, Server, DEFAULT_PTY_SIZE};
 use keep::{
     self, Exit, Io, Keep, Kept, KeptHandle, KeptStdin, KeptStdout, Liveness, Owner, Record, Retain,
 };
@@ -81,7 +81,7 @@ struct Subscription {
 impl Terminals {
     pub(super) async fn serve(
         &self,
-        state: &AppState,
+        state: &Server,
         mut socket: WebSocket,
         project_id: String,
         session_id: Option<String>,
@@ -103,18 +103,24 @@ impl Terminals {
 
     async fn open_unless_moving(
         &self,
-        state: &AppState,
+        state: &Server,
         project_id: &str,
         session_id: Option<String>,
         id: &str,
         shell: (String, Vec<String>),
     ) -> Result<Opened> {
-        let moving = |state| super::reject_if_moving(state).map_err(|error| anyhow!(error.1));
+        let moving = |state: &Server| {
+            state
+                .lifecycle
+                .reject_if_moving()
+                .map_err(|error| anyhow!(error.1))
+        };
         moving(state)?;
-        let _data = state.data_dir_gate.lock().await;
+        let _data = state.lifecycle.data_dir_gate.lock().await;
         moving(state)?;
         let admit = || {
             let admission = state
+                .lifecycle
                 .admit_project(project_id)
                 .map_err(|error| anyhow!(error.1))?;
             if session_id

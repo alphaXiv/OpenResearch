@@ -1,5 +1,4 @@
 use super::*;
-use system::lease::Leases;
 
 #[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -141,7 +140,7 @@ impl command::Command for SetDataDir {
     ) -> std::result::Result<DataDirSettings, ApiError> {
         let state = cx.state;
         use crate::local::datadir::TargetIntent;
-        reject_if_moving(&state)?;
+        state.lifecycle.reject_if_moving()?;
         ensure_not_env_forced()?;
         let path = req.path.trim().to_string();
         if path.is_empty() {
@@ -170,10 +169,15 @@ impl command::Command for SetDataDir {
         })
         .await
         .map_err(|e| ApiError::from(anyhow!("settings task failed: {e}")))??;
-        state.dashboard_locks.lock().unwrap().push(next_lock);
+        state
+            .lifecycle
+            .dashboard_locks
+            .lock()
+            .unwrap()
+            .push(next_lock);
         agents::shutdown().await;
-        state.reopen.store(true, Ordering::SeqCst);
-        state.restart.notify_one();
+        state.lifecycle.reopen.store(true, Ordering::SeqCst);
+        state.lifecycle.restart.notify_one();
         Ok(data_dir_json())
     }
 }
@@ -209,7 +213,7 @@ impl command::Command for MoveDataDir {
 }
 
 async fn move_data_dir(
-    state: AppState,
+    state: Server,
     req: DataDirReq,
 ) -> std::result::Result<MoveStarted, ApiError> {
     use crate::local::datadir::TargetIntent;
@@ -222,6 +226,7 @@ async fn move_data_dir(
     }
 
     if state
+        .lifecycle
         .data_dir_move_in_progress
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
@@ -232,14 +237,15 @@ async fn move_data_dir(
         ));
     }
 
-    let release = |state: &AppState| {
+    let release = |state: &Server| {
         state
+            .lifecycle
             .data_dir_move_in_progress
             .store(false, Ordering::SeqCst);
         state.harnesses.flush_disk_cache();
     };
 
-    let data_dir_guard = state.data_dir_gate.clone().lock_owned().await;
+    let data_dir_guard = state.lifecycle.data_dir_gate.clone().lock_owned().await;
     let source_data_dir = system::paths::data_dir();
     let move_token = uuid::Uuid::new_v4().to_string();
     if let Err(error) = remote::ssh::service::shutdown_idle().await {
@@ -260,7 +266,9 @@ async fn move_data_dir(
             ));
         }
     };
-    let move_claimed = Leases(move_store.data_dir())
+    let leases = state.lifecycle.leases.clone();
+    let move_claimed = leases
+        .at(move_store.data_dir())
         .claim_data_dir_move(&move_token, &state.chat.held_leases())
         .unwrap_or(false);
     if !move_claimed {
@@ -272,14 +280,16 @@ async fn move_data_dir(
     }
 
     let release_move_claim = |token: &str| {
-        let _ = Leases(&system::paths::data_dir()).release_data_dir_move(token);
+        let _ = leases
+            .at(&system::paths::data_dir())
+            .release_data_dir_move(token);
     };
 
     let busy = state.chat.busy().working().await;
     let active_runs = tokio::task::spawn_blocking(active_run_count)
         .await
         .unwrap_or(0);
-    let active_operations = state.project_lifecycle.operation_count();
+    let active_operations = state.lifecycle.projects.operation_count();
     if !busy.is_empty() || active_runs > 0 || active_operations > 0 {
         release_move_claim(&move_token);
         release(&state);
@@ -370,9 +380,12 @@ async fn move_data_dir(
 
     state.harnesses.wait_persist_idle();
     let harnesses = state.harnesses.clone();
-    let flag = state.data_dir_move_in_progress.clone();
-    let dashboard_locks = state.dashboard_locks.clone();
-    let (restart, reopen) = (state.restart.clone(), state.reopen.clone());
+    let flag = state.lifecycle.data_dir_move_in_progress.clone();
+    let dashboard_locks = state.lifecycle.dashboard_locks.clone();
+    let (restart, reopen) = (
+        state.lifecycle.restart.clone(),
+        state.lifecycle.reopen.clone(),
+    );
     let target = std::path::PathBuf::from(path);
     tokio::spawn(async move {
         let _data_dir_guard = data_dir_guard;
@@ -409,8 +422,12 @@ async fn move_data_dir(
                 error: format!("move task panicked: {e}"),
             }),
         }
-        let _ = Leases(&source_data_dir).release_data_dir_move(&move_token);
-        let _ = Leases(&system::paths::data_dir()).release_data_dir_move(&move_token);
+        let _ = leases
+            .at(&source_data_dir)
+            .release_data_dir_move(&move_token);
+        let _ = leases
+            .at(&system::paths::data_dir())
+            .release_data_dir_move(&move_token);
         flag.store(false, Ordering::SeqCst);
         harnesses.flush_disk_cache();
         if reopen.load(Ordering::SeqCst) {

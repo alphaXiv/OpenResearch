@@ -5,7 +5,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::command::{self, Cx, SwarmToolAccess};
-use super::{reject_if_moving, ApiError, ApiResult, AppState};
+use super::{ApiError, ApiResult, Server};
 use chats::commands::tools::{access, longest_wait, WAIT_DEFAULT_SECONDS};
 use store::Store;
 
@@ -20,10 +20,10 @@ pub(super) struct AgentToolRequest {
 }
 
 pub(super) async fn agent_tools(
-    State(state): State<AppState>,
+    State(state): State<Server>,
     Json(request): Json<AgentToolRequest>,
 ) -> ApiResult {
-    if state.agent_env.agent_token(&request.session_id) != request.token {
+    if state.chat.agent_token(&request.session_id) != request.token {
         return Err(ApiError(
             StatusCode::UNAUTHORIZED,
             "unknown agent token".into(),
@@ -48,7 +48,7 @@ pub(super) async fn agent_tools(
                 None | Some(Value::Null) => json!({}),
                 Some(args) => args.clone(),
             };
-            reject_if_moving(&state)?;
+            state.lifecycle.reject_if_moving()?;
             let access = access(&caller)?;
             let cx = Cx::for_agent(state, caller);
             let answer = command::call_tool(cx, &name, access, args)

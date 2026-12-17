@@ -90,7 +90,7 @@ type HostCell = Arc<OnceCell<HostConn>>;
 
 pub(crate) struct Runtime {
     engine: Arc<Engine>,
-    compute: Arc<dyn compute::commands::App>,
+    compute: Arc<compute::commands::Wiring>,
     clock: Arc<dyn Clock>,
     data_dir: PathBuf,
     store: OnceCell<Mutex<Store>>,
@@ -115,7 +115,7 @@ impl Runtime {
         clock: Arc<dyn Clock>,
         data_dir: PathBuf,
         ssh_config: Option<PathBuf>,
-        compute: Arc<dyn compute::commands::App>,
+        compute: Arc<compute::commands::Wiring>,
     ) -> Arc<Self> {
         Arc::new_cyclic(|me| Self {
             engine,

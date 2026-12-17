@@ -29,13 +29,13 @@ fn share_counts(manifest: &local::share::Manifest) -> Value {
 }
 
 pub(super) async fn share_project(
-    State(state): State<AppState>,
+    State(state): State<Server>,
     caller: caller::Caller,
     Path(id): Path<String>,
     Json(mut req): Json<ShareProjectReq>,
 ) -> std::result::Result<axum::response::Response, ApiError> {
     let project = ::runs::resolve::resolve_project(&Store::open()?, &id)?;
-    let admission = state.admit_project(&project.id)?;
+    let admission = state.lifecycle.admit_project(&project.id)?;
     if req.save {
         let out = req
             .out
@@ -124,7 +124,7 @@ async fn openresearch_credentials(
 }
 
 pub(super) async fn publish_project_link(
-    State(state): State<AppState>,
+    State(state): State<Server>,
     Path(id): Path<String>,
     Query(query): Query<BackgroundQuery>,
     Json(req): Json<ShareProjectReq>,
@@ -132,9 +132,9 @@ pub(super) async fn publish_project_link(
     let creds = openresearch_credentials().await?;
     let project = ::runs::resolve::resolve_project(&Store::open()?, &id)?;
     let id = project.id.clone();
-    let admission = state.admit_project(&id)?;
+    let admission = state.lifecycle.admit_project(&id)?;
     run_operation(
-        &state.operations,
+        &state.lifecycle.operations,
         query.background,
         "preparing",
         move |progress| async move {
@@ -387,7 +387,14 @@ impl command::Command for GetOperation {
         ProjectIdPath { id }: ProjectIdPath,
         (): (),
     ) -> std::result::Result<Operation, ApiError> {
-        let operation = cx.state.operations.lock().unwrap().get(&id).cloned();
+        let operation = cx
+            .state
+            .lifecycle
+            .operations
+            .lock()
+            .unwrap()
+            .get(&id)
+            .cloned();
         operation.ok_or_else(|| {
             ApiError(
                 StatusCode::NOT_FOUND,
@@ -398,13 +405,13 @@ impl command::Command for GetOperation {
 }
 
 pub(super) async fn import_shared_project(
-    State(state): State<AppState>,
+    State(state): State<Server>,
     Query(query): Query<ImportSharedProjectQuery>,
     Query(BackgroundQuery { background }): Query<BackgroundQuery>,
     body: axum::body::Body,
 ) -> std::result::Result<Response, ApiError> {
     use futures::StreamExt;
-    let admission = state.admit_project("__project_create__")?;
+    let admission = state.lifecycle.admit_project("__project_create__")?;
     let (file, slug, staged) = match (query.file, query.shared) {
         (Some(file), _) => (
             system::paths::expand_path(&file).map_err(bad_request)?,
@@ -451,7 +458,8 @@ pub(super) async fn import_shared_project(
             (path, None, Some(upload))
         }
     };
-    let creation_lock = state.project_creation_lock.clone();
+    let creation_lock = state.lifecycle.project_creation_lock.clone();
+    let leases = state.lifecycle.leases.clone();
     let target = query.path;
     let phase = if slug.is_some() {
         "downloading"
@@ -459,7 +467,7 @@ pub(super) async fn import_shared_project(
         "unpacking"
     };
     run_operation(
-        &state.operations,
+        &state.lifecycle.operations,
         background,
         phase,
         move |progress| async move {
@@ -483,8 +491,13 @@ pub(super) async fn import_shared_project(
                     }
                     local::share::ImportProgress::Opening => progress.phase("opening"),
                 };
-                let imported =
-                    local::share::import(&Store::open()?, &file, &target, &mut on_progress)?;
+                let imported = local::share::import(
+                    &Store::open()?,
+                    &leases,
+                    &file,
+                    &target,
+                    &mut on_progress,
+                )?;
                 Ok(json!({
                     "project": project_json(&imported.project),
                     "missingBranches": imported.missing_branches,

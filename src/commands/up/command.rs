@@ -9,20 +9,21 @@ use schemars::{Schema, SchemaGenerator};
 use serde::de::value::{Error as ValueError, UnitDeserializer};
 use serde::{Deserialize, Serialize};
 
-use super::AppState;
+use std::sync::Arc;
+
+use super::Server;
 pub(crate) use api::{error_response, Agent, Command, ErrorBody, ErrorDetail, SwarmToolAccess};
-use chats::db::ChatsDb;
 use remote::db::HostsDb;
 use store::StoredChatSession;
 
 pub(crate) struct Cx {
-    pub(super) state: AppState,
+    pub(super) state: Server,
     headers: HeaderMap,
     agent: Option<StoredChatSession>,
 }
 
 impl Cx {
-    pub(super) fn for_agent(state: AppState, agent: StoredChatSession) -> Self {
+    pub(super) fn for_agent(state: Server, agent: StoredChatSession) -> Self {
         Self {
             state,
             headers: HeaderMap::new(),
@@ -37,11 +38,11 @@ impl Cx {
 
 impl From<Cx> for chats::commands::Cx {
     fn from(cx: Cx) -> Self {
-        Self::new(
-            cx.state.chat.clone(),
-            std::sync::Arc::new(cx.state),
-            cx.agent,
-        )
+        let state = cx.state;
+        let wiring = Arc::new(chats_wiring(state.clone()));
+        let chat = state.chat.clone();
+        let catalog = state.harnesses.clone();
+        Self::new(chat, Arc::new(state), catalog, wiring, cx.agent)
     }
 }
 
@@ -51,316 +52,181 @@ impl From<Cx> for account::commands::Cx {
     }
 }
 
-#[async_trait::async_trait]
-impl chats::commands::App for AppState {
-    async fn catalog(&self) -> serde_json::Value {
-        super::harnesses_payload(self, &super::HarnessQuery::default()).await
-    }
-
-    fn reject_if_moving(&self) -> Result<(), super::ApiError> {
-        super::reject_if_moving(self)
-    }
-
-    fn reject_if_stopping(&self) -> Result<(), super::ApiError> {
-        super::reject_if_stopping(self)
-    }
-
-    fn admit_project(&self, project_id: &str) -> Result<Box<dyn Send>, super::ApiError> {
-        Ok(Box::new(AppState::admit_project(self, project_id)?))
-    }
-
-    async fn scratch_lock(&self) -> tokio::sync::OwnedMutexGuard<()> {
-        self.project_creation_lock.clone().lock_owned().await
-    }
-
-    async fn delete_unused_scratch(&self, project: store::LocalProject) {
-        let query = super::DeleteProjectQuery {
-            delete_artifacts: true,
-            only_unused_scratch: true,
-        };
-        match super::delete_project_inner(self.clone(), project.id.clone(), query).await {
-            Ok(deleted) if !deleted.ok => {}
-            Ok(deleted) => {
-                if let Some(Some(error)) = &deleted.artifacts_error {
-                    eprintln!("orx up: {error}");
-                }
-                if let Err(error) = std::fs::remove_dir_all(&project.repo_path) {
-                    eprintln!("orx up: could not remove {}: {error}", project.repo_path);
-                }
-            }
-            Err(error) => eprintln!(
-                "orx up: kept the scratch project {} after its last chat: {}",
-                project.id, error.1
-            ),
-        }
-    }
-
-    fn lit_sources(&self, names: Vec<String>) -> system::error::Result<Vec<String>> {
-        super::lit_sources(names)
-    }
-}
-
 impl From<Cx> for projects::routes::Cx {
     fn from(cx: Cx) -> Self {
+        let state = cx.state;
         Self {
-            creation: cx.state.project_creation_lock.clone(),
-            publications: cx.state.publication_locks.clone(),
-            app: std::sync::Arc::new(cx.state),
+            catalog: state.harnesses.clone(),
+            wiring: Arc::new(projects_wiring(state.chat.clone())),
+            creation: state.lifecycle.project_creation_lock.clone(),
+            publications: state.lifecycle.publication_locks.clone(),
+            host: Arc::new(state),
         }
-    }
-}
-
-#[async_trait::async_trait]
-impl projects::routes::App for AppState {
-    fn admit(&self, project_id: Option<&str>) -> Result<Box<dyn Send>, super::ApiError> {
-        match project_id {
-            Some(project_id) => Ok(Box::new(AppState::admit_project(self, project_id)?)),
-            None => {
-                super::reject_if_moving(self)?;
-                Ok(Box::new(()))
-            }
-        }
-    }
-
-    fn hold_project(&self, project_id: &str) -> Result<Box<dyn Send>, super::ApiError> {
-        Ok(Box::new(self.project_lifecycle.admit(project_id)?))
-    }
-
-    async fn busy_sessions(&self) -> Vec<String> {
-        self.chat.busy().working().await
-    }
-
-    async fn while_idle<'a>(
-        &'a self,
-        session_ids: &'a [String],
-        f: Box<dyn FnOnce() -> system::error::Result<()> + Send + 'a>,
-    ) -> system::error::Result<()> {
-        self.chat.while_idle(session_ids, f).await
-    }
-
-    fn warm_starter(
-        &self,
-        project: store::LocalProject,
-        locale: String,
-        agent: Option<agents::StarterAgent>,
-    ) {
-        chats::text::warm_starter(project, locale, agent);
-    }
-
-    fn pick_folder(&self) -> system::error::Result<Option<std::path::PathBuf>> {
-        crate::folder_picker::pick_folder()
-    }
-
-    async fn selected_chat_model(
-        &self,
-        harness: &str,
-        profile: Option<&str>,
-        model: Option<&str>,
-    ) -> system::error::Result<Option<String>> {
-        super::selected_chat_model(self, harness, profile, model).await
-    }
-
-    fn lit_sources(&self, names: Vec<String>) -> system::error::Result<Vec<String>> {
-        super::lit_sources(names)
     }
 }
 
 impl From<Cx> for agents::commands::Cx {
     fn from(cx: Cx) -> Self {
+        let state = cx.state;
         Self {
-            catalog: cx.state.harnesses.clone(),
-            sign_ins: cx.state.sign_ins.clone(),
-            app: std::sync::Arc::new(cx.state),
+            catalog: state.harnesses.clone(),
+            sign_ins: state.sign_ins.clone(),
+            wiring: Arc::new(agents_wiring(state.clone())),
+            host: Arc::new(state),
         }
-    }
-}
-
-#[async_trait::async_trait]
-impl agents::commands::App for AppState {
-    async fn catalog(&self, query: &agents::commands::HarnessQuery) -> serde_json::Value {
-        super::harnesses_payload(self, query).await
-    }
-
-    fn reject_if_moving(&self) -> Result<(), super::ApiError> {
-        super::reject_if_moving(self)
-    }
-
-    fn hidden_agents(&self) -> system::error::Result<Vec<String>> {
-        Ok(store::Store::open()?.ui_state()?.hidden_agents)
-    }
-
-    fn chat_agents_used(&self) -> system::error::Result<Vec<(String, Option<String>)>> {
-        ChatsDb(&store::Store::open()?).chat_agents_used()
-    }
-
-    async fn remove_harness_install(&self, id: String) -> Result<(), super::ApiError> {
-        super::remove_harness_install(self.clone(), id).await
-    }
-
-    fn model_feed(&self) -> system::error::Result<agents::commands::model_feed::ModelFeed> {
-        super::model_feed::FEED.read()
-    }
-
-    fn usage_changed(&self) {
-        self.events.emit(crate::ui_event::UiEvent::UsageChanged {});
-    }
-
-    fn lift_usage_limit(&self, harness: &str, profile: Option<&str>) {
-        if let Err(error) = self.chat.usage_limit(chats::LimitChange::Clear {
-            account: (harness, profile),
-            model: None,
-        }) {
-            eprintln!("orx up: could not clear {harness}'s usage limit: {error:#}");
-        }
-    }
-
-    fn record_antigravity_invocation(
-        &self,
-        payload: &serde_json::Value,
-        execution_id: Option<&str>,
-    ) -> system::error::Result<()> {
-        crate::commands::mcp::record_post_invocation(&store::Store::open()?, payload, execution_id)
     }
 }
 
 impl From<Cx> for runs::commands::Cx {
     fn from(cx: Cx) -> Self {
+        let chat = cx.caller().map(|caller| caller.chat_session_id);
+        let state = cx.state;
         Self {
-            chat: cx.caller().map(|caller| caller.chat_session_id),
-            app: std::sync::Arc::new(cx.state),
+            runs: state.runs.runs.clone(),
+            wiring: Arc::new(runs_wiring(state.chat.clone(), state.runs.clone())),
+            host: Arc::new(state),
+            chat,
         }
-    }
-}
-
-#[async_trait::async_trait]
-impl runs::commands::App for AppState {
-    fn runs(&self) -> system::error::Result<std::sync::Arc<runs::Runs>> {
-        Ok(self.runs.runs.clone())
-    }
-
-    fn admit_project(&self, project_id: &str) -> Result<Box<dyn Send>, super::ApiError> {
-        Ok(Box::new(AppState::admit_project(self, project_id)?))
-    }
-
-    fn reject_if_moving(&self) -> Result<(), super::ApiError> {
-        super::reject_if_moving(self)
-    }
-
-    async fn emit_session(&self, session: Option<StoredChatSession>) {
-        self.chat.emit_session(session).await;
-    }
-
-    async fn launch(
-        &self,
-        experiment: &store::LocalExperiment,
-        args: runs::submit::ExpRunArgs,
-    ) -> system::error::Result<(String, String, Vec<String>)> {
-        self.runs.launch(experiment, args).await
-    }
-
-    fn demo_run_label(&self, experiment: &store::LocalExperiment) -> Option<&'static str> {
-        crate::local::demo::run_label(experiment)
-    }
-
-    fn estimate(&self, args: runs::submit::ExpRunArgs) -> system::error::Result<String> {
-        crate::commands::exp_estimate::estimate(args)
-    }
-
-    async fn resume_chats(&self, chats: &[String]) {
-        self.chat.resume(chats).await;
     }
 }
 
 impl From<Cx> for compute::commands::Cx {
     fn from(cx: Cx) -> Self {
         Self {
+            wiring: cx.state.compute.clone(),
             remote_sessions: cx.state.remote_sessions.clone(),
-            app: std::sync::Arc::new(ComputeApp {
-                headers: cx.headers,
-                runs: std::sync::OnceLock::from(std::sync::Arc::downgrade(&cx.state.runs.runs)),
-            }),
+            headers: cx.headers,
         }
     }
 }
 
-#[derive(Default)]
-pub(crate) struct ComputeApp {
-    headers: HeaderMap,
-    runs: std::sync::OnceLock<std::sync::Weak<runs::Runs>>,
+fn chats_wiring(state: Server) -> chats::commands::Wiring {
+    chats::commands::Wiring {
+        scratch: state.lifecycle.project_creation_lock.clone(),
+        delete_unused_scratch: Box::new(move |project| {
+            let state = state.clone();
+            Box::pin(async move {
+                let query = super::DeleteProjectQuery {
+                    delete_artifacts: true,
+                    only_unused_scratch: true,
+                };
+                match super::delete_project_inner(state, project.id.clone(), query).await {
+                    Ok(deleted) if !deleted.ok => {}
+                    Ok(deleted) => {
+                        if let Some(Some(error)) = &deleted.artifacts_error {
+                            eprintln!("orx up: {error}");
+                        }
+                        if let Err(error) = std::fs::remove_dir_all(&project.repo_path) {
+                            eprintln!("orx up: could not remove {}: {error}", project.repo_path);
+                        }
+                    }
+                    Err(error) => eprintln!(
+                        "orx up: kept the scratch project {} after its last chat: {}",
+                        project.id, error.1
+                    ),
+                }
+            })
+        }),
+        lit_sources: super::lit_sources,
+    }
 }
 
-impl ComputeApp {
-    pub(crate) fn bind(&self, runs: &std::sync::Arc<runs::Runs>) {
-        if self.runs.set(std::sync::Arc::downgrade(runs)).is_err() {
-            eprintln!("orx up: the run engine was already bound to its compute settings");
-        }
+fn projects_wiring(chat: Arc<chats::Chats>) -> projects::routes::Wiring {
+    let busy = chat.clone();
+    projects::routes::Wiring {
+        busy_sessions: Box::new(move || {
+            let chat = busy.clone();
+            Box::pin(async move { chat.busy().working().await })
+        }),
+        while_idle: Box::new(move |session_ids, f| {
+            let chat = chat.clone();
+            Box::pin(async move { chat.while_idle(session_ids, f).await })
+        }),
+        warm_starter: Box::new(chats::text::warm_starter),
+        pick_folder: crate::folder_picker::pick_folder,
+        lit_sources: super::lit_sources,
     }
+}
 
-    fn runs(&self) -> system::error::Result<std::sync::Arc<runs::Runs>> {
-        self.runs
-            .get()
+fn agents_wiring(state: Server) -> agents::commands::Wiring {
+    let chat = state.chat.clone();
+    agents::commands::Wiring {
+        remove_install: Box::new(move |id| {
+            Box::pin(super::remove_harness_install(state.clone(), id))
+        }),
+        lift_usage_limit: Box::new(move |harness, profile| {
+            if let Err(error) = chat.usage_limit(chats::LimitChange::Clear {
+                account: (harness, profile),
+                model: None,
+            }) {
+                eprintln!("orx up: could not clear {harness}'s usage limit: {error:#}");
+            }
+        }),
+        record_antigravity_invocation: |payload, execution_id| {
+            crate::commands::mcp::record_post_invocation(
+                &store::Store::open()?,
+                payload,
+                execution_id,
+            )
+        },
+        chat_agents_used: || chats::db::ChatsDb(&store::Store::open()?).chat_agents_used(),
+    }
+}
+
+fn runs_wiring(chat: Arc<chats::Chats>, api: Arc<super::api_v2::Api>) -> runs::commands::Wiring {
+    let emitting = chat.clone();
+    runs::commands::Wiring {
+        launch: Box::new(move |experiment, args| {
+            let api = api.clone();
+            Box::pin(async move { api.launch(&experiment, args).await })
+        }),
+        emit_session: Box::new(move |session| {
+            let chat = emitting.clone();
+            Box::pin(async move {
+                chat.emit_session(session).await;
+            })
+        }),
+        resume_chats: Box::new(move |chats| {
+            let chat = chat.clone();
+            Box::pin(async move { chat.resume(&chats).await })
+        }),
+        demo_run_label: crate::local::demo::run_label,
+        estimate: crate::commands::exp_estimate::estimate,
+    }
+}
+
+pub(super) fn compute_wiring(
+    runs: Arc<std::sync::OnceLock<std::sync::Weak<runs::Runs>>>,
+) -> compute::commands::Wiring {
+    let bound = move || {
+        runs.get()
             .and_then(std::sync::Weak::upgrade)
             .ok_or_else(|| system::error::anyhow!("Run engine is not initialized"))
-    }
-
-    fn caller(&self) -> Result<super::caller::Caller, super::ApiError> {
-        super::caller::Caller::from_headers(&self.headers)
-    }
-}
-
-#[async_trait::async_trait]
-impl compute::commands::App for ComputeApp {
-    fn check_caller(&self) -> Result<(), super::ApiError> {
-        self.caller().map(drop)
-    }
-
-    fn host_target(
-        &self,
-        host: &str,
-        slurm: bool,
-    ) -> system::error::Result<remote::ssh::SshTarget> {
-        self.runs()?.host_target(host, slurm)
-    }
-
-    fn host_states(
-        &self,
-        host: &str,
-    ) -> system::error::Result<Vec<(String, remote::transport::HostState)>> {
-        Ok(self.runs()?.host_states(host))
-    }
-
-    fn ssh_host_tests(&self) -> system::error::Result<Vec<store::SshHostTest>> {
-        HostsDb(&store::Store::open()?).host_tests()
-    }
-
-    async fn record_ssh_host_test(&self, test: &store::SshHostTest) {
-        super::compute_settings::record_ssh_host_test(test).await
-    }
-
-    fn project_compute(
-        &self,
-        project_id: Option<&str>,
-    ) -> Result<Option<compute::commands::ProjectCompute>, super::ApiError> {
-        super::compute_settings::requested_project_compute(&self.caller()?, project_id)
-    }
-
-    fn set_project_compute(
-        &self,
-        project_id: Option<&str>,
-        target: Option<store::ComputeDefault>,
-    ) -> Result<Option<compute::commands::ProjectCompute>, super::ApiError> {
-        super::compute_settings::set_project_compute(&self.caller()?, project_id, target)
-    }
-
-    async fn openresearch_settings(&self) -> Result<serde_json::Value, super::ApiError> {
-        super::openresearch_settings::openresearch_settings_value().await
-    }
-
-    fn live_runs(
-        &self,
-        backend: &str,
-    ) -> system::error::Result<Vec<compute::commands::gpus::LiveRun>> {
-        super::compute_settings::live_runs(backend)
+    };
+    let states = bound.clone();
+    compute::commands::Wiring {
+        check_caller: |headers| super::caller::Caller::from_headers(headers).map(drop),
+        project_compute: |headers, project_id| {
+            super::compute_settings::requested_project_compute(
+                &super::caller::Caller::from_headers(headers)?,
+                project_id,
+            )
+        },
+        set_project_compute: |headers, project_id, target| {
+            super::compute_settings::set_project_compute(
+                &super::caller::Caller::from_headers(headers)?,
+                project_id,
+                target,
+            )
+        },
+        host_target: Box::new(move |host, slurm| bound()?.host_target(host, slurm)),
+        host_states: Box::new(move |host| Ok(states()?.host_states(host))),
+        ssh_host_tests: || HostsDb(&store::Store::open()?).host_tests(),
+        record_ssh_host_test: |test| Box::pin(super::compute_settings::record_ssh_host_test(test)),
+        openresearch_settings: || {
+            Box::pin(super::openresearch_settings::openresearch_settings_value())
+        },
+        live_runs: super::compute_settings::live_runs,
     }
 }
 
@@ -394,7 +260,7 @@ impl Descriptor {
     }
 }
 
-fn route<C: Command>(router: Router<AppState>) -> Router<AppState>
+fn route<C: Command>(router: Router<Server>) -> Router<Server>
 where
     C::Cx: From<Cx>,
 {
@@ -405,7 +271,7 @@ where
         C::PATH,
         on(
             filter,
-            |State(state): State<AppState>, Path(path): Path<C::Path>, request: Request| {
+            |State(state): State<Server>, Path(path): Path<C::Path>, request: Request| {
                 let headers = request.headers().clone();
                 let cx = Cx {
                     state,
@@ -551,7 +417,7 @@ where
 
 macro_rules! commands {
     ($($command:ty),* $(,)? ; tools: $($tool:ty),* $(,)?) => {
-        pub(super) fn mount(router: Router<AppState>) -> Router<AppState> {
+        pub(super) fn mount(router: Router<Server>) -> Router<Server> {
             $(let router = route::<$command>(router);)*
             router
         }

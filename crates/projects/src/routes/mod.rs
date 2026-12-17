@@ -9,11 +9,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use api::{
-    bad_request, blocking_api, not_found, Agent, ApiError, Command, Empty, ErrorBody, ErrorDetail,
-    FileChangedCode, Method, ProjectIdPath, StatusCode,
+    bad_request, blocking_api, not_found, Admit, Agent, ApiError, Command, Empty, ErrorBody,
+    ErrorDetail, FileChangedCode, Host, Method, ProjectIdPath, StatusCode,
 };
-use async_trait::async_trait;
 use base64::Engine as _;
+use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
@@ -26,30 +26,21 @@ use crate::paper::overleaf::LinkedProject;
 use files::{api_rel_path, touches_git_dir, validated_project_file_path};
 use git::push_project_for_sync;
 
-#[async_trait]
-pub trait App: Send + Sync {
-    fn admit(&self, project_id: Option<&str>) -> std::result::Result<Box<dyn Send>, ApiError>;
-    fn hold_project(&self, project_id: &str) -> std::result::Result<Box<dyn Send>, ApiError>;
-    async fn busy_sessions(&self) -> Vec<String>;
-    async fn while_idle<'a>(
-        &'a self,
-        session_ids: &'a [String],
-        f: Box<dyn FnOnce() -> Result<()> + Send + 'a>,
-    ) -> Result<()>;
-    fn warm_starter(
-        &self,
-        project: LocalProject,
-        locale: String,
-        agent: Option<agents::StarterAgent>,
-    );
-    fn pick_folder(&self) -> Result<Option<PathBuf>>;
-    async fn selected_chat_model(
-        &self,
-        harness: &str,
-        profile: Option<&str>,
-        model: Option<&str>,
-    ) -> Result<Option<String>>;
-    fn lit_sources(&self, names: Vec<String>) -> Result<Vec<String>>;
+pub type WhileIdle = Box<
+    dyn for<'a> Fn(
+            &'a [String],
+            Box<dyn FnOnce() -> Result<()> + Send + 'a>,
+        ) -> BoxFuture<'a, Result<()>>
+        + Send
+        + Sync,
+>;
+
+pub struct Wiring {
+    pub busy_sessions: Box<dyn Fn() -> BoxFuture<'static, Vec<String>> + Send + Sync>,
+    pub while_idle: WhileIdle,
+    pub warm_starter: Box<dyn Fn(LocalProject, String, Option<agents::StarterAgent>) + Send + Sync>,
+    pub pick_folder: fn() -> Result<Option<PathBuf>>,
+    pub lit_sources: fn(Vec<String>) -> Result<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
@@ -104,7 +95,9 @@ pub type Locks = Arc<tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<(
 
 #[derive(Clone)]
 pub struct Cx {
-    pub app: Arc<dyn App>,
+    pub host: Arc<dyn Host>,
+    pub catalog: Arc<agents::catalog::Catalog>,
+    pub wiring: Arc<Wiring>,
     pub creation: Arc<tokio::sync::Mutex<()>>,
     pub publications: Locks,
 }
@@ -185,7 +178,7 @@ impl Command for ListProjectActivity {
     type Cx = Cx;
 
     async fn handle(cx: Cx, (): (), (): ()) -> std::result::Result<ProjectActivityList, ApiError> {
-        let busy: HashSet<String> = cx.app.busy_sessions().await.into_iter().collect();
+        let busy: HashSet<String> = (cx.wiring.busy_sessions)().await.into_iter().collect();
         tokio::task::spawn_blocking(move || -> Result<ProjectActivityList> {
             let store = Store::open()?;
             let mut active_agents = HashMap::<String, usize>::new();
@@ -352,7 +345,7 @@ impl Command for PickProjectFolder {
     type Cx = Cx;
 
     async fn handle(cx: Cx, (): (), (): ()) -> std::result::Result<PickedFolder, ApiError> {
-        let path = tokio::task::spawn_blocking(move || cx.app.pick_folder())
+        let path = tokio::task::spawn_blocking(cx.wiring.pick_folder)
             .await
             .map_err(|error| ApiError::from(anyhow!("folder picker task failed: {error}")))?
             .map_err(bad_request)?;
@@ -407,7 +400,7 @@ impl Command for CreateProject {
         req: CreateProjectReq,
     ) -> std::result::Result<CreatedProject, ApiError> {
         let state = cx;
-        let create_admission = state.app.admit(Some("__project_create__"))?;
+        let create_admission = state.host.admit(Admit::Project("__project_create__"))?;
         let name = req.name.trim().to_string();
         if name.is_empty() {
             return Err(bad_request("name is required"));
@@ -466,13 +459,11 @@ impl Command for CreateProject {
         .await
         .map_err(|e| anyhow!("project task failed: {e}"))?;
         let (project, create_admission) = result.map_err(bad_request)?;
-        state
-            .app
-            .warm_starter(project.clone(), locale, req.starter_agent);
-        let _project_admission = state.app.hold_project(&project.id)?;
+        (state.wiring.warm_starter)(project.clone(), locale, req.starter_agent);
+        let _project_admission = state.host.admit(Admit::Hold(&project.id))?;
         drop(create_admission);
         let (project, github_publication_error) = if github_sync_enabled {
-            match push_project_for_sync(project.clone(), state.app.as_ref(), None).await {
+            match push_project_for_sync(project.clone(), &state.wiring, None).await {
                 Ok((project, _)) => (project, None),
                 Err(error) => {
                     let project = Store::open()?
@@ -539,7 +530,7 @@ impl Command for CreateScratchProject {
 
     async fn handle(cx: Cx, (): (), (): ()) -> std::result::Result<ProjectOutput, ApiError> {
         let state = cx;
-        let _admission = state.app.admit(Some("__project_create__"))?;
+        let _admission = state.host.admit(Admit::Project("__project_create__"))?;
         let creation_guard = state.creation.clone().lock_owned().await;
         let project = tokio::task::spawn_blocking(move || {
             let _creation_guard = creation_guard;
@@ -652,7 +643,7 @@ impl Command for UpdateProject {
     ) -> std::result::Result<ProjectOutput, ApiError> {
         let store = Store::open()?;
         let id = crate::get(&store, &id)?.id;
-        let _admission = cx.app.admit(Some(&id))?;
+        let _admission = cx.host.admit(Admit::Project(&id))?;
         if req.name.is_none() && req.run_command.is_none() && req.icon.is_none() {
             return Err(bad_request(
                 "nothing to update: pass name, runCommand or icon",

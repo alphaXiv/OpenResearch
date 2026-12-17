@@ -147,7 +147,7 @@ impl Command for InitializeProjectGit {
         (): (),
     ) -> std::result::Result<ProjectGit, ApiError> {
         let state = cx;
-        let _admission = state.app.admit(Some(&id))?;
+        let _admission = state.host.admit(Admit::Project(&id))?;
         let _lock = state.publication_lock(&id).await;
         let _creation_guard = state.creation.clone().lock_owned().await;
         let github_status = crate::github::status().await;
@@ -197,7 +197,7 @@ pub fn github_push_was_rejected(error: &str) -> bool {
 
 pub async fn create_independent_project_repository(
     mut project: store::LocalProject,
-    app: &dyn App,
+    wiring: &Wiring,
     organization: Option<&str>,
 ) -> Result<store::LocalProject> {
     let store = Store::open()?;
@@ -208,7 +208,7 @@ pub async fn create_independent_project_repository(
             legacy.push(session.id);
         }
     }
-    app.while_idle(
+    (wiring.while_idle)(
         &legacy,
         Box::new(|| crate::git::migrate_legacy_project_worktrees(&project, &legacy)),
     )
@@ -237,7 +237,7 @@ pub async fn create_independent_project_repository(
 
 pub async fn push_project_for_sync(
     mut project: store::LocalProject,
-    app: &dyn App,
+    wiring: &Wiring,
     organization: Option<&str>,
 ) -> Result<(store::LocalProject, crate::github::Status)> {
     let github_status = crate::github::status().await;
@@ -256,11 +256,11 @@ pub async fn push_project_for_sync(
             .await?
             .is_some_and(|meta| meta.can_push && !meta.archived);
         if !can_push {
-            project = create_independent_project_repository(project, app, organization).await?;
+            project = create_independent_project_repository(project, wiring, organization).await?;
             using_existing_repository = false;
         }
     } else {
-        project = create_independent_project_repository(project, app, organization).await?;
+        project = create_independent_project_repository(project, wiring, organization).await?;
         using_existing_repository = false;
     }
 
@@ -276,7 +276,7 @@ pub async fn push_project_for_sync(
         if !using_existing_repository || !github_push_was_rejected(&error.to_string()) {
             return Err(error);
         }
-        project = create_independent_project_repository(project, app, organization).await?;
+        project = create_independent_project_repository(project, wiring, organization).await?;
         push_once(&project)
             .await
             .map_err(|error| anyhow!("Git push task failed: {error}"))??;
@@ -319,7 +319,7 @@ impl Command for EnableProjectGithub {
         req: EnableProjectGithubReq,
     ) -> std::result::Result<ProjectWithGit, ApiError> {
         let state = cx;
-        let _admission = state.app.admit(Some(&id))?;
+        let _admission = state.host.admit(Admit::Project(&id))?;
         let _lock = state.publication_lock(&id).await;
         let store = Store::open()?;
         let project = crate::get(&store, &id)?;
@@ -328,10 +328,9 @@ impl Command for EnableProjectGithub {
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty());
-        let (project, github_status) =
-            push_project_for_sync(project, state.app.as_ref(), organization)
-                .await
-                .map_err(bad_request)?;
+        let (project, github_status) = push_project_for_sync(project, &state.wiring, organization)
+            .await
+            .map_err(bad_request)?;
         let git = project_git(&project, github_status);
         Ok(ProjectWithGit {
             project: ProjectView::of(project),
@@ -356,7 +355,7 @@ impl Command for DisableProjectGithub {
         (): (),
     ) -> std::result::Result<ProjectWithGit, ApiError> {
         let state = cx;
-        let _admission = state.app.admit(Some(&id))?;
+        let _admission = state.host.admit(Admit::Project(&id))?;
         let _lock = state.publication_lock(&id).await;
         let store = Store::open()?;
         let mut project = crate::get(&store, &id)?;
@@ -387,7 +386,7 @@ impl Command for PushProjectGithub {
         (): (),
     ) -> std::result::Result<ProjectWithGit, ApiError> {
         let state = cx;
-        let _admission = state.app.admit(Some(&id))?;
+        let _admission = state.host.admit(Admit::Project(&id))?;
         let _lock = state.publication_lock(&id).await;
         let project = crate::get(&Store::open()?, &id)?;
         let project_for_push = project.clone();

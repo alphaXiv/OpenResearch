@@ -9,10 +9,10 @@ pub mod usage;
 use std::sync::Arc;
 
 use api::{
-    not_found, Agent, ApiError, Command, Empty, ErrorBody, ErrorDetail, Method, ProjectIdPath,
-    StatusCode, UnlistedCode,
+    not_found, Agent, ApiError, Command, Empty, ErrorBody, ErrorDetail, Host, Method,
+    ProjectIdPath, StatusCode, UnlistedCode,
 };
-use async_trait::async_trait;
+use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use system::error::{anyhow, Result};
@@ -20,28 +20,24 @@ use system::error::{anyhow, Result};
 use crate::catalog::Catalog;
 use crate::opencode::signin::SignIns;
 
-#[async_trait]
-pub trait App: Send + Sync {
-    async fn catalog(&self, query: &HarnessQuery) -> Value;
-    fn reject_if_moving(&self) -> std::result::Result<(), ApiError>;
-    fn hidden_agents(&self) -> Result<Vec<String>>;
-    fn chat_agents_used(&self) -> Result<Vec<(String, Option<String>)>>;
-    async fn remove_harness_install(&self, id: String) -> std::result::Result<(), ApiError>;
-    fn model_feed(&self) -> Result<model_feed::ModelFeed>;
-    fn usage_changed(&self);
-    fn lift_usage_limit(&self, harness: &str, profile: Option<&str>);
-    fn record_antigravity_invocation(
-        &self,
-        payload: &Value,
-        execution_id: Option<&str>,
-    ) -> Result<()>;
+type RemoveInstall =
+    dyn Fn(String) -> BoxFuture<'static, std::result::Result<(), ApiError>> + Send + Sync;
+type AgentsUsed = Vec<(String, Option<String>)>;
+type LiftUsageLimit = dyn Fn(&str, Option<&str>) + Send + Sync;
+
+pub struct Wiring {
+    pub remove_install: Box<RemoveInstall>,
+    pub lift_usage_limit: Box<LiftUsageLimit>,
+    pub record_antigravity_invocation: fn(&Value, Option<&str>) -> Result<()>,
+    pub chat_agents_used: fn() -> Result<AgentsUsed>,
 }
 
 #[derive(Clone)]
 pub struct Cx {
     pub catalog: Arc<Catalog>,
     pub sign_ins: Arc<SignIns>,
-    pub app: Arc<dyn App>,
+    pub host: Arc<dyn Host>,
+    pub wiring: Arc<Wiring>,
 }
 
 pub enum OpenCodeError {
@@ -261,9 +257,9 @@ impl Command for ListHarnesses {
     type Cx = Cx;
 
     async fn handle(cx: Cx, (): (), q: HarnessQuery) -> std::result::Result<HarnessList, ApiError> {
-        let mut payload = cx.app.catalog(&q).await;
-        let hidden = cx.app.hidden_agents()?;
-        let used = cx.app.chat_agents_used()?;
+        let mut payload = cx.catalog.payload(&q).await;
+        let hidden = store::Store::open()?.ui_state()?.hidden_agents;
+        let used = (cx.wiring.chat_agents_used)()?;
         for entry in payload["harnesses"].as_array_mut().into_iter().flatten() {
             entry["off"] = json!(crate::models::routes::turned_off(entry, &hidden));
             let profile = entry["profile"]["id"].as_str();
@@ -326,7 +322,7 @@ impl Command for RemoveHarnessInstall {
         ProjectIdPath { id }: ProjectIdPath,
         (): (),
     ) -> std::result::Result<(), ApiError> {
-        cx.app.remove_harness_install(id).await
+        (cx.wiring.remove_install)(id).await
     }
 }
 

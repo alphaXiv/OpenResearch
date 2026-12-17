@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn spawn_agent_updates(state: AppState) {
+pub(super) fn spawn_agent_updates(state: Server) {
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(60)).await;
         loop {
@@ -10,9 +10,9 @@ pub(super) fn spawn_agent_updates(state: AppState) {
     });
 }
 
-pub(super) fn spawn_agent_preflight(state: AppState) {
+pub(super) fn spawn_agent_preflight(state: Server) {
     tokio::spawn(async move {
-        let payload = harnesses_payload(&state, &HarnessQuery::default()).await;
+        let payload = state.harnesses.payload(&HarnessQuery::default()).await;
         let line: Vec<String> = payload["harnesses"]
             .as_array()
             .into_iter()
@@ -45,7 +45,7 @@ pub(super) fn spawn_agent_preflight(state: AppState) {
                 break;
             }
             tokio::time::sleep(Duration::from_secs(1)).await;
-            settled = harnesses_payload(&state, &HarnessQuery::default()).await;
+            settled = state.harnesses.payload(&HarnessQuery::default()).await;
         }
         let any_ready = settled["harnesses"]
             .as_array()
@@ -57,12 +57,12 @@ pub(super) fn spawn_agent_preflight(state: AppState) {
 }
 
 pub(super) async fn remove_harness_install(
-    state: AppState,
+    state: Server,
     id: String,
 ) -> std::result::Result<(), ApiError> {
     agents::managed::removable_key(&id).map_err(bad_request)?;
-    let _data = state.data_dir_gate.lock().await;
-    reject_if_moving(&state)?;
+    let _data = state.lifecycle.data_dir_gate.lock().await;
+    state.lifecycle.reject_if_moving()?;
     let _setup = agents::managed::lock_installations()
         .map_err(|e| ApiError(StatusCode::CONFLICT, e.to_string()))?;
     if !state
@@ -81,10 +81,4 @@ pub(super) async fn remove_harness_install(
         ));
     }
     Ok(())
-}
-
-pub(super) async fn harnesses_payload(state: &AppState, q: &HarnessQuery) -> Value {
-    let mut payload = state.harnesses.detected(q).await;
-    model_feed::annotate_models(&mut payload);
-    payload
 }

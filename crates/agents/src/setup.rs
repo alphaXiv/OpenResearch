@@ -11,6 +11,14 @@ use crate::managed;
 use system::error::{anyhow, Result};
 
 pub use crate::opencode::signin::SignIns;
+pub use flow::{
+    run, Action, InstallStep, Ran, Setup, SetupLog, SetupRequest, SetupTerminal, TerminalScreen,
+    Trigger, MANAGED_INSTALL, MANAGED_LOOKUP,
+};
+pub use sign_in::{SignInPage, SignInUpdate};
+
+mod flow;
+mod sign_in;
 
 const SETTINGS_COMMANDS: &[(&str, &[&str])] = &[
     ("gh auth login", &["gh", "auth", "login"]),

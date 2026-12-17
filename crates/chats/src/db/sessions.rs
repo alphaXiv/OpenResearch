@@ -9,6 +9,7 @@ use store::StoredChatSession;
 use store::TOP_LEVEL_CHATS;
 use store::{schema, StoredAgentSelection, LEGACY_STORE_FILE};
 use system::error::{anyhow, Context, Result};
+use system::lease::Leases;
 use system::now_ms;
 use turns::db::StoredChatMessage;
 
@@ -300,7 +301,7 @@ impl ChatsDb<'_> {
         Ok((deleting, retained))
     }
 
-    pub fn delete_chat_session(self, id: &str) -> Result<()> {
+    pub fn delete_chat_session(self, leases: &Leases, id: &str) -> Result<()> {
         use schema::chat_sessions;
         let tx = self.begin_immediate()?;
         let has_children = diesel::select(diesel::dsl::exists(
@@ -315,8 +316,10 @@ impl ChatsDb<'_> {
             .unwrap_or_default();
         diesel::delete(chat_sessions::table.find(id)).execute(&mut *self.conn())?;
         tx.commit()?;
-        system::lease::Leases(self.data_dir()).drop_chat_turn_leases(&[id.to_owned()])?;
-        self.remove_unreferenced_chat_attachments(attachments);
+        leases
+            .at(self.data_dir())
+            .drop_chat_turn_leases(&[id.to_owned()])?;
+        self.remove_unreferenced_chat_attachments(leases, attachments);
         Ok(())
     }
 
@@ -353,12 +356,15 @@ impl ChatsDb<'_> {
             .collect())
     }
 
-    pub fn remove_unreferenced_chat_attachments(self, names: std::collections::HashSet<String>) {
+    pub fn remove_unreferenced_chat_attachments(
+        self,
+        leases: &Leases,
+        names: std::collections::HashSet<String>,
+    ) {
         if names.is_empty() {
             return;
         }
-        let Ok(Some(_move_hold)) = system::lease::Leases(self.data_dir()).hold_off_data_dir_move()
-        else {
+        let Ok(Some(_move_hold)) = leases.at(self.data_dir()).hold_off_data_dir_move() else {
             return;
         };
         let Ok(referenced) = self.chat_attachment_names_where("1", None) else {
@@ -374,9 +380,8 @@ impl ChatsDb<'_> {
         }
     }
 
-    pub fn cleanup_orphaned_chat_attachments(self) -> Result<bool> {
-        let Some(_move_hold) = system::lease::Leases(self.data_dir()).hold_off_data_dir_move()?
-        else {
+    pub fn cleanup_orphaned_chat_attachments(self, leases: &Leases) -> Result<bool> {
+        let Some(_move_hold) = leases.at(self.data_dir()).hold_off_data_dir_move()? else {
             return Ok(false);
         };
         let dir = self.data_dir().join(CHAT_ATTACHMENTS_DIR);
@@ -428,9 +433,8 @@ impl ChatsDb<'_> {
         Ok(false)
     }
 
-    pub fn cleanup_orphaned_native_sessions(self) -> Result<bool> {
-        let Some(_move_hold) = system::lease::Leases(self.data_dir()).hold_off_data_dir_move()?
-        else {
+    pub fn cleanup_orphaned_native_sessions(self, leases: &Leases) -> Result<bool> {
+        let Some(_move_hold) = leases.at(self.data_dir()).hold_off_data_dir_move()? else {
             return Ok(false);
         };
         agents::sweep_isolated_sessions(
