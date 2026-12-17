@@ -53,6 +53,11 @@ const proxy = args.includes('-L')
       server.listen(Number(localPort), '127.0.0.1', () => resolve(server))
     })
   : null
+if (proxy) {
+  const temp = path.join(home, `tunnel.pid.${process.pid}`)
+  writeFileSync(temp, String(process.pid))
+  renameSync(temp, path.join(home, 'tunnel.pid'))
+}
 
 const child = spawn('/bin/sh', ['-c', command ?? 'true'], { cwd: home, env, stdio: ['pipe', 'inherit', 'inherit'] })
 process.stdin.pipe(child.stdin)

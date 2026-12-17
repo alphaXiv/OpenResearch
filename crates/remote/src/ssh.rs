@@ -309,19 +309,7 @@ pub async fn prepare_interactive_connection(
     #[cfg(unix)]
     let lock = lock_master(&path).await?;
     #[cfg(unix)]
-    if control_master(target, &path, &options, "check").await? {
-        if !master_accepts_sessions(target, &path, &options).await?
-            && !control_master(target, &path, &options, "stop").await?
-        {
-            return Err(anyhow!("Could not retire the existing SSH connection; retry Connect once the gateway responds."));
-        }
-    } else {
-        match std::fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
-    }
+    retire_unresponsive_master(target, &path, &options).await?;
     let mut args = Vec::new();
     if let Some(seconds) = persist {
         args.extend(["-o".into(), format!("ControlPersist={seconds}")]);
@@ -408,13 +396,60 @@ async fn master_accepts_sessions(
         .args(["--", &target.dest, "echo __ORX_SESSION_OK__"])
         .stdin(Stdio::null())
         .kill_on_drop(true);
-    let output = tokio::time::timeout(Duration::from_secs(10), command.output())
-        .await
-        .map_err(|_| anyhow!("Timed out probing the existing SSH connection; retry Connect once the gateway responds."))??;
+    let Ok(output) = tokio::time::timeout(Duration::from_secs(10), command.output()).await else {
+        return Ok(false);
+    };
+    let output = output?;
     Ok(output.status.success()
         && String::from_utf8_lossy(&output.stdout)
             .lines()
             .any(|line| line == "__ORX_SESSION_OK__"))
+}
+
+#[cfg(unix)]
+async fn retire_unresponsive_master(
+    target: &SshTarget,
+    path: &std::path::Path,
+    options: &[String],
+) -> Result<()> {
+    if control_master(target, path, options, "check").await? {
+        if !master_accepts_sessions(target, path, options).await?
+            && !control_master(target, path, options, "stop").await?
+        {
+            return Err(anyhow!("Could not retire the existing SSH connection; retry Connect once the gateway responds."));
+        }
+    } else {
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
+}
+
+pub async fn retire_stalled_master(target: &SshTarget) -> Result<()> {
+    #[cfg(unix)]
+    {
+        let path = resolved_control_path(target).await?;
+        retire_unresponsive_master(target, &path, &ssh_opts(target, true)).await?;
+    }
+    #[cfg(not(unix))]
+    let _ = target;
+    Ok(())
+}
+
+pub async fn cancel_forward(target: &SshTarget, forward: &str) -> Result<()> {
+    #[cfg(unix)]
+    {
+        let path = resolved_control_path(target).await?;
+        let mut options = ssh_opts(target, true);
+        options.extend(["-L".into(), forward.into()]);
+        control_master(target, &path, &options, "cancel").await?;
+    }
+    #[cfg(not(unix))]
+    let _ = (target, forward);
+    Ok(())
 }
 
 #[cfg(unix)]

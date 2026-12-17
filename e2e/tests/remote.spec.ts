@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
@@ -114,6 +115,31 @@ test('the project sidebar groups remote chats and reconnects without hiding loca
   await reconnect.click()
   await expect(host).toHaveAttribute('aria-expanded', 'true', { timeout: 30_000 })
   await expect(renamed).toBeVisible()
+})
+
+test('a remote whose tunnel stops answering reconnects on its own', async ({ page, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx()
+  await orx.onboard()
+  const project = await orx.createProject('remote')
+  const remoteHome = orx.addRemote('gpu-stall')
+  await project.open(page)
+
+  const dialog = await addRemote(page, 'gpu-stall')
+  await expect(dialog.getByRole('heading', { name: /^Set up agents on \W?gpu-stall\W?$/ })).toBeVisible({ timeout: 60_000 })
+  await dialog.getByRole('button', { name: 'Done' }).click()
+  const sessions = async () => (await (await page.request.get(`${orx.url}/api/remote/sessions`)).json()).sessions
+  const [remote] = await sessions()
+  const tunnelPid = path.join(remoteHome, 'tunnel.pid')
+  const frozen = readFileSync(tunnelPid, 'utf8')
+  process.kill(Number(frozen), 'SIGSTOP')
+  try {
+    await expect.poll(() => readFileSync(tunnelPid, 'utf8'), { message: 'a new tunnel replaces the one that stopped answering', timeout: 60_000 }).not.toBe(frozen)
+    await expect.poll(async () => (await sessions())[0].status, { timeout: 30_000 }).toBe('connected')
+    await expect(await page.request.get(`${orx.url}/_orx/workspaces/${remote.id}/api/health`), 'the workspace answers through the new tunnel').toBeOK()
+  } finally {
+    spawnSync('kill', ['-CONT', frozen])
+  }
 })
 
 test('a remote that fails to connect offers a chat on this computer to debug it', async ({ page, launchOrx }) => {
