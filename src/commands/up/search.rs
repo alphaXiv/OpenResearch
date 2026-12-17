@@ -1,5 +1,6 @@
 use super::*;
-use store::search::{SearchPage, SearchRequest};
+use chats::db::ChatsDb;
+use chats::db::{SearchPage, SearchRequest};
 
 pub(super) struct Search;
 
@@ -20,7 +21,7 @@ impl command::Command for Search {
     ) -> std::result::Result<SearchPage, ApiError> {
         let query = request.prepare().map_err(bad_request)?;
         tokio::task::spawn_blocking(move || {
-            Store::open()?
+            ChatsDb(&Store::open()?)
                 .search_chat_messages(&query)
                 .map_err(ApiError::from)
         })

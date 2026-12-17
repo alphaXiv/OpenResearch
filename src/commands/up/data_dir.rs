@@ -1,4 +1,5 @@
 use super::*;
+use system::lease::Leases;
 
 #[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -259,7 +260,7 @@ async fn move_data_dir(
             ));
         }
     };
-    let move_claimed = move_store
+    let move_claimed = Leases(move_store.data_dir())
         .claim_data_dir_move(&move_token, &state.chat.held_leases())
         .unwrap_or(false);
     if !move_claimed {
@@ -271,9 +272,7 @@ async fn move_data_dir(
     }
 
     let release_move_claim = |token: &str| {
-        if let Ok(store) = Store::open() {
-            let _ = store.release_data_dir_move(token);
-        }
+        let _ = Leases(&system::paths::data_dir()).release_data_dir_move(token);
     };
 
     let busy = state.chat.busy().await;
@@ -410,14 +409,8 @@ async fn move_data_dir(
                 error: format!("move task panicked: {e}"),
             }),
         }
-        if source_data_dir.exists() {
-            if let Ok(store) = Store::open_at(source_data_dir) {
-                let _ = store.release_data_dir_move(&move_token);
-            }
-        }
-        if let Ok(store) = Store::open() {
-            let _ = store.release_data_dir_move(&move_token);
-        }
+        let _ = Leases(&source_data_dir).release_data_dir_move(&move_token);
+        let _ = Leases(&system::paths::data_dir()).release_data_dir_move(&move_token);
         flag.store(false, Ordering::SeqCst);
         harnesses.flush_disk_cache();
         if reopen.load(Ordering::SeqCst) {
@@ -430,6 +423,6 @@ async fn move_data_dir(
 
 fn active_run_count() -> usize {
     Store::open()
-        .and_then(|s| s.count_active_runs())
+        .and_then(|s| s.count_active_runs(compute::jobs::localbox::orphaned_job_is_running))
         .unwrap_or(0)
 }

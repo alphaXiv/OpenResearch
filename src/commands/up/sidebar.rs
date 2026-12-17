@@ -1,4 +1,6 @@
 use super::*;
+use chats::db::ChatsDb;
+use runs::db::RunsDb;
 
 fn sidebar_change(event: &UiEvent) -> Option<String> {
     match event {
@@ -96,7 +98,7 @@ pub(super) async fn publish_sidebar_rows(
             let store = Store::open()?;
             let mut chats = changes.chats;
             for run_id in &changes.runs {
-                chats.extend(store.run_followers(run_id)?);
+                chats.extend(RunsDb(&store).run_followers(run_id)?);
             }
             let mut climbing: Vec<String> = chats.iter().cloned().collect();
             while let Some(id) = climbing.pop() {
@@ -112,7 +114,7 @@ pub(super) async fn publish_sidebar_rows(
                 .chain(background.keys())
                 .map(String::as_str)
                 .collect();
-            let at_work: HashSet<String> = store
+            let at_work: HashSet<String> = ChatsDb(&store)
                 .sidebar_chat_sessions_at_work(None, &live)?
                 .into_iter()
                 .map(|session| session.id)
@@ -120,7 +122,7 @@ pub(super) async fn publish_sidebar_rows(
             let cards = chats
                 .into_iter()
                 .map(|id| {
-                    let row = store
+                    let row = ChatsDb(&store)
                         .get_sidebar_chat_session(&id)?
                         .map(|session| {
                             sidebar_session_json(

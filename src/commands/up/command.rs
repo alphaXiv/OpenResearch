@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 
 use super::AppState;
 pub(crate) use api::{error_response, Agent, Command, ErrorBody, ErrorDetail, SwarmToolAccess};
+use chats::db::ChatsDb;
+use remote::db::HostsDb;
 use store::StoredChatSession;
 
 pub(crate) struct Cx {
@@ -207,7 +209,7 @@ impl agents::commands::App for AppState {
     }
 
     fn chat_agents_used(&self) -> system::error::Result<Vec<(String, Option<String>)>> {
-        store::Store::open()?.chat_agents_used()
+        ChatsDb(&store::Store::open()?).chat_agents_used()
     }
 
     async fn remove_harness_install(&self, id: String) -> Result<(), super::ApiError> {
@@ -327,7 +329,7 @@ impl compute::commands::App for ComputeApp {
     }
 
     fn ssh_host_tests(&self) -> system::error::Result<Vec<store::SshHostTest>> {
-        store::Store::open()?.host_tests()
+        HostsDb(&store::Store::open()?).host_tests()
     }
 
     async fn record_ssh_host_test(&self, test: &store::SshHostTest) {

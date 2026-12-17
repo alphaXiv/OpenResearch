@@ -7,17 +7,22 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::{broadcast, Mutex, Notify};
 
+use crate::db::ChatsDb;
+use crate::db::{
+    StoredSwarmPost, StoredSwarmQuestion, SwarmPostMeta, SwarmProvider, SwarmQuestionOption,
+    DIRECTOR_SUBSCRIBER_ID,
+};
 use crate::{ChatEvent, ChatHost};
 use agents::transcript::ORX_MESSAGE_PREFIX;
 use agents::transcript::{OrxDisplay, OrxKind, OrxSource, WirePrompt};
 use agents::{FailureCause, PermissionMode};
-use store::{
-    is_terminal_status, Store, StoredAgentSelection, StoredChatSession, StoredRun, StoredSwarm,
-    StoredSwarmMember, StoredSwarmPost, StoredSwarmQuestion, SwarmAgentConfig, SwarmConfig,
-    SwarmPostMeta, SwarmProvider, SwarmQuestionOption, DIRECTOR_SUBSCRIBER_ID,
-};
+use runs::db::is_terminal_status;
+use runs::db::RunsDb;
+use store::{Store, StoredAgentSelection, StoredChatSession, StoredRun};
 use system::error::{anyhow, bail, Result};
 use system::now_ms;
+use turns::db::TurnsDb;
+use turns::db::{StoredSwarm, StoredSwarmMember, SwarmAgentConfig, SwarmConfig};
 use turns::Stop;
 use turns::TurnOverrides;
 
@@ -434,7 +439,7 @@ pub async fn start_swarm(
         if session.project_id != project.id {
             bail!("Chat session `{existing_id}` belongs to a different project.");
         }
-        if store.get_swarm_by_session(&session.id)?.is_some() {
+        if ChatsDb(&store).get_swarm_by_session(&session.id)?.is_some() {
             bail!("This chat already hosts a swarm.");
         }
         if session
@@ -446,7 +451,7 @@ pub async fn start_swarm(
         {
             session.title = Some(title.clone());
             session.title_source = Some("user".to_string());
-            store.set_chat_session_title(&session.id, &title, "user")?;
+            ChatsDb(&store).set_chat_session_title(&session.id, &title, "user")?;
         }
         session
     } else {
@@ -475,7 +480,7 @@ pub async fn start_swarm(
             created_at: now,
             updated_at: now,
         };
-        store.create_chat_session(&parent)?;
+        ChatsDb(&store).create_chat_session(&parent)?;
         parent
     };
 
@@ -558,7 +563,7 @@ pub async fn start_swarm(
             created_at: now + idx as i64,
             updated_at: now + idx as i64,
         };
-        store.create_chat_session(&child)?;
+        ChatsDb(&store).create_chat_session(&child)?;
         member_sessions.push(child);
         members.push(StoredSwarmMember {
             id: format!("smem_{}", uuid::Uuid::new_v4()),
@@ -580,10 +585,11 @@ pub async fn start_swarm(
         });
     }
 
-    store.create_swarm(&swarm, &members)?;
-    let goal_post = store.create_swarm_post(&swarm.id, "user", None, None, &goal, None)?;
+    ChatsDb(&store).create_swarm(&swarm, &members)?;
+    let goal_post =
+        ChatsDb(&store).create_swarm_post(&swarm.id, "user", None, None, &goal, None)?;
     for member in &members {
-        store.mark_member_woken(&member.id, goal_post.id)?;
+        ChatsDb(&store).mark_member_woken(&member.id, goal_post.id)?;
     }
 
     let companion_id = companion_session.id.clone();
@@ -619,7 +625,7 @@ pub async fn start_swarm(
             for member in &members_bg {
                 let still_running = Store::open()
                     .ok()
-                    .and_then(|s| s.get_swarm(&swarm_bg.id).ok().flatten())
+                    .and_then(|s| TurnsDb(&s).get_swarm(&swarm_bg.id).ok().flatten())
                     .is_some_and(|s| s.status == "running");
                 if !still_running {
                     break;
@@ -718,9 +724,13 @@ fn resolve_companion_session(
         if let Some(source) = store.get_chat_session(source_id)? {
             if source.project_id == project_id && source.id != parent_session_id {
                 let already_attached = source.side_parent_session_id.is_some()
-                    || store.get_swarm_by_session(&source.id)?.is_some()
-                    || store.get_swarm_member_by_session(&source.id)?.is_some()
-                    || store.get_swarm_by_companion_session(&source.id)?.is_some();
+                    || ChatsDb(store).get_swarm_by_session(&source.id)?.is_some()
+                    || TurnsDb(store)
+                        .get_swarm_member_by_session(&source.id)?
+                        .is_some()
+                    || ChatsDb(store)
+                        .get_swarm_by_companion_session(&source.id)?
+                        .is_some();
                 if !already_attached {
                     if source
                         .title
@@ -729,7 +739,7 @@ fn resolve_companion_session(
                         .unwrap_or("")
                         .is_empty()
                     {
-                        store.set_chat_session_title(
+                        ChatsDb(store).set_chat_session_title(
                             &source.id,
                             &format!("Director · {title}"),
                             "user",
@@ -775,7 +785,7 @@ fn resolve_companion_session(
                         created_at: now,
                         updated_at: now,
                     };
-                    store.create_chat_session(&cloned)?;
+                    ChatsDb(store).create_chat_session(&cloned)?;
                     return Ok(cloned);
                 }
             }
@@ -811,7 +821,7 @@ fn resolve_companion_session(
         created_at: now,
         updated_at: now,
     };
-    store.create_chat_session(&companion)?;
+    ChatsDb(store).create_chat_session(&companion)?;
     Ok(companion)
 }
 
@@ -1101,11 +1111,11 @@ fn resolve_swarm_for_reader(
     caller_session_id: &str,
     args: &Value,
 ) -> Result<(StoredSwarm, ReaderRole)> {
-    if let Some(member) = store.get_swarm_member_by_session(caller_session_id)? {
+    if let Some(member) = TurnsDb(store).get_swarm_member_by_session(caller_session_id)? {
         let swarm = require_swarm(store, &member.swarm_id)?;
         return Ok((swarm, ReaderRole::Member(Box::new(member))));
     }
-    if let Some(swarm) = store.get_swarm_by_companion_session(caller_session_id)? {
+    if let Some(swarm) = ChatsDb(store).get_swarm_by_companion_session(caller_session_id)? {
         return Ok((swarm, ReaderRole::Companion));
     }
     if let Some(swarm_id) = args
@@ -1120,19 +1130,19 @@ fn resolve_swarm_for_reader(
         .get_chat_session(caller_session_id)?
         .ok_or_else(|| anyhow!("Unknown chat session `{caller_session_id}`."))?;
     if let Some(parent_id) = caller.side_parent_session_id.as_deref() {
-        if let Some(swarm) = store.get_swarm_by_session(parent_id)? {
+        if let Some(swarm) = ChatsDb(store).get_swarm_by_session(parent_id)? {
             return Ok((swarm, ReaderRole::Observer));
         }
     }
-    if let Some(swarm) = store.get_swarm_by_session(&caller.id)? {
+    if let Some(swarm) = ChatsDb(store).get_swarm_by_session(&caller.id)? {
         return Ok((swarm, ReaderRole::Observer));
     }
-    let swarms = store.list_project_swarms(&caller.project_id)?;
+    let swarms = ChatsDb(store).list_project_swarms(&caller.project_id)?;
     let swarm = swarms
         .into_iter()
         .find(|s| s.status == "running")
         .or_else(|| {
-            store
+            ChatsDb(store)
                 .list_project_swarms(&caller.project_id)
                 .ok()
                 .and_then(|list| list.into_iter().next())
@@ -1144,7 +1154,7 @@ fn resolve_swarm_for_reader(
 pub fn mcp_swarm_read(caller_session_id: &str, args: &Value) -> Result<String> {
     let store = Store::open()?;
     let (swarm, role) = resolve_swarm_for_reader(&store, caller_session_id, args)?;
-    let members = store.list_swarm_members(&swarm.id)?;
+    let members = ChatsDb(&store).list_swarm_members(&swarm.id)?;
     let by_id: HashMap<&str, &StoredSwarmMember> =
         members.iter().map(|m| (m.id.as_str(), m)).collect();
     let default_limit = match role {
@@ -1162,9 +1172,9 @@ pub fn mcp_swarm_read(caller_session_id: &str, args: &Value) -> Result<String> {
     match role {
         ReaderRole::Member(member) => {
             let after = explicit_after.unwrap_or(member.last_read_post_id);
-            let posts = store.list_swarm_posts(&swarm.id, after, limit)?;
+            let posts = ChatsDb(&store).list_swarm_posts(&swarm.id, after, limit)?;
             if let Some(last) = posts.last() {
-                store.mark_member_read(&member.id, last.id)?;
+                ChatsDb(&store).mark_member_read(&member.id, last.id)?;
             }
             if posts.is_empty() {
                 return Ok(format!("No new posts after #{after}."));
@@ -1177,9 +1187,9 @@ pub fn mcp_swarm_read(caller_session_id: &str, args: &Value) -> Result<String> {
         }
         ReaderRole::Companion => {
             let after = explicit_after.unwrap_or(swarm.companion_last_read_post_id);
-            let posts = store.list_swarm_posts(&swarm.id, after, limit)?;
+            let posts = ChatsDb(&store).list_swarm_posts(&swarm.id, after, limit)?;
             if let Some(last) = posts.last() {
-                store.mark_swarm_companion_read(&swarm.id, last.id)?;
+                ChatsDb(&store).mark_swarm_companion_read(&swarm.id, last.id)?;
             }
             if posts.is_empty() {
                 return Ok(format!("No new posts after #{after}."));
@@ -1192,9 +1202,9 @@ pub fn mcp_swarm_read(caller_session_id: &str, args: &Value) -> Result<String> {
         }
         ReaderRole::Observer => {
             let posts = if let Some(after) = explicit_after {
-                store.list_swarm_posts(&swarm.id, after, limit)?
+                ChatsDb(&store).list_swarm_posts(&swarm.id, after, limit)?
             } else {
-                store.list_recent_swarm_posts(&swarm.id, limit)?
+                ChatsDb(&store).list_recent_swarm_posts(&swarm.id, limit)?
             };
             let goal_head = swarm.goal.lines().next().unwrap_or("").trim();
             let mut header = format!(
@@ -1255,7 +1265,7 @@ pub fn mcp_swarm_post(
         signal: Some(sig.clone()),
         ..Default::default()
     });
-    let post = store.create_swarm_post(
+    let post = ChatsDb(&store).create_swarm_post(
         &swarm.id,
         "member",
         Some(&member.id),
@@ -1303,10 +1313,13 @@ pub fn mcp_swarm_reply(
     let store = Store::open()?;
     let member = require_member(&store, caller_session_id)?;
     let swarm = require_swarm(&store, &member.swarm_id)?;
-    if store.get_swarm_post(&swarm.id, reply_to)?.is_none() {
+    if ChatsDb(&store)
+        .get_swarm_post(&swarm.id, reply_to)?
+        .is_none()
+    {
         bail!("Post #{reply_to} was not found in this swarm.");
     }
-    let post = store.create_swarm_post(
+    let post = ChatsDb(&store).create_swarm_post(
         &swarm.id,
         "member",
         Some(&member.id),
@@ -1337,7 +1350,7 @@ pub fn mcp_swarm_status(chat: &ChatHost, caller_session_id: &str, args: &Value) 
     let store = Store::open()?;
     let member = require_member(&store, caller_session_id)?;
     let swarm = require_swarm(&store, &member.swarm_id)?;
-    store.update_member_status(&member.id, &status)?;
+    ChatsDb(&store).update_member_status(&member.id, &status)?;
     emit_swarm_updated(chat, &swarm);
     Ok(format!("Updated @{} status to: {status}", member.name))
 }
@@ -1348,7 +1361,7 @@ fn swarm_run_counts(
     members: &[StoredSwarmMember],
 ) -> Result<(usize, usize, usize, HashMap<String, usize>)> {
     let member_sessions: HashSet<&str> = members.iter().map(|m| m.session_id.as_str()).collect();
-    let runs = store.list_runs_by_project(&swarm.project_id)?;
+    let runs = RunsDb(store).list_runs_by_project(&swarm.project_id)?;
     let mut running = 0usize;
     let mut queued = 0usize;
     let mut done = 0usize;
@@ -1390,7 +1403,7 @@ pub async fn mcp_swarm_who(
         ReaderRole::Member(m) => Some(m),
         _ => None,
     };
-    let members = store.list_swarm_members(&swarm.id)?;
+    let members = ChatsDb(&store).list_swarm_members(&swarm.id)?;
     let (running, queued, done, active_by_session) = swarm_run_counts(&store, &swarm, &members)?;
     let mut lines = Vec::with_capacity(members.len() + 2);
     lines.push(format!("Swarm: {} (status: {})", swarm.title, swarm.status));
@@ -1441,7 +1454,7 @@ pub async fn mcp_swarm_who(
             m.name, m.model
         ));
     }
-    let open_questions = store.list_open_swarm_questions(&swarm.id, None)?;
+    let open_questions = ChatsDb(&store).list_open_swarm_questions(&swarm.id, None)?;
     if !open_questions.is_empty() {
         let by_id: HashMap<&str, &StoredSwarmMember> =
             members.iter().map(|m| (m.id.as_str(), m)).collect();
@@ -1489,9 +1502,14 @@ pub fn mcp_swarm_steer(
         .unwrap_or(true);
 
     let store = Store::open()?;
-    let swarm = store
+    let swarm = ChatsDb(&store)
         .get_swarm_by_companion_session(caller_session_id)?
-        .or_else(|| store.get_swarm_by_session(caller_session_id).ok().flatten())
+        .or_else(|| {
+            ChatsDb(&store)
+                .get_swarm_by_session(caller_session_id)
+                .ok()
+                .flatten()
+        })
         .ok_or_else(|| anyhow!("Only the swarm's Companion Director can call `swarm_steer`."))?;
 
     let body = if notify_all && !raw_body.to_ascii_lowercase().contains("@all") {
@@ -1504,8 +1522,9 @@ pub fn mcp_swarm_steer(
         summary: reason,
         ..Default::default()
     };
-    let post = store.create_swarm_post(&swarm.id, "director", None, None, &body, Some(&meta))?;
-    store.mark_swarm_companion_read(&swarm.id, post.id)?;
+    let post =
+        ChatsDb(&store).create_swarm_post(&swarm.id, "director", None, None, &body, Some(&meta))?;
+    ChatsDb(&store).mark_swarm_companion_read(&swarm.id, post.id)?;
     let mut updated_swarm = swarm;
     let mut scheduled_followup = false;
     if updated_swarm.status == "running" && !updated_swarm.checkin_paused {
@@ -1514,7 +1533,7 @@ pub fn mcp_swarm_steer(
             .checkin_interval_ms
             .unwrap_or(DEFAULT_CHECKIN_INTERVAL_MS);
         let followup_at = now.saturating_add(POST_STEER_FOLLOWUP_MS.min(interval));
-        if store
+        if ChatsDb(&store)
             .pull_swarm_checkin_earlier(&updated_swarm.id, interval, followup_at)
             .unwrap_or(false)
         {
@@ -1565,7 +1584,7 @@ fn pull_checkin_earlier(
     let interval = swarm
         .checkin_interval_ms
         .unwrap_or(DEFAULT_CHECKIN_INTERVAL_MS);
-    match store.pull_swarm_checkin_earlier(&swarm.id, interval, desired) {
+    match ChatsDb(store).pull_swarm_checkin_earlier(&swarm.id, interval, desired) {
         Ok(true) => match require_swarm(store, &swarm.id) {
             Ok(fresh) => return fresh,
             Err(err) => eprintln!(
@@ -1601,7 +1620,7 @@ fn usage_reset(
     model: Option<&str>,
     now: i64,
 ) -> Result<Option<i64>> {
-    Ok(store
+    Ok(ChatsDb(store)
         .usage_limit(&provider.harness, provider.profile.as_deref(), model)?
         .map(|limit| limit.reset_at)
         .filter(|&reset_at| reset_at > now))
@@ -1626,11 +1645,11 @@ pub fn member_failure(
     member: &StoredSwarmMember,
     now: i64,
 ) -> Result<Option<MemberFailure>> {
-    let changed_at = store
+    let changed_at = ChatsDb(store)
         .list_swarm_notices(&member.swarm_id, "model_swap", Some(&member.id))?
         .last()
         .map_or(0, |post| post.created_at);
-    let turns = store.recent_chat_turns(&member.session_id, 2)?;
+    let turns = TurnsDb(store).recent_chat_turns(&member.session_id, 2)?;
     let failed = |index: usize| {
         turns.get(index).is_some_and(|turn| {
             turn.created_at > changed_at
@@ -1691,7 +1710,7 @@ fn post_failing_notice(
     failure: &MemberFailure,
     now: i64,
 ) -> Result<bool> {
-    let notified = store
+    let notified = ChatsDb(store)
         .list_swarm_notices(&swarm.id, "agent_failing", Some(&member.id))?
         .last()
         .is_some_and(|post| post.created_at > failure.streak_at);
@@ -1733,14 +1752,14 @@ fn post_failing_notice(
         resets_at: failure.resets_at,
         ..Default::default()
     };
-    store.create_swarm_post(&swarm.id, "system", None, None, &body, Some(&meta))?;
+    ChatsDb(store).create_swarm_post(&swarm.id, "system", None, None, &body, Some(&meta))?;
     pull_checkin_for_signal(store, swarm.clone(), "blocker");
     Ok(true)
 }
 
 fn post_provider_back_notices(store: &Store, swarm: &StoredSwarm, now: i64) -> Result<bool> {
     let mut left: HashMap<SwarmProvider, (i64, Option<i64>)> = HashMap::new();
-    for post in store.list_swarm_notices(&swarm.id, "model_swap", None)? {
+    for post in ChatsDb(store).list_swarm_notices(&swarm.id, "model_swap", None)? {
         if let Some(meta) = post.meta {
             if let Some(provider) = meta.provider {
                 left.insert(provider, (post.created_at, meta.resets_at));
@@ -1750,7 +1769,7 @@ fn post_provider_back_notices(store: &Store, swarm: &StoredSwarm, now: i64) -> R
     if left.is_empty() {
         return Ok(false);
     }
-    let backs = store.list_swarm_notices(&swarm.id, "provider_back", None)?;
+    let backs = ChatsDb(store).list_swarm_notices(&swarm.id, "provider_back", None)?;
     let mut posted = false;
     for (provider, (left_at, resets_at)) in left {
         let told = backs.iter().any(|post| {
@@ -1761,7 +1780,7 @@ fn post_provider_back_notices(store: &Store, swarm: &StoredSwarm, now: i64) -> R
             continue;
         }
         let reset = resets_at.is_some_and(|reset_at| reset_at <= now);
-        if !reset && !store.provider_served_turn_since(&provider, left_at)? {
+        if !reset && !ChatsDb(store).provider_served_turn_since(&provider, left_at)? {
             continue;
         }
         let body = format!(
@@ -1774,7 +1793,7 @@ fn post_provider_back_notices(store: &Store, swarm: &StoredSwarm, now: i64) -> R
             provider: Some(provider),
             ..Default::default()
         };
-        store.create_swarm_post(&swarm.id, "system", None, None, &body, Some(&meta))?;
+        ChatsDb(store).create_swarm_post(&swarm.id, "system", None, None, &body, Some(&meta))?;
         pull_checkin_for_signal(store, swarm.clone(), "blocker");
         posted = true;
     }
@@ -1812,7 +1831,7 @@ pub async fn subscription_accounts(chat: &ChatHost) -> Option<HashSet<SwarmProvi
 fn swarm_sessions(store: &Store, swarm: &StoredSwarm) -> Result<Vec<String>> {
     let mut sessions = Vec::new();
     let mut seen = HashSet::new();
-    let mut queue: std::collections::VecDeque<String> = store
+    let mut queue: std::collections::VecDeque<String> = ChatsDb(store)
         .list_swarm_members(&swarm.id)?
         .into_iter()
         .map(|member| member.session_id)
@@ -1822,7 +1841,7 @@ fn swarm_sessions(store: &Store, swarm: &StoredSwarm) -> Result<Vec<String>> {
         if !seen.insert(session.clone()) {
             continue;
         }
-        for child in store.chat_delegates_of(&session)? {
+        for child in ChatsDb(store).chat_delegates_of(&session)? {
             if !seen.contains(&child) {
                 queue.push_back(child);
             }
@@ -1841,7 +1860,7 @@ pub fn swarm_spend(
     let (mut agents, mut compute) = (0u64, 0u64);
     for session in &swarm_sessions(store, swarm)? {
         if let Some(subscriptions) = subscriptions {
-            for (provider, cost) in store.swarm_chat_costs(session, swarm.started_at)? {
+            for (provider, cost) in ChatsDb(store).swarm_chat_costs(session, swarm.started_at)? {
                 if cost.currency == "USD" && !subscriptions.contains(&provider) {
                     agents += cost.micros;
                 }
@@ -1860,7 +1879,7 @@ async fn cancel_metered_runs(chat: &ChatHost, swarm: &StoredSwarm, reason: &str)
     {
         let store = Store::open()?;
         for session in swarm_sessions(&store, swarm)? {
-            let billed = store.billed_runs::<compute::backend::Quote>(
+            let billed = RunsDb(&store).billed_runs::<compute::backend::Quote>(
                 &compute::handle::BILLED,
                 swarm.started_at,
                 Some(&session),
@@ -1869,16 +1888,16 @@ async fn cancel_metered_runs(chat: &ChatHost, swarm: &StoredSwarm, reason: &str)
                 .into_iter()
                 .filter(|run| !run.finished && run.created_at >= swarm.started_at);
             for run in ours {
-                if let Some(run) = store.get_run(&run.id)? {
+                if let Some(run) = RunsDb(&store).get_run(&run.id)? {
                     active.push((session.clone(), run));
                 }
             }
         }
     }
 
-    let stop = store::StopContext {
+    let stop = runs::db::StopContext {
         reason: Some(reason.to_string()),
-        ..store::StopContext::by(store::StopBy::User)
+        ..runs::db::StopContext::by(runs::db::StopBy::User)
     };
     let cancel_reason = format!("Cancel requested because the swarm stopped: {reason}");
     let mut cancelled = Vec::new();
@@ -1896,7 +1915,7 @@ async fn cancel_metered_runs(chat: &ChatHost, swarm: &StoredSwarm, reason: &str)
 
     let store = Store::open()?;
     for (session, run_id) in &cancelled {
-        store.dismiss_run_notices(run_id, session, now_ms())?;
+        RunsDb(&store).dismiss_run_notices(run_id, session, now_ms())?;
     }
     if !failures.is_empty() {
         bail!("could not cancel {}", failures.join("; "));
@@ -1921,7 +1940,7 @@ pub async fn switch_member_agent(
 ) -> Result<bool> {
     let store = Store::open()?;
     let swarm = require_swarm(&store, swarm_id)?;
-    let member = store
+    let member = ChatsDb(&store)
         .list_swarm_members(swarm_id)?
         .into_iter()
         .find(|member| member.id == member_id)
@@ -1935,7 +1954,7 @@ pub async fn switch_member_agent(
     }
 
     let mut replaced = false;
-    for row in store.list_queued_chat_messages_for_session(&member.session_id)? {
+    for row in ChatsDb(&store).list_queued_chat_messages_for_session(&member.session_id)? {
         if row.client_turn_id.starts_with(SWITCH_TURN_PREFIX) {
             replaced |= chat.cancel_queued(&member.session_id, &row.id)?;
         }
@@ -1987,7 +2006,7 @@ pub async fn switch_member_agent(
         let session = store
             .get_chat_session(&member.session_id)?
             .ok_or_else(|| anyhow!("@{}'s chat no longer exists.", member.name))?;
-        store.set_chat_session_recovery_settings(
+        ChatsDb(&store).set_chat_session_recovery_settings(
             &session.id,
             Some(&model),
             session.service_tier.as_deref(),
@@ -2036,9 +2055,10 @@ pub async fn switch_member_agent(
         resets_at: failure.and_then(|failure| failure.resets_at),
         ..Default::default()
     };
-    let post = store.create_swarm_post(swarm_id, "system", None, None, &body, Some(&meta))?;
+    let post =
+        ChatsDb(&store).create_swarm_post(swarm_id, "system", None, None, &body, Some(&meta))?;
     if !same_provider {
-        store.mark_member_woken(&member.id, post.id)?;
+        ChatsDb(&store).mark_member_woken(&member.id, post.id)?;
     }
     emit_swarm_updated(chat, &swarm);
     coordinator.notify();
@@ -2068,9 +2088,14 @@ pub fn check_director_swap(
     model: &str,
 ) -> Result<(StoredSwarm, StoredSwarmMember)> {
     let store = Store::open()?;
-    let swarm = store
+    let swarm = ChatsDb(&store)
         .get_swarm_by_companion_session(caller_session_id)?
-        .or_else(|| store.get_swarm_by_session(caller_session_id).ok().flatten())
+        .or_else(|| {
+            ChatsDb(&store)
+                .get_swarm_by_session(caller_session_id)
+                .ok()
+                .flatten()
+        })
         .ok_or_else(|| anyhow!("Only the swarm's Director can call `swarm_swap_model`."))?;
     if !swarm.config.allow_model_swap {
         bail!(
@@ -2078,7 +2103,7 @@ pub fn check_director_swap(
             member_name.trim_start_matches('@')
         );
     }
-    let members = store.list_swarm_members(&swarm.id)?;
+    let members = ChatsDb(&store).list_swarm_members(&swarm.id)?;
     let handle = member_name.trim().trim_start_matches('@');
     let member = members
         .iter()
@@ -2089,7 +2114,7 @@ pub fn check_director_swap(
         })?;
     let now = now_ms();
     let failing = member_failure(&store, &member, now)?.is_some();
-    let left_failing_provider = store
+    let left_failing_provider = ChatsDb(&store)
         .list_swarm_notices(&swarm.id, "model_swap", Some(&member.id))?
         .iter()
         .any(|post| {
@@ -2158,11 +2183,12 @@ pub async fn post_as_user(
     let store = Store::open()?;
     let swarm = require_swarm(&store, swarm_id)?;
     if let Some(target) = reply_to {
-        if store.get_swarm_post(swarm_id, target)?.is_none() {
+        if ChatsDb(&store).get_swarm_post(swarm_id, target)?.is_none() {
             bail!("Post #{target} was not found in this swarm.");
         }
     }
-    let post = store.create_swarm_post(swarm_id, "user", None, reply_to, trimmed, None)?;
+    let post =
+        ChatsDb(&store).create_swarm_post(swarm_id, "user", None, reply_to, trimmed, None)?;
     emit_swarm_updated(chat, &swarm);
     coordinator.notify();
     Ok(post)
@@ -2215,19 +2241,19 @@ async fn control_swarm_inner(
     } = *limits;
     let store = Store::open()?;
     let swarm = require_swarm(&store, swarm_id)?;
-    let members = store.list_swarm_members(swarm_id)?;
+    let members = ChatsDb(&store).list_swarm_members(swarm_id)?;
     match action {
         "pause" => {
             let mut should_interrupt = false;
             if swarm.status == "running" {
-                store.update_swarm_status(swarm_id, "paused", reason)?;
+                ChatsDb(&store).update_swarm_status(swarm_id, "paused", reason)?;
                 let meta = SwarmPostMeta {
                     kind: "lifecycle".into(),
                     status: Some("paused".into()),
                     summary: Some(reason.unwrap_or("Swarm paused by operator.").into()),
                     ..Default::default()
                 };
-                store.create_swarm_post(
+                ChatsDb(&store).create_swarm_post(
                     swarm_id,
                     "system",
                     None,
@@ -2260,14 +2286,14 @@ async fn control_swarm_inner(
                     None
                 };
                 if let Some(ends_at) = next_ends_at {
-                    store.update_swarm_ends_at(swarm_id, ends_at)?;
+                    ChatsDb(&store).update_swarm_ends_at(swarm_id, ends_at)?;
                 }
-                store.update_swarm_status(swarm_id, "running", None)?;
+                ChatsDb(&store).update_swarm_status(swarm_id, "running", None)?;
                 if !swarm.checkin_paused {
                     let interval = swarm
                         .checkin_interval_ms
                         .unwrap_or(DEFAULT_CHECKIN_INTERVAL_MS);
-                    let _ = store.update_swarm_checkin(
+                    let _ = ChatsDb(&store).update_swarm_checkin(
                         swarm_id,
                         Some(interval),
                         false,
@@ -2288,7 +2314,7 @@ async fn control_swarm_inner(
                     summary: Some(resume_note.clone()),
                     ..Default::default()
                 };
-                store.create_swarm_post(
+                ChatsDb(&store).create_swarm_post(
                     swarm_id,
                     "system",
                     None,
@@ -2313,7 +2339,7 @@ async fn control_swarm_inner(
             } else {
                 "Swarm stopped by operator."
             });
-            if store.end_swarm_and_dismiss_questions(swarm_id, next_status, msg)? {
+            if ChatsDb(&store).end_swarm_and_dismiss_questions(swarm_id, next_status, msg)? {
                 account::telemetry::capture(account::telemetry::Event::SwarmEnded {
                     reason: limit_reached.unwrap_or(if reason == Some(ARCHIVED_REASON) {
                         "archived"
@@ -2329,10 +2355,11 @@ async fn control_swarm_inner(
                 }
             }
             let pending_answers: Vec<(StoredSwarmQuestion, Vec<String>)> = {
-                let questions = store.list_undelivered_answered_questions(swarm_id)?;
+                let questions = ChatsDb(&store).list_undelivered_answered_questions(swarm_id)?;
                 let mut items = Vec::with_capacity(questions.len());
                 for q in questions {
-                    let subs = store.list_undelivered_question_subscribers(swarm_id, &q.id)?;
+                    let subs =
+                        ChatsDb(&store).list_undelivered_question_subscribers(swarm_id, &q.id)?;
                     items.push((q, subs));
                 }
                 items
@@ -2366,7 +2393,7 @@ async fn control_swarm_inner(
                 if director_sub_pending {
                     if q.answered_by.as_deref() == Some("director") {
                         if let Err(err) = Store::open().and_then(|s| {
-                            s.mark_question_subscriber_delivered(
+                            ChatsDb(&s).mark_question_subscriber_delivered(
                                 swarm_id,
                                 &q.id,
                                 DIRECTOR_SUBSCRIBER_ID,
@@ -2417,7 +2444,14 @@ async fn control_swarm_inner(
                     ..Default::default()
                 };
                 if let Err(err) = Store::open().and_then(|s| {
-                    s.create_swarm_post(swarm_id, "system", None, None, &note, Some(&meta))
+                    ChatsDb(&s).create_swarm_post(
+                        swarm_id,
+                        "system",
+                        None,
+                        None,
+                        &note,
+                        Some(&meta),
+                    )
                 }) {
                     eprintln!(
                         "orx swarm: could not post the held-answer note for {swarm_id}: {err}"
@@ -2454,13 +2488,13 @@ fn apply_limit_change(
             bail!("This swarm has ended. Resume it to give it more time.");
         }
         if limits.clear_time_limit {
-            store.update_swarm_ends_at(swarm_id, None)?;
+            ChatsDb(store).update_swarm_ends_at(swarm_id, None)?;
             notes.push("Time limit removed; the swarm runs until stopped.".to_string());
         } else if let Some(extra) = limits.extend_ms.filter(|&ms| ms > 0) {
             let now = now_ms();
             let base = swarm.ends_at.unwrap_or(now).max(now);
             let ends_at = base.saturating_add(extra);
-            store.update_swarm_ends_at(swarm_id, Some(ends_at))?;
+            ChatsDb(store).update_swarm_ends_at(swarm_id, Some(ends_at))?;
             notes.push(format!(
                 "Time limit extended by {}.",
                 format_duration_ms(extra)
@@ -2502,7 +2536,7 @@ fn apply_limit_change(
         });
     }
     if config != swarm.config {
-        store.update_swarm_config(swarm_id, &config)?;
+        ChatsDb(store).update_swarm_config(swarm_id, &config)?;
     }
 
     if notes.is_empty() {
@@ -2515,7 +2549,7 @@ fn apply_limit_change(
         summary: Some(note.clone()),
         ..Default::default()
     };
-    store.create_swarm_post(swarm_id, "system", None, None, &note, Some(&meta))?;
+    ChatsDb(store).create_swarm_post(swarm_id, "system", None, None, &note, Some(&meta))?;
     Ok(())
 }
 
@@ -2539,7 +2573,7 @@ pub async fn ensure_companion_session(
             return Ok((swarm, cid));
         }
     }
-    let members = store.list_swarm_members(swarm_id)?;
+    let members = ChatsDb(&store).list_swarm_members(swarm_id)?;
     let (harness, profile_id, model, reasoning_level) = if !members.is_empty() {
         let expanded: Vec<ExpandedAgent> = members
             .iter()
@@ -2595,11 +2629,11 @@ pub async fn ensure_companion_session(
         created_at: now,
         updated_at: now,
     };
-    store.create_chat_session(&companion)?;
-    store.set_swarm_companion_session(swarm_id, &companion.id)?;
+    ChatsDb(&store).create_chat_session(&companion)?;
+    ChatsDb(&store).set_swarm_companion_session(swarm_id, &companion.id)?;
     if swarm.checkin_interval_ms.is_none() {
         let interval = DEFAULT_CHECKIN_INTERVAL_MS;
-        store.update_swarm_checkin(
+        ChatsDb(&store).update_swarm_checkin(
             swarm_id,
             Some(interval),
             swarm.checkin_paused,
@@ -2763,11 +2797,11 @@ async fn trigger_companion_checkin(
         failing,
     ) = {
         let store = Store::open()?;
-        let members = store.list_swarm_members(swarm_id)?;
+        let members = ChatsDb(&store).list_swarm_members(swarm_id)?;
         let by_id: HashMap<&str, &StoredSwarmMember> =
             members.iter().map(|m| (m.id.as_str(), m)).collect();
         let (running, queued, done, _) = swarm_run_counts(&store, &swarm, &members)?;
-        let all_posts = store.list_recent_swarm_posts(swarm_id, 5_000)?;
+        let all_posts = ChatsDb(&store).list_recent_swarm_posts(swarm_id, 5_000)?;
         let total_posts = all_posts.len();
         let signal_notes: Vec<String> = all_posts
             .iter()
@@ -2803,7 +2837,7 @@ async fn trigger_companion_checkin(
                 ))
             })
             .collect();
-        let open_questions = store.list_open_swarm_questions(swarm_id, None)?;
+        let open_questions = ChatsDb(&store).list_open_swarm_questions(swarm_id, None)?;
         let mut director_questions = Vec::new();
         let mut operator_questions = Vec::new();
         for q in &open_questions {
@@ -2845,7 +2879,7 @@ async fn trigger_companion_checkin(
         } else {
             Some(now.saturating_add(interval))
         };
-        store.update_swarm_checkin(
+        ChatsDb(&store).update_swarm_checkin(
             swarm_id,
             Some(interval),
             swarm.checkin_paused,
@@ -2947,15 +2981,21 @@ pub async fn control_swarm_checkin(
             return Ok(updated);
         }
         "pause" => {
-            store.update_swarm_checkin(swarm_id, Some(current_interval), true, None, None)?;
-            let members = store.list_swarm_members(swarm_id)?;
-            for question in store.list_open_swarm_questions(swarm_id, Some("director"))? {
+            ChatsDb(&store).update_swarm_checkin(
+                swarm_id,
+                Some(current_interval),
+                true,
+                None,
+                None,
+            )?;
+            let members = ChatsDb(&store).list_swarm_members(swarm_id)?;
+            for question in ChatsDb(&store).list_open_swarm_questions(swarm_id, Some("director"))? {
                 let asker_name = question
                     .asker_member_id
                     .as_deref()
                     .and_then(|id| members.iter().find(|m| m.id == id))
                     .map(|m| m.name.clone());
-                store.escalate_swarm_question(
+                ChatsDb(&store).escalate_swarm_question(
                     swarm_id,
                     &question.id,
                     Some("Director check-ins are paused."),
@@ -2966,7 +3006,7 @@ pub async fn control_swarm_checkin(
             }
         }
         "resume" => {
-            store.update_swarm_checkin(
+            ChatsDb(&store).update_swarm_checkin(
                 swarm_id,
                 Some(current_interval),
                 false,
@@ -2984,7 +3024,13 @@ pub async fn control_swarm_checkin(
             } else {
                 Some(now.saturating_add(ms))
             };
-            store.update_swarm_checkin(swarm_id, Some(ms), swarm.checkin_paused, next_at, None)?;
+            ChatsDb(&store).update_swarm_checkin(
+                swarm_id,
+                Some(ms),
+                swarm.checkin_paused,
+                next_at,
+                None,
+            )?;
             coordinator.notify();
         }
         other => bail!("Unknown swarm check-in action `{other}`."),
@@ -3038,7 +3084,7 @@ pub async fn coordinator_sweep(
 ) -> Result<()> {
     let _dispatch_guard = swarm_dispatch_lock().lock().await;
     let store = Store::open()?;
-    let swarms = store.list_active_swarms()?;
+    let swarms = ChatsDb(&store).list_active_swarms()?;
     let now = now_ms();
     let subscriptions = subscription_accounts(chat).await;
     for swarm in swarms {
@@ -3127,7 +3173,7 @@ pub async fn coordinator_sweep(
             }
         }
 
-        let members = store.list_swarm_members(&swarm.id)?;
+        let members = ChatsDb(&store).list_swarm_members(&swarm.id)?;
         if members.is_empty() {
             continue;
         }
@@ -3152,7 +3198,7 @@ pub async fn coordinator_sweep(
             }
         }
 
-        let members = store.list_swarm_members(&swarm.id)?;
+        let members = ChatsDb(&store).list_swarm_members(&swarm.id)?;
         let mut noticed = false;
         let mut held: HashSet<String> = HashSet::new();
         for member in &members {
@@ -3199,7 +3245,7 @@ pub async fn coordinator_sweep(
             if held.contains(&member.session_id) || woken_member_ids.contains(&member.id) {
                 continue;
             }
-            let pending = store.pending_member_mentions(&swarm.id, member)?;
+            let pending = ChatsDb(&store).pending_member_mentions(&swarm.id, member)?;
             if pending.is_empty() {
                 continue;
             }
@@ -3239,7 +3285,7 @@ pub async fn coordinator_sweep(
                 .await
             {
                 Ok(_) => {
-                    store.mark_member_woken(&member.id, highest_id)?;
+                    ChatsDb(&store).mark_member_woken(&member.id, highest_id)?;
                     woken_member_ids.insert(member.id.clone());
                 }
                 Err(err) => {
@@ -3451,11 +3497,11 @@ pub async fn coordinator_sweep(
         }
     }
     let ended_since = now.saturating_sub(ENDED_RUN_CARD_SYNC_WINDOW_MS);
-    for swarm in store.list_ended_swarms_since(ended_since)? {
+    for swarm in ChatsDb(&store).list_ended_swarms_since(ended_since)? {
         if !swarm.config.auto_post_runs {
             continue;
         }
-        let members = store.list_swarm_members(&swarm.id)?;
+        let members = ChatsDb(&store).list_swarm_members(&swarm.id)?;
         if members.is_empty() {
             continue;
         }
@@ -3464,7 +3510,7 @@ pub async fn coordinator_sweep(
         }
     }
     let ended_with_director_answers =
-        store.list_ended_swarms_with_undelivered_director_answers()?;
+        ChatsDb(&store).list_ended_swarms_with_undelivered_director_answers()?;
     drop(store);
     for swarm in ended_with_director_answers {
         let pending_director: Vec<(StoredSwarmQuestion, bool, bool)> = {
@@ -3474,11 +3520,12 @@ pub async fn coordinator_sweep(
             {
                 continue;
             }
-            let questions = store.list_undelivered_answered_questions(&swarm.id)?;
+            let questions = ChatsDb(&store).list_undelivered_answered_questions(&swarm.id)?;
             let mut items = Vec::new();
             for q in questions {
                 let director_asker = q.asker_kind == "director" && q.answer_delivered_at.is_none();
-                let subs = store.list_undelivered_question_subscribers(&swarm.id, &q.id)?;
+                let subs =
+                    ChatsDb(&store).list_undelivered_question_subscribers(&swarm.id, &q.id)?;
                 let director_sub = subs.iter().any(|id| id == DIRECTOR_SUBSCRIBER_ID);
                 if director_asker || director_sub {
                     items.push((q, director_asker, director_sub));
@@ -3497,7 +3544,7 @@ pub async fn coordinator_sweep(
             }
             if director_sub {
                 if q.answered_by.as_deref() == Some("director") {
-                    Store::open()?.mark_question_subscriber_delivered(
+                    ChatsDb(&Store::open()?).mark_question_subscriber_delivered(
                         &swarm.id,
                         &q.id,
                         DIRECTOR_SUBSCRIBER_ID,
@@ -3525,7 +3572,7 @@ fn sync_swarm_run_cards(
 ) -> Result<()> {
     let member_by_session: HashMap<&str, &StoredSwarmMember> =
         members.iter().map(|m| (m.session_id.as_str(), m)).collect();
-    let runs = store.list_runs_by_project(&swarm.project_id)?;
+    let runs = RunsDb(store).list_runs_by_project(&swarm.project_id)?;
     let experiments: HashMap<String, String> = store
         .list_experiments_by_project(&swarm.project_id)?
         .into_iter()
@@ -3552,7 +3599,7 @@ fn sync_swarm_run_cards(
 
         if !terminal_only
             && !is_terminal_status(&run.status)
-            && !store.has_swarm_run_post(&swarm.id, &run.id, "launched")?
+            && !ChatsDb(store).has_swarm_run_post(&swarm.id, &run.id, "launched")?
         {
             let meta = SwarmPostMeta {
                 kind: "run_launched".into(),
@@ -3568,12 +3615,18 @@ fn sync_swarm_run_cards(
                 "[LAUNCH] @{} launched `{slug}` (run `{}`)",
                 owner.name, run.id
             );
-            let post =
-                store.create_swarm_post(&swarm.id, "system", None, None, &body, Some(&meta))?;
-            store.record_swarm_run_post(&swarm.id, &run.id, "launched", post.id)?;
+            let post = ChatsDb(store).create_swarm_post(
+                &swarm.id,
+                "system",
+                None,
+                None,
+                &body,
+                Some(&meta),
+            )?;
+            ChatsDb(store).record_swarm_run_post(&swarm.id, &run.id, "launched", post.id)?;
             posted_any = true;
         } else if is_terminal_status(&run.status)
-            && !store.has_swarm_run_post(&swarm.id, &run.id, "terminal")?
+            && !ChatsDb(store).has_swarm_run_post(&swarm.id, &run.id, "terminal")?
         {
             let reviewer = if !terminal_only && swarm.config.assign_reviewers {
                 pick_reviewer(store, &swarm.id, owner)?
@@ -3617,11 +3670,17 @@ fn sync_swarm_run_cards(
                     "\nAssigned @{} for {review_kind} — inspect with `orx logs {}`.",
                     rev.name, run.id
                 ));
-                store.record_member_review_assignment(&rev.id)?;
+                ChatsDb(store).record_member_review_assignment(&rev.id)?;
             }
-            let post =
-                store.create_swarm_post(&swarm.id, "system", None, None, &body, Some(&meta))?;
-            store.record_swarm_run_post(&swarm.id, &run.id, "terminal", post.id)?;
+            let post = ChatsDb(store).create_swarm_post(
+                &swarm.id,
+                "system",
+                None,
+                None,
+                &body,
+                Some(&meta),
+            )?;
+            ChatsDb(store).record_swarm_run_post(&swarm.id, &run.id, "terminal", post.id)?;
             posted_any = true;
             posted_terminal = true;
         }
@@ -3640,7 +3699,7 @@ pub fn pick_reviewer(
     swarm_id: &str,
     owner: &StoredSwarmMember,
 ) -> Result<Option<StoredSwarmMember>> {
-    let mut candidates: Vec<StoredSwarmMember> = store
+    let mut candidates: Vec<StoredSwarmMember> = ChatsDb(store)
         .list_swarm_members(swarm_id)?
         .into_iter()
         .filter(|m| m.id != owner.id)
@@ -3703,13 +3762,13 @@ fn format_post_for_agent(
 }
 
 fn require_member(store: &Store, session_id: &str) -> Result<StoredSwarmMember> {
-    store
+    TurnsDb(store)
         .get_swarm_member_by_session(session_id)?
         .ok_or_else(|| anyhow!("This chat does not belong to a swarm."))
 }
 
 fn require_swarm(store: &Store, swarm_id: &str) -> Result<StoredSwarm> {
-    store
+    TurnsDb(store)
         .get_swarm(swarm_id)?
         .ok_or_else(|| anyhow!("Swarm `{swarm_id}` was not found."))
 }
@@ -3736,13 +3795,13 @@ fn swarm_for_caller(
     store: &Store,
     session_id: &str,
 ) -> Result<Option<(StoredSwarm, Option<StoredSwarmMember>)>> {
-    if let Some(member) = store.get_swarm_member_by_session(session_id)? {
+    if let Some(member) = TurnsDb(store).get_swarm_member_by_session(session_id)? {
         let swarm = require_swarm(store, &member.swarm_id)?;
         return Ok(Some((swarm, Some(member))));
     }
-    let swarm = match store.get_swarm_by_companion_session(session_id)? {
+    let swarm = match ChatsDb(store).get_swarm_by_companion_session(session_id)? {
         Some(swarm) => Some(swarm),
-        None => store.get_swarm_by_session(session_id)?,
+        None => ChatsDb(store).get_swarm_by_session(session_id)?,
     };
     Ok(swarm.map(|swarm| (swarm, None)))
 }
@@ -3925,7 +3984,7 @@ pub fn mcp_swarm_ask(
         );
     }
 
-    let members = store.list_swarm_members(&swarm.id)?;
+    let members = ChatsDb(&store).list_swarm_members(&swarm.id)?;
     let by_id: HashMap<&str, &StoredSwarmMember> =
         members.iter().map(|m| (m.id.as_str(), m)).collect();
 
@@ -3954,7 +4013,8 @@ pub fn mcp_swarm_ask(
         created_at: now,
         updated_at: now,
     };
-    let (qid, audience, existing_open) = store.create_swarm_question(&question, asker_name)?;
+    let (qid, audience, existing_open) =
+        ChatsDb(&store).create_swarm_question(&question, asker_name)?;
     let similar = find_similar_open_questions(&existing_open, &title, body);
 
     let updated_swarm = if audience == "operator" {
@@ -4036,7 +4096,7 @@ pub fn mcp_swarm_question_dedupe(
         anyhow!("Only a swarm member or the swarm's Director can call `swarm_question_dedupe`.")
     })?;
 
-    let canonical = store.dedupe_swarm_question(
+    let canonical = ChatsDb(&store).dedupe_swarm_question(
         &swarm.id,
         &duplicate_id,
         &existing_id,
@@ -4082,10 +4142,10 @@ pub fn mcp_swarm_questions(caller_session_id: &str, args: &Value) -> Result<Stri
         }
     }
 
-    let members = store.list_swarm_members(&swarm.id)?;
+    let members = ChatsDb(&store).list_swarm_members(&swarm.id)?;
     let by_id: HashMap<&str, &StoredSwarmMember> =
         members.iter().map(|m| (m.id.as_str(), m)).collect();
-    let mut questions = store.list_swarm_questions(&swarm.id)?;
+    let mut questions = ChatsDb(&store).list_swarm_questions(&swarm.id)?;
     questions.retain(|q| {
         let status_ok = match status_filter {
             "all" => true,
@@ -4172,7 +4232,7 @@ pub fn mcp_swarm_question_dismiss(
         None => "director".to_string(),
     };
 
-    let question = store
+    let question = ChatsDb(&store)
         .get_swarm_question(&swarm.id, &question_id)?
         .ok_or_else(|| anyhow!("Question `{question_id}` was not found in this swarm."))?;
     if question.status != "open" {
@@ -4184,7 +4244,7 @@ pub fn mcp_swarm_question_dismiss(
         }
     }
     let asker_already_knows = caller_member.is_some() || question.asker_kind == "director";
-    let changed = store.dismiss_swarm_question(
+    let changed = ChatsDb(&store).dismiss_swarm_question(
         &swarm.id,
         &question_id,
         note,
@@ -4221,7 +4281,7 @@ pub fn mcp_swarm_triage_question(
         Some((swarm, None)) => swarm,
         _ => bail!("Only the swarm's Director can call `swarm_triage_question`."),
     };
-    let question = store
+    let question = ChatsDb(&store)
         .get_swarm_question(&swarm.id, &question_id)?
         .ok_or_else(|| anyhow!("Question `{question_id}` was not found in this swarm."))?;
     if question.status != "open" {
@@ -4249,7 +4309,7 @@ pub fn mcp_swarm_triage_question(
             if answers.is_empty() && note.is_none() {
                 bail!("Provide `answers` or `note` when answering a question.");
             }
-            let changed = store.answer_swarm_question(
+            let changed = ChatsDb(&store).answer_swarm_question(
                 &swarm.id,
                 &question_id,
                 "director",
@@ -4282,13 +4342,13 @@ pub fn mcp_swarm_triage_question(
                 None
             };
             let multi_select = args.get("multiSelect").and_then(Value::as_bool);
-            let members = store.list_swarm_members(&swarm.id)?;
+            let members = ChatsDb(&store).list_swarm_members(&swarm.id)?;
             let asker_name = question
                 .asker_member_id
                 .as_deref()
                 .and_then(|id| members.iter().find(|m| m.id == id))
                 .map(|m| m.name.clone());
-            let changed = store.escalate_swarm_question(
+            let changed = ChatsDb(&store).escalate_swarm_question(
                 &swarm.id,
                 &question_id,
                 director_note,
@@ -4311,7 +4371,7 @@ pub fn mcp_swarm_triage_question(
                 .and_then(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
-            let changed = store.dismiss_swarm_question(
+            let changed = ChatsDb(&store).dismiss_swarm_question(
                 &swarm.id,
                 &question_id,
                 note,
@@ -4369,7 +4429,7 @@ pub async fn answer_question_as_operator(
         ));
     }
     let store = Store::open().map_err(QuestionResolveError::Internal)?;
-    let swarm = store
+    let swarm = TurnsDb(&store)
         .get_swarm(swarm_id)
         .map_err(QuestionResolveError::Internal)?
         .ok_or_else(|| QuestionResolveError::NotFound("Swarm was not found.".into()))?;
@@ -4383,7 +4443,7 @@ pub async fn answer_question_as_operator(
             "This swarm has ended, so its questions can no longer be answered.".into(),
         ));
     }
-    let existing = store
+    let existing = ChatsDb(&store)
         .get_swarm_question(swarm_id, question_id)
         .map_err(QuestionResolveError::Internal)?
         .ok_or_else(|| QuestionResolveError::NotFound("Question was not found.".into()))?;
@@ -4398,7 +4458,7 @@ pub async fn answer_question_as_operator(
             "This question is still awaiting Director triage.".into(),
         ));
     }
-    let changed = store
+    let changed = ChatsDb(&store)
         .answer_swarm_question(
             swarm_id,
             question_id,
@@ -4413,12 +4473,12 @@ pub async fn answer_question_as_operator(
             "This question was already resolved or the swarm is no longer running.".into(),
         ));
     }
-    let updated = store
+    let updated = ChatsDb(&store)
         .get_swarm_question(swarm_id, question_id)
         .map_err(QuestionResolveError::Internal)?
         .ok_or_else(|| QuestionResolveError::NotFound("Question was not found.".into()))?;
     let is_director_asker = updated.asker_kind == "director";
-    let has_director_sub = store
+    let has_director_sub = ChatsDb(&store)
         .list_undelivered_question_subscribers(swarm_id, question_id)
         .map_err(QuestionResolveError::Internal)?
         .iter()
@@ -4537,9 +4597,13 @@ async fn deliver_director_question_answer(
     .await?;
     let store = Store::open()?;
     if as_subscriber {
-        store.mark_question_subscriber_delivered(&swarm.id, &q.id, DIRECTOR_SUBSCRIBER_ID)?;
+        ChatsDb(&store).mark_question_subscriber_delivered(
+            &swarm.id,
+            &q.id,
+            DIRECTOR_SUBSCRIBER_ID,
+        )?;
     } else {
-        store.mark_question_answer_delivered(&swarm.id, &q.id)?;
+        ChatsDb(&store).mark_question_answer_delivered(&swarm.id, &q.id)?;
     }
     Ok(())
 }
@@ -4555,10 +4619,10 @@ async fn deliver_answered_questions(
         members.iter().map(|m| (m.id.as_str(), m)).collect();
     let pending = {
         let store = Store::open()?;
-        let questions = store.list_undelivered_answered_questions(&swarm.id)?;
+        let questions = ChatsDb(&store).list_undelivered_answered_questions(&swarm.id)?;
         let mut items = Vec::with_capacity(questions.len());
         for q in questions {
-            let subs = store.list_undelivered_question_subscribers(&swarm.id, &q.id)?;
+            let subs = ChatsDb(&store).list_undelivered_question_subscribers(&swarm.id, &q.id)?;
             items.push((q, subs));
         }
         items
@@ -4614,7 +4678,8 @@ async fn deliver_answered_questions(
                         .await
                     {
                         Ok(_) => {
-                            Store::open()?.mark_question_answer_delivered(&swarm.id, &q.id)?;
+                            ChatsDb(&Store::open()?)
+                                .mark_question_answer_delivered(&swarm.id, &q.id)?;
                             woken_member_ids.insert(member.id.clone());
                         }
                         Err(err) => {
@@ -4626,14 +4691,14 @@ async fn deliver_answered_questions(
                     }
                 }
             } else {
-                Store::open()?.mark_question_answer_delivered(&swarm.id, &q.id)?;
+                ChatsDb(&Store::open()?).mark_question_answer_delivered(&swarm.id, &q.id)?;
             }
         }
 
         for sub_member_id in pending_subs {
             if sub_member_id == DIRECTOR_SUBSCRIBER_ID {
                 if q.answered_by.as_deref() == Some("director") {
-                    Store::open()?.mark_question_subscriber_delivered(
+                    ChatsDb(&Store::open()?).mark_question_subscriber_delivered(
                         &swarm.id,
                         &q.id,
                         DIRECTOR_SUBSCRIBER_ID,
@@ -4649,7 +4714,7 @@ async fn deliver_answered_questions(
                 continue;
             }
             let Some(member) = by_id.get(sub_member_id.as_str()).copied() else {
-                Store::open()?.mark_question_subscriber_delivered(
+                ChatsDb(&Store::open()?).mark_question_subscriber_delivered(
                     &swarm.id,
                     &q.id,
                     &sub_member_id,
@@ -4691,7 +4756,7 @@ async fn deliver_answered_questions(
                 .await
             {
                 Ok(_) => {
-                    Store::open()?
+                    ChatsDb(&Store::open()?)
                         .mark_question_subscriber_delivered(&swarm.id, &q.id, &member.id)?;
                     woken_member_ids.insert(member.id.clone());
                 }

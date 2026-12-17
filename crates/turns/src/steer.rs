@@ -4,9 +4,11 @@ use serde_json::json;
 use tokio::sync::mpsc;
 
 use crate::ctx::{TurnCtx, TurnOverrides};
+use crate::db::StoredChatMessage;
+use crate::db::TurnsDb;
 use crate::{stored_to_wire, QueueQuery, Release, TurnEvent, Turns};
 use agents::transcript::{SteerMessage, WirePart};
-use store::{Store, StoredChatMessage, StoredChatSession};
+use store::{Store, StoredChatSession};
 use system::now_ms;
 
 pub(crate) struct SteerReceiver {
@@ -210,7 +212,7 @@ impl Turns {
     ) -> bool {
         let recorded = Store::open().and_then(|store| {
             let _write = self.msg_write.lock().unwrap();
-            let (stored, existed) = match store.get_chat_message(message_id)? {
+            let (stored, existed) = match TurnsDb(&store).get_chat_message(message_id)? {
                 Some(stored) => (stored, true),
                 None => (
                     StoredChatMessage {
@@ -263,9 +265,9 @@ impl Turns {
                 ..stored
             };
             if existed {
-                store.upsert_chat_message(&updated)?;
+                TurnsDb(&store).upsert_chat_message(&updated)?;
             } else {
-                message.parent_id = store.upsert_chat_message_on_branch(&updated)?;
+                message.parent_id = TurnsDb(&store).upsert_chat_message_on_branch(&updated)?;
             }
             Ok(message)
         });

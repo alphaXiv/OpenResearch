@@ -3,11 +3,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::compaction::fail_running_compaction;
+use crate::db::StoredChatMessage;
+use crate::db::TurnsDb;
 use crate::slot::TurnState;
 use crate::targets::{reconcile_target_file, remove_target_pointer_if_matches, target_event_path};
 use crate::{sink, stored_to_wire, QueueQuery, Release, TurnEvent, Turns};
 use agents::transcript::{SteerMessage, WireMessage, WirePart};
-use store::{Store, StoredChatMessage};
+use store::Store;
 use system::error::Result;
 use system::now_ms;
 
@@ -114,7 +116,7 @@ impl Turns {
                 TurnState::Reserved { turn_id } => {
                     if let Some(turn_id) = turn_id.filter(|_| cancel) {
                         if let Ok(store) = Store::open() {
-                            let _ = store.interrupt_chat_turn(&turn_id);
+                            let _ = TurnsDb(&store).interrupt_chat_turn(&turn_id);
                         }
                     }
                     None
@@ -130,15 +132,15 @@ impl Turns {
         if let Some(active) = active.as_ref() {
             if let Ok(store) = Store::open() {
                 if cancel {
-                    let _ = store.interrupt_chat_turn(&active.turn_id);
+                    let _ = TurnsDb(&store).interrupt_chat_turn(&active.turn_id);
                 }
-                if let Ok(Some(stored)) = store.get_chat_message(&active.message_id) {
+                if let Ok(Some(stored)) = TurnsDb(&store).get_chat_message(&active.message_id) {
                     let mut assistant = stored_to_wire(&stored);
                     assistant.completed_at = Some(now_ms());
                     assistant.parts.retain(|part| part.id != "turn-retry");
                     fail_running_compaction(&mut assistant.parts);
                     if let Ok(parts_json) = serde_json::to_value(&assistant.parts) {
-                        let _ = store.upsert_chat_message(&StoredChatMessage {
+                        let _ = TurnsDb(&store).upsert_chat_message(&StoredChatMessage {
                             id: assistant.id.clone(),
                             session_id: session_id.to_string(),
                             role: assistant.role.clone(),
@@ -219,7 +221,7 @@ impl Turns {
                 let _ = active.handle.await;
                 if mode == StopMode::Shutdown {
                     if let Err(error) = Store::open()
-                        .and_then(|store| store.fail_chat_turn_for_quit(&active.turn_id))
+                        .and_then(|store| TurnsDb(&store).fail_chat_turn_for_quit(&active.turn_id))
                     {
                         eprintln!(
                             "orx up: the next start will not resume turn {}: {error:#}",
@@ -228,7 +230,7 @@ impl Turns {
                     }
                 }
                 let _ = Store::open().and_then(|store| {
-                    store.finalize_turn_usage(
+                    TurnsDb(&store).finalize_turn_usage(
                         &active.turn_id,
                         if cancel { "cancelled" } else { "failed" },
                     )
@@ -359,7 +361,7 @@ impl Turns {
         // parent a live client reads it as a new branch root and blanks the
         // transcript down to the marker.
         let persisted = match (Store::open(), serde_json::to_value(&msg.parts)) {
-            (Ok(store), Ok(json)) => store
+            (Ok(store), Ok(json)) => TurnsDb(&store)
                 .upsert_chat_message_on_branch(&StoredChatMessage {
                     id: msg.id.clone(),
                     session_id: session_id.to_string(),

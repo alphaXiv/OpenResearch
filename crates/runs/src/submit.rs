@@ -3,10 +3,10 @@ use super::{
     handle_of, phase_of, process, Backend, Engine, Handle, LaunchError, Phase, Recovery, RunIntent,
     StoreFence,
 };
+use crate::db::RunsDb;
+use crate::db::SubmittingRun;
 use compute::SourceSnapshot;
-use store::{
-    Contact, EngineRunState, LaunchSpec, LocalExperiment, Store, SubmissionFence, SubmittingRun,
-};
+use store::{Contact, EngineRunState, LaunchSpec, LocalExperiment, Store, SubmissionFence};
 use system::clock::backoff;
 use system::error::{anyhow, Result};
 
@@ -34,7 +34,7 @@ fn end_attempt(
 
 impl Engine {
     pub fn insert(&self, run: SubmittingRun<'_>) -> Result<()> {
-        self.store().insert_submitting_run(run)?;
+        RunsDb(&self.store()).insert_submitting_run(run)?;
         Ok(())
     }
 
@@ -59,7 +59,7 @@ impl Engine {
             taken_at,
             submitter: None,
         };
-        if !self.store().set_submission_fence(run_id, attempt, &fence)? {
+        if !RunsDb(&self.store()).set_submission_fence(run_id, attempt, &fence)? {
             self.commit(run_id, |phase, state| {
                 if state.submission_fence.is_some() {
                     return Change::default();
@@ -86,7 +86,7 @@ impl Engine {
                 })?;
             }
             Err(LaunchError::Blocked { contact }) => {
-                let cleared = self.store().clear_submission_fence(run_id, attempt)?;
+                let cleared = RunsDb(&self.store()).clear_submission_fence(run_id, attempt)?;
                 self.commit(run_id, |phase, state| {
                     if cleared
                         && phase == Phase::Submitting
@@ -181,7 +181,7 @@ impl Engine {
                     return self.commit(run_id, |_, _| Change::contact(Contact::Live))
                 }
                 Recovery::Absent => {
-                    if !self.store().advance_submission_attempt(run_id, attempt)? {
+                    if !RunsDb(&self.store()).advance_submission_attempt(run_id, attempt)? {
                         return self.commit(run_id, |phase, state| {
                             end_attempt(attempt, phase, state, None)
                         });
@@ -242,10 +242,10 @@ impl Engine {
         backend: &dyn Backend,
         run_id: &str,
         reason: &str,
-        stop: Option<&store::StopContext>,
+        stop: Option<&crate::db::StopContext>,
     ) -> Result<bool> {
         if !self.accept_stop(run_id, |store| {
-            store.accept_run_stop(run_id, Some(reason), stop)
+            RunsDb(store).accept_run_stop(run_id, Some(reason), stop)
         })? {
             return Ok(false);
         }
@@ -286,8 +286,7 @@ impl Engine {
     }
 
     pub fn abandon(&self, run_id: &str) -> Result<bool> {
-        if self
-            .store()
+        if RunsDb(&self.store())
             .accept_run_stop(run_id, Some("Abandoned."), None)?
             .is_none()
         {
@@ -550,8 +549,8 @@ where
                 .unwrap_or_else(|| "Compute backend is not ready.".to_string())
         ));
     }
-    let artifacts_lock = store.run_artifacts_lock()?;
-    let deadline = std::time::Instant::now() + store::RUN_ARTIFACTS_WAIT;
+    let artifacts_lock = RunsDb(&store).run_artifacts_lock()?;
+    let deadline = std::time::Instant::now() + crate::db::RUN_ARTIFACTS_WAIT;
     let _artifacts_guard = loop {
         match artifacts_lock.try_read() {
             Ok(guard) => break guard,
@@ -559,7 +558,7 @@ where
                 if error.kind() == std::io::ErrorKind::WouldBlock
                     && std::time::Instant::now() < deadline =>
             {
-                tokio::time::sleep(store::RUN_ARTIFACTS_POLL).await;
+                tokio::time::sleep(crate::db::RUN_ARTIFACTS_POLL).await;
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 return Err(anyhow!("Run artifacts are busy; retry the run submission."))
@@ -567,7 +566,7 @@ where
             Err(error) => return Err(error.into()),
         }
     };
-    let experiment = store
+    let experiment = RunsDb(&store)
         .get_local_experiment(&args.exp_id)?
         .ok_or_else(|| anyhow!("Local experiment {} not found.", args.exp_id))?;
     let project = store
@@ -613,10 +612,10 @@ where
     let mut lock = fd_lock::RwLock::new(file);
     let _guard = lock.write()?;
     if !args.force {
-        if let Some(run) = store
+        if let Some(run) = RunsDb(&store)
             .list_runs_by_experiment(&experiment.id)?
             .into_iter()
-            .find(|run| !store::is_terminal_status(&run.status))
+            .find(|run| !crate::db::is_terminal_status(&run.status))
         {
             return Err(anyhow!(
                 "Run {} is already in flight for this experiment ({}). Wait for it with \
@@ -628,7 +627,7 @@ where
             ));
         }
     }
-    let settings = store.experiment_monitor_settings(&experiment.id)?;
+    let settings = RunsDb(&store).experiment_monitor_settings(&experiment.id)?;
     let has_time_limit = launch.options["timeout_seconds"]
         .as_i64()
         .is_some_and(|seconds| seconds > 0);

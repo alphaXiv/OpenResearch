@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use agents::usage::PlanUsage;
+use runs::db::RunsDb;
 use runs::spend::{compute_days, BackendSpend, ChatCompute, UNPRICED_CURRENCY};
 use store::Store;
 use system::error::Result;
@@ -15,7 +16,7 @@ pub struct UsageReport {
     pub days: Vec<String>,
     pub agents: Vec<AgentSpend>,
     pub compute: Vec<BackendSpend>,
-    pub limits: Vec<store::UsageLimit>,
+    pub limits: Vec<chats::db::UsageLimit>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat: Option<ChatSpend>,
 }
@@ -33,7 +34,7 @@ pub struct AgentSpend {
 #[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatSpend {
-    pub agent: Vec<store::Cost>,
+    pub agent: Vec<system::usage::Cost>,
     #[schemars(schema_with = "system::schema::nullable::<ChatCompute>")]
     pub compute: Option<ChatCompute>,
 }
@@ -42,7 +43,7 @@ pub fn seven_days(store: &Store, now: i64, plans: Option<&[PlanUsage]>) -> Resul
     let mut days = Vec::new();
     let mut midnights = Vec::new();
     for offset in -6..=1 {
-        let (day, midnight) = store.local_day(now, offset)?;
+        let (day, midnight) = RunsDb(store).local_day(now, offset)?;
         days.push(day);
         midnights.push(midnight);
     }
@@ -51,13 +52,16 @@ pub fn seven_days(store: &Store, now: i64, plans: Option<&[PlanUsage]>) -> Resul
 
     let mut agent_days: BTreeMap<(String, String), [u64; 7]> = BTreeMap::new();
     let mut unpriced_days: BTreeSet<(String, usize)> = BTreeSet::new();
-    let billed = store.spent_samples(from, to)?.into_iter().filter(|sample| {
-        plans.is_some_and(|plans| {
-            !plans
-                .iter()
-                .any(|plan| plan.harness == sample.harness && plan.profile == sample.profile)
-        })
-    });
+    let billed = RunsDb(store)
+        .spent_samples(from, to)?
+        .into_iter()
+        .filter(|sample| {
+            plans.is_some_and(|plans| {
+                !plans
+                    .iter()
+                    .any(|plan| plan.harness == sample.harness && plan.profile == sample.profile)
+            })
+        });
     for sample in billed {
         let Some(day) = days.iter().position(|day| *day == sample.day) else {
             continue;

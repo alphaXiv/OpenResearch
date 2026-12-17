@@ -2,13 +2,17 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::db::ChatsDb;
+use crate::db::UsageLimit;
 use crate::queue::QueuedMessage;
 use crate::ChatEvent;
 use crate::{session_json, ChatHost, RecoveryOverrides};
 use agents::{failure_cause, FailureCause};
-use store::{Store, StoredChatSession, StoredChatTurn, UsageLimit};
+use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
+use turns::db::StoredChatTurn;
+use turns::db::TurnsDb;
 
 pub type Account<'a> = (&'a str, Option<&'a str>);
 
@@ -35,13 +39,15 @@ impl QueuedMessage {
 
     pub(super) fn held(&self, store: &Store, session: &StoredChatSession) -> Result<bool> {
         let (harness, profile, model) = self.usage_target(session);
-        if store.usage_limit(harness, profile, model)?.is_some()
-            || store.chat_limit_timer_stopped(&session.id)?
+        if ChatsDb(store)
+            .usage_limit(harness, profile, model)?
+            .is_some()
+            || ChatsDb(store).chat_limit_timer_stopped(&session.id)?
         {
             return Ok(true);
         }
 
-        let Some(turn) = store
+        let Some(turn) = TurnsDb(store)
             .latest_chat_turn(&session.id)?
             .filter(waiting_for_recovery)
         else {
@@ -52,7 +58,7 @@ impl QueuedMessage {
             if id == turn.assistant_message_id {
                 return Ok(true);
             }
-            let Some(marker) = store.get_chat_message(&id)? else {
+            let Some(marker) = TurnsDb(store).get_chat_message(&id)? else {
                 break;
             };
             if !turns::transcript::stored_to_wire(&marker)
@@ -88,8 +94,9 @@ impl ChatHost {
     ) {
         let (harness, profile) = account;
         let mut rejections = self.usage_rejections.lock().unwrap();
-        let recorded = Store::open()
-            .and_then(|store| store.record_usage_limit(harness, profile, model, reset_at, since));
+        let recorded = Store::open().and_then(|store| {
+            ChatsDb(&store).record_usage_limit(harness, profile, model, reset_at, since)
+        });
         if let Ok(limit) = &recorded {
             let key = (
                 limit.harness.clone(),
@@ -186,7 +193,8 @@ impl ChatHost {
                 return Ok(());
             }
         }
-        let lifted = Store::open()?.clear_usage_limit(harness, profile, model, reset_at)?;
+        let lifted =
+            ChatsDb(&Store::open()?).clear_usage_limit(harness, profile, model, reset_at)?;
         if let Some(limit) = lifted {
             rejections.remove(&key);
             drop(rejections);
@@ -197,7 +205,7 @@ impl ChatHost {
     }
 
     pub fn arm_usage_limits(self: &Arc<Self>) {
-        match Store::open().and_then(|store| store.usage_limits()) {
+        match Store::open().and_then(|store| ChatsDb(&store).usage_limits()) {
             Ok(limits) => limits
                 .into_iter()
                 .for_each(|limit| self.wait_for_reset(limit)),
@@ -235,16 +243,17 @@ impl ChatHost {
     }
 
     fn release_account(self: &Arc<Self>, limit: UsageLimit) {
-        let sessions = match Store::open().and_then(|store| store.list_all_chat_sessions()) {
-            Ok(sessions) => sessions,
-            Err(error) => {
-                eprintln!(
-                    "orx up: could not find the chats {} held for its usage limit: {error:#}",
-                    limit.harness
-                );
-                return;
-            }
-        };
+        let sessions =
+            match Store::open().and_then(|store| ChatsDb(&store).list_all_chat_sessions()) {
+                Ok(sessions) => sessions,
+                Err(error) => {
+                    eprintln!(
+                        "orx up: could not find the chats {} held for its usage limit: {error:#}",
+                        limit.harness
+                    );
+                    return;
+                }
+            };
         let matches = |(harness, profile, model): (&str, Option<&str>, Option<&str>)| {
             harness == limit.harness
                 && profile == limit.profile.as_deref()
@@ -279,8 +288,8 @@ impl ChatHost {
                 return Ok(None);
             };
             if session.archived
-                || store.chat_limit_timer_stopped(session_id)?
-                || store
+                || ChatsDb(&store).chat_limit_timer_stopped(session_id)?
+                || ChatsDb(&store)
                     .usage_limit(
                         &session.harness,
                         session.profile_id.as_deref(),
@@ -290,7 +299,7 @@ impl ChatHost {
             {
                 return Ok(None);
             }
-            Ok(store
+            Ok(TurnsDb(&store)
                 .latest_chat_turn(session_id)?
                 .filter(|turn| session.active_leaf_id.as_ref() == Some(&turn.assistant_message_id)))
         });
@@ -346,7 +355,7 @@ impl ChatHost {
         let session = store
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
-        store.set_chat_limit_timer_stopped(session_id, stopped)?;
+        ChatsDb(&store).set_chat_limit_timer_stopped(session_id, stopped)?;
         self.emit(ChatEvent::ChatSession {
             session: Box::new(session_json(
                 &session,

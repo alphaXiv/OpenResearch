@@ -1,5 +1,6 @@
 use async_trait::async_trait;
-use store::{StopContext, StoredRun};
+use runs::db::StopContext;
+use store::StoredRun;
 use system::error::Result;
 
 #[async_trait]

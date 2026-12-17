@@ -35,13 +35,13 @@ impl From<Lossy<Value>> for Value {
 }
 
 #[derive(QueryableByName)]
-pub(super) struct IdRow {
+pub struct IdRow {
     #[diesel(sql_type = Text)]
-    pub(super) id: String,
+    pub id: String,
 }
 
 #[derive(QueryableByName)]
-pub(super) struct Exists {
+pub struct Exists {
     #[diesel(sql_type = Bool)]
-    pub(super) found: bool,
+    pub found: bool,
 }

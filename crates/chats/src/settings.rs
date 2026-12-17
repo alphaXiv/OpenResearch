@@ -1,10 +1,12 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::db::ChatsDb;
 use crate::forks::active_path;
 use crate::{delegation, ChatHost};
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};
+use turns::db::TurnsDb;
 use turns::TurnOverrides;
 
 impl ChatHost {
@@ -14,7 +16,7 @@ impl ChatHost {
         goal: Option<&str>,
     ) -> Result<Option<StoredChatSession>> {
         let store = Store::open()?;
-        store.set_chat_session_goal(session_id, goal)?;
+        ChatsDb(&store).set_chat_session_goal(session_id, goal)?;
         Ok(self.emit_session(store.get_chat_session(session_id)?).await)
     }
 
@@ -44,7 +46,7 @@ impl ChatHost {
                 && agents::agent(&session.harness)
                     .is_some_and(|agent| agent.spec().caps.plan_reset)
                 && (session.plan_mode || session.plan_reset_pending);
-            store.set_chat_session_plan_state(session_id, plan_mode, reset_pending)?;
+            ChatsDb(&store).set_chat_session_plan_state(session_id, plan_mode, reset_pending)?;
             changes.insert(session_id.to_string(), (revision, plan_mode));
             if let Some(items) = self.queued.lock().unwrap().get_mut(session_id) {
                 for item in items {
@@ -93,7 +95,7 @@ impl ChatHost {
                 .ok_or_else(|| {
                     anyhow!("{harness} reported a permission mode orx does not offer")
                 })?;
-            store.set_chat_session_permission_mode(session_id, &id)?;
+            ChatsDb(&store).set_chat_session_permission_mode(session_id, &id)?;
             let revision = changes
                 .get(session_id)
                 .map_or(1, |(revision, _)| revision + 1);
@@ -129,7 +131,7 @@ impl ChatHost {
             let revision = changes
                 .get(session_id)
                 .map_or(1, |(revision, _)| revision + 1);
-            store.set_chat_session_permission_mode(session_id, permission_mode)?;
+            ChatsDb(&store).set_chat_session_permission_mode(session_id, permission_mode)?;
             changes.insert(
                 session_id.to_string(),
                 (revision, permission_mode.to_string()),
@@ -166,7 +168,7 @@ impl ChatHost {
             };
             let Ok(store) = Store::open() else { return };
             if !matches!(
-                store.set_chat_session_title_if_placeholder(&session_id, &title),
+                ChatsDb(&store).set_chat_session_title_if_placeholder(&session_id, &title),
                 Ok(true)
             ) {
                 return;
@@ -199,7 +201,7 @@ impl ChatHost {
                 return;
             };
             let Ok(store) = Store::open() else { return };
-            if let Err(error) = store.set_suggested_project_name(&session_id, &name) {
+            if let Err(error) = ChatsDb(&store).set_suggested_project_name(&session_id, &name) {
                 eprintln!("orx up: could not save the project name suggested for chat {session_id}: {error}");
                 return;
             }
@@ -214,7 +216,7 @@ impl ChatHost {
         title: &str,
     ) -> Result<Option<StoredChatSession>> {
         let store = Store::open()?;
-        store.set_chat_session_title(session_id, title, "user")?;
+        ChatsDb(&store).set_chat_session_title(session_id, title, "user")?;
         Ok(self.emit_session(store.get_chat_session(session_id)?).await)
     }
 }
@@ -293,10 +295,15 @@ pub fn project_name_input(
         .get_local_project(&session.project_id)
         .ok()
         .flatten()?;
-    if !project.is_unnamed_scratch() || store.suggested_project_name(session_id).ok()?.is_some() {
+    if !project.is_unnamed_scratch()
+        || ChatsDb(&store)
+            .suggested_project_name(session_id)
+            .ok()?
+            .is_some()
+    {
         return None;
     }
-    let messages = store.list_chat_messages(session_id).ok()?;
+    let messages = TurnsDb(&store).list_chat_messages(session_id).ok()?;
     let path = active_path(&messages, session.active_leaf_id.as_deref());
     let turns = path.iter().filter(|message| message.role == "user").count();
     if turns == 0 || turns > 2 {

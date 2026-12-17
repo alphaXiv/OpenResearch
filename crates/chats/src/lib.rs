@@ -1,5 +1,6 @@
 pub mod attachments;
 pub mod commands;
+pub mod db;
 pub mod delegation;
 pub mod env_request;
 pub mod events;
@@ -36,6 +37,7 @@ use tokio::sync::{watch, Mutex};
 use crate::attachments::{
     is_picture_ext, resolve_attachments, without_attachment_tokens, AttachmentRef, SavedAttachment,
 };
+use crate::db::ChatsDb;
 use crate::handoff::rebase_prepared_attachment_paths;
 use crate::queue::{
     new_queued_id, send_live_steer, PendingClientTurn, PendingClientTurnGuard, QueuedMessage,
@@ -49,12 +51,12 @@ use agents::transcript::{
     WireMessage, WirePart, ORX_MESSAGE_PREFIX,
 };
 use agents::ResumeAction;
-use store::{
-    ChatTurnAdmission, LocalProject, Store, StoredChatMessage, StoredChatSession, StoredChatTurn,
-    StoredQueuedChatMessage,
-};
+use runs::db::RunsDb;
+use store::{LocalProject, Store, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
+use turns::db::TurnsDb;
+use turns::db::{ChatTurnAdmission, StoredChatMessage, StoredChatTurn, StoredQueuedChatMessage};
 use turns::interrupt_background;
 use turns::transcript::cleanup_session_transcript_artifacts;
 use turns::transcript::{
@@ -123,7 +125,7 @@ pub fn import_native_chat(
     title: Option<String>,
     model: Option<String>,
 ) -> Result<StoredChatSession> {
-    if let Some(existing) = store.chat_session_for_native_id(native_id)? {
+    if let Some(existing) = ChatsDb(store).chat_session_for_native_id(native_id)? {
         return Ok(existing);
     }
     let project = store
@@ -168,14 +170,14 @@ pub fn import_native_chat(
     // which would hide the chat from the picker with no way to adopt it again,
     // and the ownership check above has to hold until the row is in.
     let tx = store.begin_immediate()?;
-    if let Some(existing) = store.chat_session_for_native_id(native_id)? {
+    if let Some(existing) = ChatsDb(store).chat_session_for_native_id(native_id)? {
         return Ok(existing);
     }
-    store.create_chat_session(&session)?;
+    ChatsDb(store).create_chat_session(&session)?;
     for row in &rows {
-        store.upsert_chat_message(row)?;
+        TurnsDb(store).upsert_chat_message(row)?;
     }
-    store.set_chat_session_active_leaf(&session.id, Some(&leaf))?;
+    TurnsDb(store).set_chat_session_active_leaf(&session.id, Some(&leaf))?;
     tx.commit()?;
     store
         .get_chat_session(&session.id)?
@@ -230,19 +232,21 @@ pub fn session_json_with(
             requested_at: waiting.requested_at,
         });
     let swarm_id = store.and_then(|store| {
-        store.swarm_id_of_session(&s.id).unwrap_or_else(|error| {
-            eprintln!("orx up: swarm of {}: {error}", s.id);
-            None
-        })
+        ChatsDb(store)
+            .swarm_id_of_session(&s.id)
+            .unwrap_or_else(|error| {
+                eprintln!("orx up: swarm of {}: {error}", s.id);
+                None
+            })
     });
     let limit_timer_stopped = store.and_then(|store| {
-        store
+        ChatsDb(store)
             .chat_limit_timer_stopped(&s.id)
             .map_err(|error| eprintln!("orx up: limit timer of {}: {error}", s.id))
             .ok()
     });
     let paused = store.is_some_and(|store| {
-        let paused_at = store
+        let paused_at = ChatsDb(store)
             .chat_paused_at(&s.id)
             .map_err(|error| eprintln!("orx up: pause of {}: {error}", s.id));
         !matches!(paused_at, Ok(None))
@@ -260,7 +264,7 @@ pub fn session_json_with(
         title: s.title.clone(),
         title_source: s.title_source.clone(),
         suggested_project_name: store
-            .and_then(|store| store.suggested_project_name(&s.id).ok().flatten()),
+            .and_then(|store| ChatsDb(store).suggested_project_name(&s.id).ok().flatten()),
         model: native_model
             .or(s.model.as_deref().filter(|m| agents::concrete_model(m)))
             .map(str::to_owned),
@@ -288,7 +292,7 @@ fn native_harness(
     store: &Store,
     session: &StoredChatSession,
 ) -> Result<Option<(Box<dyn agents::contract::Agent>, Value)>> {
-    let Some(state) = store
+    let Some(state) = TurnsDb(store)
         .acp_session_state(&session.id)?
         .filter(|state| state.launch.id == session.harness)
     else {
@@ -858,7 +862,9 @@ impl ChatHost {
     pub fn start(deps: Deps) -> Arc<Self> {
         agents::opencode::provide_chat_sessions(|| turns::native_sessions("opencode"));
         let mut restored_queue: HashMap<String, VecDeque<QueuedMessage>> = HashMap::new();
-        if let Ok(rows) = Store::open().and_then(|store| store.list_queued_chat_messages()) {
+        if let Ok(rows) =
+            Store::open().and_then(|store| ChatsDb(&store).list_queued_chat_messages())
+        {
             for row in rows {
                 if let Ok(message) = QueuedMessage::deserialize(&row.payload_json) {
                     restored_queue
@@ -985,7 +991,7 @@ impl ChatHost {
     pub(crate) fn is_paused(&self, session_id: &str) -> bool {
         self.turns.hold(session_id).stopped
             || Store::open()
-                .and_then(|store| store.chat_paused_at(session_id))
+                .and_then(|store| ChatsDb(&store).chat_paused_at(session_id))
                 .map(|paused_at| paused_at.is_some())
                 .unwrap_or_else(|error| {
                     eprintln!("orx up: could not tell whether chat {session_id} is paused, so it holds: {error:#}");
@@ -995,7 +1001,7 @@ impl ChatHost {
 
     pub(crate) async fn unpause(&self, session_id: &str, paused_at: Option<i64>) -> Result<bool> {
         let store = Store::open()?;
-        let cleared = store.unpause_chat(session_id, paused_at)?;
+        let cleared = ChatsDb(&store).unpause_chat(session_id, paused_at)?;
         if cleared || paused_at.is_none() {
             self.turns.lift_hold(session_id);
         }
@@ -1032,7 +1038,7 @@ impl ChatHost {
             .turns
             .while_idle(
                 store,
-                |store| store.chat_session_ids_for_agent(harness, &key),
+                |store| ChatsDb(store).chat_session_ids_for_agent(harness, &key),
                 |sessions| async move {
                     for session in &sessions {
                         agents::end_session(session, EndReason::Ended).await;
@@ -1059,7 +1065,7 @@ impl ChatHost {
             .map(|(id, (_, since))| (id.clone(), *since))
             .collect();
         for id in busy {
-            let started = store
+            let started = TurnsDb(&store)
                 .latest_chat_turn(&id)?
                 .map_or_else(system::now_ms, |turn| turn.created_at);
             let first = active.entry(id).or_insert(started);
@@ -1136,7 +1142,7 @@ impl ChatHost {
     pub async fn resume_quit_turns(self: &Arc<Self>) {
         self.resuming_quit_turns
             .store(true, std::sync::atomic::Ordering::SeqCst);
-        let turns = match Store::open().and_then(|store| store.chat_turns_to_resume()) {
+        let turns = match Store::open().and_then(|store| TurnsDb(&store).chat_turns_to_resume()) {
             Ok(turns) => turns,
             Err(error) => {
                 eprintln!("orx up: could not read the turns the last server stopped: {error:#}");
@@ -1265,7 +1271,7 @@ impl ChatHost {
         let id = client_turn_id.as_deref().filter(|id| !id.trim().is_empty());
         let request_hash = message_request_hash(&text, &overrides, &attachments, &annotations)?;
         if let Some(id) = id {
-            if let Some((hash, delivered)) = store.steer_receipt(session_id, id)? {
+            if let Some((hash, delivered)) = TurnsDb(&store).steer_receipt(session_id, id)? {
                 if hash != request_hash {
                     return Err(client_turn_conflict());
                 }
@@ -1274,8 +1280,10 @@ impl ChatHost {
                 }
                 return Err(anyhow!("Steering delivery could not be confirmed"));
             }
-            let existing_turn = store.get_chat_turn_by_client_id(session_id, id)?.is_some();
-            let existing_queue = store
+            let existing_turn = TurnsDb(&store)
+                .get_chat_turn_by_client_id(session_id, id)?
+                .is_some();
+            let existing_queue = ChatsDb(&store)
                 .list_queued_chat_messages_for_session(session_id)?
                 .iter()
                 .any(|item| item.client_turn_id == id);
@@ -1407,7 +1415,9 @@ impl ChatHost {
             orx,
         } = req;
         if let Some(id) = client_turn_id.as_deref().filter(|id| !id.trim().is_empty()) {
-            if let Some((hash, delivered)) = Store::open()?.steer_receipt(session_id, id)? {
+            if let Some((hash, delivered)) =
+                TurnsDb(&Store::open()?).steer_receipt(session_id, id)?
+            {
                 if hash != message_request_hash(&text, &overrides, &attachments, &annotations)? {
                     return Err(client_turn_conflict());
                 }
@@ -1431,8 +1441,8 @@ impl ChatHost {
             let store = Store::open()?;
             match store.get_chat_session(session_id)? {
                 Some(session) => {
-                    store.chat_limit_timer_stopped(session_id)?
-                        && store
+                    ChatsDb(&store).chat_limit_timer_stopped(session_id)?
+                        && ChatsDb(&store)
                             .usage_limit(
                                 &session.harness,
                                 session.profile_id.as_deref(),
@@ -1444,7 +1454,7 @@ impl ChatHost {
             }
         };
         if restarts_timer {
-            Store::open()?.set_chat_limit_timer_stopped(session_id, false)?;
+            ChatsDb(&Store::open()?).set_chat_limit_timer_stopped(session_id, false)?;
         }
         let submission = self
             .send_message_showing(
@@ -1507,7 +1517,7 @@ impl ChatHost {
         });
         let _mutation = self.queue_persistence.lock().unwrap();
         let tx = store.begin_immediate()?;
-        store.set_chat_session_recovery_settings(
+        ChatsDb(store).set_chat_session_recovery_settings(
             &session.id,
             settings.model.as_deref(),
             settings.service_tier.as_deref(),
@@ -1525,7 +1535,7 @@ impl ChatHost {
                 ),
                 |item| item.usage_target(session),
             );
-            for row in store.list_queued_chat_messages_for_session(&session.id)? {
+            for row in ChatsDb(store).list_queued_chat_messages_for_session(&session.id)? {
                 let mut message = QueuedMessage::deserialize(&row.payload_json)?;
                 let follows_takeover =
                     message.agent.is_none() && waiting.is_some_and(|item| item.agent.is_some());
@@ -1540,7 +1550,8 @@ impl ChatHost {
                 queued.model = settings.model.clone();
                 queued.service_tier = settings.service_tier.clone();
                 queued.reasoning_level = settings.reasoning_level.clone();
-                store.update_queued_chat_message(&row.id, &serde_json::to_value(&message)?)?;
+                ChatsDb(store)
+                    .update_queued_chat_message(&row.id, &serde_json::to_value(&message)?)?;
             }
         }
         tx.commit()?;
@@ -1565,12 +1576,12 @@ impl ChatHost {
         explicit_overrides: RecoveryOverrides,
     ) -> Result<Option<SendMessageResult>> {
         let store = Store::open()?;
-        let Some(paused_at) = store.chat_paused_at(session_id)? else {
+        let Some(paused_at) = ChatsDb(&store).chat_paused_at(session_id)? else {
             return Err(anyhow!(
                 "This chat is not stopped, so there is nothing to resume."
             ));
         };
-        let stopped_turn = store
+        let stopped_turn = TurnsDb(&store)
             .latest_chat_turn(session_id)?
             .filter(|turn| turn.state == "interrupted" && turn.recovered_by_turn_id.is_none());
         let resumed = match stopped_turn {
@@ -1612,7 +1623,7 @@ impl ChatHost {
         let mut session = store
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
-        let mut turn = store
+        let mut turn = TurnsDb(&store)
             .get_chat_turn(session_id, turn_id)?
             .ok_or_else(|| anyhow!("chat turn not found"))?;
         if let Some(recovered_by) = turn.recovered_by_turn_id.clone() {
@@ -1659,8 +1670,8 @@ impl ChatHost {
             .user_message_id
             .as_deref()
             .unwrap_or(&turn.assistant_message_id);
-        let original = store.get_chat_message(anchor)?;
-        let messages = store.list_chat_messages(session_id)?;
+        let original = TurnsDb(&store).get_chat_message(anchor)?;
+        let messages = TurnsDb(&store).list_chat_messages(session_id)?;
         let agent_switched = messages
             .iter()
             .skip_while(|message| message.id != anchor)
@@ -1717,7 +1728,7 @@ impl ChatHost {
                     .get_local_project(&session.project_id)?
                     .ok_or_else(|| anyhow!("project not found"))?;
                 let settings_json = serde_json::to_value(&settings)?;
-                let mut assistant = store
+                let mut assistant = TurnsDb(&store)
                     .get_chat_message(&turn.assistant_message_id)?
                     .as_ref()
                     .map(stored_to_wire)
@@ -1744,14 +1755,14 @@ impl ChatHost {
                     return Err(anyhow!("session is busy — interrupt it first"));
                 };
                 guard.bind(turn_id).await;
-                if !store.reset_chat_turn_for_retry(turn_id, assistant.created_at)? {
+                if !TurnsDb(&store).reset_chat_turn_for_retry(turn_id, assistant.created_at)? {
                     return Err(anyhow!("this recovery action is no longer available"));
                 }
                 let persist_retry = self
                     .persist_recovery_settings(&store, &mut session, &settings, None)
-                    .and_then(|()| store.set_chat_turn_settings(turn_id, &settings_json))
+                    .and_then(|()| TurnsDb(&store).set_chat_turn_settings(turn_id, &settings_json))
                     .and_then(|()| {
-                        store.upsert_chat_message(&StoredChatMessage {
+                        TurnsDb(&store).upsert_chat_message(&StoredChatMessage {
                             id: assistant.id.clone(),
                             session_id: session_id.to_string(),
                             role: assistant.role.clone(),
@@ -1766,7 +1777,7 @@ impl ChatHost {
                         })
                     });
                 if let Err(error) = persist_retry {
-                    let _ = store.fail_chat_turn(
+                    let _ = TurnsDb(&store).fail_chat_turn(
                         turn_id,
                         "not_sent",
                         "recovery_setup",
@@ -1801,7 +1812,7 @@ impl ChatHost {
                 let submission = match launched {
                     Ok(submission) => submission,
                     Err(error) => {
-                        let _ = store.fail_chat_turn(
+                        let _ = TurnsDb(&store).fail_chat_turn(
                             turn_id,
                             "not_sent",
                             "recovery_launch",
@@ -1875,7 +1886,9 @@ impl ChatHost {
                     TurnSubmission::Existing(id) => (id, true),
                     _ => return Err(anyhow!("recovery turn did not start")),
                 };
-                if let Some(stored) = store.get_chat_message(&turn.assistant_message_id)? {
+                if let Some(stored) =
+                    TurnsDb(&store).get_chat_message(&turn.assistant_message_id)?
+                {
                     let mut failed_assistant = stored_to_wire(&stored);
                     let failure = failed_assistant
                         .parts
@@ -1904,14 +1917,14 @@ impl ChatHost {
                         result_native_message_id: None,
                         native_harness: None,
                     };
-                    if store.mark_chat_turn_recovered_with_message(
+                    if ChatsDb(&store).mark_chat_turn_recovered_with_message(
                         turn_id,
                         &recovered_by,
                         &updated,
                     )? {
                         self.emit(TurnEvent::message(&failed_assistant, session_id));
                     }
-                } else if !store.mark_chat_turn_recovered(turn_id, &recovered_by)? {
+                } else if !TurnsDb(&store).mark_chat_turn_recovered(turn_id, &recovered_by)? {
                     return Ok(SendMessageResult {
                         turn_id: recovered_by,
                         queued: false,
@@ -2033,7 +2046,9 @@ impl ChatHost {
         let mut session = store
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
-        if let Some(existing) = store.get_chat_turn_by_client_id(session_id, &client_turn_id)? {
+        if let Some(existing) =
+            TurnsDb(&store).get_chat_turn_by_client_id(session_id, &client_turn_id)?
+        {
             return if existing.request_hash == request_hash {
                 Ok(TurnSubmission::Existing(existing.id))
             } else {
@@ -2133,7 +2148,7 @@ impl ChatHost {
                         .get(session_id)
                         .is_some_and(|queue| !queue.is_empty());
                     let limited = matches!(images, TurnAttachments::Attached(_))
-                        && store
+                        && ChatsDb(&store)
                             .usage_limit(
                                 &session.harness,
                                 session.profile_id.as_deref(),
@@ -2156,7 +2171,7 @@ impl ChatHost {
                             ));
                         }
                         if lifts_pause {
-                            store.unpause_chat(session_id, None)?;
+                            ChatsDb(&store).unpause_chat(session_id, None)?;
                             slot.lift_hold();
                         }
                         let TurnAttachments::Attached(attachments) = &mut images else {
@@ -2192,7 +2207,7 @@ impl ChatHost {
                             if current.plan_mode != plan_mode
                                 || current.plan_reset_pending != reset_pending
                             {
-                                store.set_chat_session_plan_state(
+                                ChatsDb(&store).set_chat_session_plan_state(
                                     session_id,
                                     plan_mode,
                                     reset_pending,
@@ -2202,13 +2217,14 @@ impl ChatHost {
                             overrides.plan_revision = None;
                         }
                         if let Some(permission_mode) = overrides.permission_mode.take() {
-                            store.set_chat_session_permission_mode(session_id, &permission_mode)?;
+                            ChatsDb(&store)
+                                .set_chat_session_permission_mode(session_id, &permission_mode)?;
                             overrides.permission_revision = None;
                         }
                         if limited && !has_queued && slot.occupied().is_none() {
                             let selected = overrides.selected_model(&session);
                             if selected != session.model.as_deref() {
-                                store.set_chat_session_model(session_id, selected)?;
+                                ChatsDb(&store).set_chat_session_model(session_id, selected)?;
                             }
                         }
                         let queued_message = QueuedMessage {
@@ -2227,7 +2243,7 @@ impl ChatHost {
                             next_retry_at: None,
                             agent: None,
                         };
-                        store.insert_queued_chat_message(&StoredQueuedChatMessage {
+                        ChatsDb(&store).insert_queued_chat_message(&StoredQueuedChatMessage {
                             id: queued_message.id.clone(),
                             session_id: session_id.to_string(),
                             client_turn_id: client_turn_id.clone(),
@@ -2251,7 +2267,7 @@ impl ChatHost {
                         return Err(anyhow!("session is busy in another `orx up` process"));
                     }
                     if lifts_pause {
-                        store.unpause_chat(session_id, None)?;
+                        ChatsDb(&store).unpause_chat(session_id, None)?;
                         lifted_pause = true;
                     }
                     let guard = slot.reserve();
@@ -2322,7 +2338,8 @@ impl ChatHost {
             match session.native_session_id.as_deref() {
                 Some(native_id) => {
                     session.model.is_some()
-                        || store.chat_native_thread_has_named_model(session_id, native_id)?
+                        || TurnsDb(&store)
+                            .chat_native_thread_has_named_model(session_id, native_id)?
                 }
                 None => false,
             }
@@ -2333,12 +2350,12 @@ impl ChatHost {
             self.persist_recovery_settings(&store, &mut session, &overrides, None)?;
         }
         if overrides.clear_model && session.model.is_some() {
-            store.set_chat_session_model(&session.id, None)?;
+            ChatsDb(&store).set_chat_session_model(&session.id, None)?;
             session.model = None;
         }
         if let Some(model) = overrides.model.filter(|m| !m.is_empty()) {
             if session.model.as_deref() != Some(model.as_str()) {
-                store.set_chat_session_model(&session.id, Some(&model))?;
+                ChatsDb(&store).set_chat_session_model(&session.id, Some(&model))?;
                 session.model = Some(model);
             }
         }
@@ -2372,12 +2389,12 @@ impl ChatHost {
                     )
                 })
             });
-            store.set_chat_session_model(&session.id, model.as_deref())?;
+            ChatsDb(&store).set_chat_session_model(&session.id, model.as_deref())?;
             session.model = model;
         }
         if let Some(tier) = overrides.service_tier.filter(|tier| !tier.is_empty()) {
             if session.service_tier.as_deref() != Some(tier.as_str()) {
-                store.set_chat_session_service_tier(&session.id, Some(&tier))?;
+                ChatsDb(&store).set_chat_session_service_tier(&session.id, Some(&tier))?;
                 session.service_tier = Some(tier);
             }
         }
@@ -2393,7 +2410,7 @@ impl ChatHost {
                 overrides.permission_revision,
             );
             if current.permission_mode.as_deref() != Some(mode.as_str()) {
-                store.set_chat_session_permission_mode(&session.id, &mode)?;
+                ChatsDb(&store).set_chat_session_permission_mode(&session.id, &mode)?;
             }
             session.permission_mode = Some(mode.clone());
             changes.insert(session_id.to_string(), (revision, mode));
@@ -2403,7 +2420,7 @@ impl ChatHost {
         });
         if session.permission_mode != effective_permission {
             if let Some(mode) = effective_permission.as_deref() {
-                store.set_chat_session_permission_mode(&session.id, mode)?;
+                ChatsDb(&store).set_chat_session_permission_mode(&session.id, mode)?;
             }
             session.permission_mode = effective_permission;
         }
@@ -2423,13 +2440,17 @@ impl ChatHost {
                     .is_some_and(|agent| agent.spec().caps.plan_reset)
                 && (current.plan_mode || current.plan_reset_pending);
             if current.plan_mode != plan_mode || current.plan_reset_pending != reset_pending {
-                store.set_chat_session_plan_state(&session.id, plan_mode, reset_pending)?;
+                ChatsDb(&store).set_chat_session_plan_state(
+                    &session.id,
+                    plan_mode,
+                    reset_pending,
+                )?;
             }
             session.plan_mode = plan_mode;
             session.plan_reset_pending = reset_pending;
             changes.insert(session_id.to_string(), (revision, plan_mode));
         }
-        let has_messages = store.has_chat_messages(session_id)?;
+        let has_messages = ChatsDb(&store).has_chat_messages(session_id)?;
         let starts_session = is_initial_chat_message(transcript_text.as_deref(), has_messages)
             || (has_annotations && !has_messages);
         let project = store
@@ -2437,12 +2458,12 @@ impl ChatHost {
             .ok_or_else(|| anyhow!("project not found"))?;
         if let Some(level) = overrides.reasoning_level.filter(|l| !l.is_empty()) {
             if session.reasoning_level.as_deref() != Some(level.as_str()) {
-                store.set_chat_session_reasoning_level(&session.id, &level)?;
+                ChatsDb(&store).set_chat_session_reasoning_level(&session.id, &level)?;
                 session.reasoning_level = Some(level);
             }
         }
         if session.archived && !flag_wake {
-            store.set_chat_session_archived(&session.id, false)?;
+            TurnsDb(&store).set_chat_session_archived(&session.id, false)?;
             session.archived = false;
         }
         let saved_images = images.resolve()?;
@@ -2479,7 +2500,7 @@ impl ChatHost {
                     .unwrap_or_else(|| "Image".into());
             }
             if !title.is_empty() {
-                store.set_chat_session_title(&session.id, &title, "fallback")?;
+                ChatsDb(&store).set_chat_session_title(&session.id, &title, "fallback")?;
                 session.title = Some(title);
             }
         }
@@ -2618,7 +2639,7 @@ impl ChatHost {
             let submission = {
                 let tx = store.begin_immediate()?;
                 let mut flags = if flag_wake {
-                    store.admit_flag_wakes(session_id, &turn.client_turn_id, now_ms())?
+                    RunsDb(&store).admit_flag_wakes(session_id, &turn.client_turn_id, now_ms())?
                 } else {
                     Vec::new()
                 };
@@ -2656,10 +2677,10 @@ impl ChatHost {
                             },
                         )?
                         .delivering(delivery, continuation);
-                    let admitted = store.append_chat_turn(stored_user.as_ref(), &turn)?;
+                    let admitted = TurnsDb(&store).append_chat_turn(stored_user.as_ref(), &turn)?;
                     if matches!(admitted, ChatTurnAdmission::Inserted) {
                         if let Some(previous) = previous_flag_turn {
-                            store.reattach_flag_wakes(
+                            RunsDb(&store).reattach_flag_wakes(
                                 session_id,
                                 &previous,
                                 &turn.client_turn_id,
@@ -2696,7 +2717,7 @@ impl ChatHost {
             if let Some(user_msg) = user_msg.as_ref() {
                 self.emit(TurnEvent::message(user_msg, &session.id));
             }
-            let _ = store.touch_chat_session(&session.id);
+            let _ = TurnsDb(&store).touch_chat_session(&session.id);
             let session = store
                 .get_chat_session(&session.id)
                 .ok()
@@ -2740,7 +2761,7 @@ impl ChatHost {
         let mut stopped = Vec::new();
         let mut parents = vec![id.to_string()];
         while let Some(parent) = parents.pop() {
-            for child in store.chat_delegates_of(&parent)? {
+            for child in ChatsDb(&store).chat_delegates_of(&parent)? {
                 let interrupted = self.turns.stop(&child, Stop::Hold).await?;
                 if interrupted {
                     news::mark_told(&store, &parent, &child)?;
@@ -2755,7 +2776,7 @@ impl ChatHost {
     }
 
     pub async fn interrupt_by_user(self: &Arc<Self>, session_id: &str) -> Result<()> {
-        Store::open()?.pause_chat(session_id)?;
+        ChatsDb(&Store::open()?).pause_chat(session_id)?;
         if !self.turns.stop(session_id, Stop::User).await? {
             self.stop_delegates_of_stopped(session_id).await;
         }
@@ -2993,14 +3014,18 @@ impl ChatHost {
             .begin_session_delete(session_id)
             .ok_or_else(|| anyhow!("session deletion is already in progress"))?;
         let mut preserved_companion_id: Option<String> = None;
-        if let Some(swarm) = Store::open()?.get_swarm_by_session(session_id)? {
+        if let Some(swarm) = ChatsDb(&Store::open()?).get_swarm_by_session(session_id)? {
             let (members, companion_id) = {
                 let _dispatch_guard = crate::swarm::lock_swarm_dispatch().await;
                 let store = Store::open()?;
-                let fresh_swarm = store.get_swarm(&swarm.id)?.unwrap_or(swarm);
-                let members = store.list_swarm_members(&fresh_swarm.id)?;
+                let fresh_swarm = TurnsDb(&store).get_swarm(&swarm.id)?.unwrap_or(swarm);
+                let members = ChatsDb(&store).list_swarm_members(&fresh_swarm.id)?;
                 let member_ids: Vec<String> = members.iter().map(|m| m.id.clone()).collect();
-                store.update_swarm_status(&fresh_swarm.id, "stopped", Some("Swarm deleted."))?;
+                ChatsDb(&store).update_swarm_status(
+                    &fresh_swarm.id,
+                    "stopped",
+                    Some("Swarm deleted."),
+                )?;
                 if matches!(fresh_swarm.status.as_str(), "running" | "paused") {
                     account::telemetry::capture(account::telemetry::Event::SwarmEnded {
                         reason: "deleted",
@@ -3016,7 +3041,7 @@ impl ChatHost {
                 Box::pin(self.delete_session(&member.session_id)).await?;
             }
         }
-        for side_chat in Store::open()?.side_chats_of(session_id)? {
+        for side_chat in ChatsDb(&Store::open()?).side_chats_of(session_id)? {
             Box::pin(self.delete_session(&side_chat)).await?;
         }
         (self.session_teardown)(session_id).await;
@@ -3041,11 +3066,11 @@ impl ChatHost {
             .unwrap()
             .retain(|(queued_session_id, _), _| queued_session_id != session_id);
         let store = Store::open()?;
-        let native_deletion = store.lock_native_deletion()?;
+        let native_deletion = ChatsDb(&store).lock_native_deletion()?;
         let session = store.get_chat_session(session_id)?;
         let worktree_owner = store.chat_worktree_owner(session_id)?;
         Self::purge_native_history(&[session_id.to_string()]).await?;
-        store.delete_chat_session(session_id)?;
+        ChatsDb(&store).delete_chat_session(session_id)?;
         drop(native_deletion);
         agents::end_session(session_id, EndReason::Deleted).await;
         self.emit(ChatEvent::ChatSessionDeleted {
@@ -3076,11 +3101,12 @@ impl ChatHost {
     }
 
     pub fn purge_native_history_blocking(store: &Store, session_ids: &[String]) -> Result<()> {
-        let (ids, retained) = store.native_sessions_for_deletion(session_ids, &["opencode"])?;
+        let (ids, retained) =
+            ChatsDb(store).native_sessions_for_deletion(session_ids, &["opencode"])?;
         agents::opencode::delete_opencode_sessions(&ids, &retained)?;
         let harnesses = agents::builtin_agents().map(|agent| agent.spec().id.as_ref());
-        let (ids, _) = store.native_sessions_for_deletion(session_ids, &harnesses)?;
-        agents::delete_isolated_sessions(&ids, &store.native_ids_outside(session_ids)?)
+        let (ids, _) = ChatsDb(store).native_sessions_for_deletion(session_ids, &harnesses)?;
+        agents::delete_isolated_sessions(&ids, &ChatsDb(store).native_ids_outside(session_ids)?)
     }
 }
 
@@ -3180,7 +3206,7 @@ pub fn turn_request_hash(
 
 pub fn list_messages(session_id: &str) -> Result<Vec<WireMessage>> {
     let store = Store::open()?;
-    Ok(store
+    Ok(TurnsDb(&store)
         .list_chat_messages(session_id)?
         .iter()
         .map(stored_to_wire)

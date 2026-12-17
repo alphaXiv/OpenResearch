@@ -7,6 +7,8 @@ use serde_json::Value;
 
 use crate::compaction::CompactCtx;
 use crate::ctx::TurnCtx;
+use crate::db::StoredChatMessage;
+use crate::db::TurnsDb;
 use crate::steer::SteerReceiver;
 use crate::{stored_to_wire, Turns};
 use agents::contract::{
@@ -19,8 +21,9 @@ use agents::transcript::{
 };
 use agents::{Adoption, CompactOutcome, ResumeAction, TurnFailure, TurnResult};
 use keep::KeptHandle;
-use store::{Store, StoredChatMessage, TokenUsage};
+use store::Store;
 use system::error::{anyhow, Error, Result};
+use system::usage::TokenUsage;
 
 pub(crate) async fn run_turn(agent: &dyn Agent, ctx: &mut TurnCtx) -> TurnResult {
     if let Some(model) = ctx.model.as_deref().filter(|_| ctx.resume.is_none()) {
@@ -141,7 +144,7 @@ pub fn native_sessions(harness: &str) -> Result<Vec<String>> {
             continue;
         };
         ids.extend(session.native_session_id);
-        for message in store.list_chat_messages(&id)? {
+        for message in TurnsDb(&store).list_chat_messages(&id)? {
             ids.extend(message.base_native_session_id);
             ids.extend(message.result_native_session_id);
         }
@@ -153,8 +156,7 @@ pub fn session_harness(id: &str, session_id: &str) -> Option<Box<dyn Agent>> {
     if !id.starts_with("acp:") {
         return agents::agent(id);
     }
-    let state = Store::open()
-        .ok()?
+    let state = TurnsDb(&Store::open().ok()?)
         .ensure_acp_session_state(session_id)
         .ok()??;
     agents::launched(id, state.launch)
@@ -166,14 +168,14 @@ pub(crate) fn reconcile_interrupted(
     reconcile: Reconcile,
 ) -> Option<WireMessage> {
     let store = Store::open().ok()?;
-    let stored = store
+    let stored = TurnsDb(&store)
         .list_chat_messages(session_id)
         .ok()?
         .into_iter()
         .find(|message| message.id == message_id)?;
     let mut message = stored_to_wire(&stored);
     reconcile(&mut message.parts);
-    store
+    TurnsDb(&store)
         .upsert_chat_message(&StoredChatMessage {
             parts_json: serde_json::to_value(&message.parts).ok()?,
             ..stored
@@ -214,14 +216,21 @@ fn token_usage(counts: &TokenCounts) -> TokenUsage {
     }
 }
 
-fn sample(sample: UsageSample) -> (String, Option<String>, TokenUsage, Option<store::Cost>) {
+fn sample(
+    sample: UsageSample,
+) -> (
+    String,
+    Option<String>,
+    TokenUsage,
+    Option<system::usage::Cost>,
+) {
     (
         sample.id,
         sample.provider,
         token_usage(&sample.tokens),
         sample
             .cost_usd
-            .and_then(|dollars| store::Cost::of(dollars, "USD")),
+            .and_then(|dollars| system::usage::Cost::of(dollars, "USD")),
     )
 }
 
@@ -240,7 +249,8 @@ pub fn record_unowned(
             scope,
             turn,
             outcome,
-        } => store.finalize_turn_usage(&late_execution(harness, session_id, scope, turn), outcome),
+        } => TurnsDb(store)
+            .finalize_turn_usage(&late_execution(harness, session_id, scope, turn), outcome),
         UsageEvent::Tokens {
             scope,
             turn,
@@ -249,12 +259,12 @@ pub fn record_unowned(
             last,
         } => {
             let total = token_usage(total);
-            if store.cumulative_counted(harness, scope, turn, &total)? {
+            if TurnsDb(store).cumulative_counted(harness, scope, turn, &total)? {
                 return Ok(());
             }
             let execution = late_execution(harness, session_id, scope, turn);
-            store.begin_usage_execution(&execution, &execution, harness)?;
-            store.record_cumulative_usage(
+            TurnsDb(store).begin_usage_execution(&execution, &execution, harness)?;
+            TurnsDb(store).record_cumulative_usage(
                 &execution,
                 harness,
                 scope,
@@ -320,7 +330,7 @@ impl TurnSink for TurnCtx {
     fn forget_native_session(&mut self) -> Result<()> {
         self.native_session_id = None;
         self.native_fork_at = None;
-        Store::open()?.set_chat_session_native_id(&self.session_id, None)
+        TurnsDb(&Store::open()?).set_chat_session_native_id(&self.session_id, None)
     }
 
     fn native_message(&mut self, id: &str) {
@@ -360,7 +370,7 @@ impl TurnSink for TurnCtx {
         let Some(execution) = self.usage_execution_id() else {
             return Ok(());
         };
-        Store::open()?.begin_native_usage_attempt(
+        TurnsDb(&Store::open()?).begin_native_usage_attempt(
             execution,
             prefix,
             &self.harness,
@@ -404,7 +414,7 @@ impl TurnSink for TurnCtx {
 
     fn plan_reset_applied(&mut self) -> Result<()> {
         if self.plan_reset_pending {
-            Store::open()?.clear_chat_session_plan_reset(&self.session_id)?;
+            TurnsDb(&Store::open()?).clear_chat_session_plan_reset(&self.session_id)?;
             self.plan_reset_pending = false;
         }
         Ok(())
@@ -534,7 +544,7 @@ impl TurnSink for TurnCtx {
         match usage {
             NativeUsage::Prompts(samples) => {
                 if let Err(error) = Store::open().and_then(|store| {
-                    store.record_acp_prompt_usage(execution, &self.harness, &samples)
+                    TurnsDb(&store).record_acp_prompt_usage(execution, &self.harness, &samples)
                 }) {
                     eprintln!("orx up: could not persist ACP token usage: {error}");
                 }
@@ -545,7 +555,7 @@ impl TurnSink for TurnCtx {
                 restored,
             } => {
                 if let Err(error) = Store::open().and_then(|store| {
-                    store.record_acp_cost(
+                    TurnsDb(&store).record_acp_cost(
                         execution,
                         &self.harness,
                         &native_session,

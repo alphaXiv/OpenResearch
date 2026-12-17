@@ -9,16 +9,18 @@ use tokio::sync::watch;
 
 use crate::attachments::{save_legacy_images, AttachmentRef, LegacyImageAttachment};
 use crate::client_turn_conflict;
+use crate::db::ChatsDb;
 use crate::ChatEvent;
 use crate::{
     build_steer_message, message_transcript, turn_request_hash, AnnotatedText, ChatHost,
     SendTurnRequest, SteerInput, TranscriptDisplay, TurnAdmission, TurnAttachments, TurnSubmission,
 };
 use agents::transcript::{OrxDisplay, SteerMessage, TextAnnotation};
-use store::StoredQueuedChatMessage;
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
+use turns::db::StoredQueuedChatMessage;
+use turns::db::TurnsDb;
 use turns::held_reply;
 use turns::transcript::cap_tool_text;
 use turns::SlotHolder;
@@ -156,7 +158,7 @@ pub fn legacy_opening_message(
     text: String,
     created_at: i64,
     brief_recorded: bool,
-) -> Result<store::StoredQueuedChatMessage> {
+) -> Result<turns::db::StoredQueuedChatMessage> {
     let id = format!("legacy_spawn_{session_id}");
     let transcript_text = brief_recorded.then(String::new);
     let overrides = TurnOverrides::default();
@@ -191,7 +193,7 @@ pub fn legacy_opening_message(
         next_retry_at: None,
         agent: None,
     };
-    Ok(store::StoredQueuedChatMessage {
+    Ok(turns::db::StoredQueuedChatMessage {
         id: id.clone(),
         session_id: session_id.to_string(),
         client_turn_id: id,
@@ -433,7 +435,7 @@ impl ChatHost {
             .unwrap()
             .get(session_id)
             .cloned();
-        let restored = store
+        let restored = ChatsDb(store)
             .list_queued_chat_messages_for_session(session_id)?
             .into_iter()
             .filter_map(|row| QueuedMessage::deserialize(&row.payload_json).ok())
@@ -536,7 +538,7 @@ impl ChatHost {
             .unwrap()
             .remove(session_id);
         if let Err(error) = Store::open()
-            .and_then(|store| store.delete_queued_chat_messages_for_session(session_id))
+            .and_then(|store| ChatsDb(&store).delete_queued_chat_messages_for_session(session_id))
         {
             if !self
                 .queue_dispatch_in_flight
@@ -592,7 +594,7 @@ impl ChatHost {
             if !q.iter().any(|message| message.id == item_id) {
                 return Ok(false);
             }
-            store.delete_queued_chat_message(item_id)?;
+            ChatsDb(&store).delete_queued_chat_message(item_id)?;
             let before = q.len();
             q.retain(|m| m.id != item_id);
             let removed = q.len() != before;
@@ -669,7 +671,7 @@ impl ChatHost {
                 return Ok(false);
             };
             let attempts = queue[index].dispatch_attempts;
-            store.update_queued_chat_message(item_id, &serde_json::to_value(&reset)?)?;
+            ChatsDb(&store).update_queued_chat_message(item_id, &serde_json::to_value(&reset)?)?;
             queue[index] = reset;
             attempts
         };
@@ -997,7 +999,7 @@ impl ChatHost {
                         && agents::agent(&current.harness)
                             .is_some_and(|agent| agent.spec().caps.plan_reset)
                         && (current.plan_mode || current.plan_reset_pending);
-                    if store
+                    if ChatsDb(&store)
                         .set_chat_session_plan_state(session_id, plan_mode, reset_pending)
                         .is_ok()
                     {
@@ -1091,7 +1093,7 @@ impl ChatHost {
                     let _mutation = self.queue_persistence.lock().unwrap();
                     dispatch_cleanup.finish_locked(true);
                     if let Ok(store) = Store::open() {
-                        let _ = store.delete_queued_chat_message(&item.id);
+                        let _ = ChatsDb(&store).delete_queued_chat_message(&item.id);
                     }
                 }
                 self.resume_persisted_queues();
@@ -1144,7 +1146,7 @@ impl ChatHost {
                 }
                 if let Ok(store) = Store::open() {
                     if let Ok(payload) = serde_json::to_value(&item) {
-                        let _ = store.update_queued_chat_message(&item.id, &payload);
+                        let _ = ChatsDb(&store).update_queued_chat_message(&item.id, &payload);
                     }
                 }
                 let retry_identity = (item.id.clone(), item.next_retry_at);
@@ -1272,7 +1274,7 @@ impl ChatHost {
             agent: None,
         };
         let payload_json = serde_json::to_value(&queued)?;
-        store.insert_queued_chat_message(&StoredQueuedChatMessage {
+        ChatsDb(store).insert_queued_chat_message(&StoredQueuedChatMessage {
             id,
             session_id: session_id.to_string(),
             client_turn_id,
@@ -1294,7 +1296,7 @@ impl ChatHost {
             eprintln!("orx up: could not reload the queue of chat {session_id}: {error}");
         }
         if let Some(id) = steer_client_turn_id.as_deref() {
-            if let Err(error) = store.finish_steer(session_id, id) {
+            if let Err(error) = TurnsDb(store).finish_steer(session_id, id) {
                 eprintln!(
                     "orx up: could not confirm queued steer {id} in chat {session_id}: {error}"
                 );
@@ -1318,7 +1320,7 @@ impl ChatHost {
     ) -> Result<Vec<SteerMessage>> {
         let _mutation = self.queue_persistence.lock().unwrap();
         let store = Store::open()?;
-        let rows: HashSet<String> = store
+        let rows: HashSet<String> = ChatsDb(&store)
             .list_queued_chat_messages_for_session(session_id)?
             .into_iter()
             .map(|row| row.id)
@@ -1354,7 +1356,7 @@ impl ChatHost {
             return true;
         }
         if let Err(error) =
-            Store::open().and_then(|store| store.consume_queued_steer_message(steer_id))
+            Store::open().and_then(|store| ChatsDb(&store).consume_queued_steer_message(steer_id))
         {
             eprintln!(
                 "orx up: could not remove read steer {steer_id} in chat {session_id}: {error}"
@@ -1424,7 +1426,7 @@ impl ChatHost {
     pub fn block_stop_steer(&self, session_id: &str, steer_id: &str, reason: &str) -> bool {
         let _mutation = self.queue_persistence.lock().unwrap();
         let blocked = Store::open().and_then(|store| {
-            let Some(row) = store
+            let Some(row) = ChatsDb(&store)
                 .list_queued_chat_messages_for_session(session_id)?
                 .into_iter()
                 .find(|row| row.id == steer_id)
@@ -1434,7 +1436,7 @@ impl ChatHost {
             let mut item = QueuedMessage::deserialize(&row.payload_json)?;
             item.dispatch_error = Some(reason.to_string());
             item.next_retry_at = None;
-            store.update_queued_chat_message(&row.id, &serde_json::to_value(&item)?)?;
+            ChatsDb(&store).update_queued_chat_message(&row.id, &serde_json::to_value(&item)?)?;
             Ok(())
         });
         match blocked {
@@ -1464,8 +1466,8 @@ pub fn send_live_steer(
     message: SteerMessage,
 ) -> Result<bool> {
     if let Some(id) = client_turn_id {
-        if !store.claim_steer(session_id, id, request_hash)? {
-            let Some((hash, delivered)) = store.steer_receipt(session_id, id)? else {
+        if !TurnsDb(store).claim_steer(session_id, id, request_hash)? {
+            let Some((hash, delivered)) = TurnsDb(store).steer_receipt(session_id, id)? else {
                 return Ok(false);
             };
             if hash != request_hash {
@@ -1479,7 +1481,7 @@ pub fn send_live_steer(
     }
     if let Err(error) = host.queue_steer(session_id, &message, store) {
         if let Some(id) = client_turn_id {
-            store.discard_steer(session_id, id)?;
+            TurnsDb(store).discard_steer(session_id, id)?;
         }
         return Err(error);
     }

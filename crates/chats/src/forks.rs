@@ -5,6 +5,7 @@ use serde::Deserialize;
 use crate::attachments::{
     attachment_path, attachments_dir, stays_in_attachments_dir, SavedAttachment,
 };
+use crate::db::ChatsDb;
 use crate::switch::fresh_branches;
 use crate::ChatEvent;
 use crate::{
@@ -12,9 +13,11 @@ use crate::{
     TurnAttachments, TurnSubmission,
 };
 use agents::transcript::{TextAnnotation, WirePart};
-use store::{Store, StoredChatMessage, StoredChatSession};
+use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
+use turns::db::StoredChatMessage;
+use turns::db::TurnsDb;
 use turns::transcript::{is_reseeded_compaction, COMPACTED_TOOL};
 use turns::Reserve;
 use turns::TurnOverrides;
@@ -29,7 +32,7 @@ impl ChatHost {
     ) -> Result<bool> {
         let mut overrides = TurnOverrides::default();
         let store = Store::open()?;
-        let messages = store.list_chat_messages(session_id)?;
+        let messages = TurnsDb(&store).list_chat_messages(session_id)?;
         let target = messages
             .iter()
             .find(|m| m.id == message_id)
@@ -72,9 +75,11 @@ impl ChatHost {
             ForkKind::Retry => replayed_attachments(inputs.iter().copied())?,
         };
         let orx_input = match kind {
-            ForkKind::Retry if anchor_parts.iter().any(|part| part.orx.is_some()) => store
-                .chat_turn_for_user_message(session_id, &anchor.id)?
-                .map(|turn| turn.prepared_input),
+            ForkKind::Retry if anchor_parts.iter().any(|part| part.orx.is_some()) => {
+                ChatsDb(&store)
+                    .chat_turn_for_user_message(session_id, &anchor.id)?
+                    .map(|turn| turn.prepared_input)
+            }
             _ => None,
         };
         if text.is_empty() && annotations.is_empty() && attachments.is_empty() {
@@ -122,7 +127,7 @@ impl ChatHost {
             rewind_target(anchor)
         };
         self.leave_branch(&session).await?;
-        store.set_chat_session_active_leaf(session_id, leaf.as_deref())?;
+        TurnsDb(&store).set_chat_session_active_leaf(session_id, leaf.as_deref())?;
         if forks {
             fork_branch(
                 &store,
@@ -132,7 +137,7 @@ impl ChatHost {
                 leaf.as_deref(),
             )?;
         } else if let Some(native) = &rewind {
-            store.set_chat_session_native_id(session_id, native.as_deref())?;
+            TurnsDb(&store).set_chat_session_native_id(session_id, native.as_deref())?;
         }
         self.emit(ChatEvent::ChatBranch {
             session_id: session_id.to_string(),
@@ -158,14 +163,14 @@ impl ChatHost {
         let started = matches!(&submitted, Ok(TurnSubmission::Started(_)));
         if !started {
             if forks || rewind.is_some() {
-                let _ = store.set_chat_session_native_fork(
+                let _ = TurnsDb(&store).set_chat_session_native_fork(
                     session_id,
                     session.native_session_id.as_deref(),
                     session.native_fork_at.as_deref(),
                 );
             }
-            let _ =
-                store.set_chat_session_active_leaf(session_id, session.active_leaf_id.as_deref());
+            let _ = TurnsDb(&store)
+                .set_chat_session_active_leaf(session_id, session.active_leaf_id.as_deref());
             self.emit(ChatEvent::ChatBranch {
                 session_id: session_id.to_string(),
                 active_leaf_id: session.active_leaf_id,
@@ -181,7 +186,7 @@ impl ChatHost {
             .await
             .ok_or_else(|| anyhow!("session is busy — interrupt it first"))?;
         let store = Store::open()?;
-        let messages = store.list_chat_messages(session_id)?;
+        let messages = TurnsDb(&store).list_chat_messages(session_id)?;
         let selected = messages
             .iter()
             .find(|m| m.id == leaf_id)
@@ -191,7 +196,7 @@ impl ChatHost {
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
         self.leave_branch(&session).await?;
-        store.set_chat_session_active_leaf(session_id, Some(&tip.id))?;
+        TurnsDb(&store).set_chat_session_active_leaf(session_id, Some(&tip.id))?;
         if forks_at_message(&session.harness) {
             fork_branch(
                 &store,
@@ -201,7 +206,7 @@ impl ChatHost {
                 Some(&tip.id),
             )?;
         } else if fresh_branches(&session) {
-            store.set_chat_session_native_id(session_id, None)?;
+            TurnsDb(&store).set_chat_session_native_id(session_id, None)?;
         } else {
             let resume = active_path(&messages, Some(tip.id.as_str()))
                 .into_iter()
@@ -218,7 +223,7 @@ impl ChatHost {
                         .clone()
                         .or_else(|| message.base_native_session_id.clone())
                 });
-            store.set_chat_session_native_id(session_id, resume.as_deref())?;
+            TurnsDb(&store).set_chat_session_native_id(session_id, resume.as_deref())?;
         }
         self.emit(ChatEvent::ChatBranch {
             session_id: session_id.to_string(),
@@ -246,7 +251,7 @@ impl ChatHost {
         let parent = store
             .get_chat_session(&parent.id)?
             .ok_or_else(|| anyhow!("chat session is gone"))?;
-        let messages = store.list_chat_messages(&parent.id)?;
+        let messages = TurnsDb(&store).list_chat_messages(&parent.id)?;
         let mut session = side_chat_session(&parent, &messages);
         if let Some(agent) = agent {
             session.harness = agent.harness;
@@ -264,11 +269,14 @@ impl ChatHost {
                 session.model.as_deref(),
             )?;
         }
-        store.create_chat_session(&session)?;
-        store.set_chat_lit_sources(&session.id, store.chat_lit_sources(&parent.id)?.as_deref())?;
+        ChatsDb(&store).create_chat_session(&session)?;
+        ChatsDb(&store).set_chat_lit_sources(
+            &session.id,
+            ChatsDb(&store).chat_lit_sources(&parent.id)?.as_deref(),
+        )?;
         transaction.commit()?;
         if self.turns.hold(&parent.id).deleting || store.get_chat_session(&parent.id)?.is_none() {
-            store.delete_chat_session(&session.id)?;
+            ChatsDb(&store).delete_chat_session(&session.id)?;
             return Err(anyhow!("chat session is gone"));
         }
         self.emit_session(Some(session.clone())).await;
@@ -307,7 +315,7 @@ pub fn fork_branch(
     leaf: Option<&str>,
 ) -> Result<()> {
     let (native, at) = fork_point(messages, harness, leaf).unzip();
-    store.set_chat_session_native_fork(session_id, native.as_deref(), at.as_deref())
+    TurnsDb(store).set_chat_session_native_fork(session_id, native.as_deref(), at.as_deref())
 }
 
 pub fn rewind_target(anchor: &StoredChatMessage) -> Option<Option<String>> {
@@ -380,7 +388,7 @@ pub fn effective_bootstrap_context(
     session: &StoredChatSession,
 ) -> Result<Option<String>> {
     if let Some(context) = &session.bootstrap_context {
-        let messages = store.list_chat_messages(&session.id)?;
+        let messages = TurnsDb(store).list_chat_messages(&session.id)?;
         let compacted = messages
             .iter()
             .rev()
@@ -413,7 +421,7 @@ pub fn effective_bootstrap_context(
     ) else {
         return Ok(None);
     };
-    let messages = store.list_chat_messages(parent)?;
+    let messages = TurnsDb(store).list_chat_messages(parent)?;
     if !messages.iter().any(|message| &message.id == leaf) {
         return Err(anyhow!("side chat parent context is unavailable"));
     }

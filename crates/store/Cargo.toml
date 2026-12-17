@@ -13,10 +13,8 @@ workspace = true
 [dependencies]
 diesel.workspace = true
 diesel_migrations = { version = "2.4", default-features = false, features = ["sqlite"] }
-fd-lock.workspace = true
 orx-host-proto = { path = "../orx-host-proto" }
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 system = { path = "../system" }
-uuid.workspace = true

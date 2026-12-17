@@ -1,4 +1,8 @@
 use super::*;
+use crate::db::AppDb;
+use chats::db::ChatsDb;
+use projects::db::ProjectsDb;
+use runs::db::RunsDb;
 
 #[derive(Default, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -61,7 +65,7 @@ pub(super) async fn delete_project_inner(
             artifacts_error: None,
         });
     }
-    let in_flight: Vec<_> = store
+    let in_flight: Vec<_> = RunsDb(&store)
         .list_runs_by_project(&id)?
         .into_iter()
         .filter(|r| !is_terminal_status(&r.status))
@@ -110,7 +114,7 @@ pub(super) async fn delete_project_inner(
         let _ = state.chat.interrupt(&session.id).await;
         agents::end_session(&session.id, agents::contract::EndReason::Deleted).await;
     }
-    let projects = store.list_local_projects()?;
+    let projects = ProjectsDb(&store).list_local_projects()?;
     let artifacts = projects::artifacts::plan_cleanup(&project, query.delete_artifacts, &projects)?;
     let session_ids = sessions
         .iter()
@@ -118,9 +122,9 @@ pub(super) async fn delete_project_inner(
         .collect::<Vec<_>>();
     let swarm_dispatch = chats::swarm::lock_swarm_dispatch().await;
     let mut ending_swarms = Vec::new();
-    for swarm in store.list_project_swarms(&id)? {
+    for swarm in ChatsDb(&store).list_project_swarms(&id)? {
         if matches!(swarm.status.as_str(), "running" | "paused") {
-            let members = store.list_swarm_members(&swarm.id)?.len();
+            let members = ChatsDb(&store).list_swarm_members(&swarm.id)?.len();
             ending_swarms.push((swarm.started_at, members));
         }
     }
@@ -128,7 +132,7 @@ pub(super) async fn delete_project_inner(
     tokio::task::spawn_blocking(move || {
         let native_purge = (!session_ids.is_empty())
             .then_some(|| chats::ChatHost::purge_native_history_blocking(&store, &session_ids));
-        store.delete_local_project_with(&project_id, native_purge)
+        AppDb(&store).delete_local_project_with(&project_id, native_purge)
     })
     .await
     .map_err(|error| anyhow!("project row deletion task failed: {error}"))??;

@@ -1,8 +1,8 @@
+use super::ChatsDb;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
-
-use super::rows::{Exists, IdRow};
-use super::{schema, Store};
+use store::rows::{Exists, IdRow};
+use store::schema;
 use system::error::Result;
 use system::now_ms;
 
@@ -63,9 +63,9 @@ latest AS (
     SELECT *, NOT (idle IS 1 AND told_turn_id IS turn_id) AS pending FROM subscribed
 )";
 
-impl Store {
+impl ChatsDb<'_> {
     pub fn subscribe_chat(
-        &self,
+        self,
         subscriber: &str,
         target: &str,
         told_turn_id: Option<&str>,
@@ -86,7 +86,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn pause_chat_subscription(&self, subscriber: &str, target: &str) -> Result<bool> {
+    pub fn pause_chat_subscription(self, subscriber: &str, target: &str) -> Result<bool> {
         use schema::chat_subscriptions as s;
         Ok(diesel::update(s::table.find((subscriber, target)))
             .set(s::paused.eq(true))
@@ -94,7 +94,7 @@ impl Store {
             == 1)
     }
 
-    pub fn unsubscribe_chat(&self, subscriber: &str, target: &str) -> Result<bool> {
+    pub fn unsubscribe_chat(self, subscriber: &str, target: &str) -> Result<bool> {
         use schema::chat_subscriptions as s;
         Ok(diesel::delete(
             s::table
@@ -106,7 +106,7 @@ impl Store {
     }
 
     pub fn list_chat_subscriptions(
-        &self,
+        self,
         subscriber: Option<&str>,
     ) -> Result<Vec<ChatSubscription>> {
         Ok(diesel::sql_query(format!(
@@ -121,7 +121,7 @@ impl Store {
         .load(&mut *self.conn())?)
     }
 
-    pub fn list_ready_chat_subscriptions(&self) -> Result<Vec<ReadyChatSubscription>> {
+    pub fn list_ready_chat_subscriptions(self) -> Result<Vec<ReadyChatSubscription>> {
         let ready = diesel::sql_query(format!(
             "WITH {LATEST_SUBSCRIBED_TURNS}
              SELECT subscriber_session_id, target_session_id, turn_id, state AS turn_state,
@@ -141,7 +141,7 @@ impl Store {
         .load::<ReadyChatSubscription>(&mut *self.conn())?;
         let mut unclaimed = Vec::with_capacity(ready.len());
         for subscription in ready {
-            if !self.chat_subscription_claimed(
+            if !system::lease::Leases(self.data_dir()).chat_subscription_claimed(
                 &subscription.subscriber_session_id,
                 &subscription.target_session_id,
             )? {
@@ -151,7 +151,7 @@ impl Store {
         Ok(unclaimed)
     }
 
-    pub fn untold_chat_answers(&self, ready: &ReadyChatSubscription) -> Result<Vec<String>> {
+    pub fn untold_chat_answers(self, ready: &ReadyChatSubscription) -> Result<Vec<String>> {
         let answers = diesel::sql_query(
             "SELECT e.assistant_message_id AS id FROM chat_turns e
              JOIN chat_turns now ON now.id = ?2
@@ -174,7 +174,7 @@ impl Store {
     }
 
     pub fn claim_chat_subscription(
-        &self,
+        self,
         subscriber: &str,
         target: &str,
         event: ToldEvent,
@@ -206,13 +206,14 @@ impl Store {
         if !untold {
             return Ok(None);
         }
-        let token = self.claim_chat_subscription_lease(subscriber, target)?;
+        let token = system::lease::Leases(self.data_dir())
+            .claim_chat_subscription_lease(subscriber, target)?;
         tx.commit()?;
         Ok(token)
     }
 
     pub fn settle_chat_subscription(
-        &self,
+        self,
         subscriber: &str,
         target: &str,
         token: &str,
@@ -235,7 +236,9 @@ impl Store {
         .bind::<Nullable<Text>, _>(turn)
         .bind::<Nullable<Text>, _>(prompt)
         .execute(&mut *self.conn())?;
-        if !self.release_chat_subscription_lease(subscriber, target, token)? {
+        if !system::lease::Leases(self.data_dir())
+            .release_chat_subscription_lease(subscriber, target, token)?
+        {
             return Ok(false);
         }
         tx.commit()?;

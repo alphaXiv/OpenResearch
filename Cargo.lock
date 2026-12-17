@@ -9,6 +9,7 @@ dependencies = [
  "anyhow",
  "api",
  "base64 0.22.1",
+ "diesel",
  "futures",
  "httpdate",
  "libc",
@@ -609,6 +610,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "compute",
+ "diesel",
  "futures",
  "keep",
  "projects",
@@ -3521,6 +3523,7 @@ dependencies = [
  "base64 0.22.1",
  "cbc",
  "compute",
+ "diesel",
  "futures",
  "libc",
  "pbkdf2",
@@ -3747,6 +3750,7 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.22.1",
+ "diesel",
  "fd-lock",
  "futures",
  "host-binary",
@@ -4470,13 +4474,11 @@ version = "0.2.32"
 dependencies = [
  "diesel",
  "diesel_migrations",
- "fd-lock",
  "orx-host-proto",
  "schemars 1.2.2",
  "serde",
  "serde_json",
  "system",
- "uuid",
 ]
 
 [[package]]
@@ -5079,6 +5081,7 @@ dependencies = [
  "agents",
  "anyhow",
  "async-trait",
+ "diesel",
  "fd-lock",
  "futures",
  "keep",

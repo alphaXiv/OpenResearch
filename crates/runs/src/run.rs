@@ -1,3 +1,4 @@
+use crate::db::RunsDb;
 use store::{Store, StoredRun};
 use system::error::Result;
 
@@ -34,7 +35,7 @@ pub struct Run {
 
 impl Run {
     pub fn new(store: &Store, run: &StoredRun) -> Result<Self> {
-        let state = store
+        let state = RunsDb(store)
             .engine_run_state(&run.id)?
             .filter(|_| compute::handle::is_engine_row(run));
         let started_at = state.as_ref().and_then(|state| state.started_at);
@@ -62,7 +63,7 @@ impl Run {
             started_at,
             exit_code: run.exit_code,
             contact,
-            cancelling: !store::is_terminal_status(&run.status)
+            cancelling: !crate::db::is_terminal_status(&run.status)
                 && (run.cancel_requested || accepted),
             cancel_error: super::cancel_error(&run.id),
             cancel_unconfirmed,
@@ -169,7 +170,7 @@ impl Run {
 
     pub fn next_step(&self) -> Option<String> {
         use store::Contact;
-        if store::is_terminal_status(self.status.as_str()) {
+        if crate::db::is_terminal_status(self.status.as_str()) {
             return None;
         }
         let abandon = format!("if the job is gone for good, `orx exp abandon {}`", self.id);
@@ -315,7 +316,7 @@ pub(crate) fn last_error(log: &str) -> Option<&str> {
 
 pub fn run_host(store: &Store, run: &StoredRun) -> Result<Option<String>> {
     compute::handle::run_host(run, || {
-        Ok(store
+        Ok(RunsDb(store)
             .engine_run_state(&run.id)?
             .and_then(|state| state.launch))
     })
@@ -332,7 +333,7 @@ pub fn run_duration_ms(run: &StoredRun, started_at: Option<i64>) -> i64 {
 
 pub fn elapsed_ms(status: &str, start: i64, updated_at: i64, ended_at: Option<i64>) -> i64 {
     let end = ended_at.unwrap_or_else(|| {
-        if store::is_terminal_status(status) {
+        if crate::db::is_terminal_status(status) {
             updated_at
         } else {
             system::now_ms()
@@ -365,7 +366,7 @@ pub struct ApiRun {
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub struct RunOutcome {
-    by: store::StopBy,
+    by: crate::db::StopBy,
     at: i64,
     #[schemars(schema_with = "system::schema::nullable::<String>")]
     reason: Option<String>,
@@ -375,11 +376,11 @@ pub struct RunOutcome {
 
 impl ApiRun {
     pub fn new(store: &Store, run: &StoredRun) -> Result<Self> {
-        let launch = store
+        let launch = RunsDb(store)
             .engine_run_state(&run.id)?
             .filter(|_| compute::handle::is_engine_row(run))
             .and_then(|state| state.launch);
-        let collection = store.log_collection(&run.id)?;
+        let collection = RunsDb(store).log_collection(&run.id)?;
         Ok(Self {
             run: Run::new(store, run)?,
             project_id: run.project_id.clone(),
@@ -396,7 +397,7 @@ impl ApiRun {
                         reason.clone()
                     }
                 }),
-            notice_error: store.run_notice_error(&run.id)?,
+            notice_error: RunsDb(store).run_notice_error(&run.id)?,
             chat_session_id: run.chat_session_id.clone(),
             log_collection: collection
                 .as_ref()
@@ -412,7 +413,7 @@ fn run_outcome(store: &Store, run: &StoredRun) -> Option<RunOutcome> {
     if run.status != "cancelled" {
         return None;
     }
-    let stop = match store.run_stop(&run.id) {
+    let stop = match RunsDb(store).run_stop(&run.id) {
         Ok(stop) => stop?,
         Err(error) => {
             eprintln!("orx up: run {}: {error:#}", run.id);

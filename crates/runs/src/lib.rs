@@ -1,5 +1,6 @@
 mod bus;
 pub mod commands;
+pub mod db;
 pub mod estimate;
 pub mod experiments;
 pub mod flags;
@@ -27,6 +28,7 @@ use std::time::Duration;
 
 use tokio::sync::OwnedMutexGuard;
 
+use crate::db::RunsDb;
 use bus::Bus;
 pub use bus::RunEvent;
 pub use commands::Runs;
@@ -56,7 +58,7 @@ pub(crate) struct StoreFence<'a> {
 
 impl Fence for StoreFence<'_> {
     fn cancelled(&self) -> bool {
-        lock(self.store)
+        RunsDb(&lock(self.store))
             .engine_run_state(self.run_id)
             .ok()
             .flatten()
@@ -70,7 +72,7 @@ impl Fence for StoreFence<'_> {
             taken_at: self.taken_at,
             submitter: Some(submitter),
         };
-        if lock(self.store).record_submitter(self.run_id, self.attempt, &fence)? {
+        if RunsDb(&lock(self.store)).record_submitter(self.run_id, self.attempt, &fence)? {
             Ok(())
         } else {
             Err(anyhow!(
@@ -186,7 +188,9 @@ impl Engine {
         let phase = phase_of(&run)?;
         let wanted = reconcile::is_tombstone(phase, &state.contact)
             || (matches!(phase, Phase::Starting | Phase::Running)
-                && self.store().accept_run_stop(run_id, None, None)?.is_some());
+                && RunsDb(&self.store())
+                    .accept_run_stop(run_id, None, None)?
+                    .is_some());
         let Some(handle) = handle_of(&run) else {
             return Ok(());
         };
@@ -257,7 +261,9 @@ impl Engine {
 
 fn load(store: &Store, run_id: &str) -> Result<(StoredRun, EngineRunState)> {
     let missing = || anyhow!("Run {run_id} not found");
-    let run = store.get_run(run_id)?.ok_or_else(missing)?;
-    let state = store.engine_run_state(run_id)?.ok_or_else(missing)?;
+    let run = RunsDb(store).get_run(run_id)?.ok_or_else(missing)?;
+    let state = RunsDb(store)
+        .engine_run_state(run_id)?
+        .ok_or_else(missing)?;
     Ok((run, state))
 }

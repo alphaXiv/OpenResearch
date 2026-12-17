@@ -1,6 +1,8 @@
 use super::*;
+use crate::db::ProjectSettings;
+use crate::db::ProjectsDb;
 use agents::profiles::present;
-use store::{ComputeDefault, ProjectSettings, SlurmDefaults, StoredAgentSelection};
+use store::{ComputeDefault, SlurmDefaults, StoredAgentSelection};
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -43,7 +45,7 @@ impl Command for GetProjectSettings {
         store
             .get_local_project(&id)?
             .ok_or_else(|| not_found("project"))?;
-        Ok(store.project_settings(&id)?)
+        Ok(ProjectsDb(&store).project_settings(&id)?)
     }
 }
 
@@ -111,7 +113,7 @@ impl Command for UpdateProjectSettings {
         store
             .get_local_project(&id)?
             .ok_or_else(|| not_found("project"))?;
-        let saved = store.update_project_settings(&id, |settings| {
+        let saved = ProjectsDb(&store).update_project_settings(&id, |settings| {
             if let Some(slurm) = slurm {
                 settings.slurm = slurm;
             }

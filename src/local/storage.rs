@@ -5,6 +5,7 @@ use store::Store;
 use system::error::{anyhow, Context, Result};
 use system::paths::{copy_verified, sync_directory};
 
+use projects::db::ProjectsDb;
 use projects::git::Repo;
 
 pub async fn prepare() -> Result<()> {
@@ -417,7 +418,8 @@ pub(crate) fn repair_paths(data: &Path, mappings: &[(PathBuf, PathBuf)]) -> Resu
         }
     }
     if !refs.projects.is_empty() {
-        Store::open_at(data.to_path_buf())?.relocate_project_paths(&refs.projects)?;
+        crate::store_import::prepare(data)?;
+        ProjectsDb(&Store::open_at(data.to_path_buf())?).relocate_project_paths(&refs.projects)?;
     }
     for changes in refs.opencode {
         changes.apply()?;

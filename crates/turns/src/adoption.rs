@@ -5,6 +5,8 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::ctx::{turn_ctx_from_stored, TurnCtx};
+use crate::db::StoredChatTurn;
+use crate::db::TurnsDb;
 use crate::restart::materialize_unfinished_turns;
 use crate::sink::session_harness;
 use crate::slot::{Reservation, TurnState};
@@ -13,7 +15,7 @@ use agents::contract::Agent;
 use agents::transcript::WireMessage;
 use agents::Adoption;
 use keep::{self, Liveness, Owner, Record};
-use store::{Store, StoredChatTurn};
+use store::Store;
 use system::error::{anyhow, bail, Result};
 
 const ADOPT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -221,7 +223,7 @@ fn claim(
     }
     let harness = session_harness(harness_id, session_id)
         .ok_or_else(|| Refusal::Stop(format!("no harness of this version runs {harness_id}")))?;
-    let turn = store
+    let turn = TurnsDb(&store)
         .latest_chat_turn(session_id)
         .map_err(|error| Refusal::unread("its turns", error))?
         .filter(unfinished);
@@ -257,7 +259,7 @@ fn resumed_turn(
     store: &Store,
     turn: &StoredChatTurn,
 ) -> std::result::Result<TurnCtx, Refusal> {
-    let checkpoint = store
+    let checkpoint = TurnsDb(store)
         .chat_turn_checkpoint(&turn.id)
         .map_err(|error| Refusal::unread("its checkpoint", error))?
         .ok_or_else(|| Refusal::Stop(format!("turn {} has no checkpoint", turn.id)))?;
@@ -269,7 +271,7 @@ fn resumed_turn(
         .get_local_project(&session.project_id)
         .map_err(|error| Refusal::unread("its project", error))?
         .ok_or_else(|| Refusal::Stop(format!("project {} is gone", session.project_id)))?;
-    let message = store
+    let message = TurnsDb(store)
         .get_chat_message(&turn.assistant_message_id)
         .map_err(|error| Refusal::unread("its transcript", error))?;
     let assistant = match message {
@@ -321,16 +323,16 @@ pub(crate) async fn resume_turns(chat: &Arc<Turns>, startup: bool) -> Result<Vec
     }
 
     let unfinished = if startup {
-        if let Err(error) = store.reattach_root_recovery_cards() {
+        if let Err(error) = TurnsDb(&store).reattach_root_recovery_cards() {
             eprintln!("orx up: chats whose history a recovery card hides stay hidden: {error:#}");
         }
-        store.reconcile_unfinished_chat_turns()?
+        TurnsDb(&store).reconcile_unfinished_chat_turns()?
     } else {
-        store.reconcile_expired_unfinished_chat_turns(&chat.held_leases())?
+        TurnsDb(&store).reconcile_expired_unfinished_chat_turns(&chat.held_leases())?
     };
     let on_their_own = unfinished
         .iter()
-        .filter(|turn| turn.error_kind.as_deref() == Some(store::QUIT_ERROR_KIND))
+        .filter(|turn| turn.error_kind.as_deref() == Some(crate::db::QUIT_ERROR_KIND))
         .cloned()
         .collect();
     for (session_id, message) in materialize_unfinished_turns(&store, unfinished)? {
@@ -365,7 +367,7 @@ fn resumed(
     session_id: &str,
     resume: &Resumable,
 ) -> Result<TurnCtx> {
-    let turn = store
+    let turn = TurnsDb(store)
         .latest_chat_turn(session_id)?
         .filter(|turn| turn.id == resume.turn_id && unfinished(turn))
         .ok_or_else(|| anyhow!("it is no longer the chat's running turn"))?;
@@ -446,7 +448,7 @@ impl Survivors {
         resumes
             && match turn {
                 None => true,
-                Some(TurnState::Active(active)) => store
+                Some(TurnState::Active(active)) => TurnsDb(store)
                     .chat_turn_checkpoint(&active.turn_id)
                     .ok()
                     .flatten()

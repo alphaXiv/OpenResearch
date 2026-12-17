@@ -1,4 +1,5 @@
 use super::*;
+use crate::db::AppDb;
 
 #[derive(Serialize, Deserialize, schemars::JsonSchema)]
 pub(super) struct DashboardLocale {
@@ -80,7 +81,7 @@ impl command::Command for GetUiState {
                 }
             }
         }
-        Ok(crate::workspace_state::UiState(preferences))
+        Ok(crate::workspace_state::UiState::new(preferences)?)
     }
 }
 
@@ -280,7 +281,7 @@ impl command::Command for SetUiState {
                 .map(stored_agent_selection)
                 .transpose()?;
             let list = |list: Option<Vec<String>>| list.map(serde_json::to_value).transpose();
-            store.update_ui_state(&UiStateChanges {
+            AppDb(&store).update_ui_state(&UiStateChanges {
                 onboarding_completed: None,
                 tour_completed: req.tour_completed,
                 preferred_agent: selection.map(serde_json::to_value).transpose()?,
@@ -310,6 +311,6 @@ impl command::Command for SetUiState {
         if switched {
             state.events.emit(UiEvent::HarnessCatalog {});
         }
-        Ok(crate::workspace_state::UiState(saved))
+        Ok(crate::workspace_state::UiState::new(saved)?)
     }
 }

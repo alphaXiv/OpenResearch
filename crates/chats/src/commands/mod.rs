@@ -16,8 +16,12 @@ use store::{LocalProject, Store, StoredAgentSelection, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
 
+use crate::db::ChatsDb;
 use crate::swarm::SwarmCoordinatorHandle;
 use crate::ChatHost;
+use projects::db::ProjectsDb;
+use runs::db::RunsDb;
+use turns::db::TurnsDb;
 
 #[async_trait]
 pub trait App: Send + Sync {
@@ -264,21 +268,23 @@ pub fn sidebar_session_json(
     Ok(SidebarSession {
         session: view,
         background: background.cloned().unwrap_or(Value::Null),
-        awaiting_input: store.chat_session_awaiting_input(&session.id, busy)?,
-        last_turn: store.latest_chat_turn(&session.id)?.map(|turn| LastTurn {
-            state: turn.state,
-            started_at: turn.created_at,
-            error_kind: turn.error_kind,
-            error: turn.error_message,
-        }),
+        awaiting_input: ChatsDb(store).chat_session_awaiting_input(&session.id, busy)?,
+        last_turn: TurnsDb(store)
+            .latest_chat_turn(&session.id)?
+            .map(|turn| LastTurn {
+                state: turn.state,
+                started_at: turn.created_at,
+                error_kind: turn.error_kind,
+                error: turn.error_message,
+            }),
         last_run: None,
     })
 }
 
 pub fn sidebar_totals(store: &Store) -> Result<SidebarTotals> {
     Ok(SidebarTotals {
-        active: store.count_sidebar_chat_sessions(Some(false))?,
-        archived: store.count_sidebar_chat_sessions(Some(true))?,
+        active: ChatsDb(store).count_sidebar_chat_sessions(Some(false))?,
+        archived: ChatsDb(store).count_sidebar_chat_sessions(Some(true))?,
     })
 }
 
@@ -293,8 +299,8 @@ pub struct ChatActiveRun {
 
 pub fn chat_active_runs_json(store: &Store) -> Result<Vec<ChatActiveRun>> {
     let mut rows = Vec::new();
-    for (session_id, run) in store.chat_active_runs()? {
-        let experiment_name = store
+    for (session_id, run) in RunsDb(store).chat_active_runs()? {
+        let experiment_name = RunsDb(store)
             .get_local_experiment(&run.experiment_id)?
             .map(|experiment| experiment.display_name().to_string());
         rows.push(ChatActiveRun {
@@ -355,7 +361,7 @@ pub fn chat_shown_runs_json(store: &Store) -> Result<ChatShownRunList> {
     let mut failed_sessions = std::collections::BTreeSet::new();
     let mut watched = std::collections::HashMap::new();
     let mut runs = Vec::new();
-    for item in store.chat_shown_runs()? {
+    for item in RunsDb(store).chat_shown_runs()? {
         let run = match ApiRun::new(store, &item.run) {
             Ok(run) => run,
             Err(error) => {
@@ -468,10 +474,10 @@ impl Command for DismissShownRun {
                 return Err(not_found("chat"));
             }
             runs::resolve::resolve_run(&store, &run_id)?;
-            match store.dismiss_chat_run(&session_id, &run_id)? {
-                store::RunDismissal::Dismissed => Ok(Dismissed { dismissed: true }),
-                store::RunDismissal::NotAssociated => Err(not_found("run in this chat")),
-                store::RunDismissal::Refused(reason) => {
+            match RunsDb(&store).dismiss_chat_run(&session_id, &run_id)? {
+                runs::db::RunDismissal::Dismissed => Ok(Dismissed { dismissed: true }),
+                runs::db::RunDismissal::NotAssociated => Err(not_found("run in this chat")),
+                runs::db::RunDismissal::Refused(reason) => {
                     Err(ApiError(StatusCode::CONFLICT, reason.into()))
                 }
             }
@@ -544,7 +550,7 @@ impl Command for ListChatSessions {
                 (None, None) => None,
                 _ => return Err(bad_request("both cursor fields are required")),
             };
-            let mut sessions = store.list_sidebar_chat_sessions(q.archived, before)?;
+            let mut sessions = ChatsDb(&store).list_sidebar_chat_sessions(q.archived, before)?;
             let has_more = sessions.len() > 50;
             sessions.truncate(50);
             let next = sessions
@@ -562,7 +568,7 @@ impl Command for ListChatSessions {
                     .chain(background.keys())
                     .map(String::as_str)
                     .collect();
-                for session in store.sidebar_chat_sessions_at_work(q.archived, &live)? {
+                for session in ChatsDb(&store).sidebar_chat_sessions_at_work(q.archived, &live)? {
                     if !sessions.iter().any(|listed| listed.id == session.id) {
                         sessions.push(session);
                     }
@@ -583,13 +589,13 @@ impl Command for ListChatSessions {
             return Ok(ChatSessionList::Sidebar {
                 sessions,
                 next,
-                total: store.count_sidebar_chat_sessions(q.archived)?,
+                total: ChatsDb(&store).count_sidebar_chat_sessions(q.archived)?,
                 totals: sidebar_totals(&store)?,
             });
         }
         let sessions = match (q.project_id.as_deref(), q.scope.as_deref()) {
             (Some(project_id), _) => store.list_chat_sessions_by_project(project_id)?,
-            (None, Some("all")) => store.list_all_chat_sessions()?,
+            (None, Some("all")) => ChatsDb(&store).list_all_chat_sessions()?,
             (None, _) => return Err(bad_request("projectId or scope=all is required")),
         };
         let busy = state.chat.turns.busy().await;
@@ -756,7 +762,7 @@ impl Command for GetChatSession {
             let session = store
                 .get_chat_session(&id)?
                 .ok_or_else(|| not_found("chat session"))?;
-            let reported_model = store.last_reported_chat_model(&id)?;
+            let reported_model = TurnsDb(&store).last_reported_chat_model(&id)?;
             (
                 session,
                 reported_model.map(|model| agents::models::routes::canonical(&model)),
@@ -1008,7 +1014,7 @@ impl Command for SetChatReportModel {
                 .ok_or_else(|| not_found("chat session"))?;
             let routes = report_routes(&store, &catalog)?;
             runs::watch::check_pick(&chat, pick.as_deref(), &routes).map_err(bad_request)?;
-            store.set_chat_watch_route(&chat.id, pick.as_deref())?;
+            RunsDb(&store).set_chat_watch_route(&chat.id, pick.as_deref())?;
             runs::watch::remember_routes(&catalog);
             Ok(crate::report::picked_model(&state.chat, &store, &chat.id)?)
         })
@@ -1062,7 +1068,7 @@ impl Command for ChatSessionExperiments {
         store
             .get_chat_session(&id)?
             .ok_or_else(|| not_found("chat session"))?;
-        let experiments = store
+        let experiments = RunsDb(&store)
             .list_experiments_by_chat_session(&id)?
             .into_iter()
             .map(|row| {
@@ -1131,7 +1137,7 @@ impl Command for CreateChatSession {
         }
         if req.harness.is_none() {
             let mut preferences = store.ui_state()?;
-            let project = store.project_settings(&req.project_id)?;
+            let project = ProjectsDb(&store).project_settings(&req.project_id)?;
             let pinned = project.agent;
             let from_project = pinned.is_some();
             if pinned.is_some() {
@@ -1219,9 +1225,9 @@ impl Command for CreateChatSession {
             created_at: now_ms(),
             updated_at: now_ms(),
         };
-        store.create_chat_session(&session)?;
+        ChatsDb(&store).create_chat_session(&session)?;
         if let Some(disabled) = &disabled_lit_sources {
-            store.set_chat_lit_sources(&session.id, Some(disabled))?;
+            ChatsDb(&store).set_chat_lit_sources(&session.id, Some(disabled))?;
         }
         state.chat.emit_session(Some(session.clone())).await;
         Ok(SessionReply {
@@ -1260,7 +1266,7 @@ impl Command for ListNativeChats {
 
     async fn handle(_: Cx, (): (), (): ()) -> std::result::Result<NativeChats, ApiError> {
         let chats = tokio::task::spawn_blocking(|| {
-            let owned = Store::open()?.native_ids_outside(&[])?;
+            let owned = ChatsDb(&Store::open()?).native_ids_outside(&[])?;
             Ok::<_, system::error::Error>(agents::native_chats::list(
                 &owned,
                 agents::native_chats::LISTING_LIMIT,
@@ -1631,7 +1637,7 @@ impl Command for UpdateChatSession {
                 .ok_or_else(|| not_found("chat session"))?
         } else if let Some(archived) = req.archived {
             if archived {
-                if let Some(swarm) = Store::open()?.get_swarm_by_session(&id)? {
+                if let Some(swarm) = ChatsDb(&Store::open()?).get_swarm_by_session(&id)? {
                     if matches!(swarm.status.as_str(), "running" | "paused") {
                         let _ = crate::swarm::control_swarm(
                             &state.chat,
@@ -1646,7 +1652,7 @@ impl Command for UpdateChatSession {
                 }
             }
             let store = Store::open()?;
-            store.set_chat_session_archived(&id, archived)?;
+            TurnsDb(&store).set_chat_session_archived(&id, archived)?;
             state
                 .chat
                 .emit_session(store.get_chat_session(&id)?)
@@ -1890,7 +1896,7 @@ impl Command for ChatSubmission {
             return Err(not_found("chat session"));
         }
         Ok(Submission {
-            accepted: store.has_chat_submission(&id, &client_id)?,
+            accepted: TurnsDb(&store).has_chat_submission(&id, &client_id)?,
         })
     }
 }
@@ -2332,7 +2338,7 @@ impl Command for RecoverChatTurn {
         state.app.reject_if_stopping()?;
         state.app.reject_if_moving()?;
         let latest = Store::open()
-            .and_then(|store| store.latest_chat_turn(&id))
+            .and_then(|store| TurnsDb(&store).latest_chat_turn(&id))
             .map_err(|error| ApiError(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
         if latest.is_some_and(|turn| turn.id != turn_id) {
             return Err(ApiError(
@@ -2633,7 +2639,7 @@ impl Command for StopAndArchiveChat {
             chat.stop_delegates(&id).await?;
 
             let mut cancel_sessions = HashSet::from([id.clone()]);
-            if let Some(swarm) = store.get_swarm_by_session(&id)? {
+            if let Some(swarm) = ChatsDb(&store).get_swarm_by_session(&id)? {
                 if matches!(swarm.status.as_str(), "running" | "paused") {
                     crate::swarm::control_swarm(
                         &chat,
@@ -2646,8 +2652,8 @@ impl Command for StopAndArchiveChat {
                     .await
                     .map_err(|error| anyhow!("Could not stop swarm {}: {error}", swarm.id))?;
                 }
-                let fresh_swarm = store.get_swarm(&swarm.id)?.unwrap_or(swarm);
-                for member in store.list_swarm_members(&fresh_swarm.id)? {
+                let fresh_swarm = TurnsDb(&store).get_swarm(&swarm.id)?.unwrap_or(swarm);
+                for member in ChatsDb(&store).list_swarm_members(&fresh_swarm.id)? {
                     cancel_sessions.insert(member.session_id);
                 }
                 if let Some(companion_id) = fresh_swarm.companion_session_id.as_deref() {
@@ -2659,7 +2665,7 @@ impl Command for StopAndArchiveChat {
             }
 
             let reason = format!("Cancel requested by marking chat {id} done in the dashboard.");
-            for (session, run) in store.chat_active_runs()? {
+            for (session, run) in RunsDb(&store).chat_active_runs()? {
                 if cancel_sessions.contains(&session)
                     && run.chat_session_id.as_deref() == Some(session.as_str())
                 {
@@ -2667,16 +2673,16 @@ impl Command for StopAndArchiveChat {
                         .cancel_run(
                             &run,
                             &reason,
-                            Some(&store::StopContext::by(store::StopBy::User)),
+                            Some(&runs::db::StopContext::by(runs::db::StopBy::User)),
                         )
                         .await
                         .map_err(|error| {
                             anyhow!("Could not stop experiment run {}: {error}", run.id)
                         })?;
-                    store.dismiss_run_notices(&run.id, &session, now_ms())?;
+                    RunsDb(&store).dismiss_run_notices(&run.id, &session, now_ms())?;
                 }
             }
-            store.set_chat_session_archived(&id, true)?;
+            TurnsDb(&store).set_chat_session_archived(&id, true)?;
             guard.release().await;
             let session = chat
                 .emit_session(store.get_chat_session(&id)?)
@@ -2933,7 +2939,7 @@ impl Command for GetChatLitSources {
             .get_chat_session(&id)?
             .ok_or_else(|| not_found("chat"))?;
         Ok(ChatLitSources {
-            disabled_lit_sources: store.chat_lit_sources(&id)?,
+            disabled_lit_sources: ChatsDb(&store).chat_lit_sources(&id)?,
         })
     }
 }
@@ -2960,7 +2966,7 @@ impl Command for SetChatLitSources {
             .map(|names| cx.app.lit_sources(names))
             .transpose()
             .map_err(bad_request)?;
-        if !Store::open()?.set_chat_lit_sources(&id, disabled.as_deref())? {
+        if !ChatsDb(&Store::open()?).set_chat_lit_sources(&id, disabled.as_deref())? {
             return Err(not_found("chat"));
         }
         Ok(ChatLitSources {

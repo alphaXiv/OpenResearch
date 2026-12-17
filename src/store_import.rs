@@ -7,6 +7,7 @@ use diesel::dsl::sql;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 
+use ::runs::db::RunsDb;
 use store::schema::runs;
 use store::{
     connect, establish, is_db_locked, migrate, read_only_uri, Store, StoredRun, ATTENTION,
@@ -753,7 +754,7 @@ fn migrate_run_wakeups(store: &Store) -> Result<()> {
         if matches!(wakeup.state.as_str(), "pending" | "claimed")
             && matches!(wakeup.status.as_str(), "done" | "failed" | "lost")
         {
-            let Some(run) = store.get_run(run_id)? else {
+            let Some(run) = RunsDb(store).get_run(run_id)? else {
                 continue;
             };
             let body = ::runs::notify::terminal_notice_body(store, &run).unwrap_or_else(|error| {
@@ -768,7 +769,7 @@ fn migrate_run_wakeups(store: &Store) -> Result<()> {
                     ::runs::LABELS[format!("status_{}", run.status).as_str()]
                 )
             });
-            store.insert_run_notice(
+            RunsDb(store).insert_run_notice(
                 run_id,
                 chat,
                 TERMINAL,
@@ -777,7 +778,14 @@ fn migrate_run_wakeups(store: &Store) -> Result<()> {
                 wakeup.requested_at,
             )?;
         } else if wakeup.state == "delivered" {
-            store.insert_run_notice(run_id, chat, TERMINAL, TERMINAL, "", wakeup.requested_at)?;
+            RunsDb(store).insert_run_notice(
+                run_id,
+                chat,
+                TERMINAL,
+                TERMINAL,
+                "",
+                wakeup.requested_at,
+            )?;
             delivered(run_id, chat, TERMINAL, at)?;
         }
         if wakeup.monitoring_alerted {
@@ -792,7 +800,14 @@ fn migrate_run_wakeups(store: &Store) -> Result<()> {
             )
             .get_result(&mut *store.conn())?;
             let dedupe = format!("{ATTENTION}:{generation}");
-            store.insert_run_notice(run_id, chat, ATTENTION, &dedupe, "", wakeup.requested_at)?;
+            RunsDb(store).insert_run_notice(
+                run_id,
+                chat,
+                ATTENTION,
+                &dedupe,
+                "",
+                wakeup.requested_at,
+            )?;
             delivered(run_id, chat, &dedupe, at)?;
         }
     }
@@ -907,8 +922,8 @@ fn transfer(dir: &Path, source: &str, importing: &Path) -> Result<Vec<Note>> {
                 ::runs::LABELS["status_lost"]
             )
         });
-        for chat in store.run_followers(&run.id)? {
-            store.insert_run_notice(&run.id, &chat, TERMINAL, TERMINAL, &body, now)?;
+        for chat in RunsDb(&store).run_followers(&run.id)? {
+            RunsDb(&store).insert_run_notice(&run.id, &chat, TERMINAL, TERMINAL, &body, now)?;
         }
     }
     migrate_run_wakeups(&store)?;

@@ -1,10 +1,9 @@
+use super::ChatsDb;
 use diesel::prelude::*;
 use diesel::sql_types::{Nullable, Text};
 use diesel::OptionalExtension;
 use serde::Serialize;
-
-use super::schema::{chat_sessions, usage_limits};
-use super::Store;
+use store::schema::{chat_sessions, usage_limits};
 use system::error::Result;
 use system::now_ms;
 
@@ -29,9 +28,9 @@ pub struct UsageLimit {
     pub since: i64,
 }
 
-impl Store {
+impl ChatsDb<'_> {
     pub fn record_usage_limit(
-        &self,
+        self,
         harness: &str,
         profile: Option<&str>,
         model: Option<&str>,
@@ -58,7 +57,7 @@ impl Store {
     }
 
     pub fn clear_usage_limit(
-        &self,
+        self,
         harness: &str,
         profile: Option<&str>,
         model: Option<&str>,
@@ -78,7 +77,7 @@ impl Store {
             .optional()?)
     }
 
-    pub fn usage_limits(&self) -> Result<Vec<UsageLimit>> {
+    pub fn usage_limits(self) -> Result<Vec<UsageLimit>> {
         Ok(usage_limits::table
             .order(usage_limits::reset_at.desc())
             .select(UsageLimit::as_select())
@@ -86,7 +85,7 @@ impl Store {
     }
 
     pub fn usage_limit(
-        &self,
+        self,
         harness: &str,
         profile: Option<&str>,
         model: Option<&str>,
@@ -101,7 +100,7 @@ impl Store {
             .optional()?)
     }
 
-    pub fn set_chat_limit_timer_stopped(&self, session_id: &str, stopped: bool) -> Result<()> {
+    pub fn set_chat_limit_timer_stopped(self, session_id: &str, stopped: bool) -> Result<()> {
         let chat = chat_sessions::table.filter(chat_sessions::id.eq(session_id));
         if stopped {
             diesel::update(chat.filter(chat_sessions::limit_timer_stopped_at.is_null()))
@@ -115,14 +114,14 @@ impl Store {
         Ok(())
     }
 
-    pub fn pause_chat(&self, session_id: &str) -> Result<()> {
+    pub fn pause_chat(self, session_id: &str) -> Result<()> {
         diesel::update(chat_sessions::table.filter(chat_sessions::id.eq(session_id)))
             .set(chat_sessions::paused_at.eq(now_ms()))
             .execute(&mut *self.conn())?;
         Ok(())
     }
 
-    pub fn unpause_chat(&self, session_id: &str, paused_at: Option<i64>) -> Result<bool> {
+    pub fn unpause_chat(self, session_id: &str, paused_at: Option<i64>) -> Result<bool> {
         let paused = chat_sessions::table
             .filter(chat_sessions::id.eq(session_id))
             .filter(chat_sessions::paused_at.is_not_null());
@@ -138,7 +137,7 @@ impl Store {
         Ok(changed > 0)
     }
 
-    pub fn chat_paused_at(&self, session_id: &str) -> Result<Option<i64>> {
+    pub fn chat_paused_at(self, session_id: &str) -> Result<Option<i64>> {
         Ok(chat_sessions::table
             .filter(chat_sessions::id.eq(session_id))
             .select(chat_sessions::paused_at)
@@ -147,7 +146,7 @@ impl Store {
             .flatten())
     }
 
-    pub fn chat_limit_timer_stopped(&self, session_id: &str) -> Result<bool> {
+    pub fn chat_limit_timer_stopped(self, session_id: &str) -> Result<bool> {
         Ok(chat_sessions::table
             .filter(chat_sessions::id.eq(session_id))
             .select(chat_sessions::limit_timer_stopped_at.is_not_null())

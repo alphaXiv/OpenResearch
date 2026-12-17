@@ -20,6 +20,7 @@ use sha2::{Digest as _, Sha256};
 use store::{LocalProject, Store};
 use system::error::{anyhow, Result};
 
+use crate::db::ProjectsDb;
 use crate::git::Repo;
 use crate::paper::overleaf::LinkedProject;
 use files::{api_rel_path, touches_git_dir, validated_project_file_path};
@@ -145,7 +146,7 @@ impl Command for ListProjects {
     type Cx = Cx;
 
     async fn handle(_: Cx, (): (), (): ()) -> std::result::Result<ProjectList, ApiError> {
-        let projects = Store::open()?
+        let projects = ProjectsDb(&Store::open()?)
             .list_local_projects()?
             .into_iter()
             .map(ProjectView::of)
@@ -198,7 +199,7 @@ impl Command for ListProjectActivity {
                     *active_agents.entry(project_id).or_default() += 1;
                 }
             }
-            let activity = store
+            let activity = ProjectsDb(&store)
                 .list_project_activity_summaries()?
                 .into_iter()
                 .map(|summary| ProjectActivity {
@@ -570,7 +571,7 @@ impl Command for OpenProject {
         (): (),
     ) -> std::result::Result<ProjectOutput, ApiError> {
         let store = Store::open()?;
-        store.touch_local_project(&id)?;
+        ProjectsDb(&store).touch_local_project(&id)?;
         let project = crate::get(&store, &id)?;
         Ok(ProjectOutput {
             project: ProjectView::of(project),
@@ -668,7 +669,7 @@ impl Command for UpdateProject {
             .run_command
             .as_ref()
             .map(|cmd| cmd.as_deref().filter(|c| !c.trim().is_empty()));
-        store.edit_local_project(
+        ProjectsDb(&store).edit_local_project(
             &id,
             name,
             run_command,

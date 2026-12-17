@@ -14,11 +14,13 @@ use store::{Contact, Store, StoredRun};
 use system::error::{anyhow, Context, Result};
 
 use super::{refused, App, Cx, ExperimentPath, RunPath, Runs};
+use crate::db::RunsDb;
 use crate::logs::{kept_log, kept_page};
 use crate::run::ApiRun;
 use crate::runtime::{ComputeAction, ComputeArgs};
 use crate::submit::ExpRunArgs;
 use crate::Phase;
+use remote::db::HostsDb;
 
 pub struct Look;
 
@@ -45,7 +47,7 @@ impl Command for Look {
         let api = cx.app.runs()?;
         tokio::task::spawn_blocking(move || {
             let store = Store::open_at(api.data_dir.clone())?;
-            let run = store
+            let run = RunsDb(&store)
                 .get_run(&id)?
                 .ok_or_else(|| not_found(&format!("Run {id}")))?;
             match crate::watch::look_now(&store, &run) {
@@ -153,17 +155,20 @@ impl Filter {
             crate::resolve::resolve_project(&store, id)?;
         }
         let rows = if let Some(id) = &self.run {
-            store.get_run(id)?.into_iter().collect()
+            RunsDb(&store).get_run(id)?.into_iter().collect()
         } else if let Some(id) = &self.experiment {
             if self.wait {
-                store.latest_run_for_experiment(id)?.into_iter().collect()
+                RunsDb(&store)
+                    .latest_run_for_experiment(id)?
+                    .into_iter()
+                    .collect()
             } else {
-                store.list_runs_by_experiment(id)?
+                RunsDb(&store).list_runs_by_experiment(id)?
             }
         } else if let Some(id) = &self.project {
-            store.list_runs_by_project(id)?
+            RunsDb(&store).list_runs_by_project(id)?
         } else {
-            store.list_runs(200)?
+            RunsDb(&store).list_runs(200)?
         };
         Ok(rows.into_iter().filter(|run| self.matches(run)).collect())
     }
@@ -308,7 +313,7 @@ impl Command for ExperimentStatus {
             let store = Store::open_at(api.data_dir.clone())?;
             let experiment = crate::resolve::resolve_experiment(&store, &id)?;
             let parent_branch = match &experiment.parent_experiment_id {
-                Some(parent) => store
+                Some(parent) => RunsDb(&store)
                     .get_local_experiment(parent)?
                     .map(|parent| parent.branch_name),
                 None => None,
@@ -316,7 +321,7 @@ impl Command for ExperimentStatus {
             let project_command = store
                 .get_local_project(&experiment.project_id)?
                 .and_then(|project| project.run_command);
-            let rows = store.list_runs_by_experiment(&experiment.id)?;
+            let rows = RunsDb(&store).list_runs_by_experiment(&experiment.id)?;
             let selected = match &query.run {
                 Some(run) => Some(rows.iter().find(|row| row.id == *run).ok_or_else(|| {
                     ApiError(
@@ -441,23 +446,25 @@ impl Command for Wake {
                 ));
             }
             crate::resolve::resolve_experiment(&store, &id)?;
-            let run = store.latest_run_for_experiment(&id)?.ok_or_else(|| {
-                ApiError(
-                    StatusCode::CONFLICT,
-                    format!("Experiment {id} has no runs to wake for."),
-                )
-            })?;
+            let run = RunsDb(&store)
+                .latest_run_for_experiment(&id)?
+                .ok_or_else(|| {
+                    ApiError(
+                        StatusCode::CONFLICT,
+                        format!("Experiment {id} has no runs to wake for."),
+                    )
+                })?;
             let outcome = if run.status == "cancelled" {
                 WakeOutcome::Cancelled
             } else {
                 let now = system::now_ms();
-                store.subscribe_run(&run.id, session_id, now)?;
-                if !store::is_terminal_status(&run.status) {
+                RunsDb(&store).subscribe_run(&run.id, session_id, now)?;
+                if !crate::db::is_terminal_status(&run.status) {
                     WakeOutcome::Scheduled
                 } else {
                     let body = crate::notify::terminal_notice_body(&store, &run)?;
                     let terminal = store::TERMINAL;
-                    if store
+                    if RunsDb(&store)
                         .insert_run_notice(&run.id, session_id, terminal, terminal, &body, now)?
                     {
                         api.engine.notices_queued(vec![session_id.to_owned()]);
@@ -570,7 +577,7 @@ impl Command for Revise {
             }
         }
         let store = api.store();
-        if let Some(newest) = store
+        if let Some(newest) = RunsDb(&store)
             .latest_run_for_experiment(experiment)?
             .filter(|newest| newest.id != id)
         {
@@ -588,10 +595,10 @@ impl Command for Revise {
                 format!("Chat {chat} has no turn going, so nothing would be revising run {id}."),
             ));
         };
-        store.record_revision(&id, &turn)?;
+        RunsDb(&store).record_revision(&id, &turn)?;
         crate::monitor::advance(&store, &run, system::now_ms())?;
         drop(store);
-        let state = api.store().engine_run_state(&id)?;
+        let state = RunsDb(&api.store()).engine_run_state(&id)?;
         api.engine.bus.publish(crate::bus::RunEvent::Changed {
             run_id: id.clone(),
             phase: Phase::Cancelled,
@@ -599,7 +606,7 @@ impl Command for Revise {
             cancelling: false,
         });
         let run = api.run(&id)?;
-        let revising = api.store().run_revising(&run)?;
+        let revising = RunsDb(&api.store()).run_revising(&run)?;
         Ok(Revised {
             run: api.api_run(&run)?,
             revising,
@@ -655,20 +662,20 @@ async fn choose(
         return Ok((reread(&api.store(), &run)?, run));
     };
     let stopping = (choice == "stop").then_some((stop_words.as_str(), &stop));
-    let chosen = api.store().record_flag_choices(&choices, stopping, now)?;
+    let chosen = RunsDb(&api.store()).record_flag_choices(&choices, stopping, now)?;
     match chosen {
-        store::Chosen::Settled => {
+        crate::db::Chosen::Settled => {
             let run = api.run(id)?;
             let flag = reread(&api.store(), &run)?;
             return Err(ApiError(StatusCode::CONFLICT, settled(&run, &flag)));
         }
-        store::Chosen::Repeated => {}
-        store::Chosen::Recorded if choice == "stop" => {
+        crate::db::Chosen::Repeated => {}
+        crate::db::Chosen::Recorded if choice == "stop" => {
             if let Err(error) = api.runtime.cancel(&run, &stop_words, Some(&stop)).await {
                 eprintln!("orx up: stopping run {id} at flag {flag_id}: {error:#}");
             }
         }
-        store::Chosen::Recorded => {}
+        crate::db::Chosen::Recorded => {}
     }
     let store = api.store();
     let woken: Vec<String> = choices
@@ -678,11 +685,11 @@ async fn choose(
     app.resume_chats(&woken);
     api.engine.notices_queued(woken);
     for touched in &touched {
-        let Some(touched) = &store.get_run(&touched.id)? else {
+        let Some(touched) = &RunsDb(&store).get_run(&touched.id)? else {
             continue;
         };
         crate::monitor::advance(&store, touched, now)?;
-        let state = store.engine_run_state(&touched.id)?;
+        let state = RunsDb(&store).engine_run_state(&touched.id)?;
         let phase = Phase::parse(&touched.status).unwrap_or(Phase::Running);
         api.engine.bus.publish(crate::bus::RunEvent::Changed {
             run_id: touched.id.clone(),
@@ -691,7 +698,7 @@ async fn choose(
             cancelling: choice == "stop" && touched.id == id,
         });
     }
-    let run = store
+    let run = RunsDb(&store)
         .get_run(id)?
         .ok_or_else(|| ApiError::from(anyhow!("Run {id} is gone")))?;
     Ok((reread(&store, &run)?, run))
@@ -718,7 +725,7 @@ fn plan_choice(
     choice: &str,
     chat: Option<&str>,
     request: &FlagRequest,
-) -> std::result::Result<Option<(Vec<store::FlagChoice>, Vec<StoredRun>)>, ApiError> {
+) -> std::result::Result<Option<(Vec<crate::db::FlagChoice>, Vec<StoredRun>)>, ApiError> {
     use crate::flags;
     let id = run.id.as_str();
     let exp = &run.experiment_id;
@@ -730,7 +737,7 @@ fn plan_choice(
         ));
     };
     let repeated = request.request_id.as_deref().is_some_and(|request| {
-        store.run_flag_events(id).is_ok_and(|events| {
+        RunsDb(store).run_flag_events(id).is_ok_and(|events| {
             events.iter().any(|event| {
                 event.kind == "choice"
                     && event.body["flagId"] == flag_id
@@ -744,7 +751,7 @@ fn plan_choice(
     if flags::settled(flag) {
         return Err(ApiError(StatusCode::CONFLICT, settled(run, flag)));
     }
-    if choice == "stop" && store::is_terminal_status(&run.status) {
+    if choice == "stop" && crate::db::is_terminal_status(&run.status) {
         return Err(ApiError(
             StatusCode::CONFLICT,
             format!(
@@ -762,7 +769,7 @@ fn plan_choice(
             "requestId": request.request_id,
         })
     };
-    let mut choices = vec![store::FlagChoice {
+    let mut choices = vec![crate::db::FlagChoice {
         run_id: id.to_owned(),
         body: body(flag_id),
         wakes: Vec::new(),
@@ -771,12 +778,12 @@ fn plan_choice(
     if choice == "ask" && chat.is_none() {
         let mut asked = vec![(run.clone(), flag.clone())];
         if let Some(look) = flag["lookId"].as_str().and_then(|look| look.parse().ok()) {
-            for row in store
+            for row in RunsDb(store)
                 .watch_look_runs(look)?
                 .into_iter()
                 .filter(|row| row.run_id != id)
             {
-                let Some(other) = store.get_run(&row.run_id)? else {
+                let Some(other) = RunsDb(store).get_run(&row.run_id)? else {
                     continue;
                 };
                 let theirs = flags::read(store, &other)?;
@@ -784,7 +791,7 @@ fn plan_choice(
                     .iter()
                     .find(|f| f["lookId"] == flag["lookId"] && !flags::settled(f))
                 {
-                    choices.push(store::FlagChoice {
+                    choices.push(crate::db::FlagChoice {
                         run_id: other.id.clone(),
                         body: body(open["id"].as_str().unwrap_or_default()),
                         wakes: Vec::new(),
@@ -795,7 +802,7 @@ fn plan_choice(
             }
         }
         for (choice, (asked_run, asked_flag)) in choices.iter_mut().zip(&asked) {
-            let home = store
+            let home = RunsDb(store)
                 .run_followers(&asked_run.id)?
                 .into_iter()
                 .find(|chat| {
@@ -863,11 +870,10 @@ fn abandon_run(api: &Runs, id: &str) -> ApiResult<()> {
     };
 
     let run = api.run(id)?;
-    if store::is_terminal_status(&run.status) {
+    if crate::db::is_terminal_status(&run.status) {
         return Err(ended(&run));
     }
-    let contact = api
-        .store()
+    let contact = RunsDb(&api.store())
         .engine_run_state(id)?
         .map_or(Contact::Live, |state| state.contact);
     if contact == Contact::Live && crate::cancel_error(id).is_none() {
@@ -942,7 +948,7 @@ pub fn host_view(
     state: &remote::transport::HostState,
 ) -> Result<HostView> {
     use remote::transport::{HostClass, Status};
-    let class = store.host_auth(alias)?.class;
+    let class = HostsDb(store).host_auth(alias)?.class;
     Ok(HostView {
         alias: alias.to_owned(),
         root: root.to_owned(),
@@ -978,7 +984,7 @@ impl Command for Hosts {
     async fn handle(cx: Cx, (): (), (): ()) -> ApiResult<Vec<HostView>> {
         let api = cx.app.runs()?;
         let store = api.store();
-        Ok(store
+        Ok(HostsDb(&store)
             .host_roots()?
             .into_iter()
             .map(|(alias, root, state)| host_view(&store, &alias, &root, &state))
@@ -1005,7 +1011,7 @@ impl Command for RetryHost {
         if states.is_empty() {
             return Err(ApiError(StatusCode::NOT_FOUND, "Host not in use".into()));
         }
-        let key = api.store().host_auth(&alias)?.class == Some(HostClass::Key);
+        let key = HostsDb(&api.store()).host_auth(&alias)?.class == Some(HostClass::Key);
         if states.iter().any(|(_, state)| {
             !matches!(state.status, Status::Live | Status::Connecting)
                 && (state.status == Status::NeedsAuth || !key)
@@ -1041,7 +1047,7 @@ impl Command for Cleanup {
     async fn handle(cx: Cx, RunPath { id }: RunPath, (): ()) -> ApiResult<CleanedUp> {
         let api = cx.app.runs()?;
         let run = api.run(&id)?;
-        if !store::is_terminal_status(&run.status) {
+        if !crate::db::is_terminal_status(&run.status) {
             return Err(ApiError(
                 StatusCode::CONFLICT,
                 "Cleanup requires a finished run".into(),
@@ -1317,10 +1323,11 @@ impl Command for ReadLog {
             let store = Store::open_at(api.data_dir.clone())?;
             let run = crate::resolve::resolve_run(&store, &id)?;
             if let Some(chat) = &chat {
-                if store::is_terminal_status(&run.status)
-                    && !store.collection_pending(&run.id, store::CollectionKind::Log)?
+                if crate::db::is_terminal_status(&run.status)
+                    && !RunsDb(&store)
+                        .collection_pending(&run.id, crate::db::CollectionKind::Log)?
                 {
-                    store.result_read_by_agent(&run.id, chat, system::now_ms())?;
+                    RunsDb(&store).result_read_by_agent(&run.id, chat, system::now_ms())?;
                 }
             }
             Ok(OK)
@@ -1342,10 +1349,8 @@ pub async fn read_log(
         ));
     }
     let run = api.run(id)?;
-    let terminal = store::is_terminal_status(&run.status)
-        && !api
-            .store()
-            .collection_pending(id, store::CollectionKind::Log)?;
+    let terminal = crate::db::is_terminal_status(&run.status)
+        && !RunsDb(&api.store()).collection_pending(id, crate::db::CollectionKind::Log)?;
     let kept = kept_log(&api.data_dir, id)?;
     match kept_page(&kept, &range, expected.as_ref())? {
         Some(LogPage::Data {

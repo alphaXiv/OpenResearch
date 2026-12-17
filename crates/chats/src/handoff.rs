@@ -2,12 +2,16 @@ use std::collections::HashSet;
 use std::fmt::Write;
 
 use crate::attachments::{attachment_path, attachments_dir, stays_in_attachments_dir};
+use crate::db::ChatsDb;
 use crate::delegation;
 use crate::forks::active_path;
 use agents::transcript::WirePart;
-use store::StoredChatTurn;
-use store::{Store, StoredChatMessage, StoredChatSession};
+use runs::db::RunsDb;
+use store::{Store, StoredChatSession};
 use system::error::Result;
+use turns::db::StoredChatMessage;
+use turns::db::StoredChatTurn;
+use turns::db::TurnsDb;
 use turns::transcript::stored_to_wire;
 
 pub const SWITCH_TOOL: &str = "provider_switch";
@@ -278,13 +282,13 @@ pub fn position_for(store: &Store, session: &StoredChatSession) -> Result<Positi
     let Some(leaf) = session.active_leaf_id.as_deref() else {
         return Ok(Position::default());
     };
-    let messages = store.list_chat_messages(&session.id)?;
+    let messages = TurnsDb(store).list_chat_messages(&session.id)?;
     let path = active_path(&messages, Some(leaf));
 
     Ok(position(
         session,
         &path,
-        &store.unconfirmed_chat_replies(&session.id)?,
+        &TurnsDb(store).unconfirmed_chat_replies(&session.id)?,
     ))
 }
 
@@ -295,7 +299,7 @@ pub fn context(
     since: Option<&str>,
     context_window: Option<u64>,
 ) -> Result<String> {
-    let messages = store.list_chat_messages(&session.id)?;
+    let messages = TurnsDb(store).list_chat_messages(&session.id)?;
     let path = session
         .active_leaf_id
         .as_deref()
@@ -353,7 +357,7 @@ pub fn context(
             }
         }
     }
-    for run in store
+    for run in RunsDb(store)
         .list_runs_by_project(&session.project_id)?
         .iter()
         .filter(|run| run.chat_session_id.as_deref() == Some(&session.id))
@@ -361,10 +365,10 @@ pub fn context(
     {
         let _ = writeln!(state, "Run: {} {}", run.id, run.status);
     }
-    for child in store.chat_delegates_of(&session.id)? {
+    for child in ChatsDb(store).chat_delegates_of(&session.id)? {
         let _ = writeln!(state, "Delegate: {child}");
     }
-    for queued in store.list_queued_chat_messages_for_session(&session.id)? {
+    for queued in ChatsDb(store).list_queued_chat_messages_for_session(&session.id)? {
         let _ = writeln!(state, "Queued message: {}", queued.id);
     }
     if let Some(prompt) = delegation::pending_prompt(store, &session.id)? {
@@ -493,7 +497,7 @@ pub fn recovery_snapshot(session_id: &str, current_turn_id: &str) -> Result<Stri
     let session = store
         .get_chat_session(session_id)?
         .ok_or_else(|| system::error::anyhow!("chat session not found"))?;
-    let current_user_id = store
+    let current_user_id = TurnsDb(&store)
         .get_chat_turn(session_id, current_turn_id)?
         .and_then(|turn| turn.user_message_id);
     let window = session

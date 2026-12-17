@@ -2,6 +2,7 @@ mod adoption;
 mod answer;
 mod compaction;
 mod ctx;
+pub mod db;
 mod env;
 mod interrupt;
 mod launch;
@@ -51,12 +52,13 @@ use serde_json::{json, Value};
 use tokio::sync::{broadcast, Mutex};
 
 use crate::adoption::Resumable;
+use crate::db::{StoredChatMessage, StoredChatTurn};
 use crate::permissions::{GateToken, PendingPermission};
 use crate::slot::TurnState;
 use crate::targets::cap_tool_parts;
 use agents::contract::SessionEvents;
 use agents::transcript::{ContextUsage, SteerMessage, WireMessage, WirePart};
-use store::{LocalProject, Store, StoredChatMessage, StoredChatSession, StoredChatTurn};
+use store::{LocalProject, Store, StoredChatSession};
 use system::error::Result;
 
 pub type EnsureOffered = Box<dyn Fn(&str) -> Result<()> + Send + Sync>;
@@ -236,6 +238,7 @@ pub trait TurnObserver: Send + Sync {
         turn: &StoredChatTurn,
     ) -> Result<String>;
     fn context_snapshot(&self, session_id: &str, current_turn_id: &str) -> Result<String>;
+    fn turn_accepted(&self, store: &Store, turn_id: &str);
 }
 
 pub fn stored_parts(m: &StoredChatMessage) -> Vec<WirePart> {

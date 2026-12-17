@@ -4,6 +4,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::answer::mark_prompt_resolved;
+use crate::db::TurnsDb;
 use crate::{TurnEvent, Turns};
 use agents::contract::PermissionDecision;
 use agents::transcript::WirePrompt;
@@ -282,9 +283,9 @@ impl Turns {
                 return Ok(true);
             }
             let store = Store::open()?;
-            let resumable = match store.latest_chat_turn(session_id)? {
+            let resumable = match TurnsDb(&store).latest_chat_turn(session_id)? {
                 Some(turn) if turn.state == "running" => {
-                    store.chat_turn_checkpoint(&turn.id)?.is_some()
+                    TurnsDb(&store).chat_turn_checkpoint(&turn.id)?.is_some()
                 }
                 _ => false,
             };
@@ -314,7 +315,9 @@ impl Turns {
         }
 
         let prompt_id = prompt_id.unwrap_or_else(|| format!("perm_{}", uuid::Uuid::new_v4()));
-        if let Some(shown) = Store::open()?.get_chat_message(&format!("msg_{prompt_id}"))? {
+        if let Some(shown) =
+            TurnsDb(&Store::open()?).get_chat_message(&format!("msg_{prompt_id}"))?
+        {
             return self.take_over_card(session_id, &prompt_id, shown);
         }
         let prompt = if tool_name == "ExitPlanMode" {
@@ -453,10 +456,10 @@ pub(crate) const SWARM_MEMBER_NO_BLOCKING_QUESTION: &str =
 
 pub(crate) fn is_swarm_member_session(session_id: &str) -> Result<bool> {
     let store = Store::open()?;
-    let Some(member) = store.get_swarm_member_by_session(session_id)? else {
+    let Some(member) = TurnsDb(&store).get_swarm_member_by_session(session_id)? else {
         return Ok(false);
     };
-    Ok(store
+    Ok(TurnsDb(&store)
         .get_swarm(&member.swarm_id)?
         .is_some_and(|swarm| swarm.status == "running"))
 }

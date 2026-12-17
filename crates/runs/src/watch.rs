@@ -9,12 +9,11 @@ use futures::StreamExt;
 use serde_json::{json, Map, Value};
 
 use super::{lock, ByteRange, LogPage, Phase};
+use crate::db::RunsDb;
+use crate::db::{LookResult, WatchCount, WatchLook, WatchLookRun};
 use agents::models::routes::{OwnWatcher, WatchPick};
 use agents::{sign_in_revision, OneShot, OneShotAuthError, OneShotQuality, OneShotUsage};
-use store::{
-    LookResult, Store, StoredChatSession, StoredRun, StoredUiState, WatchCount, WatchLook,
-    WatchLookRun,
-};
+use store::{Store, StoredChatSession, StoredRun, StoredUiState};
 use system::error::{anyhow, Result};
 
 const LADDER_S: [u64; 5] = [60, 60, 180, 300, 600];
@@ -278,7 +277,7 @@ pub fn watching_model(store: &Store, chat: &StoredChatSession) -> Result<Watchin
     if !store.ui_state()?.run_watching {
         return Ok(Watching::Off);
     }
-    let pick = store.chat_watch_route(&chat.id)?;
+    let pick = RunsDb(store).chat_watch_route(&chat.id)?;
     let watching = {
         let routes = known_routes()
             .lock()
@@ -321,7 +320,7 @@ pub fn watching_model(store: &Store, chat: &StoredChatSession) -> Result<Watchin
         )));
     }
     if agents::models::routes::own_watcher(harness).is_some() {
-        if let Some(rejected) = store.watch_auth_refusal(harness, profile.as_deref())? {
+        if let Some(rejected) = RunsDb(store).watch_auth_refusal(harness, profile.as_deref())? {
             if rejected == sign_in_revision(harness, profile.as_deref())? {
                 return Ok(Watching::NeedsSignIn(agent.spec().name.to_string()));
             }
@@ -428,17 +427,17 @@ struct Now {
 impl Now {
     fn read(store: &Store, run: &StoredRun) -> Result<Self> {
         let (projection, body) = super::monitor::monitor(store, run)?;
-        let experiment = store.get_local_experiment(&run.experiment_id)?;
-        let settings = store
+        let experiment = RunsDb(store).get_local_experiment(&run.experiment_id)?;
+        let settings = RunsDb(store)
             .experiment_monitor_settings(&run.experiment_id)?
             .unwrap_or(Value::Null);
-        let looks = store.run_watch_looks(&run.id, JOURNAL)?;
+        let looks = RunsDb(store).run_watch_looks(&run.id, JOURNAL)?;
         let weighed = looks
             .iter()
             .rev()
             .find(|(_, row)| matches!(row.result.as_deref(), Some("line" | "same" | "flag")))
             .map_or(i64::MIN, |(look, _)| look.created_at);
-        let events = store.run_flag_events(&run.id)?;
+        let events = RunsDb(store).run_flag_events(&run.id)?;
         let kept_at = |flag: &Value| {
             events
                 .iter()
@@ -474,7 +473,7 @@ impl Now {
     }
 
     fn live(&self) -> bool {
-        !store::is_terminal_status(&self.run.status)
+        !crate::db::is_terminal_status(&self.run.status)
     }
 
     fn answered(&self) -> Option<&(WatchLook, WatchLookRun)> {
@@ -581,7 +580,7 @@ struct Instrumentation {
 
 impl Instrumentation {
     fn queue(self, store: &Store, run: &str, experiment: &str, now: i64) -> Result<Option<String>> {
-        if store.experiment_monitor_settings(experiment)? != self.settings {
+        if RunsDb(store).experiment_monitor_settings(experiment)? != self.settings {
             return Ok(None);
         }
         if store.get_chat_session(&self.chat)?.is_none() {
@@ -600,7 +599,7 @@ impl Instrumentation {
              `orx exp cancel --run {run} --reason 'Fixing run reports'`, then fix and commit the code before the next launch. \
              This check sends at most one notice per run."
         );
-        let queued = store.insert_run_notice(
+        let queued = RunsDb(store).insert_run_notice(
             run,
             &self.chat,
             INSTRUMENTATION,
@@ -619,7 +618,7 @@ async fn instrumentation(
     run: &Now,
     now: i64,
 ) -> Result<Option<Instrumentation>> {
-    let ended = store::is_terminal_status(&run.run.status);
+    let ended = crate::db::is_terminal_status(&run.run.status);
     if !ended && (run.run.status != "running" || run.body["availability"]["state"] != "live") {
         return Ok(None);
     }
@@ -641,7 +640,7 @@ async fn instrumentation(
         });
     let (chat, raw, patterns, snapshot) = {
         let store = lock(store);
-        let state = store.engine_run_state(&run.run.id)?;
+        let state = RunsDb(&store).engine_run_state(&run.run.id)?;
         if !ended
             && (run.run.cancel_requested
                 || state
@@ -656,16 +655,20 @@ async fn instrumentation(
         if !ended && !data && now.saturating_sub(started) < 120_000 {
             return Ok(None);
         }
-        if store
+        if RunsDb(&store)
             .last_notice_at(&run.run.id, INSTRUMENTATION)?
             .is_some()
         {
             return Ok(None);
         }
-        let Some(chat) = store.run_followers(&run.run.id)?.into_iter().next() else {
+        let Some(chat) = RunsDb(&store)
+            .run_followers(&run.run.id)?
+            .into_iter()
+            .next()
+        else {
             return Ok(None);
         };
-        let raw = store.experiment_monitor_settings(&run.run.experiment_id)?;
+        let raw = RunsDb(&store).experiment_monitor_settings(&run.run.experiment_id)?;
         if raw.as_ref().unwrap_or(&Value::Null) != &run.settings {
             return Ok(None);
         }
@@ -770,7 +773,7 @@ pub async fn keep_watching<Agents, Detected>(
     Detected: std::future::Future<Output = Value>,
 {
     let now = system::now_ms();
-    let prepared = match Store::open().and_then(|store| store.recover_watch_looks(now)) {
+    let prepared = match Store::open().and_then(|store| RunsDb(&store).recover_watch_looks(now)) {
         Ok(prepared) => prepared,
         Err(error) => {
             eprintln!("orx up: watcher: recovering looks: {error:#}");
@@ -823,7 +826,7 @@ fn spawn_looks(state: &mut State, chat: String) {
     let host = state.host.clone();
     state.looks.spawn(async move {
         loop {
-            let next = Store::open().and_then(|store| store.prepared_watch_looks(&chat));
+            let next = Store::open().and_then(|store| RunsDb(&store).prepared_watch_looks(&chat));
             let id = match next {
                 Ok(looks) => match looks.first() {
                     Some(look) => look.id,
@@ -842,8 +845,8 @@ fn spawn_looks(state: &mut State, chat: String) {
                     } else {
                         "error"
                     };
-                    let results = unanswered(&store.watch_look_runs(id)?, result);
-                    store.finish_watch_look(
+                    let results = unanswered(&RunsDb(&store).watch_look_runs(id)?, result);
+                    RunsDb(&store).finish_watch_look(
                         id,
                         "error",
                         system::now_ms(),
@@ -871,8 +874,8 @@ fn spawn_looks(state: &mut State, chat: String) {
 
 fn published(id: i64) {
     let Ok(store) = Store::open() else { return };
-    for run in store.watch_look_runs(id).unwrap_or_default() {
-        if let Ok(Some(row)) = store.get_run(&run.run_id) {
+    for run in RunsDb(&store).watch_look_runs(id).unwrap_or_default() {
+        if let Ok(Some(row)) = RunsDb(&store).get_run(&run.run_id) {
             if let Err(error) = super::monitor::advance(&store, &row, system::now_ms()) {
                 eprintln!("orx up: watcher: publishing run {}: {error:#}", row.id);
             }
@@ -884,14 +887,14 @@ fn owner(
     store: &Store,
     run: &StoredRun,
 ) -> Result<std::result::Result<(StoredChatSession, Watching), Watching>> {
-    if let Some(chat) = store.run_watch_owner(&run.id)? {
+    if let Some(chat) = RunsDb(store).run_watch_owner(&run.id)? {
         if let Some(chat) = store.get_chat_session(&chat)? {
             let watching = watching_model(store, &chat)?;
             return Ok(Ok((chat, watching)));
         }
     }
     let mut first = None;
-    for id in store.run_followers(&run.id)? {
+    for id in RunsDb(store).run_followers(&run.id)? {
         let Some(chat) = store.get_chat_session(&id)? else {
             continue;
         };
@@ -911,8 +914,8 @@ async fn pass(state: &mut State) -> Result<()> {
     let store = Mutex::new(Store::open()?);
     let (owned, unwatched, codex) = {
         let store = lock(&store);
-        let mut candidates = store.list_active_runs()?;
-        candidates.extend(store.runs_ended_since(now - paced_ms(3600))?);
+        let mut candidates = RunsDb(&store).list_active_runs()?;
+        candidates.extend(RunsDb(&store).runs_ended_since(now - paced_ms(3600))?);
         let mut chats: BTreeMap<String, Owned> = BTreeMap::new();
         let mut unwatched = Vec::new();
         let mut codex = BTreeSet::new();
@@ -920,9 +923,9 @@ async fn pass(state: &mut State) -> Result<()> {
             if never_started(&store, &run)? {
                 continue;
             }
-            let live = !store::is_terminal_status(&run.status);
+            let live = !crate::db::is_terminal_status(&run.status);
             let found = owner(&store, &run)?;
-            for id in store.run_followers(&run.id)? {
+            for id in RunsDb(&store).run_followers(&run.id)? {
                 if let Some(chat) = store.get_chat_session(&id)?.filter(|c| {
                     matches!(
                         agents::models::routes::own_watcher(&c.harness),
@@ -936,7 +939,7 @@ async fn pass(state: &mut State) -> Result<()> {
                 Ok((chat, Watching::Selected { .. })) => Some(chat),
                 _ => None,
             };
-            let watched = if !live && store.run_watch_terminal_done(&run.id)? {
+            let watched = if !live && RunsDb(&store).run_watch_terminal_done(&run.id)? {
                 None
             } else {
                 watched
@@ -970,7 +973,7 @@ async fn pass(state: &mut State) -> Result<()> {
         .chain(unwatched.iter().map(|run| run.run.id.clone()))
         .collect();
     state.runs.retain(|run, _| read.contains(run));
-    let waiting: BTreeSet<String> = lock(&store)
+    let waiting: BTreeSet<String> = RunsDb(&lock(&store))
         .prepared_watch_looks_chats()?
         .into_iter()
         .collect();
@@ -1050,14 +1053,14 @@ async fn pass(state: &mut State) -> Result<()> {
         let tx = store.begin_immediate()?;
         for (run, experiment, counts, warning) in updates {
             for (before, lines, offset, ident) in counts {
-                store.advance_watch_count(&run, &before, lines, offset, &ident)?;
+                RunsDb(&store).advance_watch_count(&run, &before, lines, offset, &ident)?;
             }
             if let Some(warning) = warning {
                 notified.extend(warning.queue(&store, &run, &experiment, now)?);
             }
         }
         for (chat, due) in plans {
-            if store.chat_has_watch_look_since(&chat, now)? {
+            if RunsDb(&store).chat_has_watch_look_since(&chat, now)? {
                 continue;
             }
             for planned in due {
@@ -1066,7 +1069,13 @@ async fn pass(state: &mut State) -> Result<()> {
                     .iter()
                     .map(|(run, key, role)| (run.as_str(), key.as_str(), *role))
                     .collect();
-                store.prepare_watch_look(&chat, planned.kind, &planned.reason, &rows, now)?;
+                RunsDb(&store).prepare_watch_look(
+                    &chat,
+                    planned.kind,
+                    &planned.reason,
+                    &rows,
+                    now,
+                )?;
             }
         }
         tx.commit()?;
@@ -1074,7 +1083,7 @@ async fn pass(state: &mut State) -> Result<()> {
     }
     start.extend(waiting);
     for chat in start {
-        let has = store.prepared_watch_looks(&chat)?;
+        let has = RunsDb(&store).prepared_watch_looks(&chat)?;
         let fresh = !has.is_empty()
             && state
                 .looking
@@ -1094,7 +1103,7 @@ fn never_started(store: &Store, run: &StoredRun) -> Result<bool> {
     Ok(ended
         && run.exit_code.is_none()
         && super::is_engine_row(run)
-        && store
+        && RunsDb(store)
             .engine_run_state(&run.id)?
             .is_some_and(|state| state.started_at.is_none()))
 }
@@ -1205,7 +1214,7 @@ async fn count(
     scanned: &[Read],
     folded: Option<&(String, u64)>,
 ) -> Vec<CountAdvance> {
-    let counted = lock(store).watch_counts(&run.run.id);
+    let counted = RunsDb(&lock(store)).watch_counts(&run.run.id);
     let counted = match counted {
         Ok(counted) => counted,
         Err(error) => {
@@ -1282,11 +1291,11 @@ async fn backfill(host: &crate::Runs, run: &str, pattern: &str) -> Result<Option
         offset = to;
         if done {
             let ident = ident.unwrap_or_default();
-            Store::open()?.set_watch_count(run, pattern, count, offset, &ident)?;
+            RunsDb(&Store::open()?).set_watch_count(run, pattern, count, offset, &ident)?;
             return Ok(Some(count));
         }
     }
-    Store::open()?.set_watch_count(
+    RunsDb(&Store::open()?).set_watch_count(
         run,
         pattern,
         count,
@@ -1811,8 +1820,8 @@ fn due(store: &Store, state: &State, owned: &Owned, now: i64) -> Result<Vec<Plan
         .map(|(run, _)| run.run.created_at)
         .min()
         .unwrap_or(now);
-    let looks = store.chat_watch_looks(&owned.chat.id, earliest)?;
-    let last_at = store.last_chat_watch_at(&owned.chat.id)?;
+    let looks = RunsDb(store).chat_watch_looks(&owned.chat.id, earliest)?;
+    let last_at = RunsDb(store).last_chat_watch_at(&owned.chat.id)?;
     let live: Vec<&(Now, Vec<String>)> = owned.runs.iter().filter(|(run, _)| run.live()).collect();
     let keyed = |runs: Vec<(String, &'static str)>| -> Vec<(String, String, &'static str)> {
         runs.into_iter()
@@ -1837,7 +1846,7 @@ fn due(store: &Store, state: &State, owned: &Owned, now: i64) -> Result<Vec<Plan
     for (run, _) in owned.runs.iter().filter(|(run, _)| !run.live()) {
         let ended_at = run.run.ended_at.unwrap_or(run.run.updated_at);
         let collected = now - ended_at >= paced_ms(TERMINAL_WAIT_S)
-            || !store.collection_pending(&run.run.id, store::CollectionKind::Log)?;
+            || !RunsDb(store).collection_pending(&run.run.id, crate::db::CollectionKind::Log)?;
         let rested = failed_at(run).is_none_or(|at| now - at >= gaps(&run.settings).0);
         if collected && rested {
             ended.push((ended_at, run));
@@ -1983,7 +1992,7 @@ fn material(seen: Option<&Seen>, run: &Now) -> bool {
 
 fn active_owned(store: &Store, chat: &str) -> Result<Vec<StoredRun>> {
     let mut runs = Vec::new();
-    for run in store.list_active_runs()? {
+    for run in RunsDb(store).list_active_runs()? {
         if matches!(owner(store, &run)?, Ok((owner, Watching::Selected { .. })) if owner.id == chat)
         {
             runs.push(run);
@@ -1995,7 +2004,7 @@ fn active_owned(store: &Store, chat: &str) -> Result<Vec<StoredRun>> {
 fn chat_min_gap<'a>(store: &Store, runs: impl IntoIterator<Item = &'a StoredRun>) -> Result<i64> {
     let mut gap = 0;
     for run in runs {
-        let settings = store
+        let settings = RunsDb(store)
             .experiment_monitor_settings(&run.experiment_id)?
             .unwrap_or(Value::Null);
         gap = gap.max(gaps(&settings).0);
@@ -2012,7 +2021,7 @@ pub fn look_now(store: &Store, run: &StoredRun) -> std::result::Result<LookStart
         return Err(LookNow::NotWatched(not_watched(&watching)));
     };
     let tx = store.begin_immediate().map_err(LookNow::Failed)?;
-    let current = store.get_run(&run.id).map_err(LookNow::Failed)?;
+    let current = RunsDb(store).get_run(&run.id).map_err(LookNow::Failed)?;
     if let Some(current) = current {
         if never_started(store, &current).map_err(LookNow::Failed)? {
             return Err(LookNow::NotWatched(
@@ -2039,7 +2048,7 @@ pub fn look_now(store: &Store, run: &StoredRun) -> std::result::Result<LookStart
         .map(|(id, key)| (*id, key.as_str(), "subject"))
         .collect();
     let now = system::now_ms();
-    let looks = store
+    let looks = RunsDb(store)
         .chat_watch_looks(&chat.id, now - min_gap)
         .map_err(LookNow::Failed)?;
     for look in &looks {
@@ -2048,7 +2057,7 @@ pub fn look_now(store: &Store, run: &StoredRun) -> std::result::Result<LookStart
             "sent" => LookState::Sent,
             _ => continue,
         };
-        if store
+        if RunsDb(store)
             .watch_look_runs(look.id)
             .map_err(LookNow::Failed)?
             .iter()
@@ -2068,7 +2077,7 @@ pub fn look_now(store: &Store, run: &StoredRun) -> std::result::Result<LookStart
     {
         return Err(LookNow::TooSoon(floor));
     }
-    let id = store
+    let id = RunsDb(store)
         .prepare_watch_look(&chat.id, "manual", "You asked for a look", &rows, now)
         .map_err(LookNow::Failed)?;
     tx.commit().map_err(LookNow::Failed)?;
@@ -2209,27 +2218,27 @@ fn moving(run: &Now) -> Vec<f64> {
 async fn take(host: &crate::Runs, id: i64) -> Result<()> {
     let (look, rows, chat, watching, runs) = {
         let store = Store::open()?;
-        let look = store
+        let look = RunsDb(&store)
             .watch_look(id)?
             .ok_or_else(|| anyhow!("look {id} is gone"))?;
         if look.state != "prepared" {
             return Ok(());
         }
-        let rows = store.watch_look_runs(id)?;
+        let rows = RunsDb(&store).watch_look_runs(id)?;
         let chat = store
             .get_chat_session(&look.chat_session_id)?
             .ok_or_else(|| anyhow!("Watching stopped: its chat was deleted"))?;
         let watching = watching_model(&store, &chat)?;
         let mut runs = Vec::new();
         for row in &rows {
-            if let Some(run) = store.get_run(&row.run_id)? {
+            if let Some(run) = RunsDb(&store).get_run(&row.run_id)? {
                 if !never_started(&store, &run)? {
                     runs.push(Now::read(&store, &run)?);
                 }
             }
         }
         if runs.is_empty() {
-            return store.finish_watch_look(
+            return RunsDb(&store).finish_watch_look(
                 id,
                 "done",
                 system::now_ms(),
@@ -2326,14 +2335,18 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
         runs.iter()
             .filter_map(|run| {
                 let parent = run.body["parent"]["runId"].as_str()?;
-                let published = store.run_monitor_state(parent).ok().flatten()?;
+                let published = RunsDb(&store).run_monitor_state(parent).ok().flatten()?;
                 let summary = &published["published"]["summary"];
-                let experiment = store.get_run(parent).ok().flatten().and_then(|row| {
-                    store
-                        .get_local_experiment(&row.experiment_id)
-                        .ok()
-                        .flatten()
-                });
+                let experiment = RunsDb(&store)
+                    .get_run(parent)
+                    .ok()
+                    .flatten()
+                    .and_then(|row| {
+                        RunsDb(&store)
+                            .get_local_experiment(&row.experiment_id)
+                            .ok()
+                            .flatten()
+                    });
                 let said = json!({
                     "label": experiment.map(|e| e.display_name().to_owned()),
                     "state": summary["tone"],
@@ -2349,7 +2362,7 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
         let Some(said) = parents.get_mut(&run.run.id) else {
             continue;
         };
-        let cursor = Store::open()?
+        let cursor = RunsDb(&Store::open()?)
             .run_watch_looks(parent, JOURNAL)?
             .into_iter()
             .rev()
@@ -2442,7 +2455,7 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
     let owned_live = {
         let store = Store::open()?;
         let mut owned = 0;
-        for run in store.list_active_runs()? {
+        for run in RunsDb(&store).list_active_runs()? {
             if matches!(owner(&store, &run)?, Ok((owner, _)) if owner.id == chat.id) {
                 owned += 1;
             }
@@ -2452,7 +2465,7 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
     let summary_wanted = live_keys.len() >= 2 && live_keys.len() >= owned_live;
     let summary_previous: Vec<(String, String)> = if summary_wanted {
         let store = Store::open()?;
-        let mut said: Vec<(String, String)> = store
+        let mut said: Vec<(String, String)> = RunsDb(&store)
             .chat_watch_looks(&chat.id, 0)?
             .into_iter()
             .filter_map(|look| Some((look.summary_template?, look.summary_text?)))
@@ -2556,19 +2569,19 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
             let store = Store::open()?;
             let tx = store.begin_immediate()?;
             let expected = if sent.is_empty() { "prepared" } else { "sent" };
-            if store
+            if RunsDb(&store)
                 .watch_look(id)?
                 .is_none_or(|look| look.state != expected)
             {
                 return Ok(());
             }
-            if store.watch_look_runs(id)? != rows {
+            if RunsDb(&store).watch_look_runs(id)? != rows {
                 if sent.is_empty() {
                     return Ok(());
                 }
                 break;
             }
-            if store
+            if RunsDb(&store)
                 .watch_auth_refusal(harness, profile.as_deref())?
                 .as_deref()
                 == Some(&revision)
@@ -2580,7 +2593,7 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
                 break;
             }
             let allowed = if sent.is_empty() {
-                store.watch_look_sent(id)?
+                RunsDb(&store).watch_look_sent(id)?
             } else {
                 store.ui_state()?.run_watching
             };
@@ -2610,7 +2623,7 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
             Err(error) => {
                 auth_failed = error.is::<OneShotAuthError>();
                 failure = Some(if auth_failed {
-                    Store::open()?.record_watch_auth_refusal(
+                    RunsDb(&Store::open()?).record_watch_auth_refusal(
                         harness,
                         profile.as_deref(),
                         &revision,
@@ -2696,7 +2709,7 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
             total.cost_usd = None;
         }
     }
-    let remaining = Store::open()?.watch_look_runs(id)?;
+    let remaining = RunsDb(&Store::open()?).watch_look_runs(id)?;
     if remaining.is_empty() {
         return Ok(());
     }
@@ -2762,7 +2775,7 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
         let mut counted_run;
         let mut run: &Now = run;
         if let Some(template) = &template {
-            let known: BTreeSet<String> = Store::open()?
+            let known: BTreeSet<String> = RunsDb(&Store::open()?)
                 .watch_counts(&run.run.id)?
                 .into_iter()
                 .map(|(p, ..)| p)
@@ -2843,7 +2856,7 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
                 continue;
             };
             let Some(run) = keyed.get(&key) else { continue };
-            let counted = Store::open()?.watch_counts(&run.run.id)?;
+            let counted = RunsDb(&Store::open()?).watch_counts(&run.run.id)?;
             if !counted.iter().any(|(known, ..)| *known == pattern) {
                 backfill(host, &run.run.id, &pattern).await?;
             }
@@ -2882,7 +2895,7 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
         .flat_map(|flag| flag.wakes.iter().chain(&flag.noted))
         .map(|(chat, _)| chat.clone())
         .collect();
-    store.finish_watch_look(
+    RunsDb(&store).finish_watch_look(
         id,
         state,
         now,
@@ -2906,7 +2919,7 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
 
 fn kept_after(store: &Store, run: &str) -> Result<Vec<Value>> {
     const KEPT: usize = 5;
-    let events = store.run_flag_events(run)?;
+    let events = RunsDb(store).run_flag_events(run)?;
     let mut kept: Vec<Value> = events
         .iter()
         .filter(|event| event.kind == "choice" && event.body["c"] == "keep")
@@ -3082,13 +3095,13 @@ pub(crate) fn run_facts(store: &Store, run: &StoredRun) -> Result<Value> {
     };
     let last = match &chat {
         Some(chat) if matches!(watching, Watching::Selected { .. }) => {
-            store.last_chat_watch_at(&chat.id)?
+            RunsDb(store).last_chat_watch_at(&chat.id)?
         }
         _ => None,
     };
     let key = format!(
         "{}:{last:?}:{watching:?}",
-        store.run_watch_version(&run.id)?
+        RunsDb(store).run_watch_version(&run.id)?
     );
     let held = format!("{}\n{}", store.data_dir().display(), run.id);
     let fresh =
@@ -3138,15 +3151,15 @@ fn read_facts(
     watching: &Watching,
     floor_until: Option<i64>,
 ) -> Result<Value> {
-    let looks = store.run_watch_looks(&run.id, JOURNAL)?;
+    let looks = RunsDb(store).run_watch_looks(&run.id, JOURNAL)?;
     let mut entries = Vec::new();
     let mut spent: Option<f64> = None;
     let mut tokens = 0u64;
     let mut previous: Option<String> = None;
     let mut error = None;
     let mut sentence = None;
-    let company = store.watch_look_company(&run.id)?;
-    let events = store.run_flag_events(&run.id)?;
+    let company = RunsDb(store).watch_look_company(&run.id)?;
+    let events = RunsDb(store).run_flag_events(&run.id)?;
     let noted_under = |look: i64| {
         let look = look.to_string();
         let noted = events
@@ -3239,7 +3252,7 @@ fn read_facts(
             "summary": look.summary_text,
         }))
             });
-    let counts: Map<String, Value> = store
+    let counts: Map<String, Value> = RunsDb(store)
         .watch_counts(&run.id)?
         .into_iter()
         .map(|(pattern, lines, ..)| (pattern, json!(lines)))
@@ -3384,7 +3397,7 @@ pub struct ChatWatchSummary {
 }
 
 pub fn chat_summary(store: &Store, chat: &str) -> Result<Option<ChatWatchSummary>> {
-    let Some(look) = store
+    let Some(look) = RunsDb(store)
         .chat_watch_looks(chat, 0)?
         .into_iter()
         .rev()
@@ -3392,7 +3405,7 @@ pub fn chat_summary(store: &Store, chat: &str) -> Result<Option<ChatWatchSummary
     else {
         return Ok(None);
     };
-    let runs = store.watch_look_runs(look.id)?;
+    let runs = RunsDb(store).watch_look_runs(look.id)?;
     Ok(Some(ChatWatchSummary {
         look_id: look.id.to_string(),
         at: look.done_at.unwrap_or(look.created_at),

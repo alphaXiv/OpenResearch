@@ -4,6 +4,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::attachments::AttachmentRef;
+use crate::db::ChatsDb;
 use crate::forks::{active_path, fork_point, forks_at_message};
 use crate::queue::{new_queued_id, QueuedMessage};
 use crate::{
@@ -11,9 +12,11 @@ use crate::{
     SendMessageResult,
 };
 use agents::transcript::{OrxDisplay, TextAnnotation, WirePart};
-use store::{Store, StoredChatMessage, StoredChatSession, StoredQueuedChatMessage};
+use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
+use turns::db::TurnsDb;
+use turns::db::{StoredChatMessage, StoredQueuedChatMessage};
 use turns::Stop;
 use turns::TurnOverrides;
 use turns::{session_harness, transcript::stored_to_wire, TurnEvent};
@@ -26,7 +29,7 @@ pub fn fresh_branches(session: &StoredChatSession) -> bool {
 
 pub fn refuse_acp_switch(store: &Store, session_id: &str, harness: &str) -> Result<()> {
     if harness.starts_with("acp:")
-        && store
+        && TurnsDb(store)
             .acp_session_state(session_id)?
             .is_some_and(|state| state.launch.id != harness)
     {
@@ -60,7 +63,7 @@ impl ChatHost {
         let mut session = store
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
-        let queued = store.list_queued_chat_messages_for_session(session_id)?;
+        let queued = ChatsDb(&store).list_queued_chat_messages_for_session(session_id)?;
         let first = queued
             .first()
             .map(|row| QueuedMessage::deserialize(&row.payload_json))
@@ -129,7 +132,7 @@ impl ChatHost {
         {
             agent.permission_mode = Some("plan".into());
         }
-        let messages = store.list_chat_messages(session_id)?;
+        let messages = TurnsDb(&store).list_chat_messages(session_id)?;
         let (resume, fork_at) = if forks_at_message(&agent.harness) {
             fork_point(&messages, &agent.harness, session.active_leaf_id.as_deref()).unzip()
         } else {
@@ -181,7 +184,7 @@ impl ChatHost {
             && agents::agent(&agent.harness).is_some_and(|agent| {
                 (agent.spec().options)().plan_activation == Some(agents::PlanActivation::Command)
             });
-        store.switch_chat_agent(
+        ChatsDb(&store).switch_chat_agent(
             session_id,
             &agent,
             resume.as_deref(),
@@ -231,14 +234,16 @@ impl ChatHost {
         {
             let _mutation = self.queue_persistence.lock().unwrap();
             let store = Store::open()?;
-            if let Some(turn) = store.get_chat_turn_by_client_id(session_id, &client_turn_id)? {
+            if let Some(turn) =
+                TurnsDb(&store).get_chat_turn_by_client_id(session_id, &client_turn_id)?
+            {
                 return Ok(SendMessageResult {
                     turn_id: turn.id,
                     queued: false,
                     existing: true,
                 });
             }
-            let queue = store.list_queued_chat_messages_for_session(session_id)?;
+            let queue = ChatsDb(&store).list_queued_chat_messages_for_session(session_id)?;
             if let Some(row) = queue
                 .iter()
                 .find(|row| row.client_turn_id == client_turn_id)
@@ -276,7 +281,7 @@ impl ChatHost {
                     created_at = row.created_at - 1;
                 }
             }
-            store.insert_queued_chat_message(&StoredQueuedChatMessage {
+            ChatsDb(&store).insert_queued_chat_message(&StoredQueuedChatMessage {
                 id: message.id.clone(),
                 session_id: session_id.to_string(),
                 client_turn_id: client_turn_id.clone(),
@@ -328,14 +333,15 @@ impl ChatHost {
         let store = Store::open()?;
         let _mutation = self.queue_persistence.lock().unwrap();
         let tx = store.begin_immediate()?;
-        for row in store.list_queued_chat_messages_for_session(session_id)? {
+        for row in ChatsDb(&store).list_queued_chat_messages_for_session(session_id)? {
             let mut message = QueuedMessage::deserialize(&row.payload_json)?;
             if message.agent.is_some() && !message.same_takeover(retarget) {
                 continue;
             }
             message.agent = None;
             message.overrides = TurnOverrides::default();
-            store.update_queued_chat_message(&row.id, &serde_json::to_value(&message)?)?;
+            ChatsDb(&store)
+                .update_queued_chat_message(&row.id, &serde_json::to_value(&message)?)?;
         }
         tx.commit()?;
         self.refresh_persisted_queue_locked(session_id, &store)

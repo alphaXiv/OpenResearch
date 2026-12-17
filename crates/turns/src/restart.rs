@@ -4,11 +4,13 @@ use std::sync::Arc;
 use serde_json::json;
 
 use crate::adoption::{self, Survivors};
+use crate::db::TurnsDb;
+use crate::db::{StoredChatMessage, StoredChatTurn};
 use crate::interrupt::StopMode;
 use crate::slot::TurnState;
 use crate::{stored_to_wire, Turns};
 use agents::transcript::{upsert_preserving_children, WireMessage, WirePart};
-use store::{Store, StoredChatMessage, StoredChatTurn};
+use store::Store;
 use system::error::Result;
 
 pub enum Shutdown {
@@ -132,7 +134,7 @@ pub(crate) fn materialize_unfinished_turns(
                 "continue"
             }
         });
-        let mut message = match store.get_chat_message(&turn.assistant_message_id)? {
+        let mut message = match TurnsDb(store).get_chat_message(&turn.assistant_message_id)? {
             Some(stored) => stored_to_wire(&stored),
             None => {
                 let parent_id = match &turn.user_message_id {
@@ -179,7 +181,7 @@ pub(crate) fn materialize_unfinished_turns(
             result_native_message_id: None,
             native_harness: None,
         };
-        if store.upsert_chat_recovery_message_if_actionable(&turn.id, &stored)? {
+        if TurnsDb(store).upsert_chat_recovery_message_if_actionable(&turn.id, &stored)? {
             messages.push((turn.session_id, message));
         }
     }

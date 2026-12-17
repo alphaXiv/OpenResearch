@@ -5,6 +5,7 @@ use tokio::sync::OwnedMutexGuard;
 
 use super::runtime::Runtime;
 use super::{locks, signals, view, Engine};
+use crate::db::RunsDb;
 use compute::backend::Quote;
 use compute::backend::{Backend, ByteRange, FileIdent, Ledger, LogPage, Observation, WatchedRun};
 use store::{EngineRunState, LaunchSpec, StoredRun};
@@ -29,16 +30,15 @@ impl Ledger for Engine {
     }
 
     fn set_backend_json(&self, run_id: &str, backend_json: &serde_json::Value) -> Result<()> {
-        self.store().set_backend_json(run_id, backend_json)
+        RunsDb(&self.store()).set_backend_json(run_id, backend_json)
     }
 
     fn record_run_price(&self, run_id: &str, quote: &Quote) -> Result<bool> {
-        self.store().record_run_price(run_id, quote)
+        RunsDb(&self.store()).record_run_price(run_id, quote)
     }
 
     fn launch_spec(&self, run_id: &str) -> Result<Option<LaunchSpec>> {
-        Ok(self
-            .store()
+        Ok(RunsDb(&self.store())
             .engine_run_state(run_id)?
             .and_then(|state| state.launch))
     }

@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use crate::db::AppDb;
 use agents::hooks::Hooks;
 use agents::hooks::{HostedEndpoint, HostedModel};
 use system::error::Result;
@@ -50,7 +51,7 @@ impl Hooks for Orx {
         let before = hidden.len();
         hidden.retain(|hidden| hidden != key);
         if hidden.len() != before {
-            store.update_ui_state(&store::UiStateChanges {
+            AppDb(&store).update_ui_state(&crate::db::UiStateChanges {
                 hidden_agents: Some(serde_json::to_value(hidden)?),
                 ..Default::default()
             })?;

@@ -4,8 +4,9 @@ use crate::settings::stamp_turn_revisions;
 use crate::{handoff, session_json_with, ChatHost};
 use agents::contract::SessionEvents;
 use agents::transcript::SteerMessage;
-use store::{LocalProject, Store, StoredChatSession, StoredChatTurn};
+use store::{LocalProject, Store, StoredChatSession};
 use system::error::Result;
+use turns::db::StoredChatTurn;
 use turns::{QueueQuery, Release, SessionUpdate, SlotHolder, TurnObserver, TurnOverrides, Usage};
 
 #[async_trait::async_trait]
@@ -170,5 +171,16 @@ impl TurnObserver for ChatHost {
 
     fn context_snapshot(&self, session_id: &str, current_turn_id: &str) -> Result<String> {
         handoff::recovery_snapshot(session_id, current_turn_id)
+    }
+
+    fn turn_accepted(&self, store: &Store, turn_id: &str) {
+        match runs::db::RunsDb(store).flag_wake_runs_for_turn(turn_id) {
+            Ok(runs) => runs
+                .into_iter()
+                .for_each(|run| self.hooks.flag_changed(run)),
+            Err(error) => {
+                eprintln!("orx up: could not refresh flags for turn {turn_id}: {error:#}")
+            }
+        }
     }
 }
