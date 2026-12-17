@@ -26,7 +26,7 @@ pub(super) struct EnvSettings {
 
 fn env_settings_json(project_id: Option<&str>) -> Result<EnvSettings> {
     let store = Store::open()?;
-    let descriptions = store.env_descriptions()?;
+    let descriptions = projects::env::descriptions(&store)?;
     let row = |key: &str, value: &str, description: Option<&String>| {
         let plain = crate::local::trackio::plain_value(key, value);
         EnvVarView {
@@ -37,7 +37,7 @@ fn env_settings_json(project_id: Option<&str>) -> Result<EnvSettings> {
             in_process_env: std::env::var_os(key).is_some(),
         }
     };
-    let vars = crate::config::list_synced_env()
+    let vars = system::shell_env::list_synced_env()
         .iter()
         .map(|(key, value)| row(key, value, descriptions.get(key)))
         .collect();
@@ -124,19 +124,16 @@ impl command::Command for SetEnvVar {
                 }
                 let saved = match project {
                     Some(project) => store.project_env(project)?.iter().any(|var| var.key == key),
-                    None => crate::config::synced_env_var(&key).is_some(),
+                    None => system::shell_env::synced_env_var(&key).is_some(),
                 };
                 if value.is_none() && !saved {
                     return Err(bad_request(format!("{key} has no value to describe yet")));
                 }
                 if let Some(value) = &value {
-                    match project {
-                        Some(project) => store.set_project_env(project, &key, value)?,
-                        None => crate::config::write_synced_env_var(&key, value)?,
-                    }
+                    projects::env::save(&store, project, &key, value)?;
                 }
                 if let Some(description) = &req.description {
-                    store.describe_env(project, &key, description, false)?;
+                    projects::env::describe(&store, project, &key, description, false)?;
                 }
                 Ok(env_settings_json(project)?)
             })
@@ -176,13 +173,7 @@ impl command::Command for DeleteEnvVar {
             tokio::task::spawn_blocking(move || -> std::result::Result<EnvSettings, ApiError> {
                 let store = Store::open()?;
                 let project = scope.project_id.as_deref();
-                match project {
-                    Some(project) => store.delete_project_env(project, &key)?,
-                    None => {
-                        crate::config::remove_synced_env_var(&key)?;
-                        store.describe_env(None, &key, "", false)?;
-                    }
-                }
+                projects::env::remove(&store, project, &key)?;
                 Ok(env_settings_json(project)?)
             })
             .await
@@ -214,7 +205,7 @@ async fn saved_value(var: SavedEnvVar) -> std::result::Result<String, ApiError> 
                     .find(|saved| saved.key == env_key)
                     .map(|saved| saved.value)
             }
-            None => crate::config::synced_env_var(&env_key),
+            None => system::shell_env::synced_env_var(&env_key),
         };
         value
             .map(|value| value.trim().to_owned())
@@ -256,7 +247,7 @@ impl command::Command for AddOpenCodeProviderFromEnv {
         agents::commands::opencode::AddOpenCodeProvider::handle(
             cx.into(),
             (),
-            agents::opencode::local_models::AddProvider {
+            agents::commands::opencode::AddProvider {
                 provider: req.provider,
                 api_key,
                 name: req.name,

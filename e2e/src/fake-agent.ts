@@ -1,6 +1,6 @@
 import { appendFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
-import type { Step } from './agent.ts'
+import type { SteerFault, Step } from './agent.ts'
 
 type Message = { jsonrpc: '2.0'; id?: number | string; method?: string; params?: any; result?: any; error?: any }
 
@@ -59,6 +59,7 @@ async function prompt(request: Message) {
     if (reply.say) update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply.say } })
     return send({ id: request.id, result: { stopReason: 'end_turn' } })
   }
+  if (turn) return steer(request, sessionId, text)
   const abort = new AbortController()
   turn = { abort }
   try {
@@ -101,6 +102,14 @@ async function prompt(request: Message) {
   }
 }
 
+async function steer(request: Message, sessionId: string, text: string) {
+  const fault: SteerFault = control ? await (await fetch(`${control}/steer`, { method: 'POST', body: JSON.stringify({ text }) })).json() : {}
+  if (fault.hold) await fetch(`${control}/hold/${encodeURIComponent(fault.hold)}`, { method: 'POST' })
+  if (fault.reject) return send({ id: request.id, error: { code: -32602, message: fault.reject } })
+  update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `Steer received: ${text.split('\n').at(-1)}` } })
+  send({ id: request.id, result: { stopReason: 'end_turn' } })
+}
+
 async function start(request: Message) {
   const sessionId = `e2e-${crypto.randomUUID()}`
   if (!request.params?.mcpServers?.length) oneShots.add(sessionId)
@@ -128,6 +137,7 @@ function handle(message: Message) {
       return void start(message)
     case 'session/load':
     case 'session/set_model':
+    case 'session/set_mode':
       return send({ id: message.id, result: {} })
     case 'session/prompt':
       return void prompt(message)

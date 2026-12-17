@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
-use async_trait::async_trait;
 use once_cell::sync::OnceCell;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -16,18 +15,17 @@ use super::{
     handle_of, Backend, ByteRange, Engine, FileIdent, Handle, LogFile, LogPage, Observation, Phase,
     WatchedRun,
 };
+use crate::db::RunsDb;
+use crate::db::{CollectionKind, RunNotice, SubmittingRun, INCOMPLETE_SIGNAL_NOTICE};
 use compute::adapters::openresearch::LegacyTransport;
 use compute::adapters::ssh::{engine_root, DEFAULT_ROOT};
-use compute::adapters::{api, local::Local, openresearch, slurm::Slurm, ssh::Ssh};
-use compute::api::PREPARATION_BUDGET;
-use compute::handle::ApiAccount;
+use compute::adapters::{local::Local, ssh::Ssh};
+use compute::backend::{Release, Stop, PREPARATION_BUDGET};
+use compute::handle::Key;
 use orx_host_proto::LogInfo;
 use remote::ssh::SshTarget;
 use remote::transport::{Auth, Config, HostConn, Prompt, Status};
-use store::{
-    CollectionKind, LaunchSpec, RunNotice, Store, StoredRun, SubmittingRun,
-    INCOMPLETE_SIGNAL_NOTICE,
-};
+use store::{Store, StoredRun};
 use system::clock::Clock;
 use system::error::{anyhow, bail, Result};
 
@@ -36,34 +34,6 @@ const KEEP_HEAD: u64 = 64 << 20;
 const KEEP_TAIL: u64 = 256 << 20;
 const COLLECTION_BUDGET: Duration = Duration::from_secs(120);
 const EARLY_COLLECTION_BUDGET: Duration = Duration::from_secs(3);
-
-#[async_trait]
-pub trait Commands: Send + Sync {
-    async fn run(
-        &self,
-        args: super::submit::ExpRunArgs,
-        admission: Box<dyn Send>,
-    ) -> Result<String>;
-    fn backend(&self, run: &StoredRun) -> Result<Arc<dyn Backend>>;
-    async fn cancel(
-        &self,
-        run: &StoredRun,
-        reason: &str,
-        stop: Option<&store::StopContext>,
-    ) -> Result<()>;
-    async fn cleanup(&self, run: &WatchedRun) -> Result<orx_host_proto::CleanupAck>;
-    async fn compute(
-        &self,
-        action: ComputeAction,
-        args: ComputeArgs,
-        prompt: Option<remote::transport::Prompt>,
-    ) -> Result<Value>;
-    fn follow_log(&self, run: &str) -> Result<Box<dyn Send>>;
-    fn collect_signals_now(&self);
-    fn host_states(&self, alias: &str) -> Vec<(String, remote::transport::HostState)>;
-    async fn retry_host(&self, alias: &str);
-    fn host_target(&self, host: &str, slurm: bool) -> Result<remote::ssh::SshTarget>;
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ComputeAction {
@@ -98,117 +68,7 @@ fn box_alias(target: &SshTarget) -> Result<String> {
 }
 
 fn box_of(run: &StoredRun) -> Option<String> {
-    match handle_of(run)? {
-        Handle::OpenResearch { descriptor } | Handle::Legacy { descriptor }
-            if descriptor.kind == "openresearch_job" =>
-        {
-            box_alias(&descriptor.openresearch_ssh_target()?).ok()
-        }
-        _ => None,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(super) enum Key {
-    Ssh {
-        host: String,
-        root: String,
-    },
-    Slurm {
-        host: String,
-        root: String,
-    },
-    Local,
-    Api {
-        provider: String,
-        account: ApiAccount,
-    },
-    OpenResearch {
-        rental: Option<String>,
-    },
-}
-
-impl Key {
-    fn of_kind(
-        kind: &str,
-        target: Option<String>,
-        root: String,
-        context: Option<String>,
-    ) -> Result<Self> {
-        let required_target = || {
-            target
-                .clone()
-                .ok_or_else(|| anyhow!("The {kind} run has no target"))
-        };
-        Ok(match kind {
-            "ssh_job" => Self::Ssh {
-                host: required_target()?,
-                root,
-            },
-            "slurm_job" => Self::Slurm {
-                host: required_target()?,
-                root,
-            },
-            "local_job" | "tinker_job" => Self::Local,
-            "openresearch_job" => Self::OpenResearch { rental: None },
-            kind => {
-                api::provider(kind)?;
-                Self::Api {
-                    provider: kind.into(),
-                    account: ApiAccount { target, context },
-                }
-            }
-        })
-    }
-
-    fn of_launch(launch: &LaunchSpec) -> Result<Self> {
-        let root = launch.options["root"].as_str().unwrap_or(DEFAULT_ROOT);
-        let context = launch.options["context"].as_str().map(str::to_owned);
-        Self::of_kind(&launch.kind, launch.target.clone(), root.into(), context)
-    }
-
-    pub(super) fn of_handle(handle: &Handle) -> Result<Self> {
-        Ok(match handle {
-            Handle::OpenResearch { descriptor } => Self::OpenResearch {
-                rental: descriptor.job_id.clone(),
-            },
-            Handle::Ssh { host, root } => Self::Ssh {
-                host: host.clone(),
-                root: root.clone(),
-            },
-            Handle::Slurm { host, root, .. } => Self::Slurm {
-                host: host.clone(),
-                root: root.clone(),
-            },
-            Handle::Local { .. } | Handle::Tinker { .. } => Self::Local,
-            Handle::Api {
-                provider, account, ..
-            } => Self::Api {
-                provider: provider.clone(),
-                account: account.clone(),
-            },
-            Handle::Legacy { descriptor } if descriptor.kind == "openresearch_job" => {
-                Self::OpenResearch {
-                    rental: descriptor.job_id.clone(),
-                }
-            }
-            Handle::Legacy { descriptor } => Self::of_kind(
-                &descriptor.kind,
-                descriptor.namespace.clone(),
-                engine_root(descriptor.remote_root.as_deref()),
-                descriptor.context.clone(),
-            )?,
-        })
-    }
-
-    fn budget(&self) -> Duration {
-        match self {
-            Self::Ssh { .. } | Self::Slurm { .. } => Duration::from_secs(25),
-            Self::Api { provider, .. } if provider == "k8s_job" => Duration::from_secs(25),
-            Self::Local => system::config::paced(Duration::from_secs(1)),
-            _ => Duration::from_secs(10),
-        }
-    }
+    box_alias(&handle_of(run)?.rental_box()?).ok()
 }
 
 fn missing_file(error: &system::error::Error) -> bool {
@@ -227,8 +87,9 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 type HostCell = Arc<OnceCell<HostConn>>;
 
-pub struct Runtime {
+pub(crate) struct Runtime {
     engine: Arc<Engine>,
+    compute: Arc<compute::commands::Wiring>,
     clock: Arc<dyn Clock>,
     data_dir: PathBuf,
     store: OnceCell<Mutex<Store>>,
@@ -248,14 +109,16 @@ pub struct Runtime {
 }
 
 impl Runtime {
-    pub fn new(
+    pub(crate) fn new(
         engine: Arc<Engine>,
         clock: Arc<dyn Clock>,
         data_dir: PathBuf,
         ssh_config: Option<PathBuf>,
+        compute: Arc<compute::commands::Wiring>,
     ) -> Arc<Self> {
         Arc::new_cyclic(|me| Self {
             engine,
+            compute,
             clock,
             data_dir,
             store: OnceCell::new(),
@@ -273,14 +136,6 @@ impl Runtime {
             #[cfg(windows)]
             awake: Mutex::default(),
         })
-    }
-
-    pub fn start(self: &Arc<Self>) {
-        tokio::spawn(self.clone().supervise());
-        tokio::spawn(self.clone().collect_pending());
-        tokio::spawn(self.clone().backfill_prices());
-        tokio::spawn(agents::prices::keep_fresh());
-        tokio::spawn(super::spend::keep_modal_bills(self.data_dir.clone()));
     }
 
     fn store(&self) -> Result<MutexGuard<'_, Store>> {
@@ -312,7 +167,7 @@ impl Runtime {
                     control_dir: control_dir(&self.data_dir),
                     binary_dir: None,
                     #[cfg(unix)]
-                    sharing_home: system::config::home_dir(),
+                    sharing_home: system::paths::home_dir(),
                     askpass_executable: system::paths::spawnable_exe()?,
                 },
                 Store::open_at(self.data_dir.clone())?,
@@ -368,27 +223,22 @@ impl Runtime {
         if let Some(backend) = lock(&self.backends).get(key) {
             return Ok(backend.clone());
         }
-        let clock = self.clock.clone();
-        let spools = self.data_dir.join("run-logs");
-        let backend: Arc<dyn Backend> = match key {
-            Key::Ssh { .. } => self.ssh(key)?,
-            Key::Slurm { .. } => Arc::new(Slurm::new(self.ssh(key)?, clock)),
-            Key::Local => Arc::new(Local::new(self.data_dir.join("local-runs"))),
-            Key::Api { provider, account } => {
-                (api::provider(provider)?.build)(account, clock, spools, self.engine.clone())?
-            }
-            Key::OpenResearch { .. } => {
-                let me = self.me.clone();
-                Arc::new(openresearch::OpenResearch::new(
-                    self.engine.clone(),
-                    Arc::new(move |target: &SshTarget| {
-                        me.upgrade()
-                            .ok_or_else(|| anyhow!("The run engine stopped"))?
-                            .box_transport(target)
-                    }),
-                ))
-            }
-        };
+        let me = self.me.clone();
+        let backend = compute::open(
+            key,
+            compute::Deps {
+                clock: self.clock.clone(),
+                data_dir: &self.data_dir,
+                ledger: self.engine.clone(),
+                ssh: &|key| self.ssh(key),
+                boxes: Arc::new(move |target: &SshTarget| {
+                    me.upgrade()
+                        .ok_or_else(|| anyhow!("The run engine stopped"))?
+                        .box_transport(target)
+                }),
+                env: crate::env::RUN_ENV,
+            },
+        )?;
         Ok(lock(&self.backends)
             .entry(key.clone())
             .or_insert(backend)
@@ -399,8 +249,7 @@ impl Runtime {
         if let Some(handle) = handle_of(run) {
             return Key::of_handle(&handle);
         }
-        let launch = self
-            .store()?
+        let launch = RunsDb(&*self.store()?)
             .engine_run_state(&run.id)?
             .and_then(|state| state.launch)
             .ok_or_else(|| anyhow!("Run {} has neither a handle nor a launch intent", run.id))?;
@@ -433,13 +282,13 @@ impl Runtime {
                 _ => bail!("Unexpected box SSH option {flag}"),
             }
         }
-        if system::config::home_dir().is_some_and(|home| home.join(".ssh/config").is_file()) {
+        if system::paths::home_dir().is_some_and(|home| home.join(".ssh/config").is_file()) {
             config.push_str("Host *\n  Include ~/.ssh/config\n");
         }
         let directory = self.data_dir.join("engine-ssh");
         std::fs::create_dir_all(&directory)?;
         let path = directory.join(format!("{alias}.config"));
-        system::atomic_write_with_mode(&path, config.as_bytes(), Some(0o600))?;
+        system::paths::atomic_write_with_mode(&path, config.as_bytes(), Some(0o600))?;
         let conn = self.conn(&alias, DEFAULT_ROOT, Some(path))?;
         let ssh = Arc::new(Ssh::new(alias.clone(), DEFAULT_ROOT.into(), conn));
         let transport = Arc::new(LegacyTransport::new(ssh, self.data_dir.join("run-logs")));
@@ -448,12 +297,22 @@ impl Runtime {
 
     async fn supervise(self: Arc<Self>) {
         #[cfg(unix)]
-        if let Some(home) = system::config::home_dir() {
+        if let Some(home) = system::paths::home_dir() {
             if let Err(error) = remote::ssh::sharing::retire_legacy(&home) {
                 eprintln!("orx up: could not retire the 0.2.x SSH configuration: {error:#}");
             }
         }
         loop {
+            let deleted = |run: &str| {
+                self.store()
+                    .is_ok_and(|store| RunsDb(&store).get_run(run).is_ok_and(|row| row.is_none()))
+            };
+            let backends: Vec<_> = lock(&self.backends).values().cloned().collect();
+            for backend in backends {
+                if let Err(error) = backend.release(Release::Forgotten(&deleted)).await {
+                    eprintln!("orx up: run engine: forgetting deleted runs' logs: {error:#}");
+                }
+            }
             if let Err(error) = self.tick() {
                 eprintln!("orx up: run engine: {error:#}");
             }
@@ -467,12 +326,7 @@ impl Runtime {
     fn tick(self: &Arc<Self>) -> Result<()> {
         self.engine.check_outages()?;
         let store = self.store()?;
-        let deleted = |run: &str| store.get_run(run).is_ok_and(|row| row.is_none());
-        let backends: Vec<_> = lock(&self.backends).values().cloned().collect();
-        for backend in backends {
-            backend.forget_logs(&deleted);
-        }
-        let runs = store.list_engine_runs()?;
+        let runs = RunsDb(&store).list_engine_runs()?;
         drop(store);
         lock(&self.quoting).retain(|id| runs.iter().any(|run| run.id == *id));
         let mut watch: HashMap<Key, Vec<WatchedRun>> = HashMap::new();
@@ -488,7 +342,8 @@ impl Runtime {
             };
             #[cfg(windows)]
             {
-                local_unfinished |= key == Key::Local && !store::is_terminal_status(&run.status);
+                local_unfinished |=
+                    key == Key::Local && !crate::db::is_terminal_status(&run.status);
             }
             match handle_of(&run) {
                 Some(handle) => watch
@@ -528,7 +383,7 @@ impl Runtime {
             }
         }
         for run_id in self.engine.notify_due()? {
-            let row = self.store()?.get_run(&run_id)?;
+            let row = RunsDb(&*self.store()?).get_run(&run_id)?;
             let Some(key) = row.and_then(|run| self.key(&run).ok()) else {
                 continue;
             };
@@ -590,13 +445,17 @@ impl Runtime {
             .collect();
         let store = self.store()?;
         let mut needed = std::collections::HashSet::new();
-        for run in store.list_engine_runs()? {
+        for run in RunsDb(&store).list_engine_runs()? {
             needed.extend(box_of(&run));
         }
-        for run_id in store.pending_collections(CollectionKind::Log, false, i64::MAX)? {
-            needed.extend(store.get_run(&run_id)?.as_ref().and_then(box_of));
+        for run_id in RunsDb(&store).pending_collections(CollectionKind::Log, false, i64::MAX)? {
+            needed.extend(RunsDb(&store).get_run(&run_id)?.as_ref().and_then(box_of));
         }
-        retired.extend(store.host_roots()?.into_iter().map(|(alias, ..)| alias));
+        retired.extend(
+            remote::transport::host_roots(&store)?
+                .into_iter()
+                .map(|(alias, ..)| alias),
+        );
         retired.retain(|alias| remote::transport::managed(alias) && !needed.contains(alias));
         drop(store);
         if retired.is_empty() {
@@ -607,7 +466,7 @@ impl Runtime {
         lock(&self.auth).retain(|alias, _| !retired.contains(alias));
         let store = self.store()?;
         for alias in &retired {
-            store.forget_host_state(alias)?;
+            remote::transport::forget_host(&store, alias)?;
         }
         Ok(())
     }
@@ -669,7 +528,7 @@ impl Runtime {
             if finished {
                 self.changed.notify_one();
             }
-            tokio::time::sleep_until(started + system::config::paced(Duration::from_secs(1))).await;
+            tokio::time::sleep_until(started + system::clock::paced(Duration::from_secs(1))).await;
         }
     }
 
@@ -680,7 +539,7 @@ impl Runtime {
             }
             let launch = match self
                 .store()
-                .and_then(|store| store.unpriced_launch(&run.id))
+                .and_then(|store| RunsDb(&store).unpriced_launch(&run.id))
             {
                 Ok(Some(launch)) => launch,
                 Ok(None) => continue,
@@ -708,7 +567,7 @@ impl Runtime {
                         Ok(Some(quote)) => match me.upgrade() {
                             Some(me) => match me
                                 .store()
-                                .and_then(|store| store.record_run_price(&run.id, &quote))
+                                .and_then(|store| RunsDb(&store).record_run_price(&run.id, &quote))
                             {
                                 Ok(_) => return,
                                 Err(error) => error,
@@ -722,7 +581,7 @@ impl Runtime {
                         run.id
                     );
                     if attempt < 3 {
-                        tokio::time::sleep(system::config::paced(wait)).await;
+                        tokio::time::sleep(system::clock::paced(wait)).await;
                         wait *= 4;
                     }
                 }
@@ -733,7 +592,7 @@ impl Runtime {
     async fn backfill_prices(self: Arc<Self>) {
         let runs = match self
             .store()
-            .and_then(|store| store.unpriced_finished(&super::spend::LIST_PRICED))
+            .and_then(|store| RunsDb(&store).unpriced_finished(&compute::handle::LIST_PRICED))
         {
             Ok(runs) => runs,
             Err(error) => {
@@ -745,7 +604,10 @@ impl Runtime {
             let priced = async {
                 let (run, launch) = {
                     let store = self.store()?;
-                    (store.get_run(&run_id)?, store.unpriced_launch(&run_id)?)
+                    (
+                        RunsDb(&store).get_run(&run_id)?,
+                        RunsDb(&store).unpriced_launch(&run_id)?,
+                    )
                 };
                 let (Some(run), Some(launch)) = (run, launch) else {
                     return Ok(());
@@ -753,7 +615,7 @@ impl Runtime {
                 let Some(handle) = handle_of(&run) else {
                     return Ok(());
                 };
-                let backend = self.backend(&run)?;
+                let backend = self.backend_for(&self.key(&run)?)?;
                 let watched = WatchedRun { id: run.id, handle };
                 let quote = tokio::time::timeout(
                     Duration::from_secs(120),
@@ -762,7 +624,7 @@ impl Runtime {
                 .await
                 .unwrap_or_else(|_| Err(anyhow!("no answer within 2 minutes")))?;
                 if let Some(quote) = quote {
-                    self.store()?.record_run_price(&run_id, &quote)?;
+                    RunsDb(&*self.store()?).record_run_price(&run_id, &quote)?;
                 }
                 Ok::<_, system::error::Error>(())
             };
@@ -836,7 +698,7 @@ impl Runtime {
             };
             let terminal = self
                 .store()
-                .and_then(|store| store.get_run(&run.id))
+                .and_then(|store| RunsDb(&store).get_run(&run.id))
                 .ok()
                 .flatten()
                 .and_then(|row| Phase::parse(&row.status))
@@ -860,8 +722,7 @@ impl Runtime {
                     && local_exit
                     && self.engine.read_notify(backend, &run.id, true).await?
                 {
-                    self.store()?
-                        .finish_collection(&run.id, CollectionKind::Log)?;
+                    RunsDb(&*self.store()?).finish_collection(&run.id, CollectionKind::Log)?;
                 }
                 Ok::<_, system::error::Error>(())
             };
@@ -875,7 +736,7 @@ impl Runtime {
         for kind in CollectionKind::ALL {
             if let Err(error) = self
                 .store()
-                .and_then(|store| store.retry_collections_now(kind, None))
+                .and_then(|store| RunsDb(&store).retry_collections_now(kind, None))
             {
                 eprintln!("orx up: {kind} collection: {error:#}");
             }
@@ -885,7 +746,7 @@ impl Runtime {
             let due = self.store().and_then(|store| {
                 let mut due = Vec::new();
                 for kind in CollectionKind::ALL {
-                    due.extend(store.pending_collections(kind, true, 10)?);
+                    due.extend(RunsDb(&store).pending_collections(kind, true, 10)?);
                 }
                 due.sort();
                 due.dedup();
@@ -905,7 +766,7 @@ impl Runtime {
                         && self
                             .store()
                             .and_then(|store| {
-                                store.pending_collections(CollectionKind::Log, true, 10)
+                                RunsDb(&store).pending_collections(CollectionKind::Log, true, 10)
                             })
                             .is_ok_and(|next| due.iter().any(|id| !next.contains(id)))
                     {
@@ -935,19 +796,19 @@ impl Runtime {
     }
 
     async fn collect_finished(&self, run_id: &str) -> Result<()> {
-        let Some(run) = self.store()?.get_run(run_id)? else {
+        let Some(run) = RunsDb(&*self.store()?).get_run(run_id)? else {
             return Ok(());
         };
-        let refold = self.store()?.signal_refold_ready(run_id)?;
+        let refold = RunsDb(&*self.store()?).signal_refold_ready(run_id)?;
         let collected = async {
             let Some(handle) = handle_of(&run) else {
                 let store = self.store()?;
                 for kind in CollectionKind::ALL {
-                    store.finish_collection(run_id, kind)?;
+                    RunsDb(&store).finish_collection(run_id, kind)?;
                 }
-                if store.signal_refold_ready(run_id)? {
+                if RunsDb(&store).signal_refold_ready(run_id)? {
                     let config = super::view::run_patterns(&store, run_id)?;
-                    store.finish_signal_refold(run_id, |store| {
+                    RunsDb(&store).finish_signal_refold(run_id, |store| {
                         Ok(super::view::run_patterns(store, run_id)? == config)
                     })?;
                 }
@@ -959,7 +820,7 @@ impl Runtime {
             }
             let run = WatchedRun { id: run.id, handle };
             let backend = self.backend_for(&Key::of_handle(&run.handle)?)?;
-            if !self.store()?.log_output_collected(run_id)? {
+            if !RunsDb(&*self.store()?).log_output_collected(run_id)? {
                 if !self
                     .collect(backend.as_ref(), &run, COLLECTION_BUDGET)
                     .await?
@@ -973,21 +834,21 @@ impl Runtime {
                 if !self.engine.deliver_notify(backend.as_ref(), run_id).await? {
                     bail!("Final notify collection is still pending");
                 }
-                self.store()?.checkpoint_log_collection(run_id)?;
+                RunsDb(&*self.store()?).checkpoint_log_collection(run_id)?;
             }
-            let signals_pending = self
-                .store()?
+            let signals_pending = RunsDb(&*self
+                .store()?)
                 .collection_pending(run_id, CollectionKind::Signal)?;
-            if self
-                .store()?
+            if RunsDb(&*self
+                .store()?)
                 .collection_pending(run_id, CollectionKind::Log)?
             {
                 if signals_pending {
-                    let deadline = tokio::time::Instant::now() + system::config::paced(EARLY_COLLECTION_BUDGET);
+                    let deadline = tokio::time::Instant::now() + system::clock::paced(EARLY_COLLECTION_BUDGET);
                     let attempt = self.drive_signals(backend.as_ref(), &run, false, &SignalHost::Has, data_as_of, deadline);
                     let recorded = match tokio::time::timeout(EARLY_COLLECTION_BUDGET, attempt).await {
                         Ok(Ok(_)) => Ok(()),
-                        Ok(Err(error)) => match error.downcast_ref::<compute::api::HostGone>() {
+                        Ok(Err(error)) => match error.downcast_ref::<compute::backend::HostGone>() {
                             Some(gone) => super::signals::host_gone(&self.data_dir, run_id, &gone.0),
                             None => super::signals::delayed(&self.data_dir, run_id, &format!("{error:#}")),
                         },
@@ -997,15 +858,15 @@ impl Runtime {
                         eprintln!("orx up: run {run_id} signals: {error:#}");
                     }
                 }
-                backend.finish(&run).await?;
+                backend.release(Release::OutputKept(&run)).await?;
                 {
                     let store = self.store()?;
                     let tx = store.begin_immediate()?;
-                    store.finish_collection(run_id, CollectionKind::Log)?;
-                    store.queue_finished_remote_cleanup(run_id)?;
+                    RunsDb(&store).finish_collection(run_id, CollectionKind::Log)?;
+                    RunsDb(&store).queue_finished_remote_cleanup(run_id)?;
                     tx.commit()?;
                 }
-                backend.unwatch(&run).await;
+                backend.release(Release::Unwatched(&run)).await?;
             }
             if signals_pending {
                 if let Err(error) = self.settle_signals(backend.as_ref(), &run, data_as_of).await {
@@ -1020,12 +881,12 @@ impl Runtime {
         if let Err(error) = &collected {
             let error = format!("{error:#}");
             if !refold
-                && self
-                    .store()?
-                    .collection_pending(run_id, CollectionKind::Log)?
-                && self
-                    .store()?
-                    .defer_collection(run_id, CollectionKind::Log, Some(&error))?
+                && RunsDb(&*self.store()?).collection_pending(run_id, CollectionKind::Log)?
+                && RunsDb(&*self.store()?).defer_collection(
+                    run_id,
+                    CollectionKind::Log,
+                    Some(&error),
+                )?
             {
                 let body = format!(
                     "[orx] Run `{run_id}`'s output collection could not finish ({error}). orx keeps retrying hourly, and at once when its host reconnects."
@@ -1033,9 +894,8 @@ impl Runtime {
                 self.engine.attention(run_id, "log-collection", &body)?;
             }
         }
-        if !refold && self.store()?.signal_refold_ready(run_id)? {
-            self.store()?
-                .retry_collections_now(CollectionKind::Signal, Some(run_id))?;
+        if !refold && RunsDb(&*self.store()?).signal_refold_ready(run_id)? {
+            RunsDb(&*self.store()?).retry_collections_now(CollectionKind::Signal, Some(run_id))?;
             self.collect_now.notify_one();
         }
         self.engine
@@ -1050,8 +910,7 @@ impl Runtime {
         use super::signals::{availability, collect_kept, REFOLD_FAILED};
 
         let as_of = row.ended_at.unwrap_or(row.updated_at);
-        let started = self
-            .store()?
+        let started = RunsDb(&*self.store()?)
             .engine_run_state(&row.id)?
             .and_then(|state| state.started_at)
             .unwrap_or(row.created_at);
@@ -1076,7 +935,7 @@ impl Runtime {
                 &run,
                 self.engine.clock.wall_ms(),
                 as_of,
-                tokio::time::Instant::now() + system::config::paced(Duration::from_secs(2)),
+                tokio::time::Instant::now() + system::clock::paced(Duration::from_secs(2)),
                 duration,
                 desired,
             )
@@ -1086,7 +945,7 @@ impl Runtime {
         let reason = match pass.await {
             Ok(Some(true)) => None,
             Ok(Some(false)) => {
-                self.store()?
+                RunsDb(&*self.store()?)
                     .retry_collections_now(CollectionKind::Signal, Some(&run.id))?;
                 self.collect_now.notify_one();
                 return Ok(());
@@ -1103,7 +962,7 @@ impl Runtime {
                         return Ok(());
                     }
                     let notify =
-                        store.defer_collection(&run.id, CollectionKind::Signal, None)?;
+                        RunsDb(&store).defer_collection(&run.id, CollectionKind::Signal, None)?;
                     tx.commit()?;
                     notify
                 };
@@ -1124,7 +983,7 @@ impl Runtime {
         if let Some(reason) = reason {
             availability(&self.data_dir, &run.id, REFOLD_FAILED, Some(&reason))?;
         }
-        self.store()?.finish_signal_refold(&run.id, |store| {
+        RunsDb(&*self.store()?).finish_signal_refold(&run.id, |store| {
             Ok(super::view::run_patterns(store, &run.id)? == config)
         })?;
         self.collect_now.notify_one();
@@ -1195,7 +1054,7 @@ impl Runtime {
                         run.id
                     );
                 }
-                tokio::time::sleep(system::config::paced(Duration::from_millis(200))).await;
+                tokio::time::sleep(system::clock::paced(Duration::from_millis(200))).await;
                 continue;
             }
             if self.signal_progress(&run.id) == before {
@@ -1228,7 +1087,7 @@ impl Runtime {
             }
         };
         let deadline =
-            tokio::time::Instant::now() + system::config::paced(EARLY_COLLECTION_BUDGET) / 2;
+            tokio::time::Instant::now() + system::clock::paced(EARLY_COLLECTION_BUDGET) / 2;
         let driven = self.drive_signals(backend, run, true, &host, data_as_of, deadline);
         let next = match tokio::time::timeout(EARLY_COLLECTION_BUDGET, driven).await {
             Ok(next) => next?,
@@ -1237,7 +1096,7 @@ impl Runtime {
         };
         let cause = match next {
             SignalNext::AskHost | SignalNext::FoldKept => {
-                self.store()?
+                RunsDb(&*self.store()?)
                     .retry_collections_now(CollectionKind::Signal, Some(&run.id))?;
                 self.collect_now.notify_one();
                 return Ok(());
@@ -1268,17 +1127,14 @@ impl Runtime {
         }
         let store = self.store()?;
         let tx = store.begin_immediate()?;
-        store.finish_collection(&run.id, CollectionKind::Signal)?;
-        store.queue_finished_remote_cleanup(&run.id)?;
+        RunsDb(&store).finish_collection(&run.id, CollectionKind::Signal)?;
+        RunsDb(&store).queue_finished_remote_cleanup(&run.id)?;
         tx.commit()?;
         Ok(())
     }
 
     fn defer_signals(&self, run: &WatchedRun, cause: &str) -> Result<()> {
-        if self
-            .store()?
-            .defer_collection(&run.id, CollectionKind::Signal, None)?
-        {
+        if RunsDb(&*self.store()?).defer_collection(&run.id, CollectionKind::Signal, None)? {
             let host = match Key::of_handle(&run.handle) {
                 Ok(Key::Ssh { host, .. } | Key::Slurm { host, .. }) => host,
                 Ok(Key::Local) => "this computer".into(),
@@ -1340,12 +1196,12 @@ impl Runtime {
         let store = self.store()?;
         let mut pending = Vec::new();
         for kind in CollectionKind::ALL {
-            pending.extend(store.pending_collections(kind, false, i64::MAX)?);
+            pending.extend(RunsDb(&store).pending_collections(kind, false, i64::MAX)?);
         }
         pending.sort();
         pending.dedup();
         for run_id in pending {
-            let on_host = store
+            let on_host = RunsDb(&store)
                 .get_run(&run_id)?
                 .is_some_and(|run| match box_of(&run) {
                     Some(host) => host == alias && root == DEFAULT_ROOT,
@@ -1358,7 +1214,7 @@ impl Runtime {
                 });
             if on_host {
                 for kind in CollectionKind::ALL {
-                    store.retry_collections_now(kind, Some(&run_id))?;
+                    RunsDb(&store).retry_collections_now(kind, Some(&run_id))?;
                 }
                 self.collect_now.notify_one();
             }
@@ -1374,7 +1230,7 @@ impl Runtime {
     ) -> Result<bool> {
         let mut progressed = false;
         let collected = async {
-            backend.drain_log(run).await?;
+            backend.release(Release::Draining(run)).await?;
             Self::collect_log(&self.data_dir, backend, run, &mut progressed).await
         };
         match tokio::time::timeout(budget, collected).await {
@@ -1471,7 +1327,7 @@ impl Runtime {
                             file.sync_data()?;
                             cursor += bytes.len() as u64;
                             let progress = serde_json::to_vec(&(&ident, start, cursor - start))?;
-                            system::atomic_write_with_mode(&marker, &progress, Some(0o600))?;
+                            system::paths::atomic_write_with_mode(&marker, &progress, Some(0o600))?;
                             *progressed = true;
                         }
                         eof = at_end;
@@ -1534,7 +1390,7 @@ impl Runtime {
                 root: engine_root(settings.remote_root.as_deref()),
             }
         } else {
-            let saved = system::settings::ssh_settings()?.hosts.remove(host);
+            let saved = system::settings::read()?.ssh()?.hosts.remove(host);
             Key::Ssh {
                 host: host.into(),
                 root: engine_root(saved.and_then(|saved| saved.remote_root).as_deref()),
@@ -1553,9 +1409,17 @@ impl Runtime {
     }
 }
 
-#[async_trait]
-impl Commands for Runtime {
-    async fn run(
+impl super::Runs {
+    pub fn start(&self) {
+        tokio::spawn(self.runtime.clone().supervise());
+        tokio::spawn(self.runtime.clone().collect_pending());
+        tokio::spawn(self.runtime.clone().backfill_prices());
+        tokio::spawn(super::spend::keep_modal_bills(
+            self.runtime.data_dir.clone(),
+        ));
+    }
+
+    pub async fn launch(
         &self,
         args: super::submit::ExpRunArgs,
         admission: Box<dyn Send>,
@@ -1563,17 +1427,18 @@ impl Commands for Runtime {
         let chat_session = args.chat_session_id.clone();
         let (durable, inserted) = tokio::sync::oneshot::channel::<()>();
         let submitted = super::submit::submit(&args, |mut submission| async move {
-            if submission.launch.kind == "ssh_job" {
+            let key = Key::of_launch(&submission.launch)?;
+            if matches!(key, Key::Ssh { .. }) {
                 let mut options: compute::adapters::ssh::LaunchOptions =
                     serde_json::from_value(submission.launch.options.clone())?;
                 if let Some(reference) = options.container_reference.take() {
-                    let target = self.target(&Key::of_launch(&submission.launch)?)?;
+                    let target = self.runtime.target(&key)?;
                     let container = remote::ssh::resolve_container(&target, &reference).await?;
                     options.container = Some(container.for_run(&submission.run_id));
                     submission.launch.options = serde_json::to_value(options)?;
                 }
             }
-            let backend = self.backend_for(&Key::of_launch(&submission.launch)?)?;
+            let backend = self.runtime.backend_for(&key)?;
             let mut metadata =
                 compute::jobs::BackendDescriptor::from_value(&json!({ "kind": "engine" }))?;
             submission.source.apply_to_descriptor(&mut metadata);
@@ -1620,21 +1485,25 @@ impl Commands for Runtime {
                 PREPARATION_BUDGET.as_secs() / 60
             ),
         };
-        self.changed.notify_one();
+        self.runtime.changed.notify_one();
         Ok(run_id)
     }
 
-    fn backend(&self, run: &StoredRun) -> Result<Arc<dyn Backend>> {
-        self.backend_for(&self.key(run)?)
+    pub(crate) fn backend(&self, run: &StoredRun) -> Result<Arc<dyn Backend>> {
+        self.runtime.backend_for(&self.runtime.key(run)?)
     }
 
-    async fn cancel(
+    pub async fn cancel(
         &self,
         run: &StoredRun,
         reason: &str,
-        stop: Option<&store::StopContext>,
+        stop: Option<&crate::db::StopContext>,
     ) -> Result<()> {
-        match self.key(run).and_then(|key| self.backend_for(&key)) {
+        match self
+            .runtime
+            .key(run)
+            .and_then(|key| self.runtime.backend_for(&key))
+        {
             Ok(backend) => {
                 self.engine
                     .stop(backend.as_ref(), &run.id, reason, stop)
@@ -1642,32 +1511,32 @@ impl Commands for Runtime {
             }
             Err(_) => {
                 self.engine.accept_stop(&run.id, |store| {
-                    store.accept_run_stop(&run.id, Some(reason), stop)
+                    RunsDb(store).accept_run_stop(&run.id, Some(reason), stop)
                 })?;
             }
         }
-        self.changed.notify_one();
+        self.runtime.changed.notify_one();
         Ok(())
     }
 
-    async fn cleanup(&self, run: &WatchedRun) -> Result<orx_host_proto::CleanupAck> {
-        if matches!(run.handle, Handle::Local { .. } | Handle::Tinker { .. }) {
+    pub(crate) async fn cleanup(&self, run: &WatchedRun) -> Result<orx_host_proto::CleanupAck> {
+        if run.handle.is_local() {
             return Local::new(self.data_dir.join("local-runs")).cleanup(run);
         }
-        if matches!(&run.handle, Handle::OpenResearch { .. }) {
-            let backend = self.backend_for(&Key::of_handle(&run.handle)?)?;
-            return match backend.cleanup(run).await {
-                super::CancelOutcome::Verified => Ok(orx_host_proto::CleanupAck::NothingLingering),
-                super::CancelOutcome::Undelivered { detail } => bail!("{detail}"),
+        if run.handle.is_rental() {
+            let backend = self.runtime.backend_for(&Key::of_handle(&run.handle)?)?;
+            return match backend.stop(run, Stop::Leftovers).await {
+                super::StopProof::Verified => Ok(orx_host_proto::CleanupAck::NothingLingering),
+                super::StopProof::Undelivered { detail } => bail!("{detail}"),
                 _ => Ok(orx_host_proto::CleanupAck::Accepted),
             };
         }
         let key = Key::of_handle(&run.handle)?;
-        let ssh = self.ssh(&key)?;
+        let ssh = self.runtime.ssh(&key)?;
         ssh.cleanup(run).await
     }
 
-    async fn compute(
+    pub async fn compute(
         &self,
         action: ComputeAction,
         args: ComputeArgs,
@@ -1683,13 +1552,14 @@ impl Commands for Runtime {
                     .unwrap_or_default()
                     .host
                     .ok_or_else(|| anyhow!("Pass --host or configure a default host."))?,
-                None => system::settings::ssh_settings()?
+                None => system::settings::read()?
+                    .ssh()?
                     .default_host
                     .ok_or_else(|| anyhow!("Pass --host or configure a default host."))?,
             };
             let target = SshTarget::alias(&host);
-            self.ssh(&Self::host_key(&host, slurm)?)?;
-            let connections: Vec<_> = lock(&self.conns)
+            self.runtime.ssh(&Runtime::host_key(&host, slurm)?)?;
+            let connections: Vec<_> = lock(&self.runtime.conns)
                 .iter()
                 .filter(|((alias, _), _)| alias == &host)
                 .filter_map(|(_, cell)| cell.get().cloned())
@@ -1714,20 +1584,20 @@ impl Commands for Runtime {
                 return Err(error);
             }
         }
-        super::hooks()
-            .check_compute(
-                backend,
-                host,
-                args.container.clone(),
-                args.no_container,
-                args.address.clone(),
-                &args.caller_python_overrides.clone().unwrap_or_default(),
-            )
-            .await
+        compute::commands::check(
+            &self.runtime.compute,
+            backend,
+            host,
+            args.container.clone(),
+            args.no_container,
+            args.address.clone(),
+            &args.caller_python_overrides.clone().unwrap_or_default(),
+        )
+        .await
     }
 
-    fn host_states(&self, alias: &str) -> Vec<(String, remote::transport::HostState)> {
-        let mut states: Vec<_> = lock(&self.conns)
+    pub fn host_states(&self, alias: &str) -> Vec<(String, remote::transport::HostState)> {
+        let mut states: Vec<_> = lock(&self.runtime.conns)
             .iter()
             .filter(|((host, _), _)| host == alias)
             .filter_map(|((_, root), cell)| {
@@ -1739,8 +1609,8 @@ impl Commands for Runtime {
         states
     }
 
-    async fn retry_host(&self, alias: &str) {
-        let connections: Vec<_> = lock(&self.conns)
+    pub(crate) async fn retry_host(&self, alias: &str) {
+        let connections: Vec<_> = lock(&self.runtime.conns)
             .iter()
             .filter(|((host, _), _)| host == alias)
             .filter_map(|(_, cell)| cell.get().cloned())
@@ -1753,24 +1623,25 @@ impl Commands for Runtime {
         .await;
     }
 
-    fn host_target(&self, host: &str, slurm: bool) -> Result<SshTarget> {
-        self.target(&Self::host_key(host, slurm)?)
+    pub fn host_target(&self, host: &str, slurm: bool) -> Result<SshTarget> {
+        self.runtime.target(&Runtime::host_key(host, slurm)?)
     }
 
-    fn follow_log(&self, run: &str) -> Result<Box<dyn Send>> {
-        let row = self
-            .store()?
+    pub fn follow_log(&self, run: &str) -> Result<Box<dyn Send>> {
+        let row = RunsDb(&*self.runtime.store()?)
             .get_run(run)?
             .ok_or_else(|| anyhow!("Run {run} not found"))?;
-        let key = self.key(&row)?;
+        let key = self.runtime.key(&row)?;
         Ok(match key {
-            Key::Ssh { .. } | Key::Slurm { .. } => Box::new(self.ssh(&key)?.follow_logs(run)),
+            Key::Ssh { .. } | Key::Slurm { .. } => {
+                Box::new(self.runtime.ssh(&key)?.follow_logs(run))
+            }
             _ => Box::new(()),
         })
     }
 
-    fn collect_signals_now(&self) {
-        self.collect_now.notify_one();
+    pub fn collect_signals_now(&self) {
+        self.runtime.collect_now.notify_one();
     }
 }
 

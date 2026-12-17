@@ -1,24 +1,25 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::db::ChatsDb;
 use crate::forks::active_path;
-use crate::{delegation, ChatHost};
+use crate::{delegation, Chats};
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};
-use turns::ctx::TurnOverrides;
+use turns::TurnOverrides;
 
-impl ChatHost {
-    pub async fn set_goal(
+impl Chats {
+    pub(crate) async fn set_goal(
         &self,
         session_id: &str,
         goal: Option<&str>,
     ) -> Result<Option<StoredChatSession>> {
         let store = Store::open()?;
-        store.set_chat_session_goal(session_id, goal)?;
+        ChatsDb(&store).set_chat_session_goal(session_id, goal)?;
         Ok(self.emit_session(store.get_chat_session(session_id)?).await)
     }
 
-    pub async fn set_plan_mode(
+    pub(crate) async fn set_plan_mode(
         &self,
         session_id: &str,
         plan_mode: bool,
@@ -27,7 +28,7 @@ impl ChatHost {
         let Some(session) = store.get_chat_session(session_id)? else {
             return Ok(None);
         };
-        if !agents::get(&session.harness).is_some_and(|agent| {
+        if !agents::agent(&session.harness).is_some_and(|agent| {
             (agent.spec().options)().plan_activation == Some(agents::PlanActivation::Command)
         }) {
             return Err(anyhow!("this agent activates Plan through permissions"));
@@ -41,10 +42,10 @@ impl ChatHost {
                 .get(session_id)
                 .map_or(1, |(revision, _)| revision + 1);
             let reset_pending = !plan_mode
-                && agents::builtin(&session.harness)
+                && agents::agent(&session.harness)
                     .is_some_and(|agent| agent.spec().caps.plan_reset)
                 && (session.plan_mode || session.plan_reset_pending);
-            store.set_chat_session_plan_state(session_id, plan_mode, reset_pending)?;
+            ChatsDb(&store).set_chat_session_plan_state(session_id, plan_mode, reset_pending)?;
             changes.insert(session_id.to_string(), (revision, plan_mode));
             if let Some(items) = self.queued.lock().unwrap().get_mut(session_id) {
                 for item in items {
@@ -63,7 +64,7 @@ impl ChatHost {
         Ok(self.emit_session(store.get_chat_session(session_id)?).await)
     }
 
-    pub async fn sync_permission_mode(
+    pub(crate) async fn sync_permission_mode(
         &self,
         session_id: &str,
         harness: &str,
@@ -93,22 +94,23 @@ impl ChatHost {
                 .ok_or_else(|| {
                     anyhow!("{harness} reported a permission mode orx does not offer")
                 })?;
-            store.set_chat_session_permission_mode(session_id, &id)?;
+            ChatsDb(&store).set_chat_session_permission_mode(session_id, &id)?;
             let revision = changes
                 .get(session_id)
                 .map_or(1, |(revision, _)| revision + 1);
             changes.insert(session_id.to_string(), (revision, id));
-            if let Some(gate) = self.turns.gate_tokens.lock().unwrap().get_mut(session_id) {
-                gate.plan_mode = mode == PermissionMode::Plan;
-                gate.bypass = mode == PermissionMode::Bypass;
-            }
+            self.turns.set_gate_mode(
+                session_id,
+                Some(mode == PermissionMode::Plan),
+                mode == PermissionMode::Bypass,
+            );
             store.get_chat_session(session_id)?
         };
         self.emit_session(updated).await;
         Ok(())
     }
 
-    pub async fn set_permission_mode(
+    pub(crate) async fn set_permission_mode(
         &self,
         session_id: &str,
         permission_mode: &str,
@@ -127,19 +129,18 @@ impl ChatHost {
             let revision = changes
                 .get(session_id)
                 .map_or(1, |(revision, _)| revision + 1);
-            store.set_chat_session_permission_mode(session_id, permission_mode)?;
+            ChatsDb(&store).set_chat_session_permission_mode(session_id, permission_mode)?;
             changes.insert(
                 session_id.to_string(),
                 (revision, permission_mode.to_string()),
             );
-            if let Some(gate) = self.turns.gate_tokens.lock().unwrap().get_mut(session_id) {
-                gate.bypass = mode == agents::PermissionMode::Bypass;
-            }
+            self.turns
+                .set_gate_mode(session_id, None, mode == agents::PermissionMode::Bypass);
         }
         Ok(self.emit_session(store.get_chat_session(session_id)?).await)
     }
 
-    pub fn spawn_title_generation(
+    pub(crate) fn spawn_title_generation(
         self: &Arc<Self>,
         session_id: String,
         harness_id: String,
@@ -149,7 +150,7 @@ impl ChatHost {
     ) {
         let host = self.clone();
         tokio::spawn(async move {
-            let Some(agent) = agents::get(&harness_id) else {
+            let Some(agent) = agents::agent(&harness_id) else {
                 return;
             };
             let Some(title) = agents::generate_name(
@@ -164,7 +165,7 @@ impl ChatHost {
             };
             let Ok(store) = Store::open() else { return };
             if !matches!(
-                store.set_chat_session_title_if_placeholder(&session_id, &title),
+                ChatsDb(&store).set_chat_session_title_if_placeholder(&session_id, &title),
                 Ok(true)
             ) {
                 return;
@@ -174,7 +175,7 @@ impl ChatHost {
         });
     }
 
-    pub fn spawn_project_name_suggestion(self: &Arc<Self>, session_id: &str) {
+    pub(crate) fn spawn_project_name_suggestion(self: &Arc<Self>, session_id: &str) {
         let host = self.clone();
         let session_id = session_id.to_string();
         tokio::spawn(async move {
@@ -182,7 +183,7 @@ impl ChatHost {
             else {
                 return;
             };
-            let Some(agent) = agents::get(&harness_id) else {
+            let Some(agent) = agents::agent(&harness_id) else {
                 return;
             };
             let prompt = agents::title::project_name_prompt(&conversation);
@@ -197,7 +198,7 @@ impl ChatHost {
                 return;
             };
             let Ok(store) = Store::open() else { return };
-            if let Err(error) = store.set_suggested_project_name(&session_id, &name) {
+            if let Err(error) = ChatsDb(&store).set_suggested_project_name(&session_id, &name) {
                 eprintln!("orx up: could not save the project name suggested for chat {session_id}: {error}");
                 return;
             }
@@ -206,13 +207,13 @@ impl ChatHost {
         });
     }
 
-    pub async fn set_title(
+    pub(crate) async fn set_title(
         &self,
         session_id: &str,
         title: &str,
     ) -> Result<Option<StoredChatSession>> {
         let store = Store::open()?;
-        store.set_chat_session_title(session_id, title, "user")?;
+        ChatsDb(&store).set_chat_session_title(session_id, title, "user")?;
         Ok(self.emit_session(store.get_chat_session(session_id)?).await)
     }
 }
@@ -291,10 +292,15 @@ pub fn project_name_input(
         .get_local_project(&session.project_id)
         .ok()
         .flatten()?;
-    if !project.is_unnamed_scratch() || store.suggested_project_name(session_id).ok()?.is_some() {
+    if !project.is_unnamed_scratch()
+        || ChatsDb(&store)
+            .suggested_project_name(session_id)
+            .ok()?
+            .is_some()
+    {
         return None;
     }
-    let messages = store.list_chat_messages(session_id).ok()?;
+    let messages = turns::Turns::messages(&store, session_id).ok()?;
     let path = active_path(&messages, session.active_leaf_id.as_deref());
     let turns = path.iter().filter(|message| message.role == "user").count();
     if turns == 0 || turns > 2 {

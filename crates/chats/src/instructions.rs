@@ -4,14 +4,14 @@ use std::sync::Arc;
 use sha2::{Digest, Sha256};
 
 use super::ORX_MESSAGE_PREFIX;
-use crate::ChatHost;
-use agents::api::{OrxDisplay, OrxKind, OrxSource, PromptAnswer, WirePrompt};
+use crate::Chats;
+use agents::transcript::{OrxDisplay, OrxKind, OrxSource, PromptAnswer, WirePrompt};
 use store::StoredChatSession;
 use system::error::{anyhow, bail, Context, Result};
-use turns::ctx::TurnOverrides;
+use turns::TurnOverrides;
 
 pub fn path() -> PathBuf {
-    let dir = system::config::config_dir();
+    let dir = system::paths::config_dir();
     dir.join("AGENTS.md")
 }
 
@@ -61,7 +61,7 @@ pub fn write(
         .with_context(|| format!("Couldn't open {}", lock_path.display()))?;
     lock.lock()
         .with_context(|| format!("Couldn't lock {}", lock_path.display()))?;
-    let _lock = system::file_lock::FileLock::new(lock);
+    let _lock = system::lock::FileLock::new(lock);
     let current = read(path)?;
     if current.exists && current.content == content {
         return Ok(Ok(current));
@@ -70,12 +70,14 @@ pub fn write(
         return Ok(Err(current));
     }
     let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    system::atomic_write_with_mode(&target, content.as_bytes(), None).with_context(|| {
-        format!(
-            "Couldn't save your OpenResearch instructions to {}",
-            target.display()
-        )
-    })?;
+    system::paths::atomic_write_with_mode(&target, content.as_bytes(), None).with_context(
+        || {
+            format!(
+                "Couldn't save your OpenResearch instructions to {}",
+                target.display()
+            )
+        },
+    )?;
     Ok(Ok(Snapshot {
         version: version(content),
         content: content.to_string(),
@@ -84,12 +86,12 @@ pub fn write(
 }
 
 fn diff(old: &str, new: &str) -> Result<String> {
-    let dir = projects::git::TemporaryDirectory::new("orx-instructions-diff")?;
+    let dir = system::paths::TemporaryDirectory::new("orx-instructions-diff")?;
     for (side, content) in [("a", old), ("b", new)] {
         std::fs::create_dir(dir.path().join(side))?;
         std::fs::write(dir.path().join(side).join("AGENTS.md"), content)?;
     }
-    let out = projects::git::git_command()
+    let out = system::git::command()
         .current_dir(dir.path())
         .args([
             "diff",
@@ -111,8 +113,8 @@ fn diff(old: &str, new: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-impl ChatHost {
-    pub async fn propose_instructions(
+impl Chats {
+    pub(crate) async fn propose_instructions(
         self: &Arc<Self>,
         session_id: &str,
         content: String,

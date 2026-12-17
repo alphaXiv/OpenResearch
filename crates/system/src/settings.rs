@@ -91,56 +91,57 @@ pub struct ResearchProfile {
     pub papers: Vec<ProfilePaper>,
 }
 
-pub fn persisted_data_dir() -> Option<String> {
-    load_settings()
-        .and_then(|s| s.data_dir)
-        .filter(|s| !s.is_empty())
-}
+impl Settings {
+    pub fn data_dir(&self) -> Option<&str> {
+        self.data_dir.as_deref().filter(|s| !s.is_empty())
+    }
 
-pub fn persisted_cache_dir() -> Option<String> {
-    load_settings()
-        .and_then(|s| s.cache_dir)
-        .filter(|s| !s.is_empty())
-}
+    pub fn set_data_dir(&mut self, data_dir: Option<String>) {
+        self.data_dir = data_dir.filter(|v| !v.is_empty());
+    }
 
-pub fn set_persisted_data_dir(data_dir: Option<String>) -> std::io::Result<()> {
-    mutate_settings(|s| s.data_dir = data_dir.filter(|v| !v.is_empty()))
-}
+    pub fn cache_dir(&self) -> Option<&str> {
+        self.cache_dir.as_deref().filter(|s| !s.is_empty())
+    }
 
-pub fn compute_default() -> Option<(String, Option<String>)> {
-    let s = load_settings()?;
-    let backend = s.default_backend.filter(|b| !b.is_empty())?;
-    Some((backend, s.default_flavor.filter(|f| !f.is_empty())))
-}
+    pub fn compute_default(&self) -> Option<(String, Option<String>)> {
+        let backend = self.default_backend.clone().filter(|b| !b.is_empty())?;
+        Some((
+            backend,
+            self.default_flavor.clone().filter(|f| !f.is_empty()),
+        ))
+    }
 
-pub fn set_compute_default(backend: Option<String>, flavor: Option<String>) -> std::io::Result<()> {
-    mutate_settings(|s| {
-        s.default_backend = backend.filter(|b| !b.is_empty());
-        s.default_flavor = if s.default_backend.is_some() {
+    pub fn set_compute_default(&mut self, backend: Option<String>, flavor: Option<String>) {
+        self.default_backend = backend.filter(|b| !b.is_empty());
+        self.default_flavor = if self.default_backend.is_some() {
             flavor.filter(|f| !f.is_empty())
         } else {
             None
         };
-    })
-}
-
-pub fn load_profile() -> ResearchProfile {
-    let s = load_settings().unwrap_or_default();
-    ResearchProfile {
-        research_areas: s.research_areas,
-        other_area: s.other_area.filter(|value| !value.trim().is_empty()),
-        background: s.background.filter(|value| !value.trim().is_empty()),
-        papers: s.linked_papers,
     }
-}
 
-pub fn set_profile(profile: ResearchProfile) -> std::io::Result<()> {
-    mutate_settings(|s| {
-        s.research_areas = profile.research_areas;
-        s.other_area = profile.other_area.filter(|value| !value.is_empty());
-        s.background = profile.background.filter(|value| !value.is_empty());
-        let mut stored = std::mem::take(&mut s.linked_papers);
-        s.linked_papers = profile
+    pub fn profile(&self) -> ResearchProfile {
+        ResearchProfile {
+            research_areas: self.research_areas.clone(),
+            other_area: self
+                .other_area
+                .clone()
+                .filter(|value| !value.trim().is_empty()),
+            background: self
+                .background
+                .clone()
+                .filter(|value| !value.trim().is_empty()),
+            papers: self.linked_papers.clone(),
+        }
+    }
+
+    pub fn set_profile(&mut self, profile: ResearchProfile) {
+        self.research_areas = profile.research_areas;
+        self.other_area = profile.other_area.filter(|value| !value.is_empty());
+        self.background = profile.background.filter(|value| !value.is_empty());
+        let mut stored = std::mem::take(&mut self.linked_papers);
+        self.linked_papers = profile
             .papers
             .into_iter()
             .map(|mut paper| {
@@ -152,137 +153,89 @@ pub fn set_profile(profile: ResearchProfile) -> std::io::Result<()> {
                 paper
             })
             .collect();
-    })
-}
-
-pub fn disabled_lit_sources() -> Vec<String> {
-    load_settings()
-        .map(|s| s.disabled_lit_sources)
-        .unwrap_or_default()
-}
-
-pub fn set_disabled_lit_sources(disabled: Vec<String>) -> std::io::Result<()> {
-    mutate_settings(|s| s.disabled_lit_sources = disabled)
-}
-
-pub fn github_for_new_projects() -> bool {
-    load_settings()
-        .and_then(|settings| settings.github_for_new_projects)
-        .unwrap_or(false)
-}
-
-pub fn set_github_for_new_projects(enabled: bool) -> std::io::Result<()> {
-    mutate_settings(|settings| settings.github_for_new_projects = Some(enabled))
-}
-
-pub fn auto_update_enabled() -> bool {
-    load_settings()
-        .and_then(|settings| settings.auto_update)
-        .unwrap_or(true)
-}
-
-pub fn set_auto_update_enabled(enabled: bool) -> std::io::Result<()> {
-    mutate_settings(|settings| settings.auto_update = Some(enabled))
-}
-
-pub fn stored_update_channel() -> Option<ReleaseChannel> {
-    load_settings()
-        .and_then(|settings| settings.update_channel)
-        .and_then(|channel| serde_json::from_value(channel).ok())
-}
-
-pub fn set_update_channel(channel: ReleaseChannel) -> std::io::Result<()> {
-    mutate_settings(|settings| settings.update_channel = Some(serde_json::json!(channel)))
-}
-
-pub fn github_default_prompt_seen() -> bool {
-    load_settings()
-        .and_then(|settings| settings.github_default_prompt_seen)
-        .unwrap_or(false)
-}
-
-pub fn set_github_default_prompt_seen(seen: bool) -> std::io::Result<()> {
-    mutate_settings(|settings| settings.github_default_prompt_seen = Some(seen))
-}
-
-pub fn claude_root_full_access() -> bool {
-    load_settings()
-        .and_then(|settings| settings.claude_root_full_access)
-        .unwrap_or(false)
-}
-
-pub fn set_claude_root_full_access(allowed: bool) -> std::io::Result<()> {
-    mutate_settings(|settings| settings.claude_root_full_access = Some(allowed))
-}
-
-pub fn dashboard_locale() -> Option<String> {
-    load_settings().and_then(|settings| settings.dashboard_locale)
-}
-
-pub fn set_dashboard_locale(locale: &str) -> std::io::Result<()> {
-    if dashboard_locale().as_deref() == Some(locale) {
-        return Ok(());
     }
-    mutate_settings(|settings| settings.dashboard_locale = Some(locale.to_string()))
+
+    pub fn auto_update(&self) -> bool {
+        self.auto_update.unwrap_or(true)
+    }
+
+    pub fn update_channel(&self) -> Option<ReleaseChannel> {
+        self.update_channel
+            .clone()
+            .and_then(|channel| serde_json::from_value(channel).ok())
+    }
+
+    pub fn set_update_channel(&mut self, channel: ReleaseChannel) {
+        self.update_channel = Some(serde_json::json!(channel));
+    }
+
+    pub fn ssh(&self) -> Result<SshSettings> {
+        for options in self.ssh.hosts.values() {
+            validate_host_options(options)?;
+        }
+        Ok(self.ssh.clone())
+    }
+
+    pub fn set_ssh_host(&mut self, host: String, options: SshHostSettings) {
+        let stored = self.ssh.hosts.remove(&host);
+        let unknown = stored.map(|old| old.unknown).unwrap_or_default();
+        self.ssh
+            .hosts
+            .insert(host, SshHostSettings { unknown, ..options });
+    }
 }
 
 fn settings_path() -> PathBuf {
     crate::config::config_dir().join("settings.json")
 }
 
-pub fn ssh_settings() -> Result<SshSettings> {
-    let raw = match std::fs::read_to_string(settings_path()) {
+pub fn read() -> Result<Settings> {
+    let path = settings_path();
+    let raw = match std::fs::read_to_string(&path) {
         Ok(raw) => raw,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
-        Err(error) => return Err(error.into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(Settings::default())
+        }
+        Err(error) => {
+            return Err(Unreadable(format!("Could not read {}: {error}", path.display())).into())
+        }
     };
-    let settings: Settings =
-        serde_json::from_str(&raw).map_err(|error| anyhow!("Cannot read SSH settings: {error}"))?;
-    for options in settings.ssh.hosts.values() {
-        validate_host_options(options)?;
-    }
-    Ok(settings.ssh)
+    serde_json::from_str(&raw)
+        .map_err(|error| Unreadable(format!("Could not parse {}: {error}", path.display())).into())
 }
 
-pub fn set_ssh_host(host: String, options: SshHostSettings) -> std::io::Result<()> {
-    mutate_settings(|settings| {
-        let stored = settings.ssh.hosts.remove(&host);
-        let unknown = stored.map(|old| old.unknown).unwrap_or_default();
-        settings
-            .ssh
-            .hosts
-            .insert(host, SshHostSettings { unknown, ..options });
-    })
-}
+#[derive(Debug)]
+pub struct Unreadable(String);
 
-pub fn set_ssh_default(host: Option<String>) -> std::io::Result<()> {
-    mutate_settings(|settings| settings.ssh.default_host = host)
-}
-
-/// How reading `settings.json` turned out. The corrupt case is kept distinct
-/// from absent so a mutation refuses to clobber a file that might still hold a
-/// persisted opt-out we just failed to parse (a torn write, a hand-edit) —
-/// otherwise `orx telemetry off` could be silently undone by the next write.
-pub enum SettingsState {
-    Absent,
-    Loaded(Box<Settings>),
-    Corrupt,
-}
-
-pub fn read_settings_state() -> SettingsState {
-    match std::fs::read_to_string(settings_path()) {
-        Err(_) => SettingsState::Absent,
-        Ok(raw) => match serde_json::from_str::<Settings>(&raw) {
-            Ok(s) => SettingsState::Loaded(Box::new(s)),
-            Err(_) => SettingsState::Corrupt,
-        },
+impl std::fmt::Display for Unreadable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
     }
 }
 
-pub fn load_settings() -> Option<Settings> {
-    match read_settings_state() {
-        SettingsState::Loaded(s) => Some(*s),
-        _ => None,
+impl std::error::Error for Unreadable {}
+
+pub(crate) fn read_for_paths() -> Option<Settings> {
+    match read() {
+        Ok(settings) => Some(settings),
+        Err(error) => {
+            static WARNED: std::sync::Once = std::sync::Once::new();
+            WARNED.call_once(|| {
+                eprintln!("orx: {error:#}; using the default data and cache directories")
+            });
+            None
+        }
+    }
+}
+
+pub fn dashboard_locale() -> String {
+    match read() {
+        Ok(settings) => settings.dashboard_locale.unwrap_or_else(|| "en".into()),
+        Err(error) => {
+            static WARNED: std::sync::Once = std::sync::Once::new();
+            WARNED.call_once(|| eprintln!("orx: {error:#}; using the English dashboard locale"));
+            "en".into()
+        }
     }
 }
 
@@ -326,7 +279,7 @@ fn lock_settings_file() -> Option<fd_lock::RwLock<std::fs::File>> {
     Some(fd_lock::RwLock::new(file))
 }
 
-pub fn mutate_settings<F: FnOnce(&mut Settings)>(f: F) -> std::io::Result<()> {
+pub fn update<F: FnOnce(&mut Settings)>(f: F) -> Result<()> {
     let _guard = SETTINGS_LOCK
         .get_or_init(|| std::sync::Mutex::new(()))
         .lock()
@@ -337,17 +290,10 @@ pub fn mutate_settings<F: FnOnce(&mut Settings)>(f: F) -> std::io::Result<()> {
     let mut settings_flock = lock_settings_file();
     let _flock = settings_flock.as_mut().and_then(|l| l.write().ok());
 
-    let mut settings = match read_settings_state() {
-        SettingsState::Absent => Settings::default(),
-        SettingsState::Loaded(s) => *s,
-        SettingsState::Corrupt => {
-            return Err(std::io::Error::other(
-                "settings.json is unreadable; refusing to overwrite",
-            ));
-        }
-    };
+    let mut settings = read()?;
     f(&mut settings);
     write_settings(&settings)
+        .map_err(|error| anyhow!("Could not save {}: {error}", settings_path().display()))
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]

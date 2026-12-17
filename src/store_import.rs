@@ -753,7 +753,7 @@ fn migrate_run_wakeups(store: &Store) -> Result<()> {
         if matches!(wakeup.state.as_str(), "pending" | "claimed")
             && matches!(wakeup.status.as_str(), "done" | "failed" | "lost")
         {
-            let Some(run) = store.get_run(run_id)? else {
+            let Some(run) = ::runs::Runs::get_run(store, run_id)? else {
                 continue;
             };
             let body = ::runs::notify::terminal_notice_body(store, &run).unwrap_or_else(|error| {
@@ -765,10 +765,11 @@ fn migrate_run_wakeups(store: &Store) -> Result<()> {
                 format!(
                     "[orx] Run `{}` finished with status **{}**.\n",
                     run.id,
-                    ::runs::LABELS[format!("status_{}", run.status).as_str()]
+                    compute::label(&format!("status_{}", run.status))
                 )
             });
-            store.insert_run_notice(
+            ::runs::Runs::insert_run_notice(
+                store,
                 run_id,
                 chat,
                 TERMINAL,
@@ -777,7 +778,15 @@ fn migrate_run_wakeups(store: &Store) -> Result<()> {
                 wakeup.requested_at,
             )?;
         } else if wakeup.state == "delivered" {
-            store.insert_run_notice(run_id, chat, TERMINAL, TERMINAL, "", wakeup.requested_at)?;
+            ::runs::Runs::insert_run_notice(
+                store,
+                run_id,
+                chat,
+                TERMINAL,
+                TERMINAL,
+                "",
+                wakeup.requested_at,
+            )?;
             delivered(run_id, chat, TERMINAL, at)?;
         }
         if wakeup.monitoring_alerted {
@@ -792,7 +801,15 @@ fn migrate_run_wakeups(store: &Store) -> Result<()> {
             )
             .get_result(&mut *store.conn())?;
             let dedupe = format!("{ATTENTION}:{generation}");
-            store.insert_run_notice(run_id, chat, ATTENTION, &dedupe, "", wakeup.requested_at)?;
+            ::runs::Runs::insert_run_notice(
+                store,
+                run_id,
+                chat,
+                ATTENTION,
+                &dedupe,
+                "",
+                wakeup.requested_at,
+            )?;
             delivered(run_id, chat, &dedupe, at)?;
         }
     }
@@ -904,11 +921,13 @@ fn transfer(dir: &Path, source: &str, importing: &Path) -> Result<Vec<Note>> {
             format!(
                 "[orx] Run `{}` finished with status **{}**.\nReason: {LEGACY_RUN_LOST}\n",
                 run.id,
-                ::runs::LABELS["status_lost"]
+                compute::label("status_lost")
             )
         });
-        for chat in store.run_followers(&run.id)? {
-            store.insert_run_notice(&run.id, &chat, TERMINAL, TERMINAL, &body, now)?;
+        for chat in ::runs::Runs::run_followers(&store, &run.id)? {
+            ::runs::Runs::insert_run_notice(
+                &store, &run.id, &chat, TERMINAL, TERMINAL, &body, now,
+            )?;
         }
     }
     migrate_run_wakeups(&store)?;

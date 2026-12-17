@@ -332,7 +332,7 @@ pub(super) async fn npm_install(
         "lib/node_modules/npm/bin/npm-cli.js"
     });
     let mut command = system::process::tokio_command(&node);
-    crate::kit::prepare_env(&mut command);
+    crate::shared::prepare_env(&mut command);
     let path = std::env::join_paths(
         std::iter::once(node.parent().unwrap().to_path_buf()).chain(
             system::shell_env::var("PATH")

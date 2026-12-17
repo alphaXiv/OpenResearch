@@ -1,46 +1,43 @@
 mod account;
+mod driver;
 mod process;
 mod spec;
-mod turn;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use crate::api::HarnessInfo;
-use crate::api::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
-use crate::api::{
-    Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, PromptAnswer,
-    SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
+use crate::contract::HarnessInfo;
+use crate::contract::{
+    Account, AgentSpec, CompactInput, DetectInput, Driver, EndReason, InterruptOutcome,
+    SessionHost, SessionRef, SkillPaths, TurnHost, TurnInput,
 };
+use crate::contract::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
+use crate::transcript::{PromptAnswer, WirePrompt};
 pub use account::{codex_luna, consume_reset, AccountError, ResetOutcome};
 use account::{detect, plugin_skills_dirs};
+use driver::{interrupt, run_turn};
 pub(crate) use process::home::{codex_spawned_threads, isolated_session_files};
 pub use process::host::host;
-pub use process::{reroute_key, running_turn_model};
+pub use process::running_turn_attribution;
 use spec::SPEC;
 pub use spec::{find_codex, COPY};
 use system::error::Result;
-use turn::{interrupt, run_turn};
 
 pub struct Codex;
 
 #[async_trait]
-impl Agent for Codex {
-    fn spec(&self) -> &AgentSpec {
-        &SPEC
-    }
-
+impl Account for Codex {
     fn candidates(&self) -> Vec<PathBuf> {
         spec::codex_candidates()
     }
 
     async fn read_plan(
         &self,
-        account: &crate::api::usage::Reader,
+        account: &crate::contract::usage::Reader,
         home: Option<PathBuf>,
-    ) -> crate::api::usage::Read {
+    ) -> crate::contract::usage::Read {
         account::read_plan(
             host(),
             account.profile.as_deref(),
@@ -58,7 +55,7 @@ impl Agent for Codex {
         process::home::prepare_profile_home(root)
     }
 
-    fn native_chats(&self) -> Option<&'static dyn crate::api::native_chats::NativeChats> {
+    fn native_chats(&self) -> Option<&'static dyn crate::contract::native_chats::NativeChats> {
         Some(&account::chats::Chats)
     }
 
@@ -74,7 +71,7 @@ impl Agent for Codex {
         &self,
         base: &HarnessInfo,
         home: &std::path::Path,
-        identity: crate::api::ProfileIdentity,
+        identity: crate::contract::ProfileIdentity,
     ) -> HarnessInfo {
         account::detect_profile(base, home, identity).await
     }
@@ -82,8 +79,15 @@ impl Agent for Codex {
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
         detect(input.snapshot).await
     }
+}
 
-    async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
+#[async_trait]
+impl Driver for Codex {
+    fn spec(&self) -> &AgentSpec {
+        &SPEC
+    }
+
+    async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnHost) -> TurnResult {
         run_turn(input, sink).await
     }
 
@@ -93,7 +97,7 @@ impl Agent for Codex {
         prompt: &WirePrompt,
         answer: &PromptAnswer,
     ) -> Result<ResumeAction> {
-        turn::answer(session, prompt, answer).await
+        driver::answer(session, prompt, answer).await
     }
 
     async fn interrupt(
@@ -105,16 +109,16 @@ impl Agent for Codex {
         interrupt(session_id).await
     }
 
-    async fn adopt(&self, adoption: Adoption, events: Arc<dyn SessionEvents>) -> Result<()> {
+    async fn adopt(&self, adoption: Adoption, events: Arc<dyn SessionHost>) -> Result<()> {
         host().adopt(adoption, events).await
     }
 
     async fn compact(
         &self,
         input: CompactInput,
-        events: Arc<dyn SessionEvents>,
+        events: Arc<dyn SessionHost>,
     ) -> Result<CompactOutcome> {
-        turn::compact::run(input, events).await
+        driver::compact::run(input, events).await
     }
 
     async fn one_shot(&self, request: OneShot<'_>, tools: bool) -> Result<OneShotReply> {
@@ -129,27 +133,13 @@ impl Agent for Codex {
         host().shutdown().await;
     }
 
-    fn start(&self, _events: Arc<dyn crate::api::HostEvents>) {
-        host().start_reaper();
-    }
-
-    fn config_home(&self) -> Option<PathBuf> {
-        Some(spec::config_home())
-    }
-
-    fn native_skill_roots(&self) -> Vec<PathBuf> {
-        spec::native_skill_roots()
-    }
-
-    fn skill_target(&self) -> Option<PathBuf> {
-        spec::skill_target()
-    }
-
-    fn extra_skill_targets(&self) -> Vec<(PathBuf, &'static str)> {
-        spec::extra_skill_targets()
-    }
-
-    fn plugin_skills_dirs(&self) -> Vec<(String, PathBuf)> {
-        plugin_skills_dirs()
+    fn skills(&self) -> SkillPaths {
+        SkillPaths {
+            config_home: Some(spec::config_home()),
+            roots: spec::native_skill_roots(),
+            target: spec::skill_target(),
+            extra_targets: spec::extra_skill_targets(),
+            plugins: plugin_skills_dirs,
+        }
     }
 }

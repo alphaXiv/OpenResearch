@@ -5,9 +5,10 @@ use store::Store;
 use system::error::{anyhow, Result};
 use system::now_ms;
 
-use projects::git;
-use projects::slugify;
+use crate::db::RunsDb;
+use projects::git::Repo;
 use store::{LocalExperiment, LocalProject};
+use system::paths::slugify;
 
 fn unique_slug(store: &Store, project: &LocalProject, base: &str) -> Result<String> {
     let mut taken: HashSet<String> = store
@@ -15,7 +16,7 @@ fn unique_slug(store: &Store, project: &LocalProject, base: &str) -> Result<Stri
         .into_iter()
         .map(|e| e.slug)
         .collect();
-    for branch in git::local_branches(Path::new(&project.repo_path))? {
+    for branch in Repo::open(&project.repo_path).branches()? {
         if let Some(slug) = branch.strip_prefix("orx/") {
             taken.insert(slug.to_string());
         }
@@ -68,12 +69,12 @@ pub fn set_archived(
     direction: ArchiveDirection,
     archived: bool,
 ) -> Result<Vec<String>> {
-    let selected = store
+    let selected = RunsDb(store)
         .get_local_experiment(id)?
         .ok_or_else(|| anyhow!("Experiment {id} not found."))?;
     let experiments = store.list_experiments_by_project(&selected.project_id)?;
     let ids = archive_ids(&experiments, &selected, direction);
-    store.set_experiments_archived(&ids, archived)
+    RunsDb(store).set_experiments_archived(&ids, archived)
 }
 
 fn archive_ids(
@@ -165,8 +166,12 @@ pub struct DeletedExperiment {
     pub branch_commit: Option<String>,
 }
 
-pub fn delete_experiment(store: &Store, id: &str) -> Result<DeletedExperiment> {
-    let experiment = store
+pub fn delete_experiment(
+    store: &Store,
+    leases: &system::lease::Leases,
+    id: &str,
+) -> Result<DeletedExperiment> {
+    let experiment = RunsDb(store)
         .get_local_experiment(id)?
         .ok_or_else(|| anyhow!("Experiment {id} not found."))?;
     let project = store
@@ -178,12 +183,13 @@ pub fn delete_experiment(store: &Store, id: &str) -> Result<DeletedExperiment> {
             .list_experiments_by_project(&project.id)?
             .iter()
             .any(|other| other.id != experiment.id && other.branch_name == experiment.branch_name);
-    let runs = store.list_runs_by_experiment(id)?.len();
+    let runs = RunsDb(store).list_runs_by_experiment(id)?.len();
     let branch = &experiment.branch_name;
     let mut branch_commit = None;
-    let deleted = store.delete_local_experiment(id, || {
+    let deleted = RunsDb(store).delete_local_experiment(leases, id, || {
         if owns_branch {
-            branch_commit = git::delete_branch(Path::new(&project.repo_path), branch)
+            branch_commit = Repo::open(&project.repo_path)
+                .delete_branch(branch)
                 .map_err(|error| anyhow!("Could not delete branch {branch}: {error}"))?;
         }
         Ok(())
@@ -204,7 +210,7 @@ pub fn delete_experiment(store: &Store, id: &str) -> Result<DeletedExperiment> {
 }
 
 pub fn move_experiment(store: &Store, id: &str, parent: Option<&str>) -> Result<LocalExperiment> {
-    store.with_run_artifacts_shared(|| move_experiment_locked(store, id, parent))
+    RunsDb(store).with_run_artifacts_shared(|| move_experiment_locked(store, id, parent))
 }
 
 fn move_experiment_locked(
@@ -213,7 +219,7 @@ fn move_experiment_locked(
     parent: Option<&str>,
 ) -> Result<LocalExperiment> {
     let tx = store.begin_immediate()?;
-    let selected = store
+    let selected = RunsDb(store)
         .get_local_experiment(id)?
         .ok_or_else(|| anyhow!("Experiment {id} not found."))?;
     let project = store
@@ -221,7 +227,7 @@ fn move_experiment_locked(
         .ok_or_else(|| anyhow!("Project {} not found.", selected.project_id))?;
     let experiments = store.list_experiments_by_project(&project.id)?;
     check_move(&experiments, &project, &selected, parent)?;
-    store.set_experiment_parent(&selected.id, parent)?;
+    RunsDb(store).set_experiment_parent(&selected.id, parent)?;
     tx.commit()?;
     Ok(selected)
 }
@@ -283,13 +289,13 @@ pub fn create_experiment(
     run_command: Option<String>,
     chat_session_id: Option<String>,
 ) -> Result<LocalExperiment> {
-    store.with_run_artifacts_shared(|| {
+    RunsDb(store).with_run_artifacts_shared(|| {
         let project = store
             .get_local_project(&project.id)?
             .ok_or_else(|| anyhow!("Project {} no longer exists.", project.id))?;
         let parent = match parent {
             Some(p) => Some(
-                store
+                RunsDb(store)
                     .get_local_experiment(&p.id)?
                     .ok_or_else(|| anyhow!("Parent experiment {} no longer exists.", p.id))?,
             ),
@@ -332,7 +338,7 @@ fn create_experiment_locked(
         .map(|p| p.branch_name.as_str())
         .unwrap_or(&project.baseline_branch);
     let branch_name = format!("orx/{slug}");
-    git::create_experiment_branch(repo, fork_point, &branch_name)?;
+    Repo::open(repo).create_branch(fork_point, &branch_name)?;
 
     let run_command = run_command
         .filter(|c| !c.trim().is_empty())
@@ -360,14 +366,14 @@ fn create_experiment_locked(
         chat_session_id,
         archived: false,
     };
-    store.create_local_experiment(&experiment)?;
+    RunsDb(store).create_local_experiment(&experiment)?;
     Ok(experiment)
 }
 
-pub fn experiment_project_settings(exp_id: &str) -> Result<store::ProjectSettings> {
+pub fn experiment_project_settings(exp_id: &str) -> Result<projects::ProjectSettings> {
     let store = Store::open()?;
-    match store.get_local_experiment(exp_id)? {
-        Some(experiment) => store.project_settings(&experiment.project_id),
+    match RunsDb(&store).get_local_experiment(exp_id)? {
+        Some(experiment) => projects::settings(&store, &experiment.project_id),
         None => Ok(Default::default()),
     }
 }

@@ -1,27 +1,27 @@
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use serde_json::Value;
-
 use crate::compaction::CompactCtx;
 use crate::ctx::TurnCtx;
+use crate::db::StoredChatMessage;
+use crate::db::TurnsDb;
 use crate::steer::SteerReceiver;
 use crate::{stored_to_wire, Turns};
-use agents::api::{
-    Agent, CompactInput, ContextUsage, DeliveryState, FlushDue, NativeUsage, OrxMcp, OrxTools,
-    PromptAnswer, PromptAnswers, Reconcile, SessionRef, SteerMessage, SteerSource, Steering,
-    TokenCounts, TurnInput, TurnSink, UsageEvent, UsageSample, WireMessage, WirePart, WirePrompt,
+use agents::contract::{
+    Commit, CompactInput, Driver, NativeUsage, OrxMcp, OrxTools, PendingSteer, PromptAnswers,
+    Reconcile, Record, Report, SessionRef, SteerFate, SteerSource, Steering, TokenCounts, TurnHost,
+    TurnInput, TurnView, UsageEvent, UsageSample, Write,
 };
+use agents::transcript::{PromptAnswer, SteerMessage, WireMessage, WirePart, WirePrompt};
 use agents::{Adoption, CompactOutcome, ResumeAction, TurnFailure, TurnResult};
-use remote::keep::KeptHandle;
-use store::{Store, StoredChatMessage, TokenUsage};
-use system::error::{anyhow, Error, Result};
+use store::Store;
+use system::error::{anyhow, Result};
+use system::usage::TokenUsage;
 
-pub async fn run_turn(agent: &dyn Agent, ctx: &mut TurnCtx) -> TurnResult {
+pub(crate) async fn run_turn(agent: &dyn Driver, ctx: &mut TurnCtx) -> TurnResult {
     if let Some(model) = ctx.model.as_deref().filter(|_| ctx.resume.is_none()) {
-        if let Err(error) = crate::hooks::hooks().and_then(|hooks| hooks.ensure_offered(model)) {
+        if let Err(error) = (ctx.host.ensure_offered)(model) {
             return Err(TurnFailure::adapter(error, ctx.delivery_state));
         }
     }
@@ -38,7 +38,7 @@ pub async fn run_turn(agent: &dyn Agent, ctx: &mut TurnCtx) -> TurnResult {
         native_session_id: ctx.native_session_id.clone(),
         native_fork_at: ctx.native_fork_at.clone(),
         continuation: ctx.continuation,
-        reset_native_model: ctx.reset_codex_model,
+        reset_native_model: ctx.reset_native_model,
         model: ctx.model.clone(),
         service_tier: ctx.service_tier.clone(),
         permission_mode: ctx.permission_mode,
@@ -48,6 +48,7 @@ pub async fn run_turn(agent: &dyn Agent, ctx: &mut TurnCtx) -> TurnResult {
         resume: ctx.resume.clone(),
         swarm_answer,
         tools: orx_tools(&ctx.host, &ctx.session_id),
+        steering: ctx.steering.take().map(Steering::new),
         events: ctx.host.observer().session_events(
             &ctx.session_id,
             &ctx.harness,
@@ -57,15 +58,15 @@ pub async fn run_turn(agent: &dyn Agent, ctx: &mut TurnCtx) -> TurnResult {
     agent.run_turn(input, ctx).await
 }
 
-pub async fn adopt(agent: &dyn Agent, chat: &Arc<Turns>, adoption: Adoption) -> Result<()> {
+pub(crate) async fn adopt(agent: &dyn Driver, chat: &Arc<Turns>, adoption: Adoption) -> Result<()> {
     let events = chat
         .observer()
         .session_events(&adoption.session_id, &agent.spec().id, None);
     agent.adopt(adoption, events).await
 }
 
-pub async fn compact(
-    agent: &dyn Agent,
+pub(crate) async fn compact(
+    agent: &dyn Driver,
     ctx: &CompactCtx,
     harness_id: &str,
 ) -> Result<CompactOutcome> {
@@ -88,8 +89,8 @@ pub async fn compact(
     agent.compact(input, events).await
 }
 
-pub async fn answer(
-    agent: &dyn Agent,
+pub(crate) async fn answer(
+    agent: &dyn Driver,
     ctx: &crate::answer::ResumeCtx,
     prompt: &WirePrompt,
     answer: &PromptAnswer,
@@ -105,24 +106,31 @@ pub async fn answer(
     agent.answer(&session, prompt, answer).await
 }
 
-pub async fn configure(
-    host: &Arc<Turns>,
-    session: &store::StoredChatSession,
-    option_id: &str,
-    value: &str,
-) -> Result<()> {
-    let agent = session_harness(&session.harness, &session.id)
-        .ok_or_else(|| anyhow!("This chat's agent is no longer configured"))?;
-    let reference = SessionRef {
-        session_id: session.id.clone(),
-        native_session_id: session.native_session_id.clone(),
-        events: host
-            .observer()
-            .session_events(&session.id, &session.harness, None),
-    };
-    agent
-        .configure(&reference, orx_tools(host, &session.id), option_id, value)
-        .await
+impl Turns {
+    pub(crate) async fn configure(
+        self: &Arc<Self>,
+        session: &store::StoredChatSession,
+        option_id: &str,
+        value: &str,
+    ) -> Result<()> {
+        let agent = session_harness(&session.harness, &session.id)
+            .ok_or_else(|| anyhow!("This chat's agent is no longer configured"))?;
+        let reference = SessionRef {
+            session_id: session.id.clone(),
+            native_session_id: session.native_session_id.clone(),
+            events: self
+                .observer()
+                .session_events(&session.id, &session.harness, None),
+        };
+        match agent.native_config() {
+            Some(native) => {
+                native
+                    .configure(&reference, orx_tools(self, &session.id), option_id, value)
+                    .await
+            }
+            None => Err(anyhow!("This agent has no options to change")),
+        }
+    }
 }
 
 pub fn native_sessions(harness: &str) -> Result<Vec<String>> {
@@ -136,7 +144,7 @@ pub fn native_sessions(harness: &str) -> Result<Vec<String>> {
             continue;
         };
         ids.extend(session.native_session_id);
-        for message in store.list_chat_messages(&id)? {
+        for message in TurnsDb(&store).list_chat_messages(&id)? {
             ids.extend(message.base_native_session_id);
             ids.extend(message.result_native_session_id);
         }
@@ -144,33 +152,30 @@ pub fn native_sessions(harness: &str) -> Result<Vec<String>> {
     Ok(ids)
 }
 
-pub fn session_harness(id: &str, session_id: &str) -> Option<Box<dyn Agent>> {
-    let launch = if id.starts_with("acp:") {
-        let state = Store::open()
-            .ok()?
-            .ensure_acp_session_state(session_id)
-            .ok()??;
-        Some(state.launch)
-    } else {
-        None
-    };
-    agents::resolve(id, launch)
+pub fn session_harness(id: &str, session_id: &str) -> Option<Box<dyn Driver>> {
+    if !id.starts_with("acp:") {
+        return agents::agent(id);
+    }
+    let state = TurnsDb(&Store::open().ok()?)
+        .ensure_acp_session_state(session_id)
+        .ok()??;
+    agents::launched(id, state.launch)
 }
 
-pub fn reconcile_interrupted(
+pub(crate) fn reconcile_interrupted(
     session_id: &str,
     message_id: &str,
     reconcile: Reconcile,
 ) -> Option<WireMessage> {
     let store = Store::open().ok()?;
-    let stored = store
+    let stored = TurnsDb(&store)
         .list_chat_messages(session_id)
         .ok()?
         .into_iter()
         .find(|message| message.id == message_id)?;
     let mut message = stored_to_wire(&stored);
     reconcile(&mut message.parts);
-    store
+    TurnsDb(&store)
         .upsert_chat_message(&StoredChatMessage {
             parts_json: serde_json::to_value(&message.parts).ok()?,
             ..stored
@@ -180,21 +185,16 @@ pub fn reconcile_interrupted(
 }
 
 fn orx_tools(host: &Turns, session_id: &str) -> OrxTools {
-    let mcp = host
-        .up_port
-        .get()
-        .copied()
-        .and_then(|port| crate::env::mcp_server(session_id, port).ok())
-        .map(|server| OrxMcp {
-            command: server.command,
-            args: server.args.iter().map(ToString::to_string).collect(),
-            env: server
-                .env
-                .iter()
-                .map(|(name, value)| (name.to_string(), value.clone()))
-                .collect(),
-            tool_timeout_secs: crate::env::TOOL_TIMEOUT_SECONDS,
-        });
+    let mcp = host.env.mcp_server(session_id).ok().map(|server| OrxMcp {
+        command: server.command,
+        args: server.args.iter().map(ToString::to_string).collect(),
+        env: server
+            .env
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.clone()))
+            .collect(),
+        tool_timeout_secs: crate::env::TOOL_TIMEOUT_SECONDS,
+    });
     OrxTools {
         mcp,
         alphaxiv_write_tools: account::alphaxiv::WRITE_TOOLS.to_vec(),
@@ -216,19 +216,48 @@ fn token_usage(counts: &TokenCounts) -> TokenUsage {
     }
 }
 
-fn sample(sample: UsageSample) -> (String, Option<String>, TokenUsage, Option<store::Cost>) {
+fn sample(
+    sample: UsageSample,
+) -> (
+    String,
+    Option<String>,
+    TokenUsage,
+    Option<system::usage::Cost>,
+) {
     (
         sample.id,
         sample.provider,
         token_usage(&sample.tokens),
         sample
             .cost_usd
-            .and_then(|dollars| store::Cost::of(dollars, "USD")),
+            .and_then(|dollars| system::usage::Cost::of(dollars, "USD")),
     )
 }
 
 fn late_execution(harness: &str, session_id: &str, scope: &str, turn: &str) -> String {
     format!("{harness}-late:{session_id}:{scope}:{turn}")
+}
+
+pub fn record_native_invocation(
+    store: &Store,
+    call_id: &str,
+    identity: &store::InvocationIdentity,
+    conversation: &str,
+    sample: Option<(&str, &str)>,
+) -> Result<()> {
+    TurnsDb(store).record_native_invocation(call_id, identity, Some(conversation))?;
+    if let Some((execution, sample_id)) = sample {
+        TurnsDb(store).record_usage_sample(
+            execution,
+            sample_id,
+            &identity.harness,
+            Some(&identity.model),
+            None,
+            &Default::default(),
+            crate::db::SampleCost::Unreported { one_request: false },
+        )?;
+    }
+    Ok(())
 }
 
 pub fn record_unowned(
@@ -242,7 +271,8 @@ pub fn record_unowned(
             scope,
             turn,
             outcome,
-        } => store.finalize_turn_usage(&late_execution(harness, session_id, scope, turn), outcome),
+        } => TurnsDb(store)
+            .finalize_turn_usage(&late_execution(harness, session_id, scope, turn), outcome),
         UsageEvent::Tokens {
             scope,
             turn,
@@ -251,12 +281,12 @@ pub fn record_unowned(
             last,
         } => {
             let total = token_usage(total);
-            if store.cumulative_counted(harness, scope, turn, &total)? {
+            if TurnsDb(store).cumulative_counted(harness, scope, turn, &total)? {
                 return Ok(());
             }
             let execution = late_execution(harness, session_id, scope, turn);
-            store.begin_usage_execution(&execution, &execution, harness)?;
-            store.record_cumulative_usage(
+            TurnsDb(store).begin_usage_execution(&execution, &execution, harness)?;
+            TurnsDb(store).record_cumulative_usage(
                 &execution,
                 harness,
                 scope,
@@ -275,9 +305,18 @@ impl SteerSource for SteerReceiver {
     }
 }
 
-impl TurnSink for TurnCtx {
-    fn message_id(&self) -> &str {
-        &self.assistant.id
+impl TurnHost for TurnCtx {
+    fn view(&self) -> TurnView<'_> {
+        TurnView {
+            message_id: &self.assistant.id,
+            started_at: self.assistant.created_at,
+            delivery: self.delivery_state,
+            usage_attempt: self.attempt_count_for_usage(),
+            context_usage: self.context_usage.as_ref(),
+            usage_resets: &self.usage_resets,
+            retry_remaining: self.orx_retry_remaining(),
+            commit_due: TurnCtx::flush_due(self),
+        }
     }
 
     fn parts(&mut self) -> &mut Vec<WirePart> {
@@ -288,213 +327,232 @@ impl TurnSink for TurnCtx {
         self.upsert_part(part);
     }
 
-    fn append(&mut self, part_id: &str, delta: &str) {
-        self.append_part_text(part_id, delta);
-    }
-
-    fn push_error(&mut self, message: String) {
-        TurnCtx::push_error(self, message);
-    }
-
-    fn save(&mut self) -> Result<()> {
-        self.flush()
-    }
-
-    fn checkpoint(&mut self, keeper: &KeptHandle, offset: u64, state: &Value) -> Result<()> {
-        self.flush_at(keeper, offset, state)
-    }
-
-    fn maybe_checkpoint(&mut self, keeper: &KeptHandle, offset: u64, state: &Value) {
-        self.maybe_flush_at(keeper, offset, state);
-    }
-
-    fn flush_due(&self) -> FlushDue {
-        Box::pin(TurnCtx::flush_due(self))
-    }
-
-    fn native_session(&mut self, id: Option<&str>) {
-        match id {
-            Some(id) => self.set_native_session_id(id),
-            None => self.native_session_id = None,
+    fn write(&mut self, write: Write<'_>) {
+        match write {
+            Write::Text { part_id, delta } => self.append_part_text(part_id, delta),
+            Write::Error(message) => TurnCtx::push_error(self, message),
         }
     }
 
-    fn forget_native_session(&mut self) -> Result<()> {
-        self.native_session_id = None;
-        self.native_fork_at = None;
-        Store::open()?.set_chat_session_native_id(&self.session_id, None)
+    fn commit(&mut self, commit: Commit<'_>) -> Result<()> {
+        match commit {
+            Commit::Message => self.flush(),
+            Commit::Checkpoint {
+                keeper,
+                offset,
+                state,
+            } => self.flush_at(keeper, offset, state),
+            Commit::CheckpointIfDue {
+                keeper,
+                offset,
+                state,
+            } => {
+                self.maybe_flush_at(keeper, offset, state);
+                Ok(())
+            }
+        }
     }
 
-    fn native_message(&mut self, id: &str) {
-        self.native_message_id = Some(id.to_string());
-    }
-
-    fn usage(&mut self, event: UsageEvent) {
-        match event {
-            UsageEvent::Tokens {
+    fn report(&mut self, report: Report<'_>) {
+        match report {
+            Report::Usage(event) => match event {
+                UsageEvent::Tokens {
+                    scope,
+                    turn,
+                    model,
+                    total,
+                    last,
+                } => self.record_cumulative_usage(
+                    &scope,
+                    &turn,
+                    model.as_deref(),
+                    token_usage(&total),
+                    token_usage(&last),
+                ),
+                event @ UsageEvent::TurnEnded { .. } => {
+                    if let Err(error) = Store::open().and_then(|store| {
+                        record_unowned(&store, &self.harness, &self.session_id, &event)
+                    }) {
+                        eprintln!("orx up: could not close {} usage: {error}", self.harness);
+                    }
+                }
+            },
+            Report::Sample(usage) => {
+                let model = usage.model.clone();
+                let (id, provider, tokens, cost) = sample(usage);
+                self.record_native_usage(&id, model.as_deref(), provider.as_deref(), tokens, cost);
+            }
+            Report::Samples {
+                prefix,
                 scope,
-                turn,
-                model,
-                total,
-                last,
-            } => self.record_cumulative_usage(
-                &scope,
-                &turn,
-                model.as_deref(),
-                token_usage(&total),
-                token_usage(&last),
-            ),
-            event @ UsageEvent::TurnEnded { .. } => {
-                if let Err(error) = Store::open().and_then(|store| {
-                    record_unowned(&store, &self.harness, &self.session_id, &event)
-                }) {
-                    eprintln!("orx up: could not close {} usage: {error}", self.harness);
+                samples,
+            } => {
+                let samples: Vec<_> = samples.into_iter().map(sample).collect();
+                self.record_native_aggregate(prefix, scope, &samples);
+            }
+            Report::Native(usage) => {
+                let Some(execution) = self.usage_execution_id() else {
+                    return;
+                };
+                match usage {
+                    NativeUsage::Prompts(samples) => {
+                        if let Err(error) = Store::open().and_then(|store| {
+                            TurnsDb(&store).record_acp_prompt_usage(
+                                execution,
+                                &self.harness,
+                                &samples,
+                            )
+                        }) {
+                            eprintln!("orx up: could not persist ACP token usage: {error}");
+                        }
+                    }
+                    NativeUsage::SessionCost {
+                        native_session,
+                        cost,
+                        restored,
+                    } => {
+                        if let Err(error) = Store::open().and_then(|store| {
+                            TurnsDb(&store).record_acp_cost(
+                                execution,
+                                &self.harness,
+                                &native_session,
+                                &cost,
+                                restored,
+                            )
+                        }) {
+                            eprintln!("orx up: could not persist ACP cost: {error}");
+                        }
+                    }
+                }
+            }
+            Report::Context(usage) => {
+                self.report_usage(usage);
+            }
+            Report::CompactAt(compact_at) => {
+                self.report_compact_at(compact_at);
+            }
+            Report::PlanLimitsChanged => {
+                let host = self.host.clone();
+                agents::usage::observed(&self.harness, self.profile.as_deref(), move || {
+                    host.emit(crate::TurnEvent::UsageChanged {})
+                });
+            }
+            Report::NativeSessionSeen(id) => self.set_native_session_id(id),
+            Report::NativeSessionDropped => self.native_session_id = None,
+            Report::NativeMessage(id) => {
+                self.native_message_id = Some(id.to_string());
+            }
+            Report::FinalTextTail => {
+                self.mark_final_text_tail();
+            }
+            Report::Failed { kind, message } => self.mark_terminal_failure(kind, message),
+            Report::SetupFailed { kind, error } => self.mark_setup_failure(kind, error),
+            Report::FailureCleared => self.terminal_error = None,
+            Report::UsageResets(resets) => self.usage_resets = resets,
+            Report::NativeRetry {
+                reason,
+                attempt,
+                next_retry_at,
+            } => self.show_retry_status("native", reason, attempt, None, next_retry_at),
+            Report::RetryCleared => self.clear_retry_status(),
+            Report::NativeRetryExhausted => self.mark_native_retry_exhausted(),
+            Report::RetryPaused(paused) => {
+                if let Some(started) = self.orx_retry_started.as_mut() {
+                    *started += paused;
                 }
             }
         }
     }
 
-    fn usage_attempt(&self) -> i64 {
-        self.attempt_count_for_usage()
-    }
-
-    fn begin_usage_attempt(&mut self, prefix: &str) -> Result<()> {
-        let Some(execution) = self.usage_execution_id() else {
-            return Ok(());
-        };
-        Store::open()?.begin_native_usage_attempt(
-            execution,
-            prefix,
-            &self.harness,
-            self.native_session_id.as_deref(),
-        )
-    }
-
-    fn usage_sample(&mut self, usage: UsageSample) {
-        let model = usage.model.clone();
-        let (id, provider, tokens, cost) = sample(usage);
-        self.record_native_usage(&id, model.as_deref(), provider.as_deref(), tokens, cost);
-    }
-
-    fn usage_samples(&mut self, prefix: &str, scope: &str, samples: Vec<UsageSample>) {
-        let samples: Vec<_> = samples.into_iter().map(sample).collect();
-        self.record_native_aggregate(prefix, scope, &samples);
-    }
-
-    fn context_usage(&mut self, usage: ContextUsage) {
-        self.report_usage(usage);
-    }
-
-    fn current_context_usage(&self) -> Option<ContextUsage> {
-        self.context_usage.clone()
-    }
-
-    fn compact_at(&mut self, compact_at: Option<u64>) {
-        self.report_compact_at(compact_at);
-    }
-
-    fn usage_resets(&mut self) -> &mut agents::api::UsageResets {
-        &mut self.usage_resets
-    }
-
-    fn plan_limits_changed(&mut self) {
-        let host = self.host.clone();
-        agents::usage::observed(&self.harness, self.profile.as_deref(), move || {
-            host.emit(crate::TurnEvent::UsageChanged {})
-        });
-    }
-
-    fn plan_reset_applied(&mut self) -> Result<()> {
-        if self.plan_reset_pending {
-            Store::open()?.clear_chat_session_plan_reset(&self.session_id)?;
-            self.plan_reset_pending = false;
-        }
-        Ok(())
-    }
-
-    fn delivery(&self) -> DeliveryState {
-        self.delivery_state
-    }
-
-    fn mark_delivery(&mut self, delivery: DeliveryState) {
-        TurnCtx::mark_delivery(self, delivery);
-    }
-
-    fn persist_delivery(&mut self, delivery: DeliveryState) -> Result<()> {
-        TurnCtx::persist_delivery(self, delivery)
-    }
-
-    fn fail(&mut self, kind: &str, message: String) {
-        self.mark_terminal_failure(kind, message);
-    }
-
-    fn fail_setup(&mut self, kind: &'static str, error: &Error) {
-        self.mark_setup_failure(kind, error);
-    }
-
-    fn clear_failure(&mut self) {
-        self.terminal_error = None;
-    }
-
-    fn schedule_retry(&mut self, explicit: Option<Duration>) -> Option<(u32, Duration)> {
-        self.schedule_orx_retry(explicit)
-    }
-
-    fn retry_remaining(&self) -> Option<Duration> {
-        self.orx_retry_remaining()
-    }
-
-    fn pause_retry_budget(&mut self, paused: Duration) {
-        if let Some(started) = self.orx_retry_started.as_mut() {
-            *started += paused;
+    fn record(&mut self, record: Record<'_>) -> Result<()> {
+        match record {
+            Record::Delivery(delivery) => TurnCtx::persist_delivery(self, delivery),
+            Record::NativeSession(Some(id)) => self.persist_native_session_id(id),
+            Record::NativeSession(None) => {
+                self.native_session_id = None;
+                self.native_fork_at = None;
+                TurnsDb(&Store::open()?).set_chat_session_native_id(&self.session_id, None)
+            }
+            Record::UsageAttempt(prefix) => {
+                let Some(execution) = self.usage_execution_id() else {
+                    return Ok(());
+                };
+                TurnsDb(&Store::open()?).begin_native_usage_attempt(
+                    execution,
+                    prefix,
+                    &self.harness,
+                    self.native_session_id.as_deref(),
+                )
+            }
+            Record::PlanResetApplied => {
+                if self.plan_reset_pending {
+                    TurnsDb(&Store::open()?).clear_chat_session_plan_reset(&self.session_id)?;
+                    self.plan_reset_pending = false;
+                }
+                Ok(())
+            }
+            Record::StalePrompts => self.host.resolve_stale_prompts(&self.session_id, true),
         }
     }
 
-    fn show_retry(
-        &mut self,
-        owner: &str,
-        reason: &str,
-        attempt: i64,
-        max_attempts: Option<i64>,
-        next_retry_at: Option<i64>,
-    ) {
-        self.show_retry_status(owner, reason, attempt, max_attempts, next_retry_at);
+    fn replay(&self, agent: &str) -> Result<Option<String>> {
+        crate::native_recovery_context(self, agent)
     }
 
-    fn clear_retry(&mut self) {
-        self.clear_retry_status();
+    fn back_off(&mut self, reason: &str, explicit: Option<Duration>) -> Option<Duration> {
+        let (retry_number, delay) = self.schedule_orx_retry(explicit)?;
+        self.show_retry_status(
+            "orx",
+            reason,
+            retry_number as i64 + 1,
+            Some(agents::ORX_MAX_ATTEMPTS as i64),
+            Some(system::now_ms() + delay.as_millis() as i64),
+        );
+        Some(delay)
     }
 
-    fn native_retry_exhausted(&mut self) {
-        self.mark_native_retry_exhausted();
+    fn steer(&mut self, fate: SteerFate<'_>) {
+        match fate {
+            SteerFate::Delivered(steer) => TurnCtx::record_steer(self, steer),
+            SteerFate::DeliveredAt(steer, index) => TurnCtx::record_steer_at(self, steer, index),
+            SteerFate::Released(steer_id) => {
+                self.host
+                    .observer()
+                    .release_steers(&self.session_id, crate::Release::One(steer_id));
+            }
+            SteerFate::ReleasedAll => self
+                .host
+                .observer()
+                .release_steers(&self.session_id, crate::Release::All),
+            SteerFate::ReleasedExcept(keep) => {
+                self.host
+                    .observer()
+                    .release_steers(&self.session_id, crate::Release::AllExcept(keep));
+            }
+            SteerFate::Forgotten(steer_id) => {
+                self.host
+                    .observer()
+                    .forget_steer(&self.session_id, steer_id);
+            }
+        }
     }
 
-    fn take_steering(&mut self) -> Option<Steering> {
-        self.steering.take().map(Steering::new)
-    }
-
-    fn steer_pending(&self, steer_id: &str) -> bool {
+    fn block_steer(&mut self, steer_id: &str, reason: &str) -> bool {
         self.host
             .observer()
-            .steer_pending(&self.session_id, steer_id)
+            .block_steer(&self.session_id, steer_id, reason)
     }
 
-    fn release_steer(&mut self, steer_id: &str) {
-        self.host
-            .observer()
-            .release_steer(&self.session_id, steer_id);
-    }
-
-    fn release_steers(&mut self) {
-        self.host.observer().release_steers(&self.session_id);
-    }
-
-    fn record_steer(&mut self, steer: &SteerMessage) {
-        TurnCtx::record_steer(self, steer);
-    }
-
-    fn pending_steer(&self, sent: &dyn Fn(&SteerMessage) -> bool) -> Option<SteerMessage> {
-        TurnCtx::pending_steer(self, sent)
+    fn pending_steer(&self, which: PendingSteer<'_>) -> Option<SteerMessage> {
+        match which {
+            PendingSteer::Id(steer_id) => self
+                .host
+                .observer()
+                .pending_steers(&self.session_id)
+                .into_iter()
+                .find(|steer| steer.id == steer_id),
+            PendingSteer::Unread(sent) => TurnCtx::pending_steer(self, sent),
+        }
     }
 
     fn hold_steers(&mut self, steers: Vec<SteerMessage>) -> Result<Vec<SteerMessage>> {
@@ -513,81 +571,7 @@ impl TurnSink for TurnCtx {
         self.host.take_bridge_prompted(&self.session_id)
     }
 
-    fn resolve_stale_prompts(&mut self) -> Result<()> {
-        self.host.resolve_stale_prompts(&self.session_id, true)
-    }
-
-    fn recovery_context(&self, agent: &str) -> Result<Option<String>> {
-        crate::native_recovery_context(self, agent)
-    }
-
-    fn persist_native_session(&mut self, id: &str) -> Result<()> {
-        self.persist_native_session_id(id)
-    }
-
-    fn native_usage(&mut self, usage: NativeUsage) {
-        let Some(execution) = self.usage_execution_id() else {
-            return;
-        };
-        match usage {
-            NativeUsage::Prompts(samples) => {
-                if let Err(error) = Store::open().and_then(|store| {
-                    store.record_acp_prompt_usage(execution, &self.harness, &samples)
-                }) {
-                    eprintln!("orx up: could not persist ACP token usage: {error}");
-                }
-            }
-            NativeUsage::SessionCost {
-                native_session,
-                cost,
-                restored,
-            } => {
-                if let Err(error) = Store::open().and_then(|store| {
-                    store.record_acp_cost(
-                        execution,
-                        &self.harness,
-                        &native_session,
-                        &cost,
-                        restored,
-                    )
-                }) {
-                    eprintln!("orx up: could not persist ACP cost: {error}");
-                }
-            }
-        }
-    }
-
-    fn final_text_tail(&mut self) {
-        self.mark_final_text_tail();
-    }
-
-    fn prompt_answers(&self) -> PromptAnswers {
+    fn answers(&self) -> PromptAnswers {
         PromptAnswers::new(&self.session_id, self.host.prompt_answered.subscribe())
-    }
-
-    fn forget_steer(&mut self, steer_id: &str) {
-        self.host
-            .observer()
-            .forget_steer(&self.session_id, steer_id);
-    }
-
-    fn block_stop_steer(&mut self, steer_id: &str, reason: &str) -> bool {
-        self.host
-            .observer()
-            .block_stop_steer(&self.session_id, steer_id, reason)
-    }
-
-    fn release_steers_except(&mut self, keep: &HashSet<String>) {
-        self.host
-            .observer()
-            .release_steers_except(&self.session_id, keep);
-    }
-
-    fn record_steer_at(&mut self, steer: &SteerMessage, index: usize) {
-        TurnCtx::record_steer_at(self, steer, index);
-    }
-
-    fn started_at(&self) -> i64 {
-        self.assistant.created_at
     }
 }

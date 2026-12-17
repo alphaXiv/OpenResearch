@@ -5,17 +5,17 @@ use store::Store;
 use system::error::{anyhow, Context, Result};
 use system::paths::{copy_verified, sync_directory};
 
-use projects::git;
+use projects::git::Repo;
 
 pub async fn prepare() -> Result<()> {
     tokio::task::spawn_blocking(|| {
-        let source = normalize(&git::cache_root())?;
-        let target = normalize(&system::data_dir::data_dir())?;
+        let source = normalize(&system::paths::cache_root())?;
+        let target = normalize(&system::paths::data_dir())?;
         if source == target {
             return Ok(());
         }
         let mappings = mappings(&source, &target);
-        let mut lock = system::data_dir::open_lifecycle_lock()?;
+        let mut lock = system::lock::open_lifecycle_lock()?;
         let needed = {
             let _guard = lock.read()?;
             mappings.iter().any(|(from, _)| from.exists())
@@ -147,7 +147,7 @@ struct References {
     projects: Vec<(String, String)>,
     worktrees: BTreeSet<(PathBuf, PathBuf, PathBuf)>,
     remotes: Vec<(PathBuf, String, String)>,
-    opencode: Vec<agents::opencode::OpenCodeRelocation>,
+    opencode: Vec<agents::native_chats::SessionRelocation>,
 }
 
 impl References {
@@ -219,7 +219,7 @@ fn scan(
     skip: &dyn Fn(&Path) -> bool,
 ) -> Result<References> {
     let mut result = References::default();
-    let native = data.join("agents/opencode/opencode.db");
+    let native = agents::native_chats::session_database(data);
     let mut repos = BTreeSet::new();
     repositories(&data.join("repos"), &mut repos)?;
     repositories(&data.join("worktrees"), &mut repos)?;
@@ -261,18 +261,20 @@ fn scan(
             }
             repos.insert(new);
         }
-        let legacy = agents::opencode::opencode_db(agents::native_store::NativeStore::Legacy);
+        let legacy = agents::native_chats::legacy_session_database();
         if legacy != native {
             let changes =
-                agents::opencode::opencode_relocation(&legacy, |path| mapped(path, mappings));
+                agents::native_chats::plan_relocation(&legacy, |path| mapped(path, mappings));
             if !matches!(changes, Ok(None)) {
                 let mut sessions = connection.prepare(
-                    "SELECT native_session_id FROM chat_sessions WHERE harness = 'opencode' AND native_session_id IS NOT NULL",
+                    "SELECT native_session_id FROM chat_sessions WHERE harness = ?1 AND native_session_id IS NOT NULL",
                 )?;
-                for id in sessions.query_map([], |row| row.get::<_, String>(0))? {
+                for id in sessions.query_map([agents::native_chats::RELOCATED_HARNESS], |row| {
+                    row.get::<_, String>(0)
+                })? {
                     let id = id?;
-                    if !agents::opencode::opencode_has_session(&native, &id)?
-                        && agents::opencode::opencode_has_session(&legacy, &id).unwrap_or(false)
+                    if !agents::native_chats::has_session(&native, &id)?
+                        && agents::native_chats::has_session(&legacy, &id).unwrap_or(false)
                     {
                         if let Some(changes) = changes? {
                             result.opencode.push(changes);
@@ -284,7 +286,7 @@ fn scan(
         }
     }
     if let Some(changes) =
-        agents::opencode::opencode_relocation(&native, |path| mapped(path, mappings))?
+        agents::native_chats::plan_relocation(&native, |path| mapped(path, mappings))?
     {
         result.opencode.push(changes);
     }
@@ -316,11 +318,11 @@ fn scan(
             false
         };
         if needs_repair {
-            for remote in git::git(Some(repo), &["remote"])
+            for remote in system::git::run(Some(repo), &["remote"])
                 .unwrap_or_default()
                 .lines()
             {
-                let Ok(url) = git::git(Some(repo), &["remote", "get-url", remote]) else {
+                let Ok(url) = system::git::run(Some(repo), &["remote", "get-url", remote]) else {
                     continue;
                 };
                 let target = mapped(Path::new(&url), mappings);
@@ -400,15 +402,16 @@ fn scan(
 pub(crate) fn repair_paths(data: &Path, mappings: &[(PathBuf, PathBuf)]) -> Result<()> {
     let refs = references(data, mappings)?;
     for (repo, worktree, admin) in &refs.worktrees {
-        git::atomic_write(
+        system::paths::atomic_write_with_mode(
             &worktree.join(".git"),
             format!("gitdir: {}\n", admin.display()).as_bytes(),
+            None,
         )?;
-        git::git(
+        system::git::run(
             Some(repo),
             &["worktree", "repair", &worktree.to_string_lossy()],
         )?;
-        if git::common_git_dir(worktree)? != git::common_git_dir(repo)? {
+        if Repo::open(worktree).common_git_dir()? != Repo::open(repo).common_git_dir()? {
             return Err(anyhow!(
                 "Worktree {} points to the wrong repository",
                 worktree.display()
@@ -416,13 +419,14 @@ pub(crate) fn repair_paths(data: &Path, mappings: &[(PathBuf, PathBuf)]) -> Resu
         }
     }
     if !refs.projects.is_empty() {
-        Store::open_at(data.to_path_buf())?.relocate_project_paths(&refs.projects)?;
+        crate::store_import::prepare(data)?;
+        projects::relocate_paths(&Store::open_at(data.to_path_buf())?, &refs.projects)?;
     }
     for changes in refs.opencode {
         changes.apply()?;
     }
     for (repo, remote, target) in refs.remotes {
-        git::git(Some(&repo), &["remote", "set-url", &remote, &target])?;
+        system::git::run(Some(&repo), &["remote", "set-url", &remote, &target])?;
     }
     if !references(data, mappings)?.is_empty() {
         return Err(anyhow!(

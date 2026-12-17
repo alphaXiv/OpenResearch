@@ -1,12 +1,15 @@
 use account::telemetry::*;
 use serde_json::{json, Value};
-use system::settings::{load_settings, mutate_settings, InitialSnapshot, Settings};
+use system::settings::Settings;
+
+pub(crate) use agents::setup::InstallStep;
+use agents::setup::{MANAGED_INSTALL, MANAGED_LOOKUP};
 
 pub(crate) use agents::BUILTIN_HARNESSES as IDS;
 
 pub(crate) fn wire_id(id: &str) -> Option<&'static str> {
     if id.starts_with("acp:") {
-        return Some(agents::acp::telemetry_id(id).unwrap_or("acp:custom"));
+        return Some(agents::custom_agent_telemetry_id(id).unwrap_or("acp:custom"));
     }
     IDS.into_iter().find(|known| *known == id)
 }
@@ -48,7 +51,7 @@ pub(crate) fn capture_initial(harnesses: &Value) {
     if !is_enabled(flag()) {
         return;
     }
-    if load_settings().is_some_and(|settings| {
+    if system::settings::read().is_ok_and(|settings| {
         [settings.harness_snapshot, settings.acp_harness_snapshot]
             .into_iter()
             .all(|snapshot| snapshot.is_some_and(|snapshot| snapshot.queued))
@@ -62,33 +65,10 @@ pub(crate) fn capture_initial(harnesses: &Value) {
         return;
     }
     let Some(install) = install_id() else { return };
-    if mutate_settings(|settings| ensure_initial(settings, &install, harnesses)).is_err() {
+    if system::settings::update(|settings| ensure_initial(settings, &install, harnesses)).is_err() {
         return;
     }
-    let mut queued = Vec::new();
-    let saved = mutate_settings(|settings| {
-        for snapshot in [
-            &mut settings.harness_snapshot,
-            &mut settings.acp_harness_snapshot,
-        ]
-        .into_iter()
-        .filter_map(Option::as_mut)
-        .filter(|snapshot| !snapshot.queued)
-        {
-            if let Some(path) = uuid::Uuid::parse_str(&snapshot.event_id)
-                .ok()
-                .and_then(|id| persist_payload(outbox_dir(), id, &snapshot.payload))
-            {
-                snapshot.queued = true;
-                queued.push((path, snapshot.payload.clone()));
-            }
-        }
-    });
-    if saved.is_ok() {
-        for (path, payload) in queued {
-            register_pending(tokio::spawn(deliver_payload(Some(path), payload)));
-        }
-    }
+    send_initial_state_snapshots();
 }
 
 fn ensure_initial(settings: &mut Settings, install: &str, harnesses: &Value) {
@@ -97,7 +77,7 @@ fn ensure_initial(settings: &mut Settings, install: &str, harnesses: &Value) {
         .map(Vec::as_slice)
         .unwrap_or_default();
     if settings.harness_snapshot.is_none() {
-        settings.harness_snapshot = Some(initial_snapshot(
+        settings.harness_snapshot = Some(initial_state_snapshot(
             install,
             IDS.iter().map(|id| {
                 let info = items
@@ -125,33 +105,11 @@ fn ensure_initial(settings: &mut Settings, install: &str, harnesses: &Value) {
             }
         }
         if !acp.is_empty() {
-            settings.acp_harness_snapshot = Some(initial_snapshot(
+            settings.acp_harness_snapshot = Some(initial_state_snapshot(
                 install,
                 acp.into_iter().map(|(id, info)| state(id, info)),
             ));
         }
-    }
-}
-
-fn initial_snapshot(install: &str, states: impl Iterator<Item = Value>) -> InitialSnapshot {
-    let event_id = uuid::Uuid::new_v4();
-    let mut payload = build_payload_with_id("harness_initial_state", install, event_id, json!({}));
-    let template = payload["events"][0].clone();
-    payload["events"] = Value::Array(
-        states
-            .map(|properties| {
-                let mut event = template.clone();
-                event["eventId"] = json!(uuid::Uuid::new_v4().to_string());
-                event["properties"] = properties;
-                event
-            })
-            .collect(),
-    );
-    InitialSnapshot {
-        event_id: event_id.to_string(),
-        payload,
-        queued: false,
-        unknown: Default::default(),
     }
 }
 
@@ -167,39 +125,21 @@ pub(crate) fn capture_detect(
         return;
     }
     debug_assert!(contract::DETECT_PASSES.contains(&pass), "{pass}");
-    let Some(install) = install_id() else { return };
-    let event_id = uuid::Uuid::new_v4();
-    let payload = build_payload_with_id(
-        "harness_detect",
-        &install,
-        event_id,
-        json!({
-            "fillId": fill_id.to_string(),
-            "pass": pass,
-            "durationMs": duration_ms.min(9_007_199_254_740_991),
-            "firstReadyMs": first_ready_ms.map(|ms| ms.min(9_007_199_254_740_991)),
-            "installed": installed.min(64),
-            "ready": ready.min(64),
-        }),
-    );
-    let path = persist_payload(outbox_dir(), event_id, &payload);
-    register_pending(tokio::spawn(deliver_payload(path, payload)));
+    capture(Event::HarnessDetect {
+        fill_id,
+        pass,
+        duration_ms,
+        first_ready_ms,
+        installed,
+        ready,
+    });
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum InstallStep {
-    ReleaseLookup,
-    NativeUpdater,
-    ManagedCopy,
-}
-
-impl InstallStep {
-    fn label(self) -> &'static str {
-        match self {
-            Self::ReleaseLookup => "managed release lookup",
-            Self::NativeUpdater => "native agent updater",
-            Self::ManagedCopy => "managed agent copy",
-        }
+fn step_label(step: InstallStep) -> &'static str {
+    match step {
+        InstallStep::ReleaseLookup => "managed release lookup",
+        InstallStep::NativeUpdater => "native agent updater",
+        InstallStep::ManagedCopy => "managed agent copy",
     }
 }
 
@@ -226,13 +166,6 @@ impl SetupAttempt {
         attempt
     }
 
-    pub(crate) async fn command<T>(&self, work: impl std::future::Future<Output = T>) -> T {
-        observe_command(work, |outcome, detail| {
-            self.record(outcome, "command", None, None, detail);
-        })
-        .await
-    }
-
     pub(crate) fn record(
         &self,
         outcome: &str,
@@ -247,15 +180,22 @@ impl SetupAttempt {
             reason.is_none_or(|reason| contract::REASONS.contains(&reason)),
             "{reason:?}"
         );
-        capture(
-            "harness_setup",
-            json!({
-                "attemptId": self.id.to_string(), "harness": self.harness, "action": self.action, "trigger": self.trigger,
-                "outcome": outcome, "stage": stage, "reason": reason,
-                "exitCode": exit_code, "durationMs": self.started.elapsed().as_millis().min(9_007_199_254_740_991) as u64,
-                "errorExcerpt": self.error_excerpt(outcome, stage, exit_code, output),
-            }),
-        );
+        capture(Event::HarnessSetup(HarnessSetup {
+            attempt_id: self.id,
+            harness: &self.harness,
+            action: self.action,
+            trigger: self.trigger,
+            outcome,
+            stage,
+            reason,
+            exit_code,
+            duration_ms: self
+                .started
+                .elapsed()
+                .as_millis()
+                .min(9_007_199_254_740_991) as u64,
+            error_excerpt: self.error_excerpt(outcome, stage, exit_code, output),
+        }));
     }
 
     pub(crate) fn set_install_step(&self, step: InstallStep) {
@@ -282,29 +222,21 @@ impl SetupAttempt {
     }
 }
 
-async fn observe_command<T>(
-    work: impl std::future::Future<Output = T>,
-    report: impl Fn(&'static str, Option<&'static str>),
-) -> T {
-    struct Pending<F: FnOnce()>(Option<F>);
-    impl<F: FnOnce()> Drop for Pending<F> {
-        fn drop(&mut self) {
-            if let Some(report) = self.0.take() {
-                report();
-            }
-        }
+impl agents::setup::SetupLog for SetupAttempt {
+    fn record(
+        &self,
+        outcome: &str,
+        stage: &str,
+        reason: Option<&str>,
+        exit_code: Option<u32>,
+        output: Option<&str>,
+    ) {
+        SetupAttempt::record(self, outcome, stage, reason, exit_code, output);
     }
 
-    report("command_started", None);
-    let mut pending = Pending(Some(|| {
-        report(
-            "interrupted",
-            Some("setup command task ended before a result"),
-        );
-    }));
-    let result = work.await;
-    pending.0.take();
-    result
+    fn install_step(&self, step: InstallStep) {
+        self.set_install_step(step);
+    }
 }
 
 pub(crate) mod contract {
@@ -329,9 +261,6 @@ pub(crate) mod contract {
     ];
     pub(crate) const MAX_ERROR_EXCERPT: usize = 1024;
 }
-
-pub(crate) const MANAGED_LOOKUP: &str = "Managed release lookup failed";
-pub(crate) const MANAGED_INSTALL: &str = "Managed release installation failed";
 
 // Fail closed: only fixed diagnostic phrases from output can leave the machine, never arbitrary tokens.
 const PHRASES: &[&str] = &[
@@ -455,11 +384,11 @@ fn safe_error_excerpt_with_step(output: &str, step: Option<InstallStep>) -> Opti
     // Ingestion caps `errorExcerpt` and rejects the whole event over it, so
     // stop joining before the limit rather than lose the attempt.
     const MAX: usize = contract::MAX_ERROR_EXCERPT;
-    let mut excerpt = step.map_or_else(String::new, |step| step.label().to_owned());
+    let mut excerpt = step.map_or_else(String::new, |step| step_label(step).to_owned());
     for phrase in PHRASES
         .iter()
         .copied()
-        .chain(agents::CursorStatusError::ALL.map(agents::CursorStatusError::excerpt))
+        .chain(agents::auth_unknown_causes())
         .filter(|phrase| output.contains(&phrase.to_ascii_lowercase()))
     {
         let separator = if excerpt.is_empty() { "" } else { "; " };
@@ -475,7 +404,7 @@ fn safe_error_excerpt_with_step(output: &str, step: Option<InstallStep>) -> Opti
 #[cfg(test)]
 pub(super) async fn assert_production_contract() {
     let mut settings = Settings::default();
-    let preset = &agents::acp::presets()[0].launch;
+    let preset = &agents::custom_agent_presets()[0].launch;
     ensure_initial(
         &mut settings,
         "cli-release-contract-test",

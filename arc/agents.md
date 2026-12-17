@@ -2,7 +2,7 @@
 
 orx has no model of its own. A chat drives a coding agent the user already has, signed in with their own account: Claude Code, Codex, OpenCode, Cursor, Antigravity, or any agent that speaks the Agent Client Protocol (ACP). Each has its own process model, event format, permission system and session store, and each changes on its own release schedule. orx presents one chat over all of them, keeps the agent's hands off the user's checkout and configuration, and never loses a turn because a process died.
 
-`crates/chats/` owns chats, `crates/turns/` the turn loop, and `crates/agents/` the agents: one folder per agent with its adapter and its process host (`claude/`, `codex/`, `opencode/`, `acp/`), and the interface turns drive them through (`api.rs`).
+`crates/chats/` owns chats, `crates/turns/` the turn loop, and `crates/agents/` the agents: one folder per agent with its adapter and its process host (`claude/`, `codex/`, `opencode/`, `acp/`), and the interface turns drive them through (`contract.rs`).
 
 ## A chat
 
@@ -32,7 +32,7 @@ An agent either ends its turn on a question and takes the answer as the next mes
 
 **Plan limits come from the agents themselves.** For each sign-in that may be on a subscription, orx asks the user's own agent through its own usage request and keeps the answer in `orx up`'s memory (`crates/agents/src/usage.rs`). Codex reads through the account's running app-server where one exists, since two processes refreshing one ChatGPT token can sign the user out. A failed read keeps the last answer beside the reason, never reporting no plan.
 
-**orx keeps the built-in agents current.** Once a day it runs each agent's own updater, and when that cannot reach the newest release it downloads the vendor's release into its own cache, checked against the vendor's checksum where one is published. The newer copy runs. The user's `PATH`, shell and package manager stay alone, and no vendor install script is executed. `orx up` also installs OpenCode unasked, for its free models. A running chat moves to a new copy at its next turn (`crates/agents/src/managed/`).
+**orx keeps the built-in agents current.** Once a day it runs each agent's own updater, and when that cannot reach the newest release it downloads the vendor's release into its own cache, checked against the vendor's checksum where one is published. The newer copy runs. The user's `PATH`, shell and package manager stay alone, and no vendor install script is executed. `orx up` also installs OpenCode unasked, for its free models. A running chat moves to a new copy at its next turn (`crates/agents/src/managed.rs`, `crates/agents/src/accounts/installs.rs`).
 
 **Model providers come through OpenCode.** API keys, OpenAI-compatible endpoints and openresearch.sh's free models all reach the user as OpenCode providers, configured inline at each spawn so the user's OpenCode files stay untouched ([local models](#local-models)). A provider the user set up in their own OpenCode appears beside them as a row of its own.
 
@@ -121,7 +121,7 @@ Queued messages are persisted before they are acknowledged and run in order as e
 
 Every agent whose harness takes an MCP server gets `orx mcp` (`src/commands/mcp.rs`, tools in `src/commands/up/agent_tools.rs`). It speaks stdio, the one transport every harness accepts, and relays to the owning dashboard, which knows the calling chat by a token derived from a key the dashboard keeps for as long as an agent it started survives. A call that is safe to repeat waits out a restart and goes to the next server.
 
-Through it an agent delegates (`crates/chats/src/delegation.rs`). It names a versioned model, and orx picks a route unless the agent names one: the vendor's own agent first, then flat-rate plans, direct APIs, and resellers last. Every agent and provider spells a model differently, so routes join on a canonical id derived from each spelling (`crates/agents/src/kit/model_names.rs`).
+Through it an agent delegates (`crates/chats/src/delegation.rs`). It names a versioned model, and orx picks a route unless the agent names one: the vendor's own agent first, then flat-rate plans, direct APIs, and resellers last. Every agent and provider spells a model differently, so routes join on a canonical id derived from each spelling (`crates/agents/src/models/names.rs`).
 
 **A delegate is a side chat of the chat that started it,** in the same worktree unless it asks for its own, and out of the sidebar. It starts with only its task, runs with a permission mode no broader than its delegator's, and records who delegated to it. Stopping a chat stops every delegate below it. A retry finds the chat the first attempt started, by an id derived from the request.
 
@@ -135,4 +135,4 @@ Through it an agent delegates (`crates/chats/src/delegation.rs`). It names a ver
 
 **Nesting is deliberate.** By default a delegate cannot delegate; a delegation or a setting can allow it, and every delegate is told how deep it is.
 
-Where `orx mcp` is present, the harness's own sub-agent tools are off, so sub-agent work can run any model, except where the agent can run them without asking. Harnesses without it keep native sub-agents, read from the agent's records into parts nested under the call that started them (`crates/turns/src/subagent.rs`).
+Where `orx mcp` is present, the harness's own sub-agent tools are off, so sub-agent work can run any model, except where the agent can run them without asking. Harnesses without it keep native sub-agents, read from the agent's records into parts nested under the call that started them (`crates/agents/src/subagents.rs`).

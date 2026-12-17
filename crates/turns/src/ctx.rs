@@ -7,21 +7,22 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::db::TurnsDb;
+use crate::db::{StoredChatMessage, StoredChatTurn};
 use crate::steer::SteerReceiver;
 use crate::targets::{
     attach_target_event, cap_tool_parts, tool_state_signature, TOOL_TARGET_INSPECTION_CAP,
     TOOL_TARGET_SCAN_BYTES,
 };
-use crate::TurnEvent;
-use crate::{classify_turn_failure, message_event, stored_parts, Turns};
-use agents::api::{
-    find_part_mut, upsert_preserving_children, ContextUsage, DeliveryState, MessagePhase, Resume,
-    SteerMessage, WireMessage, WirePart,
+use crate::{classify_turn_failure, stored_parts, TurnEvent, Turns};
+use agents::contract::{DeliveryState, Resume};
+use agents::transcript::{
+    upsert_preserving_children, ContextUsage, MessagePhase, SteerMessage, WireMessage, WirePart,
 };
-use store::{LocalProject, Store, StoredChatMessage, StoredChatSession, StoredChatTurn};
+use store::{LocalProject, Store, StoredChatSession};
 use system::error::{anyhow, Result};
 
-pub const FLUSH_INTERVAL: Duration = Duration::from_millis(75);
+pub(crate) const FLUSH_INTERVAL: Duration = Duration::from_millis(75);
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,33 +48,9 @@ impl TurnOverrides {
             self.model.as_deref().or(session.model.as_deref())
         }
     }
-
-    pub fn apply_explicit(&mut self, next: &Self) {
-        if next.clear_model {
-            self.model = None;
-            self.clear_model = true;
-        } else if next.model.is_some() {
-            self.model.clone_from(&next.model);
-            self.clear_model = false;
-        }
-        if next.service_tier.is_some() {
-            self.service_tier.clone_from(&next.service_tier);
-        }
-        if next.permission_mode.is_some() {
-            self.permission_mode.clone_from(&next.permission_mode);
-            self.permission_revision = next.permission_revision;
-        }
-        if next.plan_mode.is_some() {
-            self.plan_mode = next.plan_mode;
-            self.plan_revision = next.plan_revision;
-        }
-        if next.reasoning_level.is_some() {
-            self.reasoning_level.clone_from(&next.reasoning_level);
-        }
-    }
 }
 
-pub struct TurnCtx {
+pub(crate) struct TurnCtx {
     pub profile: Option<String>,
     pub host: Arc<Turns>,
     pub turn_id: String,
@@ -92,14 +69,14 @@ pub struct TurnCtx {
     pub orx_retry_started: Option<Instant>,
     pub orx_retry_count: u32,
     pub terminal_error: Option<(String, String)>,
-    pub usage_resets: agents::api::UsageResets,
+    pub usage_resets: agents::contract::UsageResets,
     pub session_id: String,
     pub harness: String,
     pub native_session_id: Option<String>,
     pub native_fork_at: Option<String>,
     pub native_message_id: Option<String>,
     pub model: Option<String>,
-    pub reset_codex_model: bool,
+    pub reset_native_model: bool,
     pub service_tier: Option<String>,
     pub permission_mode: Option<agents::PermissionMode>,
     pub plan_mode: bool,
@@ -126,7 +103,7 @@ pub struct TurnCtx {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SavedMessageSnapshot {
+pub(crate) struct SavedMessageSnapshot {
     pub parts_json: String,
     pub completed_at: Option<i64>,
     pub result_native_session_id: Option<String>,
@@ -136,7 +113,7 @@ pub struct SavedMessageSnapshot {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct CtxCheckpoint {
+pub(crate) struct CtxCheckpoint {
     pub delivery_state: Option<DeliveryState>,
     pub attempt_count: i64,
     pub usage_execution_id: String,
@@ -147,7 +124,7 @@ pub struct CtxCheckpoint {
     pub retry_exhausted: bool,
     pub orx_retry_count: u32,
     pub terminal_error: Option<(String, String)>,
-    pub usage_resets: agents::api::UsageResets,
+    pub usage_resets: agents::contract::UsageResets,
     pub native_session_id: Option<String>,
     pub native_message_id: Option<String>,
     pub context_usage: Option<ContextUsage>,
@@ -157,7 +134,7 @@ pub struct CtxCheckpoint {
     pub continuation: bool,
 }
 
-pub fn turn_ctx_from_stored(
+pub(crate) fn turn_ctx_from_stored(
     host: Arc<Turns>,
     store: &Store,
     session: &StoredChatSession,
@@ -165,7 +142,11 @@ pub fn turn_ctx_from_stored(
     turn: &StoredChatTurn,
     assistant: WireMessage,
 ) -> Result<TurnCtx> {
-    let text = host.observer().turn_text(store, session, turn)?;
+    let text = host.observer().transcript(crate::Transcript::Turn {
+        store,
+        session,
+        turn,
+    })?;
 
     Ok(TurnCtx {
         profile: session.profile_id.clone(),
@@ -193,7 +174,7 @@ pub fn turn_ctx_from_stored(
         native_fork_at: session.native_fork_at.clone(),
         native_message_id: None,
         model: session.model.clone(),
-        reset_codex_model: TurnOverrides::deserialize(&turn.settings_json)
+        reset_native_model: TurnOverrides::deserialize(&turn.settings_json)
             .is_ok_and(|settings| settings.clear_model),
         service_tier: session.service_tier.clone(),
         permission_mode: session.permission_mode.as_deref().and_then(|mode| {
@@ -233,14 +214,14 @@ impl TurnCtx {
         native_scope: &str,
         native_turn: &str,
         model: Option<&str>,
-        total: store::TokenUsage,
-        last: store::TokenUsage,
+        total: system::usage::TokenUsage,
+        last: system::usage::TokenUsage,
     ) {
         if !self.durable {
             return;
         }
         if let Err(error) = Store::open().and_then(|store| {
-            store.record_cumulative_usage(
+            TurnsDb(&store).record_cumulative_usage(
                 &self.usage_execution_id,
                 &self.harness,
                 native_scope,
@@ -261,15 +242,15 @@ impl TurnCtx {
         samples: &[(
             String,
             Option<String>,
-            store::TokenUsage,
-            Option<store::Cost>,
+            system::usage::TokenUsage,
+            Option<system::usage::Cost>,
         )],
     ) {
         if !self.durable {
             return;
         }
         if let Err(error) = Store::open().and_then(|store| {
-            store.replace_native_usage_aggregate(
+            TurnsDb(&store).replace_native_usage_aggregate(
                 &self.usage_execution_id,
                 prefix,
                 &self.harness,
@@ -294,18 +275,18 @@ impl TurnCtx {
         sample_id: &str,
         model: Option<&str>,
         provider: Option<&str>,
-        usage: store::TokenUsage,
-        cost: Option<store::Cost>,
+        usage: system::usage::TokenUsage,
+        cost: Option<system::usage::Cost>,
     ) {
         if !self.durable {
             return;
         }
         let cost = match &cost {
-            Some(cost) => store::SampleCost::Reported(cost),
-            None => store::SampleCost::Unreported { one_request: false },
+            Some(cost) => crate::db::SampleCost::Reported(cost),
+            None => crate::db::SampleCost::Unreported { one_request: false },
         };
         if let Err(error) = Store::open().and_then(|store| {
-            store.record_usage_sample(
+            TurnsDb(&store).record_usage_sample(
                 &self.usage_execution_id,
                 sample_id,
                 &self.harness,
@@ -317,14 +298,6 @@ impl TurnCtx {
         }) {
             eprintln!("orx up: could not persist native token usage: {error}");
         }
-    }
-
-    pub fn http(&self) -> &reqwest::Client {
-        &self.host.http
-    }
-
-    pub fn delivery_state(&self) -> DeliveryState {
-        self.delivery_state
     }
 
     pub fn mark_delivery(&mut self, delivery: DeliveryState) {
@@ -348,7 +321,7 @@ impl TurnCtx {
             return Ok(());
         }
         let saved = Store::open().and_then(|store| {
-            store.update_chat_turn_progress(
+            TurnsDb(&store).update_chat_turn_progress(
                 &self.turn_id,
                 "running",
                 delivery.as_str(),
@@ -364,10 +337,13 @@ impl TurnCtx {
                 );
             }
             self.retry_delivery_at =
-                Some(Instant::now() + system::config::paced(Duration::from_secs(1)));
+                Some(Instant::now() + system::clock::paced(Duration::from_secs(1)));
             return Ok(());
         }
-        saved
+        if saved? {
+            self.host.observer().turn_accepted(&self.turn_id);
+        }
+        Ok(())
     }
 
     pub fn mark_terminal_failure(&mut self, kind: impl Into<String>, message: impl Into<String>) {
@@ -382,14 +358,16 @@ impl TurnCtx {
         self.mark_terminal_failure(kind, error.to_string());
     }
 
-    pub fn exhausted_retry_properties(&self, owner: &str, kind: &str) -> Option<Value> {
-        self.retry_exhausted.then(|| {
-            json!({
-                "harness": self.harness,
-                "owner": owner,
-                "reason": self.setup_failure_reason.unwrap_or(kind),
-                "attempt": self.attempt_count,
-            })
+    pub fn exhausted_retry<'a>(
+        &'a self,
+        owner: &'a str,
+        kind: &'a str,
+    ) -> Option<account::telemetry::Retry<'a>> {
+        self.retry_exhausted.then(|| account::telemetry::Retry {
+            harness: &self.harness,
+            owner,
+            reason: self.setup_failure_reason.unwrap_or(kind),
+            attempt: self.attempt_count,
         })
     }
 
@@ -405,7 +383,7 @@ impl TurnCtx {
             return None;
         }
         self.orx_retry_count = retry_number;
-        Some((retry_number, system::config::paced(delay)))
+        Some((retry_number, system::clock::paced(delay)))
     }
 
     pub fn orx_retry_remaining(&self) -> Option<Duration> {
@@ -423,19 +401,18 @@ impl TurnCtx {
     ) {
         if self.durable && !self.retry_started_emitted {
             self.retry_started_emitted = true;
-            account::telemetry::capture(
-                "chat_retry_started",
-                json!({
-                    "harness": self.harness,
-                    "owner": owner,
-                    "reason": if owner == "native" {
+            account::telemetry::capture(account::telemetry::Event::ChatRetryStarted(
+                account::telemetry::Retry {
+                    harness: &self.harness,
+                    owner,
+                    reason: if owner == "native" {
                         "provider_transient"
                     } else {
                         "local_control_plane"
                     },
-                    "attempt": attempt,
-                }),
-            );
+                    attempt,
+                },
+            ));
         }
         self.attempt_count = self.attempt_count.max(attempt);
         self.retry_owner = Some(owner.to_string());
@@ -455,7 +432,7 @@ impl TurnCtx {
             return;
         }
         let _ = Store::open().and_then(|store| {
-            store.update_chat_turn_progress(
+            TurnsDb(&store).update_chat_turn_progress(
                 &self.turn_id,
                 "retrying",
                 self.delivery_state.as_str(),
@@ -476,16 +453,18 @@ impl TurnCtx {
             return;
         }
         if let Ok(store) = Store::open() {
-            let _ = store.update_chat_turn_progress(
+            if let Ok(true) = TurnsDb(&store).update_chat_turn_progress(
                 &self.turn_id,
                 "running",
                 self.delivery_state.as_str(),
                 self.attempt_count.max(1),
                 None,
-            );
+            ) {
+                self.host.observer().turn_accepted(&self.turn_id);
+            }
             if self.assistant.parts.is_empty() {
                 if let Ok(parts_json) = serde_json::to_value(&self.assistant.parts) {
-                    let _ = store.upsert_chat_message(&StoredChatMessage {
+                    let _ = TurnsDb(&store).upsert_chat_message(&StoredChatMessage {
                         id: self.assistant.id.clone(),
                         session_id: self.session_id.clone(),
                         role: self.assistant.role.clone(),
@@ -499,7 +478,7 @@ impl TurnCtx {
                         native_harness: None,
                     });
                     self.host
-                        .emit(message_event(&self.assistant, &self.session_id));
+                        .emit(TurnEvent::message(&self.assistant, &self.session_id));
                 }
             } else {
                 let _ = self.flush();
@@ -625,7 +604,7 @@ impl TurnCtx {
     }
 
     pub fn persist_native_session_id(&mut self, native_id: &str) -> Result<()> {
-        Store::open()?.set_chat_session_native_id(&self.session_id, Some(native_id))?;
+        TurnsDb(&Store::open()?).set_chat_session_native_id(&self.session_id, Some(native_id))?;
         self.native_session_id = Some(native_id.to_string());
         self.native_fork_at = None;
         Ok(())
@@ -638,29 +617,7 @@ impl TurnCtx {
         self.native_session_id = Some(native_id.to_string());
         self.native_fork_at = None;
         if let Ok(store) = Store::open() {
-            let _ = store.set_chat_session_native_id(&self.session_id, Some(native_id));
-        }
-    }
-
-    pub fn set_title(&self, title: &str) {
-        let title = title.trim();
-        if title.is_empty() {
-            return;
-        }
-        if let Ok(store) = Store::open() {
-            match store.set_chat_session_title_if_placeholder(&self.session_id, title) {
-                Ok(true) => {}
-                _ => return,
-            }
-            if let Ok(Some(session)) = store.get_chat_session(&self.session_id) {
-                self.host.emit(TurnEvent::ChatSession {
-                    session: Box::new(self.host.observer().session_json(
-                        Store::open().ok().as_ref(),
-                        &session,
-                        true,
-                    )),
-                });
-            }
+            let _ = TurnsDb(&store).set_chat_session_native_id(&self.session_id, Some(native_id));
         }
     }
 
@@ -700,7 +657,7 @@ impl TurnCtx {
         }
         if self.durable {
             let _ = Store::open().and_then(|store| {
-                store.set_chat_session_context_usage(
+                TurnsDb(&store).set_chat_session_context_usage(
                     &self.session_id,
                     &serde_json::to_value(&usage)?,
                 )
@@ -749,11 +706,6 @@ impl TurnCtx {
         }
     }
 
-    pub fn upsert_part_preserving_children(&mut self, part: WirePart) {
-        self.clear_retry_status();
-        self.upsert_part_raw(part);
-    }
-
     pub fn mark_final_text_tail(&mut self) {
         let ids: HashSet<_> = self
             .assistant
@@ -786,32 +738,6 @@ impl TurnCtx {
         }
     }
 
-    pub fn upsert_child(&mut self, parent_id: &str, part: WirePart) {
-        self.clear_retry_status();
-        if let Some(parent) = find_part_mut(&mut self.assistant.parts, parent_id) {
-            upsert_preserving_children(&mut parent.children, part);
-        }
-    }
-
-    pub fn append_child_text(
-        &mut self,
-        parent_id: &str,
-        child_id: &str,
-        delta: &str,
-        make: impl FnOnce() -> WirePart,
-    ) {
-        self.clear_retry_status();
-        let Some(parent) = find_part_mut(&mut self.assistant.parts, parent_id) else {
-            return;
-        };
-        if !parent.children.iter().any(|p| p.id == child_id) {
-            parent.children.push(make());
-        }
-        if let Some(child) = parent.children.iter_mut().find(|p| p.id == child_id) {
-            child.text.get_or_insert_with(String::new).push_str(delta);
-        }
-    }
-
     pub fn push_error(&mut self, message: String) {
         let id = format!("err-{}", self.assistant.parts.len());
         self.assistant
@@ -835,33 +761,15 @@ impl TurnCtx {
         FLUSH_INTERVAL + Duration::from_millis(extra as u64)
     }
 
-    pub fn maybe_flush(&mut self) {
-        let tool_states = tool_state_signature(&self.assistant.parts);
-        let unattempted_state = tool_states != self.last_flushed_tool_states
-            && tool_states != self.last_attempted_tool_states;
-        if unattempted_state || self.last_flush.elapsed() >= self.flush_interval() {
-            self.last_attempted_tool_states = tool_states;
-            let _ = self.flush();
-        } else {
-            self.deferred_flush = true;
-        }
-    }
-
-    pub fn flush_due(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
+    pub fn flush_due(&self) -> Option<Instant> {
         let interval = self.flush_interval();
         let reply = self.deferred_flush.then(|| self.last_flush + interval);
-        let due = reply.into_iter().chain(self.retry_delivery_at).min();
-        async move {
-            match due {
-                Some(due) => tokio::time::sleep_until(due.into()).await,
-                None => std::future::pending().await,
-            }
-        }
+        reply.into_iter().chain(self.retry_delivery_at).min()
     }
 
     pub fn maybe_flush_at(
         &mut self,
-        keeper: &remote::keep::KeptHandle,
+        keeper: &keep::KeptHandle,
         offset: u64,
         state: &impl Serialize,
     ) {
@@ -880,7 +788,7 @@ impl TurnCtx {
 
     pub fn flush_at(
         &mut self,
-        keeper: &remote::keep::KeptHandle,
+        keeper: &keep::KeptHandle,
         offset: u64,
         state: &impl Serialize,
     ) -> Result<()> {
@@ -888,7 +796,7 @@ impl TurnCtx {
             "ctx": self.ctx_checkpoint(),
             "harness": state,
         });
-        self.flush_with(store::TurnCheckpointWrite::Set {
+        self.flush_with(crate::db::TurnCheckpointWrite::Set {
             turn_id: &self.turn_id.clone(),
             keep_id: keeper.id(),
             offset,
@@ -922,7 +830,10 @@ impl TurnCtx {
         }
     }
 
-    pub fn restore_checkpoint(&mut self, checkpoint: &store::StoredTurnCheckpoint) -> Result<()> {
+    pub fn restore_checkpoint(
+        &mut self,
+        checkpoint: &crate::db::StoredTurnCheckpoint,
+    ) -> Result<()> {
         let mut state = checkpoint.state_json.clone();
         let ctx: CtxCheckpoint = serde_json::from_value(state["ctx"].take()).map_err(|error| {
             anyhow!(
@@ -965,16 +876,16 @@ impl TurnCtx {
         let turn_id = self.turn_id.clone();
         let stale = self.checkpointed && self.deferred_flush;
         let checkpoint = if stale {
-            store::TurnCheckpointWrite::Clear { turn_id: &turn_id }
+            crate::db::TurnCheckpointWrite::Clear { turn_id: &turn_id }
         } else {
-            store::TurnCheckpointWrite::Keep
+            crate::db::TurnCheckpointWrite::Keep
         };
         self.flush_with(checkpoint)?;
         self.checkpointed &= !stale;
         Ok(())
     }
 
-    pub fn flush_with(&mut self, checkpoint: store::TurnCheckpointWrite<'_>) -> Result<()> {
+    pub fn flush_with(&mut self, checkpoint: crate::db::TurnCheckpointWrite<'_>) -> Result<()> {
         self.save(checkpoint)?;
         let host = self.host.clone();
         let session_id = self.session_id.clone();
@@ -983,7 +894,7 @@ impl TurnCtx {
         Ok(())
     }
 
-    pub fn save(&mut self, checkpoint: store::TurnCheckpointWrite<'_>) -> Result<()> {
+    pub fn save(&mut self, checkpoint: crate::db::TurnCheckpointWrite<'_>) -> Result<()> {
         self.last_flush = Instant::now();
         self.deferred_flush = false;
         if self
@@ -993,7 +904,7 @@ impl TurnCtx {
             self.mark_delivery(self.delivery_state);
         }
         if self.assistant.parts.is_empty() {
-            return Store::open()?.write_chat_turn_checkpoint(checkpoint);
+            return TurnsDb(&Store::open()?).write_chat_turn_checkpoint(checkpoint);
         }
         self.apply_target_events();
         cap_tool_parts(&mut self.assistant.parts);
@@ -1012,7 +923,7 @@ impl TurnCtx {
             let host = self.host.clone();
             let _guard = has_prompt.then(|| host.msg_write.lock().unwrap());
             let stored = if has_prompt || self.last_saved.is_none() {
-                store.get_chat_message(&self.assistant.id)?
+                TurnsDb(&store).get_chat_message(&self.assistant.id)?
             } else {
                 None
             };
@@ -1040,10 +951,10 @@ impl TurnCtx {
                 self.last_saved.as_ref() == Some(&snapshot)
             };
             if unchanged {
-                store.write_chat_turn_checkpoint(checkpoint)?;
+                TurnsDb(&store).write_chat_turn_checkpoint(checkpoint)?;
             } else {
                 let mut wire_assistant = self.assistant.clone();
-                wire_assistant.parent_id = store.upsert_chat_message_with_checkpoint(
+                wire_assistant.parent_id = TurnsDb(&store).upsert_chat_message_with_checkpoint(
                     &StoredChatMessage {
                         id: wire_assistant.id.clone(),
                         session_id: self.session_id.clone(),
@@ -1060,7 +971,7 @@ impl TurnCtx {
                     checkpoint,
                 )?;
                 self.host
-                    .emit(message_event(&wire_assistant, &self.session_id));
+                    .emit(TurnEvent::message(&wire_assistant, &self.session_id));
             }
             self.last_saved = Some(snapshot);
         }
@@ -1072,13 +983,9 @@ impl TurnCtx {
         });
         if asking != self.asking {
             if let Some(session) = store.get_chat_session(&self.session_id)? {
-                self.host.emit(TurnEvent::ChatSession {
-                    session: Box::new(self.host.observer().session_json(
-                        Store::open().ok().as_ref(),
-                        &session,
-                        true,
-                    )),
-                });
+                self.host
+                    .observer()
+                    .session_view(Store::open().ok().as_ref(), &session)(true);
             }
             self.asking = asking;
         }

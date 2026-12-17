@@ -1,17 +1,19 @@
+use crate::db::ChatsDb;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::ChatHost;
-use agents::api::{WireMessage, WirePart};
-use store::{Store, StoredChatMessage};
+use crate::Chats;
+use agents::transcript::{WireMessage, WirePart};
+use store::Store;
 use system::error::{anyhow, Result};
 use system::now_ms;
 use system::process::kill_shell_group;
-use turns::targets::cap_tool_text;
-use turns::{message_event, stored_to_wire};
+use turns::db::StoredChatMessage;
+use turns::transcript::cap_tool_text;
+use turns::{transcript::stored_to_wire, TurnEvent};
 
 pub const USER_SHELL_TOOL: &str = "bash";
 
@@ -78,7 +80,7 @@ pub fn pending_shell_exchanges(store: &Store, leaf: Option<&str>) -> Result<Vec<
     let mut cursor = leaf.map(str::to_string);
     let mut at_leaf = true;
     while let Some(id) = cursor {
-        let Some(stored) = store.get_chat_message(&id)? else {
+        let Some(stored) = turns::Turns::message(store, &id)? else {
             break;
         };
         let message = stored_to_wire(&stored);
@@ -165,14 +167,14 @@ pub const BASH_HINT: &str = " — install Git for Windows to run shell commands.
 #[cfg(not(windows))]
 pub const BASH_HINT: &str = "";
 
-impl ChatHost {
-    pub async fn run_shell_command(
+impl Chats {
+    pub(crate) async fn run_shell_command(
         &self,
         session_id: &str,
         command: String,
         cwd: PathBuf,
     ) -> Result<WireMessage> {
-        let mut spawn = system::process::tokio_command(system::bash::program());
+        let mut spawn = system::process::tokio_command(system::process::bash_program());
         spawn
             .arg("-c")
             .arg(&command)
@@ -185,7 +187,7 @@ impl ChatHost {
         spawn.process_group(0);
         agents::prepare_env(&mut spawn);
         let mut saved_env: std::collections::BTreeMap<String, String> =
-            system::synced_env::list_synced_env().into_iter().collect();
+            system::shell_env::list_synced_env().into_iter().collect();
         let store = Store::open()?;
         if let Some(session) = store.get_chat_session(session_id)? {
             for var in store.project_env(&session.project_id)? {
@@ -197,7 +199,7 @@ impl ChatHost {
                 spawn.env(key, value);
             }
         }
-        if let Some(path) = system::bash::path_with_toolchain(
+        if let Some(path) = system::process::path_with_toolchain(
             system::shell_env::child_path().or_else(system::shell_env::search_path),
         ) {
             spawn.env("PATH", path);
@@ -267,18 +269,11 @@ impl ChatHost {
         }
         let store = Store::open()?;
         let session = store.get_chat_session(session_id)?;
-        let (Some(session), false) = (
-            session,
-            self.turns
-                .deleting_sessions
-                .lock()
-                .unwrap()
-                .contains(session_id),
-        ) else {
+        let (Some(session), false) = (session, self.turns.state().deleting(session_id)) else {
             return Err(anyhow!("chat session is gone"));
         };
         if session.archived {
-            store.set_chat_session_archived(session_id, false)?;
+            ChatsDb(&store).set_chat_session_archived(session_id, false)?;
         }
         let mut message = WireMessage {
             id: format!("msg_{}", uuid::Uuid::new_v4()),
@@ -288,21 +283,24 @@ impl ChatHost {
             completed_at: None,
             parent_id: None,
         };
-        message.parent_id = store.upsert_chat_message_on_branch(&StoredChatMessage {
-            id: message.id.clone(),
-            session_id: session_id.to_string(),
-            role: "user".into(),
-            parts_json: serde_json::to_value(&message.parts)?,
-            created_at: message.created_at,
-            completed_at: message.completed_at,
-            parent_id: None,
-            base_native_session_id: None,
-            result_native_session_id: None,
-            result_native_message_id: None,
-            native_harness: None,
-        })?;
-        store.touch_chat_session(session_id)?;
-        self.emit(message_event(&message, session_id));
+        message.parent_id = turns::Turns::upsert_message_on_branch(
+            &store,
+            &StoredChatMessage {
+                id: message.id.clone(),
+                session_id: session_id.to_string(),
+                role: "user".into(),
+                parts_json: serde_json::to_value(&message.parts)?,
+                created_at: message.created_at,
+                completed_at: message.completed_at,
+                parent_id: None,
+                base_native_session_id: None,
+                result_native_session_id: None,
+                result_native_message_id: None,
+                native_harness: None,
+            },
+        )?;
+        ChatsDb(&store).touch_chat_session(session_id)?;
+        self.emit(TurnEvent::message(&message, session_id));
         self.emit_session(store.get_chat_session(session_id)?).await;
         Ok(message)
     }

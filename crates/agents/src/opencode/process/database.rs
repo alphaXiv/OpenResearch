@@ -417,7 +417,7 @@ pub(in crate::opencode) fn compact(path: &Path) -> Result<()> {
     if lock.try_lock().is_err() {
         return Ok(());
     }
-    let _lock = system::file_lock::FileLock::new(lock);
+    let _lock = system::lock::FileLock::new(lock);
     if ensure_no_external_users(&path).is_err() {
         return Ok(());
     }
@@ -499,7 +499,7 @@ fn read_journal(path: &Path) -> Result<Option<MigrationJournal>> {
 }
 
 fn write_journal(path: &Path, journal: &MigrationJournal) -> Result<()> {
-    system::atomic_write_with_mode(
+    system::paths::atomic_write_with_mode(
         &sidecar(path, ".orx-migration.json"),
         &serde_json::to_vec(journal)?,
         Some(0o600),
@@ -519,7 +519,7 @@ fn sync_parent(path: &Path) -> Result<()> {
 
 pub struct DatabaseLease {
     path: PathBuf,
-    lock: system::file_lock::FileLock,
+    lock: system::lock::FileLock,
     state: DatabaseState,
     migration: bool,
 }
@@ -594,7 +594,7 @@ impl DatabaseLease {
                 path.display()
             ),
         })?;
-        let lock = system::file_lock::FileLock::new(lock);
+        let lock = system::lock::FileLock::new(lock);
         let current = inspect(&path)?;
         let journal = read_journal(&path)?;
         if current != state

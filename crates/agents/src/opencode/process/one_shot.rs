@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 use super::runtime::{prepare_database, resolve_binary, start_server, ResolvedBinary};
 use super::server::verify_generation_models;
-use crate::api::{OneShot, OneShotReply};
+use crate::contract::{OneShot, OneShotReply};
 use crate::native_store::NativeStore;
 use system::error::{anyhow, Result};
 
@@ -74,10 +74,10 @@ async fn generate(
                     && cold < 5
                 {
                     cold += 1;
-                    tokio::time::sleep(system::config::paced(Duration::from_millis(500))).await;
+                    tokio::time::sleep(system::clock::paced(Duration::from_millis(500))).await;
                     continue;
                 }
-                return Err(anyhow!("{status}: {}", crate::kit::one_line(&body, 300)));
+                return Err(anyhow!("{status}: {}", crate::shared::one_line(&body, 300)));
             };
             let response: Value = response.json().await?;
             response

@@ -3,8 +3,8 @@ use serde::Serialize;
 use super::client::{select_has_value, Client};
 use super::launch::spawn_here;
 use super::session::{advertised_models, current_model, Event};
+use crate::accounts::installs::Copies;
 use crate::acp::spec::Definition;
-use crate::kit::copies::Copies;
 use system::error::{bail, Result};
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -156,10 +156,10 @@ pub async fn stop_one_shots() {
 
 pub async fn one_shot(
     definition: &Definition,
-    request: crate::api::OneShot<'_>,
+    request: crate::contract::OneShot<'_>,
     tools: bool,
     copies: Copies,
-) -> Result<crate::api::OneShotReply> {
+) -> Result<crate::contract::OneShotReply> {
     if !tools {
         bail!("{} cannot run a request without tools", definition.name);
     }
@@ -170,12 +170,12 @@ pub async fn one_shot(
             definition.name
         ))
     })?;
-    Ok(crate::api::OneShotReply { text, usage: None })
+    Ok(crate::contract::OneShotReply { text, usage: None })
 }
 
 fn spawn_one_shot(
     definition: &Definition,
-    request: crate::api::OneShot<'_>,
+    request: crate::contract::OneShot<'_>,
     copies: Copies,
 ) -> (
     tokio::sync::oneshot::Receiver<Result<String>>,
@@ -285,11 +285,11 @@ async fn prompt_once(
             .as_array()
             .is_some_and(|options| options.iter().any(|option| option["category"] == "model"));
     let model = model
-        .filter(|model| crate::kit::selection::concrete_model(model))
+        .filter(|model| crate::models::selection::concrete_model(model))
         .map(str::to_owned)
         .or_else(|| {
-            crate::kit::selection::resolve_models(
-                &crate::api::AgentCaps::default(),
+            crate::models::selection::resolve_models(
+                &crate::contract::AgentCaps::default(),
                 &mut advertised_models(&session),
                 current_model(&session),
             )

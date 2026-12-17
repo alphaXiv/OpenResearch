@@ -2,7 +2,9 @@ use std::time::Duration;
 
 use super::bus::RunEvent;
 use super::{handle_of, phase_of, Backend, ByteRange, Engine, LogFile, LogPage, WatchedRun};
-use store::{NotifyCursor, StopBy, Store, StoredRun, NOTIFY};
+use crate::db::RunsDb;
+use crate::db::{StopBy, NOTIFY};
+use store::{NotifyCursor, Store, StoredRun};
 use system::error::{anyhow, Result};
 use system::now_ms;
 
@@ -18,7 +20,7 @@ const TERMINAL_LOG_LINES: usize = 40;
 impl Engine {
     fn notify_window_open(&self, run_id: &str) -> Result<bool> {
         let interval = i64::try_from(NOTIFY_INTERVAL.as_millis())?;
-        let last = self.store().last_notice_at(run_id, NOTIFY)?;
+        let last = RunsDb(&self.store()).last_notice_at(run_id, NOTIFY)?;
         Ok(last.is_none_or(|last| self.clock.wall_ms() - last >= interval))
     }
 
@@ -163,10 +165,11 @@ impl Engine {
             let dedupe = format!("{NOTIFY}:{generation}:{end}");
             let store = self.store();
             let tx = store.begin_immediate()?;
-            store.set_notify_cursor(run_id, &cursor)?;
-            for chat in store.run_followers(run_id)? {
+            RunsDb(&store).set_notify_cursor(run_id, &cursor)?;
+            for chat in RunsDb(&store).run_followers(run_id)? {
                 if !bytes.is_empty()
-                    && store.insert_run_notice(run_id, &chat, NOTIFY, &dedupe, &body, now)?
+                    && RunsDb(&store)
+                        .insert_run_notice(run_id, &chat, NOTIFY, &dedupe, &body, now)?
                 {
                     chats.push(chat);
                 }
@@ -226,7 +229,7 @@ pub(crate) fn terminal_evidence(store: &Store, run: &StoredRun) -> Result<Termin
         ));
     }
     let mut signals = String::new();
-    match crate::monitor::offline(store, run, now_ms()) {
+    match crate::monitor::offline(store, run, now_ms(), None) {
         Ok(monitor) => {
             let view = &monitor["view"];
             let names: std::collections::BTreeSet<_> = view["headline"]
@@ -306,7 +309,7 @@ pub(crate) fn render_terminal_notice(
         .exit_code
         .map(|code| code.to_string())
         .unwrap_or_else(|| "unavailable".into());
-    let view = crate::run::Run::new(store, run)?;
+    let view = crate::run::Run::new(store, run, None)?;
     let duration = match (view.never_started(), run.ended_at) {
         (true, _) => "none, the run never started".into(),
         (false, Some(_)) => {
@@ -339,7 +342,7 @@ pub(crate) fn render_terminal_notice(
     .map_or_else(String::new, |reason| format!("Reason: {reason}\n"));
     let mut facts = String::new();
     if run.status == "cancelled" {
-        let actor = match store.run_stop(&run.id) {
+        let actor = match RunsDb(store).run_stop(&run.id) {
             Ok(Some(stop)) => match stop.by {
                 StopBy::User => "the user".into(),
                 StopBy::Agent => "the agent".into(),

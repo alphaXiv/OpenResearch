@@ -2,12 +2,12 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::api::native_chats::{NativeChat, NativeChats, NativeMessage, NativeSource};
-use crate::kit::native_chats::{
+use crate::contract::native_chats::{NativeChat, NativeChats, NativeMessage, NativeSource};
+use crate::native_store::NativeStore;
+use crate::shared::native_chats::{
     content_text, is_temporary, iso_ms, modified_ms, pick_lines, probe_tail, read_window,
     without_injected_blocks,
 };
-use crate::native_store::NativeStore;
 use system::error::Result;
 
 const PROMPT_TITLE_CHARS: usize = 80;
@@ -33,7 +33,7 @@ impl NativeChats for Chats {
         profile: Option<&str>,
         _native_id: &str,
     ) -> Result<Option<String>> {
-        Ok(crate::kit::selection::catalog_default(
+        Ok(crate::models::selection::catalog_default(
             catalog,
             "claude-code",
             profile,

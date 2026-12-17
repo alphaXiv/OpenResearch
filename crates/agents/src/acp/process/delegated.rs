@@ -10,7 +10,7 @@ use agent_client_protocol::schema::v1::{
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
-use crate::api::SessionEvents;
+use crate::contract::SessionHost;
 use system::error::{anyhow, bail, Result};
 
 const MAX_OUTPUT: usize = 1024 * 1024;
@@ -52,7 +52,7 @@ impl Output {
 
 struct Terminal {
     output: Arc<Mutex<Output>>,
-    keeper: remote::keep::KeptHandle,
+    keeper: keep::KeptHandle,
     exit: watch::Receiver<Option<TerminalExitStatus>>,
 }
 
@@ -75,9 +75,7 @@ impl Terminal {
         Ok(())
     }
     async fn release(&self) -> Result<()> {
-        let retired = self
-            .keeper
-            .set_owner(&remote::keep::Owner::Unknown.to_value());
+        let retired = self.keeper.set_owner(&keep::Owner::Unknown.to_value());
         self.kill().await?;
         retired
     }
@@ -87,7 +85,7 @@ pub struct Delegated {
     cwd: PathBuf,
     terminals: Mutex<HashMap<String, Arc<Terminal>>>,
     shell_commands: AtomicBool,
-    session: Option<(String, String, Arc<dyn SessionEvents>)>,
+    session: Option<(String, String, Arc<dyn SessionHost>)>,
 }
 
 impl Delegated {
@@ -113,7 +111,7 @@ impl Delegated {
             .store(matches!(name, "affogato" | "grok"), Ordering::Relaxed);
     }
 
-    pub fn set_session(&mut self, session_id: &str, harness: &str, events: Arc<dyn SessionEvents>) {
+    pub fn set_session(&mut self, session_id: &str, harness: &str, events: Arc<dyn SessionHost>) {
         self.session = Some((session_id.to_owned(), harness.to_owned(), events));
     }
 
@@ -230,7 +228,7 @@ impl Delegated {
             system::process::tokio_command(program)
         };
         command.args(request.args).current_dir(cwd);
-        crate::kit::prepare_env(&mut command);
+        crate::shared::prepare_env(&mut command);
         for variable in request.env {
             command.env(variable.name, variable.value);
         }
@@ -247,13 +245,13 @@ impl Delegated {
             .as_ref()
             .map(|(session, harness, _)| (session.clone(), harness.clone()))
             .unwrap_or_else(|| ("one-shot".into(), "acp".into()));
-        let kept = remote::keep::spawn(remote::keep::Keep {
+        let kept = keep::spawn(keep::Keep {
             command: command.as_std(),
-            io: remote::keep::Io::Merged,
-            retain: remote::keep::Retain::Tail {
+            io: keep::Io::Merged,
+            retain: keep::Retain::Tail {
                 bytes: limit.max(1) as u64,
             },
-            owner: remote::keep::Owner::AgentCommand {
+            owner: keep::Owner::AgentCommand {
                 harness,
                 session_id,
                 command_id: id.clone(),
@@ -268,12 +266,12 @@ impl Delegated {
 
     pub async fn adopt(&self, keep_id: &str, id: String, state: Value) -> Result<()> {
         let limit: usize = serde_json::from_value(state["limit"].clone())?;
-        let kept = remote::keep::attach(keep_id).await?;
+        let kept = keep::attach(keep_id).await?;
         self.register(id, kept, limit);
         Ok(())
     }
 
-    fn register(&self, id: String, mut kept: remote::keep::Kept, limit: usize) {
+    fn register(&self, id: String, mut kept: keep::Kept, limit: usize) {
         let keeper = kept.handle();
         keeper.close_stdin();
         let output = Arc::new(Mutex::new(Output {
@@ -314,7 +312,7 @@ impl Delegated {
     }
 
     pub async fn shutdown(&self) {
-        if remote::keep::handing_off() {
+        if keep::handing_off() {
             return;
         }
         let terminals = std::mem::take(&mut *self.terminals.lock().unwrap());

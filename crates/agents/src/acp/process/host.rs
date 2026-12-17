@@ -7,9 +7,9 @@ pub use super::client::{Client, Stop};
 use super::launch::{connect, spawn, stderr_path, StderrLog};
 use super::one_shot::stop_one_shots;
 pub use super::session::Event;
+use crate::accounts::installs::Copies;
 use crate::acp::spec::Definition;
-use crate::api::{InterruptOutcome, SessionEvents};
-use crate::kit::copies::Copies;
+use crate::contract::{InterruptOutcome, SessionHost};
 use system::error::{anyhow, bail, Result};
 
 type ClientSlot = Arc<tokio::sync::Mutex<Option<Arc<Client>>>>;
@@ -32,7 +32,7 @@ impl Host {
         session_id: &str,
         definition: &Definition,
         cwd: &Path,
-        events: &Arc<dyn SessionEvents>,
+        events: &Arc<dyn SessionHost>,
         log: Option<&Path>,
         copies: Copies,
     ) -> Result<Arc<Client>> {
@@ -80,8 +80,8 @@ impl Host {
 
     pub async fn adopt(
         self: &Arc<Self>,
-        adoption: crate::api::Adoption,
-        events: Arc<dyn SessionEvents>,
+        adoption: crate::contract::Adoption,
+        events: Arc<dyn SessionHost>,
         log: Option<&Path>,
         copies: Copies,
     ) -> Result<()> {
@@ -93,13 +93,13 @@ impl Host {
         }
         let definition: Definition = serde_json::from_value(adoption.state["definition"].clone())?;
         let cwd: std::path::PathBuf = serde_json::from_value(adoption.state["cwd"].clone())?;
-        let owner = remote::keep::Owner::Agent {
+        let owner = keep::Owner::Agent {
             harness: definition.id.clone(),
             session_id: adoption.session_id.clone(),
             state: adoption.state,
         }
         .to_value();
-        let kept = remote::keep::attach(&adoption.keep_id).await?;
+        let kept = keep::attach(&adoption.keep_id).await?;
         let offset = adoption.resume_at.unwrap_or_else(|| kept.handle().start());
         let client = connect(
             &definition,
@@ -212,7 +212,7 @@ impl Host {
         {
             return;
         }
-        crate::lifecycle::spawn_reaper(self, Self::reap_idle_at);
+        crate::lifecycle::spawn_reaper(self, None, Self::reap_idle_at);
     }
 
     async fn reap_idle_at(self: Arc<Self>, now: Instant, policy: crate::lifecycle::IdlePolicy) {
@@ -229,9 +229,12 @@ impl Host {
                 }
             }
         }
-        let over_limit = policy.over_limit(&idle.iter().map(|(_, age)| *age).collect::<Vec<_>>());
-        for (index, (slot, age)) in idle.into_iter().enumerate() {
-            if age < policy.idle_timeout && !over_limit.contains(&index) {
+        let picked = crate::lifecycle::pick_idle(
+            policy,
+            &idle.iter().map(|(_, age)| *age).collect::<Vec<_>>(),
+        );
+        for (index, (slot, _)) in idle.into_iter().enumerate() {
+            if !picked.iter().any(|(picked, _)| *picked == index) {
                 continue;
             }
             if let Ok(mut saved) = slot.try_lock() {

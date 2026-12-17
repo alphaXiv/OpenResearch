@@ -4,14 +4,16 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::answer::mark_prompt_resolved;
-use crate::{message_event, Turns};
-use agents::api::{PermissionDecision, WirePrompt};
+use crate::db::TurnsDb;
+use crate::{TurnEvent, Turns};
+use agents::contract::PermissionDecision;
+use agents::transcript::WirePrompt;
 use store::Store;
 use system::error::{anyhow, Result};
 
-pub const BRIDGE_ANSWER_TIMEOUT: Duration = Duration::from_secs(55 * 60);
+const BRIDGE_ANSWER_TIMEOUT: Duration = Duration::from_secs(55 * 60);
 
-pub struct PendingPermission {
+pub(crate) struct PendingPermission {
     pub session_id: String,
     pub tx: Option<tokio::sync::oneshot::Sender<PermissionDecision>>,
     pub held: u64,
@@ -27,7 +29,7 @@ pub struct PendingPermission {
 /// so allow. File edits DENY: with a permission tool configured the CLI
 /// *delegates* plan mode's edit block to it (verified: an allow here creates
 /// files mid-plan), so this branch IS the plan-mode safety, not dead defense.
-pub fn plan_auto_policy(tool_name: &str, tool_input: &Value) -> Option<PermissionDecision> {
+fn plan_auto_policy(tool_name: &str, tool_input: &Value) -> Option<PermissionDecision> {
     if tool_name == "Bash" {
         let readonly = tool_input
             .get("command")
@@ -54,7 +56,7 @@ pub fn plan_auto_policy(tool_name: &str, tool_input: &Value) -> Option<Permissio
     }
 }
 
-pub struct PendingGuard {
+pub(crate) struct PendingGuard {
     pub host: Arc<Turns>,
     pub session_id: String,
     pub prompt_id: String,
@@ -78,7 +80,7 @@ impl Drop for PendingGuard {
                 return;
             }
         }
-        if remote::keep::handing_off() {
+        if keep::handing_off() {
             return;
         }
         if let Ok(Some(msg)) = mark_prompt_resolved(
@@ -87,27 +89,27 @@ impl Drop for PendingGuard {
             &self.prompt_id,
             None,
         ) {
-            self.host.emit(message_event(&msg, &self.session_id));
+            self.host.emit(TurnEvent::message(&msg, &self.session_id));
         }
     }
 }
 
-pub const TURN_ENDED: &str = "the turn this approval belonged to has already ended";
+const TURN_ENDED: &str = "the turn this approval belonged to has already ended";
 
-pub const RESUMING_TURN_WAIT: Duration = Duration::from_secs(30);
+const RESUMING_TURN_WAIT: Duration = Duration::from_secs(30);
 
-pub enum Posted {
+pub(crate) enum Posted {
     Held(HeldPermission),
     Refused(PermissionDecision),
 }
 
 pub struct HeldPermission {
-    pub rx: tokio::sync::oneshot::Receiver<PermissionDecision>,
-    pub _guard: PendingGuard,
+    rx: tokio::sync::oneshot::Receiver<PermissionDecision>,
+    _guard: PendingGuard,
 }
 
 impl HeldPermission {
-    pub async fn decision(self) -> PermissionDecision {
+    pub(crate) async fn decision(self) -> PermissionDecision {
         self.wait(BRIDGE_ANSWER_TIMEOUT).await.unwrap_or_else(|| {
             PermissionDecision::deny(
                 "No one answered this approval within 55 minutes; treat it as denied \
@@ -135,7 +137,7 @@ impl HeldPermission {
     }
 }
 
-pub struct GateToken {
+pub(crate) struct GateToken {
     pub value: String,
     pub plan_mode: bool,
     pub bypass: bool,
@@ -166,11 +168,11 @@ impl Turns {
         );
     }
 
-    pub fn bridge_prompted(&self, session_id: &str) -> bool {
+    pub(crate) fn bridge_prompted(&self, session_id: &str) -> bool {
         self.bridge_prompted.lock().unwrap().contains(session_id)
     }
 
-    pub fn take_bridge_prompted(&self, session_id: &str) -> bool {
+    pub(crate) fn take_bridge_prompted(&self, session_id: &str) -> bool {
         self.bridge_prompted.lock().unwrap().remove(session_id)
     }
 
@@ -270,16 +272,16 @@ impl Turns {
         )
     }
 
-    pub async fn turn_resuming(&self, session_id: &str) -> Result<bool> {
+    pub(crate) async fn turn_resuming(&self, session_id: &str) -> Result<bool> {
         let deadline = tokio::time::Instant::now() + RESUMING_TURN_WAIT;
         loop {
             if self.is_busy(session_id).await {
                 return Ok(true);
             }
             let store = Store::open()?;
-            let resumable = match store.latest_chat_turn(session_id)? {
+            let resumable = match TurnsDb(&store).latest_chat_turn(session_id)? {
                 Some(turn) if turn.state == "running" => {
-                    store.chat_turn_checkpoint(&turn.id)?.is_some()
+                    TurnsDb(&store).chat_turn_checkpoint(&turn.id)?.is_some()
                 }
                 _ => false,
             };
@@ -290,7 +292,7 @@ impl Turns {
         }
     }
 
-    pub async fn post_permission(
+    pub(crate) async fn post_permission(
         self: &Arc<Self>,
         session_id: &str,
         token: &str,
@@ -309,7 +311,9 @@ impl Turns {
         }
 
         let prompt_id = prompt_id.unwrap_or_else(|| format!("perm_{}", uuid::Uuid::new_v4()));
-        if let Some(shown) = Store::open()?.get_chat_message(&format!("msg_{prompt_id}"))? {
+        if let Some(shown) =
+            TurnsDb(&Store::open()?).get_chat_message(&format!("msg_{prompt_id}"))?
+        {
             return self.take_over_card(session_id, &prompt_id, shown);
         }
         let prompt = if tool_name == "ExitPlanMode" {
@@ -326,7 +330,8 @@ impl Turns {
                 ..Default::default()
             }
         } else if let Some(question) =
-            agents::question_prompt(tool_name, Some(&tool_input)).filter(|q| !q.options.is_empty())
+            agents::transcript::question_prompt(tool_name, Some(&tool_input))
+                .filter(|q| !q.options.is_empty())
         {
             WirePrompt {
                 native_id: Some(prompt_id.clone()),
@@ -370,7 +375,11 @@ impl Turns {
         Ok(held)
     }
 
-    pub fn hold_card(self: &Arc<Self>, session_id: &str, prompt_id: String) -> HeldPermission {
+    pub(crate) fn hold_card(
+        self: &Arc<Self>,
+        session_id: &str,
+        prompt_id: String,
+    ) -> HeldPermission {
         static NEXT_HELD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let held = NEXT_HELD.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -393,7 +402,7 @@ impl Turns {
         }
     }
 
-    pub fn take_pending_permission(
+    pub(crate) fn take_pending_permission(
         &self,
         prompt_id: &str,
     ) -> Option<tokio::sync::oneshot::Sender<PermissionDecision>> {
@@ -410,7 +419,7 @@ impl Turns {
         Ok(())
     }
 
-    pub fn has_pending_permission(&self, session_id: &str) -> bool {
+    pub(crate) fn has_pending_permission(&self, session_id: &str) -> bool {
         self.pending_permissions
             .lock()
             .unwrap()
@@ -418,7 +427,7 @@ impl Turns {
             .any(|p| p.session_id == session_id)
     }
 
-    pub fn cancel_pending_permissions(&self, session_id: &str) {
+    pub(crate) fn cancel_pending_permissions(&self, session_id: &str) {
         let drained: Vec<_> = {
             let mut map = self.pending_permissions.lock().unwrap();
             map.extract_if(|_, p| p.session_id == session_id && p.tx.is_some())
@@ -435,15 +444,69 @@ impl Turns {
     }
 }
 
-pub const SWARM_MEMBER_NO_BLOCKING_QUESTION: &str =
+pub(crate) const SWARM_MEMBER_NO_BLOCKING_QUESTION: &str =
     "Swarm members must not block on interactive questions. Call `swarm_ask` instead and continue working on another lane while waiting for an answer.";
 
-pub fn is_swarm_member_session(session_id: &str) -> Result<bool> {
+pub(crate) fn is_swarm_member_session(session_id: &str) -> Result<bool> {
     let store = Store::open()?;
-    let Some(member) = store.get_swarm_member_by_session(session_id)? else {
-        return Ok(false);
-    };
-    Ok(store
-        .get_swarm(&member.swarm_id)?
-        .is_some_and(|swarm| swarm.status == "running"))
+    TurnsDb(&store).swarm_member_is_running(session_id)
+}
+
+impl Turns {
+    pub async fn answer_prompt(
+        self: &Arc<Self>,
+        agent: &dyn agents::contract::Driver,
+        session: &store::StoredChatSession,
+        prompt: &WirePrompt,
+        answer: &agents::transcript::PromptAnswer,
+    ) -> Result<agents::ResumeAction> {
+        let resume_ctx = crate::answer::ResumeCtx {
+            host: self.clone(),
+            session_id: session.id.clone(),
+            native_session_id: session.native_session_id.clone(),
+        };
+        crate::sink::answer(agent, &resume_ctx, prompt, answer).await
+    }
+
+    pub fn settle_request<T>(
+        &self,
+        session_id: &str,
+        answer: &agents::transcript::PromptAnswer,
+        save: impl FnOnce() -> Result<T>,
+        decide: impl FnOnce(&Result<T>) -> PermissionDecision,
+    ) -> Result<Result<T>> {
+        let tx = self
+            .pending_permissions
+            .lock()
+            .unwrap()
+            .get_mut(&answer.prompt_id)
+            .and_then(|pending| pending.tx.take())
+            .ok_or_else(|| anyhow!("This request has ended. The agent can ask again."))?;
+        let result = save();
+        let decision = decide(&result);
+        match mark_prompt_resolved(
+            &self.msg_write,
+            session_id,
+            &answer.prompt_id,
+            result.is_ok().then_some(answer),
+        ) {
+            Ok(Some(msg)) => self.emit(TurnEvent::message(&msg, session_id)),
+            Ok(None) => {}
+            Err(error) => eprintln!(
+                "orx up: env request {} could not be marked resolved: {error:#}",
+                answer.prompt_id
+            ),
+        }
+        let _ = tx.send(decision);
+        Ok(result)
+    }
+
+    pub fn set_gate_mode(&self, session_id: &str, plan_mode: Option<bool>, bypass: bool) {
+        if let Some(gate) = self.gate_tokens.lock().unwrap().get_mut(session_id) {
+            if let Some(plan_mode) = plan_mode {
+                gate.plan_mode = plan_mode;
+            }
+            gate.bypass = bypass;
+        }
+    }
 }

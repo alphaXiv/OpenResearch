@@ -8,14 +8,14 @@ use tokio::sync::Mutex;
 
 use std::sync::Arc;
 
-use remote::keep::KeptHandle;
+use keep::KeptHandle;
 
 use super::runtime::{self, AgentEndpoint, ResolvedBinary};
-use crate::api::{InterruptOutcome, OrxTools, SessionEvents};
-use crate::kit::PLAYBOOK_REL;
+use crate::contract::{InterruptOutcome, OrxTools, SessionHost};
 use crate::native_store::NativeStore;
 use crate::opencode::spec::{native_skill_root, SESSION_SKILLS_DIR, SPEC};
 use crate::options::PermissionMode;
+use crate::shared::PLAYBOOK_REL;
 use system::error::{anyhow, Context, Result};
 
 const HARNESS: &str = "opencode";
@@ -31,12 +31,6 @@ pub struct ResolvedRuntime {
 
 pub fn steer_inbox_id(steer_id: &str) -> String {
     format!("msg_{}", steer_id.trim_start_matches("q_").replace('-', ""))
-}
-
-pub fn free_port() -> Result<u16> {
-    let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
-        .map_err(|e| anyhow!("Could not pick a free port: {e}"))?;
-    Ok(listener.local_addr()?.port())
 }
 
 fn opencode_config_json(
@@ -94,7 +88,14 @@ async fn write_agent_files(
 ) -> Result<(PathBuf, Option<PathBuf>)> {
     let (repo, _) = launch.events.playbook(Some(SESSION_SKILLS_DIR)).await?;
     let playbook = repo.join(PLAYBOOK_REL);
-    let config_override = if crate::hooks::hooks().is_tracked(&repo, "opencode.json") {
+    let tracked =
+        system::git::run(Some(&repo), &["ls-files", "--", "opencode.json"]).map_err(|e| {
+            anyhow!(
+                "Could not check whether {} is tracked by Git: {e:#}",
+                repo.join("opencode.json").display()
+            )
+        })?;
+    let config_override = if !tracked.trim().is_empty() {
         let path = repo
             .join(".openresearch")
             .join("agent")
@@ -118,7 +119,7 @@ async fn write_agent_files(
 
 pub struct Launch {
     pub project_id: String,
-    pub events: Arc<dyn SessionEvents>,
+    pub events: Arc<dyn SessionHost>,
     pub tools: OrxTools,
     pub permission_mode: Option<PermissionMode>,
 }
@@ -164,7 +165,7 @@ impl Resident {
     }
 
     fn owner(&self, session_id: &str) -> Result<Value> {
-        Ok(remote::keep::Owner::Agent {
+        Ok(keep::Owner::Agent {
             harness: HARNESS.into(),
             session_id: session_id.into(),
             state: serde_json::to_value(self)?,
@@ -176,7 +177,7 @@ impl Resident {
 struct AgentChild {
     keeper: KeptHandle,
     session_id: String,
-    events: Arc<dyn SessionEvents>,
+    events: Arc<dyn SessionHost>,
     resident: Resident,
     endpoint: AgentEndpoint,
     database: super::database::DatabaseLease,
@@ -209,7 +210,7 @@ async fn install_shim() -> Result<()> {
     if let Some(parent) = target.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
-    tokio::fs::write(&target, crate::kit::CLAUDE_SKILL).await?;
+    tokio::fs::write(&target, crate::shared::CLAUDE_SKILL).await?;
     Ok(())
 }
 
@@ -262,7 +263,7 @@ async fn spawn_agent(
             .env("OPENCODE_DISABLE_PROJECT_CONFIG", "1")
             .env("OPENCODE_CONFIG_PROJECT_DISABLE", "1");
     }
-    let owner = remote::keep::Owner::Agent {
+    let owner = keep::Owner::Agent {
         harness: HARNESS.into(),
         session_id: session_id.into(),
         state: Value::Null,
@@ -725,7 +726,7 @@ impl AgentHost {
     }
 
     pub fn start_reaper(self: &std::sync::Arc<Self>) {
-        crate::lifecycle::spawn_reaper(self, Self::reap_idle_at);
+        crate::lifecycle::spawn_reaper(self, None, Self::reap_idle_at);
     }
 
     async fn reap_idle_at(
@@ -758,9 +759,12 @@ impl AgentHost {
                 idle.push((id, used, age));
             }
         }
-        let over_limit = policy.over_limit(&idle.iter().map(|(.., age)| *age).collect::<Vec<_>>());
+        let picked = crate::lifecycle::pick_idle(
+            policy,
+            &idle.iter().map(|(.., age)| *age).collect::<Vec<_>>(),
+        );
         for (index, (id, used, age)) in idle.into_iter().enumerate() {
-            if age < policy.idle_timeout && !over_limit.contains(&index) {
+            if !picked.iter().any(|(picked, _)| *picked == index) {
                 continue;
             }
             let agent = {
@@ -1013,14 +1017,14 @@ impl AgentHost {
 
     pub async fn adopt(
         &self,
-        adoption: crate::api::Adoption,
-        events: Arc<dyn SessionEvents>,
+        adoption: crate::contract::Adoption,
+        events: Arc<dyn SessionHost>,
     ) -> Result<()> {
         let session_id = adoption.session_id;
         let resident: Resident = serde_json::from_value(adoption.state).map_err(|error| {
             anyhow!("The OpenCode server kept for chat {session_id} has no usable record: {error}")
         })?;
-        let mut kept = remote::keep::attach(&adoption.keep_id).await?;
+        let mut kept = keep::attach(&adoption.keep_id).await?;
         drop(kept.take_stdout());
         let keeper = kept.handle();
         let mut endpoint = resident.endpoint()?;

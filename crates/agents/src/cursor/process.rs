@@ -6,13 +6,13 @@ use tokio::process::Command;
 
 use super::spec::{bundled_launch, cursor_home, cursor_skills_dir, find_cursor, SPEC};
 
-use crate::api::{Adoption, OneShot, OneShotQuality, OneShotReply};
-use crate::kit::prepare_env;
-use crate::kit::TURN_WATCHDOG;
+use crate::contract::{Adoption, OneShot, OneShotQuality, OneShotReply};
 use crate::native_store::{
     add_session_file, child_dirs, child_paths, file_name, prepare_links, same_home,
     NativeSessionLocation, NativeStore, SessionFiles,
 };
+use crate::shared::prepare_env;
+use crate::shared::TURN_WATCHDOG;
 use system::error::{anyhow, Result};
 
 pub(super) fn cursor_command(bin: &Path) -> Command {
@@ -22,7 +22,7 @@ pub(super) fn cursor_command(bin: &Path) -> Command {
         if let Some(name) = bin.file_name() {
             cmd.env("CURSOR_INVOKED_AS", name);
         }
-        if let Some(local) = system::config::data_local_dir() {
+        if let Some(local) = system::paths::data_local_dir() {
             cmd.env("NODE_COMPILE_CACHE", local.join("cursor-compile-cache"));
         }
         return cmd;
@@ -84,8 +84,8 @@ async fn cursor_one_shot(bin: &Path, request: OneShot<'_>) -> Result<String> {
     if !out.status.success() {
         let detail = cursor_cli_error(&String::from_utf8_lossy(&out.stderr));
         return Err(match detail {
-            Some(detail) => anyhow!("{}", crate::kit::one_line(&detail, 300)),
-            None => crate::kit::one_shot_exit_error(out.status, &[&out.stdout]),
+            Some(detail) => anyhow!("{}", crate::shared::one_line(&detail, 300)),
+            None => crate::shared::one_shot_exit_error(out.status, &[&out.stdout]),
         });
     }
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();

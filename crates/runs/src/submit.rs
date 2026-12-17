@@ -1,14 +1,12 @@
-use std::path::Path;
-
 use super::reconcile::{is_tombstone, Change, ABANDONED};
 use super::{
-    handle_of, phase_of, process, Backend, Engine, Fence, Handle, LaunchError, Phase, Recovery,
-    RunIntent, StoreFence,
+    handle_of, phase_of, process, Backend, Engine, Handle, LaunchError, Phase, Recovery, RunIntent,
+    StoreFence,
 };
+use crate::db::RunsDb;
+use crate::db::SubmittingRun;
 use compute::SourceSnapshot;
-use store::{
-    Contact, EngineRunState, LaunchSpec, LocalExperiment, Store, SubmissionFence, SubmittingRun,
-};
+use store::{Contact, EngineRunState, LaunchSpec, LocalExperiment, Store, SubmissionFence};
 use system::clock::backoff;
 use system::error::{anyhow, Result};
 
@@ -36,7 +34,7 @@ fn end_attempt(
 
 impl Engine {
     pub fn insert(&self, run: SubmittingRun<'_>) -> Result<()> {
-        self.store().insert_submitting_run(run)?;
+        RunsDb(&self.store()).insert_submitting_run(run)?;
         Ok(())
     }
 
@@ -61,7 +59,7 @@ impl Engine {
             taken_at,
             submitter: None,
         };
-        if !self.store().set_submission_fence(run_id, attempt, &fence)? {
+        if !RunsDb(&self.store()).set_submission_fence(run_id, attempt, &fence)? {
             self.commit(run_id, |phase, state| {
                 if state.submission_fence.is_some() {
                     return Change::default();
@@ -71,7 +69,7 @@ impl Engine {
             return Ok(None);
         }
         let (run, state) = self.load(run_id)?;
-        let intent = RunIntent::new(run, &state)?;
+        let intent = RunIntent::new(run, &state, crate::env::RUN_ENV)?;
         let fence = StoreFence {
             store: &self.store,
             run_id,
@@ -88,7 +86,7 @@ impl Engine {
                 })?;
             }
             Err(LaunchError::Blocked { contact }) => {
-                let cleared = self.store().clear_submission_fence(run_id, attempt)?;
+                let cleared = RunsDb(&self.store()).clear_submission_fence(run_id, attempt)?;
                 self.commit(run_id, |phase, state| {
                     if cleared
                         && phase == Phase::Submitting
@@ -168,17 +166,14 @@ impl Engine {
                     return self.unknown(run_id, "The previous submitter could not be stopped.");
                 }
             }
-            let intent = RunIntent::new(run, &state)?;
+            let intent = RunIntent::new(run, &state, crate::env::RUN_ENV)?;
             let recovery_fence = StoreFence {
                 store: &self.store,
                 run_id,
                 attempt,
                 taken_at: fence.taken_at,
             };
-            match backend
-                .recover_with_cancel(&intent, &|| recovery_fence.cancelled())
-                .await
-            {
+            match backend.recover(&intent, &recovery_fence).await {
                 Recovery::Found(handle) => {
                     return self.found(backend, run_id, attempt, handle).await
                 }
@@ -186,7 +181,7 @@ impl Engine {
                     return self.commit(run_id, |_, _| Change::contact(Contact::Live))
                 }
                 Recovery::Absent => {
-                    if !self.store().advance_submission_attempt(run_id, attempt)? {
+                    if !RunsDb(&self.store()).advance_submission_attempt(run_id, attempt)? {
                         return self.commit(run_id, |phase, state| {
                             end_attempt(attempt, phase, state, None)
                         });
@@ -247,10 +242,10 @@ impl Engine {
         backend: &dyn Backend,
         run_id: &str,
         reason: &str,
-        stop: Option<&store::StopContext>,
+        stop: Option<&crate::db::StopContext>,
     ) -> Result<bool> {
         if !self.accept_stop(run_id, |store| {
-            store.accept_run_stop(run_id, Some(reason), stop)
+            RunsDb(store).accept_run_stop(run_id, Some(reason), stop)
         })? {
             return Ok(false);
         }
@@ -291,8 +286,7 @@ impl Engine {
     }
 
     pub fn abandon(&self, run_id: &str) -> Result<bool> {
-        if self
-            .store()
+        if RunsDb(&self.store())
             .accept_run_stop(run_id, Some("Abandoned."), None)?
             .is_none()
         {
@@ -466,24 +460,23 @@ pub struct ExpRunArgs {
 }
 
 fn codex_running_turn_identity(thread: &str) -> Option<store::InvocationIdentity> {
-    let (turn, model) = agents::codex::running_turn_model(thread)?;
-    let key = agents::codex::reroute_key(thread, &turn);
+    let (harness, key, model) = agents::running_turn_attribution(thread)?;
     let rerouted = store::Store::open()
         .ok()?
-        .native_invocation_identity("codex", &key)
+        .native_invocation_identity(harness, &key)
         .ok()
         .flatten()
         .map(|identity| identity.model);
     Some(store::InvocationIdentity {
-        harness: "codex".into(),
+        harness: harness.into(),
         model: rerouted.or(model)?,
         provider: None,
     })
 }
 
 impl ExpRunArgs {
-    pub fn run_spec(&self) -> compute::api::RunSpec {
-        compute::api::RunSpec {
+    pub fn run_spec(&self) -> compute::backend::RunSpec {
+        compute::backend::RunSpec {
             exp_id: self.exp_id.clone(),
             backend: self.backend.clone(),
             flavor: self.flavor.clone(),
@@ -542,12 +535,11 @@ where
     let mut spec = args.run_spec();
     compute::validate_run_args(&spec)?;
     let backend_id = spec.backend.as_deref().unwrap_or("local");
-    let backend = compute::backend(backend_id)?;
     let store = Store::open()?;
     let own = super::experiments::experiment_project_settings(&args.exp_id)?;
     spec.project.k8s_namespace = own.k8s_namespace;
     spec.project.slurm = own.slurm;
-    let preflight = backend.preflight(&spec).await?;
+    let preflight = compute::check(&spec).await?;
     if !preflight.ready {
         return Err(anyhow!(
             "{}",
@@ -557,8 +549,8 @@ where
                 .unwrap_or_else(|| "Compute backend is not ready.".to_string())
         ));
     }
-    let artifacts_lock = store.run_artifacts_lock()?;
-    let deadline = std::time::Instant::now() + store::RUN_ARTIFACTS_WAIT;
+    let artifacts_lock = RunsDb(&store).run_artifacts_lock()?;
+    let deadline = std::time::Instant::now() + crate::db::RUN_ARTIFACTS_WAIT;
     let _artifacts_guard = loop {
         match artifacts_lock.try_read() {
             Ok(guard) => break guard,
@@ -566,7 +558,7 @@ where
                 if error.kind() == std::io::ErrorKind::WouldBlock
                     && std::time::Instant::now() < deadline =>
             {
-                tokio::time::sleep(store::RUN_ARTIFACTS_POLL).await;
+                tokio::time::sleep(crate::db::RUN_ARTIFACTS_POLL).await;
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 return Err(anyhow!("Run artifacts are busy; retry the run submission."))
@@ -574,7 +566,7 @@ where
             Err(error) => return Err(error.into()),
         }
     };
-    let experiment = store
+    let experiment = RunsDb(&store)
         .get_local_experiment(&args.exp_id)?
         .ok_or_else(|| anyhow!("Local experiment {} not found.", args.exp_id))?;
     let project = store
@@ -584,11 +576,10 @@ where
     spec.project.repo_path = project.repo_path.clone();
     let command =
         crate::experiments::effective_run_command(&experiment, project.run_command.as_deref())
-            .ok_or_else(|| anyhow!("{}", system::invocation::no_run_command(&project.id)))?
+            .ok_or_else(|| anyhow!("{}", system::shell_env::no_run_command(&project.id)))?
             .to_string();
-    let source = backend.stage_source(&project, &experiment).await?.0;
     let run_id = uuid::Uuid::new_v4().to_string();
-    let launch = backend.prepare(&spec, &source, &run_id, &command).await?;
+    let (source, launch) = compute::plan(&spec, &project, &experiment, &run_id, &command).await?;
 
     let chat_session = args.chat_session_id.clone();
     let chat_harness = match &chat_session {
@@ -598,19 +589,18 @@ where
     let identity = args.invocation_identity()?;
     let report = (backend_id != "openresearch")
         .then(|| {
-            account::telemetry::pending_event_payload(
-                "experiment_finished",
+            account::telemetry::staged(account::telemetry::Event::ExperimentFinished(
                 run_attribution(
                     identity.as_ref(),
                     chat_harness,
                     args.agent_origin.as_deref(),
                 ),
-            )
+            ))
         })
         .flatten()
         .map(|(_, payload)| payload);
 
-    let dir = system::data_dir::data_dir().join("submission-locks");
+    let dir = system::paths::data_dir().join("submission-locks");
     std::fs::create_dir_all(&dir)?;
     let file = std::fs::OpenOptions::new()
         .create(true)
@@ -621,10 +611,10 @@ where
     let mut lock = fd_lock::RwLock::new(file);
     let _guard = lock.write()?;
     if !args.force {
-        if let Some(run) = store
+        if let Some(run) = RunsDb(&store)
             .list_runs_by_experiment(&experiment.id)?
             .into_iter()
-            .find(|run| !store::is_terminal_status(&run.status))
+            .find(|run| !crate::db::is_terminal_status(&run.status))
         {
             return Err(anyhow!(
                 "Run {} is already in flight for this experiment ({}). Wait for it with \
@@ -636,7 +626,7 @@ where
             ));
         }
     }
-    let settings = store.experiment_monitor_settings(&experiment.id)?;
+    let settings = RunsDb(&store).experiment_monitor_settings(&experiment.id)?;
     let has_time_limit = launch.options["timeout_seconds"]
         .as_i64()
         .is_some_and(|seconds| seconds > 0);
@@ -653,8 +643,7 @@ where
     })
     .await?;
     if project.github_enabled() {
-        if let Err(error) = projects::git::spawn_branch_publication(
-            Path::new(&project.repo_path),
+        if let Err(error) = projects::git::Repo::open(&project.repo_path).publish(
             &branch,
             &project.github_owner,
             &project.github_repo,
@@ -693,9 +682,7 @@ fn run_attribution(
             Some("invoker_not_linked"),
         ),
         // The origin can arrive over HTTP: only the known marker labels reach telemetry.
-        (None, None) => match agent_origin.filter(|origin| {
-            ["claude-code", "codex", "opencode", "cursor", "unknown"].contains(origin)
-        }) {
+        (None, None) => match agent_origin.filter(|origin| agents::known_origin(origin)) {
             Some(origin) => (
                 Some(origin.to_string()).filter(|origin| origin != "unknown"),
                 None,

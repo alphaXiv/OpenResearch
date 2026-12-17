@@ -24,8 +24,7 @@ pub fn current_project(
         return Ok(None);
     };
     let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
-    Ok(store
-        .list_local_projects()?
+    Ok(projects::list(store)?
         .into_iter()
         .filter_map(|project| {
             let root = std::path::Path::new(&project.repo_path);

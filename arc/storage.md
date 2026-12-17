@@ -10,7 +10,7 @@ orx keeps a researcher's work on their own machine. Projects, experiments, runs,
 | data | `~/.local/share/openresearch` | the store, repositories, worktrees, agent homes, run logs, artifacts, attachments, per-run state, and the keepers of agents and terminals that outlive a server ([restarts](restarts.md)) |
 | cache | `~/.cache/openresearch` | what orx can download again: managed agent copies, price lists, the model feed, the announcement; also the repositories older versions kept here, which [migrations](#migrations-follow-paths) move out |
 
-Config and data honour their XDG variable; data and cache take an environment override and a setting (`crates/system/src/config.rs`, `system::data_dir`).
+Config and data honour their XDG variable; data and cache take an environment override and a setting (`crates/system/src/config.rs`, `crates/system/src/data_dir.rs`).
 
 **The data directory is one relocatable unit.** Its location can come from the environment or from the settings file, and is resolved afresh each time, so a process opening the store after a move finds the new place. It is owner-only because the store holds scoped compute capabilities. The desktop app imports the overrides from the login shell, or it and a terminal `orx` would reach different servers ([desktop](desktop.md)).
 
@@ -40,7 +40,7 @@ A project is a Git repository anywhere on disk, the user's own or one orx cloned
 
 **A chat without a project gets a scratch project orx keeps for it,** in the data directory's `scratch/`. That location is what marks it: the store has no flag, and the name "No project" marks it unnamed. Promoting it, or moving a chat into a new project, relocates the repository or worktree while every chat involved is held like a running turn, and keeps ids, chats and artifacts, so links in earlier messages keep working; orx commits nothing on the user's behalf. **A move survives a crash:** it is recorded before it touches a file, and the next start finishes one whose files all arrived and undoes any other. Every writer of a project row names only the columns it changes. A request made during a turn is stored and carried out when it ends (`crates/projects/src/lib.rs`, `crates/chats/src/project_move.rs`).
 
-Per-project artifacts are a plain folder (`crates/projects/src/files.rs`). The filesystem is their truth: there is no registry and no upload step, and every path the API accepts must resolve inside the folder once symlinks are followed.
+Per-project artifacts are a plain folder (`crates/projects/src/artifacts.rs`). The filesystem is their truth: there is no registry and no upload step, and every path the API accepts must resolve inside the folder once symlinks are followed.
 
 ## Run logs are files
 
@@ -109,6 +109,6 @@ This list names each kind of traffic, who receives it and what it carries; it ch
 - **Model feed.** Every `orx up` asks openresearch.sh for the model feed at start and periodically. The request carries no credentials, account, install ID or research data.
 - **Announcement.** Every `orx up` asks openresearch.sh at start and hourly for the banner its team publishes to every user. The request carries no credentials, account, install ID or research data, and which banners the user dismissed stays in the store.
 - **Hosted free models.** The feed can name OpenAI-compatible endpoints whose models are free to everyone. A chat on one sends its turns there as it would to any provider; an endpoint at openresearch.sh or alphaxiv.org, or a subdomain of either, also receives the signed-in user's alphaXiv user ID, with no email or token, and no other host does.
-- **Agent releases.** `orx up` checks daily for new releases of the agents it keeps current and downloads them, with their runtimes and packages, from each vendor's release servers and the package registries they publish to (`crates/agents/src/managed/`), and installs OpenCode unasked while it is missing, for its free models. The requests carry no account or research data, and npm runs with an orx-owned prefix and configuration.
-- **Installers the user starts.** Git for Windows comes from GitHub (`crates/projects/src/portable_git.rs`).
+- **Agent releases.** `orx up` checks daily for new releases of the agents it keeps current and downloads them, with their runtimes and packages, from each vendor's release servers and the package registries they publish to (`crates/agents/src/managed.rs`), and installs OpenCode unasked while it is missing, for its free models. The requests carry no account or research data, and npm runs with an orx-owned prefix and configuration.
+- **Installers the user starts.** Git for Windows comes from GitHub (`crates/projects/src/paper/portable_git.rs`).
 - **Integrations the user turns on.** Creating a project from a GitHub URL, publishing to GitHub, syncing a paper with Overleaf, with the user's browser session cookie, Trackio metrics, custom model endpoints, the agents' own model providers, which the agent talks to directly, and an Auto-mode reviewer model named in Settings, which receives the user's message and the action it reviews.

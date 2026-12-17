@@ -27,6 +27,7 @@ schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+store = { path = "../store" }
 system = { path = "../system" }
 tokio.workspace = true
 tokio-util = { version = "0.7", features = ["io"] }
@@ -34,6 +35,7 @@ toml = "0.8"
 uuid.workspace = true
 
 [target.'cfg(unix)'.dependencies]
+host-binary = { path = "../host-binary" }
 libc.workspace = true
 orx-host = { path = "../orx-host" }
 

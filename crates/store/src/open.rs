@@ -13,8 +13,8 @@ use diesel::sqlite::Sqlite;
 use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
 
 use super::owner::require_owner;
-use system::data_dir::data_dir;
 use system::error::{anyhow, bail, Context, Result};
+use system::paths::data_dir;
 
 pub const STORE_FILE: &str = "store.db";
 pub const IMPORTING_STORE_FILE: &str = "store.db.import";
@@ -174,6 +174,24 @@ pub fn migrate(conn: &mut SqliteConnection, path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn require_imported(dir: &Path, db: &Path) -> Result<()> {
+    let exists = |path: &Path| {
+        path.try_exists()
+            .with_context(|| format!("Could not read {}", path.display()))
+    };
+    let legacy = dir.join(LEGACY_STORE_FILE);
+    if !exists(db)? && exists(&legacy)? {
+        bail!(
+            "{} has not been imported into {} yet. The import must run before the store is \
+             opened: start `{} up` to import it.",
+            legacy.display(),
+            db.display(),
+            system::shell_env::orx()
+        );
+    }
+    Ok(())
+}
+
 impl Store {
     pub fn data_dir(&self) -> &Path {
         &self.data_dir
@@ -227,7 +245,7 @@ impl Store {
         })?;
         let fresh = !migrated.contains(&dir);
         if fresh {
-            super::hooks::hooks()?.import(&dir)?;
+            require_imported(&dir, &db)?;
         }
         let mut conn = connect(&db)?;
         if fresh {

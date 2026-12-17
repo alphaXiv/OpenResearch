@@ -1,3 +1,4 @@
+use crate::contract::SessionNote;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
@@ -13,19 +14,18 @@ use super::auth::AuthProbe;
 use super::auth::{
     auth_barrier_sequence, auth_recovery_note, current_auth_state, login_eligible_state,
 };
-use crate::api::HarnessAuthState;
-use crate::api::SetupFailure;
-use crate::api::{
-    BackgroundTasks, EndReason, HeldReply, HostEvents, OrxTools, SessionEvents, SteerMessage,
-};
 use crate::claude::spec::{
     chat_settings, check_full_access, claude_permission_mode, full_access, uses_permission_bridge,
     write_mcp_config, FullAccess, CLAUDE_ENTRYPOINT, SPEC,
 };
+use crate::contract::HarnessAuthState;
+use crate::contract::SetupFailure;
+use crate::contract::{BackgroundTasks, EndReason, HeldReply, HostEvents, OrxTools, SessionHost};
 use crate::lifecycle::{IdlePolicy, REAPER_INTERVAL};
 use crate::native_store::NativeStore;
 use crate::options::PermissionMode;
-use remote::keep::{self, KeptHandle, KeptLines, KeptStdin};
+use crate::transcript::SteerMessage;
+use keep::{self, KeptHandle, KeptLines, KeptStdin};
 use system::error::{anyhow, Result};
 
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(10);
@@ -236,7 +236,7 @@ pub struct SpawnConfig {
 
 #[derive(Clone)]
 pub struct SpawnSpec {
-    pub events: Arc<dyn SessionEvents>,
+    pub events: Arc<dyn SessionHost>,
     pub session_id: String,
     pub repo: PathBuf,
     pub playbook: PathBuf,
@@ -344,7 +344,7 @@ impl AuthIdentity {
 const UNBOUND: u64 = u64::MAX;
 
 pub struct ClaudeClient {
-    events: Arc<dyn SessionEvents>,
+    events: Arc<dyn SessionHost>,
     session_id: String,
     keeper: KeptHandle,
     stdin: Mutex<Option<KeptStdin>>,
@@ -366,7 +366,7 @@ pub struct ClaudeClient {
 
 impl ClaudeClient {
     fn new(
-        events: Arc<dyn SessionEvents>,
+        events: Arc<dyn SessionHost>,
         session_id: &str,
         mut kept: keep::Kept,
         record: Record,
@@ -801,7 +801,7 @@ async fn read_loop(client: Arc<ClaudeClient>, mut lines: KeptLines) {
                 lines.push((value, offset));
                 false
             } else if turn.starts_continuation(&value, offset) {
-                client.events.continuation();
+                client.events.notify(SessionNote::Continuation);
                 false
             } else {
                 true
@@ -811,7 +811,7 @@ async fn read_loop(client: Arc<ClaudeClient>, mut lines: KeptLines) {
         };
         if background_changed {
             client.publish_record();
-            client.events.background_changed();
+            client.events.notify(SessionNote::BackgroundChanged);
         }
         if dropped {
             client.release_output(offset);
@@ -855,7 +855,7 @@ async fn end_detached(client: &ClaudeClient, interrupt: bool) {
         !std::mem::take(&mut turn.background).is_empty()
     };
     if abandoned {
-        client.events.background_changed();
+        client.events.notify(SessionNote::BackgroundChanged);
     }
     let input_closed = client
         .stdin
@@ -897,7 +897,7 @@ async fn stop_client_at(client: Arc<ClaudeClient>, reason: &str, now: Instant, i
 fn release_steers(client: &ClaudeClient) {
     let steers = std::mem::take(&mut *client.steers.lock().unwrap());
     for id in steers {
-        client.events.release_steer(&id);
+        client.events.notify(SessionNote::SteerReleased(&id));
     }
 }
 
@@ -954,7 +954,7 @@ async fn spawn_client(
     )?;
     cmd.arg("--settings").arg(settings);
     let gate = if uses_permission_bridge(spec.config.permission_mode) {
-        spec.events.up_port().map(|port| {
+        spec.events.provisions().up_port.map(|port| {
             let token = spec.events.mint_gate(
                 spec.config.permission_mode == Some(PermissionMode::Plan),
                 spec.config.permission_mode == Some(PermissionMode::Bypass),
@@ -966,7 +966,7 @@ async fn spawn_client(
     };
     config.bridge_active = false;
     let gate_config = gate.as_ref().map(|(port, token)| (*port, token.as_str()));
-    let agent_token = spec.events.agent_token();
+    let agent_token = spec.events.provisions().agent_token;
     match write_mcp_config(&spec.repo, &spec.session_id, &agent_token, gate_config) {
         Ok(path) => {
             cmd.arg("--mcp-config").arg(path);
@@ -994,7 +994,7 @@ async fn spawn_client(
     if access != FullAccess::NeedsRootConsent {
         cmd.arg("--allow-dangerously-skip-permissions");
     }
-    crate::kit::prepare_env(&mut cmd);
+    crate::shared::prepare_env(&mut cmd);
     if access == FullAccess::RootConsented {
         cmd.env("IS_SANDBOX", "1");
     }
@@ -1026,7 +1026,7 @@ async fn spawn_client(
     if let Some(model) = &invocation_model {
         cmd.env(
             "ORX_INVOCATION_CONTEXT",
-            spec.events.invocation_context(model)?,
+            spec.events.models().invocation_context(model)?,
         );
     }
     let record = Record {
@@ -1042,7 +1042,7 @@ async fn spawn_client(
     let kept = keep::spawn(keep::Keep {
         command: cmd.as_std(),
         io: keep::Io::Pipes {
-            stderr: Some(system::data_dir::data_dir().join("agent-claude.log")),
+            stderr: Some(system::paths::data_dir().join("agent-claude.log")),
         },
         retain: keep::LOSSLESS,
         owner: record.owner(&spec.session_id),
@@ -1071,7 +1071,7 @@ fn delegate_prompt_cache_ttl() -> Option<String> {
         system::shell_env::var(key)
             .map(|value| value.to_string_lossy().into_owned())
             .or_else(|| {
-                system::synced_env::list_synced_env()
+                system::shell_env::list_synced_env()
                     .into_iter()
                     .find_map(|(name, value)| (name == key).then_some(value))
             })
@@ -1202,30 +1202,14 @@ impl ClaudeHost {
     }
 
     fn start_reaper(self: &Arc<Self>) {
-        let host = Arc::downgrade(self);
-        let notify = self.reaper_notify.clone();
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(REAPER_INTERVAL);
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                tokio::select! {
-                    _ = interval.tick() => {}
-                    _ = notify.notified() => {}
-                }
-                let Some(host) = host.upgrade() else {
-                    break;
-                };
-                host.reap_expired().await;
-            }
-        });
+        crate::lifecycle::spawn_reaper(
+            self,
+            Some(self.reaper_notify.clone()),
+            Self::reap_expired_at,
+        );
     }
 
-    async fn reap_expired(&self) {
-        self.reap_expired_at(Instant::now(), IdlePolicy::current())
-            .await;
-    }
-
-    async fn reap_expired_at(&self, now: Instant, policy: IdlePolicy) {
+    async fn reap_expired_at(self: Arc<Self>, now: Instant, policy: IdlePolicy) {
         let clients = self
             .inner
             .lock()
@@ -1233,7 +1217,6 @@ impl ClaudeHost {
             .iter()
             .map(|(session_id, client)| (session_id.clone(), client.clone()))
             .collect::<Vec<_>>();
-        let mut doomed = Vec::new();
         let mut idle = Vec::new();
         for (session_id, client) in clients {
             if client.terminated.load(Ordering::Acquire) {
@@ -1251,24 +1234,24 @@ impl ClaudeHost {
                 turn.stop_reason(client.started_at, now, policy.idle_timeout)
             };
             drop(turn);
-            match reason {
-                Some(reason) => doomed.push((session_id, client, idle_since, reason)),
-                None => idle.push((session_id, client, idle_since)),
-            }
+            idle.push((session_id, client, idle_since, reason));
         }
         let idle_for = idle
             .iter()
-            .map(|(_, _, idle_since)| now.duration_since(*idle_since))
+            .map(|(_, _, idle_since, _)| now.duration_since(*idle_since))
             .collect::<Vec<_>>();
-        for index in policy.over_limit(&idle_for) {
-            let (session_id, client, idle_since) = idle[index].clone();
-            doomed.push((
-                session_id,
-                client,
-                idle_since,
-                LifecycleStopReason::IdleLimit,
-            ));
-        }
+        let doomed = crate::lifecycle::pick_idle_by(
+            policy,
+            &idle_for,
+            |index| idle[index].3,
+            LifecycleStopReason::IdleLimit,
+        )
+        .into_iter()
+        .map(|(index, reason)| {
+            let (session_id, client, idle_since, _) = idle[index].clone();
+            (session_id, client, idle_since, reason)
+        })
+        .collect::<Vec<_>>();
         for (session_id, client, idle_since, reason) in doomed {
             let session_lock = {
                 let mut locks = self.spawn_locks.lock().await;
@@ -1504,7 +1487,8 @@ impl ClaudeHost {
         let resolved = match selected {
             Some(selected) => {
                 spec.events
-                    .resolved_model(spec.config.profile.as_deref(), selected)
+                    .models()
+                    .resolved(spec.config.profile.as_deref(), selected)
                     .await
             }
             None => None,
@@ -1547,7 +1531,7 @@ impl ClaudeHost {
                     auth.provider.as_deref(),
                     auth.credential_conflict,
                 ) {
-                    crate::kit::SignedOut(note.into()).into()
+                    crate::shared::SignedOut(note.into()).into()
                 } else {
                     anyhow!("{note}")
                 };
@@ -1705,8 +1689,8 @@ impl ClaudeHost {
 
     pub async fn adopt(
         self: &Arc<Self>,
-        adoption: crate::api::Adoption,
-        events: Arc<dyn SessionEvents>,
+        adoption: crate::contract::Adoption,
+        events: Arc<dyn SessionHost>,
     ) -> Result<()> {
         let session = adoption.session_id;
         let mut record: Record = serde_json::from_value(adoption.state).map_err(|error| {
@@ -1727,11 +1711,11 @@ impl ClaudeHost {
         client.keeper.set_owner(&client.record())?;
         if let Some(token) = &client.gate {
             let mode = client.config().permission_mode;
-            events.restore_gate(
+            events.notify(SessionNote::GateRestored {
                 token,
-                mode == Some(PermissionMode::Plan),
-                mode == Some(PermissionMode::Bypass),
-            );
+                plan: mode == Some(PermissionMode::Plan),
+                bypass: mode == Some(PermissionMode::Bypass),
+            });
         }
         let session_lock = {
             let mut locks = self.spawn_locks.lock().await;

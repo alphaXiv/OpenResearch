@@ -3,13 +3,13 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use crate::api::{AgentCaps, AgentSpec, FailureCause, OrxTools};
-use crate::detect::read_json;
-use crate::kit::copies::ManagedCopy;
+use crate::accounts::installs::ManagedCopy;
+use crate::contract::{AgentCaps, AgentSpec, FailureCause, OrxTools};
 use crate::native_store::{home_dir, user_env, user_env_path, NativeStore};
 use crate::options::{
     HarnessOptions, OptionChoice, PermissionMode, PlanActivation, REASONING_DEFAULT_ID,
 };
+use crate::shared::detect::read_json;
 use system::error::{anyhow, Result};
 use system::shell_env::installs;
 
@@ -38,11 +38,15 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         native_permissions: false,
         spells_variants: false,
         context_suffix: true,
-        flagship: Some(crate::api::Family::Opus),
+        model_in_thread: false,
+        watcher_catalog: false,
+        skill_name_from_dir: false,
+        skills_ignore_config_dir: false,
+        flagship: Some(crate::contract::Family::Opus),
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,
-    skill_shim: Some(crate::kit::CLAUDE_SKILL),
+    skill_shim: Some(crate::shared::CLAUDE_SKILL),
     login: Some(("claude auth login", &["auth", "login"])),
     update: Some(("claude update", &["update"])),
     plan_provider: Some("Claude"),
@@ -106,16 +110,16 @@ pub(super) fn configured_model(home: &Path) -> Option<String> {
             read_json(home.join("settings.json"))
                 .and_then(|settings| settings["model"].as_str().map(str::to_owned))
         })
-        .filter(|model| crate::kit::selection::concrete_model(model))
+        .filter(|model| crate::models::selection::concrete_model(model))
 }
 
 pub(crate) fn claude_candidates() -> Vec<PathBuf> {
-    let own = system::config::home_dir().map(|home| home.join(".claude").join("local"));
+    let own = system::paths::home_dir().map(|home| home.join(".claude").join("local"));
     installs("claude", own)
 }
 
 pub fn find_claude() -> Option<PathBuf> {
-    crate::detect::selected_bin("claude-code", Some(&COPY), claude_candidates())
+    crate::shared::detect::selected_bin("claude-code", Some(&COPY), claude_candidates())
 }
 
 pub fn claude_permission_mode(mode: Option<PermissionMode>) -> &'static str {
@@ -138,10 +142,17 @@ pub enum FullAccess {
 pub fn full_access() -> FullAccess {
     if !runs_as_root() {
         FullAccess::Allowed
-    } else if system::settings::claude_root_full_access() {
-        FullAccess::RootConsented
     } else {
-        FullAccess::NeedsRootConsent
+        match system::settings::read() {
+            Ok(settings) if settings.claude_root_full_access == Some(true) => {
+                FullAccess::RootConsented
+            }
+            Ok(_) => FullAccess::NeedsRootConsent,
+            Err(error) => {
+                eprintln!("orx: could not read the root full access confirmation: {error:#}");
+                FullAccess::NeedsRootConsent
+            }
+        }
     }
 }
 
@@ -202,7 +213,7 @@ pub(super) fn chat_settings(plan: bool, tools: &OrxTools, profile: bool) -> Resu
         "type": "command",
         "command": format!(
             "{} plan-gate",
-            remote::ssh::sh_quote(&orx.to_string_lossy())
+            system::process::sh_quote(&orx.to_string_lossy())
         ),
     }]);
     let mut hooks = Vec::new();
@@ -273,7 +284,7 @@ pub fn write_mcp_config(
         std::fs::create_dir_all(parent)
             .map_err(|e| anyhow!("cannot create {}: {e}", parent.display()))?;
     }
-    system::atomic_write_with_mode(
+    system::paths::atomic_write_with_mode(
         &path,
         &serde_json::to_vec_pretty(&config).unwrap(),
         Some(0o600),
@@ -316,8 +327,8 @@ pub(super) fn config_home() -> PathBuf {
 
 pub fn claude_home(store: NativeStore) -> PathBuf {
     match store {
-        NativeStore::Isolated => system::data_dir::data_dir().join("agents/claude"),
-        NativeStore::Legacy => system::config::test_contained(
+        NativeStore::Isolated => system::paths::data_dir().join("agents/claude"),
+        NativeStore::Legacy => system::paths::test_contained(
             user_env_path("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home_dir().join(".claude")),
         ),
     }

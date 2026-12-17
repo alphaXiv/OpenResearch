@@ -1,4 +1,5 @@
 use super::*;
+use crate::db::AppDb;
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -81,8 +82,8 @@ impl command::Command for CompleteOnboarding {
         req: CompleteOnboardingReq,
     ) -> std::result::Result<OnboardingCompletion, ApiError> {
         let state = cx.state;
-        reject_if_moving(&state)?;
-        if agents::get(&req.harness).is_none() {
+        state.lifecycle.reject_if_moving()?;
+        if agents::agent(&req.harness).is_none() {
             return Err(bad_request(format!("unknown agent: {}", req.harness)));
         }
         let nonempty = |value: Option<String>| value.filter(|item| !item.trim().is_empty());
@@ -127,11 +128,15 @@ impl command::Command for CompleteOnboarding {
         let profile_for_event = profile.clone();
         let completion = tokio::task::spawn_blocking(move || -> Result<_> {
             if let Some(profile) = profile {
-                let _ = system::settings::set_profile(profile);
+                if let Err(error) =
+                    system::settings::update(|settings| settings.set_profile(profile))
+                {
+                    eprintln!("orx up: could not save the research profile: {error:#}");
+                }
             }
             let completion = local::demo::complete_onboarding(selection)?;
             let store = Store::open()?;
-            store.update_ui_state(&UiStateChanges {
+            AppDb(&store).update_ui_state(&UiStateChanges {
                 preferred_agent: Some(serde_json::to_value(StoredAgentSelection {
                     profile: completion.selection.profile.clone(),
                     harness: completion.selection.harness.clone(),
@@ -149,11 +154,14 @@ impl command::Command for CompleteOnboarding {
             Ok(completion)
         })
         .await
-        .map_err(|e| ApiError::from(anyhow!("demo seed task failed: {e}")))??;
+        .context("demo seed task failed")
+        .map_err(ApiError::from)??;
         if completion.newly_created {
-            account::telemetry::capture_onboarding_completed();
+            account::telemetry::capture(account::telemetry::Event::OnboardingCompleted);
             if let Some(profile) = &profile_for_event {
-                account::telemetry::capture_onboarding_research_profile(profile);
+                account::telemetry::capture(account::telemetry::Event::OnboardingResearchProfile(
+                    profile,
+                ));
             }
         }
         Ok(OnboardingCompletion {
@@ -180,9 +188,12 @@ impl command::Command for GetProfile {
         (): (),
         (): (),
     ) -> std::result::Result<system::settings::ResearchProfile, ApiError> {
-        tokio::task::spawn_blocking(system::settings::load_profile)
-            .await
-            .map_err(|e| ApiError::from(anyhow!("profile task failed: {e}")))
+        Ok(
+            tokio::task::spawn_blocking(|| system::settings::read().map(|s| s.profile()))
+                .await
+                .context("profile task failed")
+                .map_err(ApiError::from)??,
+        )
     }
 }
 
@@ -237,13 +248,15 @@ impl command::Command for SetProfile {
         (): (),
         req: SetProfileReq,
     ) -> std::result::Result<system::settings::ResearchProfile, ApiError> {
-        let profile = profile_settings_update(req, system::settings::load_profile())?;
         tokio::task::spawn_blocking(move || {
-            system::settings::set_profile(profile)
-                .map_err(|e| ApiError::from(anyhow!("could not save profile: {e}")))?;
-            Ok(system::settings::load_profile())
+            let profile = profile_settings_update(req, system::settings::read()?.profile())?;
+            system::settings::update(|settings| settings.set_profile(profile))
+                .context("could not save profile")
+                .map_err(ApiError::from)?;
+            Ok(system::settings::read()?.profile())
         })
         .await
-        .map_err(|e| ApiError::from(anyhow!("profile task failed: {e}")))?
+        .context("profile task failed")
+        .map_err(ApiError::from)?
     }
 }

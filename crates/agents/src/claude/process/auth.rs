@@ -5,11 +5,11 @@ use std::time::Duration;
 use serde_json::Value;
 use tokio::process::Command;
 
-use crate::api::HarnessAuthState;
 use crate::claude::spec::{find_claude, profile_args, CLAUDE_CREDENTIAL_VARS, MIN_CLAUDE_VERSION};
-use crate::detect::{bin_version, nonempty_str, parse_version, read_json};
-use crate::kit::prepare_env;
+use crate::contract::HarnessAuthState;
 use crate::native_store::NativeStore;
+use crate::shared::detect::{bin_version, nonempty_str, parse_version, read_json};
+use crate::shared::prepare_env;
 
 pub(in crate::claude) const AUTH_STATUS_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -102,7 +102,7 @@ pub(in crate::claude) async fn probe_auth_at(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    match crate::detect::detect_spawn_output_timed(cmd, AUTH_STATUS_TIMEOUT).await {
+    match crate::shared::detect::detect_spawn_output_timed(cmd, AUTH_STATUS_TIMEOUT).await {
         Some(Ok(out)) => parse_auth_status(out.status.code(), &out.stdout, sequence),
         _ => AuthProbe::unknown(sequence),
     }
@@ -132,7 +132,7 @@ pub(in crate::claude) fn token_method() -> Option<&'static str> {
     let home = super::super::spec::claude_home(NativeStore::Legacy);
     let settings = read_json(home.join("settings.json"));
     let set = |key: &str| {
-        crate::detect::api_key(key).is_some()
+        crate::shared::detect::api_key(key).is_some()
             || settings
                 .as_ref()
                 .and_then(|settings| settings["env"][key].as_str())
@@ -207,7 +207,7 @@ fn external_provider(method: Option<&str>, provider: Option<&str>) -> bool {
 pub(in crate::claude) fn has_api_credential() -> bool {
     CLAUDE_CREDENTIAL_VARS
         .iter()
-        .any(|key| crate::detect::api_key(key).is_some())
+        .any(|key| crate::shared::detect::api_key(key).is_some())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

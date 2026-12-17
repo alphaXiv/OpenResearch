@@ -2,6 +2,7 @@ use api::{bad_request, not_found, Agent, Command, Method, OkReply, UnlistedCode,
 use serde::{Deserialize, Serialize};
 
 use super::{Cx, EntryPath, OpenCodeError};
+pub use crate::opencode::local_models::{Connect, Probe};
 
 pub struct ListLocalModels;
 
@@ -141,7 +142,7 @@ impl Command for ConnectLocalModel {
         let (model, created) = crate::opencode::model_server::connect(req)
             .await
             .map_err(|e| bad_request(e.to_string()))?;
-        cx.app.recheck_opencode().await;
+        cx.catalog.recheck_local_models().await;
         Ok(ConnectedModel { model, created })
     }
 }
@@ -169,9 +170,7 @@ impl Command for RemoveLocalModel {
         query: RemoveLocalModelQuery,
     ) -> std::result::Result<OkReply, OpenCodeError> {
         crate::opencode::local_models::remove(&id, query.model.as_deref())?;
-        cx.app
-            .prune_opencode_provider(&id, query.model.as_deref())
-            .await;
+        cx.catalog.prune_provider(&id, query.model.as_deref()).await;
         Ok(OK)
     }
 }

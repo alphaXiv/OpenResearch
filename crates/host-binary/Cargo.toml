@@ -1,0 +1,25 @@
+[package]
+name = "host-binary"
+version.workspace = true
+edition = "2021"
+publish = false
+
+[package.metadata.dist]
+dist = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+sha2.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+system = { path = "../system" }
+uuid.workspace = true
+
+[dev-dependencies]
+uuid.workspace = true
+
+[build-dependencies]
+sha2.workspace = true

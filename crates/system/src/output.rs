@@ -93,3 +93,5 @@ fn pad_end(s: &str, width: usize) -> String {
         format!("{}{}", s, " ".repeat(width - len))
     }
 }
+
+pub use crate::data_dir::human_bytes;

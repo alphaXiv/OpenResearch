@@ -4,14 +4,16 @@ use super::Cx;
 use crate::managed;
 
 pub fn login_command(harness: &str) -> Option<(&'static str, Vec<String>)> {
-    cli_command(crate::roster::builtin(harness)?.spec().login)
+    cli_command(crate::registry::agent(harness)?.spec().login)
 }
 
 pub fn update_command(harness: &str) -> Option<(&'static str, Vec<String>)> {
-    cli_command(crate::roster::builtin(harness)?.spec().update)
+    cli_command(crate::registry::agent(harness)?.spec().update)
 }
 
-fn cli_command(command: Option<crate::api::CliCommand>) -> Option<(&'static str, Vec<String>)> {
+fn cli_command(
+    command: Option<crate::contract::CliCommand>,
+) -> Option<(&'static str, Vec<String>)> {
     let (label, arguments) = command?;
     Some((label, arguments.iter().copied().map(String::from).collect()))
 }
@@ -87,7 +89,7 @@ impl Command for SetupCommands {
             Some(slot) => slot.1 = command,
             None => result.push((id, command)),
         };
-        for harness in crate::roster::BUILTIN_HARNESSES {
+        for harness in crate::registry::BUILTIN_HARNESSES {
             let Some(host) = managed::source(harness).filter(|_| managed::supported(harness))
             else {
                 continue;

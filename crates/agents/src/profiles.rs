@@ -4,25 +4,25 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
-use crate::api::ProfileIdentity;
-use crate::api::{HarnessAuthState, HarnessInfo};
-use crate::kit::profiles::{
+use crate::accounts::profiles::{
     forget, invalid_home, label, labels, removed, save, validate_name, Profile, WRITE_LOCK,
 };
-pub use crate::kit::profiles::{present, validate_icon, Edit, Icon};
-use crate::roster::{builtin, builtin_agents, get};
+pub use crate::accounts::profiles::{present, validate_icon, Edit, Icon};
+use crate::contract::ProfileIdentity;
+use crate::contract::{HarnessAuthState, HarnessInfo};
+use crate::registry::{builtin_agents, lookup as agent};
 use system::error::{anyhow, bail, Context, Result};
 
 pub fn harness_of(id: &str) -> Option<&'static str> {
     builtin_agents()
         .into_iter()
-        .map(crate::api::Agent::spec)
+        .map(crate::contract::Driver::spec)
         .find(|spec| spec.owns_profile(id))
         .map(|spec| &*spec.id)
 }
 
 fn read() -> Result<BTreeMap<String, Profile>> {
-    crate::kit::profiles::read(|id, harness| harness_of(id) == Some(harness))
+    crate::accounts::profiles::read(|id, harness| harness_of(id) == Some(harness))
 }
 
 fn validate_logo(logo: &str) -> Result<()> {
@@ -63,7 +63,7 @@ pub fn edit(key: &str, edit: &Edit) -> Result<bool> {
             save(&profiles)?;
         }
         (true, false)
-    } else if get(key).is_some() {
+    } else if agent(key).is_some() {
         (false, false)
     } else {
         bail!("Choose an existing agent");
@@ -80,8 +80,11 @@ pub fn edit(key: &str, edit: &Edit) -> Result<bool> {
 }
 
 pub fn create(harness: &str, name: &str, icon: Option<Value>) -> Result<String> {
-    let (agent, prefix) = builtin(harness)
-        .and_then(|agent| Some((agent, agent.spec().profile_prefix?)))
+    let (agent, prefix) = agent(harness)
+        .and_then(|agent| {
+            let prefix = agent.spec().profile_prefix?;
+            Some((agent, prefix))
+        })
         .ok_or_else(|| anyhow!("Choose Claude Code or Codex for this account"))?;
     let name = validate_name(name)?;
     icon.as_ref().map(validate_icon).transpose()?;
@@ -93,9 +96,7 @@ pub fn create(harness: &str, name: &str, icon: Option<Value>) -> Result<String> 
         "{prefix}-{}",
         &uuid::Uuid::new_v4().simple().to_string()[..10]
     );
-    let root = system::data_dir::data_dir()
-        .join("agents/profiles")
-        .join(&id);
+    let root = system::paths::data_dir().join("agents/profiles").join(&id);
     if root.symlink_metadata().is_ok() {
         bail!("Agent account already exists. Try adding it again.");
     }
@@ -120,13 +121,13 @@ pub fn create(harness: &str, name: &str, icon: Option<Value>) -> Result<String> 
 }
 
 pub fn home(id: &str, harness: &str) -> Result<PathBuf> {
-    match builtin(harness).filter(|agent| agent.spec().profile_prefix.is_some()) {
+    match agent(harness).filter(|agent| agent.spec().profile_prefix.is_some()) {
         Some(agent) => {
             if !agent.spec().owns_profile(id) {
                 return Err(removed(&agent.spec().name));
             }
             read()?;
-            crate::kit::profiles::home(id, agent.spec())
+            crate::accounts::profiles::home(id, agent.spec())
         }
         None => Err(removed("OpenAI Codex")),
     }
@@ -134,14 +135,14 @@ pub fn home(id: &str, harness: &str) -> Result<PathBuf> {
 
 pub fn login_env(id: &str) -> Result<Vec<(&'static str, OsString)>> {
     harness_of(id)
-        .and_then(builtin)
+        .and_then(agent)
         .ok_or_else(|| anyhow!("Choose an existing agent account"))?
         .profile_login_env(id)
 }
 
 pub fn remove(id: &str) -> Result<()> {
     let agent = harness_of(id)
-        .and_then(builtin)
+        .and_then(agent)
         .ok_or_else(|| anyhow!("Choose an existing agent account"))?;
     let _guard = WRITE_LOCK
         .lock()
@@ -150,9 +151,7 @@ pub fn remove(id: &str) -> Result<()> {
     if !profiles.contains_key(id) {
         return Err(removed(&agent.spec().name));
     }
-    let root = system::data_dir::data_dir()
-        .join("agents/profiles")
-        .join(id);
+    let root = system::paths::data_dir().join("agents/profiles").join(id);
     if root
         .parent()
         .unwrap()
@@ -169,9 +168,7 @@ pub fn remove(id: &str) -> Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.into()),
     }
-    let one_shot = system::data_dir::data_dir()
-        .join("agents/one-shot")
-        .join(id);
+    let one_shot = system::paths::data_dir().join("agents/one-shot").join(id);
     match std::fs::remove_dir_all(&one_shot) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
             return Err(e).with_context(|| format!("Could not remove {}", one_shot.display()));
@@ -216,7 +213,7 @@ pub fn snapshot_entry(base: &HarnessInfo, profile: &StoredProfile, startup: bool
         return info;
     }
     let pending = startup || base.catalog_pending;
-    match builtin(&profile.harness) {
+    match agent(&profile.harness) {
         Some(agent) => agent.profile_snapshot(&mut info, &profile.identity.id, pending),
         None => info.await_catalog(pending),
     }
@@ -227,7 +224,7 @@ pub async fn detect_entry(base: &HarnessInfo, profile: &StoredProfile) -> Harnes
     let identity = profile.identity.clone();
     match (
         home(&profile.identity.id, &profile.harness),
-        builtin(&profile.harness),
+        agent(&profile.harness),
     ) {
         (Ok(home), Some(agent)) => agent.detect_profile(base, &home, identity).await,
         (Ok(_), None) => base.profile_base(identity),
@@ -241,7 +238,7 @@ pub async fn detect_entry(base: &HarnessInfo, profile: &StoredProfile) -> Harnes
                 info.auth_check_failed = true;
                 info.agent_note = Some(format!(
                     "Could not read agent account {}: {error:#}",
-                    system::data_dir::data_dir()
+                    system::paths::data_dir()
                         .join("agents/profiles")
                         .join(&profile.identity.id)
                         .display()

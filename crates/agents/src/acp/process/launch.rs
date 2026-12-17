@@ -1,3 +1,4 @@
+use crate::contract::SessionNote;
 use std::io::Write;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -11,9 +12,9 @@ use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
 use super::client::{closed_reason, Client, Stop};
 use super::session::{Event, Permission, SessionIo, MAX_OUTPUT_TAIL_BYTES};
+use crate::accounts::installs::Copies;
 use crate::acp::spec::{apply_key, executable_path, Definition};
-use crate::api::{NativeConfiguration, SessionEvents};
-use crate::kit::copies::Copies;
+use crate::contract::{NativeConfiguration, SessionHost};
 use system::error::{anyhow, bail, Result};
 
 pub(super) const INITIALIZATION_BOUND: std::time::Duration = std::time::Duration::from_secs(60);
@@ -36,7 +37,7 @@ pub(super) async fn spawn(
     definition: &Definition,
     cwd: &Path,
     session_id: &str,
-    events: Arc<dyn SessionEvents>,
+    events: Arc<dyn SessionHost>,
     skills: Option<u64>,
     log: Option<&Path>,
     copies: Copies,
@@ -46,12 +47,12 @@ pub(super) async fn spawn(
     apply_key(&mut command, definition)?;
     let owner = owner(definition, cwd, session_id, skills);
     let stderr = StderrLog::at(stderr_path(session_id, log), false);
-    let kept = remote::keep::spawn(remote::keep::Keep {
+    let kept = keep::spawn(keep::Keep {
         command: command.as_std(),
-        io: remote::keep::Io::Pipes {
+        io: keep::Io::Pipes {
             stderr: Some(stderr.path.clone()),
         },
-        retain: remote::keep::LOSSLESS,
+        retain: keep::LOSSLESS,
         owner: owner.clone(),
     })
     .await
@@ -77,7 +78,7 @@ pub(super) async fn spawn_here(
     copies: Copies,
 ) -> Result<Arc<Client>> {
     let (mut command, executable) = command(definition, cwd, copies)?;
-    let directory = system::data_dir::data_dir();
+    let directory = system::paths::data_dir();
     std::fs::create_dir_all(&directory)
         .map_err(|error| anyhow!("Could not create {}: {error}", directory.display()))?;
     let path = directory.join(format!(
@@ -85,7 +86,7 @@ pub(super) async fn spawn_here(
         uuid::Uuid::new_v4().simple()
     ));
     let stderr = StderrLog::at(path, true);
-    let kept = remote::keep::spawn_here(&mut command, Some(&stderr.path))
+    let kept = keep::spawn_here(&mut command, Some(&stderr.path))
         .map_err(|error| start_error(definition, &executable, error))?;
     let owner = owner(definition, cwd, session_id, None);
     connect(
@@ -125,7 +126,7 @@ pub(crate) fn conclusive_launch_failure(error: &system::error::Error) -> bool {
     launch.source_error().chain().any(|cause| {
         cause
             .downcast_ref::<std::io::Error>()
-            .is_some_and(crate::detect::is_broken_spawn_io)
+            .is_some_and(crate::shared::detect::is_broken_spawn_io)
     })
 }
 
@@ -147,7 +148,7 @@ fn start_error(
 pub(super) fn stderr_path(session_id: &str, log: Option<&Path>) -> std::path::PathBuf {
     match log {
         Some(log) => log.to_path_buf(),
-        None => system::data_dir::data_dir().join(format!("agent-acp-{session_id}.log")),
+        None => system::paths::data_dir().join(format!("agent-acp-{session_id}.log")),
     }
 }
 
@@ -195,7 +196,7 @@ impl Drop for StderrLog {
 }
 
 fn owner(definition: &Definition, cwd: &Path, session_id: &str, skills: Option<u64>) -> Value {
-    remote::keep::Owner::Agent {
+    keep::Owner::Agent {
         harness: definition.id.clone(),
         session_id: session_id.to_owned(),
         state: json!({"definition": definition, "cwd": cwd, "alphaxiv_signed_in": account::alphaxiv::signed_in(), "skills": skills, "id_base": 0}),
@@ -221,7 +222,7 @@ fn command(
         .is_some_and(|name| name == "zcode-acp-server")
         && definition.arguments.is_empty();
     let mut command = if zcode {
-        let node = crate::kit::copies::node()
+        let node = crate::accounts::installs::node()
             .or_else(|| executable_path("node", copies))
             .ok_or_else(|| anyhow!("ZCode ACP requires Node.js on PATH"))?;
         let mut command = system::process::tokio_command(node);
@@ -229,7 +230,7 @@ fn command(
             .args(["-e", include_str!("zcode-runtime.cjs")])
             .arg(&executable)
             .arg("--orx-launch");
-        crate::kit::prepare_env(&mut command);
+        crate::shared::prepare_env(&mut command);
         crate::acp::spec::environment(&mut command, &executable, copies);
         command
     } else {
@@ -245,8 +246,8 @@ pub(super) async fn connect(
     definition: &Definition,
     cwd: &Path,
     session_id: &str,
-    events: Option<Arc<dyn SessionEvents>>,
-    kept: remote::keep::Kept,
+    events: Option<Arc<dyn SessionHost>>,
+    kept: keep::Kept,
     owner: Value,
     resume_at: Option<u64>,
     stderr: StderrLog,
@@ -321,19 +322,20 @@ pub(super) async fn connect(
                                 })?;
                                 let busy = notifications.events.lock().unwrap().is_some();
                                 events
-                                    .configure_natively(NativeConfiguration::Update(update))
+                                    .native()
+                                    .configure(NativeConfiguration::Update(update))
                                     .map_err(|error| {
                                         agent_client_protocol::Error::internal_error()
                                             .data(error.to_string())
                                     })?;
-                                events.session_changed(busy);
+                                events.notify(SessionNote::SessionChanged { busy });
                             }
                             let delivered = notifications.emit(Event::Update(update.clone()));
                             if !delivered && update["sessionUpdate"] == "session_info_update" {
                                 if let (Some(title), Some(events)) =
                                     (update["title"].as_str(), &events)
                                 {
-                                    events.title(title, false);
+                                    events.notify(SessionNote::Title { title, busy: false });
                                 }
                             }
                         }
@@ -464,7 +466,7 @@ pub(super) async fn connect(
                     if !requests.emit(Event::Permission {
                         id: id.clone(),
                         request: request.params,
-                    }) && !remote::keep::handing_off()
+                    }) && !keep::handing_off()
                     {
                         if let Some(pending) = requests.permissions.lock().unwrap().remove(&id) {
                             let _ = pending
@@ -549,7 +551,7 @@ pub(super) async fn connect(
             Some(error) => format!("{} {error}.", launch.name),
             None => format!("{} was stopped.", launch.name),
         }));
-        if remote::keep::handing_off() {
+        if keep::handing_off() {
             task_wire.keeper.detach();
             task_wire.gate.close();
             task_io.events.lock().unwrap().take();
@@ -558,7 +560,7 @@ pub(super) async fn connect(
         task_io.cancel_permissions();
         task_io.events.lock().unwrap().take();
         if spare_detached && cfg!(unix) {
-            task_wire.keeper.signal(remote::keep::Signal::Kill);
+            task_wire.keeper.signal(keep::Signal::Kill);
             let _ =
                 tokio::time::timeout(std::time::Duration::from_secs(5), task_wire.keeper.wait())
                     .await;
@@ -568,7 +570,7 @@ pub(super) async fn connect(
             .stop(std::time::Duration::from_secs(5))
             .await
         {
-            Some(exit) => remote::keep::describe_exit(&exit),
+            Some(exit) => keep::describe_exit(&exit),
             None => "still running 5 seconds after it was stopped".to_owned(),
         };
         task_wire.gate.close();
@@ -643,7 +645,7 @@ pub(super) async fn connect(
         }
     });
     let initialized =
-        tokio::time::timeout(system::config::paced(INITIALIZATION_BOUND), ready_receiver).await;
+        tokio::time::timeout(system::clock::paced(INITIALIZATION_BOUND), ready_receiver).await;
     match initialized {
         Ok(Ok(Ok((connection, initialized)))) => {
             wire.owner.lock().unwrap()["state"]["initialized"] = initialized.clone();
@@ -694,5 +696,5 @@ fn harness_log(name: &str) -> Result<std::fs::File> {
 }
 
 fn harness_log_path(name: &str) -> std::path::PathBuf {
-    system::data_dir::data_dir().join(format!("agent-{name}.log"))
+    system::paths::data_dir().join(format!("agent-{name}.log"))
 }

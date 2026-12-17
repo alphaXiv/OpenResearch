@@ -9,43 +9,35 @@ pub mod usage;
 use std::sync::Arc;
 
 use api::{
-    not_found, Agent, ApiError, Command, Empty, ErrorBody, ErrorDetail, Method, ProjectIdPath,
-    StatusCode, UnlistedCode,
+    not_found, Agent, ApiError, Command, Empty, ErrorBody, ErrorDetail, Host, Method,
+    ProjectIdPath, StatusCode, UnlistedCode,
 };
-use async_trait::async_trait;
+use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use system::error::{anyhow, Result};
+use system::error::{Context, Result};
 
+use crate::catalog::Catalog;
 use crate::opencode::signin::SignIns;
-use crate::opencode::AgentHost;
 
-#[async_trait]
-pub trait App: Send + Sync {
-    async fn catalog(&self, query: &HarnessQuery) -> Value;
-    async fn refresh_harness(&self, id: &str, reset: bool);
-    fn catalog_changed(&self);
-    async fn recheck_opencode(&self);
-    async fn prune_opencode_provider(&self, provider: &str, model: Option<&str>);
-    fn reject_if_moving(&self) -> std::result::Result<(), ApiError>;
-    fn hidden_agents(&self) -> Result<Vec<String>>;
-    fn chat_agents_used(&self) -> Result<Vec<(String, Option<String>)>>;
-    async fn remove_harness_install(&self, id: String) -> std::result::Result<(), ApiError>;
-    fn model_feed(&self) -> Result<model_feed::ModelFeed>;
-    fn usage_changed(&self);
-    fn lift_usage_limit(&self, harness: &str, profile: Option<&str>);
-    fn record_antigravity_invocation(
-        &self,
-        payload: &Value,
-        execution_id: Option<&str>,
-    ) -> Result<()>;
+type RemoveInstall =
+    dyn Fn(String) -> BoxFuture<'static, std::result::Result<(), ApiError>> + Send + Sync;
+type AgentsUsed = Vec<(String, Option<String>)>;
+type LiftUsageLimit = dyn Fn(&str, Option<&str>) + Send + Sync;
+
+pub struct Wiring {
+    pub remove_install: Box<RemoveInstall>,
+    pub lift_usage_limit: Box<LiftUsageLimit>,
+    pub record_antigravity_invocation: fn(&Value, Option<&str>) -> Result<()>,
+    pub chat_agents_used: fn() -> Result<AgentsUsed>,
 }
 
 #[derive(Clone)]
 pub struct Cx {
-    pub agent: Arc<AgentHost>,
-    pub opencode_signins: Arc<SignIns>,
-    pub app: Arc<dyn App>,
+    pub catalog: Arc<Catalog>,
+    pub sign_ins: Arc<SignIns>,
+    pub host: Arc<dyn Host>,
+    pub wiring: Arc<Wiring>,
 }
 
 pub enum OpenCodeError {
@@ -130,7 +122,7 @@ impl schemars::JsonSchema for HarnessEntry {
     }
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        let label = generator.subschema_for::<crate::kit::profiles::LabelView>();
+        let label = generator.subschema_for::<crate::accounts::profiles::LabelView>();
         let strings = schemars::json_schema!({ "type": "array", "items": { "type": "string" } });
         let found = schemars::json_schema!({
             "type": "array",
@@ -155,7 +147,7 @@ impl schemars::JsonSchema for HarnessEntry {
         });
         let mut properties = serde_json::json!({
             "id": generator.subschema_for::<system::settings::HarnessId>(),
-            "profile": generator.subschema_for::<crate::kit::profiles::ProfileView>(),
+            "profile": generator.subschema_for::<crate::accounts::profiles::ProfileView>(),
             "label": label,
             "off": { "type": "boolean" },
             "hasChats": { "type": "boolean" },
@@ -168,7 +160,7 @@ impl schemars::JsonSchema for HarnessEntry {
             "managed": { "type": "boolean" },
             "version": { "type": "string" },
             "authenticated": { "type": "boolean" },
-            "authState": generator.subschema_for::<crate::api::HarnessAuthState>(),
+            "authState": generator.subschema_for::<crate::contract::HarnessAuthState>(),
             "authMethod": { "enum": ["oauth", "apiKey", "thirdParty", "local"] },
             "authProvider": { "type": "string" },
             "loginEligible": { "type": "boolean" },
@@ -195,7 +187,7 @@ impl schemars::JsonSchema for HarnessEntry {
             "fullAccessNeedsRootConsent": { "type": "boolean" },
             "models": {
                 "type": "array",
-                "items": generator.subschema_for::<crate::detect::ModelView>(),
+                "items": generator.subschema_for::<crate::shared::detect::ModelView>(),
             },
             "defaultModel": { "type": "string" },
             "options": generator.subschema_for::<crate::options::HarnessOptions>(),
@@ -244,7 +236,7 @@ impl Command for HarnessSnapshot {
         EntryPath { id }: EntryPath,
         (): (),
     ) -> std::result::Result<HarnessEntry, ApiError> {
-        let info = crate::roster::detect_harness_snapshot(&id)
+        let info = crate::registry::detect(&id, crate::registry::Depth::Snapshot)
             .await
             .ok_or_else(|| not_found("harness"))?;
         Ok(HarnessEntry(json!(info)))
@@ -265,20 +257,20 @@ impl Command for ListHarnesses {
     type Cx = Cx;
 
     async fn handle(cx: Cx, (): (), q: HarnessQuery) -> std::result::Result<HarnessList, ApiError> {
-        let mut payload = cx.app.catalog(&q).await;
-        let hidden = cx.app.hidden_agents()?;
-        let used = cx.app.chat_agents_used()?;
+        let mut payload = cx.catalog.payload(&q).await;
+        let hidden = store::Store::open()?.ui_state()?.hidden_agents;
+        let used = (cx.wiring.chat_agents_used)()?;
         for entry in payload["harnesses"].as_array_mut().into_iter().flatten() {
-            entry["off"] = json!(crate::model_routes::turned_off(entry, &hidden));
+            entry["off"] = json!(crate::models::routes::turned_off(entry, &hidden));
             let profile = entry["profile"]["id"].as_str();
             entry["hasChats"] = json!(used.iter().any(|(harness, used)| entry["id"]
                 == harness.as_str()
                 && used.as_deref() == profile));
             if entry["id"] == "opencode" && entry["profile"].is_null() {
-                entry["offProviders"] = json!(crate::model_routes::off_providers(entry, &hidden));
+                entry["offProviders"] = json!(crate::models::routes::off_providers(entry, &hidden));
             }
             let harness = entry["id"].as_str().unwrap_or_default().to_string();
-            crate::model_routes::name_models(&harness, &mut entry["models"]);
+            crate::models::routes::name_models(&harness, &mut entry["models"]);
             if harness == "claude-code" {
                 entry["fullAccessNeedsRootConsent"] = json!(
                     crate::claude::full_access() == crate::claude::FullAccess::NeedsRootConsent
@@ -302,9 +294,9 @@ impl Command for AllowClaudeRootFullAccess {
     type Cx = Cx;
 
     async fn handle(cx: Cx, (): (), (): ()) -> std::result::Result<Empty, ApiError> {
-        system::settings::set_claude_root_full_access(true)
-            .map_err(|e| anyhow!("could not save the full access confirmation: {e}"))?;
-        cx.app.catalog_changed();
+        system::settings::update(|settings| settings.claude_root_full_access = Some(true))
+            .context("could not save the full access confirmation")?;
+        cx.catalog.changed();
         Ok(Empty {})
     }
 }
@@ -330,7 +322,7 @@ impl Command for RemoveHarnessInstall {
         ProjectIdPath { id }: ProjectIdPath,
         (): (),
     ) -> std::result::Result<(), ApiError> {
-        cx.app.remove_harness_install(id).await
+        (cx.wiring.remove_install)(id).await
     }
 }
 
@@ -352,8 +344,8 @@ impl Command for AgentStatus {
     type Error = ApiError;
     type Cx = Cx;
 
-    async fn handle(cx: Cx, (): (), (): ()) -> std::result::Result<AgentStatusReply, ApiError> {
-        let agents = cx.agent.status().await;
+    async fn handle(_: Cx, (): (), (): ()) -> std::result::Result<AgentStatusReply, ApiError> {
+        let agents = crate::opencode::host().status().await;
         Ok(AgentStatusReply {
             running: !agents.is_empty(),
             agents,

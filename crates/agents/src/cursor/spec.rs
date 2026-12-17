@@ -2,11 +2,11 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::api::{AgentCaps, AgentSpec};
-use crate::detect::resolve_symlinks;
-use crate::kit::copies::ManagedCopy;
+use crate::accounts::installs::ManagedCopy;
+use crate::contract::{AgentCaps, AgentSpec};
 use crate::native_store::{home_dir, user_env_path, NativeStore};
 use crate::options::{HarnessOptions, OptionChoice, PlanActivation};
+use crate::shared::detect::resolve_symlinks;
 use system::shell_env::installs;
 
 pub static COPY: ManagedCopy = ManagedCopy {
@@ -40,11 +40,15 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         native_permissions: false,
         spells_variants: true,
         context_suffix: false,
+        model_in_thread: false,
+        watcher_catalog: false,
+        skill_name_from_dir: false,
+        skills_ignore_config_dir: true,
         flagship: None,
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,
-    skill_shim: Some(crate::kit::CLAUDE_SKILL),
+    skill_shim: Some(crate::shared::CLAUDE_SKILL),
     login: Some(("agent login", &["login"])),
     update: Some(("agent update", &["update"])),
     plan_provider: None,
@@ -62,7 +66,7 @@ pub(super) const SESSION_SKILLS_DIR: &str = ".cursor/skills";
 pub fn cursor_candidates() -> Vec<PathBuf> {
     let own = || {
         cfg!(windows)
-            .then(system::config::data_local_dir)
+            .then(system::paths::data_local_dir)
             .flatten()
             .map(|dir| dir.join("cursor-agent"))
     };
@@ -88,7 +92,7 @@ pub fn cursor_candidates() -> Vec<PathBuf> {
 }
 
 pub fn find_cursor() -> Option<PathBuf> {
-    crate::detect::selected_bin("cursor", Some(&COPY), cursor_candidates())
+    crate::shared::detect::selected_bin("cursor", Some(&COPY), cursor_candidates())
 }
 
 fn looks_like_cursor(path: &Path) -> bool {
@@ -167,11 +171,11 @@ fn version_dir_key(name: &str) -> Option<(u64, u64)> {
 pub(super) fn cursor_configured_model(config: &Value) -> Option<String> {
     config["model"]["displayModelId"]
         .as_str()
-        .filter(|model| crate::kit::selection::concrete_model(model))
+        .filter(|model| crate::models::selection::concrete_model(model))
         .or_else(|| {
             config["model"]["modelId"]
                 .as_str()
-                .filter(|model| crate::kit::selection::concrete_model(model))
+                .filter(|model| crate::models::selection::concrete_model(model))
         })
         .map(str::to_owned)
 }
@@ -194,8 +198,8 @@ fn options() -> HarnessOptions {
 
 pub fn cursor_home(store: NativeStore) -> PathBuf {
     match store {
-        NativeStore::Isolated => system::data_dir::data_dir().join("agents/cursor"),
-        NativeStore::Legacy => system::config::test_contained(
+        NativeStore::Isolated => system::paths::data_dir().join("agents/cursor"),
+        NativeStore::Legacy => system::paths::test_contained(
             user_env_path("CURSOR_CONFIG_DIR")
                 .or_else(|| user_env_path("XDG_CONFIG_HOME").map(|root| root.join("cursor")))
                 .unwrap_or_else(|| home_dir().join(".cursor")),
@@ -204,7 +208,7 @@ pub fn cursor_home(store: NativeStore) -> PathBuf {
 }
 
 pub fn cursor_skills_dir() -> PathBuf {
-    system::config::test_contained(cursor_skills_dir_in(
+    system::paths::test_contained(cursor_skills_dir_in(
         &home_dir(),
         user_env_path("CURSOR_CONFIG_DIR"),
     ))

@@ -3,15 +3,16 @@ use std::sync::Arc;
 
 use super::ORX_MESSAGE_PREFIX;
 use crate::ChatEvent;
-use crate::{session_json, ChatHost};
-use agents::api::{OrxDisplay, OrxKind, OrxSource};
+use crate::{session_json, Chats};
+use agents::transcript::{OrxDisplay, OrxKind, OrxSource};
 use store::{LocalProject, Store};
 use system::error::{anyhow, Result};
-use turns::ctx::TurnOverrides;
-use turns::slot::{TurnGuard, TurnState};
+use turns::Reserve;
+use turns::TurnOverrides;
 
 pub type ProjectChangeGuard = Box<dyn Fn(&str) -> Option<Box<dyn Send>> + Send + Sync>;
 
+use crate::db::ChatsDb;
 use projects::MOVE_CANCELLED as CANCELLED;
 const CHANGED: &str =
     "This chat's project changed in another window; open the chat again to try again.";
@@ -34,8 +35,8 @@ fn scope(store: &Store, session_id: &str) -> Result<(LocalProject, String, Vec<S
     Ok((project, owner, sessions))
 }
 
-impl ChatHost {
-    pub async fn move_to_new_project(
+impl Chats {
+    pub(crate) async fn move_to_new_project(
         self: &Arc<Self>,
         session_id: &str,
         name: &str,
@@ -57,7 +58,7 @@ impl ChatHost {
                 ));
             }
         }
-        let requested_at = store.set_chat_project_move(
+        let requested_at = ChatsDb(&store).set_chat_project_move(
             session_id,
             &name,
             path,
@@ -84,30 +85,31 @@ impl ChatHost {
         }
     }
 
-    pub async fn cancel_project_move(
+    pub(crate) async fn cancel_project_move(
         &self,
         session_id: &str,
         requested_at: Option<i64>,
     ) -> Result<bool> {
-        let cancelled = Store::open()?
+        let cancelled = ChatsDb(&Store::open()?)
             .take_chat_project_move(session_id, requested_at)?
             .is_some();
         self.emit_sessions(&[session_id.to_string()]).await;
         Ok(cancelled)
     }
 
-    pub async fn apply_project_moves(self: &Arc<Self>) {
+    pub(crate) async fn apply_project_moves(self: &Arc<Self>) {
         if !self.project_moves_waiting.swap(false, Ordering::SeqCst) {
             return;
         }
-        let waiting = match Store::open().and_then(|store| store.chat_project_move_sessions()) {
-            Ok(waiting) => waiting,
-            Err(error) => {
-                self.project_moves_waiting.store(true, Ordering::SeqCst);
-                eprintln!("orx up: could not read waiting project moves: {error}");
-                return;
-            }
-        };
+        let waiting =
+            match Store::open().and_then(|store| ChatsDb(&store).chat_project_move_sessions()) {
+                Ok(waiting) => waiting,
+                Err(error) => {
+                    self.project_moves_waiting.store(true, Ordering::SeqCst);
+                    eprintln!("orx up: could not read waiting project moves: {error}");
+                    return;
+                }
+            };
         for session_id in waiting {
             let Ok(store) = Store::open() else {
                 self.project_moves_waiting.store(true, Ordering::SeqCst);
@@ -116,7 +118,7 @@ impl ChatHost {
             let (source, sessions) = match scope(&store, &session_id) {
                 Ok((source, _, sessions)) => (source, sessions),
                 Err(_) if matches!(store.get_chat_session(&session_id), Ok(None)) => {
-                    let _ = store.take_chat_project_move(&session_id, None);
+                    let _ = ChatsDb(&store).take_chat_project_move(&session_id, None);
                     continue;
                 }
                 Err(error) => {
@@ -181,10 +183,10 @@ impl ChatHost {
     }
 
     async fn idle(&self, sessions: &[String]) -> Result<bool> {
-        let busy = self.turns.busy_sessions().await;
+        let busy = self.turns.busy().await;
         let store = Store::open()?;
         for id in sessions {
-            if busy.contains(id) || store.chat_turn_leased(id)? {
+            if busy.contains(id) || self.leases().at(store.data_dir()).chat_turn_leased(id)? {
                 return Ok(false);
             }
         }
@@ -197,13 +199,15 @@ impl ChatHost {
         requested_at: Option<i64>,
     ) -> Result<LocalProject> {
         let (guarded, _, checked) = scope(&Store::open()?, session_id)?;
-        let _changing = match self.project_change.get() {
-            Some(begin) => Some(begin(&guarded.id).ok_or_else(|| anyhow!(BUSY))?),
-            None => None,
-        };
+        let _changing = (self.project_change)(&guarded.id).ok_or_else(|| anyhow!(BUSY))?;
         let mut reserved = Vec::new();
         for id in &checked {
-            let reservation = TurnGuard::claim_idle(&self.turns, id, TurnState::Switching, false);
+            let reservation = self.turns.reserve(
+                id,
+                Reserve::Switch {
+                    allow_queued: false,
+                },
+            );
             reserved.push(reservation.await.ok_or_else(|| anyhow!(BUSY))?);
         }
         for id in &checked {
@@ -212,7 +216,7 @@ impl ChatHost {
                     return Err(anyhow!(BUSY));
                 }
             }
-            agents::end_session(id, agents::api::EndReason::Moved).await;
+            agents::end_session(id, agents::contract::EndReason::Moved).await;
         }
         let moving = {
             let (session_id, checked) = (session_id.to_string(), checked.clone());
@@ -237,35 +241,34 @@ impl ChatHost {
                     {
                         return Err(anyhow!(CHANGED));
                     }
-                    let created = if project.is_scratch() {
-                        let worktree = projects::git::existing_session_worktree_path(
-                            &store, &project, &owner,
-                        )?;
-                        projects::promote_scratch_project(
-                            &store,
-                            &project,
-                            &session_id,
-                            Some(&worktree),
-                            &request,
-                        )
-                    } else {
-                        projects::split_chat_project(
-                            &store,
-                            &project,
-                            &session_id,
-                            &owner,
-                            &sessions,
-                            &request,
-                        )
-                    }?;
+                    let created = projects::relocate(
+                        &store,
+                        &project,
+                        projects::Move {
+                            requester: &session_id,
+                            owner: &owner,
+                            request: &request,
+                            claim: &|| {
+                                Ok(ChatsDb(&store)
+                                    .take_chat_project_move(
+                                        &session_id,
+                                        Some(request.requested_at),
+                                    )?
+                                    .is_some())
+                            },
+                            adopt: &|project_id| {
+                                ChatsDb(&store).move_chats_to_project(&sessions, project_id)
+                            },
+                        },
+                    )?;
                     Ok((created, sessions))
                 })();
                 if moved
                     .as_ref()
                     .is_err_and(|error| error.to_string() != CANCELLED)
                 {
-                    if let Err(error) =
-                        store.take_chat_project_move(&session_id, Some(request.requested_at))
+                    if let Err(error) = ChatsDb(&store)
+                        .take_chat_project_move(&session_id, Some(request.requested_at))
                     {
                         eprintln!(
                             "orx up: could not drop the failed move of chat {session_id}: {error}"
@@ -278,7 +281,7 @@ impl ChatHost {
         let moved = moving
             .await
             .unwrap_or_else(|error| Err(anyhow!("The move stopped unexpectedly: {error}")));
-        for reservation in &mut reserved {
+        for reservation in reserved {
             reservation.release().await;
         }
         let (created, sessions) = match moved {
@@ -293,7 +296,7 @@ impl ChatHost {
     }
 
     async fn emit_sessions(&self, sessions: &[String]) {
-        let busy = self.turns.busy_sessions().await;
+        let busy = self.turns.busy().await;
         let Ok(store) = Store::open() else { return };
         for id in sessions {
             if let Ok(Some(session)) = store.get_chat_session(id) {

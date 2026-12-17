@@ -1,11 +1,11 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
+use crate::accounts::installs::ManagedCopy;
 use crate::acp::spec::{Definition, SESSION_SKILLS_DIR};
-use crate::api::{AgentCaps, AgentSpec};
-use crate::detect::resolve_symlinks;
-use crate::kit::copies::ManagedCopy;
+use crate::contract::{AgentCaps, AgentSpec};
 use crate::options::{HarnessOptions, OptionChoice, PlanActivation};
+use crate::shared::detect::resolve_symlinks;
 use system::shell_env::installs;
 
 pub static COPY: ManagedCopy = ManagedCopy {
@@ -33,11 +33,15 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         native_permissions: true,
         spells_variants: true,
         context_suffix: false,
+        model_in_thread: false,
+        watcher_catalog: false,
+        skill_name_from_dir: true,
+        skills_ignore_config_dir: false,
         flagship: None,
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,
-    skill_shim: Some(crate::kit::CLAUDE_SKILL),
+    skill_shim: Some(crate::shared::CLAUDE_SKILL),
     login: Some(("agy", &[])),
     update: Some(("agy update", &["update"])),
     plan_provider: None,
@@ -51,7 +55,7 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
 };
 
 pub fn agy_candidates() -> Vec<PathBuf> {
-    let gemini = system::config::home_dir().map(|home| home.join(".gemini"));
+    let gemini = system::paths::home_dir().map(|home| home.join(".gemini"));
     let own = gemini
         .iter()
         .flat_map(|gemini| {
@@ -60,7 +64,7 @@ pub fn agy_candidates() -> Vec<PathBuf> {
                 gemini.join("antigravity-cli").join("bin"),
             ]
         })
-        .chain(system::config::data_local_dir().map(|dir| dir.join("agy").join("bin")))
+        .chain(system::paths::data_local_dir().map(|dir| dir.join("agy").join("bin")))
         .collect::<Vec<_>>();
     installs("agy", own)
         .into_iter()
@@ -69,11 +73,11 @@ pub fn agy_candidates() -> Vec<PathBuf> {
 }
 
 pub fn find_agy() -> Option<PathBuf> {
-    crate::detect::selected_bin("antigravity", Some(&COPY), agy_candidates())
+    crate::shared::detect::selected_bin("antigravity", Some(&COPY), agy_candidates())
 }
 
 pub fn log_path(session_id: &str) -> PathBuf {
-    system::data_dir::data_dir().join(format!("agent-antigravity-{session_id}.log"))
+    system::paths::data_dir().join(format!("agent-antigravity-{session_id}.log"))
 }
 
 pub(super) fn launch(bin: &Path, session_id: &str, skip_permissions: bool) -> Definition {
@@ -95,16 +99,16 @@ pub(super) fn launch(bin: &Path, session_id: &str, skip_permissions: bool) -> De
 }
 
 pub fn stop_error_path(session_id: &str) -> PathBuf {
-    system::data_dir::data_dir().join(format!("agent-antigravity-{session_id}.error.json"))
+    system::paths::data_dir().join(format!("agent-antigravity-{session_id}.error.json"))
 }
 
 pub fn approvals_path(session_id: &str) -> PathBuf {
-    system::data_dir::data_dir().join(format!("agent-antigravity-{session_id}.approvals"))
+    system::paths::data_dir().join(format!("agent-antigravity-{session_id}.approvals"))
 }
 
 pub(super) fn config_home() -> Option<PathBuf> {
     Some(
-        system::config::home_dir()?
+        system::paths::home_dir()?
             .join(".gemini")
             .join("antigravity-cli"),
     )

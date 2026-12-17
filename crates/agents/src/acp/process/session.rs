@@ -68,25 +68,29 @@ pub fn current_model(configuration: &Value) -> Option<&str> {
         .and_then(|options| options.iter().find(|o| o["category"] == "model"))
         .and_then(|o| o["currentValue"].as_str())
         .or_else(|| configuration["models"]["currentModelId"].as_str())
-        .filter(|id| crate::kit::selection::concrete_model(id))
+        .filter(|id| crate::models::selection::concrete_model(id))
 }
 
-pub fn native_options(configuration: &Value) -> crate::api::NativeOptions {
-    crate::api::NativeOptions {
+pub fn native_options(configuration: &Value) -> crate::contract::NativeOptions {
+    crate::contract::NativeOptions {
         model: current_model(configuration).map(str::to_owned),
         models: advertised_models(configuration),
     }
 }
 
-pub fn advertised_models(configuration: &Value) -> Vec<crate::api::ModelInfo> {
-    fn choices(options: &Value, models: &mut Vec<crate::api::ModelInfo>, current: Option<&str>) {
+pub fn advertised_models(configuration: &Value) -> Vec<crate::contract::ModelInfo> {
+    fn choices(
+        options: &Value,
+        models: &mut Vec<crate::contract::ModelInfo>,
+        current: Option<&str>,
+    ) {
         for option in options.as_array().into_iter().flatten() {
             if option["options"].is_array() {
                 choices(&option["options"], models, current);
             } else if let (Some(id), Some(name)) =
                 (option["value"].as_str(), option["name"].as_str())
             {
-                if !crate::kit::selection::concrete_model(id) {
+                if !crate::models::selection::concrete_model(id) {
                     continue;
                 }
                 let normalized = |name: &str| {
@@ -105,7 +109,7 @@ pub fn advertised_models(configuration: &Value) -> Vec<crate::api::ModelInfo> {
                     continue;
                 }
                 models.push(
-                    crate::api::ModelInfo::new(id)
+                    crate::contract::ModelInfo::new(id)
                         .with_label(Some(name), option["description"].as_str()),
                 );
             }
@@ -131,11 +135,11 @@ pub fn advertised_models(configuration: &Value) -> Vec<crate::api::ModelInfo> {
         .flatten()
         .filter_map(|model| {
             let id = model["modelId"].as_str()?;
-            if !crate::kit::selection::concrete_model(id) {
+            if !crate::models::selection::concrete_model(id) {
                 return None;
             }
             Some(
-                crate::api::ModelInfo::new(id)
+                crate::contract::ModelInfo::new(id)
                     .with_label(model["name"].as_str(), model["description"].as_str()),
             )
         })

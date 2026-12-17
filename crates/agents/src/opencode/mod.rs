@@ -1,41 +1,37 @@
 mod account;
+mod driver;
 mod process;
 mod spec;
-mod turn;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use crate::api::HarnessInfo;
-use crate::api::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
-use crate::api::{
-    Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, PromptAnswer,
-    SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
+use crate::contract::HarnessInfo;
+use crate::contract::{
+    Account, AgentSpec, CompactInput, DetectInput, Driver, EndReason, InterruptOutcome,
+    SessionHost, SessionRef, SkillPaths, TurnHost, TurnInput,
 };
+use crate::contract::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
+use crate::transcript::{PromptAnswer, WirePrompt};
 pub use account::providers::{delete_found_provider, FoundProviderGone};
 pub use account::{model_server, signin};
-pub(crate) use process::sweep_opencode;
+pub use driver::to_wire_part;
 pub use process::{
-    delete_opencode_sessions, free_port, host, opencode_has_session, opencode_relocation,
-    opencode_session, prepare_database, prepare_opencode, provide_chat_sessions, resolve_binary,
-    resolve_binary_at, user_binary, AgentHost, AgentStatus, OpenCodeRelocation, ResolvedBinary,
-    IN_USE,
+    delete_opencode_sessions, host, opencode_has_session, opencode_relocation, opencode_session,
+    prepare_database, prepare_opencode, provide_chat_sessions, resolve_binary, resolve_binary_at,
+    user_binary, AgentStatus, OpenCodeRelocation, ResolvedBinary, IN_USE,
 };
+pub(crate) use process::{sweep_opencode, DatabaseLease};
 use spec::SPEC;
 pub use spec::{local_models, opencode_db, COPY};
 use system::error::Result;
-pub use turn::to_wire_part;
 
 pub struct OpenCode;
 
 #[async_trait]
-impl Agent for OpenCode {
-    fn spec(&self) -> &AgentSpec {
-        &SPEC
-    }
-
+impl Account for OpenCode {
     fn candidates(&self) -> Vec<PathBuf> {
         spec::opencode_candidates()
     }
@@ -43,9 +39,16 @@ impl Agent for OpenCode {
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
         account::detect_at(input).await
     }
+}
 
-    async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
-        turn::run(input, sink).await
+#[async_trait]
+impl Driver for OpenCode {
+    fn spec(&self) -> &AgentSpec {
+        &SPEC
+    }
+
+    async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnHost) -> TurnResult {
+        driver::run(input, sink).await
     }
 
     async fn answer(
@@ -54,7 +57,7 @@ impl Agent for OpenCode {
         prompt: &WirePrompt,
         answer: &PromptAnswer,
     ) -> Result<ResumeAction> {
-        turn::answer(session, prompt, answer).await
+        driver::answer(session, prompt, answer).await
     }
 
     async fn interrupt(
@@ -63,19 +66,19 @@ impl Agent for OpenCode {
         native_session_id: Option<&str>,
         steers: &[String],
     ) -> InterruptOutcome {
-        turn::interrupt(session_id, native_session_id, steers).await
+        driver::interrupt(session_id, native_session_id, steers).await
     }
 
-    async fn adopt(&self, adoption: Adoption, events: Arc<dyn SessionEvents>) -> Result<()> {
+    async fn adopt(&self, adoption: Adoption, events: Arc<dyn SessionHost>) -> Result<()> {
         host().adopt(adoption, events).await
     }
 
     async fn compact(
         &self,
         input: CompactInput,
-        events: Arc<dyn SessionEvents>,
+        events: Arc<dyn SessionHost>,
     ) -> Result<CompactOutcome> {
-        turn::compact(input, events).await
+        driver::compact(input, events).await
     }
 
     async fn one_shot(&self, request: OneShot<'_>, _tools: bool) -> Result<OneShotReply> {
@@ -96,14 +99,10 @@ impl Agent for OpenCode {
         model: Option<&str>,
         native_session_id: Option<&str>,
     ) -> Result<()> {
-        turn::compact_ready(session_id, model, native_session_id).await
+        driver::compact_ready(session_id, model, native_session_id).await
     }
 
-    fn config_home(&self) -> Option<PathBuf> {
-        Some(spec::config_home())
-    }
-
-    fn native_skill_roots(&self) -> Vec<PathBuf> {
-        vec![spec::native_skill_root()]
+    fn skills(&self) -> SkillPaths {
+        SkillPaths::new(Some(spec::config_home()), vec![spec::native_skill_root()])
     }
 }

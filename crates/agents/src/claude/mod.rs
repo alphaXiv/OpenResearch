@@ -1,21 +1,22 @@
 mod account;
+mod driver;
 mod process;
 mod spec;
-mod turn;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use crate::api::Adoption;
-use crate::api::HarnessInfo;
-use crate::api::{
-    Agent, AgentSpec, BackgroundTasks, CompactInput, DetectInput, EndReason, HeldReply, HostEvents,
-    InterruptOutcome, PromptAnswer, SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
+use crate::contract::Adoption;
+use crate::contract::HarnessInfo;
+use crate::contract::{
+    Account, AgentSpec, Background, BackgroundTasks, CompactInput, DetectInput, Driver, EndReason,
+    HeldReply, InterruptOutcome, SessionHost, SessionRef, SkillPaths, TurnHost, TurnInput,
 };
-use crate::api::{CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
+use crate::contract::{CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::options::PermissionMode;
+use crate::transcript::{PromptAnswer, WirePrompt};
 pub use account::{observe_detection, overlay_auth};
 pub(crate) use process::home::isolated_session_files;
 pub use process::host::host;
@@ -24,25 +25,20 @@ pub(crate) use spec::claude_home;
 use spec::SPEC;
 pub use spec::{find_claude, full_access, profile_args, sign_in_vars, FullAccess, COPY};
 use system::error::Result;
-pub use turn::cards::question_prompt;
 
 pub struct ClaudeCode;
 
 #[async_trait]
-impl Agent for ClaudeCode {
-    fn spec(&self) -> &AgentSpec {
-        &SPEC
-    }
-
+impl Account for ClaudeCode {
     fn candidates(&self) -> Vec<PathBuf> {
         spec::claude_candidates()
     }
 
     async fn read_plan(
         &self,
-        account: &crate::api::usage::Reader,
+        account: &crate::contract::usage::Reader,
         home: Option<PathBuf>,
-    ) -> crate::api::usage::Read {
+    ) -> crate::contract::usage::Read {
         account::read_plan(account.bin.clone(), home, account.subscription).await
     }
 
@@ -54,7 +50,7 @@ impl Agent for ClaudeCode {
         process::home::prepare_profile_home(root)
     }
 
-    fn native_chats(&self) -> Option<&'static dyn crate::api::native_chats::NativeChats> {
+    fn native_chats(&self) -> Option<&'static dyn crate::contract::native_chats::NativeChats> {
         Some(&account::chats::Chats)
     }
 
@@ -70,7 +66,7 @@ impl Agent for ClaudeCode {
         &self,
         base: &HarnessInfo,
         home: &std::path::Path,
-        identity: crate::api::ProfileIdentity,
+        identity: crate::contract::ProfileIdentity,
     ) -> HarnessInfo {
         account::detect_profile(base, home, identity).await
     }
@@ -78,9 +74,16 @@ impl Agent for ClaudeCode {
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
         account::detect_at(HarnessInfo::new(&*SPEC.id, &*SPEC.name), input.snapshot).await
     }
+}
 
-    async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
-        turn::run(input, sink).await
+#[async_trait]
+impl Driver for ClaudeCode {
+    fn spec(&self) -> &AgentSpec {
+        &SPEC
+    }
+
+    async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnHost) -> TurnResult {
+        driver::run(input, sink).await
     }
 
     async fn answer(
@@ -89,7 +92,7 @@ impl Agent for ClaudeCode {
         prompt: &WirePrompt,
         answer: &PromptAnswer,
     ) -> Result<ResumeAction> {
-        turn::cards::answer(session, prompt, answer).await
+        driver::cards::answer(session, prompt, answer).await
     }
 
     async fn interrupt(
@@ -102,16 +105,16 @@ impl Agent for ClaudeCode {
         InterruptOutcome::default()
     }
 
-    async fn adopt(&self, adoption: Adoption, events: Arc<dyn SessionEvents>) -> Result<()> {
+    async fn adopt(&self, adoption: Adoption, events: Arc<dyn SessionHost>) -> Result<()> {
         host().adopt(adoption, events).await
     }
 
     async fn compact(
         &self,
         input: CompactInput,
-        events: Arc<dyn SessionEvents>,
+        events: Arc<dyn SessionHost>,
     ) -> Result<CompactOutcome> {
-        turn::compact(input, events).await
+        driver::compact(input, events).await
     }
 
     async fn one_shot(&self, request: OneShot<'_>, tools: bool) -> Result<OneShotReply> {
@@ -126,10 +129,6 @@ impl Agent for ClaudeCode {
         host().shutdown().await;
     }
 
-    fn start(&self, events: Arc<dyn HostEvents>) {
-        host().start(events);
-    }
-
     fn check_mode(&self, mode: PermissionMode) -> Result<()> {
         check_full_access(Some(mode))
     }
@@ -138,32 +137,37 @@ impl Agent for ClaudeCode {
         host().stop_idle(session_id).await
     }
 
+    fn background(&self) -> Option<&dyn Background> {
+        Some(self)
+    }
+
+    fn skills(&self) -> SkillPaths {
+        SkillPaths {
+            plugins: || spec::installed_plugin_skills_dirs(&spec::config_home()),
+            ..SkillPaths::new(
+                Some(spec::config_home()),
+                vec![spec::config_home().join("skills")],
+            )
+        }
+    }
+}
+
+#[async_trait]
+impl Background for ClaudeCode {
     async fn held_reply(&self, session_id: &str) -> Option<Arc<dyn HeldReply>> {
         let live = host().live(session_id).await?;
         Some(live)
     }
 
-    async fn background_tasks(&self) -> Vec<BackgroundTasks> {
+    async fn tasks(&self) -> Vec<BackgroundTasks> {
         host().background_tasks().await
     }
 
-    async fn stop_background(&self, session_id: &str, task_id: &str) -> Result<bool> {
+    async fn stop(&self, session_id: &str, task_id: &str) -> Result<bool> {
         host().stop_task(session_id, task_id).await
     }
 
-    async fn interrupt_background(&self, session_id: &str) -> bool {
+    async fn interrupt(&self, session_id: &str) -> bool {
         host().interrupt_background(session_id).await
-    }
-
-    fn config_home(&self) -> Option<PathBuf> {
-        Some(spec::config_home())
-    }
-
-    fn native_skill_roots(&self) -> Vec<PathBuf> {
-        vec![spec::config_home().join("skills")]
-    }
-
-    fn plugin_skills_dirs(&self) -> Vec<(String, PathBuf)> {
-        spec::installed_plugin_skills_dirs(&spec::config_home())
     }
 }

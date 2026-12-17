@@ -5,11 +5,11 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::api::{AgentCaps, AgentSpec, FailureCause};
-use crate::detect::resolve_symlinks;
-use crate::kit::copies::ManagedCopy;
+use crate::accounts::installs::ManagedCopy;
+use crate::contract::{AgentCaps, AgentSpec, FailureCause};
 use crate::native_store::{home_dir, user_env_path, NativeStore};
 use crate::options::{HarnessOptions, OptionChoice, PlanActivation};
+use crate::shared::detect::resolve_symlinks;
 use system::error::{anyhow, Result};
 use system::shell_env::installs;
 
@@ -42,11 +42,15 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         native_permissions: false,
         spells_variants: false,
         context_suffix: false,
-        flagship: Some(crate::api::Family::Sol),
+        model_in_thread: true,
+        watcher_catalog: true,
+        skill_name_from_dir: false,
+        skills_ignore_config_dir: false,
+        flagship: Some(crate::contract::Family::Sol),
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,
-    skill_shim: Some(crate::kit::CLAUDE_SKILL),
+    skill_shim: Some(crate::shared::CLAUDE_SKILL),
     login: Some(("codex login", &["login"])),
     update: Some(("codex update", &["update"])),
     plan_provider: Some("ChatGPT"),
@@ -124,7 +128,7 @@ pub(super) struct CustomProvider {
 impl CustomProvider {
     pub(super) fn is_ready(&self) -> bool {
         match self.env_key.as_deref() {
-            Some(key) => crate::detect::api_key(key).is_some(),
+            Some(key) => crate::shared::detect::api_key(key).is_some(),
             None => true,
         }
     }
@@ -153,7 +157,7 @@ pub(super) fn parse_custom_provider(raw: &str) -> Option<CustomProvider> {
 pub(crate) fn codex_candidates() -> Vec<PathBuf> {
     installs(
         "codex",
-        codex_install_dirs(system::config::home_dir().as_deref()),
+        codex_install_dirs(system::paths::home_dir().as_deref()),
     )
     .into_iter()
     .map(resolve_symlinks)
@@ -166,7 +170,7 @@ fn codex_install_dirs(home: Option<&Path>) -> Vec<PathBuf> {
         home.map(|home| home.join("Applications")),
     ];
     cfg!(windows)
-        .then(system::config::data_local_dir)
+        .then(system::paths::data_local_dir)
         .flatten()
         .map(|dir| dir.join("Programs/OpenAI/Codex/bin"))
         .into_iter()
@@ -181,7 +185,7 @@ fn codex_install_dirs(home: Option<&Path>) -> Vec<PathBuf> {
 }
 
 pub fn find_codex() -> Option<PathBuf> {
-    crate::detect::selected_bin("codex", Some(&COPY), codex_candidates())
+    crate::shared::detect::selected_bin("codex", Some(&COPY), codex_candidates())
 }
 
 pub fn find_codex_required() -> Result<PathBuf> {
@@ -196,8 +200,8 @@ pub(super) fn config_home() -> PathBuf {
 
 pub fn codex_home(store: NativeStore) -> PathBuf {
     match store {
-        NativeStore::Isolated => system::data_dir::data_dir().join("agents/codex"),
-        NativeStore::Legacy => system::config::test_contained(
+        NativeStore::Isolated => system::paths::data_dir().join("agents/codex"),
+        NativeStore::Legacy => system::paths::test_contained(
             user_env_path("CODEX_HOME").unwrap_or_else(|| home_dir().join(".codex")),
         ),
     }
@@ -205,7 +209,7 @@ pub fn codex_home(store: NativeStore) -> PathBuf {
 
 pub(super) fn native_skill_roots() -> Vec<PathBuf> {
     [
-        system::config::home_dir().map(|home| home.join(".agents/skills")),
+        system::paths::home_dir().map(|home| home.join(".agents/skills")),
         Some(config_home().join("skills")),
     ]
     .into_iter()
@@ -215,7 +219,7 @@ pub(super) fn native_skill_roots() -> Vec<PathBuf> {
 
 pub(super) fn skill_target() -> Option<PathBuf> {
     Some(
-        system::config::home_dir()?
+        system::paths::home_dir()?
             .join(".agents")
             .join("skills")
             .join("orx")
@@ -226,7 +230,7 @@ pub(super) fn skill_target() -> Option<PathBuf> {
 pub(super) fn extra_skill_targets() -> Vec<(PathBuf, &'static str)> {
     vec![(
         config_home().join("prompts").join("orx.md"),
-        crate::kit::CODEX_PROMPT,
+        crate::shared::CODEX_PROMPT,
     )]
 }
 

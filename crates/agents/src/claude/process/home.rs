@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 
 use super::super::spec::{claude_config_file, claude_home, SPEC};
-use crate::kit::profiles::{link_trees, private_file, secure_home};
+use crate::accounts::profiles::{link_trees, private_file, secure_home};
 use crate::native_store::{
     add_session_file, child_dirs, child_paths, file_name, prepare_links, same_home,
     session_location, NativeSessionLocation, NativeStore, SessionFiles,
@@ -12,7 +12,7 @@ use crate::native_store::{
 use system::error::{anyhow, Result};
 
 pub(crate) fn profile_home(id: &str) -> Result<PathBuf> {
-    crate::kit::profiles::home(id, &SPEC)
+    crate::accounts::profiles::home(id, &SPEC)
 }
 
 pub(crate) fn prepare_profile(id: &str) -> Result<PathBuf> {
@@ -56,7 +56,11 @@ pub(crate) fn prepare_profile_home(root: &Path) -> Result<()> {
             Some(servers) => object.insert("mcpServers".to_string(), servers.clone()),
             None => object.remove("mcpServers"),
         };
-        system::atomic_write_with_mode(&path, &serde_json::to_vec_pretty(&settings)?, Some(0o600))?;
+        system::paths::atomic_write_with_mode(
+            &path,
+            &serde_json::to_vec_pretty(&settings)?,
+            Some(0o600),
+        )?;
     }
     link_trees(
         root,
@@ -92,16 +96,14 @@ pub fn prepare_claude(store: NativeStore) -> Result<PathBuf> {
 /// `CLAUDE_SECURESTORAGE_CONFIG_DIR` points, never linked: a refreshed token must land in the
 /// account's own home, and Windows' hard-link fallback would make that home's files look shared.
 pub fn prepare_claude_one_shot(home: &Path, name: &str) -> Result<PathBuf> {
-    let root = system::data_dir::data_dir()
-        .join("agents/one-shot")
-        .join(name);
+    let root = system::paths::data_dir().join("agents/one-shot").join(name);
     let sources = ["settings.json", "settings.local.json"].map(|file| home.join(file));
     prepare_links(&root, home, &sources)?;
 
     let (account, copy) = (home.join(".claude.json"), root.join(".claude.json"));
     match std::fs::read(&account) {
         Ok(bytes) if std::fs::read(&copy).ok().as_ref() != Some(&bytes) => {
-            system::atomic_write_with_mode(&copy, &bytes, Some(0o600))?;
+            system::paths::atomic_write_with_mode(&copy, &bytes, Some(0o600))?;
         }
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {

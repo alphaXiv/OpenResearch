@@ -2,13 +2,15 @@ use std::collections::HashSet;
 use std::fmt::Write;
 
 use crate::attachments::{attachment_path, attachments_dir, stays_in_attachments_dir};
+use crate::db::ChatsDb;
 use crate::delegation;
 use crate::forks::active_path;
-use agents::api::WirePart;
-use store::StoredChatTurn;
-use store::{Store, StoredChatMessage, StoredChatSession};
+use agents::transcript::WirePart;
+use store::{Store, StoredChatSession};
 use system::error::Result;
-use turns::stored_to_wire;
+use turns::db::StoredChatMessage;
+use turns::db::StoredChatTurn;
+use turns::transcript::stored_to_wire;
 
 pub const SWITCH_TOOL: &str = "provider_switch";
 const MAX_TOKENS: usize = 24_000;
@@ -278,13 +280,13 @@ pub fn position_for(store: &Store, session: &StoredChatSession) -> Result<Positi
     let Some(leaf) = session.active_leaf_id.as_deref() else {
         return Ok(Position::default());
     };
-    let messages = store.list_chat_messages(&session.id)?;
+    let messages = turns::Turns::messages(store, &session.id)?;
     let path = active_path(&messages, Some(leaf));
 
     Ok(position(
         session,
         &path,
-        &store.unconfirmed_chat_replies(&session.id)?,
+        &ChatsDb(store).unconfirmed_chat_replies(&session.id)?,
     ))
 }
 
@@ -295,7 +297,7 @@ pub fn context(
     since: Option<&str>,
     context_window: Option<u64>,
 ) -> Result<String> {
-    let messages = store.list_chat_messages(&session.id)?;
+    let messages = turns::Turns::messages(store, &session.id)?;
     let path = session
         .active_leaf_id
         .as_deref()
@@ -309,7 +311,7 @@ pub fn context(
     };
     let compacted_after = if seen.is_none() && prior.is_some() {
         path.iter()
-            .rposition(|message| turns::compaction::is_reseeded_compaction(message))
+            .rposition(|message| turns::transcript::is_reseeded_compaction(message))
     } else {
         None
     };
@@ -324,12 +326,14 @@ pub fn context(
     }
     let mut state = format!("Chat: `{}`\n", session.id);
     if let Some(project) = store.get_local_project(&session.project_id)? {
-        let cwd = projects::git::existing_session_worktree_path(store, &project, &session.id)?;
-        let _ = writeln!(state, "Worktree: {}", cwd.display());
-        if cwd.exists() {
-            let branch = projects::git::current_branch(&cwd);
+        let checkout =
+            projects::checkout(store, &project, Some(&session.id), projects::Create::No)?;
+        if checkout.kind == projects::CheckoutKind::Worktree {
+            let cwd = projects::git::Repo::open(checkout.root);
+            let _ = writeln!(state, "Worktree: {}", cwd.path().display());
+            let branch = cwd.current_branch();
             let _ = writeln!(state, "Branch: {}", branch.as_deref().unwrap_or("detached"));
-            if let Ok(files) = projects::git::changed_files(&cwd, "HEAD") {
+            if let Ok(files) = cwd.changed_files("HEAD") {
                 let _ = writeln!(
                     state,
                     "Uncommitted files: {}",
@@ -341,7 +345,7 @@ pub fn context(
                         .join(", ")
                 );
             }
-            if let Ok(commits) = projects::git::list_commits(&cwd, "HEAD", 15) {
+            if let Ok(commits) = cwd.commits(None, "HEAD", 15) {
                 for commit in commits
                     .iter()
                     .filter(|commit| commit.committed_at * 1000 >= session.created_at)
@@ -351,18 +355,17 @@ pub fn context(
             }
         }
     }
-    for run in store
-        .list_runs_by_project(&session.project_id)?
+    for run in runs::Runs::list_runs_by_project(store, &session.project_id)?
         .iter()
         .filter(|run| run.chat_session_id.as_deref() == Some(&session.id))
         .take(15)
     {
         let _ = writeln!(state, "Run: {} {}", run.id, run.status);
     }
-    for child in store.chat_delegates_of(&session.id)? {
+    for child in ChatsDb(store).chat_delegates_of(&session.id)? {
         let _ = writeln!(state, "Delegate: {child}");
     }
-    for queued in store.list_queued_chat_messages_for_session(&session.id)? {
+    for queued in ChatsDb(store).list_queued_chat_messages_for_session(&session.id)? {
         let _ = writeln!(state, "Queued message: {}", queued.id);
     }
     if let Some(prompt) = delegation::pending_prompt(store, &session.id)? {
@@ -491,7 +494,7 @@ pub fn recovery_snapshot(session_id: &str, current_turn_id: &str) -> Result<Stri
     let session = store
         .get_chat_session(session_id)?
         .ok_or_else(|| system::error::anyhow!("chat session not found"))?;
-    let current_user_id = store
+    let current_user_id = ChatsDb(&store)
         .get_chat_turn(session_id, current_turn_id)?
         .and_then(|turn| turn.user_message_id);
     let window = session

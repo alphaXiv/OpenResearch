@@ -8,7 +8,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::session::{Event, SessionIo};
 use crate::acp::spec::Definition;
-use crate::api::{NativeConfiguration, SessionEvents};
+use crate::contract::{NativeConfiguration, SessionHost};
 use system::error::{anyhow, bail, Result};
 
 pub struct Client {
@@ -76,7 +76,7 @@ impl Client {
 
     pub async fn configure(
         &self,
-        events: &dyn SessionEvents,
+        events: &dyn SessionHost,
         option_id: &str,
         value: &str,
     ) -> Result<()> {
@@ -86,7 +86,8 @@ impl Client {
             was_idle: self.idle_since.lock().unwrap().take().is_some(),
         };
         let configuration = events
-            .native_configuration()?
+            .native()
+            .configuration()?
             .ok_or_else(|| anyhow!("ACP session no longer exists"))?;
         let native_id = self
             .native_id()
@@ -111,7 +112,7 @@ impl Client {
             if !response["configOptions"].is_array() {
                 bail!("Agent did not return its updated configuration");
             }
-            events.configure_natively(
+            events.native().configure(
                 NativeConfiguration::Update(
                     &json!({"sessionUpdate": "config_option_update", "configOptions": response["configOptions"]}),
                 ),
@@ -147,7 +148,7 @@ impl Client {
             }
             self.request(method, json!({"sessionId": native_id, key: value}))
                 .await?;
-            events.configure_natively(NativeConfiguration::Set {
+            events.native().configure(NativeConfiguration::Set {
                 path: &format!("$.{section}.{current}"),
                 value: &json!(value),
             })?;
@@ -157,7 +158,7 @@ impl Client {
 
     pub async fn apply_saved_configuration(
         &self,
-        events: &dyn SessionEvents,
+        events: &dyn SessionHost,
         saved: &Value,
     ) -> Result<()> {
         if let Some(options) = saved["configOptions"].as_array() {
@@ -167,7 +168,7 @@ impl Client {
                 else {
                     continue;
                 };
-                let current = events.native_configuration()?.unwrap_or_default();
+                let current = events.native().configuration()?.unwrap_or_default();
                 let available = current["configOptions"]
                     .as_array()
                     .into_iter()
@@ -196,7 +197,7 @@ impl Client {
                 let Some(value) = saved[section][current].as_str() else {
                     continue;
                 };
-                let configuration = events.native_configuration()?.unwrap_or_default();
+                let configuration = events.native().configuration()?.unwrap_or_default();
                 if !configuration["configOptions"].is_array()
                     && configuration[section][current].as_str() != Some(value)
                     && configuration[section][available]
@@ -332,7 +333,7 @@ impl Client {
     }
 
     pub fn end_turn(&self) {
-        if remote::keep::handing_off() {
+        if keep::handing_off() {
             return;
         }
         self.wire
@@ -485,7 +486,7 @@ impl Client {
     }
 
     pub async fn end(&self, stop: Stop) -> String {
-        if remote::keep::handing_off() {
+        if keep::handing_off() {
             self.wire.keeper.detach();
             return format!("orx restarted while {} was working.", self.launch.name);
         }
@@ -522,7 +523,7 @@ pub(super) async fn closed_reason(
 
 impl Drop for Client {
     fn drop(&mut self) {
-        if !remote::keep::handing_off() {
+        if !keep::handing_off() {
             self.io.cancel_permissions();
         }
         self.stop.lock().unwrap().take();

@@ -28,7 +28,7 @@ impl command::Command for TrackioProjectRuns {
         let mut runs = crate::local::trackio::project_runs(&cx.state.trackio, project)
             .await
             .map_err(|error| ApiError(StatusCode::BAD_GATEWAY, error))?;
-        if cx.state.remote_instance_id.is_some()
+        if cx.state.mode.remote_instance_id.is_some()
             && runs
                 .dashboard_url
                 .as_deref()

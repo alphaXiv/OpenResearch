@@ -4,30 +4,32 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::attachments::AttachmentRef;
+use crate::db::ChatsDb;
+use crate::db::StoredQueuedChatMessage;
 use crate::forks::{active_path, fork_point, forks_at_message};
 use crate::queue::{new_queued_id, QueuedMessage};
 use crate::{
-    client_turn_conflict, handoff, message_request_hash, message_transcript, ChatHost,
+    client_turn_conflict, handoff, message_request_hash, message_transcript, Chats,
     SendMessageResult,
 };
-use agents::api::{OrxDisplay, TextAnnotation, WirePart};
-use store::{Store, StoredChatMessage, StoredChatSession, StoredQueuedChatMessage};
+use agents::transcript::{OrxDisplay, TextAnnotation, WirePart};
+use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
-use turns::ctx::TurnOverrides;
-use turns::interrupt::StopMode;
-use turns::slot::{TurnGuard, TurnState};
-use turns::{message_event, sink, stored_to_wire};
+use turns::db::StoredChatMessage;
+use turns::Stop;
+use turns::TurnOverrides;
+use turns::{session_harness, transcript::stored_to_wire, TurnEvent};
+use turns::{Occupied, Reserve};
 
 pub fn fresh_branches(session: &StoredChatSession) -> bool {
-    sink::session_harness(&session.harness, &session.id)
+    session_harness(&session.harness, &session.id)
         .is_some_and(|agent| agent.spec().caps.fresh_branches)
 }
 
 pub fn refuse_acp_switch(store: &Store, session_id: &str, harness: &str) -> Result<()> {
     if harness.starts_with("acp:")
-        && store
-            .acp_session_state(session_id)?
+        && turns::Turns::acp_state(store, session_id)?
             .is_some_and(|state| state.launch.id != harness)
     {
         return Err(anyhow!(
@@ -45,20 +47,22 @@ impl QueuedMessage {
     }
 }
 
-impl ChatHost {
-    pub async fn set_agent(
+impl Chats {
+    pub(crate) async fn set_agent(
         self: &Arc<Self>,
         session_id: &str,
         agent: store::StoredAgentSelection,
     ) -> Result<StoredChatSession> {
-        let mut guard = TurnGuard::claim_idle(&self.turns, session_id, TurnState::Switching, true)
+        let guard = self
+            .turns
+            .reserve(session_id, Reserve::Switch { allow_queued: true })
             .await
             .ok_or_else(|| anyhow!("Stop the turn before switching agents."))?;
         let store = Store::open()?;
         let mut session = store
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
-        let queued = store.list_queued_chat_messages_for_session(session_id)?;
+        let queued = ChatsDb(&store).list_queued_chat_messages_for_session(session_id)?;
         let first = queued
             .first()
             .map(|row| QueuedMessage::deserialize(&row.payload_json))
@@ -95,7 +99,7 @@ impl ChatHost {
         Ok(session)
     }
 
-    pub async fn switch_agent(
+    pub(crate) async fn switch_agent(
         self: &Arc<Self>,
         session: StoredChatSession,
         mut agent: store::StoredAgentSelection,
@@ -110,9 +114,9 @@ impl ChatHost {
         });
         let store = Store::open()?;
         refuse_acp_switch(&store, session_id, &agent.harness)?;
-        let target = agents::get(&agent.harness)
+        let target = agents::agent(&agent.harness)
             .ok_or_else(|| anyhow!("unknown harness `{}`", agent.harness))?;
-        let plan_mode = if agents::get(&session.harness).is_some_and(|agent| {
+        let plan_mode = if agents::agent(&session.harness).is_some_and(|agent| {
             (agent.spec().options)().plan_activation == Some(agents::PlanActivation::Command)
         }) {
             session.plan_mode
@@ -127,7 +131,7 @@ impl ChatHost {
         {
             agent.permission_mode = Some("plan".into());
         }
-        let messages = store.list_chat_messages(session_id)?;
+        let messages = turns::Turns::messages(&store, session_id)?;
         let (resume, fork_at) = if forks_at_message(&agent.harness) {
             fork_point(&messages, &agent.harness, session.active_leaf_id.as_deref()).unzip()
         } else {
@@ -176,10 +180,10 @@ impl ChatHost {
             native_harness: Some(session.harness.clone()),
         };
         let command_plan = plan_mode
-            && agents::get(&agent.harness).is_some_and(|agent| {
+            && agents::agent(&agent.harness).is_some_and(|agent| {
                 (agent.spec().options)().plan_activation == Some(agents::PlanActivation::Command)
             });
-        store.switch_chat_agent(
+        ChatsDb(&store).switch_chat_agent(
             session_id,
             &agent,
             resume.as_deref(),
@@ -188,17 +192,17 @@ impl ChatHost {
             command_plan,
         )?;
         drop(store);
-        self.turns.end_agents(session_id).await;
-        self.emit(message_event(&stored_to_wire(&marker), session_id));
+        agents::end_session(session_id, agents::contract::EndReason::Ended).await;
+        self.emit(TurnEvent::message(&stored_to_wire(&marker), session_id));
         Store::open()?
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))
     }
 }
 
-impl ChatHost {
+impl Chats {
     #[expect(clippy::too_many_arguments)]
-    pub async fn take_over(
+    pub(crate) async fn take_over(
         self: &Arc<Self>,
         session_id: &str,
         agent: store::StoredAgentSelection,
@@ -222,22 +226,23 @@ impl ChatHost {
             .filter(|id| !id.trim().is_empty())
             .unwrap_or_else(|| format!("ct_{}", uuid::Uuid::new_v4()));
         let request_hash = message_request_hash(&text, &overrides, &attachments, &annotations)?;
-        let running = match self.turns.slots.lock().await.get(session_id) {
-            Some(TurnState::Active(active)) => Some(active.turn_id.clone()),
-            Some(TurnState::Reserved { turn_id }) => turn_id.clone(),
+        let running = match self.turns.state().occupied(session_id).await {
+            Some(Occupied::Running { turn_id }) => turn_id,
             _ => None,
         };
         {
             let _mutation = self.queue_persistence.lock().unwrap();
             let store = Store::open()?;
-            if let Some(turn) = store.get_chat_turn_by_client_id(session_id, &client_turn_id)? {
+            if let Some(turn) =
+                turns::Turns::turn_by_client_id(&store, session_id, &client_turn_id)?
+            {
                 return Ok(SendMessageResult {
                     turn_id: turn.id,
                     queued: false,
                     existing: true,
                 });
             }
-            let queue = store.list_queued_chat_messages_for_session(session_id)?;
+            let queue = ChatsDb(&store).list_queued_chat_messages_for_session(session_id)?;
             if let Some(row) = queue
                 .iter()
                 .find(|row| row.client_turn_id == client_turn_id)
@@ -275,7 +280,7 @@ impl ChatHost {
                     created_at = row.created_at - 1;
                 }
             }
-            store.insert_queued_chat_message(&StoredQueuedChatMessage {
+            ChatsDb(&store).insert_queued_chat_message(&StoredQueuedChatMessage {
                 id: message.id.clone(),
                 session_id: session_id.to_string(),
                 client_turn_id: client_turn_id.clone(),
@@ -286,11 +291,7 @@ impl ChatHost {
             self.refresh_persisted_queue_locked(session_id, &store)?;
         }
         let stopped = match running.filter(|_| interrupt) {
-            Some(turn_id) => {
-                self.turns
-                    .stop_turn(session_id, StopMode::TakeOver(turn_id))
-                    .await?
-            }
+            Some(turn_id) => self.turns.stop(session_id, Stop::TakeOver(turn_id)).await?,
             None => false,
         };
         if !stopped {
@@ -303,7 +304,7 @@ impl ChatHost {
         })
     }
 
-    pub async fn take_over_agent(
+    pub(crate) async fn take_over_agent(
         self: &Arc<Self>,
         session_id: &str,
         agent: store::StoredAgentSelection,
@@ -331,14 +332,15 @@ impl ChatHost {
         let store = Store::open()?;
         let _mutation = self.queue_persistence.lock().unwrap();
         let tx = store.begin_immediate()?;
-        for row in store.list_queued_chat_messages_for_session(session_id)? {
+        for row in ChatsDb(&store).list_queued_chat_messages_for_session(session_id)? {
             let mut message = QueuedMessage::deserialize(&row.payload_json)?;
             if message.agent.is_some() && !message.same_takeover(retarget) {
                 continue;
             }
             message.agent = None;
             message.overrides = TurnOverrides::default();
-            store.update_queued_chat_message(&row.id, &serde_json::to_value(&message)?)?;
+            ChatsDb(&store)
+                .update_queued_chat_message(&row.id, &serde_json::to_value(&message)?)?;
         }
         tx.commit()?;
         self.refresh_persisted_queue_locked(session_id, &store)

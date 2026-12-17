@@ -139,8 +139,8 @@ pub async fn add_provider(
     if !local_models::is_provider_id(&req.provider) {
         return Err(anyhow!("{} is not an OpenCode provider id.", req.provider));
     }
-    crate::kit::profiles::validate_key(&req.api_key)?;
-    crate::kit::profiles::validate_identity(&req.name, req.icon.as_ref())?;
+    crate::accounts::profiles::validate_key(&req.api_key)?;
+    crate::accounts::profiles::validate_identity(&req.name, req.icon.as_ref())?;
     let mut models = None;
     loop {
         {
@@ -455,7 +455,7 @@ impl SignIns {
         {
             return Err(anyhow!("Choose an OpenCode sign-in method."));
         }
-        crate::kit::profiles::validate_identity(&req.name, req.icon.as_ref())?;
+        crate::accounts::profiles::validate_identity(&req.name, req.icon.as_ref())?;
         if req.answer.as_ref().is_some_and(|answer| {
             answer.len() > 32
                 || serde_json::to_string(answer).map_or(true, |text| text.len() > 8192)

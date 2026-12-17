@@ -1,19 +1,20 @@
 mod account;
+mod driver;
 mod process;
 mod spec;
-mod turn;
 
 use std::path::PathBuf;
 
 use async_trait::async_trait;
 
-use crate::api::HarnessInfo;
-use crate::api::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
-use crate::api::{
-    Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, PromptAnswer,
-    SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
+use crate::contract::HarnessInfo;
+use crate::contract::{
+    Account, AgentSpec, CompactInput, DetectInput, Driver, EndReason, InterruptOutcome,
+    SessionHost, SessionRef, SkillPaths, TurnHost, TurnInput,
 };
+use crate::contract::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::native_store::NativeStore;
+use crate::transcript::{PromptAnswer, WirePrompt};
 pub use account::CursorStatusError;
 pub(crate) use process::isolated_session_files;
 pub use spec::COPY;
@@ -24,11 +25,7 @@ use system::error::Result;
 pub struct Cursor;
 
 #[async_trait]
-impl Agent for Cursor {
-    fn spec(&self) -> &AgentSpec {
-        &SPEC
-    }
-
+impl Account for Cursor {
     fn candidates(&self) -> Vec<PathBuf> {
         spec::cursor_candidates()
     }
@@ -36,9 +33,16 @@ impl Agent for Cursor {
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
         account::detect_at(HarnessInfo::new(&*SPEC.id, &*SPEC.name), input.snapshot).await
     }
+}
 
-    async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
-        turn::run(input, sink).await
+#[async_trait]
+impl Driver for Cursor {
+    fn spec(&self) -> &AgentSpec {
+        &SPEC
+    }
+
+    async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnHost) -> TurnResult {
+        driver::run(input, sink).await
     }
 
     async fn answer(
@@ -47,7 +51,7 @@ impl Agent for Cursor {
         prompt: &WirePrompt,
         answer: &PromptAnswer,
     ) -> Result<ResumeAction> {
-        Ok(turn::answer(prompt, answer))
+        Ok(driver::answer(prompt, answer))
     }
 
     async fn interrupt(
@@ -59,14 +63,14 @@ impl Agent for Cursor {
         InterruptOutcome::default()
     }
 
-    async fn adopt(&self, adoption: Adoption, _events: Arc<dyn SessionEvents>) -> Result<()> {
+    async fn adopt(&self, adoption: Adoption, _events: Arc<dyn SessionHost>) -> Result<()> {
         process::adopt(&adoption)
     }
 
     async fn compact(
         &self,
         _input: CompactInput,
-        _events: Arc<dyn SessionEvents>,
+        _events: Arc<dyn SessionHost>,
     ) -> Result<CompactOutcome> {
         Ok(CompactOutcome::Fallback)
     }
@@ -79,11 +83,10 @@ impl Agent for Cursor {
 
     async fn shutdown(&self) {}
 
-    fn config_home(&self) -> Option<PathBuf> {
-        Some(cursor_home(NativeStore::Legacy))
-    }
-
-    fn native_skill_roots(&self) -> Vec<PathBuf> {
-        vec![cursor_skills_dir()]
+    fn skills(&self) -> SkillPaths {
+        SkillPaths::new(
+            Some(cursor_home(NativeStore::Legacy)),
+            vec![cursor_skills_dir()],
+        )
     }
 }

@@ -23,7 +23,7 @@ fd-lock.workspace = true
 # the tree via zip; ruzstd decodes in pure Rust, so the musl builds stay C-free.
 flate2 = "1"
 futures.workspace = true
-remote = { path = "../remote" }
+keep = { path = "../keep" }
 reqwest.workspace = true
 rusqlite.workspace = true
 ruzstd = "0.9"
@@ -34,11 +34,13 @@ semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+store = { path = "../store" }
 system = { path = "../system" }
 tar = { version = "0.4", default-features = false }
 tokio.workspace = true
 tokio-util.workspace = true
 toml.workspace = true
+url = "2"
 uuid.workspace = true
 zip.workspace = true
 

@@ -3,6 +3,7 @@ use serde::Deserialize;
 use system::error::anyhow;
 
 use super::{CreatedId, Cx, EntryPath, OpenCodeError};
+pub use crate::opencode::local_models::AddProvider;
 
 pub async fn require_opencode(
 ) -> std::result::Result<crate::opencode::ResolvedBinary, OpenCodeError> {
@@ -52,7 +53,7 @@ impl Command for AddOpenCodeProvider {
         let id = crate::opencode::signin::add_provider(binary.as_ref(), req)
             .await
             .map_err(|e| bad_request(e.to_string()))?;
-        cx.app.recheck_opencode().await;
+        cx.catalog.recheck_local_models().await;
         Ok(CreatedId { id })
     }
 }
@@ -85,7 +86,7 @@ impl Command for ReplaceOpenCodeKey {
         }
         crate::opencode::local_models::replace_key(&id, &req.api_key)
             .map_err(|e| bad_request(e.to_string()))?;
-        cx.app.recheck_opencode().await;
+        cx.catalog.recheck_local_models().await;
         Ok(OK)
     }
 }
@@ -108,7 +109,7 @@ impl Command for RemoveFoundProvider {
         (): (),
     ) -> std::result::Result<OkReply, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(api::Admit::DataDir)?;
         if !crate::opencode::local_models::is_found_provider_id(&id) {
             return Err(bad_request("Choose a provider your OpenCode has."));
         }
@@ -124,7 +125,7 @@ impl Command for RemoveFoundProvider {
         let key = format!("opencode:{id}");
         tokio::task::spawn_blocking(move || {
             crate::opencode::delete_found_provider(&id)?;
-            crate::kit::profiles::forget(&key)
+            crate::accounts::profiles::forget(&key)
         })
         .await
         .map_err(|e| anyhow!("Provider removal failed: {e}"))?
@@ -139,7 +140,7 @@ impl Command for RemoveFoundProvider {
             };
             ApiError(status, error.to_string())
         })?;
-        state.app.prune_opencode_provider(&provider, None).await;
+        state.catalog.prune_provider(&provider, None).await;
         Ok(OK)
     }
 }
@@ -161,7 +162,7 @@ impl Command for RemoveOpenCodeProvider {
         EntryPath { id }: EntryPath,
         (): (),
     ) -> std::result::Result<OkReply, OpenCodeError> {
-        cx.opencode_signins.cancel_integration(&id).await;
+        cx.sign_ins.cancel_integration(&id).await;
         if let Some(record) = crate::opencode::local_models::providers()?.get(&id) {
             if matches!(
                 record.credential,
@@ -171,7 +172,7 @@ impl Command for RemoveOpenCodeProvider {
             }
         }
         crate::opencode::local_models::remove_provider(&id)?;
-        cx.app.prune_opencode_provider(&id, None).await;
+        cx.catalog.prune_provider(&id, None).await;
         Ok(OK)
     }
 }
@@ -217,7 +218,7 @@ impl Command for StartOpenCodeSignIn {
     ) -> std::result::Result<crate::opencode::signin::SignInStarted, OpenCodeError> {
         let binary = require_opencode().await?;
         Ok(cx
-            .opencode_signins
+            .sign_ins
             .start(&binary, req)
             .await
             .map_err(|e| bad_request(e.to_string()))?)
@@ -247,11 +248,11 @@ impl Command for OpenCodeSignInStatus {
         (): (),
     ) -> std::result::Result<crate::opencode::signin::SignInStatus, OpenCodeError> {
         let status = cx
-            .opencode_signins
+            .sign_ins
             .status(&attempt)
             .ok_or_else(|| not_found("sign-in"))?;
         if matches!(status, crate::opencode::signin::SignInStatus::Complete) {
-            cx.app.recheck_opencode().await;
+            cx.catalog.recheck_local_models().await;
         }
         Ok(status)
     }
@@ -279,10 +280,10 @@ impl Command for SendOpenCodeSignInCode {
         SignInPath { attempt }: SignInPath,
         req: OpenCodeSignInCode,
     ) -> std::result::Result<OkReply, OpenCodeError> {
-        if cx.opencode_signins.status(&attempt).is_none() {
+        if cx.sign_ins.status(&attempt).is_none() {
             return Err(not_found("sign-in").into());
         }
-        cx.opencode_signins
+        cx.sign_ins
             .code(&attempt, req.code)
             .await
             .map_err(|e| bad_request(e.to_string()))?;
@@ -307,7 +308,7 @@ impl Command for CancelOpenCodeSignIn {
         SignInPath { attempt }: SignInPath,
         (): (),
     ) -> std::result::Result<OkReply, OpenCodeError> {
-        cx.opencode_signins.cancel(&attempt).await;
+        cx.sign_ins.cancel(&attempt).await;
         Ok(OK)
     }
 }

@@ -1,3 +1,4 @@
+use crate::db::RunsDb;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
@@ -1156,7 +1157,7 @@ pub(crate) fn run_patterns(
     store: &store::Store,
     run: &str,
 ) -> system::error::Result<orx_signals::Config> {
-    match store.run_monitor_settings(run)? {
+    match RunsDb(store).run_monitor_settings(run)? {
         Some((experiment, raw)) => stored_patterns(&experiment, raw.as_ref()),
         None => Ok(orx_signals::Config::default()),
     }
@@ -1447,7 +1448,7 @@ fn seen_on(
 ) -> system::error::Result<(Seen, Option<String>)> {
     let mut seen = Seen::default();
     let mut newest = None;
-    for run in store
+    for run in RunsDb(store)
         .list_runs_by_experiment(experiment)?
         .iter()
         .take(NEWEST_RUNS)
@@ -1466,7 +1467,7 @@ fn experiment_of(store: &store::Store, id: &str) -> Result<store::LocalExperimen
 
 pub fn described(store: &store::Store, id: &str) -> Result<Value, Refusal> {
     experiment_of(store, id)?;
-    let raw = store.experiment_monitor_settings(id)?;
+    let raw = RunsDb(store).experiment_monitor_settings(id)?;
     let mut described = view_of(store, id, raw.as_ref())?;
     described["patterns"] = json!(stored_patterns(id, raw.as_ref())?.patterns);
     described["plan"] = json!(stored_plan(id, raw.as_ref())?);
@@ -1500,7 +1501,11 @@ fn view_of(store: &store::Store, id: &str, raw: Option<&Value>) -> Result<Value,
         );
     }
     let mut tree = super::monitor::default_view(None);
-    for run in store.list_runs_by_experiment(id)?.iter().take(NEWEST_RUNS) {
+    for run in RunsDb(store)
+        .list_runs_by_experiment(id)?
+        .iter()
+        .take(NEWEST_RUNS)
+    {
         if let Some(snapshot) = super::monitor::checkpoint(store, &run.id)? {
             tree = super::monitor::default_view(Some(&snapshot));
             break;
@@ -1631,7 +1636,7 @@ pub fn set(
         }
         Ok(Value::Object(settings))
     };
-    let saved = store.patch_experiment_monitor_settings(id, |raw| {
+    let saved = RunsDb(store).patch_experiment_monitor_settings(id, |raw| {
         if etag(raw) != expected {
             return Ok(None);
         }
@@ -1670,6 +1675,7 @@ pub fn set(
 
 pub fn check(
     store: &store::Store,
+    runs: &crate::Runs,
     run: &str,
     markup: Option<&str>,
     folded: Option<&orx_signals::Snapshot>,
@@ -1677,7 +1683,11 @@ pub fn check(
 ) -> Result<Value, Refusal> {
     let row = crate::resolve::resolve_run(store, run)?;
     let experiment = &row.experiment_id;
-    let saved = stored(store.experiment_monitor_settings(experiment)?.as_ref());
+    let saved = stored(
+        RunsDb(store)
+            .experiment_monitor_settings(experiment)?
+            .as_ref(),
+    );
     let (markup, name, fix) = match markup {
         Some(markup) => (
             Some(markup.to_owned()),
@@ -1736,7 +1746,7 @@ pub fn check(
             .map(|p| json!({"name": p.name, "done": p.done, "of": p.of, "unit": p.unit, "source": p.source}))
             .collect();
     }
-    let mut monitor = super::monitor::monitor(store, &row)?.1;
+    let mut monitor = super::monitor::monitor(&runs.engine, store, &row)?.1;
     report["disagrees"] = monitor["disagrees"].take();
     if let Some(markup) = report["markup"].as_str().map(str::to_owned) {
         let compiled =
@@ -2009,7 +2019,7 @@ pub fn shown(
         lines.push(format!("Time limit ends at: {}.", system::iso8601_utc(at)));
     }
     let empty = Map::new();
-    let terminal = store::is_terminal_status(&run.status);
+    let terminal = crate::db::is_terminal_status(&run.status);
     let comparison = |name: &str, by: Option<&str>| {
         let by = by
             .or_else(|| signals[name]["vs"].as_str())
@@ -2270,7 +2280,7 @@ pub fn shown(
             .unwrap_or_default();
         if let Some(glob) = block["media"].as_str() {
             let last = block["last"].as_u64().unwrap_or_default() as usize;
-            let active = !store::is_terminal_status(&run.status);
+            let active = !crate::db::is_terminal_status(&run.status);
             let shown =
                 super::media::describe(glob, &monitor["media"][glob], last, active, &run.id);
             lines.push(format!("media{scope} {glob}: {shown}"));

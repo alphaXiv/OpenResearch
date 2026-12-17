@@ -59,7 +59,7 @@ impl Command for ResetUsage {
 
         let claimed = PLANS.claim(Some(("codex", profile)), std::time::Instant::now(), true);
         PLANS.read(claimed).await;
-        cx.app.usage_changed();
+        cx.host.usage_changed();
 
         let outcome = consumed.map_err(|error| match error {
             AccountError::Unsupported => ApiError(
@@ -85,7 +85,7 @@ impl Command for ResetUsage {
             outcome,
             ResetOutcome::Reset | ResetOutcome::NothingToReset | ResetOutcome::AlreadyRedeemed
         ) {
-            cx.app.lift_usage_limit("codex", profile);
+            (cx.wiring.lift_usage_limit)("codex", profile);
         }
         Ok(UsageReset { outcome })
     }
@@ -119,7 +119,7 @@ impl Command for RecordAntigravityInvocation {
         invocation: AntigravityInvocation,
     ) -> std::result::Result<InvocationRecorded, ApiError> {
         blocking_api(move || {
-            cx.app.record_antigravity_invocation(
+            (cx.wiring.record_antigravity_invocation)(
                 &invocation.payload,
                 invocation.execution_id.as_deref(),
             )?;

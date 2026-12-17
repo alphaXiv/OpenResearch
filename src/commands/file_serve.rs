@@ -5,7 +5,6 @@ use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use tokio_util::io::ReaderStream;
 
-use projects::files;
 use system::error::{anyhow, Result};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -18,7 +17,7 @@ const FRAME_SCRIPT: &str = concat!("<script>", include_str!("html_frame.js"), "<
 const HTML: &str = "text/html; charset=utf-8";
 
 fn framed(type_path: &str, serve: Serve) -> bool {
-    serve == Serve::Frame && files::content_type_for_path(type_path) == HTML
+    serve == Serve::Frame && api::mime::content_type_for_path(type_path) == HTML
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,7 +98,7 @@ fn response(
     cache_control: &'static str,
     body: Body,
 ) -> Result<Response> {
-    let content_type = files::content_type_for_path(type_path);
+    let content_type = api::mime::content_type_for_path(type_path);
     let selected_length = range.map_or(size, |range| range.length);
     let length = if framed {
         selected_length + FRAME_SCRIPT.len() as u64
@@ -118,7 +117,7 @@ fn response(
             if framed {
                 "inline"
             } else {
-                files::content_disposition_for_path(type_path)
+                api::mime::content_disposition_for_path(type_path)
             },
         )
         .header(header::CACHE_CONTROL, cache_control)
@@ -126,7 +125,7 @@ fn response(
         .header("x-content-type-options", "nosniff")
         .header(
             "x-openresearch-presentation",
-            files::presentation_for_path(type_path).as_str(),
+            api::mime::presentation_for_path(type_path).as_str(),
         );
     if !framed {
         response = response.header(header::ACCEPT_RANGES, "bytes");
@@ -204,7 +203,7 @@ pub async fn disk_response(
     if method == Method::HEAD || (size == 0 && !framed) {
         let mut result = response(type_path, framed, size, range, cache_control, Body::empty())?;
         if let Ok(modified) = metadata.modified() {
-            let version = files::artifact_version(size, modified.max(std::time::UNIX_EPOCH));
+            let version = projects::artifacts::version(size, modified.max(std::time::UNIX_EPOCH));
             result
                 .headers_mut()
                 .insert(header::ETAG, format!("W/\"{version}\"").parse()?);
@@ -251,7 +250,7 @@ pub async fn git_response(
 
     use std::process::Stdio;
     use tokio::io::AsyncReadExt as _;
-    let mut child = tokio::process::Command::from(projects::git::git_command())
+    let mut child = tokio::process::Command::from(system::git::command())
         .current_dir(repo)
         .env("GIT_TERMINAL_PROMPT", "0")
         .args(["cat-file", "blob", &spec])

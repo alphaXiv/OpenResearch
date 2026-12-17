@@ -1,6 +1,6 @@
 mod account;
+mod driver;
 mod spec;
-mod turn;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -8,25 +8,22 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use crate::acp::process::host::host;
-use crate::api::HarnessInfo;
-use crate::api::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
-use crate::api::{
-    Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, PromptAnswer,
-    SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
+use crate::contract::HarnessInfo;
+use crate::contract::{
+    Account, AgentSpec, CompactInput, DetectInput, Driver, EndReason, InterruptOutcome,
+    SessionHost, SessionRef, SkillPaths, TurnHost, TurnInput,
 };
+use crate::contract::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
+use crate::transcript::{PromptAnswer, WirePrompt};
+pub use driver::{invocation_sample_id, normalize_tool, without_hook_notice};
 use spec::SPEC;
 pub use spec::{approvals_path, stop_error_path, COPY};
 use system::error::{anyhow, Result};
-pub use turn::{invocation_sample_id, normalize_tool, without_hook_notice};
 
 pub struct Antigravity;
 
 #[async_trait]
-impl Agent for Antigravity {
-    fn spec(&self) -> &AgentSpec {
-        &SPEC
-    }
-
+impl Account for Antigravity {
     fn candidates(&self) -> Vec<PathBuf> {
         spec::agy_candidates()
     }
@@ -38,9 +35,16 @@ impl Agent for Antigravity {
         )
         .await
     }
+}
 
-    async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
-        turn::run(input, sink).await
+#[async_trait]
+impl Driver for Antigravity {
+    fn spec(&self) -> &AgentSpec {
+        &SPEC
+    }
+
+    async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnHost) -> TurnResult {
+        driver::run(input, sink).await
     }
 
     async fn answer(
@@ -49,7 +53,7 @@ impl Agent for Antigravity {
         prompt: &WirePrompt,
         answer: &PromptAnswer,
     ) -> Result<ResumeAction> {
-        turn::answer(session, prompt, answer).await
+        driver::answer(session, prompt, answer).await
     }
 
     async fn interrupt(
@@ -61,16 +65,16 @@ impl Agent for Antigravity {
         host().stop_and_settle_steers(session_id, steers).await
     }
 
-    async fn adopt(&self, adoption: Adoption, events: Arc<dyn SessionEvents>) -> Result<()> {
-        turn::adopt(adoption, events).await
+    async fn adopt(&self, adoption: Adoption, events: Arc<dyn SessionHost>) -> Result<()> {
+        driver::adopt(adoption, events).await
     }
 
     async fn compact(
         &self,
         input: CompactInput,
-        events: Arc<dyn SessionEvents>,
+        events: Arc<dyn SessionHost>,
     ) -> Result<CompactOutcome> {
-        turn::compact(input, events).await
+        driver::compact(input, events).await
     }
 
     async fn one_shot(&self, _request: OneShot<'_>, tools: bool) -> Result<OneShotReply> {
@@ -94,11 +98,7 @@ impl Agent for Antigravity {
         Ok(())
     }
 
-    fn config_home(&self) -> Option<PathBuf> {
-        spec::config_home()
-    }
-
-    fn native_skill_roots(&self) -> Vec<PathBuf> {
-        spec::native_skill_roots()
+    fn skills(&self) -> SkillPaths {
+        SkillPaths::new(spec::config_home(), spec::native_skill_roots())
     }
 }

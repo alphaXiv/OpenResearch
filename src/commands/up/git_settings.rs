@@ -1,7 +1,7 @@
 use super::*;
 
 fn git_out(args: &[&str]) -> Option<String> {
-    let out = projects::git::git_command().args(args).output().ok()?;
+    let out = system::git::command().args(args).output().ok()?;
     if !out.status.success() {
         return None;
     }
@@ -38,13 +38,16 @@ pub(super) struct ProjectDefaultsSettings {
     github_authenticated: bool,
 }
 
-fn project_defaults_json(github_status: projects::github::Status) -> ProjectDefaultsSettings {
-    ProjectDefaultsSettings {
-        github_for_new_projects: crate::config::github_for_new_projects(),
-        github_default_prompt_seen: crate::config::github_default_prompt_seen(),
+fn project_defaults_json(
+    github_status: projects::github::Status,
+) -> Result<ProjectDefaultsSettings> {
+    let settings = system::settings::read()?;
+    Ok(ProjectDefaultsSettings {
+        github_for_new_projects: settings.github_for_new_projects.unwrap_or(false),
+        github_default_prompt_seen: settings.github_default_prompt_seen.unwrap_or(false),
         gh_installed: github_status.installed,
         github_authenticated: github_status.authenticated,
-    }
+    })
 }
 
 pub(super) struct GetProjectDefaults;
@@ -64,7 +67,7 @@ impl command::Command for GetProjectDefaults {
         (): (),
         (): (),
     ) -> std::result::Result<ProjectDefaultsSettings, ApiError> {
-        Ok(project_defaults_json(projects::github::status().await))
+        Ok(project_defaults_json(projects::github::status().await)?)
     }
 }
 
@@ -99,11 +102,13 @@ impl command::Command for SetProjectDefaults {
                 "Connect GitHub before enabling it by default for new projects.",
             ));
         }
-        crate::config::set_github_for_new_projects(req.github_for_new_projects)?;
-        if let Some(seen) = req.github_default_prompt_seen {
-            crate::config::set_github_default_prompt_seen(seen)?;
-        }
-        Ok(project_defaults_json(github_status))
+        system::settings::update(|settings| {
+            settings.github_for_new_projects = Some(req.github_for_new_projects);
+            if let Some(seen) = req.github_default_prompt_seen {
+                settings.github_default_prompt_seen = Some(seen);
+            }
+        })?;
+        Ok(project_defaults_json(github_status)?)
     }
 }
 
@@ -162,7 +167,7 @@ impl command::Command for SetGitSettings {
         tokio::task::spawn_blocking(move || {
             for (key, value) in [("user.name", name), ("user.email", email)] {
                 if let Some(v) = value.filter(|v| !v.is_empty()) {
-                    let ok = projects::git::git_command()
+                    let ok = system::git::command()
                         .args(["config", "--global", key, &v])
                         .status()
                         .map(|s| s.success())

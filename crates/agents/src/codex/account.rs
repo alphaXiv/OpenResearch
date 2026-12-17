@@ -12,13 +12,13 @@ use super::spec::{
     codex_candidates, codex_default_model, find_codex, parse_configured_effort,
     parse_custom_provider, CodexConfig, MIN_APP_SERVER_VERSION, SPEC,
 };
-use crate::api::usage::{PlanCredits, PlanResets, PlanWindow, Read, ResetCredit, Snapshot};
-use crate::api::{HarnessInfo, ModelInfo};
-use crate::detect::{jwt_payload, nonempty_str, parse_version, read_json};
-use crate::kit::usage::{remaining_percent, Unanswered};
+use crate::accounts::usage::{remaining_percent, Unanswered};
+use crate::contract::usage::{PlanCredits, PlanResets, PlanWindow, Read, ResetCredit, Snapshot};
+use crate::contract::{HarnessInfo, ModelInfo};
 use crate::native_store::NativeStore;
 use crate::options::title_case;
 use crate::options::OptionChoice;
+use crate::shared::detect::{jwt_payload, nonempty_str, parse_version, read_json};
 use system::error::{anyhow, Result};
 
 pub(super) async fn codex_model_list(bin: &Path, home: Option<&Path>) -> Option<Value> {
@@ -40,7 +40,7 @@ pub async fn codex_luna(profile: Option<&str>) -> Result<Option<(String, String)
     let mut lunas: Vec<_> = parse_model_list(&catalog, None)
         .into_iter()
         .filter(|model| {
-            crate::kit::model_names::canonical(&model.id)
+            crate::models::names::canonical(&model.id)
                 .split('-')
                 .any(|part| part == "luna")
         })
@@ -68,7 +68,7 @@ async fn codex_rpc(
     );
     let (answered, answer) = tokio::sync::oneshot::channel();
     tokio::spawn(async move {
-        let permit = crate::detect::detect_spawn_permit().await;
+        let permit = crate::shared::detect::detect_spawn_permit().await;
         if answered.is_closed() {
             return;
         }
@@ -78,12 +78,15 @@ async fn codex_rpc(
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        crate::kit::prepare_env(&mut cmd);
+        crate::shared::prepare_env(&mut cmd);
         if let Some(home) = &home {
             cmd.env("CODEX_HOME", home);
         }
-        let spawned =
-            tokio::time::timeout_at(deadline, crate::detect::spawn_with_permit(cmd, permit)).await;
+        let spawned = tokio::time::timeout_at(
+            deadline,
+            crate::shared::detect::spawn_with_permit(cmd, permit),
+        )
+        .await;
         let (mut child, permit) = match spawned {
             Ok(Ok(spawned)) => spawned,
             Ok(Err(error)) => {
@@ -485,9 +488,9 @@ pub(super) fn profile_snapshot(info: &mut HarnessInfo, profile: &str, pending: b
     match super::process::home::profile_home(profile) {
         Ok(home) => {
             read_profile_auth(&home, info);
-            info.catalog_pending = info.auth_state != crate::api::HarnessAuthState::NeedsLogin;
+            info.catalog_pending = info.auth_state != crate::contract::HarnessAuthState::NeedsLogin;
         }
-        Err(error) if crate::kit::profiles::invalid_home(&error) => {
+        Err(error) if crate::accounts::profiles::invalid_home(&error) => {
             info.needs_config_repair = true;
             info.agent_note = Some(error.to_string());
         }
@@ -498,11 +501,11 @@ pub(super) fn profile_snapshot(info: &mut HarnessInfo, profile: &str, pending: b
 fn read_profile_auth(home: &Path, info: &mut HarnessInfo) {
     read_auth(home, info);
     info.auth_state = if info.authenticated {
-        crate::api::HarnessAuthState::Ready
+        crate::contract::HarnessAuthState::Ready
     } else if home.join("auth.json").exists() && read_json(home.join("auth.json")).is_none() {
-        crate::api::HarnessAuthState::Unknown
+        crate::contract::HarnessAuthState::Unknown
     } else {
-        crate::api::HarnessAuthState::NeedsLogin
+        crate::contract::HarnessAuthState::NeedsLogin
     };
 }
 
@@ -532,7 +535,7 @@ pub(super) fn apply_codex_catalog(
     let parsed = info.version.as_deref().and_then(parse_version);
     if parsed.is_some_and(|v| v < MIN_APP_SERVER_VERSION) {
         info.agent_ready = false;
-        info.auth_state = crate::api::HarnessAuthState::Unsupported;
+        info.auth_state = crate::contract::HarnessAuthState::Unsupported;
         info.agent_note = Some(
             "OpenResearch needs Codex 0.144 or newer. Update Codex, then check it again."
                 .to_string(),
@@ -546,7 +549,7 @@ pub(super) fn apply_codex_catalog(
 pub async fn detect_profile(
     base: &HarnessInfo,
     home: &Path,
-    identity: crate::api::ProfileIdentity,
+    identity: crate::contract::ProfileIdentity,
 ) -> HarnessInfo {
     let mut info = base.profile_base(identity);
     if !info.installed || info.install_broken {
@@ -564,7 +567,7 @@ pub async fn detect_profile(
     let raw = std::fs::read_to_string(home.join("config.toml")).ok();
     apply_codex_catalog(&mut info, raw.as_deref(), catalog.as_ref(), true, false);
     let configured = info.configured_model.take();
-    crate::kit::selection::resolve_model(&SPEC.caps, &mut info, configured.as_deref());
+    crate::models::selection::resolve_model(&SPEC.caps, &mut info, configured.as_deref());
     info
 }
 
@@ -639,19 +642,23 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
             .is_none_or(|provider| provider.has_model_catalog);
     let mut catalog = None;
     if snapshot {
-        crate::detect::record_selected(
+        crate::shared::detect::record_selected(
             &mut info,
             true,
             &crate::codex::spec::COPY,
             find_codex,
             async {
-                crate::detect::select_working(&crate::codex::spec::COPY, codex_candidates(), None)
-                    .await
+                crate::shared::detect::select_working(
+                    &crate::codex::spec::COPY,
+                    codex_candidates(),
+                    None,
+                )
+                .await
             },
         )
         .await;
     } else {
-        let (selected, probed) = crate::detect::select_and_speculate(
+        let (selected, probed) = crate::shared::detect::select_and_speculate(
             &crate::codex::spec::COPY,
             codex_candidates(),
             None,
@@ -672,14 +679,14 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
 
     if info.installed && !info.install_broken {
         info.auth_state = if info.authenticated {
-            crate::api::HarnessAuthState::Ready
+            crate::contract::HarnessAuthState::Ready
         } else if custom_provider.is_none()
             && home.join("auth.json").exists()
             && read_json(home.join("auth.json")).is_none()
         {
-            crate::api::HarnessAuthState::Unknown
+            crate::contract::HarnessAuthState::Unknown
         } else {
-            crate::api::HarnessAuthState::NeedsLogin
+            crate::contract::HarnessAuthState::NeedsLogin
         };
     }
     info.agent_ready = info.ready();

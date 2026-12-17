@@ -5,7 +5,8 @@ mod runtime;
 mod server;
 
 pub use database::provide_chat_sessions;
-pub(super) use database::{credential_integrations, sign_out_everywhere, DatabaseLease};
+pub(crate) use database::DatabaseLease;
+pub(super) use database::{credential_integrations, sign_out_everywhere};
 pub(crate) use home::sweep_opencode;
 pub use home::{
     delete_opencode_sessions, opencode_has_session, opencode_relocation, opencode_session,
@@ -17,5 +18,5 @@ pub use runtime::{
     prepare_database, resolve_binary, resolve_binary_at, user_binary, AgentEndpoint,
     ResolvedBinary, IN_USE,
 };
-pub use server::{free_port, host, AgentHost, AgentStatus};
+pub use server::{host, AgentStatus};
 pub(super) use server::{steer_inbox_id, Launch, ResolvedRuntime};

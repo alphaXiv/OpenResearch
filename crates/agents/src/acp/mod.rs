@@ -3,23 +3,25 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::api::HarnessInfo;
-use crate::api::{
-    Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, NativeOptions,
-    OrxTools, PromptAnswer, SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
+use crate::accounts::installs::Copies;
+use crate::contract::HarnessInfo;
+use crate::contract::{
+    Account, AgentSpec, CompactInput, DetectInput, Driver, EndReason, InterruptOutcome,
+    NativeConfig, NativeOptions, OrxTools, SessionHost, SessionRef, SkillPaths, TurnHost,
+    TurnInput,
 };
-use crate::api::{CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
-use crate::kit::copies::Copies;
+use crate::contract::{CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
+use crate::transcript::{PromptAnswer, WirePrompt};
 use system::error::{anyhow, Result};
 
 mod account;
+pub(crate) mod driver;
 pub(crate) mod process;
 pub(crate) mod spec;
-pub(crate) mod turn;
 
+use driver::configure;
 use process::host::host;
 pub use spec::{approval_options, Definition};
-use turn::configure;
 
 pub use process::{stop_one_shots, test_connection, TestResult};
 pub use spec::{
@@ -43,17 +45,20 @@ impl Acp {
 }
 
 #[async_trait]
-impl Agent for Acp {
+impl Account for Acp {
+    async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
+        account::detect(&self.launch, input.snapshot, self.copies).await
+    }
+}
+
+#[async_trait]
+impl Driver for Acp {
     fn spec(&self) -> &AgentSpec {
         &self.spec
     }
 
-    async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
-        account::detect(&self.launch, input.snapshot, self.copies).await
-    }
-
-    async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
-        turn::run(input, sink, &self.spec, &self.launch, self.copies).await
+    async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnHost) -> TurnResult {
+        driver::run(input, sink, &self.spec, &self.launch, self.copies).await
     }
 
     async fn answer(
@@ -62,7 +67,7 @@ impl Agent for Acp {
         prompt: &WirePrompt,
         answer: &PromptAnswer,
     ) -> Result<ResumeAction> {
-        turn::answer(session, prompt, answer).await
+        driver::answer(session, prompt, answer).await
     }
 
     async fn interrupt(
@@ -76,8 +81,8 @@ impl Agent for Acp {
 
     async fn adopt(
         &self,
-        adoption: crate::api::Adoption,
-        events: Arc<dyn SessionEvents>,
+        adoption: crate::contract::Adoption,
+        events: Arc<dyn SessionHost>,
     ) -> Result<()> {
         host().adopt(adoption, events, None, self.copies).await
     }
@@ -85,7 +90,7 @@ impl Agent for Acp {
     async fn compact(
         &self,
         _input: CompactInput,
-        _events: Arc<dyn SessionEvents>,
+        _events: Arc<dyn SessionHost>,
     ) -> Result<CompactOutcome> {
         Ok(CompactOutcome::Fallback)
     }
@@ -107,8 +112,19 @@ impl Agent for Acp {
         Ok(())
     }
 
-    fn native_options(&self, configuration: &Value) -> Option<NativeOptions> {
-        Some(process::native_options(configuration))
+    fn skills(&self) -> SkillPaths {
+        SkillPaths::new(None, Vec::new())
+    }
+
+    fn native_config(&self) -> Option<&dyn NativeConfig> {
+        Some(self)
+    }
+}
+
+#[async_trait]
+impl NativeConfig for Acp {
+    fn options(&self, configuration: &Value) -> NativeOptions {
+        process::native_options(configuration)
     }
 
     fn missing_prompt(&self) -> Result<()> {

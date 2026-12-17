@@ -2,6 +2,8 @@ use std::future::Future;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
+use tokio::sync::Notify;
+
 pub const REAPER_INTERVAL: Duration = Duration::from_secs(30);
 
 const LOW_MEMORY_BYTES: u64 = 8 * 1024 * 1024 * 1024;
@@ -50,8 +52,45 @@ impl IdlePolicy {
     }
 }
 
+pub fn pick_idle(policy: IdlePolicy, idle_for: &[Duration]) -> Vec<(usize, &'static str)> {
+    pick_idle_by(
+        policy,
+        idle_for,
+        |index| (idle_for[index] >= policy.idle_timeout).then_some("idle-expired"),
+        "idle-limit",
+    )
+}
+
+pub fn pick_idle_by<R: Copy>(
+    policy: IdlePolicy,
+    idle_for: &[Duration],
+    expired: impl Fn(usize) -> Option<R>,
+    over_limit: R,
+) -> Vec<(usize, R)> {
+    let mut picked = Vec::new();
+    let mut warm = Vec::new();
+    for index in 0..idle_for.len() {
+        match expired(index) {
+            Some(reason) => picked.push((index, reason)),
+            None => warm.push(index),
+        }
+    }
+    let warm_idle_for = warm
+        .iter()
+        .map(|&index| idle_for[index])
+        .collect::<Vec<_>>();
+    picked.extend(
+        policy
+            .over_limit(&warm_idle_for)
+            .into_iter()
+            .map(|index| (warm[index], over_limit)),
+    );
+    picked
+}
+
 pub fn spawn_reaper<T, F>(
     host: &Arc<T>,
+    wake: Option<Arc<Notify>>,
     reap: impl Fn(Arc<T>, Instant, IdlePolicy) -> F + Send + 'static,
 ) where
     T: Send + Sync + 'static,
@@ -59,13 +98,18 @@ pub fn spawn_reaper<T, F>(
 {
     let host = Arc::downgrade(host);
     tokio::spawn(async move {
-        let mut interval = tokio::time::interval_at(
-            tokio::time::Instant::now() + REAPER_INTERVAL,
-            REAPER_INTERVAL,
-        );
+        let mut interval = tokio::time::interval(REAPER_INTERVAL);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
-            interval.tick().await;
+            match &wake {
+                Some(wake) => tokio::select! {
+                    _ = interval.tick() => {}
+                    _ = wake.notified() => {}
+                },
+                None => {
+                    interval.tick().await;
+                }
+            }
             let Some(host) = host.upgrade() else {
                 break;
             };

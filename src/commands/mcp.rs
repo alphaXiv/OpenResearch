@@ -291,14 +291,7 @@ fn chat_asks_before_tools() -> bool {
     let Ok(session) = std::env::var("ORX_SESSION_ID") else {
         return false;
     };
-    let path = agents::antigravity::approvals_path(&session);
-    path.try_exists().unwrap_or_else(|error| {
-        eprintln!(
-            "orx antigravity-gate: could not read {}: {error}",
-            path.display()
-        );
-        false
-    })
+    agents::gate_asks_before_tools(&session)
 }
 
 const STOP_HOLD_LIMIT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
@@ -333,10 +326,10 @@ async fn background_stop(payload: &Value) -> Value {
         if news || timer_due.is_some_and(|due| system::now_ms() >= due) {
             return json!({"decision": "continue", "reason": "[orx] Background work you started has reported back. Continue the request; end your turn once it is complete."});
         }
-        if started.elapsed() >= system::config::paced(STOP_HOLD_LIMIT) {
+        if started.elapsed() >= system::clock::paced(STOP_HOLD_LIMIT) {
             return json!({"decision": "continue", "reason": "[orx] Work you started in the background is still running. Continue with anything else the request needs, or end your turn to keep waiting for it."});
         }
-        tokio::time::sleep(system::config::paced(std::time::Duration::from_secs(1))).await;
+        tokio::time::sleep(system::clock::paced(std::time::Duration::from_secs(1))).await;
     }
 }
 
@@ -352,12 +345,7 @@ fn save_stop_error(payload: &Value) {
         return;
     };
     let saved = json!({"conversationId": payload["conversationId"], "error": error});
-    if let Err(failure) = std::fs::write(
-        agents::antigravity::stop_error_path(&session),
-        saved.to_string(),
-    ) {
-        eprintln!("orx antigravity-gate: could not save agy's turn error: {failure}");
-    }
+    agents::gate_save_stop_error(&session, &saved);
 }
 
 struct Inbox {
@@ -459,7 +447,7 @@ fn invocation_overwrite(input: &str) -> Option<Value> {
     identity.validate().ok()?;
     let command = format!(
         "export ORX_INVOCATION_CONTEXT={}; {command}",
-        remote::ssh::sh_quote(&serde_json::to_string(&identity).ok()?)
+        system::process::sh_quote(&serde_json::to_string(&identity).ok()?)
     );
     Some(json!({ "CommandLine": command }))
 }
@@ -491,19 +479,13 @@ pub(crate) fn record_post_invocation(
     let key = planner
         .clone()
         .unwrap_or_else(|| format!("antigravity:{conversation}:invocation:{step}"));
-    store.record_native_invocation(&key, &identity, Some(conversation))?;
-    if let (Some(planner), Some(execution)) = (planner, execution) {
-        store.record_usage_sample(
-            execution,
-            &planner,
-            "antigravity",
-            Some(model),
-            None,
-            &Default::default(),
-            store::SampleCost::Unreported { one_request: false },
-        )?;
-    }
-    Ok(())
+    turns::record_native_invocation(
+        store,
+        &key,
+        &identity,
+        conversation,
+        execution.zip(planner.as_deref()),
+    )
 }
 
 fn invocation_key(payload: &Value, conversation: &str, step: i64) -> Option<String> {
@@ -517,5 +499,5 @@ fn invocation_key(payload: &Value, conversation: &str, step: i64) -> Option<Stri
                 .filter(|row| row["type"] == "PLANNER_RESPONSE")
                 .find_map(|row| row["step_index"].as_i64().filter(|index| *index >= step))
         });
-    planner.map(|planner| agents::antigravity::invocation_sample_id(conversation, planner))
+    planner.map(|planner| agents::gate_invocation_sample_id(conversation, planner))
 }

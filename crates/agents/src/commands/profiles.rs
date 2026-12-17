@@ -29,14 +29,14 @@ impl Command for CreateAgentProfile {
         (): (),
         req: CreateAgentProfileReq,
     ) -> std::result::Result<CreatedId, ApiError> {
-        cx.app.reject_if_moving()?;
+        cx.host.admit(api::Admit::DataDir)?;
         let id = tokio::task::spawn_blocking(move || {
             crate::profiles::create(&req.harness, &req.name, req.icon)
         })
         .await
         .map_err(|e| anyhow!("Agent account creation failed: {e}"))?
         .map_err(bad_request)?;
-        cx.app.catalog_changed();
+        cx.catalog.changed();
         Ok(CreatedId { id })
     }
 }
@@ -66,7 +66,7 @@ impl Command for SetAgentProfileKey {
     ) -> std::result::Result<OkReply, ApiError> {
         use tokio::io::AsyncWriteExt;
 
-        cx.app.reject_if_moving()?;
+        cx.host.admit(api::Admit::DataDir)?;
         if crate::profiles::harness_of(&id) != Some("codex") {
             return Err(bad_request("Choose an existing OpenAI Codex account"));
         }
@@ -80,7 +80,7 @@ impl Command for SetAgentProfileKey {
 
         let mut command = system::process::tokio_command(&bin);
         command.args(["login", "--with-api-key"]);
-        crate::kit::prepare_env(&mut command);
+        crate::shared::prepare_env(&mut command);
         command
             .envs(env)
             .stdin(std::process::Stdio::piped())
@@ -118,9 +118,9 @@ impl Command for SetAgentProfileKey {
             .into());
         }
 
-        cx.app.refresh_harness("codex", false).await;
+        cx.catalog.refresh("codex", false).await;
         crate::usage::PLANS.accounts_changed();
-        cx.app.usage_changed();
+        cx.host.usage_changed();
         Ok(OK)
     }
 }
@@ -149,15 +149,15 @@ impl Command for EditAgent {
         edit: crate::profiles::Edit,
     ) -> std::result::Result<Empty, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(api::Admit::DataDir)?;
         let relabels = tokio::task::spawn_blocking(move || crate::profiles::edit(&key, &edit))
             .await
             .map_err(|e| anyhow!("Agent update failed: {e}"))?
             .map_err(bad_request)?;
         if relabels {
-            state.app.recheck_opencode().await;
+            state.catalog.recheck_local_models().await;
         } else {
-            state.app.catalog_changed();
+            state.catalog.changed();
         }
         Ok(Empty {})
     }
@@ -180,7 +180,7 @@ impl Command for DeleteAgentProfile {
         EntryPath { id }: EntryPath,
         (): (),
     ) -> std::result::Result<OkReply, ApiError> {
-        cx.app.reject_if_moving()?;
+        cx.host.admit(api::Admit::DataDir)?;
         let harness = crate::profiles::harness_of(&id)
             .ok_or_else(|| bad_request("Choose an existing agent account"))?;
         if let Ok(env) = crate::profiles::login_env(&id) {
@@ -198,7 +198,7 @@ impl Command for DeleteAgentProfile {
                 } else {
                     command.arg("logout");
                 }
-                crate::kit::prepare_env(&mut command);
+                crate::shared::prepare_env(&mut command);
                 command
                     .envs(env)
                     .stdin(std::process::Stdio::null())
@@ -213,9 +213,9 @@ impl Command for DeleteAgentProfile {
             .await
             .map_err(|e| anyhow!("Agent account removal failed: {e}"))?
             .map_err(bad_request)?;
-        cx.app.catalog_changed();
+        cx.catalog.changed();
         crate::usage::PLANS.accounts_changed();
-        cx.app.usage_changed();
+        cx.host.usage_changed();
         Ok(OK)
     }
 }

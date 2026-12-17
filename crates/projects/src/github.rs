@@ -4,8 +4,8 @@ use serde_json::Value;
 
 use system::error::{anyhow, Result};
 
-pub use system::net::UA;
-pub const SHALLOW_CLONE_THRESHOLD_KB: u64 = 250 * 1024;
+use system::net::UA;
+const SHALLOW_CLONE_THRESHOLD_KB: u64 = 250 * 1024;
 
 #[derive(Clone, Copy)]
 pub struct Status {
@@ -13,7 +13,7 @@ pub struct Status {
     pub authenticated: bool,
 }
 
-pub fn should_shallow_clone(size_kb: Option<u64>) -> bool {
+pub(crate) fn should_shallow_clone(size_kb: Option<u64>) -> bool {
     size_kb.is_some_and(|size| size >= SHALLOW_CLONE_THRESHOLD_KB)
 }
 
@@ -105,10 +105,7 @@ fn repository_owner(organization: Option<&str>) -> Result<Option<String>> {
     Ok(Some(organization.to_string()))
 }
 
-pub async fn create_project_repo(
-    repo: &str,
-    organization: Option<&str>,
-) -> Result<(String, String)> {
+pub async fn create_repo(repo: &str, organization: Option<&str>) -> Result<(String, String)> {
     let owner = match repository_owner(organization)? {
         Some(owner) => owner,
         None => viewer_login().await?,
@@ -132,7 +129,7 @@ pub async fn create_project_repo(
     ))
 }
 
-pub async fn available_project_repo_name(repo: &str) -> Result<String> {
+pub(crate) async fn available_project_repo_name(repo: &str) -> Result<String> {
     let owner = viewer_login().await?;
     for suffix in 1..=100 {
         let candidate = repository_candidate(repo, suffix);
@@ -145,7 +142,7 @@ pub async fn available_project_repo_name(repo: &str) -> Result<String> {
     ))
 }
 
-pub async fn public_repo_size_kb(url: &str) -> Option<u64> {
+pub(crate) async fn public_repo_size_kb(url: &str) -> Option<u64> {
     let (owner, repo) = crate::git::github_repository(url)?;
     let client = system::net::remote_client()
         .timeout(Duration::from_secs(10))
@@ -175,7 +172,7 @@ pub struct RepoMeta {
     pub archived: bool,
 }
 
-pub async fn viewer_login() -> Result<String> {
+pub(crate) async fn viewer_login() -> Result<String> {
     gh(&["api", "user", "--jq", ".login"], Duration::from_secs(10))
         .await
         .and_then(|login| {
@@ -187,7 +184,7 @@ pub async fn viewer_login() -> Result<String> {
         })
 }
 
-pub async fn viewer_organizations() -> Result<Vec<String>> {
+pub(crate) async fn viewer_organizations() -> Result<Vec<String>> {
     let logins = gh(
         &["api", "--paginate", "user/orgs", "--jq", ".[].login"],
         Duration::from_secs(15),

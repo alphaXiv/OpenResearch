@@ -7,9 +7,9 @@ use super::super::process::{credential_integrations, sign_out_everywhere};
 use super::super::spec::{
     local_models, opencode_auth_path, opencode_db, provider_enabled, user_configs, CONFIG_GROUPS,
 };
-use crate::api::FoundProvider;
-use crate::detect::read_json;
+use crate::contract::FoundProvider;
 use crate::native_store::NativeStore;
+use crate::shared::detect::read_json;
 use system::error::{anyhow, Result};
 
 pub(in crate::opencode) fn env_only_providers(
@@ -33,7 +33,7 @@ pub(in crate::opencode) fn env_only_providers(
         .filter_map(|integration| {
             let id = integration["id"].as_str()?;
             if id == "opencode"
-                || id.starts_with(crate::api::HOSTED_PROVIDER_PREFIX)
+                || id.starts_with(crate::contract::HOSTED_PROVIDER_PREFIX)
                 || records.contains_key(id)
                 || endpoints.contains_key(id)
                 || explicit.contains(id)
@@ -59,7 +59,7 @@ pub(in crate::opencode) fn found_providers<'a>(
     let endpoints = local_models::read().unwrap_or_default();
     let owned = |id: &str| {
         id == "opencode"
-            || id.starts_with(crate::api::HOSTED_PROVIDER_PREFIX)
+            || id.starts_with(crate::contract::HOSTED_PROVIDER_PREFIX)
             || endpoints.contains_key(id)
             || records.contains_key(id)
     };
@@ -237,7 +237,7 @@ fn rewrite_json(path: &Path, mode: Option<u32>, change: impl FnOnce(&mut Value))
     change(&mut value);
     let mut bytes = serde_json::to_vec_pretty(&value)?;
     bytes.push(b'\n');
-    system::atomic_write_with_mode(&path, &bytes, mode)
+    system::paths::atomic_write_with_mode(&path, &bytes, mode)
         .map_err(|error| anyhow!("Could not write {}: {error}", path.display()))
 }
 

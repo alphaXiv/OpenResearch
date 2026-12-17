@@ -380,7 +380,7 @@ impl ApiClient {
                     let original = original_in_flight.get_or_insert_with(|| {
                         rows.iter()
                             .filter(|run| {
-                                !store::is_terminal_status(
+                                !runs::is_terminal_status(
                                     run["status"].as_str().unwrap_or_default(),
                                 )
                             })
@@ -393,7 +393,7 @@ impl ApiClient {
                         }
                         if let Some(run) = rows.iter().find(|run| {
                             run["id"].as_str().is_some_and(|id| original.contains(id))
-                                && store::is_terminal_status(
+                                && runs::is_terminal_status(
                                     run["status"].as_str().unwrap_or_default(),
                                 )
                         }) {
@@ -416,7 +416,7 @@ impl ApiClient {
                     return Ok(());
                 }
                 let run: Run = serde_json::from_value(value)?;
-                if store::is_terminal_status(run.status.as_str()) {
+                if runs::is_terminal_status(run.status.as_str()) {
                     println!("{} {}", run.id, run.display_status());
                     if let Some(detail) = run.contact_detail() {
                         eprintln!("{detail}");
@@ -519,7 +519,7 @@ impl ApiClient {
         let mut client = self.clone();
         let mut events = client.events(&filter, None).await?;
         let mut cursor = 0;
-        let mut identity: Option<compute::api::FileIdent> = None;
+        let mut identity: Option<compute::backend::FileIdent> = None;
         let mut finished = false;
         let mut backoff = Duration::from_millis(250);
         'follow: loop {
@@ -566,9 +566,9 @@ impl ApiClient {
                     Err(error) => return Err(error.into()),
                 };
                 backoff = Duration::from_millis(250);
-                let page: compute::api::LogPage = serde_json::from_slice(&bytes)?;
+                let page: compute::backend::LogPage = serde_json::from_slice(&bytes)?;
                 match page {
-                    compute::api::LogPage::Data {
+                    compute::backend::LogPage::Data {
                         len: _,
                         ident,
                         start,
@@ -589,7 +589,7 @@ impl ApiClient {
                             break;
                         }
                     }
-                    compute::api::LogPage::Reset { info } => {
+                    compute::backend::LogPage::Reset { info } => {
                         if reset {
                             return Err(anyhow!("Log keeps changing; try again"));
                         }
@@ -612,7 +612,7 @@ impl ApiClient {
             match events.next().await {
                 Some(Ok(event)) => {
                     finished =
-                        store::is_terminal_status(event["status"].as_str().unwrap_or_default())
+                        runs::is_terminal_status(event["status"].as_str().unwrap_or_default())
                 }
                 Some(Err(error))
                     if !error.chain().any(|cause| {

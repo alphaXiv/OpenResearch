@@ -269,14 +269,12 @@ pub trait ProjectWorkspace {
 
 impl ProjectWorkspace for store::Store {
     fn project_workspace_state(&self, id: &str) -> Result<Option<WorkspaceState>> {
-        Ok(self
-            .project_workspace_json(id)?
-            .and_then(WorkspaceState::from_stored))
+        Ok(projects::workspace(self, id)?.and_then(WorkspaceState::from_stored))
     }
 
     fn set_project_workspace_state(&self, id: &str, workspace: &WorkspaceState) -> Result<bool> {
         workspace.validate()?;
-        self.set_project_workspace_json(id, workspace)
+        projects::set_workspace(self, id, workspace)
     }
 }
 
@@ -357,7 +355,18 @@ fn valid_location(location: &str) -> bool {
 
 #[derive(Serialize)]
 #[serde(transparent)]
-pub struct UiState(pub store::StoredUiState);
+pub struct UiState(store::StoredUiState);
+
+impl UiState {
+    pub fn new(mut stored: store::StoredUiState) -> Result<Self> {
+        stored.workspace = stored
+            .workspace
+            .and_then(GlobalWorkspaceState::from_stored)
+            .map(serde_json::to_value)
+            .transpose()?;
+        Ok(Self(stored))
+    }
+}
 
 impl schemars::JsonSchema for UiState {
     fn schema_name() -> std::borrow::Cow<'static, str> {

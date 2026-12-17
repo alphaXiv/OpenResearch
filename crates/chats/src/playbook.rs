@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 
+use crate::db::ChatsDb;
 use agents::PLAYBOOK_REL;
-use projects::git;
+use projects::git::Repo;
 use store::LocalProject;
 use system::error::{anyhow, Result};
 
@@ -25,7 +26,7 @@ impl ProjectState {
     fn load(project_id: &str) -> Result<Self> {
         let store = store::Store::open()?;
         let experiments = store.list_experiments_by_project(project_id)?.len();
-        let runs = store.list_runs_by_project(project_id)?;
+        let runs = runs::Runs::list_runs_by_project(&store, project_id)?;
         let active_runs = runs
             .iter()
             .filter(|run| matches!(run.status.as_str(), "starting" | "running"))
@@ -96,7 +97,7 @@ pub fn playbook_md(project: &LocalProject, state: &ProjectState) -> String {
     } else {
         "- GitHub publication: disabled"
     };
-    let artifacts = projects::files::files_dir(project)
+    let artifacts = projects::artifacts::dir(project)
         .to_string_lossy()
         .into_owned();
     let paper_line = project.paper_id.as_deref().map_or(String::new(), |p| {
@@ -163,7 +164,7 @@ pub fn playbook_md(project: &LocalProject, state: &ProjectState) -> String {
     )
 }
 
-fn append_director_playbook(playbook: String, swarm: &store::StoredSwarm) -> String {
+fn append_director_playbook(playbook: String, swarm: &crate::db::StoredSwarm) -> String {
     let mut facts = vec![
         format!(
             "- Swarm: **{}** (`{}` · status: `{}`)",
@@ -186,7 +187,7 @@ fn append_director_playbook(playbook: String, swarm: &store::StoredSwarm) -> Str
     if let Some(usd) = swarm.config.compute_spend_limit_usd {
         facts.push(format!("- Compute spend limit: ${usd:.2}"));
     }
-    let body = projects::user_skills::strip_frontmatter(SWARM_DIRECTOR_SKILL)
+    let body = projects::skills::strip_frontmatter(SWARM_DIRECTOR_SKILL)
         .unwrap_or(SWARM_DIRECTOR_SKILL)
         .trim();
     format!(
@@ -197,7 +198,7 @@ fn append_director_playbook(playbook: String, swarm: &store::StoredSwarm) -> Str
 }
 
 fn exclude_agent_files(hub: &Path) {
-    let Ok(git_dir) = git::common_git_dir(hub) else {
+    let Ok(git_dir) = Repo::open(hub).common_git_dir() else {
         return;
     };
     let path = git_dir.join("info").join("exclude");
@@ -239,7 +240,8 @@ pub fn ensure_playbook(
     session_skills_dir: Option<&str>,
 ) -> Result<(PathBuf, PathBuf)> {
     let store = store::Store::open()?;
-    let workdir = git::ensure_session_worktree(&store, project, session_id)?;
+    let workdir =
+        projects::checkout(&store, project, Some(session_id), projects::Create::Yes)?.root;
     let playbook = workdir.join(PLAYBOOK_REL);
     if let Some(parent) = playbook.parent() {
         std::fs::create_dir_all(parent)
@@ -247,7 +249,7 @@ pub fn ensure_playbook(
     }
     let project_state = ProjectState::load(&project.id)?;
     let mut rendered = playbook_md(project, &project_state);
-    if let Some(swarm) = store.get_swarm_by_companion_session(session_id)? {
+    if let Some(swarm) = ChatsDb(&store).get_swarm_by_companion_session(session_id)? {
         rendered = append_director_playbook(rendered, &swarm);
     }
     std::fs::write(&playbook, rendered)
@@ -255,12 +257,8 @@ pub fn ensure_playbook(
     let chat_format = workdir.join(CHAT_FORMAT_REL);
     std::fs::write(&chat_format, CHAT_FORMAT)
         .map_err(|e| anyhow!("Could not write {}: {}", chat_format.display(), e))?;
-    if let Some(dir) = session_skills_dir {
-        projects::agent_skills::ensure_session_skills(&workdir, dir)?;
-        projects::user_skills::write_into_session(&workdir, dir)?;
-    }
-    projects::latex_templates::write_into_session(&workdir)?;
+    projects::skills::install_into(&workdir, session_skills_dir)?;
     exclude_agent_files(Path::new(&project.repo_path));
-    let _ = projects::files::ensure_dir(project);
+    let _ = system::paths::create_dir_all(&projects::artifacts::dir(project));
     Ok((workdir, playbook))
 }

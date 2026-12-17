@@ -9,6 +9,7 @@ dependencies = [
  "anyhow",
  "api",
  "base64 0.22.1",
+ "diesel",
  "futures",
  "httpdate",
  "libc",
@@ -108,8 +109,8 @@ dependencies = [
  "fd-lock",
  "flate2",
  "futures",
+ "keep",
  "libc",
- "remote",
  "reqwest",
  "rusqlite",
  "ruzstd",
@@ -119,11 +120,13 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "store",
  "system",
  "tar",
  "tokio",
  "tokio-util",
  "toml 0.8.2",
+ "url",
  "uuid",
  "windows-sys 0.61.2",
  "zip",
@@ -609,7 +612,9 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "compute",
+ "diesel",
  "futures",
+ "keep",
  "projects",
  "regex",
  "remote",
@@ -715,6 +720,7 @@ dependencies = [
  "fd-lock",
  "futures",
  "glob",
+ "host-binary",
  "libc",
  "orx-host",
  "orx-host-proto",
@@ -725,6 +731,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "store",
  "system",
  "tokio",
  "tokio-util",
@@ -1994,6 +2001,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "host-binary"
+version = "0.2.32"
+dependencies = [
+ "anyhow",
+ "sha2",
+ "system",
+ "uuid",
+]
+
+[[package]]
 name = "html5ever"
 version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2440,6 +2457,21 @@ dependencies = [
  "futures-util",
  "once_cell",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "keep"
+version = "0.2.32"
+dependencies = [
+ "anyhow",
+ "host-binary",
+ "orx-keep",
+ "serde",
+ "serde_json",
+ "system",
+ "tokio",
+ "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3007,6 +3039,7 @@ dependencies = [
  "hmac",
  "hyper",
  "hyper-util",
+ "keep",
  "libc",
  "muda",
  "objc2",
@@ -3489,10 +3522,10 @@ dependencies = [
  "agents",
  "anyhow",
  "api",
- "async-trait",
  "base64 0.22.1",
  "cbc",
  "compute",
+ "diesel",
  "futures",
  "libc",
  "pbkdf2",
@@ -3719,13 +3752,14 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.22.1",
+ "diesel",
  "fd-lock",
  "futures",
+ "host-binary",
  "hyper",
  "hyper-util",
  "libc",
  "orx-host-proto",
- "orx-keep",
  "reqwest",
  "rusqlite",
  "schemars 1.2.2",
@@ -4442,13 +4476,11 @@ version = "0.2.32"
 dependencies = [
  "diesel",
  "diesel_migrations",
- "fd-lock",
  "orx-host-proto",
  "schemars 1.2.2",
  "serde",
  "serde_json",
  "system",
- "uuid",
 ]
 
 [[package]]
@@ -5051,11 +5083,10 @@ dependencies = [
  "agents",
  "anyhow",
  "async-trait",
+ "diesel",
  "fd-lock",
  "futures",
- "remote",
- "reqwest",
- "rusqlite",
+ "keep",
  "schemars 1.2.2",
  "serde",
  "serde_json",

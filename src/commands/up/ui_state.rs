@@ -1,4 +1,5 @@
 use super::*;
+use crate::db::AppDb;
 
 #[derive(Serialize, Deserialize, schemars::JsonSchema)]
 pub(super) struct DashboardLocale {
@@ -31,13 +32,19 @@ impl command::Command for SetDashboardLocale {
             return Err(bad_request(format!("invalid locale: {locale:?}")));
         }
         tokio::task::spawn_blocking(move || {
-            system::settings::set_dashboard_locale(&locale)
-                .map_err(|e| ApiError::from(anyhow!("could not save the dashboard locale: {e}")))?;
-            account::telemetry::capture("dashboard_locale", json!({}));
+            if system::settings::read()?.dashboard_locale.as_deref() != Some(locale.as_str()) {
+                system::settings::update(|settings| {
+                    settings.dashboard_locale = Some(locale.clone())
+                })
+                .context("could not save the dashboard locale")
+                .map_err(ApiError::from)?;
+            }
+            account::telemetry::capture(account::telemetry::Event::DashboardLocale);
             Ok(DashboardLocale { locale })
         })
         .await
-        .map_err(|e| ApiError::from(anyhow!("locale task failed: {e}")))?
+        .context("locale task failed")
+        .map_err(ApiError::from)?
     }
 }
 
@@ -76,7 +83,7 @@ impl command::Command for GetUiState {
                 }
             }
         }
-        Ok(crate::workspace_state::UiState(preferences))
+        Ok(crate::workspace_state::UiState::new(preferences)?)
     }
 }
 
@@ -276,7 +283,7 @@ impl command::Command for SetUiState {
                 .map(stored_agent_selection)
                 .transpose()?;
             let list = |list: Option<Vec<String>>| list.map(serde_json::to_value).transpose();
-            store.update_ui_state(&UiStateChanges {
+            AppDb(&store).update_ui_state(&UiStateChanges {
                 onboarding_completed: None,
                 tour_completed: req.tour_completed,
                 preferred_agent: selection.map(serde_json::to_value).transpose()?,
@@ -306,6 +313,6 @@ impl command::Command for SetUiState {
         if switched {
             state.events.emit(UiEvent::HarnessCatalog {});
         }
-        Ok(crate::workspace_state::UiState(saved))
+        Ok(crate::workspace_state::UiState::new(saved)?)
     }
 }

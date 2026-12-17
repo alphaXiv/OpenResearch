@@ -1,22 +1,23 @@
+use crate::contract::SessionNote;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use remote::keep::{self, KeptHandle, KeptStdin, KeptStdout};
+use keep::{self, KeptHandle, KeptStdin, KeptStdout};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot, Mutex};
 
 use super::accounting::{capture_reroute, unowned_usage};
-use crate::api::SetupFailure;
-use crate::api::{SessionEvents, UsageEvent};
 use crate::codex::spec::{find_codex, find_codex_required, MIN_APP_SERVER_VERSION};
-use crate::detect::{bin_version, parse_version};
+use crate::contract::SetupFailure;
+use crate::contract::{SessionHost, UsageEvent};
 use crate::lifecycle::IdlePolicy;
 use crate::native_store::NativeStore;
+use crate::shared::detect::{bin_version, parse_version};
 use system::error::{anyhow, Result};
 
 pub(in crate::codex) async fn app_server_supported() -> bool {
@@ -177,7 +178,7 @@ pub struct CodexClient {
     skills: Option<u64>,
     bin: PathBuf,
     session_id: String,
-    events: Arc<dyn SessionEvents>,
+    events: Arc<dyn SessionHost>,
     turn_models: std::sync::Mutex<HashMap<(String, String), String>>,
     last_active: std::sync::Mutex<Instant>,
 }
@@ -528,10 +529,6 @@ impl CodexClient {
         self.native_store
     }
 
-    pub fn session_id(&self) -> &str {
-        &self.session_id
-    }
-
     pub fn turn_models(&self) -> &std::sync::Mutex<HashMap<(String, String), String>> {
         &self.turn_models
     }
@@ -818,12 +815,11 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
                             )
                         })
                         .collect();
-                    let settled =
-                        client
-                            .events
-                            .idle_output(&client.child, offset, &usage, &mut || {
-                                client.saved_through(offset)
-                            });
+                    let settled = client.events.idle_usage(&usage).and_then(|()| {
+                        client.saved_through(offset)?;
+                        client.child.ack(offset);
+                        Ok(())
+                    });
                     match settled {
                         Ok(()) => deferred_usage.clear(),
                         Err(error) => {
@@ -844,7 +840,7 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
     if let Some(tx) = client.turn.lock().unwrap().as_ref() {
         let _ = tx.send(TurnEvent::Closed);
     }
-    client.events.closed();
+    client.events.notify(SessionNote::Closed);
 }
 
 pub fn alphaxiv_config(servers: &Value, write_tools: &[&str]) -> Result<Value> {
@@ -876,7 +872,7 @@ pub fn alphaxiv_config(servers: &Value, write_tools: &[&str]) -> Result<Value> {
 
 async fn spawn_client(
     session_id: &str,
-    events: Arc<dyn SessionEvents>,
+    events: Arc<dyn SessionHost>,
     native_store: NativeStore,
     profile: Option<String>,
     bin: PathBuf,
@@ -891,7 +887,7 @@ async fn spawn_client(
         cmd.args(["-c", &override_arg]);
     }
 
-    crate::kit::prepare_env(&mut cmd);
+    crate::shared::prepare_env(&mut cmd);
     cmd.env("CODEX_HOME", codex_home);
     events.prepare_command(&mut cmd)?;
     let state = ClientState {
@@ -906,7 +902,7 @@ async fn spawn_client(
     let mut child = keep::spawn(keep::Keep {
         command: cmd.as_std(),
         io: keep::Io::Pipes {
-            stderr: Some(system::data_dir::data_dir().join("agent-codex.log")),
+            stderr: Some(system::paths::data_dir().join("agent-codex.log")),
         },
         retain: keep::LOSSLESS,
         owner: keep::Owner::Agent {
@@ -929,7 +925,7 @@ fn client_from_kept(
     mut child: keep::Kept,
     session_id: &str,
     state: ClientState,
-    events: Arc<dyn SessionEvents>,
+    events: Arc<dyn SessionHost>,
 ) -> Result<Arc<CodexClient>> {
     let stdin = child
         .take_stdin()
@@ -998,9 +994,7 @@ async fn handshake(client: &CodexClient) -> Result<()> {
             return Err(anyhow!(
                 "codex app-server did not answer initialize within {}s; see {}",
                 HANDSHAKE_TIMEOUT.as_secs(),
-                system::data_dir::data_dir()
-                    .join("agent-codex.log")
-                    .display()
+                system::paths::data_dir().join("agent-codex.log").display()
             ));
         }
     };
@@ -1040,8 +1034,8 @@ impl CodexHost {
 
     pub async fn adopt(
         &self,
-        adoption: crate::api::Adoption,
-        events: Arc<dyn SessionEvents>,
+        adoption: crate::contract::Adoption,
+        events: Arc<dyn SessionHost>,
     ) -> Result<()> {
         if adoption.state["per_turn"] == true {
             return Err(anyhow!(
@@ -1095,7 +1089,7 @@ impl CodexHost {
         session_id: &str,
         native_store: NativeStore,
         profile: Option<&str>,
-        events: Arc<dyn SessionEvents>,
+        events: Arc<dyn SessionHost>,
     ) -> Result<Arc<CodexClient>> {
         let profile = profile.map(str::to_string);
         let preparing_profile = profile.clone();
@@ -1332,7 +1326,7 @@ impl CodexHost {
     }
 
     pub fn start_reaper(self: &Arc<Self>) {
-        crate::lifecycle::spawn_reaper(self, Self::reap_idle_at);
+        crate::lifecycle::spawn_reaper(self, None, Self::reap_idle_at);
     }
 
     async fn reap_idle_at(self: Arc<Self>, now: Instant, policy: IdlePolicy) {
@@ -1363,23 +1357,7 @@ impl CodexHost {
             .iter()
             .map(|(_, _, idle_since)| now.duration_since(*idle_since))
             .collect::<Vec<_>>();
-        let (expired, warm): (Vec<usize>, Vec<usize>) =
-            (0..idle.len()).partition(|&index| idle_for[index] >= policy.idle_timeout);
-        let warm_idle_for = warm
-            .iter()
-            .map(|&index| idle_for[index])
-            .collect::<Vec<_>>();
-        let released = expired
-            .into_iter()
-            .map(|index| (index, "idle-expired"))
-            .chain(
-                policy
-                    .over_limit(&warm_idle_for)
-                    .into_iter()
-                    .map(|index| (warm[index], "idle-limit")),
-            )
-            .collect::<Vec<_>>();
-        for (index, reason) in released {
+        for (index, reason) in crate::lifecycle::pick_idle(policy, &idle_for) {
             let (session_id, client, idle_since) = idle[index].clone();
             doomed.push((session_id, client, idle_since, reason));
         }
