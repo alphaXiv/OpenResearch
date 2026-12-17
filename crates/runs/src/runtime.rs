@@ -279,7 +279,7 @@ impl Runtime {
         tokio::spawn(self.clone().supervise());
         tokio::spawn(self.clone().collect_pending());
         tokio::spawn(self.clone().backfill_prices());
-        tokio::spawn(agents::prices::keep_fresh());
+        tokio::spawn(agents::models::prices::keep_fresh());
         tokio::spawn(super::spend::keep_modal_bills(self.data_dir.clone()));
     }
 

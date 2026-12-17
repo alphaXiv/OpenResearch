@@ -3,13 +3,13 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::{json, Value};
 
+use crate::accounts::installs::ManagedCopy;
 use crate::contract::{AgentCaps, AgentSpec, FailureCause, OrxTools};
-use crate::detect::read_json;
-use crate::kit::copies::ManagedCopy;
 use crate::native_store::{home_dir, user_env, user_env_path, NativeStore};
 use crate::options::{
     HarnessOptions, OptionChoice, PermissionMode, PlanActivation, REASONING_DEFAULT_ID,
 };
+use crate::shared::detect::read_json;
 use system::error::{anyhow, Result};
 use system::shell_env::installs;
 
@@ -42,7 +42,7 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,
-    skill_shim: Some(crate::kit::CLAUDE_SKILL),
+    skill_shim: Some(crate::shared::CLAUDE_SKILL),
     login: Some(("claude auth login", &["auth", "login"])),
     update: Some(("claude update", &["update"])),
     plan_provider: Some("Claude"),
@@ -106,7 +106,7 @@ pub(super) fn configured_model(home: &Path) -> Option<String> {
             read_json(home.join("settings.json"))
                 .and_then(|settings| settings["model"].as_str().map(str::to_owned))
         })
-        .filter(|model| crate::kit::selection::concrete_model(model))
+        .filter(|model| crate::models::selection::concrete_model(model))
 }
 
 pub(crate) fn claude_candidates() -> Vec<PathBuf> {
@@ -115,7 +115,7 @@ pub(crate) fn claude_candidates() -> Vec<PathBuf> {
 }
 
 pub fn find_claude() -> Option<PathBuf> {
-    crate::detect::selected_bin("claude-code", Some(&COPY), claude_candidates())
+    crate::shared::detect::selected_bin("claude-code", Some(&COPY), claude_candidates())
 }
 
 pub fn claude_permission_mode(mode: Option<PermissionMode>) -> &'static str {

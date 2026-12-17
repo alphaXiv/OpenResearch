@@ -1,4 +1,4 @@
-use crate::kit::Turn;
+use crate::shared::Turn;
 
 pub(super) enum TurnEnd {
     Done { interrupted: bool },

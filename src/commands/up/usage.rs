@@ -133,7 +133,7 @@ async fn readers(state: &AppState) -> Vec<Reader> {
     let entries = payload["harnesses"].as_array_mut().into_iter().flatten();
     entries
         .filter_map(|entry| {
-            entry["off"] = json!(agents::model_routes::turned_off(entry, &hidden));
+            entry["off"] = json!(agents::models::routes::turned_off(entry, &hidden));
             agents::usage::reader(entry)
         })
         .collect()

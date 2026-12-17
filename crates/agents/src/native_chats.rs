@@ -4,7 +4,7 @@ use serde_json::Value;
 
 pub use crate::contract::native_chats::{NativeChat, NativeMessage};
 use crate::contract::native_chats::{NativeChats, NativeSource};
-pub use crate::kit::native_chats::LISTING_LIMIT;
+pub use crate::shared::native_chats::LISTING_LIMIT;
 use system::error::{anyhow, Result};
 pub use system::parse_iso_ms;
 

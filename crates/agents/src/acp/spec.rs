@@ -5,10 +5,10 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 
-use crate::contract::{AgentCaps, AgentSpec};
-use crate::kit::copies::{
+use crate::accounts::installs::{
     installed, key_of, node, preferred, root, version_of, Copies, ManagedCopy, NODE,
 };
+use crate::contract::{AgentCaps, AgentSpec};
 
 use crate::options::HarnessOptions;
 use crate::options::OptionChoice;
@@ -351,7 +351,7 @@ pub fn save_key(id: &str, api_key: &str) -> Result<()> {
         ));
     }
     let key = api_key.trim();
-    crate::kit::profiles::validate_key(key)?;
+    crate::accounts::profiles::validate_key(key)?;
     let _lock = KEY_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -449,7 +449,7 @@ pub fn command(bin: &Path, copies: Copies) -> tokio::process::Command {
     } else {
         system::process::tokio_command(bin)
     };
-    crate::kit::prepare_env(&mut command);
+    crate::shared::prepare_env(&mut command);
     environment(&mut command, bin, copies);
     command
 }

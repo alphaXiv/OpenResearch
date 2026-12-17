@@ -4,12 +4,12 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
-use crate::contract::ProfileIdentity;
-use crate::contract::{HarnessAuthState, HarnessInfo};
-use crate::kit::profiles::{
+use crate::accounts::profiles::{
     forget, invalid_home, label, labels, removed, save, validate_name, Profile, WRITE_LOCK,
 };
-pub use crate::kit::profiles::{present, validate_icon, Edit, Icon};
+pub use crate::accounts::profiles::{present, validate_icon, Edit, Icon};
+use crate::contract::ProfileIdentity;
+use crate::contract::{HarnessAuthState, HarnessInfo};
 use crate::registry::{agent, builtin_agents};
 use system::error::{anyhow, bail, Context, Result};
 
@@ -22,7 +22,7 @@ pub fn harness_of(id: &str) -> Option<&'static str> {
 }
 
 fn read() -> Result<BTreeMap<String, Profile>> {
-    crate::kit::profiles::read(|id, harness| harness_of(id) == Some(harness))
+    crate::accounts::profiles::read(|id, harness| harness_of(id) == Some(harness))
 }
 
 fn validate_logo(logo: &str) -> Result<()> {
@@ -129,7 +129,7 @@ pub fn home(id: &str, harness: &str) -> Result<PathBuf> {
                 return Err(removed(&agent.spec().name));
             }
             read()?;
-            crate::kit::profiles::home(id, agent.spec())
+            crate::accounts::profiles::home(id, agent.spec())
         }
         None => Err(removed("OpenAI Codex")),
     }

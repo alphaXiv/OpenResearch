@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use agents::contract::ORX_MESSAGE_PREFIX;
 use agents::contract::{OrxDisplay, OrxKind, OrxSource, PromptAnswer};
-use agents::model_routes;
+use agents::models::routes as model_routes;
 use api::{Agent, ApiError, Command, Method, StatusCode, SwarmToolAccess};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

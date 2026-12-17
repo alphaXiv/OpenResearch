@@ -22,7 +22,7 @@ pub(super) fn plan_card(parts: &[WirePart], assistant_id: &str, errored: bool) -
                     .filter(|text| !text.trim().is_empty())
             })
         })?;
-    if !crate::kit::should_synthesize_plan(true, false, errored, last_text) {
+    if !crate::shared::should_synthesize_plan(true, false, errored, last_text) {
         return None;
     }
     Some(WirePart::prompt(

@@ -124,7 +124,7 @@ fn catalog_version(token: &str) -> Option<semver::Version> {
 }
 
 pub fn preferred(key: &str, copy: Option<&ManagedCopy>, own: Option<PathBuf>) -> Option<PathBuf> {
-    crate::detect::selected_bin(key, copy, own.into_iter().collect())
+    crate::shared::detect::selected_bin(key, copy, own.into_iter().collect())
 }
 
 pub fn node() -> Option<PathBuf> {

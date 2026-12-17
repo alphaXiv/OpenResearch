@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::contract::{
     find_part_mut, upsert_preserving_children, MessagePhase, SteerMessage, WirePart,
 };
-use crate::kit::Turn;
+use crate::shared::Turn;
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]

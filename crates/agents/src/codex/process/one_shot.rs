@@ -74,7 +74,7 @@ async fn codex_exec_one_shot(
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .current_dir(std::env::temp_dir());
-    crate::kit::prepare_env(&mut cmd);
+    crate::shared::prepare_env(&mut cmd);
     let (home, name) = match request.profile {
         Some(id) => (super::home::prepare_profile(id)?, id),
         None => (super::home::prepare_codex(NativeStore::Isolated)?, "codex"),
@@ -191,7 +191,9 @@ fn exec_line_error(line: &str) -> Option<system::error::Error> {
     let inner = nested
         .as_ref()
         .and_then(|body| body["error"]["message"].as_str());
-    Some(crate::kit::one_shot_request_error(inner.unwrap_or(message)))
+    Some(crate::shared::one_shot_request_error(
+        inner.unwrap_or(message),
+    ))
 }
 
 fn exec_line_agent_message(line: &str) -> Option<String> {

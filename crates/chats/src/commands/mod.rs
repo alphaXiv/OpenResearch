@@ -757,7 +757,7 @@ impl Command for GetChatSession {
             let reported_model = store.last_reported_chat_model(&id)?;
             (
                 session,
-                reported_model.map(|model| agents::model_routes::canonical(&model)),
+                reported_model.map(|model| agents::models::routes::canonical(&model)),
             )
         };
         let busy = cx.chat.turns.is_busy(&id).await;

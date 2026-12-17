@@ -5,8 +5,8 @@ use serde_json::{json, Value};
 
 use crate::claude::spec::{find_claude, launch_settings, CLAUDE_ENTRYPOINT, SPEC};
 use crate::contract::{OneShot, OneShotQuality, OneShotReply, OneShotUsage};
-use crate::kit::prepare_env;
 use crate::native_store::NativeStore;
+use crate::shared::prepare_env;
 use system::error::{anyhow, Result};
 
 pub(in crate::claude) async fn one_shot(request: OneShot<'_>, tools: bool) -> Result<OneShotReply> {
@@ -27,7 +27,7 @@ fn claude_result_reply(out: &[u8]) -> Result<OneShotReply> {
     let result: Value = serde_json::from_slice(out).map_err(|error| {
         anyhow!(
             "Claude Code answered something other than its JSON result ({error}): {}",
-            crate::kit::one_line(&String::from_utf8_lossy(out), 200)
+            crate::shared::one_line(&String::from_utf8_lossy(out), 200)
         )
     })?;
     let text = result["result"].as_str().unwrap_or_default().to_owned();
@@ -35,9 +35,9 @@ fn claude_result_reply(out: &[u8]) -> Result<OneShotReply> {
         return Err(crate::contract::OneShotAuthError.into());
     }
     if result["is_error"] == true {
-        return Err(crate::kit::one_shot_request_error(&crate::kit::one_line(
-            &text, 300,
-        )));
+        return Err(crate::shared::one_shot_request_error(
+            &crate::shared::one_line(&text, 300),
+        ));
     }
     let usage = &result["usage"];
     let input = [
@@ -137,13 +137,13 @@ async fn claude_one_shot_output(
             .and_then(|said| said["result"].as_str())
             .filter(|why| !why.trim().is_empty())
         {
-            return Err(crate::kit::one_shot_request_error(&crate::kit::one_line(
-                why, 300,
-            )));
+            return Err(crate::shared::one_shot_request_error(
+                &crate::shared::one_line(why, 300),
+            ));
         }
         // `-p` prints request failures (bad model, signed out) on stdout; stderr is diagnostics.
-        let error = crate::kit::one_shot_exit_error(out.status, &[&out.stdout, &out.stderr]);
-        return Err(crate::kit::one_shot_request_error(&error.to_string()));
+        let error = crate::shared::one_shot_exit_error(out.status, &[&out.stdout, &out.stderr]);
+        return Err(crate::shared::one_shot_request_error(&error.to_string()));
     }
     Ok(out.stdout)
 }

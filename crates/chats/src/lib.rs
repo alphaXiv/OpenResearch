@@ -216,7 +216,7 @@ pub fn session_json_with(
         .as_ref()
         .map(|options| {
             let mut models = json!(options.models);
-            agents::model_routes::name_models(&s.harness, &mut models);
+            agents::models::routes::name_models(&s.harness, &mut models);
             models
         })
         .filter(|models| models.as_array().is_some_and(|models| !models.is_empty()));

@@ -19,13 +19,13 @@ use crate::contract::{
     SessionEvents, TurnInput, TurnSink, WirePart,
 };
 use crate::contract::{CompactOutcome, TurnFailure, TurnOutcome, TurnResult};
-use crate::kit::Turn;
 use crate::native_store::NativeStore;
 use crate::opencode::process::{
     delete, get, host, post, resolve_binary, steer_inbox_id, AgentEndpoint, AgentStatus, Launch,
     ResolvedBinary, ResolvedRuntime,
 };
 use crate::options::REASONING_DEFAULT_ID;
+use crate::shared::Turn;
 pub(super) use cards::answer;
 use cards::prompts;
 pub use events::to_wire_part;

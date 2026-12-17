@@ -17,8 +17,8 @@ use super::spec::{
 };
 use crate::contract::DetectInput;
 use crate::contract::{HarnessAuthState, HarnessInfo, ModelInfo};
-use crate::detect::BinProbe;
 use crate::native_store::NativeStore;
+use crate::shared::detect::BinProbe;
 use providers::{env_only_providers, found_providers, opencode_providers};
 use system::error::{anyhow, Result};
 
@@ -248,7 +248,7 @@ async fn catalog_get(endpoint: &AgentEndpoint, path: &str) -> Result<Option<Valu
     if !status.is_success() {
         return Err(anyhow!(
             "OpenCode {path} returned {status}: {}",
-            crate::kit::one_line(&text, 300)
+            crate::shared::one_line(&text, 300)
         ));
     }
     let body = body?;
@@ -328,7 +328,8 @@ pub(super) async fn detect_at(input: &DetectInput) -> Option<HarnessInfo> {
             info.record_bin(&crate::opencode::spec::COPY, &discovered, BinProbe::Unknown);
             config = snapshot_config().0;
         } else {
-            match crate::detect::timed_probe("opencode", "resolve", resolve_binary()).await {
+            match crate::shared::detect::timed_probe("opencode", "resolve", resolve_binary()).await
+            {
                 Ok(binary) => {
                     info.record_bin(
                         &crate::opencode::spec::COPY,
@@ -341,7 +342,7 @@ pub(super) async fn detect_at(input: &DetectInput) -> Option<HarnessInfo> {
                     if error.downcast_ref::<VersionCheckTimedOut>().is_some()
                         || error
                             .downcast_ref::<std::io::Error>()
-                            .is_some_and(|e| !crate::detect::is_broken_spawn_io(e)) =>
+                            .is_some_and(|e| !crate::shared::detect::is_broken_spawn_io(e)) =>
                 {
                     info.record_bin(&crate::opencode::spec::COPY, &discovered, BinProbe::Unknown);
                     info.agent_note = Some(error.to_string());

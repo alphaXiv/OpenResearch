@@ -12,12 +12,12 @@ use super::process::cursor_cli_error;
 use super::spec::{find_cursor, SESSION_SKILLS_DIR};
 use crate::contract::{DeliveryState, PromptAnswer, TurnInput, TurnSink, WirePrompt};
 use crate::contract::{ResumeAction, TurnFailure, TurnOutcome, TurnResult};
-use crate::kit::prepare_env;
-use crate::kit::Turn;
-use crate::kit::PLAYBOOK_REL;
-use crate::kit::TURN_WATCHDOG;
 use crate::native_store::NativeStore;
 use crate::options::PermissionMode;
+use crate::shared::prepare_env;
+use crate::shared::Turn;
+use crate::shared::PLAYBOOK_REL;
+use crate::shared::TURN_WATCHDOG;
 use cards::plan_card;
 use events::apply_event;
 use state::TurnState;
@@ -70,7 +70,7 @@ pub(super) fn answer(prompt: &WirePrompt, answer: &PromptAnswer) -> ResumeAction
     if prompt.kind != "plan" {
         return ResumeAction::Nothing;
     }
-    crate::kit::plan_answer(answer)
+    crate::shared::plan_answer(answer)
 }
 
 async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {

@@ -80,7 +80,7 @@ impl Command for SetAgentProfileKey {
 
         let mut command = system::process::tokio_command(&bin);
         command.args(["login", "--with-api-key"]);
-        crate::kit::prepare_env(&mut command);
+        crate::shared::prepare_env(&mut command);
         command
             .envs(env)
             .stdin(std::process::Stdio::piped())
@@ -198,7 +198,7 @@ impl Command for DeleteAgentProfile {
                 } else {
                     command.arg("logout");
                 }
-                crate::kit::prepare_env(&mut command);
+                crate::shared::prepare_env(&mut command);
                 command
                     .envs(env)
                     .stdin(std::process::Stdio::null())

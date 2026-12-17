@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::contract::{MessagePhase, TokenCounts, UsageSample};
-use crate::kit::Turn;
+use crate::shared::Turn;
 
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct TurnState {

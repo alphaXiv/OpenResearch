@@ -10,6 +10,7 @@ use futures::stream::FuturesUnordered;
 use futures::StreamExt;
 use serde_json::{json, Value};
 
+use crate::accounts::installs::Copies;
 use crate::acp::process::host::{host, Client, Event, Stop};
 use crate::acp::spec::{Definition, SESSION_SKILLS_DIR};
 use crate::contract::{
@@ -18,7 +19,6 @@ use crate::contract::{
 };
 use crate::contract::{AgentSpec, SteerMessage};
 use crate::contract::{TurnFailure, TurnOutcome, TurnResult};
-use crate::kit::copies::Copies;
 use system::error::{anyhow, Result};
 
 mod cards;
@@ -161,7 +161,7 @@ async fn run_turn(ctx: &mut Turn<'_>, definition: &Definition) -> Result<()> {
     if let Some(model) = ctx
         .model
         .as_deref()
-        .filter(|model| apply_model && crate::kit::selection::concrete_model(model))
+        .filter(|model| apply_model && crate::models::selection::concrete_model(model))
     {
         let configuration = ctx
             .events
@@ -306,7 +306,10 @@ pub async fn open_session(
             client.set_native_id(native_id)?;
             ctx.sink.persist_native_session(native_id)?;
             configuration = Some(response);
-            prompt = format!("Read and follow {}.\n\n{prompt}", crate::kit::PLAYBOOK_REL);
+            prompt = format!(
+                "Read and follow {}.\n\n{prompt}",
+                crate::shared::PLAYBOOK_REL
+            );
         }
         restored = !created;
         if let Some(configuration) = configuration.filter(|_| persist_configuration) {
@@ -450,7 +453,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
     let mut approved_permissions = HashSet::new();
     let mut watchdog =
         tokio::time::interval(system::config::paced(std::time::Duration::from_secs(5)));
-    let mut deadline = tokio::time::Instant::now() + crate::kit::TURN_WATCHDOG;
+    let mut deadline = tokio::time::Instant::now() + crate::shared::TURN_WATCHDOG;
     let mut results = Vec::new();
     let loop_result: Result<Vec<Value>> = async {
         loop {
@@ -582,11 +585,11 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                         || client.running_a_command()
                         || tools.command_running()
                     {
-                        deadline = tokio::time::Instant::now() + crate::kit::TURN_WATCHDOG;
+                        deadline = tokio::time::Instant::now() + crate::shared::TURN_WATCHDOG;
                     } else if tokio::time::Instant::now() >= deadline {
                         let silence = format!(
                             "stopped responding for {} minutes",
-                            crate::kit::TURN_WATCHDOG.as_secs() / 60
+                            crate::shared::TURN_WATCHDOG.as_secs() / 60
                         );
                         return Err(anyhow!(client.end(Stop::Failure(silence)).await));
                     }
@@ -595,7 +598,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                     let Some(event) = event else {
                         return Err(client.connection_error().await);
                     };
-                    deadline = tokio::time::Instant::now() + crate::kit::TURN_WATCHDOG;
+                    deadline = tokio::time::Instant::now() + crate::shared::TURN_WATCHDOG;
                     ctx.sink.mark_delivery(DeliveryState::Accepted);
                     approved_permissions.extend(approve_permissions(ctx, client)?);
                     if matches!(&event, Event::Permission { id, .. } if approved_permissions.remove(id))

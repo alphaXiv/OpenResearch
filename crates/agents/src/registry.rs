@@ -22,7 +22,7 @@ pub fn failure_cause(kind: &str, message: &str) -> Option<FailureCause> {
                 spec.failure_kind_prefix
                     .is_some_and(|prefix| kind.starts_with(prefix))
             });
-            crate::kit::failure::from_message(message, signs_in)
+            crate::shared::failure::from_message(message, signs_in)
         })
 }
 
@@ -77,7 +77,10 @@ pub fn sign_in_revision(harness: &str, profile: Option<&str>) -> Result<String> 
             Err(error) => return Err(anyhow!("Couldn't inspect {}: {error}", file.display())),
         }
     }
-    let configured: Vec<_> = vars.iter().map(|var| crate::detect::api_key(var)).collect();
+    let configured: Vec<_> = vars
+        .iter()
+        .map(|var| crate::shared::detect::api_key(var))
+        .collect();
     let revision = serde_json::to_vec(&(times, configured))?;
     Ok(format!("{:x}", Sha256::digest(revision)))
 }
@@ -117,7 +120,7 @@ pub enum Depth {
 
 pub async fn detect(agent: &dyn contract::Agent, depth: Depth) -> Option<HarnessInfo> {
     let snapshot = depth == Depth::Snapshot;
-    let timing = crate::detect::detect_timing();
+    let timing = crate::shared::detect::detect_timing();
     let start = std::time::Instant::now();
     let spec = agent.spec();
     let detected = agent
@@ -147,7 +150,7 @@ pub async fn detect(agent: &dyn contract::Agent, depth: Depth) -> Option<Harness
         info.supports_compaction = spec.caps.compaction;
         info.supports_steering &= spec.caps.steering;
         let configured = info.configured_model.take();
-        crate::kit::selection::resolve_model(&spec.caps, &mut info, configured.as_deref());
+        crate::models::selection::resolve_model(&spec.caps, &mut info, configured.as_deref());
         info
     })
 }
@@ -174,7 +177,7 @@ pub fn resolve_model(info: &mut HarnessInfo, configured: Option<&str>) {
     let caps = agent(&info.id)
         .map(|agent| agent.spec().caps)
         .unwrap_or_default();
-    crate::kit::selection::resolve_model(&caps, info, configured);
+    crate::models::selection::resolve_model(&caps, info, configured);
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, schemars::JsonSchema)]

@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use crate::contract::{WirePart, WireToolState};
-use crate::kit::Turn;
+use crate::shared::Turn;
 
 pub(super) fn normalize_input(input: &Value) -> Value {
     let mut input = input.clone();

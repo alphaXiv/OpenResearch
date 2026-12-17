@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use crate::contract::AgentCaps;
 use crate::contract::{Family, HarnessInfo, ModelInfo};
-use crate::kit::model_names::{self, ModelName};
+use crate::models::names::{self, ModelName};
 use system::error::Result;
 
 #[derive(Debug)]
@@ -45,7 +45,7 @@ pub fn resolve_models(
     let ranked: Vec<_> = models
         .iter()
         .map(|model| {
-            let name = model_names::parse(
+            let name = names::parse(
                 caps,
                 &model.id,
                 model.display_name.as_deref(),

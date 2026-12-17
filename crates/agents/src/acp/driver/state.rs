@@ -2,8 +2,8 @@ use std::borrow::Cow;
 
 use serde_json::Value;
 
+use crate::accounts::installs::Copies;
 use crate::contract::WirePart;
-use crate::kit::copies::Copies;
 
 type Tool = for<'a> fn(&'a str, Option<&Value>) -> (Cow<'a, str>, Option<Value>);
 type Questions = fn(&mut Turn<'_>, &str, &str, &str, Option<&Value>) -> Option<Vec<WirePart>>;
@@ -29,4 +29,4 @@ pub struct Driver {
     pub copies: Copies,
 }
 
-pub type Turn<'a> = crate::kit::Turn<'a, Driver>;
+pub type Turn<'a> = crate::shared::Turn<'a, Driver>;

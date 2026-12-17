@@ -118,7 +118,7 @@ impl WatchRoute {
 }
 
 fn cheap_name(model: &str) -> Option<&'static str> {
-    let canonical = agents::model_routes::canonical(model);
+    let canonical = agents::models::routes::canonical(model);
     if canonical.starts_with("claude-") {
         Some("haiku")
     } else if canonical.starts_with("gpt-") {
@@ -129,7 +129,7 @@ fn cheap_name(model: &str) -> Option<&'static str> {
 }
 
 fn cheap_kind(model: &str) -> Option<&'static str> {
-    let canonical = agents::model_routes::canonical(model);
+    let canonical = agents::models::routes::canonical(model);
     if canonical == "haiku" {
         return Some("haiku");
     }
@@ -137,7 +137,7 @@ fn cheap_kind(model: &str) -> Option<&'static str> {
 }
 
 pub fn watch_routes(catalog: &Value, ui: &StoredUiState) -> Result<Option<Vec<WatchRoute>>> {
-    use agents::model_routes;
+    use agents::models::routes as model_routes;
 
     let mut catalog = catalog.clone();
     model_routes::filter_agents(&mut catalog, &ui.hidden_agents, None).map_err(|e| anyhow!(e))?;
@@ -238,7 +238,7 @@ fn own_route(
         harness: chat.harness.clone(),
         profile: chat.profile_id.clone(),
         model: model.into(),
-        label: agents::model_routes::parse(&chat.harness, model, None, None).label,
+        label: agents::models::routes::parse(&chat.harness, model, None, None).label,
     }))
 }
 
@@ -287,7 +287,7 @@ fn unpicked(chat: &StoredChatSession, routes: Option<&[WatchRoute]>) -> Watching
         return own_cheap(&agent, None);
     }
     let model = chat.model.as_deref().unwrap_or_default();
-    if chat.harness == "opencode" && agents::model_routes::free(model) {
+    if chat.harness == "opencode" && agents::models::routes::free(model) {
         return own_route(chat, routes)
             .map_or_else(Watching::Unavailable, |route| route.watching());
     }
@@ -313,7 +313,7 @@ fn unpicked(chat: &StoredChatSession, routes: Option<&[WatchRoute]>) -> Watching
         .filter(|route| cheap_kind(&route.model) == Some(cheap))
         .filter(|route| same_provider(route) || route.harness == own_agent)
         .min_by_key(|route| {
-            let newest = std::cmp::Reverse(agents::model_routes::canonical(&route.model));
+            let newest = std::cmp::Reverse(agents::models::routes::canonical(&route.model));
             (!same_provider(route), route.profile.is_some(), newest)
         })
         .map_or(Watching::NeedsPick, WatchRoute::watching)

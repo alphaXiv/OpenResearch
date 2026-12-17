@@ -17,11 +17,11 @@ use super::process::host::AuthSnapshot;
 use super::spec::{
     claude_candidates, configured_model, find_claude, CLAUDE_ULTRACODE, MIN_CLAUDE_VERSION,
 };
+use crate::accounts::usage::{remaining_percent, Unanswered};
 use crate::contract::usage::{PlanExtraUsage, PlanWindow, Read, Snapshot};
 use crate::contract::{HarnessAuthState, HarnessInfo, ModelInfo};
-use crate::detect::{nonempty_str, read_json};
-use crate::kit::usage::{remaining_percent, Unanswered};
 use crate::native_store::NativeStore;
+use crate::shared::detect::{nonempty_str, read_json};
 
 pub(super) fn populate_account(
     info: &mut HarnessInfo,
@@ -97,7 +97,7 @@ async fn claude_control(
 ) -> std::result::Result<std::result::Result<Value, Value>, Unanswered> {
     let (answered, answer) = tokio::sync::oneshot::channel();
     tokio::spawn(async move {
-        let permit = crate::detect::detect_spawn_permit().await;
+        let permit = crate::shared::detect::detect_spawn_permit().await;
         if answered.is_closed() {
             return;
         }
@@ -114,8 +114,11 @@ async fn claude_control(
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        let spawned =
-            tokio::time::timeout_at(deadline, crate::detect::spawn_with_permit(cmd, permit)).await;
+        let spawned = tokio::time::timeout_at(
+            deadline,
+            crate::shared::detect::spawn_with_permit(cmd, permit),
+        )
+        .await;
         let (mut child, permit) = match spawned {
             Ok(Ok(spawned)) => spawned,
             Ok(Err(error)) => {
@@ -327,7 +330,7 @@ fn parse_claude_model_list(result: &Value, ultracode: bool) -> Vec<ModelInfo> {
         .iter()
         .filter_map(|m| {
             let value = m.get("value").and_then(Value::as_str)?;
-            if !crate::kit::selection::concrete_model(value) {
+            if !crate::models::selection::concrete_model(value) {
                 return None;
             }
             let mut efforts: Vec<&str> = m
@@ -420,7 +423,7 @@ pub(super) fn profile_snapshot(info: &mut HarnessInfo, profile: &str, pending: b
     }
     match super::process::home::profile_home(profile) {
         Ok(home) => apply_local_identity(info, home.join(".claude.json"), Some(&home)),
-        Err(error) if crate::kit::profiles::invalid_home(&error) => {
+        Err(error) if crate::accounts::profiles::invalid_home(&error) => {
             info.catalog_pending = false;
             info.needs_config_repair = true;
             info.agent_note = Some(error.to_string());
@@ -488,7 +491,7 @@ pub async fn detect_profile(
         );
         apply_claude_models(&mut info, home, catalog.as_ref(), ultracode, false);
         let configured = info.configured_model.take();
-        crate::kit::selection::resolve_model(
+        crate::models::selection::resolve_model(
             &super::spec::SPEC.caps,
             &mut info,
             configured.as_deref(),
@@ -588,7 +591,8 @@ async fn probe_auth_and_ultracode(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let out = match crate::detect::detect_spawn_output_timed(cmd, AUTH_STATUS_TIMEOUT).await {
+    let out = match crate::shared::detect::detect_spawn_output_timed(cmd, AUTH_STATUS_TIMEOUT).await
+    {
         Some(Ok(out)) => out,
         _ => return (AuthProbe::unknown(sequence), false),
     };
@@ -615,13 +619,13 @@ pub(super) async fn claude_spec_probes(
 ) -> (AuthProbe, bool, Option<Value>) {
     let login_evidence = has_oauth_credentials() || has_api_credential();
     let models = login_evidence.then(|| {
-        tokio::spawn(crate::detect::timed_probe(
+        tokio::spawn(crate::shared::detect::timed_probe(
             "claude-code",
             "models",
             claude_models_response(bin.clone(), None),
         ))
     });
-    let (auth, ultracode) = crate::detect::timed_probe(
+    let (auth, ultracode) = crate::shared::detect::timed_probe(
         "claude-code",
         "auth+ultracode",
         probe_auth_and_ultracode(&bin, sequence, None),
@@ -635,8 +639,12 @@ pub(super) async fn claude_spec_probes(
             None
         }
         None if auth.state == HarnessAuthState::Ready => {
-            crate::detect::timed_probe("claude-code", "models", claude_models_response(bin, None))
-                .await
+            crate::shared::detect::timed_probe(
+                "claude-code",
+                "models",
+                claude_models_response(bin, None),
+            )
+            .await
         }
         None => None,
     };
@@ -646,13 +654,13 @@ pub(super) async fn claude_spec_probes(
 pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<HarnessInfo> {
     let mut spec_probes = None;
     if snapshot {
-        crate::detect::record_selected(
+        crate::shared::detect::record_selected(
             &mut info,
             true,
             &crate::claude::spec::COPY,
             find_claude,
             async {
-                crate::detect::select_working(
+                crate::shared::detect::select_working(
                     &crate::claude::spec::COPY,
                     claude_candidates(),
                     Some(MIN_CLAUDE_VERSION),
@@ -663,7 +671,7 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
         .await;
     } else {
         let sequence = next_auth_sequence();
-        let (selected, probes) = crate::detect::select_and_speculate(
+        let (selected, probes) = crate::shared::detect::select_and_speculate(
             &crate::claude::spec::COPY,
             claude_candidates(),
             Some(MIN_CLAUDE_VERSION),

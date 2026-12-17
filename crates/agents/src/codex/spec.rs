@@ -5,11 +5,11 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::accounts::installs::ManagedCopy;
 use crate::contract::{AgentCaps, AgentSpec, FailureCause};
-use crate::detect::resolve_symlinks;
-use crate::kit::copies::ManagedCopy;
 use crate::native_store::{home_dir, user_env_path, NativeStore};
 use crate::options::{HarnessOptions, OptionChoice, PlanActivation};
+use crate::shared::detect::resolve_symlinks;
 use system::error::{anyhow, Result};
 use system::shell_env::installs;
 
@@ -46,7 +46,7 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,
-    skill_shim: Some(crate::kit::CLAUDE_SKILL),
+    skill_shim: Some(crate::shared::CLAUDE_SKILL),
     login: Some(("codex login", &["login"])),
     update: Some(("codex update", &["update"])),
     plan_provider: Some("ChatGPT"),
@@ -122,7 +122,7 @@ pub(super) struct CustomProvider {
 impl CustomProvider {
     pub(super) fn is_ready(&self) -> bool {
         match self.env_key.as_deref() {
-            Some(key) => crate::detect::api_key(key).is_some(),
+            Some(key) => crate::shared::detect::api_key(key).is_some(),
             None => true,
         }
     }
@@ -179,7 +179,7 @@ fn codex_install_dirs(home: Option<&Path>) -> Vec<PathBuf> {
 }
 
 pub fn find_codex() -> Option<PathBuf> {
-    crate::detect::selected_bin("codex", Some(&COPY), codex_candidates())
+    crate::shared::detect::selected_bin("codex", Some(&COPY), codex_candidates())
 }
 
 pub fn find_codex_required() -> Result<PathBuf> {
@@ -224,7 +224,7 @@ pub(super) fn skill_target() -> Option<PathBuf> {
 pub(super) fn extra_skill_targets() -> Vec<(PathBuf, &'static str)> {
     vec![(
         config_home().join("prompts").join("orx.md"),
-        crate::kit::CODEX_PROMPT,
+        crate::shared::CODEX_PROMPT,
     )]
 }
 

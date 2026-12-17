@@ -7,10 +7,10 @@ use serde_json::Value;
 use super::process::cursor_command;
 use super::spec::{bundled_launch, cursor_candidates, cursor_configured_model, find_cursor};
 use crate::contract::{HarnessAuthState, HarnessInfo, ModelInfo};
-use crate::detect::{api_key, nonempty_str, read_json};
-use crate::kit::prepare_env;
 use crate::native_store::NativeStore;
 use crate::options::REASONING_DEFAULT_ID;
+use crate::shared::detect::{api_key, nonempty_str, read_json};
+use crate::shared::prepare_env;
 use system::error::Result;
 
 const CURSOR_REINSTALL: &str = "Reinstall it from cursor.com/install";
@@ -50,7 +50,7 @@ async fn cursor_command_json(bin: &Path, args: &[&str]) -> Result<Value, CursorS
         .kill_on_drop(true);
     prepare_env(&mut cmd);
     cmd.env("NO_COLOR", "1");
-    let out = crate::detect::detect_spawn_output_timed(cmd, AUTH_STATUS_TIMEOUT)
+    let out = crate::shared::detect::detect_spawn_output_timed(cmd, AUTH_STATUS_TIMEOUT)
         .await
         .ok_or(CursorStatusError::Timeout)?
         .map_err(|_| CursorStatusError::Process)?;
@@ -70,20 +70,21 @@ pub(super) async fn cursor_spec_probes(
     Option<(Vec<ModelInfo>, Option<String>)>,
     Option<Value>,
 ) {
-    let status_probe = || crate::detect::timed_probe("cursor", "status", cursor_status(&bin));
+    let status_probe =
+        || crate::shared::detect::timed_probe("cursor", "status", cursor_status(&bin));
     if api_key("CURSOR_API_KEY").is_some() {
         let (status, models, details) = tokio::join!(
             status_probe(),
-            crate::detect::timed_probe("cursor", "models", cursor_model_list(bin.clone())),
-            crate::detect::timed_probe("cursor", "about", account_details(&bin)),
+            crate::shared::detect::timed_probe("cursor", "models", cursor_model_list(bin.clone())),
+            crate::shared::detect::timed_probe("cursor", "about", account_details(&bin)),
         );
         return (status, models, details);
     }
     let status = status_probe().await;
     let (models, details) = if status == Ok(true) {
         tokio::join!(
-            crate::detect::timed_probe("cursor", "models", cursor_model_list(bin.clone())),
-            crate::detect::timed_probe("cursor", "about", account_details(&bin)),
+            crate::shared::detect::timed_probe("cursor", "models", cursor_model_list(bin.clone())),
+            crate::shared::detect::timed_probe("cursor", "about", account_details(&bin)),
         )
     } else {
         (None, None)
@@ -100,7 +101,7 @@ async fn cursor_model_list(bin: PathBuf) -> Option<(Vec<ModelInfo>, Option<Strin
         .kill_on_drop(true);
     prepare_env(&mut cmd);
     cmd.env("NO_COLOR", "1");
-    let out = crate::detect::detect_spawn_output_timed(cmd, MODELS_TIMEOUT)
+    let out = crate::shared::detect::detect_spawn_output_timed(cmd, MODELS_TIMEOUT)
         .await?
         .ok()?;
     if !out.status.success() {
@@ -144,52 +145,60 @@ fn parse_cursor_model_list(text: &str) -> Vec<ModelInfo> {
 pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<HarnessInfo> {
     let mut spec = None;
     if snapshot {
-        crate::detect::record_selected(
+        crate::shared::detect::record_selected(
             &mut info,
             true,
             &crate::cursor::spec::COPY,
             find_cursor,
             async {
-                crate::detect::select_working(&crate::cursor::spec::COPY, cursor_candidates(), None)
-                    .await
+                crate::shared::detect::select_working(
+                    &crate::cursor::spec::COPY,
+                    cursor_candidates(),
+                    None,
+                )
+                .await
             },
         )
         .await;
     } else {
         let mut candidates: Option<Vec<PathBuf>> = None;
-        let shim_pick = if crate::kit::copies::installed(&crate::cursor::spec::COPY).is_some() {
-            None
-        } else {
-            crate::detect::remembered_bin("cursor")
-                .and_then(|b| bundled_launch(&b).map(|l| (b, l)))
-                .or_else(|| {
-                    let discovered = cursor_candidates();
-                    let pick = crate::detect::selected_bin(
-                        "cursor",
-                        Some(&crate::cursor::spec::COPY),
-                        discovered.clone(),
-                    )
+        let shim_pick =
+            if crate::accounts::installs::installed(&crate::cursor::spec::COPY).is_some() {
+                None
+            } else {
+                crate::shared::detect::remembered_bin("cursor")
                     .and_then(|b| bundled_launch(&b).map(|l| (b, l)))
                     .or_else(|| {
-                        discovered
-                            .iter()
-                            .find_map(|c| bundled_launch(c).map(|l| (c.clone(), l)))
-                    });
-                    candidates = Some(discovered);
-                    pick
-                })
-        };
+                        let discovered = cursor_candidates();
+                        let pick = crate::shared::detect::selected_bin(
+                            "cursor",
+                            Some(&crate::cursor::spec::COPY),
+                            discovered.clone(),
+                        )
+                        .and_then(|b| bundled_launch(&b).map(|l| (b, l)))
+                        .or_else(|| {
+                            discovered
+                                .iter()
+                                .find_map(|c| bundled_launch(c).map(|l| (c.clone(), l)))
+                        });
+                        candidates = Some(discovered);
+                        pick
+                    })
+            };
         let (selected, probes) = match shim_pick {
             Some((bin, launch)) => {
-                crate::detect::remember_selected("cursor", &bin);
+                crate::shared::detect::remember_selected("cursor", &bin);
                 let probes = cursor_spec_probes(bin.clone()).await;
                 (
-                    Some((bin, crate::detect::BinProbe::Answered(launch.version))),
+                    Some((
+                        bin,
+                        crate::shared::detect::BinProbe::Answered(launch.version),
+                    )),
                     Some(probes),
                 )
             }
             None => {
-                crate::detect::select_and_speculate(
+                crate::shared::detect::select_and_speculate(
                     &crate::cursor::spec::COPY,
                     candidates.unwrap_or_else(cursor_candidates),
                     None,

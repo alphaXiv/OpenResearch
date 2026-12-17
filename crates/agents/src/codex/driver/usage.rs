@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use crate::codex::process::{token_notification, TurnModels};
-use crate::kit::Turn;
+use crate::shared::Turn;
 
 pub(super) fn capture_token_notification(
     ctx: &mut Turn<'_>,

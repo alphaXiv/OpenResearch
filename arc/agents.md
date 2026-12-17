@@ -2,7 +2,7 @@
 
 orx has no model of its own. A chat drives a coding agent the user already has, signed in with their own account: Claude Code, Codex, OpenCode, Cursor, Antigravity, or any agent that speaks the Agent Client Protocol (ACP). Each has its own process model, event format, permission system and session store, and each changes on its own release schedule. orx presents one chat over all of them, keeps the agent's hands off the user's checkout and configuration, and never loses a turn because a process died.
 
-`crates/chats/` owns chats, `crates/turns/` the turn loop, and `crates/agents/` the agents: one folder per agent with its adapter and its process host (`claude/`, `codex/`, `opencode/`, `acp/`), and the interface turns drive them through (`api.rs`).
+`crates/chats/` owns chats, `crates/turns/` the turn loop, and `crates/agents/` the agents: one folder per agent with its adapter and its process host (`claude/`, `codex/`, `opencode/`, `acp/`), and the interface turns drive them through (`contract.rs`).
 
 ## A chat
 
@@ -121,7 +121,7 @@ Queued messages are persisted before they are acknowledged and run in order as e
 
 Every agent whose harness takes an MCP server gets `orx mcp` (`src/commands/mcp.rs`, tools in `src/commands/up/agent_tools.rs`). It speaks stdio, the one transport every harness accepts, and relays to the owning dashboard, which knows the calling chat by a token derived from a key the dashboard keeps for as long as an agent it started survives. A call that is safe to repeat waits out a restart and goes to the next server.
 
-Through it an agent delegates (`crates/chats/src/delegation.rs`). It names a versioned model, and orx picks a route unless the agent names one: the vendor's own agent first, then flat-rate plans, direct APIs, and resellers last. Every agent and provider spells a model differently, so routes join on a canonical id derived from each spelling (`crates/agents/src/kit/model_names.rs`).
+Through it an agent delegates (`crates/chats/src/delegation.rs`). It names a versioned model, and orx picks a route unless the agent names one: the vendor's own agent first, then flat-rate plans, direct APIs, and resellers last. Every agent and provider spells a model differently, so routes join on a canonical id derived from each spelling (`crates/agents/src/models/names.rs`).
 
 **A delegate is a side chat of the chat that started it,** in the same worktree unless it asks for its own, and out of the sidebar. It starts with only its task, runs with a permission mode no broader than its delegator's, and records who delegated to it. Stopping a chat stops every delegate below it. A retry finds the chat the first attempt started, by an id derived from the request.
 

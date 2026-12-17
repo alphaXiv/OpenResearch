@@ -68,7 +68,7 @@ pub fn current_model(configuration: &Value) -> Option<&str> {
         .and_then(|options| options.iter().find(|o| o["category"] == "model"))
         .and_then(|o| o["currentValue"].as_str())
         .or_else(|| configuration["models"]["currentModelId"].as_str())
-        .filter(|id| crate::kit::selection::concrete_model(id))
+        .filter(|id| crate::models::selection::concrete_model(id))
 }
 
 pub fn native_options(configuration: &Value) -> crate::contract::NativeOptions {
@@ -90,7 +90,7 @@ pub fn advertised_models(configuration: &Value) -> Vec<crate::contract::ModelInf
             } else if let (Some(id), Some(name)) =
                 (option["value"].as_str(), option["name"].as_str())
             {
-                if !crate::kit::selection::concrete_model(id) {
+                if !crate::models::selection::concrete_model(id) {
                     continue;
                 }
                 let normalized = |name: &str| {
@@ -135,7 +135,7 @@ pub fn advertised_models(configuration: &Value) -> Vec<crate::contract::ModelInf
         .flatten()
         .filter_map(|model| {
             let id = model["modelId"].as_str()?;
-            if !crate::kit::selection::concrete_model(id) {
+            if !crate::models::selection::concrete_model(id) {
                 return None;
             }
             Some(

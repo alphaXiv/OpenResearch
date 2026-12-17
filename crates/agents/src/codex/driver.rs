@@ -28,10 +28,10 @@ use crate::contract::{
     TurnInput, TurnSink, WirePart,
 };
 use crate::contract::{TurnFailure, TurnOutcome, TurnResult};
-use crate::kit::Turn;
-use crate::kit::{Waited, ORX_MAX_ATTEMPTS, TURN_WATCHDOG};
 use crate::native_store::{self, NativeStore};
 use crate::options::{PermissionMode, REASONING_DEFAULT_ID};
+use crate::shared::Turn;
+use crate::shared::{Waited, ORX_MAX_ATTEMPTS, TURN_WATCHDOG};
 pub(super) use cards::answer;
 use cards::{approval_card, plan_card, request_part_id, resolve_card, user_input_card};
 use events::{
@@ -411,7 +411,7 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                 config => config?,
             };
             let auto_review_supported = config_supports_auto_review(&config)
-                && crate::detect::api_key("OPENAI_BASE_URL").is_none();
+                && crate::shared::detect::api_key("OPENAI_BASE_URL").is_none();
             let chatgpt_auth = auto_review_supported
                 && has_chatgpt_oauth(client.native_store(), ctx.profile.as_deref());
             let (_, approval_policy, approvals_reviewer) =

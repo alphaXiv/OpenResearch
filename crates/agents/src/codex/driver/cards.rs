@@ -4,8 +4,8 @@ use super::events::json_key;
 use crate::codex::process::host::host;
 use crate::contract::ResumeAction;
 use crate::contract::{PromptAnswer, SessionRef, WirePart, WirePrompt, WireQuestionOption};
-use crate::kit::should_synthesize_plan;
-use crate::kit::Turn;
+use crate::shared::should_synthesize_plan;
+use crate::shared::Turn;
 use system::error::{anyhow, Result};
 
 /// The WirePart id of a server-request card (approval OR question), a pure
@@ -220,7 +220,7 @@ pub(in crate::codex) async fn answer(
     answer: &PromptAnswer,
 ) -> Result<ResumeAction> {
     match prompt.kind.as_str() {
-        "plan" => Ok(crate::kit::plan_answer(answer)),
+        "plan" => Ok(crate::shared::plan_answer(answer)),
         "question" if prompt.native_id.is_none() => {
             if !answer.approve {
                 return Ok(ResumeAction::Handled { plan_mode: None });

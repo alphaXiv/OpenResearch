@@ -14,9 +14,9 @@ use super::accounting::{capture_reroute, unowned_usage};
 use crate::codex::spec::{find_codex, find_codex_required, MIN_APP_SERVER_VERSION};
 use crate::contract::SetupFailure;
 use crate::contract::{SessionEvents, UsageEvent};
-use crate::detect::{bin_version, parse_version};
 use crate::lifecycle::IdlePolicy;
 use crate::native_store::NativeStore;
+use crate::shared::detect::{bin_version, parse_version};
 use system::error::{anyhow, Result};
 
 pub(in crate::codex) async fn app_server_supported() -> bool {
@@ -891,7 +891,7 @@ async fn spawn_client(
         cmd.args(["-c", &override_arg]);
     }
 
-    crate::kit::prepare_env(&mut cmd);
+    crate::shared::prepare_env(&mut cmd);
     cmd.env("CODEX_HOME", codex_home);
     events.prepare_command(&mut cmd)?;
     let state = ClientState {

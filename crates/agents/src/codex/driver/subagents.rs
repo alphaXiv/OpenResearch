@@ -8,7 +8,7 @@ use super::parts::{
     subagent_thread_ids, tool_part,
 };
 use crate::contract::{find_part_mut, upsert_preserving_children, WirePart};
-use crate::kit::Turn;
+use crate::shared::Turn;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct SubThread {

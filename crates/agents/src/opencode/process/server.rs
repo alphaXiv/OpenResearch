@@ -12,10 +12,10 @@ use remote::keep::KeptHandle;
 
 use super::runtime::{self, AgentEndpoint, ResolvedBinary};
 use crate::contract::{InterruptOutcome, OrxTools, SessionEvents};
-use crate::kit::PLAYBOOK_REL;
 use crate::native_store::NativeStore;
 use crate::opencode::spec::{native_skill_root, SESSION_SKILLS_DIR, SPEC};
 use crate::options::PermissionMode;
+use crate::shared::PLAYBOOK_REL;
 use system::error::{anyhow, Context, Result};
 
 const HARNESS: &str = "opencode";
@@ -209,7 +209,7 @@ async fn install_shim() -> Result<()> {
     if let Some(parent) = target.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
-    tokio::fs::write(&target, crate::kit::CLAUDE_SKILL).await?;
+    tokio::fs::write(&target, crate::shared::CLAUDE_SKILL).await?;
     Ok(())
 }
 

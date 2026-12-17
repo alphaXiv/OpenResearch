@@ -8,8 +8,8 @@ use super::super::spec::{
     local_models, opencode_auth_path, opencode_db, provider_enabled, user_configs, CONFIG_GROUPS,
 };
 use crate::contract::FoundProvider;
-use crate::detect::read_json;
 use crate::native_store::NativeStore;
+use crate::shared::detect::read_json;
 use system::error::{anyhow, Result};
 
 pub(in crate::opencode) fn env_only_providers(

@@ -20,7 +20,7 @@ pub(crate) fn hosted_endpoints() -> Vec<HostedEndpoint> {
 pub(crate) fn ensure_offered(model: &str) -> Result<()> {
     let Some((provider, id)) = model
         .split_once('/')
-        .filter(|_| agents::model_routes::hosted(model))
+        .filter(|_| agents::models::routes::hosted(model))
     else {
         return Ok(());
     };

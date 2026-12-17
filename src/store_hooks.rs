@@ -89,7 +89,7 @@ impl store::Hooks for Orx {
         usage: &TokenUsage,
         one_request: bool,
     ) -> Option<Cost> {
-        agents::prices::current()
+        agents::models::prices::current()
             .and_then(|list| list.price(harness, model, provider, usage, one_request))
     }
 }

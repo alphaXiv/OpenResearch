@@ -1,3 +1,4 @@
+use crate::accounts::installs::Copies;
 use crate::acp::process::{
     advertised_models, conclusive_launch_failure, current_model, discover_models, test_connection,
 };
@@ -5,8 +6,7 @@ use crate::acp::spec::{
     apply_key, executable_path, managed_version, presets, user_executable_path, Definition, COPIES,
 };
 use crate::contract::{HarnessAuthState, HarnessInfo};
-use crate::detect::{detect_spawn_output_timed, select_working};
-use crate::kit::copies::Copies;
+use crate::shared::detect::{detect_spawn_output_timed, select_working};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -231,7 +231,8 @@ async fn native_output(
 }
 
 async fn deepseek(definition: &Definition, copies: Copies) -> Status {
-    let Some(node) = crate::kit::copies::node().or_else(|| executable_path("node", copies)) else {
+    let Some(node) = crate::accounts::installs::node().or_else(|| executable_path("node", copies))
+    else {
         return Status::Unknown;
     };
     let Some(executable) = executable_path(&definition.executable, copies) else {
@@ -243,7 +244,7 @@ async fn deepseek(definition: &Definition, copies: Copies) -> Status {
         .arg(&executable)
         .arg(serde_json::to_string(&definition.arguments).unwrap_or_default());
     command.stdin(std::process::Stdio::null());
-    crate::kit::prepare_env(&mut command);
+    crate::shared::prepare_env(&mut command);
     crate::acp::spec::environment(&mut command, &executable, copies);
     if apply_key(&mut command, definition).is_err() {
         return Status::Unknown;
@@ -259,7 +260,8 @@ async fn deepseek(definition: &Definition, copies: Copies) -> Status {
 }
 
 async fn zcode(definition: &Definition, copies: Copies) -> Status {
-    let Some(node) = crate::kit::copies::node().or_else(|| executable_path("node", copies)) else {
+    let Some(node) = crate::accounts::installs::node().or_else(|| executable_path("node", copies))
+    else {
         return Status::Unknown;
     };
     let Some(executable) = executable_path(&definition.executable, copies) else {
@@ -273,7 +275,7 @@ async fn zcode(definition: &Definition, copies: Copies) -> Status {
     );
     command.args(["-e", &script]).arg(&executable);
     command.stdin(std::process::Stdio::null());
-    crate::kit::prepare_env(&mut command);
+    crate::shared::prepare_env(&mut command);
     crate::acp::spec::environment(&mut command, &executable, copies);
     match detect_spawn_output_timed(command, Duration::from_secs(10)).await {
         Some(Ok(output)) if output.status.success() => match output.stdout.as_slice() {
@@ -309,7 +311,7 @@ async fn kimi_keyring(definition: &Definition, context: &Context, copies: Copies
     let mut command = system::process::tokio_command(interpreter);
     command.args(["-c", "import json,keyring,sys; from kimi_cli.auth.oauth import KEYRING_SERVICE; raw=keyring.get_password(KEYRING_SERVICE,sys.argv[1]); print(json.dumps(json.loads(raw) if raw else {}))"]);
     command.arg(key).stdin(std::process::Stdio::null());
-    crate::kit::prepare_env(&mut command);
+    crate::shared::prepare_env(&mut command);
     match detect_spawn_output_timed(command, Duration::from_secs(10)).await {
         Some(Ok(output)) if output.status.success() => serde_json::from_slice(&output.stdout)
             .map(|token| config_auth::oauth_status(&token))

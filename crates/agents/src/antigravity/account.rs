@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use super::spec::{agy_candidates, find_agy};
 use crate::contract::{HarnessAuthState, HarnessInfo, ModelInfo};
-use crate::kit::prepare_env;
 use crate::options::REASONING_DEFAULT_ID;
+use crate::shared::prepare_env;
 use system::error::{anyhow, Result};
 
 const AGY_REINSTALL: &str =
@@ -56,7 +56,7 @@ pub(super) async fn agy_model_list(bin: &Path) -> Result<Vec<ModelInfo>> {
         .kill_on_drop(true);
     prepare_env(&mut cmd);
     cmd.env("NO_COLOR", "1");
-    let out = crate::detect::detect_spawn_output_timed(cmd, MODELS_TIMEOUT)
+    let out = crate::shared::detect::detect_spawn_output_timed(cmd, MODELS_TIMEOUT)
         .await
         .ok_or_else(|| {
             anyhow!("Antigravity model discovery timed out. Re-check when connected.")
@@ -104,14 +104,18 @@ fn parse_agy_model_list(text: &str) -> Vec<ModelInfo> {
 }
 
 pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<HarnessInfo> {
-    crate::detect::record_selected(
+    crate::shared::detect::record_selected(
         &mut info,
         snapshot,
         &crate::antigravity::spec::COPY,
         find_agy,
         async {
-            crate::detect::select_working(&crate::antigravity::spec::COPY, agy_candidates(), None)
-                .await
+            crate::shared::detect::select_working(
+                &crate::antigravity::spec::COPY,
+                agy_candidates(),
+                None,
+            )
+            .await
         },
     )
     .await;
@@ -120,14 +124,16 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
     }
     if info.installed && !info.install_broken {
         if let Some(bin) = info.bin_path.as_deref().map(Path::new) {
-            match crate::detect::timed_probe("antigravity", "models", agy_model_list(bin)).await {
+            match crate::shared::detect::timed_probe("antigravity", "models", agy_model_list(bin))
+                .await
+            {
                 Ok(models) => {
                     info.authenticated = true;
                     info.auth_state = HarnessAuthState::Ready;
                     info.auth_method = Some("oauth");
                     info.configured_model = system::config::home_dir()
                         .and_then(|home| {
-                            crate::detect::read_json(
+                            crate::shared::detect::read_json(
                                 home.join(".gemini/antigravity-cli/settings.json"),
                             )
                         })

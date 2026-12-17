@@ -994,7 +994,7 @@ async fn spawn_client(
     if access != FullAccess::NeedsRootConsent {
         cmd.arg("--allow-dangerously-skip-permissions");
     }
-    crate::kit::prepare_env(&mut cmd);
+    crate::shared::prepare_env(&mut cmd);
     if access == FullAccess::RootConsented {
         cmd.env("IS_SANDBOX", "1");
     }
@@ -1547,7 +1547,7 @@ impl ClaudeHost {
                     auth.provider.as_deref(),
                     auth.credential_conflict,
                 ) {
-                    crate::kit::SignedOut(note.into()).into()
+                    crate::shared::SignedOut(note.into()).into()
                 } else {
                     anyhow!("{note}")
                 };

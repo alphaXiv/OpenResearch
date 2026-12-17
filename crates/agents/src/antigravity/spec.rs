@@ -1,11 +1,11 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
+use crate::accounts::installs::ManagedCopy;
 use crate::acp::spec::{Definition, SESSION_SKILLS_DIR};
 use crate::contract::{AgentCaps, AgentSpec};
-use crate::detect::resolve_symlinks;
-use crate::kit::copies::ManagedCopy;
 use crate::options::{HarnessOptions, OptionChoice, PlanActivation};
+use crate::shared::detect::resolve_symlinks;
 use system::shell_env::installs;
 
 pub static COPY: ManagedCopy = ManagedCopy {
@@ -37,7 +37,7 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,
-    skill_shim: Some(crate::kit::CLAUDE_SKILL),
+    skill_shim: Some(crate::shared::CLAUDE_SKILL),
     login: Some(("agy", &[])),
     update: Some(("agy update", &["update"])),
     plan_provider: None,
@@ -69,7 +69,7 @@ pub fn agy_candidates() -> Vec<PathBuf> {
 }
 
 pub fn find_agy() -> Option<PathBuf> {
-    crate::detect::selected_bin("antigravity", Some(&COPY), agy_candidates())
+    crate::shared::detect::selected_bin("antigravity", Some(&COPY), agy_candidates())
 }
 
 pub fn log_path(session_id: &str) -> PathBuf {

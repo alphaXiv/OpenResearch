@@ -5,7 +5,7 @@ use crate::contract::ResumeAction;
 use crate::contract::{
     PermissionDecision, PromptAnswer, SessionRef, WirePrompt, WireQuestionOption,
 };
-use crate::kit::{plan_rejected_without_note, synthesize_resume};
+use crate::shared::{plan_rejected_without_note, synthesize_resume};
 use system::error::{anyhow, Result};
 
 pub(super) fn plan_prompt(name: &str, input: Option<&Value>) -> Option<WirePrompt> {

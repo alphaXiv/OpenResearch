@@ -4,10 +4,10 @@ import { fileURLToPath } from 'node:url'
 
 const TIERS = {
   contract: ['contract', 'options'],
-  kit: ['kit', 'detect', 'hooks', 'lifecycle', 'native_store', 'plan_gate', 'title'],
-  registry: ['commands', 'isolated_sessions', 'managed', 'model_routes', 'native_chats', 'one_shots', 'prices', 'profiles', 'registry', 'usage'],
+  shared: ['shared', 'models', 'accounts', 'hooks', 'lifecycle', 'native_store', 'plan_gate', 'title'],
+  registry: ['commands', 'isolated_sessions', 'managed', 'models/prices', 'models/routes', 'native_chats', 'one_shots', 'profiles', 'registry', 'usage'],
 }
-const ORDER = ['contract', 'kit', 'harness', 'registry', 'lib']
+const ORDER = ['contract', 'shared', 'harness', 'registry', 'lib']
 const CROSS_HARNESS = [['antigravity', 'acp']]
 const ROLES = ['spec', 'process', 'account', 'driver', 'mod']
 const TURN_ITEMS = ['Turn', 'TurnInput', 'TurnSink']
@@ -344,7 +344,8 @@ const rank = file => ROLES.indexOf(roleOf(file))
 const tierOf = file => {
   if (file === 'lib.rs') return 'lib'
   if (harnessOf(file)) return 'harness'
-  return Object.keys(TIERS).find(tier => TIERS[tier].includes(top(file)))
+  const tiers = Object.keys(TIERS)
+  return tiers.find(tier => TIERS[tier].includes(stem(file))) ?? tiers.find(tier => TIERS[tier].includes(top(file)))
 }
 const placed = file => (harnessOf(file) ? `the harness ${harnessOf(file)}` : file === 'lib.rs' ? 'lib.rs' : `the ${tierOf(file)} module ${top(file)}`)
 
@@ -358,13 +359,16 @@ function fail(rule, file, line, text) {
   violations.push({ rule, file, line, entry })
 }
 
-const listed = Object.values(TIERS).flat()
+const listed = Object.values(TIERS).flat().filter(name => !name.includes('/'))
 for (const child of root.children) {
   const count = listed.filter(name => name === child.name).length
   if (harnesses.has(child.name) ? count : count !== 1) fail(6, 'lib.rs', 1, `${child.name} must be in exactly one tier of TIERS, and a harness folder in none`)
 }
 for (const name of listed) {
   if (!root.children.some(child => child.name === name)) fail(6, 'lib.rs', 1, `TIERS lists ${name}, which lib.rs does not declare`)
+}
+for (const name of Object.values(TIERS).flat().filter(name => name.includes('/'))) {
+  if (!files.has(`${name}.rs`)) fail(6, 'lib.rs', 1, `TIERS lists ${name}, which no mod line reaches`)
 }
 for (const entry of readdirSync(src, { recursive: true })) {
   const file = entry.replaceAll('\\', '/')

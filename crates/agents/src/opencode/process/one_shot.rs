@@ -77,7 +77,7 @@ async fn generate(
                     tokio::time::sleep(system::config::paced(Duration::from_millis(500))).await;
                     continue;
                 }
-                return Err(anyhow!("{status}: {}", crate::kit::one_line(&body, 300)));
+                return Err(anyhow!("{status}: {}", crate::shared::one_line(&body, 300)));
             };
             let response: Value = response.json().await?;
             response

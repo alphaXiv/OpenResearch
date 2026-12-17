@@ -5,10 +5,10 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::accounts::installs::{installed, version_of, ManagedCopy};
 use crate::contract::HarnessInfo;
-use crate::kit::copies::{installed, version_of, ManagedCopy};
 
-pub(super) const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn detect_spawn() -> &'static tokio::sync::Semaphore {
     static SPAWN: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
@@ -90,7 +90,7 @@ impl schemars::JsonSchema for ModelView {
     }
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        let choices = generator.subschema_for::<Vec<super::options::OptionChoice>>();
+        let choices = generator.subschema_for::<Vec<crate::options::OptionChoice>>();
         schemars::json_schema!({
             "type": "object",
             "properties": {
@@ -104,8 +104,8 @@ impl schemars::JsonSchema for ModelView {
                 "imageInput": { "type": "boolean" },
                 "resolvedModel": { "type": "string" },
                 "free": { "type": "boolean" },
-                "icon": generator.subschema_for::<crate::kit::profiles::IconImage>(),
-                "parsed": generator.subschema_for::<crate::kit::model_names::ModelName>(),
+                "icon": generator.subschema_for::<crate::accounts::profiles::IconImage>(),
+                "parsed": generator.subschema_for::<crate::models::names::ModelName>(),
             },
             "required": ["id", "parsed"],
         })
@@ -113,7 +113,7 @@ impl schemars::JsonSchema for ModelView {
 }
 
 impl HarnessInfo {
-    pub(super) fn record_bin(&mut self, copy: &ManagedCopy, bin: &Path, probe: BinProbe) {
+    pub(crate) fn record_bin(&mut self, copy: &ManagedCopy, bin: &Path, probe: BinProbe) {
         self.installed = true;
         self.bin_path = Some(bin.to_string_lossy().into_owned());
         self.managed = version_of(copy, bin).is_some();
@@ -135,11 +135,11 @@ impl HarnessInfo {
 /// command fails with "No such file or directory" when codex is spawned via the
 /// symlink. Spawning the resolved path keeps helpers real siblings. Best-effort:
 /// a path that can't be resolved is returned unchanged.
-pub(super) fn resolve_symlinks(path: PathBuf) -> PathBuf {
+pub(crate) fn resolve_symlinks(path: PathBuf) -> PathBuf {
     system::paths::canonicalize(&path).unwrap_or(path)
 }
 
-pub(super) async fn select_working(
+pub(crate) async fn select_working(
     copy: &'static ManagedCopy,
     candidates: Vec<PathBuf>,
     minimum: Option<(u64, u64, u64)>,
@@ -151,14 +151,14 @@ pub(super) async fn select_working(
     selected
 }
 
-pub(super) fn remember_selected(key: &'static str, path: &Path) {
+pub(crate) fn remember_selected(key: &'static str, path: &Path) {
     selected_bins()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(key, path.to_path_buf());
 }
 
-pub(super) fn selected_bin(
+pub(crate) fn selected_bin(
     key: &str,
     copy: Option<&ManagedCopy>,
     candidates: Vec<PathBuf>,
@@ -170,7 +170,7 @@ pub(super) fn selected_bin(
         .or_else(|| candidates.into_iter().next())
 }
 
-pub(super) fn remembered_bin(key: &str) -> Option<PathBuf> {
+pub(crate) fn remembered_bin(key: &str) -> Option<PathBuf> {
     selected_bins()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -186,7 +186,7 @@ fn selected_bins() -> &'static std::sync::Mutex<std::collections::HashMap<&'stat
     SELECTED.get_or_init(Default::default)
 }
 
-pub(super) async fn select_working_from(
+pub(crate) async fn select_working_from(
     candidates: Vec<PathBuf>,
     minimum: Option<(u64, u64, u64)>,
     copy: Option<&ManagedCopy>,
@@ -217,7 +217,7 @@ pub(super) async fn select_working_from(
         return working.or(fallback);
     };
     let own = working.as_ref().and_then(|(_, probe)| match probe {
-        BinProbe::Answered(Some(line)) => crate::kit::copies::parse(line),
+        BinProbe::Answered(Some(line)) => crate::accounts::installs::parse(line),
         _ => None,
     });
     if own.is_some_and(|own| own >= version) {
@@ -238,7 +238,7 @@ pub fn unique(mut candidates: Vec<PathBuf>) -> Vec<PathBuf> {
     candidates
 }
 
-pub(super) async fn select_and_speculate<F, Fut, Out>(
+pub(crate) async fn select_and_speculate<F, Fut, Out>(
     copy: &'static ManagedCopy,
     candidates: Vec<PathBuf>,
     minimum: Option<(u64, u64, u64)>,
@@ -281,7 +281,7 @@ where
     }
 }
 
-pub(super) async fn record_selected(
+pub(crate) async fn record_selected(
     info: &mut HarnessInfo,
     snapshot: bool,
     copy: &'static ManagedCopy,
@@ -300,7 +300,7 @@ pub(super) async fn record_selected(
 }
 
 #[derive(Debug)]
-pub(super) enum BinProbe {
+pub(crate) enum BinProbe {
     Answered(Option<String>),
     Broken(String),
     Unknown,
@@ -392,7 +392,7 @@ fn pe_version(_bin: &Path) -> Option<String> {
     None
 }
 
-pub(super) fn is_broken_spawn_io(error: &std::io::Error) -> bool {
+pub(crate) fn is_broken_spawn_io(error: &std::io::Error) -> bool {
     matches!(
         error.kind(),
         ErrorKind::NotFound | ErrorKind::PermissionDenied | ErrorKind::IsADirectory
@@ -412,7 +412,7 @@ pub(super) fn is_broken_spawn_io(error: &std::io::Error) -> bool {
     }
 }
 
-pub(super) async fn probe_bin(bin: &Path, copy: Option<&ManagedCopy>) -> BinProbe {
+pub(crate) async fn probe_bin(bin: &Path, copy: Option<&ManagedCopy>) -> BinProbe {
     let managed = copy.is_some_and(|copy| version_of(copy, bin).is_some());
     if !managed {
         if let Some(version) = path_version(bin).or_else(|| pe_version(bin)) {
@@ -421,7 +421,7 @@ pub(super) async fn probe_bin(bin: &Path, copy: Option<&ManagedCopy>) -> BinProb
     }
     let mut cmd = system::process::tokio_command(bin);
     cmd.arg("--version").stdin(std::process::Stdio::null());
-    crate::kit::prepare_env(&mut cmd);
+    crate::shared::prepare_env(&mut cmd);
     cmd.env("NO_COLOR", "1");
     let Some(result) = detect_spawn_output_timed(cmd, VERSION_TIMEOUT).await else {
         return BinProbe::Unknown;
@@ -462,26 +462,26 @@ fn broken(evidence: &str) -> BinProbe {
     )
 }
 
-pub(super) async fn bin_version(bin: &Path, copy: &ManagedCopy) -> Option<String> {
+pub(crate) async fn bin_version(bin: &Path, copy: &ManagedCopy) -> Option<String> {
     match probe_bin(bin, Some(copy)).await {
         BinProbe::Answered(version) => version,
         BinProbe::Broken(_) | BinProbe::Unknown => None,
     }
 }
 
-pub(super) fn api_key(key: &str) -> Option<String> {
+pub(crate) fn api_key(key: &str) -> Option<String> {
     std::env::var(key)
         .ok()
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
 }
 
-pub(super) fn read_json(path: PathBuf) -> Option<Value> {
+pub(crate) fn read_json(path: PathBuf) -> Option<Value> {
     let raw = std::fs::read_to_string(path).ok()?;
     serde_json::from_str(&raw).ok()
 }
 
-pub(super) fn nonempty_str(v: &Value, key: &str) -> Option<String> {
+pub(crate) fn nonempty_str(v: &Value, key: &str) -> Option<String> {
     v.get(key)?
         .as_str()
         .map(str::trim)
@@ -489,7 +489,7 @@ pub(super) fn nonempty_str(v: &Value, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-pub(super) fn jwt_payload(token: &str) -> Option<Value> {
+pub(crate) fn jwt_payload(token: &str) -> Option<Value> {
     use base64::Engine as _;
     let payload = token.split('.').nth(1)?;
     let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
@@ -498,7 +498,7 @@ pub(super) fn jwt_payload(token: &str) -> Option<Value> {
     serde_json::from_slice(&bytes).ok()
 }
 
-pub(super) fn parse_version(version: &str) -> Option<(u64, u64, u64)> {
+pub(crate) fn parse_version(version: &str) -> Option<(u64, u64, u64)> {
     version.split_whitespace().find_map(|token| {
         let mut parts = token.splitn(3, '.');
         let major = parts.next()?.parse().ok()?;

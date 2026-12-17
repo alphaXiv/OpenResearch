@@ -9,7 +9,7 @@ use tokio::io::AsyncWriteExt;
 
 use system::error::{anyhow, bail, Context, Result};
 
-use crate::kit::copies::{self, node, parse, root, ManagedCopy, NODE};
+use crate::accounts::installs::{self, node, parse, root, ManagedCopy, NODE};
 use crate::registry::agent;
 use crate::{acp, antigravity, claude, codex, cursor, opencode};
 
@@ -35,7 +35,7 @@ fn package(harness: &str) -> Option<&'static str> {
 
 fn executable(harness: &str, release: &Path) -> PathBuf {
     match product(harness) {
-        Some(copy) => copies::executable(copy, release),
+        Some(copy) => installs::executable(copy, release),
         None => release.join(format!("{harness}{}", std::env::consts::EXE_SUFFIX)),
     }
 }
@@ -45,11 +45,11 @@ pub fn source(harness: &str) -> Option<&'static str> {
 }
 
 pub fn installed(harness: &str) -> Option<(PathBuf, semver::Version)> {
-    copies::installed(product(&key(harness))?)
+    installs::installed(product(&key(harness))?)
 }
 
 pub fn version_of(bin: &Path) -> Option<semver::Version> {
-    copies::version_of(product(&copies::key_of(bin)?)?, bin)
+    installs::version_of(product(&installs::key_of(bin)?)?, bin)
 }
 
 pub fn harnesses() -> impl Iterator<Item = &'static str> {
@@ -102,7 +102,7 @@ pub async fn user_install(harness: &str) -> Option<(PathBuf, semver::Version)> {
         return Some((binary.path.clone(), parse(&binary.version)?));
     }
     match user_probe(&harness).await? {
-        (bin, super::detect::BinProbe::Answered(Some(line))) => Some((bin, parse(&line)?)),
+        (bin, crate::shared::detect::BinProbe::Answered(Some(line))) => Some((bin, parse(&line)?)),
         _ => None,
     }
 }
@@ -112,16 +112,16 @@ pub async fn user_install_broken(harness: &str) -> bool {
     harness != "opencode"
         && matches!(
             user_probe(&harness).await,
-            Some((_, super::detect::BinProbe::Broken(_)))
+            Some((_, crate::shared::detect::BinProbe::Broken(_)))
         )
 }
 
-async fn user_probe(harness: &str) -> Option<(PathBuf, super::detect::BinProbe)> {
+async fn user_probe(harness: &str) -> Option<(PathBuf, crate::shared::detect::BinProbe)> {
     let candidates = match agent(harness) {
         Some(agent) => agent.candidates(),
         None => acp::user_executable_path(harness).into_iter().collect(),
     };
-    super::detect::select_working_from(candidates, None, product(harness), None).await
+    crate::shared::detect::select_working_from(candidates, None, product(harness), None).await
 }
 
 pub struct Release {
@@ -669,10 +669,11 @@ pub async fn verify(harness: &str, bin: &Path, version: &semver::Version) -> Res
             .arg("--version")
             .env("NO_COLOR", "1")
             .stdin(std::process::Stdio::null());
-        let output = super::detect::detect_spawn_output_timed(command, Duration::from_secs(60))
-            .await
-            .ok_or_else(|| anyhow!("The downloaded {harness} did not answer `--version`."))?
-            .with_context(|| format!("Could not run the downloaded {harness}"))?;
+        let output =
+            crate::shared::detect::detect_spawn_output_timed(command, Duration::from_secs(60))
+                .await
+                .ok_or_else(|| anyhow!("The downloaded {harness} did not answer `--version`."))?
+                .with_context(|| format!("Could not run the downloaded {harness}"))?;
         if !output.status.success() {
             bail!(
                 "The downloaded {harness} failed `--version`: {}",

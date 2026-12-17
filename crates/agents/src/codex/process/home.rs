@@ -2,7 +2,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use super::super::spec::{codex_home, SPEC};
-use crate::kit::profiles::{link_trees, private_file, secure_home};
+use crate::accounts::profiles::{link_trees, private_file, secure_home};
 use crate::native_store::{
     add_session_file, child_paths, file_name, prepare_links, same_home, session_location,
     tree_files, NativeSessionLocation, NativeStore, SessionFiles,
@@ -10,7 +10,7 @@ use crate::native_store::{
 use system::error::Result;
 
 pub(crate) fn profile_home(id: &str) -> Result<PathBuf> {
-    crate::kit::profiles::home(id, &SPEC)
+    crate::accounts::profiles::home(id, &SPEC)
 }
 
 pub(crate) fn prepare_profile(id: &str) -> Result<PathBuf> {

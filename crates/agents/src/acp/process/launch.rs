@@ -11,9 +11,9 @@ use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
 use super::client::{closed_reason, Client, Stop};
 use super::session::{Event, Permission, SessionIo, MAX_OUTPUT_TAIL_BYTES};
+use crate::accounts::installs::Copies;
 use crate::acp::spec::{apply_key, executable_path, Definition};
 use crate::contract::{NativeConfiguration, SessionEvents};
-use crate::kit::copies::Copies;
 use system::error::{anyhow, bail, Result};
 
 pub(super) const INITIALIZATION_BOUND: std::time::Duration = std::time::Duration::from_secs(60);
@@ -125,7 +125,7 @@ pub(crate) fn conclusive_launch_failure(error: &system::error::Error) -> bool {
     launch.source_error().chain().any(|cause| {
         cause
             .downcast_ref::<std::io::Error>()
-            .is_some_and(crate::detect::is_broken_spawn_io)
+            .is_some_and(crate::shared::detect::is_broken_spawn_io)
     })
 }
 
@@ -221,7 +221,7 @@ fn command(
         .is_some_and(|name| name == "zcode-acp-server")
         && definition.arguments.is_empty();
     let mut command = if zcode {
-        let node = crate::kit::copies::node()
+        let node = crate::accounts::installs::node()
             .or_else(|| executable_path("node", copies))
             .ok_or_else(|| anyhow!("ZCode ACP requires Node.js on PATH"))?;
         let mut command = system::process::tokio_command(node);
@@ -229,7 +229,7 @@ fn command(
             .args(["-e", include_str!("zcode-runtime.cjs")])
             .arg(&executable)
             .arg("--orx-launch");
-        crate::kit::prepare_env(&mut command);
+        crate::shared::prepare_env(&mut command);
         crate::acp::spec::environment(&mut command, &executable, copies);
         command
     } else {

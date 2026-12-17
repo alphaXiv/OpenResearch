@@ -5,7 +5,7 @@ use crate::options::title_case;
 
 use super::state::TurnState;
 use super::usage::result_usage;
-use crate::kit::Turn;
+use crate::shared::Turn;
 
 pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Value) -> bool {
     if let Some(sid) = event.get("session_id").and_then(Value::as_str) {

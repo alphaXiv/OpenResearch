@@ -195,11 +195,11 @@ pub(super) async fn answer(
     if prompt.kind != "plan" {
         return Ok(ResumeAction::Nothing);
     }
-    if crate::kit::plan_rejected_without_note(answer) {
+    if crate::shared::plan_rejected_without_note(answer) {
         return Ok(ResumeAction::Nothing);
     }
     Ok(ResumeAction::SendMessage {
-        text: crate::kit::synthesize_resume("plan", answer).0,
+        text: crate::shared::synthesize_resume("plan", answer).0,
         mode: None,
         plan_mode: Some(!answer.approve),
     })
@@ -572,7 +572,7 @@ fn plan_card(parts: &[WirePart], assistant_id: &str) -> Option<WirePart> {
                     .flatten()
                     .filter(|text| !text.trim().is_empty())
             })?;
-            if !crate::kit::should_synthesize_plan(true, false, false, last_text) {
+            if !crate::shared::should_synthesize_plan(true, false, false, last_text) {
                 return None;
             }
             last_text
@@ -761,9 +761,9 @@ fn turn_model(events: &dyn SessionEvents, started: i64) -> Option<String> {
         })
         .ok()?;
     match models.as_slice() {
-        [model] => Some(
-            crate::kit::model_names::without_variant(&super::spec::SPEC.caps, model).to_string(),
-        ),
+        [model] => {
+            Some(crate::models::names::without_variant(&super::spec::SPEC.caps, model).to_string())
+        }
         _ => None,
     }
 }

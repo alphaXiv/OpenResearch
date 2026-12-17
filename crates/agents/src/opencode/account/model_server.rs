@@ -6,7 +6,7 @@ use serde_json::Value;
 use super::super::spec::local_models::{
     is_loopback_url, is_remote_url, read, save, Connect, Connection, Probe, WRITE_LOCK,
 };
-use crate::kit::profiles::validate_identity;
+use crate::accounts::profiles::validate_identity;
 use system::error::{anyhow, Result};
 
 #[derive(Debug)]

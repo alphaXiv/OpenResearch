@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 use crate::contract::{TokenCounts, UsageSample};
-use crate::kit::Turn;
+use crate::shared::Turn;
 
 fn opencode_native_usage(tokens: &Value) -> TokenCounts {
     let field = |name| tokens.get(name).and_then(Value::as_u64);

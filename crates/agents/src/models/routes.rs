@@ -2,8 +2,8 @@ use serde_json::Value;
 
 use crate::contract::AgentCaps;
 pub use crate::contract::{free, hosted, HOSTED_PROVIDER_PREFIX};
-use crate::kit::model_names;
-pub use crate::kit::model_names::{canonical, ModelName};
+use crate::models::names;
+pub use crate::models::names::{canonical, ModelName};
 use crate::registry::agent;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,11 +36,11 @@ pub fn parse(
     display_name: Option<&str>,
     resolved: Option<&str>,
 ) -> ModelName {
-    model_names::parse(&caps(harness), id, display_name, resolved)
+    names::parse(&caps(harness), id, display_name, resolved)
 }
 
 pub fn name_models(harness: &str, models: &mut Value) {
-    model_names::name_models(&caps(harness), models);
+    names::name_models(&caps(harness), models);
 }
 
 fn rank(model: &str, route: &Route) -> u8 {
@@ -174,7 +174,7 @@ pub fn models(catalog: &Value, hidden: &[String]) -> Vec<Model> {
             let Some(native) = entry.get("id").and_then(Value::as_str) else {
                 continue;
             };
-            if !crate::kit::selection::concrete_model(native) {
+            if !crate::models::selection::concrete_model(native) {
                 continue;
             }
             let display_name = entry.get("displayName").and_then(Value::as_str);

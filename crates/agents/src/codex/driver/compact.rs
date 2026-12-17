@@ -60,7 +60,7 @@ pub(in crate::codex) async fn run(
                 config => config?,
             };
             let auto_review_supported = config_supports_auto_review(&config)
-                && crate::detect::api_key("OPENAI_BASE_URL").is_none();
+                && crate::shared::detect::api_key("OPENAI_BASE_URL").is_none();
             let chatgpt_auth = auto_review_supported
                 && has_chatgpt_oauth(client.native_store(), input.profile.as_deref());
             let mut setup = codex_thread_setup(

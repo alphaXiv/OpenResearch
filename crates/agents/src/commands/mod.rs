@@ -130,7 +130,7 @@ impl schemars::JsonSchema for HarnessEntry {
     }
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        let label = generator.subschema_for::<crate::kit::profiles::LabelView>();
+        let label = generator.subschema_for::<crate::accounts::profiles::LabelView>();
         let strings = schemars::json_schema!({ "type": "array", "items": { "type": "string" } });
         let found = schemars::json_schema!({
             "type": "array",
@@ -155,7 +155,7 @@ impl schemars::JsonSchema for HarnessEntry {
         });
         let mut properties = serde_json::json!({
             "id": generator.subschema_for::<system::settings::HarnessId>(),
-            "profile": generator.subschema_for::<crate::kit::profiles::ProfileView>(),
+            "profile": generator.subschema_for::<crate::accounts::profiles::ProfileView>(),
             "label": label,
             "off": { "type": "boolean" },
             "hasChats": { "type": "boolean" },
@@ -195,7 +195,7 @@ impl schemars::JsonSchema for HarnessEntry {
             "fullAccessNeedsRootConsent": { "type": "boolean" },
             "models": {
                 "type": "array",
-                "items": generator.subschema_for::<crate::detect::ModelView>(),
+                "items": generator.subschema_for::<crate::shared::detect::ModelView>(),
             },
             "defaultModel": { "type": "string" },
             "options": generator.subschema_for::<crate::options::HarnessOptions>(),
@@ -270,16 +270,16 @@ impl Command for ListHarnesses {
         let hidden = cx.app.hidden_agents()?;
         let used = cx.app.chat_agents_used()?;
         for entry in payload["harnesses"].as_array_mut().into_iter().flatten() {
-            entry["off"] = json!(crate::model_routes::turned_off(entry, &hidden));
+            entry["off"] = json!(crate::models::routes::turned_off(entry, &hidden));
             let profile = entry["profile"]["id"].as_str();
             entry["hasChats"] = json!(used.iter().any(|(harness, used)| entry["id"]
                 == harness.as_str()
                 && used.as_deref() == profile));
             if entry["id"] == "opencode" && entry["profile"].is_null() {
-                entry["offProviders"] = json!(crate::model_routes::off_providers(entry, &hidden));
+                entry["offProviders"] = json!(crate::models::routes::off_providers(entry, &hidden));
             }
             let harness = entry["id"].as_str().unwrap_or_default().to_string();
-            crate::model_routes::name_models(&harness, &mut entry["models"]);
+            crate::models::routes::name_models(&harness, &mut entry["models"]);
             if harness == "claude-code" {
                 entry["fullAccessNeedsRootConsent"] = json!(
                     crate::claude::full_access() == crate::claude::FullAccess::NeedsRootConsent

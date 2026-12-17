@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
+use crate::accounts::installs::ManagedCopy;
 use crate::contract::{AgentCaps, AgentSpec};
-use crate::kit::copies::ManagedCopy;
 use crate::native_store::{home_dir, user_env_path, NativeStore};
 use crate::options::{HarnessOptions, OptionChoice, PermissionMode, PlanActivation};
 use local_models::is_loopback_url;
@@ -41,7 +41,7 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
     },
     options,
     session_skills_dir: SESSION_SKILLS_DIR,
-    skill_shim: Some(crate::kit::CLAUDE_SKILL),
+    skill_shim: Some(crate::shared::CLAUDE_SKILL),
     login: Some(("opencode auth login", &["auth", "login"])),
     update: Some(("opencode upgrade", &["upgrade"])),
     plan_provider: None,
@@ -81,7 +81,7 @@ pub(super) fn opencode_auto_approve(mode: Option<PermissionMode>) -> bool {
 }
 
 pub(super) fn config_home() -> PathBuf {
-    crate::kit::xdg_config_home().join("opencode")
+    crate::shared::xdg_config_home().join("opencode")
 }
 
 pub fn opencode_db(store: NativeStore) -> PathBuf {
@@ -106,7 +106,7 @@ pub(super) fn native_skill_root() -> PathBuf {
 
 pub(super) fn opencode_candidates() -> Vec<PathBuf> {
     let own = system::config::home_dir().map(|home| home.join(".opencode").join("bin"));
-    crate::detect::unique(
+    crate::shared::detect::unique(
         system::shell_env::installs("opencode", own)
             .into_iter()
             .map(|path| system::paths::canonicalize(&path).unwrap_or(path))
@@ -122,7 +122,7 @@ pub(super) fn not_found() -> system::error::Error {
 }
 
 pub(super) fn find_opencode() -> Result<PathBuf> {
-    crate::kit::copies::installed(&COPY)
+    crate::accounts::installs::installed(&COPY)
         .map(|(bin, _)| bin)
         .or_else(|| opencode_candidates().into_iter().next())
         .ok_or_else(not_found)
@@ -148,7 +148,7 @@ pub(super) struct UserConfig {
 }
 
 pub(super) fn user_configs() -> (Vec<UserConfig>, Vec<String>) {
-    let stock = crate::kit::xdg_config_home().join("opencode");
+    let stock = crate::shared::xdg_config_home().join("opencode");
     let custom = system::config::env_path("OPENCODE_CONFIG").map(system::config::test_contained);
     let dir = system::config::env_path("OPENCODE_CONFIG_DIR").map(system::config::test_contained);
     let files = [stock.join("opencode.json"), stock.join("opencode.jsonc")]
@@ -280,7 +280,7 @@ pub(super) fn snapshot_config() -> (Value, bool) {
     } else {
         let dir = system::shell_env::var("OPENCODE_CONFIG_DIR")
             .map(|dir| system::config::test_contained(dir.into()))
-            .unwrap_or_else(|| crate::kit::xdg_config_home().join("opencode"));
+            .unwrap_or_else(|| crate::shared::xdg_config_home().join("opencode"));
         let json = dir.join("opencode.json");
         let parsed = std::fs::read_to_string(&json)
             .ok()

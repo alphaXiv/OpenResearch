@@ -3,10 +3,10 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::contract::native_chats::{NativeChat, NativeChats, NativeMessage, NativeSource};
-use crate::kit::native_chats::{
+use crate::native_store::NativeStore;
+use crate::shared::native_chats::{
     content_text, is_temporary, iso_ms, without_injected_blocks, LISTING_LIMIT,
 };
-use crate::native_store::NativeStore;
 use system::error::{Context, Result};
 
 pub struct Chats;
@@ -50,7 +50,7 @@ impl NativeChats for Chats {
                 continue;
             }
             if let Some(model) = record["payload"]["model"].as_str().filter(|model| {
-                crate::kit::selection::concrete_model(model) && *model != "<synthetic>"
+                crate::models::selection::concrete_model(model) && *model != "<synthetic>"
             }) {
                 native = Some(model.to_owned());
             }
@@ -58,7 +58,7 @@ impl NativeChats for Chats {
         let Some(native) = native else {
             return Ok(None);
         };
-        let models = crate::kit::selection::catalog_entry(catalog, harness, profile)
+        let models = crate::models::selection::catalog_entry(catalog, harness, profile)
             .and_then(|entry| entry["models"].as_array());
         let mut matches = models
             .into_iter()

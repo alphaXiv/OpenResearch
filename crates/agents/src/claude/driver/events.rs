@@ -9,7 +9,7 @@ use super::usage::{
 };
 use crate::claude::process::host::{started_command, steer_uuid};
 use crate::contract::{find_part_mut, ContextUsage, WirePart, WireToolState};
-use crate::kit::Turn;
+use crate::shared::Turn;
 
 fn result_text(content: &Value) -> String {
     match content {

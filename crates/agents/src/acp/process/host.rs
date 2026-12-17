@@ -7,9 +7,9 @@ pub use super::client::{Client, Stop};
 use super::launch::{connect, spawn, stderr_path, StderrLog};
 use super::one_shot::stop_one_shots;
 pub use super::session::Event;
+use crate::accounts::installs::Copies;
 use crate::acp::spec::Definition;
 use crate::contract::{InterruptOutcome, SessionEvents};
-use crate::kit::copies::Copies;
 use system::error::{anyhow, bail, Result};
 
 type ClientSlot = Arc<tokio::sync::Mutex<Option<Arc<Client>>>>;
