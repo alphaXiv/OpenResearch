@@ -1,10 +1,10 @@
 use serde_json::Value;
 
-use crate::contract::AgentCaps;
-pub use crate::contract::{free, hosted, HOSTED_PROVIDER_PREFIX};
-use crate::models::names;
-pub use crate::models::names::{canonical, ModelName};
 use crate::registry::agent;
+use agents_contract::AgentCaps;
+pub use agents_contract::{free, hosted, HOSTED_PROVIDER_PREFIX};
+use agents_shared::models::names;
+pub use agents_shared::models::names::{canonical, ModelName};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Route {
@@ -174,7 +174,7 @@ pub fn models(catalog: &Value, hidden: &[String]) -> Vec<Model> {
             let Some(native) = entry.get("id").and_then(Value::as_str) else {
                 continue;
             };
-            if !crate::models::selection::concrete_model(native) {
+            if !agents_shared::models::selection::concrete_model(native) {
                 continue;
             }
             let display_name = entry.get("displayName").and_then(Value::as_str);
@@ -194,7 +194,7 @@ pub fn models(catalog: &Value, hidden: &[String]) -> Vec<Model> {
                 .into_iter()
                 .flatten()
                 .filter_map(|level| level.get("id").and_then(Value::as_str))
-                .filter(|id| *id != crate::options::REASONING_DEFAULT_ID)
+                .filter(|id| *id != agents_contract::options::REASONING_DEFAULT_ID)
                 .map(str::to_string)
                 .collect();
             let route = Route {

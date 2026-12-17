@@ -12,23 +12,26 @@ workspace = true
 
 [dependencies]
 account = { path = "../account" }
-agent-client-protocol.workspace = true
+agents-acp = { path = "../agents-acp" }
+agents-antigravity = { path = "../agents-antigravity" }
+agents-claude = { path = "../agents-claude" }
+agents-codex = { path = "../agents-codex" }
+agents-contract = { path = "../agents-contract" }
+agents-cursor = { path = "../agents-cursor" }
+agents-opencode = { path = "../agents-opencode" }
+agents-shared = { path = "../agents-shared" }
 anyhow.workspace = true
 api = { path = "../api" }
 async-trait.workspace = true
 base64.workspace = true
-fd-lock.workspace = true
 # Unpack the agent releases orx manages (src/managed.rs): Codex
 # and Linux OpenCode ship as .tar.gz, Claude Code as zstd. flate2 is already in
 # the tree via zip; ruzstd decodes in pure Rust, so the musl builds stay C-free.
 flate2 = "1"
 futures.workspace = true
-keep = { path = "../keep" }
 reqwest.workspace = true
 rusqlite.workspace = true
 ruzstd = "0.9"
-# File identity for Windows' hard-link fallback (native_store.rs); already in the tree via walkdir.
-same-file.workspace = true
 schemars.workspace = true
 semver.workspace = true
 serde.workspace = true
@@ -38,8 +41,6 @@ store = { path = "../store" }
 system = { path = "../system" }
 tar = { version = "0.4", default-features = false }
 tokio.workspace = true
-tokio-util.workspace = true
-toml.workspace = true
 url = "2"
 uuid.workspace = true
 zip.workspace = true

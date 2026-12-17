@@ -7,8 +7,8 @@ use system::output::human_bytes;
 use super::SignInPage;
 use crate::catalog::Catalog;
 use crate::commands::HarnessQuery;
-use crate::contract::{HarnessAuthState, HarnessInfo};
 use crate::managed;
+use agents_contract::{HarnessAuthState, HarnessInfo};
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]

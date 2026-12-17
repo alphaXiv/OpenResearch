@@ -7,7 +7,7 @@ use super::{catalog, get_json, node, package, Format, Release};
 use system::error::{anyhow, bail, Context, Result};
 
 pub fn key(harness: &str) -> String {
-    crate::acp::presets()
+    agents_acp::presets()
         .into_iter()
         .find(|preset| preset.launch.id == harness)
         .map(|preset| preset.launch.executable)
@@ -332,7 +332,7 @@ pub(super) async fn npm_install(
         "lib/node_modules/npm/bin/npm-cli.js"
     });
     let mut command = system::process::tokio_command(&node);
-    crate::shared::prepare_env(&mut command);
+    agents_shared::prepare_env(&mut command);
     let path = std::env::join_paths(
         std::iter::once(node.parent().unwrap().to_path_buf()).chain(
             system::shell_env::var("PATH")

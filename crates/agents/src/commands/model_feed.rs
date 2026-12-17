@@ -9,7 +9,7 @@ use system::error::{anyhow, Result};
 
 use super::Cx;
 use crate::catalog::Catalog;
-use crate::opencode::local_models::{
+use agents_opencode::local_models::{
     free_models_offered, hosted_icon, known_items, HostedEndpoint, FEED,
 };
 

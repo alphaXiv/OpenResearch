@@ -2,8 +2,7 @@ use std::path::Path;
 
 use system::error::Result;
 
-use crate::native_store::{newest_modified, remove_session_path, SessionFiles};
-use crate::{claude, codex, cursor, opencode};
+use agents_shared::native_store::{newest_modified, remove_session_path, SessionFiles};
 
 pub fn delete_isolated_sessions(
     ids: &std::collections::BTreeSet<String>,
@@ -27,8 +26,8 @@ fn remove_isolated_sessions(
         .collect::<std::collections::HashSet<_>>();
     let codex = agents.join("codex");
     if let (Ok(spawned), Ok(kept)) = (
-        codex::codex_spawned_threads(&codex, &deleting),
-        codex::codex_spawned_threads(&codex, surviving),
+        agents_codex::codex_spawned_threads(&codex, &deleting),
+        agents_codex::codex_spawned_threads(&codex, surviving),
     ) {
         deleting = spawned
             .into_iter()
@@ -47,9 +46,9 @@ fn remove_isolated_sessions(
 type IsolatedHome = fn(&Path) -> Result<SessionFiles>;
 
 const ISOLATED_HOMES: [(IsolatedHome, bool); 3] = [
-    (claude::isolated_session_files, false),
-    (codex::isolated_session_files, true),
-    (cursor::isolated_session_files, false),
+    (agents_claude::isolated_session_files, false),
+    (agents_codex::isolated_session_files, true),
+    (agents_cursor::isolated_session_files, false),
 ];
 
 static NEXT_SWEEP_TARGET: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -61,13 +60,14 @@ pub fn sweep_isolated_sessions(
     budget: std::time::Duration,
 ) -> Result<bool> {
     let deadline = std::time::Instant::now() + budget;
-    let codex_readable = match codex::codex_spawned_threads(&agents.join("codex"), &referenced) {
-        Ok(spawned) => {
-            referenced.extend(spawned);
-            true
-        }
-        Err(_) => false,
-    };
+    let codex_readable =
+        match agents_codex::codex_spawned_threads(&agents.join("codex"), &referenced) {
+            Ok(spawned) => {
+                referenced.extend(spawned);
+                true
+            }
+            Err(_) => false,
+        };
     let first = NEXT_SWEEP_TARGET.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut failure = None;
     let targets = ISOLATED_HOMES.len() + 1;
@@ -78,7 +78,7 @@ pub fn sweep_isolated_sessions(
         let swept = match ISOLATED_HOMES.get((first + step) % targets) {
             Some((_, spawns)) if *spawns && !codex_readable => Ok(false),
             Some((home, _)) => sweep_isolated_home(agents, *home, &referenced, settle, deadline),
-            None => opencode::sweep_opencode(agents, &referenced, settle).map(|()| false),
+            None => agents_opencode::sweep_opencode(agents, &referenced, settle).map(|()| false),
         };
         match swept {
             Ok(true) => return Ok(true),

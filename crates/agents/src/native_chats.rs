@@ -2,9 +2,9 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-pub use crate::contract::native_chats::{NativeChat, NativeMessage};
-use crate::contract::native_chats::{NativeChats, NativeSource};
-pub use crate::shared::native_chats::LISTING_LIMIT;
+pub use agents_contract::native_chats::{NativeChat, NativeMessage};
+use agents_contract::native_chats::{NativeChats, NativeSource};
+pub use agents_shared::native_chats::LISTING_LIMIT;
 use std::path::{Path, PathBuf};
 
 use system::error::{anyhow, Result};
@@ -23,7 +23,7 @@ pub fn is_importable(harness: &str) -> bool {
 pub fn list(owned: &HashSet<String>, limit: usize) -> Vec<NativeChat> {
     let mut found: Vec<NativeSource> = crate::registry::builtin_harnesses()
         .into_iter()
-        .filter_map(crate::contract::Account::native_chats)
+        .filter_map(agents_contract::Account::native_chats)
         .flat_map(NativeChats::sources)
         .filter(|source| !owned.contains(&source.native_id))
         .collect();
@@ -73,7 +73,7 @@ pub fn transcript(harness: &str, native_id: &str) -> Result<Vec<NativeMessage>> 
     Ok(spoken.into())
 }
 
-pub use crate::opencode::{
+pub use agents_opencode::{
     delete_opencode_sessions as delete_shared_sessions, opencode_has_session as has_session,
     opencode_relocation as plan_relocation, OpenCodeRelocation as SessionRelocation,
 };
@@ -87,12 +87,12 @@ pub fn session_database(data: &Path) -> PathBuf {
 }
 
 pub fn legacy_session_database() -> PathBuf {
-    crate::opencode::opencode_db(crate::native_store::NativeStore::Legacy)
+    agents_opencode::opencode_db(agents_shared::native_store::NativeStore::Legacy)
 }
 
 pub fn relocate_sessions(from: &Path, to: &Path) {
-    use crate::native_store::NativeStore;
-    use crate::opencode::{opencode_db, opencode_relocation};
+    use agents_opencode::{opencode_db, opencode_relocation};
+    use agents_shared::native_store::NativeStore;
     for database in [
         opencode_db(NativeStore::Isolated),
         opencode_db(NativeStore::Legacy),
@@ -102,7 +102,7 @@ pub fn relocate_sessions(from: &Path, to: &Path) {
                 .map(|rest| to.join(rest))
                 .unwrap_or_else(|_| path.to_path_buf())
         })
-        .and_then(|changes| changes.map_or(Ok(()), crate::opencode::OpenCodeRelocation::apply));
+        .and_then(|changes| changes.map_or(Ok(()), agents_opencode::OpenCodeRelocation::apply));
         if let Err(error) = relocated {
             eprintln!(
                 "orx: {} still names {} for this chat: {error}",

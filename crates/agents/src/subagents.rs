@@ -3,7 +3,7 @@ use std::io::{BufRead, BufReader};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::Value;
 
-use crate::transcript::{WirePart, WireToolState};
+use agents_contract::transcript::{WirePart, WireToolState};
 use system::error::Result;
 
 pub fn snapshot(native_session_id: Option<&str>, spawn: &WirePart) -> Result<Option<WirePart>> {
@@ -22,7 +22,7 @@ pub fn snapshot(native_session_id: Option<&str>, spawn: &WirePart) -> Result<Opt
     let Some(parent) = native_session_id else {
         return Ok(None);
     };
-    let Some(location) = crate::opencode::opencode_session(&child)? else {
+    let Some(location) = agents_opencode::opencode_session(&child)? else {
         return Ok(Some(with_children(spawn, Vec::new(), true)));
     };
     let db = Connection::open_with_flags(location.path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
@@ -108,7 +108,7 @@ pub fn snapshot(native_session_id: Option<&str>, spawn: &WirePart) -> Result<Opt
             let (id, data) = row?;
             let mut value: Value = serde_json::from_str(&data)?;
             value["id"] = Value::String(format!("{}:{id}", spawn.id));
-            if let Some(part) = crate::opencode::to_wire_part(&value) {
+            if let Some(part) = agents_opencode::to_wire_part(&value) {
                 children.push(part);
             }
         }
@@ -210,7 +210,7 @@ fn apply_antigravity_record(
                     Some(serde_json::json!({"message": args["Message"]})),
                 )
             } else {
-                crate::antigravity::normalize_tool(name, Some(&args))
+                agents_antigravity::normalize_tool(name, Some(&args))
             };
             let mut part = WirePart::tool(
                 format!("{}:{index}:{offset}", spawn.id),
@@ -235,7 +235,7 @@ fn apply_antigravity_record(
             .into();
             state.output = record["content"]
                 .as_str()
-                .map(crate::antigravity::without_hook_notice);
+                .map(agents_antigravity::without_hook_notice);
         }
     }
 }

@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::commands::HarnessQuery;
-use crate::contract::{HarnessAuthState, HarnessInfo, HostEvents};
+use agents_contract::{HarnessAuthState, HarnessInfo, HostEvents};
 
 const HARNESS_CACHE_TTL: Duration = Duration::from_secs(60);
 const FILL_RETRY_FLOOR: Duration = Duration::from_secs(5);
@@ -273,7 +273,7 @@ impl CatalogState {
     }
 
     fn sync_claude_auth(&mut self) {
-        let auth = crate::claude::host().auth_snapshot();
+        let auth = agents_claude::host().auth_snapshot();
         if auth.runtime_rejected
             || auth.credential_conflict
             || matches!(
@@ -283,7 +283,7 @@ impl CatalogState {
         {
             if let Some(info) = self.entries.get_mut(&("claude-code".to_string(), None)) {
                 let was_ready = info.agent_ready;
-                crate::claude::overlay_auth(info, &auth);
+                agents_claude::overlay_auth(info, &auth);
                 if was_ready && !info.agent_ready {
                     self.persist();
                 }
@@ -360,7 +360,7 @@ impl CatalogState {
     }
 
     fn render(&self) -> Value {
-        let mut claude_auth = crate::claude::host().auth_snapshot();
+        let mut claude_auth = agents_claude::host().auth_snapshot();
         let mut list = Vec::new();
         for id in crate::registry::catalog_harness_ids() {
             let Some(mut info) = self.entries.get(&(id, None)).cloned() else {
@@ -370,10 +370,10 @@ impl CatalogState {
                 if claude_auth.state == HarnessAuthState::Ready
                     && (!info.installed || info.install_broken)
                 {
-                    crate::claude::host().defer_auth_verification(claude_auth.generation);
-                    claude_auth = crate::claude::host().auth_snapshot();
+                    agents_claude::host().defer_auth_verification(claude_auth.generation);
+                    claude_auth = agents_claude::host().auth_snapshot();
                 }
-                crate::claude::overlay_auth(&mut info, &claude_auth);
+                agents_claude::overlay_auth(&mut info, &claude_auth);
             }
             list.push(json!(info));
         }
@@ -679,7 +679,7 @@ async fn refresh_harness(state: &Arc<Catalog>, id: &str, reset: bool) {
 
 async fn detected_harnesses(state: &Arc<Catalog>, q: &HarnessQuery) -> Value {
     let retried = q.retry == Some(1)
-        && (crate::claude::host().clear_runtime_rejection()
+        && (agents_claude::host().clear_runtime_rejection()
             | state.clear_profile_rejections(q.harness.as_deref()));
     if let (Some(1), Some(id)) = (q.refresh, q.harness.as_deref()) {
         seed_catalog(state, None).await;
@@ -735,7 +735,7 @@ async fn seed_catalog(state: &Arc<Catalog>, telemetry_fill: Option<uuid::Uuid>) 
         let mut inner = state.inner.lock().unwrap();
         inner.entries = load_disk_cache();
         for snapshot in snapshots {
-            inner.put(0, snapshot, crate::opencode::host().model_override());
+            inner.put(0, snapshot, agents_opencode::host().model_override());
         }
         for profile in crate::profiles::list().unwrap_or_default() {
             if let Some(base) = inner.entries.get(&(profile.harness.clone(), None)).cloned() {
@@ -752,7 +752,7 @@ async fn seed_catalog(state: &Arc<Catalog>, telemetry_fill: Option<uuid::Uuid>) 
             .get(&("claude-code".to_string(), None))
             .filter(|info| info.agent_ready && info.auth_state == HarnessAuthState::Ready)
         {
-            crate::claude::host()
+            agents_claude::host()
                 .seed_cached_auth(claude.auth_method, claude.auth_provider.clone());
         }
         inner.publish()
@@ -790,13 +790,13 @@ fn apply_base(state: &Arc<Catalog>, seq: u64, info: HarnessInfo) -> (bool, Optio
                 .get(&key)
                 .is_some_and(|prev| prev.agent_ready && !same_account(prev, &info));
         if switched {
-            let auth = crate::claude::host().auth_snapshot();
-            crate::claude::host().defer_auth_verification(auth.generation);
+            let auth = agents_claude::host().auth_snapshot();
+            agents_claude::host().defer_auth_verification(auth.generation);
         } else {
-            crate::claude::observe_detection(&info);
+            agents_claude::observe_detection(&info);
         }
     }
-    if !inner.put(seq, info, crate::opencode::host().model_override()) {
+    if !inner.put(seq, info, agents_opencode::host().model_override()) {
         return (false, None);
     }
     inner.persist();
@@ -851,7 +851,7 @@ async fn detect_and_publish_one(state: &Arc<Catalog>, id: &str) {
     seed_catalog(state, None).await;
     let seq = state.probe_seq.fetch_add(1, Ordering::SeqCst);
     if id == "claude-code" {
-        crate::claude::host().reserve_auth_check();
+        agents_claude::host().reserve_auth_check();
     }
     let detected = crate::registry::detect(id, crate::registry::Depth::Full).await;
     if let Some(info) = detected {
@@ -884,8 +884,8 @@ fn finish_full_refresh(state: &Arc<Catalog>) -> Value {
         inner.publish()
     };
     (state.notify)(CatalogChange::Settled(&payload));
-    let snap = crate::claude::host().auth_snapshot();
-    if crate::claude::host().claim_auth_announcement(snap.generation) {
+    let snap = agents_claude::host().auth_snapshot();
+    if agents_claude::host().claim_auth_announcement(snap.generation) {
         (state.notify)(CatalogChange::Auth {
             harness: "claude-code",
             state: snap.state,
@@ -898,7 +898,7 @@ fn finish_full_refresh(state: &Arc<Catalog>) -> Value {
 async fn refresh_all_now(state: &Arc<Catalog>) -> Value {
     seed_catalog(state, None).await;
     let seq = state.probe_seq.fetch_add(1, Ordering::SeqCst);
-    crate::claude::host().reserve_auth_check();
+    agents_claude::host().reserve_auth_check();
     futures::future::join_all(
         futures::StreamExt::collect::<Vec<_>>(crate::registry::detect_all(
             crate::registry::Depth::Full,
@@ -918,7 +918,7 @@ fn spawn_catalog_fill(state: Arc<Catalog>, fill_id: uuid::Uuid) {
         return;
     }
     let _fill = FillGuard(state.filling.clone());
-    crate::claude::host().reserve_auth_check();
+    agents_claude::host().reserve_auth_check();
     let seq = state.probe_seq.fetch_add(1, Ordering::SeqCst);
     tokio::spawn(async move {
         let _fill = _fill;

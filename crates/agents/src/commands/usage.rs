@@ -3,8 +3,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::Cx;
-use crate::codex::{AccountError, ResetOutcome};
 use crate::usage::PLANS;
+use agents_codex::{AccountError, ResetOutcome};
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -47,8 +47,8 @@ impl Command for ResetUsage {
             ));
         };
         let home = crate::usage::home(&reader)?;
-        let consumed = crate::codex::consume_reset(
-            crate::codex::host(),
+        let consumed = agents_codex::consume_reset(
+            agents_codex::host(),
             profile,
             &reader.bin,
             home.as_deref(),
