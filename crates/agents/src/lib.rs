@@ -61,7 +61,7 @@ pub use registry::{
 pub use shared::detect::ModelView;
 pub use shared::detect::{detect_spawn_output_timed, spawn_retrying_busy, unique as unique_bins};
 pub use shared::{
-    orx_retry_delay, prepare_env, CLAUDE_SKILL, CODEX_PROMPT, ORX_RETRY_BUDGET, PLAYBOOK_REL,
-    SKIPPED_QUESTION_MESSAGE,
+    orx_retry_delay, prepare_env, CLAUDE_SKILL, CODEX_PROMPT, ORX_MAX_ATTEMPTS, ORX_RETRY_BUDGET,
+    PLAYBOOK_REL, SKIPPED_QUESTION_MESSAGE,
 };
 pub use system::settings::HarnessId;

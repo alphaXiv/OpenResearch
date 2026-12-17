@@ -58,7 +58,6 @@ pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult
         spec: &super::spec::SPEC,
         input,
         sink,
-        steering: None,
         harness: (),
     };
     let result = run_turn(&mut ctx).await;

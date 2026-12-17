@@ -205,6 +205,7 @@ pub struct TurnInput {
     pub resume: Option<Resume>,
     pub swarm_answer: Option<String>,
     pub tools: OrxTools,
+    pub steering: Option<Steering>,
     pub events: Arc<dyn SessionEvents>,
 }
 
@@ -398,12 +399,114 @@ pub enum Report<'a> {
     NativeSession(Option<&'a str>),
     NativeMessage(&'a str),
     FinalTextTail,
+    Delivery(DeliveryState),
+    Failed {
+        kind: &'a str,
+        message: String,
+    },
+    SetupFailed {
+        kind: &'static str,
+        error: &'a Error,
+    },
+    FailureCleared,
+    UsageResets(UsageResets),
+    NativeRetry {
+        reason: &'a str,
+        attempt: i64,
+        next_retry_at: Option<i64>,
+    },
+    RetryCleared,
+    NativeRetryExhausted,
+    RetryPaused(Duration),
 }
 
-pub trait TurnSink: Send {
+pub struct TurnView<'a> {
+    pub message_id: &'a str,
+    pub started_at: i64,
+    pub delivery: DeliveryState,
+    pub usage_attempt: i64,
+    pub context_usage: Option<&'a ContextUsage>,
+    pub usage_resets: &'a UsageResets,
+    pub retry_remaining: Option<Duration>,
+    pub commit_due: Option<std::time::Instant>,
+}
+
+pub enum Write<'a> {
+    Part(WirePart),
+    Text { part_id: &'a str, delta: &'a str },
+    Error(String),
+}
+
+pub enum Commit<'a> {
+    Message,
+    Checkpoint {
+        keeper: &'a KeptHandle,
+        offset: u64,
+        state: &'a Value,
+    },
+    CheckpointIfDue {
+        keeper: &'a KeptHandle,
+        offset: u64,
+        state: &'a Value,
+    },
+}
+
+pub enum Record<'a> {
+    Delivery(DeliveryState),
+    NativeSession(Option<&'a str>),
+    UsageAttempt(&'a str),
+    PlanResetApplied,
+    StalePrompts,
+}
+
+pub enum SteerFate<'a> {
+    Delivered(&'a SteerMessage),
+    DeliveredAt(&'a SteerMessage, usize),
+    Released(&'a str),
+    ReleasedAll,
+    ReleasedExcept(&'a HashSet<String>),
+    Forgotten(&'a str),
+    Held { steer_id: &'a str, reason: &'a str },
+}
+
+pub enum PendingSteer<'a> {
+    Id(&'a str),
+    Unread(&'a dyn Fn(&SteerMessage) -> bool),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptQuery {
+    PermissionPending,
+    Prompted,
+    TakePrompted,
+}
+
+pub trait TurnHost: Send {
+    fn view(&self) -> TurnView<'_>;
+    fn parts(&mut self) -> &mut Vec<WirePart>;
+    fn write(&mut self, write: Write<'_>);
+    fn commit(&mut self, commit: Commit<'_>) -> Result<()>;
+    fn report(&mut self, report: Report<'_>);
+    fn record(&mut self, record: Record<'_>) -> Result<()>;
+    fn replay(&self, agent: &str) -> Result<Option<String>>;
+    fn back_off(&mut self, reason: &str, explicit: Option<Duration>) -> Option<Duration>;
+    fn steer(&mut self, fate: SteerFate<'_>) -> bool;
+    fn pending_steer(&self, which: PendingSteer<'_>) -> Option<SteerMessage>;
+    fn hold_steers(&mut self, steers: Vec<SteerMessage>) -> Result<Vec<SteerMessage>>;
+    fn prompts(&mut self, query: PromptQuery) -> bool;
+    fn answers(&self) -> PromptAnswers;
+}
+
+pub async fn commit_due(due: Option<std::time::Instant>) {
+    match due {
+        Some(due) => tokio::time::sleep_until(due.into()).await,
+        None => std::future::pending().await,
+    }
+}
+
+pub trait TurnSink: TurnHost {
     fn message_id(&self) -> &str;
     fn started_at(&self) -> i64;
-    fn parts(&mut self) -> &mut Vec<WirePart>;
     fn upsert(&mut self, part: WirePart);
     fn append(&mut self, part_id: &str, delta: &str);
     fn push_error(&mut self, message: String);
@@ -413,7 +516,6 @@ pub trait TurnSink: Send {
     fn maybe_checkpoint(&mut self, keeper: &KeptHandle, offset: u64, state: &Value);
     fn flush_due(&self) -> FlushDue;
 
-    fn report(&mut self, report: Report<'_>);
     fn current_context_usage(&self) -> Option<ContextUsage>;
     fn forget_native_session(&mut self) -> Result<()>;
     fn persist_native_session(&mut self, id: &str) -> Result<()>;
@@ -432,7 +534,6 @@ pub trait TurnSink: Send {
 
     fn retry(&mut self) -> &mut dyn Retry;
     fn steers(&mut self) -> &mut dyn Steers;
-    fn prompts(&mut self) -> &mut dyn Prompts;
 }
 
 pub trait Retry {
@@ -463,14 +564,6 @@ pub trait Steers {
     fn release_except(&mut self, keep: &HashSet<String>);
     fn forget(&mut self, steer_id: &str);
     fn block_stop(&mut self, steer_id: &str, reason: &str) -> bool;
-}
-
-pub trait Prompts {
-    fn permission_pending(&self) -> bool;
-    fn prompted(&self) -> bool;
-    fn take_prompted(&mut self) -> bool;
-    fn resolve_stale(&mut self) -> Result<()>;
-    fn answers(&self) -> PromptAnswers;
 }
 
 pub enum SessionNote<'a> {

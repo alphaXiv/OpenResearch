@@ -10,9 +10,10 @@ use crate::ctx::TurnCtx;
 use crate::steer::SteerReceiver;
 use crate::{stored_to_wire, Turns};
 use agents::contract::{
-    CompactInput, DeliveryState, Driver, FlushDue, NativeUsage, OrxMcp, OrxTools, PromptAnswers,
-    Prompts, Reconcile, Report, Retry, SessionRef, SteerSource, Steering, Steers, TokenCounts,
-    TurnInput, TurnSink, UsageEvent, UsageSample,
+    Commit, CompactInput, DeliveryState, Driver, FlushDue, NativeUsage, OrxMcp, OrxTools,
+    PendingSteer, PromptAnswers, PromptQuery, Reconcile, Record, Report, Retry, SessionRef,
+    SteerFate, SteerSource, Steering, Steers, TokenCounts, TurnHost, TurnInput, TurnSink, TurnView,
+    UsageEvent, UsageSample, Write,
 };
 use agents::transcript::{
     ContextUsage, PromptAnswer, SteerMessage, WireMessage, WirePart, WirePrompt,
@@ -51,6 +52,7 @@ pub(crate) async fn run_turn(agent: &dyn Driver, ctx: &mut TurnCtx) -> TurnResul
         resume: ctx.resume.clone(),
         swarm_answer,
         tools: orx_tools(&ctx.host, &ctx.session_id),
+        steering: ctx.steering.take().map(Steering::new),
         events: ctx.host.observer().session_events(
             &ctx.session_id,
             &ctx.harness,
@@ -278,45 +280,49 @@ impl SteerSource for SteerReceiver {
     }
 }
 
-impl TurnSink for TurnCtx {
-    fn message_id(&self) -> &str {
-        &self.assistant.id
-    }
-
-    fn started_at(&self) -> i64 {
-        self.assistant.created_at
+impl TurnHost for TurnCtx {
+    fn view(&self) -> TurnView<'_> {
+        TurnView {
+            message_id: &self.assistant.id,
+            started_at: self.assistant.created_at,
+            delivery: self.delivery_state,
+            usage_attempt: self.attempt_count_for_usage(),
+            context_usage: self.context_usage.as_ref(),
+            usage_resets: &self.usage_resets,
+            retry_remaining: self.orx_retry_remaining(),
+            commit_due: TurnCtx::flush_due(self),
+        }
     }
 
     fn parts(&mut self) -> &mut Vec<WirePart> {
         &mut self.assistant.parts
     }
 
-    fn upsert(&mut self, part: WirePart) {
-        self.upsert_part(part);
+    fn write(&mut self, write: Write<'_>) {
+        match write {
+            Write::Part(part) => self.upsert_part(part),
+            Write::Text { part_id, delta } => self.append_part_text(part_id, delta),
+            Write::Error(message) => TurnCtx::push_error(self, message),
+        }
     }
 
-    fn append(&mut self, part_id: &str, delta: &str) {
-        self.append_part_text(part_id, delta);
-    }
-
-    fn push_error(&mut self, message: String) {
-        TurnCtx::push_error(self, message);
-    }
-
-    fn save(&mut self) -> Result<()> {
-        self.flush()
-    }
-
-    fn checkpoint(&mut self, keeper: &KeptHandle, offset: u64, state: &Value) -> Result<()> {
-        self.flush_at(keeper, offset, state)
-    }
-
-    fn maybe_checkpoint(&mut self, keeper: &KeptHandle, offset: u64, state: &Value) {
-        self.maybe_flush_at(keeper, offset, state);
-    }
-
-    fn flush_due(&self) -> FlushDue {
-        Box::pin(TurnCtx::flush_due(self))
+    fn commit(&mut self, commit: Commit<'_>) -> Result<()> {
+        match commit {
+            Commit::Message => self.flush(),
+            Commit::Checkpoint {
+                keeper,
+                offset,
+                state,
+            } => self.flush_at(keeper, offset, state),
+            Commit::CheckpointIfDue {
+                keeper,
+                offset,
+                state,
+            } => {
+                self.maybe_flush_at(keeper, offset, state);
+                Ok(())
+            }
+        }
     }
 
     fn report(&mut self, report: Report<'_>) {
@@ -409,7 +415,158 @@ impl TurnSink for TurnCtx {
             Report::FinalTextTail => {
                 self.mark_final_text_tail();
             }
+            Report::Delivery(delivery) => TurnCtx::mark_delivery(self, delivery),
+            Report::Failed { kind, message } => self.mark_terminal_failure(kind, message),
+            Report::SetupFailed { kind, error } => self.mark_setup_failure(kind, error),
+            Report::FailureCleared => self.terminal_error = None,
+            Report::UsageResets(resets) => self.usage_resets = resets,
+            Report::NativeRetry {
+                reason,
+                attempt,
+                next_retry_at,
+            } => self.show_retry_status("native", reason, attempt, None, next_retry_at),
+            Report::RetryCleared => self.clear_retry_status(),
+            Report::NativeRetryExhausted => self.mark_native_retry_exhausted(),
+            Report::RetryPaused(paused) => {
+                if let Some(started) = self.orx_retry_started.as_mut() {
+                    *started += paused;
+                }
+            }
         }
+    }
+
+    fn record(&mut self, record: Record<'_>) -> Result<()> {
+        match record {
+            Record::Delivery(delivery) => TurnCtx::persist_delivery(self, delivery),
+            Record::NativeSession(Some(id)) => self.persist_native_session_id(id),
+            Record::NativeSession(None) => {
+                self.native_session_id = None;
+                self.native_fork_at = None;
+                Store::open()?.set_chat_session_native_id(&self.session_id, None)
+            }
+            Record::UsageAttempt(prefix) => {
+                let Some(execution) = self.usage_execution_id() else {
+                    return Ok(());
+                };
+                Store::open()?.begin_native_usage_attempt(
+                    execution,
+                    prefix,
+                    &self.harness,
+                    self.native_session_id.as_deref(),
+                )
+            }
+            Record::PlanResetApplied => {
+                if self.plan_reset_pending {
+                    Store::open()?.clear_chat_session_plan_reset(&self.session_id)?;
+                    self.plan_reset_pending = false;
+                }
+                Ok(())
+            }
+            Record::StalePrompts => self.host.resolve_stale_prompts(&self.session_id, true),
+        }
+    }
+
+    fn replay(&self, agent: &str) -> Result<Option<String>> {
+        crate::native_recovery_context(self, agent)
+    }
+
+    fn back_off(&mut self, reason: &str, explicit: Option<Duration>) -> Option<Duration> {
+        let (retry_number, delay) = self.schedule_orx_retry(explicit)?;
+        self.show_retry_status(
+            "orx",
+            reason,
+            retry_number as i64 + 1,
+            Some(agents::ORX_MAX_ATTEMPTS as i64),
+            Some(system::now_ms() + delay.as_millis() as i64),
+        );
+        Some(delay)
+    }
+
+    fn steer(&mut self, fate: SteerFate<'_>) -> bool {
+        let settle = match fate {
+            SteerFate::Delivered(steer) => {
+                TurnCtx::record_steer(self, steer);
+                return true;
+            }
+            SteerFate::DeliveredAt(steer, index) => {
+                TurnCtx::record_steer_at(self, steer, index);
+                return true;
+            }
+            SteerFate::Released(steer_id) => crate::Settle::Release(crate::Release::One(steer_id)),
+            SteerFate::ReleasedAll => crate::Settle::Release(crate::Release::All),
+            SteerFate::ReleasedExcept(keep) => {
+                crate::Settle::Release(crate::Release::AllExcept(keep))
+            }
+            SteerFate::Forgotten(steer_id) => crate::Settle::Forget(steer_id),
+            SteerFate::Held { steer_id, reason } => crate::Settle::BlockStop { steer_id, reason },
+        };
+        self.host.observer().settle_steer(&self.session_id, settle)
+    }
+
+    fn pending_steer(&self, which: PendingSteer<'_>) -> Option<SteerMessage> {
+        match which {
+            PendingSteer::Id(steer_id) => self
+                .host
+                .observer()
+                .pending_steers(&self.session_id)
+                .into_iter()
+                .find(|steer| steer.id == steer_id),
+            PendingSteer::Unread(sent) => TurnCtx::pending_steer(self, sent),
+        }
+    }
+
+    fn hold_steers(&mut self, steers: Vec<SteerMessage>) -> Result<Vec<SteerMessage>> {
+        self.host.observer().hold_steers(&self.session_id, steers)
+    }
+
+    fn prompts(&mut self, query: PromptQuery) -> bool {
+        match query {
+            PromptQuery::PermissionPending => self.host.has_pending_permission(&self.session_id),
+            PromptQuery::Prompted => self.host.bridge_prompted(&self.session_id),
+            PromptQuery::TakePrompted => self.host.take_bridge_prompted(&self.session_id),
+        }
+    }
+
+    fn answers(&self) -> PromptAnswers {
+        PromptAnswers::new(&self.session_id, self.host.prompt_answered.subscribe())
+    }
+}
+
+impl TurnSink for TurnCtx {
+    fn message_id(&self) -> &str {
+        &self.assistant.id
+    }
+
+    fn started_at(&self) -> i64 {
+        self.assistant.created_at
+    }
+
+    fn upsert(&mut self, part: WirePart) {
+        self.upsert_part(part);
+    }
+
+    fn append(&mut self, part_id: &str, delta: &str) {
+        self.append_part_text(part_id, delta);
+    }
+
+    fn push_error(&mut self, message: String) {
+        TurnCtx::push_error(self, message);
+    }
+
+    fn save(&mut self) -> Result<()> {
+        self.flush()
+    }
+
+    fn checkpoint(&mut self, keeper: &KeptHandle, offset: u64, state: &Value) -> Result<()> {
+        self.flush_at(keeper, offset, state)
+    }
+
+    fn maybe_checkpoint(&mut self, keeper: &KeptHandle, offset: u64, state: &Value) {
+        self.maybe_flush_at(keeper, offset, state);
+    }
+
+    fn flush_due(&self) -> FlushDue {
+        Box::pin(agents::contract::commit_due(TurnCtx::flush_due(self)))
     }
 
     fn current_context_usage(&self) -> Option<ContextUsage> {
@@ -487,10 +644,6 @@ impl TurnSink for TurnCtx {
     }
 
     fn steers(&mut self) -> &mut dyn Steers {
-        self
-    }
-
-    fn prompts(&mut self) -> &mut dyn Prompts {
         self
     }
 }
@@ -591,27 +744,5 @@ impl Steers for TurnCtx {
             &self.session_id,
             crate::Settle::BlockStop { steer_id, reason },
         )
-    }
-}
-
-impl Prompts for TurnCtx {
-    fn permission_pending(&self) -> bool {
-        self.host.has_pending_permission(&self.session_id)
-    }
-
-    fn prompted(&self) -> bool {
-        self.host.bridge_prompted(&self.session_id)
-    }
-
-    fn take_prompted(&mut self) -> bool {
-        self.host.take_bridge_prompted(&self.session_id)
-    }
-
-    fn resolve_stale(&mut self) -> Result<()> {
-        self.host.resolve_stale_prompts(&self.session_id, true)
-    }
-
-    fn answers(&self) -> PromptAnswers {
-        PromptAnswers::new(&self.session_id, self.host.prompt_answered.subscribe())
     }
 }

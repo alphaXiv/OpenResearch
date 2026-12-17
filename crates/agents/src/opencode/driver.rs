@@ -1,3 +1,4 @@
+use crate::contract::Record;
 use crate::contract::Report;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -178,7 +179,7 @@ async fn resume_turn(ctx: &mut Turn<'_>, resume: Resume) -> Result<()> {
         recorded: HashSet::new(),
         surfaced,
     };
-    let answered = ctx.sink.prompts().answers();
+    let answered = ctx.sink.answers();
     let (projection, _) = turn.reconcile(ctx).await?;
     turn.delivered = turn.holds_prompt(&projection)?;
     let ended = turn.idle().await? && !turn.settle_steers(ctx).await?;
@@ -658,7 +659,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     if let Some(resume) = ctx.resume.take() {
         return resume_turn(ctx, resume).await;
     }
-    ctx.sink.prompts().resolve_stale()?;
+    ctx.sink.record(Record::StalePrompts)?;
 
     let native_session = match ctx.native_session_id.clone() {
         Some(id) => tokio::task::spawn_blocking(move || super::process::opencode_session(&id))
@@ -764,7 +765,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         surfaced: HashSet::new(),
     };
     turn.commit(ctx)?;
-    let answered = ctx.sink.prompts().answers();
+    let answered = ctx.sink.answers();
     turn.reconcile(ctx).await?;
     let ended = admission.is_err() && turn.idle().await?;
     let outcome = turn.follow(ctx, events, answered, ended, admission).await;

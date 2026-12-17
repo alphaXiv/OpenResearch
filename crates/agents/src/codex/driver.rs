@@ -7,6 +7,7 @@ mod state;
 mod subagents;
 mod usage;
 
+use crate::contract::Record;
 use crate::contract::Report;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -382,7 +383,7 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
             }
             (client, thread_id, turn_id, rx, route, state, resume.offset)
         } else {
-            ctx.sink.prompts().resolve_stale()?;
+            ctx.sink.record(Record::StalePrompts)?;
             let (repo, playbook_md) = codex_playbook(ctx.events.as_ref()).await?;
 
             let native_session = match ctx.native_session_id.as_deref() {

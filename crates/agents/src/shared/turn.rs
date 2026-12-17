@@ -1,4 +1,4 @@
-use crate::contract::Report;
+use crate::contract::{Commit, Report};
 use std::hash::{Hash, Hasher};
 use std::time::Duration;
 
@@ -6,9 +6,7 @@ use serde::Serialize;
 
 use std::future::Future;
 
-use crate::contract::{
-    AgentSpec, Steering, TurnFailure, TurnInput, TurnOutcome, TurnResult, TurnSink,
-};
+use crate::contract::{AgentSpec, TurnFailure, TurnInput, TurnOutcome, TurnResult, TurnSink};
 use crate::transcript::SteerMessage;
 use keep::KeptHandle;
 use system::error::{anyhow, Result};
@@ -17,7 +15,6 @@ pub struct Turn<'a, H = ()> {
     pub spec: &'a AgentSpec,
     pub input: TurnInput,
     pub sink: &'a mut dyn TurnSink,
-    pub steering: Option<Steering>,
     pub harness: H,
 }
 
@@ -42,12 +39,10 @@ impl<'a, H> Turn<'a, H> {
         sink: &'a mut dyn TurnSink,
         harness: H,
     ) -> Self {
-        let steering = sink.steers().take();
         Self {
             spec,
             input,
             sink,
-            steering,
             harness,
         }
     }
@@ -57,20 +52,13 @@ impl<H> Turn<'_, H> {
     pub(crate) fn finish(&self, result: Result<()>) -> TurnResult {
         result
             .map(|()| TurnOutcome::Completed)
-            .map_err(|error| TurnFailure::adapter(error, self.sink.delivery()))
+            .map_err(|error| TurnFailure::adapter(error, self.sink.view().delivery))
     }
 
     pub(crate) async fn back_off(&mut self, reason: &str, explicit: Option<Duration>) -> bool {
-        let Some((retry_number, delay)) = self.sink.retry().schedule(explicit) else {
+        let Some(delay) = self.sink.back_off(reason, explicit) else {
             return false;
         };
-        self.sink.retry().show(
-            "orx",
-            reason,
-            retry_number as i64 + 1,
-            Some(ORX_MAX_ATTEMPTS as i64),
-            Some(system::now_ms() + delay.as_millis() as i64),
-        );
         tokio::time::sleep(delay).await;
         true
     }
@@ -82,12 +70,24 @@ impl<H> Turn<'_, H> {
         state: &impl Serialize,
     ) -> Result<()> {
         let state = serde_json::to_value(state)?;
-        self.sink.checkpoint(keeper, offset, &state)
+        self.sink.commit(Commit::Checkpoint {
+            keeper,
+            offset,
+            state: &state,
+        })
     }
 
     pub(crate) fn maybe_save(&mut self, keeper: &KeptHandle, offset: u64, state: &impl Serialize) {
         match serde_json::to_value(state) {
-            Ok(state) => self.sink.maybe_checkpoint(keeper, offset, &state),
+            Ok(state) => {
+                if let Err(error) = self.sink.commit(Commit::CheckpointIfDue {
+                    keeper,
+                    offset,
+                    state: &state,
+                }) {
+                    eprintln!("orx up: could not save turn {}: {error:#}", self.turn_id);
+                }
+            }
             Err(error) => eprintln!("orx up: could not save turn {}: {error:#}", self.turn_id),
         }
     }

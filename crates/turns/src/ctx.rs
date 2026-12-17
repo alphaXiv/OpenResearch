@@ -783,16 +783,10 @@ impl TurnCtx {
         FLUSH_INTERVAL + Duration::from_millis(extra as u64)
     }
 
-    pub fn flush_due(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
+    pub fn flush_due(&self) -> Option<Instant> {
         let interval = self.flush_interval();
         let reply = self.deferred_flush.then(|| self.last_flush + interval);
-        let due = reply.into_iter().chain(self.retry_delivery_at).min();
-        async move {
-            match due {
-                Some(due) => tokio::time::sleep_until(due.into()).await,
-                None => std::future::pending().await,
-            }
-        }
+        reply.into_iter().chain(self.retry_delivery_at).min()
     }
 
     pub fn maybe_flush_at(

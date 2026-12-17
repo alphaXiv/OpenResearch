@@ -6,6 +6,7 @@ mod usage;
 
 use crate::contract::Report;
 use crate::contract::SessionNote;
+use crate::contract::{PromptQuery, Record};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -287,7 +288,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                 deadline = tokio::time::Instant::now() + crate::shared::TURN_WATCHDOG;
                 event
             }
-            Waited::Event(Err(_)) if ctx.sink.prompts().permission_pending() => {
+            Waited::Event(Err(_)) if ctx.sink.prompts(PromptQuery::PermissionPending) => {
                 deadline = tokio::time::Instant::now()
                     + if progress.saw_event {
                         crate::shared::TURN_WATCHDOG
@@ -360,7 +361,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                 if progress.turn.had_activity {
                     commit_attempt_session(ctx, &progress.turn);
                 }
-                progress.turn.saw_prompt |= ctx.sink.prompts().prompted();
+                progress.turn.saw_prompt |= ctx.sink.prompts(PromptQuery::Prompted);
                 ctx.maybe_save(keeper, applied, &progress);
             }
             TurnEvent::Closed => {
@@ -447,9 +448,9 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     let (skills, (repo, playbook)) = session_files(ctx.events.as_ref()).await?;
 
     let plan_mode = ctx.permission_mode == Some(PermissionMode::Plan);
-    let _ = ctx.sink.prompts().take_prompted();
+    let _ = ctx.sink.prompts(PromptQuery::TakePrompted);
     if ctx.resume.is_none() {
-        let _ = ctx.sink.prompts().resolve_stale();
+        let _ = ctx.sink.record(Record::StalePrompts);
     }
 
     let native_session = match ctx.native_session_id.clone() {
@@ -572,7 +573,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         break;
     }
 
-    let saw_prompt = state.saw_prompt || ctx.sink.prompts().take_prompted();
+    let saw_prompt = state.saw_prompt || ctx.sink.prompts(PromptQuery::TakePrompted);
     if crate::shared::should_synthesize_plan(
         plan_mode,
         saw_prompt,

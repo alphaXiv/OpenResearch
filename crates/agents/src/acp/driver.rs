@@ -1,3 +1,4 @@
+use crate::contract::Record;
 use crate::contract::Report;
 use crate::contract::SessionNote;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -219,7 +220,7 @@ pub async fn open_session(
     persist_configuration: bool,
     log: Option<&std::path::Path>,
 ) -> Result<OpenSession> {
-    ctx.sink.prompts().resolve_stale()?;
+    ctx.sink.record(Record::StalePrompts)?;
     let host = host();
     let mut client = host
         .get(
