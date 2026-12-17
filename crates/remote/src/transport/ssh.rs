@@ -159,7 +159,7 @@ fn isolation(command: &mut Command) {
 }
 
 #[cfg(unix)]
-pub async fn master_alive(config: &Config, path: &Path) -> Result<bool> {
+pub(crate) async fn master_alive(config: &Config, path: &Path) -> Result<bool> {
     let check = tokio::time::timeout(
         Duration::from_secs(5),
         command(config)
@@ -230,7 +230,7 @@ pub async fn withdraw(config: &Config, route: &str) {
 }
 
 #[cfg(unix)]
-pub async fn stop_master(config: &Config, route: &str) -> Result<()> {
+pub(crate) async fn stop_master(config: &Config, route: &str) -> Result<()> {
     let path = socket(config, route)?;
     withdraw(config, route).await;
     if path.exists() {

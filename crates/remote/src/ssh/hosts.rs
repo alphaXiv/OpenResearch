@@ -66,7 +66,7 @@ pub fn config_file(system: bool) -> Result<PathBuf> {
 }
 
 #[cfg_attr(windows, allow(dead_code))]
-pub fn without_system(config: &Path) -> Option<Result<PathBuf>> {
+pub(crate) fn without_system(config: &Path) -> Option<Result<PathBuf>> {
     (config == directory().join("config")).then(|| config_file(false))
 }
 
@@ -112,7 +112,7 @@ fn quote_path(path: &Path) -> String {
     config_quote(&path)
 }
 
-pub fn config_quote(value: &str) -> String {
+pub(crate) fn config_quote(value: &str) -> String {
     format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
 }
 

@@ -14,7 +14,7 @@ pub type Prompt = Arc<
     dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<Option<String>>> + Send>> + Send + Sync,
 >;
 
-pub struct Askpass {
+pub(crate) struct Askpass {
     endpoint: String,
     token: String,
     task: JoinHandle<()>,

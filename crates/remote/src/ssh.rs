@@ -238,7 +238,11 @@ fn multiplexing_opts(_target: &SshTarget) -> Vec<String> {
     ]
 }
 
-pub fn forward_args(target: &SshTarget, forward: &str, remote_cmd: &str) -> Result<Vec<String>> {
+pub(crate) fn forward_args(
+    target: &SshTarget,
+    forward: &str,
+    remote_cmd: &str,
+) -> Result<Vec<String>> {
     prepare_control_dir()?;
     let mut args = ssh_opts(target, true);
     args.extend(["-o".into(), "ExitOnForwardFailure=yes".into()]);
@@ -425,11 +429,15 @@ pub async fn ssh_run(target: &SshTarget, remote_cmd: &str, stdin: Option<&str>) 
     service::execute(target, remote_cmd, stdin.map(str::as_bytes)).await
 }
 
-pub async fn direct_run(target: &SshTarget, command: &str, input: Option<&str>) -> Result<String> {
+pub(crate) async fn direct_run(
+    target: &SshTarget,
+    command: &str,
+    input: Option<&str>,
+) -> Result<String> {
     direct_run_bytes(target, command, input.map(str::as_bytes)).await
 }
 
-pub async fn direct_run_bytes(
+pub(crate) async fn direct_run_bytes(
     target: &SshTarget,
     remote_cmd: &str,
     stdin: Option<&[u8]>,

@@ -2160,7 +2160,7 @@ async fn proxy_websocket(
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RemoteOrx {
+pub(crate) struct RemoteOrx {
     pub path: String,
     pub version: String,
     pub build_id: Option<String>,
@@ -2183,7 +2183,7 @@ const REMOTE_SETTINGS_PATH_MARKER: &str = "ORX_REMOTE_SETTINGS_PATH=";
 const REMOTE_USER_MARKER: &str = "ORX_REMOTE_USER=";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RemoteInstallPaths {
+pub(crate) struct RemoteInstallPaths {
     pub user: String,
     pub binary: String,
     pub database: String,
@@ -2480,7 +2480,7 @@ async fn write_remote_json(
     Ok(())
 }
 
-pub async fn save_remote_install_paths(
+pub(crate) async fn save_remote_install_paths(
     target: &SshTarget,
     host: &str,
     paths: &RemoteInstallPaths,
@@ -2496,7 +2496,10 @@ pub async fn save_remote_install_paths(
     write_remote_json(target, host, &paths.settings, &settings).await
 }
 
-pub async fn remote_install_paths(target: &SshTarget, host: &str) -> Result<RemoteInstallPaths> {
+pub(crate) async fn remote_install_paths(
+    target: &SshTarget,
+    host: &str,
+) -> Result<RemoteInstallPaths> {
     let probe = remote_login_orx_cmd(&format!(
         "abs_path() {{ case \"$1\" in /*) printf '%s' \"$1\" ;; *) printf '%s/%s' \"$HOME\" \"$1\" ;; esac; }}; \
          cargo_root=${{CARGO_HOME:-$HOME/.cargo}}; \
@@ -2541,7 +2544,7 @@ fn apply_remote_settings(
     paths
 }
 
-pub async fn find_remote_orx(target: &SshTarget, host: &str) -> Result<Option<RemoteOrx>> {
+pub(crate) async fn find_remote_orx(target: &SshTarget, host: &str) -> Result<Option<RemoteOrx>> {
     let probe = remote_login_orx_cmd(&remote_orx_probe(
         "p=$(command -v orx 2>/dev/null || true); \
          p=$(readlink -f \"$p\" 2>/dev/null || realpath \"$p\" 2>/dev/null || true);",
@@ -2622,7 +2625,7 @@ async fn probe_remote_orx_path(
     Ok(classify_probe_output(&output))
 }
 
-pub async fn install_remote_orx(
+pub(crate) async fn install_remote_orx(
     laptop: &dyn Laptop,
     target: &SshTarget,
     host: &str,
@@ -2657,7 +2660,7 @@ pub async fn install_remote_orx(
     }
 }
 
-pub fn remote_installer(laptop: &dyn Laptop, version: &str) -> String {
+pub(crate) fn remote_installer(laptop: &dyn Laptop, version: &str) -> String {
     format!(
         "curl --proto '=https' --tlsv1.2 -LsSf {}/releases/download/v{version}/openresearch-cli-installer.sh | sh",
         laptop.repo_url()
@@ -2988,7 +2991,7 @@ fn remote_orx_cmd(cmd: &str) -> String {
     format!("sh -c {}", system::process::sh_quote(&body))
 }
 
-pub fn remote_login_orx_cmd(cmd: &str) -> String {
+pub(crate) fn remote_login_orx_cmd(cmd: &str) -> String {
     let body = format!(r#"export PATH="{REMOTE_ORX_PATH}:$PATH"; {cmd}"#);
     let login_command = format!("exec /bin/sh -c {}", system::process::sh_quote(&body));
     let outer = format!(
@@ -2998,11 +3001,15 @@ pub fn remote_login_orx_cmd(cmd: &str) -> String {
     format!("sh -c {}", system::process::sh_quote(&outer))
 }
 
-pub fn forward_spec(local_port: u16, remote_port: u16) -> String {
+pub(crate) fn forward_spec(local_port: u16, remote_port: u16) -> String {
     format!("127.0.0.1:{local_port}:127.0.0.1:{remote_port}")
 }
 
-pub fn ssh_forward_command(target: &SshTarget, forward: &str, remote_cmd: &str) -> Result<Command> {
+pub(crate) fn ssh_forward_command(
+    target: &SshTarget,
+    forward: &str,
+    remote_cmd: &str,
+) -> Result<Command> {
     let mut cmd = system::process::tokio_command("ssh");
     cmd.env("ORX_SSH_PROBE", "1");
     cmd.args(crate::ssh::forward_args(target, forward, remote_cmd)?)
@@ -3011,7 +3018,7 @@ pub fn ssh_forward_command(target: &SshTarget, forward: &str, remote_cmd: &str) 
     Ok(cmd)
 }
 
-pub fn ssh_spawn_error(error: std::io::Error, purpose: &str) -> system::error::Error {
+pub(crate) fn ssh_spawn_error(error: std::io::Error, purpose: &str) -> system::error::Error {
     if error.kind() == std::io::ErrorKind::NotFound {
         anyhow!("`ssh` not found on PATH — {purpose} needs the OpenSSH client.")
     } else {

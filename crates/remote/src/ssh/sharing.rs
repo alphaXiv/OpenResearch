@@ -208,7 +208,7 @@ pub fn retire_legacy(home: &Path) -> Result<()> {
     })
 }
 
-pub async fn publish_engine(
+pub(crate) async fn publish_engine(
     home: &Path,
     alias: &str,
     config: Option<&Path>,
@@ -270,7 +270,7 @@ pub async fn publish_engine(
     Ok(())
 }
 
-pub async fn withdraw_engine(home: &Path, path: &Path) -> Result<()> {
+pub(crate) async fn withdraw_engine(home: &Path, path: &Path) -> Result<()> {
     let key = format!("engine:{}", path.display());
     let path = path.to_path_buf();
     let home = home.to_path_buf();
