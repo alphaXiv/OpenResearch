@@ -22,13 +22,13 @@ impl Command for LatexEngine {
 
     async fn handle(_: Cx, (): (), (): ()) -> std::result::Result<LatexEngineOutput, ApiError> {
         blocking_api(move || {
-            let engine = crate::latex::find_engine();
+            let engine = crate::paper::latex::find_engine();
             Ok(LatexEngineOutput {
                 engine,
-                hint: engine.is_none().then(crate::latex::install_hint),
+                hint: engine.is_none().then(crate::paper::latex::install_hint),
                 install_command: engine
                     .is_none()
-                    .then(crate::latex::install_command)
+                    .then(crate::paper::latex::install_command)
                     .flatten(),
             })
         })
@@ -100,8 +100,8 @@ pub struct ImportedOverleafSession {
 
 pub fn overleaf_state(link: Option<&store::OverleafLink>) -> OverleafState {
     OverleafState {
-        has_token: crate::overleaf::token().is_some(),
-        has_session: crate::overleaf_live::session().is_some(),
+        has_token: crate::paper::overleaf::token().is_some(),
+        has_session: crate::paper::live::session().is_some(),
         link: link.map(|link| {
             let project = link.project();
             OverleafLinkView {
@@ -155,8 +155,8 @@ impl Command for GetOverleafSettings {
     async fn handle(_: Cx, (): (), (): ()) -> std::result::Result<OverleafSettings, ApiError> {
         blocking_api(move || {
             Ok(OverleafSettings {
-                has_token: crate::overleaf::token().is_some(),
-                has_session: crate::overleaf_live::session().is_some(),
+                has_token: crate::paper::overleaf::token().is_some(),
+                has_session: crate::paper::live::session().is_some(),
             })
         })
         .await
@@ -198,7 +198,7 @@ impl Command for SetOverleafToken {
                 "That does not look like an Overleaf token — it has spaces, line breaks, or characters a token does not contain. Copy it again from Overleaf's Account Settings.",
             ));
         }
-        crate::overleaf::set_token(&token)?;
+        crate::paper::overleaf::set_token(&token)?;
         Ok(OverleafToken { has_token: true })
     })
     .await
@@ -217,7 +217,7 @@ impl Command for DeleteOverleafToken {
 
     async fn handle(_: Cx, (): (), (): ()) -> std::result::Result<OverleafToken, ApiError> {
         blocking_api(move || {
-            crate::overleaf::clear_token()?;
+            crate::paper::overleaf::clear_token()?;
             Ok(OverleafToken { has_token: false })
         })
         .await
@@ -247,8 +247,11 @@ impl Command for SetOverleafSession {
         req: SetOverleafSessionReq,
     ) -> std::result::Result<OverleafSession, ApiError> {
         blocking_api(move || {
-            let host = req.host.as_deref().unwrap_or(crate::overleaf::CLOUD_HOST);
-            crate::overleaf_live::set_session(host, &req.session).map_err(bad_request)?;
+            let host = req
+                .host
+                .as_deref()
+                .unwrap_or(crate::paper::overleaf::CLOUD_HOST);
+            crate::paper::live::set_session(host, &req.session).map_err(bad_request)?;
             Ok(OverleafSession { has_session: true })
         })
         .await
@@ -267,7 +270,7 @@ impl Command for DeleteOverleafSession {
 
     async fn handle(_: Cx, (): (), (): ()) -> std::result::Result<OverleafSession, ApiError> {
         blocking_api(move || {
-            crate::overleaf_live::clear_session()?;
+            crate::paper::live::clear_session()?;
             Ok(OverleafSession { has_session: false })
         })
         .await
@@ -299,21 +302,21 @@ impl Command for ImportOverleafSession {
         let host = req
             .host
             .as_deref()
-            .unwrap_or(crate::overleaf::CLOUD_HOST)
+            .unwrap_or(crate::paper::overleaf::CLOUD_HOST)
             .to_string();
-        if !crate::browser_cookies::SUPPORTED {
+        if !crate::paper::browser_cookies::SUPPORTED {
             return Err(bad_request(
                 "Importing from a browser works on macOS only. Paste the cookie instead.",
             ));
         }
-        let imported = crate::browser_cookies::import_session(&host)
+        let imported = crate::paper::browser_cookies::import_session(&host)
             .map_err(bad_request)?
             .ok_or_else(|| {
                 bad_request(
                     "No Overleaf session was found in a browser on this machine. Sign in to Overleaf in your browser, or paste the cookie.",
                 )
             })?;
-        crate::overleaf_live::set_session(&host, &imported.cookie).map_err(bad_request)?;
+        crate::paper::live::set_session(&host, &imported.cookie).map_err(bad_request)?;
         Ok(ImportedOverleafSession {
             has_session: true,
             source: imported.source,
@@ -326,18 +329,18 @@ impl Command for ImportOverleafSession {
 #[derive(Serialize, schemars::JsonSchema)]
 pub struct OverleafLive {
     key: String,
-    status: Option<crate::overleaf_live::Status>,
+    status: Option<crate::paper::live::Status>,
 }
 
 pub struct LiveTarget {
-    project: crate::overleaf::Project,
+    project: crate::paper::overleaf::Project,
     dir: std::path::PathBuf,
-    scope: crate::overleaf_live::Scope,
+    scope: crate::paper::live::Scope,
 }
 
 impl LiveTarget {
     fn key(&self) -> String {
-        crate::overleaf_live::key_for(&self.project, &self.dir, &self.scope)
+        crate::paper::live::key_for(&self.project, &self.dir, &self.scope)
     }
 }
 
@@ -359,10 +362,10 @@ pub fn overleaf_live_target(
     Ok(LiveTarget {
         project: link.project(),
         dir,
-        scope: crate::overleaf_live::Scope {
+        scope: crate::paper::live::Scope {
             project_id: id.to_string(),
             session_id: session_id.map(str::to_string),
-            folder: crate::overleaf::folder_of(&rel),
+            folder: crate::paper::overleaf::folder_of(&rel),
         },
     })
 }
@@ -384,7 +387,7 @@ impl Command for StartOverleafLive {
     ) -> std::result::Result<OverleafLive, ApiError> {
         blocking_api(move || {
         let target = overleaf_live_target(&id, &req.path, req.session_id.as_deref())?;
-        let (host, cookie) = crate::overleaf_live::session()
+        let (host, cookie) = crate::paper::live::session()
             .ok_or_else(|| bad_request("Add an Overleaf session cookie in Settings first."))?;
         if host != target.project.live_host() {
             return Err(bad_request(format!(
@@ -392,13 +395,13 @@ impl Command for StartOverleafLive {
                 target.project.live_host()
             )));
         }
-        let config = crate::overleaf_live::Config {
+        let config = crate::paper::live::Config {
             project: target.project,
             dir: target.dir,
             cookie,
             scope: target.scope,
         };
-        let (key, status) = crate::overleaf_live::start(config, req.retry);
+        let (key, status) = crate::paper::live::start(config, req.retry);
         Ok(OverleafLive {
             key,
             status: Some(status),
@@ -425,7 +428,7 @@ impl Command for StopOverleafLive {
     ) -> std::result::Result<OverleafLive, ApiError> {
         blocking_api(move || {
             let key = overleaf_live_target(&id, &q.path, q.session_id.as_deref())?.key();
-            crate::overleaf_live::stop(&key);
+            crate::paper::live::stop(&key);
             Ok(OverleafLive { key, status: None })
         })
         .await
@@ -474,11 +477,12 @@ impl Command for LinkOverleaf {
     ) -> std::result::Result<OverleafState, ApiError> {
         blocking_api(move || {
             let (rel, _, full) = resolve_project_tex(&id, &req.path, req.session_id.as_deref())?;
-            let token = crate::overleaf::token()
+            let token = crate::paper::overleaf::token()
                 .ok_or_else(|| bad_request("Add an Overleaf Git authentication token first."))?;
             let raw = req.project.unwrap_or_default();
-            let project = crate::overleaf::parse_project(&raw).map_err(bad_request)?;
-            crate::overleaf::probe(&project, &token).map_err(|e| bad_request(e.to_string()))?;
+            let project = crate::paper::overleaf::parse_project(&raw).map_err(bad_request)?;
+            crate::paper::overleaf::probe(&project, &token)
+                .map_err(|e| bad_request(e.to_string()))?;
             let store = Store::open()?;
             let link = store::OverleafLink {
                 overleaf_project_id: project.id,
@@ -488,7 +492,7 @@ impl Command for LinkOverleaf {
                 root: String::new(),
             };
             store.set_overleaf_link(&id, &rel, &link)?;
-            crate::overleaf_live::stop_dir(paper_dir(&full)?);
+            crate::paper::live::stop_dir(paper_dir(&full)?);
             Ok(overleaf_state(Some(&link)))
         })
         .await
@@ -513,7 +517,7 @@ impl Command for UnlinkOverleaf {
         blocking_api(move || {
             let (rel, _) = validated_project_file_path(&q.path)?;
             if let Ok(target) = overleaf_live_target(&id, &rel, q.session_id.as_deref()) {
-                crate::overleaf_live::stop_dir(&target.dir);
+                crate::paper::live::stop_dir(&target.dir);
             }
             let store = Store::open()?;
             store.clear_overleaf_link(&id, &rel)?;
@@ -548,21 +552,21 @@ impl Command for SyncOverleaf {
                 Default::default()
             };
             let project = link.project();
-            let folder = crate::overleaf::folder_of(&rel);
+            let folder = crate::paper::overleaf::folder_of(&rel);
             let mut resolutions = std::collections::BTreeMap::new();
             for (path, how) in &req.resolve {
                 let how = match how.as_str() {
-                    "take-overleaf" => crate::overleaf::Resolution::TakeOverleaf,
-                    "keep-local" => crate::overleaf::Resolution::KeepLocal,
+                    "take-overleaf" => crate::paper::overleaf::Resolution::TakeOverleaf,
+                    "keep-local" => crate::paper::overleaf::Resolution::KeepLocal,
                     other => return Err(bad_request(format!("unknown resolution {other:?}"))),
                 };
-                if let Some(path) = crate::overleaf::from_checkout(folder.as_deref(), path) {
+                if let Some(path) = crate::paper::overleaf::from_checkout(folder.as_deref(), path) {
                     resolutions.insert(path, how);
                 }
             }
-            let paused = crate::overleaf_live::pause(paper_dir(&full)?);
-            let outcome = crate::overleaf::collect(&full).and_then(|payload| {
-                crate::overleaf::sync(&payload, &project, &token, &baseline, &resolutions)
+            let paused = crate::paper::live::pause(paper_dir(&full)?);
+            let outcome = crate::paper::overleaf::collect(&full).and_then(|payload| {
+                crate::paper::overleaf::sync(&payload, &project, &token, &baseline, &resolutions)
             });
             if let Ok(outcome) = &outcome {
                 paused.synced(&outcome.baseline);
@@ -582,9 +586,12 @@ impl Command for SyncOverleaf {
             )?;
             Ok(OverleafSynced {
                 ok: true,
-                pulled: crate::overleaf::to_checkout(folder.as_deref(), &outcome.pulled),
-                pushed: crate::overleaf::to_checkout(folder.as_deref(), &outcome.pushed),
-                conflicts: crate::overleaf::to_checkout(folder.as_deref(), &outcome.conflicts),
+                pulled: crate::paper::overleaf::to_checkout(folder.as_deref(), &outcome.pulled),
+                pushed: crate::paper::overleaf::to_checkout(folder.as_deref(), &outcome.pushed),
+                conflicts: crate::paper::overleaf::to_checkout(
+                    folder.as_deref(),
+                    &outcome.conflicts,
+                ),
                 note: outcome.note,
             })
         })
@@ -610,7 +617,7 @@ impl Command for OverleafRemoteStatus {
         blocking_api(move || {
             let (rel, ..) = resolve_project_tex(&id, &q.path, q.session_id.as_deref())?;
             let (token, link) = linked(&id, &rel)?;
-            let head = crate::overleaf::remote_head(&link.project(), &token)
+            let head = crate::paper::overleaf::remote_head(&link.project(), &token)
                 .map_err(|e| bad_request(e.to_string()))?;
             Ok(OverleafRemote {
                 remote_changed: head != link.head,
@@ -624,7 +631,7 @@ pub fn linked(
     id: &str,
     path: &str,
 ) -> std::result::Result<(String, store::OverleafLink), ApiError> {
-    let token = crate::overleaf::token()
+    let token = crate::paper::overleaf::token()
         .ok_or_else(|| bad_request("Add an Overleaf Git authentication token first."))?;
     let link = Store::open()?
         .overleaf_link(id, path)?
@@ -632,7 +639,7 @@ pub fn linked(
     Ok((token, link))
 }
 
-pub fn resolve_project_tex(
+fn resolve_project_tex(
     id: &str,
     path: &str,
     session_id: Option<&str>,
@@ -645,9 +652,10 @@ pub fn resolve_project_tex(
         return Err(bad_request("not a .tex file"));
     }
     let store = Store::open()?;
-    let project = crate::resolve_project(&store, id)?;
-    let (root, root_kind) = resolve_checkout_root(&store, &project, session_id)?;
-    if session_id.is_some() && root_kind == "clone" {
+    let project = crate::get(&store, id)?;
+    let crate::Checkout { root, kind } =
+        crate::checkout(&store, &project, session_id, crate::Create::No)?;
+    if session_id.is_some() && kind == crate::CheckoutKind::Clone {
         return Err(bad_request(
             "this session's worktree is no longer available — reload the file",
         ));
@@ -703,10 +711,10 @@ impl Command for CompileProjectLatex {
     ) -> std::result::Result<LatexCompiled, ApiError> {
         blocking_api(move || {
             let (_, root, full) = resolve_project_tex(&id, &req.path, req.session_id.as_deref())?;
-            if let Some(hint) = crate::latex::missing_toolchain(&full) {
+            if let Some(hint) = crate::paper::latex::missing_toolchain(&full) {
                 return Err(bad_request(hint));
             }
-            let result = crate::latex::compile(&full)?;
+            let result = crate::paper::latex::compile(&full)?;
             let pdf_path = match result.pdf.as_deref() {
                 Some(pdf) => {
                     Some(api_rel_path(pdf.strip_prefix(&root).map_err(|_| {
@@ -726,4 +734,19 @@ impl Command for CompileProjectLatex {
         })
         .await
     }
+}
+
+pub fn overleaf_upload_page(q: &OverleafFileQ, id: &str) -> std::result::Result<String, String> {
+    let built = (|| -> Result<String> {
+        let (_, _, full) = resolve_project_tex(id, &q.path, q.session_id.as_deref())
+            .map_err(|e| anyhow!("{}", e.1))?;
+        let payload = crate::paper::overleaf::collect(&full)?;
+        crate::paper::overleaf::upload_form_html(&payload)
+    })();
+    built.map_err(|e| {
+        format!(
+            "<!doctype html><meta charset=\"utf-8\"><p>{}</p>",
+            crate::paper::overleaf::escape(&e.to_string())
+        )
+    })
 }

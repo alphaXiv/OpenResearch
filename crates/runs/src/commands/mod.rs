@@ -10,8 +10,9 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use compute::handle::Handle;
 use compute::jobs::BackendDescriptor;
-use projects::commands::double_option;
-use projects::view::{diff_view, DiffView, ProjectView};
+use projects::git::{Diff, Repo};
+use projects::routes::double_option;
+use projects::routes::{diff_view, DiffView, ProjectView};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -287,8 +288,7 @@ impl Command for CreateExperiment {
             .map_err(refused)?;
             let mut warnings = Vec::new();
             if project.github_enabled() {
-                if let Err(error) = projects::git::spawn_branch_publication(
-                    std::path::Path::new(&project.repo_path),
+                if let Err(error) = Repo::open(&project.repo_path).publish(
                     &experiment.branch_name,
                     &project.github_owner,
                     &project.github_repo,
@@ -868,8 +868,11 @@ impl Command for RunDiff {
                 }
                 None => project.baseline_branch.clone(),
             };
-            let repo = std::path::Path::new(&project.repo_path);
-            Ok(diff_view(projects::git::diff_range(repo, &base, &sha)?))
+            let repo = Repo::open(&project.repo_path);
+            Ok(diff_view(repo.diff(Diff::Range {
+                base: &base,
+                head: &sha,
+            })?))
         })
         .await
     }
@@ -898,12 +901,11 @@ impl Command for ExperimentDiff {
                 }
                 None => project.baseline_branch.clone(),
             };
-            let repo = std::path::Path::new(&project.repo_path);
-            Ok(diff_view(projects::git::diff_range(
-                repo,
-                &base,
-                &exp.branch_name,
-            )?))
+            let repo = Repo::open(&project.repo_path);
+            Ok(diff_view(repo.diff(Diff::Range {
+                base: &base,
+                head: &exp.branch_name,
+            })?))
         })
         .await
     }
@@ -939,26 +941,16 @@ impl Command for ExperimentCommits {
             let store = Store::open()?;
             let exp = crate::resolve::resolve_experiment(&store, &id)?;
             let project = crate::resolve::resolve_project(&store, &exp.project_id)?;
-            let repo = std::path::Path::new(&project.repo_path);
+            let repo = Repo::open(&project.repo_path);
             let commits = match &exp.parent_experiment_id {
                 Some(pid) => {
                     let parent = crate::resolve::resolve_experiment(&store, pid)?;
-                    projects::git::list_commits_between(
-                        repo,
-                        &parent.branch_name,
-                        &exp.branch_name,
-                        100,
-                    )?
+                    repo.commits(Some(&parent.branch_name), &exp.branch_name, 100)?
                 }
                 None if exp.branch_name != project.baseline_branch => {
-                    projects::git::list_commits_between(
-                        repo,
-                        &project.baseline_branch,
-                        &exp.branch_name,
-                        100,
-                    )?
+                    repo.commits(Some(&project.baseline_branch), &exp.branch_name, 100)?
                 }
-                None => projects::git::list_commits(repo, &exp.branch_name, 25)?,
+                None => repo.commits(None, &exp.branch_name, 25)?,
             };
             Ok(CommitList {
                 commits: commits
@@ -995,8 +987,9 @@ impl Command for ExperimentCommitDiff {
             let store = Store::open()?;
             let exp = crate::resolve::resolve_experiment(&store, &id)?;
             let project = crate::resolve::resolve_project(&store, &exp.project_id)?;
-            let repo = std::path::Path::new(&project.repo_path);
-            Ok(diff_view(projects::git::commit_diff(repo, &sha)?))
+            Ok(diff_view(
+                Repo::open(&project.repo_path).diff(Diff::Commit(&sha))?,
+            ))
         })
         .await
     }

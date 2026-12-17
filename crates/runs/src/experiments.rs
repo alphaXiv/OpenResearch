@@ -5,9 +5,9 @@ use store::Store;
 use system::error::{anyhow, Result};
 use system::now_ms;
 
-use projects::git;
-use projects::slugify;
+use projects::git::Repo;
 use store::{LocalExperiment, LocalProject};
+use system::paths::slugify;
 
 fn unique_slug(store: &Store, project: &LocalProject, base: &str) -> Result<String> {
     let mut taken: HashSet<String> = store
@@ -15,7 +15,7 @@ fn unique_slug(store: &Store, project: &LocalProject, base: &str) -> Result<Stri
         .into_iter()
         .map(|e| e.slug)
         .collect();
-    for branch in git::local_branches(Path::new(&project.repo_path))? {
+    for branch in Repo::open(&project.repo_path).branches()? {
         if let Some(slug) = branch.strip_prefix("orx/") {
             taken.insert(slug.to_string());
         }
@@ -183,7 +183,8 @@ pub fn delete_experiment(store: &Store, id: &str) -> Result<DeletedExperiment> {
     let mut branch_commit = None;
     let deleted = store.delete_local_experiment(id, || {
         if owns_branch {
-            branch_commit = git::delete_branch(Path::new(&project.repo_path), branch)
+            branch_commit = Repo::open(&project.repo_path)
+                .delete_branch(branch)
                 .map_err(|error| anyhow!("Could not delete branch {branch}: {error}"))?;
         }
         Ok(())
@@ -332,7 +333,7 @@ fn create_experiment_locked(
         .map(|p| p.branch_name.as_str())
         .unwrap_or(&project.baseline_branch);
     let branch_name = format!("orx/{slug}");
-    git::create_experiment_branch(repo, fork_point, &branch_name)?;
+    Repo::open(repo).create_branch(fork_point, &branch_name)?;
 
     let run_command = run_command
         .filter(|c| !c.trim().is_empty())

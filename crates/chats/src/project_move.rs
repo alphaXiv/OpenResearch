@@ -237,27 +237,16 @@ impl ChatHost {
                     {
                         return Err(anyhow!(CHANGED));
                     }
-                    let created = if project.is_scratch() {
-                        let worktree = projects::git::existing_session_worktree_path(
-                            &store, &project, &owner,
-                        )?;
-                        projects::promote_scratch_project(
-                            &store,
-                            &project,
-                            &session_id,
-                            Some(&worktree),
-                            &request,
-                        )
-                    } else {
-                        projects::split_chat_project(
-                            &store,
-                            &project,
-                            &session_id,
-                            &owner,
-                            &sessions,
-                            &request,
-                        )
-                    }?;
+                    let created = projects::relocate(
+                        &store,
+                        &project,
+                        projects::Move {
+                            requester: &session_id,
+                            owner: &owner,
+                            sessions: &sessions,
+                            request: &request,
+                        },
+                    )?;
                     Ok((created, sessions))
                 })();
                 if moved

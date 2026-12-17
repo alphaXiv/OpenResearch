@@ -111,11 +111,7 @@ pub(super) async fn delete_project_inner(
         agents::end_session(&session.id, agents::api::EndReason::Deleted).await;
     }
     let projects = store.list_local_projects()?;
-    let artifacts = projects::files::plan_project_artifact_cleanup(
-        &project,
-        query.delete_artifacts,
-        &projects,
-    )?;
+    let artifacts = projects::artifacts::plan_cleanup(&project, query.delete_artifacts, &projects)?;
     let session_ids = sessions
         .iter()
         .map(|session| session.id.clone())

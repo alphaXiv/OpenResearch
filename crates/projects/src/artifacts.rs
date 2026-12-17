@@ -14,7 +14,7 @@ const IGNORED: &[&str] = &[".DS_Store", "Thumbs.db"];
 
 const MAX_ENTRIES: usize = 2000;
 
-pub fn files_root() -> PathBuf {
+pub fn root() -> PathBuf {
     let root = data_dir().join("files");
     let legacy = data_dir().join("artifacts");
     if !root.exists() && legacy.is_dir() {
@@ -23,8 +23,8 @@ pub fn files_root() -> PathBuf {
     root
 }
 
-pub fn files_dir(project: &LocalProject) -> PathBuf {
-    files_root().join(&project.slug)
+pub fn dir(project: &LocalProject) -> PathBuf {
+    root().join(&project.slug)
 }
 
 /// The artifacts dir as the UI sees it, for recognizing artifact paths in chat
@@ -33,25 +33,25 @@ pub fn files_dir(project: &LocalProject) -> PathBuf {
 /// `{artifacts}` playbook token in `opencode.rs` and report-writing guidance),
 /// so the surfaced string must match it byte-for-byte or the UI's prefix match
 /// misses on symlinked data dirs (e.g. `/tmp` → `/private/tmp`).
-pub fn files_dir_display(project: &LocalProject) -> String {
-    files_dir(project).to_string_lossy().into_owned()
+pub(crate) fn display_dir(project: &LocalProject) -> String {
+    dir(project).to_string_lossy().into_owned()
 }
 
-pub fn ensure_dir(project: &LocalProject) -> Result<PathBuf> {
-    let dir = files_dir(project);
+pub(crate) fn ensure_dir(project: &LocalProject) -> Result<PathBuf> {
+    let dir = dir(project);
     std::fs::create_dir_all(&dir)
         .map_err(|e| anyhow!("Could not create {}: {}", dir.display(), e))?;
     Ok(dir)
 }
 
 #[must_use]
-pub enum ArtifactCleanup {
+pub enum Cleanup {
     Keep,
     PruneIfEmpty(PathBuf),
     DeleteAll(PathBuf),
 }
 
-impl ArtifactCleanup {
+impl Cleanup {
     pub fn apply(self) -> Result<()> {
         match self {
             Self::Keep => Ok(()),
@@ -66,13 +66,13 @@ impl ArtifactCleanup {
     }
 }
 
-pub fn plan_project_artifact_cleanup(
+pub fn plan_cleanup(
     project: &LocalProject,
     delete_artifacts: bool,
     projects: &[LocalProject],
-) -> Result<ArtifactCleanup> {
+) -> Result<Cleanup> {
     plan_artifact_cleanup_at(
-        &files_dir(project),
+        &dir(project),
         delete_artifacts,
         projects.iter().map(|project| Path::new(&project.repo_path)),
     )
@@ -82,17 +82,15 @@ fn plan_artifact_cleanup_at<'a>(
     dir: &Path,
     delete_artifacts: bool,
     repositories: impl Iterator<Item = &'a Path>,
-) -> Result<ArtifactCleanup> {
+) -> Result<Cleanup> {
     let metadata = match std::fs::symlink_metadata(dir) {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(ArtifactCleanup::Keep)
-        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Cleanup::Keep),
         Err(error) => return Err(error.into()),
     };
     if metadata.file_type().is_symlink() {
         if !delete_artifacts {
-            return Ok(ArtifactCleanup::Keep);
+            return Ok(Cleanup::Keep);
         }
         return Err(anyhow!(
             "The artifacts folder is a symbolic link. Keep artifacts or remove it manually."
@@ -108,15 +106,15 @@ fn plan_artifact_cleanup_at<'a>(
         };
         if repository.starts_with(&canonical_dir) {
             if !delete_artifacts {
-                return Ok(ArtifactCleanup::Keep);
+                return Ok(Cleanup::Keep);
             }
             return Err(anyhow!("The artifacts folder contains a project source folder. Keep artifacts to preserve it."));
         }
     }
     Ok(if delete_artifacts {
-        ArtifactCleanup::DeleteAll(dir.to_path_buf())
+        Cleanup::DeleteAll(dir.to_path_buf())
     } else {
-        ArtifactCleanup::PruneIfEmpty(dir.to_path_buf())
+        Cleanup::PruneIfEmpty(dir.to_path_buf())
     })
 }
 
@@ -150,7 +148,7 @@ fn followed_metadata(
     }
 }
 
-pub fn resolve_contained(base: &Path, rel_path: &str) -> Result<PathBuf> {
+pub fn resolve(base: &Path, rel_path: &str) -> Result<PathBuf> {
     if !is_safe_rel_path(rel_path) {
         return Err(anyhow!("invalid file path: {rel_path}"));
     }
@@ -169,166 +167,6 @@ pub fn resolve_contained(base: &Path, rel_path: &str) -> Result<PathBuf> {
     Ok(canonical)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum FilePresentation {
-    Image,
-    Audio,
-    Video,
-    Pdf,
-    Text,
-    Unknown,
-    Download,
-}
-
-impl FilePresentation {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Image => "image",
-            Self::Audio => "audio",
-            Self::Video => "video",
-            Self::Pdf => "pdf",
-            Self::Text => "text",
-            Self::Unknown => "unknown",
-            Self::Download => "download",
-        }
-    }
-}
-
-pub fn content_type_for_path(path: &str) -> &'static str {
-    let extension = path
-        .rsplit_once('.')
-        .map(|(_, extension)| extension.to_ascii_lowercase())
-        .unwrap_or_default();
-    match extension.as_str() {
-        "md" | "markdown" | "mdx" => "text/markdown; charset=utf-8",
-        "apng" => "image/apng",
-        "avif" => "image/avif",
-        "bmp" => "image/bmp",
-        "gif" => "image/gif",
-        "heic" => "image/heic",
-        "heif" => "image/heif",
-        "ico" => "image/x-icon",
-        "jfif" | "jpg" | "jpeg" => "image/jpeg",
-        "jxl" => "image/jxl",
-        "pbm" => "image/x-portable-bitmap",
-        "pgm" => "image/x-portable-graymap",
-        "png" => "image/png",
-        "pnm" => "image/x-portable-anymap",
-        "ppm" => "image/x-portable-pixmap",
-        "svg" => "image/svg+xml",
-        "tif" | "tiff" => "image/tiff",
-        "webp" => "image/webp",
-        "aac" => "audio/aac",
-        "aif" | "aiff" => "audio/aiff",
-        "flac" => "audio/flac",
-        "m4a" => "audio/mp4",
-        "mid" | "midi" => "audio/midi",
-        "mp3" => "audio/mpeg",
-        "oga" | "ogg" => "audio/ogg",
-        "opus" => "audio/opus",
-        "wav" => "audio/wav",
-        "weba" => "audio/webm",
-        "3gp" => "video/3gpp",
-        "avi" => "video/x-msvideo",
-        "m4v" | "mp4" => "video/mp4",
-        "mkv" => "video/x-matroska",
-        "mov" => "video/quicktime",
-        "mpeg" | "mpg" => "video/mpeg",
-        "ogv" => "video/ogg",
-        "webm" => "video/webm",
-        "pdf" => "application/pdf",
-        "eps" | "ps" => "application/postscript",
-        "7z" => "application/x-7z-compressed",
-        "bz2" => "application/x-bzip2",
-        "gz" | "tgz" => "application/gzip",
-        "rar" => "application/vnd.rar",
-        "tar" => "application/x-tar",
-        "zip" => "application/zip",
-        "doc" => "application/msword",
-        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "ods" => "application/vnd.oasis.opendocument.spreadsheet",
-        "xls" => "application/vnd.ms-excel",
-        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "eot" => "application/vnd.ms-fontobject",
-        "otf" => "font/otf",
-        "ttf" => "font/ttf",
-        "woff" => "font/woff",
-        "woff2" => "font/woff2",
-        "wasm" => "application/wasm",
-        "json" | "jsonl" | "ipynb" => "application/json",
-        "csv" => "text/csv",
-        "tsv" => "text/tab-separated-values",
-        "txt" | "log" | "rst" | "bib" | "cfg" | "cmake" | "conf" | "dart" | "dockerignore"
-        | "editorconfig" | "env" | "ex" | "exs" | "fs" | "fsx" | "gitattributes" | "gitignore"
-        | "gitmodules" | "gql" | "graphql" | "gradle" | "hs" | "ini" | "jl" | "lock" | "lua"
-        | "m" | "mm" | "nix" | "npmrc" | "properties" | "proto" | "qmd" | "r" | "rmd" | "swift"
-        | "tex" => "text/plain; charset=utf-8",
-        "htm" | "html" => "text/html; charset=utf-8",
-        "xml" => "application/xml",
-        "c" | "cc" | "cpp" | "cs" | "go" | "h" | "hpp" | "java" | "kt" | "php" | "pl" | "py"
-        | "rb" | "rs" | "scala" | "sh" | "sql" | "toml" | "ts" | "tsx" | "vue" | "yaml" | "yml" => {
-            "text/plain; charset=utf-8"
-        }
-        "css" => "text/css; charset=utf-8",
-        "js" | "jsx" | "mjs" => "text/javascript; charset=utf-8",
-        _ => "application/octet-stream",
-    }
-}
-
-pub fn presentation_for_path(path: &str) -> FilePresentation {
-    let content_type = content_type_for_path(path);
-    if content_type.starts_with("image/") {
-        FilePresentation::Image
-    } else if content_type.starts_with("audio/") {
-        FilePresentation::Audio
-    } else if content_type.starts_with("video/") {
-        FilePresentation::Video
-    } else if content_type == "application/pdf" {
-        FilePresentation::Pdf
-    } else if content_type.starts_with("text/")
-        || matches!(content_type, "application/json" | "application/xml")
-        || matches!(
-            path.rsplit('/')
-                .next()
-                .unwrap_or(path)
-                .to_ascii_lowercase()
-                .as_str(),
-            "cargo.lock"
-                | "dockerfile"
-                | "gemfile"
-                | "justfile"
-                | "license"
-                | "makefile"
-                | "readme"
-        )
-        || path
-            .rsplit('/')
-            .next()
-            .is_some_and(|name| name.starts_with(".env"))
-    {
-        FilePresentation::Text
-    } else if content_type != "application/octet-stream" {
-        FilePresentation::Download
-    } else {
-        FilePresentation::Unknown
-    }
-}
-
-pub fn content_disposition_for_path(path: &str) -> &'static str {
-    if matches!(
-        presentation_for_path(path),
-        FilePresentation::Download | FilePresentation::Unknown
-    ) || matches!(
-        content_type_for_path(path),
-        "application/xml" | "text/html; charset=utf-8"
-    ) {
-        "attachment"
-    } else {
-        "inline"
-    }
-}
-
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ArtifactEntry {
@@ -338,7 +176,7 @@ pub struct ArtifactEntry {
     pub size: u64,
     pub modified_at: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub presentation: Option<FilePresentation>,
+    pub presentation: Option<api::mime::FilePresentation>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<ArtifactEntry>,
 }
@@ -404,7 +242,7 @@ fn collect_tree(
                 children,
             });
         } else if md.is_file() {
-            let presentation = presentation_for_path(&rel);
+            let presentation = api::mime::presentation_for_path(&rel);
             out.push(ArtifactEntry {
                 name,
                 path: rel,
@@ -433,11 +271,7 @@ pub fn list(project: &LocalProject) -> Result<ArtifactsListing> {
     })
 }
 
-pub fn file_path(project: &LocalProject, rel_path: &str) -> Result<PathBuf> {
-    resolve_contained(&files_dir(project), rel_path)
-}
-
-pub fn artifact_version(size: u64, modified: SystemTime) -> String {
+pub fn version(size: u64, modified: SystemTime) -> String {
     let nanos = match modified.duration_since(UNIX_EPOCH) {
         Ok(after) => after.as_nanos() as i128,
         Err(before) => -(before.duration().as_nanos() as i128),
@@ -445,14 +279,14 @@ pub fn artifact_version(size: u64, modified: SystemTime) -> String {
     format!("{size}-{nanos}")
 }
 
-pub fn delete_entry(project: &LocalProject, rel_path: &str) -> Result<()> {
+pub fn delete(project: &LocalProject, rel_path: &str) -> Result<()> {
     if !is_safe_rel_path(rel_path) {
         return Err(anyhow!("invalid file path: {rel_path}"));
     }
-    let base = files_dir(project);
+    let base = dir(project);
     let parent = match rel_path.rsplit_once('/') {
         Some((parent_rel, _)) => {
-            resolve_contained(&base, parent_rel).map_err(|error| anyhow!("{error:#}"))?
+            resolve(&base, parent_rel).map_err(|error| anyhow!("{error:#}"))?
         }
         None => system::paths::canonicalize(&base)
             .map_err(|e| anyhow!("Could not resolve {}: {}", base.display(), e))?,
@@ -471,7 +305,7 @@ pub fn delete_entry(project: &LocalProject, rel_path: &str) -> Result<()> {
 
 pub fn fingerprint(project: &LocalProject) -> u64 {
     let mut hasher = DefaultHasher::new();
-    if let Ok(canonical) = system::paths::canonicalize(files_dir(project)) {
+    if let Ok(canonical) = system::paths::canonicalize(dir(project)) {
         hash_dir(&canonical, &canonical, &mut hasher, &mut 0);
     }
     hasher.finish()

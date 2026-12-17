@@ -213,7 +213,7 @@ fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<UiEvent
             });
         }
         push_experiment_events(store, &project.id, cursor, &mut out)?;
-        let fp = projects::files::fingerprint(&project);
+        let fp = projects::artifacts::fingerprint(&project);
         if cursor.files.get(&project.id) != Some(&fp) {
             cursor.files.insert(project.id.clone(), fp);
             out.push(UiEvent::FilesUpdated {

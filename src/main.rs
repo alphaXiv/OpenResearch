@@ -8,7 +8,6 @@ mod folder_picker;
 #[allow(dead_code)]
 mod local;
 mod plane;
-mod project_hooks;
 mod run_hooks;
 mod store_hooks;
 mod store_import;
@@ -1206,7 +1205,6 @@ fn main() {
     agents::hooks::install_hooks(&agent_hooks::Orx);
     account::telemetry::install_hooks(&telemetry::Orx);
     remote::gateway::install_hooks(&commands::up_remote::Orx);
-    projects::install_hooks(&project_hooks::Orx);
     compute::install_hooks(&compute_hooks::Orx);
     runs::install_hooks(&run_hooks::Orx);
     turns::hooks::install_hooks(&turn_hooks::Orx);
@@ -1375,7 +1373,11 @@ async fn run_cli() {
         let publish = || -> system::error::Result<()> {
             let lock = system::data_dir::open_lifecycle_lock()?;
             let _guard = lock.read()?;
-            projects::git::push_branch(&args.repo_path, &args.branch, &args.owner, &args.repo)
+            projects::git::Repo::open(&args.repo_path).push_branch(
+                &args.branch,
+                &args.owner,
+                &args.repo,
+            )
         };
         if let Err(err) = publish() {
             eprintln!("orx publish-branch: {err}");

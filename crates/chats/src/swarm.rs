@@ -418,7 +418,7 @@ pub async fn start_swarm(
     let project = store
         .get_local_project(&req.project_id)?
         .ok_or_else(|| anyhow!("Project `{}` was not found.", req.project_id))?;
-    if !projects::git::is_repository(std::path::Path::new(&project.repo_path)) {
+    if !projects::git::Repo::open(&project.repo_path).is_repository() {
         bail!("Initialize Git in this project before starting a swarm so each agent gets an isolated worktree.");
     }
 
@@ -632,10 +632,11 @@ pub async fn start_swarm(
                 let sid_for_wt = member.session_id.clone();
                 if let Err(err) = tokio::task::spawn_blocking(move || match Store::open() {
                     Ok(wt_store) => {
-                        if let Err(err) = projects::git::ensure_session_worktree(
+                        if let Err(err) = projects::checkout(
                             &wt_store,
                             &project_for_wt,
-                            &sid_for_wt,
+                            Some(&sid_for_wt),
+                            projects::Create::Yes,
                         ) {
                             eprintln!(
                                 "orx swarm: could not prepare worktree for {sid_for_wt}: {err}"

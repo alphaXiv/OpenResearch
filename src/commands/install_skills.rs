@@ -93,18 +93,15 @@ fn global_skills_dir(harness: &dyn Agent) -> Option<PathBuf> {
 }
 
 async fn write_full_skills(harness: &dyn Agent) -> Result<Vec<PathBuf>> {
-    use projects::agent_skills::SkillSet;
+    use projects::skills::SkillSet;
 
     let base = global_skills_dir(harness)
         .ok_or_else(|| anyhow!("{} has no global skills dir", harness.spec().name))?;
     write_skill_set(&base, SkillSet::Full).await
 }
 
-async fn write_skill_set(
-    base: &Path,
-    set: projects::agent_skills::SkillSet,
-) -> Result<Vec<PathBuf>> {
-    use projects::agent_skills::{skills, RETIRED_SKILL_NAMES};
+async fn write_skill_set(base: &Path, set: projects::skills::SkillSet) -> Result<Vec<PathBuf>> {
+    use projects::skills::{bundled as skills, RETIRED_SKILL_NAMES};
 
     for name in RETIRED_SKILL_NAMES {
         match fs::remove_dir_all(base.join(name)).await {

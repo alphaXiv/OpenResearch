@@ -59,7 +59,7 @@ pub(super) async fn share_project(
     }
     let (name, scratch, out, skipped) = blocking_api(move || {
         let _admission = admission;
-        let scratch = projects::git::TemporaryDirectory::new("orx-share")?;
+        let scratch = system::paths::TemporaryDirectory::new("orx-share")?;
         let out = scratch.path().join("project.orx");
         let manifest = export_shared_project(&project, req, &out).map_err(refused)?;
         Ok((
@@ -141,7 +141,7 @@ pub(super) async fn publish_project_link(
             let shared = project_json(&project);
             let (_scratch, out, manifest) = tokio::task::spawn_blocking(move || -> Result<_> {
                 let _admission = admission;
-                let scratch = projects::git::TemporaryDirectory::new("orx-share")?;
+                let scratch = system::paths::TemporaryDirectory::new("orx-share")?;
                 let out = scratch.path().join("project.orx");
                 let manifest = export_shared_project(&project, req, &out)?;
                 Ok((scratch, out, manifest))
@@ -407,7 +407,7 @@ pub(super) async fn import_shared_project(
     let admission = state.admit_project("__project_create__")?;
     let (file, slug, staged) = match (query.file, query.shared) {
         (Some(file), _) => (
-            projects::expand_path(&file).map_err(bad_request)?,
+            system::paths::expand_path(&file).map_err(bad_request)?,
             None,
             None,
         ),
@@ -415,7 +415,7 @@ pub(super) async fn import_shared_project(
             let slug = account::openresearch::published_project_slug(&shared)
                 .ok_or_else(|| bad_request("That is not an OpenResearch project link."))?
                 .to_owned();
-            let download = projects::git::TemporaryDirectory::new("orx-import")?;
+            let download = system::paths::TemporaryDirectory::new("orx-import")?;
             (
                 download.path().join("download.orx"),
                 Some(slug),
@@ -423,7 +423,7 @@ pub(super) async fn import_shared_project(
             )
         }
         (None, None) => {
-            let upload = projects::git::TemporaryDirectory::new("orx-import")?;
+            let upload = system::paths::TemporaryDirectory::new("orx-import")?;
             let path = upload.path().join("upload.orx");
             let mut out = tokio::fs::File::create(&path)
                 .await
@@ -476,7 +476,7 @@ pub(super) async fn import_shared_project(
             let creation_guard = creation_lock.lock_owned().await;
             tokio::task::spawn_blocking(move || -> Result<Value> {
                 let (_creation_guard, _admission, _staged) = (creation_guard, admission, staged);
-                let target = projects::expand_path(&target)?;
+                let target = system::paths::expand_path(&target)?;
                 let mut on_progress = |step| match step {
                     local::share::ImportProgress::Unpacking { done, total } => {
                         progress.bytes(done, Some(total))

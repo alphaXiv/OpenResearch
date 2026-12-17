@@ -5,11 +5,11 @@ use store::Store;
 use system::error::{anyhow, Context, Result};
 use system::paths::{copy_verified, sync_directory};
 
-use projects::git;
+use projects::git::Repo;
 
 pub async fn prepare() -> Result<()> {
     tokio::task::spawn_blocking(|| {
-        let source = normalize(&git::cache_root())?;
+        let source = normalize(&system::config::cache_root())?;
         let target = normalize(&system::data_dir::data_dir())?;
         if source == target {
             return Ok(());
@@ -316,11 +316,11 @@ fn scan(
             false
         };
         if needs_repair {
-            for remote in git::git(Some(repo), &["remote"])
+            for remote in system::git::run(Some(repo), &["remote"])
                 .unwrap_or_default()
                 .lines()
             {
-                let Ok(url) = git::git(Some(repo), &["remote", "get-url", remote]) else {
+                let Ok(url) = system::git::run(Some(repo), &["remote", "get-url", remote]) else {
                     continue;
                 };
                 let target = mapped(Path::new(&url), mappings);
@@ -400,15 +400,16 @@ fn scan(
 pub(crate) fn repair_paths(data: &Path, mappings: &[(PathBuf, PathBuf)]) -> Result<()> {
     let refs = references(data, mappings)?;
     for (repo, worktree, admin) in &refs.worktrees {
-        git::atomic_write(
+        system::atomic_write_with_mode(
             &worktree.join(".git"),
             format!("gitdir: {}\n", admin.display()).as_bytes(),
+            None,
         )?;
-        git::git(
+        system::git::run(
             Some(repo),
             &["worktree", "repair", &worktree.to_string_lossy()],
         )?;
-        if git::common_git_dir(worktree)? != git::common_git_dir(repo)? {
+        if Repo::open(worktree).common_git_dir()? != Repo::open(repo).common_git_dir()? {
             return Err(anyhow!(
                 "Worktree {} points to the wrong repository",
                 worktree.display()
@@ -422,7 +423,7 @@ pub(crate) fn repair_paths(data: &Path, mappings: &[(PathBuf, PathBuf)]) -> Resu
         changes.apply()?;
     }
     for (repo, remote, target) in refs.remotes {
-        git::git(Some(&repo), &["remote", "set-url", &remote, &target])?;
+        system::git::run(Some(&repo), &["remote", "set-url", &remote, &target])?;
     }
     if !references(data, mappings)?.is_empty() {
         return Err(anyhow!(

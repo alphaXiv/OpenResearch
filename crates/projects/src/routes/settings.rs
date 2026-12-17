@@ -83,11 +83,7 @@ impl Command for UpdateProjectSettings {
         };
         let compute = edit
             .compute
-            .map(|compute| {
-                compute
-                    .map(|target| compute_default(state.app.as_ref(), target))
-                    .transpose()
-            })
+            .map(|compute| compute.map(compute_default).transpose())
             .transpose()
             .map_err(bad_request)?;
         let disabled_lit_sources = edit
@@ -136,13 +132,13 @@ impl Command for UpdateProjectSettings {
     }
 }
 
-pub fn compute_default(app: &dyn App, target: ComputeDefault) -> Result<ComputeDefault> {
+fn compute_default(target: ComputeDefault) -> Result<ComputeDefault> {
     let backend = target.backend.trim().to_string();
     let flavor = target
         .flavor
         .map(|flavor| flavor.trim().to_string())
         .filter(|flavor| !flavor.is_empty());
-    app.validate_compute_default(&backend, flavor.as_deref())?;
+    compute::validate_compute_default(&backend, flavor.as_deref())?;
     Ok(ComputeDefault { backend, flavor })
 }
 

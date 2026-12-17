@@ -20,18 +20,15 @@ use sha2::{Digest as _, Sha256};
 use store::{LocalProject, Store};
 use system::error::{anyhow, Result};
 
-use crate::overleaf::LinkedProject;
-use crate::view::{resolve_checkout_root, ProjectView};
+use crate::git::Repo;
+use crate::paper::overleaf::LinkedProject;
 use files::{api_rel_path, touches_git_dir, validated_project_file_path};
 use git::push_project_for_sync;
 
 #[async_trait]
 pub trait App: Send + Sync {
-    fn reject_if_moving(&self) -> std::result::Result<(), ApiError>;
-    fn admit_project(&self, project_id: &str) -> std::result::Result<Box<dyn Send>, ApiError>;
+    fn admit(&self, project_id: Option<&str>) -> std::result::Result<Box<dyn Send>, ApiError>;
     fn hold_project(&self, project_id: &str) -> std::result::Result<Box<dyn Send>, ApiError>;
-    async fn creation_lock(&self) -> tokio::sync::OwnedMutexGuard<()>;
-    async fn publication_lock(&self, project_id: &str) -> tokio::sync::OwnedMutexGuard<()>;
     async fn busy_sessions(&self) -> Vec<String>;
     async fn while_idle<'a>(
         &'a self,
@@ -51,13 +48,77 @@ pub trait App: Send + Sync {
         profile: Option<&str>,
         model: Option<&str>,
     ) -> Result<Option<String>>;
-    fn validate_compute_default(&self, backend: &str, flavor: Option<&str>) -> Result<()>;
     fn lit_sources(&self, names: Vec<String>) -> Result<Vec<String>>;
 }
+
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectView {
+    #[serde(flatten)]
+    pub project: store::LocalProject,
+    artifacts_dir: String,
+    files_dir: String,
+    path: String,
+    github_enabled: bool,
+    scratch: bool,
+    unnamed: bool,
+    github_url: Option<String>,
+}
+
+impl ProjectView {
+    pub fn of(project: store::LocalProject) -> Self {
+        let dir = crate::artifacts::display_dir(&project);
+        Self {
+            artifacts_dir: dir.clone(),
+            files_dir: dir,
+            path: project.repo_path.clone(),
+            github_enabled: project.github_enabled(),
+            scratch: project.is_scratch(),
+            unnamed: project.is_unnamed_scratch(),
+            github_url: project.github_url(),
+            project,
+        }
+    }
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffView {
+    diff: String,
+    truncated: bool,
+    bytes_read: usize,
+    byte_limit: usize,
+}
+
+pub fn diff_view(d: crate::git::DiffPayload) -> DiffView {
+    DiffView {
+        diff: d.diff,
+        truncated: d.truncated,
+        bytes_read: d.bytes_read,
+        byte_limit: crate::git::MAX_DIFF_BYTES,
+    }
+}
+
+pub type Locks = Arc<tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>;
 
 #[derive(Clone)]
 pub struct Cx {
     pub app: Arc<dyn App>,
+    pub creation: Arc<tokio::sync::Mutex<()>>,
+    pub publications: Locks,
+}
+
+impl Cx {
+    async fn publication_lock(&self, project_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = {
+            let mut locks = self.publications.lock().await;
+            locks
+                .entry(project_id.to_string())
+                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+                .clone()
+        };
+        lock.lock_owned().await
+    }
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -176,7 +237,7 @@ impl Command for InstallGit {
     type Cx = Cx;
 
     async fn handle(_: Cx, (): (), (): ()) -> std::result::Result<Empty, ApiError> {
-        tokio::spawn(crate::portable_git::install())
+        tokio::spawn(crate::paper::portable_git::install())
             .await
             .map_err(|error| ApiError::from(anyhow!("Git install task failed: {error}")))?
             .map_err(|error| {
@@ -238,7 +299,7 @@ impl Command for ProjectPathStatus {
                     github_repo: None,
                 });
             };
-            let resolved = crate::expand_path(&path)?;
+            let resolved = system::paths::expand_path(&path)?;
             let exists = resolved.exists();
             let directory = resolved.is_dir();
             let empty = if directory {
@@ -345,7 +406,7 @@ impl Command for CreateProject {
         req: CreateProjectReq,
     ) -> std::result::Result<CreatedProject, ApiError> {
         let state = cx;
-        let create_admission = state.app.admit_project("__project_create__")?;
+        let create_admission = state.app.admit(Some("__project_create__"))?;
         let name = req.name.trim().to_string();
         if name.is_empty() {
             return Err(bad_request("name is required"));
@@ -377,15 +438,15 @@ impl Command for CreateProject {
         };
         let shallow_clone = crate::github::should_shallow_clone(repo_size_kb);
         let run_command = req.run_command;
-        let creation_guard = state.app.creation_lock().await;
+        let creation_guard = state.creation.clone().lock_owned().await;
         let result = tokio::task::spawn_blocking(move || -> Result<_> {
             let _creation_guard = creation_guard;
             let store = Store::open()?;
-            let project = crate::create_project(
+            let project = crate::create(
                 &store,
                 &name,
                 &path,
-                crate::CreateProjectOptions {
+                crate::CreateOptions {
                     create_folder,
                     require_new_folder,
                     initialize_git,
@@ -450,7 +511,7 @@ impl Command for GetProject {
         ProjectIdPath { id }: ProjectIdPath,
         (): (),
     ) -> std::result::Result<ProjectOutput, ApiError> {
-        let project = crate::resolve_project(&Store::open()?, &id)?;
+        let project = crate::get(&Store::open()?, &id)?;
         Ok(ProjectOutput {
             project: ProjectView::of(project),
         })
@@ -471,11 +532,11 @@ impl Command for CreateScratchProject {
 
     async fn handle(cx: Cx, (): (), (): ()) -> std::result::Result<ProjectOutput, ApiError> {
         let state = cx;
-        let _admission = state.app.admit_project("__project_create__")?;
-        let creation_guard = state.app.creation_lock().await;
+        let _admission = state.app.admit(Some("__project_create__"))?;
+        let creation_guard = state.creation.clone().lock_owned().await;
         let project = tokio::task::spawn_blocking(move || {
             let _creation_guard = creation_guard;
-            crate::scratch_project(&Store::open()?)
+            crate::scratch(&Store::open()?)
         })
         .await
         .map_err(|error| anyhow!("project task failed: {error}"))??;
@@ -504,7 +565,7 @@ impl Command for OpenProject {
     ) -> std::result::Result<ProjectOutput, ApiError> {
         let store = Store::open()?;
         store.touch_local_project(&id)?;
-        let project = crate::resolve_project(&store, &id)?;
+        let project = crate::get(&store, &id)?;
         Ok(ProjectOutput {
             project: ProjectView::of(project),
         })
@@ -583,8 +644,8 @@ impl Command for UpdateProject {
         req: UpdateProjectReq,
     ) -> std::result::Result<ProjectOutput, ApiError> {
         let store = Store::open()?;
-        let id = crate::resolve_project(&store, &id)?.id;
-        let _admission = cx.app.admit_project(&id)?;
+        let id = crate::get(&store, &id)?.id;
+        let _admission = cx.app.admit(Some(&id))?;
         if req.name.is_none() && req.run_command.is_none() && req.icon.is_none() {
             return Err(bad_request(
                 "nothing to update: pass name, runCommand or icon",
@@ -607,7 +668,7 @@ impl Command for UpdateProject {
             run_command,
             req.icon.as_ref().map(Option::as_ref),
         )?;
-        let project = crate::resolve_project(&store, &id)?;
+        let project = crate::get(&store, &id)?;
         Ok(ProjectOutput {
             project: ProjectView::of(project),
         })
