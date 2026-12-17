@@ -19,7 +19,7 @@ impl ChatsDb<'_> {
             tx.commit()?;
             return Ok(false);
         }
-        runs::Runs::copy_project(self.0, experiments, run)?;
+        runs::Runs::copy_project(self.0, experiments, std::slice::from_ref(run))?;
         for session in sessions {
             self.create_chat_session(session)?;
         }

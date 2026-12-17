@@ -355,7 +355,7 @@ pub fn context(
             }
         }
     }
-    for run in runs::Runs::list_runs_by_project(store, &session.project_id)?
+    for run in runs::Runs::find(store, runs::Find::Project(&session.project_id))?
         .iter()
         .filter(|run| run.chat_session_id.as_deref() == Some(&session.id))
         .take(15)

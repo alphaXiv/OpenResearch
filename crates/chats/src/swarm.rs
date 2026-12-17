@@ -1360,7 +1360,7 @@ fn swarm_run_counts(
     members: &[StoredSwarmMember],
 ) -> Result<(usize, usize, usize, HashMap<String, usize>)> {
     let member_sessions: HashSet<&str> = members.iter().map(|m| m.session_id.as_str()).collect();
-    let runs = runs::Runs::list_runs_by_project(store, &swarm.project_id)?;
+    let runs = runs::Runs::find(store, runs::Find::Project(&swarm.project_id))?;
     let mut running = 0usize;
     let mut queued = 0usize;
     let mut done = 0usize;
@@ -1874,8 +1874,12 @@ async fn cancel_metered_runs(chat: &Chats, swarm: &StoredSwarm, reason: &str) ->
     {
         let store = Store::open()?;
         for session in swarm_sessions(&store, swarm)? {
-            for run in runs::Runs::metered_runs(&store, &session, swarm.started_at)? {
-                active.push((session.clone(), run));
+            let metered = runs::Find::Metered {
+                chat: &session,
+                since: swarm.started_at,
+            };
+            for run in runs::Runs::find(&store, metered)? {
+                active.push((Some(session.clone()), run));
             }
         }
     }
@@ -1885,19 +1889,10 @@ async fn cancel_metered_runs(chat: &Chats, swarm: &StoredSwarm, reason: &str) ->
         ..runs::StopContext::by(runs::StopBy::User)
     };
     let cancel_reason = format!("Cancel requested because the swarm stopped: {reason}");
-    let mut cancelled = Vec::new();
-    let mut failures = Vec::new();
-    for (session, run) in active {
-        match chat.runs.cancel(&run, &cancel_reason, Some(&stop)).await {
-            Ok(()) => cancelled.push((session, run.id)),
-            Err(error) => failures.push(format!("{}: {error:#}", run.id)),
-        }
-    }
-
-    let store = Store::open()?;
-    for (session, run_id) in &cancelled {
-        runs::Runs::dismiss_run_notices(&store, run_id, session, now_ms())?;
-    }
+    let failures = chat
+        .runs
+        .cancel_all(active, &cancel_reason, Some(&stop))
+        .await?;
     if !failures.is_empty() {
         bail!("could not cancel {}", failures.join("; "));
     }
@@ -3567,7 +3562,7 @@ fn sync_swarm_run_cards(
 ) -> Result<()> {
     let member_by_session: HashMap<&str, &StoredSwarmMember> =
         members.iter().map(|m| (m.session_id.as_str(), m)).collect();
-    let runs = runs::Runs::list_runs_by_project(store, &swarm.project_id)?;
+    let runs = runs::Runs::find(store, runs::Find::Project(&swarm.project_id))?;
     let experiments: HashMap<String, String> = store
         .list_experiments_by_project(&swarm.project_id)?
         .into_iter()

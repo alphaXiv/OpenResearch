@@ -2684,33 +2684,21 @@ impl Chats {
             let guard = launching.reservation();
             let submission = {
                 let tx = store.begin_immediate()?;
-                let mut flags = if flag_wake {
-                    runs::Runs::admit_flag_wakes(
-                        &store,
-                        session_id,
-                        &turn.client_turn_id,
-                        now_ms(),
-                    )?
-                } else {
-                    Vec::new()
-                };
-                if flag_wake && flags.is_empty() {
+                let flags = runs::flags::admit(
+                    &store,
+                    session_id,
+                    &turn.client_turn_id,
+                    flag_wake,
+                    !continuation && turn.flag_input.is_none(),
+                    created_at,
+                    now_ms(),
+                )?;
+                if flags.is_none() {
                     tx.commit()?;
                     None
                 } else {
-                    if !continuation && turn.flag_input.is_none() {
-                        if let Some(current) = store.get_chat_session(session_id)? {
-                            flags.extend(runs::flags::carry_cut_flags(
-                                &store,
-                                &current,
-                                &turn.client_turn_id,
-                                created_at,
-                            )?);
-                        }
-                    }
-                    if !flags.is_empty() {
-                        turn.flag_input =
-                            Some(runs::flags::batch_text(flags.iter().map(String::as_str)));
+                    if let Some(Some(text)) = flags {
+                        turn.flag_input = Some(text);
                     }
                     let start = guard
                         .prepare(
@@ -2731,7 +2719,7 @@ impl Chats {
                     let admitted = turns::Turns::append_turn(&store, stored_user.as_ref(), &turn)?;
                     if matches!(admitted, ChatTurnAdmission::Inserted) {
                         if let Some(previous) = previous_flag_turn {
-                            runs::Runs::reattach_flag_wakes(
+                            runs::flags::reattach_flag_wakes(
                                 &store,
                                 session_id,
                                 &previous,

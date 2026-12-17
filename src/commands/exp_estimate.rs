@@ -21,8 +21,7 @@ pub async fn run(args: crate::ExpRunArgs) -> Result<()> {
 pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
     let store = &Store::open()?;
     let experiment = runs::resolve::resolve_experiment(store, &args.exp_id)?;
-    let settings = ::runs::Runs::experiment_monitor_settings(store, &experiment.id)?;
-    let plan = view::stored_plan(&experiment.id, settings.as_ref())?;
+    let plan = view::saved(store, &experiment.id)?.plan()?;
     let project = ::runs::resolve::resolve_project(store, &experiment.project_id)?;
     let command =
         runs::experiments::effective_run_command(&experiment, project.run_command.as_deref())
@@ -45,12 +44,14 @@ pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
     compute::validate_run_args(&args.run_spec())?;
     let mut parent = None;
     if let Some(id) = &experiment.parent_experiment_id {
-        let experiment = ::runs::Runs::get_local_experiment(store, id)?.ok_or_else(|| {
-            runs::resolve::not_found(format!(
-                "Parent experiment {id} was not found. `orx project view` lists their ids."
-            ))
-        })?;
-        for run in ::runs::Runs::list_runs_by_experiment(store, id)? {
+        let experiment = runs::experiments::with_parent(store, &experiment.id)?
+            .and_then(|(_, parent)| parent)
+            .ok_or_else(|| {
+                runs::resolve::not_found(format!(
+                    "Parent experiment {id} was not found. `orx project view` lists their ids."
+                ))
+            })?;
+        for run in ::runs::Runs::find(store, ::runs::Find::Experiment(id))? {
             if run.status != "done" {
                 continue;
             }
@@ -78,8 +79,8 @@ pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
     writeln!(out, "Command: {command}")?;
     match &parent {
         Some((experiment, run, _)) => {
-            let launch = match ::runs::Runs::engine_run_state(store, &run.id) {
-                Ok(state) => state.and_then(|state| state.launch),
+            let launch = match ::runs::Runs::launch_spec(store, &run.id) {
+                Ok(launch) => launch,
                 Err(error) => {
                     writeln!(
                         out,

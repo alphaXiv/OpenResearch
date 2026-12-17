@@ -185,6 +185,150 @@ impl Runs {
     pub(crate) fn cancel_error(&self, run_id: &str) -> Option<String> {
         self.engine.cancel_error(run_id)
     }
+
+    pub fn find(store: &Store, find: Find) -> Result<Vec<StoredRun>> {
+        let db = RunsDb(store);
+        match find {
+            Find::Id(id) => Ok(db.get_run(id)?.into_iter().collect()),
+            Find::Project(id) => db.list_runs_by_project(id),
+            Find::Experiment(id) => db.list_runs_by_experiment(id),
+            Find::Latest(limit) => db.list_runs(limit),
+            Find::StartedInChats => Ok(db
+                .chat_active_runs()?
+                .into_iter()
+                .filter(|(chat, run)| run.chat_session_id.as_ref() == Some(chat))
+                .map(|(_, run)| run)
+                .collect()),
+            Find::Metered { chat, since } => {
+                let mut active = Vec::new();
+                for run in db.billed_runs::<compute::backend::Quote>(
+                    &compute::handle::BILLED,
+                    since,
+                    Some(chat),
+                )? {
+                    if run.finished || run.created_at < since {
+                        continue;
+                    }
+                    if let Some(run) = db.get_run(&run.id)? {
+                        active.push(run);
+                    }
+                }
+                Ok(active)
+            }
+        }
+    }
+
+    pub fn followers<'a>(
+        store: &Store,
+        runs: impl IntoIterator<Item = &'a String>,
+    ) -> Result<Vec<String>> {
+        let mut chats = Vec::new();
+        for run in runs {
+            chats.extend(RunsDb(store).run_followers(run)?);
+        }
+        Ok(chats)
+    }
+
+    pub fn launch_spec(store: &Store, run_id: &str) -> Result<Option<LaunchSpec>> {
+        Ok(RunsDb(store)
+            .engine_run_state(run_id)?
+            .and_then(|state| state.launch))
+    }
+
+    pub fn live_runs(
+        store: &Store,
+        backend: &str,
+    ) -> Result<Vec<compute::commands::gpus::LiveRun>> {
+        let mut runs = Vec::new();
+        for run in RunsDb(store).list_active_runs()? {
+            let launch = Self::launch_spec(store, &run.id)?.filter(|launch| launch.kind == backend);
+            let Some(launch) = launch else {
+                continue;
+            };
+            runs.push(compute::commands::gpus::LiveRun {
+                handle: compute::handle::handle_of(&run),
+                id: run.id,
+                flavor: launch.options["flavor"].as_str().map(str::to_owned),
+            });
+        }
+        Ok(runs)
+    }
+
+    pub fn pending_work(
+        store: &Store,
+        working: &[String],
+        stopped: &HashSet<String>,
+    ) -> Result<crate::PendingWork> {
+        let mut work = RunsDb(store).pending_work(working, system::holds::sessions())?;
+        for agent in &mut work.agents {
+            agent.resumes_after_restart = !stopped.contains(&agent.session_id);
+        }
+        Ok(work)
+    }
+
+    pub fn has_pending_work(store: &Store, working: &[String]) -> Result<bool> {
+        Ok(!RunsDb(store)
+            .pending_work(working, system::holds::sessions())?
+            .is_empty()
+            || RunsDb(store).has_unsent_run_notices()?)
+    }
+
+    pub fn with_run_artifacts<T>(
+        store: &Store,
+        run_id: &str,
+        f: impl FnOnce(StoredRun) -> Result<T>,
+    ) -> Result<Option<T>> {
+        RunsDb(store).with_run_artifacts_shared(|| match RunsDb(store).get_run(run_id)? {
+            Some(run) => f(run).map(Some),
+            None => Ok(None),
+        })
+    }
+
+    pub fn delete_project<T>(
+        store: &Store,
+        leases: &system::lease::Leases,
+        id: &str,
+        purge: impl FnOnce() -> Result<()>,
+        rows: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        RunsDb(store).while_deleting(leases, "project", || {
+            RunsDb(store).cleanup_deleted_run_artifacts(
+                &RunsDb(store).list_runs_by_project(id)?,
+                "project",
+            )?;
+            purge()?;
+            // A deferred read-to-write upgrade can skip SQLite's busy timeout.
+            let tx = store.begin_immediate()?;
+            let deleted = rows()?;
+            RunsDb(store).delete_project_runs(id)?;
+            projects::delete_row(store, id)?;
+            tx.commit()?;
+            Ok(deleted)
+        })
+    }
+
+    pub fn copy_project(
+        store: &Store,
+        experiments: &[LocalExperiment],
+        runs: &[StoredRun],
+    ) -> Result<()> {
+        for experiment in experiments {
+            RunsDb(store).create_local_experiment(experiment)?;
+        }
+        for run in runs {
+            RunsDb(store).insert_run(run)?;
+        }
+        Ok(())
+    }
+}
+
+pub enum Find<'a> {
+    Id(&'a str),
+    Project(&'a str),
+    Experiment(&'a str),
+    Latest(usize),
+    StartedInChats,
+    Metered { chat: &'a str, since: i64 },
 }
 
 type Answer<T> = std::result::Result<T, ApiError>;

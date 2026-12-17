@@ -1127,17 +1127,52 @@ pub(crate) fn markup(tree: &Value) -> String {
     lines.join("\n") + "\n"
 }
 
-pub fn etag(raw: Option<&Value>) -> String {
+#[derive(PartialEq)]
+pub struct Saved {
+    experiment: String,
+    raw: Option<Value>,
+}
+
+pub fn saved(store: &store::Store, experiment: &str) -> system::error::Result<Saved> {
+    Ok(Saved {
+        experiment: experiment.to_owned(),
+        raw: RunsDb(store).experiment_monitor_settings(experiment)?,
+    })
+}
+
+impl Saved {
+    pub fn is_set(&self) -> bool {
+        self.raw.is_some()
+    }
+
+    pub fn etag(&self) -> String {
+        etag(self.raw.as_ref())
+    }
+
+    pub fn markup(&self) -> Option<String> {
+        stored(self.raw.as_ref())
+    }
+
+    pub fn patterns(&self) -> system::error::Result<orx_signals::Config> {
+        stored_patterns(&self.experiment, self.raw.as_ref())
+    }
+
+    pub fn plan(&self) -> system::error::Result<Vec<orx_signals::Stage>> {
+        stored_plan(&self.experiment, self.raw.as_ref())
+    }
+}
+
+pub(crate) fn etag(raw: Option<&Value>) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(raw.map(Value::to_string).unwrap_or_default().as_bytes());
     format!("\"{}\"", &format!("{digest:x}")[..16])
 }
 
-pub fn stored(raw: Option<&Value>) -> Option<String> {
+pub(crate) fn stored(raw: Option<&Value>) -> Option<String> {
     raw?["view"].as_str().map(str::to_owned)
 }
 
-pub fn stored_patterns(
+pub(crate) fn stored_patterns(
     experiment: &str,
     raw: Option<&Value>,
 ) -> system::error::Result<orx_signals::Config> {
@@ -1163,7 +1198,7 @@ pub(crate) fn run_patterns(
     }
 }
 
-pub fn stored_plan(
+pub(crate) fn stored_plan(
     experiment: &str,
     raw: Option<&Value>,
 ) -> system::error::Result<Vec<orx_signals::Stage>> {

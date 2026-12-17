@@ -255,7 +255,7 @@ fn stage(
     };
 
     let experiments = store.list_experiments_by_project(&project.id)?;
-    let runs = ::runs::Runs::list_runs_by_project(store, &project.id)?
+    let runs = ::runs::Runs::find(store, ::runs::Find::Project(&project.id))?
         .into_iter()
         .filter(|run| runs::is_terminal_status(&run.status))
         .map(|run| {
@@ -782,42 +782,37 @@ fn import_staged(
         };
         chats::import_session(store, &session, &messages)?;
     }
-    for experiment in &manifest.experiments {
-        ::runs::Runs::create_local_experiment(
-            store,
-            &LocalExperiment {
-                agent_status: "idle".into(),
-                id: experiment_ids[experiment.id.as_str()].clone(),
-                project_id: project.id.clone(),
-                parent_experiment_id: experiment
-                    .parent_id
-                    .as_deref()
-                    .and_then(|parent| experiment_ids.get(parent))
-                    .cloned(),
-                slug: experiment.slug.clone(),
-                branch_name: experiment.branch.clone(),
-                title: experiment.title.clone(),
-                description: experiment.description.clone(),
-                run_command: experiment.run_command.clone(),
-                created_at: experiment.created_at,
-                updated_at: experiment.updated_at,
-                chat_session_id: chat(&experiment.chat_id),
-                archived: experiment.archived,
-            },
-        )?;
-    }
+    let experiments: Vec<_> = manifest
+        .experiments
+        .iter()
+        .map(|experiment| LocalExperiment {
+            agent_status: "idle".into(),
+            id: experiment_ids[experiment.id.as_str()].clone(),
+            project_id: project.id.clone(),
+            parent_experiment_id: experiment
+                .parent_id
+                .as_deref()
+                .and_then(|parent| experiment_ids.get(parent))
+                .cloned(),
+            slug: experiment.slug.clone(),
+            branch_name: experiment.branch.clone(),
+            title: experiment.title.clone(),
+            description: experiment.description.clone(),
+            run_command: experiment.run_command.clone(),
+            created_at: experiment.created_at,
+            updated_at: experiment.updated_at,
+            chat_session_id: chat(&experiment.chat_id),
+            archived: experiment.archived,
+        })
+        .collect();
     let now = now_ms();
-    for run in manifest
+    let imported: Vec<_> = manifest
         .runs
         .iter()
         .filter(|run| runs::is_terminal_status(&run.status))
-    {
-        let Some(experiment_id) = experiment_ids.get(run.experiment_id.as_str()) else {
-            continue;
-        };
-        ::runs::Runs::insert_run(
-            store,
-            &StoredRun {
+        .filter_map(|run| {
+            let experiment_id = experiment_ids.get(run.experiment_id.as_str())?;
+            Some(StoredRun {
                 id: run_ids[run.id.as_str()].clone(),
                 experiment_id: experiment_id.clone(),
                 project_id: project.id.clone(),
@@ -833,9 +828,10 @@ fn import_staged(
                 cancel_requested: false,
                 cancel_reason: None,
                 chat_session_id: chat(&run.chat_id),
-            },
-        )?;
-    }
+            })
+        })
+        .collect();
+    ::runs::Runs::copy_project(store, &experiments, &imported)?;
     tx.commit()?;
 
     let artifacts_existed = artifacts.exists();

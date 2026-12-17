@@ -288,26 +288,6 @@ impl RunsDb<'_> {
         Ok(rows.into_iter().map(|row| row.id).collect())
     }
 
-    pub fn reattach_flag_wakes(self, chat: &str, previous: &str, recovery: &str) -> Result<()> {
-        diesel::update(
-            run_notices::table
-                .filter(run_notices::kind.eq(WATCH_FLAG))
-                .filter(run_notices::chat_session_id.eq(chat))
-                .filter(run_notices::client_turn_id.eq(previous)),
-        )
-        .set((
-            run_notices::client_turn_id.eq(recovery),
-            run_notices::delivered_at.eq(None::<i64>),
-            run_notices::retired_at.eq(None::<i64>),
-            run_notices::delivery_failures.eq(0),
-            run_notices::first_failure_at.eq(None::<i64>),
-            run_notices::next_delivery_at.eq(None::<i64>),
-            run_notices::delivery_error.eq(None::<String>),
-        ))
-        .execute(&mut *self.conn())?;
-        Ok(())
-    }
-
     pub fn retire_unconfirmed_flag_wakes(
         self,
         chat: Option<&str>,
@@ -570,4 +550,29 @@ impl RunsDb<'_> {
         tx.commit()?;
         Ok(Chosen::Recorded)
     }
+}
+
+pub fn reattach_flag_wakes(
+    store: &store::Store,
+    chat: &str,
+    previous: &str,
+    recovery: &str,
+) -> Result<()> {
+    diesel::update(
+        run_notices::table
+            .filter(run_notices::kind.eq(WATCH_FLAG))
+            .filter(run_notices::chat_session_id.eq(chat))
+            .filter(run_notices::client_turn_id.eq(previous)),
+    )
+    .set((
+        run_notices::client_turn_id.eq(recovery),
+        run_notices::delivered_at.eq(None::<i64>),
+        run_notices::retired_at.eq(None::<i64>),
+        run_notices::delivery_failures.eq(0),
+        run_notices::first_failure_at.eq(None::<i64>),
+        run_notices::next_delivery_at.eq(None::<i64>),
+        run_notices::delivery_error.eq(None::<String>),
+    ))
+    .execute(&mut *store.conn())?;
+    Ok(())
 }

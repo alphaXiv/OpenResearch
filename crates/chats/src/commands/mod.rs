@@ -422,29 +422,6 @@ pub fn sidebar_totals(store: &Store) -> Result<SidebarTotals> {
     })
 }
 
-#[derive(Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatActiveRun {
-    session_id: String,
-    run: ApiRun,
-    #[schemars(schema_with = "system::schema::nullable::<String>")]
-    experiment_name: Option<String>,
-}
-
-pub fn chat_active_runs_json(store: &Store, runs: &runs::Runs) -> Result<Vec<ChatActiveRun>> {
-    let mut rows = Vec::new();
-    for (session_id, run) in runs::Runs::chat_active_runs(store)? {
-        let experiment_name = runs::Runs::get_local_experiment(store, &run.experiment_id)?
-            .map(|experiment| experiment.display_name().to_string());
-        rows.push(ChatActiveRun {
-            session_id,
-            run: runs.api_run(store, &run)?,
-            experiment_name,
-        });
-    }
-    Ok(rows)
-}
-
 pub struct ChatActiveRuns;
 
 impl Command for ChatActiveRuns {
@@ -453,85 +430,24 @@ impl Command for ChatActiveRuns {
     const PATH: &'static str = "/api/chat/active-runs";
     type Path = ();
     type Input = ();
-    type Output = Vec<ChatActiveRun>;
+    type Output = Vec<runs::ChatActiveRun>;
     type Error = ApiError;
     type Cx = Cx;
 
-    async fn handle(cx: Cx, (): (), (): ()) -> std::result::Result<Vec<ChatActiveRun>, ApiError> {
-        Ok(chat_active_runs_json(&Store::open()?, &cx.chat.runs)?)
+    async fn handle(
+        cx: Cx,
+        (): (),
+        (): (),
+    ) -> std::result::Result<Vec<runs::ChatActiveRun>, ApiError> {
+        Ok(cx.chat.runs.chat_active_runs(&Store::open()?)?)
     }
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatShownRun {
-    session_id: String,
-    run: ApiRun,
-    #[schemars(schema_with = "system::schema::nullable::<String>")]
-    experiment_name: Option<String>,
-    experiment_slug: String,
-    run_no: i64,
-    run_count: i64,
-    #[schemars(schema_with = "system::schema::nullable::<runs::watch::ChatWatchSummary>")]
-    watch: Option<runs::watch::ChatWatchSummary>,
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatShownRunList {
-    runs: Vec<ChatShownRun>,
-    failed_sessions: std::collections::BTreeSet<String>,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
 #[serde(untagged)]
 pub enum ShownRuns {
-    Runs(Vec<ChatShownRun>),
-    WithFailures(ChatShownRunList),
-}
-
-pub fn chat_shown_runs_json(store: &Store, api: &runs::Runs) -> Result<ChatShownRunList> {
-    let mut failed_sessions = std::collections::BTreeSet::new();
-    let mut watched = std::collections::HashMap::new();
-    let mut runs = Vec::new();
-    for item in runs::Runs::chat_shown_runs(store)? {
-        let run = match api.api_run(store, &item.run) {
-            Ok(run) => run,
-            Err(error) => {
-                eprintln!(
-                    "orx up: could not show run {} above the composer: {error:#}",
-                    item.run.id
-                );
-                failed_sessions.insert(item.session_id);
-                continue;
-            }
-        };
-        runs.push(ChatShownRun {
-            session_id: item.session_id,
-            run,
-            experiment_name: item.experiment_name,
-            experiment_slug: item.experiment_slug,
-            run_no: item.run_no,
-            run_count: item.run_count,
-            watch: None,
-        });
-    }
-    for row in &mut runs {
-        let watch = watched.entry(row.session_id.clone()).or_insert_with(|| {
-            runs::watch::chat_summary(store, &row.session_id).unwrap_or_else(|error| {
-                eprintln!(
-                    "orx up: could not read chat {}'s watcher summary: {error:#}",
-                    row.session_id
-                );
-                None
-            })
-        });
-        row.watch = watch.clone();
-    }
-    Ok(ChatShownRunList {
-        runs,
-        failed_sessions,
-    })
+    Runs(Vec<runs::ChatShownRun>),
+    WithFailures(runs::ChatShownRunList),
 }
 
 #[derive(Default, Deserialize, schemars::JsonSchema)]
@@ -560,7 +476,7 @@ impl Command for ChatShownRuns {
     ) -> std::result::Result<ShownRuns, ApiError> {
         let api = cx.chat.runs.clone();
         blocking_api(move || {
-            let projection = chat_shown_runs_json(&Store::open()?, &api)?;
+            let projection = api.shown_runs(&Store::open()?)?;
             Ok(if query.include_failures {
                 ShownRuns::WithFailures(projection)
             } else {
@@ -603,18 +519,8 @@ impl Command for DismissShownRun {
         (): (),
     ) -> std::result::Result<Dismissed, ApiError> {
         blocking_api(move || {
-            let store = Store::open()?;
-            if store.get_chat_session(&session_id)?.is_none() {
-                return Err(not_found("chat"));
-            }
-            runs::resolve::resolve_run(&store, &run_id)?;
-            match runs::Runs::dismiss_chat_run(&store, &session_id, &run_id)? {
-                runs::RunDismissal::Dismissed => Ok(Dismissed { dismissed: true }),
-                runs::RunDismissal::NotAssociated => Err(not_found("run in this chat")),
-                runs::RunDismissal::Refused(reason) => {
-                    Err(ApiError(StatusCode::CONFLICT, reason.into()))
-                }
-            }
+            runs::Runs::dismiss_shown(&Store::open()?, &session_id, &run_id)?;
+            Ok(Dismissed { dismissed: true })
         })
         .await
     }
@@ -1161,31 +1067,6 @@ impl Command for SetChatReportModel {
     }
 }
 
-#[derive(Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct SessionExperimentRow {
-    experiment: store::LocalExperiment,
-    project_name: String,
-    #[schemars(schema_with = "system::schema::nullable::<SessionCurrentRun>")]
-    current_run: Option<SessionCurrentRun>,
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct SessionCurrentRun {
-    #[serde(flatten)]
-    run: ApiRun,
-    cancel_requested: bool,
-    #[serde(skip_serializing_if = "Option::is_some")]
-    #[schemars(skip)]
-    ended_at: Option<i64>,
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-pub struct SessionExperiments {
-    experiments: Vec<SessionExperimentRow>,
-}
-
 pub struct ChatSessionExperiments;
 
 impl Command for ChatSessionExperiments {
@@ -1194,7 +1075,7 @@ impl Command for ChatSessionExperiments {
     const PATH: &'static str = "/api/chat/sessions/{id}/experiments";
     type Path = SessionPath;
     type Input = ();
-    type Output = SessionExperiments;
+    type Output = runs::SessionExperiments;
     type Error = ApiError;
     type Cx = Cx;
 
@@ -1202,34 +1083,8 @@ impl Command for ChatSessionExperiments {
         cx: Cx,
         SessionPath { id }: SessionPath,
         (): (),
-    ) -> std::result::Result<SessionExperiments, ApiError> {
-        let store = Store::open()?;
-        store
-            .get_chat_session(&id)?
-            .ok_or_else(|| not_found("chat session"))?;
-        let experiments = runs::Runs::list_experiments_by_chat_session(&store, &id)?
-            .into_iter()
-            .map(|row| {
-                let current_run = row
-                    .current_run
-                    .map(|run| {
-                        Ok::<_, system::error::Error>(SessionCurrentRun {
-                            run: cx.chat.runs.api_run(&store, &run)?,
-                            cancel_requested: run.cancel_requested,
-                            ended_at: run.ended_at,
-                        })
-                    })
-                    .transpose()?;
-
-                Ok(SessionExperimentRow {
-                    experiment: row.experiment,
-                    project_name: row.project_name,
-                    current_run,
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
-
-        Ok(SessionExperiments { experiments })
+    ) -> std::result::Result<runs::SessionExperiments, ApiError> {
+        cx.chat.runs.session_experiments(&Store::open()?, &id)
     }
 }
 
@@ -2811,22 +2666,25 @@ impl Command for StopAndArchiveChat {
             }
 
             let reason = format!("Cancel requested by marking chat {id} done in the dashboard.");
-            for (session, run) in runs::Runs::chat_active_runs(&store)? {
-                if cancel_sessions.contains(&session)
-                    && run.chat_session_id.as_deref() == Some(session.as_str())
-                {
-                    chat.runs
-                        .cancel(
-                            &run,
-                            &reason,
-                            Some(&runs::StopContext::by(runs::StopBy::User)),
-                        )
-                        .await
-                        .map_err(|error| {
-                            anyhow!("Could not stop experiment run {}: {error}", run.id)
-                        })?;
-                    runs::Runs::dismiss_run_notices(&store, &run.id, &session, now_ms())?;
-                }
+            let owned = runs::Runs::find(&store, runs::Find::StartedInChats)?
+                .into_iter()
+                .filter(|run| {
+                    run.chat_session_id
+                        .as_ref()
+                        .is_some_and(|chat| cancel_sessions.contains(chat))
+                })
+                .map(|run| (run.chat_session_id.clone(), run))
+                .collect();
+            let failures = chat
+                .runs
+                .cancel_all(
+                    owned,
+                    &reason,
+                    Some(&runs::StopContext::by(runs::StopBy::User)),
+                )
+                .await?;
+            if let Some(failure) = failures.first() {
+                return Err(anyhow!("Could not stop experiment run {failure}").into());
             }
             ChatsDb(&store).set_chat_session_archived(&id, true)?;
             guard.release().await;

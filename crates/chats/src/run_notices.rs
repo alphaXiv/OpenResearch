@@ -37,14 +37,17 @@ pub async fn send_run_notice_batch(
     if let Some(turn) = existing.as_ref().filter(|turn| {
         turn.state == "failed" && matches!(turn.delivery_state.as_str(), "not_sent" | "rejected")
     }) {
-        runs::Runs::record_run_notice_failure(
+        runs::Runs::settle_notices(
             &store,
             session_id,
             &notices[0].client_turn_id,
-            turn.error_message
-                .as_deref()
-                .unwrap_or("Notice was not accepted"),
-            false,
+            runs::NoticeOutcome::Failed {
+                reason: turn
+                    .error_message
+                    .as_deref()
+                    .unwrap_or("Notice was not accepted"),
+                permanent: false,
+            },
             now_ms(),
         )?;
         guard.release().await;
@@ -210,10 +213,11 @@ pub async fn deliver_run_notice_batch(
                 turns::Turns::turn_by_client_id(&store, session_id, &notices[0].client_turn_id)?
             {
                 if !flagged && turn.delivery_state == "accepted" {
-                    runs::Runs::mark_run_notice_batch_delivered(
+                    runs::Runs::settle_notices(
                         &store,
                         session_id,
                         &notices[0].client_turn_id,
+                        runs::NoticeOutcome::Delivered,
                         now_ms(),
                     )?;
                 } else if (flagged && turn.delivery_state == "accepted")
@@ -229,12 +233,14 @@ pub async fn deliver_run_notice_batch(
                             .as_deref()
                             .unwrap_or("Notice delivery could not be confirmed")
                     };
-                    runs::Runs::record_run_notice_failure(
+                    runs::Runs::settle_notices(
                         &store,
                         session_id,
                         &notices[0].client_turn_id,
-                        reason,
-                        true,
+                        runs::NoticeOutcome::Failed {
+                            reason,
+                            permanent: true,
+                        },
                         now_ms(),
                     )?;
                 } else {
@@ -251,12 +257,14 @@ pub async fn deliver_run_notice_batch(
         Err(err) => {
             let permanent = is_client_turn_conflict(&err)
                 || err.downcast_ref::<PermanentRunNoticeError>().is_some();
-            if let Some(failures) = runs::Runs::record_run_notice_failure(
+            if let Some(failures) = runs::Runs::settle_notices(
                 &store,
                 session_id,
                 &notices[0].client_turn_id,
-                &err.to_string(),
-                permanent,
+                runs::NoticeOutcome::Failed {
+                    reason: &err.to_string(),
+                    permanent,
+                },
                 now_ms(),
             )? {
                 if failures == 1 {
@@ -302,12 +310,11 @@ pub async fn process_run_notices(
             guard.release().await;
             return Ok(held);
         }
-        let notices = runs::Runs::run_notice_batch(&store, &session_id)?;
-        if notices.is_empty() {
+        let Some(notices) = runs::Runs::notice_batch(&store, &session_id)? else {
             held.push(session_id);
             guard.release().await;
             continue;
-        }
+        };
         let flagged = notices[0].is_flag_wake();
         if turns::Turns::turn_by_client_id(&store, &session_id, &notices[0].client_turn_id)?
             .is_none()
@@ -324,10 +331,10 @@ pub async fn process_run_notices(
                             return;
                         }
                         let notices = match Store::open()
-                            .and_then(|store| runs::Runs::run_notice_batch(&store, &session))
+                            .and_then(|store| runs::Runs::notice_batch(&store, &session))
                         {
-                            Ok(notices) if !notices.is_empty() => notices,
-                            Ok(_) => {
+                            Ok(Some(notices)) => notices,
+                            Ok(None) => {
                                 guard.release().await;
                                 return;
                             }
