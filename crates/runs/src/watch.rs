@@ -39,7 +39,7 @@ const FAMILIES: usize = 256;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Watching {
     Selected {
-        harness: String,
+        harness: agents::Harness,
         profile: Option<String>,
         model: Option<String>,
         label: String,
@@ -92,13 +92,13 @@ const CATALOG_RETRY: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct WatchRoute {
-    pub harness: String,
+    pub harness: agents::Harness,
     pub profile: Option<String>,
     pub model: String,
     pub label: String,
 }
 
-pub fn route_id(harness: &str, profile: Option<&str>, model: &str) -> String {
+pub fn route_id(harness: &agents::Harness, profile: Option<&str>, model: &str) -> String {
     json!([harness, profile, model]).to_string()
 }
 
@@ -124,9 +124,10 @@ pub fn watch_routes(catalog: &Value, ui: &StoredUiState) -> Result<Option<Vec<Wa
     model_routes::filter_agents(&mut catalog, &ui.hidden_agents, None).map_err(|e| anyhow!(e))?;
     let mut routes = Vec::new();
     for entry in catalog["harnesses"].as_array().into_iter().flatten() {
-        let Some(harness) = entry["id"].as_str() else {
+        let Some(harness) = entry["id"].as_str().and_then(|id| id.parse().ok()) else {
             continue;
         };
+        let harness = &harness;
         if !agents::agent(harness).is_some_and(|agent| agent.spec().caps.one_shot_without_tools) {
             continue;
         }
@@ -157,7 +158,7 @@ pub fn watch_routes(catalog: &Value, ui: &StoredUiState) -> Result<Option<Vec<Wa
                 continue;
             }
             routes.push(WatchRoute {
-                harness: harness.into(),
+                harness: harness.clone(),
                 profile: profile.clone(),
                 model: id.into(),
                 label: name.label,
@@ -218,10 +219,10 @@ fn own_route(
     }))
 }
 
-fn own_cheap(harness: &str, profile: Option<String>) -> Watching {
+fn own_cheap(harness: &agents::Harness, profile: Option<String>) -> Watching {
     match agents::models::routes::own_watcher(harness) {
         Some(OwnWatcher::Fixed { label }) => Watching::Selected {
-            harness: harness.into(),
+            harness: harness.clone(),
             profile,
             model: None,
             label: label.into(),
@@ -241,7 +242,7 @@ fn own_cheap(harness: &str, profile: Option<String>) -> Watching {
                     Watching::Unavailable(format!("{agent} offers no {family} to watch with"))
                 }
                 Some(Ok(Some((model, label)))) => Watching::Selected {
-                    harness: harness.into(),
+                    harness: harness.clone(),
                     profile,
                     model: Some(model),
                     label,
@@ -3397,7 +3398,7 @@ pub struct ChatWatchSummary {
 }
 
 pub fn signed_out(
-    harness: &str,
+    harness: &agents::Harness,
     profile: Option<&str>,
     revision: &str,
     agent: &str,

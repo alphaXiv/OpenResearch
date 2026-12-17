@@ -9,8 +9,7 @@ use system::error::Result;
 #[serde(rename_all = "camelCase")]
 pub struct StoredAgentSelection {
     pub profile: Option<String>,
-    #[schemars(with = "system::settings::HarnessId")]
-    pub harness: String,
+    pub harness: agents_contract::Harness,
     #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub model: Option<String>,
     pub service_tier: Option<String>,

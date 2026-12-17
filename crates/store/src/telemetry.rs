@@ -9,7 +9,7 @@ use system::error::{anyhow, Result};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InvocationIdentity {
-    pub harness: String,
+    pub harness: agents_contract::Harness,
     pub model: String,
     pub provider: Option<String>,
 }
@@ -38,9 +38,7 @@ pub fn valid_model_label(label: &str) -> bool {
 
 impl InvocationIdentity {
     pub fn validate(&self) -> Result<()> {
-        if !["claude-code", "codex", "opencode", "cursor", "antigravity"]
-            .contains(&self.harness.as_str())
-        {
+        if self.harness.is_acp() {
             return Err(anyhow!("Invalid invoking harness"));
         }
         for label in std::iter::once(self.model.as_str()).chain(self.provider.as_deref()) {
@@ -55,7 +53,7 @@ impl InvocationIdentity {
 impl Store {
     pub fn native_invocation_identity(
         &self,
-        harness: &str,
+        harness: &agents_contract::Harness,
         call_id: &str,
     ) -> Result<Option<InvocationIdentity>> {
         let json: Option<Value> = native_invocation_identities::table

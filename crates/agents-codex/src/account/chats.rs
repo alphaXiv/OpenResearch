@@ -30,7 +30,6 @@ impl NativeChats for Chats {
         profile: Option<&str>,
         native_id: &str,
     ) -> Result<Option<String>> {
-        let harness = "codex";
         let Some(location) = super::super::process::home::codex_session(native_id)? else {
             return Ok(None);
         };
@@ -58,8 +57,12 @@ impl NativeChats for Chats {
         let Some(native) = native else {
             return Ok(None);
         };
-        let models = agents_shared::models::selection::catalog_entry(catalog, harness, profile)
-            .and_then(|entry| entry["models"].as_array());
+        let models = agents_shared::models::selection::catalog_entry(
+            catalog,
+            &agents_contract::Harness::Codex,
+            profile,
+        )
+        .and_then(|entry| entry["models"].as_array());
         let mut matches = models
             .into_iter()
             .flatten()
@@ -130,7 +133,7 @@ fn codex_threads(db: &Path) -> Result<Vec<NativeChat>> {
     ))?;
     let rows = stmt.query_map([], |row| {
         Ok(NativeChat {
-            harness: "codex",
+            harness: agents_contract::Harness::Codex,
             native_id: row.get(0)?,
             title: row.get(1)?,
             cwd: row.get(2)?,

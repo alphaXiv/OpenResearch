@@ -1095,7 +1095,7 @@ impl CodexHost {
         let profile = profile.map(str::to_string);
         let preparing_profile = profile.clone();
         let (codex_home, skills) = tokio::task::spawn_blocking(move || {
-            let skills = skills_fingerprint("codex");
+            let skills = skills_fingerprint(&agents_contract::Harness::Codex);
             match preparing_profile {
                 Some(id) => super::home::prepare_profile(&id),
                 None => super::home::prepare_codex(native_store),

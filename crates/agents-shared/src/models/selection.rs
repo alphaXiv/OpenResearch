@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use crate::models::names::{self, ModelName};
 use agents_contract::AgentCaps;
-use agents_contract::{Family, HarnessInfo, ModelInfo};
+use agents_contract::{Family, Harness, HarnessInfo, ModelInfo};
 use system::error::Result;
 
 #[derive(Debug)]
@@ -92,15 +92,20 @@ pub fn resolve_model(caps: &AgentCaps, info: &mut HarnessInfo, configured: Optio
 
 pub fn catalog_entry<'a>(
     payload: &'a Value,
-    harness: &str,
+    harness: &Harness,
     profile: Option<&str>,
 ) -> Option<&'a Value> {
+    let id = harness.to_string();
     payload["harnesses"].as_array()?.iter().find(|entry| {
-        entry["id"].as_str() == Some(harness) && entry["profile"]["id"].as_str() == profile
+        entry["id"].as_str() == Some(&id) && entry["profile"]["id"].as_str() == profile
     })
 }
 
-pub fn catalog_default(payload: &Value, harness: &str, profile: Option<&str>) -> Option<String> {
+pub fn catalog_default(
+    payload: &Value,
+    harness: &Harness,
+    profile: Option<&str>,
+) -> Option<String> {
     let entry = catalog_entry(payload, harness, profile)?;
     (entry["agentReady"] == true && entry["catalogPending"] != true)
         .then(|| {
@@ -114,13 +119,14 @@ pub fn catalog_default(payload: &Value, harness: &str, profile: Option<&str>) ->
 
 pub fn selected_model(
     payload: &Value,
-    harness: &str,
+    harness: &Harness,
     profile: Option<&str>,
     model: Option<&str>,
 ) -> Result<Option<String>> {
     let entry = catalog_entry(payload, harness, profile)
         .ok_or_else(|| ModelSelectionError("Re-check this agent in Settings → Agents.".into()))?;
-    let name = entry["name"].as_str().unwrap_or(harness);
+    let id = harness.to_string();
+    let name = entry["name"].as_str().unwrap_or(&id);
     if entry["catalogPending"] == true {
         return Err(ModelSelectionError(format!("Wait for {name} to finish checking.")).into());
     }

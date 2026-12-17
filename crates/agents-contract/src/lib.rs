@@ -17,6 +17,7 @@ use crate::transcript::{
 use keep::KeptHandle;
 use system::error::{Error, Result};
 
+mod harness;
 mod info;
 pub mod native_chats;
 mod one_shot;
@@ -27,6 +28,7 @@ pub mod specs;
 pub mod transcript;
 pub mod usage;
 
+pub use harness::{Harness, UnknownHarness};
 pub use info::{
     free, hosted, FoundProvider, HarnessAuthState, HarnessInfo, ModelInfo, ProfileIdentity,
     HOSTED_PROVIDER_PREFIX,
@@ -84,7 +86,7 @@ impl DeliveryState {
 }
 
 pub struct AgentSpec {
-    pub id: Cow<'static, str>,
+    pub id: Harness,
     pub name: Cow<'static, str>,
     pub caps: AgentCaps,
     pub options: fn() -> HarnessOptions,
@@ -188,7 +190,7 @@ pub struct OrxTools {
 
 pub type ReadonlyCommand = fn(tokens: &[&str], stage: &str) -> bool;
 
-pub type SkillsFingerprint = fn(harness: &str) -> Option<u64>;
+pub type SkillsFingerprint = fn(harness: &Harness) -> Option<u64>;
 
 pub struct TurnInput {
     pub session_id: String,
@@ -584,7 +586,7 @@ pub trait NativeState: Send + Sync {
 }
 
 pub trait HostEvents: Send + Sync {
-    fn auth_changed(&self, harness: &str, state: HarnessAuthState);
+    fn auth_changed(&self, harness: &Harness, state: HarnessAuthState);
     fn catalog_changed(&self);
     fn catalog_filling(&self) -> bool;
 }
@@ -726,6 +728,6 @@ pub trait Account: Send + Sync {
     }
 }
 
-pub trait Harness: Driver + Account {}
+pub trait Agent: Driver + Account {}
 
-impl<T: Driver + Account> Harness for T {}
+impl<T: Driver + Account> Agent for T {}

@@ -70,7 +70,7 @@ pub(crate) async fn adopt(agent: &dyn Driver, chat: &Arc<Turns>, adoption: Adopt
 pub(crate) async fn compact(
     agent: &dyn Driver,
     ctx: &CompactCtx,
-    harness_id: &str,
+    harness_id: &agents::Harness,
 ) -> Result<CompactOutcome> {
     let input = CompactInput {
         session_id: ctx.session_id.clone(),
@@ -138,12 +138,17 @@ impl Turns {
     }
 }
 
-pub fn session_harness(id: &str, session_id: &str) -> Option<Box<dyn Driver>> {
-    if !id.starts_with("acp:") {
+pub fn session_harness(id: &agents::Harness, session_id: &str) -> Option<Box<dyn Driver>> {
+    if !id.is_acp() {
         return agents::agent(id);
     }
     let state = Turns::ensure_acp_state(&Store::open().ok()?, session_id).ok()??;
     agents::launched(id, state.launch)
+        .inspect_err(|error| {
+            eprintln!("orx up: chat {session_id} cannot start its ACP agent: {error:#}")
+        })
+        .ok()
+        .flatten()
 }
 
 pub(crate) fn reconcile_interrupted(
@@ -219,7 +224,7 @@ fn sample(
     )
 }
 
-fn late_execution(harness: &str, session_id: &str, scope: &str, turn: &str) -> String {
+fn late_execution(harness: &agents::Harness, session_id: &str, scope: &str, turn: &str) -> String {
     format!("{harness}-late:{session_id}:{scope}:{turn}")
 }
 
@@ -247,7 +252,7 @@ pub fn record_native_invocation(
 
 pub fn record_unowned(
     store: &Store,
-    harness: &str,
+    harness: &agents::Harness,
     session_id: &str,
     event: &UsageEvent,
 ) -> Result<()> {

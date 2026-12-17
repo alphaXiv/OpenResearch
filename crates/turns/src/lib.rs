@@ -262,7 +262,12 @@ pub enum Transcript<'a> {
 #[async_trait::async_trait]
 pub trait TurnObserver: Send + Sync {
     async fn notify(self: Arc<Self>, notice: Notice<'_>);
-    fn usage(self: Arc<Self>, account: (&str, Option<&str>), model: Option<&str>, usage: Usage);
+    fn usage(
+        self: Arc<Self>,
+        account: (&agents::Harness, Option<&str>),
+        model: Option<&str>,
+        usage: Usage,
+    );
     fn reserved(&self, session_id: &str, overrides: &mut TurnOverrides);
     fn turn_accepted(&self, turn_id: &str);
     fn queue_state(&self, session_id: &str, query: QueueQuery) -> bool;
@@ -278,7 +283,7 @@ pub trait TurnObserver: Send + Sync {
     fn session_events(
         self: Arc<Self>,
         session_id: &str,
-        harness: &str,
+        harness: &agents::Harness,
         project: Option<LocalProject>,
     ) -> Arc<dyn SessionHost>;
     fn session_view(&self, store: Option<&Store>, session: &StoredChatSession) -> SessionUpdate;

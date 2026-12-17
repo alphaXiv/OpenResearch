@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 
-use agents_contract::AgentSpec;
+use agents_contract::{AgentSpec, Harness};
 use agents_shared::accounts::installs::{
     installed, key_of, node, preferred, root, version_of, Copies, ManagedCopy, NODE,
 };
@@ -117,7 +117,8 @@ const BUILTINS: &[Builtin] = &[
     },
 ];
 
-pub fn telemetry_id(id: &str) -> Option<&'static str> {
+pub fn telemetry_id(harness: &Harness) -> Option<&'static str> {
+    let id = harness.to_string();
     BUILTINS
         .iter()
         .find(|builtin| id == builtin.id || id == builtin.telemetry)
@@ -385,12 +386,24 @@ pub fn apply_key(command: &mut tokio::process::Command, definition: &Definition)
     Ok(())
 }
 
-pub(crate) fn agent_spec(launch: &Definition) -> AgentSpec {
-    AgentSpec {
-        id: Cow::Owned(launch.id.clone()),
+pub fn harness(definition: &Definition) -> Result<Harness> {
+    match definition.id.parse() {
+        Ok(harness @ Harness::Acp(_)) => Ok(harness),
+        _ => Err(anyhow!(
+            "The ACP agent {} has the ID `{}`, which does not start with acp:. Remove it in \
+             Settings → Agents and add it again.",
+            definition.name,
+            definition.id
+        )),
+    }
+}
+
+pub(crate) fn agent_spec(launch: &Definition) -> Result<AgentSpec> {
+    Ok(AgentSpec {
+        id: harness(launch)?,
         name: Cow::Owned(launch.name.clone()),
         ..agents_contract::specs::ACP
-    }
+    })
 }
 
 pub fn command(bin: &Path, copies: Copies) -> tokio::process::Command {

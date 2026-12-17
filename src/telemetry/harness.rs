@@ -5,17 +5,17 @@ use system::settings::Settings;
 pub(crate) use agents::setup::InstallStep;
 use agents::setup::{MANAGED_INSTALL, MANAGED_LOOKUP};
 
-pub(crate) use agents::BUILTIN_HARNESSES as IDS;
+use agents::Harness;
 
-fn state(id: &str, h: &Value) -> Value {
+fn state(harness: &Harness, id: &str, h: &Value) -> Value {
     let installed = h["installed"].as_bool();
     let broken = h["installBroken"] == true;
     let checked = installed == Some(true) && !broken;
     let auth = h["authState"].as_str();
     // ACP detection never sets `authenticated`; a ready agent's failed check still reads `ready`.
-    let acp = id.starts_with("acp:");
+    let acp = harness.is_acp();
     let signed_in = h["authenticated"] == true
-        || (id == "claude-code" && auth == Some("unsupported"))
+        || (*harness == Harness::ClaudeCode && auth == Some("unsupported"))
         || (acp && auth == Some("ready"));
     let auth_state = if !checked {
         "not_checked"
@@ -33,7 +33,7 @@ fn state(id: &str, h: &Value) -> Value {
         "installation": if broken { "broken" } else { match installed { Some(true) => "installed", Some(false) => "not_installed", None => "unknown" } },
         "auth": auth_state,
         "authEvidence": if !checked || auth_state == "unverifiable" { "none" }
-            else if matches!(id, "claude-code" | "cursor" | "antigravity") && h["authMethod"] != "apiKey" { "cli_status" } else { "configuration" },
+            else if matches!(harness, Harness::ClaudeCode | Harness::Cursor | Harness::Antigravity) && h["authMethod"] != "apiKey" { "cli_status" } else { "configuration" },
         "compatibility": if auth == Some("unsupported") { "update_required" } else if checked && h["version"].is_string() { "no_known_requirement" } else { "unknown" },
         "usability": if h["agentReady"] == true { "usable" } else if auth_state == "unverifiable" || installed.is_none() { "unknown" } else { "unavailable" },
         "localConfigured": h["authMethod"] == "local",
@@ -72,12 +72,13 @@ fn ensure_initial(settings: &mut Settings, install: &str, harnesses: &Value) {
     if settings.harness_snapshot.is_none() {
         settings.harness_snapshot = Some(initial_state_snapshot(
             install,
-            IDS.iter().map(|id| {
+            Harness::BUILTIN.iter().map(|harness| {
+                let id = harness.to_string();
                 let info = items
                     .iter()
-                    .find(|h| h["id"] == *id)
+                    .find(|h| h["id"] == id.as_str())
                     .unwrap_or(&Value::Null);
-                state(id, info)
+                state(harness, &id, info)
             }),
         ));
     }
@@ -85,15 +86,15 @@ fn ensure_initial(settings: &mut Settings, install: &str, harnesses: &Value) {
         let mut acp = std::collections::BTreeMap::new();
         let readiness = |info: &Value| (info["agentReady"] == true, info["installed"] == true);
         for info in items {
-            let Some(id) = info["id"]
+            let Some(harness) = info["id"]
                 .as_str()
-                .filter(|id| id.starts_with("acp:"))
-                .and_then(agents::known_telemetry_harness)
-                .map(account::telemetry::Harness::id)
+                .and_then(|id| id.parse::<Harness>().ok())
+                .filter(Harness::is_acp)
             else {
                 continue;
             };
-            let previous = acp.entry(id).or_insert(info);
+            let id = agents::telemetry_harness(&harness).id().to_string();
+            let (_, previous) = acp.entry(id).or_insert((harness, info));
             if readiness(info) > readiness(previous) {
                 *previous = info;
             }
@@ -101,7 +102,8 @@ fn ensure_initial(settings: &mut Settings, install: &str, harnesses: &Value) {
         if !acp.is_empty() {
             settings.acp_harness_snapshot = Some(initial_state_snapshot(
                 install,
-                acp.into_iter().map(|(id, info)| state(id, info)),
+                acp.iter()
+                    .map(|(id, (harness, info))| state(harness, id, info)),
             ));
         }
     }
@@ -140,18 +142,18 @@ fn step_label(step: InstallStep) -> &'static str {
 pub(crate) struct SetupAttempt {
     id: uuid::Uuid,
     install_step: std::sync::Mutex<Option<InstallStep>>,
-    harness: String,
+    harness: Harness,
     action: &'static str,
     trigger: &'static str,
     started: std::time::Instant,
 }
 
 impl SetupAttempt {
-    pub(crate) fn new(harness: &str, action: &'static str, trigger: &'static str) -> Self {
+    pub(crate) fn new(harness: &Harness, action: &'static str, trigger: &'static str) -> Self {
         let attempt = Self {
             id: uuid::Uuid::new_v4(),
             install_step: Default::default(),
-            harness: harness.into(),
+            harness: harness.clone(),
             action,
             trigger,
             started: std::time::Instant::now(),
@@ -413,7 +415,11 @@ pub(super) async fn assert_production_contract() {
             DeliveryOutcome::Acknowledged
         );
     }
-    for harness in IDS.into_iter().chain(["acp:custom"]) {
+    for harness in Harness::BUILTIN
+        .iter()
+        .map(ToString::to_string)
+        .chain(["acp:custom".to_string()])
+    {
         let payload = build_payload(
             "harness_setup",
             "cli-release-contract-test",

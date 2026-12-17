@@ -20,7 +20,7 @@ pub use uploaded::{
 pub struct Context<'a> {
     pub has_request: bool,
     pub github_enabled: bool,
-    pub harness: Option<&'a str>,
+    pub harness: Option<&'a agents::Harness>,
     pub worktree: Option<&'a Path>,
     pub project_repo: Option<&'a Path>,
 }

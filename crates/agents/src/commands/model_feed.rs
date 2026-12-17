@@ -88,7 +88,13 @@ fn release_days<S: Serializer>(
 ) -> std::result::Result<S::Ok, S::Error> {
     let mut days = BTreeMap::<String, &Day>::new();
     for release in releases {
-        let key = crate::models::routes::parse("opencode", &release.model, None, None).key;
+        let key = crate::models::routes::parse(
+            &agents_contract::Harness::OpenCode,
+            &release.model,
+            None,
+            None,
+        )
+        .key;
         let day = days.entry(key).or_insert(&release.date);
         *day = (*day).min(&release.date);
     }
@@ -130,7 +136,10 @@ struct NudgeColors {
 fn annotate(payload: &mut Value, feed: &ModelFeed) {
     let harnesses = payload["harnesses"].as_array_mut().into_iter().flatten();
     for harness in harnesses {
-        let claude = harness["id"] == "claude-code";
+        let claude = matches!(
+            harness["id"].as_str().map(str::parse),
+            Some(Ok(agents_contract::Harness::ClaudeCode))
+        );
         let Some(models) = harness["models"].as_array_mut() else {
             continue;
         };
@@ -155,10 +164,10 @@ fn unlisted_release(models: &[Value], release: &str) -> Option<(usize, Value)> {
     use crate::models::routes::{canonical, parse};
 
     let id = release.strip_prefix("anthropic/")?;
-    let released = parse("claude-code", id, None, Some(id));
+    let released = parse(&agents_contract::Harness::ClaudeCode, id, None, Some(id));
     let listed = |model: &Value| {
         parse(
-            "claude-code",
+            &agents_contract::Harness::ClaudeCode,
             model["id"].as_str().unwrap_or_default(),
             model["displayName"].as_str(),
             model["resolvedModel"].as_str(),

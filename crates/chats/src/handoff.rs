@@ -179,8 +179,9 @@ pub fn snapshot<'a>(
                 "Agent switched: {} → {}.",
                 change["fromHarness"]
                     .as_str()
-                    .or(message.native_harness.as_deref())
-                    .unwrap_or("unknown"),
+                    .map(str::to_string)
+                    .or(message.native_harness.as_ref().map(ToString::to_string))
+                    .unwrap_or_else(|| "unknown".into()),
                 change["harness"].as_str().unwrap_or("unknown"),
             );
         } else if text.is_empty() {
@@ -237,11 +238,7 @@ pub fn position(
 ) -> Position {
     let seen = path.iter().rposition(|message| {
         message.role == "assistant"
-            && message
-                .native_harness
-                .as_deref()
-                .unwrap_or(&session.harness)
-                == session.harness
+            && message.native_harness.as_ref().unwrap_or(&session.harness) == &session.harness
             && session.native_session_id.is_some()
             && message.result_native_session_id == session.native_session_id
             && (session.native_fork_at.is_none()
@@ -252,8 +249,8 @@ pub fn position(
     let switched = tail.iter().any(|message| {
         message
             .native_harness
-            .as_deref()
-            .is_some_and(|harness| harness != session.harness)
+            .as_ref()
+            .is_some_and(|harness| *harness != session.harness)
             || stored_to_wire(message)
                 .parts
                 .iter()
@@ -266,7 +263,7 @@ pub fn position(
             .find(|part| part.tool.as_deref() == Some(SWITCH_TOOL))
             .and_then(|part| part.state)
             .and_then(|state| state.input)
-            .filter(|input| input["harness"].as_str() == Some(&session.harness))
+            .filter(|input| input["harness"].as_str() == Some(session.harness.to_string().as_str()))
             .and_then(|input| input["contextWindow"].as_u64())
     });
     Position {

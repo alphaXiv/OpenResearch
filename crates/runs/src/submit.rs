@@ -463,12 +463,12 @@ fn codex_running_turn_identity(thread: &str) -> Option<store::InvocationIdentity
     let (harness, key, model) = agents::running_turn_attribution(thread)?;
     let rerouted = store::Store::open()
         .ok()?
-        .native_invocation_identity(harness, &key)
+        .native_invocation_identity(&harness, &key)
         .ok()
         .flatten()
         .map(|identity| identity.model);
     Some(store::InvocationIdentity {
-        harness: harness.into(),
+        harness,
         model: rerouted.or(model)?,
         provider: None,
     })
@@ -595,7 +595,7 @@ where
                 args.agent_origin.as_deref(),
             );
             account::telemetry::staged(account::telemetry::Event::ExperimentFinished {
-                harness: harness.as_deref().map(agents::telemetry_harness),
+                harness: harness.as_ref().map(agents::telemetry_harness),
                 properties,
             })
         })
@@ -660,9 +660,9 @@ where
 
 fn run_attribution(
     identity: Option<&store::InvocationIdentity>,
-    chat_harness: Option<String>,
+    chat_harness: Option<agents::Harness>,
     agent_origin: Option<&str>,
-) -> (Option<String>, serde_json::Value) {
+) -> (Option<agents::Harness>, serde_json::Value) {
     let identity = identity.filter(|identity| {
         chat_harness
             .as_ref()
@@ -686,7 +686,7 @@ fn run_attribution(
         // The origin can arrive over HTTP: only the known marker labels reach telemetry.
         (None, None) => match agent_origin.filter(|origin| agents::known_origin(origin)) {
             Some(origin) => (
-                Some(origin.to_string()).filter(|origin| origin != "unknown"),
+                origin.parse().ok(),
                 None,
                 None,
                 "unresolved",

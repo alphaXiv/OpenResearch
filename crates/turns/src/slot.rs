@@ -142,7 +142,7 @@ impl TurnStart {
         &self.0.session_id
     }
 
-    pub fn harness(&self) -> &str {
+    pub fn harness(&self) -> &agents::Harness {
         &self.0.harness
     }
 

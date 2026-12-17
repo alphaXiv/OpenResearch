@@ -8,7 +8,7 @@ use super::SignInPage;
 use crate::catalog::Catalog;
 use crate::commands::HarnessQuery;
 use crate::managed;
-use agents_contract::{HarnessAuthState, HarnessInfo};
+use agents_contract::{Harness, HarnessAuthState, HarnessInfo};
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -49,7 +49,7 @@ impl Trigger {
 
 #[derive(Deserialize)]
 pub struct SetupRequest {
-    pub harness: String,
+    pub harness: Harness,
     pub action: Action,
     #[serde(default)]
     pub trigger: Trigger,
@@ -61,7 +61,8 @@ pub struct SetupRequest {
 
 impl SetupRequest {
     pub fn refusal(&self) -> Option<&'static str> {
-        if managed::source(&self.harness).is_none() || !managed::supported(&self.harness) {
+        let key = self.harness.to_string();
+        if managed::source(&key).is_none() || !managed::supported(&key) {
             return Some("Agent installation is unavailable for this platform");
         }
         if super::installs_only(&self.harness)
@@ -93,7 +94,7 @@ impl SetupRequest {
     fn profile_allowed(&self) -> bool {
         self.profile.as_deref().is_none_or(|profile| {
             matches!(self.action, Action::Login)
-                && crate::profiles::harness_of(profile) == Some(self.harness.as_str())
+                && crate::profiles::harness_of(profile).as_ref() == Some(&self.harness)
         })
     }
 }
@@ -216,7 +217,7 @@ async fn attempt(
         run_command = install;
     }
     if run_command
-        && managed::source(&request.harness).is_some()
+        && managed::source(&request.harness.to_string()).is_some()
         && !matches!(request.action, Action::Login)
     {
         run_command = false;
@@ -484,7 +485,9 @@ async fn managed_setup(
     log: &dyn SetupLog,
 ) -> Result<Option<CommandFailure>, String> {
     let _setup = wait_for_installations(terminal, log).await?;
-    let harness = request.harness.as_str();
+    let id = &request.harness;
+    let key = id.to_string();
+    let harness = key.as_str();
     let user = managed::user_install(harness).await;
     let copy = managed::installed(harness);
     log.install_step(InstallStep::ReleaseLookup);
@@ -500,7 +503,7 @@ async fn managed_setup(
         user.as_ref()
             .filter(|(_, version)| super::runs_own_updater(harness, version)),
     ) {
-        let args = super::update_args(harness).expect("the selected agent has an updater");
+        let args = super::update_args(id).expect("the selected agent has an updater");
         let program = bin.to_string_lossy().into_owned();
         log.install_step(InstallStep::NativeUpdater);
         let (status, output) = run_in_terminal(
@@ -534,7 +537,7 @@ async fn managed_setup(
         }
     }
     log.install_step(InstallStep::ManagedCopy);
-    match install_with_progress(terminal, harness, &release).await {
+    match install_with_progress(terminal, id, &release).await {
         Some(Ok(_)) => {
             log.record("command_completed", "command", None, Some(0), None);
             Ok(None)
@@ -558,14 +561,13 @@ fn install_failure(step: &'static str, error: system::error::Error) -> CommandFa
 
 async fn install_with_progress(
     terminal: &mut dyn SetupTerminal,
-    harness: &str,
+    id: &Harness,
     release: &managed::Release,
 ) -> Option<system::error::Result<std::path::PathBuf>> {
-    let name = crate::registry::agent(harness).map_or_else(
-        || harness.to_string(),
-        |agent| agent.spec().name.to_string(),
-    );
-    let source = managed::source(harness).unwrap_or_default();
+    let harness = id.to_string();
+    let name = crate::registry::agent(id)
+        .map_or_else(|| harness.clone(), |agent| agent.spec().name.to_string());
+    let source = managed::source(&harness).unwrap_or_default();
     let version = &release.version;
     if !terminal
         .write(&format!("Downloading {name} {version} from {source}…\r\n"))
@@ -578,7 +580,7 @@ async fn install_with_progress(
     let mut progress = move |done: u64, total: Option<u64>| {
         let _ = sender.send((done, total));
     };
-    let install = managed::install(harness, release, &mut progress);
+    let install = managed::install(&harness, release, &mut progress);
     tokio::pin!(install);
     let mut tick = tokio::time::interval(std::time::Duration::from_millis(250));
     loop {
@@ -666,7 +668,7 @@ fn fresh_install(action: Action, installed_before: bool, harness: Option<&Harnes
         })
 }
 
-async fn was_installed(harness: &str) -> bool {
+async fn was_installed(harness: &Harness) -> bool {
     crate::registry::detect(harness, crate::registry::Depth::Full)
         .await
         .is_some_and(|h| h.installed && h.bin_path.is_some())

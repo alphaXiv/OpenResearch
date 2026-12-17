@@ -215,13 +215,16 @@ fn claim(
         .get_chat_session(session_id)
         .map_err(|error| Refusal::unread("its chat", error))?
         .ok_or_else(|| Refusal::Stop("its chat was deleted".into()))?;
+    let harness_id = harness_id
+        .parse::<agents::Harness>()
+        .map_err(|error| Refusal::Stop(error.to_string()))?;
     if session.harness != harness_id {
         return Err(Refusal::Stop(format!(
             "the chat now runs {}",
             session.harness
         )));
     }
-    let harness = session_harness(harness_id, session_id)
+    let harness = session_harness(&harness_id, session_id)
         .ok_or_else(|| Refusal::Stop(format!("no harness of this version runs {harness_id}")))?;
     let turn = Turns::latest_turn(&store, session_id)
         .map_err(|error| Refusal::unread("its turns", error))?

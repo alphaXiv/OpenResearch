@@ -247,7 +247,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
             move |change| match change {
                 CatalogChange::Catalog => events.emit(UiEvent::HarnessCatalog {}),
                 CatalogChange::Auth { harness, state } => events.emit(UiEvent::HarnessAuth {
-                    harness: harness.to_string(),
+                    harness: harness.clone(),
                     auth_state: state,
                 }),
                 CatalogChange::Usage => events.emit(UiEvent::UsageChanged {}),

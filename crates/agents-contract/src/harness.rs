@@ -1,0 +1,169 @@
+use std::borrow::Cow;
+use std::cmp::Ordering;
+use std::fmt;
+use std::str::FromStr;
+
+use diesel::deserialize::{self, FromSql, FromSqlRow};
+use diesel::expression::AsExpression;
+use diesel::serialize::{self, IsNull, Output, ToSql};
+use diesel::sql_types::Text;
+use diesel::sqlite::{Sqlite, SqliteValue};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+const ACP_PREFIX: &str = "acp:";
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, AsExpression, FromSqlRow)]
+#[diesel(sql_type = Text)]
+pub enum Harness {
+    ClaudeCode,
+    Codex,
+    OpenCode,
+    Cursor,
+    Antigravity,
+    Acp(String),
+}
+
+#[derive(Debug, Clone, Copy, Serialize, schemars::JsonSchema)]
+enum BuiltinHarness {
+    #[serde(rename = "claude-code")]
+    ClaudeCode,
+    #[serde(rename = "codex")]
+    Codex,
+    #[serde(rename = "opencode")]
+    OpenCode,
+    #[serde(rename = "cursor")]
+    Cursor,
+    #[serde(rename = "antigravity")]
+    Antigravity,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnknownHarness(String);
+
+impl fmt::Display for UnknownHarness {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "This version of orx does not know the agent `{}`. A newer orx may have saved it: \
+             update orx, then try again.",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for UnknownHarness {}
+
+impl Harness {
+    pub const BUILTIN: [Harness; 5] = [
+        Harness::ClaudeCode,
+        Harness::Codex,
+        Harness::OpenCode,
+        Harness::Cursor,
+        Harness::Antigravity,
+    ];
+
+    pub fn acp(id: impl Into<String>) -> Self {
+        Self::Acp(id.into())
+    }
+
+    pub fn is_acp(&self) -> bool {
+        matches!(self, Self::Acp(_))
+    }
+
+    fn builtin(&self) -> Option<BuiltinHarness> {
+        Some(match self {
+            Self::ClaudeCode => BuiltinHarness::ClaudeCode,
+            Self::Codex => BuiltinHarness::Codex,
+            Self::OpenCode => BuiltinHarness::OpenCode,
+            Self::Cursor => BuiltinHarness::Cursor,
+            Self::Antigravity => BuiltinHarness::Antigravity,
+            Self::Acp(_) => return None,
+        })
+    }
+
+    fn id(&self) -> Cow<'_, str> {
+        Cow::Borrowed(match self {
+            Self::ClaudeCode => "claude-code",
+            Self::Codex => "codex",
+            Self::OpenCode => "opencode",
+            Self::Cursor => "cursor",
+            Self::Antigravity => "antigravity",
+            Self::Acp(id) => return Cow::Owned(format!("{ACP_PREFIX}{id}")),
+        })
+    }
+}
+
+impl FromStr for Harness {
+    type Err = UnknownHarness;
+
+    fn from_str(id: &str) -> Result<Self, Self::Err> {
+        if let Some(acp) = id.strip_prefix(ACP_PREFIX).filter(|acp| !acp.is_empty()) {
+            return Ok(Self::Acp(acp.to_owned()));
+        }
+        Self::BUILTIN
+            .into_iter()
+            .find(|harness| harness.id() == id)
+            .ok_or_else(|| UnknownHarness(id.to_owned()))
+    }
+}
+
+impl fmt::Display for Harness {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.id())
+    }
+}
+
+impl PartialOrd for Harness {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Harness {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.id().cmp(&other.id())
+    }
+}
+
+impl Serialize for Harness {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.builtin() {
+            Some(builtin) => builtin.serialize(serializer),
+            None => serializer.serialize_str(&self.id()),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Harness {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let id = Cow::<'de, str>::deserialize(deserializer)?;
+        id.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+impl schemars::JsonSchema for Harness {
+    fn schema_name() -> Cow<'static, str> {
+        Cow::Borrowed("HarnessId")
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let builtin = generator.subschema_for::<BuiltinHarness>();
+        schemars::json_schema!({
+            "anyOf": [builtin, { "type": "string", "pattern": "^acp:" }]
+        })
+    }
+}
+
+impl ToSql<Text, Sqlite> for Harness {
+    fn to_sql<'b>(&'b self, out: &mut Output<'b, '_, Sqlite>) -> serialize::Result {
+        out.set_value(self.to_string());
+        Ok(IsNull::No)
+    }
+}
+
+impl FromSql<Text, Sqlite> for Harness {
+    fn from_sql(value: SqliteValue<'_, '_, '_>) -> deserialize::Result<Self> {
+        let id = <String as FromSql<Text, Sqlite>>::from_sql(value)?;
+        Ok(id.parse()?)
+    }
+}

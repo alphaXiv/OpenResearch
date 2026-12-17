@@ -605,7 +605,7 @@ pub(super) fn has_chatgpt_oauth(native_store: NativeStore, profile: Option<&str>
 }
 
 pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
-    let mut info = HarnessInfo::new(&*SPEC.id, &*SPEC.name);
+    let mut info = HarnessInfo::new(SPEC.id.clone(), &*SPEC.name);
     let home = crate::process::native::codex_home(NativeStore::Legacy);
     let config_path = home.join("config.toml");
     let (config_raw, config_unreadable) = match std::fs::read_to_string(&config_path) {

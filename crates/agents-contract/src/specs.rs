@@ -1,13 +1,13 @@
 use std::borrow::Cow;
 
 use crate::options::{HarnessOptions, OptionChoice, PlanActivation};
-use crate::{AgentCaps, AgentSpec, FailureCause};
+use crate::{AgentCaps, AgentSpec, FailureCause, Harness};
 
 const CODEX_REASONING_LEVELS: [&str; 4] = ["low", "medium", "high", "xhigh"];
 const CODEX_SKILLS_DIR: &str = ".agents/skills";
 
 pub static CODEX: AgentSpec = AgentSpec {
-    id: Cow::Borrowed("codex"),
+    id: Harness::Codex,
     name: Cow::Borrowed("OpenAI Codex"),
     caps: AgentCaps {
         steering: true,
@@ -74,7 +74,7 @@ const CLAUDE_EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"
 const CLAUDE_SKILLS_DIR: &str = ".claude/skills";
 
 pub static CLAUDE: AgentSpec = AgentSpec {
-    id: Cow::Borrowed("claude-code"),
+    id: Harness::ClaudeCode,
     name: Cow::Borrowed("Claude Code"),
     caps: AgentCaps {
         steering: true,
@@ -143,7 +143,7 @@ fn claude_options() -> HarnessOptions {
 const OPENCODE_SKILLS_DIR: &str = ".opencode/skills";
 
 pub static OPENCODE: AgentSpec = AgentSpec {
-    id: Cow::Borrowed("opencode"),
+    id: Harness::OpenCode,
     name: Cow::Borrowed("OpenCode"),
     caps: AgentCaps {
         steering: true,
@@ -203,7 +203,7 @@ fn opencode_options() -> HarnessOptions {
 const CURSOR_SKILLS_DIR: &str = ".cursor/skills";
 
 pub static CURSOR: AgentSpec = AgentSpec {
-    id: Cow::Borrowed("cursor"),
+    id: Harness::Cursor,
     name: Cow::Borrowed("Cursor"),
     caps: AgentCaps {
         steering: false,
@@ -257,7 +257,7 @@ fn cursor_options() -> HarnessOptions {
 }
 
 pub static ANTIGRAVITY: AgentSpec = AgentSpec {
-    id: Cow::Borrowed("antigravity"),
+    id: Harness::Antigravity,
     name: Cow::Borrowed("Google Antigravity"),
     caps: AgentCaps {
         steering: true,
@@ -316,7 +316,7 @@ fn antigravity_options() -> HarnessOptions {
 const ACP_SKILLS_DIR: &str = ".agents/skills";
 
 pub static ACP: AgentSpec = AgentSpec {
-    id: Cow::Borrowed("acp"),
+    id: Harness::Acp(String::new()),
     name: Cow::Borrowed("ACP"),
     caps: AgentCaps {
         steering: false,

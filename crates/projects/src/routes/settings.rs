@@ -177,7 +177,8 @@ pub fn k8s_namespace(namespace: String) -> Result<String> {
 #[serde(rename_all = "camelCase")]
 pub struct StoredAgentSelectionReq {
     pub profile: Option<String>,
-    pub harness: String,
+    #[schemars(with = "String")]
+    pub harness: agents::Harness,
     pub model: Option<String>,
     pub service_tier: Option<String>,
     pub permission_mode: Option<String>,
@@ -218,7 +219,10 @@ pub fn stored_agent_selection(selection: StoredAgentSelectionReq) -> Result<Stor
     })
 }
 
-pub fn preferred_permission_mode(harness: &str, mode: Option<String>) -> Option<String> {
+pub fn preferred_permission_mode(
+    harness: &agents::Harness,
+    mode: Option<String>,
+) -> Option<String> {
     match mode.as_deref() {
         Some("plan") => agents::harness_options(harness)
             .and_then(|options| options.effective_permission_id(None)),

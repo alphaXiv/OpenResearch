@@ -7,6 +7,7 @@ use serde_json::Value;
 use crate::registry::lookup as agent;
 use agents_contract::usage::{PlanError, Read};
 pub use agents_contract::usage::{PlanUsage, Reader};
+use agents_contract::Harness;
 use agents_shared::accounts::usage::provider_plan;
 
 pub const STALE_AFTER: Duration = Duration::from_secs(60);
@@ -14,8 +15,8 @@ pub const STALE_AFTER: Duration = Duration::from_secs(60);
 pub static PLANS: LazyLock<Plans> = LazyLock::new(Plans::default);
 
 pub fn reader(entry: &Value) -> Option<Reader> {
-    let harness = entry["id"].as_str()?;
-    let provider = agent(harness)?.spec().plan_provider?;
+    let harness: Harness = entry["id"].as_str()?.parse().ok()?;
+    let provider = agent(&harness)?.spec().plan_provider?;
     let api_key = matches!(
         entry["authMethod"].as_str(),
         Some("apiKey" | "thirdParty" | "local")
@@ -28,7 +29,7 @@ pub fn reader(entry: &Value) -> Option<Reader> {
         return None;
     }
     Some(Reader {
-        harness: harness.to_string(),
+        harness,
         profile: entry["profile"]["id"].as_str().map(str::to_string),
         bin: PathBuf::from(entry["binPath"].as_str()?),
         version: entry["version"].as_str().and_then(|line| {
@@ -174,7 +175,7 @@ impl Plans {
 
     pub fn claim(
         &self,
-        account: Option<(&str, Option<&str>)>,
+        account: Option<(&Harness, Option<&str>)>,
         now: Instant,
         force: bool,
     ) -> Vec<Reader> {
@@ -194,7 +195,12 @@ impl Plans {
             .collect()
     }
 
-    pub fn defer(&self, harness: &str, profile: Option<&str>, now: Instant) -> Option<Duration> {
+    pub fn defer(
+        &self,
+        harness: &Harness,
+        profile: Option<&str>,
+        now: Instant,
+    ) -> Option<Duration> {
         let mut state = self.0.lock().unwrap();
         let slot = state
             .slots
@@ -209,7 +215,7 @@ impl Plans {
 
     pub fn still_deferred(
         &self,
-        harness: &str,
+        harness: &Harness,
         profile: Option<&str>,
         now: Instant,
     ) -> Option<Duration> {
@@ -221,7 +227,7 @@ impl Plans {
         Some(slot.until_stale(now))
     }
 
-    pub fn reader(&self, harness: &str, profile: Option<&str>) -> Option<Reader> {
+    pub fn reader(&self, harness: &Harness, profile: Option<&str>) -> Option<Reader> {
         let state = self.0.lock().unwrap();
         let slot = state
             .slots
@@ -344,7 +350,7 @@ impl Drop for Claim<'_> {
     }
 }
 
-pub fn observed(harness: &str, profile: Option<&str>, changed: impl FnOnce() + Send + 'static) {
+pub fn observed(harness: &Harness, profile: Option<&str>, changed: impl FnOnce() + Send + 'static) {
     let now = Instant::now();
     let claimed = PLANS.claim(Some((harness, profile)), now, false);
     let deferred = if claimed.is_empty() {
@@ -355,7 +361,7 @@ pub fn observed(harness: &str, profile: Option<&str>, changed: impl FnOnce() + S
     } else {
         None
     };
-    let (harness, profile) = (harness.to_string(), profile.map(str::to_string));
+    let (harness, profile) = (harness.clone(), profile.map(str::to_string));
     tokio::spawn(async move {
         let claimed = match deferred {
             None => claimed,
@@ -380,11 +386,11 @@ pub fn observed(harness: &str, profile: Option<&str>, changed: impl FnOnce() + S
     });
 }
 
-pub fn exhausted_until(harness: &str, profile: Option<&str>) -> Option<i64> {
+pub fn exhausted_until(harness: &Harness, profile: Option<&str>) -> Option<i64> {
     let plans = PLANS.report()?;
     let plan = plans
         .iter()
-        .find(|plan| plan.harness == harness && plan.profile.as_deref() == profile)?;
+        .find(|plan| plan.harness == *harness && plan.profile.as_deref() == profile)?;
     plan.windows
         .iter()
         .filter(|window| window.model.is_none() && window.remaining_percent <= 0.0)

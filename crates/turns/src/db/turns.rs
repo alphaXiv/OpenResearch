@@ -42,7 +42,7 @@ pub struct StoredChatMessage {
     pub base_native_session_id: Option<String>,
     pub result_native_session_id: Option<String>,
     pub result_native_message_id: Option<String>,
-    pub native_harness: Option<String>,
+    pub native_harness: Option<agents::Harness>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -411,7 +411,7 @@ fn message_row(store: &Store, m: &StoredChatMessage) -> Result<StoredChatMessage
             chat_sessions::table
                 .find(&m.session_id)
                 .select(chat_sessions::harness)
-                .first::<String>(&mut *store.conn())
+                .first::<agents::Harness>(&mut *store.conn())
                 .optional()?
         }
         None => None,

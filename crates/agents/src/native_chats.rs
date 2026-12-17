@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use agents_contract::Harness;
 use serde_json::Value;
 
 pub use agents_contract::native_chats::{NativeChat, NativeMessage};
@@ -12,11 +13,11 @@ pub use system::parse_iso_ms;
 
 const BACKFILL_MESSAGES: usize = 500;
 
-fn chats(harness: &str) -> Option<&'static dyn NativeChats> {
+fn chats(harness: &Harness) -> Option<&'static dyn NativeChats> {
     crate::registry::lookup(harness).and_then(|agent| agent.native_chats())
 }
 
-pub fn is_importable(harness: &str) -> bool {
+pub fn is_importable(harness: &Harness) -> bool {
     chats(harness).is_some()
 }
 
@@ -39,7 +40,7 @@ pub fn list(owned: &HashSet<String>, limit: usize) -> Vec<NativeChat> {
 
 pub fn selection_model(
     catalog: &Value,
-    harness: &str,
+    harness: &Harness,
     profile: Option<&str>,
     native_id: &str,
 ) -> Result<Option<String>> {
@@ -49,7 +50,7 @@ pub fn selection_model(
     }
 }
 
-pub fn transcript(harness: &str, native_id: &str) -> Result<Vec<NativeMessage>> {
+pub fn transcript(harness: &Harness, native_id: &str) -> Result<Vec<NativeMessage>> {
     let chats = chats(harness);
     let path = match chats {
         Some(chats) => chats.session(native_id)?,
@@ -78,9 +79,9 @@ pub use agents_opencode::{
     opencode_relocation as plan_relocation, OpenCodeRelocation as SessionRelocation,
 };
 
-pub const RELOCATED_HARNESS: &str = "opencode";
+pub const RELOCATED_HARNESS: Harness = Harness::OpenCode;
 
-pub const SHARED_DATABASE_HARNESSES: &[&str] = &["opencode"];
+pub const SHARED_DATABASE_HARNESSES: &[Harness] = &[Harness::OpenCode];
 
 pub fn session_database(data: &Path) -> PathBuf {
     data.join("agents/opencode/opencode.db")

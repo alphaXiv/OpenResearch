@@ -24,7 +24,7 @@ use crate::Chats;
 pub use crate::db::UsageLimit;
 
 impl Chats {
-    pub fn agents_used() -> Result<Vec<(String, Option<String>)>> {
+    pub fn agents_used() -> Result<Vec<(agents::Harness, Option<String>)>> {
         ChatsDb(&Store::open()?).chat_agents_used()
     }
 
@@ -661,7 +661,8 @@ impl Command for ListChatSessions {
 pub struct CreateChatSessionReq {
     profile: Option<String>,
     project_id: String,
-    harness: Option<String>,
+    #[schemars(with = "Option<String>")]
+    harness: Option<agents::Harness>,
     model: Option<String>,
     service_tier: Option<String>,
     permission_mode: Option<String>,
@@ -684,7 +685,12 @@ pub fn new_chat_settings(
     let saved = preferences.preferred_agent;
     let selected = match saved.as_ref() {
         Some(saved) => harnesses.iter().find(|h| {
-            h.get("id").and_then(Value::as_str) == Some(&saved.harness)
+            h.get("id")
+                .and_then(Value::as_str)
+                .map(str::parse)
+                .and_then(Result::ok)
+                .as_ref()
+                == Some(&saved.harness)
                 && h.get("profile")
                     .and_then(|p| p.get("id"))
                     .and_then(Value::as_str)
@@ -702,7 +708,11 @@ pub fn new_chat_settings(
         return Err(anyhow!("Your New Chat agent is unavailable. Check its installation and sign-in in OpenResearch."));
     }
     let string = |value: Option<&Value>| value.and_then(Value::as_str).map(str::to_string);
-    let harness = string(selected.get("id"));
+    let harness: Option<agents::Harness> = selected
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::parse)
+        .transpose()?;
     let models = selected.get("models").and_then(Value::as_array);
     let model = saved
         .as_ref()
@@ -745,7 +755,7 @@ pub fn new_chat_settings(
         .and_then(|m| m.get("serviceTiers"))
         .and_then(Value::as_array);
     let service_tier = if harness
-        .as_deref()
+        .as_ref()
         .and_then(agents::agent)
         .is_some_and(|agent| agent.spec().caps.service_tiers)
         && tiers.is_some()
@@ -951,8 +961,7 @@ impl Command for SetChatReportEnabled {
 
 #[derive(Serialize, schemars::JsonSchema)]
 pub struct ReportRoute {
-    #[schemars(with = "system::settings::HarnessId")]
-    harness: String,
+    harness: agents::Harness,
     profile: Option<String>,
     model: String,
 }
@@ -1015,7 +1024,8 @@ pub fn report_routes(
 pub struct ReportModelReq {
     #[serde(default)]
     same: bool,
-    harness: Option<String>,
+    #[schemars(with = "Option<String>")]
+    harness: Option<agents::Harness>,
     profile: Option<String>,
     model: Option<String>,
 }
@@ -1123,8 +1133,7 @@ impl Command for CreateChatSession {
             if let Some(profile) = req.profile.as_deref() {
                 req.harness = Some(
                     agents::profiles::harness_of(profile)
-                        .ok_or_else(|| bad_request("Choose an existing agent account"))?
-                        .to_string(),
+                        .ok_or_else(|| bad_request("Choose an existing agent account"))?,
                 );
             }
         }
@@ -1232,8 +1241,7 @@ impl Command for CreateChatSession {
 #[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NativeChatView {
-    #[schemars(with = "system::settings::HarnessId")]
-    harness: &'static str,
+    harness: agents::Harness,
     native_id: String,
     title: Option<String>,
     cwd: Option<String>,
@@ -1285,7 +1293,8 @@ impl Command for ListNativeChats {
 #[serde(rename_all = "camelCase")]
 pub struct ImportNativeChatReq {
     project_id: String,
-    harness: String,
+    #[schemars(with = "String")]
+    harness: agents::Harness,
     native_id: String,
     title: Option<String>,
 }
@@ -1439,7 +1448,8 @@ impl Command for DeleteChatSession {
 #[serde(rename_all = "camelCase")]
 pub struct UpdateChatSessionReq {
     agent: Option<store::StoredAgentSelection>,
-    harness: Option<String>,
+    #[schemars(with = "Option<String>")]
+    harness: Option<agents::Harness>,
     #[serde(default, deserialize_with = "present_nullable_string")]
     #[schemars(with = "Option<String>")]
     profile: Option<Option<String>>,
@@ -1764,8 +1774,7 @@ pub struct CitedMessage {
     project_id: Option<String>,
     session_id: String,
     message_id: String,
-    #[schemars(with = "Option<system::settings::HarnessId>")]
-    harness: Option<String>,
+    harness: Option<agents::Harness>,
     preview: String,
 }
 

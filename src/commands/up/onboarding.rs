@@ -5,7 +5,8 @@ use crate::db::AppDb;
 #[serde(rename_all = "camelCase")]
 pub(super) struct CompleteOnboardingReq {
     profile: Option<String>,
-    harness: String,
+    #[schemars(with = "String")]
+    harness: agents::Harness,
     model: Option<String>,
     permission_mode: Option<String>,
     reasoning_level: Option<String>,

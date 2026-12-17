@@ -5,7 +5,7 @@ use serde_json::Value;
 use system::error::Result;
 
 pub struct NativeChat {
-    pub harness: &'static str,
+    pub harness: crate::Harness,
     pub native_id: String,
     pub title: Option<String>,
     pub cwd: Option<String>,

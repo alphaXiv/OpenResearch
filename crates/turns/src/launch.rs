@@ -202,7 +202,7 @@ impl Turns {
                     let _ = TurnsDb(&store).set_chat_session_context_usage(&ctx.session_id, &json);
                 }
             }
-            let account = (ctx.harness.as_str(), ctx.profile.as_deref());
+            let account = (&ctx.harness, ctx.profile.as_deref());
             let model = ctx.model.as_deref();
             if let Some(since) = limited_at {
                 if let Some(reset) = ctx.usage_resets.account.filter(|at| *at > now_ms()) {

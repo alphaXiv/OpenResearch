@@ -140,33 +140,39 @@ fn deserialize_auth_method<'de, D: serde::Deserializer<'de>>(
         .find(|&m| raw.as_deref() == Some(m)))
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct HarnessInfo {
-    pub id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: crate::Harness,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<ProfileIdentity>,
+    #[serde(default)]
     pub name: String,
+    #[serde(default)]
     pub installed: bool,
+    #[serde(default)]
     pub install_broken: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bin_path: Option<String>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub managed: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    #[serde(default)]
     pub authenticated: bool,
+    #[serde(default)]
     pub auth_state: HarnessAuthState,
     #[serde(
+        default,
         deserialize_with = "deserialize_auth_method",
         skip_serializing_if = "Option::is_none"
     )]
     pub auth_method: Option<StaticStr>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_provider: Option<String>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub login_eligible: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auth_check_failed: bool,
     #[serde(skip)]
     pub auth_observation: Option<std::sync::Arc<dyn std::any::Any + Send + Sync>>,
@@ -176,42 +182,47 @@ pub struct HarnessInfo {
     pub models_failed: bool,
     #[serde(skip)]
     pub disconnected_providers: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub org: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<String>,
+    #[serde(default)]
     pub agent_ready: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_note: Option<String>,
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub setup_url: Option<StaticStr>,
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub auth_env_key: Option<StaticStr>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_connection_adapter: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub adapter_missing: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logo: Option<String>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_config_repair: bool,
+    #[serde(default)]
     pub supports_steering: bool,
+    #[serde(default)]
     pub supports_compaction: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub catalog_pending: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub catalog_empty: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_model: Option<String>,
     #[serde(skip)]
     pub configured_model: Option<String>,
+    #[serde(default)]
     pub models: Vec<ModelInfo>,
+    #[serde(default)]
     pub options: crate::options::HarnessOptions,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub found_providers: Vec<FoundProvider>,
 }
 
@@ -236,11 +247,47 @@ pub struct FoundProvider {
 }
 
 impl HarnessInfo {
-    pub fn new(id: impl Into<String>, name: impl Into<String>) -> Self {
+    pub fn new(id: crate::Harness, name: impl Into<String>) -> Self {
         Self {
-            id: id.into(),
+            id,
+            profile: Default::default(),
             name: name.into(),
-            ..Self::default()
+            installed: Default::default(),
+            install_broken: Default::default(),
+            bin_path: Default::default(),
+            managed: Default::default(),
+            version: Default::default(),
+            authenticated: Default::default(),
+            auth_state: Default::default(),
+            auth_method: Default::default(),
+            auth_provider: Default::default(),
+            login_eligible: Default::default(),
+            auth_check_failed: Default::default(),
+            auth_observation: Default::default(),
+            auth_unknown_cause: Default::default(),
+            models_failed: Default::default(),
+            disconnected_providers: Default::default(),
+            account: Default::default(),
+            account_name: Default::default(),
+            org: Default::default(),
+            plan: Default::default(),
+            agent_ready: Default::default(),
+            agent_note: Default::default(),
+            setup_url: Default::default(),
+            auth_env_key: Default::default(),
+            needs_connection_adapter: Default::default(),
+            adapter_missing: Default::default(),
+            logo: Default::default(),
+            needs_config_repair: Default::default(),
+            supports_steering: Default::default(),
+            supports_compaction: Default::default(),
+            catalog_pending: Default::default(),
+            catalog_empty: Default::default(),
+            default_model: Default::default(),
+            configured_model: Default::default(),
+            models: Default::default(),
+            options: Default::default(),
+            found_providers: Default::default(),
         }
     }
 
@@ -261,7 +308,7 @@ impl HarnessInfo {
     }
 
     pub fn profile_base(&self, identity: ProfileIdentity) -> HarnessInfo {
-        let mut info = HarnessInfo::new(&self.id, &self.name);
+        let mut info = HarnessInfo::new(self.id.clone(), &self.name);
         info.profile = Some(identity);
         info.installed = self.installed;
         info.install_broken = self.install_broken;

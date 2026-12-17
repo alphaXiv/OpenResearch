@@ -137,7 +137,7 @@ async fn write_skill_set(base: &Path, set: projects::skills::SkillSet) -> Result
 
 fn matches_agent(harness: &dyn Driver, name: &str) -> bool {
     let spec = harness.spec();
-    spec.id == name || spec.aliases.contains(&name)
+    name.parse().is_ok_and(|id: agents::Harness| id == spec.id) || spec.aliases.contains(&name)
 }
 
 fn tilde(path: &Path) -> String {

@@ -29,7 +29,7 @@ pub struct UnbilledRun {
 }
 
 pub struct SpentSample {
-    pub harness: String,
+    pub harness: agents::Harness,
     pub profile: Option<String>,
     pub day: String,
     pub usage: TokenUsage,
@@ -173,7 +173,7 @@ impl RunsDb<'_> {
             chat_usage_samples as samples,
         };
         type Row = (
-            String,
+            agents::Harness,
             Option<String>,
             Value,
             Option<i64>,
@@ -196,7 +196,7 @@ impl RunsDb<'_> {
                 executions::turn_id.nullable(),
             ))
             .load::<(
-                String,
+                agents::Harness,
                 Option<String>,
                 Value,
                 Option<i64>,
@@ -237,7 +237,7 @@ impl RunsDb<'_> {
                 chat_sessions::harness,
                 chat_sessions::profile_id,
             ))
-            .load::<(String, String, Option<String>)>(&mut *conn)?
+            .load::<(String, agents::Harness, Option<String>)>(&mut *conn)?
             .into_iter()
             .map(|(id, harness, profile)| (id, (harness, profile)))
             .collect::<std::collections::HashMap<_, _>>();

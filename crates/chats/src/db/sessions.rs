@@ -170,14 +170,15 @@ impl ChatsDb<'_> {
 
     pub fn chat_session_ids_for_agent(
         self,
-        harness: &str,
+        harness: &agents::Harness,
         executable: &str,
     ) -> Result<Vec<String>> {
         use schema::chat_sessions as c;
         Ok(c::table
             .filter(
                 c::harness
-                    .eq_any([harness, executable])
+                    .eq(harness)
+                    .or(c::harness.eq(executable))
                     .or(c::harness.like("acp:%").and(
                         diesel::sqlite::expression::dsl::json_extract_string(
                             c::acp_launch,
@@ -284,7 +285,7 @@ impl ChatsDb<'_> {
             .load(&mut *self.conn())?)
     }
 
-    pub fn chat_agents_used(self) -> Result<Vec<(String, Option<String>)>> {
+    pub fn chat_agents_used(self) -> Result<Vec<(agents::Harness, Option<String>)>> {
         use diesel::dsl::exists;
         use schema::{chat_messages as m, chat_sessions as s, chat_turns};
         Ok(s::table
@@ -327,7 +328,7 @@ impl ChatsDb<'_> {
     pub fn native_sessions_for_deletion(
         self,
         chat_ids: &[String],
-        harnesses: &[&str],
+        harnesses: &[agents::Harness],
     ) -> Result<(
         std::collections::BTreeSet<String>,
         std::collections::BTreeSet<String>,

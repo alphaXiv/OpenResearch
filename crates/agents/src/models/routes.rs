@@ -2,6 +2,7 @@ use serde_json::Value;
 
 use crate::registry::agent;
 use agents_contract::AgentCaps;
+use agents_contract::Harness;
 pub use agents_contract::{free, hosted, HOSTED_PROVIDER_PREFIX};
 use agents_shared::models::names;
 pub use agents_shared::models::names::{canonical, ModelName};
@@ -10,7 +11,7 @@ pub use agents_shared::models::names::{canonical, ModelName};
 pub struct Route {
     pub profile: Option<String>,
     pub name: String,
-    pub harness: String,
+    pub harness: Harness,
     pub model: String,
     pub free: bool,
     pub efforts: Vec<String>,
@@ -24,14 +25,14 @@ pub struct Model {
 
 const AGGREGATORS: &[&str] = &["openrouter"];
 
-fn caps(harness: &str) -> AgentCaps {
+fn caps(harness: &Harness) -> AgentCaps {
     agent(harness)
         .map(|agent| agent.spec().caps)
         .unwrap_or_default()
 }
 
 pub fn parse(
-    harness: &str,
+    harness: &Harness,
     id: &str,
     display_name: Option<&str>,
     resolved: Option<&str>,
@@ -39,20 +40,20 @@ pub fn parse(
     names::parse(&caps(harness), id, display_name, resolved)
 }
 
-pub fn name_models(harness: &str, models: &mut Value) {
+pub fn name_models(harness: &Harness, models: &mut Value) {
     names::name_models(&caps(harness), models);
 }
 
 fn rank(model: &str, route: &Route) -> u8 {
-    let first_party = match route.harness.as_str() {
-        "claude-code" => model.starts_with("claude-"),
-        "codex" => model.starts_with("gpt-"),
+    let first_party = match route.harness {
+        Harness::ClaudeCode => model.starts_with("claude-"),
+        Harness::Codex => model.starts_with("gpt-"),
         _ => false,
     };
     if first_party {
         return 0;
     }
-    if route.harness != "opencode" {
+    if route.harness != Harness::OpenCode {
         return 4;
     }
     match route.name.as_str() {
@@ -64,7 +65,7 @@ fn rank(model: &str, route: &Route) -> u8 {
 }
 
 fn harness_route_name(harness: &Value, id: &str, taken: &[String]) -> String {
-    if !id.starts_with("acp:") {
+    if !id.parse().is_ok_and(|id: Harness| id.is_acp()) {
         return harness
             .pointer("/profile/id")
             .and_then(Value::as_str)
@@ -101,7 +102,10 @@ pub fn off_providers(harness: &Value, hidden: &[String]) -> Vec<String> {
         .filter(|id| *id != "opencode")
         .map(str::to_string)
         .collect();
-    if hidden.iter().any(|key| key == "opencode") {
+    if hidden
+        .iter()
+        .any(|key| matches!(key.parse(), Ok(Harness::OpenCode)))
+    {
         let found = harness["foundProviders"].as_array().into_iter().flatten();
         off.extend(found.filter_map(|found| found["id"].as_str().map(str::to_string)));
     }
@@ -127,7 +131,7 @@ pub fn filter_agents(
         if harness["agentReady"] == true {
             names.push(name.clone());
         }
-        if id == "opencode" && harness["profile"].is_null() {
+        if matches!(id.parse(), Ok(Harness::OpenCode)) && harness["profile"].is_null() {
             let off = off_providers(harness, hidden);
             if let Some(route) = requested.filter(|route| off.iter().any(|id| id == route)) {
                 return Err(refusal(route));
@@ -167,6 +171,9 @@ pub fn models(catalog: &Value, hidden: &[String]) -> Vec<Model> {
         let Some(harness_id) = harness.get("id").and_then(Value::as_str) else {
             continue;
         };
+        let Ok(harness_key) = harness_id.parse::<Harness>() else {
+            continue;
+        };
         let harness_name = harness_route_name(harness, harness_id, &harness_names);
         harness_names.push(harness_name.clone());
         let entries = harness.get("models").and_then(Value::as_array);
@@ -179,12 +186,12 @@ pub fn models(catalog: &Value, hidden: &[String]) -> Vec<Model> {
             }
             let display_name = entry.get("displayName").and_then(Value::as_str);
             let resolved = entry.get("resolvedModel").and_then(Value::as_str);
-            if hidden.contains(&parse(harness_id, native, display_name, resolved).key) {
+            if hidden.contains(&parse(&harness_key, native, display_name, resolved).key) {
                 continue;
             }
             let id = canonical(resolved.unwrap_or(native));
-            let name = match harness_id {
-                "opencode" => native.split('/').next().unwrap_or(native),
+            let name = match harness_key {
+                Harness::OpenCode => native.split('/').next().unwrap_or(native),
                 _ => harness_name.as_str(),
             };
             let efforts = entry
@@ -203,7 +210,7 @@ pub fn models(catalog: &Value, hidden: &[String]) -> Vec<Model> {
                     .and_then(Value::as_str)
                     .map(str::to_string),
                 name: name.to_string(),
-                harness: harness_id.to_string(),
+                harness: harness_key.clone(),
                 model: native.to_string(),
                 free: free(native),
                 efforts,
@@ -307,12 +314,12 @@ pub enum OwnWatcher {
     },
 }
 
-pub fn own_watcher(harness: &str) -> Option<OwnWatcher> {
+pub fn own_watcher(harness: &Harness) -> Option<OwnWatcher> {
     match harness {
-        "claude-code" => Some(OwnWatcher::Fixed {
+        Harness::ClaudeCode => Some(OwnWatcher::Fixed {
             label: "Claude Haiku",
         }),
-        "codex" => Some(OwnWatcher::Catalog {
+        Harness::Codex => Some(OwnWatcher::Catalog {
             agent: "Codex",
             family: "GPT Luna",
         }),
@@ -339,9 +346,9 @@ fn cheap_kind(model: &str) -> Option<&'static str> {
     cheap_name(model).filter(|name| canonical.split('-').any(|part| part == *name))
 }
 
-pub fn watch_rank(harness: &str, model: &str) -> Option<u8> {
+pub fn watch_rank(harness: &Harness, model: &str) -> Option<u8> {
     // Claude Code's one-shot runs Haiku whatever model it is given.
-    if harness == "claude-code" && cheap_kind(model) != Some("haiku") {
+    if *harness == Harness::ClaudeCode && cheap_kind(model) != Some("haiku") {
         return None;
     }
     Some(match model {
@@ -352,7 +359,10 @@ pub fn watch_rank(harness: &str, model: &str) -> Option<u8> {
 }
 
 pub enum WatchPick {
-    Own { harness: String, chat_profile: bool },
+    Own {
+        harness: Harness,
+        chat_profile: bool,
+    },
     ChatModel,
     Route(usize),
     ReadingRoutes,
@@ -360,27 +370,32 @@ pub enum WatchPick {
 }
 
 pub fn pick_watcher<R>(
-    harness: &str,
+    harness: &Harness,
     model: &str,
     routes: Option<&[R]>,
-    route: impl Fn(&R) -> (&str, bool, &str),
+    route: impl Fn(&R) -> (&Harness, bool, &str),
 ) -> WatchPick {
     if own_watcher(harness).is_some() {
         return WatchPick::Own {
-            harness: harness.into(),
+            harness: harness.clone(),
             chat_profile: true,
         };
     }
     if let Some(agent) = std::env::var("ORX_WATCH_WITH")
         .ok()
         .filter(|id| !id.is_empty())
+        .and_then(|id| {
+            id.parse()
+                .inspect_err(|error| eprintln!("orx: ignoring ORX_WATCH_WITH: {error}"))
+                .ok()
+        })
     {
         return WatchPick::Own {
             harness: agent,
             chat_profile: false,
         };
     }
-    if harness == "opencode" && free(model) {
+    if *harness == Harness::OpenCode && free(model) {
         return WatchPick::ChatModel;
     }
     let Some(cheap) = cheap_name(model) else {
@@ -390,15 +405,15 @@ pub fn pick_watcher<R>(
         return WatchPick::ReadingRoutes;
     };
     let provider = model.split_once('/').map(|(provider, _)| provider);
-    let same_provider = |(route_harness, _, route_model): (&str, bool, &str)| {
-        harness == "opencode"
-            && route_harness == "opencode"
+    let same_provider = |(route_harness, _, route_model): (&Harness, bool, &str)| {
+        *harness == Harness::OpenCode
+            && *route_harness == Harness::OpenCode
             && route_model.split_once('/').map(|(provider, _)| provider) == provider
     };
     let own_agent = if cheap == "haiku" {
-        "claude-code"
+        Harness::ClaudeCode
     } else {
-        "codex"
+        Harness::Codex
     };
     routes
         .iter()
@@ -406,7 +421,7 @@ pub fn pick_watcher<R>(
         .filter(|(_, candidate)| cheap_kind(route(candidate).2) == Some(cheap))
         .filter(|(_, candidate)| {
             let candidate = route(candidate);
-            same_provider(candidate) || candidate.0 == own_agent
+            same_provider(candidate) || *candidate.0 == own_agent
         })
         .min_by_key(|(_, candidate)| {
             let candidate = route(candidate);

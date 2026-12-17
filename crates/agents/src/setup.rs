@@ -7,7 +7,7 @@ use crate::catalog::Catalog;
 use crate::commands::setup::{login_command, update_command};
 use crate::commands::HarnessQuery;
 use crate::managed;
-use agents_contract::HarnessInfo;
+use agents_contract::{Harness, HarnessInfo};
 use system::error::{anyhow, Result};
 
 pub use agents_opencode::signin::SignIns;
@@ -122,52 +122,52 @@ fn zcode_provider_env(
     ]
 }
 
-pub fn accepts_provider(harness: &str, provider: &str) -> bool {
-    harness == "opencode" && agents_opencode::local_models::is_provider_id(provider)
+pub fn accepts_provider(harness: &Harness, provider: &str) -> bool {
+    *harness == Harness::OpenCode && agents_opencode::local_models::is_provider_id(provider)
 }
 
-pub fn installs_only(harness: &str) -> bool {
-    harness.starts_with("acp:")
+pub fn installs_only(harness: &Harness) -> bool {
+    harness.is_acp()
 }
 
-pub fn installs_automatically(harness: &str) -> bool {
-    harness == "opencode"
+pub fn installs_automatically(harness: &Harness) -> bool {
+    *harness == Harness::OpenCode
 }
 
-pub fn finished(harness: &str, profile: Option<&str>) {
-    if harness == "claude-code" && profile.is_none() {
+pub fn finished(harness: &Harness, profile: Option<&str>) {
+    if *harness == Harness::ClaudeCode && profile.is_none() {
         agents_claude::host().clear_runtime_rejection();
     }
 }
 
-pub fn login_refused(harness: &str, profile: Option<&str>, info: &HarnessInfo) -> bool {
-    harness == "claude-code"
+pub fn login_refused(harness: &Harness, profile: Option<&str>, info: &HarnessInfo) -> bool {
+    *harness == Harness::ClaudeCode
         && profile.is_none()
         && (!info.login_eligible || agents_claude::host().auth_snapshot().runtime_rejected)
 }
 
-pub fn login_args(harness: &str, browser_elsewhere: bool) -> Option<Vec<String>> {
+pub fn login_args(harness: &Harness, browser_elsewhere: bool) -> Option<Vec<String>> {
     let (_, mut args) = login_command(harness)?;
-    if harness == "codex" && browser_elsewhere {
+    if *harness == Harness::Codex && browser_elsewhere {
         args.push("--device-auth".into());
     }
     Some(args)
 }
 
-pub fn update_args(harness: &str) -> Option<Vec<String>> {
+pub fn update_args(harness: &Harness) -> Option<Vec<String>> {
     update_command(harness).map(|(_, args)| args)
 }
 
-pub fn profile_login_args(harness: &str) -> Vec<String> {
-    if harness == "claude-code" {
+pub fn profile_login_args(harness: &Harness) -> Vec<String> {
+    if *harness == Harness::ClaudeCode {
         agents_claude::profile_args().into()
     } else {
         Vec::new()
     }
 }
 
-pub fn login_completed(harness: &str) -> Option<fn(&str) -> bool> {
-    (harness == "antigravity").then_some(antigravity_prompt_ready as fn(&str) -> bool)
+pub fn login_completed(harness: &Harness) -> Option<fn(&str) -> bool> {
+    (*harness == Harness::Antigravity).then_some(antigravity_prompt_ready as fn(&str) -> bool)
 }
 
 fn antigravity_prompt_ready(output: &str) -> bool {
@@ -182,8 +182,8 @@ impl SignInDatabase {
     }
 }
 
-pub async fn sign_in_database(harness: &str) -> Result<Option<SignInDatabase>> {
-    if harness != "opencode" {
+pub async fn sign_in_database(harness: &Harness) -> Result<Option<SignInDatabase>> {
+    if *harness != Harness::OpenCode {
         return Ok(None);
     }
     let binary = agents_opencode::resolve_binary().await?;
@@ -194,10 +194,12 @@ pub async fn sign_in_database(harness: &str) -> Result<Option<SignInDatabase>> {
 }
 
 pub fn automatic_install_needed(payload: &Value) -> Option<bool> {
-    let opencode = payload["harnesses"]
-        .as_array()?
-        .iter()
-        .find(|h| h["id"] == "opencode")?;
+    let opencode = payload["harnesses"].as_array()?.iter().find(|h| {
+        matches!(
+            h["id"].as_str().map(str::parse),
+            Some(Ok(Harness::OpenCode))
+        )
+    })?;
     Some(opencode["installed"] != true || opencode["installBroken"] == true)
 }
 
@@ -231,7 +233,10 @@ pub async fn keep_agents_current(catalog: &Arc<Catalog>) {
         }
         match keep_current(harness).await {
             Ok(false) => {}
-            Ok(true) => catalog.redetect(harness).await,
+            Ok(true) => match harness.parse::<Harness>() {
+                Ok(id) => catalog.redetect(&id).await,
+                Err(_) => catalog.changed(),
+            },
             Err(error) => eprintln!("orx up: could not update {harness}: {error:#}"),
         }
     }
@@ -275,7 +280,11 @@ pub async fn keep_current(harness: &'static str) -> Result<bool> {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .contains(&(harness, release.version.clone()));
         if !attempted && runs_own_updater(harness, version) {
-            let (_, args) = update_command(harness).expect("the selected agent has an updater");
+            let (_, args) = harness
+                .parse()
+                .ok()
+                .and_then(|harness| update_command(&harness))
+                .expect("the selected agent has an updater");
             let mut command = system::process::tokio_command(bin);
             command
                 .args(args)

@@ -269,9 +269,10 @@ fn scan(
                 let mut sessions = connection.prepare(
                     "SELECT native_session_id FROM chat_sessions WHERE harness = ?1 AND native_session_id IS NOT NULL",
                 )?;
-                for id in sessions.query_map([agents::native_chats::RELOCATED_HARNESS], |row| {
-                    row.get::<_, String>(0)
-                })? {
+                for id in sessions.query_map(
+                    [agents::native_chats::RELOCATED_HARNESS.to_string()],
+                    |row| row.get::<_, String>(0),
+                )? {
                     let id = id?;
                     if !agents::native_chats::has_session(&native, &id)?
                         && agents::native_chats::has_session(&legacy, &id).unwrap_or(false)

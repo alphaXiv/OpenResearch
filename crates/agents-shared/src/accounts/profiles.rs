@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::native_store;
-use agents_contract::AgentSpec;
+use agents_contract::{AgentSpec, Harness};
 use system::error::{anyhow, bail, Context, Result};
 
 pub static WRITE_LOCK: Mutex<()> = Mutex::new(());
@@ -15,7 +15,7 @@ pub static WRITE_LOCK: Mutex<()> = Mutex::new(());
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Profile {
-    pub harness: String,
+    pub harness: Harness,
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<Value>,
@@ -249,7 +249,7 @@ impl Edit {
     }
 }
 
-pub fn read(owned: impl Fn(&str, &str) -> bool) -> Result<BTreeMap<String, Profile>> {
+pub fn read(owned: impl Fn(&str, &Harness) -> bool) -> Result<BTreeMap<String, Profile>> {
     let path = system::paths::data_dir().join("agent-profiles.json");
     let profiles: BTreeMap<String, Profile> = match std::fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes)
@@ -373,13 +373,12 @@ pub fn removed(name: &str) -> system::error::Error {
 }
 
 pub fn home(id: &str, spec: &AgentSpec) -> Result<PathBuf> {
-    let harness = &*spec.id;
     if !spec.owns_profile(id) {
         return Err(removed(&spec.name));
     }
     if read(|_, _| true)?
         .get(id)
-        .is_none_or(|profile| profile.harness != harness)
+        .is_none_or(|profile| profile.harness != spec.id)
     {
         return Err(removed(&spec.name));
     }

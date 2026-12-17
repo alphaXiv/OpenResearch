@@ -71,7 +71,8 @@ pub(super) struct UiEventReq {
     #[serde(default)]
     model: Option<String>,
     #[serde(default)]
-    harness: Option<String>,
+    #[schemars(with = "Option<String>")]
+    harness: Option<agents::Harness>,
     #[serde(default)]
     section: Option<String>,
     #[serde(default)]
@@ -147,7 +148,6 @@ impl command::Command for RecordUiEvent {
                 if let (Some(kind), Some(action), Some(model), Some(harness)) =
                     (&req.kind, &req.action, &req.model, &req.harness)
                 {
-                    let harness = harness.trim();
                     account::telemetry::capture(account::telemetry::Event::ModelCallout {
                         kind,
                         action,
@@ -160,7 +160,6 @@ impl command::Command for RecordUiEvent {
                 if let (Some(section), Some(model), Some(harness), Some(new), Some(free)) =
                     (&req.section, &req.model, &req.harness, req.new, req.free)
                 {
-                    let harness = harness.trim();
                     account::telemetry::capture(account::telemetry::Event::ModelPicked {
                         section,
                         model,

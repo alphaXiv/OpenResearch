@@ -478,7 +478,7 @@ async fn write(runs: &runs::Runs, chat_id: &str, watching: &Watching) -> Result<
         return Ok(());
     };
     let selected = (
-        harness.as_str(),
+        harness,
         profile.as_deref(),
         model.as_deref(),
         label.as_str(),
@@ -549,7 +549,7 @@ async fn update(
     chat: &str,
     given: Value,
     previous: Option<&str>,
-    (harness, profile, model, label): (&str, Option<&str>, Option<&str>, &str),
+    (harness, profile, model, label): (&agents::Harness, Option<&str>, Option<&str>, &str),
 ) -> Result<Ended> {
     let agent = agents::agent(harness)
         .ok_or_else(|| anyhow!("{harness} is not an agent this orx knows"))?;

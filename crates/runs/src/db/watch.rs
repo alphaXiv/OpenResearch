@@ -380,7 +380,7 @@ impl RunsDb<'_> {
 
     pub fn watch_auth_refusal(
         self,
-        harness: &str,
+        harness: &agents::Harness,
         profile: Option<&str>,
     ) -> Result<Option<String>> {
         Ok(watch_auth_refusals::table
@@ -392,7 +392,7 @@ impl RunsDb<'_> {
 
     pub fn record_watch_auth_refusal(
         self,
-        harness: &str,
+        harness: &agents::Harness,
         profile: Option<&str>,
         revision: &str,
     ) -> Result<()> {

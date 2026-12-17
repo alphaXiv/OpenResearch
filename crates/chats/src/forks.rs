@@ -116,8 +116,8 @@ impl Chats {
         let fresh = fresh_branches(&session);
         let foreign = anchor
             .native_harness
-            .as_deref()
-            .is_some_and(|harness| harness != session.harness);
+            .as_ref()
+            .is_some_and(|harness| *harness != session.harness);
         let rewind = if forks {
             None
         } else if fresh || foreign {
@@ -211,7 +211,7 @@ impl Chats {
                 .into_iter()
                 .rev()
                 .find(|message| {
-                    message.native_harness.as_deref() == Some(&session.harness)
+                    message.native_harness.as_ref() == Some(&session.harness)
                         || (message.native_harness.is_none()
                             && (message.result_native_session_id.is_some()
                                 || message.base_native_session_id.is_some()))
@@ -291,20 +291,20 @@ impl Chats {
     }
 }
 
-pub fn forks_at_message(harness: &str) -> bool {
+pub fn forks_at_message(harness: &agents::Harness) -> bool {
     agents::agent(harness).is_some_and(|agent| agent.spec().caps.forks_at_message)
 }
 
 pub fn fork_point(
     messages: &[StoredChatMessage],
-    harness: &str,
+    harness: &agents::Harness,
     leaf: Option<&str>,
 ) -> Option<(String, String)> {
     active_path(messages, Some(leaf?))
         .into_iter()
         .rev()
         .filter(|message| {
-            message.role == "assistant" && message.native_harness.as_deref() == Some(harness)
+            message.role == "assistant" && message.native_harness.as_ref() == Some(harness)
         })
         .find_map(|message| {
             Some((

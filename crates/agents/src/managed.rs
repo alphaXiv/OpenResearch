@@ -124,7 +124,7 @@ pub async fn user_install_broken(harness: &str) -> bool {
 }
 
 async fn user_probe(harness: &str) -> Option<(PathBuf, agents_shared::detect::BinProbe)> {
-    let candidates = match agent(harness) {
+    let candidates = match harness.parse().ok().and_then(|harness| agent(&harness)) {
         Some(agent) => agent.candidates(),
         None => agents_acp::user_executable_path(harness)
             .into_iter()

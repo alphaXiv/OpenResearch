@@ -25,7 +25,8 @@ pub use agents_contract::transcript;
 pub use agents_shared::{native_store, title};
 
 pub use agents_acp::{
-    presets as custom_agent_presets, registered_definitions as custom_agent_definitions,
+    harness as acp_harness, presets as custom_agent_presets,
+    registered_definitions as custom_agent_definitions,
 };
 pub use agents_antigravity::invocation_sample_id as gate_invocation_sample_id;
 pub use agents_contract::options::{
@@ -37,6 +38,7 @@ pub use agents_contract::{
     OneShotAuthError, OneShotQuality, OneShotUsage, ResumeAction, SetupFailure, TurnFailure,
     TurnOutcome, TurnResult,
 };
+pub use agents_contract::{Harness, UnknownHarness};
 pub use agents_opencode::local_models::is_loopback_url;
 pub use agents_shared::detect::ModelView;
 pub use agents_shared::models::selection::{
@@ -52,11 +54,9 @@ pub use isolated_sessions::{delete_isolated_sessions, sweep_isolated_sessions};
 pub use one_shots::{generate_name, one_shot, ONE_SHOTS};
 pub use registry::{
     agent, all, builtin_agents, detect, detect_all, detect_launched, end_session, failure_cause,
-    harness_options, known_origin, known_telemetry_harness, launched, resolve_model, shutdown,
-    sign_in_revision, skips_saved_env, start, start_hosts, telemetry_harness, Depth, StarterAgent,
-    BUILTIN_HARNESSES,
+    harness_options, known_origin, launched, resolve_model, shutdown, sign_in_revision,
+    skips_saved_env, start, start_hosts, telemetry_harness, Depth, StarterAgent, ORIGIN_MARKERS,
 };
-pub use system::settings::HarnessId;
 
 pub fn gate_asks_before_tools(session_id: &str) -> bool {
     let path = agents_antigravity::approvals_path(session_id);
@@ -90,6 +90,8 @@ pub async fn watcher_model(
     agents_codex::codex_luna(profile).await
 }
 
-pub fn running_turn_attribution(thread: &str) -> Option<(&'static str, String, Option<String>)> {
+pub fn running_turn_attribution(
+    thread: &str,
+) -> Option<(agents_contract::Harness, String, Option<String>)> {
     agents_codex::running_turn_attribution(thread)
 }

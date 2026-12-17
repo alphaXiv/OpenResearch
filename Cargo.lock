@@ -217,6 +217,7 @@ name = "agents-contract"
 version = "0.2.32"
 dependencies = [
  "async-trait",
+ "diesel",
  "keep",
  "schemars 1.2.2",
  "serde",
@@ -4636,6 +4637,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 name = "store"
 version = "0.2.32"
 dependencies = [
+ "agents-contract",
  "diesel",
  "diesel_migrations",
  "orx-host-proto",

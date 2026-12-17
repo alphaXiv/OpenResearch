@@ -1,3 +1,4 @@
+use agents_contract::Harness;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -54,12 +55,13 @@ impl PriceList {
         Ok(Self { providers, makers })
     }
 
-    fn rates(&self, harness: &str, model: &str, provider: Option<&str>) -> Option<&Value> {
+    fn rates(&self, harness: &Harness, model: &str, provider: Option<&str>) -> Option<&Value> {
         let entry = |provider: &str, model: &str| {
             let cost = &self.providers.get(provider)?.models.get(model)?.cost;
             cost.is_object().then_some(cost)
         };
-        let provider = provider.filter(|p| !(harness == "claude-code" && *p == "firstParty"));
+        let provider =
+            provider.filter(|p| !(*harness == Harness::ClaudeCode && *p == "firstParty"));
         if let Some(provider) = provider {
             return entry(provider, model);
         }
@@ -80,7 +82,7 @@ impl PriceList {
 
     pub fn price(
         &self,
-        harness: &str,
+        harness: &Harness,
         model: &str,
         provider: Option<&str>,
         usage: &TokenUsage,

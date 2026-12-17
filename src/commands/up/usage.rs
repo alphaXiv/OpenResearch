@@ -173,7 +173,8 @@ async fn readers(state: &Server) -> Vec<Reader> {
 #[serde(rename_all = "camelCase")]
 pub(super) struct ClearLimitRequest {
     model: Option<String>,
-    harness: String,
+    #[schemars(with = "String")]
+    harness: agents::Harness,
     profile: Option<String>,
 }
 
@@ -195,13 +196,10 @@ impl command::Command for ClearUsageLimit {
         request: ClearLimitRequest,
     ) -> std::result::Result<Acknowledged, ApiError> {
         let state = cx.state;
-        if request.harness.trim().is_empty() {
-            return Err(bad_request("A usage limit belongs to an agent."));
-        }
         state
             .chat
             .usage_limit(chats::LimitChange::Clear {
-                account: (request.harness.as_str(), request.profile.as_deref()),
+                account: (&request.harness, request.profile.as_deref()),
                 model: request.model.as_deref(),
             })
             .map_err(|error| {

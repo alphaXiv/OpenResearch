@@ -107,13 +107,10 @@ pub struct StoredSwarmQuestion {
     pub updated_at: i64,
 }
 
-#[derive(
-    Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, Hash, schemars::JsonSchema,
-)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SwarmProvider {
-    #[schemars(with = "system::settings::HarnessId")]
-    pub harness: String,
+    pub harness: agents::Harness,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
 }
@@ -748,12 +745,12 @@ impl ChatsDb<'_> {
         let Some((chat_harness, chat_profile)) = chat_sessions::table
             .find(session_id)
             .select((chat_sessions::harness, chat_sessions::profile_id))
-            .first::<(String, Option<String>)>(&mut *self.conn())
+            .first::<(agents::Harness, Option<String>)>(&mut *self.conn())
             .optional()?
         else {
             return Ok(Vec::new());
         };
-        let mut samples: Vec<(String, Option<String>, Option<i64>)> = chat_turns::table
+        let mut samples: Vec<(agents::Harness, Option<String>, Option<i64>)> = chat_turns::table
             .inner_join(u::table.on(u::turn_id.eq(chat_turns::id)))
             .inner_join(s::table.on(s::execution_id.eq(u::execution_id)))
             .filter(chat_turns::session_id.eq(session_id))
@@ -769,10 +766,12 @@ impl ChatsDb<'_> {
                 .filter(s::recorded_at.ge(since))
                 .filter(s::cost_micros.is_not_null())
                 .select((s::harness, s::cost_currency, s::cost_micros))
-                .load::<(String, Option<String>, Option<i64>)>(&mut *self.conn())?,
+                .load::<(agents::Harness, Option<String>, Option<i64>)>(&mut *self.conn())?,
         );
-        let mut totals =
-            std::collections::BTreeMap::<(String, Option<String>, Option<String>), i64>::new();
+        let mut totals = std::collections::BTreeMap::<
+            (agents::Harness, Option<String>, Option<String>),
+            i64,
+        >::new();
         for (harness, currency, micros) in samples {
             let profile = (harness == chat_harness)
                 .then(|| chat_profile.clone())

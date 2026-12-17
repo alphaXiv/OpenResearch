@@ -71,7 +71,7 @@ pub(crate) struct TurnCtx {
     pub terminal_error: Option<(String, String)>,
     pub usage_resets: agents::contract::UsageResets,
     pub session_id: String,
-    pub harness: String,
+    pub harness: agents::Harness,
     pub native_session_id: Option<String>,
     pub native_fork_at: Option<String>,
     pub native_message_id: Option<String>,
@@ -108,7 +108,7 @@ pub(crate) struct SavedMessageSnapshot {
     pub completed_at: Option<i64>,
     pub result_native_session_id: Option<String>,
     pub result_native_message_id: Option<String>,
-    pub native_harness: String,
+    pub native_harness: agents::Harness,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -947,8 +947,7 @@ impl TurnCtx {
                         && stored.completed_at == snapshot.completed_at
                         && stored.result_native_session_id == snapshot.result_native_session_id
                         && stored.result_native_message_id == snapshot.result_native_message_id
-                        && stored.native_harness.as_deref()
-                            == Some(snapshot.native_harness.as_str())
+                        && stored.native_harness.as_ref() == Some(&snapshot.native_harness)
                 })
             } else {
                 self.last_saved.as_ref() == Some(&snapshot)

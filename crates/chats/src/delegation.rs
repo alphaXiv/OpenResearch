@@ -39,7 +39,10 @@ fn mode_rank(mode: PermissionMode) -> u8 {
     }
 }
 
-pub fn delegate_permission(parent: &StoredChatSession, harness_id: &str) -> Result<Option<String>> {
+pub fn delegate_permission(
+    parent: &StoredChatSession,
+    harness_id: &agents::Harness,
+) -> Result<Option<String>> {
     let ceiling = permission_rank(parent).unwrap_or(0);
     let child = agents::agent(harness_id).ok_or_else(|| anyhow!("unknown agent {harness_id}"))?;
     let choices = (child.spec().options)().permission_modes;

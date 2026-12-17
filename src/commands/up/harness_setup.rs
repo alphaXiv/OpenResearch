@@ -23,7 +23,7 @@ pub(super) async fn connect(
     if let Some(refusal) = request.refusal() {
         return bad_request(refusal).into_response();
     }
-    let session = PendingSession::new(SessionKind::AgentSetup, request.harness.clone());
+    let session = PendingSession::new(SessionKind::AgentSetup, request.harness.to_string());
     let held = match admit_session(session).await {
         Ok(held) => held,
         Err(unavailable) => return unavailable.into_response(),

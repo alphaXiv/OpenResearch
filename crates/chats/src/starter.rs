@@ -301,7 +301,7 @@ enum Cached {
     Prompts(Vec<StarterPrompt>),
     Failed {
         at: Instant,
-        harness: String,
+        harness: agents::Harness,
         profile: Option<String>,
         model: Option<String>,
     },

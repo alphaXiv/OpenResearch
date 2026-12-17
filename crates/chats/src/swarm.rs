@@ -243,7 +243,7 @@ pub struct StartSwarmRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SwarmProposedAgent {
-    pub harness: String,
+    pub harness: agents::Harness,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile_id: Option<String>,
     pub model: String,
@@ -311,7 +311,7 @@ pub fn default_swarm_effort(model: &str) -> Option<String> {
     }
 }
 
-fn swarm_permission_mode(harness_id: &str) -> Option<String> {
+fn swarm_permission_mode(harness_id: &agents::Harness) -> Option<String> {
     let child = agents::agent(harness_id)?;
     let choices = (child.spec().options)().permission_modes;
     if choices.is_empty() {
@@ -700,7 +700,7 @@ pub async fn start_swarm(
             members: members.len() as u64,
             harnesses: members
                 .iter()
-                .filter_map(|member| agents::known_telemetry_harness(&member.harness))
+                .map(|member| agents::telemetry_harness(&member.harness))
                 .collect(),
             compute_backend: swarm.config.compute_backend.as_deref(),
         },
@@ -829,7 +829,7 @@ fn resolve_companion_session(
 }
 
 struct ExpandedAgent {
-    harness: String,
+    harness: agents::Harness,
     profile_id: Option<String>,
     model: String,
     reasoning_level: Option<String>,
@@ -841,14 +841,14 @@ fn expand_agents(agents: &[SwarmAgentConfig]) -> Result<Vec<ExpandedAgent>> {
         if entry.count == 0 {
             continue;
         }
-        let harness = entry.harness.trim();
+        let harness = &entry.harness;
         let model = entry.model.trim();
-        if harness.is_empty() || model.is_empty() {
+        if model.is_empty() {
             bail!("Every swarm agent must specify both a harness and a model.");
         }
         for _ in 0..entry.count {
             out.push(ExpandedAgent {
-                harness: harness.to_string(),
+                harness: harness.clone(),
                 profile_id: entry.profile_id.clone(),
                 model: model.to_string(),
                 reasoning_level: entry.reasoning_level.clone(),
@@ -1037,7 +1037,7 @@ pub async fn propose_swarm_setup(
                     .agents
                     .iter()
                     .filter(|a| a.count > 0)
-                    .filter_map(|a| agents::known_telemetry_harness(&a.harness))
+                    .map(|a| agents::telemetry_harness(&a.harness))
                     .collect(),
                 compute_backend: normalized.compute_backend.as_deref(),
             },
@@ -1604,7 +1604,7 @@ pub fn provider_of(member: &StoredSwarmMember) -> SwarmProvider {
     }
 }
 
-fn provider_name(harness_id: &str) -> String {
+fn provider_name(harness_id: &agents::Harness) -> String {
     agents::agent(harness_id)
         .map(|agent| agent.spec().name.to_string())
         .unwrap_or_else(|| harness_id.to_string())
@@ -1805,7 +1805,7 @@ pub async fn subscription_accounts(chat: &Chats) -> Option<HashSet<SwarmProvider
             .filter(|entry| entry["authMethod"] == "oauth")
             .filter_map(|entry| {
                 Some(SwarmProvider {
-                    harness: entry["id"].as_str()?.to_string(),
+                    harness: entry["id"].as_str()?.parse().ok()?,
                     profile: entry["profile"]["id"].as_str().map(str::to_string),
                 })
             })
@@ -1942,7 +1942,7 @@ pub async fn switch_member_agent(
             .occupied(&member.session_id)
             .await
             .is_some();
-    let describe = |harness: &str, model: &str, effort: Option<&str>| {
+    let describe = |harness: &agents::Harness, model: &str, effort: Option<&str>| {
         let agent = provider_name(harness);
         match effort {
             Some(effort) => format!("{agent} `{model}` ({effort} effort)"),

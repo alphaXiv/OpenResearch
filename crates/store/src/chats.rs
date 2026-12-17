@@ -10,7 +10,7 @@ pub struct StoredChatSession {
     pub profile_id: Option<String>,
     pub id: String,
     pub project_id: String,
-    pub harness: String,
+    pub harness: agents_contract::Harness,
     pub native_session_id: Option<String>,
     pub native_fork_at: Option<String>,
     pub title: Option<String>,
@@ -115,7 +115,7 @@ impl Store {
         .ok_or_else(|| diesel::result::Error::NotFound.into())
     }
 
-    pub fn native_session_ids(&self, harness: &str) -> Result<Vec<String>> {
+    pub fn native_session_ids(&self, harness: &agents_contract::Harness) -> Result<Vec<String>> {
         use schema::{chat_messages, chat_sessions};
         let mut ids: Vec<String> = chat_sessions::table
             .filter(chat_sessions::harness.eq(harness))

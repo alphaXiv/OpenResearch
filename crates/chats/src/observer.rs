@@ -53,7 +53,12 @@ impl TurnObserver for Chats {
         }
     }
 
-    fn usage(self: Arc<Self>, account: (&str, Option<&str>), model: Option<&str>, usage: Usage) {
+    fn usage(
+        self: Arc<Self>,
+        account: (&agents::Harness, Option<&str>),
+        model: Option<&str>,
+        usage: Usage,
+    ) {
         match usage {
             Usage::Limited { reset_at, since } => {
                 self.hold_for_usage_limit(account, model, reset_at, since);
@@ -156,7 +161,7 @@ impl TurnObserver for Chats {
     fn session_events(
         self: Arc<Self>,
         session_id: &str,
-        harness: &str,
+        harness: &agents::Harness,
         project: Option<LocalProject>,
     ) -> Arc<dyn SessionHost> {
         crate::events::session_events(&self, session_id, harness, project)

@@ -11,8 +11,7 @@ use system::now_ms;
 #[diesel(table_name = usage_limits, check_for_backend(diesel::sqlite::Sqlite))]
 #[serde(rename_all = "camelCase")]
 pub struct UsageLimit {
-    #[schemars(with = "system::settings::HarnessId")]
-    pub harness: String,
+    pub harness: agents::Harness,
     #[diesel(
         select_expression = store_sql::nullif(usage_limits::profile, ""),
         select_expression_type = store_sql::nullif<Text, usage_limits::profile, diesel::dsl::AsExprOf<&'static str, Text>>,
@@ -31,7 +30,7 @@ pub struct UsageLimit {
 impl ChatsDb<'_> {
     pub fn record_usage_limit(
         self,
-        harness: &str,
+        harness: &agents::Harness,
         profile: Option<&str>,
         model: Option<&str>,
         reset_at: i64,
@@ -58,7 +57,7 @@ impl ChatsDb<'_> {
 
     pub fn clear_usage_limit(
         self,
-        harness: &str,
+        harness: &agents::Harness,
         profile: Option<&str>,
         model: Option<&str>,
         reset_at: Option<i64>,
@@ -86,7 +85,7 @@ impl ChatsDb<'_> {
 
     pub fn usage_limit(
         self,
-        harness: &str,
+        harness: &agents::Harness,
         profile: Option<&str>,
         model: Option<&str>,
     ) -> Result<Option<UsageLimit>> {

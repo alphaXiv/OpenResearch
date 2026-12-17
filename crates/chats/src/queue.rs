@@ -726,8 +726,8 @@ impl Chats {
             .get_chat_session(session_id)
             .ok()
             .flatten()
-            .map(|session| session.harness)
-            .unwrap_or_else(|| "unknown".into());
+            .map(|session| agents::telemetry_harness(&session.harness))
+            .unwrap_or_else(|| account::telemetry::Harness::wire("unknown"));
         let exhausted_attempts = {
             let mut map = self.queued.lock().unwrap();
             let Some(queue) = map.get_mut(session_id) else {
@@ -755,7 +755,7 @@ impl Chats {
         self.emit_queued(session_id);
         account::telemetry::capture(account::telemetry::Event::ChatRecoveryAction {
             retry: account::telemetry::Retry {
-                harness: agents::telemetry_harness(&harness),
+                harness: harness.clone(),
                 owner: "orx",
                 reason: "queue_dispatch",
                 attempt: i64::from(exhausted_attempts),
@@ -1197,12 +1197,12 @@ impl Chats {
                 let harness = Store::open()
                     .ok()
                     .and_then(|store| store.get_chat_session(session_id).ok().flatten())
-                    .map(|session| session.harness)
-                    .unwrap_or_else(|| "unknown".into());
+                    .map(|session| agents::telemetry_harness(&session.harness))
+                    .unwrap_or_else(|| account::telemetry::Harness::wire("unknown"));
                 if item.dispatch_attempts == 1 {
                     account::telemetry::capture(account::telemetry::Event::ChatRetryStarted(
                         account::telemetry::Retry {
-                            harness: agents::telemetry_harness(&harness),
+                            harness: harness.clone(),
                             owner: "orx",
                             reason: "queue_dispatch",
                             attempt: i64::from(item.dispatch_attempts),
@@ -1215,7 +1215,7 @@ impl Chats {
                 if retry_delay.is_none() {
                     account::telemetry::capture(account::telemetry::Event::ChatRetryExhausted(
                         account::telemetry::Retry {
-                            harness: agents::telemetry_harness(&harness),
+                            harness: harness.clone(),
                             owner: "orx",
                             reason: "queue_dispatch",
                             attempt: i64::from(item.dispatch_attempts),

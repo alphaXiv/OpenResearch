@@ -2,7 +2,8 @@ use super::*;
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct SkillsQ {
-    harness: Option<String>,
+    #[schemars(with = "Option<String>")]
+    harness: Option<agents::Harness>,
     project: Option<String>,
 }
 
@@ -22,7 +23,8 @@ pub struct SkillEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     plugin: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    harness: Option<Option<String>>,
+    #[schemars(with = "Option<Option<String>>")]
+    harness: Option<Option<agents::Harness>>,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -70,7 +72,7 @@ impl Command for ListSkills {
                 .map(|project| {
                     crate::skills::uploaded::list_project_skills(
                         std::path::Path::new(&project.repo_path),
-                        q.harness.as_deref(),
+                        q.harness.as_ref(),
                     )
                 })
                 .unwrap_or_default();
@@ -90,7 +92,7 @@ impl Command for ListSkills {
             for s in crate::skills::bundled::skills(crate::skills::bundled::SkillSet::Local) {
                 skills.push(builtin(s.name, s.description()));
             }
-            for s in crate::skills::uploaded::list_for_harness(q.harness.as_deref()) {
+            for s in crate::skills::uploaded::list_for_harness(q.harness.as_ref()) {
                 skills.push(SkillEntry {
                     name: if project_names.contains(&s.name) {
                         format!("{}@u", s.name)
@@ -168,7 +170,7 @@ impl Command for GetSkill {
         let content = tokio::task::spawn_blocking(move || {
             crate::skills::uploaded::content(
                 &skill_name,
-                q.harness.as_deref(),
+                q.harness.as_ref(),
                 project_repo.as_deref().map(std::path::Path::new),
             )
         })

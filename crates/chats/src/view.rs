@@ -1,5 +1,5 @@
 use agents::transcript::ContextUsage;
-use agents::{HarnessId, HarnessOptions, ModelView};
+use agents::{Harness, HarnessOptions, ModelView};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use system::schema::nullable;
@@ -44,7 +44,7 @@ impl schemars::JsonSchema for QueuedItem {
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
         let orx = nullable::<agents::transcript::OrxSource>(generator);
-        let harness = generator.subschema_for::<system::settings::HarnessId>();
+        let harness = generator.subschema_for::<Harness>();
         schemars::json_schema!({
             "type": "object",
             "properties": {
@@ -108,7 +108,7 @@ pub struct ChatSessionView {
     pub project_id: String,
     #[schemars(schema_with = "nullable::<PendingProject>")]
     pub pending_project: Option<PendingProject>,
-    pub harness: HarnessId,
+    pub harness: Harness,
     #[schemars(schema_with = "nullable::<String>")]
     pub profile: Option<String>,
     #[schemars(schema_with = "nullable::<String>")]

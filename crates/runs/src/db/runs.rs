@@ -74,8 +74,7 @@ pub struct PendingAgent {
     pub project: Option<String>,
     pub session_id: String,
     pub side_parent_id: Option<String>,
-    #[schemars(with = "system::settings::HarnessId")]
-    pub harness: String,
+    pub harness: agents::Harness,
     pub title: Option<String>,
     pub resumes_after_restart: bool,
 }
@@ -169,7 +168,7 @@ impl RunsDb<'_> {
                 Option<String>,
                 String,
                 Option<String>,
-                String,
+                agents::Harness,
                 Option<String>,
             )>(&mut *conn)?
             .into_iter()

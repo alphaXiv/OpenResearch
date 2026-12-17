@@ -30,7 +30,7 @@ impl Account for Antigravity {
 
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
         account::detect_at(
-            HarnessInfo::new(SPEC.id.as_ref(), SPEC.name.as_ref()),
+            HarnessInfo::new(SPEC.id.clone(), SPEC.name.as_ref()),
             input.snapshot,
         )
         .await

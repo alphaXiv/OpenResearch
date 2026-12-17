@@ -704,26 +704,20 @@ fn emit(event: impl Into<String>, extra: serde_json::Value) {
     }
 }
 
-#[derive(Clone, Copy)]
-pub struct Harness<'a>(&'a str);
-
-impl Harness<'static> {
-    pub fn wire(id: &'static str) -> Self {
-        Self(id)
-    }
-}
+#[derive(Clone)]
+pub struct Harness<'a>(std::borrow::Cow<'a, str>);
 
 impl<'a> Harness<'a> {
-    pub fn unlisted(id: &'a str) -> Self {
-        Self(if id.starts_with("acp:") {
-            "acp:custom"
-        } else {
-            id
-        })
+    pub fn wire(id: impl Into<std::borrow::Cow<'a, str>>) -> Self {
+        Self(id.into())
     }
 
-    pub fn id(self) -> &'a str {
-        self.0
+    pub fn custom_acp() -> Self {
+        Self(std::borrow::Cow::Borrowed("acp:custom"))
+    }
+
+    pub fn id(&self) -> &str {
+        &self.0
     }
 }
 
@@ -957,7 +951,7 @@ impl Event<'_> {
                 model,
                 harness,
             } => {
-                let (Some(model), Some(harness)) = (model_label(model), bounded_label(harness.0))
+                let (Some(model), Some(harness)) = (model_label(model), bounded_label(&harness.0))
                 else {
                     return None;
                 };
@@ -977,7 +971,7 @@ impl Event<'_> {
                 new,
                 free,
             } => {
-                let (Some(model), Some(harness)) = (model_label(model), bounded_label(harness.0))
+                let (Some(model), Some(harness)) = (model_label(model), bounded_label(&harness.0))
                 else {
                     return None;
                 };
@@ -1010,7 +1004,7 @@ impl Event<'_> {
                 "swarm_proposed",
                 swarm_roster(
                     roster.members,
-                    roster.harnesses.iter().map(|harness| harness.0),
+                    roster.harnesses.iter().map(Harness::id),
                     roster.compute_backend,
                 ),
             ),
@@ -1018,7 +1012,7 @@ impl Event<'_> {
                 "swarm_started",
                 swarm_roster(
                     roster.members,
-                    roster.harnesses.iter().map(|harness| harness.0),
+                    roster.harnesses.iter().map(Harness::id),
                     roster.compute_backend,
                 ),
             ),

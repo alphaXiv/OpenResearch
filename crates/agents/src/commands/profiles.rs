@@ -4,10 +4,12 @@ use serde_json::Value;
 use system::error::anyhow;
 
 use super::{CreatedId, Cx, EntryPath};
+use agents_contract::Harness;
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct CreateAgentProfileReq {
-    harness: String,
+    #[schemars(with = "String")]
+    harness: Harness,
     name: String,
     icon: Option<Value>,
 }
@@ -67,7 +69,7 @@ impl Command for SetAgentProfileKey {
         use tokio::io::AsyncWriteExt;
 
         cx.host.admit(api::Admit::DataDir)?;
-        if crate::profiles::harness_of(&id) != Some("codex") {
+        if crate::profiles::harness_of(&id) != Some(Harness::Codex) {
             return Err(bad_request("Choose an existing OpenAI Codex account"));
         }
         let key = req.api_key.trim();
@@ -118,7 +120,7 @@ impl Command for SetAgentProfileKey {
             .into());
         }
 
-        cx.catalog.refresh("codex", false).await;
+        cx.catalog.refresh(&Harness::Codex, false).await;
         crate::usage::PLANS.accounts_changed();
         cx.host.usage_changed();
         Ok(OK)
@@ -184,14 +186,14 @@ impl Command for DeleteAgentProfile {
         let harness = crate::profiles::harness_of(&id)
             .ok_or_else(|| bad_request("Choose an existing agent account"))?;
         if let Ok(env) = crate::profiles::login_env(&id) {
-            let bin = if harness == "claude-code" {
+            let bin = if harness == Harness::ClaudeCode {
                 agents_claude::find_claude()
             } else {
                 agents_codex::find_codex()
             };
             if let Some(bin) = bin {
                 let mut command = system::process::tokio_command(bin);
-                if harness == "claude-code" {
+                if harness == Harness::ClaudeCode {
                     command
                         .args(agents_claude::profile_args())
                         .args(["auth", "logout"]);

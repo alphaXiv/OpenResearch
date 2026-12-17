@@ -17,7 +17,7 @@ pub struct AcpSessionState {
 
 impl Turns {
     pub fn start_acp(store: &Store, session: &StoredChatSession) -> Result<()> {
-        if !session.harness.starts_with("acp:") {
+        if !session.harness.is_acp() {
             return Ok(());
         }
         let state = match session
@@ -26,13 +26,16 @@ impl Turns {
             .map(|parent| Self::acp_state(store, parent))
             .transpose()?
             .flatten()
-            .filter(|state| state.launch.id == session.harness)
-        {
+            .filter(|state| {
+                agents::acp_harness(&state.launch).is_ok_and(|id| id == session.harness)
+            }) {
             Some(state) => state,
             None => {
                 let launch = agents::custom_agent_definitions()
                     .into_iter()
-                    .find(|definition| definition.id == session.harness)
+                    .find(|definition| {
+                        agents::acp_harness(definition).is_ok_and(|id| id == session.harness)
+                    })
                     .ok_or_else(|| anyhow!("This ACP agent is no longer configured"))?;
                 launch.validate()?;
                 AcpSessionState {

@@ -708,16 +708,11 @@ pub enum ViewCommand {
 }
 
 pub(crate) fn agent_origin() -> Option<String> {
-    let found: Vec<_> = [
-        ("CLAUDECODE", "claude-code"),
-        ("CODEX_THREAD_ID", "codex"),
-        ("OPENCODE", "opencode"),
-        ("CURSOR_AGENT", "cursor"),
-    ]
-    .into_iter()
-    .filter(|(key, _)| std::env::var(key).is_ok_and(|value| !value.is_empty()))
-    .map(|(_, harness)| harness.to_string())
-    .collect();
+    let found: Vec<_> = agents::ORIGIN_MARKERS
+        .into_iter()
+        .filter(|(key, _)| std::env::var(key).is_ok_and(|value| !value.is_empty()))
+        .map(|(_, harness)| harness.to_string())
+        .collect();
     match found.len() {
         0 => None,
         1 => found.into_iter().next(),

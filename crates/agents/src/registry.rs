@@ -3,32 +3,29 @@ use futures::StreamExt;
 use system::error::{anyhow, Result};
 
 use agents_contract::options::HarnessOptions;
-use agents_contract::{Driver, FailureCause, Harness};
+use agents_contract::{Agent, Driver, FailureCause, Harness};
 use agents_contract::{HarnessAuthState, HarnessInfo};
 
-pub const BUILTIN_HARNESSES: [&str; 5] =
-    ["claude-code", "codex", "opencode", "cursor", "antigravity"];
-
-pub fn known_telemetry_harness(id: &str) -> Option<account::telemetry::Harness<'_>> {
-    use account::telemetry::Harness;
-    if id.starts_with("acp:") {
-        return Some(match agents_acp::telemetry_id(id) {
-            Some(wire) => Harness::wire(wire),
-            None => Harness::unlisted(id),
-        });
+pub fn telemetry_harness(harness: &Harness) -> account::telemetry::Harness<'static> {
+    use account::telemetry::Harness as Wire;
+    if harness.is_acp() {
+        return agents_acp::telemetry_id(harness).map_or_else(Wire::custom_acp, Wire::wire);
     }
-    BUILTIN_HARNESSES
-        .into_iter()
-        .find(|known| *known == id)
-        .map(Harness::wire)
+    Wire::wire(harness.to_string())
 }
 
-pub fn telemetry_harness(id: &str) -> account::telemetry::Harness<'_> {
-    known_telemetry_harness(id).unwrap_or_else(|| account::telemetry::Harness::unlisted(id))
-}
+pub const ORIGIN_MARKERS: [(&str, Harness); 4] = [
+    ("CLAUDECODE", Harness::ClaudeCode),
+    ("CODEX_THREAD_ID", Harness::Codex),
+    ("OPENCODE", Harness::OpenCode),
+    ("CURSOR_AGENT", Harness::Cursor),
+];
 
 pub fn known_origin(origin: &str) -> bool {
-    ["claude-code", "codex", "opencode", "cursor", "unknown"].contains(&origin)
+    origin == "unknown"
+        || origin
+            .parse()
+            .is_ok_and(|origin: Harness| ORIGIN_MARKERS.iter().any(|(_, known)| *known == origin))
 }
 
 pub fn failure_cause(kind: &str, message: &str) -> Option<FailureCause> {
@@ -47,8 +44,8 @@ pub fn failure_cause(kind: &str, message: &str) -> Option<FailureCause> {
         })
 }
 
-pub fn harness_options(harness_id: &str) -> Option<HarnessOptions> {
-    if harness_id.starts_with("acp:") {
+pub fn harness_options(harness_id: &Harness) -> Option<HarnessOptions> {
+    if harness_id.is_acp() {
         Some((agents_contract::specs::ACP.options)())
     } else {
         Some((agent(harness_id)?.spec().options)())
@@ -62,16 +59,22 @@ pub fn all() -> Vec<Box<dyn Driver>> {
         .collect()
 }
 
-fn registry_with_acp(definitions: Vec<agents_acp::Definition>) -> Vec<Box<dyn Harness>> {
-    let mut harnesses: Vec<Box<dyn Harness>> = vec![
+fn registry_with_acp(definitions: Vec<agents_acp::Definition>) -> Vec<Box<dyn Agent>> {
+    let mut harnesses: Vec<Box<dyn Agent>> = vec![
         Box::new(agents_claude::ClaudeCode),
         Box::new(agents_codex::Codex),
         Box::new(agents_opencode::OpenCode),
         Box::new(agents_cursor::Cursor),
         Box::new(agents_antigravity::Antigravity),
     ];
-    harnesses.extend(definitions.into_iter().map(|definition| {
-        Box::new(agents_acp::Acp::new(definition, crate::managed::product)) as Box<dyn Harness>
+    harnesses.extend(definitions.into_iter().filter_map(|definition| {
+        match agents_acp::Acp::new(definition, crate::managed::product) {
+            Ok(acp) => Some(Box::new(acp) as Box<dyn Agent>),
+            Err(error) => {
+                eprintln!("orx: skipping a saved ACP agent: {error:#}");
+                None
+            }
+        }
     }));
     harnesses
 }
@@ -80,7 +83,7 @@ pub fn builtin_agents() -> [&'static dyn Driver; 5] {
     builtin_harnesses().map(|harness| harness as &dyn Driver)
 }
 
-pub(crate) fn builtin_harnesses() -> [&'static dyn Harness; 5] {
+pub(crate) fn builtin_harnesses() -> [&'static dyn Agent; 5] {
     [
         &agents_claude::ClaudeCode,
         &agents_codex::Codex,
@@ -90,7 +93,7 @@ pub(crate) fn builtin_harnesses() -> [&'static dyn Harness; 5] {
     ]
 }
 
-pub fn sign_in_revision(harness: &str, profile: Option<&str>) -> Result<String> {
+pub fn sign_in_revision(harness: &Harness, profile: Option<&str>) -> Result<String> {
     use sha2::{Digest, Sha256};
 
     let (files, vars) = match lookup(harness) {
@@ -113,24 +116,27 @@ pub fn sign_in_revision(harness: &str, profile: Option<&str>) -> Result<String> 
     Ok(format!("{:x}", Sha256::digest(revision)))
 }
 
-pub fn agent(id: &str) -> Option<Box<dyn Driver>> {
+pub fn agent(id: &Harness) -> Option<Box<dyn Driver>> {
     lookup(id).map(|harness| harness as Box<dyn Driver>)
 }
 
-pub(crate) fn lookup(id: &str) -> Option<Box<dyn Harness>> {
-    let definitions = if id.starts_with("acp:") {
+pub(crate) fn lookup(id: &Harness) -> Option<Box<dyn Agent>> {
+    let definitions = if id.is_acp() {
         agents_acp::registered_definitions()
     } else {
         Vec::new()
     };
     registry_with_acp(definitions)
         .into_iter()
-        .find(|agent| agent.spec().id == id)
+        .find(|agent| agent.spec().id == *id)
 }
 
-pub fn launched(id: &str, launch: agents_acp::Definition) -> Option<Box<dyn Driver>> {
-    (launch.id == id)
-        .then(|| Box::new(agents_acp::Acp::new(launch, crate::managed::product)) as Box<dyn Driver>)
+pub fn launched(id: &Harness, launch: agents_acp::Definition) -> Result<Option<Box<dyn Driver>>> {
+    if agents_acp::harness(&launch)? != *id {
+        return Ok(None);
+    }
+    let acp = agents_acp::Acp::new(launch, crate::managed::product)?;
+    Ok(Some(Box::new(acp) as Box<dyn Driver>))
 }
 
 pub fn start_hosts(model_override: Option<String>) {
@@ -160,19 +166,19 @@ pub enum Depth {
     Full,
 }
 
-pub async fn detect(id: &str, depth: Depth) -> Option<HarnessInfo> {
+pub async fn detect(id: &Harness, depth: Depth) -> Option<HarnessInfo> {
     detect_with(lookup(id)?.as_ref(), depth).await
 }
 
-pub async fn detect_launched(launch: agents_acp::Definition, depth: Depth) -> Option<HarnessInfo> {
-    detect_with(
-        &agents_acp::Acp::new(launch, crate::managed::product),
-        depth,
-    )
-    .await
+pub async fn detect_launched(
+    launch: agents_acp::Definition,
+    depth: Depth,
+) -> Result<Option<HarnessInfo>> {
+    let acp = agents_acp::Acp::new(launch, crate::managed::product)?;
+    Ok(detect_with(&acp, depth).await)
 }
 
-async fn detect_with(agent: &dyn Harness, depth: Depth) -> Option<HarnessInfo> {
+async fn detect_with(agent: &dyn Agent, depth: Depth) -> Option<HarnessInfo> {
     let snapshot = depth == Depth::Snapshot;
     let timing = agents_shared::detect::detect_timing();
     let start = std::time::Instant::now();
@@ -213,13 +219,13 @@ async fn detect_with(agent: &dyn Harness, depth: Depth) -> Option<HarnessInfo> {
     })
 }
 
-fn catalog_harnesses() -> impl Iterator<Item = Box<dyn Harness>> {
+fn catalog_harnesses() -> impl Iterator<Item = Box<dyn Agent>> {
     registry_with_acp(agents_acp::catalog_definitions(crate::managed::product)).into_iter()
 }
 
-pub fn catalog_harness_ids() -> Vec<String> {
+pub fn catalog_harness_ids() -> Vec<Harness> {
     catalog_harnesses()
-        .map(|agent| agent.spec().id.to_string())
+        .map(|agent| agent.spec().id.clone())
         .collect()
 }
 
@@ -241,13 +247,14 @@ pub fn resolve_model(info: &mut HarnessInfo, configured: Option<&str>) {
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, schemars::JsonSchema)]
 pub struct StarterAgent {
     pub profile: Option<String>,
-    pub harness: String,
+    #[schemars(with = "String")]
+    pub harness: Harness,
     pub model: Option<String>,
 }
 
 impl StarterAgent {
     pub fn missing_opencode_model(&self) -> bool {
-        self.harness == "opencode"
+        self.harness == Harness::OpenCode
             && self
                 .model
                 .as_deref()
@@ -261,10 +268,10 @@ impl StarterAgent {
     }
 }
 
-pub fn skips_saved_env(harness: &str, key: &str) -> bool {
+pub fn skips_saved_env(harness: &Harness, key: &str) -> bool {
     match harness {
-        "claude-code" => agents_claude::sign_in_vars().any(|var| var == key),
-        "codex" => matches!(key, "CODEX_API_KEY" | "OPENAI_BASE_URL"),
+        Harness::ClaudeCode => agents_claude::sign_in_vars().any(|var| var == key),
+        Harness::Codex => matches!(key, "CODEX_API_KEY" | "OPENAI_BASE_URL"),
         _ => false,
     }
 }

@@ -178,7 +178,8 @@ const BOTTLENECK_REPORT: &str =
 #[serde(rename_all = "camelCase")]
 pub struct DemoSelection {
     pub profile: Option<String>,
-    pub harness: String,
+    #[schemars(with = "String")]
+    pub harness: agents::Harness,
     pub model: Option<String>,
     pub permission_mode: Option<String>,
     pub reasoning_level: Option<String>,
@@ -918,12 +919,12 @@ const SFT_PROGRESS: &[&str] = &[
     "SFT is converging cleanly. Validation BPB after an early step-200 bump has fallen monotonically: 1.0174 → 1.0580 → 0.9914 → 0.9513 → 0.9141 → 0.8483 → 0.7950 → **0.7486** at step 1,400, with about 100 steps plus the final save and chat check remaining.",
 ];
 
-fn assistant_parts(harness: &str) -> Vec<WirePart> {
+fn assistant_parts(harness: &agents::Harness) -> Vec<WirePart> {
     let mut parts = vec![WirePart::text(
         "intro",
         "I’ll keep this attached to one local baseline, inspect the exact local pipeline, make stage reporting and the portability and SFT safeguards part of the experiment before launch, then stay on the streamed output through tokenizer training, base training and evaluation, SFT, and the final chat check.",
     )];
-    if harness == "opencode" {
+    if *harness == agents::Harness::OpenCode {
         parts.push(tool_part(
             "todo",
             "todowrite",
@@ -937,7 +938,7 @@ fn assistant_parts(harness: &str) -> Vec<WirePart> {
         ));
     }
     let (read_name, read_input, edit_name, edit_input, shell_name) = match harness {
-        "claude-code" | "cursor" | "antigravity" => (
+        agents::Harness::ClaudeCode | agents::Harness::Cursor | agents::Harness::Antigravity => (
             "Read",
             json!({ "file_path": "runs/runcpu.sh", "filePath": "runs/runcpu.sh" }),
             "Edit",
@@ -949,7 +950,7 @@ fn assistant_parts(harness: &str) -> Vec<WirePart> {
             }),
             "Bash",
         ),
-        "opencode" => (
+        agents::Harness::OpenCode => (
             "read",
             json!({ "filePath": "runs/runcpu.sh" }),
             "bash",
@@ -1102,11 +1103,11 @@ fn assistant_parts(harness: &str) -> Vec<WirePart> {
         "The CLI loaded SFT checkpoint 1499 on MPS and answered correctly: **“Paris … The capital of France is Paris.”** Its later continuation became repetitive, reflecting the tiny local model, but inference worked and the requested answer was correct. I’m preserving the complete tokenizer, base, evaluation, SFT, and chat record in the artifact now.",
     ));
     let (report_tool, report_input) = match harness {
-        "claude-code" | "cursor" | "antigravity" => (
+        agents::Harness::ClaudeCode | agents::Harness::Cursor | agents::Harness::Antigravity => (
             "Bash",
             json!({ "command": "printf '%s\\n' '# nanochat local pipeline results' 'Base validation BPB: 1.165758' 'SFT validation BPB: 0.7389' 'Chat confirmation: Paris' > cpu-apple-silicon-pipeline-results.md" }),
         ),
-        "opencode" => (
+        agents::Harness::OpenCode => (
             "bash",
             json!({ "command": "printf '%s\\n' '# nanochat local pipeline results' 'Base validation BPB: 1.165758' 'SFT validation BPB: 0.7389' 'Chat confirmation: Paris' > cpu-apple-silicon-pipeline-results.md" }),
         ),
@@ -1129,9 +1130,9 @@ fn assistant_parts(harness: &str) -> Vec<WirePart> {
     parts
 }
 
-fn figure_assistant_parts(harness: &str) -> Vec<WirePart> {
+fn figure_assistant_parts(harness: &agents::Harness) -> Vec<WirePart> {
     let (read_tool, shell_tool, edit_tool, read_input, edit_input) = match harness {
-        "claude-code" | "cursor" | "antigravity" => (
+        agents::Harness::ClaudeCode | agents::Harness::Cursor | agents::Harness::Antigravity => (
             "Read",
             "Bash",
             "Edit",
@@ -1146,7 +1147,7 @@ fn figure_assistant_parts(harness: &str) -> Vec<WirePart> {
                 "new_string": "Parse recorded base and SFT metrics and render four SVG figures."
             }),
         ),
-        "opencode" => (
+        agents::Harness::OpenCode => (
             "read",
             "bash",
             "bash",
@@ -1168,7 +1169,7 @@ fn figure_assistant_parts(harness: &str) -> Vec<WirePart> {
         "figure-intro",
         "I’ll treat the recorded logs as the source of truth, keep base and SFT validation separate, and produce only the four quantitative SVGs requested. I’m first checking the report, complete per-step logs, and exact benchmark labels, then I’ll build the plots with one consistent Helvetica Neue academic style and visually inspect the rendered output.",
     )];
-    if harness == "opencode" {
+    if *harness == agents::Harness::OpenCode {
         parts.push(tool_part(
             "figure-todos",
             "todowrite",
@@ -1245,22 +1246,26 @@ fn figure_assistant_parts(harness: &str) -> Vec<WirePart> {
     parts
 }
 
-fn literature_assistant_parts(harness: &str) -> Vec<WirePart> {
+fn literature_assistant_parts(harness: &agents::Harness) -> Vec<WirePart> {
     let (read_tool, shell_tool, write_tool) = match harness {
-        "claude-code" | "cursor" | "antigravity" => ("Read", "Bash", "Edit"),
-        "opencode" => ("read", "bash", "bash"),
+        agents::Harness::ClaudeCode | agents::Harness::Cursor | agents::Harness::Antigravity => {
+            ("Read", "Bash", "Edit")
+        }
+        agents::Harness::OpenCode => ("read", "bash", "bash"),
         _ => ("bash", "bash", "edit"),
     };
     let read_input = |path: &str| match harness {
-        "claude-code" | "cursor" | "antigravity" => json!({ "file_path": path, "filePath": path }),
-        "opencode" => json!({ "filePath": path }),
+        agents::Harness::ClaudeCode | agents::Harness::Cursor | agents::Harness::Antigravity => {
+            json!({ "file_path": path, "filePath": path })
+        }
+        agents::Harness::OpenCode => json!({ "filePath": path }),
         _ => json!({ "command": format!("sed -n '1,280p' {path}") }),
     };
     let mut parts = vec![WirePart::text(
         "literature-intro",
         "I’m using the literature-search workflow first, then I’ll inspect the nanochat experiment history so the recommendation is grounded in both scaling literature and the actual recorded runs.",
     )];
-    if harness == "opencode" {
+    if *harness == agents::Harness::OpenCode {
         parts.push(tool_part(
             "literature-todos",
             "todowrite",
@@ -1416,13 +1421,15 @@ fn literature_assistant_parts(harness: &str) -> Vec<WirePart> {
     ));
     let report_path = "artifacts/nanochat-bottleneck-diagnosis.md";
     let write_input = match harness {
-        "claude-code" | "cursor" | "antigravity" => json!({
-            "file_path": report_path,
-            "filePath": report_path,
-            "old_string": "",
-            "new_string": BOTTLENECK_REPORT,
-        }),
-        "opencode" => json!({
+        agents::Harness::ClaudeCode | agents::Harness::Cursor | agents::Harness::Antigravity => {
+            json!({
+                "file_path": report_path,
+                "filePath": report_path,
+                "old_string": "",
+                "new_string": BOTTLENECK_REPORT,
+            })
+        }
+        agents::Harness::OpenCode => json!({
             "command": "mkdir -p artifacts && cp $TMPDIR/nanochat-bottleneck-diagnosis.md artifacts/nanochat-bottleneck-diagnosis.md",
         }),
         _ => json!({

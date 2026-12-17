@@ -20,7 +20,7 @@ use turns::record_unowned;
 struct ChatEvents {
     host: Weak<Chats>,
     session_id: String,
-    harness: String,
+    harness: agents::Harness,
     project: Option<LocalProject>,
     env: Arc<turns::AgentEnv>,
 }
@@ -28,13 +28,13 @@ struct ChatEvents {
 pub(crate) fn session_events(
     host: &Arc<Chats>,
     session_id: &str,
-    harness: &str,
+    harness: &agents::Harness,
     project: Option<LocalProject>,
 ) -> Arc<dyn SessionHost> {
     Arc::new(ChatEvents {
         host: Arc::downgrade(host),
         session_id: session_id.to_string(),
-        harness: harness.to_string(),
+        harness: harness.clone(),
         project,
         env: host.env.clone(),
     })

@@ -20,8 +20,11 @@ pub(crate) enum SampleCost<'a> {
     Unreported { one_request: bool },
 }
 
-fn reports_own_cost(harness: &str) -> bool {
-    matches!(harness, "claude-code" | "opencode") || harness.starts_with("acp:")
+fn reports_own_cost(harness: &agents::Harness) -> bool {
+    matches!(
+        harness,
+        agents::Harness::ClaudeCode | agents::Harness::OpenCode | agents::Harness::Acp(_)
+    )
 }
 
 #[derive(Serialize, Deserialize)]
@@ -46,14 +49,18 @@ struct CumulativeBaseline {
 }
 
 fn chat_attribution(
-    harness: &str,
+    harness: &agents::Harness,
     model: Option<&str>,
     sampled: bool,
     delivery: Option<&str>,
 ) -> (&'static str, Option<&'static str>) {
     match model {
-        Some("<synthetic>") if harness == "claude-code" => ("unresolved", Some("synthetic_model")),
-        Some(model) if harness == "cursor" && model.eq_ignore_ascii_case("auto") => {
+        Some("<synthetic>") if *harness == agents::Harness::ClaudeCode => {
+            ("unresolved", Some("synthetic_model"))
+        }
+        Some(model)
+            if *harness == agents::Harness::Cursor && model.eq_ignore_ascii_case("auto") =>
+        {
             ("auto_routing", None)
         }
         Some(_) => ("exact", None),
@@ -74,7 +81,7 @@ struct ExecutionSample {
 
 #[derive(Queryable)]
 struct ReportedModel {
-    harness: String,
+    harness: agents::Harness,
     model: String,
 }
 
@@ -162,12 +169,14 @@ impl TurnsDb<'_> {
 
     fn cumulative_baseline(
         self,
-        harness: &str,
+        harness: &agents::Harness,
         native_scope: &str,
         native_turn: &str,
     ) -> Result<Option<CumulativeBaseline>> {
-        let shared =
-            self.native_baseline(harness, &format!("cumulative:{native_scope}:{native_turn}"))?;
+        let shared = self.native_baseline(
+            &harness.to_string(),
+            &format!("cumulative:{native_scope}:{native_turn}"),
+        )?;
         if let Some(json) = shared {
             return Ok(Some(serde_json::from_value(json)?));
         }
@@ -198,7 +207,7 @@ impl TurnsDb<'_> {
 
     pub(crate) fn cumulative_counted(
         self,
-        harness: &str,
+        harness: &agents::Harness,
         native_scope: &str,
         native_turn: &str,
         total: &TokenUsage,
@@ -233,7 +242,7 @@ impl TurnsDb<'_> {
     pub(crate) fn record_cumulative_usage(
         self,
         execution_id: &str,
-        harness: &str,
+        harness: &agents::Harness,
         native_scope: &str,
         native_turn: &str,
         model: Option<&str>,
@@ -279,7 +288,11 @@ impl TurnsDb<'_> {
             usage: total.clone(),
             generation,
         };
-        self.save_native_baseline(harness, &prefix, &serde_json::to_value(&baseline)?)?;
+        self.save_native_baseline(
+            &harness.to_string(),
+            &prefix,
+            &serde_json::to_value(&baseline)?,
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -288,7 +301,7 @@ impl TurnsDb<'_> {
         self,
         execution_id: &str,
         prefix: &str,
-        harness: &str,
+        harness: &agents::Harness,
         native_scope: Option<&str>,
     ) -> Result<()> {
         let baseline: Option<Value> = if let Some(scope) = native_scope {
@@ -315,7 +328,7 @@ impl TurnsDb<'_> {
         self,
         execution_id: &str,
         prefix: &str,
-        harness: &str,
+        harness: &agents::Harness,
         native_scope: &str,
         samples: &[(String, Option<String>, TokenUsage, Option<Cost>)],
     ) -> Result<()> {
@@ -442,7 +455,7 @@ impl TurnsDb<'_> {
         self,
         execution_id: &str,
         turn_id: &str,
-        harness: &str,
+        harness: &agents::Harness,
     ) -> Result<()> {
         diesel::insert_into(chat_usage_executions::table)
             .values((
@@ -487,7 +500,7 @@ impl TurnsDb<'_> {
 
     pub(crate) fn finalize_turn_usage(self, turn_id: &str, outcome: &str) -> Result<()> {
         let tx = self.begin_immediate()?;
-        let rows: Vec<(String, String, String, bool)> = diesel::update(
+        let rows: Vec<(String, agents::Harness, String, bool)> = diesel::update(
             chat_usage_executions::table
                 .filter(chat_usage_executions::turn_id.eq(turn_id))
                 .filter(chat_usage_executions::outcome.is_null()),
@@ -627,7 +640,7 @@ impl TurnsDb<'_> {
     pub(crate) fn record_acp_prompt_usage(
         self,
         execution_id: &str,
-        harness: &str,
+        harness: &agents::Harness,
         samples: &[(Option<String>, TokenUsage, bool)],
     ) -> Result<()> {
         let tx = self.begin_immediate()?;
@@ -655,7 +668,7 @@ impl TurnsDb<'_> {
         self,
         execution_id: &str,
         sample_id: &str,
-        harness: &str,
+        harness: &agents::Harness,
         model: Option<&str>,
         provider: Option<&str>,
         usage: &TokenUsage,
@@ -755,7 +768,7 @@ impl TurnsDb<'_> {
     pub(crate) fn record_acp_cost(
         self,
         execution_id: &str,
-        harness: &str,
+        harness: &agents::Harness,
         native_session: &str,
         total: &Cost,
         restored: bool,
@@ -766,7 +779,7 @@ impl TurnsDb<'_> {
         }
         let prefix = format!("acp-cost:{native_session}");
         let stored: Option<AcpCostBaseline> = self
-            .native_baseline(harness, &prefix)?
+            .native_baseline(&harness.to_string(), &prefix)?
             .map(serde_json::from_value)
             .transpose()?;
         let before = match stored {
@@ -786,7 +799,11 @@ impl TurnsDb<'_> {
             total: total.clone(),
             before,
         };
-        self.save_native_baseline(harness, &prefix, &serde_json::to_value(&baseline)?)?;
+        self.save_native_baseline(
+            &harness.to_string(),
+            &prefix,
+            &serde_json::to_value(&baseline)?,
+        )?;
         if let Some(spent) = spent {
             self.record_usage_sample(
                 execution_id,
@@ -816,7 +833,7 @@ impl TurnsDb<'_> {
 impl Turns {
     pub fn invocation_models(
         store: &Store,
-        harness: &str,
+        harness: &agents::Harness,
         session_id: &str,
         since: i64,
     ) -> Result<Vec<String>> {

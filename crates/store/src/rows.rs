@@ -21,8 +21,14 @@ impl<T: DeserializeOwned + Default> FromSql<Nullable<Jsonb>, Sqlite> for Lossy<T
     fn from_nullable_sql(value: Option<SqliteValue<'_, '_, '_>>) -> deserialize::Result<Self> {
         let json: Option<Value> = FromSql::<Nullable<Jsonb>, Sqlite>::from_nullable_sql(value)?;
         Ok(Self(
-            json.and_then(|json| serde_json::from_value(json).ok())
-                .unwrap_or_default(),
+            json.and_then(|json| {
+                serde_json::from_value(json)
+                    .inspect_err(|error| {
+                        eprintln!("orx: ignoring an unreadable saved setting: {error}")
+                    })
+                    .ok()
+            })
+            .unwrap_or_default(),
         ))
     }
 }

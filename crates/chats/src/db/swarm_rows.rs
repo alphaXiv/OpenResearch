@@ -11,8 +11,7 @@ use system::error::Result;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SwarmAgentConfig {
-    #[schemars(with = "system::settings::HarnessId")]
-    pub harness: String,
+    pub harness: agents::Harness,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile_id: Option<String>,
     pub model: String,
@@ -181,8 +180,7 @@ pub struct StoredSwarmMember {
     pub name: String,
     pub shape: String,
     pub tone: String,
-    #[schemars(with = "system::settings::HarnessId")]
-    pub harness: String,
+    pub harness: agents::Harness,
     #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub profile_id: Option<String>,
     pub model: String,

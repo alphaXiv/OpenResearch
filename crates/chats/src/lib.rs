@@ -153,7 +153,7 @@ fn imported_rows(
 pub(crate) fn import_native_chat(
     store: &Store,
     project_id: &str,
-    harness: &str,
+    harness: &agents::Harness,
     native_id: &str,
     title: Option<String>,
     model: Option<String>,
@@ -172,7 +172,7 @@ pub(crate) fn import_native_chat(
         profile_id: None,
         id: format!("chat_{}", uuid::Uuid::new_v4()),
         project_id: project.id,
-        harness: harness.to_string(),
+        harness: harness.clone(),
         native_session_id: Some(native_id.to_string()),
         native_fork_at: None,
         title_source: title.is_some().then(|| "user".to_string()),
@@ -285,7 +285,7 @@ pub(crate) fn session_json_with(
         id: s.id.clone(),
         project_id: s.project_id.clone(),
         pending_project,
-        harness: s.harness.as_str().into(),
+        harness: s.harness.clone(),
         profile: s.profile_id.clone(),
         harness_name: native.map(|(agent, _)| agent.spec().name.to_string()),
         harness_options: native.map(|(agent, _)| (agent.spec().options)()),
@@ -323,11 +323,11 @@ fn native_harness(
     session: &StoredChatSession,
 ) -> Result<Option<(Box<dyn agents::contract::Driver>, Value)>> {
     let Some(state) = turns::Turns::acp_state(store, &session.id)?
-        .filter(|state| state.launch.id == session.harness)
+        .filter(|state| agents::acp_harness(&state.launch).is_ok_and(|id| id == session.harness))
     else {
         return Ok(None);
     };
-    Ok(agents::launched(&session.harness, state.launch)
+    Ok(agents::launched(&session.harness, state.launch)?
         .map(|harness| (harness, state.configuration)))
 }
 
@@ -406,7 +406,7 @@ pub enum ChatEvent {
         status: String,
     },
     HarnessAuth {
-        harness: String,
+        harness: agents::Harness,
         profile: Option<String>,
         auth_state: agents::HarnessAuthState,
     },
@@ -818,7 +818,7 @@ async fn prepare_project_slash_worktree(
 fn selected_slash_skills(
     project: &LocalProject,
     text: &str,
-    harness: Option<&str>,
+    harness: Option<&agents::Harness>,
     worktree: Option<&std::path::Path>,
 ) -> (Vec<SelectedSlashSkill>, bool) {
     let has_request = text
@@ -873,7 +873,7 @@ pub(crate) fn builtin_slash_skill_names(project: &LocalProject, text: &str) -> V
 fn expand_slash_skills(
     project: &LocalProject,
     text: &str,
-    harness: Option<&str>,
+    harness: Option<&agents::Harness>,
     worktree: Option<&std::path::Path>,
 ) -> String {
     let (selected, has_request) = selected_slash_skills(project, text, harness, worktree);
@@ -1052,10 +1052,10 @@ impl Chats {
     pub async fn remove_harness_install(
         &self,
         store: Store,
-        harness: &str,
+        harness: &agents::Harness,
         removal: impl std::future::Future<Output = Result<()>>,
     ) -> Result<bool> {
-        let key = agents::managed::removable_key(harness)?;
+        let key = agents::managed::removable_key(&harness.to_string())?;
         let removed = self
             .turns
             .while_idle(
@@ -1560,7 +1560,7 @@ impl Chats {
         if retarget {
             let previous = waiting.map_or(
                 (
-                    session.harness.as_str(),
+                    &session.harness,
                     session.profile_id.as_deref(),
                     session.model.as_deref(),
                 ),
@@ -1714,8 +1714,8 @@ impl Chats {
             })
             || original
                 .as_ref()
-                .and_then(|message| message.native_harness.as_deref())
-                .is_some_and(|harness| harness != session.harness);
+                .and_then(|message| message.native_harness.as_ref())
+                .is_some_and(|harness| *harness != session.harness);
         let mut settings: TurnOverrides = if agent_switched {
             TurnOverrides {
                 model: session.model.clone(),
@@ -2766,7 +2766,7 @@ impl Chats {
             let title = title_seed.map(|seed| {
                 (
                     start.session_id().to_string(),
-                    start.harness().to_string(),
+                    start.harness().clone(),
                     seed,
                     start.model().map(str::to_string),
                     start.profile().map(str::to_string),
@@ -3156,7 +3156,7 @@ impl Chats {
             agents::native_chats::SHARED_DATABASE_HARNESSES,
         )?;
         agents::native_chats::delete_shared_sessions(&ids, &retained)?;
-        let harnesses = agents::builtin_agents().map(|agent| agent.spec().id.as_ref());
+        let harnesses = agents::builtin_agents().map(|agent| agent.spec().id.clone());
         let (ids, _) = ChatsDb(store).native_sessions_for_deletion(session_ids, &harnesses)?;
         agents::delete_isolated_sessions(&ids, &ChatsDb(store).native_ids_outside(session_ids)?)
     }

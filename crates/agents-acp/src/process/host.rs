@@ -37,7 +37,7 @@ impl Host {
     ) -> Result<Arc<Client>> {
         let (session_id, events) = (session.session_id.as_str(), &session.events);
         self.start_reaper();
-        let id = definition.id.clone();
+        let id = super::native::harness(definition)?;
         let skills_fingerprint = session.skills_fingerprint;
         let skills = tokio::task::spawn_blocking(move || skills_fingerprint(&id))
             .await
