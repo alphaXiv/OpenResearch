@@ -1797,7 +1797,6 @@
   "side_chat_search": "Szukaj czatów pobocznych…",
   "side_chat_untitled": "Czat poboczny bez tytułu",
   "side_chat_delete": "Usuń czat poboczny",
-  "side_chat_rename": "Zmień nazwę czatu pobocznego",
   "side_chat_title": "Tytuł czatu pobocznego",
   "side_chat_options": "Opcje: {title}",
   "side_chat_delete_confirm": "Usunąć „{title}”?\n\nHistoria rozmowy zostanie trwale usunięta.",

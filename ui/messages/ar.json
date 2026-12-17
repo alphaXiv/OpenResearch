@@ -1797,7 +1797,6 @@
   "side_chat_search": "البحث في المحادثات الجانبية…",
   "side_chat_untitled": "محادثة جانبية بلا عنوان",
   "side_chat_delete": "حذف المحادثة الجانبية",
-  "side_chat_rename": "إعادة تسمية المحادثة الجانبية",
   "side_chat_title": "عنوان المحادثة الجانبية",
   "side_chat_options": "خيارات {title}",
   "side_chat_delete_confirm": "هل تريد حذف «{title}»؟\n\nسيُحذف سجلها نهائيًا.",
