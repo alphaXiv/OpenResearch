@@ -10,7 +10,7 @@ use tokio::io::AsyncWriteExt;
 
 use super::process::cursor_cli_error;
 use super::spec::{find_cursor, SESSION_SKILLS_DIR};
-use crate::contract::{DeliveryState, TurnInput, TurnSink};
+use crate::contract::{commit_due, DeliveryState, Record, Report, TurnInput, TurnSink, Write};
 use crate::contract::{ResumeAction, TurnResult};
 use crate::native_store::NativeStore;
 use crate::options::PermissionMode;
@@ -107,7 +107,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
             .filter(|_| native_session.is_some());
         let mut prompt = ctx.text.clone();
         if ctx.native_session_id.is_some() && resume.is_none() {
-            if let Some(recovery) = ctx.sink.recovery_context("Cursor")? {
+            if let Some(recovery) = ctx.sink.replay("Cursor")? {
                 prompt = format!("{recovery}\n\n{prompt}");
             }
         }
@@ -157,7 +157,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         cmd.env("NO_COLOR", "1");
         ctx.events.prepare_command(&mut cmd)?;
 
-        ctx.sink.persist_delivery(DeliveryState::Unknown)?;
+        ctx.sink.record(Record::Delivery(DeliveryState::Unknown))?;
         let mut child = keep::spawn(keep::Keep {
             command: cmd.as_std(),
             io: keep::Io::Pipes {
@@ -173,7 +173,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         })
         .await
         .inspect_err(|_| {
-            ctx.sink.mark_delivery(DeliveryState::NotSent);
+            ctx.sink.report(Report::Delivery(DeliveryState::NotSent));
         })?;
         let mut stdin = child
             .take_stdin()
@@ -199,7 +199,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
             biased;
             next = tokio::time::timeout(TURN_WATCHDOG, lines.next_line()) => next,
             _ = keeper.wait() => break,
-            _ = ctx.sink.flush_due() => {
+            _ = commit_due(ctx.sink.view().commit_due) => {
                 ctx.save(&keeper, offset, &state)?;
                 continue;
             }
@@ -210,7 +210,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
                 let Ok(event) = serde_json::from_str::<Value>(&line) else {
                     continue;
                 };
-                ctx.sink.mark_delivery(DeliveryState::Accepted);
+                ctx.sink.report(Report::Delivery(DeliveryState::Accepted));
                 let terminal = apply_event(ctx, &mut state, &event);
                 if let Some(sid) = state.native_session_id.as_deref() {
                     ctx.set_native_session_id(sid);
@@ -239,9 +239,9 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         return Err(anyhow!("{}", cursor_exit_detail(&status, log_path)));
     }
     if ctx.plan_mode {
-        let id = ctx.sink.message_id().to_string();
+        let id = ctx.sink.view().message_id.to_string();
         if let Some(card) = plan_card(ctx.sink.parts(), &id, state.turn_errored) {
-            ctx.sink.upsert(card);
+            ctx.sink.write(Write::Part(card));
         }
     }
     if state.turn_errored {
@@ -252,7 +252,10 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
             .rev()
             .find_map(|part| part.state.as_ref()?.error.clone())
             .unwrap_or_else(|| "Cursor reported a terminal turn error".into());
-        ctx.sink.fail("cursor_terminal", message);
+        ctx.sink.report(Report::Failed {
+            kind: "cursor_terminal",
+            message,
+        });
     } else if status.code == Some(0) {
         let _ = std::fs::remove_file(log_path);
     }

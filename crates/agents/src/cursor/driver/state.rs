@@ -1,8 +1,8 @@
-use crate::contract::Report;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::contract::Report;
 use crate::contract::{TokenCounts, UsageSample};
 use crate::shared::Turn;
 use crate::transcript::MessagePhase;
@@ -24,7 +24,7 @@ pub(super) struct TurnState {
 
 impl Turn<'_> {
     pub(super) fn record_usage(&mut self, model: Option<&str>, tokens: TokenCounts) {
-        let id = format!("cursor-result-{}", self.sink.usage_attempt());
+        let id = format!("cursor-result-{}", self.sink.view().usage_attempt);
         self.sink.report(Report::Sample(UsageSample {
             id,
             model: model.map(str::to_string),
