@@ -1874,19 +1874,8 @@ async fn cancel_metered_runs(chat: &Chats, swarm: &StoredSwarm, reason: &str) ->
     {
         let store = Store::open()?;
         for session in swarm_sessions(&store, swarm)? {
-            let billed = runs::Runs::billed_runs::<compute::backend::Quote>(
-                &store,
-                &compute::handle::BILLED,
-                swarm.started_at,
-                Some(&session),
-            )?;
-            let ours = billed
-                .into_iter()
-                .filter(|run| !run.finished && run.created_at >= swarm.started_at);
-            for run in ours {
-                if let Some(run) = runs::Runs::get_run(&store, &run.id)? {
-                    active.push((session.clone(), run));
-                }
+            for run in runs::Runs::metered_runs(&store, &session, swarm.started_at)? {
+                active.push((session.clone(), run));
             }
         }
     }

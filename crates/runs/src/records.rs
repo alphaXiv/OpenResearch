@@ -1,17 +1,24 @@
 use crate::db::*;
 use crate::Runs;
-use serde::de::DeserializeOwned;
 use store::{EngineRunState, LocalExperiment, Store, StoredRun};
 use system::error::Result;
 
 impl Runs {
-    pub fn billed_runs<Q: DeserializeOwned + 'static>(
-        store: &Store,
-        backends: &[&str],
-        since: i64,
-        chat: Option<&str>,
-    ) -> Result<Vec<BilledRun<Q>>> {
-        RunsDb(store).billed_runs::<Q>(backends, since, chat)
+    pub fn metered_runs(store: &Store, chat: &str, since: i64) -> Result<Vec<StoredRun>> {
+        let mut active = Vec::new();
+        for run in RunsDb(store).billed_runs::<compute::backend::Quote>(
+            &compute::handle::BILLED,
+            since,
+            Some(chat),
+        )? {
+            if run.finished || run.created_at < since {
+                continue;
+            }
+            if let Some(run) = RunsDb(store).get_run(&run.id)? {
+                active.push(run);
+            }
+        }
+        Ok(active)
     }
 
     pub fn chat_active_runs(store: &Store) -> Result<Vec<(String, StoredRun)>> {

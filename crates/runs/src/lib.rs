@@ -41,7 +41,7 @@ use compute::backend::{
 };
 use compute::handle::{handle_of, is_engine_row, Handle};
 pub use db::{
-    is_terminal_status, AfterQuit, BilledRun, OrphanPass, PendingWork, RunDismissal, RunNotice,
+    is_terminal_status, AfterQuit, OrphanPass, PendingWork, RunDismissal, RunNotice,
     SessionExperiment, StopBy, StopContext, StoredChatShownRun, FLAG_DELIVERY_UNCONFIRMED,
     INCOMPLETE_SIGNAL_NOTICE, ORPHAN_PASS_BUDGET, SIGNAL_AVAILABILITY_PREFIX, WATCH_FLAG,
 };
