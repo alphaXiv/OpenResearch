@@ -61,7 +61,6 @@ const DB_TYPES = {
   TurnsDb: 'turns',
 }
 const PENDING = {
-  RunsDb: ['crates/chats/src/lib.rs', 'crates/chats/src/observer.rs'],
   TurnsDb: [
     'crates/chats/src/commands/mod.rs',
     'crates/chats/src/commands/swarm.rs',

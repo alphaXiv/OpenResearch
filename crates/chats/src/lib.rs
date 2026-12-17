@@ -1,6 +1,6 @@
 mod attachments;
 pub mod commands;
-pub mod db;
+mod db;
 mod delegation;
 mod env_request;
 mod events;
@@ -55,6 +55,9 @@ pub mod text {
     };
 }
 
+pub use db::{
+    SearchPage, SearchRequest, SwarmQuestionStatus, SwarmStatus, UsageLimit, CHAT_ATTACHMENTS_DIR,
+};
 pub use usage_hold::LimitChange;
 use view::{Background, ChatSessionView, DelegateLink, PendingProject, QueuedItem};
 
@@ -85,7 +88,6 @@ use agents::transcript::{
     WireMessage, WirePart, ORX_MESSAGE_PREFIX,
 };
 use agents::ResumeAction;
-use runs::db::RunsDb;
 use store::{LocalProject, Store, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
@@ -2690,7 +2692,12 @@ impl Chats {
             let submission = {
                 let tx = store.begin_immediate()?;
                 let mut flags = if flag_wake {
-                    RunsDb(&store).admit_flag_wakes(session_id, &turn.client_turn_id, now_ms())?
+                    runs::Runs::admit_flag_wakes(
+                        &store,
+                        session_id,
+                        &turn.client_turn_id,
+                        now_ms(),
+                    )?
                 } else {
                     Vec::new()
                 };
@@ -2731,7 +2738,8 @@ impl Chats {
                     let admitted = TurnsDb(&store).append_chat_turn(stored_user.as_ref(), &turn)?;
                     if matches!(admitted, ChatTurnAdmission::Inserted) {
                         if let Some(previous) = previous_flag_turn {
-                            RunsDb(&store).reattach_flag_wakes(
+                            runs::Runs::reattach_flag_wakes(
+                                &store,
                                 session_id,
                                 &previous,
                                 &turn.client_turn_id,

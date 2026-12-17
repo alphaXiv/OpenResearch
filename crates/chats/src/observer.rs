@@ -78,9 +78,7 @@ impl TurnObserver for Chats {
     }
 
     fn turn_accepted(&self, turn_id: &str) {
-        match Store::open()
-            .and_then(|store| runs::db::RunsDb(&store).flag_wake_runs_for_turn(turn_id))
-        {
+        match Store::open().and_then(|store| runs::Runs::flag_wake_runs_for_turn(&store, turn_id)) {
             Ok(runs) => runs
                 .into_iter()
                 .for_each(|run_id| self.runs.flag_changed(run_id)),

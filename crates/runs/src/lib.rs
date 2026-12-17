@@ -1,6 +1,6 @@
 mod bus;
 pub mod commands;
-pub mod db;
+mod db;
 mod env;
 pub mod estimate;
 pub mod experiments;
