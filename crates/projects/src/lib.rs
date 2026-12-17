@@ -17,6 +17,22 @@ use system::now_ms;
 use crate::db::ProjectsDb;
 use git::Repo;
 
+pub fn saved_project_env(
+    store: &store::Store,
+    project_id: &str,
+) -> Result<std::collections::HashMap<String, String>> {
+    Ok(merge_saved_env(store.project_env(project_id)?))
+}
+
+pub fn merge_saved_env(
+    project_vars: Vec<store::ProjectEnvVar>,
+) -> std::collections::HashMap<String, String> {
+    let mut env: std::collections::HashMap<_, _> =
+        system::shell_env::list_synced_env().into_iter().collect();
+    env.extend(project_vars.into_iter().map(|var| (var.key, var.value)));
+    env
+}
+
 #[derive(Debug, Clone)]
 pub struct ComputeTarget {
     pub value: (String, Option<String>),

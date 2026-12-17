@@ -1832,17 +1832,10 @@ fn related_checkpoints(store: &Store, life: &Lifecycle) -> [Option<Arc<Snapshot>
     })
 }
 
-type Sink = Box<dyn Fn(String, Arc<Value>) + Send + Sync>;
-static SINK: OnceLock<Sink> = OnceLock::new();
-
-pub(crate) fn install_events(sink: impl Fn(String, Arc<Value>) + Send + Sync + 'static) {
-    let _ = SINK.set(Box::new(sink));
-}
-
-pub fn current(
+pub(crate) fn current(
+    engine: &crate::Engine,
     store: &Store,
     run: &StoredRun,
-    cancel_error: Option<String>,
 ) -> Result<Option<Arc<Projection>>> {
     let now = system::now_ms();
     let ended = Phase::parse(&run.status).filter(|phase| phase.is_terminal());
@@ -1879,10 +1872,10 @@ pub fn current(
         if reusable {
             return Ok(Some(held.projection.clone()));
         }
-        return reprojected(store, run, now, cancel_error).map(Some);
+        return reprojected(engine, store, run, now).map(Some);
     }
     if ended.is_none() {
-        return reprojected(store, run, now, cancel_error).map(Some);
+        return reprojected(engine, store, run, now).map(Some);
     }
     let published = RunsDb(store)
         .run_monitor_state(&run.id)?
@@ -1892,7 +1885,7 @@ pub fn current(
         return Ok(None);
     };
     if !settled(&published) {
-        return reprojected(store, run, now, cancel_error).map(Some);
+        return reprojected(engine, store, run, now).map(Some);
     }
     Ok(Some(Arc::new(Projection {
         summary: published.summary.clone(),
@@ -1904,12 +1897,12 @@ pub fn current(
 }
 
 fn reprojected(
+    engine: &crate::Engine,
     store: &Store,
     run: &StoredRun,
     now: i64,
-    cancel_error: Option<String>,
 ) -> Result<Arc<Projection>> {
-    advance(store, run, now, cancel_error).or_else(|error| match slot(store, &run.id)?.held()? {
+    advance(engine, store, run, now).or_else(|error| match slot(store, &run.id)?.held()? {
         Some(held) if held.failed.is_some() => Ok(held.projection.clone()),
         _ => Err(error),
     })
@@ -1919,8 +1912,6 @@ pub async fn keep_current(runs: Arc<super::Runs>, mut stop: tokio::sync::watch::
     use super::bus::RunEvent;
     use tokio::sync::broadcast::error::RecvError;
     let engine = runs.engine.clone();
-    let sink = engine.clone();
-    install_events(move |run_id, event| sink.bus.publish(RunEvent::Monitor { run_id, event }));
     let mut events = engine.bus.subscribe();
     let mut tick = tokio::time::interval(system::clock::paced(Duration::from_secs(1)));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -2000,7 +1991,7 @@ fn watch(
             continue;
         };
         let now = system::now_ms();
-        let advanced = advance(store, &run, now, engine.cancel_error(&run.id));
+        let advanced = advance(&engine, store, &run, now);
         if let Ok(projection) = &advanced {
             let checked = check_rules(store, engine, &run, projection, system::now_ms());
             let mut failing = rule_errors().lock().unwrap_or_else(PoisonError::into_inner);
@@ -2170,13 +2161,26 @@ fn check_rules(
     Ok(())
 }
 
-pub fn advance(
+pub(crate) fn advance(
+    engine: &crate::Engine,
     store: &Store,
     run: &StoredRun,
     now: i64,
-    cancel_error: Option<String>,
 ) -> Result<Arc<Projection>> {
-    publish(store, run, now, cancel_error, SINK.get(), false).map(|(projection, _)| projection)
+    let sink = |run_id, event| {
+        engine
+            .bus
+            .publish(super::bus::RunEvent::Monitor { run_id, event })
+    };
+    publish(
+        store,
+        run,
+        now,
+        engine.cancel_error(&run.id),
+        Some(&sink),
+        false,
+    )
+    .map(|(projection, _)| projection)
 }
 
 fn publish(
@@ -2184,7 +2188,7 @@ fn publish(
     run: &StoredRun,
     now: i64,
     cancel_error: Option<String>,
-    sink: Option<&Sink>,
+    sink: Option<&dyn Fn(String, Arc<Value>)>,
     wait: bool,
 ) -> Result<(Arc<Projection>, Option<Value>)> {
     let slot = slot(store, &run.id)?;
@@ -2312,7 +2316,7 @@ fn project(
     run: &StoredRun,
     now: i64,
     cancel_error: Option<String>,
-    sink: Option<&Sink>,
+    sink: Option<&dyn Fn(String, Arc<Value>)>,
     slot: &Slot,
 ) -> Result<Option<(Arc<Projection>, Option<Value>)>> {
     let poisoned = || anyhow!("Run {}'s monitor is poisoned", run.id);
@@ -2502,18 +2506,23 @@ fn project(
     Ok(Some((projection, event)))
 }
 
-pub fn monitor(
+pub(crate) fn monitor(
+    engine: &crate::Engine,
     store: &Store,
     run: &StoredRun,
-    cancel_error: Option<String>,
 ) -> Result<(Arc<Projection>, Value)> {
+    let sink = |run_id, event| {
+        engine
+            .bus
+            .publish(super::bus::RunEvent::Monitor { run_id, event })
+    };
     for _ in 0..3 {
         let projection = publish(
             store,
             run,
             system::now_ms(),
-            cancel_error.clone(),
-            SINK.get(),
+            engine.cancel_error(&run.id),
+            Some(&sink),
             true,
         )
         .map(|(projection, _)| projection)

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, Once, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, Once};
 use std::time::{Duration, Instant, SystemTime};
 
 use futures::{SinkExt, StreamExt};
@@ -593,6 +593,7 @@ pub struct Config {
     pub dir: PathBuf,
     pub cookie: String,
     pub scope: Scope,
+    pub events: Events,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1298,7 +1299,7 @@ impl<'a> Connection<'a> {
             self.config.scope.folder.as_deref(),
             &std::mem::take(&mut self.pulled),
         );
-        emit_event(LiveEvent::Pulled {
+        (self.shared.events)(LiveEvent::Pulled {
             key: self.shared.key.to_string(),
             project_id: self.config.scope.project_id.to_string(),
             session_id: self.config.scope.session_id.clone(),
@@ -1551,6 +1552,7 @@ struct Shared {
     writing: Mutex<()>,
     rejections: Mutex<HashMap<String, u32>>,
     unsupported: Mutex<Vec<(String, String)>>,
+    events: Events,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -1565,10 +1567,11 @@ static BASES: LazyLock<Mutex<HashMap<PathBuf, Agreed>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 impl Shared {
-    fn new(key: String, dir: PathBuf) -> Shared {
+    fn new(key: String, dir: PathBuf, events: Events) -> Shared {
         Shared {
             key,
             dir,
+            events,
             status: Mutex::new(Status::bare(State::Connecting)),
             nudge: Notify::new(),
             paused: AtomicBool::new(false),
@@ -1585,7 +1588,7 @@ impl Shared {
 
     fn set_status(&self, status: Status) {
         *lock(&self.status) = status.clone();
-        emit_event(LiveEvent::Status {
+        (self.events)(LiveEvent::Status {
             key: self.key.to_string(),
             status,
         });
@@ -1670,18 +1673,7 @@ pub enum LiveEvent {
     },
 }
 
-type EventSink = Box<dyn Fn(LiveEvent) + Send + Sync>;
-static EVENT_SINK: OnceLock<EventSink> = OnceLock::new();
-
-pub fn set_event_sink(sink: EventSink) {
-    let _ = EVENT_SINK.set(sink);
-}
-
-fn emit_event(event: LiveEvent) {
-    if let Some(sink) = EVENT_SINK.get() {
-        sink(event);
-    }
-}
+pub type Events = Arc<dyn Fn(LiveEvent) + Send + Sync>;
 
 fn sessions() -> std::sync::MutexGuard<'static, HashMap<String, Entry>> {
     lock(&SESSIONS)
@@ -1713,7 +1705,11 @@ pub fn start(config: Config, retry: bool) -> (String, Status) {
             entry.shared.clone()
         }
         None => {
-            let shared = Arc::new(Shared::new(key.clone(), config.dir.clone()));
+            let shared = Arc::new(Shared::new(
+                key.clone(),
+                config.dir.clone(),
+                config.events.clone(),
+            ));
             let task = tokio::spawn(run(config, shared.clone()));
             live.insert(
                 key.clone(),

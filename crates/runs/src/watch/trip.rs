@@ -415,8 +415,7 @@ pub(super) async fn check(
             let chats = flag.wakes.iter().map(|(chat, _)| chat.clone()).collect();
             let raised = RunsDb(&store).append_flags(&[flag], now)?;
             if raised.first() == Some(&Raise::Raised) {
-                let cancel_error = host.cancel_error(&run.run.id);
-                super::super::monitor::advance(&store, &run.run, now, cancel_error)?;
+                super::super::monitor::advance(&host.engine, &store, &run.run, now)?;
                 host.engine.notices_queued(chats);
             }
             Ok::<_, system::error::Error>(raised.first().copied())

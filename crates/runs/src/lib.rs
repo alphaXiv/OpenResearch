@@ -1,6 +1,7 @@
 mod bus;
 pub mod commands;
 pub mod db;
+mod env;
 pub mod estimate;
 pub mod experiments;
 pub mod flags;
@@ -42,12 +43,6 @@ pub use store::Phase;
 use store::{Contact, EngineRunState, Store, StoredRun, SubmissionFence};
 use system::clock::Clock;
 use system::error::{anyhow, Result};
-
-pub static LABELS: std::sync::LazyLock<std::collections::HashMap<String, String>> =
-    std::sync::LazyLock::new(|| {
-        serde_json::from_str(include_str!("../../../ui/messages/en.json"))
-            .expect("English message catalog")
-    });
 
 pub(crate) struct StoreFence<'a> {
     store: &'a Mutex<Store>,

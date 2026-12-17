@@ -69,7 +69,7 @@ impl Engine {
             return Ok(None);
         }
         let (run, state) = self.load(run_id)?;
-        let intent = RunIntent::new(run, &state)?;
+        let intent = RunIntent::new(run, &state, crate::env::RUN_ENV)?;
         let fence = StoreFence {
             store: &self.store,
             run_id,
@@ -166,7 +166,7 @@ impl Engine {
                     return self.unknown(run_id, "The previous submitter could not be stopped.");
                 }
             }
-            let intent = RunIntent::new(run, &state)?;
+            let intent = RunIntent::new(run, &state, crate::env::RUN_ENV)?;
             let recovery_fence = StoreFence {
                 store: &self.store,
                 run_id,

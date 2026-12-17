@@ -143,17 +143,15 @@ impl Run {
                 } else {
                     "status_stopping_other"
                 };
-                return super::LABELS[key]
+                return compute::label(key)
                     .replace("{count}", &count.to_string())
                     .replace("{host}", host)
                     .into();
             }
             if self.cancel_unconfirmed.is_some() {
-                return super::LABELS["status_cancelled_unconfirmed"]
-                    .as_str()
-                    .into();
+                return compute::label("status_cancelled_unconfirmed").into();
             }
-            return super::LABELS["status_cancelled"].as_str().into();
+            return compute::label("status_cancelled").into();
         }
         if self.cancelling {
             let pending = self.status == "submitting"
@@ -171,7 +169,7 @@ impl Run {
             } else {
                 "status_cancelling"
             };
-            return super::LABELS[key].as_str().into();
+            return compute::label(key).into();
         }
         self.status.as_str().into()
     }
@@ -383,11 +381,8 @@ pub struct RunOutcome {
 }
 
 impl ApiRun {
-    pub(crate) fn new(
-        store: &Store,
-        run: &StoredRun,
-        cancel_error: Option<String>,
-    ) -> Result<Self> {
+    pub(crate) fn new(engine: &crate::Engine, store: &Store, run: &StoredRun) -> Result<Self> {
+        let cancel_error = engine.cancel_error(&run.id);
         let launch = RunsDb(store)
             .engine_run_state(&run.id)?
             .filter(|_| compute::handle::is_engine_row(run))
@@ -415,7 +410,7 @@ impl ApiRun {
                 .as_ref()
                 .map(|(failed, _)| if *failed { "failed" } else { "pending" }.to_owned()),
             log_collection_error: collection.and_then(|(_, error)| error),
-            monitor: run_monitor_summary(store, run, cancel_error),
+            monitor: run_monitor_summary(engine, store, run),
             outcome: run_outcome(store, run),
         })
     }
@@ -444,11 +439,11 @@ fn run_outcome(store: &Store, run: &StoredRun) -> Option<RunOutcome> {
 }
 
 fn run_monitor_summary(
+    engine: &crate::Engine,
     store: &Store,
     run: &StoredRun,
-    cancel_error: Option<String>,
 ) -> Option<serde_json::Value> {
-    match crate::monitor::current(store, run, cancel_error) {
+    match crate::monitor::current(engine, store, run) {
         Ok(projection) => projection.map(|projection| projection.summary().clone()),
         Err(error) => {
             eprintln!("orx up: run {} monitor: {error:#}", run.id);

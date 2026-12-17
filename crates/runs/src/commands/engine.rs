@@ -339,20 +339,18 @@ impl Command for ExperimentStatus {
                     .or_else(|| rows.first()),
             };
             let (monitor, monitor_error) = match selected {
-                Some(run) => {
-                    match crate::monitor::monitor(&store, run, api.cancel_error(&run.id)) {
-                        Ok((_, monitor)) => (crate::monitor::bounded(monitor), None),
-                        Err(cause) => (
-                            crate::monitor::offline(
-                                &store,
-                                run,
-                                system::now_ms(),
-                                api.cancel_error(&run.id),
-                            )?,
-                            Some(format!("{cause:#}")),
-                        ),
-                    }
-                }
+                Some(run) => match crate::monitor::monitor(&api.engine, &store, run) {
+                    Ok((_, monitor)) => (crate::monitor::bounded(monitor), None),
+                    Err(cause) => (
+                        crate::monitor::offline(
+                            &store,
+                            run,
+                            system::now_ms(),
+                            api.cancel_error(&run.id),
+                        )?,
+                        Some(format!("{cause:#}")),
+                    ),
+                },
                 None => (Value::Null, None),
             };
             let mut runs = rows
@@ -605,7 +603,7 @@ impl Command for Revise {
             ));
         };
         RunsDb(&store).record_revision(&id, &turn)?;
-        crate::monitor::advance(&store, &run, system::now_ms(), api.cancel_error(&id))?;
+        crate::monitor::advance(&api.engine, &store, &run, system::now_ms())?;
         drop(store);
         let state = RunsDb(&api.store()).engine_run_state(&id)?;
         api.engine.bus.publish(crate::bus::RunEvent::Changed {
@@ -695,7 +693,7 @@ async fn choose(
         let Some(touched) = &RunsDb(&store).get_run(&touched.id)? else {
             continue;
         };
-        crate::monitor::advance(&store, touched, now, api.cancel_error(&touched.id))?;
+        crate::monitor::advance(&api.engine, &store, touched, now)?;
         let state = RunsDb(&store).engine_run_state(&touched.id)?;
         let phase = Phase::parse(&touched.status).unwrap_or(Phase::Running);
         api.engine.bus.publish(crate::bus::RunEvent::Changed {

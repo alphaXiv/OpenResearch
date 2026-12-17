@@ -6,4 +6,4 @@ pub(crate) mod overleaf;
 pub(crate) mod portable_git;
 
 pub use latex::compile;
-pub use live::{set_event_sink, LiveEvent, Status};
+pub use live::{Events, LiveEvent, Status};

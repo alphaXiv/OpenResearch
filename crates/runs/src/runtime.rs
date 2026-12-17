@@ -244,6 +244,7 @@ impl Runtime {
                         .ok_or_else(|| anyhow!("The run engine stopped"))?
                         .box_transport(target)
                 }),
+                env: crate::env::RUN_ENV,
             },
         )?;
         Ok(lock(&self.backends)

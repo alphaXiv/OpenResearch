@@ -907,7 +907,7 @@ fn inputs(
             "parent": name(parent),
             "status": run.status,
         });
-        match runs::monitor::current(store, &run, engine.cancel_error(&run.id)) {
+        match engine.monitor_summary(store, &run) {
             Ok(Some(projection)) => {
                 let summary = projection.summary();
                 let measures: serde_json::Map<String, Value> = summary["signals"]

@@ -43,8 +43,7 @@ impl Account for HfAccount {
             serde_json::from_value(intent.launch.options.clone()).map_err(hosted::rejected)?;
         let token = hf::resolve_token().map_err(hosted::rejected)?;
         spec.labels.insert("or_run".into(), intent.run.id.clone());
-        let hooks = crate::hooks::hooks().map_err(hosted::rejected)?;
-        let mut saved = hooks.saved_run_env(&intent.run).map_err(hosted::rejected)?;
+        let mut saved = (intent.env.saved)(&intent.run).map_err(hosted::rejected)?;
         spec.secrets.insert("HF_TOKEN".into(), token.clone());
         for key in [trackio::SERVER_URL, trackio::WRITE_TOKEN] {
             if let Some(value) = saved.remove(key) {
@@ -52,7 +51,7 @@ impl Account for HfAccount {
             }
         }
         spec.environment
-            .extend(hooks.run_context_env(&intent.run, &saved));
+            .extend((intent.env.context)(&intent.run, &saved));
         if let Some(space) = saved.remove(trackio::SPACE_ID) {
             spec.environment.insert(trackio::SPACE_ID.into(), space);
         }

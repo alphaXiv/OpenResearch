@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::time::Duration;
 
@@ -183,15 +183,22 @@ impl std::fmt::Display for LaunchError {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct RunEnv {
+    pub saved: fn(&StoredRun) -> Result<HashMap<String, String>>,
+    pub context: fn(&StoredRun, &HashMap<String, String>) -> Vec<(String, String)>,
+}
+
 #[derive(Debug)]
 pub struct RunIntent {
     pub run: StoredRun,
     pub launch: LaunchSpec,
     pub spec_digest: String,
+    pub env: RunEnv,
 }
 
 impl RunIntent {
-    pub fn new(run: StoredRun, state: &EngineRunState) -> Result<Self> {
+    pub fn new(run: StoredRun, state: &EngineRunState, env: RunEnv) -> Result<Self> {
         let launch = state
             .launch
             .clone()
@@ -200,6 +207,7 @@ impl RunIntent {
             run,
             launch,
             spec_digest: state.spec_digest.clone().unwrap_or_default(),
+            env,
         })
     }
 }

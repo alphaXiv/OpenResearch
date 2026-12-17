@@ -145,6 +145,7 @@ fn box_failure(sandbox: &account::openresearch::Sandbox) -> Option<String> {
 pub struct OpenResearch {
     ledger: Arc<dyn Ledger>,
     transport: TransportFactory,
+    env: RunEnv,
     bootstrap: tokio::sync::Mutex<Option<account::rental::Heartbeat>>,
 }
 
@@ -191,10 +192,11 @@ fn unreached(run: &StoredRun, host: &remote::transport::HostState) -> bool {
 }
 
 impl OpenResearch {
-    pub fn new(ledger: Arc<dyn Ledger>, transport: TransportFactory) -> Self {
+    pub fn new(ledger: Arc<dyn Ledger>, transport: TransportFactory, env: RunEnv) -> Self {
         Self {
             ledger,
             transport,
+            env,
             bootstrap: tokio::sync::Mutex::new(None),
         }
     }
@@ -349,7 +351,7 @@ impl OpenResearch {
             if current_state.cancel_accepted_at.is_some() || phase_of(&current)?.is_terminal() {
                 return Ok(Vec::new());
             }
-            let mut intent = RunIntent::new(stored, &state)?;
+            let mut intent = RunIntent::new(stored, &state, self.env)?;
             intent.launch.target = Some(transport.ssh.host.clone());
             let command = crate::staged_script(&intent.run.command);
             let script = format!("export PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:$PATH\"; if ! command -v uv >/dev/null 2>&1; then curl --proto '=https' --tlsv1.2 -LsSf https://astral.sh/uv/0.8.22/install.sh | env UV_NO_MODIFY_PATH=1 sh || exit; fi; {command}");
@@ -466,7 +468,7 @@ impl OpenResearch {
             Refusal::Expired if sandbox.is_none() => self.ledger.observe(
                 &run.id,
                 Observation::Gone {
-                    reason: crate::hooks::hooks()?.label("run_notice_rental_outcome_unavailable"),
+                    reason: crate::label("run_notice_rental_outcome_unavailable").into(),
                 },
             )?,
             Refusal::Expired => {
@@ -474,7 +476,7 @@ impl OpenResearch {
                     .cancel(
                         self,
                         &run.id,
-                        &crate::hooks::hooks()?.label("run_notice_rental_key_cancelled"),
+                        crate::label("run_notice_rental_key_cancelled"),
                     )
                     .await?;
             }
@@ -546,7 +548,7 @@ impl OpenResearch {
         }
         let reason = match failure {
             Some(failure) => format!("Outcome unavailable: {failure}"),
-            None => crate::hooks::hooks()?.label("run_notice_rental_outcome_unavailable"),
+            None => crate::label("run_notice_rental_outcome_unavailable").into(),
         };
         Ok(Some((Observation::Gone { reason }, gone)))
     }

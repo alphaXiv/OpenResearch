@@ -766,7 +766,7 @@ fn migrate_run_wakeups(store: &Store) -> Result<()> {
                 format!(
                     "[orx] Run `{}` finished with status **{}**.\n",
                     run.id,
-                    ::runs::LABELS[format!("status_{}", run.status).as_str()]
+                    compute::label(&format!("status_{}", run.status))
                 )
             });
             RunsDb(store).insert_run_notice(
@@ -919,7 +919,7 @@ fn transfer(dir: &Path, source: &str, importing: &Path) -> Result<Vec<Note>> {
             format!(
                 "[orx] Run `{}` finished with status **{}**.\nReason: {LEGACY_RUN_LOST}\n",
                 run.id,
-                ::runs::LABELS["status_lost"]
+                compute::label("status_lost")
             )
         });
         for chat in RunsDb(&store).run_followers(&run.id)? {

@@ -1,4 +1,3 @@
-use std::path::Path;
 use std::sync::OnceLock;
 
 use system::error::Result;
@@ -7,7 +6,6 @@ pub trait Hooks: Send + Sync {
     fn skills_fingerprint(&self, harness: &str) -> Option<u64>;
     fn hosted_endpoints(&self) -> Vec<HostedEndpoint>;
     fn readonly_orx(&self, tokens: &[&str], stage: &str) -> bool;
-    fn is_tracked(&self, repo: &Path, path: &str) -> bool;
     fn agent_forgotten(&self, key: &str) -> Result<()>;
 }
 

@@ -161,10 +161,35 @@ impl Runs {
     }
 
     pub fn api_run(&self, store: &Store, run: &StoredRun) -> Result<ApiRun> {
-        ApiRun::new(store, run, self.engine.cancel_error(&run.id))
+        ApiRun::new(&self.engine, store, run)
     }
 
-    pub fn cancel_error(&self, run_id: &str) -> Option<String> {
+    pub fn monitor(
+        &self,
+        store: &Store,
+        run: &StoredRun,
+    ) -> Result<(Arc<crate::monitor::Projection>, Value)> {
+        crate::monitor::monitor(&self.engine, store, run)
+    }
+
+    pub fn advance_monitor(
+        &self,
+        store: &Store,
+        run: &StoredRun,
+        now: i64,
+    ) -> Result<Arc<crate::monitor::Projection>> {
+        crate::monitor::advance(&self.engine, store, run, now)
+    }
+
+    pub fn monitor_summary(
+        &self,
+        store: &Store,
+        run: &StoredRun,
+    ) -> Result<Option<Arc<crate::monitor::Projection>>> {
+        crate::monitor::current(&self.engine, store, run)
+    }
+
+    pub(crate) fn cancel_error(&self, run_id: &str) -> Option<String> {
         self.engine.cancel_error(run_id)
     }
 }

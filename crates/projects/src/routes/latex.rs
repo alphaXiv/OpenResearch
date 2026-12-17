@@ -382,10 +382,11 @@ impl Command for StartOverleafLive {
     type Cx = Cx;
 
     async fn handle(
-        _: Cx,
+        cx: Cx,
         ProjectIdPath { id }: ProjectIdPath,
         req: OverleafFileReq,
     ) -> std::result::Result<OverleafLive, ApiError> {
+        let events = cx.wiring.live_events.clone();
         blocking_api(move || {
         let target = overleaf_live_target(&id, &req.path, req.session_id.as_deref())?;
         let (host, cookie) = crate::paper::live::session()
@@ -401,6 +402,7 @@ impl Command for StartOverleafLive {
             dir: target.dir,
             cookie,
             scope: target.scope,
+            events,
         };
         let (key, status) = crate::paper::live::start(config, req.retry);
         Ok(OverleafLive {
