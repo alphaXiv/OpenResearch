@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::contract::{PendingSteer, Report};
 use crate::shared::Turn;
 use crate::transcript::{
     find_part_mut, upsert_preserving_children, MessagePhase, SteerMessage, WirePart,
@@ -42,11 +43,11 @@ impl Turn<'_> {
         &mut self,
         sent: impl Fn(&SteerMessage) -> bool,
     ) -> Option<SteerMessage> {
-        self.sink.steers().first_pending(&sent)
+        self.sink.pending_steer(PendingSteer::Unread(&sent))
     }
 
     pub(super) fn upsert_child(&mut self, parent_id: &str, part: WirePart) {
-        self.sink.retry().clear();
+        self.sink.report(Report::RetryCleared);
         if let Some(parent) = find_part_mut(self.sink.parts(), parent_id) {
             upsert_preserving_children(&mut parent.children, part);
         }
@@ -59,7 +60,7 @@ impl Turn<'_> {
         delta: &str,
         make: impl FnOnce() -> WirePart,
     ) {
-        self.sink.retry().clear();
+        self.sink.report(Report::RetryCleared);
         let Some(parent) = find_part_mut(self.sink.parts(), parent_id) else {
             return;
         };
@@ -84,6 +85,6 @@ impl Turn<'_> {
     }
 
     pub(super) fn usage_prefix(&self) -> String {
-        format!("claude-{}:", self.sink.usage_attempt())
+        format!("claude-{}:", self.sink.view().usage_attempt)
     }
 }

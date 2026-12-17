@@ -4,8 +4,8 @@ mod state;
 mod subagents;
 mod usage;
 
-use crate::contract::Report;
 use crate::contract::SessionNote;
+use crate::contract::{commit_due, Commit, PendingSteer, Report, SteerFate, Write};
 use crate::contract::{PromptQuery, Record};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -113,7 +113,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                 .await
                 .ok_or_else(|| anyhow!("Claude Code stopped before this turn could resume"))?;
             let sent = std::mem::take(&mut progress.steers);
-            match ctx.sink.steers().hold(sent) {
+            match ctx.sink.hold_steers(sent) {
                 Ok(held) => progress.steers = held,
                 Err(error) => eprintln!(
                     "orx up: could not hold the steers turn {} sent before the restart: {error:#}",
@@ -135,14 +135,18 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
         None => loop {
             let settling = std::time::Instant::now();
             host().settle_auth(&spec).await;
-            ctx.sink.retry().pause_budget(settling.elapsed());
+            ctx.sink.report(Report::RetryPaused(settling.elapsed()));
             let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
             let acquire = host().acquire_turn(spec.clone(), tx);
-            let result =
-                within_budget(ctx.sink.retry().remaining(), "Claude Code setup", acquire).await?;
+            let result = within_budget(
+                ctx.sink.view().retry_remaining,
+                "Claude Code setup",
+                acquire,
+            )
+            .await?;
             match result {
                 Ok(route) => {
-                    ctx.sink.retry().clear();
+                    ctx.sink.report(Report::RetryCleared);
                     break (route, rx, None);
                 }
                 Err(error) => {
@@ -158,7 +162,10 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                         } else {
                             "claude_setup"
                         };
-                        ctx.sink.fail_setup(kind, &error);
+                        ctx.sink.report(Report::SetupFailed {
+                            kind,
+                            error: &error,
+                        });
                         return Err(error);
                     }
                     eprintln!(
@@ -186,10 +193,10 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
     });
     if !resumed {
         let prefix = ctx.usage_prefix();
-        ctx.sink.begin_usage_attempt(&prefix)?;
+        ctx.sink.record(Record::UsageAttempt(&prefix))?;
     }
     if let Some(prompt_uuid) = progress.prompt_uuid.as_deref().filter(|_| !resumed) {
-        ctx.sink.persist_delivery(DeliveryState::Unknown)?;
+        ctx.sink.record(Record::Delivery(DeliveryState::Unknown))?;
         if let Err(e) = client.send_user_message(&ctx.text, prompt_uuid).await {
             host().kill_session(&ctx.session_id).await;
             let log = system::paths::data_dir().join("agent-claude.log");
@@ -255,7 +262,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
         let waited = match queued.take() {
             Some(event) => Waited::Event(Ok(Some(event))),
             None => {
-                let flush_due = ctx.sink.flush_due();
+                let flush_due = commit_due(ctx.sink.view().commit_due);
                 let steering = &mut ctx.steering;
                 tokio::select! {
                     event = tokio::time::timeout_at(deadline, rx.recv()) => Waited::Event(event),
@@ -271,14 +278,18 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
             }
             Waited::Steer(steer) => {
                 let steer = *steer;
-                if ctx.sink.steers().pending(&steer.id) {
-                    progress
-                        .steers
-                        .retain(|sent| ctx.sink.steers().pending(&sent.id));
+                if ctx
+                    .sink
+                    .pending_steer(PendingSteer::Id(&steer.id))
+                    .is_some()
+                {
+                    progress.steers.retain(|sent| {
+                        ctx.sink.pending_steer(PendingSteer::Id(&sent.id)).is_some()
+                    });
                     progress.steers.push(steer.clone());
                     checkpoint(ctx, keeper, applied, &progress);
                     if client.send_steer(&steer).await.is_err() {
-                        ctx.sink.steers().release(&steer.id);
+                        ctx.sink.steer(SteerFate::Released(&steer.id));
                         progress.steers.retain(|sent| sent.id != steer.id);
                     }
                 }
@@ -300,7 +311,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
             Waited::Event(Err(_)) => {
                 commit_attempt_session(ctx, &progress.turn);
                 host().interrupt_session(&ctx.session_id).await;
-                let _ = ctx.sink.save();
+                let _ = ctx.sink.commit(Commit::Message);
                 let (what, hint) = if progress.saw_event {
                     (
                         format!(
@@ -335,15 +346,15 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                         .is_some_and(|uuid| started_command(&value) == Some(uuid));
                 if accepted_now {
                     progress.accepted = true;
-                    ctx.sink.mark_delivery(DeliveryState::Accepted);
+                    ctx.sink.report(Report::Delivery(DeliveryState::Accepted));
                 }
                 if accepted_now && progress.folds_before_start {
                     progress.turn.turn_errored = false;
                     progress.turn.usage_limited = false;
                     progress.turn.model_limited = false;
-                    *ctx.sink.usage_resets() = Default::default();
+                    ctx.sink.report(Report::UsageResets(Default::default()));
                     progress.turn.auth_failed = false;
-                    ctx.sink.clear_failure();
+                    ctx.sink.report(Report::FailureCleared);
                 }
                 let folded = progress.folds_before_start && !accepted_now;
                 progress.saw_event = true;
@@ -367,7 +378,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
             TurnEvent::Closed => {
                 commit_attempt_session(ctx, &progress.turn);
                 host().kill_session(&ctx.session_id).await;
-                let _ = ctx.sink.save();
+                let _ = ctx.sink.commit(Commit::Message);
                 let log = system::paths::data_dir().join("agent-claude.log");
                 if forking && !progress.accepted {
                     return Err(abandon_fork(ctx, &spec, &log));
@@ -381,7 +392,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
     if !state.saw_result {
         commit_attempt_session(ctx, &state);
         host().kill_session(&ctx.session_id).await;
-        let _ = ctx.sink.save();
+        let _ = ctx.sink.commit(Commit::Message);
         return Err(anyhow!(
             "claude ended the turn without a result; see {}",
             system::paths::data_dir().join("agent-claude.log").display()
@@ -389,7 +400,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
     }
 
     if state.auth_failed && !progress.accepted {
-        ctx.sink.mark_delivery(DeliveryState::Rejected);
+        ctx.sink.report(Report::Delivery(DeliveryState::Rejected));
     }
     commit_attempt_session(ctx, &state);
     if !state.turn_errored {
@@ -422,10 +433,10 @@ fn abandon_fork(ctx: &mut Turn<'_>, spec: &SpawnSpec, log: &Path) -> system::err
         "orx up: Claude could not branch session={} native={:?} at={:?}",
         ctx.session_id, spec.resume, spec.fork_at
     );
-    ctx.sink.mark_delivery(DeliveryState::Rejected);
+    ctx.sink.report(Report::Delivery(DeliveryState::Rejected));
     ctx.input.native_session_id = None;
     ctx.input.native_fork_at = None;
-    match ctx.sink.forget_native_session() {
+    match ctx.sink.record(Record::NativeSession(None)) {
         Ok(()) => anyhow!(
             "Claude Code could not resume this branch from its saved session. Retry to start \
              a new Claude session from this branch's conversation; Claude's error is in {}",
@@ -471,7 +482,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         .filter(|_| native_session.is_some());
     let fork_at = ctx.native_fork_at.clone().filter(|_| resume.is_some());
     if ctx.native_session_id.is_some() && resume.is_none() && ctx.resume.is_none() {
-        if let Some(recovery) = ctx.sink.recovery_context("Claude Code")? {
+        if let Some(recovery) = ctx.sink.replay("Claude Code")? {
             ctx.text = format!("{recovery}\n\n{}", ctx.text);
         }
     }
@@ -505,10 +516,10 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
                 profile: Some(profile),
                 state: HarnessAuthState::NeedsLogin,
             });
-            ctx.sink.push_error(
+            ctx.sink.write(Write::Error(
                 "Claude Code is signed out of this account. Sign in to it again, then retry this message."
                     .to_string(),
-            );
+            ));
             state = attempt;
             break;
         }
@@ -532,7 +543,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         if auth == HarnessAuthState::Ready
             && !attempt.had_activity
             && retry_count == 0
-            && ctx.sink.delivery() == DeliveryState::Rejected
+            && ctx.sink.view().delivery == DeliveryState::Rejected
         {
             retry_count += 1;
             if !ctx
@@ -540,11 +551,11 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
                 .await
             {
                 state = attempt;
-                ctx.sink.fail(
-                    "claude_auth",
-                    "Claude Code authentication recovery exhausted the ORX retry budget"
+                ctx.sink.report(Report::Failed {
+                    kind: "claude_auth",
+                    message: "Claude Code authentication recovery exhausted the ORX retry budget"
                         .to_string(),
-                );
+                });
                 break;
             }
             continue;
@@ -568,7 +579,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
             }
             _ => "Claude Code authentication failed. Re-check the agent, then retry this message.",
         };
-        ctx.sink.push_error(detail.to_string());
+        ctx.sink.write(Write::Error(detail.to_string()));
         state = attempt;
         break;
     }
@@ -580,15 +591,15 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         state.turn_errored,
         &state.last_text,
     ) {
-        ctx.sink.upsert(WirePart::prompt(
-            format!("plan-synth-{}", ctx.sink.message_id()),
+        ctx.sink.write(Write::Part(WirePart::prompt(
+            format!("plan-synth-{}", ctx.sink.view().message_id),
             WirePrompt {
                 kind: "plan".into(),
                 plan: Some(std::mem::take(&mut state.last_text)),
                 synthesized: true,
                 ..Default::default()
             },
-        ));
+        )));
     }
     if state.turn_errored && !state.usage_limited {
         let message = ctx
@@ -603,9 +614,9 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         } else {
             "claude_terminal"
         };
-        ctx.sink.fail(kind, message);
+        ctx.sink.report(Report::Failed { kind, message });
     }
-    let _ = ctx.sink.save();
+    let _ = ctx.sink.commit(Commit::Message);
     Ok(())
 }
 

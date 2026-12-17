@@ -35,9 +35,10 @@ pub(super) fn record_limit(ctx: &mut Turn<'_>, info: &Value) {
         }
     }
     let account = shared.max(reset(info).filter(|_| model.is_none()));
-    let resets = ctx.sink.usage_resets();
+    let mut resets = ctx.sink.view().usage_resets.clone();
     resets.account = resets.account.max(account);
     resets.model = resets.model.max(model);
+    ctx.sink.report(Report::UsageResets(resets));
 }
 
 pub(super) fn record_message(ctx: &mut Turn<'_>, message: &Value) {
@@ -179,7 +180,9 @@ pub(super) fn report_result_usage(
     let event_used = last_usage.and_then(|usage| claude_used_tokens(Some(usage)));
     let used = ctx
         .sink
-        .current_context_usage()
+        .view()
+        .context_usage
+        .cloned()
         .map(|u| u.used_tokens)
         .or(event_used);
     if let Some(used) = used {

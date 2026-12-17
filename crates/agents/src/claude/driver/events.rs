@@ -1,4 +1,4 @@
-use crate::contract::Report;
+use crate::contract::{Report, SteerFate, Write};
 use serde_json::Value;
 
 use super::cards::{plan_prompt, question_prompt};
@@ -97,13 +97,16 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                         None => {
                             let id = format!("{mid}-{index}");
                             if !ctx.sink.parts().iter().any(|p| p.id == id) {
-                                ctx.sink.upsert(if reasoning {
+                                ctx.sink.write(Write::Part(if reasoning {
                                     WirePart::reasoning(id.clone(), "")
                                 } else {
                                     WirePart::text(id.clone(), "")
-                                });
+                                }));
                             }
-                            ctx.sink.append(&id, text);
+                            ctx.sink.write(Write::Text {
+                                part_id: &id,
+                                delta: text,
+                            });
                         }
                     }
                 }
@@ -192,7 +195,7 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                     Some("model_requires_usage_credits" | "long_context_credits_required")
                 ) {
                     state.model_limited = true;
-                    *ctx.sink.usage_resets() = Default::default();
+                    ctx.sink.report(Report::UsageResets(Default::default()));
                 } else if let Some(info) = event.pointer("/api_error_params/rate_limit_info") {
                     record_limit(ctx, info);
                 }
@@ -200,12 +203,15 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                 state.turn_errored = true;
                 let kind = if state.model_limited {
                     "claude_model_credits"
-                } else if ctx.sink.usage_resets().model.is_some() {
+                } else if ctx.sink.view().usage_resets.model.is_some() {
                     "claude_model_limit"
                 } else {
                     "claude_usage_limit"
                 };
-                ctx.sink.fail(kind, detail);
+                ctx.sink.report(Report::Failed {
+                    kind,
+                    message: detail,
+                });
                 return false;
             }
             let mid = event
@@ -245,7 +251,8 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                         }
                         if !text.is_empty() {
                             state.had_activity = true;
-                            ctx.sink.upsert(WirePart::text(format!("{mid}-{i}"), text));
+                            ctx.sink
+                                .write(Write::Part(WirePart::text(format!("{mid}-{i}"), text)));
                         }
                     }
                     Some("thinking") => {
@@ -256,8 +263,10 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                         let text = block.get("thinking").and_then(Value::as_str).unwrap_or("");
                         if !text.is_empty() {
                             state.had_activity = true;
-                            ctx.sink
-                                .upsert(WirePart::reasoning(format!("{mid}-{i}"), text));
+                            ctx.sink.write(Write::Part(WirePart::reasoning(
+                                format!("{mid}-{i}"),
+                                text,
+                            )));
                         }
                     }
                     Some("tool_use") => {
@@ -276,9 +285,9 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                             .filter(|_| !state.bridge_active)
                         {
                             state.saw_prompt = true;
-                            ctx.sink.upsert(WirePart::prompt(id, prompt));
+                            ctx.sink.write(Write::Part(WirePart::prompt(id, prompt)));
                         } else {
-                            ctx.sink.upsert(WirePart {
+                            ctx.sink.write(Write::Part(WirePart {
                                 id,
                                 kind: "tool".into(),
                                 text: None,
@@ -295,7 +304,7 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                                 children: Vec::new(),
                                 orx: None,
                                 sent_at: None,
-                            });
+                            }));
                         }
                     }
                     _ => {}
@@ -324,7 +333,7 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
         Some("command_lifecycle") => {
             if let Some(command) = started_command(event) {
                 if let Some(steer) = ctx.pending_steer(|steer| steer_uuid(steer) == command) {
-                    ctx.sink.steers().record(&steer);
+                    ctx.sink.steer(SteerFate::Delivered(&steer));
                 }
             }
         }
@@ -440,7 +449,7 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                         }
                         ctx.sink.parts().push(part);
                     } else {
-                        ctx.sink.push_error(format!("claude: {detail}"));
+                        ctx.sink.write(Write::Error(format!("claude: {detail}")));
                     }
                 }
             }
