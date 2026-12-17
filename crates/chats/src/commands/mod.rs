@@ -2251,7 +2251,7 @@ pub async fn submit_chat_message(
         });
         for skill in slash_skills {
             account::telemetry::capture(account::telemetry::Event::SkillInvoked {
-                skill: skill,
+                skill,
                 source: "slash",
                 harness: Some(&harness),
             });
@@ -2405,7 +2405,7 @@ impl Command for ForkChatTurn {
                 });
                 for skill in skills {
                     account::telemetry::capture(account::telemetry::Event::SkillInvoked {
-                        skill: skill,
+                        skill,
                         source: "slash",
                         harness: Some(&harness),
                     });

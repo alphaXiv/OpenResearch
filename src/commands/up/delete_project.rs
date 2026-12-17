@@ -141,7 +141,7 @@ pub(super) async fn delete_project_inner(
         account::telemetry::capture(account::telemetry::Event::SwarmEnded {
             reason: "deleted",
             duration_ms: system::now_ms().saturating_sub(started_at),
-            members: members,
+            members,
         });
     }
     for session in &sessions {

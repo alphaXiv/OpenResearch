@@ -13,7 +13,12 @@ workspace = true
 [dependencies]
 anyhow.workspace = true
 sha2.workspace = true
+
+[target.'cfg(unix)'.dependencies]
 system = { path = "../system" }
+uuid.workspace = true
+
+[dev-dependencies]
 uuid.workspace = true
 
 [build-dependencies]

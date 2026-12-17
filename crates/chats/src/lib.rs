@@ -1868,7 +1868,7 @@ impl ChatHost {
                         reason: "terminal_turn",
                         attempt: turn.attempt_count,
                     },
-                    action: action,
+                    action,
                 });
                 Ok(SendMessageResult {
                     turn_id: recovered_by,
