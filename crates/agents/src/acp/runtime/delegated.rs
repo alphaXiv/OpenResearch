@@ -109,8 +109,9 @@ impl Delegated {
     }
 
     pub fn set_agent(&self, name: &str) {
-        self.shell_commands
-            .store(matches!(name, "affogato" | "grok"), Ordering::Relaxed);
+        if matches!(name, "affogato" | "grok" | "kiro-cli") {
+            self.shell_commands.store(true, Ordering::Relaxed);
+        }
     }
 
     pub fn set_session(&mut self, session_id: &str, harness: &str, events: Arc<dyn SessionEvents>) {

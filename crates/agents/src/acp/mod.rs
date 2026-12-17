@@ -143,7 +143,10 @@ impl Agent for Acp {
                     .and_then(|bin| super::managed::version_of(std::path::Path::new(bin)))
                     .map(|version| version.to_string())
                     .or_else(|| connection.agent_info["version"].as_str().map(str::to_owned));
-                auth::detect(&self.launch, &mut info).await;
+                let kiro = info.logo.as_deref() == Some("kiro-cli");
+                if !kiro {
+                    auth::detect(&self.launch, &mut info).await;
+                }
                 match crate::acp::runtime::discover_models(&self.launch).await {
                     Ok(configuration) => {
                         info.configured_model = current_model(&configuration).map(str::to_owned);
@@ -155,6 +158,11 @@ impl Agent for Acp {
                     Err(error) if is_acp_auth_required(&error) => {
                         info.agent_ready = false;
                         info.auth_state = HarnessAuthState::NeedsLogin;
+                        info.agent_note = Some(error.to_string());
+                    }
+                    Err(error) if kiro => {
+                        info.agent_ready = false;
+                        info.auth_check_failed = true;
                         info.agent_note = Some(error.to_string());
                     }
                     Err(error) => {
