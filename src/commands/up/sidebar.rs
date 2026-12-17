@@ -1,5 +1,4 @@
 use super::*;
-use runs::db::RunsDb;
 
 fn sidebar_change(event: &UiEvent) -> Option<String> {
     match event {
@@ -97,7 +96,7 @@ pub(super) async fn publish_sidebar_rows(
             let store = Store::open()?;
             let mut chats = changes.chats;
             for run_id in &changes.runs {
-                chats.extend(RunsDb(&store).run_followers(run_id)?);
+                chats.extend(::runs::Runs::run_followers(&store, run_id)?);
             }
             let (cards, totals) =
                 chats::commands::sidebar_cards(&store, chats, &busy, &background, &catalog)?;

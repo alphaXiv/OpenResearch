@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 use crate::db::ChatsDb;
 use agents::PLAYBOOK_REL;
 use projects::git::Repo;
-use runs::db::RunsDb;
 use store::LocalProject;
 use system::error::{anyhow, Result};
 
@@ -27,7 +26,7 @@ impl ProjectState {
     fn load(project_id: &str) -> Result<Self> {
         let store = store::Store::open()?;
         let experiments = store.list_experiments_by_project(project_id)?.len();
-        let runs = RunsDb(&store).list_runs_by_project(project_id)?;
+        let runs = runs::Runs::list_runs_by_project(&store, project_id)?;
         let active_runs = runs
             .iter()
             .filter(|run| matches!(run.status.as_str(), "starting" | "running"))

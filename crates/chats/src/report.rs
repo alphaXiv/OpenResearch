@@ -9,7 +9,6 @@ use crate::db::{ChatReport, ReportOutcome, ReportTaken};
 use crate::ChatEvent;
 use crate::Chats;
 use agents::{sign_in_revision, OneShot, OneShotAuthError, OneShotQuality};
-use runs::db::RunsDb;
 use runs::watch::{digest, paced_ms, refresh_catalogs, watching_model, Watching, MIN_GAP_S};
 use store::LocalExperiment;
 use store::{Store, StoredChatSession};
@@ -579,7 +578,12 @@ async fn update(
         let answer = match answer {
             Ok(answer) => answer,
             Err(error) if error.is::<OneShotAuthError>() => {
-                RunsDb(&Store::open()?).record_watch_auth_refusal(harness, profile, &revision)?;
+                runs::Runs::record_watch_auth_refusal(
+                    &Store::open()?,
+                    harness,
+                    profile,
+                    &revision,
+                )?;
                 let signed_out = Watching::NeedsSignIn(agent.spec().name.to_string());
                 return Ok(Ended::Blocked(blocked(&signed_out).unwrap_or_default()));
             }
@@ -804,8 +808,7 @@ fn inputs(
         chunks.reverse();
         let conversation = chunks.join("\n\n");
 
-        let mut swarm_runs: Vec<_> = RunsDb(store)
-            .list_runs_by_project(&swarm.project_id)?
+        let mut swarm_runs: Vec<_> = runs::Runs::list_runs_by_project(store, &swarm.project_id)?
             .into_iter()
             .filter(|run| {
                 run.created_at >= swarm.started_at
@@ -817,7 +820,7 @@ fn inputs(
             .collect();
         let active_count = swarm_runs
             .iter()
-            .filter(|r| !runs::db::is_terminal_status(&r.status))
+            .filter(|r| !runs::is_terminal_status(&r.status))
             .count();
         let done_count = swarm_runs.iter().filter(|r| r.status == "done").count();
         swarm_runs.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
@@ -881,7 +884,7 @@ fn inputs(
     {
         let fresh = !listed.iter().chain(&cited).any(|run| run.id == id);
         if fresh && cited.len() < CITED {
-            cited.extend(RunsDb(store).get_run(id)?);
+            cited.extend(runs::Runs::get_run(store, id)?);
         }
     }
     let mut runs = Vec::new();
@@ -890,12 +893,12 @@ fn inputs(
         .map(|run| (run, true))
         .chain(cited.into_iter().map(|run| (run, false)))
     {
-        let experiment = RunsDb(store).get_local_experiment(&run.experiment_id)?;
+        let experiment = runs::Runs::get_local_experiment(store, &run.experiment_id)?;
         let parent = match experiment
             .as_ref()
             .and_then(|e| e.parent_experiment_id.as_deref())
         {
-            Some(parent) => RunsDb(store).get_local_experiment(parent)?,
+            Some(parent) => runs::Runs::get_local_experiment(store, parent)?,
             None => None,
         };
         let name = |experiment: Option<LocalExperiment>| {
@@ -923,7 +926,7 @@ fn inputs(
                     .take(MEASURES)
                     .collect();
                 if !measures.is_empty() {
-                    let ended = runs::db::is_terminal_status(&run.status);
+                    let ended = runs::is_terminal_status(&run.status);
                     if ended {
                         said["figure"] = json!(true);
                     }

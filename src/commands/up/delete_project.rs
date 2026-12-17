@@ -1,5 +1,4 @@
 use super::*;
-use runs::db::RunsDb;
 
 #[derive(Default, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -63,8 +62,7 @@ pub(super) async fn delete_project_inner(
             artifacts_error: None,
         });
     }
-    let in_flight: Vec<_> = RunsDb(&store)
-        .list_runs_by_project(&id)?
+    let in_flight: Vec<_> = ::runs::Runs::list_runs_by_project(&store, &id)?
         .into_iter()
         .filter(|r| !is_terminal_status(&r.status))
         .collect();

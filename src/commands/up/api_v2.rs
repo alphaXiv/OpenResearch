@@ -23,7 +23,6 @@ use ::runs::RunEvent;
 use ::runs::Runs;
 pub(crate) use ::runs::{ComputeAction, ComputeArgs, PromptEndpoint};
 use axum::http::Method;
-use runs::db::RunsDb;
 use store::{Store, StoredRun};
 use system::error::{anyhow, Context, Result};
 
@@ -151,7 +150,7 @@ impl Api {
                 };
                 let mut unsettled = false;
                 for run in runs {
-                    if run.after_quit != runs::db::AfterQuit::NeedsApp {
+                    if run.after_quit != runs::AfterQuit::NeedsApp {
                         continue;
                     }
                     let stored = match ::runs::resolve::resolve_run(&self.store(), &run.run_id) {
@@ -192,10 +191,10 @@ impl Api {
         }
     }
 
-    pub(crate) async fn pending_work(&self) -> Result<runs::db::PendingWork> {
+    pub(crate) async fn pending_work(&self) -> Result<runs::PendingWork> {
         let working = self.chat.busy().working().await;
         let stopped = self.chat.busy().stopped_by_restart().await;
-        let mut work = RunsDb(&self.store()).pending_work(&working)?;
+        let mut work = ::runs::Runs::pending_work(&self.store(), &working)?;
         for agent in &mut work.agents {
             agent.resumes_after_restart = !stopped.contains(&agent.session_id);
         }
@@ -204,7 +203,7 @@ impl Api {
 
     pub(super) async fn busy(&self) -> Result<bool> {
         Ok(!self.pending_work().await?.is_empty()
-            || RunsDb(&self.store()).has_unsent_run_notices()?
+            || ::runs::Runs::has_unsent_run_notices(&self.store())?
             || self.sse_clients() != 0)
     }
 
@@ -239,7 +238,7 @@ async fn run_image(
 ) -> std::result::Result<Response, ApiError> {
     let preview = tokio::task::spawn_blocking(move || {
         let store = Store::open()?;
-        let Some(run) = RunsDb(&store).get_run(&id)? else {
+        let Some(run) = ::runs::Runs::get_run(&store, &id)? else {
             return Ok(None);
         };
         ::runs::media::open_preview(&store, &run, &query.path, &query.v)
@@ -309,11 +308,11 @@ impl Command for PendingWork {
     const PATH: &'static str = "/api/pending-work";
     type Path = ();
     type Input = ();
-    type Output = runs::db::PendingWork;
+    type Output = runs::PendingWork;
     type Error = ApiError;
     type Cx = super::command::Cx;
 
-    async fn handle(cx: Cx, (): (), (): ()) -> ApiResult<runs::db::PendingWork> {
+    async fn handle(cx: Cx, (): (), (): ()) -> ApiResult<runs::PendingWork> {
         Ok(cx.state.runs.pending_work().await?)
     }
 }
@@ -381,7 +380,8 @@ fn save_view(
     body: ViewBody,
 ) -> std::result::Result<Value, ::runs::view::Refusal> {
     let store = api.store();
-    let current = ::runs::view::etag(RunsDb(&store).experiment_monitor_settings(id)?.as_ref());
+    let current =
+        ::runs::view::etag(::runs::Runs::experiment_monitor_settings(&store, id)?.as_ref());
     let source = ::runs::view::Source {
         file: body.file.as_deref(),
         patterns: body.pattern_file.as_deref(),
@@ -399,7 +399,7 @@ fn save_view(
     if body.patterns.is_some() {
         api.runs.collect_signals_now();
     }
-    match RunsDb(&store).list_runs_by_experiment(id) {
+    match ::runs::Runs::list_runs_by_experiment(&store, id) {
         Ok(runs) => {
             let now = system::now_ms();
             for run in runs {
@@ -438,10 +438,9 @@ async fn edit_chart(
         };
         let (experiment, expected) = {
             let store = api.store();
-            let run = RunsDb(&store)
-                .get_run(&id)?
+            let run = ::runs::Runs::get_run(&store, &id)?
                 .ok_or_else(|| Refusal::Missing(format!("Run {id} not found.")))?;
-            let raw = RunsDb(&store).experiment_monitor_settings(&run.experiment_id)?;
+            let raw = ::runs::Runs::experiment_monitor_settings(&store, &run.experiment_id)?;
             let matches = match view::stored(raw.as_ref()) {
                 Some(markup) => !body.is_default && markup == body.markup,
                 None if body.is_default => {
@@ -508,8 +507,7 @@ async fn show_view(
                     .into(),
             )
         })?;
-        let runs: Vec<String> = RunsDb(&reading.store())
-            .chat_shown_runs()?
+        let runs: Vec<String> = ::runs::Runs::chat_shown_runs(&reading.store())?
             .into_iter()
             .filter(|shown| shown.session_id == chat)
             .map(|shown| shown.run.id)
@@ -546,8 +544,7 @@ async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) ->
     let reading = api.clone();
     let patterns = tokio::task::spawn_blocking(move || {
         let store = reading.store();
-        let row = RunsDb(&store)
-            .get_run(&run)?
+        let row = ::runs::Runs::get_run(&store, &run)?
             .ok_or_else(|| Refusal::Missing(format!("Run {run} not found.")))?;
         let source = ::runs::view::Source {
             file: given.file.as_deref(),
@@ -561,7 +558,7 @@ async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) ->
         let list = match &given.patterns {
             Some(list) => list.clone(),
             None => {
-                let raw = RunsDb(&store).experiment_monitor_settings(&row.experiment_id)?;
+                let raw = ::runs::Runs::experiment_monitor_settings(&store, &row.experiment_id)?;
                 json!(::runs::view::stored_patterns(&row.experiment_id, raw.as_ref())?.patterns)
             }
         };
@@ -615,9 +612,9 @@ async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) ->
     blocking_view(move || {
         let store = api.store();
         if show {
-            let run = RunsDb(&store).get_run(&id)?
+            let run = ::runs::Runs::get_run(&store, &id)?
                 .ok_or_else(|| Refusal::Missing(format!("Run {id} not found.")))?;
-            let raw = RunsDb(&store).experiment_monitor_settings(&run.experiment_id)?;
+            let raw = ::runs::Runs::experiment_monitor_settings(&store, &run.experiment_id)?;
             let (projection, monitor) = api.runs.monitor(&store, &run)?;
 
             let kept = if projection.snapshot().is_none() {
@@ -636,7 +633,7 @@ async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) ->
                 } else { return true; }
                 false
             });
-            if RunsDb(&store).experiment_monitor_settings(&run.experiment_id)? != raw {
+            if ::runs::Runs::experiment_monitor_settings(&store, &run.experiment_id)? != raw {
                 return Err(Refusal::Changed(format!("The view changed while reading it. Run `orx exp view show {id}` again.")));
             }
             let text = ::runs::view::shown(
@@ -676,7 +673,7 @@ async fn monitor(
 ) -> Response {
     let read = tokio::task::spawn_blocking(move || -> Result<Option<_>> {
         let store = Store::open_at(api.data_dir.clone())?;
-        let Some(run) = RunsDb(&store).get_run(&id)? else {
+        let Some(run) = ::runs::Runs::get_run(&store, &id)? else {
             return Ok(None);
         };
         api.runs.monitor(&store, &run).map(Some)
@@ -744,16 +741,16 @@ async fn events(
     };
     let completed: HashSet<_> = rows
         .iter()
-        .filter(|run| runs::db::is_terminal_status(&run.status))
+        .filter(|run| runs::is_terminal_status(&run.status))
         .map(|run| run.id.clone())
         .collect();
     let initial = if filter.wait && filter.project.is_some() && filter.experiment.is_none() {
         rows.iter()
-            .all(|run| runs::db::is_terminal_status(&run.status))
+            .all(|run| runs::is_terminal_status(&run.status))
             .then(|| json!({"drained":true}))
     } else if filter.wait {
         rows.first()
-            .filter(|run| runs::db::is_terminal_status(&run.status))
+            .filter(|run| runs::is_terminal_status(&run.status))
             .map(|run| api.view(run))
             .transpose()?
     } else if filter.run.is_some() {
@@ -849,7 +846,7 @@ async fn events(
                             filter.rows(&api.runs).and_then(|rows| {
                                 rows.iter()
                                     .find(|run| {
-                                        runs::db::is_terminal_status(&run.status)
+                                        runs::is_terminal_status(&run.status)
                                             && !completed.contains(&run.id)
                                     })
                                     .map(|run| api.view(run))
@@ -863,7 +860,7 @@ async fn events(
                 match result {
                     Ok(Some(value)) => {
                         let done = filter.wait
-                            && runs::db::is_terminal_status(
+                            && runs::is_terminal_status(
                                 value["status"].as_str().unwrap_or_default(),
                             );
                         return Some((

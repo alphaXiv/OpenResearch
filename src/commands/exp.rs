@@ -412,7 +412,7 @@ async fn cancel(exp_id: Option<String>, run: Option<String>, reason: Option<Stri
     let in_flight: Vec<&str> = listing
         .runs
         .iter()
-        .filter(|run| !runs::db::is_terminal_status(&run.status))
+        .filter(|run| !runs::is_terminal_status(&run.status))
         .map(|run| run.id.as_str())
         .collect();
     if in_flight.is_empty() {
@@ -811,7 +811,7 @@ fn checked(report: &serde_json::Value) -> String {
         ));
         return lines.join("\n");
     }
-    let active = !runs::db::is_terminal_status(status);
+    let active = !runs::is_terminal_status(status);
     for block in report["tree"]["blocks"].as_array().into_iter().flatten() {
         if let Some(glob) = block["media"].as_str() {
             let last = block["last"].as_u64().unwrap_or_default() as usize;

@@ -3,7 +3,6 @@ use std::time::Duration;
 
 use account::openresearch::SandboxTarget;
 use compute::backend::{Per, Quote};
-use runs::db::RunsDb;
 use runs::spend::cost;
 use runs::{estimate, monitor, view};
 use store::Store;
@@ -22,7 +21,7 @@ pub async fn run(args: crate::ExpRunArgs) -> Result<()> {
 pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
     let store = &Store::open()?;
     let experiment = runs::resolve::resolve_experiment(store, &args.exp_id)?;
-    let settings = RunsDb(store).experiment_monitor_settings(&experiment.id)?;
+    let settings = ::runs::Runs::experiment_monitor_settings(store, &experiment.id)?;
     let plan = view::stored_plan(&experiment.id, settings.as_ref())?;
     let project = ::runs::resolve::resolve_project(store, &experiment.project_id)?;
     let command =
@@ -46,12 +45,12 @@ pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
     compute::validate_run_args(&args.run_spec())?;
     let mut parent = None;
     if let Some(id) = &experiment.parent_experiment_id {
-        let experiment = RunsDb(store).get_local_experiment(id)?.ok_or_else(|| {
+        let experiment = ::runs::Runs::get_local_experiment(store, id)?.ok_or_else(|| {
             runs::resolve::not_found(format!(
                 "Parent experiment {id} was not found. `orx project view` lists their ids."
             ))
         })?;
-        for run in RunsDb(store).list_runs_by_experiment(id)? {
+        for run in ::runs::Runs::list_runs_by_experiment(store, id)? {
             if run.status != "done" {
                 continue;
             }
@@ -79,7 +78,7 @@ pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
     writeln!(out, "Command: {command}")?;
     match &parent {
         Some((experiment, run, _)) => {
-            let launch = match RunsDb(store).engine_run_state(&run.id) {
+            let launch = match ::runs::Runs::engine_run_state(store, &run.id) {
                 Ok(state) => state.and_then(|state| state.launch),
                 Err(error) => {
                     writeln!(

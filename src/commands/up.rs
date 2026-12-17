@@ -32,7 +32,7 @@ use crate::{browser, UpArgs};
 use agents::commands::HarnessQuery;
 use chats::Chats;
 use remote::host::HostDescriptor;
-use runs::db::is_terminal_status;
+use runs::is_terminal_status;
 use store::{SshHostTest, Store, StoredAgentSelection};
 use system::error::{anyhow, Context as _, Result};
 use system::now_ms;
@@ -106,7 +106,6 @@ use pty::{
     apply_resize, relay_pty, same_origin, ssh_connect, start_pty_with_env, terminal_env,
     PtySession, DEFAULT_PTY_SIZE,
 };
-use runs::db::RunsDb;
 pub(crate) use server::{guard::*, restart::*, routes::*, state::*};
 
 pub async fn run(args: UpArgs) -> Result<()> {
@@ -802,7 +801,7 @@ async fn reclaim_orphaned_run_artifacts(
             if !moving.load(Ordering::SeqCst) {
                 let held = leases.clone();
                 match tokio::task::spawn_blocking(move || {
-                    RunsDb(&Store::open()?).cleanup_orphaned_run_artifacts(&held)
+                    ::runs::Runs::cleanup_orphaned_run_artifacts(&Store::open()?, &held)
                 })
                 .await
                 {

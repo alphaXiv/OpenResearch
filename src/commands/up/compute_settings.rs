@@ -2,7 +2,6 @@ use super::*;
 pub(super) use compute::commands::mask_token;
 use compute::commands::{ProjectCompute, ProjectRef};
 use remote::db::HostsDb;
-use runs::db::RunsDb;
 
 pub(super) async fn record_ssh_host_test(test: &SshHostTest) {
     let record = test.clone();
@@ -70,9 +69,8 @@ pub(super) fn set_project_compute(
 pub(super) fn live_runs(backend: &str) -> Result<Vec<compute::commands::gpus::LiveRun>> {
     let store = Store::open()?;
     let mut runs = Vec::new();
-    for run in RunsDb(&store).list_active_runs()? {
-        let launch = RunsDb(&store)
-            .engine_run_state(&run.id)?
+    for run in ::runs::Runs::list_active_runs(&store)? {
+        let launch = ::runs::Runs::engine_run_state(&store, &run.id)?
             .and_then(|state| state.launch)
             .filter(|launch| launch.kind == backend);
         let Some(launch) = launch else {

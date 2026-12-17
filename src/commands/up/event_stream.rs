@@ -1,6 +1,5 @@
 use super::*;
 use remote::db::HostsDb;
-use runs::db::RunsDb;
 
 pub(super) async fn events(State(state): State<Server>) -> Response {
     let Ok(client) = state.runs.event_client() else {
@@ -275,9 +274,9 @@ fn run_events(
     use ::runs::RunEvent;
     let first = event.is_none() && cursor.runs.is_empty();
     let runs = match &event {
-        None => RunsDb(store).list_runs(200)?,
+        None => ::runs::Runs::list_runs(store, 200)?,
         Some(RunEvent::Changed { run_id, .. } | RunEvent::LogCollection { run_id }) => {
-            RunsDb(store).get_run(run_id)?.into_iter().collect()
+            ::runs::Runs::get_run(store, run_id)?.into_iter().collect()
         }
         Some(RunEvent::Host { alias, root, state }) => {
             return Ok(vec![UiEvent::HostUpdated(
@@ -285,7 +284,7 @@ fn run_events(
             )])
         }
         Some(RunEvent::Monitor { run_id, .. }) => {
-            let Some(run) = RunsDb(store).get_run(run_id)? else {
+            let Some(run) = ::runs::Runs::get_run(store, run_id)? else {
                 return Ok(Vec::new());
             };
             return Ok(vec![UiEvent::RunUpdated {

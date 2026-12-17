@@ -343,7 +343,7 @@ impl ChatsDb<'_> {
     ) -> Result<Vec<(String, String)>> {
         Ok(run_notices::table
             .filter(run_notices::chat_session_id.eq(chat))
-            .filter(run_notices::kind.ne(runs::db::WATCH_FLAG))
+            .filter(run_notices::kind.ne(runs::WATCH_FLAG))
             .filter(run_notices::delivered_at.gt(since))
             .order((run_notices::delivered_at.desc(), run_notices::id.desc()))
             .limit(i64::try_from(limit)?)

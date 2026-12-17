@@ -1,7 +1,7 @@
 use super::ChatsDb;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
-use runs::db::ORPHAN_PASS_BUDGET;
+use runs::ORPHAN_PASS_BUDGET;
 use std::time::Duration;
 use store::rows::{Exists, IdRow};
 use store::ChatProjectMove;

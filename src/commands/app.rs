@@ -184,8 +184,8 @@ enum CloseAnswer {
 }
 
 #[cfg_attr(not(desktop_app), allow(dead_code))]
-fn close_alert_description(work: &runs::db::PendingWork) -> String {
-    use runs::db::AfterQuit;
+fn close_alert_description(work: &runs::PendingWork) -> String {
+    use runs::AfterQuit;
 
     let mut lines = Vec::new();
     if work.blocks_quit() {
@@ -2134,7 +2134,7 @@ mod imp {
 
     fn ask_natively(window: &Window, pending: &serde_json::Value) {
         let title = "Work is still running";
-        let pending = serde_json::from_value::<runs::db::PendingWork>(pending.clone());
+        let pending = serde_json::from_value::<runs::PendingWork>(pending.clone());
         let description = pending.as_ref().map_or_else(
             |_| "Agents or experiments are still running.".to_string(),
             super::close_alert_description,

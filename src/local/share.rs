@@ -6,7 +6,6 @@ use std::sync::LazyLock;
 use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 
-use runs::db::RunsDb;
 use store::{log_path, Store, StoredChatSession, StoredRun};
 use store::{LocalExperiment, LocalProject};
 use system::error::{anyhow, Context, Result};
@@ -258,10 +257,9 @@ fn stage(
     };
 
     let experiments = store.list_experiments_by_project(&project.id)?;
-    let runs = RunsDb(store)
-        .list_runs_by_project(&project.id)?
+    let runs = ::runs::Runs::list_runs_by_project(store, &project.id)?
         .into_iter()
-        .filter(|run| runs::db::is_terminal_status(&run.status))
+        .filter(|run| runs::is_terminal_status(&run.status))
         .map(|run| {
             let log = options.logs
                 && copy_capped(
@@ -787,52 +785,58 @@ fn import_staged(
         chats::import_session(store, &session, &messages)?;
     }
     for experiment in &manifest.experiments {
-        RunsDb(store).create_local_experiment(&LocalExperiment {
-            agent_status: "idle".into(),
-            id: experiment_ids[experiment.id.as_str()].clone(),
-            project_id: project.id.clone(),
-            parent_experiment_id: experiment
-                .parent_id
-                .as_deref()
-                .and_then(|parent| experiment_ids.get(parent))
-                .cloned(),
-            slug: experiment.slug.clone(),
-            branch_name: experiment.branch.clone(),
-            title: experiment.title.clone(),
-            description: experiment.description.clone(),
-            run_command: experiment.run_command.clone(),
-            created_at: experiment.created_at,
-            updated_at: experiment.updated_at,
-            chat_session_id: chat(&experiment.chat_id),
-            archived: experiment.archived,
-        })?;
+        ::runs::Runs::create_local_experiment(
+            store,
+            &LocalExperiment {
+                agent_status: "idle".into(),
+                id: experiment_ids[experiment.id.as_str()].clone(),
+                project_id: project.id.clone(),
+                parent_experiment_id: experiment
+                    .parent_id
+                    .as_deref()
+                    .and_then(|parent| experiment_ids.get(parent))
+                    .cloned(),
+                slug: experiment.slug.clone(),
+                branch_name: experiment.branch.clone(),
+                title: experiment.title.clone(),
+                description: experiment.description.clone(),
+                run_command: experiment.run_command.clone(),
+                created_at: experiment.created_at,
+                updated_at: experiment.updated_at,
+                chat_session_id: chat(&experiment.chat_id),
+                archived: experiment.archived,
+            },
+        )?;
     }
     let now = now_ms();
     for run in manifest
         .runs
         .iter()
-        .filter(|run| runs::db::is_terminal_status(&run.status))
+        .filter(|run| runs::is_terminal_status(&run.status))
     {
         let Some(experiment_id) = experiment_ids.get(run.experiment_id.as_str()) else {
             continue;
         };
-        RunsDb(store).insert_run(&StoredRun {
-            id: run_ids[run.id.as_str()].clone(),
-            experiment_id: experiment_id.clone(),
-            project_id: project.id.clone(),
-            status: run.status.clone(),
-            backend_json: serde_json::json!({ "kind": "imported", "flavor": run.flavor }),
-            command: run.command.clone(),
-            created_at: run.created_at,
-            updated_at: run.ended_at.unwrap_or(now),
-            ended_at: run.ended_at.or(Some(now)),
-            exit_code: run.exit_code,
-            commit_sha: run.commit.clone(),
-            result_markdown: run.result_markdown.clone(),
-            cancel_requested: false,
-            cancel_reason: None,
-            chat_session_id: chat(&run.chat_id),
-        })?;
+        ::runs::Runs::insert_run(
+            store,
+            &StoredRun {
+                id: run_ids[run.id.as_str()].clone(),
+                experiment_id: experiment_id.clone(),
+                project_id: project.id.clone(),
+                status: run.status.clone(),
+                backend_json: serde_json::json!({ "kind": "imported", "flavor": run.flavor }),
+                command: run.command.clone(),
+                created_at: run.created_at,
+                updated_at: run.ended_at.unwrap_or(now),
+                ended_at: run.ended_at.or(Some(now)),
+                exit_code: run.exit_code,
+                commit_sha: run.commit.clone(),
+                result_markdown: run.result_markdown.clone(),
+                cancel_requested: false,
+                cancel_reason: None,
+                chat_session_id: chat(&run.chat_id),
+            },
+        )?;
     }
     tx.commit()?;
 

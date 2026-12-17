@@ -20,7 +20,6 @@ use system::now_ms;
 use crate::db::ChatsDb;
 use crate::swarm::SwarmCoordinatorHandle;
 use crate::Chats;
-use runs::db::RunsDb;
 use turns::db::TurnsDb;
 
 pub use crate::db::UsageLimit;
@@ -418,9 +417,8 @@ pub struct ChatActiveRun {
 
 pub fn chat_active_runs_json(store: &Store, runs: &runs::Runs) -> Result<Vec<ChatActiveRun>> {
     let mut rows = Vec::new();
-    for (session_id, run) in RunsDb(store).chat_active_runs()? {
-        let experiment_name = RunsDb(store)
-            .get_local_experiment(&run.experiment_id)?
+    for (session_id, run) in runs::Runs::chat_active_runs(store)? {
+        let experiment_name = runs::Runs::get_local_experiment(store, &run.experiment_id)?
             .map(|experiment| experiment.display_name().to_string());
         rows.push(ChatActiveRun {
             session_id,
@@ -480,7 +478,7 @@ pub fn chat_shown_runs_json(store: &Store, api: &runs::Runs) -> Result<ChatShown
     let mut failed_sessions = std::collections::BTreeSet::new();
     let mut watched = std::collections::HashMap::new();
     let mut runs = Vec::new();
-    for item in RunsDb(store).chat_shown_runs()? {
+    for item in runs::Runs::chat_shown_runs(store)? {
         let run = match api.api_run(store, &item.run) {
             Ok(run) => run,
             Err(error) => {
@@ -594,10 +592,10 @@ impl Command for DismissShownRun {
                 return Err(not_found("chat"));
             }
             runs::resolve::resolve_run(&store, &run_id)?;
-            match RunsDb(&store).dismiss_chat_run(&session_id, &run_id)? {
-                runs::db::RunDismissal::Dismissed => Ok(Dismissed { dismissed: true }),
-                runs::db::RunDismissal::NotAssociated => Err(not_found("run in this chat")),
-                runs::db::RunDismissal::Refused(reason) => {
+            match runs::Runs::dismiss_chat_run(&store, &session_id, &run_id)? {
+                runs::RunDismissal::Dismissed => Ok(Dismissed { dismissed: true }),
+                runs::RunDismissal::NotAssociated => Err(not_found("run in this chat")),
+                runs::RunDismissal::Refused(reason) => {
                     Err(ApiError(StatusCode::CONFLICT, reason.into()))
                 }
             }
@@ -1193,8 +1191,7 @@ impl Command for ChatSessionExperiments {
         store
             .get_chat_session(&id)?
             .ok_or_else(|| not_found("chat session"))?;
-        let experiments = RunsDb(&store)
-            .list_experiments_by_chat_session(&id)?
+        let experiments = runs::Runs::list_experiments_by_chat_session(&store, &id)?
             .into_iter()
             .map(|row| {
                 let current_run = row
@@ -2798,7 +2795,7 @@ impl Command for StopAndArchiveChat {
             }
 
             let reason = format!("Cancel requested by marking chat {id} done in the dashboard.");
-            for (session, run) in RunsDb(&store).chat_active_runs()? {
+            for (session, run) in runs::Runs::chat_active_runs(&store)? {
                 if cancel_sessions.contains(&session)
                     && run.chat_session_id.as_deref() == Some(session.as_str())
                 {
@@ -2806,13 +2803,13 @@ impl Command for StopAndArchiveChat {
                         .cancel(
                             &run,
                             &reason,
-                            Some(&runs::db::StopContext::by(runs::db::StopBy::User)),
+                            Some(&runs::StopContext::by(runs::StopBy::User)),
                         )
                         .await
                         .map_err(|error| {
                             anyhow!("Could not stop experiment run {}: {error}", run.id)
                         })?;
-                    RunsDb(&store).dismiss_run_notices(&run.id, &session, now_ms())?;
+                    runs::Runs::dismiss_run_notices(&store, &run.id, &session, now_ms())?;
                 }
             }
             TurnsDb(&store).set_chat_session_archived(&id, true)?;

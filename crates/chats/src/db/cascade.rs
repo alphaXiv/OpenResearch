@@ -20,9 +20,9 @@ impl ChatsDb<'_> {
             return Ok(false);
         }
         for experiment in experiments {
-            runs::db::RunsDb(self.0).insert_local_experiment(experiment)?;
+            runs::Runs::insert_local_experiment(self.0, experiment)?;
         }
-        runs::db::RunsDb(self.0).insert_run(run)?;
+        runs::Runs::insert_run(self.0, run)?;
         for session in sessions {
             self.create_chat_session(session)?;
         }
@@ -39,7 +39,7 @@ impl ChatsDb<'_> {
         id: &str,
         native_purge: Option<impl FnOnce() -> Result<()>>,
     ) -> Result<()> {
-        runs::db::RunsDb(self.0).while_deleting(leases, "project", || {
+        runs::Runs::while_deleting(self.0, leases, "project", || {
             self.delete_local_project_locked(leases, id, native_purge)
         })
     }
@@ -54,8 +54,9 @@ impl ChatsDb<'_> {
             .is_some()
             .then(|| self.lock_native_deletion())
             .transpose()?;
-        runs::db::RunsDb(self.0).cleanup_deleted_run_artifacts(
-            &runs::db::RunsDb(self.0).list_runs_by_project(id)?,
+        runs::Runs::cleanup_deleted_run_artifacts(
+            self.0,
+            &runs::Runs::list_runs_by_project(self.0, id)?,
             "project",
         )?;
         if let Some(purge) = native_purge {
@@ -74,7 +75,7 @@ impl ChatsDb<'_> {
         )
         .returning(schema::chat_sessions::id)
         .get_results(&mut *self.conn())?;
-        runs::db::RunsDb(self.0).delete_project_runs(id)?;
+        runs::Runs::delete_project_runs(self.0, id)?;
         projects::delete_row(self.0, id)?;
         tx.commit()?;
         leases.at(self.data_dir()).drop_chat_turn_leases(&chats)?;

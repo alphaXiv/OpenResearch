@@ -5,7 +5,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::plane::local_plane::ApiClient;
-use runs::db::is_terminal_status;
+use runs::is_terminal_status;
 use serde::Deserialize as _;
 use system::error::{anyhow, Result};
 
