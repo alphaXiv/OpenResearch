@@ -2161,10 +2161,7 @@ impl Activity {
         Ok(Self {
             busy: state.chat.turns.busy().await.into_iter().collect(),
             background: state.chat.waiting_on().await?.into_keys().collect(),
-            runs: runs::Runs::chat_active_runs(&Store::open()?)?
-                .into_iter()
-                .map(|(chat, _)| chat)
-                .collect(),
+            runs: runs::Runs::chats_with_active_runs(&Store::open()?)?,
         })
     }
 

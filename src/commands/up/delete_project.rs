@@ -62,36 +62,31 @@ pub(super) async fn delete_project_inner(
             artifacts_error: None,
         });
     }
-    let in_flight: Vec<_> = ::runs::Runs::list_runs_by_project(&store, &id)?
+    let in_flight: Vec<_> = ::runs::Runs::find(&store, ::runs::Find::Project(&id))?
         .into_iter()
         .filter(|r| !is_terminal_status(&r.status))
+        .map(|run| (None, run))
         .collect();
     if !in_flight.is_empty() {
-        let mut failures = Vec::new();
-        for run in &in_flight {
-            if let Err(err) = state
-                .runs
-                .runs
-                .cancel(
-                    run,
-                    "Cancel requested because the project is being deleted.",
-                    None,
-                )
-                .await
-            {
-                failures.push(format!("{}: {err}", run.id));
-            }
-        }
+        let count = in_flight.len();
+        let failures = state
+            .runs
+            .runs
+            .cancel_all(
+                in_flight,
+                "Cancel requested because the project is being deleted.",
+                None,
+            )
+            .await?;
         if !failures.is_empty() {
-            let requested = in_flight.len() - failures.len();
+            let requested = count - failures.len();
             return Err(bad_request(format!(
                 "{requested} run(s) cancellation requested; cancellation failed for {}",
                 failures.join(", ")
             )));
         }
         return Err(bad_request(format!(
-            "{} run(s) still in flight — cancellation requested; retry once they stop",
-            in_flight.len()
+            "{count} run(s) still in flight — cancellation requested; retry once they stop"
         )));
     }
     let projects = projects::list(&store)?;

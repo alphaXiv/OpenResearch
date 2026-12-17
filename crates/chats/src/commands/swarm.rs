@@ -526,7 +526,7 @@ pub async fn build_swarm_detail(
     let questions = ChatsDb(&store).list_swarm_questions(&swarm.id)?;
     let member_session_ids = swarm::swarm_member_session_ids(&members);
 
-    let project_runs = runs::Runs::list_runs_by_project(&store, &swarm.project_id)?;
+    let project_runs = runs::Runs::find(&store, runs::Find::Project(&swarm.project_id))?;
     let mut active_runs_by_session: HashMap<&str, usize> = HashMap::new();
     for run in &project_runs {
         if !is_terminal_status(&run.status) {
@@ -591,21 +591,22 @@ pub async fn build_swarm_detail(
     }
 
     let mut listed = HashSet::new();
-    let shown_runs: Vec<SwarmShownRun> = runs::Runs::chat_shown_runs(&store)?
+    let shown_runs: Vec<SwarmShownRun> = state
+        .chat
+        .runs
+        .shown_runs(&store)?
+        .runs
         .into_iter()
         .filter_map(|item| {
             let owner = item
-                .run
-                .chat_session_id
-                .clone()
+                .owner
                 .filter(|owner| member_session_ids.contains(owner))?;
-            if !listed.insert(item.run.id.clone()) {
+            if !listed.insert(item.run.run.id.clone()) {
                 return None;
             }
-            let run = state.chat.runs.api_run(&store, &item.run).ok()?;
             Some(SwarmShownRun {
                 session_id: owner,
-                run,
+                run: item.run,
                 experiment_name: item.experiment_name,
                 experiment_slug: item.experiment_slug,
                 run_no: item.run_no,

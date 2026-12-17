@@ -742,9 +742,7 @@ fn seed_monitor(store: &Store, data_root: &Path, vocab_probe_config: &Value) -> 
     let signals = data_root.join("run-signals");
     let checkpoint = signals.join(format!("{RUN_ID}.json"));
     if compute::adapters::local::signals::load(&checkpoint)?.is_none() {
-        ::runs::Runs::with_run_artifacts_shared(store, || {
-            let run = ::runs::Runs::get_run(store, RUN_ID)?
-                .context("The demo's recorded run is missing")?;
+        ::runs::Runs::with_run_artifacts(store, RUN_ID, |run| {
             let ended_at = run
                 .ended_at
                 .context("The demo's recorded run has no finish time")?;
@@ -755,7 +753,8 @@ fn seed_monitor(store: &Store, data_root: &Path, vocab_probe_config: &Value) -> 
                 )
             })?;
             draw_run(&checkpoint, ended_at)
-        })?;
+        })?
+        .context("The demo's recorded run is missing")?;
     }
 
     for (experiment, file, markup, config) in [
@@ -768,7 +767,8 @@ fn seed_monitor(store: &Store, data_root: &Path, vocab_probe_config: &Value) -> 
             Some(vocab_probe_config),
         ),
     ] {
-        if ::runs::Runs::experiment_monitor_settings(store, experiment)?.is_some() {
+        let saved = view::saved(store, experiment)?;
+        if saved.is_set() {
             continue;
         }
         let source = Source {
@@ -779,7 +779,7 @@ fn seed_monitor(store: &Store, data_root: &Path, vocab_probe_config: &Value) -> 
         view::set(
             store,
             experiment,
-            &view::etag(None),
+            &saved.etag(),
             Some(markup),
             None,
             config,
@@ -831,7 +831,7 @@ fn validate_snapshot(store: &Store, repo: &Path, newly_created: bool) -> Result<
         ));
     }
     let experiments = store.list_experiments_by_project(PROJECT_ID)?;
-    let runs = ::runs::Runs::list_runs_by_project(store, PROJECT_ID)?;
+    let runs = ::runs::Runs::find(store, ::runs::Find::Project(PROJECT_ID))?;
     let sessions = store.list_chat_sessions_by_project(PROJECT_ID)?;
     let expected_experiments = [
         (EXPERIMENT_ID, BRANCH),

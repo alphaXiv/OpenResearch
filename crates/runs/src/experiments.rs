@@ -34,6 +34,20 @@ fn unique_slug(store: &Store, project: &LocalProject, base: &str) -> Result<Stri
     }
 }
 
+pub fn with_parent(
+    store: &Store,
+    id: &str,
+) -> Result<Option<(LocalExperiment, Option<LocalExperiment>)>> {
+    let Some(experiment) = RunsDb(store).get_local_experiment(id)? else {
+        return Ok(None);
+    };
+    let parent = match experiment.parent_experiment_id.as_deref() {
+        Some(parent) => RunsDb(store).get_local_experiment(parent)?,
+        None => None,
+    };
+    Ok(Some((experiment, parent)))
+}
+
 pub fn project_root(store: &Store, project_id: &str) -> Result<Option<LocalExperiment>> {
     Ok(store
         .list_experiments_by_project(project_id)?

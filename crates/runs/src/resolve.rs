@@ -32,3 +32,23 @@ pub fn resolve_run(store: &Store, run_id: &str) -> Result<StoredRun> {
         ))
     })
 }
+
+pub fn shown_run(store: &Store, chat: &str) -> std::result::Result<String, crate::view::Refusal> {
+    use crate::view::Refusal;
+    let runs: Vec<String> = RunsDb(store)
+        .chat_shown_runs()?
+        .into_iter()
+        .filter(|shown| shown.session_id == chat)
+        .map(|shown| shown.run.id)
+        .collect();
+    match runs.as_slice() {
+        [shown] => Ok(shown.clone()),
+        [] => Err(Refusal::Missing(
+            "No run is shown in this chat. Pass its id with `orx exp view show RUN`.".into(),
+        )),
+        _ => Err(Refusal::Invalid(format!(
+            "This chat shows several runs: {}. Choose one with `orx exp view show RUN`.",
+            runs.join(", ")
+        ))),
+    }
+}

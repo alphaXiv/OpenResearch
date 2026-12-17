@@ -1,4 +1,5 @@
 mod bus;
+mod chat;
 pub mod commands;
 mod db;
 mod env;
@@ -13,7 +14,6 @@ pub mod monitor;
 pub mod notify;
 pub mod process;
 mod reconcile;
-mod records;
 mod remote_cleanup;
 pub mod resolve;
 mod rules;
@@ -34,16 +34,17 @@ use tokio::sync::OwnedMutexGuard;
 use crate::db::RunsDb;
 use bus::Bus;
 pub use bus::RunEvent;
-pub use commands::Runs;
+pub use chat::{ChatActiveRun, ChatShownRun, ChatShownRunList, NoticeOutcome, SessionExperiments};
+pub use commands::{Find, Runs};
 use compute::backend::{
     phase_of, Backend, ByteRange, Fence, FileIdent, LaunchError, LogFile, LogPage, Observation,
     Recovery, RunIntent, Stop, StopProof, WatchedRun,
 };
 use compute::handle::{handle_of, is_engine_row, Handle};
 pub use db::{
-    is_terminal_status, AfterQuit, OrphanPass, PendingWork, RunDismissal, RunNotice,
-    SessionExperiment, StopBy, StopContext, StoredChatShownRun, FLAG_DELIVERY_UNCONFIRMED,
-    INCOMPLETE_SIGNAL_NOTICE, ORPHAN_PASS_BUDGET, SIGNAL_AVAILABILITY_PREFIX, WATCH_FLAG,
+    cleanup_orphaned_run_artifacts, is_terminal_status, AfterQuit, OrphanPass, PendingWork,
+    RunNotice, StopBy, StopContext, FLAG_DELIVERY_UNCONFIRMED, INCOMPLETE_SIGNAL_NOTICE,
+    ORPHAN_PASS_BUDGET, SIGNAL_AVAILABILITY_PREFIX, WATCH_FLAG,
 };
 pub use runtime::{ComputeAction, ComputeArgs, PromptEndpoint};
 pub use store::Phase;
