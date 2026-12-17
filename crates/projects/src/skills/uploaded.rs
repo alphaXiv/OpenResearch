@@ -1014,11 +1014,6 @@ fn instructions_selected_in(
                 let owned = previously_managed(base)
                     .is_some_and(|names| names.iter().any(|managed| managed == name));
                 let worktree = base.parent()?.parent()?;
-                let tracked = file
-                    .strip_prefix(worktree)
-                    .ok()
-                    .and_then(|path| path.to_str())
-                    .is_some_and(|path| Repo::open(worktree).is_tracked(path));
                 let matches_project = project_file.is_some_and(|project| {
                     fs::read(file)
                         .ok()
@@ -1029,13 +1024,32 @@ fn instructions_selected_in(
                     .into_iter()
                     .find(|(skill_name, _)| skill_name == name)
                     .map(|(_, dir)| dir);
-                if owned
-                    || !file.exists()
-                    || (personal_dir.is_some() && !tracked && !matches_project)
-                {
-                    return Some(format!(
+                let unavailable = || {
+                    Some(format!(
                         "Project skill `{name}` is unavailable in this chat's worktree. Do not read or apply a different source."
-                    ));
+                    ))
+                };
+                if owned || !file.exists() {
+                    return unavailable();
+                }
+                if personal_dir.is_some() && !matches_project {
+                    let Some(path) = file
+                        .strip_prefix(worktree)
+                        .ok()
+                        .and_then(|path| path.to_str())
+                    else {
+                        return unavailable();
+                    };
+                    match Repo::open(worktree).is_tracked(path) {
+                        Ok(true) => {}
+                        Ok(false) => return unavailable(),
+                        Err(error) => {
+                            return Some(format!(
+                                "Could not check whether project skill `{name}` is tracked in `{}`: {error}. Do not read or apply a different source.",
+                                worktree.display()
+                            ))
+                        }
+                    }
                 }
                 file
             }

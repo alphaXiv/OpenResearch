@@ -1844,13 +1844,10 @@ impl Repo {
         result
     }
 
-    pub fn is_tracked(&self, path: &str) -> bool {
-        let repo_path = self.0.as_path();
-        git(
-            Some(repo_path),
-            &["ls-files", "--error-unmatch", "--", path],
-        )
-        .is_ok()
+    pub fn is_tracked(&self, path: &str) -> Result<bool> {
+        Ok(!git(Some(self.0.as_path()), &["ls-files", "--", path])?
+            .trim()
+            .is_empty())
     }
 
     pub fn identity(
