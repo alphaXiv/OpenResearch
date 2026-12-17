@@ -589,14 +589,13 @@ where
     let identity = args.invocation_identity()?;
     let report = (backend_id != "openresearch")
         .then(|| {
-            account::telemetry::pending_event_payload(
-                "experiment_finished",
+            account::telemetry::staged(account::telemetry::Event::ExperimentFinished(
                 run_attribution(
                     identity.as_ref(),
                     chat_harness,
                     args.agent_origin.as_deref(),
                 ),
-            )
+            ))
         })
         .flatten()
         .map(|(_, payload)| payload);
