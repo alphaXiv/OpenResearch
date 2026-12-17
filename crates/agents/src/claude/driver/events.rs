@@ -97,11 +97,11 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                         None => {
                             let id = format!("{mid}-{index}");
                             if !ctx.sink.parts().iter().any(|p| p.id == id) {
-                                ctx.sink.write(Write::Part(if reasoning {
+                                ctx.sink.upsert(if reasoning {
                                     WirePart::reasoning(id.clone(), "")
                                 } else {
                                     WirePart::text(id.clone(), "")
-                                }));
+                                });
                             }
                             ctx.sink.write(Write::Text {
                                 part_id: &id,
@@ -251,8 +251,7 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                         }
                         if !text.is_empty() {
                             state.had_activity = true;
-                            ctx.sink
-                                .write(Write::Part(WirePart::text(format!("{mid}-{i}"), text)));
+                            ctx.sink.upsert(WirePart::text(format!("{mid}-{i}"), text));
                         }
                     }
                     Some("thinking") => {
@@ -263,10 +262,8 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                         let text = block.get("thinking").and_then(Value::as_str).unwrap_or("");
                         if !text.is_empty() {
                             state.had_activity = true;
-                            ctx.sink.write(Write::Part(WirePart::reasoning(
-                                format!("{mid}-{i}"),
-                                text,
-                            )));
+                            ctx.sink
+                                .upsert(WirePart::reasoning(format!("{mid}-{i}"), text));
                         }
                     }
                     Some("tool_use") => {
@@ -285,9 +282,9 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                             .filter(|_| !state.bridge_active)
                         {
                             state.saw_prompt = true;
-                            ctx.sink.write(Write::Part(WirePart::prompt(id, prompt)));
+                            ctx.sink.upsert(WirePart::prompt(id, prompt));
                         } else {
-                            ctx.sink.write(Write::Part(WirePart {
+                            ctx.sink.upsert(WirePart {
                                 id,
                                 kind: "tool".into(),
                                 text: None,
@@ -304,7 +301,7 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                                 children: Vec::new(),
                                 orx: None,
                                 sent_at: None,
-                            }));
+                            });
                         }
                     }
                     _ => {}

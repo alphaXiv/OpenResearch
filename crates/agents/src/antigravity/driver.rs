@@ -1,4 +1,4 @@
-use crate::contract::{Report, SteerFate, Write};
+use crate::contract::{Report, SteerFate};
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -301,7 +301,7 @@ async fn turn(ctx: &mut Turn<'_>, log: &Path, logged: u64, prompted: &mut bool) 
     if ctx.plan_mode {
         let message_id = ctx.sink.view().message_id.to_string();
         if let Some(card) = plan_card(ctx.sink.parts(), &message_id) {
-            ctx.sink.write(Write::Part(card));
+            ctx.sink.upsert(card);
         }
     }
     Ok(())
@@ -741,7 +741,7 @@ fn apply_text_edits(ctx: &mut Turn<'_>, edits: Vec<(String, String)>) {
         if kept.is_empty() {
             ctx.sink.parts().retain(|part| part.id != id);
         } else {
-            ctx.sink.write(Write::Part(WirePart::text(&id, kept)));
+            ctx.sink.upsert(WirePart::text(&id, kept));
         }
     }
 }

@@ -33,8 +33,7 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                         None => {
                             close_text_segment(state);
                             let id = next_text_id(state);
-                            ctx.sink
-                                .write(Write::Part(WirePart::reasoning(id.clone(), "")));
+                            ctx.sink.upsert(WirePart::reasoning(id.clone(), ""));
                             state.reasoning_part_id = Some(id.clone());
                             id
                         }
@@ -68,8 +67,7 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                     .and_then(|part| part.text.as_deref())
                     .map(|text| text[..len].to_string())
                 {
-                    ctx.sink
-                        .write(Write::Part(WirePart::text(id.clone(), text)));
+                    ctx.sink.upsert(WirePart::text(id.clone(), text));
                 }
             }
             close_text_segment(state);
@@ -129,7 +127,7 @@ fn apply_assistant(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Value) {
             }
         };
         if ctx.sink.parts().iter().all(|part| part.id != id) {
-            ctx.sink.write(Write::Part(WirePart::text(id.clone(), "")));
+            ctx.sink.upsert(WirePart::text(id.clone(), ""));
         }
         state.text_len_before_delta = ctx
             .sink
@@ -147,7 +145,7 @@ fn apply_assistant(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Value) {
             .text_part_id
             .take()
             .unwrap_or_else(|| next_text_id(state));
-        ctx.sink.write(Write::Part(WirePart::text(id, &text)));
+        ctx.sink.upsert(WirePart::text(id, &text));
         close_text_segment(state);
     }
 }
@@ -164,7 +162,7 @@ fn apply_tool_call(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Value) {
     let (name, args, result) = tool_call_parts(event.get("tool_call").unwrap_or(&Value::Null));
     match subtype {
         "started" => {
-            ctx.sink.write(Write::Part(WirePart {
+            ctx.sink.upsert(WirePart {
                 id: call_id,
                 kind: "tool".into(),
                 text: None,
@@ -181,7 +179,7 @@ fn apply_tool_call(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Value) {
                 children: Vec::new(),
                 orx: None,
                 sent_at: None,
-            }));
+            });
         }
         "completed" => {
             let (ok, output) = result
@@ -198,7 +196,7 @@ fn apply_tool_call(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Value) {
                     }
                 }
             } else {
-                ctx.sink.write(Write::Part(WirePart {
+                ctx.sink.upsert(WirePart {
                     id: call_id,
                     kind: "tool".into(),
                     text: None,
@@ -215,7 +213,7 @@ fn apply_tool_call(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Value) {
                     children: Vec::new(),
                     orx: None,
                     sent_at: None,
-                }));
+                });
             }
         }
         _ => {}

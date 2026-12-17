@@ -107,7 +107,7 @@ async fn ensure_runtime(
                 if changed.is_err() { progress_open = false; continue; }
                 let mut part = WirePart::tool("opencode-setup", "OpenCode", "running", None);
                 if let Some(state) = &mut part.state { state.title = Some(progress.borrow().clone()); }
-                ctx.sink.write(Write::Part(part));
+                ctx.sink.upsert(part);
                 ctx.sink.commit(Commit::Message)?;
             }
         }
@@ -277,7 +277,7 @@ impl Attempt<'_> {
                         ctx.sink.report(Report::RetryCleared);
                     }
                     for (part, _) in projected_parts(&self.steps[index]) {
-                        ctx.sink.write(Write::Part(part));
+                        ctx.sink.upsert(part);
                     }
                 }
                 None if kind == "session.inbox.delivered" => {

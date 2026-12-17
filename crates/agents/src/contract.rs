@@ -428,7 +428,6 @@ pub struct TurnView<'a> {
 }
 
 pub enum Write<'a> {
-    Part(WirePart),
     Text { part_id: &'a str, delta: &'a str },
     Error(String),
 }
@@ -480,6 +479,7 @@ pub enum PromptQuery {
 pub trait TurnHost: Send {
     fn view(&self) -> TurnView<'_>;
     fn parts(&mut self) -> &mut Vec<WirePart>;
+    fn upsert(&mut self, part: WirePart);
     fn write(&mut self, write: Write<'_>);
     fn commit(&mut self, commit: Commit<'_>) -> Result<()>;
     fn report(&mut self, report: Report<'_>);

@@ -301,9 +301,12 @@ impl TurnHost for TurnCtx {
         &mut self.assistant.parts
     }
 
+    fn upsert(&mut self, part: WirePart) {
+        self.upsert_part(part);
+    }
+
     fn write(&mut self, write: Write<'_>) {
         match write {
-            Write::Part(part) => self.upsert_part(part),
             Write::Text { part_id, delta } => self.append_part_text(part_id, delta),
             Write::Error(message) => TurnCtx::push_error(self, message),
         }

@@ -10,7 +10,7 @@ use tokio::io::AsyncWriteExt;
 
 use super::process::cursor_cli_error;
 use super::spec::{find_cursor, SESSION_SKILLS_DIR};
-use crate::contract::{commit_due, DeliveryState, Record, Report, TurnHost, TurnInput, Write};
+use crate::contract::{commit_due, DeliveryState, Record, Report, TurnHost, TurnInput};
 use crate::contract::{ResumeAction, TurnResult};
 use crate::native_store::NativeStore;
 use crate::options::PermissionMode;
@@ -241,7 +241,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     if ctx.plan_mode {
         let id = ctx.sink.view().message_id.to_string();
         if let Some(card) = plan_card(ctx.sink.parts(), &id, state.turn_errored) {
-            ctx.sink.write(Write::Part(card));
+            ctx.sink.upsert(card);
         }
     }
     if state.turn_errored {

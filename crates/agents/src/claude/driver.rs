@@ -589,7 +589,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         state.turn_errored,
         &state.last_text,
     ) {
-        ctx.sink.write(Write::Part(WirePart::prompt(
+        ctx.sink.upsert(WirePart::prompt(
             format!("plan-synth-{}", ctx.sink.view().message_id),
             WirePrompt {
                 kind: "plan".into(),
@@ -597,7 +597,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
                 synthesized: true,
                 ..Default::default()
             },
-        )));
+        ));
     }
     if state.turn_errored && !state.usage_limited {
         let message = ctx

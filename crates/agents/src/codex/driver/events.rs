@@ -57,7 +57,7 @@ pub(super) fn apply_notification(
             if let Some(item_id) = params.get("itemId").and_then(Value::as_str) {
                 let part_id = plan_part_id(item_id);
                 if !part_exists(ctx, &part_id) {
-                    ctx.sink.write(Write::Part(plan_delta(part_id.clone())));
+                    ctx.sink.upsert(plan_delta(part_id.clone()));
                 }
                 if let Some(delta) = params.get("delta").and_then(Value::as_str) {
                     ctx.sink.write(Write::Text {
@@ -75,13 +75,13 @@ pub(super) fn apply_notification(
                 return None;
             };
             if !part_exists(ctx, item_id) {
-                ctx.sink.write(Write::Part(tool_part(
+                ctx.sink.upsert(tool_part(
                     item_id.to_string(),
                     "bash",
                     "running",
                     Some(serde_json::json!({ "command": "" })),
                     None,
-                )));
+                ));
             }
             if let Some(part) = ctx.sink.parts().iter_mut().find(|p| p.id == item_id) {
                 if let Some(state) = part.state.as_mut() {
@@ -179,7 +179,7 @@ fn append_delta(ctx: &mut Turn<'_>, params: &Value, make: impl FnOnce(String) ->
         return;
     };
     if !part_exists(ctx, item_id) {
-        ctx.sink.write(Write::Part(make(item_id.to_string())));
+        ctx.sink.upsert(make(item_id.to_string()));
     }
     ctx.sink.write(Write::Text {
         part_id: item_id,

@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use serde_json::{json, Value};
 
 use super::review::{review, reviewers, serves_remotely};
-use crate::contract::{ResumeAction, Write};
+use crate::contract::ResumeAction;
 use crate::contract::{SessionNote, SessionRef};
 use crate::opencode::process::{get, host, post, AgentEndpoint};
 use crate::opencode::spec::opencode_auto_approve;
@@ -444,5 +444,5 @@ fn surface_card(ctx: &mut Turn<'_>, card: WirePrompt) {
         .native_id
         .clone()
         .unwrap_or_else(|| format!("prompt-{}", ctx.sink.parts().len()));
-    ctx.sink.write(Write::Part(WirePart::prompt(part_id, card)));
+    ctx.sink.upsert(WirePart::prompt(part_id, card));
 }

@@ -199,7 +199,7 @@ async fn finish_completed_turn(
     if plan_card_wanted {
         let message_id = ctx.sink.view().message_id.to_string();
         if let Some(part) = plan_card(ctx.sink.parts(), &message_id) {
-            ctx.sink.write(Write::Part(part));
+            ctx.sink.upsert(part);
         }
     }
     state.finished = true;
@@ -778,7 +778,7 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                                         client.respond(&id, client.approval_reply(&id, true)).await;
                                 } else {
                                     state.open_requests.insert(part_id, (id, kind));
-                                    ctx.sink.write(Write::Part(part));
+                                    ctx.sink.upsert(part);
                                     ctx.save(client.keeper(), offset, &state)?;
                                     client.saved_through(offset)?;
                                 }
@@ -810,7 +810,7 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                                 match user_input_card(turn_id.as_deref(), &id, &params) {
                                     Some((part_id, part)) => {
                                         state.open_requests.insert(part_id, (id, kind));
-                                        ctx.sink.write(Write::Part(part));
+                                        ctx.sink.upsert(part);
                                         ctx.save(client.keeper(), offset, &state)?;
                                         client.saved_through(offset)?;
                                     }

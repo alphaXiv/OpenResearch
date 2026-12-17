@@ -284,7 +284,7 @@ pub async fn open_session(
                 if let Some(recovery) = ctx.sink.replay(definition.name.as_str())? {
                     prompt = format!("{recovery}\n\n{prompt}");
                 }
-                ctx.sink.write(Write::Part(WirePart::annotation("acp-recovery", "The agent could not restore its native session. Continuing with the saved conversation transcript.")));
+                ctx.sink.upsert(WirePart::annotation("acp-recovery", "The agent could not restore its native session. Continuing with the saved conversation transcript."));
                 ctx.sink.commit(Commit::Message)?;
             }
         }
