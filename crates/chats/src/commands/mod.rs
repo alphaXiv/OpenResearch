@@ -29,6 +29,21 @@ impl Chats {
         ChatsDb(&Store::open()?).chat_agents_used()
     }
 
+    pub fn restore_project_move(
+        store: &Store,
+        session_id: &str,
+        request: &store::ChatProjectMove,
+    ) -> Result<()> {
+        ChatsDb(store).set_chat_project_move(
+            session_id,
+            &request.name,
+            &request.path,
+            request.proposal.as_deref(),
+            request.scratch,
+        )?;
+        Ok(())
+    }
+
     pub fn usage_limits(store: &Store) -> Result<Vec<UsageLimit>> {
         ChatsDb(store).usage_limits()
     }

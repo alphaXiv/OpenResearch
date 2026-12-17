@@ -781,7 +781,7 @@ fn split(store: &Store, project: &LocalProject, change: Move) -> Result<LocalPro
     created
 }
 
-pub fn recover_moves(store: &Store) {
+pub fn recover_moves(store: &Store, restore: &dyn Fn(&str, &ChatProjectMove) -> Result<()>) {
     let moves = match ProjectsDb(store).project_moves_in_flight() {
         Ok(moves) => moves,
         Err(error) => {
@@ -792,7 +792,7 @@ pub fn recover_moves(store: &Store) {
     for (project_id, state) in moves {
         let recovered = serde_json::from_value::<MoveInFlight>(state)
             .map_err(system::error::Error::from)
-            .and_then(|state| recover_move(store, &project_id, state));
+            .and_then(|state| recover_move(store, &project_id, state, restore));
         match recovered {
             Ok(()) => end_move(store, &project_id),
             Err(error) => eprintln!(
@@ -802,7 +802,12 @@ pub fn recover_moves(store: &Store) {
     }
 }
 
-fn recover_move(store: &Store, project_id: &str, state: MoveInFlight) -> Result<()> {
+fn recover_move(
+    store: &Store,
+    project_id: &str,
+    state: MoveInFlight,
+    restore: &dyn Fn(&str, &ChatProjectMove) -> Result<()>,
+) -> Result<()> {
     let (requester, request) = match state {
         MoveInFlight::Promote {
             requester,
@@ -884,14 +889,7 @@ fn recover_move(store: &Store, project_id: &str, state: MoveInFlight) -> Result<
     if store.chat_project_move(&requester)?.is_some() {
         return Ok(());
     }
-    store.set_chat_project_move(
-        &requester,
-        &request.name,
-        &request.path,
-        request.proposal.as_deref(),
-        request.scratch,
-    )?;
-    Ok(())
+    restore(&requester, &request)
 }
 
 fn only_git_link(dir: &Path) -> Result<bool> {

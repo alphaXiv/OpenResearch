@@ -58,7 +58,7 @@ impl Chats {
                 ));
             }
         }
-        let requested_at = store.set_chat_project_move(
+        let requested_at = ChatsDb(&store).set_chat_project_move(
             session_id,
             &name,
             path,

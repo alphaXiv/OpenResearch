@@ -281,7 +281,9 @@ pub async fn run(args: UpArgs) -> Result<()> {
         tokio::spawn(async move { remote_sessions.update_saved_remotes().await });
     }
     let recovered = tokio::task::spawn_blocking(|| match Store::open() {
-        Ok(store) => projects::recover_moves(&store),
+        Ok(store) => projects::recover_moves(&store, &|chat, request| {
+            chats::Chats::restore_project_move(&store, chat, request)
+        }),
         Err(error) => {
             eprintln!("orx up: could not open the store to recover project moves: {error}")
         }
