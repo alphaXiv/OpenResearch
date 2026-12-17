@@ -1,23 +1,21 @@
 use std::collections::BTreeSet;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use sha2::{Digest, Sha256};
+use store::Store;
+use system::error::{anyhow, Context, Result};
+use system::paths::{copy_verified, sync_directory};
 
-use crate::error::{anyhow, Context, Result};
-use crate::store::Store;
-
-use super::git;
+use projects::git;
 
 pub async fn prepare() -> Result<()> {
     tokio::task::spawn_blocking(|| {
         let source = normalize(&git::cache_root())?;
-        let target = normalize(&crate::store::data_dir())?;
+        let target = normalize(&system::data_dir::data_dir())?;
         if source == target {
             return Ok(());
         }
         let mappings = mappings(&source, &target);
-        let mut lock = crate::store::open_lifecycle_lock()?;
+        let mut lock = system::data_dir::open_lifecycle_lock()?;
         let needed = {
             let _guard = lock.read()?;
             mappings.iter().any(|(from, _)| from.exists())
@@ -29,7 +27,7 @@ pub async fn prepare() -> Result<()> {
         let _guard = lock.try_write().map_err(|_| {
             anyhow!("Repository storage needs to move. Close other OpenResearch processes and retry; no live files were moved.")
         })?;
-        let _owner = crate::store::claim_owner();
+        let _owner = store::claim_owner();
         migrate(&source, &target, false)
     })
     .await
@@ -54,7 +52,7 @@ fn normalize(path: &Path) -> Result<PathBuf> {
             .parent()
             .ok_or_else(|| anyhow!("Invalid storage path"))?;
     }
-    let mut result = crate::paths::canonicalize(ancestor)?;
+    let mut result = system::paths::canonicalize(ancestor)?;
     for name in missing.into_iter().rev() {
         result.push(name);
     }
@@ -144,72 +142,12 @@ fn migrate(source: &Path, target: &Path, copy: bool) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn copy_verified(source: &Path, target: &Path) -> Result<()> {
-    std::fs::create_dir(target)?;
-    for entry in std::fs::read_dir(source)? {
-        let entry = entry?;
-        let from = entry.path();
-        let to = target.join(entry.file_name());
-        let kind = entry.file_type()?;
-        if kind.is_dir() {
-            copy_verified(&from, &to)?;
-        } else if kind.is_symlink() {
-            super::native_store::copy_symlink(&from, &to)?;
-            if std::fs::read_link(&from)? != std::fs::read_link(&to)? {
-                return Err(anyhow!(
-                    "Symlink copy verification failed: {}",
-                    from.display()
-                ));
-            }
-        } else if kind.is_file() {
-            let file = std::fs::File::create_new(&to)?;
-            // Keep a writable handle for Windows after copy applies read-only source permissions.
-            std::fs::copy(&from, &to)?;
-            verify_file(&from, &to)?;
-            file.sync_all()?;
-        } else {
-            return Err(anyhow!("Cannot migrate special file: {}", from.display()));
-        }
-    }
-    std::fs::set_permissions(target, std::fs::metadata(source)?.permissions())?;
-    sync_directory(target)?;
-    Ok(())
-}
-
-fn sync_directory(path: &Path) -> Result<()> {
-    #[cfg(unix)]
-    std::fs::File::open(path)?.sync_all()?;
-    #[cfg(not(unix))]
-    let _ = path;
-    Ok(())
-}
-
-fn verify_file(source: &Path, target: &Path) -> Result<()> {
-    if hash(source)? != hash(target)? {
-        return Err(anyhow!("Copy verification failed: {}", source.display()));
-    }
-    Ok(())
-}
-
-fn hash(path: &Path) -> Result<Vec<u8>> {
-    let mut file = std::fs::File::open(path)?;
-    let mut digest = Sha256::new();
-    let mut buffer = [0; 64 * 1024];
-    loop {
-        let count = file.read(&mut buffer)?;
-        if count == 0 {
-            return Ok(digest.finalize().to_vec());
-        }
-        digest.update(&buffer[..count]);
-    }
-}
-
 #[derive(Default)]
 struct References {
     projects: Vec<(String, String)>,
     worktrees: BTreeSet<(PathBuf, PathBuf, PathBuf)>,
     remotes: Vec<(PathBuf, String, String)>,
-    opencode: Vec<super::native_store::OpenCodeRelocation>,
+    opencode: Vec<agents::native_store::OpenCodeRelocation>,
 }
 
 impl References {
@@ -285,7 +223,7 @@ fn scan(
     let mut repos = BTreeSet::new();
     repositories(&data.join("repos"), &mut repos)?;
     repositories(&data.join("worktrees"), &mut repos)?;
-    let database = [crate::store::STORE_FILE, crate::store::LEGACY_STORE_FILE]
+    let database = [store::STORE_FILE, store::LEGACY_STORE_FILE]
         .map(|name| data.join(name))
         .into_iter()
         .find(|path| path.exists());
@@ -303,12 +241,14 @@ fn scan(
         let mut projects = connection
             .prepare("SELECT repo_path FROM local_projects")
             .map_err(|error| {
-                crate::store::not_a_database(&database, &error.to_string()).unwrap_or_else(|| {
-                    anyhow!(error).context(format!(
-                        "Could not read project folders from {}",
-                        database.display()
-                    ))
-                })
+                crate::store_import::not_a_database(&database, &error.to_string()).unwrap_or_else(
+                    || {
+                        anyhow!(error).context(format!(
+                            "Could not read project folders from {}",
+                            database.display()
+                        ))
+                    },
+                )
             })?;
         for path in projects.query_map([], |row| row.get::<_, String>(0))? {
             let path = path?;
@@ -321,18 +261,18 @@ fn scan(
             }
             repos.insert(new);
         }
-        let legacy = super::native_store::opencode_db(super::native_store::NativeStore::Legacy);
+        let legacy = agents::native_store::opencode_db(agents::native_store::NativeStore::Legacy);
         if legacy != native {
             let changes =
-                super::native_store::opencode_relocation(&legacy, |path| mapped(path, mappings));
+                agents::native_store::opencode_relocation(&legacy, |path| mapped(path, mappings));
             if !matches!(changes, Ok(None)) {
                 let mut sessions = connection.prepare(
                     "SELECT native_session_id FROM chat_sessions WHERE harness = 'opencode' AND native_session_id IS NOT NULL",
                 )?;
                 for id in sessions.query_map([], |row| row.get::<_, String>(0))? {
                     let id = id?;
-                    if !super::native_store::opencode_has_session(&native, &id)?
-                        && super::native_store::opencode_has_session(&legacy, &id).unwrap_or(false)
+                    if !agents::native_store::opencode_has_session(&native, &id)?
+                        && agents::native_store::opencode_has_session(&legacy, &id).unwrap_or(false)
                     {
                         if let Some(changes) = changes? {
                             result.opencode.push(changes);
@@ -344,7 +284,7 @@ fn scan(
         }
     }
     if let Some(changes) =
-        super::native_store::opencode_relocation(&native, |path| mapped(path, mappings))?
+        agents::native_store::opencode_relocation(&native, |path| mapped(path, mappings))?
     {
         result.opencode.push(changes);
     }

@@ -4,6 +4,7 @@ import { useWorkspace } from "../workspace";
 import { useMachines } from "../machineSelection";
 import { useSignIn } from "./AccountChip";
 import { OpenResearchAccount } from "./OpenResearchAccount";
+import { useOwnName, YouAvatar } from "./swarm/YouMark";
 import { LitSourceLogo } from "./LitSourceLogo";
 
 import { useQuery } from "@tanstack/react-query";
@@ -24,8 +25,8 @@ import {
   type Project,
   type UiState,
   AlphaXivNotConnectedError,
-  type OpenResearchAccount as OpenResearchAccountInfo,
 } from "../api";
+import type { CurrentUser } from "../api.gen";
 import type { AddedAgent } from "./AddAgentDialog";
 import { agentFor, agentOffers, pickerAgents, type PickerAgent } from "./pickerAgents";
 import { AgentList } from "./SettingsPage";
@@ -365,7 +366,6 @@ export function Onboarding(props: OnboardingProps) {
             <StepHeader step={m.onboarding_step_2_of_2()} title={m.onboarding_alphaxiv_title()} description={m.onboarding_alphaxiv_description()} />
             <AlphaXivAccountCard
               user={alphaXivLinked ? user : null}
-              avatarUrl={alphaXivMe.data?.avatarUrl ?? null}
               connectOnly={connectOnly}
               disabled={accountQuery.isLoading || (!!user && alphaXivMe.isLoading) || finishing}
               onSignedIn={() => void latestFinish.current()}
@@ -471,24 +471,21 @@ function GitInstallPrompt({
   );
 }
 
-function AlphaXivAccountCard({ user, avatarUrl, connectOnly, disabled, onSignedIn }: {
-  user: OpenResearchAccountInfo["user"];
-  avatarUrl: string | null;
+function AlphaXivAccountCard({ user, connectOnly, disabled, onSignedIn }: {
+  user: CurrentUser | null;
   connectOnly: boolean;
   disabled: boolean;
   onSignedIn: () => void;
 }) {
   const openSignIn = useSignIn();
   const card = useRef<HTMLDivElement>(null);
-  const [failedAvatar, setFailedAvatar] = useState<string | null>(null);
-  const initial = user && ([user.firstName, user.lastName].filter(Boolean).join(" ") || user.email).trim().charAt(0).toLocaleUpperCase();
+  const name = useOwnName() || user?.email || "";
+  const initial = <span className="flex size-12 shrink-0 items-center justify-center rounded-full bg-panel text-lg font-medium text-text" aria-hidden="true">{name.trim().charAt(0).toLocaleUpperCase()}</span>;
   return (
     <div ref={card} tabIndex={-1} className="outline-none">
       {user ? (
         <div className="flex items-center gap-4 rounded-lg border border-border bg-background px-5 py-4">
-          {avatarUrl && avatarUrl !== failedAvatar
-            ? <img src={avatarUrl} alt="" className="size-12 shrink-0 rounded-full object-cover" onError={() => setFailedAvatar(avatarUrl)} />
-            : <span className="flex size-12 shrink-0 items-center justify-center rounded-full bg-panel text-lg font-medium text-text" aria-hidden="true">{initial}</span>}
+          <YouAvatar size={48} fallback={initial} />
           <span className="min-w-0 flex-1 text-base"><OpenResearchAccount user={user} /></span>
           <StatusIndicator tone="success">{m.onboarding_signed_in()}</StatusIndicator>
         </div>

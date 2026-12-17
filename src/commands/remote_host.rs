@@ -10,7 +10,6 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 #[cfg(unix)]
 use tokio::io::AsyncWriteExt as _;
@@ -19,99 +18,23 @@ use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::watch;
 
-use crate::error::{anyhow, Result};
-use crate::local::chat::ChatHost;
-use crate::store::Store;
 use crate::{RemoteHostArgs, RemoteHostCommand};
+use chats::ChatHost;
+use remote::host::{
+    ControlRequest, ControlResponse, HostDescriptor, StopPreview, StopRequest, ATTACHED_MARKER,
+    HOST_MARKER, HOST_NOT_RESPONDING,
+};
+use store::Store;
+pub(crate) use system::data_dir::canonical_data_dir;
+use system::error::{anyhow, Context, Result};
 
-pub(crate) const CONTROL_PROTOCOL: u32 = 2;
 static RESTART_BINARY: Mutex<Option<PathBuf>> = Mutex::new(None);
 pub(crate) static RESTART: tokio::sync::Notify = tokio::sync::Notify::const_new();
-
-pub(crate) const HOST_MARKER: &str = "ORX_REMOTE_HOST=";
-pub(crate) const ATTACHED_MARKER: &str = "ORX_REMOTE_ATTACHED=1";
-pub(crate) const HOST_NOT_RESPONDING: &str = "The persistent OpenResearch host is not responding.";
 
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(5);
 const START_TIMEOUT: Duration = Duration::from_secs(60);
 const ATTACHMENT_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_CONTROL_LINE: usize = 64 * 1024;
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct HostDescriptor {
-    pub instance_id: String,
-    #[serde(default)]
-    pub restarting_until: Option<u64>,
-    pub hostname: String,
-    pub port: u16,
-    pub version: String,
-    #[serde(default)]
-    pub build_id: Option<String>,
-    #[serde(default)]
-    pub dashboard_protocol: u32,
-    #[serde(default)]
-    pub control_protocol: u32,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct StopPreview {
-    pub active_turn_count: usize,
-    pub queued_message_count: usize,
-    pub pending_permission_count: usize,
-    pub active_run_count: usize,
-    pub attachment_count: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct StopRequest {
-    pub expected_instance_id: String,
-    pub expected_preview: StopPreview,
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(tag = "op", rename_all = "camelCase")]
-enum ControlRequest {
-    Status,
-    Restart {
-        expected_instance_id: String,
-        binary: PathBuf,
-    },
-    Attach {
-        expected_instance_id: String,
-        token: String,
-    },
-    Stop {
-        expected_instance_id: String,
-        expected_preview: StopPreview,
-    },
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(tag = "status", rename_all = "camelCase")]
-pub(crate) enum ControlResponse {
-    Status {
-        descriptor: HostDescriptor,
-        preview: StopPreview,
-    },
-    Stopping {
-        descriptor: HostDescriptor,
-    },
-    Attached {
-        descriptor: HostDescriptor,
-    },
-    Conflict {
-        error: String,
-        descriptor: HostDescriptor,
-        preview: StopPreview,
-    },
-    Accepted,
-    Error {
-        error: String,
-    },
-}
 
 #[derive(Clone)]
 pub(crate) struct RemoteAuth {
@@ -238,7 +161,7 @@ impl ControlServer {
         let _ = task.await;
         let _ = std::fs::remove_file(socket_path);
         if read_descriptor(&descriptor_path).is_some_and(|descriptor| {
-            descriptor.instance_id == instance_id && !crate::keep::handing_off()
+            descriptor.instance_id == instance_id && !remote::keep::handing_off()
         }) {
             let _ = std::fs::remove_file(descriptor_path);
         }
@@ -491,11 +414,11 @@ async fn handle_control(
 #[cfg(unix)]
 async fn stop_preview(chat: &ChatHost, auth: &RemoteAuth) -> StopPreview {
     StopPreview {
-        active_turn_count: chat.busy_sessions().await.len(),
+        active_turn_count: chat.turns.busy_sessions().await.len(),
         queued_message_count: chat.queued_count(),
-        pending_permission_count: chat.pending_permission_count(),
+        pending_permission_count: chat.turns.pending_permission_count(),
         // Read-only: opening for writing queues behind every chat writer, past the control timeout.
-        active_run_count: Store::open_read_only(crate::store::data_dir())
+        active_run_count: Store::open_read_only(system::data_dir::data_dir())
             .and_then(|store| store.count_active_runs())
             .unwrap_or(0),
         attachment_count: auth.attachment_count(),
@@ -540,7 +463,7 @@ async fn ensure(expected_instance: Option<String>) -> Result<()> {
                 "Timed out waiting for the OpenResearch host to restart."
             ));
         }
-        tokio::time::sleep(crate::config::paced(Duration::from_millis(100))).await;
+        tokio::time::sleep(system::config::paced(Duration::from_millis(100))).await;
     }
     match live_descriptor(&data_dir).await? {
         LiveHost::Running(descriptor) => {
@@ -658,7 +581,7 @@ async fn restart(expected_instance: &str) -> Result<()> {
         &canonical_data_dir()?,
         &ControlRequest::Restart {
             expected_instance_id: expected_instance.into(),
-            binary: crate::paths::spawnable_exe()?,
+            binary: system::paths::spawnable_exe()?,
         },
     )
     .await?;
@@ -685,11 +608,11 @@ pub(crate) fn relaunch(instance: &str, port: u16) -> std::io::Error {
         .lock()
         .unwrap()
         .take()
-        .map_or_else(crate::paths::spawnable_exe, Ok);
+        .map_or_else(system::paths::spawnable_exe, Ok);
     let Ok(exe) = exe else {
         return std::io::Error::other("could not resolve remote host executable");
     };
-    crate::process::command(exe)
+    system::process::command(exe)
         .args([
             "up",
             "--remote-host",
@@ -775,11 +698,11 @@ async fn control_exchange(data_dir: &Path, request: &ControlRequest) -> Result<C
         write_request(&mut stream, request).await?;
         let mut reader = BufReader::new(stream);
         let line = read_bounded_line(&mut reader).await?;
-        Ok::<_, crate::error::Error>(serde_json::from_str(&line)?)
+        Ok::<_, system::error::Error>(serde_json::from_str(&line)?)
     })
     .await
     .map_err(|elapsed| {
-        crate::error::Error::new(elapsed)
+        system::error::Error::new(elapsed)
             .context(format!("{HOST_NOT_RESPONDING} Try again in a moment."))
     })?
 }
@@ -939,7 +862,7 @@ fn spawn_detached_host(
     let executable = std::env::current_exe()?;
     let log_path = runtime_path(data_dir, "log")?;
     let log = open_runtime_log(&log_path)?;
-    let mut command = crate::process::command(&executable);
+    let mut command = system::process::command(&executable);
     command
         .args(args)
         .stdin(Stdio::null())
@@ -1028,7 +951,7 @@ fn spawn_detached_host(
         Err(_) => {}
     }
     let log = open_runtime_log(&log_path)?;
-    let child = crate::process::command("nohup")
+    let child = system::process::command("nohup")
         .arg(&executable)
         .args(args)
         .stdin(Stdio::null())
@@ -1106,15 +1029,8 @@ fn open_lock(path: &Path) -> Result<fd_lock::RwLock<File>> {
     Ok(fd_lock::RwLock::new(file))
 }
 
-pub(crate) fn canonical_data_dir() -> Result<PathBuf> {
-    let data_dir = crate::store::data_dir();
-    crate::paths::create_dir_all(&data_dir)?;
-    crate::paths::canonicalize(&data_dir)
-        .map_err(|error| anyhow!("Could not resolve {}: {error}", data_dir.display()))
-}
-
 pub(crate) fn hostname() -> String {
-    crate::process::command("hostname")
+    system::process::command("hostname")
         .output()
         .ok()
         .filter(|output| output.status.success())
@@ -1203,7 +1119,7 @@ fn directory_writable(_path: &Path) -> bool {
 }
 
 fn normalize_lock_key(path: &Path) -> Result<PathBuf> {
-    if let Ok(path) = crate::paths::canonicalize(path) {
+    if let Ok(path) = system::paths::canonicalize(path) {
         return Ok(path);
     }
     let mut current = path;
@@ -1218,7 +1134,7 @@ fn normalize_lock_key(path: &Path) -> Result<PathBuf> {
             .parent()
             .ok_or_else(|| anyhow!("OpenResearch data directory must have a parent."))?;
     }
-    let mut normalized = crate::paths::canonicalize(current)?;
+    let mut normalized = system::paths::canonicalize(current)?;
     for component in missing.into_iter().rev() {
         normalized.push(component);
     }
@@ -1253,7 +1169,7 @@ fn ensure_private_dir(path: &Path) -> Result<()> {
 
 #[cfg(unix)]
 fn write_descriptor(path: &Path, descriptor: &HostDescriptor) -> Result<()> {
-    crate::local::git::atomic_write_with_mode(
+    system::atomic_write_with_mode(
         path,
         serde_json::to_string(descriptor)?.as_bytes(),
         Some(0o600),
@@ -1332,7 +1248,7 @@ impl ServerDescriptor {
     }
 
     pub fn publish(&self, data_dir: &Path) -> Result<()> {
-        crate::local::git::atomic_write_with_mode(
+        system::atomic_write_with_mode(
             &runtime_path(data_dir, "server.json")?,
             &serde_json::to_vec(self)?,
             Some(0o600),
@@ -1358,12 +1274,12 @@ impl ServerDescriptor {
     }
 
     pub(crate) fn announce_relaunch(data_dir: &Path, successor: Option<u32>) -> Result<()> {
-        let until = crate::store::now_ms() + RELAUNCH_WAIT.as_millis() as i64;
+        let until = system::now_ms() + RELAUNCH_WAIT.as_millis() as i64;
         let mut announcement = serde_json::json!({ "until": until });
         if let Some(pid) = successor {
             announcement["pid"] = pid.into();
         }
-        crate::local::git::atomic_write_with_mode(
+        system::atomic_write_with_mode(
             &runtime_path(data_dir, "relaunch.json")?,
             &serde_json::to_vec(&announcement)?,
             Some(0o600),
@@ -1377,7 +1293,7 @@ impl ServerDescriptor {
         )
         .ok()?;
         let until = announcement["until"].as_i64()?;
-        (until > crate::store::now_ms())
+        (until > system::now_ms())
             .then(|| announcement["pid"].as_u64())
             .flatten()
             .and_then(|pid| u32::try_from(pid).ok())
@@ -1389,7 +1305,7 @@ impl ServerDescriptor {
                 .ok()
                 .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
                 .and_then(|announcement| announcement["until"].as_i64());
-            if announced.is_none_or(|until| until <= crate::store::now_ms()) {
+            if announced.is_none_or(|until| until <= system::now_ms()) {
                 return Ok(None);
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
@@ -1444,7 +1360,7 @@ impl ServerDescriptor {
                 Ok(value) => value,
                 Err(_) => return Ok(None),
             };
-            if crate::engine::process::identity(descriptor.pid)
+            if runs::process::identity(descriptor.pid)
                 .is_none_or(|identity| identity.starttime != descriptor.starttime)
             {
                 return Ok(None);
@@ -1453,7 +1369,7 @@ impl ServerDescriptor {
                 return Err(anyhow!("The running OpenResearch server uses an unsupported discovery protocol. Restart it with this version of orx."));
             }
             let nonce = uuid::Uuid::new_v4().to_string();
-            let response = crate::net::loopback_client()
+            let response = system::net::loopback_client()
                 .build()?
                 .get(format!("http://127.0.0.1:{}/api/v2/hello", descriptor.port))
                 .query(&[("nonce", &nonce)])
@@ -1654,4 +1570,30 @@ fn hello_mac(token: &str, instance: &str, nonce: &str) -> hmac::Hmac<Sha256> {
     mac.update(b"\0");
     mac.update(nonce.as_bytes());
     mac
+}
+
+pub(crate) async fn ask_active_runs() -> Result<remote::ssh::service::ActiveRuns> {
+    let data_dir = canonical_data_dir()?;
+    let server = ServerDescriptor::live(&data_dir).await?.ok_or_else(|| {
+        anyhow!("OpenResearch is not running, so the SSH service can't tell which runs are active.")
+    })?;
+    let url = format!(
+        "http://127.0.0.1:{}/api/ssh-service/active-runs",
+        server.port
+    );
+    let response = system::net::loopback_client()
+        .timeout(Duration::from_secs(30))
+        .build()?
+        .get(&url)
+        .bearer_auth(&server.token)
+        .send()
+        .await
+        .with_context(|| format!("Could not ask OpenResearch at {url} for active runs"))?;
+    if !response.status().is_success() {
+        return Err(crate::plane::local_plane::refused(response).await);
+    }
+    response
+        .json()
+        .await
+        .with_context(|| format!("OpenResearch at {url} answered active runs unreadably"))
 }

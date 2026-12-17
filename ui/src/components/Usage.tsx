@@ -2,7 +2,8 @@ import type { ReactNode } from "react";
 import { useMutate } from "@clo/react-mutation";
 import { useQuery } from "@tanstack/react-query";
 import { Info, RotateCw } from "lucide-react";
-import type { Harness, PlanResets, PlanUsage, PlanWindow, ResetCredit } from "../api";
+import type { Harness, PlanUsage } from "../api";
+import type { PlanResets, PlanWindow, ResetCredit } from "../api.gen";
 import { fmtClock } from "../i18n";
 import { harnessDisplayName } from "../modelSelection";
 import { m } from "../paraglide/messages.js";
@@ -79,6 +80,10 @@ export function planName(plan: PlanUsage, agent: Harness | undefined): string {
   return plan.plan ?? (agent ? harnessDisplayName(agent) : harnessLabel(plan.harness));
 }
 
+function planAccount(plan: PlanUsage, agent: Harness | undefined) {
+  return plan.account ?? (plan.plan ? agent?.profile?.name : undefined);
+}
+
 export function PlanMark({ plan, agent, size }: { plan: PlanUsage; agent: Harness | undefined; size: "ring" | "xs" }) {
   const mark = agent ? harnessMark(agent) : { icon: BRAND_ICON, brand: (px: number) => <HarnessLogo harness={plan.harness} size={px} /> };
   return <AgentIconTile icon={mark.icon} brand={mark.brand} size={size} />;
@@ -88,7 +93,8 @@ export function planSummary(plan: PlanUsage, agent: Harness | undefined): string
   const low = lowestWindow(plan);
   const name = planName(plan, agent);
   const parts: string[] = [low ? m.usage_plan_left({ plan: name, percent: fmtPercent(low.remainingPercent), window: windowLabel(low) }) : m.usage_plan_unread({ plan: name })];
-  if (plan.account) parts.push(plan.account);
+  const account = planAccount(plan, agent);
+  if (account) parts.push(account);
   return parts.join(" · ");
 }
 
@@ -124,12 +130,13 @@ export function PlanRows({ plan, agent, first, onUpdate }: {
   const retry = useMutate(mutRefreshUsage);
   const failed = plan.error?.kind === "failed";
   const agentName = harnessLabel(plan.harness);
+  const account = planAccount(plan, agent);
 
   return <>
     <div className={cn("col-span-4 flex min-w-0 items-center gap-1.5", !first && "mt-1.5")}>
       <PlanMark plan={plan} agent={agent} size="xs" />
       <span className="shrink-0 font-medium text-text">{planName(plan, agent)}</span>
-      {plan.account && <span dir="auto" className="truncate text-subtext">{plan.account}</span>}
+      {account && <span dir="auto" className="truncate text-subtext">{account}</span>}
     </div>
     {plan.windows.map((window, index) => <WindowRow key={index} window={window} dimmed={failed} />)}
     {plan.credits && (plan.credits.unlimited || plan.credits.balance !== null) && <DetailRow label={m.usage_credits()} dimmed={failed}>

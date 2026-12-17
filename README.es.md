@@ -55,10 +55,8 @@ orx up
 
 `orx up` abre el panel local en `http://127.0.0.1:4791`.
 
-En un Mac administrado, las políticas de gestión de dispositivos pueden bloquear la CLI instalada por
-`install.sh` porque todavía no está firmada. Utiliza la aplicación de escritorio firmada y notarizada.
 También puedes instalar `orx` para tu terminal desde
-Settings → Updates → **Install the `orx` command** en la aplicación.
+Settings → Updates → **Install the `orx` command** en la aplicación de escritorio.
 
 </details>
 

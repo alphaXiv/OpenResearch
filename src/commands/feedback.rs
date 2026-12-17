@@ -1,7 +1,7 @@
 use serde::Serialize;
 
-use crate::error::Result;
 use crate::FeedbackKind;
+use system::error::Result;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,14 +34,14 @@ struct Context {
 }
 
 pub async fn run(args: crate::FeedbackArgs) -> Result<()> {
-    if let Some(reason) = crate::telemetry::effective_disabled_reason() {
+    if let Some(reason) = account::telemetry::effective_disabled_reason() {
         println!(
             "Feedback not sent: analytics are off ({}).",
             reason.as_str()
         );
         return Ok(());
     }
-    let chat_session_id = crate::local::chat::launching_chat_session();
+    let chat_session_id = system::session::launching_chat_session();
     let model = match &chat_session_id {
         Some(chat) => reported_model(chat).await.unwrap_or_else(|error| {
             eprintln!(
@@ -58,35 +58,34 @@ pub async fn run(args: crate::FeedbackArgs) -> Result<()> {
         details: args.details,
         quote: args.quote,
         context: Context {
-            harness: crate::local::chat::launching_chat_harness(),
+            harness: system::session::launching_chat_harness(),
             chat_session_id,
             model,
             cli_version: env!("CARGO_PKG_VERSION"),
-            backend_version: std::env::var(crate::local::chat::UP_VERSION_ENV)
+            backend_version: std::env::var(system::session::UP_VERSION_ENV)
                 .ok()
                 .filter(|version| !version.is_empty()),
             os: std::env::consts::OS,
             arch: std::env::consts::ARCH,
-            build_channel: crate::telemetry::build_channel(),
-            install_id: crate::telemetry::install_id(),
+            build_channel: account::telemetry::build_channel(),
+            install_id: account::telemetry::install_id(),
         },
     };
-    let creds = crate::config::load_credentials().await.ok().flatten();
-    crate::client::submit_feedback(creds.as_ref(), &feedback).await?;
+    let creds = account::credentials::load_credentials()
+        .await
+        .ok()
+        .flatten();
+    account::openresearch::submit_feedback(creds.as_ref(), &feedback).await?;
     println!("Feedback submitted.");
     Ok(())
 }
 
 async fn reported_model(chat: &str) -> Result<Option<String>> {
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Chat {
-        reported_model: Option<String>,
-    }
-    let chat: Chat = crate::plane::local_plane::api(
-        reqwest::Method::GET,
-        &format!("chat/sessions/{}", urlencoding::encode(chat)),
-        None,
+    let chat = crate::plane::local_plane::invoke::<chats::commands::GetChatSession>(
+        &chats::commands::SessionPath {
+            id: chat.to_owned(),
+        },
+        &(),
     )
     .await?;
     Ok(chat.reported_model)

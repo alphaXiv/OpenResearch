@@ -13,10 +13,10 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import {
   timeAgo,
-  type Experiment,
   type Project,
   type Run,
 } from "../api";
+import type { LocalExperiment } from "../api.gen";
 import { autoDir, fmtNumber, ltr } from "../i18n";
 import { capitalized } from "../runMonitor/words";
 import { noticeRun, runActive, runDisplay, runDuration, runResult } from "../runDisplay";
@@ -66,11 +66,11 @@ export function ExperimentOverview({
   onOpenCode,
   onOpenDiff,
 }: {
-  experiment: Experiment;
+  experiment: LocalExperiment;
   lineageNode: HistoryNode | null;
   onOpenExperiment: (id: string, intent: TabOpenIntent) => void;
   onOpenFile: (path: string, sessionId: string | null | undefined, line: number | undefined, exp: string | undefined, ref: string | undefined, intent: TabOpenIntent) => void;
-  parentExperiment: Experiment | null;
+  parentExperiment: LocalExperiment | null;
   project: Project;
   runs: Run[];
   selectedRunId?: string | null;

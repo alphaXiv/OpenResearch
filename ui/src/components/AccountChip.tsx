@@ -11,6 +11,7 @@ import { m } from "../paraglide/messages.js";
 import { confirmOpenResearchSignOut } from "./confirmOpenResearchSignOut";
 import { mutSignOutOpenResearch } from "../queries/settings";
 import { accountErrorMessage, OpenResearchAccount } from "./OpenResearchAccount";
+import { useOwnName, YouAvatar } from "./swarm/YouMark";
 
 import { Button, DialogContent, DialogTitle, MenuItem, Spinner } from "./ui";
 
@@ -57,7 +58,7 @@ export function useSignIn() {
 export function AccountChip({ onDetails }: { onDetails: () => void }) {
   const workspace = useWorkspace();
   const { owner } = useMachines();
-  const { useOpenResearchAccount, useAlphaXivFolders } = owner.queries;
+  const { useOpenResearchAccount, useAlphaXivFolders, useAlphaXivMe } = owner.queries;
   const openSignIn = useSignIn();
   const { portalContainer } = useContext(WorkspaceDomContext);
   const accountQuery = useOpenResearchAccount();
@@ -65,7 +66,8 @@ export function AccountChip({ onDetails }: { onDetails: () => void }) {
   const alphaXivNotConnected = useAlphaXivFolders().error instanceof AlphaXivNotConnectedError;
   const chipRef = useRef<HTMLButtonElement>(null);
   const focusAfterLogin = useRef(false);
-  const name = user ? [user.firstName, user.lastName].filter(Boolean).join(" ") || user.email : "";
+  const name = useOwnName() || user?.email || "";
+  const profilePending = useAlphaXivMe().isPending;
 
   const signIn = (connectOnly: boolean) => openSignIn(connectOnly, chipRef.current, () => { focusAfterLogin.current = true; });
 
@@ -75,12 +77,14 @@ export function AccountChip({ onDetails }: { onDetails: () => void }) {
 
   const reason = accountErrorMessage(accountQuery.error);
   const stateLabel = accountQuery.error instanceof OpenResearchAccountError && accountQuery.error.kind === "offline" ? m.account_offline_label() : m.account_error_label();
-  const label = user ? name : reason ? stateLabel : accountQuery.isLoading ? m.common_checking() : m.settings_sign_in();
-  const shownName = user ? user.firstName || name : label;
+  const signedOutLabel = reason ? stateLabel : accountQuery.isLoading ? m.common_checking() : m.settings_sign_in();
+  const label = !user ? signedOutLabel : profilePending ? m.common_checking() : name;
   const chipClass = "flex h-9 min-w-0 flex-1 items-center gap-2 rounded-md ps-1.5 pe-2 text-start hover:bg-surface data-popup-open:bg-surface focus-visible:outline-2 focus-visible:outline-focus";
+  const markClass = "flex size-5 shrink-0 items-center justify-center rounded-full bg-panel text-2xs font-medium text-text";
+  const initial = <span className={markClass} aria-hidden="true">{name.trim().charAt(0).toLocaleUpperCase()}</span>;
   const contents = <>
-    <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-panel text-2xs font-medium text-text" aria-hidden="true">{user ? name.trim().charAt(0).toLocaleUpperCase() : <UserRound size={13} />}</span>
-    <span dir="auto" className="truncate text-sm text-text">{shownName}</span>
+    {user && !profilePending ? <YouAvatar size={20} fallback={initial} /> : <span className={markClass} aria-hidden="true"><UserRound size={13} /></span>}
+    <span dir="auto" className="truncate text-sm text-text">{label}</span>
   </>;
 
   return user || reason ? <Menu.Root modal={false} loopFocus>

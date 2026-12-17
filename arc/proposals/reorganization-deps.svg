@@ -1,0 +1,227 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="538" height="578" font-family="Helvetica,Arial,sans-serif" font-size="13">
+<rect width="100%" height="100%" fill="white"/>
+<text x="110" y="18" font-weight="bold">uses →</text>
+<text transform="translate(131.0,112) rotate(-60)" >orx</text>
+<text transform="translate(165.0,112) rotate(-60)" >chats</text>
+<text transform="translate(199.0,112) rotate(-60)" >turns</text>
+<text transform="translate(233.0,112) rotate(-60)" >runs</text>
+<text transform="translate(267.0,112) rotate(-60)" >projects</text>
+<text transform="translate(301.0,112) rotate(-60)" >agents</text>
+<text transform="translate(335.0,112) rotate(-60)" >compute</text>
+<text transform="translate(369.0,112) rotate(-60)" >remote</text>
+<text transform="translate(403.0,112) rotate(-60)" >account</text>
+<text transform="translate(437.0,112) rotate(-60)" >store</text>
+<text transform="translate(471.0,112) rotate(-60)" >system</text>
+<text transform="translate(505.0,112) rotate(-60)" >frozen</text>
+<rect x="4" y="123" width="98" height="28" rx="6" fill="#E8E8E8"/>
+<text x="96" y="142.0" text-anchor="end" font-weight="bold">orx</text>
+<rect x="110" y="120" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="144" y="120" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="161.0" cy="137.0" r="9" fill="#333" stroke="#333" stroke-width="2"/>
+<rect x="178" y="120" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="195.0" cy="137.0" r="9" fill="white" stroke="#333" stroke-width="2"/>
+<rect x="212" y="120" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="229.0" cy="137.0" r="9" fill="white" stroke="#333" stroke-width="2"/>
+<rect x="246" y="120" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="263.0" cy="137.0" r="9" fill="white" stroke="#333" stroke-width="2"/>
+<rect x="280" y="120" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="297.0" cy="137.0" r="9" fill="white" stroke="#333" stroke-width="2"/>
+<rect x="314" y="120" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="331.0" cy="137.0" r="9" fill="white" stroke="#333" stroke-width="2"/>
+<rect x="348" y="120" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="365.0" cy="137.0" r="9" fill="white" stroke="#333" stroke-width="2"/>
+<rect x="382" y="120" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="399.0" cy="137.0" r="9" fill="white" stroke="#333" stroke-width="2"/>
+<rect x="416" y="120" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="433.0" cy="137.0" r="9" fill="white" stroke="#333" stroke-width="2"/>
+<rect x="450" y="120" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="467.0" cy="137.0" r="9" fill="white" stroke="#333" stroke-width="2"/>
+<rect x="484" y="120" width="34" height="34" fill="white" stroke="#DDD"/>
+<rect x="4" y="157" width="98" height="28" rx="6" fill="#FDE2C4"/>
+<text x="96" y="176.0" text-anchor="end" font-weight="bold">chats</text>
+<rect x="110" y="154" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="144" y="154" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="178" y="154" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="195.0" cy="171.0" r="9" fill="#333" stroke="#333" stroke-width="2"/>
+<rect x="212" y="154" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="229.0" cy="171.0" r="9" fill="#333" stroke="#333" stroke-width="2"/>
+<rect x="246" y="154" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="263.0" cy="171.0" r="9" fill="white" stroke="#333" stroke-width="2"/>
+<rect x="280" y="154" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="297.0" cy="171.0" r="9" fill="white" stroke="#333" stroke-width="2"/>
+<rect x="314" y="154" width="34" height="34" fill="white" stroke="#DDD"/>
+<rect x="348" y="154" width="34" height="34" fill="white" stroke="#DDD"/>
+<rect x="382" y="154" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="399.0" cy="171.0" r="9" fill="white" stroke="#333" stroke-width="2"/>
+<rect x="416" y="154" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="433.0" cy="171.0" r="9" fill="white" stroke="#333" stroke-width="2"/>
+<rect x="450" y="154" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="467.0" cy="171.0" r="9" fill="white" stroke="#333" stroke-width="2"/>
+<rect x="484" y="154" width="34" height="34" fill="white" stroke="#DDD"/>
+<rect x="4" y="191" width="98" height="28" rx="6" fill="#D7E8FB"/>
+<text x="96" y="210.0" text-anchor="end" font-weight="bold">turns</text>
+<rect x="110" y="188" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="144" y="188" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="178" y="188" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="212" y="188" width="34" height="34" fill="white" stroke="#DDD"/>
+<rect x="246" y="188" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="263.0" cy="205.0" r="9" fill="#333" stroke="#333" stroke-width="2"/>
+<rect x="280" y="188" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="297.0" cy="205.0" r="9" fill="#333" stroke="#333" stroke-width="2"/>
+<rect x="314" y="188" width="34" height="34" fill="white" stroke="#DDD"/>
+<rect x="348" y="188" width="34" height="34" fill="white" stroke="#DDD"/>
+<rect x="382" y="188" width="34" height="34" fill="white" stroke="#DDD"/>
+<rect x="416" y="188" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="433.0" cy="205.0" r="9" fill="white" stroke="#333" stroke-width="2"/>
+<rect x="450" y="188" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="467.0" cy="205.0" r="9" fill="white" stroke="#333" stroke-width="2"/>
+<rect x="484" y="188" width="34" height="34" fill="white" stroke="#DDD"/>
+<rect x="4" y="225" width="98" height="28" rx="6" fill="#D9F2DC"/>
+<text x="96" y="244.0" text-anchor="end" font-weight="bold">runs</text>
+<rect x="110" y="222" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="144" y="222" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="178" y="222" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="212" y="222" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="246" y="222" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="263.0" cy="239.0" r="9" fill="#333" stroke="#333" stroke-width="2"/>
+<rect x="280" y="222" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="297.0" cy="239.0" r="9" fill="#333" stroke="#333" stroke-width="2"/>
+<rect x="314" y="222" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="331.0" cy="239.0" r="9" fill="#333" stroke="#333" stroke-width="2"/>
+<rect x="348" y="222" width="34" height="34" fill="white" stroke="#DDD"/>
+<rect x="382" y="222" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="399.0" cy="239.0" r="9" fill="white" stroke="#333" stroke-width="2"/>
+<rect x="416" y="222" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="433.0" cy="239.0" r="9" fill="white" stroke="#333" stroke-width="2"/>
+<rect x="450" y="222" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="467.0" cy="239.0" r="9" fill="white" stroke="#333" stroke-width="2"/>
+<rect x="484" y="222" width="34" height="34" fill="white" stroke="#DDD"/>
+<rect x="4" y="259" width="98" height="28" rx="6" fill="#F3E0F7"/>
+<text x="96" y="278.0" text-anchor="end" font-weight="bold">projects</text>
+<rect x="110" y="256" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="144" y="256" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="178" y="256" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="212" y="256" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="246" y="256" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="280" y="256" width="34" height="34" fill="white" stroke="#DDD"/>
+<rect x="314" y="256" width="34" height="34" fill="white" stroke="#DDD"/>
+<rect x="348" y="256" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="365.0" cy="273.0" r="9" fill="#333" stroke="#333" stroke-width="2"/>
+<rect x="382" y="256" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="399.0" cy="273.0" r="9" fill="#333" stroke="#333" stroke-width="2"/>
+<rect x="416" y="256" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="433.0" cy="273.0" r="9" fill="white" stroke="#333" stroke-width="2"/>
+<rect x="450" y="256" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="467.0" cy="273.0" r="9" fill="white" stroke="#333" stroke-width="2"/>
+<rect x="484" y="256" width="34" height="34" fill="white" stroke="#DDD"/>
+<rect x="4" y="293" width="98" height="28" rx="6" fill="#FFF3B0"/>
+<text x="96" y="312.0" text-anchor="end" font-weight="bold">agents</text>
+<rect x="110" y="290" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="144" y="290" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="178" y="290" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="212" y="290" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="246" y="290" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="280" y="290" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="314" y="290" width="34" height="34" fill="white" stroke="#DDD"/>
+<rect x="348" y="290" width="34" height="34" fill="white" stroke="#DDD"/>
+<rect x="382" y="290" width="34" height="34" fill="white" stroke="#DDD"/>
+<rect x="416" y="290" width="34" height="34" fill="white" stroke="#DDD"/>
+<rect x="450" y="290" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="467.0" cy="307.0" r="9" fill="#333" stroke="#333" stroke-width="2"/>
+<rect x="484" y="290" width="34" height="34" fill="white" stroke="#DDD"/>
+<rect x="4" y="327" width="98" height="28" rx="6" fill="#FFF3B0"/>
+<text x="96" y="346.0" text-anchor="end" font-weight="bold">compute</text>
+<rect x="110" y="324" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="144" y="324" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="178" y="324" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="212" y="324" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="246" y="324" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="280" y="324" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="314" y="324" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="348" y="324" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="365.0" cy="341.0" r="9" fill="#333" stroke="#333" stroke-width="2"/>
+<rect x="382" y="324" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="399.0" cy="341.0" r="9" fill="#333" stroke="#333" stroke-width="2"/>
+<rect x="416" y="324" width="34" height="34" fill="white" stroke="#DDD"/>
+<rect x="450" y="324" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="467.0" cy="341.0" r="9" fill="white" stroke="#333" stroke-width="2"/>
+<rect x="484" y="324" width="34" height="34" fill="white" stroke="#DDD"/>
+<rect x="4" y="361" width="98" height="28" rx="6" fill="#D2F1EF"/>
+<text x="96" y="380.0" text-anchor="end" font-weight="bold">remote</text>
+<rect x="110" y="358" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="144" y="358" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="178" y="358" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="212" y="358" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="246" y="358" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="280" y="358" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="314" y="358" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="348" y="358" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="382" y="358" width="34" height="34" fill="white" stroke="#DDD"/>
+<rect x="416" y="358" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="433.0" cy="375.0" r="9" fill="#333" stroke="#333" stroke-width="2"/>
+<rect x="450" y="358" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="467.0" cy="375.0" r="9" fill="white" stroke="#333" stroke-width="2"/>
+<rect x="484" y="358" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="501.0" cy="375.0" r="9" fill="white" stroke="#333" stroke-width="2"/>
+<rect x="4" y="395" width="98" height="28" rx="6" fill="#FBD9D9"/>
+<text x="96" y="414.0" text-anchor="end" font-weight="bold">account</text>
+<rect x="110" y="392" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="144" y="392" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="178" y="392" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="212" y="392" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="246" y="392" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="280" y="392" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="314" y="392" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="348" y="392" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="382" y="392" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="416" y="392" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="433.0" cy="409.0" r="9" fill="#333" stroke="#333" stroke-width="2"/>
+<rect x="450" y="392" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="467.0" cy="409.0" r="9" fill="white" stroke="#333" stroke-width="2"/>
+<rect x="484" y="392" width="34" height="34" fill="white" stroke="#DDD"/>
+<rect x="4" y="429" width="98" height="28" rx="6" fill="#DDDDF7"/>
+<text x="96" y="448.0" text-anchor="end" font-weight="bold">store</text>
+<rect x="110" y="426" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="144" y="426" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="178" y="426" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="212" y="426" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="246" y="426" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="280" y="426" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="314" y="426" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="348" y="426" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="382" y="426" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="416" y="426" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="450" y="426" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="467.0" cy="443.0" r="9" fill="#333" stroke="#333" stroke-width="2"/>
+<rect x="484" y="426" width="34" height="34" fill="white" stroke="#DDD"/>
+<rect x="4" y="463" width="98" height="28" rx="6" fill="#EFEFEF"/>
+<text x="96" y="482.0" text-anchor="end" font-weight="bold">system</text>
+<rect x="110" y="460" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="144" y="460" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="178" y="460" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="212" y="460" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="246" y="460" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="280" y="460" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="314" y="460" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="348" y="460" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="382" y="460" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="416" y="460" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="450" y="460" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="484" y="460" width="34" height="34" fill="white" stroke="#DDD"/>
+<circle cx="501.0" cy="477.0" r="9" fill="#333" stroke="#333" stroke-width="2"/>
+<rect x="4" y="497" width="98" height="28" rx="6" fill="#FAFAFA"/>
+<text x="96" y="516.0" text-anchor="end" font-weight="bold">frozen</text>
+<rect x="110" y="494" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="144" y="494" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="178" y="494" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="212" y="494" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="246" y="494" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="280" y="494" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="314" y="494" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="348" y="494" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="382" y="494" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="416" y="494" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="450" y="494" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<rect x="484" y="494" width="34" height="34" fill="#F4F4F4" stroke="#DDD"/>
+<text x="4" y="542" font-size="12">● edge drawn in the layer diagram   ○ edge also implied by a path through other crates</text><text x="4" y="560" font-size="12">Grey cells (on or left of the diagonal) are always empty: no crate uses one above it.</text>
+</svg>

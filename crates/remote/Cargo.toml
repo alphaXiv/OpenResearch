@@ -1,0 +1,48 @@
+[package]
+name = "remote"
+version.workspace = true
+edition = "2021"
+publish = false
+
+[package.metadata.dist]
+dist = false
+
+[lints]
+workspace = true
+
+[features]
+test-hooks = ["system/test-hooks"]
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+base64.workspace = true
+fd-lock.workspace = true
+futures.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+orx-host-proto = { path = "../orx-host-proto" }
+orx-keep = { path = "../orx-keep" }
+reqwest.workspace = true
+rusqlite.workspace = true
+schemars.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+# Splits a pasted `ssh …` command (src/ssh/hosts.rs); already in the tree via portable-pty.
+shell-words = "1"
+store = { path = "../store" }
+system = { path = "../system" }
+tokio.workspace = true
+tower.workspace = true
+uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[build-dependencies]
+sha2.workspace = true

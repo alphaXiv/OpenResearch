@@ -1,15 +1,15 @@
 allow-expect-in-tests = true
 allow-unwrap-in-tests = true
 disallowed-methods = [
-  { path = "dirs::home_dir", reason = "use crate::config::home_dir(), which tests keep out of the user's home" },
-  { path = "dirs::cache_dir", reason = "use crate::config::cache_dir(), which tests keep out of the user's home" },
-  { path = "dirs::config_dir", reason = "use crate::config::roaming_config_dir(), which tests keep out of the user's home" },
-  { path = "dirs::data_dir", reason = "use crate::config::data_local_dir(), which tests keep out of the user's home" },
-  { path = "dirs::data_local_dir", reason = "use crate::config::data_local_dir(), which tests keep out of the user's home" },
-  { path = "reqwest::Client::new", reason = "use crate::net::loopback_client() or remote_client()" },
-  { path = "reqwest::Client::builder", reason = "use crate::net::loopback_client() or remote_client()" },
-  { path = "reqwest::ClientBuilder::new", reason = "use crate::net::loopback_client() or remote_client()" },
-  { path = "reqwest::get", reason = "use crate::net::loopback_client() or remote_client()" },
-  { path = "std::process::Command::new", reason = "use crate::process::command(), which runs what the user's terminal would" },
-  { path = "tokio::process::Command::new", reason = "use crate::process::tokio_command(), which runs what the user's terminal would" },
+  { path = "dirs::home_dir", reason = "use system::config::home_dir(), which tests keep out of the user's home" },
+  { path = "dirs::cache_dir", reason = "use system::config::cache_dir(), which tests keep out of the user's home" },
+  { path = "dirs::config_dir", reason = "use system::config::roaming_config_dir(), which tests keep out of the user's home" },
+  { path = "dirs::data_dir", reason = "use system::config::data_local_dir(), which tests keep out of the user's home" },
+  { path = "dirs::data_local_dir", reason = "use system::config::data_local_dir(), which tests keep out of the user's home" },
+  { path = "reqwest::Client::new", reason = "use system::net::loopback_client() or remote_client()" },
+  { path = "reqwest::Client::builder", reason = "use system::net::loopback_client() or remote_client()" },
+  { path = "reqwest::ClientBuilder::new", reason = "use system::net::loopback_client() or remote_client()" },
+  { path = "reqwest::get", reason = "use system::net::loopback_client() or remote_client()" },
+  { path = "std::process::Command::new", reason = "use system::process::command(), which runs what the user's terminal would" },
+  { path = "tokio::process::Command::new", reason = "use system::process::tokio_command(), which runs what the user's terminal would" },
 ]

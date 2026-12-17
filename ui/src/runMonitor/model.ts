@@ -147,7 +147,7 @@ export function statedFlag(run: Run, fetched: RunMonitor | null): RunMonitorSumm
 
 export function runTone(run: Run, monitor: RunMonitor | null = null): Tone {
   const live = runActive(run.status);
-  if (run.status === "lost" || (live && run.contact !== null && run.contact.type !== "stopping")) return "lost";
+  if (run.status === "lost" || (live && run.contact != null && run.contact.type !== "stopping")) return "lost";
   if (monitor) {
     if (!live && monitor.revising && run.status === "cancelled") return "revising";
     const flagged = monitor.flagId !== null && (live || run.status === "done");
@@ -457,19 +457,6 @@ export function sessionRunMark(runs: readonly ShownRun[], sessionId: string): Se
   if (flags.some((flag) => flag.state === "waiting")) return "waiting";
   if (flags.length > 0) return "flagged";
   return own.some((item) => runActive(item.run.status)) ? "running" : null;
-}
-
-export function sessionLeadRun(runs: readonly ShownRun[], sessionId: string, last: Run | null | undefined): ShownRun | null {
-  const monitored = runs.filter((item) => item.run.monitor).sort((a, b) => b.run.createdAt - a.run.createdAt);
-  return monitored.find((item) => item.run.monitor!.flag) ?? monitored.find((item) => runActive(item.run.status)) ?? monitored.at(0)
-    ?? (last?.monitor && !runActive(last.status) ? { sessionId, run: last, experimentName: null } : null);
-}
-
-export function cardSentence(model: RunModel): string {
-  const { sentence, headline } = model;
-  if (sentence.watcher) return sentence.watcher;
-  if (sentence.key === "end:done") return headline?.known ? `${headline.label} **${headline.value}**` : model.status;
-  return sentence.stage?.count || sentence.text || model.status;
 }
 
 export function historySentence(run: Run, now: number): string {

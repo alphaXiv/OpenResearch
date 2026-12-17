@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use crate::error::{anyhow, Result};
 use crate::updates::{self, InstallChannel};
+use system::error::{anyhow, Result};
 
 pub struct Installed {
     pub link: PathBuf,
@@ -65,7 +65,7 @@ pub fn install(force: bool) -> Result<Installed> {
         Err(_) => {}
     }
 
-    crate::local::native_store::create_symlink(&target, &link).map_err(|e| {
+    agents::native_store::create_symlink(&target, &link).map_err(|e| {
         anyhow!(
             "Could not link {} -> {}: {}",
             link.display(),
@@ -116,27 +116,27 @@ fn bundle_cli_path() -> Result<PathBuf> {
 }
 
 fn local_bin() -> PathBuf {
-    crate::config::home_dir()
+    system::config::home_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join(".local")
         .join("bin")
 }
 
 fn dir_on_path(dir: &Path) -> bool {
-    let Some(paths) = crate::local::shell_env::search_path() else {
+    let Some(paths) = system::shell_env::search_path() else {
         return false;
     };
     std::env::split_paths(&paths).any(|entry| entry == dir)
 }
 
 fn other_orx_on_path(link: &Path) -> Option<PathBuf> {
-    let paths = crate::local::shell_env::search_path()?;
-    let link_real = crate::paths::canonicalize(link);
+    let paths = system::shell_env::search_path()?;
+    let link_real = system::paths::canonicalize(link);
     std::env::split_paths(&paths)
         .filter(|dir| !dir.as_os_str().is_empty())
-        .filter_map(|dir| crate::local::shell_env::find_in_dir(&dir, "orx"))
+        .filter_map(|dir| system::shell_env::find_in_dir(&dir, "orx"))
         .find(
-            |candidate| match (crate::paths::canonicalize(candidate), &link_real) {
+            |candidate| match (system::paths::canonicalize(candidate), &link_real) {
                 (Ok(candidate), Ok(link)) => &candidate != link,
                 _ => candidate != link,
             },

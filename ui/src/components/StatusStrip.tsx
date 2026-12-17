@@ -1,4 +1,4 @@
-import { memo, useContext, useMemo, useState, type ReactNode } from "react";
+import { memo, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useMutate } from "@clo/react-mutation";
 import { useQuery } from "@tanstack/react-query";
 import { Popover } from "@base-ui/react/popover";
@@ -20,76 +20,64 @@ import { BackendLogo, backendName } from "./BackendLogos";
 import { Button, IconButton, LoadingRow, SEGMENTED_CLASS_NAME, Spinner, Tooltip } from "./ui";
 import { cn } from "./ui/cn";
 import { fmtEstimate, fmtMoney, leftTone, lowestWindow, LOW_PERCENT, PLAN_GRID, PlanMark, PlanRows, planSummary, Ring, UsageGauge, usePlanAgent, useUpdateAgent } from "./Usage";
-import { useMachineState, WorkspaceConnection } from "./WorkspaceConnection";
 import { useLocale } from "../locale";
+import { MachinesMenu, WorkspaceConnection } from "./WorkspaceConnection";
 import { errorText } from "../errorText";
 
-export const StatusStrip = memo(({ runtime, onDetails, settingsOpen, onSettings, onPreloadSettings }: { runtime: RuntimeInfo; onDetails: () => void; settingsOpen: boolean; onSettings: () => void; onPreloadSettings?: () => void }) => {
+export const StatusStrip = memo(({ runtime, onDetails, settingsOpen, onSettings }: { runtime: RuntimeInfo; onDetails: () => void; settingsOpen: boolean; onSettings: () => void }) => {
   useLocale();
   const machines = useMachines();
-  const activeWorkspace = useWorkspace();
+  const ownWorkspace = useWorkspace();
   const [selectedUsageId, setSelectedUsageId] = useState<string | null>(null);
   const connectedMachines = machines.machines.filter((entry) => !entry.session || usable(entry.session.status));
   const selectedEntry = (selectedUsageId ? connectedMachines.find((entry) => entry.id === selectedUsageId) : null)
-    ?? machines.machines.find((entry) => entry.workspace === activeWorkspace)
+    ?? machines.machines.find((entry) => entry.workspace === ownWorkspace)
     ?? machines.machines[0];
   const usageWorkspace = selectedEntry.workspace;
   const usageSession = selectedEntry.session;
   const usageScope = useMemo(
-    () => usageWorkspace === activeWorkspace ? activeWorkspace : { ...usageWorkspace, dialogs: activeWorkspace.dialogs },
-    [usageWorkspace, activeWorkspace],
+    () => usageWorkspace === ownWorkspace ? ownWorkspace : { ...usageWorkspace, dialogs: ownWorkspace.dialogs },
+    [usageWorkspace, ownWorkspace],
   );
-  const { current, live } = useMachineState(runtime);
+  const live = useSyncExternalStore(usageWorkspace.events.onConnectionChange, usageWorkspace.events.isConnected, usageWorkspace.events.isConnected);
   const usage = useQuery(usageWorkspace.queries.getUsageQuery());
   const report = usage.data;
   const hasUsage = report ? report.plans === null || report.plans.length > 0 || spendSeries(report, String).length > 0 || spendSeries(report).length > 0 : false;
   const shown = usage.error != null || hasUsage || connectedMachines.length > 1;
-  const usageMachine = autoDir(machines.machineName(usageSession
-    ? usageSession.host
-    : usageWorkspace === activeWorkspace && runtime.kind === "ssh"
-      ? runtime.session.host
-      : "local"));
-  const usageRemote = usageWorkspace !== activeWorkspace || runtime.kind === "ssh";
-  const usageStale = usageWorkspace === activeWorkspace
-    ? (!live || current?.state === "connecting" || current?.state === "disconnected")
-    : (usageSession !== null && !usable(usageSession.status));
+  const usageHost = usageSession?.host ?? (runtime.kind === "ssh" ? runtime.session.host : null);
+  const usageStale = !live || (usageSession !== null && !usable(usageSession.status));
 
-  return <div className="@container flex shrink-0 flex-col gap-0.5 border-t border-border p-1">
-    <div className="flex min-w-0 items-center gap-1">
-      <AccountChip onDetails={onDetails} />
-      {shown && <WorkspaceContext value={usageScope}><UsageSegment
-        report={report ?? undefined}
-        error={usage.error}
-        onOpen={() => void usage.refetch()}
-        machine={usageMachine}
-        remote={usageRemote}
-        stale={usageStale}
-        fetchedAt={usage.dataUpdatedAt}
-        machines={connectedMachines.length > 1 ? connectedMachines.map((entry) => ({
-          id: entry.id,
-          label: machines.machineName(entry.session ? entry.session.host : "local"),
-        })) : undefined}
-        selectedMachineId={selectedEntry.id}
-        onSelectMachine={setSelectedUsageId}
-      /></WorkspaceContext>}
-    </div>
-    <div className="flex min-w-0 items-center gap-1">
-      <WorkspaceConnection runtime={runtime} />
-      <Tooltip interactive content={`${m.settings_page_settings()} (${formatForDisplay(appHotkeys["settings.open"].hotkey ?? [])})`} className="shrink-0">
-        <IconButton
-          className="size-9"
-          active={settingsOpen}
-          aria-label={m.settings_page_settings()}
-          aria-current={settingsOpen ? "page" : undefined}
-          aria-keyshortcuts="Meta+, Control+,"
-          onMouseEnter={onPreloadSettings}
-          onFocus={onPreloadSettings}
-          onClick={onSettings}
-        >
-          <Settings size={17} aria-hidden="true" />
-        </IconButton>
-      </Tooltip>
-    </div>
+  return <div className="@container flex shrink-0 min-w-0 items-center gap-1 border-t border-border p-1">
+    <AccountChip onDetails={onDetails} />
+    {shown && <WorkspaceContext value={usageScope}><UsageSegment
+      report={report ?? undefined}
+      error={usage.error}
+      onOpen={() => void usage.refetch()}
+      machine={autoDir(machines.machineName(usageHost ?? "local"))}
+      remote={usageHost !== null}
+      stale={usageStale}
+      fetchedAt={usage.dataUpdatedAt}
+      machines={connectedMachines.length > 1 ? connectedMachines.map((entry) => ({
+        id: entry.id,
+        label: machines.machineName(entry.session ? entry.session.host : "local"),
+      })) : undefined}
+      selectedMachineId={selectedEntry.id}
+      onSelectMachine={setSelectedUsageId}
+    /></WorkspaceContext>}
+    <span className="ms-auto" />
+    {machines.oneMachine ? <WorkspaceConnection runtime={runtime} inline /> : <MachinesMenu />}
+    <Tooltip interactive content={`${m.settings_page_settings()} (${formatForDisplay(appHotkeys["settings.open"].hotkey ?? [])})`} className="shrink-0">
+      <IconButton
+        className="size-9"
+        active={settingsOpen}
+        aria-label={m.settings_page_settings()}
+        aria-current={settingsOpen ? "page" : undefined}
+        aria-keyshortcuts="Meta+, Control+,"
+        onClick={onSettings}
+      >
+        <Settings size={17} aria-hidden="true" />
+      </IconButton>
+    </Tooltip>
   </div>;
 });
 
