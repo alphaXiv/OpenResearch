@@ -184,6 +184,8 @@ pub struct PendingRun {
 pub struct PendingWork {
     pub agents: Vec<PendingAgent>,
     pub runs: Vec<PendingRun>,
+    #[serde(default)]
+    pub sessions: Vec<system::holds::PendingSession>,
 }
 
 impl PendingWork {
@@ -195,6 +197,10 @@ impl PendingWork {
         self.runs
             .iter()
             .any(|run| run.after_quit == AfterQuit::NeedsApp)
+            || self
+                .sessions
+                .iter()
+                .any(|session| session.kind == system::holds::SessionKind::DataDirectoryMove)
     }
 }
 
@@ -225,7 +231,11 @@ impl Store {
         Ok(rows)
     }
 
-    pub fn pending_work(&self, working: &[String]) -> Result<PendingWork> {
+    pub fn pending_work(
+        &self,
+        working: &[String],
+        mut sessions: Vec<system::holds::PendingSession>,
+    ) -> Result<PendingWork> {
         #[derive(QueryableByName)]
         struct RunWorkRow {
             #[diesel(sql_type = Text)]
@@ -294,7 +304,16 @@ impl Store {
                 after_quit,
             });
         }
-        Ok(PendingWork { agents, runs })
+        for session in &mut sessions {
+            if let Some(id) = &session.project_id {
+                session.project = self.get_local_project(id)?.map(|project| project.name);
+            }
+        }
+        Ok(PendingWork {
+            agents,
+            runs,
+            sessions,
+        })
     }
 
     pub fn count_active_runs(&self) -> Result<usize> {

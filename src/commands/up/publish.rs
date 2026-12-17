@@ -136,6 +136,7 @@ pub(super) async fn publish_project_link(
     run_operation(
         &state.operations,
         query.background,
+        PendingSession::in_project(SessionKind::Share, &id),
         "preparing",
         move |progress| async move {
             let shared = project_json(&project);
@@ -318,6 +319,7 @@ impl Progress {
 async fn run_operation<F>(
     operations: &Operations,
     background: bool,
+    session: PendingSession,
     phase: &'static str,
     work: impl FnOnce(Progress) -> F,
 ) -> std::result::Result<Response, ApiError>
@@ -344,9 +346,9 @@ where
         (operations.clone(), id.clone())
     }));
     let work = tokio::spawn(work(progress.clone()));
-    let active = Active::new();
+    let held = Hold::session(session);
     let task = tokio::spawn(async move {
-        let _active = active;
+        let _held = held;
         let result = work
             .await
             .map_err(|error| anyhow!("The work stopped unexpectedly: {error}"))
@@ -461,6 +463,7 @@ pub(super) async fn import_shared_project(
     run_operation(
         &state.operations,
         background,
+        PendingSession::new(SessionKind::Import, None),
         phase,
         move |progress| async move {
             if let Some(slug) = &slug {

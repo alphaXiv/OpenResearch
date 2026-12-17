@@ -33,9 +33,12 @@ pub(super) async fn project_terminal(
                 .await
         });
     }
-    let active = Active::new();
+    let held = match admit_session(PendingSession::in_project(SessionKind::Terminal, &id)).await {
+        Ok(held) => held,
+        Err(unavailable) => return unavailable.into_response(),
+    };
     ws.on_upgrade(move |mut socket| async move {
-        let _active = active;
+        let _held = held;
         let mut size = DEFAULT_PTY_SIZE;
         let started = tokio::task::spawn_blocking(move || {
             let root = project_terminal_root(&id, req.session_id.as_deref())?;

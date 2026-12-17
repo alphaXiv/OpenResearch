@@ -7,11 +7,12 @@ use portable_pty::PtySize;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{bad_request, AppState};
+use super::{admit_session, bad_request, AppState};
 use crate::telemetry::harness::{InstallStep, SetupAttempt, MANAGED_INSTALL, MANAGED_LOOKUP};
 use agents::commands::setup::{login_command, update_command};
 use agents::managed;
 use system::data_dir::human_bytes;
+use system::holds::{PendingSession, SessionKind};
 
 mod sign_in;
 pub(super) use sign_in::SignInPage;
@@ -99,7 +100,13 @@ pub(super) async fn connect(
     {
         return bad_request("Only OpenCode installation supports automatic setup").into_response();
     }
+    let session = PendingSession::new(SessionKind::AgentSetup, request.harness.clone());
+    let held = match admit_session(session).await {
+        Ok(held) => held,
+        Err(unavailable) => return unavailable.into_response(),
+    };
     ws.on_upgrade(move |mut socket| async move {
+        let _held = held;
         let attempt = SetupAttempt::new(
             &request.harness,
             request.action.label(),
