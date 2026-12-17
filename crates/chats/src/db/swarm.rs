@@ -174,7 +174,7 @@ pub fn parse_mentions(body: &str, member_names: &[String]) -> Vec<String> {
     found
 }
 
-#[derive(Queryable, QueryableByName, Selectable)]
+#[derive(Queryable, Selectable)]
 #[diesel(table_name = swarm_posts, check_for_backend(Sqlite))]
 struct PostRow {
     id: i64,
@@ -1400,7 +1400,7 @@ impl ChatsDb<'_> {
 
 pub const DIRECTOR_SUBSCRIBER_ID: &str = "__director__";
 
-#[derive(Queryable, QueryableByName, Selectable)]
+#[derive(Queryable, Selectable)]
 #[diesel(table_name = swarm_questions, check_for_backend(Sqlite))]
 struct QuestionRow {
     id: String,

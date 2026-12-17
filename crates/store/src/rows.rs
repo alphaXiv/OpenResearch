@@ -1,6 +1,5 @@
 use diesel::deserialize::{self, FromSql, FromSqlRow};
-use diesel::prelude::QueryableByName;
-use diesel::sql_types::{Bool, Jsonb, Nullable, Text};
+use diesel::sql_types::{Jsonb, Nullable};
 use diesel::sqlite::{Sqlite, SqliteValue};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -32,16 +31,4 @@ impl From<Lossy<Value>> for Value {
     fn from(json: Lossy<Value>) -> Self {
         json.0
     }
-}
-
-#[derive(QueryableByName)]
-pub struct IdRow {
-    #[diesel(sql_type = Text)]
-    pub id: String,
-}
-
-#[derive(QueryableByName)]
-pub struct Exists {
-    #[diesel(sql_type = Bool)]
-    pub found: bool,
 }

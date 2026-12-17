@@ -10,15 +10,7 @@ pub fn scratch_root() -> std::path::PathBuf {
 pub const UNNAMED_SCRATCH: &str = "No project";
 
 #[derive(
-    Debug,
-    Clone,
-    Serialize,
-    Deserialize,
-    Queryable,
-    QueryableByName,
-    Selectable,
-    Insertable,
-    schemars::JsonSchema,
+    Debug, Clone, Serialize, Deserialize, Queryable, Selectable, Insertable, schemars::JsonSchema,
 )]
 #[diesel(table_name = local_projects, check_for_backend(diesel::sqlite::Sqlite))]
 #[serde(rename_all = "camelCase")]
@@ -71,15 +63,7 @@ impl LocalProject {
 }
 
 #[derive(
-    Debug,
-    Clone,
-    Serialize,
-    Deserialize,
-    Queryable,
-    QueryableByName,
-    Selectable,
-    Insertable,
-    schemars::JsonSchema,
+    Debug, Clone, Serialize, Deserialize, Queryable, Selectable, Insertable, schemars::JsonSchema,
 )]
 #[diesel(table_name = local_experiments, check_for_backend(diesel::sqlite::Sqlite))]
 #[serde(rename_all = "camelCase")]

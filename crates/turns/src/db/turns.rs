@@ -29,7 +29,7 @@ pub(crate) const QUIT_ERROR_KIND: &str = "server_quit";
 
 const RESTARTED_ERROR_KIND: &str = "server_restarted";
 
-#[derive(Debug, Clone, Queryable, QueryableByName, Selectable, Insertable)]
+#[derive(Debug, Clone, Queryable, Selectable, Insertable)]
 #[diesel(table_name = schema::chat_messages, check_for_backend(diesel::sqlite::Sqlite))]
 pub struct StoredChatMessage {
     pub id: String,
@@ -65,7 +65,7 @@ pub(crate) enum TurnCheckpointWrite<'a> {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Queryable, QueryableByName, Selectable, Insertable)]
+#[derive(Debug, Clone, PartialEq, Eq, Queryable, Selectable, Insertable)]
 #[diesel(table_name = schema::chat_turns, check_for_backend(diesel::sqlite::Sqlite))]
 pub struct StoredChatTurn {
     pub id: String,

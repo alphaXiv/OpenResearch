@@ -5,7 +5,7 @@ use system::error::Result;
 use system::now_ms;
 use turns::db::StoredChatTurn;
 
-#[derive(Debug, Clone, Queryable, QueryableByName, Selectable)]
+#[derive(Debug, Clone, Queryable, Selectable)]
 #[diesel(table_name = schema::chat_queued_messages, check_for_backend(diesel::sqlite::Sqlite))]
 pub struct StoredQueuedChatMessage {
     pub id: String,

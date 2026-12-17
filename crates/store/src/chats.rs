@@ -4,7 +4,7 @@ use diesel::prelude::*;
 use serde::{Deserialize, Serialize};
 use system::error::{Context, Result};
 
-#[derive(Debug, Clone, Queryable, QueryableByName, Selectable)]
+#[derive(Debug, Clone, Queryable, Selectable)]
 #[diesel(table_name = schema::chat_sessions, check_for_backend(diesel::sqlite::Sqlite))]
 pub struct StoredChatSession {
     pub profile_id: Option<String>,
