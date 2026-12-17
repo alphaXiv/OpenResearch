@@ -190,7 +190,7 @@ pub(super) fn report_result_usage(
             && event_used.is_some()
             && (result_ttl.is_some() || claude_cache_touched(last_usage)))
         .then(system::now_ms);
-        ctx.report_usage(ContextUsage {
+        ctx.sink.context_usage(ContextUsage {
             used_tokens: used,
             context_window,
             cache_ttl_secs,

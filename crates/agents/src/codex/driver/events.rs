@@ -14,7 +14,7 @@ pub(super) fn apply_notification(
     params: &Value,
 ) -> Option<TurnEnd> {
     if method != "error" {
-        ctx.clear_retry_status();
+        ctx.sink.clear_retry();
     }
     match method {
         "account/rateLimits/updated" => {
@@ -28,7 +28,7 @@ pub(super) fn apply_notification(
                 if let Some(used_tokens) =
                     codex_native_usage(last).total().filter(|total| *total > 0)
                 {
-                    ctx.report_usage(ContextUsage {
+                    ctx.sink.context_usage(ContextUsage {
                         used_tokens,
                         context_window: params
                             .pointer("/tokenUsage/modelContextWindow")
@@ -54,10 +54,10 @@ pub(super) fn apply_notification(
             if let Some(item_id) = params.get("itemId").and_then(Value::as_str) {
                 let part_id = plan_part_id(item_id);
                 if !part_exists(ctx, &part_id) {
-                    ctx.upsert_part(plan_delta(part_id.clone()));
+                    ctx.sink.upsert(plan_delta(part_id.clone()));
                 }
                 if let Some(delta) = params.get("delta").and_then(Value::as_str) {
-                    ctx.append_part_text(&part_id, delta);
+                    ctx.sink.append(&part_id, delta);
                 }
             }
         }
@@ -69,7 +69,7 @@ pub(super) fn apply_notification(
                 return None;
             };
             if !part_exists(ctx, item_id) {
-                ctx.upsert_part(tool_part(
+                ctx.sink.upsert(tool_part(
                     item_id.to_string(),
                     "bash",
                     "running",
@@ -77,7 +77,7 @@ pub(super) fn apply_notification(
                     None,
                 ));
             }
-            if let Some(part) = ctx.parts().iter_mut().find(|p| p.id == item_id) {
+            if let Some(part) = ctx.sink.parts().iter_mut().find(|p| p.id == item_id) {
                 if let Some(state) = part.state.as_mut() {
                     let output = state.output.get_or_insert_with(String::new);
                     output.push_str(delta);
@@ -90,10 +90,11 @@ pub(super) fn apply_notification(
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             if will_retry {
-                ctx.show_retry_status("native", "Codex CLI is retrying", 1, None, None);
+                ctx.sink
+                    .show_retry("native", "Codex CLI is retrying", 1, None, None);
             } else {
                 ctx.mark_native_retry_exhausted();
-                ctx.clear_retry_status();
+                ctx.sink.clear_retry();
                 let mut message = error_message(params.get("error"));
                 if let Some(info) = params.get("codexErrorInfo").or_else(|| {
                     params
@@ -102,15 +103,15 @@ pub(super) fn apply_notification(
                 }) {
                     message.push_str(&format!("\n\ncodexErrorInfo: {info}"));
                 }
-                ctx.mark_terminal_failure("codex_terminal", message.clone());
-                ctx.push_error(message);
+                ctx.sink.fail("codex_terminal", message.clone());
+                ctx.sink.push_error(message);
             }
         }
         // Codex 0.144 emits this before the typed review event; ignoring it avoids duplicate rows.
         "guardianWarning" => {}
         "item/autoApprovalReview/started" | "item/autoApprovalReview/completed" => {
             if let Some(message) = guardian_review_failure(params) {
-                ctx.push_error(message);
+                ctx.sink.push_error(message);
             }
         }
         "turn/completed" => {
@@ -124,7 +125,7 @@ pub(super) fn apply_notification(
                     .get("model_context_window")
                     .or_else(|| params.get("model_context_window"))
                     .and_then(Value::as_u64);
-                ctx.report_usage(ContextUsage {
+                ctx.sink.context_usage(ContextUsage {
                     used_tokens: used,
                     context_window,
                     ..Default::default()
@@ -140,7 +141,7 @@ pub(super) fn apply_notification(
                 }) {
                     message.push_str(&format!("\n\ncodexErrorInfo: {info}"));
                 }
-                ctx.mark_terminal_failure("codex_terminal", message.clone());
+                ctx.sink.fail("codex_terminal", message.clone());
                 return Some(TurnEnd::Failed(message));
             }
             if status == "inProgress" {
@@ -163,17 +164,17 @@ fn append_delta(ctx: &mut Turn<'_>, params: &Value, make: impl FnOnce(String) ->
         return;
     };
     if !part_exists(ctx, item_id) {
-        ctx.upsert_part(make(item_id.to_string()));
+        ctx.sink.upsert(make(item_id.to_string()));
     }
-    ctx.append_part_text(item_id, delta);
+    ctx.sink.append(item_id, delta);
 }
 
 fn part_exists(ctx: &mut Turn<'_>, id: &str) -> bool {
-    ctx.parts().iter().any(|p| p.id == id)
+    ctx.sink.parts().iter().any(|p| p.id == id)
 }
 
 fn apply_item(ctx: &mut Turn<'_>, item: &Value, completed: bool) {
-    for part in item_parts(item, completed, ctx.parts()) {
+    for part in item_parts(item, completed, ctx.sink.parts()) {
         if completed
             && part.kind != "prompt"
             && streamed_text_kind(item)
@@ -182,7 +183,7 @@ fn apply_item(ctx: &mut Turn<'_>, item: &Value, completed: bool) {
         {
             continue;
         }
-        upsert_preserving_children(ctx.parts(), part);
+        upsert_preserving_children(ctx.sink.parts(), part);
     }
 }
 
@@ -196,7 +197,7 @@ pub(super) async fn reconcile_turn_items(
     let Some(items) = client.read_turn_items(thread_id, turn_id).await else {
         return;
     };
-    reconcile_items(ctx.parts(), &items);
+    reconcile_items(ctx.sink.parts(), &items);
 }
 
 pub(super) fn reconcile_items(parts: &mut Vec<WirePart>, items: &[Value]) {
@@ -327,7 +328,7 @@ pub(super) fn json_key(id: &Value) -> String {
 }
 
 pub(super) fn has_error_part(ctx: &mut Turn<'_>, message: &str) -> bool {
-    ctx.parts().iter().any(|p| {
+    ctx.sink.parts().iter().any(|p| {
         p.state
             .as_ref()
             .is_some_and(|s| s.status == "error" && s.error.as_deref() == Some(message))

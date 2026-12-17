@@ -208,7 +208,7 @@ pub(super) fn plan_card(parts: &[WirePart], assistant_id: &str) -> Option<WirePa
 }
 
 pub(super) fn resolve_card(ctx: &mut Turn<'_>, part_id: &str) {
-    if let Some(part) = ctx.parts().iter_mut().find(|p| p.id == part_id) {
+    if let Some(part) = ctx.sink.parts().iter_mut().find(|p| p.id == part_id) {
         if let Some(prompt) = part.prompt.as_mut() {
             prompt.resolved = true;
         }

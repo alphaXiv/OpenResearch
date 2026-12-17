@@ -34,7 +34,7 @@ impl Turn<'_> {
     }
 
     pub(super) fn mark_final_text_tail(&mut self) {
-        let parts = self.parts();
+        let parts = self.sink.parts();
         let tail = parts
             .iter()
             .rev()

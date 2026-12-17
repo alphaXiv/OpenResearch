@@ -47,7 +47,7 @@ impl Turn<'_> {
 
     pub(super) fn upsert_child(&mut self, parent_id: &str, part: WirePart) {
         self.sink.clear_retry();
-        if let Some(parent) = find_part_mut(self.parts(), parent_id) {
+        if let Some(parent) = find_part_mut(self.sink.parts(), parent_id) {
             upsert_preserving_children(&mut parent.children, part);
         }
     }
@@ -60,7 +60,7 @@ impl Turn<'_> {
         make: impl FnOnce() -> WirePart,
     ) {
         self.sink.clear_retry();
-        let Some(parent) = find_part_mut(self.parts(), parent_id) else {
+        let Some(parent) = find_part_mut(self.sink.parts(), parent_id) else {
             return;
         };
         if !parent.children.iter().any(|p| p.id == child_id) {
@@ -72,7 +72,7 @@ impl Turn<'_> {
     }
 
     pub(super) fn mark_final_text(&mut self, matches: impl Fn(&WirePart) -> bool) {
-        for part in self.parts() {
+        for part in self.sink.parts() {
             if part.kind == "text" {
                 part.phase = Some(if matches(part) {
                     MessagePhase::FinalAnswer

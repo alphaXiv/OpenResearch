@@ -95,14 +95,14 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                         }
                         None => {
                             let id = format!("{mid}-{index}");
-                            if !ctx.parts().iter().any(|p| p.id == id) {
-                                ctx.upsert_part(if reasoning {
+                            if !ctx.sink.parts().iter().any(|p| p.id == id) {
+                                ctx.sink.upsert(if reasoning {
                                     WirePart::reasoning(id.clone(), "")
                                 } else {
                                     WirePart::text(id.clone(), "")
                                 });
                             }
-                            ctx.append_part_text(&id, text);
+                            ctx.sink.append(&id, text);
                         }
                     }
                 }
@@ -134,7 +134,7 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                     let task = state.pending_tasks.remove(id);
                     if let Some(part) = task
                         .and_then(|task| task.tool_use_id)
-                        .and_then(|tid| find_part_mut(ctx.parts(), &tid))
+                        .and_then(|tid| find_part_mut(ctx.sink.parts(), &tid))
                     {
                         if let Some(part_state) = part.state.as_mut() {
                             if part_state.status == "running" {
@@ -204,7 +204,7 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                 } else {
                     "claude_usage_limit"
                 };
-                ctx.mark_terminal_failure(kind, detail);
+                ctx.sink.fail(kind, detail);
                 return false;
             }
             let mid = event
@@ -244,7 +244,7 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                         }
                         if !text.is_empty() {
                             state.had_activity = true;
-                            ctx.upsert_part(WirePart::text(format!("{mid}-{i}"), text));
+                            ctx.sink.upsert(WirePart::text(format!("{mid}-{i}"), text));
                         }
                     }
                     Some("thinking") => {
@@ -255,7 +255,8 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                         let text = block.get("thinking").and_then(Value::as_str).unwrap_or("");
                         if !text.is_empty() {
                             state.had_activity = true;
-                            ctx.upsert_part(WirePart::reasoning(format!("{mid}-{i}"), text));
+                            ctx.sink
+                                .upsert(WirePart::reasoning(format!("{mid}-{i}"), text));
                         }
                     }
                     Some("tool_use") => {
@@ -274,9 +275,9 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                             .filter(|_| !state.bridge_active)
                         {
                             state.saw_prompt = true;
-                            ctx.upsert_part(WirePart::prompt(id, prompt));
+                            ctx.sink.upsert(WirePart::prompt(id, prompt));
                         } else {
-                            ctx.upsert_part(WirePart {
+                            ctx.sink.upsert(WirePart {
                                 id,
                                 kind: "tool".into(),
                                 text: None,
@@ -310,7 +311,7 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                     (cache_ttl_secs.is_some() || claude_cache_touched(usage)).then(system::now_ms);
                 state.cache_ttl_seen_this_turn |= cache_ttl_secs.is_some();
                 state.cache_warmed_this_turn |= cache_warmed_at.is_some();
-                ctx.report_usage(ContextUsage {
+                ctx.sink.context_usage(ContextUsage {
                     used_tokens: used,
                     context_window: None,
                     cache_ttl_secs,
@@ -322,7 +323,7 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
         Some("command_lifecycle") => {
             if let Some(command) = started_command(event) {
                 if let Some(steer) = ctx.pending_steer(|steer| steer_uuid(steer) == command) {
-                    ctx.record_steer(&steer);
+                    ctx.sink.record_steer(&steer);
                 }
             }
         }
@@ -359,7 +360,7 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                 if launch_ack {
                     continue;
                 }
-                if let Some(part) = find_part_mut(ctx.parts(), &part_id) {
+                if let Some(part) = find_part_mut(ctx.sink.parts(), &part_id) {
                     if let Some(state) = part.state.as_mut() {
                         state.status = if is_error { "error" } else { "completed" }.into();
                         if is_error {
@@ -416,7 +417,7 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                         .to_string();
                     if is_transient_api_error(event, &detail) {
                         let detail = detail.trim();
-                        ctx.parts().retain(|part| {
+                        ctx.sink.parts().retain(|part| {
                             part.kind != "text"
                                 || part
                                     .text
@@ -424,7 +425,7 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                                     .is_none_or(|text| text.trim() != detail)
                         });
                         let mut part = WirePart::tool(
-                            format!("api-error-{}", ctx.parts().len()),
+                            format!("api-error-{}", ctx.sink.parts().len()),
                             "api_error",
                             "error",
                             Some(detail.to_string()),
@@ -432,9 +433,9 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                         if let Some(state) = part.state.as_mut() {
                             state.title = Some("Temporary API error".into());
                         }
-                        ctx.parts().push(part);
+                        ctx.sink.parts().push(part);
                     } else {
-                        ctx.push_error(format!("claude: {detail}"));
+                        ctx.sink.push_error(format!("claude: {detail}"));
                     }
                 }
             }

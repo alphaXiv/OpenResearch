@@ -195,7 +195,7 @@ pub(super) fn route_sub_event(
         if let Some(sub) = sub_threads.get_mut(tid) {
             sub.live = false;
         }
-        if let Some(part) = find_part_mut(ctx.parts(), &spawn_part_id) {
+        if let Some(part) = find_part_mut(ctx.sink.parts(), &spawn_part_id) {
             let interrupted = params
                 .get("turn")
                 .and_then(|t| t.get("status"))
@@ -210,7 +210,7 @@ pub(super) fn route_sub_event(
         return;
     }
     let live = sub_threads.get(tid).is_some_and(|s| s.live);
-    let Some(spawn_part) = find_part_mut(ctx.parts(), &spawn_part_id) else {
+    let Some(spawn_part) = find_part_mut(ctx.sink.parts(), &spawn_part_id) else {
         return;
     };
     if live {

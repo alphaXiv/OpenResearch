@@ -103,6 +103,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
             })?;
             progress.accepted |= progress.prompt_uuid.is_none();
             progress.turn.last_text = ctx
+                .sink
                 .parts()
                 .iter()
                 .rev()
@@ -139,7 +140,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
             ctx.sink.pause_retry_budget(settling.elapsed());
             let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
             let acquire = host().acquire_turn(spec.clone(), tx);
-            let result = match ctx.orx_retry_remaining() {
+            let result = match ctx.sink.retry_remaining() {
                 Some(remaining) => tokio::time::timeout(remaining, acquire)
                     .await
                     .map_err(|_| anyhow!("Claude Code setup exceeded the ORX retry budget"))?,
@@ -147,7 +148,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
             };
             match result {
                 Ok(route) => {
-                    ctx.clear_retry_status();
+                    ctx.sink.clear_retry();
                     break (route, rx, None);
                 }
                 Err(error) => {
@@ -155,7 +156,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                     let signed_out = error.downcast_ref::<crate::shared::SignedOut>().is_some();
                     let refused = error.downcast_ref::<RootBypassUnconfirmed>().is_some();
                     let retry = (!signed_out && !refused)
-                        .then(|| ctx.schedule_orx_retry(None))
+                        .then(|| ctx.sink.schedule_retry(None))
                         .flatten();
                     let Some((retry_number, delay)) = retry else {
                         let kind = if signed_out {
@@ -163,14 +164,14 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                         } else {
                             "claude_setup"
                         };
-                        ctx.mark_setup_failure(kind, &error);
+                        ctx.sink.fail_setup(kind, &error);
                         return Err(error);
                     };
                     eprintln!(
                         "orx up: Claude Code setup for turn {} failed, retrying: {error:#}",
                         ctx.turn_id
                     );
-                    ctx.show_retry_status(
+                    ctx.sink.show_retry(
                         "orx",
                         "Restarting Claude Code",
                         retry_number as i64 + 1,
@@ -202,7 +203,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
         ctx.sink.begin_usage_attempt(&prefix)?;
     }
     if let Some(prompt_uuid) = progress.prompt_uuid.as_deref().filter(|_| !resumed) {
-        ctx.persist_delivery(DeliveryState::Unknown)?;
+        ctx.sink.persist_delivery(DeliveryState::Unknown)?;
         if let Err(e) = client.send_user_message(&ctx.text, prompt_uuid).await {
             host().kill_session(&ctx.session_id).await;
             let log = system::data_dir::data_dir().join("agent-claude.log");
@@ -268,7 +269,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
         let waited = match queued.take() {
             Some(event) => Waited::Event(Ok(Some(event))),
             None => {
-                let flush_due = ctx.flush_due();
+                let flush_due = ctx.sink.flush_due();
                 let steering = &mut ctx.steering;
                 tokio::select! {
                     event = tokio::time::timeout_at(deadline, rx.recv()) => Waited::Event(event),
@@ -350,7 +351,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                         .is_some_and(|uuid| started_command(&value) == Some(uuid));
                 if accepted_now {
                     progress.accepted = true;
-                    ctx.mark_delivery(DeliveryState::Accepted);
+                    ctx.sink.mark_delivery(DeliveryState::Accepted);
                 }
                 if accepted_now && progress.folds_before_start {
                     progress.turn.turn_errored = false;
@@ -406,7 +407,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
     }
 
     if state.auth_failed && !progress.accepted {
-        ctx.mark_delivery(DeliveryState::Rejected);
+        ctx.sink.mark_delivery(DeliveryState::Rejected);
     }
     commit_attempt_session(ctx, &state);
     if !state.turn_errored {
@@ -467,7 +468,7 @@ pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult
     run_turn(&mut ctx)
         .await
         .map(|()| TurnOutcome::Completed)
-        .map_err(|error| TurnFailure::adapter(error, ctx.delivery_state()))
+        .map_err(|error| TurnFailure::adapter(error, ctx.sink.delivery()))
 }
 
 async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
@@ -529,7 +530,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
             signed_out = true;
             ctx.events
                 .auth_changed(Some(profile), HarnessAuthState::NeedsLogin);
-            ctx.push_error(
+            ctx.sink.push_error(
                 "Claude Code is signed out of this account. Sign in to it again, then retry this message."
                     .to_string(),
             );
@@ -553,18 +554,19 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         if auth == HarnessAuthState::Ready
             && !attempt.had_activity
             && retry_count == 0
-            && ctx.delivery_state() == DeliveryState::Rejected
+            && ctx.sink.delivery() == DeliveryState::Rejected
         {
             retry_count += 1;
-            let Some((retry_number, delay)) = ctx.schedule_orx_retry(None) else {
+            let Some((retry_number, delay)) = ctx.sink.schedule_retry(None) else {
                 state = attempt;
-                ctx.mark_terminal_failure(
+                ctx.sink.fail(
                     "claude_auth",
-                    "Claude Code authentication recovery exhausted the ORX retry budget",
+                    "Claude Code authentication recovery exhausted the ORX retry budget"
+                        .to_string(),
                 );
                 break;
             };
-            ctx.show_retry_status(
+            ctx.sink.show_retry(
                 "orx",
                 "Claude Code authentication recovered",
                 retry_number as i64 + 1,
@@ -593,7 +595,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
             }
             _ => "Claude Code authentication failed. Re-check the agent, then retry this message.",
         };
-        ctx.push_error(detail.to_string());
+        ctx.sink.push_error(detail.to_string());
         state = attempt;
         break;
     }
@@ -605,7 +607,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         state.turn_errored,
         &state.last_text,
     ) {
-        ctx.upsert_part(WirePart::prompt(
+        ctx.sink.upsert(WirePart::prompt(
             format!("plan-synth-{}", ctx.sink.message_id()),
             WirePrompt {
                 kind: "plan".into(),
@@ -617,6 +619,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     }
     if state.turn_errored && !state.usage_limited {
         let message = ctx
+            .sink
             .parts()
             .iter()
             .rev()
@@ -627,7 +630,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         } else {
             "claude_terminal"
         };
-        ctx.mark_terminal_failure(kind, message);
+        ctx.sink.fail(kind, message);
     }
     let _ = ctx.sink.save();
     Ok(())

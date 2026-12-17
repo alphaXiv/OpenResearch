@@ -243,12 +243,13 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     }
     if ctx.plan_mode {
         let id = ctx.sink.message_id().to_string();
-        if let Some(card) = plan_card(ctx.parts(), &id, state.turn_errored) {
-            ctx.upsert_part(card);
+        if let Some(card) = plan_card(ctx.sink.parts(), &id, state.turn_errored) {
+            ctx.sink.upsert(card);
         }
     }
     if state.turn_errored {
         let message = ctx
+            .sink
             .parts()
             .iter()
             .rev()
