@@ -132,13 +132,13 @@ function assignedColumns(sql) {
     if (at === sql.length || (depth === 0 && char === ',')) {
       pieces.push(sql.slice(start, at))
       start = at + 1
-    } else if (depth === 0 && /^\s(?:WHERE|FROM|RETURNING)\b/.test(sql.slice(at, at + 11))) {
+    } else if (depth === 0 && /^\s(?:WHERE|FROM|RETURNING)\b/i.test(sql.slice(at, at + 11))) {
       pieces.push(sql.slice(start, at))
       break
     }
   }
   for (const piece of pieces) {
-    const column = piece.match(/^\s*([a-z_]+)\s*=/)
+    const column = piece.match(/^\s*([a-z_]+)\s*=/i)
     if (!column) return []
     columns.push(column[1])
   }
@@ -269,7 +269,9 @@ for (const [crate, root] of roots) {
       errors.push(`${where(at)}: ${crate} writes ${table}, which ${writers(table)[0]} owns; call ${writers(table)[0]}'s public functions instead`)
     }
     const writeUnknown = (table, at) => {
-      if (!declared.has(table) || !checked || !columnOwned(table) || writesEveryColumn(table, crate) || excused(table, at)) return
+      if (!declared.has(table) || !checked) return
+      if (!columnOwned(table)) return writeRow(table, at)
+      if (writesEveryColumn(table, crate) || excused(table, at)) return
       errors.push(`${where(at)}: cannot tell which columns of ${table} this writes; name each column so the checker can see who owns it`)
     }
     const writeColumn = (table, column, at) => {
@@ -281,10 +283,13 @@ for (const [crate, root] of roots) {
     const source = readFileSync(path, 'utf8')
     for (const token of source.matchAll(TOKENS)) {
       if (!token[0].includes('"') || token[0].startsWith('/')) continue
-      for (const write of token[0].matchAll(/\b(?:INSERT(?:\s+OR\s+[A-Z]+)?\s+INTO|REPLACE\s+INTO|DELETE\s+FROM)\s+([a-z_]+)/g)) {
+      for (const write of token[0].matchAll(/\b(?:INSERT(?:\s+OR\s+[A-Z]+)?\s+INTO|REPLACE\s+INTO|DELETE\s+FROM)\s+([a-z_]+)/gi)) {
         writeRow(write[1], token.index + write.index)
       }
-      for (const write of token[0].matchAll(/\bUPDATE\s+([a-z_]+)(?:\s+AS\s+[a-z_]+)?\s+SET\b/g)) {
+      for (const write of token[0].matchAll(/\b(?:(?:INSERT(?:\s+OR\s+[A-Z]+)?|REPLACE)\s+INTO|DELETE\s+FROM)\s+\{|\bUPDATE(?:\s+OR\s+[A-Z]+)?\s+\{[^}]*\}\s+SET\b/gi)) {
+        if (inDb) errors.push(`${where(token.index + write.index)}: cannot tell which table this SQL writes; name the table in the query instead of formatting it in`)
+      }
+      for (const write of token[0].matchAll(/\bUPDATE(?:\s+OR\s+[A-Z]+)?\s+([a-z_]+)(?:\s+AS\s+[a-z_]+)?\s+SET\b/gi)) {
         const at = token.index + write.index
         if (!declared.has(write[1])) continue
         const columns = assignedColumns(token[0].slice(write.index + write[0].length))
@@ -296,13 +301,17 @@ for (const [crate, root] of roots) {
     for (const alias of text.matchAll(/\b([a-z_]+)\s+as\s+([a-z_]\w*)/g)) {
       if (declared.has(alias[1])) aliases.set(alias[2], alias[1])
     }
-    for (const write of text.matchAll(/\bdiesel::(?:insert_into|insert_or_ignore_into|replace_into|delete)\(/g)) {
-      const open = write.index + write[0].length - 1
-      const target = [...text.slice(open, closing(text, open)).matchAll(/\b([a-z_]\w*)(?=::[a-z_])/g)]
-        .map(path => aliases.get(path[1]))
-        .find(Boolean)
-      if (target) writeRow(target, write.index)
-      else errors.push(`${where(write.index)}: cannot tell which table this writes`)
+    const tableOf = open => {
+      let target = text.slice(open, closing(text, open))
+      const bound = target.match(/^\(\s*([a-z_]\w*)\b/)
+      const binding = bound && [...text.slice(0, open).matchAll(new RegExp(`\\blet\\s+${bound[1]}\\s*=([^;]*);`, 'g'))].pop()
+      if (binding) target += binding[1]
+      return [...target.matchAll(/\b([a-z_]\w*)(?=::[a-z_])/g)].map(path => aliases.get(path[1])).find(Boolean)
+    }
+    for (const write of text.matchAll(/\bdiesel::(insert_into|insert_or_ignore_into|replace_into|delete|update)\(/g)) {
+      const target = tableOf(write.index + write[0].length - 1)
+      if (!target) errors.push(`${where(write.index)}: cannot tell which table this writes`)
+      else if (write[1] !== 'update' || !columnOwned(target)) writeRow(target, write.index)
     }
     for (const write of text.matchAll(/\.set\(|\bupdate_chat_session\(/g)) {
       const open = write.index + write[0].length - 1
@@ -318,19 +327,11 @@ for (const [crate, root] of roots) {
         writeUnknown('chat_sessions', write.index)
         continue
       }
-      const statement = text.slice(Math.max(text.lastIndexOf(';', write.index), text.lastIndexOf('{', write.index)) + 1, write.index)
-      const query = [...statement.matchAll(/\bdiesel::(?:update|insert_into|insert_or_ignore_into|replace_into)\(/g)].pop()
+      const start = Math.max(text.lastIndexOf(';', write.index), text.lastIndexOf('{', write.index)) + 1
+      const query = [...text.slice(start, write.index).matchAll(/\bdiesel::(?:update|insert_into|insert_or_ignore_into|replace_into)\(/g)].pop()
       if (!query) continue
-      const open2 = query.index + query[0].length - 1
-      let target = statement.slice(open2, closing(statement, open2))
-      const bound = target.match(/^\(\s*([a-z_]\w*)\b/)
-      const binding = bound && [...text.slice(0, write.index).matchAll(new RegExp(`\\blet\\s+${bound[1]}\\s*=([^;]*);`, 'g'))].pop()
-      if (binding) target += binding[1]
-      const table = [...target.matchAll(/\b([a-z_]\w*)(?=::[a-z_])/g)]
-        .map(path => aliases.get(path[1]))
-        .find(Boolean)
-      if (table) writeUnknown(table, write.index)
-      else errors.push(`${where(write.index)}: cannot tell which table this writes`)
+      const table = tableOf(start + query.index + query[0].length - 1)
+      if (table && columnOwned(table)) writeUnknown(table, write.index)
     }
     const used = []
     for (const match of text.matchAll(/\bschema::(\{[^}]*\}|\*|[a-z_]+)/g)) {
