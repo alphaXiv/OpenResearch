@@ -107,7 +107,7 @@ pub(crate) fn migrate_legacy_project_worktrees(
     Ok(())
 }
 
-pub(crate) fn existing_session_worktree_path(
+pub fn existing_session_worktree_path(
     store: &store::Store,
     project: &store::LocalProject,
     session_id: &str,

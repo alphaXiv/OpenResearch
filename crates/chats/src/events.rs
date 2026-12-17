@@ -286,13 +286,7 @@ impl SessionHost for ChatEvents {
 
     fn workdir(&self) -> Result<PathBuf> {
         let project = self.project()?;
-        projects::checkout(
-            &Store::open()?,
-            &project,
-            Some(&self.session_id),
-            projects::Create::Yes,
-        )
-        .map(|checkout| checkout.root)
+        projects::git::existing_session_worktree_path(&Store::open()?, &project, &self.session_id)
     }
 
     fn saved_parts(&self) -> Result<Vec<WirePart>> {
