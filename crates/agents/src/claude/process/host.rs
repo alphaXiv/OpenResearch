@@ -1202,30 +1202,14 @@ impl ClaudeHost {
     }
 
     fn start_reaper(self: &Arc<Self>) {
-        let host = Arc::downgrade(self);
-        let notify = self.reaper_notify.clone();
-        tokio::spawn(async move {
-            let mut interval = tokio::time::interval(REAPER_INTERVAL);
-            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                tokio::select! {
-                    _ = interval.tick() => {}
-                    _ = notify.notified() => {}
-                }
-                let Some(host) = host.upgrade() else {
-                    break;
-                };
-                host.reap_expired().await;
-            }
-        });
+        crate::lifecycle::spawn_reaper(
+            self,
+            Some(self.reaper_notify.clone()),
+            Self::reap_expired_at,
+        );
     }
 
-    async fn reap_expired(&self) {
-        self.reap_expired_at(Instant::now(), IdlePolicy::current())
-            .await;
-    }
-
-    async fn reap_expired_at(&self, now: Instant, policy: IdlePolicy) {
+    async fn reap_expired_at(self: Arc<Self>, now: Instant, policy: IdlePolicy) {
         let clients = self
             .inner
             .lock()
@@ -1233,7 +1217,6 @@ impl ClaudeHost {
             .iter()
             .map(|(session_id, client)| (session_id.clone(), client.clone()))
             .collect::<Vec<_>>();
-        let mut doomed = Vec::new();
         let mut idle = Vec::new();
         for (session_id, client) in clients {
             if client.terminated.load(Ordering::Acquire) {
@@ -1251,24 +1234,24 @@ impl ClaudeHost {
                 turn.stop_reason(client.started_at, now, policy.idle_timeout)
             };
             drop(turn);
-            match reason {
-                Some(reason) => doomed.push((session_id, client, idle_since, reason)),
-                None => idle.push((session_id, client, idle_since)),
-            }
+            idle.push((session_id, client, idle_since, reason));
         }
         let idle_for = idle
             .iter()
-            .map(|(_, _, idle_since)| now.duration_since(*idle_since))
+            .map(|(_, _, idle_since, _)| now.duration_since(*idle_since))
             .collect::<Vec<_>>();
-        for index in policy.over_limit(&idle_for) {
-            let (session_id, client, idle_since) = idle[index].clone();
-            doomed.push((
-                session_id,
-                client,
-                idle_since,
-                LifecycleStopReason::IdleLimit,
-            ));
-        }
+        let doomed = crate::lifecycle::pick_idle_by(
+            policy,
+            &idle_for,
+            |index| idle[index].3,
+            LifecycleStopReason::IdleLimit,
+        )
+        .into_iter()
+        .map(|(index, reason)| {
+            let (session_id, client, idle_since, _) = idle[index].clone();
+            (session_id, client, idle_since, reason)
+        })
+        .collect::<Vec<_>>();
         for (session_id, client, idle_since, reason) in doomed {
             let session_lock = {
                 let mut locks = self.spawn_locks.lock().await;

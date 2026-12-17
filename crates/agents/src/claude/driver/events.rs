@@ -1,7 +1,7 @@
 use crate::contract::{Report, SteerFate, Write};
 use serde_json::Value;
 
-use super::cards::{plan_prompt, question_prompt};
+use super::cards::plan_prompt;
 use super::state::{PendingTask, TurnState};
 use super::subagents::{apply_subagent_blocks, normalize_input, subagent_parent};
 use super::usage::{
@@ -10,6 +10,7 @@ use super::usage::{
 };
 use crate::claude::process::host::{started_command, steer_uuid};
 use crate::shared::Turn;
+use crate::transcript::question_prompt;
 use crate::transcript::{find_part_mut, ContextUsage, WirePart, WireToolState};
 
 fn result_text(content: &Value) -> String {

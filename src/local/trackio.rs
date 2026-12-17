@@ -847,8 +847,10 @@ async fn start_local() -> Result<(LocalChild, String), String> {
     use system::shell_env::find;
     let install = "Install uv, or run `pip install trackio`, to see local runs in Trackio.";
     let dir = local_dir().ok_or("No home directory for Trackio's local store")?;
-    let port = agents::free_port()
-        .map_err(|error| error.to_string())?
+    let port = std::net::TcpListener::bind(("127.0.0.1", 0))
+        .and_then(|listener| listener.local_addr())
+        .map_err(|error| format!("Could not pick a free port: {error}"))?
+        .port()
         .to_string();
     let mut cmd = if let Some(uvx) = find("uvx") {
         let mut cmd = system::process::tokio_command(uvx);

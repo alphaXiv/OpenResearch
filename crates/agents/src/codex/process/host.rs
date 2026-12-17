@@ -1326,7 +1326,7 @@ impl CodexHost {
     }
 
     pub fn start_reaper(self: &Arc<Self>) {
-        crate::lifecycle::spawn_reaper(self, Self::reap_idle_at);
+        crate::lifecycle::spawn_reaper(self, None, Self::reap_idle_at);
     }
 
     async fn reap_idle_at(self: Arc<Self>, now: Instant, policy: IdlePolicy) {

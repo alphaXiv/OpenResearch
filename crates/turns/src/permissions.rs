@@ -334,7 +334,8 @@ impl Turns {
                 ..Default::default()
             }
         } else if let Some(question) =
-            agents::question_prompt(tool_name, Some(&tool_input)).filter(|q| !q.options.is_empty())
+            agents::transcript::question_prompt(tool_name, Some(&tool_input))
+                .filter(|q| !q.options.is_empty())
         {
             WirePrompt {
                 native_id: Some(prompt_id.clone()),

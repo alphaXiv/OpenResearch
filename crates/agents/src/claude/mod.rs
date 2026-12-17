@@ -18,7 +18,6 @@ use crate::contract::{CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnR
 use crate::options::PermissionMode;
 use crate::transcript::{PromptAnswer, WirePrompt};
 pub use account::{observe_detection, overlay_auth};
-pub use driver::cards::question_prompt;
 pub(crate) use process::home::isolated_session_files;
 pub use process::host::host;
 use spec::check_full_access;

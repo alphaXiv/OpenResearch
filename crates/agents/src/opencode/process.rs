@@ -18,5 +18,5 @@ pub use runtime::{
     prepare_database, resolve_binary, resolve_binary_at, user_binary, AgentEndpoint,
     ResolvedBinary, IN_USE,
 };
-pub use server::{free_port, host, AgentStatus};
+pub use server::{host, AgentStatus};
 pub(super) use server::{steer_inbox_id, Launch, ResolvedRuntime};

@@ -33,12 +33,6 @@ pub fn steer_inbox_id(steer_id: &str) -> String {
     format!("msg_{}", steer_id.trim_start_matches("q_").replace('-', ""))
 }
 
-pub fn free_port() -> Result<u16> {
-    let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
-        .map_err(|e| anyhow!("Could not pick a free port: {e}"))?;
-    Ok(listener.local_addr()?.port())
-}
-
 fn opencode_config_json(
     model: Option<&str>,
     instructions: &str,
@@ -725,7 +719,7 @@ impl AgentHost {
     }
 
     pub fn start_reaper(self: &std::sync::Arc<Self>) {
-        crate::lifecycle::spawn_reaper(self, Self::reap_idle_at);
+        crate::lifecycle::spawn_reaper(self, None, Self::reap_idle_at);
     }
 
     async fn reap_idle_at(

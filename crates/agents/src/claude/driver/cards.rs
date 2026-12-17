@@ -4,7 +4,7 @@ use crate::claude::spec::check_full_access;
 use crate::contract::{PermissionDecision, SessionRef};
 use crate::contract::{ResumeAction, SessionNote};
 use crate::shared::{plan_rejected_without_note, synthesize_resume};
-use crate::transcript::{PromptAnswer, WirePrompt, WireQuestionOption};
+use crate::transcript::{PromptAnswer, WirePrompt};
 use system::error::{anyhow, Result};
 
 pub(super) fn plan_prompt(name: &str, input: Option<&Value>) -> Option<WirePrompt> {
@@ -42,47 +42,6 @@ fn question_answer_input(prompt: &WirePrompt, answer: &PromptAnswer) -> Result<V
         .ok_or_else(|| anyhow!("question text is missing"))?;
     input["answers"] = serde_json::json!({ question: text });
     Ok(input)
-}
-
-pub fn question_prompt(name: &str, input: Option<&Value>) -> Option<WirePrompt> {
-    if name != "AskUserQuestion" {
-        return None;
-    }
-    let q = input
-        .and_then(|i| i.get("questions"))
-        .and_then(Value::as_array)
-        .and_then(|qs| qs.first())?;
-    let options = q
-        .get("options")
-        .and_then(Value::as_array)
-        .map(|opts| {
-            opts.iter()
-                .filter_map(|o| {
-                    Some(WireQuestionOption {
-                        label: o.get("label").and_then(Value::as_str)?.to_string(),
-                        description: o
-                            .get("description")
-                            .and_then(Value::as_str)
-                            .map(str::to_string),
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    Some(WirePrompt {
-        kind: "question".into(),
-        question: q
-            .get("question")
-            .and_then(Value::as_str)
-            .map(str::to_string),
-        header: q.get("header").and_then(Value::as_str).map(str::to_string),
-        options,
-        multi_select: q
-            .get("multiSelect")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-        ..Default::default()
-    })
 }
 
 pub(in crate::claude) async fn answer(

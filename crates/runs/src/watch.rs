@@ -373,7 +373,7 @@ pub async fn refresh_catalogs(profiles: BTreeSet<Option<String>>) {
                 None => 0,
             }
         };
-        let read = match agents::codex_luna(profile.as_deref()).await {
+        let read = match agents::watcher_model(profile.as_deref()).await {
             Ok(model) => CatalogRead {
                 at: std::time::Instant::now(),
                 luna: Ok(model),
