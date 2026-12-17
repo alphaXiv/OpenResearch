@@ -1,20 +1,6 @@
 use super::*;
 pub(super) use compute::commands::mask_token;
 use compute::commands::{ProjectCompute, ProjectRef};
-use remote::db::HostsDb;
-
-pub(super) async fn record_ssh_host_test(test: &SshHostTest) {
-    let record = test.clone();
-    if let Err(e) =
-        tokio::task::spawn_blocking(move || HostsDb(&Store::open()?).save_host_test(&record))
-            .await
-            .map_err(|e| anyhow!("ssh task failed: {e}"))
-            .and_then(|r| r)
-    {
-        eprintln!("orx up: could not record ssh test for {}: {e}", test.host);
-    }
-}
-
 fn requested_project(
     caller: &caller::Caller,
     id: Option<&str>,

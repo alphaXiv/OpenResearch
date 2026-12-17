@@ -60,6 +60,34 @@ const CHUNK: usize = 256 * 1024;
 
 const KEY_SYNC_GRACE_MS: i64 = 2 * 60 * 1000;
 
+pub fn host_roots(store: &Store) -> Result<Vec<(String, String, HostState)>> {
+    HostsDb(store).host_roots()
+}
+
+pub fn host_class(store: &Store, alias: &str) -> Result<Option<HostClass>> {
+    Ok(HostsDb(store).host_auth(alias)?.class)
+}
+
+pub fn forget_host(store: &Store, alias: &str) -> Result<()> {
+    HostsDb(store).forget_host_state(alias)
+}
+
+pub fn due_source_sweeps(store: &Store) -> Result<Vec<(String, Option<String>)>> {
+    HostsDb(store).due_source_sweeps()
+}
+
+pub fn settle_source_sweep(
+    store: &Store,
+    host: &str,
+    root: Option<&str>,
+    swept: bool,
+) -> Result<()> {
+    match swept {
+        true => HostsDb(store).finish_source_sweep(host, root),
+        false => HostsDb(store).schedule_source_sweep(host, root),
+    }
+}
+
 pub fn managed(alias: &str) -> bool {
     alias.starts_with("orx-box-")
 }

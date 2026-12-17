@@ -1,36 +1,41 @@
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::AtomicBool;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
 
 use compute::jobs::ssh::cleanup::{self, Outcome, RemoteRun, SourceCache};
 use compute::jobs::BackendDescriptor;
-use remote::db::HostsDb;
 use store::Store;
-use system::error::Result;
+use system::error::{anyhow, Result};
+
+use crate::db::RunsDb;
+use crate::Runs;
 
 const BATCH: usize = 50;
+const REMOTE_CLEANUP_INTERVAL: Duration = Duration::from_secs(60);
 
-pub type Failures = Vec<(String, String)>;
+type Failures = Vec<(String, String)>;
 
-pub struct HostBatch {
+struct HostBatch {
     host: String,
     runs: Vec<RemoteRun>,
     roots: BTreeSet<SourceCache>,
 }
 
-pub struct HostResult {
+struct HostResult {
     host: String,
     roots: BTreeSet<SourceCache>,
     runs: Vec<(String, bool, Outcome)>,
 }
 
-pub fn plan(store: &Store) -> Result<(Vec<HostBatch>, Failures)> {
+fn plan(store: &Store) -> Result<(Vec<HostBatch>, Failures)> {
     let ssh = system::settings::read()?.ssh()?;
     let slurm_keeps = compute::jobs::slurm::load_settings()?
         .unwrap_or_default()
         .keep_remote_runs;
     let mut hosts: BTreeMap<String, (Vec<RemoteRun>, BTreeSet<SourceCache>)> = BTreeMap::new();
     let mut rejected = Vec::new();
-    for entry in ::runs::Runs::due_remote_cleanups(store, BATCH)? {
+    for entry in RunsDb(store).due_remote_cleanups(BATCH)? {
         let parsed = RemoteRun::from_backend(&entry.run_id, &entry.backend_json, entry.deleted);
         let keeps = |run: &RemoteRun| match run.slurm {
             true => slurm_keeps,
@@ -45,14 +50,14 @@ pub fn plan(store: &Store) -> Result<(Vec<HostBatch>, Failures)> {
                 roots.insert(run.cache());
                 runs.push(run);
             }
-            Ok(_) => ::runs::Runs::finish_remote_cleanup(store, &entry.run_id, entry.deleted)?,
+            Ok(_) => RunsDb(store).finish_remote_cleanup(&entry.run_id, entry.deleted)?,
             Err(error) => {
-                ::runs::Runs::finish_remote_cleanup(store, &entry.run_id, entry.deleted)?;
+                RunsDb(store).finish_remote_cleanup(&entry.run_id, entry.deleted)?;
                 rejected.push((entry.run_id, error.to_string()));
             }
         }
     }
-    for (host, root) in HostsDb(store).due_source_sweeps()? {
+    for (host, root) in remote::transport::due_source_sweeps(store)? {
         hosts.entry(host).or_default().1.insert((root, false));
     }
     let batches = hosts
@@ -64,12 +69,13 @@ pub fn plan(store: &Store) -> Result<(Vec<HostBatch>, Failures)> {
 
 fn active_source_digests(store: &Store, host: &str) -> Result<BTreeSet<String>> {
     let mut digests = BTreeSet::new();
-    for run in ::runs::Runs::list_engine_runs(store)? {
+    for run in RunsDb(store).list_engine_runs()? {
         let Ok(descriptor) = BackendDescriptor::from_value(&run.backend_json) else {
             continue;
         };
         let target = match compute::handle::is_engine_row(&run) {
-            true => ::runs::Runs::engine_run_state(store, &run.id)?
+            true => RunsDb(store)
+                .engine_run_state(&run.id)?
                 .and_then(|state| state.launch)
                 .filter(|launch| matches!(launch.kind.as_str(), "ssh_job" | "slurm_job"))
                 .and_then(|launch| launch.target),
@@ -87,8 +93,8 @@ fn active_source_digests(store: &Store, host: &str) -> Result<BTreeSet<String>> 
     Ok(digests)
 }
 
-pub async fn clean(
-    engine: &::runs::Runs,
+async fn clean(
+    engine: &Runs,
     batches: Vec<HostBatch>,
     moving: &AtomicBool,
     gate: &tokio::sync::Mutex<()>,
@@ -98,10 +104,10 @@ pub async fn clean(
         let had_runs = !batch.runs.is_empty();
         let candidates = std::mem::take(&mut batch.runs);
         let host = batch.host.clone();
-        let eligible = crate::commands::up::with_gated_store(moving, gate, move |store| {
+        let eligible = with_gated_store(moving, gate, move |store| {
             let mut runs = Vec::new();
             for run in candidates {
-                if ::runs::Runs::remote_cleanup_eligible(store, &run.run_id, run.deleted())? {
+                if RunsDb(store).remote_cleanup_eligible(&run.run_id, run.deleted())? {
                     runs.push(run);
                 }
             }
@@ -147,31 +153,98 @@ pub async fn clean(
     results
 }
 
-pub fn record(store: &Store, results: Vec<HostResult>) -> Result<Failures> {
+fn record(store: &Store, results: Vec<HostResult>) -> Result<Failures> {
     let mut failures = Vec::new();
     for result in results {
         for (root, _) in result.roots.iter().filter(|(_, engine)| !engine) {
-            if result.runs.is_empty() {
-                HostsDb(store).finish_source_sweep(&result.host, root.as_deref())?;
-            } else {
-                HostsDb(store).schedule_source_sweep(&result.host, root.as_deref())?;
-            }
+            remote::transport::settle_source_sweep(
+                store,
+                &result.host,
+                root.as_deref(),
+                result.runs.is_empty(),
+            )?;
         }
         for (run_id, deleted, outcome) in result.runs {
             match outcome {
-                Outcome::Removed => ::runs::Runs::finish_remote_cleanup(store, &run_id, deleted)?,
-                Outcome::Busy => ::runs::Runs::defer_remote_cleanup(
-                    store,
+                Outcome::Removed => RunsDb(store).finish_remote_cleanup(&run_id, deleted)?,
+                Outcome::Busy => RunsDb(store).defer_remote_cleanup(
                     &run_id,
                     deleted,
                     "its process group is still running",
                 )?,
                 Outcome::Failed(error) => {
-                    ::runs::Runs::defer_remote_cleanup(store, &run_id, deleted, &error)?;
+                    RunsDb(store).defer_remote_cleanup(&run_id, deleted, &error)?;
                     failures.push((run_id, error));
                 }
             }
         }
     }
     Ok(failures)
+}
+
+async fn with_gated_store<T: Send + 'static>(
+    moving: &AtomicBool,
+    gate: &tokio::sync::Mutex<()>,
+    f: impl FnOnce(&Store) -> Result<T> + Send + 'static,
+) -> Option<Result<T>> {
+    if moving.load(Ordering::SeqCst) {
+        return None;
+    }
+    let _gate = gate.lock().await;
+    if moving.load(Ordering::SeqCst) {
+        return None;
+    }
+    Some(
+        tokio::task::spawn_blocking(move || f(&Store::open()?))
+            .await
+            .unwrap_or_else(|error| Err(anyhow!("store task failed: {error}"))),
+    )
+}
+
+impl Runs {
+    pub async fn sweep_remote_cleanups(
+        self: Arc<Self>,
+        moving: Arc<AtomicBool>,
+        gate: Arc<tokio::sync::Mutex<()>>,
+    ) {
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        let mut reported = HashSet::new();
+        let mut plan_error = None;
+        let mut report = |failures: Vec<(String, String)>| {
+            for (run_id, error) in failures {
+                if reported.insert(run_id.clone()) {
+                    eprintln!("orx up: remote cleanup for run {run_id}: {error}");
+                }
+            }
+        };
+        loop {
+            match with_gated_store(&moving, &gate, plan).await {
+                Some(Ok((batches, rejected))) => {
+                    plan_error = None;
+                    report(rejected);
+                    if !batches.is_empty() {
+                        let results = clean(&self, batches, &moving, &gate).await;
+                        match with_gated_store(&moving, &gate, move |store| record(store, results))
+                            .await
+                        {
+                            Some(Ok(failures)) => report(failures),
+                            Some(Err(error)) => {
+                                eprintln!("orx up: could not record remote cleanup: {error}")
+                            }
+                            None => {}
+                        }
+                    }
+                }
+                Some(Err(error)) => {
+                    let error = error.to_string();
+                    if plan_error.as_ref() != Some(&error) {
+                        eprintln!("orx up: could not plan remote cleanup: {error}");
+                        plan_error = Some(error);
+                    }
+                }
+                None => {}
+            }
+            tokio::time::sleep(REMOTE_CLEANUP_INTERVAL).await;
+        }
+    }
 }

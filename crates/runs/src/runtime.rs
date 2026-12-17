@@ -23,7 +23,6 @@ use compute::adapters::{local::Local, ssh::Ssh};
 use compute::backend::{Release, Stop, PREPARATION_BUDGET};
 use compute::handle::Key;
 use orx_host_proto::LogInfo;
-use remote::db::HostsDb;
 use remote::ssh::SshTarget;
 use remote::transport::{Auth, Config, HostConn, Prompt, Status};
 use store::{Store, StoredRun};
@@ -453,8 +452,7 @@ impl Runtime {
             needed.extend(RunsDb(&store).get_run(&run_id)?.as_ref().and_then(box_of));
         }
         retired.extend(
-            HostsDb(&store)
-                .host_roots()?
+            remote::transport::host_roots(&store)?
                 .into_iter()
                 .map(|(alias, ..)| alias),
         );
@@ -468,7 +466,7 @@ impl Runtime {
         lock(&self.auth).retain(|alias, _| !retired.contains(alias));
         let store = self.store()?;
         for alias in &retired {
-            HostsDb(&store).forget_host_state(alias)?;
+            remote::transport::forget_host(&store, alias)?;
         }
         Ok(())
     }

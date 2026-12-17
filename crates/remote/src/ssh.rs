@@ -15,6 +15,23 @@ use std::time::Duration;
 
 use system::error::{anyhow, Result};
 
+pub fn host_tests(store: &store::Store) -> Result<Vec<store::SshHostTest>> {
+    crate::db::HostsDb(store).host_tests()
+}
+
+pub async fn record_host_test(test: &store::SshHostTest) {
+    let record = test.clone();
+    if let Err(e) = tokio::task::spawn_blocking(move || {
+        crate::db::HostsDb(&store::Store::open()?).save_host_test(&record)
+    })
+    .await
+    .map_err(|e| anyhow!("ssh task failed: {e}"))
+    .and_then(|r| r)
+    {
+        eprintln!("orx up: could not record ssh test for {}: {e}", test.host);
+    }
+}
+
 const ROUTE_FIELDS: &str = "hostname|user|port|controlpath|proxyjump|proxycommand|identityfile|certificatefile|identityagent|identitiesonly|pubkeyauthentication|passwordauthentication|kbdinteractiveauthentication|preferredauthentications|gssapiauthentication|hostbasedauthentication|hostkeyalias|stricthostkeychecking|userknownhostsfile|globalknownhostsfile|hostkeyalgorithms|pubkeyacceptedalgorithms|proxyusefdpass|bindaddress|bindinterface";
 
 fn route_configuration(output: &str) -> String {

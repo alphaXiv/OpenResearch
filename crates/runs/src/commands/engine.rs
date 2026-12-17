@@ -20,7 +20,6 @@ use crate::run::ApiRun;
 use crate::runtime::{ComputeAction, ComputeArgs};
 use crate::submit::ExpRunArgs;
 use crate::Phase;
-use remote::db::HostsDb;
 
 pub struct Look;
 
@@ -953,7 +952,7 @@ pub fn host_view(
     state: &remote::transport::HostState,
 ) -> Result<HostView> {
     use remote::transport::{HostClass, Status};
-    let class = HostsDb(store).host_auth(alias)?.class;
+    let class = remote::transport::host_class(store, alias)?;
     Ok(HostView {
         alias: alias.to_owned(),
         root: root.to_owned(),
@@ -989,8 +988,7 @@ impl Command for Hosts {
     async fn handle(cx: Cx, (): (), (): ()) -> ApiResult<Vec<HostView>> {
         let api = cx.runs;
         let store = api.store();
-        Ok(HostsDb(&store)
-            .host_roots()?
+        Ok(remote::transport::host_roots(&store)?
             .into_iter()
             .map(|(alias, root, state)| host_view(&store, &alias, &root, &state))
             .collect::<Result<_>>()?)
@@ -1016,7 +1014,7 @@ impl Command for RetryHost {
         if states.is_empty() {
             return Err(ApiError(StatusCode::NOT_FOUND, "Host not in use".into()));
         }
-        let key = HostsDb(&api.store()).host_auth(&alias)?.class == Some(HostClass::Key);
+        let key = remote::transport::host_class(&api.store(), &alias)? == Some(HostClass::Key);
         if states.iter().any(|(_, state)| {
             !matches!(state.status, Status::Live | Status::Connecting)
                 && (state.status == Status::NeedsAuth || !key)

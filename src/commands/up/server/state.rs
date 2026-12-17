@@ -156,25 +156,6 @@ pub(in crate::commands::up) fn launch_admission(
     })
 }
 
-pub(crate) async fn with_gated_store<T: Send + 'static>(
-    moving: &AtomicBool,
-    gate: &tokio::sync::Mutex<()>,
-    f: impl FnOnce(&Store) -> Result<T> + Send + 'static,
-) -> Option<Result<T>> {
-    if moving.load(Ordering::SeqCst) {
-        return None;
-    }
-    let _gate = gate.lock().await;
-    if moving.load(Ordering::SeqCst) {
-        return None;
-    }
-    Some(
-        tokio::task::spawn_blocking(move || f(&Store::open()?))
-            .await
-            .unwrap_or_else(|error| Err(anyhow!("store task failed: {error}"))),
-    )
-}
-
 impl Lifecycle {
     pub(in crate::commands::up) fn admit_project(
         &self,

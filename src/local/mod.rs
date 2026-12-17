@@ -1,7 +1,6 @@
 pub(crate) mod agent_surface;
 pub mod datadir;
 pub mod demo;
-pub mod remote_cleanup;
 pub mod resolve;
 pub mod share;
 pub mod spend;

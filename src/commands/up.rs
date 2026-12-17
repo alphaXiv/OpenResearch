@@ -107,7 +107,8 @@ use pty::{
     apply_resize, relay_pty, same_origin, ssh_connect, start_pty_with_env, terminal_env,
     PtySession, DEFAULT_PTY_SIZE,
 };
-pub(crate) use server::{guard::*, restart::*, routes::*, state::*};
+use server::state::*;
+pub(crate) use server::{guard::*, restart::*, routes::*};
 
 pub async fn run(args: UpArgs) -> Result<()> {
     if args.app_window {
@@ -410,8 +411,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         state.lifecycle.data_dir_move_in_progress.clone(),
         state.lifecycle.data_dir_gate.clone(),
     ));
-    tokio::spawn(reclaim_remote_run_dirs(
-        runs.clone(),
+    tokio::spawn(runs.clone().sweep_remote_cleanups(
         state.lifecycle.data_dir_move_in_progress.clone(),
         state.lifecycle.data_dir_gate.clone(),
     ));
@@ -792,7 +792,6 @@ fn spawn_background_tasks(check_updates: bool) {
 }
 
 const ORPHANED_RUN_SCAN_INTERVAL: Duration = Duration::from_secs(60);
-const REMOTE_CLEANUP_INTERVAL: Duration = Duration::from_secs(60);
 
 async fn reclaim_orphaned_run_artifacts(
     leases: system::lease::Leases,
@@ -859,54 +858,5 @@ async fn reclaim_orphaned_run_artifacts(
             ORPHANED_RUN_SCAN_INTERVAL
         };
         tokio::time::sleep(pause).await;
-    }
-}
-
-async fn reclaim_remote_run_dirs(
-    runs: Arc<::runs::Runs>,
-    moving: Arc<AtomicBool>,
-    gate: Arc<tokio::sync::Mutex<()>>,
-) {
-    tokio::time::sleep(Duration::from_secs(30)).await;
-    let mut reported = HashSet::new();
-    let mut plan_error = None;
-    let mut report = |failures: Vec<(String, String)>| {
-        for (run_id, error) in failures {
-            if reported.insert(run_id.clone()) {
-                eprintln!("orx up: remote cleanup for run {run_id}: {error}");
-            }
-        }
-    };
-    loop {
-        match with_gated_store(&moving, &gate, local::remote_cleanup::plan).await {
-            Some(Ok((batches, rejected))) => {
-                plan_error = None;
-                report(rejected);
-                if !batches.is_empty() {
-                    let results =
-                        local::remote_cleanup::clean(&runs, batches, &moving, &gate).await;
-                    match with_gated_store(&moving, &gate, move |store| {
-                        local::remote_cleanup::record(store, results)
-                    })
-                    .await
-                    {
-                        Some(Ok(failures)) => report(failures),
-                        Some(Err(error)) => {
-                            eprintln!("orx up: could not record remote cleanup: {error}")
-                        }
-                        None => {}
-                    }
-                }
-            }
-            Some(Err(error)) => {
-                let error = error.to_string();
-                if plan_error.as_ref() != Some(&error) {
-                    eprintln!("orx up: could not plan remote cleanup: {error}");
-                    plan_error = Some(error);
-                }
-            }
-            None => {}
-        }
-        tokio::time::sleep(REMOTE_CLEANUP_INTERVAL).await;
     }
 }

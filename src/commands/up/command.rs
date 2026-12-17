@@ -14,7 +14,6 @@ use std::sync::Arc;
 
 use super::Server;
 pub(crate) use api::{error_response, Agent, Command, ErrorBody, ErrorDetail, SwarmToolAccess};
-use remote::db::HostsDb;
 use store::StoredChatSession;
 
 pub(crate) struct Cx {
@@ -241,8 +240,6 @@ pub(super) fn compute_wiring(
         },
         host_target: Box::new(move |host, slurm| bound()?.host_target(host, slurm)),
         host_states: Box::new(move |host| Ok(states()?.host_states(host))),
-        ssh_host_tests: || HostsDb(&store::Store::open()?).host_tests(),
-        record_ssh_host_test: |test| Box::pin(super::compute_settings::record_ssh_host_test(test)),
         openresearch_settings: || {
             Box::pin(super::openresearch_settings::openresearch_settings_value())
         },

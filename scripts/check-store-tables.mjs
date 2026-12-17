@@ -52,8 +52,8 @@ const DB_TYPES = {
   AccountDb: 'account',
   AppDb: 'src',
   ChatsDb: 'chats',
+  HostsDb: 'remote',
   ProjectsDb: 'projects',
-  RemoteDb: 'remote',
   RunsDb: 'runs',
   TurnsDb: 'turns',
 }

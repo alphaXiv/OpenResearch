@@ -1,4 +1,4 @@
-pub mod db;
+mod db;
 pub mod gateway;
 pub mod host;
 pub mod ssh;

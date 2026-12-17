@@ -79,7 +79,7 @@ async fn send_ssh_connect_error(
     error: String,
 ) {
     if matches!(backend, SshConnectBackend::Ssh) {
-        record_ssh_host_test(&ssh_connect_failure(host, error.clone())).await;
+        remote::ssh::record_host_test(&ssh_connect_failure(host, error.clone())).await;
     }
     let _ = socket
         .send(Message::Text(

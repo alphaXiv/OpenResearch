@@ -1,5 +1,4 @@
 use super::*;
-use remote::db::HostsDb;
 
 pub(super) async fn events(State(state): State<Server>) -> Response {
     let Ok(client) = state.runs.event_client() else {
@@ -297,7 +296,7 @@ fn run_events(
     };
     let mut out = Vec::new();
     if event.is_none() {
-        for (alias, root, state) in HostsDb(store).host_roots()? {
+        for (alias, root, state) in remote::transport::host_roots(store)? {
             out.push(UiEvent::HostUpdated(::runs::commands::engine::host_view(
                 store, &alias, &root, &state,
             )?));

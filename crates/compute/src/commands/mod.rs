@@ -28,8 +28,6 @@ pub struct Wiring {
     pub set_project_compute: fn(&HeaderMap, Option<&str>, Option<ComputeDefault>) -> Chosen,
     pub host_target: Box<HostTarget>,
     pub host_states: Box<HostStates>,
-    pub ssh_host_tests: fn() -> Result<Vec<SshHostTest>>,
-    pub record_ssh_host_test: for<'a> fn(&'a SshHostTest) -> BoxFuture<'a, ()>,
     pub openresearch_settings: fn() -> BoxFuture<'static, Answered<Value>>,
     pub live_runs: fn(&str) -> Result<Vec<gpus::LiveRun>>,
 }
@@ -1234,7 +1232,8 @@ async fn ssh_settings(wiring: &Arc<Wiring>) -> Answer<SshSettings> {
                 .as_str()
                 .map(|host| master_running(&wiring, host)));
         }
-        let tests: HashMap<String, SshHostTest> = (wiring.ssh_host_tests)()
+        let tests: HashMap<String, SshHostTest> = store::Store::open()
+            .and_then(|store| remote::ssh::host_tests(&store))
             .unwrap_or_else(|e| {
                 eprintln!("orx up: could not load ssh test history: {e}");
                 Vec::new()
@@ -1641,7 +1640,7 @@ pub async fn require_configured_ssh_host(host: &str) -> Result<(), ApiError> {
 
 pub async fn run_ssh_host_preflight(wiring: &Wiring, host: String) -> SshHostTest {
     let test = probe_ssh_host_preflight(wiring, host).await;
-    (wiring.record_ssh_host_test)(&test).await;
+    remote::ssh::record_host_test(&test).await;
     test
 }
 
