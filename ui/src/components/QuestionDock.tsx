@@ -18,11 +18,9 @@ const ADVANCE_DELAY_MS = 200;
 /** What the question dock takes of the chat pane before it is dragged. */
 const PANEL_FRACTION = 0.6;
 
-/** Enough for the header and a short question, so a tight window still shows something. */
-const MIN_PANEL_HEIGHT = 120;
+const MIN_PANEL_HEIGHT = 280;
 
-/** The question never shrinks below the header plus two lines of text. */
-const MIN_QUESTION_HEIGHT = 72;
+const MIN_QUESTION_HEIGHT = 110;
 
 /** Of the panel, so a long question cannot push the options out of view on its own. */
 const QUESTION_FRACTION = 0.4;
@@ -150,12 +148,16 @@ export function QuestionDock({
 }) {
   const { id: elementId } = useContext(WorkspaceDomContext);
   const root = useRef<HTMLDivElement>(null);
+  const questionBox = useRef<HTMLDivElement>(null);
+  const optionList = useRef<HTMLDivElement>(null);
   /** The panel height once the user drags it; the next question starts at the default again. */
   const [height, setHeight] = useState<number | null>(null);
   /** How far the panel may grow before it reaches the chat header. */
   const [room, setRoom] = useState(Number.POSITIVE_INFINITY);
   /** What the panel takes of the pane until it is dragged. */
   const [defaultHeight, setDefaultHeight] = useState(Number.POSITIVE_INFINITY);
+  const [questionHeight, setQuestionHeight] = useState(0);
+  const [belowQuestion, setBelowQuestion] = useState(0);
   const { prompt } = part;
   const options = prompt?.options ?? [];
   const questionId = elementId(`question-${part.id}`);
@@ -164,34 +166,41 @@ export function QuestionDock({
     const dock = root.current;
     const pane = dock?.closest(".chat-pane");
     const composer = dock?.closest<HTMLElement>(".composer");
-    if (!dock || !pane) return;
+    const question = questionBox.current;
+    if (!dock || !pane || !composer || !question) return;
     const measure = () => {
       // The panel grows upward from the composer, so its room is what is left
       // between its bottom edge and the chat header, less anything the composer
       // stacks above it.
       const top = pane.querySelector(".chat-header")?.getBoundingClientRect().bottom ?? pane.getBoundingClientRect().top;
-      const above = dock.parentElement && composer
-        ? Math.max(0, dock.parentElement.getBoundingClientRect().top - composer.getBoundingClientRect().top)
-        : 0;
-      const limit = Math.max(MIN_PANEL_HEIGHT, Math.round(dock.getBoundingClientRect().bottom - top - above));
+      const dockBox = dock.getBoundingClientRect();
+      const above = dockBox.top - composer.getBoundingClientRect().top;
+      const limit = Math.max(0, Math.round(dockBox.bottom - top - above));
       setRoom(limit);
-      setDefaultHeight(Math.max(MIN_PANEL_HEIGHT, Math.min(Math.round(pane.clientHeight * PANEL_FRACTION), limit)));
+      setDefaultHeight(Math.min(Math.round(pane.clientHeight * PANEL_FRACTION), limit));
+
+      const list = optionList.current;
+      const optionsHidden = list ? list.scrollHeight - list.clientHeight : 0;
+      setQuestionHeight(question.scrollHeight);
+      setBelowQuestion(dock.offsetHeight - question.offsetHeight + optionsHidden);
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(pane);
-    // The answer field below the panel makes the room; growing it moves the panel's bottom edge.
-    if (dock.parentElement) observer.observe(dock.parentElement);
+    observer.observe(composer);
+    observer.observe(dock);
     return () => observer.disconnect();
   }, []);
 
-  const panelHeight = height === null ? defaultHeight : Math.min(height, room);
+  const shortest = Math.min(MIN_PANEL_HEIGHT, defaultHeight);
+  const panelHeight = Math.min(Math.max(height ?? defaultHeight, shortest), room);
   // Without options the question owns the whole panel; with them it keeps a share
   // so the options stay visible while it scrolls.
-  const questionLimit = Math.max(
-    MIN_QUESTION_HEIGHT,
-    Math.round(panelHeight * (options.length > 0 ? QUESTION_FRACTION : 1)),
-  );
+  const optionsShare = Math.min(belowQuestion, panelHeight * (1 - QUESTION_FRACTION));
+  const questionLimit = Math.min(panelHeight, Math.max(MIN_QUESTION_HEIGHT, Math.round(panelHeight - optionsShare)));
+  const contentHeight = questionHeight + belowQuestion;
+  const tallest = Math.min(room, contentHeight);
+  const resizable = (height !== null || contentHeight > defaultHeight) && tallest > shortest;
 
   const latest = useRef({ options, onPick });
   latest.current = { options, onPick };
@@ -221,16 +230,16 @@ export function QuestionDock({
       className="chat-prompt-questions relative flex min-h-0 flex-col border-b border-b-border-variant"
       style={{ maxHeight: Number.isFinite(panelHeight) ? panelHeight : undefined }}
     >
-      <ResizeHandle
-        label={m.chat_resize_question()}
-        height={height}
-        min={MIN_PANEL_HEIGHT}
-        max={room}
-        // The cap, not the rendered height: the dock is content-sized until it
-        // overflows, and measuring that would shrink a dragged panel's question.
-        measure={() => (Number.isFinite(panelHeight) ? panelHeight : MIN_PANEL_HEIGHT)}
-        onChange={setHeight}
-      />
+      {resizable && (
+        <ResizeHandle
+          label={m.chat_resize_question()}
+          height={height}
+          min={shortest}
+          max={tallest}
+          measure={() => root.current?.offsetHeight ?? MIN_PANEL_HEIGHT}
+          onChange={setHeight}
+        />
+      )}
       <div
         className="flex min-h-0 flex-1 flex-col outline-none"
         role="group"
@@ -240,6 +249,7 @@ export function QuestionDock({
         tabIndex={-1}
       >
         <div
+          ref={questionBox}
           tabIndex={0}
           className="shrink-0 overflow-y-auto px-1.5 pt-3 pb-2 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-solid focus-visible:outline-focus"
           style={{ maxHeight: Number.isFinite(questionLimit) ? questionLimit : undefined }}
@@ -259,7 +269,7 @@ export function QuestionDock({
           {prompt?.multiSelect && <div className="px-2.5 pt-0.5 text-sm text-subtext">{m.chat_question_choose_any()}</div>}
         </div>
         {options.length > 0 && (
-          <div className="flex min-h-0 shrink flex-col gap-1 overflow-y-auto px-1.5 pb-1.5">
+          <div ref={optionList} className="flex min-h-0 shrink flex-col gap-1 overflow-y-auto px-1.5 pb-1.5">
             {options.map((option, optionIndex) => {
               const selected = picked.includes(option.label);
               return (
