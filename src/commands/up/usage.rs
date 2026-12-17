@@ -95,7 +95,15 @@ async fn read_plans(state: AppState, force: bool, sweep: Sweep<'static>) {
     let readers = PLANS.claim(None, started, force);
     let plans = PLANS.read(readers).await;
     for plan in plans {
-        state.chat.reconcile_usage_limit(&plan, started);
+        if let Err(error) = state.chat.usage_limit(chats::LimitChange::Reconcile {
+            plan: &plan,
+            started,
+        }) {
+            eprintln!(
+                "orx up: could not reconcile {}'s usage limit: {error:#}",
+                plan.harness
+            );
+        }
     }
     drop(sweep);
     state.events.emit(UiEvent::UsageChanged {});
@@ -170,10 +178,10 @@ impl command::Command for ClearUsageLimit {
         }
         state
             .chat
-            .clear_usage_limit(
-                (request.harness.as_str(), request.profile.as_deref()),
-                request.model.as_deref(),
-            )
+            .usage_limit(chats::LimitChange::Clear {
+                account: (request.harness.as_str(), request.profile.as_deref()),
+                model: request.model.as_deref(),
+            })
             .map_err(|error| {
                 anyhow!(
                     "Could not clear {}'s usage limit: {error:#}",

@@ -12,19 +12,17 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use futures::{Stream, StreamExt};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
 
-use super::command::{Agent, Command, Cx};
+use super::command::{Command, Cx};
 use super::ApiError;
-use super::SessionPath;
 use ::runs::commands::engine::{read_log, Filter, Unavailable};
 use ::runs::RunEvent;
 use ::runs::Runs;
 pub(crate) use ::runs::{ComputeAction, ComputeArgs, PromptEndpoint};
 use axum::http::Method;
-use schemars::JsonSchema;
 use store::{Store, StoredRun};
 use system::error::{anyhow, Context, Result};
 
@@ -39,7 +37,7 @@ pub(crate) struct Api {
     store: std::sync::Mutex<Store>,
     data_dir: PathBuf,
     admit: Admit,
-    chat: Arc<chats::ChatHost>,
+    chat: Arc<chats::Chats>,
     clients: AtomicUsize,
 }
 
@@ -49,7 +47,7 @@ impl Api {
         token: String,
         runs: Arc<Runs>,
         admit: Admit,
-        chat: Arc<chats::ChatHost>,
+        chat: Arc<chats::Chats>,
         data_dir: PathBuf,
     ) -> Result<Self> {
         Ok(Self {
@@ -119,7 +117,7 @@ impl Api {
         let chat = args.chat_session_id.clone();
         let id = self.runs.launch(args, admission).await.map_err(warned)?;
         if let Some(chat) = chat {
-            if let Err(error) = chats::report::after_turn(&self.store(), &chat) {
+            if let Err(error) = chats::wire::report_after_launch(&self.store(), &chat) {
                 eprintln!("orx up: report: marking chat {chat}'s launch of run {id}: {error:#}");
             }
         }
@@ -197,8 +195,8 @@ impl Api {
     }
 
     pub(crate) async fn pending_work(&self) -> Result<store::PendingWork> {
-        let working = self.chat.busy().await;
-        let stopped = self.chat.stopped_by_restart().await;
+        let working = self.chat.busy().working().await;
+        let stopped = self.chat.busy().stopped_by_restart().await;
         let mut work = self.store().pending_work(&working)?;
         for agent in &mut work.agents {
             agent.resumes_after_restart = !stopped.contains(&agent.session_id);
@@ -367,67 +365,6 @@ async fn hello(
     Ok(Json(
         json!({"instance":api.instance, "proto":2, "version":env!("CARGO_PKG_VERSION"), "proof":proof}),
     ))
-}
-
-pub(crate) struct Milestone;
-
-#[derive(Serialize, Deserialize, JsonSchema)]
-pub(crate) struct MilestoneRequest {
-    pub(crate) note: String,
-}
-
-#[derive(Serialize, Deserialize, JsonSchema)]
-#[serde(untagged)]
-pub(crate) enum MilestoneNoted {
-    Skipped { noted: bool, why: String },
-    Noted { noted: bool },
-}
-
-impl Command for Milestone {
-    const NAME: &'static str = "chat.milestone";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/milestone";
-    const AGENT: Agent = Agent::CLI;
-    type Path = SessionPath;
-    type Input = MilestoneRequest;
-    type Output = MilestoneNoted;
-    type Error = ApiError;
-    type Cx = super::command::Cx;
-
-    async fn handle(
-        _: Cx,
-        SessionPath { id }: SessionPath,
-        request: MilestoneRequest,
-    ) -> ApiResult<MilestoneNoted> {
-        use chats::report;
-        let api = installed()?;
-        let note = request
-            .note
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        if note.is_empty() || note.chars().count() > report::MAX_NOTE {
-            return Err(ApiError(
-                StatusCode::BAD_REQUEST,
-                format!(
-                    "Say what changed in at most {} characters: `orx milestone \"<what changed>\"`.",
-                    report::MAX_NOTE
-                ),
-            ));
-        }
-        let store = api.store();
-        // Not 404, which `orx milestone` reads as an `orx up` older than this route.
-        let chat = store.get_chat_session(&id)?.ok_or_else(|| {
-            ApiError(
-                StatusCode::GONE,
-                format!("Chat {id} no longer exists, so it has no status report."),
-            )
-        })?;
-        Ok(match report::milestone(&store, &chat, &note)? {
-            report::Milestone::Noted => MilestoneNoted::Noted { noted: true },
-            report::Milestone::Skipped(why) => MilestoneNoted::Skipped { noted: false, why },
-        })
-    }
 }
 
 pub(crate) struct PendingWork;

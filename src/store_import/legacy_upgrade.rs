@@ -171,12 +171,8 @@ fn migrate_chat_spawns(tx: &rusqlite::Transaction<'_>) -> Result<()> {
             }
             _ => continue,
         };
-        let message = chats::queue::legacy_opening_message(
-            &session_id,
-            prompt,
-            requested_at,
-            brief_recorded,
-        )?;
+        let message =
+            chats::wire::legacy_opening_message(&session_id, prompt, requested_at, brief_recorded)?;
         tx.execute(
             "INSERT OR IGNORE INTO chat_queued_messages (id, session_id, client_turn_id, request_hash, payload_json, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",

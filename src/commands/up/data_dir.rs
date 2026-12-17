@@ -163,14 +163,14 @@ impl command::Command for SetDataDir {
             .map_err(|e| ApiError::from(anyhow!("dashboard lock task failed: {e}")))?
             .map_err(|error| ApiError(StatusCode::CONFLICT, error.to_string()))?;
 
-        state.chat.shutdown_harnesses().await;
+        agents::shutdown().await;
         tokio::task::spawn_blocking(move || {
             system::settings::update(|settings| settings.set_data_dir(Some(path)))
         })
         .await
         .map_err(|e| ApiError::from(anyhow!("settings task failed: {e}")))??;
         state.dashboard_locks.lock().unwrap().push(next_lock);
-        state.chat.shutdown_harnesses().await;
+        agents::shutdown().await;
         state.reopen.store(true, Ordering::SeqCst);
         state.restart.notify_one();
         Ok(data_dir_json())
@@ -276,7 +276,7 @@ async fn move_data_dir(
         }
     };
 
-    let busy = state.chat.busy().await;
+    let busy = state.chat.busy().working().await;
     let active_runs = tokio::task::spawn_blocking(active_run_count)
         .await
         .unwrap_or(0);
@@ -365,7 +365,7 @@ async fn move_data_dir(
 
     let chat = state.chat.clone();
     let events = state.events.clone();
-    chat.shutdown_harnesses().await;
+    agents::shutdown().await;
     chat.shut_down(turns::Shutdown::StopKeptForDataDirMove)
         .await;
 
@@ -399,7 +399,7 @@ async fn move_data_dir(
         match result {
             Ok(Ok(outcome)) => {
                 dashboard_locks.lock().unwrap().push(next_lock);
-                chat.shutdown_harnesses().await;
+                agents::shutdown().await;
                 events.emit(UiEvent::DataDirMoveDone(outcome));
                 reopen.store(true, Ordering::SeqCst);
             }

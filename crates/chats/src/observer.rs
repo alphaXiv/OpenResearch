@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::settings::stamp_turn_revisions;
-use crate::{handoff, session_json_with, ChatHost};
+use crate::{handoff, session_json_with, Chats};
 use agents::contract::SessionEvents;
 use agents::transcript::SteerMessage;
 use store::{LocalProject, Store, StoredChatSession};
@@ -12,7 +12,7 @@ use turns::{
 };
 
 #[async_trait::async_trait]
-impl TurnObserver for ChatHost {
+impl TurnObserver for Chats {
     async fn notify(self: Arc<Self>, notice: Notice<'_>) {
         match notice {
             Notice::SlotPassed {
@@ -37,7 +37,7 @@ impl TurnObserver for ChatHost {
                 }
             }
             Notice::DrainQueue(session_id) => {
-                ChatHost::drain_queue(&self, session_id).await;
+                Chats::drain_queue(&self, session_id).await;
             }
             Notice::LeasesLost => {
                 if let Err(error) = self.reconcile_expired_turn_leases().await {
@@ -80,8 +80,8 @@ impl TurnObserver for ChatHost {
     fn queue_state(&self, session_id: &str, query: QueueQuery) -> bool {
         match query {
             QueueQuery::Refresh => self.refresh_persisted_queue(session_id).is_ok(),
-            QueueQuery::Drains => ChatHost::drains_queue(self, session_id),
-            QueueQuery::Paused => ChatHost::is_paused(self, session_id),
+            QueueQuery::Drains => Chats::drains_queue(self, session_id),
+            QueueQuery::Paused => Chats::is_paused(self, session_id),
             QueueQuery::Dispatching => self
                 .queue_dispatch_in_flight
                 .lock()
@@ -126,25 +126,25 @@ impl TurnObserver for ChatHost {
         session_id: &str,
         steers: Vec<SteerMessage>,
     ) -> Result<Vec<SteerMessage>> {
-        ChatHost::hold_steers(self, session_id, steers)
+        Chats::hold_steers(self, session_id, steers)
     }
 
     fn settle_steer(self: Arc<Self>, session_id: &str, how: Settle<'_>) -> bool {
         match how {
-            Settle::Forget(steer_id) => ChatHost::forget_steer(&self, session_id, steer_id),
+            Settle::Forget(steer_id) => Chats::forget_steer(&self, session_id, steer_id),
             Settle::BlockStop { steer_id, reason } => {
-                ChatHost::block_stop_steer(&self, session_id, steer_id, reason)
+                Chats::block_stop_steer(&self, session_id, steer_id, reason)
             }
             Settle::Release(Release::One(steer_id)) => {
-                ChatHost::release_steer(&self, session_id, steer_id);
+                Chats::release_steer(&self, session_id, steer_id);
                 true
             }
             Settle::Release(Release::All) => {
-                ChatHost::release_steers(&self, session_id);
+                Chats::release_steers(&self, session_id);
                 true
             }
             Settle::Release(Release::AllExcept(keep)) => {
-                ChatHost::release_steers_except(&self, session_id, keep);
+                Chats::release_steers_except(&self, session_id, keep);
                 true
             }
         }
@@ -171,7 +171,7 @@ impl TurnObserver for ChatHost {
     }
 
     async fn emit_session(&self, session: Option<StoredChatSession>) {
-        ChatHost::emit_session(self, session).await;
+        Chats::emit_session(self, session).await;
     }
 
     fn transcript(&self, which: Transcript<'_>) -> Result<String> {

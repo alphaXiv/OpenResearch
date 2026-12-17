@@ -1,5 +1,4 @@
-use crate::commands::up::api_v2::{Milestone, MilestoneNoted, MilestoneRequest};
-use chats::commands::SessionPath;
+use chats::commands::{Milestone, MilestoneNoted, MilestoneRequest, SessionPath};
 use system::error::{anyhow, Result};
 
 pub async fn run(args: crate::MilestoneArgs) -> Result<()> {

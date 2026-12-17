@@ -284,7 +284,7 @@ impl Reservation {
             .observer()
             .notify(crate::Notice::SlotPassed {
                 session_id: &self.session_id,
-                next: next,
+                next,
                 ended: false,
             })
             .await;

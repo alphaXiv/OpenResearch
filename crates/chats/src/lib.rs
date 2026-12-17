@@ -1,28 +1,58 @@
-pub mod attachments;
+mod attachments;
 pub mod commands;
-pub mod delegation;
-pub mod env_request;
-pub mod events;
-pub mod forks;
-pub mod handoff;
-pub mod hooks;
-pub mod instructions;
-pub mod news;
-pub mod observer;
-pub mod playbook;
-pub mod project_move;
-pub mod queue;
-pub mod report;
-pub mod run_notices;
-pub mod settings;
-pub mod shell;
-pub mod starter;
-pub mod swarm;
-pub mod switch;
+mod delegation;
+mod env_request;
+mod events;
+mod forks;
+mod handoff;
+mod instructions;
+mod news;
+mod observer;
+mod playbook;
+mod project_move;
+mod queue;
+mod report;
+mod run_notices;
+mod settings;
+mod shell;
+mod starter;
+mod swarm;
+mod switch;
 mod usage_hold;
 mod view;
-pub use view::{Background, QueuedItem};
-pub use view::{ChatSessionView, DelegateLink, PendingProject};
+
+pub mod wire {
+    pub use crate::attachments::{
+        attachment_path, attachments_dir, is_attachment_name, prepare_upload,
+        stays_in_attachments_dir, UploadedAttachment,
+    };
+    pub use crate::queue::legacy_opening_message;
+    pub use crate::report::{after_turn as report_after_launch, ReportView};
+    pub use crate::view::{Background, ChatSessionView, DelegateLink, PendingProject, QueuedItem};
+    pub use crate::SendMessageResult;
+
+    pub fn shared_transcript(messages: &[store::StoredChatMessage], leaf: Option<&str>) -> String {
+        crate::handoff::snapshot(
+            crate::forks::active_path(messages, leaf),
+            crate::handoff::budget(None),
+        )
+    }
+}
+
+pub mod text {
+    pub use crate::instructions::{
+        path as instructions_path, read as read_instructions, write as write_instructions,
+        Snapshot as InstructionsSnapshot,
+    };
+    pub use crate::playbook::{playbook_md, ProjectState, CHAT_FORMAT};
+    pub use crate::starter::{
+        prewarm as prewarm_starter, prompts as starter_prompts, warm as warm_starter, Starter,
+        StarterPrompt, SYSTEM_PROMPT as STARTER_SYSTEM_PROMPT,
+    };
+}
+
+pub use usage_hold::LimitChange;
+use view::{Background, ChatSessionView, DelegateLink, PendingProject, QueuedItem};
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -115,7 +145,7 @@ fn imported_rows(
     Ok(rows)
 }
 
-pub fn import_native_chat(
+pub(crate) fn import_native_chat(
     store: &Store,
     project_id: &str,
     harness: &str,
@@ -182,11 +212,11 @@ pub fn import_native_chat(
         .ok_or_else(|| anyhow!("chat session is gone"))
 }
 
-pub fn session_json(s: &StoredChatSession, busy: bool) -> ChatSessionView {
+pub(crate) fn session_json(s: &StoredChatSession, busy: bool) -> ChatSessionView {
     session_json_with(Store::open().ok().as_ref(), s, busy)
 }
 
-pub fn session_json_with(
+pub(crate) fn session_json_with(
     store: Option<&Store>,
     s: &StoredChatSession,
     busy: bool,
@@ -298,7 +328,11 @@ fn native_harness(
         .map(|harness| (harness, state.configuration)))
 }
 
-pub fn project_model(view: &mut ChatSessionView, session: &StoredChatSession, catalog: &Value) {
+pub(crate) fn project_model(
+    view: &mut ChatSessionView,
+    session: &StoredChatSession,
+    catalog: &Value,
+) {
     if view.model.as_deref().is_some_and(agents::concrete_model) {
         return;
     }
@@ -384,18 +418,48 @@ impl From<TurnEvent> for ChatEvent {
 pub struct Deps {
     pub events: Box<dyn Fn(ChatEvent) + Send + Sync>,
     pub env: Arc<turns::AgentEnv>,
-    pub hooks: Arc<dyn hooks::Hooks>,
+    pub runs: Arc<runs::Runs>,
+    pub demo_turn_context: fn(&str) -> Option<&'static str>,
     pub ensure_offered: turns::EnsureOffered,
     pub lease_gate: turns::LeaseGate,
     pub project_change: project_move::ProjectChangeGuard,
     pub session_teardown: SessionTeardown,
+    pub harnesses: Arc<std::sync::Mutex<Option<Value>>>,
+    pub reachable: bool,
 }
 
-pub struct ChatHost {
+pub struct Busy<'a>(&'a Chats);
+
+impl Busy<'_> {
+    pub async fn working(&self) -> Vec<String> {
+        self.0.turns.busy().await
+    }
+
+    pub async fn stopped_by_restart(&self) -> HashSet<String> {
+        self.0.turns.state().stopped_by_restart().await
+    }
+
+    pub fn queued(&self) -> usize {
+        self.0.queued_count()
+    }
+
+    pub fn pending_permissions(&self) -> usize {
+        self.0.turns.permissions().pending_count()
+    }
+
+    pub async fn background(&self) -> Result<HashMap<String, Value>> {
+        self.0.waiting_on().await
+    }
+}
+
+type Reporter = (tokio::sync::watch::Sender<()>, tokio::task::JoinHandle<()>);
+
+pub struct Chats {
     turns: Arc<Turns>,
     forward: Arc<dyn Fn(ChatEvent) + Send + Sync>,
     env: Arc<turns::AgentEnv>,
-    hooks: Arc<dyn hooks::Hooks>,
+    runs: Arc<runs::Runs>,
+    demo_turn_context: fn(&str) -> Option<&'static str>,
     lease_gate: turns::LeaseGate,
     harnesses: Arc<std::sync::Mutex<Option<Value>>>,
     recovery_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
@@ -417,12 +481,14 @@ pub struct ChatHost {
     resuming_quit_turns: std::sync::atomic::AtomicBool,
     news_waiters: std::sync::Mutex<NewsWaiters>,
     next_waiter_id: std::sync::atomic::AtomicU64,
+    swarm_coordinator: swarm::SwarmCoordinatorHandle,
+    reporter: std::sync::Mutex<Option<Reporter>>,
 }
 
 type NewsWaiters = HashMap<String, Vec<(u64, HashSet<String>)>>;
 
-pub struct NewsWaitGuard {
-    host: Arc<ChatHost>,
+pub(crate) struct NewsWaitGuard {
+    host: Arc<Chats>,
     session_id: String,
     id: u64,
 }
@@ -440,19 +506,19 @@ impl Drop for NewsWaitGuard {
 }
 
 #[derive(Clone)]
-pub struct AnnotatedText {
+pub(crate) struct AnnotatedText {
     pub text: String,
     pub annotations: Vec<TextAnnotation>,
 }
 
-pub struct TranscriptDisplay {
+pub(crate) struct TranscriptDisplay {
     pub text: Option<String>,
     pub annotations: Option<Vec<TextAnnotation>>,
     pub orx: Vec<OrxDisplay>,
     pub record_user_message: bool,
 }
 
-pub struct SendTurnRequest {
+pub(crate) struct SendTurnRequest {
     pub messages: Vec<AnnotatedText>,
     pub prepared_input: Option<String>,
     pub replace_settings: bool,
@@ -477,7 +543,7 @@ enum Admitted {
     Reserved(Reservation, PendingClientTurnGuard),
 }
 
-pub enum TurnAdmission {
+pub(crate) enum TurnAdmission {
     QueueIfBusy,
     Queue,
     RejectIfBusy,
@@ -489,7 +555,7 @@ pub enum TurnAdmission {
     },
 }
 
-pub struct QueueMessageRequest {
+pub(crate) struct QueueMessageRequest {
     pub text: String,
     pub overrides: TurnOverrides,
     pub attachments: Vec<AttachmentRef>,
@@ -498,7 +564,7 @@ pub struct QueueMessageRequest {
     pub orx: Option<OrxDisplay>,
 }
 
-pub enum TurnAttachments {
+pub(crate) enum TurnAttachments {
     Attached(Vec<AttachmentRef>),
     Replayed(Vec<SavedAttachment>),
 }
@@ -526,7 +592,7 @@ impl TurnAttachments {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TurnSubmission {
+pub(crate) enum TurnSubmission {
     Started(String),
     Queued(String),
     QueuedExisting(String),
@@ -545,11 +611,11 @@ impl std::fmt::Display for ClientTurnConflict {
 
 impl std::error::Error for ClientTurnConflict {}
 
-pub fn client_turn_conflict() -> system::error::Error {
+pub(crate) fn client_turn_conflict() -> system::error::Error {
     system::error::Error::new(ClientTurnConflict)
 }
 
-pub fn is_client_turn_conflict(error: &system::error::Error) -> bool {
+pub(crate) fn is_client_turn_conflict(error: &system::error::Error) -> bool {
     error.downcast_ref::<ClientTurnConflict>().is_some()
 }
 
@@ -813,7 +879,7 @@ fn selected_slash_skills(
     (selected, has_request)
 }
 
-pub fn builtin_slash_skill_names(project: &LocalProject, text: &str) -> Vec<&'static str> {
+pub(crate) fn builtin_slash_skill_names(project: &LocalProject, text: &str) -> Vec<&'static str> {
     selected_slash_skills(project, text, None, None)
         .0
         .into_iter()
@@ -854,8 +920,44 @@ fn expand_slash_skills(
     expanded
 }
 
-impl ChatHost {
-    pub fn start(deps: Deps) -> Arc<Self> {
+impl Chats {
+    pub async fn start(deps: Deps) -> Result<Arc<Self>> {
+        let reachable = deps.reachable;
+        let chat = Self::new(deps);
+        chat.turns.adopt(turns::Adopt::Kept { reachable }).await?;
+        chat.resume_quit_turns().await;
+        tokio::spawn(keep_delivering_news(chat.clone()));
+        tokio::spawn(keep_reconciling(chat.clone()));
+        tokio::spawn(run_notices::watch_run_notices(
+            chat.clone(),
+            chat.runs.events(),
+            chat.lease_gate.moving.clone(),
+            chat.lease_gate.lock.clone(),
+        ));
+        tokio::spawn(swarm::run_coordinator(
+            chat.clone(),
+            chat.swarm_coordinator.clone(),
+            chat.runs.events(),
+            chat.lease_gate.moving.clone(),
+            chat.lease_gate.lock.clone(),
+        ));
+        let (stop, stopped) = tokio::sync::watch::channel(());
+        let task = tokio::spawn(report::keep_reporting(chat.clone(), stopped));
+        *chat.reporter.lock().unwrap() = Some((stop, task));
+        Ok(chat)
+    }
+
+    pub async fn stop(&self) {
+        let Some((stop, task)) = self.reporter.lock().unwrap().take() else {
+            return;
+        };
+        drop(stop);
+        if let Err(error) = task.await {
+            eprintln!("orx up: shutting down the report writer: {error}");
+        }
+    }
+
+    fn new(deps: Deps) -> Arc<Self> {
         agents::opencode::provide_chat_sessions(|| turns::native_sessions("opencode"));
         let mut restored_queue: HashMap<String, VecDeque<QueuedMessage>> = HashMap::new();
         if let Ok(rows) = Store::open().and_then(|store| store.list_queued_chat_messages()) {
@@ -871,7 +973,7 @@ impl ChatHost {
         let forward: Arc<dyn Fn(ChatEvent) + Send + Sync> = Arc::from(deps.events);
         let turn_events = forward.clone();
         let env = deps.env;
-        Arc::new_cyclic(|chat: &std::sync::Weak<ChatHost>| Self {
+        Arc::new_cyclic(|chat: &std::sync::Weak<Chats>| Self {
             turns: Turns::start(
                 turns::TurnsConfig {
                     events: Box::new(move |event| turn_events(ChatEvent::Turn(event))),
@@ -883,9 +985,10 @@ impl ChatHost {
             ),
             forward,
             env,
-            hooks: deps.hooks,
+            runs: deps.runs,
+            demo_turn_context: deps.demo_turn_context,
             lease_gate: deps.lease_gate,
-            harnesses: Arc::new(std::sync::Mutex::new(None)),
+            harnesses: deps.harnesses,
             recovery_locks: Mutex::new(HashMap::new()),
             submission_locks: Mutex::new(HashMap::new()),
             plan_changes: std::sync::Mutex::new(HashMap::new()),
@@ -905,30 +1008,21 @@ impl ChatHost {
             resuming_quit_turns: std::sync::atomic::AtomicBool::new(false),
             news_waiters: std::sync::Mutex::new(HashMap::new()),
             next_waiter_id: std::sync::atomic::AtomicU64::new(1),
+            swarm_coordinator: swarm::SwarmCoordinatorHandle::new(),
+            reporter: std::sync::Mutex::new(None),
         })
-    }
-
-    pub async fn adopt(self: &Arc<Self>, reachable: bool) -> Result<()> {
-        self.turns.adopt(turns::Adopt::Kept { reachable }).await?;
-        self.resume_quit_turns().await;
-        tokio::spawn(keep_delivering_news(self.clone()));
-        Ok(())
     }
 
     pub async fn shut_down(&self, how: turns::Shutdown) -> bool {
         self.turns.shut_down(how).await
     }
 
-    pub async fn busy(&self) -> Vec<String> {
-        self.turns.busy().await
+    pub fn busy(&self) -> Busy<'_> {
+        Busy(self)
     }
 
     pub fn held_leases(&self) -> Vec<String> {
         self.turns.state().held_leases()
-    }
-
-    pub async fn stopped_by_restart(&self) -> HashSet<String> {
-        self.turns.state().stopped_by_restart().await
     }
 
     pub async fn request_permission(
@@ -943,10 +1037,6 @@ impl ChatHost {
             .permissions()
             .request(session_id, token, tool_name, tool_input, tool_use_id)
             .await
-    }
-
-    pub fn pending_permissions(&self) -> usize {
-        self.turns.permissions().pending_count()
     }
 
     pub async fn while_idle(
@@ -964,7 +1054,7 @@ impl ChatHost {
             .ok_or_else(|| anyhow!("Wait for the running chats to finish, then try again."))
     }
 
-    pub async fn interrupt(&self, session_id: &str) -> Result<bool> {
+    pub(crate) async fn interrupt(&self, session_id: &str) -> Result<bool> {
         self.turns.stop(session_id, Stop::Cancel).await
     }
 
@@ -974,14 +1064,6 @@ impl ChatHost {
                 eprintln!("orx up: could not lift the hold on chat {chat}: {error:#}");
             }
         }
-    }
-
-    pub fn agent_token(&self, session_id: &str) -> String {
-        self.env.agent_token(session_id)
-    }
-
-    pub fn harnesses(&self) -> Arc<std::sync::Mutex<Option<Value>>> {
-        self.harnesses.clone()
     }
 
     pub(crate) fn is_paused(&self, session_id: &str) -> bool {
@@ -1019,10 +1101,6 @@ impl ChatHost {
         (self.forward)(event.into());
     }
 
-    pub async fn shutdown_harnesses(&self) {
-        agents::shutdown().await;
-    }
-
     pub async fn remove_harness_install(
         &self,
         store: Store,
@@ -1046,7 +1124,7 @@ impl ChatHost {
         Ok(removed.is_some())
     }
 
-    pub async fn waiting_on(&self) -> Result<HashMap<String, Value>> {
+    pub(crate) async fn waiting_on(&self) -> Result<HashMap<String, Value>> {
         let mut background: HashMap<String, (Vec<(String, String)>, i64)> = HashMap::new();
         for agent in agents::builtin_agents() {
             for tasks in agent.background_tasks().await {
@@ -1115,7 +1193,11 @@ impl ChatHost {
             .collect()
     }
 
-    pub async fn stop_background(self: &Arc<Self>, chat_id: &str, task_id: &str) -> Result<bool> {
+    pub(crate) async fn stop_background(
+        self: &Arc<Self>,
+        chat_id: &str,
+        task_id: &str,
+    ) -> Result<bool> {
         let store = Store::open()?;
         if store.delegation(task_id)?.parent.as_deref() != Some(chat_id) {
             let Some(agent) = store
@@ -1135,7 +1217,7 @@ impl ChatHost {
         Ok(stopped || !below.is_empty())
     }
 
-    pub async fn resume_quit_turns(self: &Arc<Self>) {
+    pub(crate) async fn resume_quit_turns(self: &Arc<Self>) {
         self.resuming_quit_turns
             .store(true, std::sync::atomic::Ordering::SeqCst);
         let turns = match Store::open().and_then(|store| store.chat_turns_to_resume()) {
@@ -1152,7 +1234,7 @@ impl ChatHost {
         self.arm_usage_limits();
     }
 
-    pub async fn resume_turns_on_their_own(self: &Arc<Self>, turns: Vec<StoredChatTurn>) {
+    pub(crate) async fn resume_turns_on_their_own(self: &Arc<Self>, turns: Vec<StoredChatTurn>) {
         for turn in turns {
             let Some(action) = turn.recovery_action.as_deref() else {
                 continue;
@@ -1174,7 +1256,7 @@ impl ChatHost {
         }
     }
 
-    pub fn enter_news_wait(
+    pub(crate) fn enter_news_wait(
         self: &Arc<Self>,
         session_id: &str,
         targets: &[String],
@@ -1196,7 +1278,7 @@ impl ChatHost {
         }
     }
 
-    pub fn is_waiting_on_news(&self, session_id: &str, target: &str) -> bool {
+    pub(crate) fn is_waiting_on_news(&self, session_id: &str, target: &str) -> bool {
         self.news_waiters
             .lock()
             .unwrap()
@@ -1204,7 +1286,7 @@ impl ChatHost {
             .is_some_and(|entries| entries.iter().any(|(_, targets)| targets.contains(target)))
     }
 
-    pub async fn try_steer_orx(
+    pub(crate) async fn try_steer_orx(
         self: &Arc<Self>,
         session_id: &str,
         text: String,
@@ -1241,12 +1323,12 @@ impl ChatHost {
         send_live_steer(self, &store, session_id, None, "", &sink, message)
     }
 
-    pub fn begin_session_delete(&self, session_id: &str) -> Option<turns::DeletionLease> {
+    pub(crate) fn begin_session_delete(&self, session_id: &str) -> Option<turns::DeletionLease> {
         self.turns.delete(session_id)
     }
 
     #[expect(clippy::too_many_arguments)]
-    pub async fn steer_message(
+    pub(crate) async fn steer_message(
         self: &Arc<Self>,
         session_id: &str,
         text: String,
@@ -1346,7 +1428,7 @@ impl ChatHost {
     }
 
     #[expect(clippy::too_many_arguments)]
-    pub async fn send_message(
+    pub(crate) async fn send_message(
         self: &Arc<Self>,
         session_id: &str,
         text: String,
@@ -1379,7 +1461,7 @@ impl ChatHost {
         .await
     }
 
-    pub async fn queue_message(
+    pub(crate) async fn queue_message(
         self: &Arc<Self>,
         session_id: &str,
         req: QueueMessageRequest,
@@ -1563,7 +1645,7 @@ impl ChatHost {
         Ok(())
     }
 
-    pub async fn resume_chat(
+    pub(crate) async fn resume_chat(
         self: &Arc<Self>,
         session_id: &str,
         explicit_overrides: RecoveryOverrides,
@@ -1597,7 +1679,7 @@ impl ChatHost {
         Ok(resumed)
     }
 
-    pub async fn recover_turn(
+    pub(crate) async fn recover_turn(
         self: &Arc<Self>,
         session_id: &str,
         turn_id: &str,
@@ -1977,7 +2059,7 @@ impl ChatHost {
         .await
     }
 
-    pub async fn send_message_showing(
+    pub(crate) async fn send_message_showing(
         self: &Arc<Self>,
         session_id: &str,
         request: SendTurnRequest,
@@ -2542,7 +2624,7 @@ impl ChatHost {
             }
             with_turn_context(
                 session.goal.as_deref(),
-                self.hooks.demo_turn_context(&project.id),
+                (self.demo_turn_context)(&project.id),
                 shell_context.as_deref(),
                 expanded,
             )
@@ -2745,7 +2827,7 @@ impl ChatHost {
         Ok(launched.map_or(TurnSubmission::NotStarted, TurnSubmission::Started))
     }
 
-    pub async fn stop_delegates(self: &Arc<Self>, id: &str) -> Result<Vec<String>> {
+    pub(crate) async fn stop_delegates(self: &Arc<Self>, id: &str) -> Result<Vec<String>> {
         let store = Store::open()?;
         let mut stopped = Vec::new();
         let mut parents = vec![id.to_string()];
@@ -2764,7 +2846,7 @@ impl ChatHost {
         Ok(stopped)
     }
 
-    pub async fn interrupt_by_user(self: &Arc<Self>, session_id: &str) -> Result<()> {
+    pub(crate) async fn interrupt_by_user(self: &Arc<Self>, session_id: &str) -> Result<()> {
         Store::open()?.pause_chat(session_id)?;
         if !self.turns.stop(session_id, Stop::User).await? {
             self.stop_delegates_of_stopped(session_id).await;
@@ -2774,7 +2856,7 @@ impl ChatHost {
         Ok(())
     }
 
-    pub fn stop_delegates_of_stopped<'a>(
+    pub(crate) fn stop_delegates_of_stopped<'a>(
         self: &'a Arc<Self>,
         session_id: &'a str,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
@@ -2785,7 +2867,7 @@ impl ChatHost {
         })
     }
 
-    pub async fn respond(self: &Arc<Self>, mut req: PromptAnswer) -> Result<()> {
+    pub(crate) async fn respond(self: &Arc<Self>, mut req: PromptAnswer) -> Result<()> {
         let gate = self.turns.permissions().respond_lock(&req.session_id).await;
         let _gate = gate.lock().await;
 
@@ -2970,7 +3052,11 @@ impl ChatHost {
         }
     }
 
-    pub async fn session_json(&self, session: &StoredChatSession, busy: bool) -> ChatSessionView {
+    pub(crate) async fn session_json(
+        &self,
+        session: &StoredChatSession,
+        busy: bool,
+    ) -> ChatSessionView {
         let mut value = session_json(session, busy);
         if let Some(payload) = self.harnesses.lock().unwrap().clone() {
             project_model(&mut value, session, &payload);
@@ -3000,7 +3086,7 @@ impl ChatHost {
         Some(session)
     }
 
-    pub async fn delete_session(self: &Arc<Self>, session_id: &str) -> Result<()> {
+    pub(crate) async fn delete_session(self: &Arc<Self>, session_id: &str) -> Result<()> {
         let deleting = self
             .begin_session_delete(session_id)
             .ok_or_else(|| anyhow!("session deletion is already in progress"))?;
@@ -3079,7 +3165,7 @@ impl ChatHost {
         Ok(())
     }
 
-    pub async fn purge_native_history(session_ids: &[String]) -> Result<()> {
+    pub(crate) async fn purge_native_history(session_ids: &[String]) -> Result<()> {
         let session_ids = session_ids.to_vec();
         tokio::task::spawn_blocking(move || {
             Self::purge_native_history_blocking(&Store::open()?, &session_ids)
@@ -3087,16 +3173,75 @@ impl ChatHost {
         .await?
     }
 
-    pub fn purge_native_history_blocking(store: &Store, session_ids: &[String]) -> Result<()> {
+    pub(crate) fn purge_native_history_blocking(
+        store: &Store,
+        session_ids: &[String],
+    ) -> Result<()> {
         let (ids, retained) = store.native_sessions_for_deletion(session_ids, &["opencode"])?;
         agents::opencode::delete_opencode_sessions(&ids, &retained)?;
         let harnesses = agents::builtin_agents().map(|agent| agent.spec().id.as_ref());
         let (ids, _) = store.native_sessions_for_deletion(session_ids, &harnesses)?;
         agents::delete_isolated_sessions(&ids, &store.native_ids_outside(session_ids)?)
     }
+
+    pub async fn delete_project_chats(
+        &self,
+        store: Store,
+        project: &LocalProject,
+        close_terminals: impl std::future::Future<Output = ()>,
+    ) -> std::result::Result<(), api::ApiError> {
+        let id = project.id.clone();
+        let sessions = store.list_chat_sessions_by_project(&id)?;
+        let mut _session_deletions = Vec::with_capacity(sessions.len());
+        for session in &sessions {
+            _session_deletions.push(self.begin_session_delete(&session.id).ok_or_else(|| {
+                api::bad_request("a chat session deletion is already in progress")
+            })?);
+        }
+        close_terminals.await;
+        for session in &sessions {
+            self.clear_queue(&session.id)?;
+            let _ = self.interrupt(&session.id).await;
+            agents::end_session(&session.id, agents::contract::EndReason::Deleted).await;
+        }
+        let session_ids = sessions
+            .iter()
+            .map(|session| session.id.clone())
+            .collect::<Vec<_>>();
+        let swarm_dispatch = swarm::lock_swarm_dispatch().await;
+        let mut ending_swarms = Vec::new();
+        for swarm in store.list_project_swarms(&id)? {
+            if matches!(swarm.status.as_str(), "running" | "paused") {
+                let members = store.list_swarm_members(&swarm.id)?.len();
+                ending_swarms.push((swarm.started_at, members));
+            }
+        }
+        let project_id = id.clone();
+        tokio::task::spawn_blocking(move || {
+            let native_purge = (!session_ids.is_empty())
+                .then_some(|| Chats::purge_native_history_blocking(&store, &session_ids));
+            store.delete_local_project_with(&project_id, native_purge)
+        })
+        .await
+        .map_err(|error| anyhow!("project row deletion task failed: {error}"))??;
+        drop(swarm_dispatch);
+        for (started_at, members) in ending_swarms {
+            account::telemetry::capture(account::telemetry::Event::SwarmEnded {
+                reason: "deleted",
+                duration_ms: system::now_ms().saturating_sub(started_at),
+                members,
+            });
+        }
+        for session in &sessions {
+            agents::end_session(&session.id, agents::contract::EndReason::Deleted).await;
+            cleanup_session_transcript_artifacts(&session.id);
+            cleanup_session_worktree(project, &session.id);
+        }
+        Ok(())
+    }
 }
 
-pub fn cleanup_session_worktree(project: &LocalProject, session_id: &str) {
+fn cleanup_session_worktree(project: &LocalProject, session_id: &str) {
     let project = project.clone();
     let session_id = session_id.to_string();
     tokio::task::spawn_blocking(move || {
@@ -3105,7 +3250,7 @@ pub fn cleanup_session_worktree(project: &LocalProject, session_id: &str) {
 }
 
 #[derive(Debug, Default)]
-pub struct RecoveryOverrides {
+pub(crate) struct RecoveryOverrides {
     pub model: Option<Option<String>>,
     pub service_tier: Option<Option<String>>,
     pub permission_mode: Option<Option<String>>,
@@ -3166,7 +3311,7 @@ fn message_request_hash(
     )
 }
 
-pub fn turn_request_hash(
+pub(crate) fn turn_request_hash(
     messages: &[AnnotatedText],
     transcript: &TranscriptDisplay,
     overrides: &TurnOverrides,
@@ -3190,7 +3335,7 @@ pub fn turn_request_hash(
     Ok(format!("{:x}", digest.finalize()))
 }
 
-pub fn list_messages(session_id: &str) -> Result<Vec<WireMessage>> {
+pub(crate) fn list_messages(session_id: &str) -> Result<Vec<WireMessage>> {
     let store = Store::open()?;
     Ok(store
         .list_chat_messages(session_id)?
@@ -3199,8 +3344,8 @@ pub fn list_messages(session_id: &str) -> Result<Vec<WireMessage>> {
         .collect())
 }
 
-impl ChatHost {
-    pub async fn reconcile_expired_turn_leases(self: &Arc<Self>) -> Result<()> {
+impl Chats {
+    pub(crate) async fn reconcile_expired_turn_leases(self: &Arc<Self>) -> Result<()> {
         if keep::handing_off() {
             return Ok(());
         }
@@ -3211,7 +3356,26 @@ impl ChatHost {
     }
 }
 
-async fn keep_delivering_news(chat: Arc<ChatHost>) {
+async fn keep_reconciling(chat: Arc<Chats>) {
+    let gate = chat.lease_gate.clone();
+    let interval = system::clock::paced(store::CHAT_TURN_LEASE_TTL + Duration::from_secs(1));
+    loop {
+        tokio::time::sleep(interval).await;
+        if gate.moving.load(std::sync::atomic::Ordering::SeqCst) {
+            continue;
+        }
+        let _gate = gate.lock.lock().await;
+        if gate.moving.load(std::sync::atomic::Ordering::SeqCst) {
+            continue;
+        }
+        if let Err(err) = chat.reconcile_expired_turn_leases().await {
+            eprintln!("orx up: could not reconcile expired chat turns: {err}");
+        }
+        chat.apply_project_moves().await;
+    }
+}
+
+async fn keep_delivering_news(chat: Arc<Chats>) {
     let gate = chat.lease_gate.clone();
     loop {
         tokio::time::sleep(system::clock::paced(Duration::from_secs(3))).await;

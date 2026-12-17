@@ -40,7 +40,7 @@ impl command::Command for PrewarmStarterPrompts {
             .path
             .map(|p| p.trim().to_string())
             .filter(|p| !p.is_empty());
-        chats::starter::prewarm(
+        chats::text::prewarm_starter(
             name,
             paper_id,
             path,
@@ -63,7 +63,7 @@ pub(super) struct ProjectStarterPrompts;
 
 #[derive(Serialize, schemars::JsonSchema)]
 pub(super) struct StarterPrompts {
-    prompts: Option<Vec<chats::starter::StarterPrompt>>,
+    prompts: Option<Vec<chats::text::StarterPrompt>>,
     blank: bool,
 }
 
@@ -111,9 +111,9 @@ impl command::Command for ProjectStarterPrompts {
             harness: harness.to_string(),
             model,
         };
-        let (prompts, blank) = match chats::starter::prompts(&project, &agent, locale).await {
-            chats::starter::Starter::Blank => (Some(Vec::new()), true),
-            chats::starter::Starter::Generated(prompts) => (prompts, false),
+        let (prompts, blank) = match chats::text::starter_prompts(&project, &agent, locale).await {
+            chats::text::Starter::Blank => (Some(Vec::new()), true),
+            chats::text::Starter::Generated(prompts) => (prompts, false),
         };
         Ok(StarterPrompts { prompts, blank })
     }

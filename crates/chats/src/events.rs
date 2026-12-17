@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 
 use crate::ChatEvent;
-use crate::ChatHost;
+use crate::Chats;
 use agents::contract::{NativeConfiguration, PermissionDecision, SessionEvents, UsageEvent};
 use agents::transcript::{OrxDisplay, WirePart};
 use agents::{HarnessAuthState, PermissionMode};
@@ -15,7 +15,7 @@ use system::error::{anyhow, Result};
 use turns::record_unowned;
 
 struct ChatEvents {
-    host: Weak<ChatHost>,
+    host: Weak<Chats>,
     session_id: String,
     harness: String,
     project: Option<LocalProject>,
@@ -23,7 +23,7 @@ struct ChatEvents {
 }
 
 pub(crate) fn session_events(
-    host: &Arc<ChatHost>,
+    host: &Arc<Chats>,
     session_id: &str,
     harness: &str,
     project: Option<LocalProject>,
@@ -38,7 +38,7 @@ pub(crate) fn session_events(
 }
 
 impl ChatEvents {
-    fn host(&self) -> Result<Arc<ChatHost>> {
+    fn host(&self) -> Result<Arc<Chats>> {
         self.host.upgrade().ok_or_else(|| {
             anyhow!(
                 "OpenResearch stopped before chat {} finished",

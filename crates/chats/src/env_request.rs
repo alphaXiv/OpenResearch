@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::ChatHost;
+use crate::Chats;
 use agents::contract::PermissionDecision;
 use agents::transcript::{EnvRequestVar, EnvScope, PromptAnswer, WirePrompt};
 use store::{Store, StoredChatSession};
@@ -11,8 +11,8 @@ use system::error::{anyhow, bail, Context, Result};
 
 pub const MAX_VARIABLES: usize = 10;
 
-impl ChatHost {
-    pub async fn request_env(
+impl Chats {
+    pub(crate) async fn request_env(
         self: &Arc<Self>,
         session_id: &str,
         reason: Option<String>,

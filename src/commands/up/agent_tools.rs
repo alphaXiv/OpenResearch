@@ -23,7 +23,7 @@ pub(super) async fn agent_tools(
     State(state): State<AppState>,
     Json(request): Json<AgentToolRequest>,
 ) -> ApiResult {
-    if state.chat.agent_token(&request.session_id) != request.token {
+    if state.agent_env.agent_token(&request.session_id) != request.token {
         return Err(ApiError(
             StatusCode::UNAUTHORIZED,
             "unknown agent token".into(),

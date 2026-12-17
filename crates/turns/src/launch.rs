@@ -304,8 +304,8 @@ impl Turns {
         };
         self.observer()
             .notify(crate::Notice::SlotPassed {
-                session_id: session_id,
-                next: next,
+                session_id,
+                next,
                 ended: true,
             })
             .await;

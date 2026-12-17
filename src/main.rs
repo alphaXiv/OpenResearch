@@ -1,6 +1,5 @@
 mod agent_hooks;
 mod browser;
-mod chat_hooks;
 mod commands;
 mod compute_hooks;
 mod config;

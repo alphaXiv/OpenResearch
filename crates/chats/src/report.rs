@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::ChatEvent;
-use crate::ChatHost;
+use crate::Chats;
 use agents::{sign_in_revision, OneShot, OneShotAuthError, OneShotQuality};
 use runs::watch::{digest, paced_ms, refresh_catalogs, watching_model, Watching, MIN_GAP_S};
 use store::LocalExperiment;
@@ -169,14 +169,14 @@ pub fn report_json(store: &Store, chat: &str) -> Result<Option<ReportView>> {
     }))
 }
 
-pub fn picked_model(host: &ChatHost, store: &Store, chat: &str) -> Result<Option<ReportView>> {
+pub fn picked_model(host: &Chats, store: &Store, chat: &str) -> Result<Option<ReportView>> {
     store.chat_report_due(chat, None, system::now_ms())?;
     wake().notify_one();
     emit(host, chat);
     report_json(store, chat)
 }
 
-fn emit(host: &ChatHost, chat: &str) {
+fn emit(host: &Chats, chat: &str) {
     match Store::open().and_then(|store| report_json(&store, chat)) {
         Ok(report) => host.emit(ChatEvent::ChatReport {
             session_id: chat.to_string(),
@@ -192,7 +192,7 @@ pub fn after_turn(store: &Store, chat: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn on_swarm_activity(host: &ChatHost, store: &Store, root_session_id: &str) -> Result<()> {
+pub fn on_swarm_activity(host: &Chats, store: &Store, root_session_id: &str) -> Result<()> {
     let Some(chat) = store.get_chat_session(root_session_id)? else {
         return Ok(());
     };
@@ -246,7 +246,7 @@ fn refusal(store: &Store, chat: &StoredChatSession) -> Result<Option<String>> {
 }
 
 pub fn retry(
-    host: &ChatHost,
+    host: &Chats,
     store: &Store,
     chat: &StoredChatSession,
 ) -> Result<std::result::Result<Option<ReportView>, String>> {
@@ -269,7 +269,7 @@ pub fn retry(
 }
 
 pub fn set_enabled(
-    host: &ChatHost,
+    host: &Chats,
     store: &Store,
     chat: &StoredChatSession,
     enabled: bool,
@@ -286,7 +286,7 @@ pub fn set_enabled(
 }
 
 pub fn mark_read(
-    host: &ChatHost,
+    host: &Chats,
     store: &Store,
     chat: &str,
     version: i64,
@@ -312,7 +312,7 @@ fn turn_ready(store: &Store, chat: &str, report: &ChatReport) -> Result<Option<i
     })
 }
 
-pub async fn keep_reporting(host: Arc<ChatHost>, mut stop: tokio::sync::watch::Receiver<()>) {
+pub async fn keep_reporting(host: Arc<Chats>, mut stop: tokio::sync::watch::Receiver<()>) {
     let mut tick = tokio::time::interval(system::clock::paced(Duration::from_secs(5)));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
@@ -328,7 +328,7 @@ pub async fn keep_reporting(host: Arc<ChatHost>, mut stop: tokio::sync::watch::R
     }
 }
 
-async fn pass(host: &Arc<ChatHost>) -> Result<()> {
+async fn pass(host: &Arc<Chats>) -> Result<()> {
     let now = system::now_ms();
     let mut ready = Vec::new();
     {
@@ -411,7 +411,7 @@ async fn pass(host: &Arc<ChatHost>) -> Result<()> {
     Ok(())
 }
 
-fn start(host: &Arc<ChatHost>, chat: &str, watching: Watching) {
+fn start(host: &Arc<Chats>, chat: &str, watching: Watching) {
     let fresh = writing()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)

@@ -19,7 +19,7 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::watch;
 
 use crate::{RemoteHostArgs, RemoteHostCommand};
-use chats::ChatHost;
+use chats::Chats;
 use remote::host::{
     ControlRequest, ControlResponse, HostDescriptor, StopPreview, StopRequest, ATTACHED_MARKER,
     HOST_MARKER, HOST_NOT_RESPONDING,
@@ -172,7 +172,7 @@ impl ControlServer {
 pub(crate) async fn start_control_server(
     _descriptor: HostDescriptor,
     _auth: RemoteAuth,
-    _chat: Arc<ChatHost>,
+    _chat: Arc<Chats>,
     _stopping: Arc<AtomicBool>,
     _stop: watch::Sender<bool>,
 ) -> Result<ControlServer> {
@@ -186,7 +186,7 @@ pub(crate) async fn start_control_server(
 pub(crate) async fn start_control_server(
     descriptor: HostDescriptor,
     auth: RemoteAuth,
-    chat: Arc<ChatHost>,
+    chat: Arc<Chats>,
     stopping: Arc<AtomicBool>,
     stop: watch::Sender<bool>,
 ) -> Result<ControlServer> {
@@ -249,7 +249,7 @@ async fn handle_control(
     stream: UnixStream,
     descriptor: HostDescriptor,
     auth: RemoteAuth,
-    chat: Arc<ChatHost>,
+    chat: Arc<Chats>,
     stopping: Arc<AtomicBool>,
     stop: watch::Sender<bool>,
     control_gate: Arc<tokio::sync::Mutex<()>>,
@@ -412,11 +412,11 @@ async fn handle_control(
 }
 
 #[cfg(unix)]
-async fn stop_preview(chat: &ChatHost, auth: &RemoteAuth) -> StopPreview {
+async fn stop_preview(chat: &Chats, auth: &RemoteAuth) -> StopPreview {
     StopPreview {
-        active_turn_count: chat.busy().await.len(),
-        queued_message_count: chat.queued_count(),
-        pending_permission_count: chat.pending_permissions(),
+        active_turn_count: chat.busy().working().await.len(),
+        queued_message_count: chat.busy().queued(),
+        pending_permission_count: chat.busy().pending_permissions(),
         // Read-only: opening for writing queues behind every chat writer, past the control timeout.
         active_run_count: Store::open_read_only(system::paths::data_dir())
             .and_then(|store| store.count_active_runs())

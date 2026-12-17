@@ -31,8 +31,7 @@ impl store::Hooks for Orx {
     }
 
     fn chat_attachment_path(&self, dir: &Path, name: &str) -> Option<PathBuf> {
-        chats::attachments::is_attachment_name(name)
-            .then(|| chats::attachments::attachment_path(dir, name))
+        chats::wire::is_attachment_name(name).then(|| chats::wire::attachment_path(dir, name))
     }
 
     fn sweep_native_sessions(

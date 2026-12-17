@@ -17,7 +17,7 @@ use system::error::{anyhow, Result};
 use system::now_ms;
 
 use crate::swarm::SwarmCoordinatorHandle;
-use crate::ChatHost;
+use crate::Chats;
 
 #[async_trait]
 pub trait App: Send + Sync {
@@ -32,13 +32,22 @@ pub trait App: Send + Sync {
 
 #[derive(Clone)]
 pub struct Cx {
-    pub chat: Arc<ChatHost>,
-    pub swarm_coordinator: SwarmCoordinatorHandle,
-    pub app: Arc<dyn App>,
-    pub agent: Option<StoredChatSession>,
+    pub(crate) chat: Arc<Chats>,
+    pub(crate) swarm_coordinator: SwarmCoordinatorHandle,
+    pub(crate) app: Arc<dyn App>,
+    pub(crate) agent: Option<StoredChatSession>,
 }
 
 impl Cx {
+    pub fn new(chat: Arc<Chats>, app: Arc<dyn App>, agent: Option<StoredChatSession>) -> Self {
+        Self {
+            swarm_coordinator: chat.swarm_coordinator.clone(),
+            chat,
+            app,
+            agent,
+        }
+    }
+
     pub fn agent(&self) -> std::result::Result<&StoredChatSession, ApiError> {
         self.agent
             .as_ref()
@@ -2668,8 +2677,8 @@ impl Command for StopAndArchiveChat {
                 if cancel_sessions.contains(&session)
                     && run.chat_session_id.as_deref() == Some(session.as_str())
                 {
-                    chat.hooks
-                        .cancel_run(
+                    chat.runs
+                        .cancel(
                             &run,
                             &reason,
                             Some(&store::StopContext::by(store::StopBy::User)),
@@ -2970,6 +2979,66 @@ impl Command for SetChatLitSources {
         }
         Ok(ChatLitSources {
             disabled_lit_sources: disabled,
+        })
+    }
+}
+
+pub struct Milestone;
+
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+pub struct MilestoneRequest {
+    pub note: String,
+}
+
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub enum MilestoneNoted {
+    Skipped { noted: bool, why: String },
+    Noted { noted: bool },
+}
+
+impl Command for Milestone {
+    const NAME: &'static str = "chat.milestone";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/chat/sessions/{id}/milestone";
+    const AGENT: api::Agent = api::Agent::CLI;
+    type Path = SessionPath;
+    type Input = MilestoneRequest;
+    type Output = MilestoneNoted;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        _: Cx,
+        SessionPath { id }: SessionPath,
+        request: MilestoneRequest,
+    ) -> std::result::Result<MilestoneNoted, ApiError> {
+        use crate::report;
+        let note = request
+            .note
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if note.is_empty() || note.chars().count() > report::MAX_NOTE {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "Say what changed in at most {} characters: `orx milestone \"<what changed>\"`.",
+                    report::MAX_NOTE
+                ),
+            ));
+        }
+        let store = Store::open()?;
+        // Not 404, which `orx milestone` reads as an `orx up` older than this route.
+        let chat = store.get_chat_session(&id)?.ok_or_else(|| {
+            ApiError(
+                StatusCode::GONE,
+                format!("Chat {id} no longer exists, so it has no status report."),
+            )
+        })?;
+        Ok(match report::milestone(&store, &chat, &note)? {
+            report::Milestone::Noted => MilestoneNoted::Noted { noted: true },
+            report::Milestone::Skipped(why) => MilestoneNoted::Skipped { noted: false, why },
         })
     }
 }

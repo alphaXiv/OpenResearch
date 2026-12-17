@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use crate::queue::QueuedMessage;
 use crate::ChatEvent;
-use crate::{session_json, ChatHost, RecoveryOverrides};
+use crate::{session_json, Chats, RecoveryOverrides};
 use agents::{failure_cause, FailureCause};
 use store::{Store, StoredChatSession, StoredChatTurn, UsageLimit};
 use system::error::{anyhow, Result};
@@ -78,8 +78,19 @@ fn waiting_for_recovery(turn: &StoredChatTurn) -> bool {
         ) == Some(FailureCause::UsageLimit)
 }
 
-impl ChatHost {
-    pub fn hold_for_usage_limit(
+pub enum LimitChange<'a> {
+    Clear {
+        account: (&'a str, Option<&'a str>),
+        model: Option<&'a str>,
+    },
+    Reconcile {
+        plan: &'a agents::usage::PlanUsage,
+        started: Instant,
+    },
+}
+
+impl Chats {
+    pub(crate) fn hold_for_usage_limit(
         self: &Arc<Self>,
         account: Account<'_>,
         model: Option<&str>,
@@ -111,11 +122,7 @@ impl ChatHost {
         }
     }
 
-    pub fn reconcile_usage_limit(
-        self: &Arc<Self>,
-        plan: &agents::usage::PlanUsage,
-        started: Instant,
-    ) {
+    fn reconcile_usage_limit(self: &Arc<Self>, plan: &agents::usage::PlanUsage, started: Instant) {
         let now = now_ms();
         let mut session = false;
         let mut weekly = None;
@@ -147,7 +154,7 @@ impl ChatHost {
         }
     }
 
-    pub fn lift_usage_limit(
+    pub(crate) fn lift_usage_limit(
         self: &Arc<Self>,
         account: Account<'_>,
         model: Option<&str>,
@@ -159,12 +166,14 @@ impl ChatHost {
         }
     }
 
-    pub fn clear_usage_limit(
-        self: &Arc<Self>,
-        account: Account<'_>,
-        model: Option<&str>,
-    ) -> Result<()> {
-        self.lift(account, model, None, None)
+    pub fn usage_limit(self: &Arc<Self>, change: LimitChange<'_>) -> Result<()> {
+        match change {
+            LimitChange::Clear { account, model } => self.lift(account, model, None, None),
+            LimitChange::Reconcile { plan, started } => {
+                self.reconcile_usage_limit(plan, started);
+                Ok(())
+            }
+        }
     }
 
     fn lift(
@@ -196,7 +205,7 @@ impl ChatHost {
         Ok(())
     }
 
-    pub fn arm_usage_limits(self: &Arc<Self>) {
+    pub(crate) fn arm_usage_limits(self: &Arc<Self>) {
         match Store::open().and_then(|store| store.usage_limits()) {
             Ok(limits) => limits
                 .into_iter()
@@ -341,7 +350,11 @@ impl ChatHost {
         })
     }
 
-    pub async fn set_limit_timer(self: &Arc<Self>, session_id: &str, stopped: bool) -> Result<()> {
+    pub(crate) async fn set_limit_timer(
+        self: &Arc<Self>,
+        session_id: &str,
+        stopped: bool,
+    ) -> Result<()> {
         let store = Store::open()?;
         let session = store
             .get_chat_session(session_id)?

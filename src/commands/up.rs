@@ -30,7 +30,7 @@ use crate::workspace_state::{GlobalWorkspaceState, ProjectWorkspace, WorkspaceSt
 use crate::{browser, UpArgs};
 use agents::commands::HarnessQuery;
 use agents::opencode::AgentHost;
-use chats::ChatHost;
+use chats::Chats;
 use remote::host::HostDescriptor;
 use store::{is_terminal_status, SshHostTest, Store, StoredAgentSelection, UiStateChanges};
 use system::error::{anyhow, Context as _, Result};
@@ -77,7 +77,7 @@ use ::runs::commands::refused;
 use ::runs::run::ApiRun;
 pub(crate) use api::ProjectIdPath;
 use api::{bad_request, blocking_api, not_found, Acknowledged, ApiError, OkReply, OK};
-use chats::commands::{chat_shown_runs_json, sidebar_session_json, sidebar_totals, SessionPath};
+use chats::commands::{chat_shown_runs_json, sidebar_session_json, sidebar_totals};
 use command_terminal::{
     close_socket, command_terminal, continue_in_shell, interactive_shell, reject_cross_origin,
     run_settings_command, send_terminal_error,
@@ -228,15 +228,47 @@ pub async fn run(args: UpArgs) -> Result<()> {
     agent.set_model_override(args.model.clone());
     agent.start_reaper();
     let events = UiEvents::default();
-    let catalog_slot: Arc<std::sync::OnceLock<Arc<HarnessCatalog>>> =
-        Arc::new(std::sync::OnceLock::new());
+    let published_harnesses = Arc::new(std::sync::Mutex::new(None));
+    let harnesses = Arc::new(HarnessCatalog::new(
+        published_harnesses.clone(),
+        data_dir_move_in_progress.clone(),
+    ));
+    let host_events: Arc<dyn agents::contract::HostEvents> = Arc::new(AgentHostEvents {
+        events: events.clone(),
+        catalog: harnesses.clone(),
+    });
+    for harness in agents::builtin_agents() {
+        harness.start(host_events.clone());
+    }
+    tokio::spawn(agents::models::prices::keep_fresh());
+
+    let remote_instance_id = persistent_host.then(crate::commands::remote_host::instance_id);
+    let remote_sessions =
+        remote::gateway::RemoteSessionManager::new(Arc::new(crate::commands::up_remote::Orx));
+    terminals.adopt(keep::entries()?).await;
+    if let Err(error) = remote_sessions.restore().await {
+        eprintln!("orx up: {error:#}");
+    }
+    if !persistent_host {
+        let remote_sessions = remote_sessions.clone();
+        tokio::spawn(async move { remote_sessions.update_saved_remotes().await });
+    }
+    let recovered = tokio::task::spawn_blocking(|| match Store::open() {
+        Ok(store) => projects::recover_moves(&store),
+        Err(error) => {
+            eprintln!("orx up: could not open the store to recover project moves: {error}")
+        }
+    });
+    if let Err(error) = recovered.await {
+        eprintln!("orx up: recovering interrupted project moves stopped: {error}");
+    }
     let chat = {
         let events = events.clone();
-        let catalog = catalog_slot.clone();
+        let catalog = harnesses.clone();
         let lifecycle = project_lifecycle.clone();
         let moving = data_dir_move_in_progress.clone();
         let closing = terminals.clone();
-        ChatHost::start(chats::Deps {
+        Chats::start(chats::Deps {
             events: Box::new(move |event| {
                 if let chats::ChatEvent::HarnessAuth {
                     ref harness,
@@ -244,18 +276,17 @@ pub async fn run(args: UpArgs) -> Result<()> {
                     auth_state,
                 } = event
                 {
-                    if let Some(catalog) = catalog.get() {
-                        if let Some(profile) = profile.as_deref() {
-                            catalog.mark_profile_auth(harness, profile, auth_state);
-                        } else {
-                            catalog.republish();
-                        }
+                    if let Some(profile) = profile.as_deref() {
+                        catalog.mark_profile_auth(harness, profile, auth_state);
+                    } else {
+                        catalog.republish();
                     }
                 }
                 events.emit(event);
             }),
             env: agent_env.clone(),
-            hooks: Arc::new(crate::chat_hooks::Orx),
+            runs: runs.clone(),
+            demo_turn_context: crate::local::demo::turn_context,
             ensure_offered: Box::new(model_feed::ensure_offered),
             lease_gate: turns::LeaseGate {
                 moving: data_dir_move_in_progress.clone(),
@@ -275,21 +306,11 @@ pub async fn run(args: UpArgs) -> Result<()> {
                         .await;
                 })
             }),
+            harnesses: published_harnesses,
+            reachable,
         })
+        .await?
     };
-    let harnesses = Arc::new(HarnessCatalog::new(
-        chat.harnesses(),
-        data_dir_move_in_progress.clone(),
-    ));
-    let _ = catalog_slot.set(harnesses.clone());
-    let host_events: Arc<dyn agents::contract::HostEvents> = Arc::new(AgentHostEvents {
-        events: events.clone(),
-        catalog: harnesses.clone(),
-    });
-    for harness in agents::builtin_agents() {
-        harness.start(host_events.clone());
-    }
-    tokio::spawn(agents::models::prices::keep_fresh());
 
     let api = Arc::new(api_v2::Api::new(
         instance.clone(),
@@ -305,9 +326,9 @@ pub async fn run(args: UpArgs) -> Result<()> {
     )?);
     api_v2::install(api.clone())?;
 
-    let remote_instance_id = persistent_host.then(crate::commands::remote_host::instance_id);
     let state = AppState {
         agent: agent.clone(),
+        agent_env,
         chat: chat.clone(),
         events,
         harnesses,
@@ -317,9 +338,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         publication_locks: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
         data_dir_move_in_progress,
         data_dir_gate,
-        remote_sessions: remote::gateway::RemoteSessionManager::new(Arc::new(
-            crate::commands::up_remote::Orx,
-        )),
+        remote_sessions,
         remote_instance_id: remote_instance_id.clone(),
         stopping: stopping.clone(),
         dashboard_locks: Arc::new(std::sync::Mutex::new(vec![dashboard_lock])),
@@ -330,49 +349,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         trackio: Arc::default(),
         opencode_signins: Arc::default(),
         terminals,
-        swarm_coordinator: chats::swarm::SwarmCoordinatorHandle::new(),
     };
-    state.terminals.adopt(keep::entries()?).await;
-    if let Err(error) = state.remote_sessions.restore().await {
-        eprintln!("orx up: {error:#}");
-    }
-    if !persistent_host {
-        let remote_sessions = state.remote_sessions.clone();
-        tokio::spawn(async move { remote_sessions.update_saved_remotes().await });
-    }
-    let recovered = tokio::task::spawn_blocking(|| match Store::open() {
-        Ok(store) => projects::recover_moves(&store),
-        Err(error) => {
-            eprintln!("orx up: could not open the store to recover project moves: {error}")
-        }
-    });
-    if let Err(error) = recovered.await {
-        eprintln!("orx up: recovering interrupted project moves stopped: {error}");
-    }
-    state.chat.adopt(reachable).await?;
-    {
-        let chat = state.chat.clone();
-        let moving = state.data_dir_move_in_progress.clone();
-        let gate = state.data_dir_gate.clone();
-        tokio::spawn(async move {
-            let interval =
-                system::clock::paced(store::CHAT_TURN_LEASE_TTL + Duration::from_secs(1));
-            loop {
-                tokio::time::sleep(interval).await;
-                if moving.load(std::sync::atomic::Ordering::SeqCst) {
-                    continue;
-                }
-                let _gate = gate.lock().await;
-                if moving.load(std::sync::atomic::Ordering::SeqCst) {
-                    continue;
-                }
-                if let Err(err) = chat.reconcile_expired_turn_leases().await {
-                    eprintln!("orx up: could not reconcile expired chat turns: {err}");
-                }
-                chat.apply_project_moves().await;
-            }
-        });
-    }
 
     spawn_agent_preflight(state.clone());
     spawn_agent_updates(state.clone());
@@ -390,19 +367,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
         state.clone(),
         state.events.subscribe(),
         runs.events(),
-    ));
-    tokio::spawn(chats::run_notices::watch_run_notices(
-        state.chat.clone(),
-        runs.events(),
-        state.data_dir_move_in_progress.clone(),
-        state.data_dir_gate.clone(),
-    ));
-    tokio::spawn(chats::swarm::run_coordinator(
-        state.chat.clone(),
-        state.swarm_coordinator.clone(),
-        runs.events(),
-        state.data_dir_move_in_progress.clone(),
-        state.data_dir_gate.clone(),
     ));
     runs.start();
     tokio::spawn(reclaim_orphaned_run_artifacts(
@@ -537,10 +501,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let restart = state.restart.clone();
     let (stop_monitoring, stop) = tokio::sync::watch::channel(());
     let monitor = tokio::spawn(::runs::monitor::keep_current(runs.clone(), stop.clone()));
-    let reporter = tokio::spawn(chats::report::keep_reporting(
-        state.chat.clone(),
-        stop.clone(),
-    ));
     let watcher = tokio::spawn(::runs::watch::keep_watching(
         runs.clone(),
         {
@@ -584,11 +544,8 @@ pub async fn run(args: UpArgs) -> Result<()> {
     }
     state.chat.shut_down(turns::Shutdown::StopAdmitting).await;
     drop(stop_monitoring);
-    for (name, task) in [
-        ("run monitor", monitor),
-        ("watcher", watcher),
-        ("report writer", reporter),
-    ] {
+    state.chat.stop().await;
+    for (name, task) in [("run monitor", monitor), ("watcher", watcher)] {
         if let Err(error) = task.await {
             eprintln!("orx up: shutting down the {name}: {error}");
         }
@@ -973,7 +930,8 @@ async fn persistent_shutdown_signal() {
 #[derive(Clone)]
 struct AppState {
     agent: Arc<AgentHost>,
-    chat: Arc<ChatHost>,
+    agent_env: Arc<turns::AgentEnv>,
+    chat: Arc<Chats>,
     events: UiEvents,
     harnesses: Arc<HarnessCatalog>,
     project_lifecycle: Arc<ProjectLifecycle>,
@@ -993,7 +951,6 @@ struct AppState {
     trackio: Arc<crate::local::trackio::LocalServer>,
     opencode_signins: Arc<agents::opencode::signin::SignIns>,
     terminals: Arc<terminals::Terminals>,
-    swarm_coordinator: chats::swarm::SwarmCoordinatorHandle,
 }
 
 #[derive(Default)]
@@ -1899,7 +1856,7 @@ async fn upload_chat_attachment(
     Query(query): Query<UploadAttachmentQuery>,
     headers: HeaderMap,
     body: axum::body::Body,
-) -> std::result::Result<Json<chats::attachments::UploadedAttachment>, ApiError> {
+) -> std::result::Result<Json<chats::wire::UploadedAttachment>, ApiError> {
     reject_if_stopping(&state)?;
     reject_if_moving(&state)?;
     let media_type = headers
@@ -1912,7 +1869,7 @@ async fn upload_chat_attachment(
         .to_string();
     let name = query.name;
     let staged = tokio::task::spawn_blocking(move || {
-        chats::attachments::prepare_upload(&media_type, name.as_deref())
+        chats::wire::prepare_upload(&media_type, name.as_deref())
     })
     .await
     .map_err(|error| ApiError::from(anyhow!("attachment upload task failed: {error}")))??;
@@ -1949,7 +1906,7 @@ async fn upload_chat_attachment(
     .await
     .map_err(|error| ApiError::from(anyhow!("attachment finalize task failed: {error}")))??;
     guard.0 = None;
-    Ok(Json(chats::attachments::UploadedAttachment {
+    Ok(Json(chats::wire::UploadedAttachment {
         file_name: staged.file_name,
         display_name: staged.display_name,
         size,
@@ -1961,12 +1918,11 @@ async fn chat_attachment(
     method: Method,
     headers: HeaderMap,
 ) -> std::result::Result<Response, ApiError> {
-    if !chats::attachments::stays_in_attachments_dir(&name) {
+    if !chats::wire::stays_in_attachments_dir(&name) {
         return Err(bad_request("invalid attachment name"));
     }
     let (type_path, file) = tokio::task::spawn_blocking(move || {
-        let path =
-            chats::attachments::attachment_path(&chats::attachments::attachments_dir()?, &name);
+        let path = chats::wire::attachment_path(&chats::wire::attachments_dir()?, &name);
         let file = std::fs::File::open(&path).map_err(|_| not_found("attachment"))?;
         let metadata = file.metadata().map_err(|_| not_found("attachment"))?;
         if !metadata.is_file() {

@@ -2,13 +2,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::forks::active_path;
-use crate::{delegation, ChatHost};
+use crate::{delegation, Chats};
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};
 use turns::TurnOverrides;
 
-impl ChatHost {
-    pub async fn set_goal(
+impl Chats {
+    pub(crate) async fn set_goal(
         &self,
         session_id: &str,
         goal: Option<&str>,
@@ -18,7 +18,7 @@ impl ChatHost {
         Ok(self.emit_session(store.get_chat_session(session_id)?).await)
     }
 
-    pub async fn set_plan_mode(
+    pub(crate) async fn set_plan_mode(
         &self,
         session_id: &str,
         plan_mode: bool,
@@ -63,7 +63,7 @@ impl ChatHost {
         Ok(self.emit_session(store.get_chat_session(session_id)?).await)
     }
 
-    pub async fn sync_permission_mode(
+    pub(crate) async fn sync_permission_mode(
         &self,
         session_id: &str,
         harness: &str,
@@ -109,7 +109,7 @@ impl ChatHost {
         Ok(())
     }
 
-    pub async fn set_permission_mode(
+    pub(crate) async fn set_permission_mode(
         &self,
         session_id: &str,
         permission_mode: &str,
@@ -141,7 +141,7 @@ impl ChatHost {
         Ok(self.emit_session(store.get_chat_session(session_id)?).await)
     }
 
-    pub fn spawn_title_generation(
+    pub(crate) fn spawn_title_generation(
         self: &Arc<Self>,
         session_id: String,
         harness_id: String,
@@ -176,7 +176,7 @@ impl ChatHost {
         });
     }
 
-    pub fn spawn_project_name_suggestion(self: &Arc<Self>, session_id: &str) {
+    pub(crate) fn spawn_project_name_suggestion(self: &Arc<Self>, session_id: &str) {
         let host = self.clone();
         let session_id = session_id.to_string();
         tokio::spawn(async move {
@@ -208,7 +208,7 @@ impl ChatHost {
         });
     }
 
-    pub async fn set_title(
+    pub(crate) async fn set_title(
         &self,
         session_id: &str,
         title: &str,

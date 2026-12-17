@@ -7,7 +7,7 @@ use super::delegation::{
     question_text, PendingPrompt,
 };
 use super::ORX_MESSAGE_PREFIX;
-use crate::{ChatHost, TurnSubmission};
+use crate::{Chats, TurnSubmission};
 use agents::transcript::{OrxDisplay, OrxKind, OrxSource};
 use store::{ReadyChatSubscription, Store, ToldEvent};
 use system::error::Result;
@@ -286,7 +286,7 @@ pub fn mark_told(store: &Store, subscriber: &str, target: &str) -> Result<()> {
 }
 
 async fn deliver_claimed_news(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Chats>,
     session_id: &str,
     items: Vec<News>,
     guard: Reservation,
@@ -340,7 +340,7 @@ async fn deliver_claimed_news(
 }
 
 async fn deliver_session_news(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Chats>,
     session_id: &str,
     guard: Reservation,
 ) -> Result<()> {
@@ -360,11 +360,7 @@ async fn deliver_session_news(
     deliver_claimed_news(chat, session_id, items, guard).await
 }
 
-async fn steer_claimed_news(
-    chat: &Arc<ChatHost>,
-    session_id: &str,
-    items: Vec<News>,
-) -> Result<()> {
+async fn steer_claimed_news(chat: &Arc<Chats>, session_id: &str, items: Vec<News>) -> Result<()> {
     let prepared: Result<_> = (|| {
         let store = Store::open()?;
         let mut claimed = Vec::new();
@@ -418,7 +414,7 @@ async fn steer_claimed_news(
 }
 
 pub async fn deliver_news(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Chats>,
     store: Store,
     data_dir_move_in_progress: Option<&Arc<AtomicBool>>,
 ) -> Result<()> {

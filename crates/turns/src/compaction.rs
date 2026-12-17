@@ -96,7 +96,7 @@ impl Turns {
             )
             .await?;
         let snapshot = self.observer().transcript(crate::Transcript::Recovery {
-            session_id: session_id,
+            session_id,
             current_turn_id: "",
         })?;
         if snapshot.trim().is_empty() {
@@ -255,7 +255,7 @@ impl Turns {
             }
         };
         let snapshot = self.observer().transcript(crate::Transcript::Recovery {
-            session_id: session_id,
+            session_id,
             current_turn_id: "",
         })?;
         let has_history = !snapshot.trim().is_empty();
@@ -552,7 +552,7 @@ impl Turns {
         let snapshot = self
             .observer()
             .transcript(crate::Transcript::Recovery {
-                session_id: session_id,
+                session_id,
                 current_turn_id: "",
             })
             .unwrap_or_default();

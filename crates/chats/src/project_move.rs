@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use super::ORX_MESSAGE_PREFIX;
 use crate::ChatEvent;
-use crate::{session_json, ChatHost};
+use crate::{session_json, Chats};
 use agents::transcript::{OrxDisplay, OrxKind, OrxSource};
 use store::{LocalProject, Store};
 use system::error::{anyhow, Result};
@@ -34,8 +34,8 @@ fn scope(store: &Store, session_id: &str) -> Result<(LocalProject, String, Vec<S
     Ok((project, owner, sessions))
 }
 
-impl ChatHost {
-    pub async fn move_to_new_project(
+impl Chats {
+    pub(crate) async fn move_to_new_project(
         self: &Arc<Self>,
         session_id: &str,
         name: &str,
@@ -84,7 +84,7 @@ impl ChatHost {
         }
     }
 
-    pub async fn cancel_project_move(
+    pub(crate) async fn cancel_project_move(
         &self,
         session_id: &str,
         requested_at: Option<i64>,
@@ -96,7 +96,7 @@ impl ChatHost {
         Ok(cancelled)
     }
 
-    pub async fn apply_project_moves(self: &Arc<Self>) {
+    pub(crate) async fn apply_project_moves(self: &Arc<Self>) {
         if !self.project_moves_waiting.swap(false, Ordering::SeqCst) {
             return;
         }

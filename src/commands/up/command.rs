@@ -35,12 +35,11 @@ impl Cx {
 
 impl From<Cx> for chats::commands::Cx {
     fn from(cx: Cx) -> Self {
-        Self {
-            chat: cx.state.chat.clone(),
-            swarm_coordinator: cx.state.swarm_coordinator.clone(),
-            agent: cx.agent,
-            app: std::sync::Arc::new(cx.state),
-        }
+        Self::new(
+            cx.state.chat.clone(),
+            std::sync::Arc::new(cx.state),
+            cx.agent,
+        )
     }
 }
 
@@ -126,7 +125,7 @@ impl projects::routes::App for AppState {
     }
 
     async fn busy_sessions(&self) -> Vec<String> {
-        self.chat.busy().await
+        self.chat.busy().working().await
     }
 
     async fn while_idle<'a>(
@@ -143,7 +142,7 @@ impl projects::routes::App for AppState {
         locale: String,
         agent: Option<agents::StarterAgent>,
     ) {
-        chats::starter::warm(project, locale, agent);
+        chats::text::warm_starter(project, locale, agent);
     }
 
     fn pick_folder(&self) -> system::error::Result<Option<std::path::PathBuf>> {
@@ -223,7 +222,12 @@ impl agents::commands::App for AppState {
     }
 
     fn lift_usage_limit(&self, harness: &str, profile: Option<&str>) {
-        self.chat.lift_usage_limit((harness, profile), None, None);
+        if let Err(error) = self.chat.usage_limit(chats::LimitChange::Clear {
+            account: (harness, profile),
+            model: None,
+        }) {
+            eprintln!("orx up: could not clear {harness}'s usage limit: {error:#}");
+        }
     }
 
     fn record_antigravity_invocation(
@@ -763,7 +767,7 @@ commands![
     projects::routes::files::ManageProjectFile,
     chats::commands::MarkChatReportRead,
     chats::commands::swarm::MarkSwarmRead,
-    super::api_v2::Milestone,
+    chats::commands::Milestone,
     chats::commands::MoveChatToProject,
     agents::commands::opencode::OpenCodeSignInStatus,
     projects::routes::OpenProject,
