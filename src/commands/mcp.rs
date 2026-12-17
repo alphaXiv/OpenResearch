@@ -291,7 +291,7 @@ fn chat_asks_before_tools() -> bool {
     let Ok(session) = std::env::var("ORX_SESSION_ID") else {
         return false;
     };
-    let path = agents::antigravity::approvals_path(&session);
+    let path = agents::gate_approvals_path(&session);
     path.try_exists().unwrap_or_else(|error| {
         eprintln!(
             "orx antigravity-gate: could not read {}: {error}",
@@ -352,10 +352,8 @@ fn save_stop_error(payload: &Value) {
         return;
     };
     let saved = json!({"conversationId": payload["conversationId"], "error": error});
-    if let Err(failure) = std::fs::write(
-        agents::antigravity::stop_error_path(&session),
-        saved.to_string(),
-    ) {
+    if let Err(failure) = std::fs::write(agents::gate_stop_error_path(&session), saved.to_string())
+    {
         eprintln!("orx antigravity-gate: could not save agy's turn error: {failure}");
     }
 }
@@ -517,5 +515,5 @@ fn invocation_key(payload: &Value, conversation: &str, step: i64) -> Option<Stri
                 .filter(|row| row["type"] == "PLANNER_RESPONSE")
                 .find_map(|row| row["step_index"].as_i64().filter(|index| *index >= step))
         });
-    planner.map(|planner| agents::antigravity::invocation_sample_id(conversation, planner))
+    planner.map(|planner| agents::gate_invocation_sample_id(conversation, planner))
 }

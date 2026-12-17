@@ -29,7 +29,6 @@ use crate::updates;
 use crate::workspace_state::{GlobalWorkspaceState, ProjectWorkspace, WorkspaceState};
 use crate::{browser, UpArgs};
 use agents::commands::HarnessQuery;
-use agents::opencode::AgentHost;
 use chats::ChatHost;
 use remote::host::HostDescriptor;
 use store::{is_terminal_status, SshHostTest, Store, StoredAgentSelection, UiStateChanges};
@@ -75,6 +74,7 @@ pub(crate) mod ui_state;
 pub(crate) mod usage;
 use ::runs::commands::refused;
 use ::runs::run::ApiRun;
+use agents::catalog::{payload_is_provisional, Catalog, CatalogChange};
 pub(crate) use api::ProjectIdPath;
 use api::{bad_request, blocking_api, not_found, Acknowledged, ApiError, OkReply, OK};
 use chats::commands::{chat_shown_runs_json, sidebar_session_json, sidebar_totals, SessionPath};
@@ -85,9 +85,7 @@ use command_terminal::{
 use compute_settings::*;
 use delete_project::{delete_project_inner, DeleteProjectQuery};
 use harness_catalog::{
-    detected_harnesses, harnesses_payload, payload_is_provisional, prune_opencode_provider,
-    publish_harness, recheck_opencode, refresh_harness, remove_harness_install,
-    spawn_agent_preflight, spawn_agent_updates, AgentHostEvents, HarnessCatalog,
+    harnesses_payload, remove_harness_install, spawn_agent_preflight, spawn_agent_updates,
 };
 use project_terminal::project_terminal_root;
 use projects::routes::files::{
@@ -224,12 +222,9 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let terminals: Arc<terminals::Terminals> = Arc::default();
     let stopping = Arc::new(AtomicBool::new(false));
 
-    let agent = agents::opencode::host().clone();
-    agent.set_model_override(args.model.clone());
-    agent.start_reaper();
+    agents::start_hosts(args.model.clone());
     let events = UiEvents::default();
-    let catalog_slot: Arc<std::sync::OnceLock<Arc<HarnessCatalog>>> =
-        Arc::new(std::sync::OnceLock::new());
+    let catalog_slot: Arc<std::sync::OnceLock<Arc<Catalog>>> = Arc::new(std::sync::OnceLock::new());
     let chat = {
         let events = events.clone();
         let catalog = catalog_slot.clone();
@@ -277,18 +272,34 @@ pub async fn run(args: UpArgs) -> Result<()> {
             }),
         })
     };
-    let harnesses = Arc::new(HarnessCatalog::new(
-        chat.harnesses(),
-        data_dir_move_in_progress.clone(),
-    ));
+    let harnesses = {
+        let events = events.clone();
+        Catalog::new(
+            chat.harnesses(),
+            data_dir_move_in_progress.clone(),
+            move |change| match change {
+                CatalogChange::Catalog => events.emit(UiEvent::HarnessCatalog {}),
+                CatalogChange::Auth { harness, state } => events.emit(UiEvent::HarnessAuth {
+                    harness: harness.to_string(),
+                    auth_state: state,
+                }),
+                CatalogChange::Usage => events.emit(UiEvent::UsageChanged {}),
+                CatalogChange::Detected(report) => crate::telemetry::harness::capture_detect(
+                    report.fill,
+                    report.depth,
+                    report.ms,
+                    report.first_ready_ms,
+                    report.installed,
+                    report.ready,
+                ),
+                CatalogChange::Settled(payload) => {
+                    crate::telemetry::harness::capture_initial(payload)
+                }
+            },
+        )
+    };
     let _ = catalog_slot.set(harnesses.clone());
-    let host_events: Arc<dyn agents::contract::HostEvents> = Arc::new(AgentHostEvents {
-        events: events.clone(),
-        catalog: harnesses.clone(),
-    });
-    for harness in agents::builtin_agents() {
-        harness.start(host_events.clone());
-    }
+    agents::start(&harnesses);
     tokio::spawn(agents::models::prices::keep_fresh());
 
     let api = Arc::new(api_v2::Api::new(
@@ -307,7 +318,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
 
     let remote_instance_id = persistent_host.then(crate::commands::remote_host::instance_id);
     let state = AppState {
-        agent: agent.clone(),
         chat: chat.clone(),
         events,
         harnesses,
@@ -328,7 +338,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         headless: args.headless,
         reopen: Arc::default(),
         trackio: Arc::default(),
-        opencode_signins: Arc::default(),
+        sign_ins: Arc::default(),
         terminals,
         swarm_coordinator: chats::swarm::SwarmCoordinatorHandle::new(),
     };
@@ -550,7 +560,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
                 async move {
                     match state.harnesses.cached_payload() {
                         Some(payload) => payload,
-                        None => detected_harnesses(&state, &HarnessQuery::default()).await,
+                        None => state.harnesses.detected(&HarnessQuery::default()).await,
                     }
                 }
             }
@@ -601,7 +611,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     } else {
         state.chat.shut_down(turns::Shutdown::StopAll).await;
     }
-    state.opencode_signins.shutdown().await;
+    state.sign_ins.shutdown().await;
     state.remote_sessions.shutdown().await;
     state.terminals.shutdown().await;
     if !hand_off {
@@ -972,10 +982,9 @@ async fn persistent_shutdown_signal() {
 
 #[derive(Clone)]
 struct AppState {
-    agent: Arc<AgentHost>,
     chat: Arc<ChatHost>,
     events: UiEvents,
-    harnesses: Arc<HarnessCatalog>,
+    harnesses: Arc<Catalog>,
     project_lifecycle: Arc<ProjectLifecycle>,
     project_creation_lock: Arc<tokio::sync::Mutex<()>>,
     operations: publish::Operations,
@@ -991,7 +1000,7 @@ struct AppState {
     headless: bool,
     reopen: Arc<AtomicBool>,
     trackio: Arc<crate::local::trackio::LocalServer>,
-    opencode_signins: Arc<agents::opencode::signin::SignIns>,
+    sign_ins: Arc<agents::setup::SignIns>,
     terminals: Arc<terminals::Terminals>,
     swarm_coordinator: chats::swarm::SwarmCoordinatorHandle,
 }
@@ -1785,7 +1794,7 @@ async fn begin_restart(
         Some("a request, a sign-in, a terminal or an import is still in progress.")
     } else if state.data_dir_move_in_progress.load(Ordering::SeqCst) {
         Some("the data directory is moving.")
-    } else if state.opencode_signins.in_progress() {
+    } else if state.sign_ins.in_progress() {
         Some("an OpenCode sign-in is still open.")
     } else if !stop_agents
         && !state

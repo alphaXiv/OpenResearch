@@ -1,3 +1,4 @@
+use crate::contract::Report;
 use serde_json::Value;
 
 use super::state::TurnState;
@@ -56,7 +57,7 @@ pub(super) fn record_message(ctx: &mut Turn<'_>, message: &Value) {
             .and_then(Value::as_u64)
     };
     let id = format!("{}{id}", ctx.usage_prefix());
-    ctx.sink.usage_sample(UsageSample {
+    ctx.sink.report(Report::Sample(UsageSample {
         id,
         model: model.map(str::to_string),
         provider: None,
@@ -70,7 +71,7 @@ pub(super) fn record_message(ctx: &mut Turn<'_>, message: &Value) {
             reasoning_tokens: None,
         },
         cost_usd: None,
-    });
+    }));
 }
 
 pub(super) fn claude_result_usage_samples(event: &Value) -> Vec<UsageSample> {
@@ -190,13 +191,13 @@ pub(super) fn report_result_usage(
             && event_used.is_some()
             && (result_ttl.is_some() || claude_cache_touched(last_usage)))
         .then(system::now_ms);
-        ctx.sink.context_usage(ContextUsage {
+        ctx.sink.report(Report::Context(ContextUsage {
             used_tokens: used,
             context_window,
             cache_ttl_secs,
             cache_warmed_at,
             ..Default::default()
-        });
+        }));
     }
     event_used
 }

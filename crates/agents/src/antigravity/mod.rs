@@ -9,11 +9,11 @@ use async_trait::async_trait;
 
 use crate::acp::process::host::host;
 use crate::contract::HarnessInfo;
-use crate::contract::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::contract::{
-    Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, SessionEvents,
-    SessionRef, TurnInput, TurnSink,
+    Account, AgentSpec, CompactInput, DetectInput, Driver, EndReason, InterruptOutcome,
+    SessionEvents, SessionRef, SkillPaths, TurnInput, TurnSink,
 };
+use crate::contract::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::transcript::{PromptAnswer, WirePrompt};
 pub use driver::{invocation_sample_id, normalize_tool, without_hook_notice};
 use spec::SPEC;
@@ -23,11 +23,7 @@ use system::error::{anyhow, Result};
 pub struct Antigravity;
 
 #[async_trait]
-impl Agent for Antigravity {
-    fn spec(&self) -> &AgentSpec {
-        &SPEC
-    }
-
+impl Account for Antigravity {
     fn candidates(&self) -> Vec<PathBuf> {
         spec::agy_candidates()
     }
@@ -38,6 +34,13 @@ impl Agent for Antigravity {
             input.snapshot,
         )
         .await
+    }
+}
+
+#[async_trait]
+impl Driver for Antigravity {
+    fn spec(&self) -> &AgentSpec {
+        &SPEC
     }
 
     async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
@@ -95,11 +98,7 @@ impl Agent for Antigravity {
         Ok(())
     }
 
-    fn config_home(&self) -> Option<PathBuf> {
-        spec::config_home()
-    }
-
-    fn native_skill_roots(&self) -> Vec<PathBuf> {
-        spec::native_skill_roots()
+    fn skills(&self) -> SkillPaths {
+        SkillPaths::new(spec::config_home(), spec::native_skill_roots())
     }
 }

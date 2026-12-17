@@ -1,3 +1,5 @@
+use crate::contract::Report;
+use crate::contract::SessionNote;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -45,7 +47,8 @@ pub(super) async fn configure(
     let events = &session.events;
     let session_id = &session.session_id;
     events
-        .native_configuration()?
+        .native()
+        .configuration()?
         .ok_or_else(|| anyhow!("This chat is not an ACP session"))?;
     let _reservation;
     let client = match host().connected(session_id).await {
@@ -54,7 +57,7 @@ pub(super) async fn configure(
             client
         }
         Err(_) => {
-            _reservation = Some(events.reserve().await?);
+            _reservation = Some(events.native().reserve().await?);
             let native_id = session
                 .native_session_id
                 .as_deref()
@@ -67,9 +70,9 @@ pub(super) async fn configure(
                 .restore(native_id, &cwd, orx_mcp_servers(&tools)?)
                 .await
             {
-                Ok(configuration) => {
-                    events.configure_natively(NativeConfiguration::Replace(&configuration))?
-                }
+                Ok(configuration) => events
+                    .native()
+                    .configure(NativeConfiguration::Replace(&configuration))?,
                 Err(error) => {
                     host().stop(session_id).await;
                     return Err(error);
@@ -144,7 +147,7 @@ async fn run_turn(ctx: &mut Turn<'_>, definition: &Definition) -> Result<()> {
         return Ok(());
     }
 
-    let apply_model = ctx.native_session_id.is_none() || ctx.events.handed_off()?;
+    let apply_model = ctx.native_session_id.is_none() || ctx.events.native().handed_off()?;
 
     let (cwd, _) = ctx.events.playbook(Some(SESSION_SKILLS_DIR)).await?;
     let session = open_session(ctx, definition, &cwd, true, None).await?;
@@ -155,7 +158,8 @@ async fn run_turn(ctx: &mut Turn<'_>, definition: &Definition) -> Result<()> {
     {
         let configuration = ctx
             .events
-            .native_configuration()?
+            .native()
+            .configuration()?
             .ok_or_else(|| anyhow!("ACP session no longer exists"))?;
         let option = configuration["configOptions"]
             .as_array()
@@ -179,7 +183,8 @@ async fn run_turn(ctx: &mut Turn<'_>, definition: &Definition) -> Result<()> {
                 .client
                 .configure(ctx.events.as_ref(), id, model)
                 .await?;
-            ctx.events.session_changed(true);
+            ctx.events
+                .notify(SessionNote::SessionChanged { busy: true });
         }
     }
     prompt_session(ctx, &session).await?;
@@ -214,7 +219,7 @@ pub async fn open_session(
     persist_configuration: bool,
     log: Option<&std::path::Path>,
 ) -> Result<OpenSession> {
-    ctx.sink.resolve_stale_prompts()?;
+    ctx.sink.prompts().resolve_stale()?;
     let host = host();
     let mut client = host
         .get(
@@ -243,7 +248,7 @@ pub async fn open_session(
     let mut restored = false;
     if client.native_id().is_none() {
         let saved_configuration = if persist_configuration {
-            ctx.events.native_configuration()?
+            ctx.events.native().configuration()?
         } else {
             None
         };
@@ -304,7 +309,8 @@ pub async fn open_session(
         restored = !created;
         if let Some(configuration) = configuration.filter(|_| persist_configuration) {
             ctx.events
-                .configure_natively(NativeConfiguration::Replace(&configuration))?;
+                .native()
+                .configure(NativeConfiguration::Replace(&configuration))?;
             if created {
                 if let Some(saved) = saved_configuration {
                     client
@@ -312,7 +318,8 @@ pub async fn open_session(
                         .await?;
                 }
             }
-            ctx.events.session_changed(true);
+            ctx.events
+                .notify(SessionNote::SessionChanged { busy: true });
         }
     }
     let native_id = client
@@ -379,7 +386,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                     )
                 })
                 .collect();
-            match ctx.sink.hold_steers(saved) {
+            match ctx.sink.steers().hold(saved) {
                 Ok(held) => {
                     let held_ids: HashSet<&str> = held.iter().map(|s| s.id.as_str()).collect();
                     for (req_id, steer_id) in existing.steer_requests {
@@ -461,7 +468,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
             match waited {
                 Waited::Steer(steer) => {
                     let steer = *steer;
-                    if !ctx.sink.steer_pending(&steer.id) {
+                    if !ctx.sink.steers().pending(&steer.id) {
                         continue;
                     }
                     while let Ok(event) = events.try_recv() {
@@ -515,7 +522,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                                     if !in_flight.is_empty() || !results.is_empty() {
                                         let (_, steer, _) = steers.remove(pos);
                                         client.wire.take_steer_outcome(&steer.id);
-                                        ctx.sink.release_steer(&steer.id);
+                                        ctx.sink.steers().release(&steer.id);
                                         checkpoint(ctx, session, &tools, &steers)?;
                                         client.wire.advance();
                                         if !in_flight.is_empty() {
@@ -543,14 +550,14 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                             true
                         };
                         if succeeded {
-                            ctx.sink.record_steer_at(&steer, insert_at);
+                            ctx.sink.steers().record_at(&steer, insert_at);
                             for (_, _, other_pos) in &mut steers {
                                 if *other_pos >= insert_at {
                                     *other_pos += 1;
                                 }
                             }
                         } else {
-                            ctx.sink.release_steer(&steer.id);
+                            ctx.sink.steers().release(&steer.id);
                         }
                     }
                     if let Some(samples) = prompt_token_usage(
@@ -558,7 +565,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                         &result,
                         session.restored,
                     ) {
-                        ctx.sink.native_usage(NativeUsage::Prompts(samples));
+                        ctx.sink.report(Report::Native(NativeUsage::Prompts(samples)));
                     }
                     results.push(result);
                     if !in_flight.is_empty() {
@@ -617,11 +624,11 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
         }
     };
     if let Some(cost) = tools.session_cost.clone() {
-        ctx.sink.native_usage(NativeUsage::SessionCost {
+        ctx.sink.report(Report::Native(NativeUsage::SessionCost {
             native_session: session.native_id.clone(),
             cost,
             restored: session.restored,
-        });
+        }));
     }
     if results
         .last()
@@ -651,7 +658,7 @@ async fn settle_steers_on_error(
         let (outcome, sent) = client.wire.settle_steer_state(&steer.id);
         match (outcome, sent) {
             (Some(true), _) => {
-                ctx.sink.record_steer_at(&steer, insert_at);
+                ctx.sink.steers().record_at(&steer, insert_at);
                 for (_, _, other_pos) in steers.iter_mut() {
                     if *other_pos >= insert_at {
                         *other_pos += 1;
@@ -667,14 +674,14 @@ async fn settle_steers_on_error(
                 touched = true;
             }
             (Some(false), _) | (None, false) => {
-                ctx.sink.release_steer(&steer.id);
+                ctx.sink.steers().release(&steer.id);
             }
             (None, true) => {
                 let reason = format!(
                     "The agent disconnected before confirming whether this steering message was applied: \"{}\"",
                     steer.display
                 );
-                ctx.sink.record_steer_at(&steer, insert_at);
+                ctx.sink.steers().record_at(&steer, insert_at);
                 for (_, _, other_pos) in steers.iter_mut() {
                     if *other_pos >= insert_at {
                         *other_pos += 1;
@@ -695,12 +702,12 @@ async fn settle_steers_on_error(
             );
         }
         for (id, reason) in uncertain_or_done {
-            if ctx.sink.steer_pending(&id) && !ctx.sink.block_stop_steer(&id, &reason) {
+            if ctx.sink.steers().pending(&id) && !ctx.sink.steers().block_stop(&id, &reason) {
                 keep_held.insert(id);
             }
         }
     }
-    ctx.sink.release_steers_except(&keep_held);
+    ctx.sink.steers().release_except(&keep_held);
 }
 
 fn is_explicit_rpc_rejection(client: &Client, error: &system::error::Error) -> bool {

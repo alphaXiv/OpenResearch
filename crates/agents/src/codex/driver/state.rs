@@ -7,6 +7,6 @@ pub(super) enum TurnEnd {
 
 impl Turn<'_> {
     pub(super) fn mark_native_retry_exhausted(&mut self) {
-        self.sink.native_retry_exhausted();
+        self.sink.retry().native_exhausted();
     }
 }

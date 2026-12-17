@@ -4,6 +4,8 @@ mod state;
 mod subagents;
 mod usage;
 
+use crate::contract::Report;
+use crate::contract::SessionNote;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,8 +28,8 @@ use crate::contract::{
 use crate::contract::{CompactOutcome, TurnResult};
 use crate::native_store::NativeStore;
 use crate::options::PermissionMode;
-use crate::shared::Turn;
 use crate::shared::Waited;
+use crate::shared::{within_budget, Turn};
 use crate::transcript::{SteerMessage, WirePart, WirePrompt};
 use events::apply_event;
 use state::TurnState;
@@ -41,7 +43,7 @@ fn commit_attempt_session(ctx: &mut Turn<'_>, state: &TurnState) {
         }
         if state.native_message_id.is_some() {
             if let Some(id) = state.native_message_id.as_deref() {
-                ctx.sink.native_message(id);
+                ctx.sink.report(Report::NativeMessage(id));
             }
         }
     }
@@ -110,7 +112,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                 .await
                 .ok_or_else(|| anyhow!("Claude Code stopped before this turn could resume"))?;
             let sent = std::mem::take(&mut progress.steers);
-            match ctx.sink.hold_steers(sent) {
+            match ctx.sink.steers().hold(sent) {
                 Ok(held) => progress.steers = held,
                 Err(error) => eprintln!(
                     "orx up: could not hold the steers turn {} sent before the restart: {error:#}",
@@ -132,13 +134,14 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
         None => loop {
             let settling = std::time::Instant::now();
             host().settle_auth(&spec).await;
-            ctx.sink.pause_retry_budget(settling.elapsed());
+            ctx.sink.retry().pause_budget(settling.elapsed());
             let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
             let acquire = host().acquire_turn(spec.clone(), tx);
-            let result = ctx.within_budget("Claude Code setup", acquire).await?;
+            let result =
+                within_budget(ctx.sink.retry().remaining(), "Claude Code setup", acquire).await?;
             match result {
                 Ok(route) => {
-                    ctx.sink.clear_retry();
+                    ctx.sink.retry().clear();
                     break (route, rx, None);
                 }
                 Err(error) => {
@@ -267,14 +270,14 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
             }
             Waited::Steer(steer) => {
                 let steer = *steer;
-                if ctx.sink.steer_pending(&steer.id) {
+                if ctx.sink.steers().pending(&steer.id) {
                     progress
                         .steers
-                        .retain(|sent| ctx.sink.steer_pending(&sent.id));
+                        .retain(|sent| ctx.sink.steers().pending(&sent.id));
                     progress.steers.push(steer.clone());
                     checkpoint(ctx, keeper, applied, &progress);
                     if client.send_steer(&steer).await.is_err() {
-                        ctx.sink.release_steer(&steer.id);
+                        ctx.sink.steers().release(&steer.id);
                         progress.steers.retain(|sent| sent.id != steer.id);
                     }
                 }
@@ -284,7 +287,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                 deadline = tokio::time::Instant::now() + crate::shared::TURN_WATCHDOG;
                 event
             }
-            Waited::Event(Err(_)) if ctx.sink.permission_pending() => {
+            Waited::Event(Err(_)) if ctx.sink.prompts().permission_pending() => {
                 deadline = tokio::time::Instant::now()
                     + if progress.saw_event {
                         crate::shared::TURN_WATCHDOG
@@ -357,7 +360,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                 if progress.turn.had_activity {
                     commit_attempt_session(ctx, &progress.turn);
                 }
-                progress.turn.saw_prompt |= ctx.sink.prompted();
+                progress.turn.saw_prompt |= ctx.sink.prompts().prompted();
                 ctx.maybe_save(keeper, applied, &progress);
             }
             TurnEvent::Closed => {
@@ -400,7 +403,7 @@ async fn report_compact_at(ctx: &mut Turn<'_>, client: &ClaudeClient) {
         return;
     };
     if let Some(compact_at) = compact_at(&context) {
-        ctx.sink.compact_at(compact_at);
+        ctx.sink.report(Report::CompactAt(compact_at));
     }
 }
 
@@ -444,9 +447,9 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     let (skills, (repo, playbook)) = session_files(ctx.events.as_ref()).await?;
 
     let plan_mode = ctx.permission_mode == Some(PermissionMode::Plan);
-    let _ = ctx.sink.take_prompted();
+    let _ = ctx.sink.prompts().take_prompted();
     if ctx.resume.is_none() {
-        let _ = ctx.sink.resolve_stale_prompts();
+        let _ = ctx.sink.prompts().resolve_stale();
     }
 
     let native_session = match ctx.native_session_id.clone() {
@@ -497,8 +500,10 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         }
         if let Some(profile) = ctx.profile.as_deref() {
             signed_out = true;
-            ctx.events
-                .auth_changed(Some(profile), HarnessAuthState::NeedsLogin);
+            ctx.events.notify(SessionNote::AuthChanged {
+                profile: Some(profile),
+                state: HarnessAuthState::NeedsLogin,
+            });
             ctx.sink.push_error(
                 "Claude Code is signed out of this account. Sign in to it again, then retry this message."
                     .to_string(),
@@ -518,7 +523,10 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         };
         let snapshot = host().auth_snapshot();
         if host().claim_auth_announcement(snapshot.generation) {
-            ctx.events.auth_changed(None, snapshot.state);
+            ctx.events.notify(SessionNote::AuthChanged {
+                profile: None,
+                state: snapshot.state,
+            });
         }
         if auth == HarnessAuthState::Ready
             && !attempt.had_activity
@@ -564,7 +572,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         break;
     }
 
-    let saw_prompt = state.saw_prompt || ctx.sink.take_prompted();
+    let saw_prompt = state.saw_prompt || ctx.sink.prompts().take_prompted();
     if crate::shared::should_synthesize_plan(
         plan_mode,
         saw_prompt,

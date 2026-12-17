@@ -1,3 +1,4 @@
+use crate::contract::Report;
 use serde_json::Value;
 
 use super::cards::{plan_prompt, question_prompt};
@@ -311,19 +312,19 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
                     (cache_ttl_secs.is_some() || claude_cache_touched(usage)).then(system::now_ms);
                 state.cache_ttl_seen_this_turn |= cache_ttl_secs.is_some();
                 state.cache_warmed_this_turn |= cache_warmed_at.is_some();
-                ctx.sink.context_usage(ContextUsage {
+                ctx.sink.report(Report::Context(ContextUsage {
                     used_tokens: used,
                     context_window: None,
                     cache_ttl_secs,
                     cache_warmed_at,
                     ..Default::default()
-                });
+                }));
             }
         }
         Some("command_lifecycle") => {
             if let Some(command) = started_command(event) {
                 if let Some(steer) = ctx.pending_steer(|steer| steer_uuid(steer) == command) {
-                    ctx.sink.record_steer(&steer);
+                    ctx.sink.steers().record(&steer);
                 }
             }
         }
@@ -377,13 +378,17 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Val
             if info["status"] == "rejected" && !state.model_limited {
                 record_limit(ctx, info);
             }
-            ctx.sink.plan_limits_changed();
+            ctx.sink.report(Report::PlanLimitsChanged);
         }
         Some("result") => {
             if let Some(scope) = event.get("session_id").and_then(Value::as_str) {
                 let samples = claude_result_usage_samples(event);
                 let prefix = ctx.usage_prefix();
-                ctx.sink.usage_samples(&prefix, scope, samples);
+                ctx.sink.report(Report::Samples {
+                    prefix: &prefix,
+                    scope,
+                    samples,
+                });
             }
             state.saw_result = true;
             if let Some(sid) = event.get("session_id").and_then(Value::as_str) {

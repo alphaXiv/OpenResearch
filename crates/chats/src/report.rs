@@ -385,7 +385,9 @@ async fn pass(host: &Arc<ChatHost>) -> Result<()> {
     }
     let codex = ready
         .iter()
-        .filter(|chat| chat.harness == "codex")
+        .filter(|chat| {
+            agents::agent(&chat.harness).is_some_and(|agent| agent.spec().caps.watcher_catalog)
+        })
         .map(|chat| chat.profile_id.clone())
         .collect();
     refresh_catalogs(codex).await;

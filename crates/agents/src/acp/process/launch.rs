@@ -1,3 +1,4 @@
+use crate::contract::SessionNote;
 use std::io::Write;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -321,19 +322,20 @@ pub(super) async fn connect(
                                 })?;
                                 let busy = notifications.events.lock().unwrap().is_some();
                                 events
-                                    .configure_natively(NativeConfiguration::Update(update))
+                                    .native()
+                                    .configure(NativeConfiguration::Update(update))
                                     .map_err(|error| {
                                         agent_client_protocol::Error::internal_error()
                                             .data(error.to_string())
                                     })?;
-                                events.session_changed(busy);
+                                events.notify(SessionNote::SessionChanged { busy });
                             }
                             let delivered = notifications.emit(Event::Update(update.clone()));
                             if !delivered && update["sessionUpdate"] == "session_info_update" {
                                 if let (Some(title), Some(events)) =
                                     (update["title"].as_str(), &events)
                                 {
-                                    events.title(title, false);
+                                    events.notify(SessionNote::Title { title, busy: false });
                                 }
                             }
                         }

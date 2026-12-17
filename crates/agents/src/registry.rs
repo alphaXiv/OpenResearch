@@ -2,7 +2,7 @@ use futures::StreamExt;
 
 use system::error::{anyhow, Result};
 
-use crate::contract::FailureCause;
+use crate::contract::{Driver, FailureCause, Harness};
 use crate::contract::{HarnessAuthState, HarnessInfo};
 use crate::options::HarnessOptions;
 use crate::{acp, antigravity, claude, codex, contract, cursor, hooks, opencode};
@@ -15,7 +15,7 @@ pub fn known_origin(origin: &str) -> bool {
 }
 
 pub fn failure_cause(kind: &str, message: &str) -> Option<FailureCause> {
-    let specs = builtin_agents().map(contract::Agent::spec);
+    let specs = builtin_agents().map(Driver::spec);
     specs
         .iter()
         .flat_map(|spec| spec.failure_kinds)
@@ -38,12 +38,15 @@ pub fn harness_options(harness_id: &str) -> Option<HarnessOptions> {
     }
 }
 
-pub fn all() -> Vec<Box<dyn contract::Agent>> {
+pub fn all() -> Vec<Box<dyn Driver>> {
     registry_with_acp(crate::acp::registered_definitions())
+        .into_iter()
+        .map(|harness| harness as Box<dyn Driver>)
+        .collect()
 }
 
-fn registry_with_acp(definitions: Vec<crate::acp::Definition>) -> Vec<Box<dyn contract::Agent>> {
-    let mut harnesses: Vec<Box<dyn contract::Agent>> = vec![
+fn registry_with_acp(definitions: Vec<crate::acp::Definition>) -> Vec<Box<dyn Harness>> {
+    let mut harnesses: Vec<Box<dyn Harness>> = vec![
         Box::new(claude::ClaudeCode),
         Box::new(codex::Codex),
         Box::new(opencode::OpenCode),
@@ -51,12 +54,16 @@ fn registry_with_acp(definitions: Vec<crate::acp::Definition>) -> Vec<Box<dyn co
         Box::new(antigravity::Antigravity),
     ];
     harnesses.extend(definitions.into_iter().map(|definition| {
-        Box::new(acp::Acp::new(definition, crate::managed::product)) as Box<dyn contract::Agent>
+        Box::new(acp::Acp::new(definition, crate::managed::product)) as Box<dyn Harness>
     }));
     harnesses
 }
 
-pub fn builtin_agents() -> [&'static dyn contract::Agent; 5] {
+pub fn builtin_agents() -> [&'static dyn Driver; 5] {
+    builtin_harnesses().map(|harness| harness as &dyn Driver)
+}
+
+pub(crate) fn builtin_harnesses() -> [&'static dyn Harness; 5] {
     [
         &claude::ClaudeCode,
         &codex::Codex,
@@ -69,7 +76,7 @@ pub fn builtin_agents() -> [&'static dyn contract::Agent; 5] {
 pub fn sign_in_revision(harness: &str, profile: Option<&str>) -> Result<String> {
     use sha2::{Digest, Sha256};
 
-    let (files, vars) = match agent(harness) {
+    let (files, vars) = match lookup(harness) {
         Some(agent) => agent.sign_in_sources(profile)?,
         None => Default::default(),
     };
@@ -89,7 +96,11 @@ pub fn sign_in_revision(harness: &str, profile: Option<&str>) -> Result<String> 
     Ok(format!("{:x}", Sha256::digest(revision)))
 }
 
-pub fn agent(id: &str) -> Option<Box<dyn contract::Agent>> {
+pub fn agent(id: &str) -> Option<Box<dyn Driver>> {
+    lookup(id).map(|harness| harness as Box<dyn Driver>)
+}
+
+pub(crate) fn lookup(id: &str) -> Option<Box<dyn Harness>> {
     let definitions = if id.starts_with("acp:") {
         crate::acp::registered_definitions()
     } else {
@@ -100,10 +111,20 @@ pub fn agent(id: &str) -> Option<Box<dyn contract::Agent>> {
         .find(|agent| agent.spec().id == id)
 }
 
-pub fn launched(id: &str, launch: crate::acp::Definition) -> Option<Box<dyn contract::Agent>> {
-    (launch.id == id).then(|| {
-        Box::new(acp::Acp::new(launch, crate::managed::product)) as Box<dyn contract::Agent>
-    })
+pub fn launched(id: &str, launch: crate::acp::Definition) -> Option<Box<dyn Driver>> {
+    (launch.id == id)
+        .then(|| Box::new(acp::Acp::new(launch, crate::managed::product)) as Box<dyn Driver>)
+}
+
+pub fn start_hosts(model_override: Option<String>) {
+    let host = opencode::host();
+    host.set_model_override(model_override);
+    host.start_reaper();
+}
+
+pub fn start(catalog: &std::sync::Arc<crate::catalog::Catalog>) {
+    claude::host().start(catalog.clone());
+    codex::host().start_reaper();
 }
 
 pub async fn end_session(session_id: &str, why: contract::EndReason) {
@@ -113,7 +134,7 @@ pub async fn end_session(session_id: &str, why: contract::EndReason) {
 }
 
 pub async fn shutdown() {
-    futures::future::join_all(builtin_agents().map(contract::Agent::shutdown)).await;
+    futures::future::join_all(builtin_agents().map(Driver::shutdown)).await;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,7 +143,15 @@ pub enum Depth {
     Full,
 }
 
-pub async fn detect(agent: &dyn contract::Agent, depth: Depth) -> Option<HarnessInfo> {
+pub async fn detect(id: &str, depth: Depth) -> Option<HarnessInfo> {
+    detect_with(lookup(id)?.as_ref(), depth).await
+}
+
+pub async fn detect_launched(launch: crate::acp::Definition, depth: Depth) -> Option<HarnessInfo> {
+    detect_with(&acp::Acp::new(launch, crate::managed::product), depth).await
+}
+
+async fn detect_with(agent: &dyn Harness, depth: Depth) -> Option<HarnessInfo> {
     let snapshot = depth == Depth::Snapshot;
     let timing = crate::shared::detect::detect_timing();
     let start = std::time::Instant::now();
@@ -159,7 +188,7 @@ pub async fn detect(agent: &dyn contract::Agent, depth: Depth) -> Option<Harness
     })
 }
 
-fn catalog_harnesses() -> impl Iterator<Item = Box<dyn contract::Agent>> {
+fn catalog_harnesses() -> impl Iterator<Item = Box<dyn Harness>> {
     registry_with_acp(crate::acp::catalog_definitions(crate::managed::product)).into_iter()
 }
 
@@ -172,7 +201,7 @@ pub fn catalog_harness_ids() -> Vec<String> {
 pub fn detect_all(depth: Depth) -> impl futures::Stream<Item = (usize, HarnessInfo)> {
     catalog_harnesses()
         .enumerate()
-        .map(|(i, h)| async move { detect(h.as_ref(), depth).await.map(|info| (i, info)) })
+        .map(|(i, h)| async move { detect_with(h.as_ref(), depth).await.map(|info| (i, info)) })
         .collect::<futures::stream::FuturesUnordered<_>>()
         .filter_map(std::future::ready)
 }
@@ -204,5 +233,13 @@ impl StarterAgent {
         let honours =
             agent(&self.harness).is_some_and(|agent| agent.spec().caps.one_shot_honours_model);
         honours.then_some(self.model.as_deref()).flatten()
+    }
+}
+
+pub fn skips_saved_env(harness: &str, key: &str) -> bool {
+    match harness {
+        "claude-code" => crate::claude::sign_in_vars().any(|var| var == key),
+        "codex" => matches!(key, "CODEX_API_KEY" | "OPENAI_BASE_URL"),
+        _ => false,
     }
 }

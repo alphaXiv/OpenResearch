@@ -6,10 +6,12 @@ use serde_json::Value;
 
 use crate::ChatEvent;
 use crate::ChatHost;
-use agents::contract::{NativeConfiguration, PermissionDecision, SessionEvents, UsageEvent};
+use agents::contract::{
+    NativeConfiguration, NativeState, PermissionDecision, SessionEvents, SessionModels,
+    SessionNote, UsageEvent,
+};
 use agents::transcript::{OrxDisplay, WirePart};
-use agents::{HarnessAuthState, PermissionMode};
-use keep::KeptHandle;
+use agents::PermissionMode;
 use store::{InvocationIdentity, LocalProject, Store};
 use system::error::{anyhow, Result};
 use turns::record_unowned;
@@ -63,8 +65,74 @@ impl ChatEvents {
 
 #[async_trait]
 impl SessionEvents for ChatEvents {
-    fn session_id(&self) -> &str {
-        &self.session_id
+    fn notify(&self, note: SessionNote<'_>) {
+        match note {
+            SessionNote::Closed => {
+                let prefix = format!("{}-late:{}:", self.harness, self.session_id);
+                if let Err(error) =
+                    Store::open().and_then(|store| store.finalize_usage_turns(&prefix, "cancelled"))
+                {
+                    eprintln!(
+                        "orx up: could not close {} sub-agent usage: {error}",
+                        self.harness
+                    );
+                }
+            }
+            SessionNote::BackgroundChanged => {
+                if let Some(host) = self.host.upgrade() {
+                    host.emit(turns::TurnEvent::ChatBackground {
+                        session_id: self.session_id.clone(),
+                    });
+                }
+            }
+            SessionNote::Continuation => {
+                if let Some(host) = self.host.upgrade() {
+                    let session_id = self.session_id.clone();
+                    tokio::spawn(async move { host.record_continuation(&session_id).await });
+                }
+            }
+            SessionNote::AuthChanged { profile, state } => {
+                if let Some(host) = self.host.upgrade() {
+                    host.emit(ChatEvent::HarnessAuth {
+                        harness: self.harness.clone(),
+                        profile: profile.map(str::to_string),
+                        auth_state: state,
+                    });
+                }
+            }
+            SessionNote::Title { title, busy } => {
+                let title = title.trim();
+                if title.is_empty() {
+                    return;
+                }
+                let Ok(store) = Store::open() else {
+                    return;
+                };
+                if store
+                    .set_chat_session_title_if_placeholder(&self.session_id, title)
+                    .unwrap_or(false)
+                {
+                    self.emit_session(&store, busy);
+                }
+            }
+            SessionNote::SessionChanged { busy } => {
+                if let Ok(store) = Store::open() {
+                    self.emit_session(&store, busy);
+                }
+            }
+            SessionNote::Rerouted { key, model } => {
+                let identity = InvocationIdentity {
+                    harness: self.harness.clone(),
+                    model: model.to_string(),
+                    provider: None,
+                };
+                if let Err(error) =
+                    Store::open().and_then(|store| store.record_native_reroute(key, &identity))
+                {
+                    eprintln!("orx up: could not record {} reroute: {error}", self.harness);
+                }
+            }
+        }
     }
 
     fn prepare_command(&self, command: &mut tokio::process::Command) -> Result<()> {
@@ -109,78 +177,12 @@ impl SessionEvents for ChatEvents {
             .is_ok_and(|delegation| delegation.parent.is_some())
     }
 
-    fn invocation_context(&self, model: &str) -> Result<String> {
-        let identity = InvocationIdentity {
-            harness: self.harness.clone(),
-            model: model.to_string(),
-            provider: None,
-        };
-        identity.validate()?;
-        Ok(serde_json::to_string(&identity)?)
-    }
-
-    async fn resolved_model(&self, profile: Option<&str>, model: &str) -> Option<String> {
-        let host = self.host.upgrade()?;
-        let payload = host.harnesses.lock().unwrap().clone()?;
-        agents::catalog_entry(&payload, &self.harness, profile)?["models"]
-            .as_array()?
-            .iter()
-            .find(|entry| entry["id"].as_str() == Some(model))?["resolvedModel"]
-            .as_str()
-            .map(str::to_owned)
-    }
-
-    fn record_reroute(&self, key: &str, model: &str) {
-        let identity = InvocationIdentity {
-            harness: self.harness.clone(),
-            model: model.to_string(),
-            provider: None,
-        };
-        if let Err(error) =
-            Store::open().and_then(|store| store.record_native_reroute(key, &identity))
-        {
-            eprintln!("orx up: could not record {} reroute: {error}", self.harness);
-        }
-    }
-
-    fn rerouted_model(&self, key: &str) -> Option<String> {
-        let identity = Store::open()
-            .ok()?
-            .native_invocation_identity(&self.harness, key);
-        Some(identity.ok()??.model)
-    }
-
     fn idle_usage(&self, events: &[UsageEvent]) -> Result<()> {
         let store = Store::open()?;
         for event in events {
             record_unowned(&store, &self.harness, &self.session_id, event)?;
         }
         Ok(())
-    }
-
-    fn idle_output(
-        &self,
-        keeper: &KeptHandle,
-        offset: u64,
-        events: &[UsageEvent],
-        saved: &mut dyn FnMut() -> Result<()>,
-    ) -> Result<()> {
-        self.idle_usage(events)?;
-        saved()?;
-        keeper.ack(offset);
-        Ok(())
-    }
-
-    fn closed(&self) {
-        let prefix = format!("{}-late:{}:", self.harness, self.session_id);
-        if let Err(error) =
-            Store::open().and_then(|store| store.finalize_usage_turns(&prefix, "cancelled"))
-        {
-            eprintln!(
-                "orx up: could not close {} sub-agent usage: {error}",
-                self.harness
-            );
-        }
     }
 
     async fn is_busy(&self) -> bool {
@@ -264,29 +266,27 @@ impl SessionEvents for ChatEvents {
             .await
     }
 
-    fn background_changed(&self) {
-        if let Some(host) = self.host.upgrade() {
-            host.emit(turns::TurnEvent::ChatBackground {
-                session_id: self.session_id.clone(),
-            });
-        }
+    fn permission_id(&self) -> Result<Option<String>> {
+        let session = Store::open()?
+            .get_chat_session(&self.session_id)?
+            .ok_or_else(|| anyhow!("chat session not found"))?;
+        Ok(session
+            .permission_mode
+            .filter(|_| session.harness == self.harness))
     }
 
-    fn continuation(&self) {
-        if let Some(host) = self.host.upgrade() {
-            let session_id = self.session_id.clone();
-            tokio::spawn(async move { host.record_continuation(&session_id).await });
-        }
+    fn resolve_stale_prompts(&self) -> Result<()> {
+        self.host()?
+            .turns
+            .permissions()
+            .settle_stale(&self.session_id, true)
     }
 
-    fn auth_changed(&self, profile: Option<&str>, state: HarnessAuthState) {
-        if let Some(host) = self.host.upgrade() {
-            host.emit(ChatEvent::HarnessAuth {
-                harness: self.harness.clone(),
-                profile: profile.map(str::to_string),
-                auth_state: state,
-            });
-        }
+    async fn set_plan_mode(&self, plan_mode: bool) -> Result<()> {
+        self.host()?
+            .set_plan_mode(&self.session_id, plan_mode)
+            .await?;
+        Ok(())
     }
 
     fn workdir(&self) -> Result<PathBuf> {
@@ -308,68 +308,63 @@ impl SessionEvents for ChatEvents {
         Ok(parts)
     }
 
-    fn resolve_stale_prompts(&self) -> Result<()> {
-        self.host()?
-            .turns
-            .permissions()
-            .settle_stale(&self.session_id, true)
+    fn models(&self) -> &dyn SessionModels {
+        self
     }
 
-    async fn set_plan_mode(&self, plan_mode: bool) -> Result<()> {
-        self.host()?
-            .set_plan_mode(&self.session_id, plan_mode)
-            .await?;
-        Ok(())
+    fn native(&self) -> &dyn NativeState {
+        self
     }
+}
 
-    fn review_model(&self) -> Result<Option<String>> {
-        Ok(Store::open()?.ui_state()?.opencode_review_model)
-    }
-
-    fn title(&self, title: &str, busy: bool) {
-        let title = title.trim();
-        if title.is_empty() {
-            return;
-        }
-        let Ok(store) = Store::open() else {
-            return;
+#[async_trait]
+impl SessionModels for ChatEvents {
+    fn invocation_context(&self, model: &str) -> Result<String> {
+        let identity = InvocationIdentity {
+            harness: self.harness.clone(),
+            model: model.to_string(),
+            provider: None,
         };
-        if store
-            .set_chat_session_title_if_placeholder(&self.session_id, title)
-            .unwrap_or(false)
-        {
-            self.emit_session(&store, busy);
-        }
+        identity.validate()?;
+        Ok(serde_json::to_string(&identity)?)
     }
 
-    fn permission_id(&self) -> Result<Option<String>> {
-        let session = Store::open()?
-            .get_chat_session(&self.session_id)?
-            .ok_or_else(|| anyhow!("chat session not found"))?;
-        Ok(session
-            .permission_mode
-            .filter(|_| session.harness == self.harness))
+    async fn resolved(&self, profile: Option<&str>, model: &str) -> Option<String> {
+        let host = self.host.upgrade()?;
+        let payload = host.harnesses.lock().unwrap().clone()?;
+        agents::catalog_entry(&payload, &self.harness, profile)?["models"]
+            .as_array()?
+            .iter()
+            .find(|entry| entry["id"].as_str() == Some(model))?["resolvedModel"]
+            .as_str()
+            .map(str::to_owned)
     }
 
-    fn handed_off(&self) -> Result<bool> {
-        let store = Store::open()?;
-        let session = store
-            .get_chat_session(&self.session_id)?
-            .ok_or_else(|| anyhow!("chat {} is gone", self.session_id))?;
-        Ok(crate::handoff::position_for(&store, &session)?.switched)
+    fn rerouted(&self, key: &str) -> Option<String> {
+        let identity = Store::open()
+            .ok()?
+            .native_invocation_identity(&self.harness, key);
+        Some(identity.ok()??.model)
     }
 
-    fn invocation_models(&self, since: i64) -> Result<Vec<String>> {
+    fn used_since(&self, since: i64) -> Result<Vec<String>> {
         Store::open()?.chat_invocation_models(&self.harness, &self.session_id, since)
     }
 
-    fn native_configuration(&self) -> Result<Option<Value>> {
+    fn review(&self) -> Result<Option<String>> {
+        Ok(Store::open()?.ui_state()?.opencode_review_model)
+    }
+}
+
+#[async_trait]
+impl NativeState for ChatEvents {
+    fn configuration(&self) -> Result<Option<Value>> {
         Ok(Store::open()?
             .acp_session_state(&self.session_id)?
             .map(|state| state.configuration))
     }
 
-    fn configure_natively(&self, change: NativeConfiguration<'_>) -> Result<()> {
+    fn configure(&self, change: NativeConfiguration<'_>) -> Result<()> {
         let store = Store::open()?;
         match change {
             NativeConfiguration::Replace(configuration) => {
@@ -385,10 +380,12 @@ impl SessionEvents for ChatEvents {
         Ok(())
     }
 
-    fn session_changed(&self, busy: bool) {
-        if let Ok(store) = Store::open() {
-            self.emit_session(&store, busy);
-        }
+    fn handed_off(&self) -> Result<bool> {
+        let store = Store::open()?;
+        let session = store
+            .get_chat_session(&self.session_id)?
+            .ok_or_else(|| anyhow!("chat {} is gone", self.session_id))?;
+        Ok(crate::handoff::position_for(&store, &session)?.switched)
     }
 
     async fn reserve(&self) -> Result<Box<dyn Send>> {

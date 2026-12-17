@@ -423,13 +423,13 @@ fn discover_mirrored() -> (Vec<Mirrored>, Vec<SkillDiscovery>) {
     let mut out = Vec::new();
     let mut reports = Vec::new();
     for harness in agents::all() {
-        let roots = harness
-            .native_skill_roots()
+        let skills = harness.skills();
+        let roots = skills
+            .roots
             .into_iter()
             .map(|dir| (harness.spec().name.to_string(), dir, false))
             .chain(
-                harness
-                    .plugin_skills_dirs()
+                (skills.plugins)()
                     .into_iter()
                     .map(|(plugin, dir)| (plugin, dir, true)),
             );
@@ -475,6 +475,8 @@ fn collect_mirrored(
         skipped: Vec::new(),
         partial: false,
     };
+    let named_by_dir =
+        agents::agent(harness).is_some_and(|agent| agent.spec().caps.skill_name_from_dir);
     let only = (plugin && dir.join("SKILL.md").is_file()).then_some(dir);
     let entries = match fs::read_dir(only.and_then(Path::parent).unwrap_or(dir)) {
         Ok(entries) => entries,
@@ -527,7 +529,7 @@ fn collect_mirrored(
                 continue;
             }
         };
-        let fallback = (harness == "antigravity").then_some(dir_name.as_str());
+        let fallback = named_by_dir.then_some(dir_name.as_str());
         let fm = match parse_frontmatter_with_name(&content, fallback) {
             Ok(fm) => fm,
             Err(error) => {
@@ -602,7 +604,7 @@ pub fn list_for_harness(harness: Option<&str>) -> Vec<UserSkill> {
 
 pub fn fingerprint(harness: &str) -> Option<u64> {
     let roots = agents::agent(harness)
-        .map(|agent| agent.native_skill_roots())
+        .map(|agent| agent.skills().roots)
         .unwrap_or_default();
     fingerprint_in(&root(), harness, &roots)
 }
@@ -1089,7 +1091,10 @@ fn instructions_selected_in(
             }
             // Cursor's skill loader can ignore CURSOR_CONFIG_DIR even when its config respects it.
             if mirrored.iter().any(|skill| {
-                skill.dir == dir && skill.harness == "cursor" && !skill.plugin
+                skill.dir == dir
+                    && !skill.plugin
+                    && agents::agent(&skill.harness)
+                        .is_some_and(|agent| agent.spec().caps.skills_ignore_config_dir)
             }) {
                 return Some(format!(
                     "Use the `{name}` skill at `{}`. Read that SKILL.md and follow it.",

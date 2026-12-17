@@ -61,7 +61,7 @@ pub async fn send_run_notice_batch(
                 match store.acp_session_state(session_id)? {
                     Some(state) => Some(state),
                     None if session.native_session_id.is_some()
-                        || !agents::acp::registered_definitions()
+                        || !agents::custom_agent_definitions()
                             .iter()
                             .any(|definition| definition.id == session.harness) =>
                     {
@@ -78,14 +78,19 @@ pub async fn send_run_notice_batch(
         } else {
             None
         };
-        let harness = match launch {
-            Some(launch) => agents::launched(&session.harness, launch),
-            None => agents::agent(&session.harness),
+        let info = match launch {
+            Some(launch) => agents::detect_launched(launch, agents::Depth::Snapshot).await,
+            None => {
+                if agents::agent(&session.harness).is_none() {
+                    return Err(PermanentRunNoticeError(
+                        "Chat harness is no longer configured".into(),
+                    )
+                    .into());
+                }
+                agents::detect(&session.harness, agents::Depth::Snapshot).await
+            }
         }
-        .ok_or_else(|| PermanentRunNoticeError("Chat harness is no longer configured".into()))?;
-        let info = agents::detect(harness.as_ref(), agents::Depth::Snapshot)
-            .await
-            .ok_or_else(|| anyhow!("Could not determine chat harness availability"))?;
+        .ok_or_else(|| anyhow!("Could not determine chat harness availability"))?;
         if !info.installed {
             return Err(
                 PermanentRunNoticeError("Chat harness is no longer installed".into()).into(),

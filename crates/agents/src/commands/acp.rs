@@ -84,7 +84,7 @@ impl Command for CreateAcpHarness {
     ) -> std::result::Result<crate::acp::Definition, ApiError> {
         let definition = input.definition(format!("acp:{}", uuid::Uuid::new_v4()));
         crate::acp::save(definition.clone(), true).map_err(bad_request)?;
-        cx.app.refresh_harness(&definition.id, true).await;
+        cx.catalog.refresh(&definition.id, true).await;
         Ok(definition)
     }
 }
@@ -108,7 +108,7 @@ impl Command for UpdateAcpHarness {
     ) -> std::result::Result<crate::acp::Definition, ApiError> {
         let definition = input.definition(id);
         crate::acp::save(definition.clone(), false).map_err(bad_request)?;
-        cx.app.refresh_harness(&definition.id, true).await;
+        cx.catalog.refresh(&definition.id, true).await;
         Ok(definition)
     }
 }
@@ -131,7 +131,7 @@ impl Command for DeleteAcpHarness {
         (): (),
     ) -> std::result::Result<OkReply, ApiError> {
         crate::acp::remove(&id).map_err(bad_request)?;
-        cx.app.refresh_harness(&id, true).await;
+        cx.catalog.refresh(&id, true).await;
         Ok(OK)
     }
 }
@@ -160,7 +160,7 @@ impl Command for SaveAcpKey {
         input: SaveAcpKeyReq,
     ) -> std::result::Result<OkReply, ApiError> {
         crate::acp::save_key(&id, &input.api_key).map_err(bad_request)?;
-        cx.app.refresh_harness(&id, false).await;
+        cx.catalog.refresh(&id, false).await;
         Ok(OK)
     }
 }

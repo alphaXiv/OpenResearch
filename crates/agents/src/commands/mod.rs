@@ -17,16 +17,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use system::error::{anyhow, Result};
 
+use crate::catalog::Catalog;
 use crate::opencode::signin::SignIns;
-use crate::opencode::AgentHost;
 
 #[async_trait]
 pub trait App: Send + Sync {
     async fn catalog(&self, query: &HarnessQuery) -> Value;
-    async fn refresh_harness(&self, id: &str, reset: bool);
-    fn catalog_changed(&self);
-    async fn recheck_opencode(&self);
-    async fn prune_opencode_provider(&self, provider: &str, model: Option<&str>);
     fn reject_if_moving(&self) -> std::result::Result<(), ApiError>;
     fn hidden_agents(&self) -> Result<Vec<String>>;
     fn chat_agents_used(&self) -> Result<Vec<(String, Option<String>)>>;
@@ -43,8 +39,8 @@ pub trait App: Send + Sync {
 
 #[derive(Clone)]
 pub struct Cx {
-    pub agent: Arc<AgentHost>,
-    pub opencode_signins: Arc<SignIns>,
+    pub catalog: Arc<Catalog>,
+    pub sign_ins: Arc<SignIns>,
     pub app: Arc<dyn App>,
 }
 
@@ -244,8 +240,7 @@ impl Command for HarnessSnapshot {
         EntryPath { id }: EntryPath,
         (): (),
     ) -> std::result::Result<HarnessEntry, ApiError> {
-        let agent = crate::registry::agent(&id).ok_or_else(|| not_found("harness"))?;
-        let info = crate::registry::detect(agent.as_ref(), crate::registry::Depth::Snapshot)
+        let info = crate::registry::detect(&id, crate::registry::Depth::Snapshot)
             .await
             .ok_or_else(|| not_found("harness"))?;
         Ok(HarnessEntry(json!(info)))
@@ -305,7 +300,7 @@ impl Command for AllowClaudeRootFullAccess {
     async fn handle(cx: Cx, (): (), (): ()) -> std::result::Result<Empty, ApiError> {
         system::settings::update(|settings| settings.claude_root_full_access = Some(true))
             .map_err(|e| anyhow!("could not save the full access confirmation: {e}"))?;
-        cx.app.catalog_changed();
+        cx.catalog.changed();
         Ok(Empty {})
     }
 }
@@ -353,8 +348,8 @@ impl Command for AgentStatus {
     type Error = ApiError;
     type Cx = Cx;
 
-    async fn handle(cx: Cx, (): (), (): ()) -> std::result::Result<AgentStatusReply, ApiError> {
-        let agents = cx.agent.status().await;
+    async fn handle(_: Cx, (): (), (): ()) -> std::result::Result<AgentStatusReply, ApiError> {
+        let agents = crate::opencode::host().status().await;
         Ok(AgentStatusReply {
             running: !agents.is_empty(),
             agents,

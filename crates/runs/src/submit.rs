@@ -461,7 +461,7 @@ pub struct ExpRunArgs {
 }
 
 fn codex_running_turn_identity(thread: &str) -> Option<store::InvocationIdentity> {
-    let (harness, key, model) = agents::codex::running_turn_attribution(thread)?;
+    let (harness, key, model) = agents::running_turn_attribution(thread)?;
     let rerouted = store::Store::open()
         .ok()?
         .native_invocation_identity(harness, &key)

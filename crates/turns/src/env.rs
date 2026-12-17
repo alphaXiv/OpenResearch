@@ -120,14 +120,6 @@ fn child_env_value(key: &str) -> Option<std::ffi::OsString> {
     })
 }
 
-fn skips_saved_env(harness: &str, key: &str) -> bool {
-    match harness {
-        "claude-code" => agents::claude::sign_in_vars().any(|var| var == key),
-        "codex" => matches!(key, "CODEX_API_KEY" | "OPENAI_BASE_URL"),
-        _ => false,
-    }
-}
-
 pub struct AgentEnv {
     up_port: u16,
     auth_token: String,
@@ -208,7 +200,7 @@ fn set_chat_session_env(
         .map(|(key, _)| key.to_owned())
         .collect();
     for (key, value) in saved_env {
-        if skips_saved_env(harness, &key) || prepared.contains(std::ffi::OsStr::new(&key)) {
+        if agents::skips_saved_env(harness, &key) || prepared.contains(std::ffi::OsStr::new(&key)) {
             continue;
         }
         if system::shell_env::var(&key).is_none() {

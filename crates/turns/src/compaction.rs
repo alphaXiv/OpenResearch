@@ -661,7 +661,7 @@ impl Turns {
     async fn compaction_summary(
         &self,
         session: &StoredChatSession,
-        harness: &dyn agents::contract::Agent,
+        harness: &dyn agents::contract::Driver,
         snapshot: &str,
     ) -> Result<String> {
         if harness.spec().caps.requires_model

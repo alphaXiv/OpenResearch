@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 
 use crate::commands::up;
 use crate::plane::local_plane::ApiClient;
-use agents::opencode::local_models::{Connect, Probe};
+use agents::local_models::{Connect, Probe};
 use agents::profiles::Edit;
 use system::error::{anyhow, bail, Result};
 use system::output::print_table;

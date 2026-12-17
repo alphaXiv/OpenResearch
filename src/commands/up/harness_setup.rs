@@ -5,12 +5,11 @@ use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use portable_pty::PtySize;
 use serde::Deserialize;
-use serde_json::{json, Value};
+use serde_json::json;
 
 use super::{bad_request, AppState};
 use crate::telemetry::harness::{InstallStep, SetupAttempt, MANAGED_INSTALL, MANAGED_LOOKUP};
-use agents::commands::setup::{login_command, update_command};
-use agents::managed;
+use agents::{managed, setup};
 use system::output::human_bytes;
 
 mod sign_in;
@@ -58,9 +57,8 @@ pub(super) struct SetupRequest {
 
 fn provider_allowed(request: &SetupRequest) -> bool {
     request.provider.as_deref().is_none_or(|provider| {
-        request.harness == "opencode"
-            && matches!(request.action, Action::Login)
-            && agents::opencode::local_models::is_provider_id(provider)
+        matches!(request.action, Action::Login)
+            && setup::accepts_provider(&request.harness, provider)
     })
 }
 
@@ -83,7 +81,7 @@ pub(super) async fn connect(
     if managed::source(&request.harness).is_none() || !managed::supported(&request.harness) {
         return bad_request("Agent installation is unavailable for this platform").into_response();
     }
-    if request.harness.starts_with("acp:")
+    if setup::installs_only(&request.harness)
         && !matches!(request.action, Action::Install | Action::Update)
     {
         return bad_request("ACP agents support installation and updates here").into_response();
@@ -95,7 +93,8 @@ pub(super) async fn connect(
         return bad_request("Unknown agent account").into_response();
     }
     if request.trigger == Trigger::Automatic
-        && (request.harness != "opencode" || !matches!(request.action, Action::Install))
+        && (!setup::installs_automatically(&request.harness)
+            || !matches!(request.action, Action::Install))
     {
         return bad_request("Only OpenCode installation supports automatic setup").into_response();
     }
@@ -122,10 +121,8 @@ pub(super) async fn connect(
         .await;
         let message = match result {
             Ok(harness) => {
-                if request.harness == "claude-code" && request.profile.is_none() {
-                    agents::claude::host().clear_runtime_rejection();
-                }
-                super::publish_harness(&state, &harness).await;
+                setup::finished(&request.harness, request.profile.as_deref());
+                state.harnesses.publish(&harness).await;
                 if matches!(request.action, Action::Login) {
                     agents::usage::PLANS.accounts_changed();
                     state.events.emit(super::UiEvent::UsageChanged {});
@@ -133,7 +130,7 @@ pub(super) async fn connect(
                 json!({ "type": "complete" })
             }
             Err(error) => {
-                super::refresh_harness(&state, &request.harness, false).await;
+                state.harnesses.refresh(&request.harness, false).await;
                 json!({ "type": "error", "error": error })
             }
         };
@@ -177,7 +174,7 @@ async fn run(
             },
         )
         .await;
-        let Some(install) = automatic_install_needed(&payload) else {
+        let Some(install) = setup::automatic_install_needed(&payload) else {
             attempt.record("interrupted", "detect", Some("not_eligible"), None, None);
             return Err(
                 "Couldn't check which coding agents are installed. Re-check your coding agents."
@@ -191,59 +188,37 @@ async fn run(
         && !matches!(request.action, Action::Login)
     {
         run_command = false;
-        let command = managed_setup(socket, request, attempt, size, follow_up, &state.agent);
+        let command = managed_setup(socket, request, attempt, size, follow_up);
         command_failure = attempt.command(command).await?;
     }
     if run_command {
         let (program, mut args) = match request.action {
             Action::Install => return Err("Agent installation requires a managed release".into()),
             Action::Login | Action::Update => {
-                let harness = match agents::agent(&request.harness) {
-                    Some(agent) => agents::detect(agent.as_ref(), agents::Depth::Full).await,
-                    None => None,
-                };
+                let harness = agents::detect(&request.harness, agents::Depth::Full).await;
                 let harness =
                     harness.ok_or_else(|| SetupBlock::NoDetection.record(attempt, "detect"))?;
-                if request.harness == "claude-code"
-                    && matches!(request.action, Action::Login)
-                    && request.profile.is_none()
-                    && (!harness.login_eligible
-                        || agents::claude::host().auth_snapshot().runtime_rejected)
+                if matches!(request.action, Action::Login)
+                    && setup::login_refused(&request.harness, request.profile.as_deref(), &harness)
                 {
                     attempt.record("interrupted", "detect", Some("not_eligible"), None, None);
                     return Err("Claude Code account login is not applicable to the reported provider or auth state. Check its provider configuration and re-check the harness.".into());
                 }
                 let bin =
                     setup_program(&harness).map_err(|error| error.record(attempt, "detect"))?;
-                let (_, mut args) = if matches!(request.action, Action::Login) {
-                    login_command(&request.harness)
+                let args = if matches!(request.action, Action::Login) {
+                    let browser_elsewhere = state.remote_instance_id.is_some()
+                        || std::env::var_os("SSH_CONNECTION").is_some();
+                    setup::login_args(&request.harness, browser_elsewhere)
                 } else {
-                    update_command(&request.harness)
+                    setup::update_args(&request.harness)
                 }
                 .unwrap();
-                let browser_elsewhere = state.remote_instance_id.is_some()
-                    || std::env::var_os("SSH_CONNECTION").is_some();
-                if request.harness == "codex"
-                    && matches!(request.action, Action::Login)
-                    && browser_elsewhere
-                {
-                    args.push("--device-auth".into());
-                }
                 (bin.to_owned(), args)
             }
         };
-        let lease = if request.harness == "opencode" && matches!(request.action, Action::Login) {
-            let prepared = async {
-                let binary = agents::opencode::resolve_binary().await?;
-                let db = agents::opencode::prepare_opencode(
-                    agents::native_store::NativeStore::Isolated,
-                )?;
-                agents::opencode::prepare_database(&binary, &db)
-                    .await
-                    .map(Some)
-            }
-            .await;
-            match prepared {
+        let lease = if matches!(request.action, Action::Login) {
+            match setup::sign_in_database(&request.harness).await {
                 Ok(lease) => lease,
                 Err(error) => {
                     attempt.record(
@@ -272,14 +247,14 @@ async fn run(
         }
         let mut env: Vec<_> = lease
             .as_ref()
-            .map(|lease| vec![("OPENCODE_DB", lease.path().as_os_str().to_owned())])
+            .map(|lease| vec![lease.env()])
             .unwrap_or_default();
         if managed::version_of(std::path::Path::new(&program)).is_some() {
             env.extend(MANAGED_ENV.map(|(key, value)| (key, value.into())));
         }
         if let Some(profile) = &request.profile {
-            if request.harness == "claude-code" && matches!(request.action, Action::Login) {
-                args.splice(..0, agents::claude::profile_args());
+            if matches!(request.action, Action::Login) {
+                args.splice(..0, setup::profile_login_args(&request.harness));
             }
             env.extend(
                 agents::profiles::login_env(profile)
@@ -288,8 +263,9 @@ async fn run(
         }
         let login = matches!(request.action, Action::Login);
         let mut screen = TerminalScreen {
-            completed: (login && request.harness == "antigravity")
-                .then_some(antigravity_prompt_ready as fn(&str) -> bool),
+            completed: login
+                .then(|| setup::login_completed(&request.harness))
+                .flatten(),
             sign_in: login
                 .then(|| SignInPage::for_login(&request.harness))
                 .flatten(),
@@ -313,10 +289,7 @@ async fn run(
             None => completed_or_failure(attempt, status, output),
         };
     }
-    let mut harness = match agents::agent(&request.harness) {
-        Some(agent) => agents::detect(agent.as_ref(), agents::Depth::Full).await,
-        None => None,
-    };
+    let mut harness = agents::detect(&request.harness, agents::Depth::Full).await;
     if let Some(profile_id) = request.profile.as_deref() {
         if let Some(failure) = command_failure {
             attempt.record(
@@ -480,7 +453,6 @@ async fn managed_setup(
     attempt: &SetupAttempt,
     size: &mut PtySize,
     follow_up: &mut FollowUp,
-    opencode_host: &agents::opencode::AgentHost,
 ) -> Result<Option<CommandFailure>, String> {
     let _setup = wait_for_installations(socket, attempt).await?;
     let harness = request.harness.as_str();
@@ -497,9 +469,9 @@ async fn managed_setup(
     if let (Action::Update, Some((bin, _))) = (
         request.action,
         user.as_ref()
-            .filter(|(_, version)| runs_own_updater(harness, version)),
+            .filter(|(_, version)| setup::runs_own_updater(harness, version)),
     ) {
-        let (_, args) = update_command(harness).expect("the selected agent has an updater");
+        let args = setup::update_args(harness).expect("the selected agent has an updater");
         let program = bin.to_string_lossy().into_owned();
         attempt.set_install_step(InstallStep::NativeUpdater);
         let (status, output) = run_in_terminal(
@@ -527,14 +499,15 @@ async fn managed_setup(
         Err(error) => return Ok(Some(install_failure(MANAGED_LOOKUP, error))),
     };
     if let Some((bin, version)) = &copy {
-        if current_copy(version, &release) && managed::verify(harness, bin, version).await.is_ok() {
+        if setup::current_copy(version, &release)
+            && managed::verify(harness, bin, version).await.is_ok()
+        {
             attempt.record("command_completed", "command", None, Some(0), None);
             return Ok(None);
         }
     }
-    let host = (harness == "opencode").then_some(opencode_host);
     attempt.set_install_step(InstallStep::ManagedCopy);
-    match install_with_progress(socket, harness, &release, host).await {
+    match install_with_progress(socket, harness, &release).await {
         Some(Ok(_)) => {
             attempt.record("command_completed", "command", None, Some(0), None);
             Ok(None)
@@ -560,7 +533,6 @@ async fn install_with_progress(
     socket: &mut WebSocket,
     harness: &str,
     release: &managed::Release,
-    opencode_host: Option<&agents::opencode::AgentHost>,
 ) -> Option<system::error::Result<std::path::PathBuf>> {
     let name = agents::agent(harness).map_or_else(
         || harness.to_string(),
@@ -579,7 +551,7 @@ async fn install_with_progress(
     let mut progress = move |done: u64, total: Option<u64>| {
         let _ = sender.send((done, total));
     };
-    let install = managed::install(harness, release, &mut progress, opencode_host);
+    let install = managed::install(harness, release, &mut progress);
     tokio::pin!(install);
     let mut tick = tokio::time::interval(std::time::Duration::from_millis(250));
     loop {
@@ -685,102 +657,6 @@ async fn write_terminal(socket: &mut WebSocket, text: &str) -> Result<(), axum::
         .await
 }
 
-static FAILED_UPDATES: std::sync::Mutex<Vec<(&str, semver::Version)>> =
-    std::sync::Mutex::new(Vec::new());
-const UPDATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
-
-pub(super) async fn keep_current(
-    harness: &'static str,
-    opencode_host: &agents::opencode::AgentHost,
-) -> system::error::Result<bool> {
-    let _setup = managed::lock_installations()?;
-    if !matches!(harness, "claude-code" | "codex" | "opencode")
-        && managed::installed(harness).is_none()
-    {
-        return Ok(false);
-    }
-    let user = managed::user_install(harness).await;
-    let copy = managed::installed(harness);
-    if harness != "opencode"
-        && user.is_none()
-        && copy.is_none()
-        && !managed::user_install_broken(harness).await
-    {
-        return Ok(false);
-    }
-    let mut swap = None;
-    if harness == "opencode" {
-        match agents::opencode::IN_USE.try_write() {
-            Ok(guard) => swap = Some(guard),
-            Err(_) => return Ok(false),
-        }
-    }
-    let release = managed::latest(harness).await?;
-    if let Some((bin, version)) = &user {
-        if *version >= release.version {
-            managed::remove_all(harness).await;
-            return Ok(copy.is_some());
-        }
-        let attempted = FAILED_UPDATES
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(&(harness, release.version.clone()));
-        if !attempted && runs_own_updater(harness, version) {
-            let (_, args) = update_command(harness).expect("the selected agent has an updater");
-            let mut command = system::process::tokio_command(bin);
-            command
-                .args(args)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .kill_on_drop(true);
-            agents::prepare_env(&mut command);
-            // This is the user's own updater, which that variable would switch off.
-            command.env_remove("DISABLE_AUTOUPDATER");
-            let _ = tokio::time::timeout(UPDATE_TIMEOUT, command.status()).await;
-            let updated = managed::user_install(harness)
-                .await
-                .is_some_and(|(_, version)| version >= release.version);
-            if updated {
-                managed::remove_all(harness).await;
-                return Ok(true);
-            }
-            FAILED_UPDATES
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push((harness, release.version.clone()));
-        }
-    }
-    if let Some((bin, version)) = &copy {
-        if current_copy(version, &release) && managed::verify(harness, bin, version).await.is_ok() {
-            return Ok(false);
-        }
-    }
-    drop(swap);
-    managed::install(
-        harness,
-        &release,
-        &mut |_, _| {},
-        (harness == "opencode").then_some(opencode_host),
-    )
-    .await?;
-    Ok(true)
-}
-
-/// Whether orx runs the user's own updater for this install. Codex before 0.126
-/// has no `update` and would start a chat with the word as its prompt.
-fn runs_own_updater(harness: &str, version: &semver::Version) -> bool {
-    match harness {
-        "claude-code" | "opencode" => true,
-        "codex" => *version >= semver::Version::new(0, 126, 0),
-        _ => false,
-    }
-}
-
-fn current_copy(copy: &semver::Version, release: &managed::Release) -> bool {
-    copy.major == release.version.major && *copy >= release.version
-}
-
 fn fresh_install(
     action: Action,
     installed_before: bool,
@@ -794,10 +670,7 @@ fn fresh_install(
 }
 
 async fn was_installed(harness: &str) -> bool {
-    let Some(agent) = agents::agent(harness) else {
-        return false;
-    };
-    agents::detect(agent.as_ref(), agents::Depth::Full)
+    agents::detect(harness, agents::Depth::Full)
         .await
         .is_some_and(|h| h.installed && h.bin_path.is_some())
 }
@@ -881,14 +754,6 @@ fn spawn_failure_cause(error: &str) -> String {
         .to_string()
 }
 
-fn automatic_install_needed(payload: &Value) -> Option<bool> {
-    let opencode = payload["harnesses"]
-        .as_array()?
-        .iter()
-        .find(|h| h["id"] == "opencode")?;
-    Some(opencode["installed"] != true || opencode["installBroken"] == true)
-}
-
 fn setup_verified(request: &SetupRequest, harness: Option<&agents::HarnessInfo>) -> bool {
     let Some(h) = harness else { return false };
     if !h.installed || h.install_broken || h.adapter_missing {
@@ -904,10 +769,6 @@ fn setup_verified(request: &SetupRequest, harness: Option<&agents::HarnessInfo>)
             h.version.is_some() && h.auth_state != agents::HarnessAuthState::Unsupported
         }
     }
-}
-
-fn antigravity_prompt_ready(output: &str) -> bool {
-    output.contains("Antigravity CLI") && output.contains("for shortcuts")
 }
 
 pub(super) fn append_output(output: &mut String, bytes: &[u8]) {

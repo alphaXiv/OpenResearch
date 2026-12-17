@@ -340,8 +340,11 @@ impl Turns {
 }
 
 pub async fn held_reply(session_id: &str) -> Option<Arc<dyn agents::contract::HeldReply>> {
-    for agent in agents::builtin_agents() {
-        if let Some(held) = agent.held_reply(session_id).await {
+    for background in agents::builtin_agents()
+        .into_iter()
+        .filter_map(|agent| agent.background())
+    {
+        if let Some(held) = background.held_reply(session_id).await {
             return Some(held);
         }
     }
@@ -349,8 +352,11 @@ pub async fn held_reply(session_id: &str) -> Option<Arc<dyn agents::contract::He
 }
 
 pub async fn interrupt_background(session_id: &str) -> bool {
-    for agent in agents::builtin_agents() {
-        if agent.interrupt_background(session_id).await {
+    for background in agents::builtin_agents()
+        .into_iter()
+        .filter_map(|agent| agent.background())
+    {
+        if background.interrupt(session_id).await {
             return true;
         }
     }

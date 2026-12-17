@@ -698,7 +698,12 @@ pub fn new_chat_settings(
     let tiers = metadata
         .and_then(|m| m.get("serviceTiers"))
         .and_then(Value::as_array);
-    let service_tier = if harness.as_deref() == Some("codex") && tiers.is_some() {
+    let service_tier = if harness
+        .as_deref()
+        .and_then(agents::agent)
+        .is_some_and(|agent| agent.spec().caps.service_tiers)
+        && tiers.is_some()
+    {
         Some(
             saved
                 .as_ref()
@@ -1743,7 +1748,10 @@ impl Command for ChatSubagent {
                 agents::transcript::find_part_mut(&mut message.parts, &query.part_id)
             })
             .ok_or_else(|| not_found("subagent"))?;
-        Ok(turns::transcript::subagent_snapshot(&session, spawn)?)
+        Ok(agents::subagents::snapshot(
+            session.native_session_id.as_deref(),
+            spawn,
+        )?)
     }
 }
 

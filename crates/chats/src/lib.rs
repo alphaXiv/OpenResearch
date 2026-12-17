@@ -208,7 +208,7 @@ pub fn session_json_with(
         .map(|(_, configuration)| configuration);
     let native_options = native
         .filter(|_| !pending_handoff)
-        .and_then(|(agent, configuration)| agent.native_options(configuration));
+        .and_then(|(agent, configuration)| Some(agent.native_config()?.options(configuration)));
     let context_usage = s.context_usage_json.clone();
     let native_model = native_options
         .as_ref()
@@ -287,7 +287,7 @@ pub fn session_json_with(
 fn native_harness(
     store: &Store,
     session: &StoredChatSession,
-) -> Result<Option<(Box<dyn agents::contract::Agent>, Value)>> {
+) -> Result<Option<(Box<dyn agents::contract::Driver>, Value)>> {
     let Some(state) = store
         .acp_session_state(&session.id)?
         .filter(|state| state.launch.id == session.harness)
@@ -856,7 +856,7 @@ fn expand_slash_skills(
 
 impl ChatHost {
     pub fn start(deps: Deps) -> Arc<Self> {
-        agents::opencode::provide_chat_sessions(|| turns::native_sessions("opencode"));
+        agents::native_chats::provide_chat_sessions(turns::native_sessions);
         let mut restored_queue: HashMap<String, VecDeque<QueuedMessage>> = HashMap::new();
         if let Ok(rows) = Store::open().and_then(|store| store.list_queued_chat_messages()) {
             for row in rows {
@@ -1046,8 +1046,11 @@ impl ChatHost {
 
     pub async fn waiting_on(&self) -> Result<HashMap<String, Value>> {
         let mut background: HashMap<String, (Vec<(String, String)>, i64)> = HashMap::new();
-        for agent in agents::builtin_agents() {
-            for tasks in agent.background_tasks().await {
+        for host in agents::builtin_agents()
+            .into_iter()
+            .filter_map(|agent| agent.background())
+        {
+            for tasks in host.tasks().await {
                 background.insert(tasks.session_id, (tasks.tasks, tasks.since));
             }
         }
@@ -1122,7 +1125,10 @@ impl ChatHost {
             else {
                 return Ok(false);
             };
-            return agent.stop_background(chat_id, task_id).await;
+            return match agent.background() {
+                Some(background) => background.stop(chat_id, task_id).await,
+                None => Ok(false),
+            };
         }
         let interrupted = self.turns.stop(task_id, Stop::Hold).await?;
         if interrupted {
@@ -2318,7 +2324,10 @@ impl ChatHost {
         if lifted_pause {
             self.emit_session(Some(session.clone())).await;
         }
-        let reset_codex_model = if overrides.clear_model && session.harness == "codex" {
+        let reset_codex_model = if overrides.clear_model
+            && agents::agent(&session.harness)
+                .is_some_and(|agent| agent.spec().caps.model_in_thread)
+        {
             match session.native_session_id.as_deref() {
                 Some(native_id) => {
                     session.model.is_some()
@@ -2350,7 +2359,9 @@ impl ChatHost {
         {
             let payload = self.harnesses.lock().unwrap().clone();
             let native = native_harness(&store, &session)?
-                .and_then(|(agent, configuration)| agent.native_options(&configuration)?.model)
+                .and_then(|(agent, configuration)| {
+                    agent.native_config()?.options(&configuration).model
+                })
                 .filter(|model| agents::concrete_model(model));
             let recovered = match (payload.as_ref(), session.native_session_id.as_deref()) {
                 (Some(payload), Some(id)) if native.is_none() => {
@@ -2783,8 +2794,11 @@ impl ChatHost {
             .get_chat_session(&req.session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
         let Some(prompt) = unresolved_prompt(&req.session_id, &req.prompt_id)? else {
-            if let Some(agent) = session_harness(&session.harness, &session.id) {
-                agent.missing_prompt()?;
+            if let Some(native) = session_harness(&session.harness, &session.id)
+                .as_deref()
+                .and_then(|agent| agent.native_config())
+            {
+                native.missing_prompt()?;
             }
             return Ok(());
         };
@@ -3076,8 +3090,11 @@ impl ChatHost {
     }
 
     pub fn purge_native_history_blocking(store: &Store, session_ids: &[String]) -> Result<()> {
-        let (ids, retained) = store.native_sessions_for_deletion(session_ids, &["opencode"])?;
-        agents::opencode::delete_opencode_sessions(&ids, &retained)?;
+        let (ids, retained) = store.native_sessions_for_deletion(
+            session_ids,
+            agents::native_chats::SHARED_DATABASE_HARNESSES,
+        )?;
+        agents::native_chats::delete_shared_sessions(&ids, &retained)?;
         let harnesses = agents::builtin_agents().map(|agent| agent.spec().id.as_ref());
         let (ids, _) = store.native_sessions_for_deletion(session_ids, &harnesses)?;
         agents::delete_isolated_sessions(&ids, &store.native_ids_outside(session_ids)?)

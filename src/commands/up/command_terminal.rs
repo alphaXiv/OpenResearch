@@ -1,29 +1,5 @@
 use super::*;
 
-const SETTINGS_COMMANDS: &[(&str, &[&str])] = &[
-    ("gh auth login", &["gh", "auth", "login"]),
-    ("hf auth login", &["hf", "auth", "login"]),
-    ("claude auth status", &["claude", "auth", "status"]),
-    ("kimi login", &["kimi", "login"]),
-    (
-        "mcode login --region global",
-        &["mcode", "login", "--region", "global"],
-    ),
-    ("devin auth login", &["devin", "auth", "login"]),
-    ("grok login", &["grok", "login"]),
-    ("fx login", &["fx", "login"]),
-    ("pi-acp --terminal-login", &["pi-acp", "--terminal-login"]),
-    ("zcode login zai", &["zcode", "login", "zai"]),
-    ("zcode login bigmodel", &["zcode", "login", "bigmodel"]),
-];
-
-fn settings_command(command: &str) -> Option<&'static [&'static str]> {
-    SETTINGS_COMMANDS
-        .iter()
-        .find(|(text, _)| *text == command)
-        .map(|(_, argv)| *argv)
-}
-
 #[derive(Deserialize)]
 pub(super) struct RunSettingsCommandReq {
     command: String,
@@ -37,85 +13,14 @@ pub(super) async fn run_settings_command(
     if let Some(rejected) = reject_cross_origin(&headers) {
         return rejected;
     }
-    let Some(argv) = settings_command(req.command.trim()) else {
+    let Some(command) = agents::setup::settings_command(req.command.trim()) else {
         return bad_request("command is not runnable from settings").into_response();
     };
-    let mut args: Vec<String> = argv[1..]
-        .iter()
-        .map(std::string::ToString::to_string)
-        .collect();
-    let mut env = Vec::new();
-    let program = if argv[0] == "zcode"
-        && agents::acp::executable_path("zcode", agents::managed::product).is_none()
-    {
-        let mut candidates = Vec::new();
-        if let Some(home) = system::paths::home_dir() {
-            candidates.push(home.join("Applications/ZCode.app/Contents/Resources/glm/zcode.cjs"));
-        }
-        candidates.push(std::path::PathBuf::from(
-            "/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs",
-        ));
-        if let Some(data) = system::paths::data_local_dir() {
-            candidates.push(data.join("Programs/ZCode/resources/glm/zcode.cjs"));
-        }
-        match (
-            agents::acp::executable_path("node", agents::managed::product),
-            candidates.into_iter().find(|path| path.is_file()),
-        ) {
-            (Some(node), Some(cli)) => {
-                let home = system::shell_env::var("ZCODE_HOME")
-                    .or_else(|| {
-                        system::shell_env::synced_env_var("ZCODE_HOME")
-                            .map(std::ffi::OsString::from)
-                    })
-                    .filter(|home| !home.is_empty())
-                    .map(std::path::PathBuf::from)
-                    .unwrap_or_else(|| {
-                        system::paths::home_dir().unwrap_or_default().join(".zcode")
-                    });
-                env = zcode_provider_env(&cli, &home);
-                env.push(("ZCODE_HOME", home.into_os_string()));
-                args.insert(0, cli.to_string_lossy().into_owned());
-                Ok(node.to_string_lossy().into_owned())
-            }
-            _ => Err(anyhow!(
-                "ZCode CLI not found. Install ZCode and Node.js, then retry."
-            )),
-        }
-    } else {
-        agents::acp::executable_path(argv[0], agents::managed::product)
-            .map(|path| path.to_string_lossy().into_owned())
-            .ok_or_else(|| anyhow!("{} is not installed", argv[0]))
+    let (program, args, env) = match command {
+        Ok((program, args, env)) => (Ok(program), args, env),
+        Err(error) => (Err(error), Vec::new(), Vec::new()),
     };
     command_terminal(&headers, ws, program, args, env, true).await
-}
-
-fn zcode_provider_env(
-    cli: &std::path::Path,
-    home: &std::path::Path,
-) -> Vec<(&'static str, std::ffi::OsString)> {
-    let Some(directory) = cli.parent() else {
-        return Vec::new();
-    };
-    let provider = [
-        directory.join("provider/zcode-builtin.json"),
-        directory.join("../config/provider/zcode-builtin.json"),
-    ]
-    .into_iter()
-    .find(|path| path.is_file());
-    let Some(provider) = provider else {
-        return Vec::new();
-    };
-    vec![
-        (
-            "ZCODE_BUILTIN_PROVIDER_CONFIG_FILE",
-            provider.into_os_string(),
-        ),
-        (
-            "ZCODE_PERSONAL_PROVIDER_CONFIG_FILE",
-            home.join("v2/provider_config.json").into_os_string(),
-        ),
-    ]
 }
 
 pub(super) fn interactive_shell() -> (String, Vec<String>) {

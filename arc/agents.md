@@ -135,4 +135,4 @@ Through it an agent delegates (`crates/chats/src/delegation.rs`). It names a ver
 
 **Nesting is deliberate.** By default a delegate cannot delegate; a delegation or a setting can allow it, and every delegate is told how deep it is.
 
-Where `orx mcp` is present, the harness's own sub-agent tools are off, so sub-agent work can run any model, except where the agent can run them without asking. Harnesses without it keep native sub-agents, read from the agent's records into parts nested under the call that started them (`crates/turns/src/subagent.rs`).
+Where `orx mcp` is present, the harness's own sub-agent tools are off, so sub-agent work can run any model, except where the agent can run them without asking. Harnesses without it keep native sub-agents, read from the agent's records into parts nested under the call that started them (`crates/agents/src/subagents.rs`).

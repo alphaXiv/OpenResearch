@@ -1,3 +1,4 @@
+use crate::contract::Report;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -24,13 +25,13 @@ pub(super) struct TurnState {
 impl Turn<'_> {
     pub(super) fn record_usage(&mut self, model: Option<&str>, tokens: TokenCounts) {
         let id = format!("cursor-result-{}", self.sink.usage_attempt());
-        self.sink.usage_sample(UsageSample {
+        self.sink.report(Report::Sample(UsageSample {
             id,
             model: model.map(str::to_string),
             provider: None,
             tokens,
             cost_usd: None,
-        });
+        }));
     }
 
     pub(super) fn mark_final_text_tail(&mut self) {

@@ -1,3 +1,4 @@
+use crate::contract::SessionNote;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
@@ -800,7 +801,7 @@ async fn read_loop(client: Arc<ClaudeClient>, mut lines: KeptLines) {
                 lines.push((value, offset));
                 false
             } else if turn.starts_continuation(&value, offset) {
-                client.events.continuation();
+                client.events.notify(SessionNote::Continuation);
                 false
             } else {
                 true
@@ -810,7 +811,7 @@ async fn read_loop(client: Arc<ClaudeClient>, mut lines: KeptLines) {
         };
         if background_changed {
             client.publish_record();
-            client.events.background_changed();
+            client.events.notify(SessionNote::BackgroundChanged);
         }
         if dropped {
             client.release_output(offset);
@@ -854,7 +855,7 @@ async fn end_detached(client: &ClaudeClient, interrupt: bool) {
         !std::mem::take(&mut turn.background).is_empty()
     };
     if abandoned {
-        client.events.background_changed();
+        client.events.notify(SessionNote::BackgroundChanged);
     }
     let input_closed = client
         .stdin
@@ -1025,7 +1026,7 @@ async fn spawn_client(
     if let Some(model) = &invocation_model {
         cmd.env(
             "ORX_INVOCATION_CONTEXT",
-            spec.events.invocation_context(model)?,
+            spec.events.models().invocation_context(model)?,
         );
     }
     let record = Record {
@@ -1503,7 +1504,8 @@ impl ClaudeHost {
         let resolved = match selected {
             Some(selected) => {
                 spec.events
-                    .resolved_model(spec.config.profile.as_deref(), selected)
+                    .models()
+                    .resolved(spec.config.profile.as_deref(), selected)
                     .await
             }
             None => None,

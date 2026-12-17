@@ -5082,7 +5082,6 @@ dependencies = [
  "fd-lock",
  "futures",
  "keep",
- "rusqlite",
  "schemars 1.2.2",
  "serde",
  "serde_json",

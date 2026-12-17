@@ -10,7 +10,7 @@ use tokio::io::AsyncWriteExt;
 use system::error::{anyhow, bail, Context, Result};
 
 use crate::accounts::installs::{self, node, parse, root, ManagedCopy, NODE};
-use crate::registry::agent;
+use crate::registry::lookup as agent;
 use crate::{acp, antigravity, claude, codex, cursor, opencode};
 
 mod catalog;
@@ -349,17 +349,17 @@ pub async fn install(
     harness: &str,
     release: &Release,
     progress: &mut (dyn FnMut(u64, Option<u64>) + Send),
-    opencode_host: Option<&crate::opencode::AgentHost>,
 ) -> Result<PathBuf> {
+    let opencode_host = (harness == "opencode").then(crate::opencode::host);
     let harness = key(harness);
     let harness = harness.as_str();
     if matches!(release.format, Format::Npm) {
         let runtime = latest("node").await?;
-        Box::pin(install("node", &runtime, progress, None)).await?;
+        Box::pin(install("node", &runtime, progress)).await?;
     }
     if let Some(runtime) = runtime(harness) {
         let release = latest(runtime).await?;
-        Box::pin(install(runtime, &release, progress, None)).await?;
+        Box::pin(install(runtime, &release, progress)).await?;
     }
     let parent = root().join(harness);
     let target = parent.join(release.version.to_string());

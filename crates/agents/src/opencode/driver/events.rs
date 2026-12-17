@@ -1,3 +1,4 @@
+use crate::contract::Report;
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -156,7 +157,7 @@ pub(super) async fn merge_projection(
                 .filter(|error| !error.is_null() && !is_interrupted_step(error))
             {
                 let message = error_text(error);
-                ctx.sink.native_retry_exhausted();
+                ctx.sink.retry().native_exhausted();
                 if let Some(wait) = error_retry_after_ms(error) {
                     ctx.sink.usage_resets().model = Some(system::now_ms().saturating_add(wait));
                 }
@@ -205,7 +206,7 @@ pub(super) async fn merge_projection(
         }
     }
     if let Some(retry) = latest_retry {
-        ctx.sink.show_retry(
+        ctx.sink.retry().show(
             "native",
             &error_text(&retry["error"]),
             retry["attempt"].as_i64().unwrap_or(1),
@@ -213,10 +214,10 @@ pub(super) async fn merge_projection(
             retry["at"].as_i64(),
         );
     } else {
-        ctx.sink.clear_retry();
+        ctx.sink.retry().clear();
     }
     if let Some(usage) = latest_usage {
-        ctx.sink.context_usage(usage);
+        ctx.sink.report(Report::Context(usage));
     }
     Ok(answered)
 }

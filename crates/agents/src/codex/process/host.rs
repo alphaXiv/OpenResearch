@@ -1,3 +1,4 @@
+use crate::contract::SessionNote;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
@@ -528,10 +529,6 @@ impl CodexClient {
         self.native_store
     }
 
-    pub fn session_id(&self) -> &str {
-        &self.session_id
-    }
-
     pub fn turn_models(&self) -> &std::sync::Mutex<HashMap<(String, String), String>> {
         &self.turn_models
     }
@@ -818,12 +815,11 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
                             )
                         })
                         .collect();
-                    let settled =
-                        client
-                            .events
-                            .idle_output(&client.child, offset, &usage, &mut || {
-                                client.saved_through(offset)
-                            });
+                    let settled = client.events.idle_usage(&usage).and_then(|()| {
+                        client.saved_through(offset)?;
+                        client.child.ack(offset);
+                        Ok(())
+                    });
                     match settled {
                         Ok(()) => deferred_usage.clear(),
                         Err(error) => {
@@ -844,7 +840,7 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
     if let Some(tx) = client.turn.lock().unwrap().as_ref() {
         let _ = tx.send(TurnEvent::Closed);
     }
-    client.events.closed();
+    client.events.notify(SessionNote::Closed);
 }
 
 pub fn alphaxiv_config(servers: &Value, write_tools: &[&str]) -> Result<Value> {

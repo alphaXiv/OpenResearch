@@ -7,6 +7,7 @@ mod state;
 mod subagents;
 mod usage;
 
+use crate::contract::Report;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -30,7 +31,7 @@ use crate::contract::{
 };
 use crate::native_store::{self, NativeStore};
 use crate::options::{PermissionMode, REASONING_DEFAULT_ID};
-use crate::shared::Turn;
+use crate::shared::{within_budget, Turn};
 use crate::shared::{Waited, ORX_MAX_ATTEMPTS, TURN_WATCHDOG};
 use crate::transcript::{SteerMessage, WirePart};
 pub(super) use cards::answer;
@@ -174,12 +175,12 @@ fn collaboration_mask_mode(
 impl Turn<'_> {
     fn forget_native_session(&mut self) {
         self.input.native_session_id = None;
-        self.sink.native_session(None);
+        self.sink.report(Report::NativeSession(None));
     }
 
     fn release_steers(&mut self) {
         self.steering = None;
-        self.sink.release_steers();
+        self.sink.steers().release_all();
     }
 }
 
@@ -232,16 +233,17 @@ async fn ensure_codex_pre_accept(
     native_store: NativeStore,
 ) -> Result<Arc<CodexClient>> {
     loop {
+        let remaining = ctx.sink.retry().remaining();
         let ensure = host().ensure(
             &ctx.session_id,
             native_store,
             ctx.profile.as_deref(),
             ctx.events.clone(),
         );
-        let result = ctx.within_budget("Codex setup", ensure).await?;
+        let result = within_budget(remaining, "Codex setup", ensure).await?;
         match result {
             Ok(client) => {
-                ctx.sink.clear_retry();
+                ctx.sink.retry().clear();
                 return Ok(client);
             }
             Err(error) => {
@@ -380,7 +382,7 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
             }
             (client, thread_id, turn_id, rx, route, state, resume.offset)
         } else {
-            ctx.sink.resolve_stale_prompts()?;
+            ctx.sink.prompts().resolve_stale()?;
             let (repo, playbook_md) = codex_playbook(ctx.events.as_ref()).await?;
 
             let native_session = match ctx.native_session_id.as_deref() {
@@ -887,12 +889,15 @@ async fn codex_pre_accept_request(
             ctx.sink.persist_delivery(DeliveryState::Unknown)?;
         }
         let request = client.try_request(method, params.clone());
-        let result = ctx
-            .within_budget(&format!("codex {method}"), request)
-            .await?;
+        let result = within_budget(
+            ctx.sink.retry().remaining(),
+            &format!("codex {method}"),
+            request,
+        )
+        .await?;
         match result {
             Ok(Ok(value)) => {
-                ctx.sink.clear_retry();
+                ctx.sink.retry().clear();
                 return Ok(value);
             }
             Ok(Err(error)) if error.code == -32001 => {
@@ -929,10 +934,11 @@ async fn codex_resume_thread(
 ) -> Result<(Arc<CodexClient>, std::result::Result<Value, JsonRpcError>)> {
     loop {
         let request = client.try_request("thread/resume", params.clone());
-        let result = ctx.within_budget("codex thread/resume", request).await?;
+        let result =
+            within_budget(ctx.sink.retry().remaining(), "codex thread/resume", request).await?;
         match result {
             Ok(Ok(value)) => {
-                ctx.sink.clear_retry();
+                ctx.sink.retry().clear();
                 return Ok((client, Ok(value)));
             }
             Ok(Err(error)) if error.code == -32001 => {
@@ -950,7 +956,7 @@ async fn codex_resume_thread(
                 return Ok((client, Err(error)));
             }
             Err(error) => {
-                let Some((retry_number, delay)) = ctx.sink.schedule_retry(None) else {
+                let Some((retry_number, delay)) = ctx.sink.retry().schedule(None) else {
                     ctx.sink.mark_delivery(DeliveryState::NotSent);
                     ctx.sink.fail("codex_resume", error.to_string());
                     return Err(error);
@@ -959,7 +965,7 @@ async fn codex_resume_thread(
                     "orx up: resuming the Codex thread for turn {} failed, retrying: {error:#}",
                     ctx.turn_id
                 );
-                ctx.sink.show_retry(
+                ctx.sink.retry().show(
                     "orx",
                     "Reconnecting to Codex",
                     retry_number as i64 + 1,
@@ -987,10 +993,10 @@ async fn steer_turn(
     offset: u64,
 ) -> Result<()> {
     let Some(turn_id) = turn_id else {
-        ctx.sink.release_steer(&steer.id);
+        ctx.sink.steers().release(&steer.id);
         return Ok(());
     };
-    if !ctx.sink.steer_pending(&steer.id) {
+    if !ctx.sink.steers().pending(&steer.id) {
         return Ok(());
     }
     let answered = client
@@ -1005,13 +1011,13 @@ async fn steer_turn(
         )
         .await;
     match answered {
-        Ok(Ok(_)) => ctx.sink.record_steer(&steer),
+        Ok(Ok(_)) => ctx.sink.steers().record(&steer),
         Ok(Err(_)) => {
-            ctx.sink.release_steer(&steer.id);
+            ctx.sink.steers().release(&steer.id);
             return Ok(());
         }
         Err(error) => {
-            ctx.sink.record_steer(&steer);
+            ctx.sink.steers().record(&steer);
             ctx.sink.push_error(format!(
                 "codex did not confirm the steering message ({error})"
             ));

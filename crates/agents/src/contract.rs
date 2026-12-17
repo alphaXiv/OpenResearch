@@ -142,6 +142,10 @@ pub struct AgentCaps {
     pub native_permissions: bool,
     pub spells_variants: bool,
     pub context_suffix: bool,
+    pub model_in_thread: bool,
+    pub watcher_catalog: bool,
+    pub skill_name_from_dir: bool,
+    pub skills_ignore_config_dir: bool,
     pub flagship: Option<Family>,
 }
 
@@ -379,8 +383,26 @@ pub struct UsageResets {
     pub model: Option<i64>,
 }
 
+pub enum Report<'a> {
+    Usage(UsageEvent),
+    Sample(UsageSample),
+    Samples {
+        prefix: &'a str,
+        scope: &'a str,
+        samples: Vec<UsageSample>,
+    },
+    Native(NativeUsage),
+    Context(ContextUsage),
+    CompactAt(Option<u64>),
+    PlanLimitsChanged,
+    NativeSession(Option<&'a str>),
+    NativeMessage(&'a str),
+    FinalTextTail,
+}
+
 pub trait TurnSink: Send {
     fn message_id(&self) -> &str;
+    fn started_at(&self) -> i64;
     fn parts(&mut self) -> &mut Vec<WirePart>;
     fn upsert(&mut self, part: WirePart);
     fn append(&mut self, part_id: &str, delta: &str);
@@ -391,20 +413,13 @@ pub trait TurnSink: Send {
     fn maybe_checkpoint(&mut self, keeper: &KeptHandle, offset: u64, state: &Value);
     fn flush_due(&self) -> FlushDue;
 
-    fn native_session(&mut self, id: Option<&str>);
+    fn report(&mut self, report: Report<'_>);
+    fn current_context_usage(&self) -> Option<ContextUsage>;
     fn forget_native_session(&mut self) -> Result<()>;
-    fn native_message(&mut self, id: &str);
-    fn usage(&mut self, event: UsageEvent);
+    fn persist_native_session(&mut self, id: &str) -> Result<()>;
     fn usage_attempt(&self) -> i64;
     fn begin_usage_attempt(&mut self, prefix: &str) -> Result<()>;
-    fn usage_sample(&mut self, sample: UsageSample);
-    fn usage_samples(&mut self, prefix: &str, scope: &str, samples: Vec<UsageSample>);
-    fn native_usage(&mut self, usage: NativeUsage);
-    fn context_usage(&mut self, usage: ContextUsage);
-    fn current_context_usage(&self) -> Option<ContextUsage>;
-    fn compact_at(&mut self, compact_at: Option<u64>);
     fn usage_resets(&mut self) -> &mut UsageResets;
-    fn plan_limits_changed(&mut self);
     fn plan_reset_applied(&mut self) -> Result<()>;
 
     fn delivery(&self) -> DeliveryState;
@@ -413,11 +428,18 @@ pub trait TurnSink: Send {
     fn fail(&mut self, kind: &str, message: String);
     fn fail_setup(&mut self, kind: &'static str, error: &Error);
     fn clear_failure(&mut self);
+    fn recovery_context(&self, agent: &str) -> Result<Option<String>>;
 
-    fn schedule_retry(&mut self, explicit: Option<Duration>) -> Option<(u32, Duration)>;
-    fn retry_remaining(&self) -> Option<Duration>;
-    fn pause_retry_budget(&mut self, paused: Duration);
-    fn show_retry(
+    fn retry(&mut self) -> &mut dyn Retry;
+    fn steers(&mut self) -> &mut dyn Steers;
+    fn prompts(&mut self) -> &mut dyn Prompts;
+}
+
+pub trait Retry {
+    fn schedule(&mut self, explicit: Option<Duration>) -> Option<(u32, Duration)>;
+    fn remaining(&self) -> Option<Duration>;
+    fn pause_budget(&mut self, paused: Duration);
+    fn show(
         &mut self,
         owner: &str,
         reason: &str,
@@ -425,55 +447,63 @@ pub trait TurnSink: Send {
         max_attempts: Option<i64>,
         next_retry_at: Option<i64>,
     );
-    fn clear_retry(&mut self);
-    fn native_retry_exhausted(&mut self);
+    fn clear(&mut self);
+    fn native_exhausted(&mut self);
+}
 
-    fn take_steering(&mut self) -> Option<Steering>;
-    fn steer_pending(&self, steer_id: &str) -> bool;
-    fn release_steer(&mut self, steer_id: &str);
-    fn release_steers(&mut self);
-    fn record_steer(&mut self, steer: &SteerMessage);
-    fn pending_steer(&self, sent: &dyn Fn(&SteerMessage) -> bool) -> Option<SteerMessage>;
-    fn hold_steers(&mut self, steers: Vec<SteerMessage>) -> Result<Vec<SteerMessage>>;
+pub trait Steers {
+    fn take(&mut self) -> Option<Steering>;
+    fn pending(&self, steer_id: &str) -> bool;
+    fn first_pending(&self, sent: &dyn Fn(&SteerMessage) -> bool) -> Option<SteerMessage>;
+    fn record(&mut self, steer: &SteerMessage);
+    fn record_at(&mut self, steer: &SteerMessage, index: usize);
+    fn hold(&mut self, steers: Vec<SteerMessage>) -> Result<Vec<SteerMessage>>;
+    fn release(&mut self, steer_id: &str);
+    fn release_all(&mut self);
+    fn release_except(&mut self, keep: &HashSet<String>);
+    fn forget(&mut self, steer_id: &str);
+    fn block_stop(&mut self, steer_id: &str, reason: &str) -> bool;
+}
 
+pub trait Prompts {
     fn permission_pending(&self) -> bool;
     fn prompted(&self) -> bool;
     fn take_prompted(&mut self) -> bool;
-    fn resolve_stale_prompts(&mut self) -> Result<()>;
-    fn recovery_context(&self, agent: &str) -> Result<Option<String>>;
+    fn resolve_stale(&mut self) -> Result<()>;
+    fn answers(&self) -> PromptAnswers;
+}
 
-    fn persist_native_session(&mut self, id: &str) -> Result<()>;
-    fn final_text_tail(&mut self);
-    fn prompt_answers(&self) -> PromptAnswers;
-    fn forget_steer(&mut self, steer_id: &str);
-    fn block_stop_steer(&mut self, steer_id: &str, reason: &str) -> bool;
-    fn release_steers_except(&mut self, keep: &HashSet<String>);
-    fn record_steer_at(&mut self, steer: &SteerMessage, index: usize);
-    fn started_at(&self) -> i64;
+pub enum SessionNote<'a> {
+    Closed,
+    BackgroundChanged,
+    Continuation,
+    AuthChanged {
+        profile: Option<&'a str>,
+        state: HarnessAuthState,
+    },
+    Title {
+        title: &'a str,
+        busy: bool,
+    },
+    SessionChanged {
+        busy: bool,
+    },
+    Rerouted {
+        key: &'a str,
+        model: &'a str,
+    },
 }
 
 #[async_trait]
 pub trait SessionEvents: Send + Sync {
-    fn session_id(&self) -> &str;
+    fn notify(&self, note: SessionNote<'_>);
     fn prepare_command(&self, command: &mut tokio::process::Command) -> Result<()>;
     async fn playbook(&self, skills_dir: Option<&'static str>) -> Result<(PathBuf, String)>;
     async fn playbook_file(&self, skills_dir: Option<&'static str>) -> Result<(PathBuf, PathBuf)>;
     fn up_port(&self) -> Option<u16>;
     fn agent_token(&self) -> String;
     fn delegated(&self) -> bool;
-    fn invocation_context(&self, model: &str) -> Result<String>;
-    async fn resolved_model(&self, profile: Option<&str>, model: &str) -> Option<String>;
-    fn record_reroute(&self, key: &str, model: &str);
-    fn rerouted_model(&self, key: &str) -> Option<String>;
     fn idle_usage(&self, events: &[UsageEvent]) -> Result<()>;
-    fn idle_output(
-        &self,
-        keeper: &KeptHandle,
-        offset: u64,
-        events: &[UsageEvent],
-        saved: &mut dyn FnMut() -> Result<()>,
-    ) -> Result<()>;
-    fn closed(&self);
     async fn is_busy(&self) -> bool;
     fn resolve_zombie_prompt(&self, prompt_id: &str);
     async fn steer(&self, text: String, shown: Option<OrxDisplay>) -> Result<()>;
@@ -488,35 +518,41 @@ pub trait SessionEvents: Send + Sync {
         previous: PermissionMode,
         mode: PermissionMode,
     ) -> Result<()>;
-    fn background_changed(&self);
-    fn continuation(&self);
-    fn auth_changed(&self, profile: Option<&str>, state: HarnessAuthState);
-
-    fn workdir(&self) -> Result<PathBuf>;
-    fn saved_parts(&self) -> Result<Vec<WirePart>>;
+    fn permission_id(&self) -> Result<Option<String>>;
     fn resolve_stale_prompts(&self) -> Result<()>;
     async fn set_plan_mode(&self, plan_mode: bool) -> Result<()>;
-    fn review_model(&self) -> Result<Option<String>>;
-    fn title(&self, title: &str, busy: bool);
-    fn permission_id(&self) -> Result<Option<String>>;
+    fn workdir(&self) -> Result<PathBuf>;
+    fn saved_parts(&self) -> Result<Vec<WirePart>>;
+    fn models(&self) -> &dyn SessionModels;
+    fn native(&self) -> &dyn NativeState;
+}
+
+#[async_trait]
+pub trait SessionModels: Send + Sync {
+    fn invocation_context(&self, model: &str) -> Result<String>;
+    async fn resolved(&self, profile: Option<&str>, model: &str) -> Option<String>;
+    fn rerouted(&self, key: &str) -> Option<String>;
+    fn used_since(&self, since: i64) -> Result<Vec<String>>;
+    fn review(&self) -> Result<Option<String>>;
+}
+
+#[async_trait]
+pub trait NativeState: Send + Sync {
+    fn configuration(&self) -> Result<Option<Value>>;
+    fn configure(&self, change: NativeConfiguration<'_>) -> Result<()>;
     fn handed_off(&self) -> Result<bool>;
-    fn invocation_models(&self, since: i64) -> Result<Vec<String>>;
-    fn native_configuration(&self) -> Result<Option<Value>>;
-    fn configure_natively(&self, change: NativeConfiguration<'_>) -> Result<()>;
-    fn session_changed(&self, busy: bool);
     async fn reserve(&self) -> Result<Box<dyn Send>>;
 }
 
-pub trait HostEvents: Send + Sync {
+pub(crate) trait HostEvents: Send + Sync {
     fn auth_changed(&self, harness: &str, state: HarnessAuthState);
     fn catalog_changed(&self);
     fn catalog_filling(&self) -> bool;
 }
 
 #[async_trait]
-pub trait Agent: Send + Sync {
+pub trait Driver: Send + Sync {
     fn spec(&self) -> &AgentSpec;
-    async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo>;
     async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult;
     async fn answer(
         &self,
@@ -539,8 +575,7 @@ pub trait Agent: Send + Sync {
     async fn one_shot(&self, request: OneShot<'_>, tools: bool) -> Result<OneShotReply>;
     async fn end_session(&self, session_id: &str, why: EndReason);
     async fn shutdown(&self);
-
-    fn start(&self, _events: Arc<dyn HostEvents>) {}
+    fn skills(&self) -> SkillPaths;
 
     fn check_mode(&self, _mode: PermissionMode) -> Result<()> {
         Ok(())
@@ -548,22 +583,6 @@ pub trait Agent: Send + Sync {
 
     async fn stop_idle(&self, _session_id: &str) -> Result<()> {
         Ok(())
-    }
-
-    async fn held_reply(&self, _session_id: &str) -> Option<Arc<dyn HeldReply>> {
-        None
-    }
-
-    async fn background_tasks(&self) -> Vec<BackgroundTasks> {
-        Vec::new()
-    }
-
-    async fn stop_background(&self, _session_id: &str, _task_id: &str) -> Result<bool> {
-        Ok(false)
-    }
-
-    async fn interrupt_background(&self, _session_id: &str) -> bool {
-        false
     }
 
     async fn compact_ready(
@@ -575,50 +594,60 @@ pub trait Agent: Send + Sync {
         Ok(())
     }
 
-    fn native_options(&self, _configuration: &Value) -> Option<NativeOptions> {
+    fn background(&self) -> Option<&dyn Background> {
         None
     }
 
-    fn missing_prompt(&self) -> Result<()> {
-        Ok(())
+    fn native_config(&self) -> Option<&dyn NativeConfig> {
+        None
     }
+}
 
+#[async_trait]
+pub trait Background: Send + Sync {
+    async fn held_reply(&self, session_id: &str) -> Option<Arc<dyn HeldReply>>;
+    async fn tasks(&self) -> Vec<BackgroundTasks>;
+    async fn stop(&self, session_id: &str, task_id: &str) -> Result<bool>;
+    async fn interrupt(&self, session_id: &str) -> bool;
+}
+
+#[async_trait]
+pub trait NativeConfig: Send + Sync {
+    fn options(&self, configuration: &Value) -> NativeOptions;
+    fn missing_prompt(&self) -> Result<()>;
     async fn configure(
         &self,
-        _session: &SessionRef,
-        _tools: OrxTools,
-        _option_id: &str,
-        _value: &str,
-    ) -> Result<()> {
-        Err(system::error::anyhow!(
-            "This agent has no options to change"
-        ))
-    }
+        session: &SessionRef,
+        tools: OrxTools,
+        option_id: &str,
+        value: &str,
+    ) -> Result<()>;
+}
 
-    fn config_home(&self) -> Option<PathBuf> {
-        None
-    }
+pub struct SkillPaths {
+    pub config_home: Option<PathBuf>,
+    pub roots: Vec<PathBuf>,
+    pub target: Option<PathBuf>,
+    pub extra_targets: Vec<(PathBuf, &'static str)>,
+    pub plugins: fn() -> Vec<(String, PathBuf)>,
+}
 
-    fn native_skill_roots(&self) -> Vec<PathBuf> {
-        Vec::new()
+impl SkillPaths {
+    pub(crate) fn new(config_home: Option<PathBuf>, roots: Vec<PathBuf>) -> Self {
+        let target = roots.first().map(|root| root.join("orx").join("SKILL.md"));
+        Self {
+            config_home,
+            roots,
+            target,
+            extra_targets: Vec::new(),
+            plugins: Vec::new,
+        }
     }
+}
 
-    fn skill_target(&self) -> Option<PathBuf> {
-        Some(
-            self.native_skill_roots()
-                .first()?
-                .join("orx")
-                .join("SKILL.md"),
-        )
-    }
-
-    fn extra_skill_targets(&self) -> Vec<(PathBuf, &'static str)> {
-        Vec::new()
-    }
-
-    fn plugin_skills_dirs(&self) -> Vec<(String, PathBuf)> {
-        Vec::new()
-    }
+#[async_trait]
+pub(crate) trait Account: Send + Sync {
+    async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo>;
 
     fn candidates(&self) -> Vec<PathBuf> {
         Vec::new()
@@ -657,3 +686,7 @@ pub trait Agent: Send + Sync {
         base.profile_base(identity)
     }
 }
+
+pub(crate) trait Harness: Driver + Account {}
+
+impl<T: Driver + Account> Harness for T {}

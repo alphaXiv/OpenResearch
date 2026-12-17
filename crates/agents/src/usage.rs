@@ -7,7 +7,7 @@ use serde_json::Value;
 use crate::accounts::usage::provider_plan;
 use crate::contract::usage::{PlanError, Read};
 pub use crate::contract::usage::{PlanUsage, Reader};
-use crate::registry::agent;
+use crate::registry::lookup as agent;
 
 pub const STALE_AFTER: Duration = Duration::from_secs(60);
 
