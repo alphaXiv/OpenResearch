@@ -476,3 +476,132 @@ impl RunsDb<'_> {
         Ok(format!("{kind}:{generation}"))
     }
 }
+
+#[derive(QueryableByName)]
+struct LegacyWakeup {
+    #[diesel(sql_type = Text)]
+    run_id: String,
+    #[diesel(sql_type = Text)]
+    chat_session_id: String,
+    #[diesel(sql_type = Text)]
+    state: String,
+    #[diesel(sql_type = Text)]
+    status: String,
+    #[diesel(sql_type = BigInt)]
+    requested_at: i64,
+    #[diesel(sql_type = Nullable<BigInt>)]
+    delivered_at: Option<i64>,
+    #[diesel(sql_type = Bool)]
+    monitoring_alerted: bool,
+}
+
+pub fn adopt_legacy_notices(
+    store: &store::Store,
+    lost: &[store::StoredRun],
+    lost_reason: &str,
+    now: i64,
+) -> Result<()> {
+    for run in lost {
+        let body = crate::notify::terminal_notice_body(store, run).unwrap_or_else(|error| {
+            eprintln!(
+                "orx up: could not read the log and signals of run {}, so its chats are \
+                     told only that its outcome is unknown: {error:#}",
+                run.id
+            );
+            format!(
+                "[orx] Run `{}` finished with status **{}**.\nReason: {lost_reason}\n",
+                run.id,
+                compute::label("status_lost")
+            )
+        });
+        for chat in RunsDb(store).run_followers(&run.id)? {
+            RunsDb(store).insert_run_notice(&run.id, &chat, TERMINAL, TERMINAL, &body, now)?;
+        }
+    }
+
+    let wakeups: Vec<LegacyWakeup> = diesel::sql_query(
+        "SELECT w.run_id, w.chat_session_id, w.state, r.status, w.requested_at, w.delivered_at,
+            w.monitoring_alerted
+         FROM legacy.chat_run_wakeups w JOIN legacy.runs r ON r.id = w.run_id
+         WHERE w.engine_migrated = 0 AND w.run_id IN (SELECT id FROM main.runs)
+           AND w.chat_session_id IN (SELECT id FROM main.chat_sessions)
+         ORDER BY w.run_id, w.chat_session_id",
+    )
+    .load(&mut *store.conn())?;
+    let delivered = |run_id: &str, chat: &str, dedupe: &str, at: i64| -> Result<()> {
+        diesel::sql_query(
+            "UPDATE run_notices SET delivered_at = ?4
+             WHERE run_id = ?1 AND chat_session_id = ?2 AND dedupe = ?3",
+        )
+        .bind::<Text, _>(run_id)
+        .bind::<Text, _>(chat)
+        .bind::<Text, _>(dedupe)
+        .bind::<BigInt, _>(at)
+        .execute(&mut *store.conn())?;
+        Ok(())
+    };
+    for wakeup in wakeups {
+        let (run_id, chat) = (&wakeup.run_id, &wakeup.chat_session_id);
+        let at = wakeup.delivered_at.unwrap_or(wakeup.requested_at);
+        if matches!(wakeup.state.as_str(), "pending" | "claimed")
+            && matches!(wakeup.status.as_str(), "done" | "failed" | "lost")
+        {
+            let Some(run) = RunsDb(store).get_run(run_id)? else {
+                continue;
+            };
+            let body = crate::notify::terminal_notice_body(store, &run).unwrap_or_else(|error| {
+                eprintln!(
+                    "orx up: could not read the log and signals of run {}, so its chats are \
+                         told only how it ended: {error:#}",
+                    run.id
+                );
+                format!(
+                    "[orx] Run `{}` finished with status **{}**.\n",
+                    run.id,
+                    compute::label(&format!("status_{}", run.status))
+                )
+            });
+            RunsDb(store).insert_run_notice(
+                run_id,
+                chat,
+                TERMINAL,
+                TERMINAL,
+                &body,
+                wakeup.requested_at,
+            )?;
+        } else if wakeup.state == "delivered" {
+            RunsDb(store).insert_run_notice(
+                run_id,
+                chat,
+                TERMINAL,
+                TERMINAL,
+                "",
+                wakeup.requested_at,
+            )?;
+            delivered(run_id, chat, TERMINAL, at)?;
+        }
+        if wakeup.monitoring_alerted {
+            let generation: i64 = diesel::select(
+                diesel::dsl::sql::<BigInt>("(SELECT COUNT(*) FROM run_notices WHERE run_id = ")
+                    .bind::<Text, _>(run_id)
+                    .sql(" AND chat_session_id = ")
+                    .bind::<Text, _>(chat)
+                    .sql(" AND kind = ")
+                    .bind::<Text, _>(RECOVERED)
+                    .sql(")"),
+            )
+            .get_result(&mut *store.conn())?;
+            let dedupe = format!("{ATTENTION}:{generation}");
+            RunsDb(store).insert_run_notice(
+                run_id,
+                chat,
+                ATTENTION,
+                &dedupe,
+                "",
+                wakeup.requested_at,
+            )?;
+            delivered(run_id, chat, &dedupe, at)?;
+        }
+    }
+    Ok(())
+}

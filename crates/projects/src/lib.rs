@@ -15,8 +15,8 @@ use store::{scratch_root, ChatProjectMove, LocalProject, Store, UNNAMED_SCRATCH}
 use system::error::Result;
 use system::now_ms;
 
-pub use crate::db::ProjectSettings;
 use crate::db::ProjectsDb;
+pub use crate::db::{experiments, ProjectSettings};
 use git::Repo;
 
 pub fn create_if_absent(store: &Store, project: &LocalProject) -> Result<bool> {

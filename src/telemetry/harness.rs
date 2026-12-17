@@ -7,13 +7,6 @@ use agents::setup::{MANAGED_INSTALL, MANAGED_LOOKUP};
 
 pub(crate) use agents::BUILTIN_HARNESSES as IDS;
 
-pub(crate) fn wire_id(id: &str) -> Option<&'static str> {
-    if id.starts_with("acp:") {
-        return Some(agents::custom_agent_telemetry_id(id).unwrap_or("acp:custom"));
-    }
-    IDS.into_iter().find(|known| *known == id)
-}
-
 fn state(id: &str, h: &Value) -> Value {
     let installed = h["installed"].as_bool();
     let broken = h["installBroken"] == true;
@@ -95,7 +88,8 @@ fn ensure_initial(settings: &mut Settings, install: &str, harnesses: &Value) {
             let Some(id) = info["id"]
                 .as_str()
                 .filter(|id| id.starts_with("acp:"))
-                .and_then(wire_id)
+                .and_then(agents::known_telemetry_harness)
+                .map(account::telemetry::Harness::id)
             else {
                 continue;
             };
@@ -182,7 +176,7 @@ impl SetupAttempt {
         );
         capture(Event::HarnessSetup(HarnessSetup {
             attempt_id: self.id,
-            harness: &self.harness,
+            harness: agents::telemetry_harness(&self.harness),
             action: self.action,
             trigger: self.trigger,
             outcome,

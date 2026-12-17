@@ -330,3 +330,41 @@ pub fn digest_file(path: &Path) -> std::io::Result<(String, u64)> {
     }
     Ok((format!("{:x}", hasher.finalize()), size))
 }
+
+pub enum AppInstall {
+    Bundle(PathBuf),
+    Portable(PathBuf),
+}
+
+pub fn app_install(exe: &Path) -> Option<AppInstall> {
+    let macos = exe.parent().filter(|dir| dir.ends_with("Contents/MacOS"));
+    if let Some(root) = macos.and_then(Path::parent).and_then(Path::parent) {
+        return Some(AppInstall::Bundle(root.to_path_buf()));
+    }
+    #[cfg(windows)]
+    if let Some(dir) = portable_dir(exe).filter(|dir| dir.join("OpenResearch.exe").is_file()) {
+        return Some(AppInstall::Portable(dir));
+    }
+    None
+}
+
+pub fn portable_dir(exe: &Path) -> Option<PathBuf> {
+    if exe.file_name().is_none_or(|name| name != "orx.exe") {
+        return None;
+    }
+    let dir = exe.parent()?;
+    (!package_manager_owns(dir)).then(|| dir.to_path_buf())
+}
+
+fn package_manager_owns(dir: &Path) -> bool {
+    let lower = dir.to_string_lossy().to_ascii_lowercase();
+    [
+        "\\scoop\\",
+        "\\chocolatey\\",
+        "\\winget\\",
+        "\\program files",
+        "\\target\\",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+}

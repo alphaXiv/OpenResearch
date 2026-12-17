@@ -19,12 +19,23 @@ impl ChatsDb<'_> {
             tx.commit()?;
             return Ok(false);
         }
-        runs::Runs::copy_project(self.0, experiments, run)?;
+        runs::Runs::copy_project(self.0, experiments, std::slice::from_ref(run))?;
         for session in sessions {
             self.create_chat_session(session)?;
         }
-        for message in messages {
-            turns::Turns::insert_message(self.0, message)?;
+        for session in sessions {
+            let messages: Vec<_> = messages
+                .iter()
+                .filter(|message| message.session_id == session.id)
+                .cloned()
+                .collect();
+            turns::Turns::set_branch(
+                self.0,
+                &session.id,
+                &messages,
+                session.active_leaf_id.as_deref(),
+                None,
+            )?;
         }
         tx.commit()?;
         Ok(true)

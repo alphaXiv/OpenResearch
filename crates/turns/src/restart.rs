@@ -120,7 +120,7 @@ pub(crate) fn materialize_unfinished_turns(
                 "continue"
             }
         });
-        let mut message = match TurnsDb(store).get_chat_message(&turn.assistant_message_id)? {
+        let mut message = match Turns::message(store, &turn.assistant_message_id)? {
             Some(stored) => stored_to_wire(&stored),
             None => {
                 let parent_id = match &turn.user_message_id {

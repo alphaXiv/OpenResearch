@@ -1,4 +1,5 @@
 use super::TurnsDb;
+use crate::Turns;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Jsonb, Nullable, Text};
 use diesel::OptionalExtension;
@@ -10,7 +11,7 @@ use store::schema::{
     native_invocation_identities, native_usage_baselines, native_usage_totals,
 };
 use store::valid_model_label;
-use store::InvocationIdentity;
+use store::{InvocationIdentity, Store};
 use system::error::{anyhow, Result};
 use system::now_ms;
 pub use system::usage::{Cost, TokenUsage};
@@ -110,25 +111,6 @@ struct CurrencyCost {
 }
 
 impl TurnsDb<'_> {
-    pub fn chat_invocation_models(
-        self,
-        harness: &str,
-        session_id: &str,
-        since: i64,
-    ) -> Result<Vec<String>> {
-        let rows: Vec<Value> = native_invocation_identities::table
-            .filter(native_invocation_identities::harness.eq(harness))
-            .filter(native_invocation_identities::session_id.eq(session_id))
-            .filter(native_invocation_identities::created_at.ge(since))
-            .select(native_invocation_identities::identity_json)
-            .load(&mut *self.conn())?;
-        let mut models = std::collections::BTreeSet::new();
-        for json in rows {
-            models.insert(serde_json::from_value::<InvocationIdentity>(json)?.model);
-        }
-        Ok(models.into_iter().collect())
-    }
-
     pub(crate) fn record_native_invocation(
         self,
         call_id: &str,
@@ -169,27 +151,6 @@ impl TurnsDb<'_> {
             return Err(anyhow!("Native tool identity changed after capture"));
         }
         tx.commit()?;
-        Ok(())
-    }
-
-    pub fn record_native_reroute(self, call_id: &str, identity: &InvocationIdentity) -> Result<()> {
-        identity.validate()?;
-        self.prune_unowned_invocations()?;
-        let json = serde_json::to_value(identity)?;
-        diesel::insert_into(native_invocation_identities::table)
-            .values((
-                native_invocation_identities::harness.eq(&identity.harness),
-                native_invocation_identities::call_id.eq(call_id),
-                native_invocation_identities::identity_json.eq(&json),
-                native_invocation_identities::created_at.eq(now_ms()),
-            ))
-            .on_conflict((
-                native_invocation_identities::harness,
-                native_invocation_identities::call_id,
-            ))
-            .do_update()
-            .set(native_invocation_identities::identity_json.eq(&json))
-            .execute(&mut *self.conn())?;
         Ok(())
     }
 
@@ -553,19 +514,6 @@ impl TurnsDb<'_> {
         Ok(())
     }
 
-    pub fn finalize_usage_turns(self, turn_prefix: &str, outcome: &str) -> Result<()> {
-        let turns = diesel::sql_query(
-            "SELECT DISTINCT turn_id AS id FROM chat_usage_executions
-             WHERE outcome IS NULL AND substr(turn_id, 1, length(?1)) = ?1",
-        )
-        .bind::<Text, _>(turn_prefix)
-        .load::<IdRow>(&mut *self.conn())?;
-        for turn in turns {
-            self.finalize_turn_usage(&turn.id, outcome)?;
-        }
-        Ok(())
-    }
-
     pub(crate) fn finalize_turn_usage(self, turn_id: &str, outcome: &str) -> Result<()> {
         let tx = self.begin_immediate()?;
         let rows: Vec<(String, String, String, bool)> = diesel::update(
@@ -656,7 +604,7 @@ impl TurnsDb<'_> {
                 usage.validate()?;
                 let mut properties = serde_json::to_value(&usage)?;
                 properties["reportId"] = serde_json::json!(report_id);
-                properties["harness"] = serde_json::json!(harness);
+                properties["harness"] = serde_json::Value::Null;
                 properties["chatRef"] = serde_json::json!(chat_ref);
                 let (attribution, reason) = chat_attribution(
                     &harness,
@@ -682,10 +630,13 @@ impl TurnsDb<'_> {
                     } else {
                         "partial"
                     });
-                if let Some((id, payload)) = account::telemetry::staged(
-                    account::telemetry::Event::ChatModelUsage(properties),
-                ) {
-                    self.stage_telemetry(&id, &payload)?;
+                if let Some((id, payload)) =
+                    account::telemetry::staged(account::telemetry::Event::ChatModelUsage {
+                        harness: agents::telemetry_harness(&harness),
+                        properties,
+                    })
+                {
+                    account::telemetry::stage(self.0, &id, &payload)?;
                 }
             }
         }
@@ -856,15 +807,74 @@ impl TurnsDb<'_> {
         tx.commit()?;
         Ok(())
     }
+}
 
-    pub fn chat_cost(self, session_id: &str) -> Result<Vec<Cost>> {
+impl Turns {
+    pub fn invocation_models(
+        store: &Store,
+        harness: &str,
+        session_id: &str,
+        since: i64,
+    ) -> Result<Vec<String>> {
+        let rows: Vec<Value> = native_invocation_identities::table
+            .filter(native_invocation_identities::harness.eq(harness))
+            .filter(native_invocation_identities::session_id.eq(session_id))
+            .filter(native_invocation_identities::created_at.ge(since))
+            .select(native_invocation_identities::identity_json)
+            .load(&mut *store.conn())?;
+        let mut models = std::collections::BTreeSet::new();
+        for json in rows {
+            models.insert(serde_json::from_value::<InvocationIdentity>(json)?.model);
+        }
+        Ok(models.into_iter().collect())
+    }
+
+    pub fn record_native_reroute(
+        store: &Store,
+        call_id: &str,
+        identity: &InvocationIdentity,
+    ) -> Result<()> {
+        identity.validate()?;
+        TurnsDb(store).prune_unowned_invocations()?;
+        let json = serde_json::to_value(identity)?;
+        diesel::insert_into(native_invocation_identities::table)
+            .values((
+                native_invocation_identities::harness.eq(&identity.harness),
+                native_invocation_identities::call_id.eq(call_id),
+                native_invocation_identities::identity_json.eq(&json),
+                native_invocation_identities::created_at.eq(now_ms()),
+            ))
+            .on_conflict((
+                native_invocation_identities::harness,
+                native_invocation_identities::call_id,
+            ))
+            .do_update()
+            .set(native_invocation_identities::identity_json.eq(&json))
+            .execute(&mut *store.conn())?;
+        Ok(())
+    }
+
+    pub fn finalize_usage_turns(store: &Store, turn_prefix: &str, outcome: &str) -> Result<()> {
+        let turns = diesel::sql_query(
+            "SELECT DISTINCT turn_id AS id FROM chat_usage_executions
+             WHERE outcome IS NULL AND substr(turn_id, 1, length(?1)) = ?1",
+        )
+        .bind::<Text, _>(turn_prefix)
+        .load::<IdRow>(&mut *store.conn())?;
+        for turn in turns {
+            TurnsDb(store).finalize_turn_usage(&turn.id, outcome)?;
+        }
+        Ok(())
+    }
+
+    pub fn chat_cost(store: &Store, session_id: &str) -> Result<Vec<Cost>> {
         let late = format!("codex-late:{session_id}:");
         let after_late = format!("codex-late:{session_id};");
         let costs = diesel::sql_query(CHAT_COST)
             .bind::<Text, _>(session_id)
             .bind::<Text, _>(late)
             .bind::<Text, _>(after_late)
-            .load::<CurrencyCost>(&mut *self.conn())?;
+            .load::<CurrencyCost>(&mut *store.conn())?;
         Ok(costs
             .into_iter()
             .map(|cost| Cost {
@@ -874,7 +884,7 @@ impl TurnsDb<'_> {
             .collect())
     }
 
-    pub fn last_reported_chat_model(self, session_id: &str) -> Result<Option<String>> {
+    pub fn last_reported_model(store: &Store, session_id: &str) -> Result<Option<String>> {
         let latest = diesel::sql_query(
             "SELECT s.harness, s.model FROM chat_usage_samples s
              JOIN chat_usage_executions u ON u.execution_id = s.execution_id
@@ -883,7 +893,7 @@ impl TurnsDb<'_> {
              ORDER BY s.rowid DESC LIMIT 1",
         )
         .bind::<Text, _>(session_id)
-        .get_result::<ReportedModel>(&mut *self.conn())
+        .get_result::<ReportedModel>(&mut *store.conn())
         .optional()?;
         Ok(latest.and_then(|latest| {
             let (attribution, _) =

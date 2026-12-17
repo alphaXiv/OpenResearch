@@ -2623,12 +2623,12 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
             Err(error) => {
                 auth_failed = error.is::<OneShotAuthError>();
                 failure = Some(if auth_failed {
-                    RunsDb(&Store::open()?).record_watch_auth_refusal(
+                    not_watched(&signed_out(
                         harness,
                         profile.as_deref(),
                         &revision,
-                    )?;
-                    not_watched(&Watching::NeedsSignIn(agent.spec().name.to_string()))
+                        &agent.spec().name,
+                    )?)
                 } else {
                     format!(
                         "{} could not take this {attempt}: {error:#}",
@@ -3396,7 +3396,17 @@ pub struct ChatWatchSummary {
     summary: Option<SummaryTemplate>,
 }
 
-pub fn chat_summary(store: &Store, chat: &str) -> Result<Option<ChatWatchSummary>> {
+pub fn signed_out(
+    harness: &str,
+    profile: Option<&str>,
+    revision: &str,
+    agent: &str,
+) -> Result<Watching> {
+    RunsDb(&Store::open()?).record_watch_auth_refusal(harness, profile, revision)?;
+    Ok(Watching::NeedsSignIn(agent.to_string()))
+}
+
+pub(crate) fn chat_summary(store: &Store, chat: &str) -> Result<Option<ChatWatchSummary>> {
     let Some(look) = RunsDb(store)
         .chat_watch_looks(chat, 0)?
         .into_iter()

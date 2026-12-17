@@ -10,6 +10,24 @@ use crate::{acp, antigravity, claude, codex, contract, cursor, opencode};
 pub const BUILTIN_HARNESSES: [&str; 5] =
     ["claude-code", "codex", "opencode", "cursor", "antigravity"];
 
+pub fn known_telemetry_harness(id: &str) -> Option<account::telemetry::Harness<'_>> {
+    use account::telemetry::Harness;
+    if id.starts_with("acp:") {
+        return Some(match acp::telemetry_id(id) {
+            Some(wire) => Harness::wire(wire),
+            None => Harness::unlisted(id),
+        });
+    }
+    BUILTIN_HARNESSES
+        .into_iter()
+        .find(|known| *known == id)
+        .map(Harness::wire)
+}
+
+pub fn telemetry_harness(id: &str) -> account::telemetry::Harness<'_> {
+    known_telemetry_harness(id).unwrap_or_else(|| account::telemetry::Harness::unlisted(id))
+}
+
 pub fn known_origin(origin: &str) -> bool {
     ["claude-code", "codex", "opencode", "cursor", "unknown"].contains(&origin)
 }

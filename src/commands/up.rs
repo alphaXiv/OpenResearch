@@ -84,7 +84,6 @@ use ::runs::commands::refused;
 use agents::catalog::{payload_is_provisional, Catalog, CatalogChange};
 pub(crate) use api::ProjectIdPath;
 use api::{bad_request, blocking_api, not_found, Acknowledged, ApiError, OkReply, OK};
-use chats::commands::chat_shown_runs_json;
 use command_terminal::{
     close_socket, command_terminal, continue_in_shell, interactive_shell, reject_cross_origin,
     run_settings_command, send_terminal_error,
@@ -340,6 +339,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
             }),
             harnesses: published_harnesses,
             reachable,
+            readonly_orx: crate::commands::plan_gate::readonly_orx,
         })
         .await?
     };
@@ -809,7 +809,7 @@ async fn reclaim_orphaned_run_artifacts(
             if !moving.load(Ordering::SeqCst) {
                 let held = leases.clone();
                 match tokio::task::spawn_blocking(move || {
-                    ::runs::Runs::cleanup_orphaned_run_artifacts(&Store::open()?, &held)
+                    ::runs::cleanup_orphaned_run_artifacts(&Store::open()?, &held)
                 })
                 .await
                 {

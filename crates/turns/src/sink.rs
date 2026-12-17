@@ -49,6 +49,8 @@ pub(crate) async fn run_turn(agent: &dyn Driver, ctx: &mut TurnCtx) -> TurnResul
         swarm_answer,
         tools: orx_tools(&ctx.host, &ctx.session_id),
         steering: ctx.steering.take().map(Steering::new),
+        readonly_orx: ctx.host.readonly_orx,
+        skills_fingerprint: ctx.host.skills_fingerprint,
         events: ctx.host.observer().session_events(
             &ctx.session_id,
             &ctx.harness,
@@ -81,6 +83,7 @@ pub(crate) async fn compact(
         plan_mode: ctx.plan_mode,
         service_tier: ctx.service_tier.clone(),
         tools: orx_tools(&ctx.host, &ctx.session_id),
+        skills_fingerprint: ctx.host.skills_fingerprint,
     };
     let events =
         ctx.host
@@ -98,6 +101,7 @@ pub(crate) async fn answer(
     let session = SessionRef {
         session_id: ctx.session_id.clone(),
         native_session_id: ctx.native_session_id.clone(),
+        skills_fingerprint: ctx.host.skills_fingerprint,
         events: ctx
             .host
             .observer()
@@ -118,6 +122,7 @@ impl Turns {
         let reference = SessionRef {
             session_id: session.id.clone(),
             native_session_id: session.native_session_id.clone(),
+            skills_fingerprint: self.skills_fingerprint,
             events: self
                 .observer()
                 .session_events(&session.id, &session.harness, None),
@@ -133,32 +138,11 @@ impl Turns {
     }
 }
 
-pub fn native_sessions(harness: &str) -> Result<Vec<String>> {
-    let store = Store::open()?;
-    let mut ids = Vec::new();
-    for (id, _) in store.list_chat_session_project_ids()? {
-        let Some(session) = store
-            .get_chat_session(&id)?
-            .filter(|session| session.harness == harness)
-        else {
-            continue;
-        };
-        ids.extend(session.native_session_id);
-        for message in TurnsDb(&store).list_chat_messages(&id)? {
-            ids.extend(message.base_native_session_id);
-            ids.extend(message.result_native_session_id);
-        }
-    }
-    Ok(ids)
-}
-
 pub fn session_harness(id: &str, session_id: &str) -> Option<Box<dyn Driver>> {
     if !id.starts_with("acp:") {
         return agents::agent(id);
     }
-    let state = TurnsDb(&Store::open().ok()?)
-        .ensure_acp_session_state(session_id)
-        .ok()??;
+    let state = Turns::ensure_acp_state(&Store::open().ok()?, session_id).ok()??;
     agents::launched(id, state.launch)
 }
 
@@ -168,19 +152,20 @@ pub(crate) fn reconcile_interrupted(
     reconcile: Reconcile,
 ) -> Option<WireMessage> {
     let store = Store::open().ok()?;
-    let stored = TurnsDb(&store)
-        .list_chat_messages(session_id)
+    let stored = Turns::messages(&store, session_id)
         .ok()?
         .into_iter()
         .find(|message| message.id == message_id)?;
     let mut message = stored_to_wire(&stored);
     reconcile(&mut message.parts);
-    TurnsDb(&store)
-        .upsert_chat_message(&StoredChatMessage {
+    Turns::upsert_message(
+        &store,
+        &StoredChatMessage {
             parts_json: serde_json::to_value(&message.parts).ok()?,
             ..stored
-        })
-        .ok()?;
+        },
+    )
+    .ok()?;
     Some(message)
 }
 

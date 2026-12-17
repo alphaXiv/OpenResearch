@@ -7,7 +7,6 @@ mod env;
 mod interrupt;
 mod launch;
 mod permissions;
-mod records;
 mod restart;
 mod sink;
 mod slot;
@@ -21,7 +20,7 @@ pub use crate::interrupt::Stop;
 pub use crate::launch::{held_reply, interrupt_background};
 pub use crate::permissions::HeldPermission;
 pub use crate::restart::Adopt;
-pub use crate::sink::{native_sessions, record_native_invocation, record_unowned, session_harness};
+pub use crate::sink::{record_native_invocation, record_unowned, session_harness};
 pub use crate::slot::{
     Admission, DeletionLease, Launching, Occupied, Reservation, Reserve, SlotHolder, State,
     TurnStart,
@@ -67,6 +66,8 @@ pub struct TurnsConfig {
     pub env: Arc<AgentEnv>,
     pub ensure_offered: EnsureOffered,
     pub lease_gate: LeaseGate,
+    pub readonly_orx: agents::contract::ReadonlyCommand,
+    pub skills_fingerprint: agents::contract::SkillsFingerprint,
 }
 
 #[derive(Clone)]
@@ -108,6 +109,8 @@ pub struct Turns {
     forward: Box<dyn Fn(TurnEvent) + Send + Sync>,
     env: Arc<AgentEnv>,
     ensure_offered: EnsureOffered,
+    readonly_orx: agents::contract::ReadonlyCommand,
+    skills_fingerprint: agents::contract::SkillsFingerprint,
     events: broadcast::Sender<TurnEvent>,
     slots: Mutex<HashMap<String, TurnState>>,
     durable_turns: std::sync::Mutex<HashMap<String, String>>,
@@ -134,6 +137,8 @@ impl Turns {
             forward: cfg.events,
             env: cfg.env,
             ensure_offered: cfg.ensure_offered,
+            readonly_orx: cfg.readonly_orx,
+            skills_fingerprint: cfg.skills_fingerprint,
             events,
             slots: Mutex::new(HashMap::new()),
             durable_turns: std::sync::Mutex::new(HashMap::new()),
@@ -281,6 +286,7 @@ pub trait TurnObserver: Send + Sync {
     fn session_view(&self, store: Option<&Store>, session: &StoredChatSession) -> SessionUpdate;
     async fn emit_session(&self, session: Option<StoredChatSession>);
     fn transcript(&self, which: Transcript<'_>) -> Result<String>;
+    fn compacted(&self, store: &Store, session_id: &str) -> Result<()>;
 }
 
 pub fn stored_parts(m: &StoredChatMessage) -> Vec<WirePart> {

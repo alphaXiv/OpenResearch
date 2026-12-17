@@ -108,6 +108,30 @@ impl Store {
         .id)
     }
 
+    pub fn native_session_ids(&self, harness: &str) -> Result<Vec<String>> {
+        use schema::{chat_messages, chat_sessions};
+        let mut ids: Vec<String> = chat_sessions::table
+            .filter(chat_sessions::harness.eq(harness))
+            .select(chat_sessions::native_session_id)
+            .load::<Option<String>>(&mut *self.conn())?
+            .into_iter()
+            .flatten()
+            .collect();
+        let messages: Vec<(Option<String>, Option<String>)> = chat_messages::table
+            .inner_join(chat_sessions::table)
+            .filter(chat_sessions::harness.eq(harness))
+            .select((
+                chat_messages::base_native_session_id,
+                chat_messages::result_native_session_id,
+            ))
+            .load(&mut *self.conn())?;
+        for (base, result) in messages {
+            ids.extend(base);
+            ids.extend(result);
+        }
+        Ok(ids)
+    }
+
     pub fn list_chat_session_project_ids(&self) -> Result<Vec<(String, String)>> {
         use schema::chat_sessions;
         Ok(chat_sessions::table

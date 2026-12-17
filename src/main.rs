@@ -10,7 +10,6 @@ mod store_import;
 mod telemetry;
 mod ui_event;
 mod updates;
-mod wiring;
 mod workspace_state;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -1197,7 +1196,6 @@ fn main() {
         eprintln!("Could not prepare server readiness: {error}");
         std::process::exit(1);
     }
-    wiring::install();
     run_cli();
     commands::up::flush_stderr();
 }

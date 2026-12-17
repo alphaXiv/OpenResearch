@@ -33,8 +33,7 @@ impl Command for ProjectWorkingTree {
             let branch = repo.current_branch();
             let payload = repo.diff(crate::git::Diff::WorkingTree { base: None })?;
             let experiment_id = match &branch {
-                Some(b) => store
-                    .list_experiments_by_project(&project.id)?
+                Some(b) => crate::experiments(&store, &project.id)?
                     .into_iter()
                     .find(|e| &e.branch_name == b)
                     .map(|e| e.id),

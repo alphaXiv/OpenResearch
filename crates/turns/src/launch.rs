@@ -147,7 +147,8 @@ impl Turns {
                 let failed_at = now_ms();
                 let changed = Store::open()
                     .and_then(|store| {
-                        TurnsDb(&store).fail_chat_turn(
+                        Turns::fail_turn(
+                            &store,
                             &ctx.turn_id,
                             ctx.delivery_state.as_str(),
                             &kind,

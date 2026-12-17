@@ -7,7 +7,6 @@ mod codex;
 pub mod commands;
 pub mod contract;
 mod cursor;
-pub mod hooks;
 mod isolated_sessions;
 mod lifecycle;
 pub mod managed;
@@ -29,7 +28,6 @@ pub mod usage;
 
 pub use acp::{
     presets as custom_agent_presets, registered_definitions as custom_agent_definitions,
-    telemetry_id as custom_agent_telemetry_id,
 };
 pub use antigravity::invocation_sample_id as gate_invocation_sample_id;
 pub use contract::{
@@ -49,8 +47,9 @@ pub use plan_gate::decide as plan_gate_decide;
 pub use plan_gate::subcommand as plan_gate_subcommand;
 pub use registry::{
     agent, all, builtin_agents, detect, detect_all, detect_launched, end_session, failure_cause,
-    harness_options, known_origin, launched, resolve_model, shutdown, sign_in_revision,
-    skips_saved_env, start, start_hosts, Depth, StarterAgent, BUILTIN_HARNESSES,
+    harness_options, known_origin, known_telemetry_harness, launched, resolve_model, shutdown,
+    sign_in_revision, skips_saved_env, start, start_hosts, telemetry_harness, Depth, StarterAgent,
+    BUILTIN_HARNESSES,
 };
 pub use shared::detect::ModelView;
 pub use shared::{

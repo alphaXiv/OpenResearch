@@ -118,29 +118,6 @@ impl RunsDb<'_> {
         Ok(())
     }
 
-    pub fn cleanup_orphaned_run_artifacts(
-        self,
-        leases: &system::lease::Leases,
-    ) -> Result<OrphanPass> {
-        let mut lock = self.run_artifacts_lock()?;
-        let _guard = match lock.try_write() {
-            Ok(guard) => guard,
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                return Ok(OrphanPass::default())
-            }
-            Err(error) => return Err(error.into()),
-        };
-        if leases.at(self.data_dir()).data_dir_move_claimed()? {
-            return Ok(OrphanPass::default());
-        }
-        let started = std::time::Instant::now();
-        let mut pass = self.cleanup_run_artifacts_locked(None)?;
-        if !pass.more {
-            self.slim_finished_runs_locked(started, &mut pass)?;
-        }
-        Ok(pass)
-    }
-
     fn slim_finished_runs_locked(
         self,
         started: std::time::Instant,
@@ -502,4 +479,28 @@ fn real_path_under<'a>(
         }
     }
     Ok(Some(path))
+}
+
+pub fn cleanup_orphaned_run_artifacts(
+    store: &store::Store,
+    leases: &system::lease::Leases,
+) -> Result<OrphanPass> {
+    let db = RunsDb(store);
+    let mut lock = db.run_artifacts_lock()?;
+    let _guard = match lock.try_write() {
+        Ok(guard) => guard,
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+            return Ok(OrphanPass::default())
+        }
+        Err(error) => return Err(error.into()),
+    };
+    if leases.at(db.data_dir()).data_dir_move_claimed()? {
+        return Ok(OrphanPass::default());
+    }
+    let started = std::time::Instant::now();
+    let mut pass = db.cleanup_run_artifacts_locked(None)?;
+    if !pass.more {
+        db.slim_finished_runs_locked(started, &mut pass)?;
+    }
+    Ok(pass)
 }

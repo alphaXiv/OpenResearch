@@ -256,7 +256,7 @@ fn push_chat_run_events(
     cursor: &mut EventCursor,
     out: &mut Vec<UiEvent>,
 ) -> Result<()> {
-    let shown_runs = serde_json::to_value(chat_shown_runs_json(store, engine)?)?;
+    let shown_runs = serde_json::to_value(engine.shown_runs(store)?)?;
     if cursor.chat_shown_runs.as_ref() != Some(&shown_runs) {
         out.push(UiEvent::ChatRuns {});
         cursor.chat_shown_runs = Some(shown_runs);
@@ -273,9 +273,9 @@ fn run_events(
     use ::runs::RunEvent;
     let first = event.is_none() && cursor.runs.is_empty();
     let runs = match &event {
-        None => ::runs::Runs::list_runs(store, 200)?,
+        None => ::runs::Runs::find(store, ::runs::Find::Latest(200))?,
         Some(RunEvent::Changed { run_id, .. } | RunEvent::LogCollection { run_id }) => {
-            ::runs::Runs::get_run(store, run_id)?.into_iter().collect()
+            ::runs::Runs::find(store, ::runs::Find::Id(run_id))?
         }
         Some(RunEvent::Host { alias, root, state }) => {
             return Ok(vec![UiEvent::HostUpdated(
@@ -283,7 +283,7 @@ fn run_events(
             )])
         }
         Some(RunEvent::Monitor { run_id, .. }) => {
-            let Some(run) = ::runs::Runs::get_run(store, run_id)? else {
+            let Some(run) = ::runs::Runs::find(store, ::runs::Find::Id(run_id))?.pop() else {
                 return Ok(Vec::new());
             };
             return Ok(vec![UiEvent::RunUpdated {
@@ -336,7 +336,7 @@ fn push_experiment_events(
     cursor: &mut EventCursor,
     out: &mut Vec<UiEvent>,
 ) -> Result<()> {
-    for exp in store.list_experiments_by_project(project_id)? {
+    for exp in ::projects::experiments(store, project_id)? {
         if cursor.experiments.get(&exp.id) != Some(&exp.updated_at) {
             cursor.experiments.insert(exp.id.clone(), exp.updated_at);
             out.push(UiEvent::ExperimentUpdated { experiment: exp });

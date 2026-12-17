@@ -29,14 +29,16 @@ pub(crate) struct PendingPermission {
 /// so allow. File edits DENY: with a permission tool configured the CLI
 /// *delegates* plan mode's edit block to it (verified: an allow here creates
 /// files mid-plan), so this branch IS the plan-mode safety, not dead defense.
-fn plan_auto_policy(tool_name: &str, tool_input: &Value) -> Option<PermissionDecision> {
+fn plan_auto_policy(
+    tool_name: &str,
+    tool_input: &Value,
+    readonly_orx: agents::contract::ReadonlyCommand,
+) -> Option<PermissionDecision> {
     if tool_name == "Bash" {
         let readonly = tool_input
             .get("command")
             .and_then(Value::as_str)
-            .is_some_and(|command| {
-                agents::command_is_readonly(command, agents::hooks::readonly_orx)
-            });
+            .is_some_and(|command| agents::command_is_readonly(command, readonly_orx));
         if readonly {
             return Some(PermissionDecision::Allow {
                 updated_input: Some(tool_input.clone()),
@@ -203,7 +205,7 @@ impl Turns {
         }
 
         if plan_mode {
-            if let Some(decision) = plan_auto_policy(tool_name, &tool_input) {
+            if let Some(decision) = plan_auto_policy(tool_name, &tool_input, self.readonly_orx) {
                 return Ok(decision);
             }
         }
@@ -279,7 +281,7 @@ impl Turns {
                 return Ok(true);
             }
             let store = Store::open()?;
-            let resumable = match TurnsDb(&store).latest_chat_turn(session_id)? {
+            let resumable = match Turns::latest_turn(&store, session_id)? {
                 Some(turn) if turn.state == "running" => {
                     TurnsDb(&store).chat_turn_checkpoint(&turn.id)?.is_some()
                 }
@@ -311,9 +313,7 @@ impl Turns {
         }
 
         let prompt_id = prompt_id.unwrap_or_else(|| format!("perm_{}", uuid::Uuid::new_v4()));
-        if let Some(shown) =
-            TurnsDb(&Store::open()?).get_chat_message(&format!("msg_{prompt_id}"))?
-        {
+        if let Some(shown) = Turns::message(&Store::open()?, &format!("msg_{prompt_id}"))? {
             return self.take_over_card(session_id, &prompt_id, shown);
         }
         let prompt = if tool_name == "ExitPlanMode" {

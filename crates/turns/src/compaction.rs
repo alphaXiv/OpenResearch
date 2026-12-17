@@ -334,9 +334,7 @@ impl Turns {
                 Ok(store) => {
                     let settled = self
                         .apply_compaction(&store, &session_id, Some(summary))
-                        .and_then(|()| {
-                            TurnsDb(&store).set_chat_session_archived(&session_id, false)
-                        })
+                        .and_then(|()| self.observer().compacted(&store, &session_id))
                         .err();
                     if let Some(error) = &settled {
                         eprintln!(
@@ -435,9 +433,7 @@ impl Turns {
                         let was_reseeded = reseed.is_some();
                         let err = self
                             .apply_compaction(&store, &session_id, reseed)
-                            .and_then(|()| {
-                                TurnsDb(&store).set_chat_session_archived(&session_id, false)
-                            })
+                            .and_then(|()| self.observer().compacted(&store, &session_id))
                             .err();
                         (was_reseeded && err.is_none(), err)
                     }
@@ -770,9 +766,9 @@ impl Turns {
             native_harness: None,
         };
         if previous.is_some() {
-            TurnsDb(store).upsert_chat_message(&stored)?;
+            Turns::upsert_message(store, &stored)?;
         } else {
-            message.parent_id = TurnsDb(store).upsert_chat_message_on_branch(&stored)?;
+            message.parent_id = Turns::upsert_message_on_branch(store, &stored)?;
         }
         self.emit(TurnEvent::message(&message, session_id));
         Ok(message)

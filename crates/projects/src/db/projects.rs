@@ -4,10 +4,10 @@ use diesel::sql_types::{BigInt, Nullable, Text};
 use serde::{Deserialize, Serialize};
 use store::rows::Lossy;
 use store::ComputeDefault;
-use store::LocalProject;
 use store::SlurmDefaults;
 use store::TOP_LEVEL_CHATS;
 use store::{schema, StoredAgentSelection};
+use store::{LocalExperiment, LocalProject};
 use system::error::{anyhow, Context, Result};
 use system::now_ms;
 
@@ -52,6 +52,15 @@ pub struct ProjectSettings {
     /// Fields from a newer orx, kept across this version's saves.
     #[serde(flatten)]
     unknown: serde_json::Map<String, serde_json::Value>,
+}
+
+pub fn experiments(store: &store::Store, project_id: &str) -> Result<Vec<LocalExperiment>> {
+    use schema::local_experiments;
+    Ok(local_experiments::table
+        .filter(local_experiments::project_id.eq(project_id))
+        .order(local_experiments::created_at.asc())
+        .select(LocalExperiment::as_select())
+        .load(&mut *store.conn())?)
 }
 
 impl ProjectsDb<'_> {

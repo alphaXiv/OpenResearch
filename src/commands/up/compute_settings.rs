@@ -53,20 +53,5 @@ pub(super) fn set_project_compute(
 }
 
 pub(super) fn live_runs(backend: &str) -> Result<Vec<compute::commands::gpus::LiveRun>> {
-    let store = Store::open()?;
-    let mut runs = Vec::new();
-    for run in ::runs::Runs::list_active_runs(&store)? {
-        let launch = ::runs::Runs::engine_run_state(&store, &run.id)?
-            .and_then(|state| state.launch)
-            .filter(|launch| launch.kind == backend);
-        let Some(launch) = launch else {
-            continue;
-        };
-        runs.push(compute::commands::gpus::LiveRun {
-            handle: compute::handle::handle_of(&run),
-            id: run.id,
-            flavor: launch.options["flavor"].as_str().map(str::to_owned),
-        });
-    }
-    Ok(runs)
+    ::runs::Runs::live_runs(&Store::open()?, backend)
 }

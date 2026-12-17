@@ -577,13 +577,8 @@ async fn update(
         let answer = match answer {
             Ok(answer) => answer,
             Err(error) if error.is::<OneShotAuthError>() => {
-                runs::Runs::record_watch_auth_refusal(
-                    &Store::open()?,
-                    harness,
-                    profile,
-                    &revision,
-                )?;
-                let signed_out = Watching::NeedsSignIn(agent.spec().name.to_string());
+                let signed_out =
+                    runs::watch::signed_out(harness, profile, &revision, &agent.spec().name)?;
                 return Ok(Ended::Blocked(blocked(&signed_out).unwrap_or_default()));
             }
             Err(error) => {
@@ -807,16 +802,17 @@ fn inputs(
         chunks.reverse();
         let conversation = chunks.join("\n\n");
 
-        let mut swarm_runs: Vec<_> = runs::Runs::list_runs_by_project(store, &swarm.project_id)?
-            .into_iter()
-            .filter(|run| {
-                run.created_at >= swarm.started_at
-                    && run
-                        .chat_session_id
-                        .as_deref()
-                        .is_some_and(|sid| member_sessions.contains(sid))
-            })
-            .collect();
+        let mut swarm_runs: Vec<_> =
+            runs::Runs::find(store, runs::Find::Project(&swarm.project_id))?
+                .into_iter()
+                .filter(|run| {
+                    run.created_at >= swarm.started_at
+                        && run
+                            .chat_session_id
+                            .as_deref()
+                            .is_some_and(|sid| member_sessions.contains(sid))
+                })
+                .collect();
         let active_count = swarm_runs
             .iter()
             .filter(|r| !runs::is_terminal_status(&r.status))
@@ -883,7 +879,7 @@ fn inputs(
     {
         let fresh = !listed.iter().chain(&cited).any(|run| run.id == id);
         if fresh && cited.len() < CITED {
-            cited.extend(runs::Runs::get_run(store, id)?);
+            cited.extend(runs::Runs::find(store, runs::Find::Id(id))?);
         }
     }
     let mut runs = Vec::new();
@@ -892,13 +888,10 @@ fn inputs(
         .map(|run| (run, true))
         .chain(cited.into_iter().map(|run| (run, false)))
     {
-        let experiment = runs::Runs::get_local_experiment(store, &run.experiment_id)?;
-        let parent = match experiment
-            .as_ref()
-            .and_then(|e| e.parent_experiment_id.as_deref())
+        let (experiment, parent) = match runs::experiments::with_parent(store, &run.experiment_id)?
         {
-            Some(parent) => runs::Runs::get_local_experiment(store, parent)?,
-            None => None,
+            Some((experiment, parent)) => (Some(experiment), parent),
+            None => (None, None),
         };
         let name = |experiment: Option<LocalExperiment>| {
             experiment.map(|experiment| field(experiment.display_name(), FIELD_BYTES))

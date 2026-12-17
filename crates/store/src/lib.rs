@@ -1,7 +1,6 @@
 mod artifacts;
 mod chats;
 mod env;
-mod experiments;
 mod flags;
 mod hosts;
 mod model;

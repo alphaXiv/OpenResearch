@@ -5,7 +5,6 @@ use tokio::sync::mpsc;
 
 use crate::ctx::{TurnCtx, TurnOverrides};
 use crate::db::StoredChatMessage;
-use crate::db::TurnsDb;
 use crate::{stored_to_wire, Release, TurnEvent, Turns};
 use agents::transcript::{SteerMessage, WirePart};
 use store::{Store, StoredChatSession};
@@ -226,7 +225,7 @@ impl Turns {
     ) -> bool {
         let recorded = Store::open().and_then(|store| {
             let _write = self.msg_write.lock().unwrap();
-            let (stored, existed) = match TurnsDb(&store).get_chat_message(message_id)? {
+            let (stored, existed) = match Turns::message(&store, message_id)? {
                 Some(stored) => (stored, true),
                 None => (
                     StoredChatMessage {
@@ -279,9 +278,9 @@ impl Turns {
                 ..stored
             };
             if existed {
-                TurnsDb(&store).upsert_chat_message(&updated)?;
+                Turns::upsert_message(&store, &updated)?;
             } else {
-                message.parent_id = TurnsDb(&store).upsert_chat_message_on_branch(&updated)?;
+                message.parent_id = Turns::upsert_message_on_branch(&store, &updated)?;
             }
             Ok(message)
         });

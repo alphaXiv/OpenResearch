@@ -194,18 +194,12 @@ impl Api {
     pub(crate) async fn pending_work(&self) -> Result<runs::PendingWork> {
         let working = self.turns.busy().await;
         let stopped = self.turns.state().stopped_by_restart().await;
-        let mut work =
-            ::runs::Runs::pending_work(&self.store(), &working, system::holds::sessions())?;
-        for agent in &mut work.agents {
-            agent.resumes_after_restart = !stopped.contains(&agent.session_id);
-        }
-        Ok(work)
+        ::runs::Runs::pending_work(&self.store(), &working, &stopped)
     }
 
     pub(super) async fn busy(&self) -> Result<bool> {
-        Ok(!self.pending_work().await?.is_empty()
-            || ::runs::Runs::has_unsent_run_notices(&self.store())?
-            || self.sse_clients() != 0)
+        let working = self.turns.busy().await;
+        Ok(::runs::Runs::has_pending_work(&self.store(), &working)? || self.sse_clients() != 0)
     }
 
     pub fn sse_clients(&self) -> usize {
@@ -239,7 +233,7 @@ async fn run_image(
 ) -> std::result::Result<Response, ApiError> {
     let preview = tokio::task::spawn_blocking(move || {
         let store = Store::open()?;
-        let Some(run) = ::runs::Runs::get_run(&store, &id)? else {
+        let Some(run) = ::runs::Runs::find(&store, ::runs::Find::Id(&id))?.pop() else {
             return Ok(None);
         };
         ::runs::media::open_preview(&store, &run, &query.path, &query.v)
@@ -381,8 +375,7 @@ fn save_view(
     body: ViewBody,
 ) -> std::result::Result<Value, ::runs::view::Refusal> {
     let store = api.store();
-    let current =
-        ::runs::view::etag(::runs::Runs::experiment_monitor_settings(&store, id)?.as_ref());
+    let current = ::runs::view::saved(&store, id)?.etag();
     let source = ::runs::view::Source {
         file: body.file.as_deref(),
         patterns: body.pattern_file.as_deref(),
@@ -400,7 +393,7 @@ fn save_view(
     if body.patterns.is_some() {
         api.runs.collect_signals_now();
     }
-    match ::runs::Runs::list_runs_by_experiment(&store, id) {
+    match ::runs::Runs::find(&store, ::runs::Find::Experiment(id)) {
         Ok(runs) => {
             let now = system::now_ms();
             for run in runs {
@@ -439,10 +432,11 @@ async fn edit_chart(
         };
         let (experiment, expected) = {
             let store = api.store();
-            let run = ::runs::Runs::get_run(&store, &id)?
+            let run = ::runs::Runs::find(&store, ::runs::Find::Id(&id))?
+                .pop()
                 .ok_or_else(|| Refusal::Missing(format!("Run {id} not found.")))?;
-            let raw = ::runs::Runs::experiment_monitor_settings(&store, &run.experiment_id)?;
-            let matches = match view::stored(raw.as_ref()) {
+            let saved = view::saved(&store, &run.experiment_id)?;
+            let matches = match saved.markup() {
                 Some(markup) => !body.is_default && markup == body.markup,
                 None if body.is_default => {
                     let (_, monitor) = api.runs.monitor(&store, &run)?;
@@ -454,7 +448,7 @@ async fn edit_chart(
             if !matches {
                 return Err(changed());
             }
-            (run.experiment_id, view::etag(raw.as_ref()))
+            (run.experiment_id, saved.etag())
         };
         let markup = view::edit_chart(&body.markup, body.block, body.edit)?;
         save_view(
@@ -508,21 +502,7 @@ async fn show_view(
                     .into(),
             )
         })?;
-        let runs: Vec<String> = ::runs::Runs::chat_shown_runs(&reading.store())?
-            .into_iter()
-            .filter(|shown| shown.session_id == chat)
-            .map(|shown| shown.run.id)
-            .collect();
-        match runs.as_slice() {
-            [shown] => Ok(shown.clone()),
-            [] => Err(Refusal::Missing(
-                "No run is shown in this chat. Pass its id with `orx exp view show RUN`.".into(),
-            )),
-            _ => Err(Refusal::Invalid(format!(
-                "This chat shows several runs: {}. Choose one with `orx exp view show RUN`.",
-                runs.join(", ")
-            ))),
-        }
+        ::runs::resolve::shown_run(&reading.store(), chat)
     };
     let id = if id == crate::local::resolve::SHOWN_RUN {
         match tokio::task::spawn_blocking(shown).await {
@@ -545,7 +525,8 @@ async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) ->
     let reading = api.clone();
     let patterns = tokio::task::spawn_blocking(move || {
         let store = reading.store();
-        let row = ::runs::Runs::get_run(&store, &run)?
+        let row = ::runs::Runs::find(&store, ::runs::Find::Id(&run))?
+            .pop()
             .ok_or_else(|| Refusal::Missing(format!("Run {run} not found.")))?;
         let source = ::runs::view::Source {
             file: given.file.as_deref(),
@@ -559,8 +540,11 @@ async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) ->
         let list = match &given.patterns {
             Some(list) => list.clone(),
             None => {
-                let raw = ::runs::Runs::experiment_monitor_settings(&store, &row.experiment_id)?;
-                json!(::runs::view::stored_patterns(&row.experiment_id, raw.as_ref())?.patterns)
+                json!(
+                    ::runs::view::saved(&store, &row.experiment_id)?
+                        .patterns()?
+                        .patterns
+                )
             }
         };
         let patterns = ::runs::view::patterns(&list, &source, &fix)?.1;
@@ -613,18 +597,19 @@ async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) ->
     blocking_view(move || {
         let store = api.store();
         if show {
-            let run = ::runs::Runs::get_run(&store, &id)?
+            let run = ::runs::Runs::find(&store, ::runs::Find::Id(&id))?
+                .pop()
                 .ok_or_else(|| Refusal::Missing(format!("Run {id} not found.")))?;
-            let raw = ::runs::Runs::experiment_monitor_settings(&store, &run.experiment_id)?;
+            let saved = ::runs::view::saved(&store, &run.experiment_id)?;
             let (projection, monitor) = api.runs.monitor(&store, &run)?;
 
             let kept = if projection.snapshot().is_none() {
                 ::runs::monitor::checkpoint(&store, &id)?
             } else { None };
             let snapshot = projection.snapshot().or(kept.as_deref());
-            let configured = ::runs::view::stored_plan(&run.experiment_id, raw.as_ref())?;
+            let configured = saved.plan()?;
             let plan = snapshot.and_then(|snapshot| snapshot.plan.as_deref()).unwrap_or(&configured);
-            let pattern_hash = ::runs::view::stored_patterns(&run.experiment_id, raw.as_ref())?.hash();
+            let pattern_hash = saved.patterns()?.hash();
             let folded = folded.as_ref().filter(|folded| {
                 let log_changed = generation.as_deref() != snapshot.map(|snapshot| snapshot.generation.as_str());
                 if log_changed {
@@ -634,7 +619,7 @@ async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) ->
                 } else { return true; }
                 false
             });
-            if ::runs::Runs::experiment_monitor_settings(&store, &run.experiment_id)? != raw {
+            if ::runs::view::saved(&store, &run.experiment_id)? != saved {
                 return Err(Refusal::Changed(format!("The view changed while reading it. Run `orx exp view show {id}` again.")));
             }
             let text = ::runs::view::shown(
@@ -674,7 +659,7 @@ async fn monitor(
 ) -> Response {
     let read = tokio::task::spawn_blocking(move || -> Result<Option<_>> {
         let store = Store::open_at(api.data_dir.clone())?;
-        let Some(run) = ::runs::Runs::get_run(&store, &id)? else {
+        let Some(run) = ::runs::Runs::find(&store, ::runs::Find::Id(&id))?.pop() else {
             return Ok(None);
         };
         api.runs.monitor(&store, &run).map(Some)

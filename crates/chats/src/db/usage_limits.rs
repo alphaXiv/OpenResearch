@@ -125,13 +125,12 @@ impl ChatsDb<'_> {
         let paused = chat_sessions::table
             .filter(chat_sessions::id.eq(session_id))
             .filter(chat_sessions::paused_at.is_not_null());
-        let unpause = chat_sessions::paused_at.eq(None::<i64>);
         let changed = match paused_at {
             Some(at) => diesel::update(paused.filter(chat_sessions::paused_at.eq(at)))
-                .set(unpause)
+                .set(chat_sessions::paused_at.eq(None::<i64>))
                 .execute(&mut *self.conn())?,
             None => diesel::update(paused)
-                .set(unpause)
+                .set(chat_sessions::paused_at.eq(None::<i64>))
                 .execute(&mut *self.conn())?,
         };
         Ok(changed > 0)

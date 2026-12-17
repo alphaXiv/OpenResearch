@@ -14,7 +14,7 @@ use tokio::sync::{mpsc, oneshot, Mutex};
 use super::accounting::{capture_reroute, unowned_usage};
 use crate::codex::spec::{find_codex, find_codex_required, MIN_APP_SERVER_VERSION};
 use crate::contract::SetupFailure;
-use crate::contract::{SessionHost, UsageEvent};
+use crate::contract::{SessionHost, SkillsFingerprint, UsageEvent};
 use crate::lifecycle::IdlePolicy;
 use crate::native_store::NativeStore;
 use crate::shared::detect::{bin_version, parse_version};
@@ -1090,11 +1090,12 @@ impl CodexHost {
         native_store: NativeStore,
         profile: Option<&str>,
         events: Arc<dyn SessionHost>,
+        skills_fingerprint: SkillsFingerprint,
     ) -> Result<Arc<CodexClient>> {
         let profile = profile.map(str::to_string);
         let preparing_profile = profile.clone();
         let (codex_home, skills) = tokio::task::spawn_blocking(move || {
-            let skills = crate::hooks::hooks().skills_fingerprint("codex");
+            let skills = skills_fingerprint("codex");
             match preparing_profile {
                 Some(id) => super::home::prepare_profile(&id),
                 None => super::home::prepare_codex(native_store),
@@ -1241,7 +1242,7 @@ impl CodexHost {
             && client.profile.as_deref() == profile
             && bin.is_none_or(|bin| bin == client.bin)
             && client.alphaxiv_signed_in == account::alphaxiv::signed_in()
-            && (!crate::hooks::skills_changed(client.skills, skills)
+            && (!crate::shared::skills_changed(client.skills, skills)
                 || client.running_a_command().await)
             && client.child.try_wait().is_none()
         {

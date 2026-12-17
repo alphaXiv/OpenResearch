@@ -209,10 +209,7 @@ pub(crate) fn import_native_chat(
         return Ok(existing);
     }
     ChatsDb(store).create_chat_session(&session)?;
-    for row in &rows {
-        turns::Turns::upsert_message(store, row)?;
-    }
-    ChatsDb(store).set_chat_session_active_leaf(&session.id, Some(&leaf))?;
+    turns::Turns::set_branch(store, &session.id, &rows, Some(&leaf), None)?;
     tx.commit()?;
     store
         .get_chat_session(&session.id)?
@@ -434,6 +431,7 @@ pub struct Deps {
     pub session_teardown: SessionTeardown,
     pub harnesses: Arc<std::sync::Mutex<Option<Value>>>,
     pub reachable: bool,
+    pub readonly_orx: agents::contract::ReadonlyCommand,
 }
 
 type Reporter = (tokio::sync::watch::Sender<()>, tokio::task::JoinHandle<()>);
@@ -941,7 +939,6 @@ impl Chats {
     }
 
     fn new(deps: Deps) -> Arc<Self> {
-        agents::native_chats::provide_chat_sessions(turns::native_sessions);
         let mut restored_queue: HashMap<String, VecDeque<QueuedMessage>> = HashMap::new();
         if let Ok(rows) =
             Store::open().and_then(|store| ChatsDb(&store).list_queued_chat_messages())
@@ -965,6 +962,8 @@ impl Chats {
                     env: env.clone(),
                     ensure_offered: deps.ensure_offered,
                     lease_gate: deps.lease_gate.clone(),
+                    readonly_orx: deps.readonly_orx,
+                    skills_fingerprint: projects::skills::fingerprint,
                 },
                 chat.clone(),
             ),
@@ -1787,7 +1786,7 @@ impl Chats {
                     return Err(anyhow!("session is busy — interrupt it first"));
                 };
                 guard.bind(turn_id).await;
-                if !ChatsDb(&store).reset_chat_turn_for_retry(turn_id, assistant.created_at)? {
+                if !turns::Turns::reset_for_retry(&store, turn_id, assistant.created_at)? {
                     return Err(anyhow!("this recovery action is no longer available"));
                 }
                 let persist_retry = self
@@ -1832,7 +1831,7 @@ impl Chats {
                 );
                 account::telemetry::capture(account::telemetry::Event::ChatRecoveryAction {
                     retry: account::telemetry::Retry {
-                        harness: &session.harness,
+                        harness: agents::telemetry_harness(&session.harness),
                         owner: "orx",
                         reason: "terminal_turn",
                         attempt: turn.attempt_count,
@@ -1968,7 +1967,7 @@ impl Chats {
                 }
                 account::telemetry::capture(account::telemetry::Event::ChatRecoveryAction {
                     retry: account::telemetry::Retry {
-                        harness: &session.harness,
+                        harness: agents::telemetry_harness(&session.harness),
                         owner: "orx",
                         reason: "terminal_turn",
                         attempt: turn.attempt_count,
@@ -2684,33 +2683,17 @@ impl Chats {
             let guard = launching.reservation();
             let submission = {
                 let tx = store.begin_immediate()?;
-                let mut flags = if flag_wake {
-                    runs::Runs::admit_flag_wakes(
-                        &store,
-                        session_id,
-                        &turn.client_turn_id,
-                        now_ms(),
-                    )?
-                } else {
-                    Vec::new()
-                };
-                if flag_wake && flags.is_empty() {
-                    tx.commit()?;
-                    None
-                } else {
-                    if !continuation && turn.flag_input.is_none() {
-                        if let Some(current) = store.get_chat_session(session_id)? {
-                            flags.extend(runs::flags::carry_cut_flags(
-                                &store,
-                                &current,
-                                &turn.client_turn_id,
-                                created_at,
-                            )?);
-                        }
-                    }
-                    if !flags.is_empty() {
-                        turn.flag_input =
-                            Some(runs::flags::batch_text(flags.iter().map(String::as_str)));
+                let flags = runs::flags::admit(
+                    &store,
+                    session_id,
+                    &turn.client_turn_id,
+                    flag_wake,
+                    (!continuation && turn.flag_input.is_none()).then_some(created_at),
+                    now_ms(),
+                )?;
+                if let runs::flags::Admitted::Proceed(text) = flags {
+                    if let Some(text) = text {
+                        turn.flag_input = Some(text);
                     }
                     let start = guard
                         .prepare(
@@ -2731,7 +2714,7 @@ impl Chats {
                     let admitted = turns::Turns::append_turn(&store, stored_user.as_ref(), &turn)?;
                     if matches!(admitted, ChatTurnAdmission::Inserted) {
                         if let Some(previous) = previous_flag_turn {
-                            runs::Runs::reattach_flag_wakes(
+                            runs::flags::reattach_flag_wakes(
                                 &store,
                                 session_id,
                                 &previous,
@@ -2741,6 +2724,9 @@ impl Chats {
                         tx.commit()?;
                     }
                     Some((start, admitted))
+                } else {
+                    tx.commit()?;
+                    None
                 }
             };
             let Some((start, admitted)) = submission else {
@@ -2763,7 +2749,7 @@ impl Chats {
             }
             if starts_session {
                 account::telemetry::capture(account::telemetry::Event::ChatSessionStarted {
-                    harness: &session.harness,
+                    harness: agents::telemetry_harness(&session.harness),
                 });
             }
             if let Some(user_msg) = user_msg.as_ref() {
@@ -3413,8 +3399,11 @@ pub fn import_session(
     messages: &[StoredChatMessage],
 ) -> Result<()> {
     ChatsDb(store).create_chat_session(session)?;
-    for message in messages {
-        turns::Turns::upsert_message(store, message)?;
-    }
-    ChatsDb(store).set_chat_session_active_leaf(&session.id, session.active_leaf_id.as_deref())
+    turns::Turns::set_branch(
+        store,
+        &session.id,
+        messages,
+        session.active_leaf_id.as_deref(),
+        None,
+    )
 }

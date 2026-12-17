@@ -240,6 +240,7 @@ async fn ensure_codex_pre_accept(
             native_store,
             ctx.profile.as_deref(),
             ctx.events.clone(),
+            ctx.skills_fingerprint,
         );
         let result = within_budget(remaining, "Codex setup", ensure).await?;
         match result {

@@ -9,7 +9,7 @@ use super::one_shot::stop_one_shots;
 pub use super::session::Event;
 use crate::accounts::installs::Copies;
 use crate::acp::spec::Definition;
-use crate::contract::{InterruptOutcome, SessionHost};
+use crate::contract::{InterruptOutcome, SessionHost, SessionRef};
 use system::error::{anyhow, bail, Result};
 
 type ClientSlot = Arc<tokio::sync::Mutex<Option<Arc<Client>>>>;
@@ -29,19 +29,19 @@ pub fn host() -> &'static Arc<Host> {
 impl Host {
     pub async fn get(
         self: &Arc<Self>,
-        session_id: &str,
+        session: &SessionRef,
         definition: &Definition,
         cwd: &Path,
-        events: &Arc<dyn SessionHost>,
         log: Option<&Path>,
         copies: Copies,
     ) -> Result<Arc<Client>> {
+        let (session_id, events) = (session.session_id.as_str(), &session.events);
         self.start_reaper();
         let id = definition.id.clone();
-        let skills =
-            tokio::task::spawn_blocking(move || crate::hooks::hooks().skills_fingerprint(&id))
-                .await
-                .map_err(|error| anyhow!("skill catalog task failed: {error}"))?;
+        let skills_fingerprint = session.skills_fingerprint;
+        let skills = tokio::task::spawn_blocking(move || skills_fingerprint(&id))
+            .await
+            .map_err(|error| anyhow!("skill catalog task failed: {error}"))?;
         let slot = self
             .clients
             .lock()
@@ -53,7 +53,7 @@ impl Host {
         if let Some(client) = saved.as_ref().filter(|client| {
             client.closed.borrow().is_none()
                 && client.alphaxiv_signed_in == account::alphaxiv::signed_in()
-                && (!crate::hooks::skills_changed(client.skills, skills)
+                && (!crate::shared::skills_changed(client.skills, skills)
                     || client.running_a_command())
                 && client.launch == *definition
         }) {

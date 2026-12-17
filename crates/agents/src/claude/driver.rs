@@ -24,7 +24,7 @@ use super::spec::{
 };
 use crate::contract::HarnessAuthState;
 use crate::contract::{next_steer, CompactInput, DeliveryState, SessionHost, TurnHost, TurnInput};
-use crate::contract::{CompactOutcome, TurnResult};
+use crate::contract::{CompactOutcome, SkillsFingerprint, TurnResult};
 use crate::native_store::NativeStore;
 use crate::options::PermissionMode;
 use crate::shared::Waited;
@@ -454,7 +454,7 @@ pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnHost) -> TurnResult
 }
 
 async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
-    let (skills, (repo, playbook)) = session_files(ctx.events.as_ref()).await?;
+    let (skills, (repo, playbook)) = session_files(&ctx.events, ctx.skills_fingerprint).await?;
 
     let plan_mode = ctx.permission_mode == Some(PermissionMode::Plan);
     ctx.sink.take_prompted();
@@ -638,7 +638,7 @@ pub(super) async fn compact(
     if input.profile.is_some() && native_session.store == NativeStore::Legacy {
         return Ok(CompactOutcome::Fallback);
     }
-    let (skills, (repo, playbook)) = session_files(events.as_ref()).await?;
+    let (skills, (repo, playbook)) = session_files(&events, input.skills_fingerprint).await?;
     let spec = SpawnSpec {
         session_id: input.session_id.clone(),
         repo,
@@ -665,9 +665,10 @@ pub(super) async fn compact(
 }
 
 pub(super) async fn session_files(
-    events: &dyn SessionHost,
+    events: &Arc<dyn SessionHost>,
+    skills_fingerprint: SkillsFingerprint,
 ) -> Result<(Option<u64>, (PathBuf, PathBuf))> {
-    let skills = tokio::task::spawn_blocking(|| crate::hooks::hooks().skills_fingerprint(&SPEC.id))
+    let skills = tokio::task::spawn_blocking(move || skills_fingerprint(&SPEC.id))
         .await
         .map_err(|error| anyhow!("playbook task failed: {error}"))?;
     let files = events.playbook(Some(SESSION_SKILLS_DIR)).await?;

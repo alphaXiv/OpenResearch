@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::db::ChatsDb;
 use crate::settings::stamp_turn_revisions;
 use crate::{handoff, session_json_with, Chats};
 use agents::contract::SessionHost;
@@ -188,5 +189,9 @@ impl TurnObserver for Chats {
                 current_turn_id,
             } => handoff::recovery_snapshot(session_id, current_turn_id),
         }
+    }
+
+    fn compacted(&self, store: &Store, session_id: &str) -> Result<()> {
+        ChatsDb(store).set_chat_session_archived(session_id, false)
     }
 }

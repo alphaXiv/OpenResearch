@@ -1,11 +1,10 @@
-use super::schema::{native_invocation_identities, runs, telemetry_pending_events};
+use super::schema::native_invocation_identities;
 use super::Store;
 use diesel::prelude::*;
 use diesel::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use system::error::{anyhow, Result};
-use system::now_ms;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -65,35 +64,5 @@ impl Store {
             .first(&mut *self.conn())
             .optional()?;
         Ok(json.map(serde_json::from_value).transpose()?)
-    }
-
-    pub fn stage_run_terminal(&self, run_id: &str, status: &str) -> Result<()> {
-        let report: Option<Value> = runs::table
-            .find(run_id)
-            .select(runs::telemetry_report)
-            .first::<Option<Value>>(&mut *self.conn())
-            .optional()?
-            .flatten();
-        if let Some(mut payload) = report {
-            payload["events"][0]["properties"]["status"] = serde_json::json!(status);
-            payload["events"][0]["occurredAt"] = serde_json::json!(system::iso8601_utc(now_ms()));
-            let id = payload["events"][0]["eventId"]
-                .as_str()
-                .ok_or_else(|| anyhow!("Missing run telemetry event ID"))?
-                .to_string();
-            self.stage_telemetry(&id, &payload)?;
-        }
-        Ok(())
-    }
-
-    pub fn stage_telemetry(&self, event_id: &str, payload: &Value) -> Result<()> {
-        diesel::insert_into(telemetry_pending_events::table)
-            .values((
-                telemetry_pending_events::event_id.eq(event_id),
-                telemetry_pending_events::payload_json.eq(payload),
-            ))
-            .on_conflict_do_nothing()
-            .execute(&mut *self.conn())?;
-        Ok(())
     }
 }

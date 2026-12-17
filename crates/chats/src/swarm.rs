@@ -69,7 +69,6 @@ const HEADROOM_LAUNCH_CLAIM_TTL_MS: i64 = 3 * 60 * 1000;
 const IDLE_PARTICIPATION_THRESHOLD_MS: i64 = 10 * 60 * 1000;
 const IDLE_PARTICIPATION_SWARM_GAP_MS: i64 = 3 * 60 * 1000;
 const FAILING_RETRY_MS: i64 = 10 * 60 * 1000;
-const ORX_RESTART_FAILURES: &[&str] = &["server_quit", "server_restarted"];
 const ENDED_RUN_CARD_SYNC_WINDOW_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 fn swarm_dispatch_lock() -> &'static Mutex<()> {
@@ -701,7 +700,7 @@ pub async fn start_swarm(
             members: members.len() as u64,
             harnesses: members
                 .iter()
-                .map(|member| member.harness.as_str())
+                .filter_map(|member| agents::known_telemetry_harness(&member.harness))
                 .collect(),
             compute_backend: swarm.config.compute_backend.as_deref(),
         },
@@ -1036,7 +1035,7 @@ pub async fn propose_swarm_setup(
                     .agents
                     .iter()
                     .filter(|a| a.count > 0)
-                    .map(|a| a.harness.as_str())
+                    .filter_map(|a| agents::known_telemetry_harness(&a.harness))
                     .collect(),
                 compute_backend: normalized.compute_backend.as_deref(),
             },
@@ -1360,7 +1359,7 @@ fn swarm_run_counts(
     members: &[StoredSwarmMember],
 ) -> Result<(usize, usize, usize, HashMap<String, usize>)> {
     let member_sessions: HashSet<&str> = members.iter().map(|m| m.session_id.as_str()).collect();
-    let runs = runs::Runs::list_runs_by_project(store, &swarm.project_id)?;
+    let runs = runs::Runs::find(store, runs::Find::Project(&swarm.project_id))?;
     let mut running = 0usize;
     let mut queued = 0usize;
     let mut done = 0usize;
@@ -1644,26 +1643,15 @@ pub fn member_failure(
         .list_swarm_notices(&member.swarm_id, "model_swap", Some(&member.id))?
         .last()
         .map_or(0, |post| post.created_at);
-    let turns = turns::Turns::recent_turns(store, &member.session_id, 2)?;
-    let failed = |index: usize| {
-        turns.get(index).is_some_and(|turn| {
-            turn.created_at > changed_at
-                && turn.state == "failed"
-                && !turn
-                    .error_kind
-                    .as_deref()
-                    .is_some_and(|kind| ORX_RESTART_FAILURES.contains(&kind))
-        })
-    };
-    if !failed(0) {
+    let failures = turns::Turns::agent_failures(store, &member.session_id, changed_at)?;
+    let Some(latest) = failures.first() else {
         return Ok(None);
-    }
-    let latest = &turns[0];
+    };
     let message = latest.error_message.clone().unwrap_or_default();
     let cause = agents::failure_cause(latest.error_kind.as_deref().unwrap_or_default(), &message);
     let resets_at = usage_reset(store, &provider_of(member), Some(&member.model), now)?;
-    let streak_at = if failed(1) {
-        turns[1].created_at
+    let streak_at = if let Some(previous) = failures.get(1) {
+        previous.created_at
     } else if cause == Some(FailureCause::UsageLimit) && resets_at.is_some() {
         latest.created_at
     } else {
@@ -1874,8 +1862,12 @@ async fn cancel_metered_runs(chat: &Chats, swarm: &StoredSwarm, reason: &str) ->
     {
         let store = Store::open()?;
         for session in swarm_sessions(&store, swarm)? {
-            for run in runs::Runs::metered_runs(&store, &session, swarm.started_at)? {
-                active.push((session.clone(), run));
+            let metered = runs::Find::Metered {
+                chat: &session,
+                since: swarm.started_at,
+            };
+            for run in runs::Runs::find(&store, metered)? {
+                active.push((Some(session.clone()), run));
             }
         }
     }
@@ -1885,19 +1877,10 @@ async fn cancel_metered_runs(chat: &Chats, swarm: &StoredSwarm, reason: &str) ->
         ..runs::StopContext::by(runs::StopBy::User)
     };
     let cancel_reason = format!("Cancel requested because the swarm stopped: {reason}");
-    let mut cancelled = Vec::new();
-    let mut failures = Vec::new();
-    for (session, run) in active {
-        match chat.runs.cancel(&run, &cancel_reason, Some(&stop)).await {
-            Ok(()) => cancelled.push((session, run.id)),
-            Err(error) => failures.push(format!("{}: {error:#}", run.id)),
-        }
-    }
-
-    let store = Store::open()?;
-    for (session, run_id) in &cancelled {
-        runs::Runs::dismiss_run_notices(&store, run_id, session, now_ms())?;
-    }
+    let failures = chat
+        .runs
+        .cancel_all(active, &cancel_reason, Some(&stop))
+        .await?;
     if !failures.is_empty() {
         bail!("could not cancel {}", failures.join("; "));
     }
@@ -3567,9 +3550,8 @@ fn sync_swarm_run_cards(
 ) -> Result<()> {
     let member_by_session: HashMap<&str, &StoredSwarmMember> =
         members.iter().map(|m| (m.session_id.as_str(), m)).collect();
-    let runs = runs::Runs::list_runs_by_project(store, &swarm.project_id)?;
-    let experiments: HashMap<String, String> = store
-        .list_experiments_by_project(&swarm.project_id)?
+    let runs = runs::Runs::find(store, runs::Find::Project(&swarm.project_id))?;
+    let experiments: HashMap<String, String> = ::projects::experiments(store, &swarm.project_id)?
         .into_iter()
         .map(|exp| (exp.id, exp.slug))
         .collect();

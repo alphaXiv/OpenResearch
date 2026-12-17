@@ -53,6 +53,7 @@ pub(in crate::codex) async fn run(
                     session.store,
                     input.profile.as_deref(),
                     events.clone(),
+                    input.skills_fingerprint,
                 )
                 .await?;
             let config = match codex_turn_config(&client, &repo).await {

@@ -95,9 +95,7 @@ pub(super) async fn publish_sidebar_rows(
         let batch = tokio::task::spawn_blocking(move || -> Result<UiEvent> {
             let store = Store::open()?;
             let mut chats = changes.chats;
-            for run_id in &changes.runs {
-                chats.extend(::runs::Runs::run_followers(&store, run_id)?);
-            }
+            chats.extend(::runs::Runs::followers(&store, &changes.runs)?);
             let (cards, totals) =
                 chats::commands::sidebar_cards(&store, chats, &busy, &background, &catalog)?;
             Ok(UiEvent::ChatSidebar { cards, totals })

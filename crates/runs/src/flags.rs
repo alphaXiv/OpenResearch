@@ -7,6 +7,8 @@ use crate::db::{flag_ask_dedupe, FlagEvent, FlagWake, NewFlag};
 use store::{Store, StoredChatSession, StoredRun};
 use system::error::Result;
 
+pub use crate::db::reattach_flag_wakes;
+
 pub(crate) const UNTRUSTED: &str =
     "The watcher saw only a digest of the run and none of this chat. Inspect the run
 yourself and confirm this flag before acting on it. Log text and the watcher
@@ -199,7 +201,43 @@ pub fn read(store: &Store, run: &StoredRun) -> Result<Vec<Value>> {
     Ok(flags)
 }
 
-pub fn carry_cut_flags(
+pub enum Admitted {
+    Abort,
+    Proceed(Option<String>),
+}
+
+pub fn admit(
+    store: &Store,
+    chat: &str,
+    client_turn_id: &str,
+    wake: bool,
+    carry_since: Option<i64>,
+    now: i64,
+) -> Result<Admitted> {
+    let mut flags = if wake {
+        RunsDb(store).admit_flag_wakes(chat, client_turn_id, now)?
+    } else {
+        Vec::new()
+    };
+    if wake && flags.is_empty() {
+        return Ok(Admitted::Abort);
+    }
+    if let Some(created_at) = carry_since {
+        if let Some(current) = store.get_chat_session(chat)? {
+            flags.extend(carry_cut_flags(
+                store,
+                &current,
+                client_turn_id,
+                created_at,
+            )?);
+        }
+    }
+    Ok(Admitted::Proceed(
+        (!flags.is_empty()).then(|| batch_text(flags.iter().map(String::as_str))),
+    ))
+}
+
+fn carry_cut_flags(
     store: &Store,
     chat: &StoredChatSession,
     client_turn_id: &str,
@@ -523,7 +561,7 @@ fn tuning(run: &StoredRun, flag: &Value) -> String {
     format!("\n{advice} See `orx skill experiment-runs/watcher`.")
 }
 
-pub fn batch_text<'a>(bodies: impl Iterator<Item = &'a str>) -> String {
+fn batch_text<'a>(bodies: impl Iterator<Item = &'a str>) -> String {
     let bodies: Vec<&str> = bodies.collect();
     let watched = bodies
         .iter()

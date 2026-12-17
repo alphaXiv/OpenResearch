@@ -1,3 +1,4 @@
+pub use crate::db::adopt_legacy_notices;
 use std::time::Duration;
 
 use super::bus::RunEvent;

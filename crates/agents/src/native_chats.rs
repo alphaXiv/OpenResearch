@@ -90,10 +90,6 @@ pub fn legacy_session_database() -> PathBuf {
     crate::opencode::opencode_db(crate::native_store::NativeStore::Legacy)
 }
 
-pub fn provide_chat_sessions(source: impl Fn(&str) -> Result<Vec<String>> + Send + Sync + 'static) {
-    crate::opencode::provide_chat_sessions(move || source(RELOCATED_HARNESS));
-}
-
 pub fn relocate_sessions(from: &Path, to: &Path) {
     use crate::native_store::NativeStore;
     use crate::opencode::{opencode_db, opencode_relocation};

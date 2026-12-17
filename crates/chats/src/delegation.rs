@@ -326,22 +326,17 @@ impl PendingPrompt {
 }
 
 pub fn pending_prompt(store: &Store, session_id: &str) -> Result<Option<PendingPrompt>> {
-    let Some(turn) = turns::Turns::latest_turn(store, session_id)? else {
-        return Ok(None);
-    };
-    let mut messages = turns::Turns::messages_since(store, session_id, turn.created_at)?;
-    messages
-        .retain(|message| message.role == "assistant" && message.id != turn.assistant_message_id);
-    messages.extend(turns::Turns::message(store, &turn.assistant_message_id)?);
-    Ok(messages.iter().find_map(|message| {
-        stored_to_wire(message).parts.into_iter().find_map(|part| {
-            let prompt = part.prompt.filter(|prompt| !prompt.resolved)?;
-            Some(PendingPrompt {
-                id: part.id,
-                prompt,
+    Ok(turns::Turns::latest_replies(store, session_id)?
+        .iter()
+        .find_map(|message| {
+            stored_to_wire(message).parts.into_iter().find_map(|part| {
+                let prompt = part.prompt.filter(|prompt| !prompt.resolved)?;
+                Some(PendingPrompt {
+                    id: part.id,
+                    prompt,
+                })
             })
-        })
-    }))
+        }))
 }
 
 pub fn asks_agents(store: &Store, chat_id: &str, pending: &PendingPrompt) -> Result<bool> {
