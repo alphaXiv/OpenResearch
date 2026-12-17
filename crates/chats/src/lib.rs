@@ -212,7 +212,7 @@ pub(crate) fn import_native_chat(
     for row in &rows {
         turns::Turns::upsert_message(store, row)?;
     }
-    turns::Turns::set_active_leaf(store, &session.id, Some(&leaf))?;
+    ChatsDb(store).set_chat_session_active_leaf(&session.id, Some(&leaf))?;
     tx.commit()?;
     store
         .get_chat_session(&session.id)?
@@ -1096,8 +1096,7 @@ impl Chats {
             .map(|(id, (_, since))| (id.clone(), *since))
             .collect();
         for id in busy {
-            let started = ChatsDb(&store)
-                .latest_chat_turn(&id)?
+            let started = turns::Turns::latest_turn(&store, &id)?
                 .map_or_else(system::now_ms, |turn| turn.created_at);
             let first = active.entry(id).or_insert(started);
             *first = (*first).min(started);
@@ -1310,7 +1309,7 @@ impl Chats {
         let id = client_turn_id.as_deref().filter(|id| !id.trim().is_empty());
         let request_hash = message_request_hash(&text, &overrides, &attachments, &annotations)?;
         if let Some(id) = id {
-            if let Some((hash, delivered)) = turns::Turns::steer_receipt(&store, session_id, id)? {
+            if let Some((hash, delivered)) = ChatsDb(&store).steer_receipt(session_id, id)? {
                 if hash != request_hash {
                     return Err(client_turn_conflict());
                 }
@@ -1319,9 +1318,7 @@ impl Chats {
                 }
                 return Err(anyhow!("Steering delivery could not be confirmed"));
             }
-            let existing_turn = ChatsDb(&store)
-                .get_chat_turn_by_client_id(session_id, id)?
-                .is_some();
+            let existing_turn = turns::Turns::turn_by_client_id(&store, session_id, id)?.is_some();
             let existing_queue = ChatsDb(&store)
                 .list_queued_chat_messages_for_session(session_id)?
                 .iter()
@@ -1456,7 +1453,7 @@ impl Chats {
         } = req;
         if let Some(id) = client_turn_id.as_deref().filter(|id| !id.trim().is_empty()) {
             if let Some((hash, delivered)) =
-                turns::Turns::steer_receipt(&Store::open()?, session_id, id)?
+                ChatsDb(&Store::open()?).steer_receipt(session_id, id)?
             {
                 if hash != message_request_hash(&text, &overrides, &attachments, &annotations)? {
                     return Err(client_turn_conflict());
@@ -1621,8 +1618,7 @@ impl Chats {
                 "This chat is not stopped, so there is nothing to resume."
             ));
         };
-        let stopped_turn = ChatsDb(&store)
-            .latest_chat_turn(session_id)?
+        let stopped_turn = turns::Turns::latest_turn(&store, session_id)?
             .filter(|turn| turn.state == "interrupted" && turn.recovered_by_turn_id.is_none());
         let resumed = match stopped_turn {
             Some(turn) => {
@@ -1710,8 +1706,8 @@ impl Chats {
             .user_message_id
             .as_deref()
             .unwrap_or(&turn.assistant_message_id);
-        let original = ChatsDb(&store).get_chat_message(anchor)?;
-        let messages = ChatsDb(&store).list_chat_messages(session_id)?;
+        let original = turns::Turns::message(&store, anchor)?;
+        let messages = turns::Turns::messages(&store, session_id)?;
         let agent_switched = messages
             .iter()
             .skip_while(|message| message.id != anchor)
@@ -1768,8 +1764,7 @@ impl Chats {
                     .get_local_project(&session.project_id)?
                     .ok_or_else(|| anyhow!("project not found"))?;
                 let settings_json = serde_json::to_value(&settings)?;
-                let mut assistant = ChatsDb(&store)
-                    .get_chat_message(&turn.assistant_message_id)?
+                let mut assistant = turns::Turns::message(&store, &turn.assistant_message_id)?
                     .as_ref()
                     .map(stored_to_wire)
                     .unwrap_or(WireMessage {
@@ -1931,9 +1926,7 @@ impl Chats {
                     TurnSubmission::Existing(id) => (id, true),
                     _ => return Err(anyhow!("recovery turn did not start")),
                 };
-                if let Some(stored) =
-                    ChatsDb(&store).get_chat_message(&turn.assistant_message_id)?
-                {
+                if let Some(stored) = turns::Turns::message(&store, &turn.assistant_message_id)? {
                     let mut failed_assistant = stored_to_wire(&stored);
                     let failure = failed_assistant
                         .parts
@@ -2092,7 +2085,7 @@ impl Chats {
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
         if let Some(existing) =
-            ChatsDb(&store).get_chat_turn_by_client_id(session_id, &client_turn_id)?
+            turns::Turns::turn_by_client_id(&store, session_id, &client_turn_id)?
         {
             return if existing.request_hash == request_hash {
                 Ok(TurnSubmission::Existing(existing.id))
@@ -2513,7 +2506,7 @@ impl Chats {
             }
         }
         if session.archived && !flag_wake {
-            turns::Turns::set_archived(&store, &session.id, false)?;
+            ChatsDb(&store).set_chat_session_archived(&session.id, false)?;
             session.archived = false;
         }
         let saved_images = images.resolve()?;
@@ -2779,7 +2772,7 @@ impl Chats {
             if let Some(user_msg) = user_msg.as_ref() {
                 self.emit(TurnEvent::message(user_msg, &session.id));
             }
-            let _ = turns::Turns::touch_chat(&store, &session.id);
+            let _ = ChatsDb(&store).touch_chat_session(&session.id);
             let session = store
                 .get_chat_session(&session.id)
                 .ok()
@@ -3346,8 +3339,7 @@ pub(crate) fn turn_request_hash(
 
 pub(crate) fn list_messages(session_id: &str) -> Result<Vec<WireMessage>> {
     let store = Store::open()?;
-    Ok(ChatsDb(&store)
-        .list_chat_messages(session_id)?
+    Ok(turns::Turns::messages(&store, session_id)?
         .iter()
         .map(stored_to_wire)
         .collect())
@@ -3427,5 +3419,5 @@ pub fn import_session(
     for message in messages {
         turns::Turns::upsert_message(store, message)?;
     }
-    turns::Turns::set_active_leaf(store, &session.id, session.active_leaf_id.as_deref())
+    ChatsDb(store).set_chat_session_active_leaf(&session.id, session.active_leaf_id.as_deref())
 }

@@ -46,9 +46,8 @@ impl QueuedMessage {
             return Ok(true);
         }
 
-        let Some(turn) = ChatsDb(store)
-            .latest_chat_turn(&session.id)?
-            .filter(waiting_for_recovery)
+        let Some(turn) =
+            turns::Turns::latest_turn(store, &session.id)?.filter(waiting_for_recovery)
         else {
             return Ok(false);
         };
@@ -57,7 +56,7 @@ impl QueuedMessage {
             if id == turn.assistant_message_id {
                 return Ok(true);
             }
-            let Some(marker) = ChatsDb(store).get_chat_message(&id)? else {
+            let Some(marker) = turns::Turns::message(store, &id)? else {
                 break;
             };
             if !turns::transcript::stored_to_wire(&marker)
@@ -307,8 +306,7 @@ impl Chats {
             {
                 return Ok(None);
             }
-            Ok(ChatsDb(&store)
-                .latest_chat_turn(session_id)?
+            Ok(turns::Turns::latest_turn(&store, session_id)?
                 .filter(|turn| session.active_leaf_id.as_ref() == Some(&turn.assistant_message_id)))
         });
         let turn = match limited {

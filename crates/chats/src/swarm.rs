@@ -1644,7 +1644,7 @@ pub fn member_failure(
         .list_swarm_notices(&member.swarm_id, "model_swap", Some(&member.id))?
         .last()
         .map_or(0, |post| post.created_at);
-    let turns = ChatsDb(store).recent_chat_turns(&member.session_id, 2)?;
+    let turns = turns::Turns::recent_turns(store, &member.session_id, 2)?;
     let failed = |index: usize| {
         turns.get(index).is_some_and(|turn| {
             turn.created_at > changed_at

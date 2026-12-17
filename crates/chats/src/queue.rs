@@ -1309,7 +1309,7 @@ impl Chats {
             eprintln!("orx up: could not reload the queue of chat {session_id}: {error}");
         }
         if let Some(id) = steer_client_turn_id.as_deref() {
-            if let Err(error) = turns::Turns::finish_steer(store, session_id, id) {
+            if let Err(error) = ChatsDb(store).finish_steer(session_id, id) {
                 eprintln!(
                     "orx up: could not confirm queued steer {id} in chat {session_id}: {error}"
                 );
@@ -1369,7 +1369,7 @@ impl Chats {
             return true;
         }
         if let Err(error) =
-            Store::open().and_then(|store| turns::Turns::consume_queued_steer(&store, steer_id))
+            Store::open().and_then(|store| ChatsDb(&store).consume_queued_steer(steer_id))
         {
             eprintln!(
                 "orx up: could not remove read steer {steer_id} in chat {session_id}: {error}"
@@ -1483,9 +1483,8 @@ pub fn send_live_steer(
     message: SteerMessage,
 ) -> Result<bool> {
     if let Some(id) = client_turn_id {
-        if !turns::Turns::claim_steer(store, session_id, id, request_hash)? {
-            let Some((hash, delivered)) = turns::Turns::steer_receipt(store, session_id, id)?
-            else {
+        if !ChatsDb(store).claim_steer(session_id, id, request_hash)? {
+            let Some((hash, delivered)) = ChatsDb(store).steer_receipt(session_id, id)? else {
                 return Ok(false);
             };
             if hash != request_hash {
@@ -1499,7 +1498,7 @@ pub fn send_live_steer(
     }
     if let Err(error) = host.queue_steer(session_id, &message, store) {
         if let Some(id) = client_turn_id {
-            turns::Turns::discard_steer(store, session_id, id)?;
+            ChatsDb(store).discard_steer(session_id, id)?;
         }
         return Err(error);
     }

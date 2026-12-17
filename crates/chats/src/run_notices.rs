@@ -1,4 +1,3 @@
-use crate::db::ChatsDb;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -34,8 +33,7 @@ pub async fn send_run_notice_batch(
     guard: Reservation,
 ) -> Result<TurnSubmission> {
     let store = Store::open()?;
-    let existing =
-        ChatsDb(&store).get_chat_turn_by_client_id(session_id, &notices[0].client_turn_id)?;
+    let existing = turns::Turns::turn_by_client_id(&store, session_id, &notices[0].client_turn_id)?;
     if let Some(turn) = existing.as_ref().filter(|turn| {
         turn.state == "failed" && matches!(turn.delivery_state.as_str(), "not_sent" | "rejected")
     }) {
@@ -208,8 +206,8 @@ pub async fn deliver_run_notice_batch(
             if let Err(error) = crate::report::after_turn(&store, session_id) {
                 eprintln!("orx up: report: marking chat {session_id}'s results: {error:#}");
             }
-            if let Some(turn) = ChatsDb(&store)
-                .get_chat_turn_by_client_id(session_id, &notices[0].client_turn_id)?
+            if let Some(turn) =
+                turns::Turns::turn_by_client_id(&store, session_id, &notices[0].client_turn_id)?
             {
                 if !flagged && turn.delivery_state == "accepted" {
                     runs::Runs::mark_run_notice_batch_delivered(
@@ -321,8 +319,7 @@ pub async fn process_run_notices(
             continue;
         }
         let flagged = notices[0].is_flag_wake();
-        if ChatsDb(&store)
-            .get_chat_turn_by_client_id(&session_id, &notices[0].client_turn_id)?
+        if turns::Turns::turn_by_client_id(&store, &session_id, &notices[0].client_turn_id)?
             .is_none()
         {
             if let Some(plan) = guard.plan_compaction(&store, flagged) {

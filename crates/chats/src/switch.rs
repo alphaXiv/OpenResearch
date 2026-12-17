@@ -131,7 +131,7 @@ impl Chats {
         {
             agent.permission_mode = Some("plan".into());
         }
-        let messages = ChatsDb(&store).list_chat_messages(session_id)?;
+        let messages = turns::Turns::messages(&store, session_id)?;
         let (resume, fork_at) = if forks_at_message(&agent.harness) {
             fork_point(&messages, &agent.harness, session.active_leaf_id.as_deref()).unzip()
         } else {
@@ -234,7 +234,7 @@ impl Chats {
             let _mutation = self.queue_persistence.lock().unwrap();
             let store = Store::open()?;
             if let Some(turn) =
-                ChatsDb(&store).get_chat_turn_by_client_id(session_id, &client_turn_id)?
+                turns::Turns::turn_by_client_id(&store, session_id, &client_turn_id)?
             {
                 return Ok(SendMessageResult {
                     turn_id: turn.id,

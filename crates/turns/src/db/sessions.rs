@@ -5,28 +5,27 @@ use system::error::Result;
 use system::now_ms;
 
 impl TurnsDb<'_> {
-    pub fn set_chat_session_native_id(self, id: &str, native_id: Option<&str>) -> Result<()> {
-        self.set_chat_session_native_fork(id, native_id, None)
-    }
-
-    pub fn set_chat_session_native_fork(
+    pub(crate) fn set_chat_session_native_id(
         self,
         id: &str,
         native_id: Option<&str>,
-        fork_at: Option<&str>,
     ) -> Result<()> {
         use schema::chat_sessions as c;
         self.update_chat_session(
             id,
             (
                 c::native_session_id.eq(native_id),
-                c::native_fork_at.eq(fork_at),
+                c::native_fork_at.eq(None::<&str>),
                 c::updated_at.eq(now_ms()),
             ),
         )
     }
 
-    pub fn set_chat_session_active_leaf(self, id: &str, leaf_id: Option<&str>) -> Result<()> {
+    pub(crate) fn set_chat_session_active_leaf(
+        self,
+        id: &str,
+        leaf_id: Option<&str>,
+    ) -> Result<()> {
         self.update_chat_session(id, schema::chat_sessions::active_leaf_id.eq(leaf_id))
     }
 
@@ -57,11 +56,11 @@ impl TurnsDb<'_> {
         self.update_chat_session(id, schema::chat_sessions::plan_reset_pending.eq(false))
     }
 
-    pub fn set_chat_session_archived(self, id: &str, archived: bool) -> Result<()> {
+    pub(crate) fn set_chat_session_archived(self, id: &str, archived: bool) -> Result<()> {
         self.update_chat_session(id, schema::chat_sessions::archived.eq(archived))
     }
 
-    pub fn touch_chat_session(self, id: &str) -> Result<()> {
+    pub(crate) fn touch_chat_session(self, id: &str) -> Result<()> {
         self.update_chat_session(id, schema::chat_sessions::updated_at.eq(now_ms()))
     }
 }

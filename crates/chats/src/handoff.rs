@@ -280,7 +280,7 @@ pub fn position_for(store: &Store, session: &StoredChatSession) -> Result<Positi
     let Some(leaf) = session.active_leaf_id.as_deref() else {
         return Ok(Position::default());
     };
-    let messages = ChatsDb(store).list_chat_messages(&session.id)?;
+    let messages = turns::Turns::messages(store, &session.id)?;
     let path = active_path(&messages, Some(leaf));
 
     Ok(position(
@@ -297,7 +297,7 @@ pub fn context(
     since: Option<&str>,
     context_window: Option<u64>,
 ) -> Result<String> {
-    let messages = ChatsDb(store).list_chat_messages(&session.id)?;
+    let messages = turns::Turns::messages(store, &session.id)?;
     let path = session
         .active_leaf_id
         .as_deref()
