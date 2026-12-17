@@ -3,6 +3,7 @@ use serde::Deserialize;
 use system::error::anyhow;
 
 use super::{CreatedId, Cx, EntryPath, OpenCodeError};
+pub use crate::opencode::local_models::AddProvider;
 
 pub async fn require_opencode(
 ) -> std::result::Result<crate::opencode::ResolvedBinary, OpenCodeError> {
