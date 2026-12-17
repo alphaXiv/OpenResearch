@@ -33,7 +33,7 @@ pub(crate) fn launch_mode(args: &crate::UpArgs) -> UpLaunchMode {
         UpLaunchMode::Remote
     } else if args.no_browser {
         UpLaunchMode::NoBrowser
-    } else if system::ssh_session::detect_ssh_session().is_some() {
+    } else if system::shell_env::detect_ssh_session().is_some() {
         UpLaunchMode::Ssh
     } else {
         UpLaunchMode::Browser
@@ -55,7 +55,7 @@ mod tests {
         use axum::{http::StatusCode, routing::post, Json, Router};
         use harness::{InstallStep, SetupAttempt};
 
-        if !system::config::in_test_child(TELEMETRY_ENV) {
+        if !system::paths::in_test_child(TELEMETRY_ENV) {
             return;
         }
         install_hooks(&super::Orx);

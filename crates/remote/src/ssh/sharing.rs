@@ -143,7 +143,7 @@ fn update(
         (&registry, registry_contents.as_slice()),
     ] {
         if !std::fs::read(path).is_ok_and(|bytes| bytes == contents) {
-            system::atomic_write_with_mode(path, contents, Some(0o600))?;
+            system::paths::atomic_write_with_mode(path, contents, Some(0o600))?;
         }
     }
     Ok(())
@@ -304,8 +304,8 @@ pub(crate) async fn withdraw_engine(home: &Path, path: &Path) -> Result<()> {
 }
 
 pub async fn setup(target: &SshTarget) -> Result<()> {
-    let home = system::config::home_dir()
-        .ok_or_else(|| anyhow!("could not locate your home directory"))?;
+    let home =
+        system::paths::home_dir().ok_or_else(|| anyhow!("could not locate your home directory"))?;
     let ssh_dir = home.join(".ssh");
     if !included(&ssh_dir)? {
         return Ok(());

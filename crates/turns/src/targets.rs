@@ -287,13 +287,13 @@ pub fn safe_session_name(session_id: &str) -> String {
 pub fn target_event_path(session_id: &str, message_id: &str) -> PathBuf {
     let safe = safe_session_name(session_id);
     let message = safe_session_name(message_id);
-    system::data_dir::data_dir()
+    system::paths::data_dir()
         .join("chat-targets")
         .join(format!("{safe}-{message}.events"))
 }
 
 pub fn target_event_pointer(session_id: &str) -> PathBuf {
-    system::data_dir::data_dir()
+    system::paths::data_dir()
         .join("chat-targets")
         .join(format!("{}.current", safe_session_name(session_id)))
 }
@@ -576,7 +576,7 @@ pub fn remove_target_pointer_if_matches(session_id: &str, message_id: &str) {
 }
 
 pub fn cleanup_session_transcript_artifacts(session_id: &str) {
-    let directory = system::data_dir::data_dir().join("chat-targets");
+    let directory = system::paths::data_dir().join("chat-targets");
     let prefix = format!("{}-", safe_session_name(session_id));
     if let Ok(entries) = std::fs::read_dir(&directory) {
         for entry in entries.flatten() {

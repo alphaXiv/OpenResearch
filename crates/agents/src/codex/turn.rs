@@ -836,9 +836,7 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                 client.saved_through(offset)?;
                 return Err(anyhow!(
                     "codex app-server exited mid-turn; see {}",
-                    system::data_dir::data_dir()
-                        .join("agent-codex.log")
-                        .display()
+                    system::paths::data_dir().join("agent-codex.log").display()
                 ));
             }
         }
@@ -1107,19 +1105,19 @@ fn absolute_git_dir(workspace: &Path, dir: &Path) -> Option<PathBuf> {
 }
 
 pub fn ensure_orx_data_dir() -> Option<PathBuf> {
-    let dir = system::data_dir::data_dir();
+    let dir = system::paths::data_dir();
     std::fs::create_dir_all(&dir).ok()?;
     system::paths::canonicalize(&dir).ok()
 }
 
 fn ensure_orx_lifecycle_lock_dir() -> Result<PathBuf> {
-    ensure_orx_lifecycle_lock_dir_in(&system::config::config_dir())
+    ensure_orx_lifecycle_lock_dir_in(&system::paths::config_dir())
 }
 
 fn ensure_orx_lifecycle_lock_dir_in(config_dir: &Path) -> Result<PathBuf> {
-    let lock = system::data_dir::open_lifecycle_lock_in(config_dir)?;
+    let lock = system::lock::open_lifecycle_lock_in(config_dir)?;
     drop(lock);
-    let path = system::data_dir::lifecycle_lock_path_in(config_dir);
+    let path = system::lock::lifecycle_lock_path_in(config_dir);
     let unavailable = || {
         anyhow!(
             "Codex sandbox cannot access the lifecycle lock: its dedicated directory at {} is unavailable; check config filesystem hard-link support and directory permissions",

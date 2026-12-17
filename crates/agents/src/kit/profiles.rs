@@ -250,7 +250,7 @@ impl Edit {
 }
 
 pub(crate) fn read(owned: impl Fn(&str, &str) -> bool) -> Result<BTreeMap<String, Profile>> {
-    let path = system::data_dir::data_dir().join("agent-profiles.json");
+    let path = system::paths::data_dir().join("agent-profiles.json");
     let profiles: BTreeMap<String, Profile> = match std::fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes)
             .with_context(|| format!("Could not parse agent accounts in {}", path.display()))?,
@@ -270,15 +270,15 @@ pub(crate) fn read(owned: impl Fn(&str, &str) -> bool) -> Result<BTreeMap<String
 }
 
 pub(crate) fn save(profiles: &BTreeMap<String, Profile>) -> Result<()> {
-    system::atomic_write_with_mode(
-        &system::data_dir::data_dir().join("agent-profiles.json"),
+    system::paths::atomic_write_with_mode(
+        &system::paths::data_dir().join("agent-profiles.json"),
         &serde_json::to_vec_pretty(profiles)?,
         Some(0o600),
     )
 }
 
 pub fn labels() -> Result<BTreeMap<String, Value>> {
-    let path = system::data_dir::data_dir().join("agent-labels.json");
+    let path = system::paths::data_dir().join("agent-labels.json");
     match std::fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes)
             .with_context(|| format!("Could not parse agent names in {}", path.display())),
@@ -334,9 +334,9 @@ pub(crate) fn label(id: &str, edit: &Edit) -> Result<()> {
 }
 
 fn save_labels(labels: &BTreeMap<String, Value>) -> Result<()> {
-    std::fs::create_dir_all(system::data_dir::data_dir())?;
-    system::atomic_write_with_mode(
-        &system::data_dir::data_dir().join("agent-labels.json"),
+    std::fs::create_dir_all(system::paths::data_dir())?;
+    system::paths::atomic_write_with_mode(
+        &system::paths::data_dir().join("agent-labels.json"),
         &serde_json::to_vec_pretty(labels)?,
         Some(0o600),
     )
@@ -383,9 +383,7 @@ pub fn home(id: &str, spec: &AgentSpec) -> Result<PathBuf> {
     {
         return Err(removed(&spec.name));
     }
-    let root = system::data_dir::data_dir()
-        .join("agents/profiles")
-        .join(id);
+    let root = system::paths::data_dir().join("agents/profiles").join(id);
     match root.symlink_metadata() {
         Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
         Ok(_) => {

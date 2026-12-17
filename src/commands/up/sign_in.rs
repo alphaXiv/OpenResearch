@@ -17,7 +17,7 @@ fn signs_in_with_code(headers: &HeaderMap) -> bool {
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
     !up_remote::host_allowed(host, up_remote::Reach::Loopback)
-        || system::ssh_session::detect_ssh_session().is_some()
+        || system::shell_env::detect_ssh_session().is_some()
 }
 
 pub(crate) async fn alphaxiv_login(headers: HeaderMap, ws: WebSocketUpgrade) -> Response {

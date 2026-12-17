@@ -6,7 +6,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use system::bash::bash_path;
+use system::process::bash_path;
 use system::process::sh_quote;
 
 const STUB_ERROR: &str =

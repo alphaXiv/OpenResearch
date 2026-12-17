@@ -36,9 +36,9 @@ impl Context {
             .get("HOME")
             .or_else(|| env.get("USERPROFILE"))
             .map(PathBuf::from)
-            .or_else(system::config::home_dir)
+            .or_else(system::paths::home_dir)
             .unwrap_or_default();
-        let home = system::config::test_contained(home);
+        let home = system::paths::test_contained(home);
         Self { env, home }
     }
     pub fn env(&self, name: &str) -> Option<&str> {
@@ -48,7 +48,7 @@ impl Context {
             .filter(|value| !value.is_empty())
     }
     pub fn directory(&self, names: &[&str], fallback: &str) -> PathBuf {
-        system::config::test_contained(
+        system::paths::test_contained(
             names
                 .iter()
                 .find_map(|name| self.env(name))
@@ -326,7 +326,7 @@ fn grok_checked(context: &Context) -> Result<Status, ()> {
     let config = toml(&directory.join("config.toml"))?;
     let auth_path = context.env("GROK_AUTH_PATH").map_or_else(
         || directory.join("auth.json"),
-        |path| system::config::test_contained(path.into()),
+        |path| system::paths::test_contained(path.into()),
     );
     let auth = json(&auth_path)?;
     if !auth.is_null() && !auth.is_object() {

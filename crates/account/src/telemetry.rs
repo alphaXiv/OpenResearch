@@ -83,11 +83,11 @@ fn sign_in() -> Option<&'static str> {
 }
 
 pub fn outbox_dir() -> PathBuf {
-    system::config::config_dir().join("telemetry-outbox")
+    system::paths::config_dir().join("telemetry-outbox")
 }
 
 fn chat_outbox_dir() -> PathBuf {
-    system::data_dir::data_dir().join("telemetry-outbox")
+    system::paths::data_dir().join("telemetry-outbox")
 }
 
 fn queued_payload_paths() -> Vec<PathBuf> {
@@ -438,7 +438,8 @@ pub fn persist_payload(
 ) -> Option<PathBuf> {
     std::fs::create_dir_all(&dir).ok()?;
     let path = dir.join(format!("{event_id}.json"));
-    system::atomic_write_with_mode(&path, &serde_json::to_vec(payload).ok()?, Some(0o600)).ok()?;
+    system::paths::atomic_write_with_mode(&path, &serde_json::to_vec(payload).ok()?, Some(0o600))
+        .ok()?;
     #[cfg(unix)]
     std::fs::File::open(&dir).ok()?.sync_all().ok()?;
     Some(path)
@@ -595,7 +596,7 @@ fn sort_oldest_first(
 }
 
 pub fn retry_outbox() {
-    if environment_disabled_reason().is_some() || system::session::in_local_session() {
+    if environment_disabled_reason().is_some() || system::shell_env::in_local_session() {
         return;
     }
     transfer_pending_events();
@@ -641,7 +642,7 @@ fn send_or_stage(
     event_id: uuid::Uuid,
     payload: serde_json::Value,
 ) -> Option<tokio::task::JoinHandle<()>> {
-    if system::session::in_local_session() {
+    if system::shell_env::in_local_session() {
         persist_payload(chat_outbox_dir(), event_id, &payload);
         return None;
     }

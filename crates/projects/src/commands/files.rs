@@ -788,7 +788,7 @@ impl Command for OpenProjectFile {
             if full.is_dir() {
                 return Err(bad_request("path is a directory"));
             }
-            system::editors::open_in_default_app(&full)
+            system::process::open_in_default_app(&full)
                 .map_err(|e| ApiError::from(anyhow!("could not open file: {e}")))?;
             Ok(Done { ok: true })
         })
@@ -819,7 +819,7 @@ impl Command for RevealProjectFile {
             } else {
                 confined_checkout_file(&id, &req, "reveal")?
             };
-            system::editors::reveal_in_file_manager(&full)
+            system::process::reveal_in_file_manager(&full)
                 .map_err(|e| ApiError::from(anyhow!("could not reveal file: {e}")))?;
             Ok(Done { ok: true })
         })
@@ -840,7 +840,7 @@ pub fn validated_absolute_file_path(
         return Err(bad_request("invalid path"));
     }
     let resolved = match trimmed.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => system::config::home_dir()
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => system::paths::home_dir()
             .ok_or_else(|| bad_request("no home directory"))?
             .join(rest.trim_start_matches('/')),
         _ => std::path::PathBuf::from(trimmed),
@@ -1011,7 +1011,7 @@ impl Command for RevealArtifactFile {
             let project = crate::resolve_project(&store, &id)?;
             let full = crate::files::file_path(&project, &req.path)
                 .map_err(|e| ApiError::from(anyhow!("could not resolve artifact: {e}")))?;
-            system::editors::reveal_in_file_manager(&full)
+            system::process::reveal_in_file_manager(&full)
                 .map_err(|e| ApiError::from(anyhow!("could not reveal file: {e}")))?;
             Ok(Done { ok: true })
         })

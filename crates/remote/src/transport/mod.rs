@@ -22,7 +22,7 @@ use store::Store;
 pub use store::{HostClass, HostState, Status};
 
 fn deadline() -> Duration {
-    system::config::paced(Duration::from_secs(35))
+    system::clock::paced(Duration::from_secs(35))
 }
 
 const HOST_WORK: Duration = Duration::from_secs(80);
@@ -755,7 +755,7 @@ impl Actor {
                     } else if session.is_some() && now >= last_reply + deadline()
                         || pending.values().any(|call| now >= call.deadline) {
                         disconnect = Some("Connection timed out".into());
-                    } else if let Some(current) = session.as_mut().filter(|_| now >= last_reply + system::config::paced(Duration::from_secs(15)) && !pending.values().any(|call| matches!(call.reply, Reply::Probe))) {
+                    } else if let Some(current) = session.as_mut().filter(|_| now >= last_reply + system::clock::paced(Duration::from_secs(15)) && !pending.values().any(|call| matches!(call.reply, Reply::Probe))) {
                         let body = Request::Hello { proto: orx_host_proto::PROTOCOL_VERSION };
                         let remaining = (last_reply + deadline()).saturating_sub(now);
                         let result = tokio::time::timeout(remaining, ssh::write(&mut current.input, &Message { id, body })).await;

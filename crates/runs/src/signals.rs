@@ -582,7 +582,7 @@ pub(crate) fn availability(
     next["state"] = serde_json::json!(state);
     next["reason"] = serde_json::json!(reason);
     if previous.as_ref() != Some(&next) {
-        system::atomic_write_with_mode(&path, &serde_json::to_vec(&next)?, Some(0o600))?;
+        system::paths::atomic_write_with_mode(&path, &serde_json::to_vec(&next)?, Some(0o600))?;
     }
     Ok(())
 }
@@ -638,7 +638,7 @@ fn collected(
         status["clock"] = serde_json::json!(clock);
     }
     let path = data.join("run-signals").join(format!("{run}.status.json"));
-    system::atomic_write_with_mode(&path, &serde_json::to_vec(&status)?, Some(0o600))?;
+    system::paths::atomic_write_with_mode(&path, &serde_json::to_vec(&status)?, Some(0o600))?;
     Ok(())
 }
 

@@ -74,7 +74,7 @@ async fn generate(
                     && cold < 5
                 {
                     cold += 1;
-                    tokio::time::sleep(system::config::paced(Duration::from_millis(500))).await;
+                    tokio::time::sleep(system::clock::paced(Duration::from_millis(500))).await;
                     continue;
                 }
                 return Err(anyhow!("{status}: {}", crate::kit::one_line(&body, 300)));

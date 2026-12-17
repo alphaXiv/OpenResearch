@@ -11,7 +11,7 @@ use super::{bad_request, AppState};
 use crate::telemetry::harness::{InstallStep, SetupAttempt, MANAGED_INSTALL, MANAGED_LOOKUP};
 use agents::commands::setup::{login_command, update_command};
 use agents::managed;
-use system::data_dir::human_bytes;
+use system::output::human_bytes;
 
 mod sign_in;
 pub(super) use sign_in::SignInPage;
@@ -611,7 +611,7 @@ async fn install_with_progress(
 async fn wait_for_installations(
     socket: &mut WebSocket,
     attempt: &SetupAttempt,
-) -> Result<system::file_lock::FileLock, String> {
+) -> Result<system::lock::FileLock, String> {
     let lock_failed = |error: system::error::Error| {
         let message = format!("{error:#}");
         attempt.record(
@@ -642,7 +642,7 @@ async fn wait_for_installations(
     }
     loop {
         tokio::select! {
-            _ = tokio::time::sleep(system::config::paced(std::time::Duration::from_millis(250))) => {
+            _ = tokio::time::sleep(system::clock::paced(std::time::Duration::from_millis(250))) => {
                 if let Some(lock) = managed::try_lock_installations().map_err(lock_failed)? {
                     if write_queue(socket, false).await.is_err() {
                         return Err(disconnected());

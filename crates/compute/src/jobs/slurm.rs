@@ -36,7 +36,7 @@ pub struct SlurmSettings {
 }
 
 fn settings_path() -> std::path::PathBuf {
-    system::config::config_dir().join("slurm.json")
+    system::paths::config_dir().join("slurm.json")
 }
 
 pub fn load_settings() -> Result<Option<SlurmSettings>> {

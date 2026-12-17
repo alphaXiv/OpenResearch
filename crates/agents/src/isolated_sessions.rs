@@ -12,7 +12,7 @@ pub fn delete_isolated_sessions(
     if ids.is_empty() {
         return Ok(());
     }
-    remove_isolated_sessions(&system::data_dir::data_dir().join("agents"), ids, surviving)
+    remove_isolated_sessions(&system::paths::data_dir().join("agents"), ids, surviving)
 }
 
 fn remove_isolated_sessions(

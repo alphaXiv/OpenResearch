@@ -22,7 +22,7 @@ pub(super) fn cursor_command(bin: &Path) -> Command {
         if let Some(name) = bin.file_name() {
             cmd.env("CURSOR_INVOKED_AS", name);
         }
-        if let Some(local) = system::config::data_local_dir() {
+        if let Some(local) = system::paths::data_local_dir() {
             cmd.env("NODE_COMPILE_CACHE", local.join("cursor-compile-cache"));
         }
         return cmd;

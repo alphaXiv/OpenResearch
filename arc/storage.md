@@ -10,7 +10,7 @@ orx keeps a researcher's work on their own machine. Projects, experiments, runs,
 | data | `~/.local/share/openresearch` | the store, repositories, worktrees, agent homes, run logs, artifacts, attachments, per-run state, and the keepers of agents and terminals that outlive a server ([restarts](restarts.md)) |
 | cache | `~/.cache/openresearch` | what orx can download again: managed agent copies, price lists, the model feed, the announcement; also the repositories older versions kept here, which [migrations](#migrations-follow-paths) move out |
 
-Config and data honour their XDG variable; data and cache take an environment override and a setting (`crates/system/src/config.rs`, `system::data_dir`).
+Config and data honour their XDG variable; data and cache take an environment override and a setting (`crates/system/src/config.rs`, `crates/system/src/data_dir.rs`).
 
 **The data directory is one relocatable unit.** Its location can come from the environment or from the settings file, and is resolved afresh each time, so a process opening the store after a move finds the new place. It is owner-only because the store holds scoped compute capabilities. The desktop app imports the overrides from the login shell, or it and a terminal `orx` would reach different servers ([desktop](desktop.md)).
 

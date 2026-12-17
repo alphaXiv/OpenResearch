@@ -128,7 +128,7 @@ fn kept_page(
     if kept.is_empty() {
         std::fs::create_dir_all(directory)?;
         let path = directory.join(format!("{run}.log"));
-        system::atomic_write_with_mode(&path, &[], Some(0o600))?;
+        system::paths::atomic_write_with_mode(&path, &[], Some(0o600))?;
         kept.push(super::logs::KeptRange {
             offset: 0,
             len: 0,

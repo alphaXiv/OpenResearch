@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
 use compute::RUN_ID_ENV;
-use system::config::config_dir;
 use system::error::{Context, Result};
-use system::synced_env::list_synced_env;
+use system::paths::config_dir;
+use system::shell_env::list_synced_env;
 
 pub(crate) fn linear_bug_reports_marker() -> PathBuf {
     #[cfg(not(test))]

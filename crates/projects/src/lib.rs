@@ -101,7 +101,7 @@ pub fn expand_path(path: &str) -> Result<PathBuf> {
         return Err(system::error::anyhow!("project path is required"));
     }
     if let Some(rest) = under_home(trimmed) {
-        let home = system::config::home_dir()
+        let home = system::paths::home_dir()
             .ok_or_else(|| system::error::anyhow!("Could not resolve the home directory"))?;
         return Ok(if rest.is_empty() {
             home
@@ -130,7 +130,7 @@ fn under_home(path: &str) -> Option<&str> {
 pub fn relative_base() -> Result<PathBuf> {
     let cwd = std::env::current_dir()?;
     let in_image = system::paths::in_appimage_mount(&cwd, std::env::var_os("APPDIR").as_deref());
-    Ok(match system::config::home_dir() {
+    Ok(match system::paths::home_dir() {
         Some(home) if in_image => home,
         _ => cwd,
     })
@@ -532,7 +532,7 @@ pub fn new_project_place(name: &str, path: &str) -> Result<(String, PathBuf)> {
         ));
     }
     let target = expand_path(path)?;
-    if target.starts_with(system::data_dir::data_dir()) {
+    if target.starts_with(system::paths::data_dir()) {
         return Err(system::error::anyhow!(
             "{} is inside OpenResearch's data folder; choose a folder of your own.",
             target.display()

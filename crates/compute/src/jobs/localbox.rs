@@ -19,7 +19,7 @@ pub fn run_dir(run_id: &str) -> PathBuf {
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
         .collect();
-    system::data_dir::data_dir().join("local-runs").join(safe)
+    system::paths::data_dir().join("local-runs").join(safe)
 }
 
 #[cfg(not(windows))]

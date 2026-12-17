@@ -181,7 +181,7 @@ impl Api {
                     return;
                 }
 
-                let poll = tokio::time::sleep(system::config::paced(Duration::from_millis(250)));
+                let poll = tokio::time::sleep(system::clock::paced(Duration::from_millis(250)));
                 tokio::select! {
                     Some(()) = stops.next() => {}
                     () = poll => {}
@@ -273,7 +273,7 @@ pub(crate) async fn run_log(
     expected: Option<compute::api::FileIdent>,
 ) -> Result<LogPage> {
     let Ok(api) = installed() else {
-        let data_dir = system::data_dir::data_dir();
+        let data_dir = system::paths::data_dir();
         return kept_page(&kept_log(&data_dir, id)?, &range, expected.as_ref())?
             .ok_or_else(|| anyhow!("This computer keeps none of run {id}'s log"));
     };

@@ -395,7 +395,7 @@ where
         })
         .collect();
     let contents = snapshot_contents(&queries, &proxies, &config)?;
-    system::atomic_write_with_mode(&snapshot, contents.as_bytes(), Some(0o600))?;
+    system::paths::atomic_write_with_mode(&snapshot, contents.as_bytes(), Some(0o600))?;
     for (index, query) in queries.iter().enumerate() {
         if value(&query.output, "proxyjump").unwrap_or("none") == "none" {
             continue;
@@ -425,7 +425,7 @@ where
         proxies[index] = Some(command.to_owned());
     }
     let contents = snapshot_contents(&queries, &proxies, &config)?;
-    system::atomic_write_with_mode(&snapshot, contents.as_bytes(), Some(0o600))?;
+    system::paths::atomic_write_with_mode(&snapshot, contents.as_bytes(), Some(0o600))?;
     let path = control_dir().join(&socket_name);
     let connection = Prepared {
         publication: Publication {

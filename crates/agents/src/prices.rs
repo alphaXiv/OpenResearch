@@ -13,7 +13,7 @@ const URL: &str = "https://models.dev/api.json";
 const MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub fn path() -> PathBuf {
-    system::config::cache_root().join("models.dev.json")
+    system::paths::cache_root().join("models.dev.json")
 }
 
 #[derive(Deserialize)]
@@ -178,7 +178,7 @@ async fn fetch(http: &reqwest::Client, url: &str, path: &Path) -> Result<()> {
         .parent()
         .ok_or_else(|| anyhow!("{} has no parent directory", path.display()))?;
     std::fs::create_dir_all(parent)?;
-    system::atomic_write_with_mode(path, &bytes, None)
+    system::paths::atomic_write_with_mode(path, &bytes, None)
 }
 
 fn stale(path: &Path) -> bool {

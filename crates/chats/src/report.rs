@@ -313,7 +313,7 @@ fn turn_ready(store: &Store, chat: &str, report: &ChatReport) -> Result<Option<i
 }
 
 pub async fn keep_reporting(host: Arc<ChatHost>, mut stop: tokio::sync::watch::Receiver<()>) {
-    let mut tick = tokio::time::interval(system::config::paced(Duration::from_secs(5)));
+    let mut tick = tokio::time::interval(system::clock::paced(Duration::from_secs(5)));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {

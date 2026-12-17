@@ -66,7 +66,7 @@ pub(super) async fn publish_sidebar_rows(
                 event = runs.recv() => changes.run_event(event),
             }
         }
-        let window = tokio::time::sleep(system::config::paced(Duration::from_millis(50)));
+        let window = tokio::time::sleep(system::clock::paced(Duration::from_millis(50)));
         tokio::pin!(window);
         loop {
             tokio::select! {

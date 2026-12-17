@@ -3002,7 +3002,7 @@ pub async fn run_coordinator(
     data_dir_gate: Arc<Mutex<()>>,
 ) {
     let mut chats = chat.turns.subscribe();
-    let mut tick = tokio::time::interval(system::config::paced(Duration::from_secs(5)));
+    let mut tick = tokio::time::interval(system::clock::paced(Duration::from_secs(5)));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {

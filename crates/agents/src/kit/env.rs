@@ -13,12 +13,12 @@ pub fn prepare_env(cmd: &mut tokio::process::Command) {
 pub fn xdg_config_home() -> PathBuf {
     // Ignore an unset *or* empty value — a set-but-empty XDG_CONFIG_HOME would
     // otherwise resolve to a relative `opencode/` path under the cwd.
-    system::config::test_contained(
+    system::paths::test_contained(
         system::shell_env::var("XDG_CONFIG_HOME")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(|| {
-                system::config::home_dir()
+                system::paths::home_dir()
                     .unwrap_or_else(|| PathBuf::from("."))
                     .join(".config")
             }),

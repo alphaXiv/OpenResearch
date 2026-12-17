@@ -77,7 +77,7 @@ pub(super) async fn spawn_here(
     copies: Copies,
 ) -> Result<Arc<Client>> {
     let (mut command, executable) = command(definition, cwd, copies)?;
-    let directory = system::data_dir::data_dir();
+    let directory = system::paths::data_dir();
     std::fs::create_dir_all(&directory)
         .map_err(|error| anyhow!("Could not create {}: {error}", directory.display()))?;
     let path = directory.join(format!(
@@ -147,7 +147,7 @@ fn start_error(
 pub(super) fn stderr_path(session_id: &str, log: Option<&Path>) -> std::path::PathBuf {
     match log {
         Some(log) => log.to_path_buf(),
-        None => system::data_dir::data_dir().join(format!("agent-acp-{session_id}.log")),
+        None => system::paths::data_dir().join(format!("agent-acp-{session_id}.log")),
     }
 }
 
@@ -643,7 +643,7 @@ pub(super) async fn connect(
         }
     });
     let initialized =
-        tokio::time::timeout(system::config::paced(INITIALIZATION_BOUND), ready_receiver).await;
+        tokio::time::timeout(system::clock::paced(INITIALIZATION_BOUND), ready_receiver).await;
     match initialized {
         Ok(Ok(Ok((connection, initialized)))) => {
             wire.owner.lock().unwrap()["state"]["initialized"] = initialized.clone();
@@ -694,5 +694,5 @@ fn harness_log(name: &str) -> Result<std::fs::File> {
 }
 
 fn harness_log_path(name: &str) -> std::path::PathBuf {
-    system::data_dir::data_dir().join(format!("agent-{name}.log"))
+    system::paths::data_dir().join(format!("agent-{name}.log"))
 }

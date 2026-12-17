@@ -430,3 +430,8 @@ fn stop_process_tree(pid: u32) {
 pub fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
+
+pub use crate::bash::{
+    bash_path, local_run_command, missing_toolchain, path_with_toolchain, program as bash_program,
+};
+pub use crate::editors::{file_manager_name, open_in_default_app, reveal_in_file_manager};

@@ -138,7 +138,7 @@ fn discarded_known_hosts() -> PathBuf {
 /// Windows' OpenSSH has no `/dev/null`, and would create a `\dev\null` on the current drive.
 #[cfg(not(unix))]
 fn discarded_known_hosts() -> std::path::PathBuf {
-    system::config::config_dir().join("ephemeral-known-hosts")
+    system::paths::config_dir().join("ephemeral-known-hosts")
 }
 
 #[cfg(unix)]
@@ -262,7 +262,7 @@ pub(crate) fn forward_args(
 pub struct InteractiveConnection {
     pub args: Vec<String>,
     #[cfg(unix)]
-    _lock: system::file_lock::FileLock,
+    _lock: system::lock::FileLock,
 }
 
 pub async fn prepare_interactive_connection(
@@ -323,7 +323,7 @@ pub async fn prepare_interactive_connection(
 }
 
 #[cfg(unix)]
-async fn lock_master(path: &std::path::Path) -> Result<system::file_lock::FileLock> {
+async fn lock_master(path: &std::path::Path) -> Result<system::lock::FileLock> {
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -338,7 +338,7 @@ async fn lock_master(path: &std::path::Path) -> Result<system::file_lock::FileLo
             Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
         }
     }
-    Ok(system::file_lock::FileLock::new(file))
+    Ok(system::lock::FileLock::new(file))
 }
 
 #[cfg(unix)]

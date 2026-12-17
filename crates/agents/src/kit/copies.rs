@@ -27,7 +27,7 @@ pub static NODE: ManagedCopy = ManagedCopy {
 };
 
 pub(crate) fn root() -> PathBuf {
-    system::config::cache_root().join("managed-agents")
+    system::paths::cache_root().join("managed-agents")
 }
 
 pub(crate) fn executable(copy: &ManagedCopy, release: &Path) -> PathBuf {

@@ -37,7 +37,7 @@ fn env_settings_json(project_id: Option<&str>) -> Result<EnvSettings> {
             in_process_env: std::env::var_os(key).is_some(),
         }
     };
-    let vars = system::synced_env::list_synced_env()
+    let vars = system::shell_env::list_synced_env()
         .iter()
         .map(|(key, value)| row(key, value, descriptions.get(key)))
         .collect();
@@ -124,7 +124,7 @@ impl command::Command for SetEnvVar {
                 }
                 let saved = match project {
                     Some(project) => store.project_env(project)?.iter().any(|var| var.key == key),
-                    None => system::synced_env::synced_env_var(&key).is_some(),
+                    None => system::shell_env::synced_env_var(&key).is_some(),
                 };
                 if value.is_none() && !saved {
                     return Err(bad_request(format!("{key} has no value to describe yet")));
@@ -132,7 +132,7 @@ impl command::Command for SetEnvVar {
                 if let Some(value) = &value {
                     match project {
                         Some(project) => store.set_project_env(project, &key, value)?,
-                        None => system::synced_env::write_synced_env_var(&key, value)?,
+                        None => system::shell_env::write_synced_env_var(&key, value)?,
                     }
                 }
                 if let Some(description) = &req.description {
@@ -179,7 +179,7 @@ impl command::Command for DeleteEnvVar {
                 match project {
                     Some(project) => store.delete_project_env(project, &key)?,
                     None => {
-                        system::synced_env::remove_synced_env_var(&key)?;
+                        system::shell_env::remove_synced_env_var(&key)?;
                         store.describe_env(None, &key, "", false)?;
                     }
                 }
@@ -214,7 +214,7 @@ async fn saved_value(var: SavedEnvVar) -> std::result::Result<String, ApiError> 
                     .find(|saved| saved.key == env_key)
                     .map(|saved| saved.value)
             }
-            None => system::synced_env::synced_env_var(&env_key),
+            None => system::shell_env::synced_env_var(&env_key),
         };
         value
             .map(|value| value.trim().to_owned())

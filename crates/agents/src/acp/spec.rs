@@ -246,7 +246,7 @@ pub fn user_executable_path(executable: &str) -> Option<std::path::PathBuf> {
     if path.is_absolute() {
         return path.is_file().then(|| path.to_path_buf());
     }
-    let own = system::config::home_dir().into_iter().flat_map(|home| {
+    let own = system::paths::home_dir().into_iter().flat_map(|home| {
         [
             ".grok/bin",
             ".devin/bin",
@@ -305,7 +305,7 @@ pub fn remove(id: &str) -> Result<()> {
 static KEY_LOCK: Mutex<()> = Mutex::new(());
 
 fn keys_path() -> PathBuf {
-    system::config::config_dir().join("acp-keys.json")
+    system::paths::config_dir().join("acp-keys.json")
 }
 
 fn read_keys() -> Result<BTreeMap<String, String>> {
@@ -328,7 +328,7 @@ fn write_keys(keys: &BTreeMap<String, String>) -> Result<()> {
         path.parent()
             .ok_or_else(|| anyhow!("ACP key settings have no directory"))?,
     )?;
-    system::atomic_write_with_mode(&path, &serde_json::to_vec_pretty(keys)?, Some(0o600))
+    system::paths::atomic_write_with_mode(&path, &serde_json::to_vec_pretty(keys)?, Some(0o600))
 }
 
 pub fn env_key_for(definition: &Definition) -> Option<&'static str> {

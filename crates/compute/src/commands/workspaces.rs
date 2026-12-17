@@ -254,7 +254,7 @@ async fn update_remote_host(
                                 });
                         if !known {
                             if let Err(error) =
-                                system::keychain::save(&existing, &Default::default())
+                                system::secrets::save(&existing, &Default::default())
                             {
                                 eprintln!("orx up: {error:#}");
                             }

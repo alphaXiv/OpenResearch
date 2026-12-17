@@ -281,7 +281,7 @@ fn print_skipped(skipped: &[String]) {
     for skipped in skipped {
         println!(
             "Left out (over {}): {skipped}",
-            system::data_dir::human_bytes(crate::local::share::MAX_FILE_BYTES)
+            system::output::human_bytes(crate::local::share::MAX_FILE_BYTES)
         );
     }
 }

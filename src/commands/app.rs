@@ -78,7 +78,7 @@ fn app_link(arg: &str) -> Option<String> {
 fn install_desktop_entry() {
     let (Some(appimage), Some(data)) = (
         crate::updates::running_appimage(),
-        system::config::data_local_dir(),
+        system::paths::data_local_dir(),
     ) else {
         return;
     };
@@ -579,7 +579,7 @@ mod instance {
     unsafe impl Send for FocusRequests {}
 
     pub(super) fn claim(link: Option<&str>) -> Option<FocusRequests> {
-        let link_dir = system::config::data_local_dir().map(|dir| dir.join("OpenResearch"));
+        let link_dir = system::paths::data_local_dir().map(|dir| dir.join("OpenResearch"));
         // Bound before the calls, so no drop runs between CreateMutexW and GetLastError.
         let (event_name, mutex_name) = (super::wide(FOCUS_EVENT), super::wide(MUTEX));
         // SAFETY: both names are NUL-terminated and outlive the calls; null security
@@ -644,7 +644,7 @@ mod instance {
             return Some((dir, "openresearch-app".to_string()));
         }
         let host = std::fs::read_to_string("/proc/sys/kernel/hostname").ok()?;
-        let dir = system::config::cache_dir()?.join("openresearch");
+        let dir = system::paths::cache_dir()?.join("openresearch");
         Some((dir, format!("openresearch-app-{}", host.trim())))
     }
 
@@ -720,11 +720,11 @@ mod instance {
         socket: &Path,
         wait: Duration,
         link: Option<&str>,
-    ) -> std::io::Result<Option<system::file_lock::FileLock>> {
+    ) -> std::io::Result<Option<system::lock::FileLock>> {
         let deadline = Instant::now() + wait;
         loop {
             match file.try_lock() {
-                Ok(()) => return Ok(Some(system::file_lock::FileLock::new(file))),
+                Ok(()) => return Ok(Some(system::lock::FileLock::new(file))),
                 Err(TryLockError::Error(error)) => return Err(error),
                 Err(TryLockError::WouldBlock) => {}
             }

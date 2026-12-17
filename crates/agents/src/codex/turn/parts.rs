@@ -371,10 +371,7 @@ fn sanitize_tool_media(value: &Value) -> Value {
 
 fn omitted_media_label(label: &str, base64: &str) -> String {
     let bytes = ((base64.len() as u64) * 3) / 4;
-    format!(
-        "[{label}, {} omitted]",
-        system::data_dir::human_bytes(bytes)
-    )
+    format!("[{label}, {} omitted]", system::output::human_bytes(bytes))
 }
 
 pub(super) fn plan_part_id(item_id: &str) -> String {

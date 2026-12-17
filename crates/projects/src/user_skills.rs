@@ -23,7 +23,7 @@ pub struct UserSkill {
 }
 
 fn root() -> PathBuf {
-    let root = system::data_dir::data_dir().join("user-skills");
+    let root = system::paths::data_dir().join("user-skills");
     migrate_project_scoped(&root);
     root
 }

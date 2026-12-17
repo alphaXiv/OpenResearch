@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use crate::schema::{local_experiments, local_projects};
 
 pub fn scratch_root() -> std::path::PathBuf {
-    system::data_dir::data_dir().join("scratch")
+    system::paths::data_dir().join("scratch")
 }
 
 pub const UNNAMED_SCRATCH: &str = "No project";

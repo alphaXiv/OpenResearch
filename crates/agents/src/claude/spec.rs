@@ -110,7 +110,7 @@ pub(super) fn configured_model(home: &Path) -> Option<String> {
 }
 
 pub(crate) fn claude_candidates() -> Vec<PathBuf> {
-    let own = system::config::home_dir().map(|home| home.join(".claude").join("local"));
+    let own = system::paths::home_dir().map(|home| home.join(".claude").join("local"));
     installs("claude", own)
 }
 
@@ -268,7 +268,7 @@ pub fn write_mcp_config(
         std::fs::create_dir_all(parent)
             .map_err(|e| anyhow!("cannot create {}: {e}", parent.display()))?;
     }
-    system::atomic_write_with_mode(
+    system::paths::atomic_write_with_mode(
         &path,
         &serde_json::to_vec_pretty(&config).unwrap(),
         Some(0o600),
@@ -311,8 +311,8 @@ pub(super) fn config_home() -> PathBuf {
 
 pub fn claude_home(store: NativeStore) -> PathBuf {
     match store {
-        NativeStore::Isolated => system::data_dir::data_dir().join("agents/claude"),
-        NativeStore::Legacy => system::config::test_contained(
+        NativeStore::Isolated => system::paths::data_dir().join("agents/claude"),
+        NativeStore::Legacy => system::paths::test_contained(
             user_env_path("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home_dir().join(".claude")),
         ),
     }

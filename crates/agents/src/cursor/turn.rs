@@ -149,7 +149,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
             cmd.args(["--resume", native_id]);
         }
         let log_name = format!("cursor-{}", uuid::Uuid::new_v4());
-        let log_path = system::data_dir::data_dir().join(format!("agent-{log_name}.log"));
+        let log_path = system::paths::data_dir().join(format!("agent-{log_name}.log"));
         cmd.current_dir(&repo);
         prepare_env(&mut cmd);
         cmd.env("CURSOR_CONFIG_DIR", &cursor_home);

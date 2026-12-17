@@ -200,7 +200,7 @@ struct SavedRemoteSession {
 }
 
 fn saved_sessions_dir() -> std::path::PathBuf {
-    system::data_dir::data_dir().join("remote-sessions")
+    system::paths::data_dir().join("remote-sessions")
 }
 
 async fn save_session(session: &RemoteSession) -> Result<()> {
@@ -211,7 +211,7 @@ async fn save_session(session: &RemoteSession) -> Result<()> {
     };
     let dir = saved_sessions_dir();
     std::fs::create_dir_all(&dir)?;
-    system::atomic_write_with_mode(
+    system::paths::atomic_write_with_mode(
         &dir.join(format!("{}.json", info.id)),
         &serde_json::to_vec(&SavedRemoteSession {
             id: info.id.clone(),
@@ -478,7 +478,7 @@ impl RemoteSessionManager {
     }
 
     pub async fn update_saved_remotes(&self) {
-        let marker = system::data_dir::data_dir().join("remotes-updated-to");
+        let marker = system::paths::data_dir().join("remotes-updated-to");
         let build = self.laptop.build_id();
         match std::fs::read_to_string(&marker) {
             Ok(updated) if updated == build => return,
@@ -496,7 +496,7 @@ impl RemoteSessionManager {
                 return;
             }
         };
-        if let Err(error) = system::atomic_write_with_mode(&marker, build.as_bytes(), None) {
+        if let Err(error) = system::paths::atomic_write_with_mode(&marker, build.as_bytes(), None) {
             eprintln!("orx up: could not write {}: {error:#}", marker.display());
             return;
         }
@@ -1635,7 +1635,7 @@ async fn forward_alphaxiv(
             }
             Ok(_) => {}
         }
-        tokio::time::sleep(system::config::paced(Duration::from_secs(10))).await;
+        tokio::time::sleep(system::clock::paced(Duration::from_secs(10))).await;
     }
 }
 

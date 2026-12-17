@@ -333,10 +333,10 @@ async fn background_stop(payload: &Value) -> Value {
         if news || timer_due.is_some_and(|due| system::now_ms() >= due) {
             return json!({"decision": "continue", "reason": "[orx] Background work you started has reported back. Continue the request; end your turn once it is complete."});
         }
-        if started.elapsed() >= system::config::paced(STOP_HOLD_LIMIT) {
+        if started.elapsed() >= system::clock::paced(STOP_HOLD_LIMIT) {
             return json!({"decision": "continue", "reason": "[orx] Work you started in the background is still running. Continue with anything else the request needs, or end your turn to keep waiting for it."});
         }
-        tokio::time::sleep(system::config::paced(std::time::Duration::from_secs(1))).await;
+        tokio::time::sleep(system::clock::paced(std::time::Duration::from_secs(1))).await;
     }
 }
 

@@ -94,7 +94,7 @@ pub async fn teardown(creds: &Credentials, org: &str, sandbox_id: &str) -> Resul
     let mut last = None;
     for backoff_secs in [0u64, 2, 5, 10] {
         if backoff_secs > 0 {
-            tokio::time::sleep(system::config::paced(Duration::from_secs(backoff_secs))).await;
+            tokio::time::sleep(system::clock::paced(Duration::from_secs(backoff_secs))).await;
         }
         match OpenResearch::new(creds).delete_sandbox(sandbox_id).await {
             Ok(()) => return Ok(()),

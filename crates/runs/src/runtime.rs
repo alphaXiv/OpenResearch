@@ -205,7 +205,7 @@ impl Key {
         match self {
             Self::Ssh { .. } | Self::Slurm { .. } => Duration::from_secs(25),
             Self::Api { provider, .. } if provider == "k8s_job" => Duration::from_secs(25),
-            Self::Local => system::config::paced(Duration::from_secs(1)),
+            Self::Local => system::clock::paced(Duration::from_secs(1)),
             _ => Duration::from_secs(10),
         }
     }
@@ -312,7 +312,7 @@ impl Runtime {
                     control_dir: control_dir(&self.data_dir),
                     binary_dir: None,
                     #[cfg(unix)]
-                    sharing_home: system::config::home_dir(),
+                    sharing_home: system::paths::home_dir(),
                     askpass_executable: system::paths::spawnable_exe()?,
                 },
                 Store::open_at(self.data_dir.clone())?,
@@ -433,13 +433,13 @@ impl Runtime {
                 _ => bail!("Unexpected box SSH option {flag}"),
             }
         }
-        if system::config::home_dir().is_some_and(|home| home.join(".ssh/config").is_file()) {
+        if system::paths::home_dir().is_some_and(|home| home.join(".ssh/config").is_file()) {
             config.push_str("Host *\n  Include ~/.ssh/config\n");
         }
         let directory = self.data_dir.join("engine-ssh");
         std::fs::create_dir_all(&directory)?;
         let path = directory.join(format!("{alias}.config"));
-        system::atomic_write_with_mode(&path, config.as_bytes(), Some(0o600))?;
+        system::paths::atomic_write_with_mode(&path, config.as_bytes(), Some(0o600))?;
         let conn = self.conn(&alias, DEFAULT_ROOT, Some(path))?;
         let ssh = Arc::new(Ssh::new(alias.clone(), DEFAULT_ROOT.into(), conn));
         let transport = Arc::new(LegacyTransport::new(ssh, self.data_dir.join("run-logs")));
@@ -448,7 +448,7 @@ impl Runtime {
 
     async fn supervise(self: Arc<Self>) {
         #[cfg(unix)]
-        if let Some(home) = system::config::home_dir() {
+        if let Some(home) = system::paths::home_dir() {
             if let Err(error) = remote::ssh::sharing::retire_legacy(&home) {
                 eprintln!("orx up: could not retire the 0.2.x SSH configuration: {error:#}");
             }
@@ -669,7 +669,7 @@ impl Runtime {
             if finished {
                 self.changed.notify_one();
             }
-            tokio::time::sleep_until(started + system::config::paced(Duration::from_secs(1))).await;
+            tokio::time::sleep_until(started + system::clock::paced(Duration::from_secs(1))).await;
         }
     }
 
@@ -722,7 +722,7 @@ impl Runtime {
                         run.id
                     );
                     if attempt < 3 {
-                        tokio::time::sleep(system::config::paced(wait)).await;
+                        tokio::time::sleep(system::clock::paced(wait)).await;
                         wait *= 4;
                     }
                 }
@@ -983,7 +983,7 @@ impl Runtime {
                 .collection_pending(run_id, CollectionKind::Log)?
             {
                 if signals_pending {
-                    let deadline = tokio::time::Instant::now() + system::config::paced(EARLY_COLLECTION_BUDGET);
+                    let deadline = tokio::time::Instant::now() + system::clock::paced(EARLY_COLLECTION_BUDGET);
                     let attempt = self.drive_signals(backend.as_ref(), &run, false, &SignalHost::Has, data_as_of, deadline);
                     let recorded = match tokio::time::timeout(EARLY_COLLECTION_BUDGET, attempt).await {
                         Ok(Ok(_)) => Ok(()),
@@ -1076,7 +1076,7 @@ impl Runtime {
                 &run,
                 self.engine.clock.wall_ms(),
                 as_of,
-                tokio::time::Instant::now() + system::config::paced(Duration::from_secs(2)),
+                tokio::time::Instant::now() + system::clock::paced(Duration::from_secs(2)),
                 duration,
                 desired,
             )
@@ -1195,7 +1195,7 @@ impl Runtime {
                         run.id
                     );
                 }
-                tokio::time::sleep(system::config::paced(Duration::from_millis(200))).await;
+                tokio::time::sleep(system::clock::paced(Duration::from_millis(200))).await;
                 continue;
             }
             if self.signal_progress(&run.id) == before {
@@ -1228,7 +1228,7 @@ impl Runtime {
             }
         };
         let deadline =
-            tokio::time::Instant::now() + system::config::paced(EARLY_COLLECTION_BUDGET) / 2;
+            tokio::time::Instant::now() + system::clock::paced(EARLY_COLLECTION_BUDGET) / 2;
         let driven = self.drive_signals(backend, run, true, &host, data_as_of, deadline);
         let next = match tokio::time::timeout(EARLY_COLLECTION_BUDGET, driven).await {
             Ok(next) => next?,
@@ -1471,7 +1471,7 @@ impl Runtime {
                             file.sync_data()?;
                             cursor += bytes.len() as u64;
                             let progress = serde_json::to_vec(&(&ident, start, cursor - start))?;
-                            system::atomic_write_with_mode(&marker, &progress, Some(0o600))?;
+                            system::paths::atomic_write_with_mode(&marker, &progress, Some(0o600))?;
                             *progressed = true;
                         }
                         eof = at_end;

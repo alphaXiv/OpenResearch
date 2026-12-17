@@ -196,3 +196,78 @@ pub fn ssh_control_dir_for(config_dir: &std::path::Path) -> PathBuf {
     config_dir.hash(&mut namespace);
     PathBuf::from("/tmp").join(format!("orx-ssh-{uid}-{:08x}", namespace.finish() as u32))
 }
+
+#[cfg(windows)]
+pub use crate::config::roaming_config_dir;
+pub use crate::config::{
+    cache_dir, cache_root, config_dir, data_local_dir, env_path, home_dir, test_contained,
+};
+#[cfg(feature = "test-hooks")]
+pub use crate::config::{
+    contained, home_vars, in_test_child, test_home, test_root, PARENT_TEST_ROOT, PROVIDER_VARS,
+    REDIRECT_VARS, TEST_CHILD,
+};
+pub use crate::data_dir::{
+    canonical_data_dir, data_dir, data_dir_source, default_data_dir, DataDirSource,
+};
+
+pub fn atomic_write_with_mode(
+    path: &Path,
+    contents: &[u8],
+    mode: Option<u32>,
+) -> crate::error::Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| crate::error::anyhow!("{} has no parent directory", path.display()))?;
+    let temporary = parent.join(format!(".openresearch-{}.tmp", uuid::Uuid::new_v4()));
+    let result = (|| -> crate::error::Result<()> {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        if let Some(mode) = mode {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(mode);
+        }
+        #[cfg(not(unix))]
+        let _ = mode;
+        let mut file = options.open(&temporary)?;
+        std::io::Write::write_all(&mut file, contents)?;
+        file.sync_all()?;
+        if mode.is_none() {
+            if let Ok(metadata) = std::fs::metadata(path) {
+                std::fs::set_permissions(&temporary, metadata.permissions())?;
+            }
+        }
+        if std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_symlink()) {
+            return Err(crate::error::anyhow!(
+                "Refusing to replace the symlink at {}.",
+                path.display()
+            ));
+        }
+        std::fs::rename(&temporary, path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(temporary);
+    }
+    result
+}
+
+pub fn digest_file(path: &Path) -> std::io::Result<(String, u64)> {
+    use sha2::{Digest as _, Sha256};
+    use std::io::Read as _;
+
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut size = 0u64;
+    let mut buf = [0u8; 128 * 1024];
+    loop {
+        let read = file.read(&mut buf)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buf[..read]);
+        size += read as u64;
+    }
+    Ok((format!("{:x}", hasher.finalize()), size))
+}

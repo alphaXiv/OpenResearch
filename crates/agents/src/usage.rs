@@ -360,7 +360,7 @@ pub fn observed(harness: &str, profile: Option<&str>, changed: impl FnOnce() + S
         let claimed = match deferred {
             None => claimed,
             Some(mut wait) => loop {
-                tokio::time::sleep(system::config::paced(wait)).await;
+                tokio::time::sleep(system::clock::paced(wait)).await;
                 let now = Instant::now();
                 let claimed = PLANS.claim(Some((&harness, profile.as_deref())), now, false);
                 if !claimed.is_empty() {

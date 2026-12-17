@@ -386,3 +386,15 @@ pub fn prepare_sharing_env(cmd: &mut tokio::process::Command) {
     #[cfg(not(unix))]
     cmd.env_remove("ORX_SSH_CONTROL_DIR");
 }
+
+pub use crate::invocation::{follow_up, no_run_command, orx};
+pub use crate::session::{
+    in_local_session, launching_chat_harness, launching_chat_session, trusted_up_port,
+    CHAT_HARNESS_ENV, CHAT_SESSION_ENV, LOCAL_SESSION_ENV, UP_AUTH_TOKEN_ENV, UP_PORT_ENV,
+    UP_VERSION_ENV,
+};
+pub use crate::ssh_session::{detect_ssh_session, SshSession};
+pub use crate::synced_env::{
+    list_synced_env, remove_synced_env_var, synced_env_var, write_synced_env_var,
+    write_synced_env_vars,
+};

@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use tokio::fs;
 
-use system::config::config_dir;
 use system::error::{anyhow, Result};
+use system::paths::config_dir;
 
 pub fn default_api_url() -> String {
     std::env::var("OPENRESEARCH_API_URL")
@@ -84,7 +84,7 @@ pub async fn require_credentials() -> Result<Credentials> {
         Ok(Some(creds)) => Ok(creds),
         _ => Err(anyhow!(
             "Not logged in. Run `{} login` first.",
-            system::invocation::orx()
+            system::shell_env::orx()
         )),
     }
 }

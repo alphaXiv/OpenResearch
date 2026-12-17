@@ -8,7 +8,7 @@ use crate::targets::{
 };
 use store::Store;
 use system::error::{anyhow, Result};
-use system::session::{
+use system::shell_env::{
     CHAT_HARNESS_ENV, CHAT_SESSION_ENV, LOCAL_SESSION_ENV, UP_AUTH_TOKEN_ENV, UP_PORT_ENV,
     UP_VERSION_ENV,
 };
@@ -37,7 +37,7 @@ pub fn export_to_chat_shell(session_id: &str, vars: &[(&str, &str)]) -> Result<b
 }
 
 pub fn shell_hook_dir(session_id: &str) -> PathBuf {
-    system::data_dir::data_dir()
+    system::paths::data_dir()
         .join("chat-shell")
         .join(safe_session_name(session_id))
 }
@@ -125,7 +125,7 @@ pub fn bash_env_hook(original: Option<String>) -> String {
 
 pub fn child_env_value(key: &str) -> Option<std::ffi::OsString> {
     std::env::var_os(key).or_else(|| {
-        system::synced_env::list_synced_env()
+        system::shell_env::list_synced_env()
             .into_iter()
             .find_map(|(candidate, value)| (candidate == key).then(|| value.into()))
     })
@@ -145,7 +145,7 @@ pub fn set_chat_session_env(
     harness: &str,
     up_port: Option<u16>,
 ) -> system::error::Result<()> {
-    let data_dir = system::data_dir::canonical_data_dir().map_err(|error| {
+    let data_dir = system::paths::canonical_data_dir().map_err(|error| {
         anyhow!("The agent could not be given this dashboard's data directory: {error:#}")
     })?;
     let project_vars = Store::open_read_only(data_dir.clone())
@@ -157,7 +157,7 @@ pub fn set_chat_session_env(
             anyhow!("The agent could not be given this project's variables: {error:#}")
         })?;
     let mut saved_env: std::collections::BTreeMap<String, String> =
-        system::synced_env::list_synced_env().into_iter().collect();
+        system::shell_env::list_synced_env().into_iter().collect();
     for var in project_vars {
         saved_env.insert(var.key, var.value);
     }
@@ -229,7 +229,7 @@ pub fn set_chat_session_env(
     }
     let original_zdotdir = child_env_value("ZDOTDIR")
         .map(PathBuf::from)
-        .or_else(system::config::home_dir);
+        .or_else(system::paths::home_dir);
     let Some(original_zdotdir) = original_zdotdir else {
         return Ok(());
     };

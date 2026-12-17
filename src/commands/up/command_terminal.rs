@@ -49,13 +49,13 @@ pub(super) async fn run_settings_command(
         && agents::acp::executable_path("zcode", agents::managed::product).is_none()
     {
         let mut candidates = Vec::new();
-        if let Some(home) = system::config::home_dir() {
+        if let Some(home) = system::paths::home_dir() {
             candidates.push(home.join("Applications/ZCode.app/Contents/Resources/glm/zcode.cjs"));
         }
         candidates.push(std::path::PathBuf::from(
             "/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs",
         ));
-        if let Some(data) = system::config::data_local_dir() {
+        if let Some(data) = system::paths::data_local_dir() {
             candidates.push(data.join("Programs/ZCode/resources/glm/zcode.cjs"));
         }
         match (
@@ -65,15 +65,13 @@ pub(super) async fn run_settings_command(
             (Some(node), Some(cli)) => {
                 let home = system::shell_env::var("ZCODE_HOME")
                     .or_else(|| {
-                        system::synced_env::synced_env_var("ZCODE_HOME")
+                        system::shell_env::synced_env_var("ZCODE_HOME")
                             .map(std::ffi::OsString::from)
                     })
                     .filter(|home| !home.is_empty())
                     .map(std::path::PathBuf::from)
                     .unwrap_or_else(|| {
-                        system::config::home_dir()
-                            .unwrap_or_default()
-                            .join(".zcode")
+                        system::paths::home_dir().unwrap_or_default().join(".zcode")
                     });
                 env = zcode_provider_env(&cli, &home);
                 env.push(("ZCODE_HOME", home.into_os_string()));

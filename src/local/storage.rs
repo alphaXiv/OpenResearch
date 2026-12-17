@@ -10,12 +10,12 @@ use projects::git;
 pub async fn prepare() -> Result<()> {
     tokio::task::spawn_blocking(|| {
         let source = normalize(&git::cache_root())?;
-        let target = normalize(&system::data_dir::data_dir())?;
+        let target = normalize(&system::paths::data_dir())?;
         if source == target {
             return Ok(());
         }
         let mappings = mappings(&source, &target);
-        let mut lock = system::data_dir::open_lifecycle_lock()?;
+        let mut lock = system::lock::open_lifecycle_lock()?;
         let needed = {
             let _guard = lock.read()?;
             mappings.iter().any(|(from, _)| from.exists())

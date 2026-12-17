@@ -38,10 +38,10 @@ fn detection(launch: &Definition, copies: Copies) -> HarnessInfo {
             "pi-acp" => executable_path("pi", copies).is_some(),
             "zcode-acp-server" => {
                 executable_path("zcode", copies).is_some()
-                    || system::config::home_dir()
+                    || system::paths::home_dir()
                         .is_some_and(|home| home.join("Applications/ZCode.app").is_dir())
                     || std::path::Path::new("/Applications/ZCode.app").is_dir()
-                    || system::config::data_local_dir()
+                    || system::paths::data_local_dir()
                         .is_some_and(|home| home.join("Programs/ZCode/ZCode.exe").is_file())
             }
             _ => false,

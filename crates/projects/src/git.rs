@@ -6,10 +6,10 @@ use std::time::{Duration, Instant};
 #[cfg(unix)]
 use std::os::unix::{ffi::OsStrExt, process::CommandExt};
 
-pub use system::config::cache_root;
 use system::error::{anyhow, Result};
 pub use system::git::{command as git_command, failure_detail, run as git};
 use system::git::{local_head_sha, long_paths, ssh_command as git_ssh_command};
+pub use system::paths::cache_root;
 pub use system::paths::TemporaryDirectory;
 
 pub const GITHUB_REMOTE: &str = "github";
@@ -47,7 +47,7 @@ impl RepositoryState {
 }
 
 pub fn clones_root() -> PathBuf {
-    system::data_dir::data_dir().join("repos")
+    system::paths::data_dir().join("repos")
 }
 
 pub fn clone_path(owner: &str, repo: &str) -> PathBuf {
@@ -55,9 +55,7 @@ pub fn clone_path(owner: &str, repo: &str) -> PathBuf {
 }
 
 pub fn worktrees_root(project_id: &str) -> PathBuf {
-    system::data_dir::data_dir()
-        .join("worktrees")
-        .join(project_id)
+    system::paths::data_dir().join("worktrees").join(project_id)
 }
 
 pub fn session_worktree_path(project_id: &str, session_id: &str) -> PathBuf {
@@ -65,7 +63,7 @@ pub fn session_worktree_path(project_id: &str, session_id: &str) -> PathBuf {
 }
 
 fn legacy_worktrees_root(owner: &str, repo: &str) -> PathBuf {
-    system::data_dir::data_dir()
+    system::paths::data_dir()
         .join("worktrees")
         .join(owner)
         .join(repo)
@@ -402,7 +400,7 @@ fn file_backup(path: &Path) -> Result<FileBackup> {
 }
 
 pub fn atomic_write(path: &Path, contents: &[u8]) -> Result<()> {
-    system::atomic_write_with_mode(path, contents, None)
+    system::paths::atomic_write_with_mode(path, contents, None)
 }
 
 fn restore_file(path: &Path, backup: &FileBackup) -> Result<()> {
@@ -1457,8 +1455,8 @@ pub(crate) const NULL_DEVICE: &str = "NUL";
 pub fn empty_config_file() -> PathBuf {
     static PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     PATH.get_or_init(|| {
-        let path = system::config::config_dir().join("empty.gitconfig");
-        let _ = std::fs::create_dir_all(system::config::config_dir());
+        let path = system::paths::config_dir().join("empty.gitconfig");
+        let _ = std::fs::create_dir_all(system::paths::config_dir());
         let _ = std::fs::OpenOptions::new()
             .write(true)
             .create(true)

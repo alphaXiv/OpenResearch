@@ -974,7 +974,7 @@ pub fn upload_form_html(payload: &Payload) -> Result<String> {
     if payload.total_bytes() > MAX_UPLOAD_BYTES {
         return Err(anyhow!(
             "This paper and its figures are larger than {}, which is more than an Overleaf upload can carry. Link an Overleaf project and push over Git instead.",
-            system::data_dir::human_bytes(MAX_UPLOAD_BYTES)
+            system::output::human_bytes(MAX_UPLOAD_BYTES)
         ));
     }
     let engine = payload

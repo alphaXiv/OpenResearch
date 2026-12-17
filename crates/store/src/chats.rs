@@ -335,7 +335,7 @@ impl Store {
         .collect())
     }
 
-    pub fn lock_native_deletion(&self) -> Result<system::file_lock::FileLock> {
+    pub fn lock_native_deletion(&self) -> Result<system::lock::FileLock> {
         let lock = std::fs::OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -351,7 +351,7 @@ impl Store {
                 "Could not lock native chat deletion; retry when other deletions finish: {error}"
             )
         })?;
-        Ok(system::file_lock::FileLock::new(lock))
+        Ok(system::lock::FileLock::new(lock))
     }
 
     pub fn native_sessions_for_deletion(

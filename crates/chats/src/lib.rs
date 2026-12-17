@@ -3132,7 +3132,7 @@ pub async fn keep_turn_leases(
     data_dir_gate: Arc<tokio::sync::Mutex<()>>,
 ) {
     loop {
-        tokio::time::sleep(system::config::paced(Duration::from_secs(3))).await;
+        tokio::time::sleep(system::clock::paced(Duration::from_secs(3))).await;
         if data_dir_move_in_progress.load(std::sync::atomic::Ordering::SeqCst) {
             continue;
         }

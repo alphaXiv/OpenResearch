@@ -43,7 +43,7 @@ pub struct Connect {
 }
 
 fn path() -> PathBuf {
-    system::data_dir::data_dir().join("local-models.json")
+    system::paths::data_dir().join("local-models.json")
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -78,7 +78,7 @@ pub struct AddProvider {
 }
 
 pub fn providers_path() -> PathBuf {
-    system::config::config_dir().join("opencode-providers.json")
+    system::paths::config_dir().join("opencode-providers.json")
 }
 
 pub fn providers() -> Result<BTreeMap<String, Provider>> {
@@ -307,7 +307,7 @@ fn write_providers(path: &Path, records: &BTreeMap<String, Provider>) -> Result<
         path.parent()
             .ok_or_else(|| anyhow!("Provider settings have no directory"))?,
     )?;
-    system::atomic_write_with_mode(path, &serde_json::to_vec_pretty(records)?, Some(0o600))
+    system::paths::atomic_write_with_mode(path, &serde_json::to_vec_pretty(records)?, Some(0o600))
 }
 
 pub fn read() -> Result<BTreeMap<String, Connection>> {
@@ -377,8 +377,8 @@ pub fn is_loopback_url(value: &str) -> bool {
 }
 
 pub(in crate::opencode) fn save(connections: &BTreeMap<String, Connection>) -> Result<()> {
-    std::fs::create_dir_all(system::data_dir::data_dir())?;
-    system::atomic_write_with_mode(
+    std::fs::create_dir_all(system::paths::data_dir())?;
+    system::paths::atomic_write_with_mode(
         &path(),
         &serde_json::to_vec_pretty(connections)?,
         Some(0o600),

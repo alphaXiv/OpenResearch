@@ -61,9 +61,7 @@ pub fn prepare_codex_one_shot(home: &Path, name: &str) -> Result<PathBuf> {
     if cfg!(windows) {
         return Ok(home.to_path_buf());
     }
-    let root = system::data_dir::data_dir()
-        .join("agents/one-shot")
-        .join(name);
+    let root = system::paths::data_dir().join("agents/one-shot").join(name);
     let sources = ["config.toml", "auth.json"].map(|file| home.join(file));
     prepare_links(&root, home, &sources)?;
     Ok(root)

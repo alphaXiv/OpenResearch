@@ -369,7 +369,7 @@ async fn set_tinker_key(req: SetTinkerKeyReq) -> Answer<TinkerSettings> {
     };
     let masked_key = mask_token(process_key.as_deref().map(str::trim).unwrap_or(&key));
     tokio::task::spawn_blocking(move || {
-        system::synced_env::write_synced_env_var(tinker::API_KEY_ENV, &key)
+        system::shell_env::write_synced_env_var(tinker::API_KEY_ENV, &key)
     })
     .await
     .map_err(|e| anyhow!("env write task failed: {e}"))??;
@@ -440,10 +440,10 @@ async fn configure_hf(
             writes.push((huggingface::NAMESPACE, namespace.as_str()));
         }
         if !writes.is_empty() {
-            system::synced_env::write_synced_env_vars(&writes)?;
+            system::shell_env::write_synced_env_vars(&writes)?;
         }
         if let Some(None) = namespace {
-            system::synced_env::remove_synced_env_var(huggingface::NAMESPACE)?;
+            system::shell_env::remove_synced_env_var(huggingface::NAMESPACE)?;
         }
         Ok(())
     })
@@ -667,12 +667,12 @@ async fn set_vercel(req: SetVercelReq) -> Answer<VercelSettings> {
     };
     let team_id = req.team_id;
     tokio::task::spawn_blocking(move || {
-        system::synced_env::write_synced_env_vars(&[
+        system::shell_env::write_synced_env_vars(&[
             (vercel::TOKEN, &token),
             (vercel::TEAM_ID, &team_id),
             (vercel::PROJECT_ID, &project_id),
         ])?;
-        system::synced_env::remove_synced_env_var(vercel::OIDC_TOKEN)
+        system::shell_env::remove_synced_env_var(vercel::OIDC_TOKEN)
     })
     .await
     .map_err(|e| anyhow!("env write task failed: {e}"))??;
@@ -763,7 +763,7 @@ async fn set_modal_token(req: SetModalTokenReq) -> Answer<SavedModalToken> {
     let masked_id = mask_token(&id);
     let masked_secret = mask_token(&secret);
     tokio::task::spawn_blocking(move || {
-        system::synced_env::write_synced_env_vars(&[
+        system::shell_env::write_synced_env_vars(&[
             ("MODAL_TOKEN_ID", &id),
             ("MODAL_TOKEN_SECRET", &secret),
         ])
@@ -859,14 +859,14 @@ async fn set_k8s_settings(req: SetK8sSettingsReq) -> Answer<K8sSettings> {
 }
 
 pub fn list_ssh_hosts() -> Vec<Value> {
-    let Some(home) = system::config::home_dir() else {
+    let Some(home) = system::paths::home_dir() else {
         return Vec::new();
     };
     ssh_hosts_in(&home)
 }
 
 pub fn list_remote_hosts() -> Vec<Value> {
-    let home = system::config::home_dir().unwrap_or_default();
+    let home = system::paths::home_dir().unwrap_or_default();
     let mut reader = SshHostReader::new(&home);
     reader.read_file(&remote::ssh::hosts::List::Remotes.path());
     let commands: std::collections::HashMap<String, String> =
@@ -1342,7 +1342,7 @@ async fn save_ssh_default(req: SaveSshDefaultReq) -> Answer<OkReply> {
 }
 
 pub fn ssh_config_path() -> Result<std::path::PathBuf> {
-    Ok(system::config::home_dir()
+    Ok(system::paths::home_dir()
         .ok_or_else(|| anyhow!("no home directory"))?
         .join(".ssh")
         .join("config"))
@@ -1447,7 +1447,7 @@ async fn save_ssh_config(req: SaveSshConfigReq) -> Answer<OkReply> {
             ));
         }
 
-        system::atomic_write_with_mode(&path, req.content.as_bytes(), Some(0o600))
+        system::paths::atomic_write_with_mode(&path, req.content.as_bytes(), Some(0o600))
             .map_err(|error| ApiError::from(anyhow!("could not save SSH config: {error}")))?;
         Ok(OK)
     })
@@ -1575,7 +1575,7 @@ pub fn remove_saved_host(list: remote::ssh::hosts::List, host: &str) -> Answer<O
         .chain(list_remote_hosts())
         .any(|entry| entry.get("host").and_then(Value::as_str) == Some(host));
     if !known {
-        if let Err(error) = system::keychain::save(host, &Default::default()) {
+        if let Err(error) = system::secrets::save(host, &Default::default()) {
             eprintln!("orx up: {error:#}");
         }
     }
@@ -2533,7 +2533,7 @@ async fn configure(app: &Arc<dyn App>, backend: String, body: Value) -> Answer<V
             _ => return Err(bad_request(format!("No saved credentials for {backend}."))),
         };
         for key in keys {
-            system::synced_env::remove_synced_env_var(key)?;
+            system::shell_env::remove_synced_env_var(key)?;
         }
         let mut value = show(app, backend)
             .await

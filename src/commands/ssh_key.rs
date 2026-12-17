@@ -10,7 +10,7 @@ const REGISTER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20)
 
 pub(crate) async fn ensure_default_registered(creds: &Credentials) -> Result<bool> {
     tokio::time::timeout(REGISTER_TIMEOUT, async {
-        let ssh_dir = system::config::home_dir()
+        let ssh_dir = system::paths::home_dir()
             .ok_or_else(|| anyhow!("Couldn't locate your home directory."))?
             .join(".ssh");
         let mut builder = std::fs::DirBuilder::new();
@@ -113,7 +113,7 @@ async fn ensure_default_public_key(ssh_dir: &std::path::Path) -> Result<String> 
 
 fn expand(path: &str) -> std::path::PathBuf {
     match path.strip_prefix("~/") {
-        Some(rest) => system::config::home_dir()
+        Some(rest) => system::paths::home_dir()
             .map(|h| h.join(rest))
             .unwrap_or_else(|| path.into()),
         None => path.into(),

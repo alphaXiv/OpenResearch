@@ -27,7 +27,7 @@ pub fn kept_ranges(data_dir: &std::path::Path, run: &str) -> Result<Vec<KeptRang
 pub fn keep_ranges(data_dir: &std::path::Path, run: &str, ranges: Vec<KeptRange>) -> Result<()> {
     let manifest = data_dir.join("run-logs").join(format!("{run}.ranges.json"));
     let old = kept_ranges(data_dir, run)?;
-    system::atomic_write_with_mode(&manifest, &serde_json::to_vec(&ranges)?, Some(0o600))?;
+    system::paths::atomic_write_with_mode(&manifest, &serde_json::to_vec(&ranges)?, Some(0o600))?;
     for range in old {
         if !ranges.iter().any(|kept| kept.file == range.file) {
             std::fs::remove_file(range.file)?;

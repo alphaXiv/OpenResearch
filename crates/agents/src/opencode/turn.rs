@@ -335,7 +335,7 @@ impl Attempt<'_> {
         self.checkpoint.retry = None;
         for read in 0..FINAL_READS {
             if read > 0 {
-                tokio::time::sleep(system::config::paced(Duration::from_millis(100))).await;
+                tokio::time::sleep(system::clock::paced(Duration::from_millis(100))).await;
             }
             let (projection, answered) = self.reconcile(ctx).await?;
             let delivered = self.holds_prompt(&projection)?;

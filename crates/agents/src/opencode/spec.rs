@@ -86,12 +86,12 @@ pub(super) fn config_home() -> PathBuf {
 
 pub fn opencode_db(store: NativeStore) -> PathBuf {
     match store {
-        NativeStore::Isolated => system::data_dir::data_dir().join("agents/opencode/opencode.db"),
+        NativeStore::Isolated => system::paths::data_dir().join("agents/opencode/opencode.db"),
         NativeStore::Legacy => {
             let data = user_env_path("XDG_DATA_HOME")
                 .unwrap_or_else(|| home_dir().join(".local/share"))
                 .join("opencode");
-            system::config::test_contained(
+            system::paths::test_contained(
                 data.join(
                     user_env_path("OPENCODE_DB").unwrap_or_else(|| PathBuf::from("opencode.db")),
                 ),
@@ -105,7 +105,7 @@ pub(super) fn native_skill_root() -> PathBuf {
 }
 
 pub(super) fn opencode_candidates() -> Vec<PathBuf> {
-    let own = system::config::home_dir().map(|home| home.join(".opencode").join("bin"));
+    let own = system::paths::home_dir().map(|home| home.join(".opencode").join("bin"));
     crate::detect::unique(
         system::shell_env::installs("opencode", own)
             .into_iter()
@@ -129,14 +129,14 @@ pub(super) fn find_opencode() -> Result<PathBuf> {
 }
 
 pub(super) fn agent_log_path() -> PathBuf {
-    system::data_dir::data_dir().join("agent-opencode.log")
+    system::paths::data_dir().join("agent-opencode.log")
 }
 
 pub(super) fn opencode_auth_path() -> Option<PathBuf> {
     let base = system::shell_env::var("XDG_DATA_HOME")
         .map(PathBuf::from)
-        .or_else(|| system::config::home_dir().map(|h| h.join(".local").join("share")))?;
-    Some(system::config::test_contained(
+        .or_else(|| system::paths::home_dir().map(|h| h.join(".local").join("share")))?;
+    Some(system::paths::test_contained(
         base.join("opencode").join("auth.json"),
     ))
 }
@@ -149,8 +149,8 @@ pub(super) struct UserConfig {
 
 pub(super) fn user_configs() -> (Vec<UserConfig>, Vec<String>) {
     let stock = crate::kit::xdg_config_home().join("opencode");
-    let custom = system::config::env_path("OPENCODE_CONFIG").map(system::config::test_contained);
-    let dir = system::config::env_path("OPENCODE_CONFIG_DIR").map(system::config::test_contained);
+    let custom = system::paths::env_path("OPENCODE_CONFIG").map(system::paths::test_contained);
+    let dir = system::paths::env_path("OPENCODE_CONFIG_DIR").map(system::paths::test_contained);
     let files = [stock.join("opencode.json"), stock.join("opencode.jsonc")]
         .into_iter()
         .chain(custom)
@@ -271,7 +271,7 @@ pub(super) fn snapshot_config() -> (Value, bool) {
     } else if !connections.is_empty() {
         json!({})
     } else if let Some(custom) = system::shell_env::var("OPENCODE_CONFIG") {
-        let path = system::config::test_contained(PathBuf::from(custom));
+        let path = system::paths::test_contained(PathBuf::from(custom));
         let parsed = std::fs::read_to_string(&path)
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok());
@@ -279,7 +279,7 @@ pub(super) fn snapshot_config() -> (Value, bool) {
         parsed.unwrap_or(Value::Null)
     } else {
         let dir = system::shell_env::var("OPENCODE_CONFIG_DIR")
-            .map(|dir| system::config::test_contained(dir.into()))
+            .map(|dir| system::paths::test_contained(dir.into()))
             .unwrap_or_else(|| crate::kit::xdg_config_home().join("opencode"));
         let json = dir.join("opencode.json");
         let parsed = std::fs::read_to_string(&json)

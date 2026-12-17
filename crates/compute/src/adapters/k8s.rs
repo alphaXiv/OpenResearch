@@ -142,7 +142,7 @@ impl Api for K8sAccount {
         let mut unstartable = state.unstartable;
         if state.stage == "RUNNING" && matches!(run.handle, Handle::Api { .. }) {
             let copy = self.copy(run, &job);
-            match tokio::time::timeout(system::config::paced(COPY_WAIT), copy).await {
+            match tokio::time::timeout(system::clock::paced(COPY_WAIT), copy).await {
                 Err(_) => {
                     return Ok(Observation::Queued {
                         detail: Some("Copying the source".into()),

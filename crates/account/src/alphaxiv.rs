@@ -289,10 +289,10 @@ impl DeviceAuthorization {
         let expired = || {
             anyhow!("The sign-in code expired before it was approved. Try again for a new code.")
         };
-        let deadline = tokio::time::Instant::now() + system::config::paced(self.expires_in);
+        let deadline = tokio::time::Instant::now() + system::clock::paced(self.expires_in);
         let mut interval = self.interval;
         loop {
-            tokio::time::sleep(system::config::paced(interval)).await;
+            tokio::time::sleep(system::clock::paced(interval)).await;
             let grant = [
                 ("grant_type", DEVICE_GRANT),
                 ("device_code", self.device_code.as_str()),
@@ -368,11 +368,11 @@ async fn token_request(api_url: &str, grant: &[(&str, &str)]) -> Result<TokenRes
 }
 
 fn tokens_path() -> PathBuf {
-    system::config::config_dir().join("alphaxiv.json")
+    system::paths::config_dir().join("alphaxiv.json")
 }
 
 fn forwarded_path() -> PathBuf {
-    system::config::config_dir().join("alphaxiv-forwarded.json")
+    system::paths::config_dir().join("alphaxiv-forwarded.json")
 }
 
 pub fn signed_in() -> bool {
@@ -388,9 +388,9 @@ fn load() -> Option<Tokens> {
 }
 
 fn save(tokens: &Tokens) -> Result<()> {
-    std::fs::create_dir_all(system::config::config_dir())?;
+    std::fs::create_dir_all(system::paths::config_dir())?;
     let body = format!("{}\n", serde_json::to_string_pretty(tokens)?);
-    system::atomic_write_with_mode(&tokens_path(), body.as_bytes(), Some(0o600))
+    system::paths::atomic_write_with_mode(&tokens_path(), body.as_bytes(), Some(0o600))
 }
 
 fn remove(path: PathBuf) -> Result<()> {
@@ -402,17 +402,19 @@ fn remove(path: PathBuf) -> Result<()> {
 
 /// Held until dropped, across threads and processes: reusing a rotated refresh
 /// token makes alphaXiv revoke this user's desktop sign-ins everywhere.
-async fn lock() -> Result<system::file_lock::FileLock> {
-    std::fs::create_dir_all(system::config::config_dir())?;
+async fn lock() -> Result<system::lock::FileLock> {
+    std::fs::create_dir_all(system::paths::config_dir())?;
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(system::config::config_dir().join("alphaxiv.lock"))?;
-    Ok(tokio::task::spawn_blocking(move || {
-        file.lock().map(|()| system::file_lock::FileLock::new(file))
-    })
-    .await??)
+        .open(system::paths::config_dir().join("alphaxiv.lock"))?;
+    Ok(
+        tokio::task::spawn_blocking(move || {
+            file.lock().map(|()| system::lock::FileLock::new(file))
+        })
+        .await??,
+    )
 }
 
 pub async fn store(
@@ -482,8 +484,8 @@ pub fn keep_forwarded(body: &[u8]) -> Result<()> {
         ))
         .into());
     }
-    std::fs::create_dir_all(system::config::config_dir())?;
-    system::atomic_write_with_mode(&forwarded_path(), body, Some(0o600))
+    std::fs::create_dir_all(system::paths::config_dir())?;
+    system::paths::atomic_write_with_mode(&forwarded_path(), body, Some(0o600))
 }
 
 pub fn forget_forwarded() -> Result<()> {
@@ -491,7 +493,7 @@ pub fn forget_forwarded() -> Result<()> {
 }
 
 pub async fn forwardable() -> Result<Option<Access>> {
-    let min_life_ms = system::config::paced(FORWARDED_MIN_LIFE).as_millis() as i64;
+    let min_life_ms = system::clock::paced(FORWARDED_MIN_LIFE).as_millis() as i64;
     match fresh_tokens(None, min_life_ms).await {
         Ok(tokens) => Ok(Some(tokens.into())),
         Err(error) if error.is::<NotConnected>() => Ok(None),

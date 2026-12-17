@@ -54,7 +54,7 @@ impl Rental {
                 if let Err(error) = rental.operation("heartbeat").await {
                     eprintln!("rental heartbeat unavailable: {error}");
                 }
-                tokio::time::sleep(system::config::paced(HEARTBEAT)).await;
+                tokio::time::sleep(system::clock::paced(HEARTBEAT)).await;
             }
         }))
     }

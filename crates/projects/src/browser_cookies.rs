@@ -42,7 +42,7 @@ mod imp {
     }
 
     fn home() -> PathBuf {
-        system::config::home_dir().unwrap_or_default()
+        system::paths::home_dir().unwrap_or_default()
     }
 
     fn unix_now() -> i64 {

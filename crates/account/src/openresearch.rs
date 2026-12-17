@@ -476,7 +476,7 @@ async fn shared_projects_request(
 }
 
 fn transfer_stall() -> std::time::Duration {
-    system::config::paced(std::time::Duration::from_secs(60))
+    system::clock::paced(std::time::Duration::from_secs(60))
 }
 
 pub trait PublishedSummary: Sync {
@@ -576,7 +576,7 @@ pub async fn download_public_project(
         if received > MAX_PUBLISHED_PROJECT_BYTES {
             return Err(anyhow!(
                 "The project file is larger than {}.",
-                system::data_dir::human_bytes(MAX_PUBLISHED_PROJECT_BYTES)
+                system::output::human_bytes(MAX_PUBLISHED_PROJECT_BYTES)
             ));
         }
         file.write_all(&chunk).await?;
@@ -708,14 +708,14 @@ impl<'a> OpenResearch<'a> {
 
         let digest_path = file.to_path_buf();
         let (sha256, byte_size) =
-            tokio::task::spawn_blocking(move || system::digest_file(&digest_path))
+            tokio::task::spawn_blocking(move || system::paths::digest_file(&digest_path))
                 .await
                 .map_err(|error| anyhow!("hashing the project failed: {error}"))??;
         if byte_size > MAX_PUBLISHED_PROJECT_BYTES {
             return Err(anyhow!(
             "This project is {} as a .orx file; published projects can be at most {}. Leave out logs or artifacts and try again.",
-            system::data_dir::human_bytes(byte_size),
-            system::data_dir::human_bytes(MAX_PUBLISHED_PROJECT_BYTES)
+            system::output::human_bytes(byte_size),
+            system::output::human_bytes(MAX_PUBLISHED_PROJECT_BYTES)
         ));
         }
         let stall = transfer_stall();

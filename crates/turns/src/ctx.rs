@@ -364,7 +364,7 @@ impl TurnCtx {
                 );
             }
             self.retry_delivery_at =
-                Some(Instant::now() + system::config::paced(Duration::from_secs(1)));
+                Some(Instant::now() + system::clock::paced(Duration::from_secs(1)));
             return Ok(());
         }
         saved
@@ -407,7 +407,7 @@ impl TurnCtx {
             return None;
         }
         self.orx_retry_count = retry_number;
-        Some((retry_number, system::config::paced(delay)))
+        Some((retry_number, system::clock::paced(delay)))
     }
 
     pub fn orx_retry_remaining(&self) -> Option<Duration> {

@@ -25,7 +25,7 @@ pub struct LatexTemplate {
 }
 
 fn root() -> PathBuf {
-    let root = system::data_dir::data_dir().join("latex-templates");
+    let root = system::paths::data_dir().join("latex-templates");
     migrate_project_scoped(&root);
     root
 }

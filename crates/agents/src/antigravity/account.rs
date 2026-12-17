@@ -125,7 +125,7 @@ pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<H
                     info.authenticated = true;
                     info.auth_state = HarnessAuthState::Ready;
                     info.auth_method = Some("oauth");
-                    info.configured_model = system::config::home_dir()
+                    info.configured_model = system::paths::home_dir()
                         .and_then(|home| {
                             crate::detect::read_json(
                                 home.join(".gemini/antigravity-cli/settings.json"),

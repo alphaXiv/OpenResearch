@@ -108,7 +108,7 @@ const SWARM_SCHEMA_SQL: &str = "
 ";
 
 fn expired_before(ttl: std::time::Duration) -> i64 {
-    now_ms() - system::config::paced(ttl).as_millis() as i64
+    now_ms() - system::clock::paced(ttl).as_millis() as i64
 }
 
 fn migrate_chat_spawns(tx: &rusqlite::Transaction<'_>) -> Result<()> {
