@@ -1,8 +1,9 @@
-use crate::client::{
+use crate::{InstanceCommand, InstanceCreateArgs, InstanceDeleteArgs, InstanceListArgs};
+use account::credentials::require_credentials;
+use account::openresearch::{
     create_sandbox, delete_sandbox, list_sandboxes, CreateSandboxBody, SandboxTarget,
 };
-use crate::error::{anyhow, require_credentials, Result};
-use crate::{InstanceCommand, InstanceCreateArgs, InstanceDeleteArgs, InstanceListArgs};
+use system::error::{anyhow, Result};
 
 pub async fn run(args: crate::InstanceArgs) -> Result<()> {
     let creds = require_credentials().await;
@@ -13,7 +14,7 @@ pub async fn run(args: crate::InstanceArgs) -> Result<()> {
     }
 }
 
-async fn list(creds: &crate::config::Credentials, args: InstanceListArgs) -> Result<()> {
+async fn list(creds: &account::credentials::Credentials, args: InstanceListArgs) -> Result<()> {
     let sandboxes = list_sandboxes(creds, &args.org_id).await?.sandboxes;
     if sandboxes.is_empty() {
         println!("No instances in org {}.", args.org_id);
@@ -38,7 +39,7 @@ async fn list(creds: &crate::config::Credentials, args: InstanceListArgs) -> Res
     Ok(())
 }
 
-async fn delete(creds: &crate::config::Credentials, args: InstanceDeleteArgs) -> Result<()> {
+async fn delete(creds: &account::credentials::Credentials, args: InstanceDeleteArgs) -> Result<()> {
     delete_sandbox(creds, &args.sandbox_id).await?;
     println!(
         "\u{2713} Termination requested for instance {}.",
@@ -47,7 +48,7 @@ async fn delete(creds: &crate::config::Credentials, args: InstanceDeleteArgs) ->
     Ok(())
 }
 
-async fn create(creds: &crate::config::Credentials, args: InstanceCreateArgs) -> Result<()> {
+async fn create(creds: &account::credentials::Credentials, args: InstanceCreateArgs) -> Result<()> {
     let target = if let Some(gpu) = &args.gpu {
         SandboxTarget::New {
             gpu: gpu.to_ascii_uppercase(),

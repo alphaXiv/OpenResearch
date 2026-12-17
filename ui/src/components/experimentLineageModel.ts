@@ -1,9 +1,9 @@
 import {
   backendDetail,
   backendKind,
-  type Experiment,
   type Run,
 } from "../api";
+import type { LocalExperiment } from "../api.gen";
 import { runActive, runDisplay } from "../runDisplay";
 import { ltr } from "../i18n";
 import { m } from "../paraglide/messages.js";
@@ -12,7 +12,7 @@ export type HistoryStatus = "done" | "failed" | "cancelled" | "lost" | "running"
 
 export interface HistoryNode {
   id: string;
-  experiment: Experiment;
+  experiment: LocalExperiment;
   parent: HistoryNode | null;
   missingParentId: string | null;
   children: HistoryNode[];
@@ -50,7 +50,7 @@ export function historyStatus(run: Run): HistoryStatus {
 
 const CODE_PREFIX = /^([A-Z][0-9]{0,2}[a-z]?)(?:\s*[:–—-]\s*|\s+)(?=\S)/;
 
-export function splitExperimentTitle(experiment: Experiment): {
+export function splitExperimentTitle(experiment: LocalExperiment): {
   code: string | null;
   label: string;
 } {
@@ -69,7 +69,7 @@ export function byCreated(a: HistoryNode, b: HistoryNode): number {
   return a.createdAt - b.createdAt || a.id.localeCompare(b.id);
 }
 
-export function buildHistoryNodes(experiments: Experiment[], runs: Run[]): HistoryNode[] {
+export function buildHistoryNodes(experiments: LocalExperiment[], runs: Run[]): HistoryNode[] {
   const runsByExperiment = new Map<string, Run[]>();
   for (const run of runs) {
     const grouped = runsByExperiment.get(run.experimentId);

@@ -77,7 +77,7 @@ export function TabStrip({ activeKey, children }: { activeKey: string; children:
 
   return (
     <div
-      className="relative z-1 flex-1 min-w-0"
+      className="relative z-1 min-w-0"
       onKeyDown={navigateKeyboardRow}
       onPointerEnter={() => {
         hovered.current = true;

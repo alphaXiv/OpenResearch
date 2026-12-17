@@ -34,7 +34,7 @@ export function AcpHarnessDialog({ definition, customOnly = false, cancel, confi
   const presets = useQuery({ queryKey: workspaceKey("getAcpPresets"), queryFn: listAcpPresets, enabled: !customOnly });
   const [preset, setPreset] = useState<string | null>(definition || customOnly ? "custom" : null);
   const [name, setName] = useState(definition?.name ?? "");
-  const [command, setCommand] = useState(definition ? formatAcpCommand(definition.executable, definition.arguments) : "");
+  const [command, setCommand] = useState(definition ? formatAcpCommand(definition.executable, definition.arguments ?? []) : "");
   const [commandTouched, setCommandTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [connected, setConnected] = useState<string | null>(null);
@@ -48,7 +48,7 @@ export function AcpHarnessDialog({ definition, customOnly = false, cancel, confi
     if (id !== "custom" && !selected) return;
     setPreset(id);
     setName(selected?.name ?? "");
-    setCommand(selected ? formatAcpCommand(selected.executable, selected.arguments) : "");
+    setCommand(selected ? formatAcpCommand(selected.executable, selected.arguments ?? []) : "");
     setCommandTouched(false);
     setConnected(null);
     setError(null);
@@ -70,7 +70,7 @@ export function AcpHarnessDialog({ definition, customOnly = false, cancel, confi
           const result = await testAcpHarness(launch);
           const selected = presets.data?.find((option) => option.id === preset);
           if (!selected) return;
-          const unchanged = selected.name === launch.name && selected.executable === launch.executable && selected.arguments.length === launch.arguments.length && selected.arguments.every((argument, index) => argument === launch.arguments[index]);
+          const unchanged = selected.name === launch.name && selected.executable === launch.executable && (selected.arguments ?? []).length === launch.arguments.length && (selected.arguments ?? []).every((argument, index) => argument === launch.arguments[index]);
           onSaved(unchanged ? result.harnessId ?? selected.id : (await mutSaveAcpHarness.runAsHeadlessPromise(workspace, launch, undefined, {})).id);
         } else {
           onSaved((await mutSaveAcpHarness.runAsHeadlessPromise(workspace, launch, definition?.id, {})).id);

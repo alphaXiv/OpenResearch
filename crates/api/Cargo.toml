@@ -1,0 +1,20 @@
+[package]
+name = "api"
+version.workspace = true
+edition = "2021"
+publish = false
+
+[package.metadata.dist]
+dist = false
+
+[lints]
+workspace = true
+
+[dependencies]
+axum.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+store = { path = "../store" }
+system = { path = "../system" }
+tokio.workspace = true

@@ -1,0 +1,101 @@
+name: Setup Node and pnpm
+description: Install pinned Node.js, pnpm, and package dependencies using a repo-scoped sticky disk
+inputs:
+  dirs:
+    description: Space-separated package directories to install with pnpm
+    required: false
+    default: ''
+  commit:
+    description: Sticky disk commit mode
+    required: false
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Mount Node cache
+      uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
+      with:
+        key: ${{ github.repository }}-node-v1-${{ runner.os }}-${{ runner.arch }}
+        path: /mnt/orx-node-cache
+        commit: ${{ inputs.commit }}
+
+    - name: Use pinned Node.js and pnpm
+      shell: bash
+      env:
+        NODE_VERSION: '22.24.0'
+        PNPM_VERSION: '12.16.1'
+        CACHE_PATH: /mnt/orx-node-cache
+        INSTALL_DIRS: ${{ inputs.dirs }}
+      run: |
+        set -euo pipefail
+
+        if [ ! -w "$CACHE_PATH" ]; then
+          sudo chown -R "$USER" "$CACHE_PATH"
+        fi
+
+        case "$(uname -m)" in
+          x86_64)
+            arch="x64"
+            node_sha="d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2"
+            pnpm_sha="565ff81174a14f6f7bd5d84c1b17e51031a80230d370a1fe24be5d16bd02a825"
+            ;;
+          aarch64|arm64)
+            arch="arm64"
+            node_sha="2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152"
+            pnpm_sha="f5847699e5d528f8f8e9bcfb385e58cb9fba7482af1b1aa7b70737be42277f81"
+            ;;
+          *) echo "::error::Unsupported architecture: $(uname -m)"; exit 1 ;;
+        esac
+
+        node_dir="$CACHE_PATH/node/$NODE_VERSION/linux-$arch"
+        if [ ! -x "$node_dir/bin/node" ] || [ "$("$node_dir/bin/node" --version 2>/dev/null || true)" != "v$NODE_VERSION" ]; then
+          tmp_dir="$(mktemp -d)"
+          archive="node-v${NODE_VERSION}-linux-${arch}.tar.xz"
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --tlsv1.2 --proto '=https' \
+            --output "$tmp_dir/$archive" \
+            "https://nodejs.org/dist/v$NODE_VERSION/$archive"
+          echo "${node_sha}  $tmp_dir/$archive" | sha256sum -c -
+          rm -rf "$node_dir"
+          mkdir -p "$node_dir"
+          tar -xJf "$tmp_dir/$archive" --strip-components=1 -C "$node_dir"
+          rm -rf "$tmp_dir"
+        fi
+
+        package_manager="$("$node_dir/bin/node" -p "require('./ui/package.json').packageManager")"
+        if [ "$package_manager" != "pnpm@$PNPM_VERSION" ]; then
+          echo "::error::ui/package.json pins $package_manager but .github/actions/setup-node pins pnpm@$PNPM_VERSION; update PNPM_VERSION and checksums"
+          exit 1
+        fi
+
+        pnpm_dir="$CACHE_PATH/pnpm/$PNPM_VERSION/linux-$arch"
+        if [ ! -x "$pnpm_dir/pnpm" ] || [ "$("$pnpm_dir/pnpm" --version 2>/dev/null || true)" != "$PNPM_VERSION" ]; then
+          tmp_dir="$(mktemp -d)"
+          archive="pnpm-linux-${arch}.tar.gz"
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors --tlsv1.2 --proto '=https' \
+            --output "$tmp_dir/$archive" \
+            "https://github.com/pnpm/pnpm/releases/download/v${PNPM_VERSION}/${archive}"
+          echo "${pnpm_sha}  $tmp_dir/$archive" | sha256sum -c -
+          rm -rf "$pnpm_dir"
+          mkdir -p "$pnpm_dir"
+          tar -xzf "$tmp_dir/$archive" -C "$pnpm_dir"
+          chmod +x "$pnpm_dir/pnpm"
+          rm -rf "$tmp_dir"
+        fi
+
+        mkdir -p /mnt/orx-node-cache/bin
+        ln -sf "$node_dir/bin/node" /mnt/orx-node-cache/bin/node
+        ln -sf "$node_dir/bin/npm" /mnt/orx-node-cache/bin/npm
+        ln -sf "$node_dir/bin/npx" /mnt/orx-node-cache/bin/npx
+        ln -sf "$pnpm_dir/pnpm" /mnt/orx-node-cache/bin/pnpm
+        echo '/mnt/orx-node-cache/bin' >> "$GITHUB_PATH"
+        export PATH="/mnt/orx-node-cache/bin:$PATH"
+
+        store_dir="$CACHE_PATH/pnpm-store"
+        mkdir -p "$store_dir"
+        read -ra install_dirs <<< "$INSTALL_DIRS"
+        for dir in "${install_dirs[@]}"; do
+          if ! pnpm --dir "$dir" install --frozen-lockfile --prefer-offline --store-dir "$store_dir"; then
+            rm -rf "$dir/node_modules"
+            pnpm --dir "$dir" install --frozen-lockfile --prefer-offline --store-dir "$store_dir"
+          fi
+        done

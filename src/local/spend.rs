@@ -1,22 +1,42 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
-use std::time::Duration;
 
-use crate::error::Result;
-use crate::jobs::modal;
-use crate::local::usage::{AgentSpend, BackendSpend, ChatCompute, PlanUsage, UsageReport};
-use crate::store::{BilledRun, Cost, Store};
+use serde::Serialize;
 
-pub(crate) const BILLED: [&str; 3] = ["openresearch_job", "hf_job", "modal_job"];
+use agents::usage::PlanUsage;
+use runs::spend::{compute_days, BackendSpend, ChatCompute, UNPRICED_CURRENCY};
+use store::Store;
+use system::error::Result;
 
-pub(crate) const LIST_PRICED: [&str; 2] = ["hf_job", "modal_job"];
+#[derive(Debug, Clone, Default, Serialize, PartialEq, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageReport {
+    #[schemars(schema_with = "system::schema::nullable::<Vec<PlanUsage>>")]
+    pub plans: Option<Vec<PlanUsage>>,
+    pub days: Vec<String>,
+    pub agents: Vec<AgentSpend>,
+    pub compute: Vec<BackendSpend>,
+    pub limits: Vec<store::UsageLimit>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat: Option<ChatSpend>,
+}
 
-const HOUR: i64 = 3_600_000;
-const BILL_SETTLE: i64 = HOUR;
-const REPORT_SPAN: i64 = 7 * 24 * HOUR;
-const BILL_WINDOW: i64 = REPORT_SPAN - 24 * HOUR;
+#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentSpend {
+    #[schemars(with = "system::settings::HarnessId")]
+    pub harness: String,
+    pub currency: String,
+    pub day_micros: Vec<u64>,
+    pub unpriced: u32,
+}
 
-const UNPRICED_CURRENCY: &str = "USD";
+#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatSpend {
+    pub agent: Vec<store::Cost>,
+    #[schemars(schema_with = "system::schema::nullable::<ChatCompute>")]
+    pub compute: Option<ChatCompute>,
+}
 
 pub fn seven_days(store: &Store, now: i64, plans: Option<&[PlanUsage]>) -> Result<UsageReport> {
     let mut days = Vec::new();
@@ -73,50 +93,7 @@ pub fn seven_days(store: &Store, now: i64, plans: Option<&[PlanUsage]>) -> Resul
         .collect();
     agents.sort_by_key(|agent| std::cmp::Reverse(agent.day_micros.iter().sum::<u64>()));
 
-    let mut backends: BTreeMap<(String, String), [u64; 7]> = BTreeMap::new();
-    let mut unpriced: BTreeMap<String, u32> = BTreeMap::new();
-    for run in store.billed_runs(&BILLED, from, None)? {
-        let running = running_time(&run, now);
-        let Some((start, end)) = running.or(run.ended_at.map(|end| (end, end))) else {
-            continue;
-        };
-        if start >= to || end <= from {
-            continue;
-        }
-        let (currency, micros) = match (&run.billed, running, &run.quote) {
-            (Some(billed), ..) => (billed.currency.clone(), billed.micros),
-            (None, Some(_), Some(quote)) => (quote.currency.clone(), cost(quote, end - start)),
-            _ => {
-                *unpriced.entry(run.backend).or_default() += 1;
-                continue;
-            }
-        };
-        let row = backends.entry((run.backend, currency)).or_default();
-        for (day, spent) in row.iter_mut().enumerate() {
-            *spent += share(micros, (start, end), (midnights[day], midnights[day + 1]));
-        }
-    }
-    let mut compute: Vec<BackendSpend> = backends
-        .into_iter()
-        .map(|((backend, currency), micros)| BackendSpend {
-            backend,
-            currency,
-            day_micros: micros.to_vec(),
-            unpriced: 0,
-        })
-        .collect();
-    for (backend, count) in unpriced {
-        match compute.iter_mut().find(|row| row.backend == backend) {
-            Some(row) => row.unpriced = count,
-            None => compute.push(BackendSpend {
-                backend,
-                currency: UNPRICED_CURRENCY.into(),
-                day_micros: vec![0; 7],
-                unpriced: count,
-            }),
-        }
-    }
-    compute.sort_by_key(|row| std::cmp::Reverse(row.day_micros.iter().sum::<u64>()));
+    let compute = compute_days(store, now, &midnights)?;
 
     Ok(UsageReport {
         days,
@@ -124,116 +101,4 @@ pub fn seven_days(store: &Store, now: i64, plans: Option<&[PlanUsage]>) -> Resul
         compute,
         ..Default::default()
     })
-}
-
-pub fn chat_compute(store: &Store, chat_id: &str, now: i64) -> Result<Option<ChatCompute>> {
-    let runs = store.billed_runs(&BILLED, i64::MIN, Some(chat_id))?;
-    if runs.is_empty() {
-        return Ok(None);
-    }
-    let mut spent: BTreeMap<String, u64> = BTreeMap::new();
-    let mut unpriced = 0;
-    for run in &runs {
-        match run_cost(run, now) {
-            Some(Cost { currency, micros }) => *spent.entry(currency).or_default() += micros,
-            None if run.finished || run.started_at.is_some() => unpriced += 1,
-            None => {}
-        }
-    }
-    let largest = spent.into_iter().max_by_key(|(_, micros)| *micros);
-    Ok(Some(ChatCompute {
-        runs: runs.len() as u32,
-        cost_micros: largest.as_ref().map_or(0, |(_, micros)| *micros),
-        currency: largest.map_or_else(|| UNPRICED_CURRENCY.into(), |(currency, _)| currency),
-        running: runs.iter().any(|run| !run.finished),
-        unpriced,
-    }))
-}
-
-pub(crate) fn compute_cost_usd(store: &Store, chat_id: &str, since: i64, now: i64) -> Result<u64> {
-    Ok(store
-        .billed_runs(&BILLED, since, Some(chat_id))?
-        .iter()
-        .filter(|run| run.created_at >= since)
-        .filter_map(|run| run_cost(run, now))
-        .filter(|cost| cost.currency == "USD")
-        .map(|cost| cost.micros)
-        .sum())
-}
-
-fn run_cost(run: &BilledRun, now: i64) -> Option<Cost> {
-    match (&run.billed, running_time(run, now), &run.quote) {
-        (Some(billed), ..) => Some(Cost {
-            currency: billed.currency.clone(),
-            micros: billed.micros,
-        }),
-        (None, Some((start, end)), Some(quote)) => Some(Cost {
-            currency: quote.currency.clone(),
-            micros: cost(quote, end - start),
-        }),
-        _ => None,
-    }
-}
-
-fn running_time(run: &BilledRun, now: i64) -> Option<(i64, i64)> {
-    let start = run.started_at?;
-    let end = if run.finished { run.ended_at? } else { now };
-    Some((start, end.max(start)))
-}
-
-fn share(micros: u64, (start, end): (i64, i64), (from, to): (i64, i64)) -> u64 {
-    if start == end {
-        return if (from..to).contains(&start) {
-            micros
-        } else {
-            0
-        };
-    }
-    let overlap = (end.min(to) - start.max(from)).max(0) as u128;
-    let span = (end - start) as u128;
-    ((u128::from(micros) * overlap + span / 2) / span) as u64
-}
-
-pub(crate) async fn read_modal_bills(data_dir: &Path, now: i64) -> Result<()> {
-    let settled = (now - BILL_SETTLE).div_euclid(HOUR) * HOUR;
-    let runs: Vec<_> = Store::open_at(data_dir.to_path_buf())?
-        .unbilled_runs("modal_job", now - BILL_WINDOW)?
-        .into_iter()
-        .filter(|run| run.ended_at < settled && run.app == Some(modal::run_app(&run.id)))
-        .collect();
-    let Some(since) = runs.iter().map(|run| run.created_at).min() else {
-        return Ok(());
-    };
-    let billed = modal::billed_by_app(since.max(now - REPORT_SPAN + HOUR)).await?;
-    let store = Store::open_at(data_dir.to_path_buf())?;
-    for run in runs {
-        let Some(&micros) = run.app.and_then(|app| billed.get(&app)) else {
-            continue;
-        };
-        let cost = Cost {
-            micros,
-            currency: "USD".into(),
-        };
-        store.record_run_bill(&run.id, &cost)?;
-    }
-    Ok(())
-}
-
-pub(crate) async fn keep_modal_bills(data_dir: std::path::PathBuf) {
-    loop {
-        let wait = match read_modal_bills(&data_dir, crate::store::now_ms()).await {
-            Ok(()) => Duration::from_secs(15 * 60),
-            Err(error) => {
-                eprintln!("orx up: could not read what Modal billed: {error:#}");
-                Duration::from_secs(6 * 60 * 60)
-            }
-        };
-        tokio::time::sleep(crate::config::paced(wait)).await;
-    }
-}
-
-pub(crate) fn cost(quote: &crate::store::Quote, millis: i64) -> u64 {
-    let micros = u128::from(quote.amount_micros) * millis.max(0) as u128;
-    let per = u128::from(quote.per.millis());
-    ((micros + per / 2) / per) as u64
 }

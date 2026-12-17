@@ -119,7 +119,8 @@ test('an authored media gallery follows workspace images on the run page and in 
     expect(await readFile(output, 'utf8')).toContain('samples/Frame 4.png, samples/Frame 3.png, samples/Frame 2.png')
   }
 
-  await page.getByRole('button', { name: 'Experiments', exact: true }).click()
+  await page.getByRole('button', { name: 'New tab' }).click()
+  await page.getByRole('menuitem', { name: 'Experiments' }).click()
   const experiments = page.getByRole('list', { name: 'Experiments' })
   await experiments.getByRole('button', { name: 'Simulation', exact: true }).click()
   const latest = page.locator('section', { has: page.getByRole('heading', { name: 'Latest run', exact: true }) })

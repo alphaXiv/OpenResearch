@@ -1,12 +1,14 @@
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-use axum::Json;
+use axum::http::Method;
+use schemars::JsonSchema;
 use serde::Serialize;
 
-use super::{blocking_api, ApiResult};
-use crate::error::Result;
-use crate::store::now_ms;
+use super::command::{Command, Cx};
+use super::{blocking_api, ApiError};
+use system::error::Result;
+use system::now_ms;
 
 const CACHE_TTL: Duration = Duration::from_secs(2);
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -15,7 +17,7 @@ const TOP_PROCESSES: usize = 12;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 type CoreTicks = Vec<(u64, u64)>;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ProcessSample {
     pub pid: u32,
@@ -24,7 +26,7 @@ pub(super) struct ProcessSample {
     pub mem_bytes: u64,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SystemMetrics {
     pub cpu_percent: f64,
@@ -62,25 +64,38 @@ fn cache() -> &'static Mutex<Option<(Instant, SystemMetrics)>> {
     CACHE.get_or_init(|| Mutex::new(None))
 }
 
-pub(super) async fn get_system_metrics() -> ApiResult {
-    blocking_api(|| {
-        let now = Instant::now();
-        {
-            let guard = cache().lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some((at, metrics)) = guard.as_ref() {
-                if now.duration_since(*at) < CACHE_TTL {
-                    return Ok(Json(serde_json::json!(metrics)));
+pub(super) struct GetSystemMetrics;
+
+impl Command for GetSystemMetrics {
+    const NAME: &'static str = "system.metrics";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/system/metrics";
+    type Path = ();
+    type Input = ();
+    type Output = SystemMetrics;
+    type Error = ApiError;
+    type Cx = super::command::Cx;
+
+    async fn handle(_: Cx, (): (), (): ()) -> std::result::Result<SystemMetrics, ApiError> {
+        blocking_api(|| {
+            let now = Instant::now();
+            {
+                let guard = cache().lock().unwrap_or_else(PoisonError::into_inner);
+                if let Some((at, metrics)) = guard.as_ref() {
+                    if now.duration_since(*at) < CACHE_TTL {
+                        return Ok(metrics.clone());
+                    }
                 }
             }
-        }
-        let metrics = sample_system_metrics()?;
-        {
-            let mut guard = cache().lock().unwrap_or_else(PoisonError::into_inner);
-            *guard = Some((Instant::now(), metrics.clone()));
-        }
-        Ok(Json(serde_json::json!(metrics)))
-    })
-    .await
+            let metrics = sample_system_metrics()?;
+            {
+                let mut guard = cache().lock().unwrap_or_else(PoisonError::into_inner);
+                *guard = Some((Instant::now(), metrics.clone()));
+            }
+            Ok(metrics)
+        })
+        .await
+    }
 }
 
 pub(super) fn sample_system_metrics() -> Result<SystemMetrics> {
@@ -437,7 +452,7 @@ fn sample_macos() -> Result<SystemMetrics> {
 
     let (cpu_cores, mem_total_bytes, cpu_brand) = STATIC_HW
         .get_or_init(|| {
-            let cores = crate::process::command("sysctl")
+            let cores = system::process::command("sysctl")
                 .args(["-n", "hw.ncpu"])
                 .output()
                 .ok()
@@ -449,14 +464,14 @@ fn sample_macos() -> Result<SystemMetrics> {
                         .map(std::num::NonZero::get)
                         .unwrap_or(1)
                 });
-            let total = crate::process::command("sysctl")
+            let total = system::process::command("sysctl")
                 .args(["-n", "hw.memsize"])
                 .output()
                 .ok()
                 .and_then(|o| String::from_utf8(o.stdout).ok())
                 .and_then(|s| s.trim().parse::<u64>().ok())
                 .unwrap_or(0);
-            let brand = crate::process::command("sysctl")
+            let brand = system::process::command("sysctl")
                 .args(["-n", "machdep.cpu.brand_string"])
                 .output()
                 .ok()
@@ -495,14 +510,14 @@ fn sample_macos() -> Result<SystemMetrics> {
         pcts
     });
 
-    let load_avg = crate::process::command("sysctl")
+    let load_avg = system::process::command("sysctl")
         .args(["-n", "vm.loadavg"])
         .output()
         .ok()
         .and_then(|o| String::from_utf8(o.stdout).ok())
         .and_then(|s| parse_loadavg(&s));
 
-    let vm = crate::process::command("vm_stat")
+    let vm = system::process::command("vm_stat")
         .output()
         .ok()
         .and_then(|o| String::from_utf8(o.stdout).ok())
@@ -512,7 +527,7 @@ fn sample_macos() -> Result<SystemMetrics> {
     let mem_available_bytes = vm.map(|v| v.available_bytes);
     let mem_cached_bytes = vm.map(|v| v.cached_bytes);
 
-    let swap = crate::process::command("sysctl")
+    let swap = system::process::command("sysctl")
         .args(["-n", "vm.swapusage"])
         .output()
         .ok()
@@ -523,7 +538,7 @@ fn sample_macos() -> Result<SystemMetrics> {
         None => (None, None),
     };
 
-    let disk = crate::process::command("df")
+    let disk = system::process::command("df")
         .args(["-k", "/"])
         .output()
         .ok()
@@ -534,7 +549,7 @@ fn sample_macos() -> Result<SystemMetrics> {
         None => (None, None),
     };
 
-    let (disk_read_bytes_per_sec, disk_write_bytes_per_sec) = crate::process::command("ioreg")
+    let (disk_read_bytes_per_sec, disk_write_bytes_per_sec) = system::process::command("ioreg")
         .args(["-rc", "IOBlockStorageDriver", "-k", "Statistics"])
         .output()
         .ok()
@@ -561,7 +576,7 @@ fn sample_macos() -> Result<SystemMetrics> {
         })
         .unwrap_or((None, None));
 
-    let (total_cpu_sum, processes) = crate::process::command("ps")
+    let (total_cpu_sum, processes) = system::process::command("ps")
         .args(["-axo", "pid=,pcpu=,rss=,comm="])
         .output()
         .ok()
@@ -732,7 +747,7 @@ fn sample_linux() -> Result<SystemMetrics> {
         (nums.len() == 3).then(|| [nums[0], nums[1], nums[2]])
     });
 
-    let disk = crate::process::command("df")
+    let disk = system::process::command("df")
         .args(["-k", "/"])
         .output()
         .ok()
@@ -743,7 +758,7 @@ fn sample_linux() -> Result<SystemMetrics> {
         None => (None, None),
     };
 
-    let (total_cpu_sum, processes) = crate::process::command("ps")
+    let (total_cpu_sum, processes) = system::process::command("ps")
         .args(["-eo", "pid=,pcpu=,rss=,comm="])
         .output()
         .ok()

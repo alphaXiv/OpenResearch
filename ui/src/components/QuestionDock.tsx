@@ -1,6 +1,7 @@
 import { Check } from "lucide-react";
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import type { ChatPart, PromptAnswer } from "../api";
+import type { ChatPart } from "../api";
+import type { RespondReq } from "../api.gen";
 import { m } from "../paraglide/messages.js";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { ResizeHandle } from "./ResizeHandle";
@@ -16,7 +17,7 @@ const ADVANCE_DELAY_MS = 200;
 
 const MIN_HEIGHT = 48;
 
-export function useQuestions(scope: string | null, pending: ChatPart[], respond: (answer: PromptAnswer) => Promise<boolean>) {
+export function useQuestions(scope: string | null, pending: ChatPart[], respond: (answer: RespondReq) => Promise<boolean>) {
   const [answers, setAnswers] = useState<Record<string, Answer>>({});
   const [currentId, setCurrentId] = useState<string | null>(null);
   const [delivered, setDelivered] = useState<ReadonlySet<string>>(new Set());

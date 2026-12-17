@@ -26,8 +26,9 @@ use std::time::Duration;
 use semver::Version;
 use sha2::{Digest, Sha256};
 
-use super::{Outcome, SingleAssetManifest};
-use crate::error::{anyhow, Result};
+use super::Outcome;
+use account::updates::SingleAssetManifest;
+use system::error::{anyhow, Result};
 
 const BUNDLE: &str = "OpenResearch.app";
 
@@ -48,9 +49,9 @@ fn signing_requirement() -> String {
 }
 
 pub async fn fetch_manifest(timeout: Duration) -> Result<Option<SingleAssetManifest>> {
-    let channel = crate::telemetry::update_channel();
-    if channel == super::ReleaseChannel::Canary {
-        return Ok(super::fetch_canary_manifest(timeout)
+    let channel = account::updates::update_channel();
+    if channel == system::settings::ReleaseChannel::Canary {
+        return Ok(account::updates::fetch_canary_manifest(timeout)
             .await?
             .and_then(|mut manifest| {
                 manifest
@@ -66,10 +67,10 @@ pub async fn fetch_manifest(timeout: Duration) -> Result<Option<SingleAssetManif
             }));
     }
     let manifest: Option<SingleAssetManifest> =
-        super::fetch_app_manifest(MANIFEST_ASSET, timeout).await?;
+        account::updates::fetch_app_manifest(MANIFEST_ASSET, timeout).await?;
     if manifest
         .as_ref()
-        .is_some_and(|manifest| !super::valid_desktop_tag(channel, &manifest.tag))
+        .is_some_and(|manifest| !account::updates::valid_desktop_tag(channel, &manifest.tag))
     {
         return Err(anyhow!(
             "The app update belongs to a different release channel."
@@ -117,13 +118,13 @@ pub async fn update(
         .transpose()?;
 
     if let (Some(manifest), Some(latest)) = (&published, &latest) {
-        let compatible = super::release_is_compatible(
+        let compatible = account::updates::release_is_compatible(
             &manifest.tag,
             &manifest.ancestors,
             Duration::from_secs(10),
         )
         .await?;
-        super::record_checked_release(&super::LatestRelease {
+        super::record_checked_release(&account::updates::LatestRelease {
             version: latest.clone(),
             tag: manifest.tag.clone(),
             compatible,
@@ -132,7 +133,10 @@ pub async fn update(
         });
         if !compatible {
             if !background {
-                println!("{}", super::compatibility_wait_message(&manifest.tag));
+                println!(
+                    "{}",
+                    account::updates::compatibility_wait_message(&manifest.tag)
+                );
             }
             return Ok(Outcome::Done);
         }
@@ -232,14 +236,14 @@ async fn ensure_replaceable(root: &Path) -> Result<()> {
         return Err(anyhow!(
             "This OpenResearch.app isn't an official signed build, so it won't update itself.\n\
              Install the signed app from {}/releases/latest.",
-            super::REPO_URL
+            account::updates::REPO_URL
         ));
     }
     Ok(())
 }
 
 async fn team_id(root: &Path) -> Option<String> {
-    let out = crate::process::tokio_command("/usr/bin/codesign")
+    let out = system::process::tokio_command("/usr/bin/codesign")
         .args(["-dv", "--verbose=4"])
         .arg(root)
         .output()
@@ -290,9 +294,12 @@ async fn stage_release(
 }
 
 async fn stage_verified_app(manifest: &SingleAssetManifest, staging: &Path) -> Result<PathBuf> {
-    let dmg_bytes =
-        super::fetch_release_asset(&manifest.tag, &manifest.asset, Duration::from_secs(600))
-            .await?;
+    let dmg_bytes = account::updates::fetch_release_asset(
+        &manifest.tag,
+        &manifest.asset,
+        Duration::from_secs(600),
+    )
+    .await?;
 
     let digest = format!("{:x}", Sha256::digest(&dmg_bytes));
     if !digest.eq_ignore_ascii_case(manifest.sha256.trim()) {
@@ -342,7 +349,7 @@ async fn copy_verified_app(mount: &Path, staging: &Path) -> Result<PathBuf> {
 
     // codesign proves who signed it; only Gatekeeper's assessment proves Apple
     // notarized it, which is what catches a validly-signed but revoked build.
-    let assess = crate::process::tokio_command("/usr/sbin/spctl")
+    let assess = system::process::tokio_command("/usr/sbin/spctl")
         .args(["--assess", "--type", "exec", "-vv"])
         .arg(&source)
         .output()
@@ -419,7 +426,7 @@ fn is_leftover(name: &str, bundle: &str) -> bool {
 }
 
 async fn attach(dmg: &Path) -> Result<PathBuf> {
-    let out = crate::process::tokio_command("/usr/bin/hdiutil")
+    let out = system::process::tokio_command("/usr/bin/hdiutil")
         .args(["attach", "-nobrowse", "-readonly", "-noautoopen"])
         .arg(dmg)
         .output()
@@ -463,7 +470,7 @@ fn mount_point(stdout: &str) -> Option<PathBuf> {
 }
 
 async fn detach(mount: &Path) {
-    let _ = crate::process::tokio_command("/usr/bin/hdiutil")
+    let _ = system::process::tokio_command("/usr/bin/hdiutil")
         .arg("detach")
         .arg(mount)
         .arg("-force")
@@ -472,7 +479,7 @@ async fn detach(mount: &Path) {
 }
 
 async fn run_tool(program: &str, args: &[String], context: &str) -> Result<()> {
-    let out = crate::process::tokio_command(program)
+    let out = system::process::tokio_command(program)
         .args(args)
         .kill_on_drop(true)
         .output()
