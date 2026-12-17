@@ -167,7 +167,7 @@ function ForkControls({
         </>
       )}
       <div className="flex items-center gap-0.5 opacity-0 group-hover/turn:opacity-100 group-focus-within/turn:opacity-100 transition-opacity duration-80 ease-standard">
-        <time dateTime={sentAt.toISOString()} className="text-xs text-subtext tabular-nums me-2">
+        <time dateTime={sentAt.toISOString()} className="text-xs text-subtext tabular-nums me-2 first-letter:uppercase">
           {hoverStamp(sentAt.getTime(), now)}
         </time>
         <IconButton size="small" aria-label={m.md_copy()} disabled={!text} onClick={copy}>

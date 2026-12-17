@@ -26,9 +26,13 @@ export function dayLabel(ms: number, now: number): string {
 /** The hover timestamp: the hour alone today, the date ahead of it once the day has passed. */
 export function hoverStamp(ms: number, now: number): string {
   const time = new Date(ms).toLocaleTimeString(getLocale(), { hour: "numeric", minute: "2-digit" });
-  if (dayKey(ms) === dayKey(now)) return time;
-  const date = new Intl.DateTimeFormat(getLocale(), { year: "numeric", month: "2-digit", day: "2-digit" }).format(ms);
-  return `${date} · ${time}`;
+  const days = daysApart(ms, now);
+  if (days === 0) return time;
+
+  const day = days === 1
+    ? dayLabel(ms, now)
+    : new Intl.DateTimeFormat(getLocale(), { year: "numeric", month: "2-digit", day: "2-digit" }).format(ms);
+  return `${day} · ${time}`;
 }
 
 // --- the current day ---------------------------------------------------------
