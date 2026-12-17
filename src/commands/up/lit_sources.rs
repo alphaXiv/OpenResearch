@@ -70,7 +70,7 @@ impl command::Command for EffectiveLitSources {
         blocking_api(move || {
             let store = Store::open()?;
             let project = local::resolve::current_project(&store, &caller)?;
-            let disabled_lit_sources = local::disabled_lit_sources(
+            let disabled_lit_sources = chats::disabled_lit_sources(
                 &store,
                 caller.chat_session_id.as_deref(),
                 project.as_ref().map(|project| project.id.as_str()),

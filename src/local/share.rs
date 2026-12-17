@@ -6,7 +6,6 @@ use std::sync::LazyLock;
 use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 
-use chats::db::ChatsDb;
 use runs::db::RunsDb;
 use store::{log_path, Store, StoredChatSession, StoredRun};
 use store::{LocalExperiment, LocalProject};
@@ -785,12 +784,7 @@ fn import_staged(
         else {
             continue;
         };
-        ChatsDb(store).create_chat_session(&session)?;
-        for message in &messages {
-            TurnsDb(store).upsert_chat_message(message)?;
-        }
-        TurnsDb(store)
-            .set_chat_session_active_leaf(&session.id, session.active_leaf_id.as_deref())?;
+        chats::import_session(store, &session, &messages)?;
     }
     for experiment in &manifest.experiments {
         RunsDb(store).create_local_experiment(&LocalExperiment {

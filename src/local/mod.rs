@@ -8,7 +8,6 @@ pub mod spend;
 pub mod storage;
 pub mod trackio;
 
-use chats::db::ChatsDb;
 use store::Store;
 use system::error::Result;
 use system::now_ms;
@@ -27,21 +26,6 @@ pub fn apply_compute_default(
     *backend = b;
     *flavor = f;
     Ok(())
-}
-
-pub fn disabled_lit_sources(
-    store: &Store,
-    chat: Option<&str>,
-    project_id: Option<&str>,
-) -> Result<Vec<String>> {
-    if let Some(own) = chat
-        .map(|chat| ChatsDb(store).chat_lit_sources(chat))
-        .transpose()?
-        .flatten()
-    {
-        return Ok(own);
-    }
-    projects::disabled_lit_sources(store, project_id)
 }
 
 pub async fn disabled_lit_sources_here() -> Result<Vec<String>> {

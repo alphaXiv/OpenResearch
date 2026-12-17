@@ -3451,3 +3451,30 @@ async fn keep_delivering_news(chat: Arc<Chats>) {
         }
     }
 }
+
+pub fn disabled_lit_sources(
+    store: &Store,
+    chat: Option<&str>,
+    project_id: Option<&str>,
+) -> Result<Vec<String>> {
+    if let Some(own) = chat
+        .map(|chat| ChatsDb(store).chat_lit_sources(chat))
+        .transpose()?
+        .flatten()
+    {
+        return Ok(own);
+    }
+    projects::disabled_lit_sources(store, project_id)
+}
+
+pub fn import_session(
+    store: &Store,
+    session: &StoredChatSession,
+    messages: &[StoredChatMessage],
+) -> Result<()> {
+    ChatsDb(store).create_chat_session(session)?;
+    for message in messages {
+        TurnsDb(store).upsert_chat_message(message)?;
+    }
+    TurnsDb(store).set_chat_session_active_leaf(&session.id, session.active_leaf_id.as_deref())
+}
