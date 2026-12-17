@@ -73,6 +73,10 @@ impl remote::gateway::Laptop for Orx {
     }
 
     fn workspace_routes(&self, session: Arc<RemoteSession>) -> Router {
+        let runs = self.runs.clone();
+        let ssh_connect = get(move |session, headers, ws, query| {
+            gateway_ssh_connect(runs.clone(), session, headers, ws, query)
+        });
         Router::new()
             .route(
                 "/api/account/openresearch",
@@ -110,12 +114,7 @@ impl remote::gateway::Laptop for Orx {
                     },
                 ),
             )
-            .route("/_orx/ssh/connect", {
-                let runs = self.runs.clone();
-                get(move |session, headers, ws, query| {
-                    gateway_ssh_connect(runs.clone(), session, headers, ws, query)
-                })
-            })
+            .route("/_orx/ssh/connect", ssh_connect)
             .route("/_orx/ssh/repair", get(gateway_ssh_repair))
             .with_state(session)
     }
