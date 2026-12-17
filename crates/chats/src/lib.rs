@@ -616,10 +616,9 @@ fn selected_slash_skills(
                     instructions,
                 });
             }
-        } else if let Some(skill) =
-            projects::agent_skills::skills(projects::agent_skills::SkillSet::Local)
-                .into_iter()
-                .find(|skill| skill.name == name)
+        } else if let Some(skill) = projects::agent_skills::BUNDLED
+            .iter()
+            .find(|skill| skill.name == name)
         {
             seen.insert(name);
             selected.push(SelectedSlashSkill::Builtin {

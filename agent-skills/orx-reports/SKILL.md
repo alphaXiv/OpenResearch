@@ -28,7 +28,7 @@ Use a descriptive filename for each output. For example:
 Read the `orx-figures` module before writing any figure; a default
 matplotlib plot does not meet the bar the reports are held to.
 
-Load `orx-results` when the report makes claims derived from run results.
+Check reported measurements against the files located by `orx logs <runId>`.
 
 Use relative links within reports, for example
 `![Final accuracy](final-accuracy.svg)` from `learning-rate-study.md`.

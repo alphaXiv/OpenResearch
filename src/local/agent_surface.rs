@@ -3,7 +3,7 @@ use clap::CommandFactory;
 use serde_json::{json, Value};
 
 use chats::playbook::{playbook_md, ProjectState};
-use projects::agent_skills::{self, SkillSet};
+use projects::agent_skills::BUNDLED;
 use store::LocalProject;
 
 fn sample_project() -> LocalProject {
@@ -158,13 +158,12 @@ pub(crate) fn write(path: &std::path::Path) -> anyhow::Result<()> {
     })
     .collect();
 
-    let full = agent_skills::skills(SkillSet::Full);
     let playbook = playbook_md(&sample_project(), &ProjectState::default());
     let mut prompts = vec![json!({ "label": "playbook", "content": playbook })];
     let mut texts = vec![("playbook".to_owned(), playbook)];
     for slash in projects::skills::CATALOG {
         let label = format!("/{}", slash.name);
-        if let Some(skill) = full.iter().find(|skill| skill.content == slash.template) {
+        if let Some(skill) = BUNDLED.iter().find(|skill| skill.content == slash.template) {
             prompts.push(json!({ "label": label, "expands": skill.name }));
             continue;
         }
@@ -179,12 +178,8 @@ pub(crate) fn write(path: &std::path::Path) -> anyhow::Result<()> {
     }
     texts.push(("orx MCP tools".to_owned(), tools.to_string()));
 
-    let local: Vec<&str> = agent_skills::skills(SkillSet::Local)
-        .iter()
-        .map(|skill| skill.name)
-        .collect();
     let mut skills = Vec::new();
-    for skill in full {
+    for skill in BUNDLED {
         texts.push((skill.name.to_owned(), skill.content.to_owned()));
         texts.push((skill.name.to_owned(), skill.description()));
         let docs = skill.resources.iter().filter(|r| r.path.ends_with(".md"));
@@ -200,7 +195,6 @@ pub(crate) fn write(path: &std::path::Path) -> anyhow::Result<()> {
             "name": skill.name,
             "description": skill.description(),
             "content": skill.content,
-            "inLocalSet": local.contains(&skill.name),
             "resources": resources,
         }));
     }

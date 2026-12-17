@@ -57,7 +57,7 @@ default compute target, or the explicit backend and flavor/host the user chose;
 source snapshots do not require GitHub. Keep the inherited run command fixed.
 Launch independent checks as they're ready within the agreed compute budget
 (`orx-compute`). Results and attention messages arrive in this chat. Verify
-each claim against the logs (`orx-results`).
+each claim against the logs.
 
 Give each node a short `orx exp desc`: the claim it tests and, once answered,
 an honest assessment against the paper's number in a sentence or two. Record the
@@ -86,9 +86,7 @@ one; if none, use the default in `orx-paper`'s `references/preamble.md`.
 
 Method:
 1. Ground the paper in what actually ran. Read the tree with `orx project view`, then use `orx logs` to locate each file and read every number
-   you intend to report from it (the `orx-results` skill covers this). Never
-   write a metric you have not read
-   out of a run; if something is not measured yet, say so in the text.
+   you intend to report from it. If something is not measured yet, say so in the text.
 2. Load `orx-lit-review`, retrieve real related work with `orx discover`, and
    read the selected sources with `orx paper <id>`. Cite those. Do not invent
    plausible-looking references.

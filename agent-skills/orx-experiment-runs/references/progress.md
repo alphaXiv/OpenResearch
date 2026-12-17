@@ -10,33 +10,9 @@ paid-service USD; `plan` is the stage list, as in `plan.json`.
 
 ## The Python helper
 
-Vendor the stdlib-only helper and commit it with the code:
-
-```sh
-orx skill compute/assets/orx_run.py > orx_run.py
-```
-
-Import it so a missing or broken helper never stops the run:
-
 ```python
-try:
-    import orx_run as orx
-except Exception:  # no helper: the run goes on and reports nothing
-    import sys
-    sys.stderr.write("orx_run.py is missing, so this run reports no progress\n")
-    class _Off:
-        def __getattr__(self, name): return self
-        def __call__(self, *args, **kwargs): return self
-        def __enter__(self): return self
-        def __exit__(self, *exc): return False
-    sys.modules["orx_run"] = _Off()
-    import orx_run as orx
-```
+import orx_run as orx
 
-It has two functions, `plan` and `progress`. Everything else is a method of the
-reporter `progress()` returns:
-
-```python
 orx.plan(["install", {"phase": "train", "of": iterations, "unit": "steps"}, "eval"])
 run = orx.progress(total=5000, unit="steps", phase="train")   # names its stage when no shell does
 run.step(step, loss=loss, val_loss=val)         # every step; one report a second goes out
@@ -46,8 +22,6 @@ with run.phase("eval", total=22, unit="tasks") as p:          # starts the next 
         p.step(done)                                      # a row alone moves no bar
 run.spend(cumulative_usd)                       # cumulative paid-service USD
 ```
-
-Read the vendored `orx_run.py` before you call it: that short file is the whole API.
 
 Only rank zero reports. The helper takes the rank from `rank=`, else `RANK` or
 `SLURM_PROCID`; under a launcher that sets neither, pass `rank=`, or every

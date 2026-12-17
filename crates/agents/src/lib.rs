@@ -824,35 +824,12 @@ description: Drive ML research with OpenResearch's `orx` CLI. Use whenever the u
 
 # OpenResearch (`orx`)
 
-You drive OpenResearch through the `orx` command-line tool. The authoritative
-operating manual is bundled inside the CLI, so **load it at the start of every
-session** instead of relying on this file or prior memory.
-
-```bash
-orx skill
-```
-
-This prints the current manual followed by a **bundled index of modules**, each
-with when to load it. Read it before taking any action, then run
-`orx skill <name>` for the module that matches the task (e.g.
-`orx skill experiment-tree`, `orx skill compute`).
-
-Local research commands do not require an OpenResearch login. If a managed
-compute or account command reports `Not logged in`, ask the user to run
-`orx login`.
+Run `orx skill` for the current CLI guide and list of skills.
 "#;
 
 pub const CODEX_PROMPT: &str = r#"Drive automated ML research on OpenResearch using the `orx` CLI.
 
-Start by running `orx skill` to load the current operating manual and its
-bundled index of modules. Always read it
-at the start of a session rather than relying on memory. Pull up a
-module's detail with `orx skill <name>` (e.g. `orx skill experiment-tree`,
-`orx skill compute`).
-
-Local research commands do not require an OpenResearch login. If a managed
-compute or account command reports `Not logged in`, ask the user to run
-`orx login`.
+Run `orx skill` for the current CLI guide and list of skills.
 
 Research goal:
 $ARGUMENTS

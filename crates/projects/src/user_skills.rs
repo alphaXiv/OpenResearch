@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::agent_skills::SkillSet;
 use system::error::{anyhow, Result};
 
 const MAX_FILES: usize = 500;
@@ -213,8 +212,7 @@ pub fn parse_selection(token: &str) -> Option<(&str, SkillSelection)> {
 fn is_reserved(name: &str) -> bool {
     name == "plan"
         || name.starts_with("orx-")
-        || crate::agent_skills::find(name, SkillSet::Full).is_some()
-        || crate::agent_skills::find(name, SkillSet::Local).is_some()
+        || crate::agent_skills::find(name).is_some()
         || crate::skills::CATALOG.iter().any(|s| s.name == name)
 }
 

@@ -59,7 +59,7 @@ fn project_state_md(project: &LocalProject, state: &ProjectState) -> String {
     let run_command = if has_run_command {
         "The fixed run command is configured."
     } else {
-        "No fixed run command is configured."
+        "No run command yet. Set one with `orx project edit --run-command <command>`."
     };
 
     let active = if state.active_runs == 0 {
@@ -240,7 +240,7 @@ pub fn ensure_playbook(
     std::fs::write(&chat_format, CHAT_FORMAT)
         .map_err(|e| anyhow!("Could not write {}: {}", chat_format.display(), e))?;
     if let Some(dir) = session_skills_dir {
-        projects::agent_skills::ensure_session_skills(&workdir, dir)?;
+        projects::agent_skills::install(&workdir.join(dir))?;
         projects::user_skills::write_into_session(&workdir, dir)?;
     }
     projects::latex_templates::write_into_session(&workdir)?;

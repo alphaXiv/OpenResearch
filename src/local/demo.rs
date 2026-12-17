@@ -1295,31 +1295,13 @@ fn literature_assistant_parts(harness: &str) -> Vec<WirePart> {
             Some("Track the bottleneck diagnosis"),
         ));
     }
-    for (id, path, title) in [
-        (
-            "literature-skill",
-            ".agents/skills/orx-lit-review/SKILL.md",
-            "Load literature search workflow",
-        ),
-        (
-            "results-skill",
-            ".agents/skills/orx-results/SKILL.md",
-            "Load results interpretation workflow",
-        ),
-        (
-            "experiment-tree-skill",
-            ".agents/skills/orx-experiment-tree/SKILL.md",
-            "Load experiment comparison workflow",
-        ),
-    ] {
-        parts.push(tool_part(
-            id,
-            read_tool,
-            read_input(path),
-            Some("Workflow loaded."),
-            Some(title),
-        ));
-    }
+    parts.push(tool_part(
+        "literature-skill",
+        read_tool,
+        read_input(".agents/skills/orx-lit-review/SKILL.md"),
+        Some("Workflow loaded."),
+        Some("Load literature search workflow"),
+    ));
     parts.push(WirePart::text(
         "literature-comparability",
         "The next-experiment recommendation depends on keeping the comparison identifiable, so I’ll separate the project’s measured evidence from the broader literature and change only one factor in the proposed follow-up.",

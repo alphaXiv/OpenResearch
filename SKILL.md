@@ -9,14 +9,12 @@ description: Use the `orx` CLI to run local OpenResearch projects from a termina
 and database. Read and edit a node's code with normal tools in its worktree
 (`orx-git`).
 
-The procedures live in modules, listed with when to load each at the end of
-this output. Load the matching module before acting in its area with
-`orx skill <name>`, and a reference it names with `orx skill <name>/<reference>`.
-For a command no module covers, run it with `--help`.
+Run `orx up` to create or import a project in the dashboard. Find prior work
+with `orx project view --all` and create a baseline or child experiment with
+`orx create-experiment`. Read `orx skill compute` before launching.
 
-Start with `orx-experiment-tree` to find prior work, plan a comparison and
-decide what to try as results come in. `orx-project-admin` finds the project,
-experiment and run IDs commands take.
+Use `--help` on any command. Read a module with `orx skill <name>` or a
+reference with `orx skill <name>/<reference>`.
 
 Local commands need no sign-in. When a compute or account command reports
 `Not logged in`, ask the user to run `orx login`.
