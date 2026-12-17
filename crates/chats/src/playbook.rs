@@ -62,22 +62,13 @@ fn project_state_md(project: &LocalProject, state: &ProjectState) -> String {
         "No fixed run command is configured."
     };
 
-    if state.experiments == 0 && state.runs == 0 {
-        return format!(
-            "This project has **0 experiments and 0 runs**. {run_command} \
-             For the first experiment, follow `orx-create` to set up the baseline."
-        );
-    }
-
     let active = if state.active_runs == 0 {
         "no active runs".to_string()
     } else {
         format!("{} active", plural(state.active_runs, "run", "runs"))
     };
     format!(
-        "This project currently has **{}** and **{}** ({active}). {run_command} \
-         Use `orx project view --all` for experiments, \
-         `orx exp desc <expId>` for findings and `orx runs --experiment <expId>` for run IDs.",
+        "This project has **{}** and **{}** ({active}). {run_command}",
         plural(state.experiments, "experiment", "experiments"),
         plural(state.runs, "run", "runs"),
     )

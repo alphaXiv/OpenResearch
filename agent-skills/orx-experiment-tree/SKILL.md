@@ -1,74 +1,65 @@
 ---
 name: orx-experiment-tree
-description: "Find previous experiments, plan or change the tree, and decide what to do when a result arrives."
+description: "Set up a baseline, find prior work, create or organize experiments and decide what to try next."
 ---
 
-## What would change your mind?
+## What's already known?
 
-Start from the question the researcher cares about. Which comparison would
-settle something? Check that the measurement captures the intended effect and
-that the baseline is a fair comparison. If you're optimizing a proxy, find a
-cheap way to check it against the real task early.
-
-For an empty tree, start with `orx-create` and `references/first-launch.md`.
-Otherwise look for related work before repeating it. Include ideas that didn't
-work and runs other chats have in flight.
+Look for related experiments, including regressions, archived ideas and work
+other chats have in flight. Read the descriptions of nearby alternatives.
+For the reasoning behind a decision, search project chats with `chats` and
+`read` (`orx-agent-delegation`).
 
 ```sh
-orx project view --all             # IDs, titles and branches, including archived experiments
-orx exp desc <expId>               # why it was tried and what was learned
-orx exp status <expId>             # parent, command and latest run
-orx runs --experiment <expId>      # earlier attempts on this node
+orx project view --all           # experiment IDs, titles and branches
+orx exp desc <expId>             # what was tried and learned
+orx exp status <expId>           # parent, command and latest run
+orx runs --experiment <expId>    # earlier attempts
 ```
 
-On a large tree, filter the listing with related terms (e.g. `rg -i 'rank|score'`)
-and follow parents and nearby alternatives. Titles can miss the effect you're
-looking for. Read relevant descriptions and verify claims in the logs
-(`orx-results`). If you need the reasoning behind a decision, search with
-`chats` and `read` the relevant project discussion (`orx-agent-delegation`).
+## Start an empty tree
 
-## Run a comparison
+Use the project's run command. If it's missing, find the training or
+evaluation entry point and set it with `orx project edit --run-command '<command>'`.
+Create the baseline with `orx create-experiment --title "Baseline"`. Check
+its measurements (`orx-experiment-runs`), then launch it as described below.
 
-The root holds the baseline. Each child inherits its parent's code and run
-command. Branch from the code you intend to keep. Alternatives to the same
-change are siblings.
+## Test an idea
+
+Use scratch code for sanity checks. Once you're measuring which approach
+works better, you're running an experiment. Put the first comparison on
+the tree before tuning it further so the researcher can inspect it.
+
+Branch from the experiment whose code you want to build on. Test alternatives
+as siblings under the same parent. A parameter sweep can fit in a single
+run. Use `--baseline` for a separate root.
 
 ```sh
-orx create-experiment --parent <parentId> --title "Larger reranker" \
-  --description "Will doubling the scorer width put the right paper first more often on real searches?"
+orx create-experiment --parent <expId> --title "Larger batch" \
+  --description "Does doubling the batch improve throughput at the same accuracy?"
 ```
 
-- Create nodes for experiments. Keep incidental cleanup out of the tree.
-- Commit the change on the printed branch (`orx-git`). Keep the command and
-  environment fixed across the comparison. Vary code or committed configuration.
-- Check the change and the measurement, then launch with `orx exp run <expId>`
-  (`orx-compute`). Start independent comparisons as they're ready. While they
-  run, prepare the next test or investigate earlier evidence.
+## Launch
 
-## When evidence arrives
+Check out the printed branch and commit any changes (`orx-git`). Keep the
+inherited command and environment fixed. Follow `orx-compute` and launch
+with `orx exp run <expId>`.
 
-Read the relevant runs together, including any that finished while you worked.
-Did the result answer the question? Once it did, **preserve that branch**,
-even for a regression. Add what you learned and the full run ID to its
-description (`references/notes.md`). Further changes go on a child. Repair
-an unanswered node in place if you know what went wrong.
+## What did the run settle?
 
-Consider what the result changes for the original task. Check a surprising
-win, try a different explanation, or drop an exhausted idea. A series of
-losses may tell you which assumption to challenge next.
+Check the logs (`orx-results`). A regression can answer the question. So can
+running out of memory if you're testing whether a model fits. **Once a run
+answers the question, leave that branch untouched.** Make further changes
+on a child. If no run has answered it, repair the same branch. If the same
+failure recurs, pause that line of work until you understand the cause.
 
-Continue while useful work remains within the request and budget. In a chat,
-end the turn when further progress depends on a run. If you need the
-researcher's judgment, show the evidence and the choice. When you've answered
-the question or reached a limit, explain what you learned and what's uncertain.
+Write for someone deciding whether to try this idea again. Read the current
+description, keep the original question and prior findings, then add the
+comparison, full run IDs and what you learned. Flag any invalid comparison.
+`orx exp desc <expId> --set '…'` and `--stdin` replace the entire description.
 
-## References
+## Organize the tree
 
-If a reference is unavailable, `orx skill experiment-tree/<name>` prints it.
-
-- references/first-launch.md — before the baseline's first run
-- references/loop.md — a worked example of changing direction after a result
-- references/repair.md — a run failed or ended without answering its question
-- references/tree-shape.md — choosing a parent when earlier improvements interact
-- references/notes.md — reading or writing an experiment's description
-- references/restructure.md — before moving, archiving, unarchiving or deleting an experiment
+`orx exp move` changes the parent without rebasing the code. Use
+`orx exp archive` to hide old work and `orx exp unarchive` to restore it.
+Only use `orx exp delete` when the researcher asks for permanent deletion.

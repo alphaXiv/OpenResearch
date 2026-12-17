@@ -1,24 +1,27 @@
-# Diagnosing missing measurements
+# Missing measurements and live changes
 
-`orx exp view check <runId>` names missing reports, unmatched patterns and
-disagreements with the plan. With patterns, given or saved, it folds the real
-log; without, it reads what collection last saved, which can trail the log for
-a run's first seconds.
+Compare `orx logs <runId>` with `orx exp view show <runId>`. Collection can
+lag behind a live log. An unknown total for setup alone needs no action.
 
-`orx exp view show <runId>` describes the collected stage and plan, watcher and
-flag, time left, charts and parent ghosts, stats, and names or patterns not
-reported yet. It reads the card's stored data, not the user's screen.
+If the log has the data, fix the running experiment with
+`orx exp view set <expId>`. Each sibling has its own copy.
 
-OpenResearch also checks reporting as the run starts and sends at most one
-warning about missing patterns, headline or chart data, or stage totals. An
-unknown install or download total can be expected. If an important measure
-is missing, check when it should appear and inspect `orx logs <runId>`.
-For a live run, the collected data may still be catching up.
+- `--pattern` reads the kept log again (`references/patterns.md`).
+- `--file` updates the chart on open pages (`references/view.md`).
+- `--config` updates the stage plan unless the run declared its own.
+  Edits to stop rules apply only to future runs.
 
-## When a code change is needed
+Verify the change with `view show`. A measurement the code never prints
+needs a code change and a new run. Before restarting, consider what the
+current run can still answer, the time already spent and the remaining budget.
 
-If the log contains the measurement, a pattern can recover it while the run
-continues. If the run can still answer the question, save changes to the
-reporting code for the next experiment. Only consider stopping for missing
-data when the run can no longer answer the question. Check the cost of
-restarting and the remaining budget first.
+## Timing
+
+Stage estimates use the experiment's last timing or its parent's, scaled by
+the new total. Different units or a total on only one run prevent comparison.
+Check skipped or unplanned stages against the log. A cancelled or failed run
+may simply never have reached the later stages.
+
+For a requested training duration, size the workload in code, update the
+plan and re-estimate. If the estimate says "at least" or "unknown", measure
+the untimed stages before promising a duration or cost.

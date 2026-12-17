@@ -3,9 +3,9 @@ name: orx-compute
 description: "Launch, size, price and stop runs on any backend. Use before any launch or relaunch, when choosing or configuring compute, when a run OOMs, stalls or times out, or for a standalone machine."
 ---
 
-Each run uses an immutable snapshot of the experiment branch's recorded commit.
-Remote backends receive that snapshot; Tinker extracts it for a local
-controller whose SDK sends model operations remotely.
+Launch experiments through `orx exp run`. It submits the experiment branch's
+committed code and returns immediately. Direct jobs through a provider,
+scheduler or shell bypass tracking. Use the worktree for lightweight checks.
 
 ```sh
 orx exp status <expId>                 # branch, parent, run command, latest run: stage, estimate, measures
@@ -13,18 +13,6 @@ orx exp run <expId>                    # launch on the configured default
 orx exp cancel <expId> --reason '…'    # cancel the in-flight run, saying why
 orx metrics <runId> [<runId>…]         # what runs logged to Trackio
 ```
-
-## Launch contract
-
-- **Launch all experiment compute with `orx exp run`.** Never invoke provider
-  CLIs, schedulers, raw SSH, or the training command directly: direct jobs are
-  untracked and may run code other than the recorded commit. The worktree is
-  for editing, Git, orchestration, and lightweight checks.
-- **Keep the run command fixed.** Set it once on the baseline (if none exists,
-  `orx project edit --run-command '<cmd>'`) and vary code or
-  configuration on child branches.
-- **Commit before launching.** Uncommitted files are excluded; no backend needs
-  a GitHub push.
 
 ## How much to launch
 
@@ -41,8 +29,7 @@ timings measured on different hardware. An unknown price doesn't mean free.
 Reuse an estimate for comparable runs and consider their combined cost.
 If you can't establish that a launch fits the budget, ask before spending.
 
-`orx exp run` submits immediately and returns. Launch useful independent
-experiments as soon as they're ready, within the agreed limits.
+Launch useful independent experiments as soon as they're ready within those limits.
 
 - A scheduler such as Slurm may queue jobs. Only submit ahead when the
   scheduler enforces the agreed limits and the work will still be useful.
@@ -53,16 +40,15 @@ experiments as soon as they're ready, within the agreed limits.
   it for an intentional repeat. If a launch was interrupted, check whether
   it started before retrying.
 
-In an OpenResearch chat, results arrive automatically when the chat is idle.
-Continue independent work, then **end your turn** when you need a result.
-Sleeping, polling or calling `wait` or `orx exp wait` holds up delivery.
-Several results can arrive together while other experiments keep running.
+In a chat, launch ready work before ending your turn. A plan alone won't
+wake the chat. When further progress depends on a run, **end your turn**.
+Its result wakes the idle chat. Sleeping, polling or calling `wait` or
+`orx exp wait` holds up delivery. Check `orx runs` when you return.
 
 Read when:
 - references/tracking.md — before logging metrics or reading `ORX_*` variables in a run, and for `orx metrics` or `orx tensorboard`
 - references/sizing.md — before choosing GPU or CPU, a shape, or a timeout, or browsing offers
-- references/result-messages.md — when a result, attention or cancellation message arrives
-- references/watching.md — for a run launched elsewhere, an interim result, or a process watching a run
+- references/watching.md — subscribing to a run, interim results, monitoring and cancellation
 
 ## Choose the backend, then read one guide
 
