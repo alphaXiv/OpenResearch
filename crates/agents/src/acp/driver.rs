@@ -31,7 +31,7 @@ mod usage;
 pub(super) use cards::answer;
 use cards::approve_permissions;
 use events::{apply_event, ToolUpdates};
-pub use state::{Dialect, Driver, NativeTools, Turn, PLAIN};
+pub use state::{Flavor, NativeTools, Turn};
 use usage::prompt_token_usage;
 
 pub(super) async fn configure(
@@ -129,15 +129,7 @@ pub(super) async fn run(
     copies: Copies,
 ) -> TurnResult {
     let session_id = input.session_id.clone();
-    let mut turn = Turn::begin(
-        spec,
-        input,
-        sink,
-        Driver {
-            dialect: &PLAIN,
-            copies,
-        },
-    );
+    let mut turn = Turn::begin(spec, input, sink, Flavor::plain(copies));
     let result = run_turn(&mut turn, definition).await;
     if result.is_err() {
         host().stop(&session_id).await;

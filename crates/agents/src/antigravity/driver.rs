@@ -8,8 +8,7 @@ use serde_json::{json, Value};
 
 use super::spec::{approvals_path, copies, find_agy, launch, log_path, stop_error_path};
 use crate::acp::driver::{
-    open_session, orx_mcp_servers, prompt_session, resumed_session, Dialect, Driver, NativeTools,
-    Turn,
+    open_session, orx_mcp_servers, prompt_session, resumed_session, Flavor, NativeTools, Turn,
 };
 use crate::acp::process::host::{host, Client, Event};
 use crate::acp::spec::{Definition, SESSION_SKILLS_DIR};
@@ -24,7 +23,8 @@ use system::error::{anyhow, Context, Result};
 const COMPACT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 const STOP_HOOK_TIMEOUT_SECS: u64 = 3600;
 
-static DIALECT: Dialect = Dialect {
+static FLAVOR: Flavor = Flavor {
+    copies,
     native_tools: Some(NativeTools {
         tool: normalize_tool,
         questions,
@@ -141,15 +141,7 @@ async fn prepare(
 
 pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
     let session_id = input.session_id.clone();
-    let mut ctx = Turn::begin(
-        &super::spec::SPEC,
-        input,
-        sink,
-        Driver {
-            dialect: &DIALECT,
-            copies,
-        },
-    );
+    let mut ctx = Turn::begin(&super::spec::SPEC, input, sink, FLAVOR);
     let mut prompted = false;
     let result = run_turn(&mut ctx, &mut prompted).await;
     if result.is_err() {

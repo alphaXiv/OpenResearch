@@ -156,8 +156,8 @@ fn render_tool(ctx: &mut Turn<'_>, id: &str, tool: &Value, terminals: &HashMap<S
         _ => "running",
     };
     let raw_input = tool.get("rawInput");
-    let dialect = ctx.harness.dialect;
-    let native = dialect.native_tools.as_ref().zip(tool["name"].as_str());
+    let flavor = ctx.harness;
+    let native = flavor.native_tools.as_ref().zip(tool["name"].as_str());
     let (name, input) = match (tool["title"].as_str(), native) {
         (Some("subagent" | "task" | "Agent" | "Task"), _) => ("task".into(), raw_input.cloned()),
         (Some("SubagentHandback"), _) => ("SubagentHandback".into(), raw_input.cloned()),
@@ -189,7 +189,7 @@ fn render_tool(ctx: &mut Turn<'_>, id: &str, tool: &Value, terminals: &HashMap<S
             .filter(|title| native.is_none_or(|(_, native)| !title.contains(native)))
             .map(str::to_owned);
         state.input = input;
-        state.output = tool_output(tool, terminals).map(|output| (dialect.tool_output)(&output));
+        state.output = tool_output(tool, terminals).map(|output| (flavor.tool_output)(&output));
     }
     ctx.sink.upsert(part);
     for question in questions {
