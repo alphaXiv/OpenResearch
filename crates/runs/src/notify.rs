@@ -229,7 +229,7 @@ pub(crate) fn terminal_evidence(store: &Store, run: &StoredRun) -> Result<Termin
         ));
     }
     let mut signals = String::new();
-    match crate::monitor::offline(store, run, now_ms()) {
+    match crate::monitor::offline(store, run, now_ms(), None) {
         Ok(monitor) => {
             let view = &monitor["view"];
             let names: std::collections::BTreeSet<_> = view["headline"]
@@ -309,7 +309,7 @@ pub(crate) fn render_terminal_notice(
         .exit_code
         .map(|code| code.to_string())
         .unwrap_or_else(|| "unavailable".into());
-    let view = crate::run::Run::new(store, run)?;
+    let view = crate::run::Run::new(store, run, None)?;
     let duration = match (view.never_started(), run.ended_at) {
         (true, _) => "none, the run never started".into(),
         (false, Some(_)) => {

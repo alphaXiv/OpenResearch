@@ -92,7 +92,7 @@ async fn send_ssh_connect_error(
 }
 
 pub(super) async fn ssh_connect(
-    State(state): State<AppState>,
+    State(state): State<Server>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
     Query(req): Query<SshConnectReq>,

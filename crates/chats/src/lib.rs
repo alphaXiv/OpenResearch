@@ -1225,7 +1225,7 @@ impl Chats {
         }
         let interrupted = self.turns.stop(task_id, Stop::Hold).await?;
         if interrupted {
-            news::mark_told(&store, chat_id, task_id)?;
+            news::mark_told(&store, self.leases(), chat_id, task_id)?;
         }
         let stopped = interrupted || interrupt_background(task_id).await;
         let below = self.stop_delegates(task_id).await?;
@@ -2870,7 +2870,7 @@ impl Chats {
             for child in ChatsDb(&store).chat_delegates_of(&parent)? {
                 let interrupted = self.turns.stop(&child, Stop::Hold).await?;
                 if interrupted {
-                    news::mark_told(&store, &parent, &child)?;
+                    news::mark_told(&store, self.leases(), &parent, &child)?;
                 }
                 if interrupted || interrupt_background(&child).await {
                     stopped.push(child.clone());
@@ -3102,6 +3102,14 @@ impl Chats {
         value
     }
 
+    pub fn leases(&self) -> &system::lease::Leases {
+        &self.lease_gate.leases
+    }
+
+    pub fn agent_token(&self, session_id: &str) -> String {
+        self.env.agent_token(session_id)
+    }
+
     pub async fn emit_session(
         &self,
         session: Option<StoredChatSession>,
@@ -3185,7 +3193,7 @@ impl Chats {
         let session = store.get_chat_session(session_id)?;
         let worktree_owner = store.chat_worktree_owner(session_id)?;
         Self::purge_native_history(&[session_id.to_string()]).await?;
-        ChatsDb(&store).delete_chat_session(session_id)?;
+        ChatsDb(&store).delete_chat_session(self.leases(), session_id)?;
         drop(native_deletion);
         agents::end_session(session_id, EndReason::Deleted).await;
         self.emit(ChatEvent::ChatSessionDeleted {

@@ -553,6 +553,7 @@ pub enum ImportProgress {
 
 pub fn import(
     store: &Store,
+    leases: &system::lease::Leases,
     file: &Path,
     target: &Path,
     on_progress: &mut dyn FnMut(ImportProgress),
@@ -560,6 +561,7 @@ pub fn import(
     let artifacts_root = projects::artifacts::root();
     import_into(
         store,
+        leases,
         &system::paths::data_dir(),
         &artifacts_root,
         file,
@@ -570,6 +572,7 @@ pub fn import(
 
 fn import_into(
     store: &Store,
+    leases: &system::lease::Leases,
     data_root: &Path,
     artifacts_root: &Path,
     file: &Path,
@@ -589,7 +592,14 @@ fn import_into(
     })
     .and_then(|()| {
         on_progress(ImportProgress::Opening);
-        import_staged(store, data_root, artifacts_root, staging.path(), target)
+        import_staged(
+            store,
+            leases,
+            data_root,
+            artifacts_root,
+            staging.path(),
+            target,
+        )
     });
     let registered = || {
         let target = system::paths::canonicalize(target).ok();
@@ -669,6 +679,7 @@ impl std::io::Write for Unpacking<'_> {
 
 fn import_staged(
     store: &Store,
+    leases: &system::lease::Leases,
     data_root: &Path,
     artifacts_root: &Path,
     staging: &Path,
@@ -853,7 +864,7 @@ fn import_staged(
             let _ = std::fs::remove_dir_all(&artifacts);
         }
         if let Err(cleanup) =
-            AppDb(store).delete_local_project_with(&project.id, None::<fn() -> Result<()>>)
+            AppDb(store).delete_local_project_with(leases, &project.id, None::<fn() -> Result<()>>)
         {
             return Err(anyhow!(
                 "{} {} was added but is incomplete, and removing it failed ({cleanup}): delete it from OpenResearch.",

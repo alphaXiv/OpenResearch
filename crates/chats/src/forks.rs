@@ -281,7 +281,7 @@ impl Chats {
         transaction.commit()?;
         if self.turns.state().deleting(&parent.id) || store.get_chat_session(&parent.id)?.is_none()
         {
-            ChatsDb(&store).delete_chat_session(&session.id)?;
+            ChatsDb(&store).delete_chat_session(self.leases(), &session.id)?;
             return Err(anyhow!("chat session is gone"));
         }
         self.emit_session(Some(session.clone())).await;

@@ -326,9 +326,10 @@ pub(crate) async fn resume_turns(chat: &Arc<Turns>, startup: bool) -> Result<Vec
         if let Err(error) = TurnsDb(&store).reattach_root_recovery_cards() {
             eprintln!("orx up: chats whose history a recovery card hides stay hidden: {error:#}");
         }
-        TurnsDb(&store).reconcile_unfinished_chat_turns()?
+        TurnsDb(&store).reconcile_unfinished_chat_turns(&chat.leases)?
     } else {
-        TurnsDb(&store).reconcile_expired_unfinished_chat_turns(&chat.state().held_leases())?
+        TurnsDb(&store)
+            .reconcile_expired_unfinished_chat_turns(&chat.leases, &chat.state().held_leases())?
     };
     let on_their_own = unfinished
         .iter()

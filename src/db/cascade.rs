@@ -40,16 +40,18 @@ impl AppDb<'_> {
 
     pub fn delete_local_project_with(
         self,
+        leases: &system::lease::Leases,
         id: &str,
         native_purge: Option<impl FnOnce() -> Result<()>>,
     ) -> Result<()> {
-        runs::db::RunsDb(self.0).while_deleting("project", || {
-            self.delete_local_project_locked(id, native_purge)
+        runs::db::RunsDb(self.0).while_deleting(leases, "project", || {
+            self.delete_local_project_locked(leases, id, native_purge)
         })
     }
 
     fn delete_local_project_locked(
         self,
+        leases: &system::lease::Leases,
         id: &str,
         native_purge: Option<impl FnOnce() -> Result<()>>,
     ) -> Result<()> {
@@ -82,8 +84,8 @@ impl AppDb<'_> {
             .execute(&mut *self.conn())?;
         diesel::delete(schema::local_projects::table.find(id)).execute(&mut *self.conn())?;
         tx.commit()?;
-        system::lease::Leases(self.data_dir()).drop_chat_turn_leases(&chats)?;
-        chats::db::ChatsDb(self.0).remove_unreferenced_chat_attachments(attachments);
+        leases.at(self.data_dir()).drop_chat_turn_leases(&chats)?;
+        chats::db::ChatsDb(self.0).remove_unreferenced_chat_attachments(leases, attachments);
         Ok(())
     }
 }

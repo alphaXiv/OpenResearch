@@ -118,7 +118,10 @@ impl RunsDb<'_> {
         Ok(())
     }
 
-    pub fn cleanup_orphaned_run_artifacts(self) -> Result<OrphanPass> {
+    pub fn cleanup_orphaned_run_artifacts(
+        self,
+        leases: &system::lease::Leases,
+    ) -> Result<OrphanPass> {
         let mut lock = self.run_artifacts_lock()?;
         let _guard = match lock.try_write() {
             Ok(guard) => guard,
@@ -127,7 +130,7 @@ impl RunsDb<'_> {
             }
             Err(error) => return Err(error.into()),
         };
-        if system::lease::Leases(self.data_dir()).data_dir_move_claimed()? {
+        if leases.at(self.data_dir()).data_dir_move_claimed()? {
             return Ok(OrphanPass::default());
         }
         let started = std::time::Instant::now();
@@ -387,7 +390,12 @@ impl RunsDb<'_> {
         f()
     }
 
-    pub fn while_deleting(self, noun: &str, delete: impl FnOnce() -> Result<()>) -> Result<()> {
+    pub fn while_deleting(
+        self,
+        leases: &system::lease::Leases,
+        noun: &str,
+        delete: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
         let mut lock = self.run_artifacts_lock()?;
         let deadline = std::time::Instant::now() + RUN_ARTIFACTS_WAIT;
         let _guard = loop {
@@ -405,7 +413,7 @@ impl RunsDb<'_> {
                 Err(error) => return Err(error.into()),
             }
         };
-        if system::lease::Leases(self.data_dir()).data_dir_move_claimed()? {
+        if leases.at(self.data_dir()).data_dir_move_claimed()? {
             return Err(anyhow!(
                 "The data directory is being moved; retry {noun} deletion afterwards."
             ));

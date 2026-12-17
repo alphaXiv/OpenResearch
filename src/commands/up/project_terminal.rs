@@ -8,7 +8,7 @@ pub(super) struct ProjectTerminalReq {
 }
 
 pub(super) async fn project_terminal(
-    State(state): State<AppState>,
+    State(state): State<Server>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
     Path(id): Path<String>,

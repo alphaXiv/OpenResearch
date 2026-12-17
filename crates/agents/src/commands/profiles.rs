@@ -29,7 +29,7 @@ impl Command for CreateAgentProfile {
         (): (),
         req: CreateAgentProfileReq,
     ) -> std::result::Result<CreatedId, ApiError> {
-        cx.app.reject_if_moving()?;
+        cx.host.admit(api::Admit::DataDir)?;
         let id = tokio::task::spawn_blocking(move || {
             crate::profiles::create(&req.harness, &req.name, req.icon)
         })
@@ -66,7 +66,7 @@ impl Command for SetAgentProfileKey {
     ) -> std::result::Result<OkReply, ApiError> {
         use tokio::io::AsyncWriteExt;
 
-        cx.app.reject_if_moving()?;
+        cx.host.admit(api::Admit::DataDir)?;
         if crate::profiles::harness_of(&id) != Some("codex") {
             return Err(bad_request("Choose an existing OpenAI Codex account"));
         }
@@ -120,7 +120,7 @@ impl Command for SetAgentProfileKey {
 
         cx.catalog.refresh("codex", false).await;
         crate::usage::PLANS.accounts_changed();
-        cx.app.usage_changed();
+        cx.host.usage_changed();
         Ok(OK)
     }
 }
@@ -149,7 +149,7 @@ impl Command for EditAgent {
         edit: crate::profiles::Edit,
     ) -> std::result::Result<Empty, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(api::Admit::DataDir)?;
         let relabels = tokio::task::spawn_blocking(move || crate::profiles::edit(&key, &edit))
             .await
             .map_err(|e| anyhow!("Agent update failed: {e}"))?
@@ -180,7 +180,7 @@ impl Command for DeleteAgentProfile {
         EntryPath { id }: EntryPath,
         (): (),
     ) -> std::result::Result<OkReply, ApiError> {
-        cx.app.reject_if_moving()?;
+        cx.host.admit(api::Admit::DataDir)?;
         let harness = crate::profiles::harness_of(&id)
             .ok_or_else(|| bad_request("Choose an existing agent account"))?;
         if let Ok(env) = crate::profiles::login_env(&id) {
@@ -215,7 +215,7 @@ impl Command for DeleteAgentProfile {
             .map_err(bad_request)?;
         cx.catalog.changed();
         crate::usage::PLANS.accounts_changed();
-        cx.app.usage_changed();
+        cx.host.usage_changed();
         Ok(OK)
     }
 }

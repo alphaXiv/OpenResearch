@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use store::{Contact, Store, StoredRun};
 use system::error::{anyhow, Context, Result};
 
-use super::{refused, App, Cx, ExperimentPath, RunPath, Runs};
+use super::{refused, Cx, ExperimentPath, RunPath, Runs, Wiring};
 use crate::db::RunsDb;
 use crate::logs::{kept_log, kept_page};
 use crate::run::ApiRun;
@@ -44,7 +44,7 @@ impl Command for Look {
         (): (),
     ) -> std::result::Result<Self::Output, RunError> {
         use crate::watch::LookNow;
-        let api = cx.app.runs()?;
+        let api = cx.runs.clone();
         tokio::task::spawn_blocking(move || {
             let store = Store::open_at(api.data_dir.clone())?;
             let run = RunsDb(&store)
@@ -198,11 +198,13 @@ impl Command for CreateRun {
 
     async fn handle(cx: Cx, (): (), mut args: ExpRunArgs) -> ApiResult<LaunchedRun> {
         let chat = cx.chat?;
-        let api = cx.app.runs()?;
+        let api = cx.runs.clone();
         let experiment = crate::resolve::resolve_experiment(&api.store(), &args.exp_id)?;
         args.chat_session_id = chat;
-        let (id, backend, warnings) = cx.app.launch(&experiment, args).await.map_err(refused)?;
-        let run = api.run(&id).and_then(|run| api.api_run(&run)).map_err(|error| {
+        let (id, backend, warnings) = (cx.wiring.launch)(experiment.clone(), args)
+            .await
+            .map_err(refused)?;
+        let run = api.run(&id).and_then(|run| api.api_run(&api.store(), &run)).map_err(|error| {
             ApiError(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 format!(
@@ -215,7 +217,7 @@ impl Command for CreateRun {
             run,
             backend,
             warnings,
-            demo_run_label: cx.app.demo_run_label(&experiment).map(str::to_owned),
+            demo_run_label: (cx.wiring.demo_run_label)(&experiment).map(str::to_owned),
         })
     }
 }
@@ -251,7 +253,7 @@ impl Command for ListRuns {
     type Cx = Cx;
 
     async fn handle(cx: Cx, (): (), query: RunsQuery) -> ApiResult<RunRows> {
-        let api = cx.app.runs()?;
+        let api = cx.runs.clone();
         let filter = Filter {
             project: query.project,
             experiment: query.experiment,
@@ -307,7 +309,7 @@ impl Command for ExperimentStatus {
         ExperimentPath { id }: ExperimentPath,
         query: StatusQuery,
     ) -> ApiResult<StatusView> {
-        let api = cx.app.runs()?;
+        let api = cx.runs.clone();
         let scheduler = query.scheduler;
         let mut status = blocking_api(move || {
             let store = Store::open_at(api.data_dir.clone())?;
@@ -337,21 +339,28 @@ impl Command for ExperimentStatus {
                     .or_else(|| rows.first()),
             };
             let (monitor, monitor_error) = match selected {
-                Some(run) => match crate::monitor::monitor(&store, run) {
-                    Ok((_, monitor)) => (crate::monitor::bounded(monitor), None),
-                    Err(cause) => (
-                        crate::monitor::offline(&store, run, system::now_ms())?,
-                        Some(format!("{cause:#}")),
-                    ),
-                },
+                Some(run) => {
+                    match crate::monitor::monitor(&store, run, api.cancel_error(&run.id)) {
+                        Ok((_, monitor)) => (crate::monitor::bounded(monitor), None),
+                        Err(cause) => (
+                            crate::monitor::offline(
+                                &store,
+                                run,
+                                system::now_ms(),
+                                api.cancel_error(&run.id),
+                            )?,
+                            Some(format!("{cause:#}")),
+                        ),
+                    }
+                }
                 None => (Value::Null, None),
             };
             let mut runs = rows
                 .iter()
-                .map(|row| ApiRun::new(&store, row))
+                .map(|row| api.api_run(&store, row))
                 .collect::<Result<Vec<_>>>()?;
             if let (Some(run), Some(row)) = (runs.first_mut(), rows.first()) {
-                run.run = crate::run::Run::from_store(&store, row)?;
+                run.run = crate::run::Run::from_store(&store, row, api.cancel_error(&row.id))?;
             }
             Ok(StatusView {
                 experiment,
@@ -429,7 +438,7 @@ impl Command for Wake {
 
     async fn handle(cx: Cx, ExperimentPath { id }: ExperimentPath, (): ()) -> ApiResult<Woken> {
         let chat = cx.chat?;
-        let api = cx.app.runs()?;
+        let api = cx.runs.clone();
         let session_id = chat.ok_or_else(|| {
             ApiError(
                 StatusCode::BAD_REQUEST,
@@ -507,9 +516,9 @@ impl Command for Estimate {
         mut args: ExpRunArgs,
     ) -> ApiResult<Estimated> {
         args.exp_id = id;
-        let app = cx.app;
+        let estimate = cx.wiring.estimate;
         blocking_api(move || {
-            let text = app.estimate(args).map_err(refused)?;
+            let text = estimate(args).map_err(refused)?;
             Ok(Estimated { text })
         })
         .await
@@ -543,7 +552,7 @@ impl Command for Revise {
 
     async fn handle(cx: Cx, RunPath { id }: RunPath, request: ReviseRequest) -> ApiResult<Revised> {
         let chat = cx.chat?;
-        let api = cx.app.runs()?;
+        let api = cx.runs;
         let run = api.run(&id)?;
         let experiment = &request.experiment_id;
         let Some(chat) = chat.as_deref() else {
@@ -596,7 +605,7 @@ impl Command for Revise {
             ));
         };
         RunsDb(&store).record_revision(&id, &turn)?;
-        crate::monitor::advance(&store, &run, system::now_ms())?;
+        crate::monitor::advance(&store, &run, system::now_ms(), api.cancel_error(&id))?;
         drop(store);
         let state = RunsDb(&api.store()).engine_run_state(&id)?;
         api.engine.bus.publish(crate::bus::RunEvent::Changed {
@@ -607,10 +616,8 @@ impl Command for Revise {
         });
         let run = api.run(&id)?;
         let revising = RunsDb(&api.store()).run_revising(&run)?;
-        Ok(Revised {
-            run: api.api_run(&run)?,
-            revising,
-        })
+        let run = api.api_run(&api.store(), &run)?;
+        Ok(Revised { run, revising })
     }
 }
 
@@ -624,7 +631,7 @@ pub struct FlagRequest {
 }
 
 async fn choose(
-    app: &dyn App,
+    wiring: &Wiring,
     api: &Runs,
     id: &str,
     chat: Option<&str>,
@@ -681,14 +688,14 @@ async fn choose(
         .iter()
         .flat_map(|choice| choice.wakes.iter().map(|(chat, _)| chat.clone()))
         .collect();
-    app.resume_chats(&woken).await;
+    (wiring.resume_chats)(woken.clone()).await;
     let store = api.store();
     api.engine.notices_queued(woken);
     for touched in &touched {
         let Some(touched) = &RunsDb(&store).get_run(&touched.id)? else {
             continue;
         };
-        crate::monitor::advance(&store, touched, now)?;
+        crate::monitor::advance(&store, touched, now, api.cancel_error(&touched.id))?;
         let state = RunsDb(&store).engine_run_state(&touched.id)?;
         let phase = Phase::parse(&touched.status).unwrap_or(Phase::Running);
         api.engine.bus.publish(crate::bus::RunEvent::Changed {
@@ -849,12 +856,10 @@ impl Command for ChooseFlag {
         request: FlagRequest,
     ) -> ApiResult<FlagChosen> {
         let chat = cx.chat?;
-        let api = cx.app.runs()?;
-        let (flag, run) = choose(&*cx.app, &api, &id, chat.as_deref(), request).await?;
-        Ok(FlagChosen {
-            flag,
-            run: api.api_run(&run)?,
-        })
+        let api = cx.runs.clone();
+        let (flag, run) = choose(&cx.wiring, &api, &id, chat.as_deref(), request).await?;
+        let run = api.api_run(&api.store(), &run)?;
+        Ok(FlagChosen { flag, run })
     }
 }
 
@@ -876,7 +881,7 @@ fn abandon_run(api: &Runs, id: &str) -> ApiResult<()> {
     let contact = RunsDb(&api.store())
         .engine_run_state(id)?
         .map_or(Contact::Live, |state| state.contact);
-    if contact == Contact::Live && crate::cancel_error(id).is_none() {
+    if contact == Contact::Live && api.cancel_error(id).is_none() {
         return Err(ApiError(
             StatusCode::CONFLICT,
             format!("OpenResearch can reach run {id} again. Cancel it instead: `orx exp cancel --run {id}`."),
@@ -903,9 +908,11 @@ impl Command for Abandon {
     type Cx = Cx;
 
     async fn handle(cx: Cx, RunPath { id }: RunPath, (): ()) -> ApiResult<ApiRun> {
-        let api = cx.app.runs()?;
+        let api = cx.runs;
         abandon_run(&api, &id)?;
-        Ok(api.api_run(&api.run(&id)?)?)
+        let run = api.run(&id)?;
+        let view = api.api_run(&api.store(), &run)?;
+        Ok(view)
     }
 }
 
@@ -982,7 +989,7 @@ impl Command for Hosts {
     type Cx = Cx;
 
     async fn handle(cx: Cx, (): (), (): ()) -> ApiResult<Vec<HostView>> {
-        let api = cx.app.runs()?;
+        let api = cx.runs;
         let store = api.store();
         Ok(HostsDb(&store)
             .host_roots()?
@@ -1006,7 +1013,7 @@ impl Command for RetryHost {
 
     async fn handle(cx: Cx, HostAliasPath { alias }: HostAliasPath, (): ()) -> ApiResult<HostView> {
         use remote::transport::{HostClass, Status};
-        let api = cx.app.runs()?;
+        let api = cx.runs.clone();
         let states = api.runtime.host_states(&alias);
         if states.is_empty() {
             return Err(ApiError(StatusCode::NOT_FOUND, "Host not in use".into()));
@@ -1045,7 +1052,7 @@ impl Command for Cleanup {
     type Cx = Cx;
 
     async fn handle(cx: Cx, RunPath { id }: RunPath, (): ()) -> ApiResult<CleanedUp> {
-        let api = cx.app.runs()?;
+        let api = cx.runs.clone();
         let run = api.run(&id)?;
         if !crate::db::is_terminal_status(&run.status) {
             return Err(ApiError(
@@ -1126,7 +1133,7 @@ impl Command for Compute {
                 ))
             }
         };
-        let api = cx.app.runs()?;
+        let api = cx.runs.clone();
         let prompt: Option<remote::transport::Prompt> = if let Some(endpoint) = args.prompt.take() {
             if action != ComputeAction::Connect
                 || endpoint.port == 0
@@ -1215,7 +1222,7 @@ impl Command for RunLog {
         RunPath { id }: RunPath,
         query: LogQuery,
     ) -> std::result::Result<RunLogPage, RunError> {
-        let api = cx.app.runs()?;
+        let api = cx.runs.clone();
         let expected = query
             .ident
             .map(compute::backend::FileIdent::try_from)
@@ -1318,7 +1325,7 @@ impl Command for ReadLog {
 
     async fn handle(cx: Cx, RunPath { id }: RunPath, (): ()) -> ApiResult<OkReply> {
         let chat = cx.chat?;
-        let api = cx.app.runs()?;
+        let api = cx.runs.clone();
         blocking_api(move || {
             let store = Store::open_at(api.data_dir.clone())?;
             let run = crate::resolve::resolve_run(&store, &id)?;

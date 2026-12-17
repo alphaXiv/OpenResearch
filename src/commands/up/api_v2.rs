@@ -130,10 +130,9 @@ impl Api {
     }
 
     fn view(&self, run: &StoredRun) -> Result<Value> {
-        Ok(serde_json::to_value(::runs::run::ApiRun::new(
-            &self.store(),
-            run,
-        )?)?)
+        Ok(serde_json::to_value(
+            self.runs.api_run(&self.store(), run)?,
+        )?)
     }
 
     pub(crate) async fn force_stop_runs(&self, wait: Duration) {
@@ -404,7 +403,9 @@ fn save_view(
         Ok(runs) => {
             let now = system::now_ms();
             for run in runs {
-                if let Err(error) = ::runs::monitor::advance(&store, &run, now) {
+                if let Err(error) =
+                    ::runs::monitor::advance(&store, &run, now, api.runs.cancel_error(&run.id))
+                {
                     eprintln!("orx up: run {} after its view changed: {error:#}", run.id);
                 }
             }
@@ -446,7 +447,8 @@ async fn edit_chart(
             let matches = match view::stored(raw.as_ref()) {
                 Some(markup) => !body.is_default && markup == body.markup,
                 None if body.is_default => {
-                    let (_, monitor) = monitor::monitor(&store, &run)?;
+                    let (_, monitor) =
+                        monitor::monitor(&store, &run, api.runs.cancel_error(&run.id))?;
                     monitor["viewFrom"]["isDefault"] == true
                         && monitor["viewFrom"]["markup"] == body.markup
                 }
@@ -619,7 +621,7 @@ async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) ->
             let run = RunsDb(&store).get_run(&id)?
                 .ok_or_else(|| Refusal::Missing(format!("Run {id} not found.")))?;
             let raw = RunsDb(&store).experiment_monitor_settings(&run.experiment_id)?;
-            let (projection, monitor) = ::runs::monitor::monitor(&store, &run)?;
+            let (projection, monitor) = ::runs::monitor::monitor(&store, &run, api.runs.cancel_error(&run.id))?;
 
             let kept = if projection.snapshot().is_none() {
                 ::runs::monitor::checkpoint(&store, &id)?
@@ -652,6 +654,7 @@ async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) ->
         };
         ::runs::view::check(
             &store,
+            &api.runs,
             &id,
             body.markup.as_deref(),
             folded.as_ref(),
@@ -679,7 +682,7 @@ async fn monitor(
         let Some(run) = RunsDb(&store).get_run(&id)? else {
             return Ok(None);
         };
-        ::runs::monitor::monitor(&store, &run).map(Some)
+        ::runs::monitor::monitor(&store, &run, api.runs.cancel_error(&run.id)).map(Some)
     })
     .await;
     let (projection, monitor) = match read {

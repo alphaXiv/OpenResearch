@@ -5,6 +5,7 @@ use store::rows::IdRow;
 use store::schema;
 use store::UNFINISHED_TURN_STATES;
 use system::error::{anyhow, Result};
+use system::lease::Leases;
 use system::now_ms;
 
 const RECOVERY_ACTION_SQL: &str =
@@ -646,26 +647,28 @@ impl TurnsDb<'_> {
         .load::<StoredChatTurn>(&mut *self.conn())?)
     }
 
-    pub fn reconcile_unfinished_chat_turns(self) -> Result<Vec<StoredChatTurn>> {
+    pub fn reconcile_unfinished_chat_turns(self, leases: &Leases) -> Result<Vec<StoredChatTurn>> {
         self.finalize_usage_turns("codex-late:", "cancelled")?;
-        self.reconcile_unfinished_chat_turns_inner(true, &[])
+        self.reconcile_unfinished_chat_turns_inner(leases, true, &[])
     }
 
     pub fn reconcile_expired_unfinished_chat_turns(
         self,
+        leases: &Leases,
         held: &[String],
     ) -> Result<Vec<StoredChatTurn>> {
-        self.reconcile_unfinished_chat_turns_inner(false, held)
+        self.reconcile_unfinished_chat_turns_inner(leases, false, held)
     }
 
     fn reconcile_unfinished_chat_turns_inner(
         self,
+        leases: &Leases,
         include_existing_failures: bool,
         held: &[String],
     ) -> Result<Vec<StoredChatTurn>> {
         use schema::chat_turns;
         let transaction = self.begin_immediate()?;
-        let leased = system::lease::Leases(self.data_dir()).leased_chats(held)?;
+        let leased = leases.at(self.data_dir()).leased_chats(held)?;
         let newly_reconciled: std::collections::HashSet<String> = diesel::sql_query(format!(
             "UPDATE chat_turns
              SET state = 'failed',
@@ -686,7 +689,7 @@ impl TurnsDb<'_> {
         .map(|row| row.id)
         .collect();
         transaction.commit()?;
-        self.recover_terminal_usage(held)?;
+        self.recover_terminal_usage(leases, held)?;
         let failed = chat_turns::table
             .filter(chat_turns::state.eq("failed"))
             .filter(chat_turns::recovery_action.is_not_null())

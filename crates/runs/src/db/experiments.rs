@@ -154,10 +154,11 @@ impl RunsDb<'_> {
 
     pub fn delete_local_experiment(
         self,
+        leases: &system::lease::Leases,
         id: &str,
         before_rows: impl FnOnce() -> Result<()>,
     ) -> Result<()> {
-        self.while_deleting("experiment", || {
+        self.while_deleting(leases, "experiment", || {
             self.delete_local_experiment_locked(id, before_rows)
         })
     }

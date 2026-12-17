@@ -4,7 +4,7 @@ use crate::db::SearchRequest;
 use agents::models::routes as model_routes;
 use agents::transcript::ORX_MESSAGE_PREFIX;
 use agents::transcript::{OrxDisplay, OrxKind, OrxSource, PromptAnswer};
-use api::{Agent, ApiError, Command, Method, StatusCode, SwarmToolAccess};
+use api::{Admit, Agent, ApiError, Command, Method, StatusCode, SwarmToolAccess};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -315,12 +315,12 @@ tool!(
         let target = chat(&store, required(&args.chat_id, "chatId")?)?;
         let working = cx.chat.turns.state().occupied(&target.id).await.is_some();
 
-        let unread: Vec<news::News> = news::chat_news(&store, Some(&caller.id))?
+        let unread: Vec<news::News> = news::chat_news(&store, cx.chat.leases(), Some(&caller.id))?
             .into_iter()
             .filter(|item| item.target() == target.id)
             .filter(|item| !(working && matches!(item, news::News::Answer(_))))
             .collect();
-        let told = news::tell(&store, unread)?;
+        let told = news::tell(&store, cx.chat.leases(), unread)?;
 
         if told.is_empty() {
             delegation::status(&store, &target, working, &caller.id)?
@@ -1398,7 +1398,7 @@ async fn cancel(state: &Cx, caller: &StoredChatSession, args: &CancelArgs) -> Re
     let mut stopped = Vec::new();
     if state.chat.turns.stop(&target.id, turns::Stop::Hold).await? {
         stopped.push(target.id.clone());
-        news::mark_told(&store, &caller.id, &target.id)?;
+        news::mark_told(&store, state.chat.leases(), &caller.id, &target.id)?;
     }
     stopped.extend(state.chat.stop_delegates(&target.id).await?);
     Ok(if stopped.is_empty() {
@@ -1770,8 +1770,8 @@ async fn delegate(state: &Cx, caller: &StoredChatSession, args: DelegateArgs) ->
         });
     }
     let _admission = state
-        .app
-        .admit_project(&caller.project_id)
+        .host
+        .admit(Admit::Project(&caller.project_id))
         .map_err(|error| anyhow!(error.1))?;
     let permission = delegation::delegate_permission(caller, &route.harness)?;
     let title = trimmed(&args.title).map(str::to_string);
@@ -1795,7 +1795,7 @@ async fn delegate(state: &Cx, caller: &StoredChatSession, args: DelegateArgs) ->
             .and_then(|()| ChatsDb(&store).subscribe_chat(&caller.id, &child.id, None))
         {
             if created {
-                ChatsDb(&store).delete_chat_session(&child.id)?;
+                ChatsDb(&store).delete_chat_session(state.chat.leases(), &child.id)?;
             }
             return Err(error);
         }
@@ -1895,7 +1895,7 @@ async fn wait(state: &Cx, caller: &StoredChatSession, args: WaitArgs) -> Result<
             return Ok("This turn ended before any news arrived.".into());
         }
         let mut asked = false;
-        for item in news::chat_news(&store, Some(&caller.id))? {
+        for item in news::chat_news(&store, state.chat.leases(), Some(&caller.id))? {
             if !waiting.iter().any(|id| id == item.target())
                 || (matches!(item, news::News::Answer(_))
                     && state
@@ -1935,7 +1935,7 @@ async fn wait(state: &Cx, caller: &StoredChatSession, args: WaitArgs) -> Result<
         };
         let steered = state.chat.steered_since(&caller.id, started);
         if asked || done || steered || waiting.is_empty() || std::time::Instant::now() >= deadline {
-            let told = news::tell(&store, collected)?;
+            let told = news::tell(&store, state.chat.leases(), collected)?;
             let mut text = if told.is_empty() && steered {
                 "A message for this chat arrived; it follows this result.".to_string()
             } else if told.is_empty() {
@@ -2275,7 +2275,7 @@ fn children(store: &Store, id: &str) -> Result<Vec<(String, &'static str)>> {
 
 async fn models(state: &Cx, requested: Option<&str>) -> Result<Vec<model_routes::Model>> {
     let preferences = Store::open()?.ui_state()?;
-    let mut catalog = state.app.catalog().await;
+    let mut catalog = state.catalog.payload(&Default::default()).await;
     model_routes::filter_agents(&mut catalog, &preferences.hidden_agents, requested)
         .map_err(|error| anyhow!(error))?;
     Ok(model_routes::models(&catalog, &preferences.hidden_models))

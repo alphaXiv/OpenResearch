@@ -5,7 +5,7 @@ use system::error::{anyhow, Result};
 use crate::contract::{Driver, FailureCause, Harness};
 use crate::contract::{HarnessAuthState, HarnessInfo};
 use crate::options::HarnessOptions;
-use crate::{acp, antigravity, claude, codex, contract, cursor, hooks, opencode};
+use crate::{acp, antigravity, claude, codex, contract, cursor, opencode};
 
 pub const BUILTIN_HARNESSES: [&str; 5] =
     ["claude-code", "codex", "opencode", "cursor", "antigravity"];
@@ -159,7 +159,7 @@ async fn detect_with(agent: &dyn Harness, depth: Depth) -> Option<HarnessInfo> {
     let detected = agent
         .detect(&contract::DetectInput {
             snapshot,
-            offer_free_models: || hooks::hooks().free_models_offered(),
+            offer_free_models: crate::commands::model_feed::free_models_offered,
         })
         .await;
     if timing {

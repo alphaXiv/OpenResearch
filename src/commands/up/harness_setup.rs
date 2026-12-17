@@ -7,7 +7,7 @@ use portable_pty::PtySize;
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{bad_request, AppState};
+use super::{bad_request, Server};
 use crate::telemetry::harness::{InstallStep, SetupAttempt, MANAGED_INSTALL, MANAGED_LOOKUP};
 use agents::{managed, setup};
 use system::output::human_bytes;
@@ -70,7 +70,7 @@ fn profile_allowed(request: &SetupRequest) -> bool {
 }
 
 pub(super) async fn connect(
-    State(state): State<AppState>,
+    State(state): State<Server>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
     Query(request): Query<SetupRequest>,
@@ -151,7 +151,7 @@ pub(super) async fn connect(
 }
 
 async fn run(
-    state: &AppState,
+    state: &Server,
     socket: &mut WebSocket,
     request: &SetupRequest,
     attempt: &SetupAttempt,
@@ -165,15 +165,14 @@ async fn run(
         Action::Login | Action::Update => true,
     };
     if request.trigger == Trigger::Automatic {
-        let payload = super::harnesses_payload(
-            state,
-            &super::HarnessQuery {
+        let payload = state
+            .harnesses
+            .payload(&super::HarnessQuery {
                 refresh: Some(1),
                 retry: None,
                 harness: None,
-            },
-        )
-        .await;
+            })
+            .await;
         let Some(install) = setup::automatic_install_needed(&payload) else {
             attempt.record("interrupted", "detect", Some("not_eligible"), None, None);
             return Err(
@@ -207,7 +206,7 @@ async fn run(
                 let bin =
                     setup_program(&harness).map_err(|error| error.record(attempt, "detect"))?;
                 let args = if matches!(request.action, Action::Login) {
-                    let browser_elsewhere = state.remote_instance_id.is_some()
+                    let browser_elsewhere = state.mode.remote_instance_id.is_some()
                         || std::env::var_os("SSH_CONNECTION").is_some();
                     setup::login_args(&request.harness, browser_elsewhere)
                 } else {

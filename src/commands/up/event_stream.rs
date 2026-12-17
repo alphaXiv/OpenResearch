@@ -3,7 +3,7 @@ use projects::db::ProjectsDb;
 use remote::db::HostsDb;
 use runs::db::RunsDb;
 
-pub(super) async fn events(State(state): State<AppState>) -> Response {
+pub(super) async fn events(State(state): State<Server>) -> Response {
     let Ok(client) = state.runs.event_client() else {
         return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
@@ -147,7 +147,7 @@ async fn event_loop(
                 }
             };
             let mut batch = if opening || event.is_none() {
-                collect_events(&connection, &mut cursor).unwrap_or_default()
+                collect_events(&connection, &engine, &mut cursor).unwrap_or_default()
             } else {
                 Vec::new()
             };
@@ -196,7 +196,11 @@ fn sse_event(event: &UiEvent) -> Option<Event> {
     }
 }
 
-fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<UiEvent>> {
+fn collect_events(
+    store: &Store,
+    engine: &::runs::Runs,
+    cursor: &mut EventCursor,
+) -> Result<Vec<UiEvent>> {
     let mut out = Vec::new();
 
     let sampled_update = cursor
@@ -242,7 +246,7 @@ fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<UiEvent
             cursor.tailed.remove(&run_id);
         }
     }
-    push_chat_run_events(store, cursor, &mut out)?;
+    push_chat_run_events(store, engine, cursor, &mut out)?;
     if let Some(update) = sampled_update {
         cursor.update = Some(update);
     }
@@ -251,10 +255,11 @@ fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<UiEvent
 
 fn push_chat_run_events(
     store: &Store,
+    engine: &::runs::Runs,
     cursor: &mut EventCursor,
     out: &mut Vec<UiEvent>,
 ) -> Result<()> {
-    let shown_runs = serde_json::to_value(chat_shown_runs_json(store)?)?;
+    let shown_runs = serde_json::to_value(chat_shown_runs_json(store, engine)?)?;
     if cursor.chat_shown_runs.as_ref() != Some(&shown_runs) {
         out.push(UiEvent::ChatRuns {});
         cursor.chat_shown_runs = Some(shown_runs);
@@ -285,7 +290,7 @@ fn run_events(
                 return Ok(Vec::new());
             };
             return Ok(vec![UiEvent::RunUpdated {
-                run: ApiRun::new(store, &run)?,
+                run: engine.api_run(store, &run)?,
             }]);
         }
         Some(RunEvent::Grew { .. } | RunEvent::Notices { .. } | RunEvent::FlagReview { .. }) => {
@@ -321,10 +326,10 @@ fn run_events(
             cursor.followed.remove(&run.id);
         }
         out.push(UiEvent::RunUpdated {
-            run: ApiRun::new(store, &run)?,
+            run: engine.api_run(store, &run)?,
         });
     }
-    push_chat_run_events(store, cursor, &mut out)?;
+    push_chat_run_events(store, engine, cursor, &mut out)?;
     Ok(out)
 }
 

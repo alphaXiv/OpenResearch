@@ -309,7 +309,7 @@ pub(in crate::commands::up) async fn persistent_shutdown_signal() {
     }
 }
 
-pub(in crate::commands::up) fn spawn_restart_when_idle(state: AppState) {
+pub(in crate::commands::up) fn spawn_restart_when_idle(state: Server) {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(event_stream::UPDATE_SAMPLE_INTERVAL).await;
@@ -321,7 +321,7 @@ pub(in crate::commands::up) fn spawn_restart_when_idle(state: AppState) {
                 continue;
             }
             if begin_restart(&state, 0, false).await.is_ok() {
-                state.restart.notify_one();
+                state.lifecycle.restart.notify_one();
                 return;
             }
         }
@@ -332,7 +332,7 @@ pub(in crate::commands::up) static RESTART_COMMITTED: tokio::sync::Mutex<bool> =
     tokio::sync::Mutex::const_new(false);
 
 pub(in crate::commands::up) async fn begin_restart(
-    state: &AppState,
+    state: &Server,
     own_requests: usize,
     stop_agents: bool,
 ) -> std::result::Result<(), &'static str> {
@@ -343,7 +343,11 @@ pub(in crate::commands::up) async fn begin_restart(
     DRAINING.store(true, Ordering::SeqCst);
     let blocked = if ACTIVE.load(Ordering::SeqCst) > own_requests {
         Some("a request, a sign-in, a terminal or an import is still in progress.")
-    } else if state.data_dir_move_in_progress.load(Ordering::SeqCst) {
+    } else if state
+        .lifecycle
+        .data_dir_move_in_progress
+        .load(Ordering::SeqCst)
+    {
         Some("the data directory is moving.")
     } else if state.sign_ins.in_progress() {
         Some("an OpenCode sign-in is still open.")

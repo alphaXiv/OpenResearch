@@ -167,7 +167,11 @@ pub struct DeletedExperiment {
     pub branch_commit: Option<String>,
 }
 
-pub fn delete_experiment(store: &Store, id: &str) -> Result<DeletedExperiment> {
+pub fn delete_experiment(
+    store: &Store,
+    leases: &system::lease::Leases,
+    id: &str,
+) -> Result<DeletedExperiment> {
     let experiment = RunsDb(store)
         .get_local_experiment(id)?
         .ok_or_else(|| anyhow!("Experiment {id} not found."))?;
@@ -183,7 +187,7 @@ pub fn delete_experiment(store: &Store, id: &str) -> Result<DeletedExperiment> {
     let runs = RunsDb(store).list_runs_by_experiment(id)?.len();
     let branch = &experiment.branch_name;
     let mut branch_commit = None;
-    let deleted = RunsDb(store).delete_local_experiment(id, || {
+    let deleted = RunsDb(store).delete_local_experiment(leases, id, || {
         if owns_branch {
             branch_commit = Repo::open(&project.repo_path)
                 .delete_branch(branch)

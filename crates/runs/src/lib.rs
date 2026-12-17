@@ -93,6 +93,7 @@ struct Memory {
     verifying: HashMap<String, Weak<()>>,
     notify: HashMap<String, u64>,
     logs: HashMap<String, u64>,
+    cancel_errors: HashMap<String, String>,
 }
 
 pub(crate) struct Engine {
@@ -100,13 +101,6 @@ pub(crate) struct Engine {
     clock: Arc<dyn Clock>,
     pub bus: Bus,
     memory: Mutex<Memory>,
-}
-
-static CANCEL_ERRORS: std::sync::LazyLock<Mutex<HashMap<String, String>>> =
-    std::sync::LazyLock::new(Mutex::default);
-
-pub(crate) fn cancel_error(run_id: &str) -> Option<String> {
-    lock(&CANCEL_ERRORS).get(run_id).cloned()
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -131,6 +125,10 @@ impl Engine {
 
     fn memory(&self) -> MutexGuard<'_, Memory> {
         lock(&self.memory)
+    }
+
+    pub(crate) fn cancel_error(&self, run_id: &str) -> Option<String> {
+        self.memory().cancel_errors.get(run_id).cloned()
     }
 
     fn gate(&self, run_id: &str) -> Arc<tokio::sync::Mutex<()>> {
@@ -231,7 +229,7 @@ impl Engine {
             if matches!(outcome, StopProof::Undelivered { .. }) {
                 memory.cancels_sent.remove(run_id);
             }
-            let mut errors = lock(&CANCEL_ERRORS);
+            let errors = &mut memory.cancel_errors;
             match refused {
                 Some(detail) => errors.insert(run_id.into(), detail.clone()) != Some(detail),
                 None => errors.remove(run_id).is_some(),

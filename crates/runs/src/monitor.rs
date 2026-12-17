@@ -147,13 +147,13 @@ struct Lifecycle {
 }
 
 impl Lifecycle {
-    fn read(store: &Store, row: &StoredRun) -> Result<Self> {
+    fn read(store: &Store, row: &StoredRun, cancel_error: Option<String>) -> Result<Self> {
         let state = RunsDb(store)
             .engine_run_state(&row.id)?
             .filter(|_| super::is_engine_row(row));
         let launch = state.as_ref().and_then(|state| state.launch.as_ref());
         let backend = store::public_backend(&row.backend_json, launch);
-        let run = crate::run::Run::from_store(store, row)?;
+        let run = crate::run::Run::from_store(store, row, cancel_error)?;
         let state_word = run.display_status().into_owned();
         let experiment = RunsDb(store).get_local_experiment(&row.experiment_id)?;
         let parent = match experiment
@@ -1839,7 +1839,11 @@ pub(crate) fn install_events(sink: impl Fn(String, Arc<Value>) + Send + Sync + '
     let _ = SINK.set(Box::new(sink));
 }
 
-pub fn current(store: &Store, run: &StoredRun) -> Result<Option<Arc<Projection>>> {
+pub fn current(
+    store: &Store,
+    run: &StoredRun,
+    cancel_error: Option<String>,
+) -> Result<Option<Arc<Projection>>> {
     let now = system::now_ms();
     let ended = Phase::parse(&run.status).filter(|phase| phase.is_terminal());
     let settled = |published: &Published| {
@@ -1875,10 +1879,10 @@ pub fn current(store: &Store, run: &StoredRun) -> Result<Option<Arc<Projection>>
         if reusable {
             return Ok(Some(held.projection.clone()));
         }
-        return reprojected(store, run, now).map(Some);
+        return reprojected(store, run, now, cancel_error).map(Some);
     }
     if ended.is_none() {
-        return reprojected(store, run, now).map(Some);
+        return reprojected(store, run, now, cancel_error).map(Some);
     }
     let published = RunsDb(store)
         .run_monitor_state(&run.id)?
@@ -1888,7 +1892,7 @@ pub fn current(store: &Store, run: &StoredRun) -> Result<Option<Arc<Projection>>
         return Ok(None);
     };
     if !settled(&published) {
-        return reprojected(store, run, now).map(Some);
+        return reprojected(store, run, now, cancel_error).map(Some);
     }
     Ok(Some(Arc::new(Projection {
         summary: published.summary.clone(),
@@ -1899,8 +1903,13 @@ pub fn current(store: &Store, run: &StoredRun) -> Result<Option<Arc<Projection>>
     })))
 }
 
-fn reprojected(store: &Store, run: &StoredRun, now: i64) -> Result<Arc<Projection>> {
-    advance(store, run, now).or_else(|error| match slot(store, &run.id)?.held()? {
+fn reprojected(
+    store: &Store,
+    run: &StoredRun,
+    now: i64,
+    cancel_error: Option<String>,
+) -> Result<Arc<Projection>> {
+    advance(store, run, now, cancel_error).or_else(|error| match slot(store, &run.id)?.held()? {
         Some(held) if held.failed.is_some() => Ok(held.projection.clone()),
         _ => Err(error),
     })
@@ -1934,7 +1943,7 @@ pub async fn keep_current(runs: Arc<super::Runs>, mut stop: tokio::sync::watch::
                 Some(store) => store,
                 None => Store::open()?,
             };
-            let next = watch(&store, changed, held, Some(&engine));
+            let next = watch(&store, changed, held, &engine);
             Ok::<_, system::error::Error>((store, next))
         })
         .await;
@@ -1962,7 +1971,7 @@ fn watch(
     store: &Store,
     changed: Option<String>,
     held: BTreeSet<String>,
-    engine: Option<&super::Engine>,
+    engine: &super::Engine,
 ) -> Result<BTreeSet<String>> {
     let ids = match changed {
         Some(id) => std::iter::once(id).collect(),
@@ -1991,7 +2000,7 @@ fn watch(
             continue;
         };
         let now = system::now_ms();
-        let advanced = advance(store, &run, now);
+        let advanced = advance(store, &run, now, engine.cancel_error(&run.id));
         if let Ok(projection) = &advanced {
             let checked = check_rules(store, engine, &run, projection, system::now_ms());
             let mut failing = rule_errors().lock().unwrap_or_else(PoisonError::into_inner);
@@ -2037,7 +2046,7 @@ fn rule_errors() -> &'static Mutex<HashMap<String, String>> {
 
 fn check_rules(
     store: &Store,
-    engine: Option<&super::Engine>,
+    engine: &super::Engine,
     run: &StoredRun,
     projection: &Arc<Projection>,
     now: i64,
@@ -2152,28 +2161,29 @@ fn check_rules(
             },
         )
     };
-    match engine {
-        Some(engine) if stop.is_some() => {
-            engine.accept_stop(&run.id, record)?;
-        }
-        _ => {
-            record(store)?;
-        }
+    if stop.is_some() {
+        engine.accept_stop(&run.id, record)?;
+    } else {
+        record(store)?;
     }
-    if let Some(engine) = engine {
-        engine.notices_queued(woken);
-    }
+    engine.notices_queued(woken);
     Ok(())
 }
 
-pub fn advance(store: &Store, run: &StoredRun, now: i64) -> Result<Arc<Projection>> {
-    publish(store, run, now, SINK.get(), false).map(|(projection, _)| projection)
+pub fn advance(
+    store: &Store,
+    run: &StoredRun,
+    now: i64,
+    cancel_error: Option<String>,
+) -> Result<Arc<Projection>> {
+    publish(store, run, now, cancel_error, SINK.get(), false).map(|(projection, _)| projection)
 }
 
 fn publish(
     store: &Store,
     run: &StoredRun,
     now: i64,
+    cancel_error: Option<String>,
     sink: Option<&Sink>,
     wait: bool,
 ) -> Result<(Arc<Projection>, Option<Value>)> {
@@ -2188,7 +2198,7 @@ fn publish(
     };
     let held = slot.held()?;
     let projected = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        project(store, run, now, sink, &slot)
+        project(store, run, now, cancel_error, sink, &slot)
     }));
     let was = held.as_ref().and_then(|held| held.failed.clone());
     let cause = match projected {
@@ -2301,12 +2311,13 @@ fn project(
     store: &Store,
     run: &StoredRun,
     now: i64,
+    cancel_error: Option<String>,
     sink: Option<&Sink>,
     slot: &Slot,
 ) -> Result<Option<(Arc<Projection>, Option<Value>)>> {
     let poisoned = || anyhow!("Run {}'s monitor is poisoned", run.id);
     let held = slot.held()?;
-    let life = Lifecycle::read(store, run)?;
+    let life = Lifecycle::read(store, run, cancel_error)?;
     let life_key = life.key();
     let [checkpoint, status] = signal_paths(store.data_dir(), &run.id);
     let stamps = [stamp_of(&checkpoint), stamp_of(&status)];
@@ -2491,11 +2502,22 @@ fn project(
     Ok(Some((projection, event)))
 }
 
-pub fn monitor(store: &Store, run: &StoredRun) -> Result<(Arc<Projection>, Value)> {
+pub fn monitor(
+    store: &Store,
+    run: &StoredRun,
+    cancel_error: Option<String>,
+) -> Result<(Arc<Projection>, Value)> {
     for _ in 0..3 {
-        let projection = publish(store, run, system::now_ms(), SINK.get(), true)
-            .map(|(projection, _)| projection)
-            .context(MONITOR_UNREAD)?;
+        let projection = publish(
+            store,
+            run,
+            system::now_ms(),
+            cancel_error.clone(),
+            SINK.get(),
+            true,
+        )
+        .map(|(projection, _)| projection)
+        .context(MONITOR_UNREAD)?;
         if projection.snapshot.is_some() || projection.published.generation.is_empty() {
             let monitor = projection.monitor();
             return Ok((projection, monitor));
@@ -2516,8 +2538,13 @@ pub fn monitor(store: &Store, run: &StoredRun) -> Result<(Arc<Projection>, Value
     Err(anyhow!(SERIES_MOVING))
 }
 
-pub fn offline(store: &Store, run: &StoredRun, now: i64) -> Result<Value> {
-    let life = Lifecycle::read(store, run)?;
+pub fn offline(
+    store: &Store,
+    run: &StoredRun,
+    now: i64,
+    cancel_error: Option<String>,
+) -> Result<Value> {
+    let life = Lifecycle::read(store, run, cancel_error)?;
     let [checkpoint, _] = signal_paths(store.data_dir(), &run.id);
     let fold = fold_at(store.data_dir(), &run.id, stamp_of(&checkpoint), None);
     let [parent, earlier] = related_checkpoints(store, &life);

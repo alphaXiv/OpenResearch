@@ -15,7 +15,6 @@ account = { path = "../account" }
 agents = { path = "../agents" }
 anyhow.workspace = true
 api = { path = "../api" }
-async-trait.workspace = true
 base64.workspace = true
 compute = { path = "../compute" }
 diesel.workspace = true

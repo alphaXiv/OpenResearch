@@ -200,7 +200,7 @@ impl command::Command for RestartAfterUpdate {
                 format!("OpenResearch can't restart yet: {blocked} Try again once it finishes."),
             ));
         }
-        let restart = state.restart.clone();
+        let restart = state.lifecycle.restart.clone();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(250)).await;
             restart.notify_one();

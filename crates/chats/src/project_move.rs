@@ -14,7 +14,6 @@ pub type ProjectChangeGuard = Box<dyn Fn(&str) -> Option<Box<dyn Send>> + Send +
 
 use crate::db::ChatsDb;
 use projects::MOVE_CANCELLED as CANCELLED;
-use system::lease::Leases;
 const CHANGED: &str =
     "This chat's project changed in another window; open the chat again to try again.";
 const BUSY: &str = "A chat is busy.";
@@ -187,7 +186,7 @@ impl Chats {
         let busy = self.turns.busy().await;
         let store = Store::open()?;
         for id in sessions {
-            if busy.contains(id) || Leases(store.data_dir()).chat_turn_leased(id)? {
+            if busy.contains(id) || self.leases().at(store.data_dir()).chat_turn_leased(id)? {
                 return Ok(false);
             }
         }

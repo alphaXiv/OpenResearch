@@ -82,7 +82,7 @@ impl command::Command for CompleteOnboarding {
         req: CompleteOnboardingReq,
     ) -> std::result::Result<OnboardingCompletion, ApiError> {
         let state = cx.state;
-        reject_if_moving(&state)?;
+        state.lifecycle.reject_if_moving()?;
         if agents::agent(&req.harness).is_none() {
             return Err(bad_request(format!("unknown agent: {}", req.harness)));
         }

@@ -108,7 +108,7 @@ impl Command for RemoveFoundProvider {
         (): (),
     ) -> std::result::Result<OkReply, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(api::Admit::DataDir)?;
         if !crate::opencode::local_models::is_found_provider_id(&id) {
             return Err(bad_request("Choose a provider your OpenCode has."));
         }

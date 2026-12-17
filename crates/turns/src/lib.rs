@@ -72,9 +72,11 @@ pub struct TurnsConfig {
 pub struct LeaseGate {
     pub moving: Arc<AtomicBool>,
     pub lock: Arc<Mutex<()>>,
+    pub leases: system::lease::Leases,
 }
 
 pub struct Turns {
+    leases: system::lease::Leases,
     observer: Weak<dyn TurnObserver>,
     forward: Box<dyn Fn(TurnEvent) + Send + Sync>,
     env: Arc<AgentEnv>,
@@ -100,6 +102,7 @@ impl Turns {
     pub fn start(cfg: TurnsConfig, observer: Weak<dyn TurnObserver>) -> Arc<Self> {
         let (events, _) = broadcast::channel(256);
         let turns = Arc::new(Self {
+            leases: cfg.lease_gate.leases.clone(),
             observer,
             forward: cfg.events,
             env: cfg.env,

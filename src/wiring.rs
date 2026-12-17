@@ -18,7 +18,7 @@ impl agents::hooks::Hooks for Orx {
     }
 
     fn hosted_endpoints(&self) -> Vec<agents::hooks::HostedEndpoint> {
-        crate::commands::up::model_feed::hosted_endpoints()
+        agents::commands::model_feed::hosted_endpoints()
             .into_iter()
             .map(|endpoint| agents::hooks::HostedEndpoint {
                 id: endpoint.id,
@@ -36,10 +36,6 @@ impl agents::hooks::Hooks for Orx {
                     .collect(),
             })
             .collect()
-    }
-
-    fn free_models_offered(&self) -> bool {
-        crate::commands::up::model_feed::free_models_offered()
     }
 
     fn readonly_orx(&self, tokens: &[&str], stage: &str) -> bool {
