@@ -51,6 +51,7 @@ import {
   mutSelectChatBranch,
   mutSetChatConfiguration,
   mutSteerQueuedMessage,
+  mutEditQueuedMessage,
 } from "../queries/chat";
 import { useMutate } from "@clo/react-mutation";
 import { nativeOptions, sessionAcpHarness } from "../acp";
@@ -735,6 +736,7 @@ export function ChatPanel({
   const threadRef = useRef<HTMLDivElement>(null);
   const localFind = useState<number | null>(null);
   const [findRequest, setFindRequest] = find ?? localFind;
+  const [editingQueued, setEditingQueued] = useState<{ sessionId: string; id: string; original: string; text: string } | null>(null);
   const [branchReturn, setBranchReturn] = useState<{ sessionId: string; leafId: string } | null>(null);
   const searchRegion = useSyncExternalStore(subscribeCommandRegion, commandRegion);
   const openFind = useCallback(() => setFindRequest(Date.now()), [setFindRequest]);
@@ -2929,6 +2931,34 @@ export function ChatPanel({
     });
   }
 
+  function commitQueuedEdit() {
+    const editing = editingQueued;
+    if (!editing) return;
+    setEditingQueued(null);
+    const next = editing.text.trim();
+    if (!next || next === editing.original.trim()) return;
+    setSettingsError(null);
+    mutEditQueuedMessage.runWithOptions(workspace, editing.sessionId, editing.id, next, {
+      onError: (error) => {
+        setSettingsError(m.chat_edit_queued_failed({ error: ltr(error instanceof Error ? error.message : String(error)) }));
+        setEditingQueued((current) => current ?? { ...editing, text: next });
+      },
+    });
+  }
+
+  useEffect(() => {
+    const editing = editingQueued;
+    if (!editing || editing.sessionId !== activeId || !queueItems || parked.some((item) => item.id === editing.id)) return;
+    setEditingQueued(null);
+    const unsaved = editing.text.trim();
+    if (!unsaved || unsaved === editing.original.trim()) return;
+    setSettingsError(m.chat_edit_queued_sent_first());
+    if (!draft.trim()) {
+      composerRef.current?.setText(unsaved, unsaved.length);
+      composerRef.current?.focus("end");
+    }
+  }, [editingQueued, activeId, queueItems, parked, draft]);
+
   function sendQueuedNow(itemId: string) {
     if (!activeId) return;
     setSettingsError(null);
@@ -3467,6 +3497,7 @@ export function ChatPanel({
               {parked.map((q, index) => {
                 const canStartPaused = paused && !usageLimit && !limitTimerStopped && !(limitTurn && !usageLimit);
                 const canSendNow = q.dispatchState === "queued" && ((canSteerTurn && q.canSteer === true) || canStartPaused);
+                const editing = editingQueued?.sessionId === activeId && editingQueued.id === q.id ? editingQueued : null;
                 return (
                 <div
                   key={q.id}
@@ -3476,10 +3507,33 @@ export function ChatPanel({
                   {q.dispatchState === "blocked"
                     ? <TriangleAlert size={14} className="shrink-0 text-accent-amber" />
                     : <Clock size={14} className="shrink-0 text-muted" />}
-                  <span className="flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-text">
-                    {q.text}
-                  </span>
-                  {q.dispatchState !== "blocked" && !canSendNow && (
+                  {editing ? (
+                    <>
+                      <textarea
+                        dir="auto"
+                        autoFocus
+                        rows={1}
+                        aria-label={m.chat_edit_queued_message()}
+                        value={editing.text}
+                        onFocus={(event) => event.currentTarget.setSelectionRange(event.currentTarget.value.length, event.currentTarget.value.length)}
+                        onChange={(event) => setEditingQueued({ ...editing, text: event.target.value })}
+                        onBlur={commitQueuedEdit}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
+                            event.preventDefault();
+                            event.currentTarget.blur();
+                          }
+                        }}
+                        className="min-w-0 flex-1 resize-none field-sizing-content max-h-40 rounded-sm border border-focus-border bg-background px-1.5 py-0.5 text-sm text-text outline-none"
+                      />
+                      <EscapeScope onEscape={() => setEditingQueued(null)} />
+                    </>
+                  ) : (
+                    <span className="flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-text">
+                      {q.text}
+                    </span>
+                  )}
+                  {q.dispatchState !== "blocked" && !canSendNow && !editing && (
                     <span className="shrink-0 text-sm text-muted">
                       {q.dispatchState === "retrying" ? queuedRetryLabel(q.nextRetryAt, queueClock)
                         : limitTimerStopped || (limitTurn && !usageLimit) ? m.chat_queued_waiting()
@@ -3510,7 +3564,19 @@ export function ChatPanel({
                       )}
                     </>
                   ) : (
-                    <>
+                    editing ? null : <>
+                      {activeId && q.dispatchState === "queued" && q.canEdit === true && (
+                        <Tooltip interactive content={m.chat_edit_queued_message()}>
+                          <button
+                            type="button"
+                            aria-label={m.a11y_edit_queued_message({ text: autoDir(q.text) })}
+                            onClick={() => setEditingQueued({ sessionId: activeId, id: q.id, original: q.text, text: q.text })}
+                            className="shrink-0 inline-flex items-center justify-center w-4 h-4 p-0 border-0 rounded-full text-muted bg-transparent cursor-pointer [&:hover]:text-text"
+                          >
+                            <Pencil size={12} />
+                          </button>
+                        </Tooltip>
+                      )}
                       {canSendNow && (
                         <Button
                           type="button"

@@ -866,6 +866,27 @@
       }
     },
     {
+      "name": "chats.queue.edit",
+      "method": "PATCH",
+      "path": "/api/chat/sessions/{id}/queue/{itemId}",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/QueueItemPath"
+      },
+      "input": {
+        "$ref": "#/$defs/EditQueuedReq"
+      },
+      "output": {
+        "$ref": "#/$defs/OkReply"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "chats.queue.retry",
       "method": "POST",
       "path": "/api/chat/sessions/{id}/queue/{itemId}",
@@ -9741,6 +9762,17 @@
         "icon": true
       }
     },
+    "EditQueuedReq": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
     "Empty": {
       "type": "object"
     },
@@ -15564,6 +15596,9 @@
           ]
         },
         "canSteer": {
+          "type": "boolean"
+        },
+        "canEdit": {
           "type": "boolean"
         },
         "dispatchState": {

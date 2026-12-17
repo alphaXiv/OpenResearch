@@ -75,6 +75,66 @@ test('a message sent during a turn waits in the queue and runs when the turn end
   await expect(transcript).toContainText(/The loader is done\.[\s\S]*Then add a validation split\.[\s\S]*Added a 10% validation split\./)
 })
 
+test('a queued message can be edited until it sends, and an edit it outruns comes back to the composer', async ({ page, project, agent }) => {
+  agent.script('Write the data loader.', [{ say: 'Writing the loader. ' }, { hold: 'busy' }, { say: 'The loader is done.' }])
+  agent.script('Then add a 20% validation split.', [{ hold: 'splitting' }, { say: 'Added a 20% validation split.' }])
+  agent.script('Then plot the loss.', [{ hold: 'plotting' }, { say: 'Plotted the loss.' }])
+  await project.open(page)
+  await send(page, 'Write the data loader.')
+  await agent.reached('busy')
+  await send(page, 'Then add a validation split.')
+  await send(page, 'Then plot the loss.')
+  const editor = page.getByRole('textbox', { name: 'Edit queued message' })
+
+  await test.step('Enter saves the edit in place', async () => {
+    await page.getByRole('button', { name: /Edit queued message:.*Then add a validation split\./ }).click()
+    await editor.fill('Then add a 20% validation split.')
+    await editor.press('Enter')
+    await expect(editor).toBeHidden()
+    await expect(page.getByText('Then add a 20% validation split.')).toBeVisible()
+  })
+
+  await test.step('Escape drops the edit and leaves the turn running', async () => {
+    await page.getByRole('button', { name: /Edit queued message:.*Then add a 20% validation split\./ }).click()
+    await editor.fill('Then add a 50% validation split.')
+    await editor.press('Escape')
+    await expect(editor).toBeHidden()
+    await expect(page.getByText('Then add a 20% validation split.')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+  })
+
+  await test.step('an edit the send outruns lands in the composer with the reason', async () => {
+    await page.getByRole('button', { name: /Edit queued message:.*Then add a 20% validation split\./ }).click()
+    await editor.fill('Then add a 30% validation split.')
+    agent.release('busy')
+    await agent.reached('splitting')
+    await expect(page.getByText('This message was sent before your edit was saved. Send the change as a new message.')).toBeVisible()
+    await expect(composer(page)).toHaveText('Then add a 30% validation split.')
+  })
+
+  await test.step('a save the send outruns comes back to the composer too', async () => {
+    await composer(page).fill('')
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    await page.route(/\/api\/chat\/sessions\/[^/]+\/queue\/[^/]+$/, async (route) => {
+      if (route.request().method() !== 'PATCH') return route.fallback()
+      await held
+      await route.continue()
+    })
+    await page.getByRole('button', { name: /Edit queued message:.*Then plot the loss\./ }).click()
+    await editor.fill('Then plot the loss on a log scale.')
+    await editor.press('Enter')
+    await expect(editor).toBeHidden()
+    agent.release('splitting')
+    await agent.reached('plotting')
+    release()
+    await expect(composer(page)).toHaveText('Then plot the loss on a log scale.')
+    await expect(page.getByText('This message was sent before your edit was saved. Send the change as a new message.')).toBeVisible()
+    agent.release('plotting')
+    await expect(page.getByText('Plotted the loss.')).toBeVisible()
+  })
+})
+
 test('Stop pauses the turn and holds queued messages until Resume continues the turn', async ({ page, project, agent }) => {
   agent.script('Train for ten epochs.', [{ say: 'Epoch 1 of 10. ' }, { hold: 'training' }, { say: 'Epoch 2 of 10.' }])
   agent.script('Plot the loss.', [{ say: 'Plotted the loss.' }])

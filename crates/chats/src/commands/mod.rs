@@ -2763,6 +2763,40 @@ impl Command for RetryQueuedChat {
     }
 }
 
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct EditQueuedReq {
+    text: String,
+}
+
+pub struct EditQueuedChat;
+
+impl Command for EditQueuedChat {
+    const NAME: &'static str = "chats.queue.edit";
+    const METHOD: Option<Method> = Some(Method::PATCH);
+    const PATH: &'static str = "/api/chat/sessions/{id}/queue/{itemId}";
+    type Path = QueueItemPath;
+    type Input = EditQueuedReq;
+    type Output = OkReply;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        cx: Cx,
+        QueueItemPath { id, item_id }: QueueItemPath,
+        EditQueuedReq { text }: EditQueuedReq,
+    ) -> std::result::Result<OkReply, ApiError> {
+        let state = cx;
+        state.app.reject_if_stopping()?;
+        state.app.reject_if_moving()?;
+        match state.chat.edit_queued(&id, &item_id, &text).await? {
+            crate::queue::EditQueuedOutcome::Edited => Ok(OK),
+            crate::queue::EditQueuedOutcome::Conflict(reason) => {
+                Err(ApiError(StatusCode::CONFLICT, reason.into()))
+            }
+        }
+    }
+}
+
 #[derive(Serialize, schemars::JsonSchema)]
 pub struct QueueSteered {
     ok: bool,

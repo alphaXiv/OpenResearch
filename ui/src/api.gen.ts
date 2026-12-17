@@ -250,6 +250,8 @@ export type Done = { ok: boolean };
 
 export type Edit = { name?: string | null; logo?: string | null; icon?: unknown };
 
+export type EditQueuedReq = { text: string };
+
 export type Empty = Record<string, unknown>;
 
 export type EnableProjectGithubReq = { organization?: string | null };
@@ -684,7 +686,7 @@ export type QueueRetried = { ok: boolean; retried: boolean };
 
 export type QueueSteered = { ok: boolean; steered: boolean };
 
-export type QueuedMessage = { id: string; text: string; orx?: OrxSource | null; images?: string[]; annotations?: string[]; target?: { harness: HarnessId; profile: string | null; model: string | null } | null; planMode?: boolean | null; canSteer?: boolean; dispatchState: "queued" | "retrying" | "blocked" | "steering"; nextRetryAt?: number | null; error?: string | null };
+export type QueuedMessage = { id: string; text: string; orx?: OrxSource | null; images?: string[]; annotations?: string[]; target?: { harness: HarnessId; profile: string | null; model: string | null } | null; planMode?: boolean | null; canSteer?: boolean; canEdit?: boolean; dispatchState: "queued" | "retrying" | "blocked" | "steering"; nextRetryAt?: number | null; error?: string | null };
 
 export type RayPreflight = { reachable: boolean; address: string; rayVersion: string | null; error: string | null };
 
@@ -1365,6 +1367,12 @@ export interface Commands {
     params: QueueItemPath;
     input: null;
     output: QueueRemoved;
+    error: ApiError;
+  };
+  "chats.queue.edit": {
+    params: QueueItemPath;
+    input: EditQueuedReq;
+    output: OkReply;
     error: ApiError;
   };
   "chats.queue.retry": {
@@ -2949,6 +2957,7 @@ export const commands = {
   "chats.native.list": { method: "GET", path: "/api/chat/native-sessions" },
   "chats.openSide": { method: "POST", path: "/api/chat/sessions/{id}/side" },
   "chats.queue.cancel": { method: "DELETE", path: "/api/chat/sessions/{id}/queue/{itemId}" },
+  "chats.queue.edit": { method: "PATCH", path: "/api/chat/sessions/{id}/queue/{itemId}" },
   "chats.queue.retry": { method: "POST", path: "/api/chat/sessions/{id}/queue/{itemId}" },
   "chats.queue.steer": { method: "POST", path: "/api/chat/sessions/{id}/queue/{itemId}/steer" },
   "chats.recoverTurn": { method: "POST", path: "/api/chat/sessions/{id}/turns/{turnId}/recover" },

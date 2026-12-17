@@ -60,6 +60,7 @@ impl schemars::JsonSchema for QueuedItem {
                 },
                 "planMode": { "type": ["boolean", "null"] },
                 "canSteer": { "type": "boolean" },
+                "canEdit": { "type": "boolean" },
                 "dispatchState": { "enum": ["queued", "retrying", "blocked", "steering"] },
                 "nextRetryAt": { "type": ["integer", "null"] },
                 "error": { "type": ["string", "null"] },
