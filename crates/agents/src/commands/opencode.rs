@@ -3,11 +3,11 @@ use serde::Deserialize;
 use system::error::anyhow;
 
 use super::{CreatedId, Cx, EntryPath, OpenCodeError};
-pub use crate::opencode::local_models::AddProvider;
+pub use agents_opencode::local_models::AddProvider;
 
 pub async fn require_opencode(
-) -> std::result::Result<crate::opencode::ResolvedBinary, OpenCodeError> {
-    Ok(crate::opencode::resolve_binary().await?)
+) -> std::result::Result<agents_opencode::ResolvedBinary, OpenCodeError> {
+    Ok(agents_opencode::resolve_binary().await?)
 }
 
 pub struct ListOpenCodeProviders;
@@ -19,7 +19,7 @@ impl Command for ListOpenCodeProviders {
     const AGENT: Agent = Agent::CLI;
     type Path = ();
     type Input = ();
-    type Output = Vec<crate::opencode::local_models::ProviderView>;
+    type Output = Vec<agents_opencode::local_models::ProviderView>;
     type Error = OpenCodeError;
     type Cx = Cx;
 
@@ -27,8 +27,8 @@ impl Command for ListOpenCodeProviders {
         _: Cx,
         (): (),
         (): (),
-    ) -> std::result::Result<Vec<crate::opencode::local_models::ProviderView>, OpenCodeError> {
-        Ok(crate::opencode::local_models::provider_list()?)
+    ) -> std::result::Result<Vec<agents_opencode::local_models::ProviderView>, OpenCodeError> {
+        Ok(agents_opencode::local_models::provider_list()?)
     }
 }
 
@@ -39,7 +39,7 @@ impl Command for AddOpenCodeProvider {
     const METHOD: Option<Method> = Some(Method::POST);
     const PATH: &'static str = "/api/opencode/providers";
     type Path = ();
-    type Input = crate::opencode::local_models::AddProvider;
+    type Input = agents_opencode::local_models::AddProvider;
     type Output = CreatedId;
     type Error = OpenCodeError;
     type Cx = Cx;
@@ -47,10 +47,10 @@ impl Command for AddOpenCodeProvider {
     async fn handle(
         cx: Cx,
         (): (),
-        req: crate::opencode::local_models::AddProvider,
+        req: agents_opencode::local_models::AddProvider,
     ) -> std::result::Result<CreatedId, OpenCodeError> {
-        let binary = crate::opencode::resolve_binary().await.ok();
-        let id = crate::opencode::signin::add_provider(binary.as_ref(), req)
+        let binary = agents_opencode::resolve_binary().await.ok();
+        let id = agents_opencode::signin::add_provider(binary.as_ref(), req)
             .await
             .map_err(|e| bad_request(e.to_string()))?;
         cx.catalog.recheck_local_models().await;
@@ -81,10 +81,10 @@ impl Command for ReplaceOpenCodeKey {
         EntryPath { id }: EntryPath,
         req: SaveOpenCodeKeyReq,
     ) -> std::result::Result<OkReply, OpenCodeError> {
-        if !crate::opencode::local_models::providers()?.contains_key(&id) {
+        if !agents_opencode::local_models::providers()?.contains_key(&id) {
             return Err(not_found("provider").into());
         }
-        crate::opencode::local_models::replace_key(&id, &req.api_key)
+        agents_opencode::local_models::replace_key(&id, &req.api_key)
             .map_err(|e| bad_request(e.to_string()))?;
         cx.catalog.recheck_local_models().await;
         Ok(OK)
@@ -110,11 +110,11 @@ impl Command for RemoveFoundProvider {
     ) -> std::result::Result<OkReply, ApiError> {
         let state = cx;
         state.host.admit(api::Admit::DataDir)?;
-        if !crate::opencode::local_models::is_found_provider_id(&id) {
+        if !agents_opencode::local_models::is_found_provider_id(&id) {
             return Err(bad_request("Choose a provider your OpenCode has."));
         }
-        if crate::opencode::local_models::providers()?.contains_key(&id)
-            || crate::opencode::local_models::read()?.contains_key(&id)
+        if agents_opencode::local_models::providers()?.contains_key(&id)
+            || agents_opencode::local_models::read()?.contains_key(&id)
         {
             return Err(bad_request(
                 "OpenResearch added this provider. Remove it from its own row in Settings → Agents.",
@@ -124,14 +124,14 @@ impl Command for RemoveFoundProvider {
         let provider = id.clone();
         let key = format!("opencode:{id}");
         tokio::task::spawn_blocking(move || {
-            crate::opencode::delete_found_provider(&id)?;
-            crate::accounts::profiles::forget(&key)
+            agents_opencode::delete_found_provider(&id)?;
+            agents_shared::accounts::profiles::forget(&key)
         })
         .await
         .map_err(|e| anyhow!("Provider removal failed: {e}"))?
         .map_err(|error| {
             let status = if error
-                .downcast_ref::<crate::opencode::FoundProviderGone>()
+                .downcast_ref::<agents_opencode::FoundProviderGone>()
                 .is_some()
             {
                 StatusCode::NOT_FOUND
@@ -163,15 +163,15 @@ impl Command for RemoveOpenCodeProvider {
         (): (),
     ) -> std::result::Result<OkReply, OpenCodeError> {
         cx.sign_ins.cancel_integration(&id).await;
-        if let Some(record) = crate::opencode::local_models::providers()?.get(&id) {
+        if let Some(record) = agents_opencode::local_models::providers()?.get(&id) {
             if matches!(
                 record.credential,
-                crate::opencode::local_models::ProviderCredential::Oauth
+                agents_opencode::local_models::ProviderCredential::Oauth
             ) {
-                crate::opencode::signin::sign_out(&require_opencode().await?, &id).await?;
+                agents_opencode::signin::sign_out(&require_opencode().await?, &id).await?;
             }
         }
-        crate::opencode::local_models::remove_provider(&id)?;
+        agents_opencode::local_models::remove_provider(&id)?;
         cx.catalog.prune_provider(&id, None).await;
         Ok(OK)
     }
@@ -185,7 +185,7 @@ impl Command for ListOpenCodeIntegrations {
     const PATH: &'static str = "/api/opencode/integrations";
     type Path = ();
     type Input = ();
-    type Output = Vec<crate::opencode::signin::Integration>;
+    type Output = Vec<agents_opencode::signin::Integration>;
     type Error = OpenCodeError;
     type Cx = Cx;
 
@@ -193,9 +193,9 @@ impl Command for ListOpenCodeIntegrations {
         _: Cx,
         (): (),
         (): (),
-    ) -> std::result::Result<Vec<crate::opencode::signin::Integration>, OpenCodeError> {
+    ) -> std::result::Result<Vec<agents_opencode::signin::Integration>, OpenCodeError> {
         let binary = require_opencode().await?;
-        Ok(crate::opencode::signin::integrations(&binary).await?)
+        Ok(agents_opencode::signin::integrations(&binary).await?)
     }
 }
 
@@ -206,16 +206,16 @@ impl Command for StartOpenCodeSignIn {
     const METHOD: Option<Method> = Some(Method::POST);
     const PATH: &'static str = "/api/opencode/sign-in";
     type Path = ();
-    type Input = crate::opencode::signin::SignIn;
-    type Output = crate::opencode::signin::SignInStarted;
+    type Input = agents_opencode::signin::SignIn;
+    type Output = agents_opencode::signin::SignInStarted;
     type Error = OpenCodeError;
     type Cx = Cx;
 
     async fn handle(
         cx: Cx,
         (): (),
-        req: crate::opencode::signin::SignIn,
-    ) -> std::result::Result<crate::opencode::signin::SignInStarted, OpenCodeError> {
+        req: agents_opencode::signin::SignIn,
+    ) -> std::result::Result<agents_opencode::signin::SignInStarted, OpenCodeError> {
         let binary = require_opencode().await?;
         Ok(cx
             .sign_ins
@@ -238,7 +238,7 @@ impl Command for OpenCodeSignInStatus {
     const PATH: &'static str = "/api/opencode/sign-in/{attempt}";
     type Path = SignInPath;
     type Input = ();
-    type Output = crate::opencode::signin::SignInStatus;
+    type Output = agents_opencode::signin::SignInStatus;
     type Error = OpenCodeError;
     type Cx = Cx;
 
@@ -246,12 +246,12 @@ impl Command for OpenCodeSignInStatus {
         cx: Cx,
         SignInPath { attempt }: SignInPath,
         (): (),
-    ) -> std::result::Result<crate::opencode::signin::SignInStatus, OpenCodeError> {
+    ) -> std::result::Result<agents_opencode::signin::SignInStatus, OpenCodeError> {
         let status = cx
             .sign_ins
             .status(&attempt)
             .ok_or_else(|| not_found("sign-in"))?;
-        if matches!(status, crate::opencode::signin::SignInStatus::Complete) {
+        if matches!(status, agents_opencode::signin::SignInStatus::Complete) {
             cx.catalog.recheck_local_models().await;
         }
         Ok(status)

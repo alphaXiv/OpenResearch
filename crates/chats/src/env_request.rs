@@ -31,11 +31,12 @@ impl Chats {
             native_id: Some(prompt_id.clone()),
             ..Default::default()
         };
-        let held = self
+        match self
             .turns
-            .post_held_card(session_id, prompt_id, prompt)
-            .await?;
-        match held.wait(timeout).await {
+            .permissions()
+            .ask(session_id, prompt_id, prompt, timeout)
+            .await?
+        {
             Some(PermissionDecision::Allow { updated_input }) => Ok(updated_input
                 .and_then(|told| told["text"].as_str().map(str::to_string))
                 .unwrap_or_default()),
@@ -71,6 +72,7 @@ impl Chats {
         let host = self.clone();
         tokio::task::spawn_blocking(move || {
             host.turns
+                .permissions()
                 .settle_request(
                     &session.id,
                     &req,

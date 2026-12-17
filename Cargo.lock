@@ -21,6 +21,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "store",
+ "store-sql",
  "system",
  "tokio",
  "tokio-util",
@@ -101,20 +102,24 @@ name = "agents"
 version = "0.2.32"
 dependencies = [
  "account",
- "agent-client-protocol",
+ "agents-acp",
+ "agents-antigravity",
+ "agents-claude",
+ "agents-codex",
+ "agents-contract",
+ "agents-cursor",
+ "agents-opencode",
+ "agents-shared",
  "anyhow",
  "api",
  "async-trait",
  "base64 0.22.1",
- "fd-lock",
  "flate2",
  "futures",
- "keep",
  "libc",
  "reqwest",
  "rusqlite",
  "ruzstd",
- "same-file",
  "schemars 1.2.2",
  "semver",
  "serde",
@@ -124,12 +129,165 @@ dependencies = [
  "system",
  "tar",
  "tokio",
- "tokio-util",
- "toml 0.8.2",
  "url",
  "uuid",
  "windows-sys 0.61.2",
  "zip",
+]
+
+[[package]]
+name = "agents-acp"
+version = "0.2.32"
+dependencies = [
+ "account",
+ "agent-client-protocol",
+ "agents-contract",
+ "agents-shared",
+ "async-trait",
+ "base64 0.22.1",
+ "futures",
+ "keep",
+ "schemars 1.2.2",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "system",
+ "tokio",
+ "tokio-util",
+ "toml 0.8.2",
+ "uuid",
+]
+
+[[package]]
+name = "agents-antigravity"
+version = "0.2.32"
+dependencies = [
+ "account",
+ "agents-acp",
+ "agents-contract",
+ "agents-shared",
+ "anyhow",
+ "async-trait",
+ "keep",
+ "serde_json",
+ "system",
+ "tokio",
+]
+
+[[package]]
+name = "agents-claude"
+version = "0.2.32"
+dependencies = [
+ "account",
+ "agents-contract",
+ "agents-shared",
+ "async-trait",
+ "futures",
+ "keep",
+ "libc",
+ "serde",
+ "serde_json",
+ "system",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "agents-codex"
+version = "0.2.32"
+dependencies = [
+ "account",
+ "agents-contract",
+ "agents-shared",
+ "async-trait",
+ "futures",
+ "keep",
+ "rusqlite",
+ "schemars 1.2.2",
+ "serde",
+ "serde_json",
+ "system",
+ "tokio",
+ "toml 0.8.2",
+]
+
+[[package]]
+name = "agents-contract"
+version = "0.2.32"
+dependencies = [
+ "async-trait",
+ "keep",
+ "schemars 1.2.2",
+ "serde",
+ "serde_json",
+ "system",
+ "tokio",
+]
+
+[[package]]
+name = "agents-cursor"
+version = "0.2.32"
+dependencies = [
+ "agents-contract",
+ "agents-shared",
+ "async-trait",
+ "keep",
+ "serde",
+ "serde_json",
+ "system",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "agents-opencode"
+version = "0.2.32"
+dependencies = [
+ "account",
+ "agents-contract",
+ "agents-shared",
+ "anyhow",
+ "async-trait",
+ "base64 0.22.1",
+ "futures",
+ "keep",
+ "libc",
+ "reqwest",
+ "rusqlite",
+ "schemars 1.2.2",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "store",
+ "system",
+ "tokio",
+ "tokio-util",
+ "uuid",
+]
+
+[[package]]
+name = "agents-shared"
+version = "0.2.32"
+dependencies = [
+ "agents-contract",
+ "base64 0.22.1",
+ "fd-lock",
+ "futures",
+ "keep",
+ "libc",
+ "same-file",
+ "schemars 1.2.2",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "store",
+ "system",
+ "tokio",
+ "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -624,6 +782,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "store",
+ "store-sql",
  "system",
  "tokio",
  "turns",
@@ -3068,6 +3227,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "store",
+ "store-sql",
  "system",
  "tao",
  "tokio",
@@ -3537,6 +3697,7 @@ dependencies = [
  "sha1",
  "sha2",
  "store",
+ "store-sql",
  "system",
  "tokio",
  "tokio-tungstenite",
@@ -3910,6 +4071,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "store",
+ "store-sql",
  "system",
  "tokio",
  "unicode-segmentation",
@@ -4480,6 +4642,16 @@ dependencies = [
  "schemars 1.2.2",
  "serde",
  "serde_json",
+ "store-sql",
+ "system",
+]
+
+[[package]]
+name = "store-sql"
+version = "0.2.32"
+dependencies = [
+ "diesel",
+ "regex",
  "system",
 ]
 
@@ -5092,6 +5264,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "store",
+ "store-sql",
  "system",
  "tokio",
  "uuid",

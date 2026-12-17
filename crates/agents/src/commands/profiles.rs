@@ -74,13 +74,13 @@ impl Command for SetAgentProfileKey {
         if key.is_empty() {
             return Err(bad_request("Enter your OpenAI API key."));
         }
-        let bin = crate::codex::find_codex()
+        let bin = agents_codex::find_codex()
             .ok_or_else(|| bad_request("Install OpenAI Codex before adding an OpenAI API key."))?;
         let env = crate::profiles::login_env(&id).map_err(bad_request)?;
 
         let mut command = system::process::tokio_command(&bin);
         command.args(["login", "--with-api-key"]);
-        crate::shared::prepare_env(&mut command);
+        agents_shared::prepare_env(&mut command);
         command
             .envs(env)
             .stdin(std::process::Stdio::piped())
@@ -185,20 +185,20 @@ impl Command for DeleteAgentProfile {
             .ok_or_else(|| bad_request("Choose an existing agent account"))?;
         if let Ok(env) = crate::profiles::login_env(&id) {
             let bin = if harness == "claude-code" {
-                crate::claude::find_claude()
+                agents_claude::find_claude()
             } else {
-                crate::codex::find_codex()
+                agents_codex::find_codex()
             };
             if let Some(bin) = bin {
                 let mut command = system::process::tokio_command(bin);
                 if harness == "claude-code" {
                     command
-                        .args(crate::claude::profile_args())
+                        .args(agents_claude::profile_args())
                         .args(["auth", "logout"]);
                 } else {
                     command.arg("logout");
                 }
-                crate::shared::prepare_env(&mut command);
+                agents_shared::prepare_env(&mut command);
                 command
                     .envs(env)
                     .stdin(std::process::Stdio::null())

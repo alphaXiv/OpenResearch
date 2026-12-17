@@ -94,9 +94,7 @@ use system::now_ms;
 use turns::db::{ChatTurnAdmission, StoredChatMessage, StoredChatTurn};
 use turns::interrupt_background;
 use turns::transcript::cleanup_session_transcript_artifacts;
-use turns::transcript::{
-    ensure_annotation_answer_display, first_unresolved_permission_id, unresolved_prompt,
-};
+use turns::transcript::{first_unresolved_permission_id, unresolved_prompt};
 use turns::Stop;
 use turns::TurnOverrides;
 use turns::{session_harness, transcript::stored_to_wire};
@@ -2835,8 +2833,7 @@ impl Chats {
     }
 
     pub(crate) async fn respond(self: &Arc<Self>, mut req: PromptAnswer) -> Result<()> {
-        let gate = self.turns.respond_lock(&req.session_id).await;
-        let _gate = gate.lock().await;
+        let _gate = self.turns.permissions().lock_answers(&req.session_id).await;
 
         let session = Store::open()?
             .get_chat_session(&req.session_id)?
@@ -2884,7 +2881,7 @@ impl Chats {
                     )
                     .await;
             }
-            self.turns.resolve_prompt_card(&req);
+            self.turns.permissions().resolve_prompt_card(&req);
             return Ok(());
         }
         if prompt.kind == "permission"
@@ -2906,9 +2903,9 @@ impl Chats {
 
         let action = self
             .turns
-            .answer_prompt(harness.as_ref(), &session, &prompt, &req)
+            .permissions()
+            .answer_prompt(harness.as_ref(), &session, &prompt, &mut req)
             .await?;
-        ensure_annotation_answer_display(&prompt, &mut req);
 
         // Each arm delivers the answer FIRST and only then marks the card
         // resolved (`resolve_prompt_card`). The old order (resolve, then
@@ -2982,14 +2979,14 @@ impl Chats {
                 .await?;
                 let mut prompt_echo = req;
                 prompt_echo.annotations.clear();
-                self.turns.resolve_prompt_card(&prompt_echo);
+                self.turns.permissions().resolve_prompt_card(&prompt_echo);
                 Ok(())
             }
             ResumeAction::Handled { plan_mode } => {
                 if let Some(plan_mode) = plan_mode {
                     self.set_plan_mode(&req.session_id, plan_mode).await?;
                 }
-                self.turns.resolve_prompt_card(&req);
+                self.turns.permissions().resolve_prompt_card(&req);
                 if prompt.native_id.is_some()
                     && req.from.is_some()
                     && agents::agent(&session.harness)
@@ -3010,7 +3007,7 @@ impl Chats {
                 Ok(())
             }
             ResumeAction::Nothing => {
-                self.turns.resolve_prompt_card(&req);
+                self.turns.permissions().resolve_prompt_card(&req);
                 if let Ok(Some(session)) = Store::open()?.get_chat_session(&req.session_id) {
                     self.emit(ChatEvent::ChatSession {
                         session: Box::new(session_json(&session, false)),

@@ -1,7 +1,6 @@
 use crate::Turns;
 use agents::contract::NativeConfiguration;
 use diesel::prelude::*;
-use diesel::sql_types::Text;
 use diesel::OptionalExtension;
 use serde_json::Value;
 use store::schema::chat_sessions;
@@ -120,14 +119,25 @@ impl Turns {
             },
             NativeConfiguration::Set { path, value } => (path, value),
         };
-        let changed = diesel::sql_query(
-            "UPDATE chat_sessions
-             SET acp_configuration = jsonb_set(COALESCE(acp_configuration, jsonb('[]')), ?2, json(?3))
-             WHERE id = ?1 AND acp_launch IS NOT NULL",
+        let changed = diesel::update(
+            chat_sessions::table
+                .filter(chat_sessions::id.eq(session_id))
+                .filter(chat_sessions::acp_launch.is_not_null()),
         )
-        .bind::<Text, _>(session_id)
-        .bind::<Text, _>(path)
-        .bind::<Text, _>(value.to_string())
+        .set(
+            chat_sessions::acp_configuration.eq(diesel::dsl::jsonb_set_1::<
+                diesel::sql_types::Jsonb,
+                diesel::sql_types::Json,
+                _,
+                _,
+                _,
+            >(
+                store_sql::coalesce(chat_sessions::acp_configuration, serde_json::json!([])),
+                path,
+                diesel::dsl::json::<diesel::sql_types::Text, _>(value.to_string()),
+            )
+            .nullable()),
+        )
         .execute(&mut *store.conn())?;
         if changed != 1 {
             return Err(anyhow!("ACP session no longer exists"));

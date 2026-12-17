@@ -26,6 +26,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 store = { path = "../store" }
+store-sql = { path = "../store-sql" }
 system = { path = "../system" }
 tokio.workspace = true
 tokio-util = { version = "0.7", features = ["io"] }

@@ -1,11 +1,10 @@
 use super::RunsDb;
 use super::StopContext;
-use super::PENDING_NOTICE;
+use super::{notice_has_turn, pending_notice, CHAT_DONE};
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Jsonb, Nullable, Text};
 use serde_json::Value;
 use std::collections::BTreeSet;
-use store::rows::{Exists, IdRow};
 use store::schema::{run_monitor_events, run_notices, runs};
 use store::{schema, StoredRun};
 use system::error::{anyhow, Context, Result};
@@ -44,40 +43,17 @@ pub struct FlagEvent {
     pub body: Value,
 }
 
-#[derive(Debug, Clone, QueryableByName)]
+#[derive(Debug, Clone)]
 pub struct FlagWake {
-    #[diesel(sql_type = BigInt)]
     pub id: i64,
-    #[diesel(sql_type = Text)]
     pub flag_id: String,
-    #[diesel(sql_type = Text)]
     pub chat_session_id: String,
-    #[diesel(sql_type = Text)]
     pub dedupe: String,
-    #[diesel(sql_type = Bool)]
     pub claimed: bool,
-    #[diesel(sql_type = Bool)]
     pub attached: bool,
-    #[diesel(sql_type = Bool)]
     pub delivered: bool,
-    #[diesel(sql_type = Bool)]
     pub retired: bool,
-    #[diesel(sql_type = Nullable<Text>)]
     pub turn: Option<String>,
-}
-
-#[derive(QueryableByName)]
-struct Admitted {
-    #[diesel(sql_type = BigInt)]
-    id: i64,
-    #[diesel(sql_type = Text)]
-    run_id: String,
-    #[diesel(sql_type = Text)]
-    flag_id: String,
-    #[diesel(sql_type = Text)]
-    body: String,
-    #[diesel(sql_type = Bool)]
-    ended: bool,
 }
 
 pub struct FlagChoice {
@@ -113,67 +89,161 @@ pub fn open_flag(events: &[FlagEvent]) -> Option<&str> {
 
 impl RunsDb<'_> {
     pub fn retire_unadmitted_flag_wakes(self, now: i64) -> Result<()> {
-        diesel::sql_query(
-            "UPDATE run_notices AS n SET retired_at = ?1, client_turn_id = NULL,
-                    next_delivery_at = NULL, delivery_error = NULL
-             WHERE n.kind = 'watch_flag' AND delivered_at IS NULL AND retired_at IS NULL
-               AND NOT EXISTS (SELECT 1 FROM chat_turns t WHERE t.session_id = n.chat_session_id
-                               AND t.client_turn_id = n.client_turn_id)
-               AND NOT EXISTS (
-                   SELECT 1 FROM runs r JOIN chat_sessions s ON s.id = n.chat_session_id
-                   WHERE r.id = n.run_id AND r.cancel_requested = 0 AND r.cancel_accepted_at IS NULL
-                     AND r.status <> 'cancelled' AND s.archived = 0
-                     AND NOT EXISTS (SELECT 1 FROM run_notices d WHERE d.run_id = r.id
-                                     AND d.chat_session_id = s.id AND d.dedupe = 'chat-done')
-                     AND CASE WHEN n.dedupe GLOB 'ask:*' THEN (
-                         SELECT json_extract(e.body_json, '$.c') = 'ask'
-                             AND json_extract(e.body_json, '$.by') = 'user'
-                             AND n.dedupe = 'ask:' || COALESCE(json_extract(e.body_json, '$.requestId'), '')
-                         FROM run_monitor_events e WHERE e.run_id = r.id AND e.kind = 'choice'
-                           AND json_extract(e.body_json, '$.flagId') = n.flag_id
-                         ORDER BY e.seq DESC LIMIT 1
-                     ) ELSE (r.status NOT IN ('done', 'failed', 'lost')
-                              OR COALESCE(r.ended_at, r.updated_at) < n.created_at)
-                         AND NOT EXISTS (SELECT 1 FROM run_monitor_events e
-                             WHERE e.run_id = r.id AND e.kind = 'choice'
-                               AND json_extract(e.body_json, '$.flagId') = n.flag_id)
-                     END
-               )",
-        )
-        .bind::<BigInt, _>(now)
-        .execute(&mut *self.conn())?;
-        Ok(())
+        use diesel::sqlite::expression::dsl::json_extract_string;
+        use schema::chat_sessions;
+        let tx = self.begin_immediate()?;
+        let mut conn = self.conn();
+        let candidates = run_notices::table
+            .filter(run_notices::kind.eq(WATCH_FLAG))
+            .filter(run_notices::delivered_at.is_null())
+            .filter(run_notices::retired_at.is_null())
+            .filter(diesel::dsl::not(notice_has_turn()))
+            .select((
+                run_notices::id,
+                run_notices::run_id,
+                run_notices::chat_session_id,
+                run_notices::dedupe,
+                run_notices::flag_id,
+                run_notices::created_at,
+            ))
+            .load::<(i64, String, String, String, String, i64)>(&mut *conn)?;
+        if candidates.is_empty() {
+            drop(conn);
+            return tx.commit();
+        }
+        let run_ids = candidates
+            .iter()
+            .map(|(_, run, ..)| run.clone())
+            .collect::<BTreeSet<_>>();
+        let found_runs = runs::table
+            .filter(runs::id.eq_any(&run_ids))
+            .select((
+                runs::id,
+                runs::cancel_requested,
+                runs::cancel_accepted_at,
+                runs::status,
+                store_sql::coalesce(runs::ended_at, runs::updated_at),
+            ))
+            .load::<(String, bool, Option<i64>, String, i64)>(&mut *conn)?
+            .into_iter()
+            .map(|(id, requested, accepted, status, ended)| {
+                (id, (requested, accepted, status, ended))
+            })
+            .collect::<std::collections::HashMap<_, _>>();
+        let archived = chat_sessions::table
+            .filter(chat_sessions::id.eq_any(candidates.iter().map(|(_, _, chat, ..)| chat)))
+            .select((chat_sessions::id, chat_sessions::archived))
+            .load::<(String, bool)>(&mut *conn)?
+            .into_iter()
+            .collect::<std::collections::HashMap<_, _>>();
+        let done = run_notices::table
+            .filter(run_notices::run_id.eq_any(&run_ids))
+            .filter(run_notices::dedupe.eq(CHAT_DONE))
+            .select((run_notices::run_id, run_notices::chat_session_id))
+            .load::<(String, String)>(&mut *conn)?
+            .into_iter()
+            .collect::<std::collections::HashSet<_>>();
+        let choices = run_monitor_events::table
+            .filter(run_monitor_events::run_id.eq_any(&run_ids))
+            .filter(run_monitor_events::kind.eq("choice"))
+            .order(run_monitor_events::seq)
+            .select((
+                run_monitor_events::run_id,
+                json_extract_string(run_monitor_events::body_json, "$.flagId"),
+                json_extract_string(run_monitor_events::body_json, "$.c"),
+                json_extract_string(run_monitor_events::body_json, "$.by"),
+                json_extract_string(run_monitor_events::body_json, "$.requestId"),
+            ))
+            .load::<(
+                String,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+            )>(&mut *conn)?;
+        let mut retired = Vec::new();
+        for (id, run, chat, dedupe, flag, created_at) in candidates {
+            let flag_choices = || {
+                choices
+                    .iter()
+                    .filter(|choice| choice.0 == run && choice.1.as_deref() == Some(flag.as_str()))
+            };
+            let alive = found_runs
+                .get(&run)
+                .is_some_and(|(requested, accepted, status, ended)| {
+                    !requested
+                        && accepted.is_none()
+                        && status != "cancelled"
+                        && archived.get(&chat) == Some(&false)
+                        && !done.contains(&(run.clone(), chat.clone()))
+                        && if dedupe.starts_with("ask:") {
+                            flag_choices()
+                                .next_back()
+                                .is_some_and(|(_, _, c, by, request)| {
+                                    c.as_deref() == Some("ask")
+                                        && by.as_deref() == Some("user")
+                                        && dedupe
+                                            == format!(
+                                                "ask:{}",
+                                                request.as_deref().unwrap_or_default()
+                                            )
+                                })
+                        } else {
+                            (!matches!(status.as_str(), "done" | "failed" | "lost")
+                                || *ended < created_at)
+                                && flag_choices().next().is_none()
+                        }
+                });
+            if !alive {
+                retired.push(id);
+            }
+        }
+        diesel::update(run_notices::table.filter(run_notices::id.eq_any(retired)))
+            .set((
+                run_notices::retired_at.eq(now),
+                run_notices::client_turn_id.eq(None::<String>),
+                run_notices::next_delivery_at.eq(None::<i64>),
+                run_notices::delivery_error.eq(None::<String>),
+            ))
+            .execute(&mut *conn)?;
+        drop(conn);
+        tx.commit()
     }
 
     pub fn admit_flag_wakes(self, chat: &str, turn: &str, now: i64) -> Result<Vec<String>> {
         self.retire_unadmitted_flag_wakes(now)?;
-        diesel::sql_query(format!(
-            "UPDATE run_notices AS n SET client_turn_id = NULL
-             WHERE n.kind = 'watch_flag' AND n.chat_session_id = ?1 AND n.client_turn_id = ?2
-               AND n.delivered_at IS NULL AND n.retired_at IS NULL AND NOT ({PENDING_NOTICE})"
-        ))
-        .bind::<Text, _>(chat)
-        .bind::<Text, _>(turn)
-        .execute(&mut *self.conn())?;
-        let rows = diesel::sql_query(
-            "SELECT n.id, n.run_id, n.flag_id, n.body,
-                    n.dedupe GLOB 'ask:*' AND r.status IN ('done', 'failed', 'lost') AS ended
-             FROM run_notices n JOIN runs r ON r.id = n.run_id
-             WHERE n.kind = 'watch_flag' AND n.chat_session_id = ?1 AND n.client_turn_id = ?2
-               AND n.delivered_at IS NULL AND n.retired_at IS NULL ORDER BY n.id",
+        diesel::update(
+            run_notices::table
+                .filter(run_notices::kind.eq(WATCH_FLAG))
+                .filter(run_notices::chat_session_id.eq(chat))
+                .filter(run_notices::client_turn_id.eq(turn))
+                .filter(run_notices::delivered_at.is_null())
+                .filter(run_notices::retired_at.is_null())
+                .filter(diesel::dsl::not(pending_notice())),
         )
-        .bind::<Text, _>(chat)
-        .bind::<Text, _>(turn)
-        .load::<Admitted>(&mut *self.conn())?;
+        .set(run_notices::client_turn_id.eq(None::<String>))
+        .execute(&mut *self.conn())?;
+        let rows = run_notices::table
+            .inner_join(runs::table)
+            .filter(run_notices::kind.eq(WATCH_FLAG))
+            .filter(run_notices::chat_session_id.eq(chat))
+            .filter(run_notices::client_turn_id.eq(turn))
+            .filter(run_notices::delivered_at.is_null())
+            .filter(run_notices::retired_at.is_null())
+            .order(run_notices::id)
+            .select((
+                run_notices::id,
+                run_notices::run_id,
+                run_notices::flag_id,
+                run_notices::body,
+                run_notices::dedupe,
+                runs::status,
+            ))
+            .load::<(i64, String, String, String, String, String)>(&mut *self.conn())?;
         let mut bodies = Vec::with_capacity(rows.len());
-        for Admitted {
-            id,
-            run_id: run,
-            flag_id: flag,
-            mut body,
-            ended,
-        } in rows
-        {
+        for (id, run, flag, mut body, dedupe, status) in rows {
+            let ended =
+                dedupe.starts_with("ask:") && matches!(status.as_str(), "done" | "failed" | "lost");
             if ended {
                 let run = self
                     .get_run(&run)?
@@ -214,16 +284,29 @@ impl RunsDb<'_> {
         now: i64,
         body: &Value,
     ) -> Result<()> {
-        diesel::sql_query(
-            "INSERT INTO run_monitor_events (run_id, seq, kind, created_at, body_json)
-             VALUES (?1, (SELECT COALESCE(MAX(seq), 0) + 1 FROM run_monitor_events WHERE run_id = ?1),
-                     ?2, ?3, ?4)",
-        )
-        .bind::<Text, _>(run_id)
-        .bind::<Text, _>(kind)
-        .bind::<BigInt, _>(now)
-        .bind::<Jsonb, _>(body)
-        .execute(&mut *self.conn())?;
+        diesel::insert_into(run_monitor_events::table)
+            .values(
+                run_monitor_events::table
+                    .filter(run_monitor_events::run_id.eq(run_id))
+                    .select((
+                        run_id.into_sql::<Text>(),
+                        store_sql::coalesce(
+                            diesel::dsl::max(run_monitor_events::seq),
+                            0_i64.into_sql::<BigInt>(),
+                        ) + 1_i64,
+                        kind.into_sql::<Text>(),
+                        now.into_sql::<BigInt>(),
+                        body.into_sql::<Jsonb>(),
+                    )),
+            )
+            .into_columns((
+                run_monitor_events::run_id,
+                run_monitor_events::seq,
+                run_monitor_events::kind,
+                run_monitor_events::created_at,
+                run_monitor_events::body_json,
+            ))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
@@ -233,6 +316,7 @@ impl RunsDb<'_> {
     }
 
     pub fn run_revising(self, run: &StoredRun) -> Result<bool> {
+        use schema::chat_turns;
         use schema::run_monitor_events as e;
         if run.status != "cancelled" {
             return Ok(false);
@@ -248,44 +332,100 @@ impl RunsDb<'_> {
             return Ok(false);
         };
         let turn = revision["turnId"].as_str().unwrap_or_default();
-        Ok(diesel::sql_query(
-            "SELECT EXISTS(SELECT 1 FROM chat_turns WHERE id = ?1
-                             AND state IN ('preparing', 'retrying', 'running'))
-                    AND NOT EXISTS(SELECT 1 FROM runs WHERE experiment_id = ?2 AND id != ?3
-                                     AND created_at >= ?4) AS found",
+        Ok(diesel::select(
+            diesel::dsl::exists(
+                chat_turns::table
+                    .find(turn)
+                    .filter(chat_turns::state.eq_any(["preparing", "retrying", "running"])),
+            )
+            .and(diesel::dsl::not(diesel::dsl::exists(
+                runs::table
+                    .filter(runs::experiment_id.eq(&run.experiment_id))
+                    .filter(runs::id.ne(&run.id))
+                    .filter(runs::created_at.ge(run.created_at)),
+            ))),
         )
-        .bind::<Text, _>(turn)
-        .bind::<Text, _>(&run.experiment_id)
-        .bind::<Text, _>(&run.id)
-        .bind::<BigInt, _>(run.created_at)
-        .get_result::<Exists>(&mut *self.conn())?
-        .found)
+        .get_result(&mut *self.conn())?)
     }
 
     pub fn run_flag_wakes(self, run_id: &str) -> Result<Vec<FlagWake>> {
-        Ok(diesel::sql_query(
-            "SELECT n.chat_session_id, n.dedupe, n.client_turn_id IS NOT NULL AS claimed,
-                    n.delivered_at IS NOT NULL AS delivered,
-                    n.retired_at IS NOT NULL AS retired, t.state AS turn, n.id, n.flag_id,
-                    n.dedupe GLOB 'resume:*' OR COALESCE(n.client_turn_id NOT GLOB 'flag-wake:*', 0)
-                        AS attached
-             FROM run_notices n
-             LEFT JOIN chat_turns t ON t.session_id = n.chat_session_id AND t.client_turn_id = n.client_turn_id
-             WHERE n.run_id = ?1 AND n.kind = 'watch_flag' ORDER BY n.id",
-        )
-        .bind::<Text, _>(run_id)
-        .load(&mut *self.conn())?)
+        use schema::chat_turns;
+        Ok(run_notices::table
+            .left_join(
+                chat_turns::table.on(chat_turns::session_id.eq(run_notices::chat_session_id).and(
+                    chat_turns::client_turn_id
+                        .nullable()
+                        .eq(run_notices::client_turn_id),
+                )),
+            )
+            .filter(run_notices::run_id.eq(run_id))
+            .filter(run_notices::kind.eq(WATCH_FLAG))
+            .order(run_notices::id)
+            .select((
+                run_notices::id,
+                run_notices::flag_id,
+                run_notices::chat_session_id,
+                run_notices::dedupe,
+                run_notices::client_turn_id,
+                run_notices::delivered_at,
+                run_notices::retired_at,
+                chat_turns::state.nullable(),
+            ))
+            .load::<(
+                i64,
+                String,
+                String,
+                String,
+                Option<String>,
+                Option<i64>,
+                Option<i64>,
+                Option<String>,
+            )>(&mut *self.conn())?
+            .into_iter()
+            .map(
+                |(
+                    id,
+                    flag_id,
+                    chat_session_id,
+                    dedupe,
+                    client_turn_id,
+                    delivered,
+                    retired,
+                    turn,
+                )| {
+                    FlagWake {
+                        id,
+                        flag_id,
+                        chat_session_id,
+                        attached: dedupe.starts_with("resume:")
+                            || client_turn_id
+                                .as_deref()
+                                .is_some_and(|id| !id.starts_with("flag-wake:")),
+                        dedupe,
+                        claimed: client_turn_id.is_some(),
+                        delivered: delivered.is_some(),
+                        retired: retired.is_some(),
+                        turn,
+                    }
+                },
+            )
+            .collect())
     }
 
     pub fn flag_wake_runs_for_turn(self, turn_id: &str) -> Result<Vec<String>> {
-        let rows = diesel::sql_query(
-            "SELECT DISTINCT n.run_id AS id FROM chat_turns t
-             JOIN run_notices n ON n.chat_session_id = t.session_id AND n.client_turn_id = t.client_turn_id
-             WHERE t.id = ?1 AND n.kind = 'watch_flag' AND n.retired_at IS NULL",
-        )
-        .bind::<Text, _>(turn_id)
-        .load::<IdRow>(&mut *self.conn())?;
-        Ok(rows.into_iter().map(|row| row.id).collect())
+        use schema::chat_turns;
+        Ok(chat_turns::table
+            .inner_join(
+                run_notices::table.on(run_notices::chat_session_id
+                    .eq(chat_turns::session_id)
+                    .and(run_notices::client_turn_id.eq(chat_turns::client_turn_id.nullable()))),
+            )
+            .filter(chat_turns::id.eq(turn_id))
+            .filter(run_notices::kind.eq(WATCH_FLAG))
+            .filter(run_notices::retired_at.is_null())
+            .select(run_notices::run_id)
+            .distinct()
+            .load(&mut *self.conn())?)
     }
 
     pub fn retire_unconfirmed_flag_wakes(
@@ -293,53 +433,132 @@ impl RunsDb<'_> {
         chat: Option<&str>,
         now: i64,
     ) -> Result<BTreeSet<String>> {
-        let rows = diesel::sql_query(
-            "UPDATE run_notices AS n SET retired_at = ?2, delivery_error = ?3
-             WHERE n.kind = 'watch_flag'
-               AND (n.dedupe GLOB 'resume:*' OR n.client_turn_id NOT GLOB 'flag-wake:*')
-               AND n.delivered_at IS NULL AND n.retired_at IS NULL
-               AND (?1 IS NULL OR n.chat_session_id = ?1)
-               AND EXISTS (
-                   SELECT 1 FROM chat_turns t
-                   WHERE t.session_id = n.chat_session_id AND t.client_turn_id = n.client_turn_id
-                     AND t.state = 'completed'
-               )
-             RETURNING run_id AS id",
+        use schema::chat_turns;
+        let rows = diesel::update(
+            run_notices::table
+                .filter(run_notices::kind.eq(WATCH_FLAG))
+                .filter(
+                    store_sql::glob("resume:*", run_notices::dedupe).or(diesel::dsl::not(
+                        store_sql::glob(
+                            "flag-wake:*",
+                            run_notices::client_turn_id.assume_not_null(),
+                        ),
+                    )),
+                )
+                .filter(run_notices::delivered_at.is_null())
+                .filter(run_notices::retired_at.is_null())
+                .filter(
+                    chat.is_none()
+                        .into_sql::<Bool>()
+                        .or(run_notices::chat_session_id.eq(chat.unwrap_or_default())),
+                )
+                .filter(diesel::dsl::exists(
+                    chat_turns::table
+                        .filter(chat_turns::session_id.eq(run_notices::chat_session_id))
+                        .filter(
+                            chat_turns::client_turn_id
+                                .nullable()
+                                .eq(run_notices::client_turn_id),
+                        )
+                        .filter(chat_turns::state.eq("completed")),
+                )),
         )
-        .bind::<Nullable<Text>, _>(chat)
-        .bind::<BigInt, _>(now)
-        .bind::<Text, _>(FLAG_DELIVERY_UNCONFIRMED)
-        .load::<IdRow>(&mut *self.conn())?;
-        Ok(rows.into_iter().map(|row| row.id).collect())
+        .set((
+            run_notices::retired_at.eq(now),
+            run_notices::delivery_error.eq(FLAG_DELIVERY_UNCONFIRMED),
+        ))
+        .returning(run_notices::run_id)
+        .get_results::<String>(&mut *self.conn())?;
+        Ok(rows.into_iter().collect())
     }
 
     pub fn flag_follow_up_runs(self, turn: Option<(&str, &str)>) -> Result<Vec<String>> {
-        let (chat, client_turn_id) = turn.unzip();
-        let rows = diesel::sql_query(
-            "SELECT DISTINCT n.run_id AS id FROM run_notices n
-             JOIN runs r ON r.id = n.run_id
-             LEFT JOIN chat_turns t ON t.session_id = n.chat_session_id AND t.client_turn_id = n.client_turn_id
-             WHERE n.kind = 'watch_flag' AND r.cancel_requested = 0 AND r.cancel_accepted_at IS NULL
-               AND ((?1 IS NULL AND ((t.state = 'completed' AND n.delivered_at IS NOT NULL)
-                        OR (n.retired_at IS NOT NULL AND n.client_turn_id IS NULL
-                            AND r.status IN ('done', 'failed', 'lost')
-                            AND COALESCE(r.ended_at, r.updated_at) >= n.created_at)))
-                    OR (n.chat_session_id = ?1 AND (n.retired_at IS NOT NULL
-                        OR t.state IN ('interrupted', 'failed'))
-                        AND NOT EXISTS (SELECT 1 FROM run_notices result
-                            WHERE result.chat_session_id = ?1 AND result.kind <> 'watch_flag'
-                              AND (result.dedupe = 'chat-done' AND result.run_id = n.run_id
-                                OR result.client_turn_id = ?2
-                                OR (result.run_id = n.run_id AND result.kind = 'terminal'
-                                    AND result.delivered_at IS NULL AND result.retired_at IS NULL)))))
-               AND NOT EXISTS (
-                   SELECT 1 FROM run_monitor_events e WHERE e.run_id = n.run_id AND e.kind = 'choice'
-                     AND json_extract(e.body_json, '$.flagId') = n.flag_id)",
-        )
-        .bind::<Nullable<Text>, _>(chat)
-        .bind::<Nullable<Text>, _>(client_turn_id)
-        .load::<IdRow>(&mut *self.conn())?;
-        Ok(rows.into_iter().map(|row| row.id).collect())
+        use diesel::sqlite::expression::dsl::json_extract_string;
+        use schema::chat_turns;
+        let choice = diesel::alias!(schema::run_monitor_events as choice);
+        let result = diesel::alias!(schema::run_notices as result);
+        let query = run_notices::table
+            .inner_join(runs::table)
+            .left_join(
+                chat_turns::table.on(chat_turns::session_id.eq(run_notices::chat_session_id).and(
+                    chat_turns::client_turn_id
+                        .nullable()
+                        .eq(run_notices::client_turn_id),
+                )),
+            )
+            .filter(run_notices::kind.eq(WATCH_FLAG))
+            .filter(runs::cancel_requested.eq(false))
+            .filter(runs::cancel_accepted_at.is_null())
+            .filter(diesel::dsl::not(diesel::dsl::exists(
+                choice
+                    .filter(
+                        choice
+                            .field(run_monitor_events::run_id)
+                            .eq(run_notices::run_id),
+                    )
+                    .filter(choice.field(run_monitor_events::kind).eq("choice"))
+                    .filter(
+                        json_extract_string(
+                            choice.field(run_monitor_events::body_json),
+                            "$.flagId",
+                        )
+                        .eq(run_notices::flag_id.nullable()),
+                    ),
+            )))
+            .select(run_notices::run_id)
+            .distinct()
+            .into_boxed();
+        let rows = match turn {
+            None => query
+                .filter(
+                    chat_turns::state
+                        .nullable()
+                        .eq("completed")
+                        .and(run_notices::delivered_at.is_not_null())
+                        .or(run_notices::retired_at
+                            .is_not_null()
+                            .and(run_notices::client_turn_id.is_null())
+                            .and(runs::status.eq_any(["done", "failed", "lost"]))
+                            .and(
+                                store_sql::coalesce(runs::ended_at, runs::updated_at)
+                                    .ge(run_notices::created_at),
+                            )
+                            .nullable()),
+                )
+                .load::<String>(&mut *self.conn())?,
+            Some((chat, client_turn_id)) => query
+                .filter(run_notices::chat_session_id.eq(chat))
+                .filter(
+                    run_notices::retired_at
+                        .is_not_null()
+                        .nullable()
+                        .or(chat_turns::state
+                            .nullable()
+                            .eq_any(["interrupted", "failed"])),
+                )
+                .filter(diesel::dsl::not(diesel::dsl::exists(
+                    result
+                        .filter(result.field(run_notices::chat_session_id).eq(chat))
+                        .filter(result.field(run_notices::kind).ne(WATCH_FLAG))
+                        .filter(
+                            result
+                                .field(run_notices::dedupe)
+                                .eq(CHAT_DONE)
+                                .and(result.field(run_notices::run_id).eq(run_notices::run_id))
+                                .nullable()
+                                .or(result.field(run_notices::client_turn_id).eq(client_turn_id))
+                                .or(result
+                                    .field(run_notices::run_id)
+                                    .eq(run_notices::run_id)
+                                    .and(result.field(run_notices::kind).eq(store::TERMINAL))
+                                    .and(result.field(run_notices::delivered_at).is_null())
+                                    .and(result.field(run_notices::retired_at).is_null())
+                                    .nullable()),
+                        ),
+                )))
+                .load::<String>(&mut *self.conn())?,
+        };
+        Ok(rows)
     }
 
     pub fn queue_flag_follow_up(
@@ -350,36 +569,56 @@ impl RunsDb<'_> {
         body: &str,
         now: i64,
     ) -> Result<bool> {
+        use diesel::sqlite::expression::dsl::json_extract_string;
+        use schema::chat_sessions;
         let tx = self.begin_immediate()?;
-        let available = diesel::sql_query(
-            "SELECT EXISTS(SELECT 1 FROM runs r JOIN chat_sessions s ON s.id = ?3 WHERE r.id = ?1
-                AND r.cancel_requested = 0 AND r.cancel_accepted_at IS NULL
-                AND s.archived = 0
-                AND ?4 = (SELECT n.id FROM run_notices n WHERE n.run_id = r.id
-                    AND n.kind = 'watch_flag' AND n.chat_session_id = s.id AND n.flag_id = ?2
-                    AND (n.dedupe IN ('initial', 'remind', 'result') OR n.dedupe GLOB 'resume:*')
-                    ORDER BY n.id DESC LIMIT 1)
-                AND NOT EXISTS (SELECT 1 FROM run_notices d WHERE d.run_id = r.id
-                    AND d.chat_session_id = s.id AND d.dedupe = 'chat-done')
-                AND NOT EXISTS (SELECT 1 FROM run_monitor_events e
-                    WHERE e.run_id = r.id AND e.kind = 'choice'
-                        AND json_extract(e.body_json, '$.flagId') = ?2)) AS found",
+        let chat = latest.chat_session_id.as_str();
+        let live = diesel::select(
+            diesel::dsl::exists(
+                runs::table
+                    .find(run)
+                    .filter(runs::cancel_requested.eq(false))
+                    .filter(runs::cancel_accepted_at.is_null()),
+            )
+            .and(diesel::dsl::exists(
+                chat_sessions::table
+                    .find(chat)
+                    .filter(chat_sessions::archived.eq(false)),
+            ))
+            .and(diesel::dsl::not(diesel::dsl::exists(
+                run_notices::table
+                    .filter(run_notices::run_id.eq(run))
+                    .filter(run_notices::chat_session_id.eq(chat))
+                    .filter(run_notices::dedupe.eq(CHAT_DONE)),
+            )))
+            .and(diesel::dsl::not(diesel::dsl::exists(
+                run_monitor_events::table
+                    .filter(run_monitor_events::run_id.eq(run))
+                    .filter(run_monitor_events::kind.eq("choice"))
+                    .filter(
+                        json_extract_string(run_monitor_events::body_json, "$.flagId")
+                            .eq(&latest.flag_id),
+                    ),
+            ))),
         )
-        .bind::<Text, _>(run)
-        .bind::<Text, _>(&latest.flag_id)
-        .bind::<Text, _>(&latest.chat_session_id)
-        .bind::<BigInt, _>(latest.id)
-        .get_result::<Exists>(&mut *self.conn())?
-        .found;
-        let inserted = available
-            && self.insert_flag_wake(
-                run,
-                &latest.chat_session_id,
-                &latest.flag_id,
-                dedupe,
-                body,
-                now,
-            )?;
+        .get_result::<bool>(&mut *self.conn())?;
+        let newest = run_notices::table
+            .filter(run_notices::run_id.eq(run))
+            .filter(run_notices::kind.eq(WATCH_FLAG))
+            .filter(run_notices::chat_session_id.eq(chat))
+            .filter(run_notices::flag_id.eq(&latest.flag_id))
+            .filter(
+                run_notices::dedupe
+                    .eq_any(["initial", "remind", "result"])
+                    .or(store_sql::glob("resume:*", run_notices::dedupe)),
+            )
+            .order(run_notices::id.desc())
+            .select(run_notices::id)
+            .first::<i64>(&mut *self.conn())
+            .optional()?;
+        let available = live && newest == Some(latest.id);
+        let inserted =
+            available && self.insert_flag_wake(run, chat, &latest.flag_id, dedupe, body, now)?;
         tx.commit()?;
         Ok(inserted)
     }
@@ -393,40 +632,74 @@ impl RunsDb<'_> {
         body: &str,
         now: i64,
     ) -> Result<bool> {
-        Ok(diesel::sql_query(
-            "INSERT INTO run_notices (run_id, chat_session_id, kind, flag_id, dedupe, body,
-                                      created_at, client_turn_id)
-             SELECT ?1, ?2, 'watch_flag', ?3, ?4, ?5, ?6, ?7
-             WHERE EXISTS (SELECT 1 FROM runs WHERE id = ?1)
-               AND EXISTS (SELECT 1 FROM chat_sessions WHERE id = ?2)
-             ON CONFLICT(run_id, chat_session_id, flag_id, dedupe) DO NOTHING",
-        )
-        .bind::<Text, _>(run)
-        .bind::<Text, _>(chat)
-        .bind::<Text, _>(flag)
-        .bind::<Text, _>(dedupe)
-        .bind::<Text, _>(body)
-        .bind::<BigInt, _>(now)
-        .bind::<Nullable<Text>, _>(dedupe.strip_prefix("resume:"))
-        .execute(&mut *self.conn())?
+        use schema::chat_sessions;
+        Ok(diesel::insert_into(run_notices::table)
+            .values(
+                runs::table
+                    .filter(runs::id.eq(run))
+                    .filter(diesel::dsl::exists(chat_sessions::table.find(chat)))
+                    .select((
+                        runs::id,
+                        chat.into_sql::<Text>(),
+                        WATCH_FLAG.into_sql::<Text>(),
+                        flag.into_sql::<Text>(),
+                        dedupe.into_sql::<Text>(),
+                        body.into_sql::<Text>(),
+                        now.into_sql::<BigInt>(),
+                        dedupe.strip_prefix("resume:").into_sql::<Nullable<Text>>(),
+                    )),
+            )
+            .into_columns((
+                run_notices::run_id,
+                run_notices::chat_session_id,
+                run_notices::kind,
+                run_notices::flag_id,
+                run_notices::dedupe,
+                run_notices::body,
+                run_notices::created_at,
+                run_notices::client_turn_id,
+            ))
+            .on_conflict((
+                run_notices::run_id,
+                run_notices::chat_session_id,
+                run_notices::flag_id,
+                run_notices::dedupe,
+            ))
+            .do_nothing()
+            .execute(&mut *self.conn())?
             == 1)
     }
 
     pub fn pending_flag_review_runs(self) -> Result<Vec<String>> {
-        let rows = diesel::sql_query(
-            "SELECT DISTINCT n.run_id AS id FROM run_notices n
-             WHERE n.kind = 'watch_flag' AND n.retired_at IS NULL AND (
-                 (n.delivered_at IS NULL AND n.dedupe NOT GLOB 'resume:*'
-                     AND (n.client_turn_id IS NULL OR n.client_turn_id GLOB 'flag-wake:*'))
-                 OR EXISTS (
-                     SELECT 1 FROM chat_turns t
-                     WHERE t.session_id = n.chat_session_id AND t.client_turn_id = n.client_turn_id
-                       AND t.state IN ('preparing', 'retrying', 'running')
-                 )
-             )",
-        )
-        .load::<IdRow>(&mut *self.conn())?;
-        Ok(rows.into_iter().map(|row| row.id).collect())
+        use schema::chat_turns;
+        Ok(run_notices::table
+            .filter(run_notices::kind.eq(WATCH_FLAG))
+            .filter(run_notices::retired_at.is_null())
+            .filter(
+                run_notices::delivered_at
+                    .is_null()
+                    .and(diesel::dsl::not(store_sql::glob(
+                        "resume:*",
+                        run_notices::dedupe,
+                    )))
+                    .and(run_notices::client_turn_id.is_null().or(store_sql::glob(
+                        "flag-wake:*",
+                        run_notices::client_turn_id.assume_not_null(),
+                    )))
+                    .or(diesel::dsl::exists(
+                        chat_turns::table
+                            .filter(chat_turns::session_id.eq(run_notices::chat_session_id))
+                            .filter(
+                                chat_turns::client_turn_id
+                                    .nullable()
+                                    .eq(run_notices::client_turn_id),
+                            )
+                            .filter(chat_turns::state.eq_any(["preparing", "retrying", "running"])),
+                    )),
+            )
+            .select(run_notices::run_id)
+            .distinct()
+            .load(&mut *self.conn())?)
     }
 
     pub fn append_flags<'a>(

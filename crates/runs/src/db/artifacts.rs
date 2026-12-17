@@ -1,7 +1,7 @@
 use super::is_terminal_status;
 use super::RunsDb;
 use diesel::prelude::*;
-use diesel::sql_types::{Bool, Nullable, Text};
+
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use store::{schema, StoredRun};
@@ -59,11 +59,30 @@ pub(super) enum OrphanFate {
     KeepWithAllSnapshots,
 }
 
-const LOCAL_RUNS: &str = "(json_extract(backend_json, '$.kind') IN ('local_job', 'tinker_job')
-    OR json_extract(backend_json, '$.handle.type') IN ('Local', 'Tinker'))";
+pub type RunFilter = Box<
+    dyn BoxableExpression<
+        schema::runs::table,
+        diesel::sqlite::Sqlite,
+        SqlType = diesel::sql_types::Nullable<diesel::sql_types::Bool>,
+    >,
+>;
 
-pub const REMOTE_RUNS: &str = "(json_extract(backend_json, '$.kind') IN ('ssh_job', 'slurm_job')
-    OR json_extract(backend_json, '$.handle.type') IN ('Ssh', 'Slurm'))";
+fn backend_kind_in(kinds: [&'static str; 2], handles: [&'static str; 2]) -> RunFilter {
+    use diesel::sqlite::expression::dsl::json_extract_string;
+    Box::new(
+        json_extract_string(schema::runs::backend_json, "$.kind")
+            .eq_any(kinds)
+            .or(json_extract_string(schema::runs::backend_json, "$.handle.type").eq_any(handles)),
+    )
+}
+
+fn local_runs() -> RunFilter {
+    backend_kind_in(["local_job", "tinker_job"], ["Local", "Tinker"])
+}
+
+pub fn remote_runs() -> RunFilter {
+    backend_kind_in(["ssh_job", "slurm_job"], ["Ssh", "Slurm"])
+}
 
 impl RunsDb<'_> {
     pub fn run_artifacts_lock(self) -> Result<fd_lock::RwLock<std::fs::File>> {
@@ -123,9 +142,7 @@ impl RunsDb<'_> {
         started: std::time::Instant,
         pass: &mut OrphanPass,
     ) -> Result<()> {
-        let runs =
-            diesel::dsl::sql::<(Text, Text)>(&runs_past_newest(LOCAL_RUNS))
-                .load::<(String, String)>(&mut *self.conn())?;
+        let runs = runs_past_newest(&mut self.conn(), local_runs())?;
         let mut remaining = runs.len();
         for (id, status) in runs {
             remaining -= 1;
@@ -320,7 +337,7 @@ impl RunsDb<'_> {
                 schema::runs::table
                     .find(id)
                     .filter(schema::runs::contact.is_not_null())
-                    .filter(diesel::dsl::sql::<Nullable<Bool>>(REMOTE_RUNS)),
+                    .filter(remote_runs()),
             ))
             .get_result(&mut *self.conn())?;
         if !forgetting_kill && crate::locks::held(id) {
@@ -399,15 +416,29 @@ impl RunsDb<'_> {
     }
 }
 
-pub fn runs_past_newest(runs: &'static str) -> String {
-    format!(
-        "SELECT id, status FROM (
-           SELECT id, status, ROW_NUMBER() OVER
-             (PARTITION BY project_id ORDER BY created_at DESC, id DESC) AS position
-           FROM runs
-           WHERE {runs})
-         WHERE position > {FULL_RUNS_PER_PROJECT}"
-    )
+pub fn runs_past_newest(
+    conn: &mut SqliteConnection,
+    filter: RunFilter,
+) -> QueryResult<Vec<(String, String)>> {
+    use schema::runs;
+    let found = runs::table
+        .filter(filter)
+        .order((runs::project_id, runs::created_at.desc(), runs::id.desc()))
+        .select((runs::id, runs::status, runs::project_id))
+        .load::<(String, String, String)>(conn)?;
+    let mut project = None;
+    let mut position = 0;
+    Ok(found
+        .into_iter()
+        .filter_map(|(id, status, project_id)| {
+            if project.as_ref() != Some(&project_id) {
+                project = Some(project_id);
+                position = 0;
+            }
+            position += 1;
+            (position > FULL_RUNS_PER_PROJECT).then_some((id, status))
+        })
+        .collect())
 }
 
 pub fn validate_deleted_runs(runs: &[StoredRun]) -> Result<()> {

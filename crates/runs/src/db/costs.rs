@@ -1,15 +1,13 @@
 use super::RunsDb;
-use diesel::dsl::sql;
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Jsonb, Nullable, Text};
+use diesel::sqlite::expression::dsl::json_extract_string;
 use diesel::OptionalExtension;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
-use store::rows::Lossy;
 use store::schema::runs;
 use store::LaunchSpec;
-use system::error::Result;
+use system::error::{anyhow, Result};
 use system::usage::{Cost, TokenUsage};
 
 pub struct BilledRun<Q> {
@@ -38,64 +36,6 @@ pub struct SpentSample {
     pub cost: Option<Cost>,
 }
 
-#[derive(QueryableByName)]
-struct UnbilledRow {
-    #[diesel(sql_type = Text)]
-    id: String,
-    #[diesel(sql_type = Text)]
-    status: String,
-    #[diesel(sql_type = Nullable<Text>)]
-    app: Option<String>,
-    #[diesel(sql_type = BigInt)]
-    created_at: i64,
-    #[diesel(sql_type = BigInt)]
-    ended_at: i64,
-}
-
-#[derive(QueryableByName)]
-struct BilledRow<Q: DeserializeOwned> {
-    #[diesel(sql_type = Text)]
-    id: String,
-    #[diesel(sql_type = Text)]
-    kind: String,
-    #[diesel(sql_type = BigInt)]
-    created_at: i64,
-    #[diesel(sql_type = Text)]
-    status: String,
-    #[diesel(sql_type = Nullable<BigInt>)]
-    started_at: Option<i64>,
-    #[diesel(sql_type = Nullable<BigInt>)]
-    ended_at: Option<i64>,
-    #[diesel(sql_type = Nullable<Jsonb>)]
-    price_json: Lossy<Option<Q>>,
-    #[diesel(sql_type = Nullable<Jsonb>)]
-    billed_json: Lossy<Option<Cost>>,
-}
-
-#[derive(QueryableByName)]
-struct SpentRow {
-    #[diesel(sql_type = Text)]
-    harness: String,
-    #[diesel(sql_type = Text)]
-    day: String,
-    #[diesel(sql_type = Jsonb)]
-    usage_json: Value,
-    #[diesel(sql_type = Nullable<BigInt>)]
-    cost_micros: Option<i64>,
-    #[diesel(sql_type = Nullable<Text>)]
-    cost_currency: Option<String>,
-    #[diesel(sql_type = Nullable<Text>)]
-    profile: Option<String>,
-}
-
-#[derive(QueryableByName)]
-struct LocalDay {
-    #[diesel(sql_type = Text)]
-    day: String,
-    #[diesel(sql_type = BigInt)]
-    start: i64,
-}
-
 impl RunsDb<'_> {
     pub fn record_run_price(self, run_id: &str, quote: &impl Serialize) -> Result<bool> {
         Ok(
@@ -116,24 +56,27 @@ impl RunsDb<'_> {
     }
 
     pub fn unbilled_runs(self, kind: &str, since: i64) -> Result<Vec<UnbilledRun>> {
-        let rows = diesel::sql_query(
-            "SELECT id, status, json_extract(launch_spec, '$.options.app') AS app, created_at,
-                    COALESCE(ended_at, updated_at) AS ended_at
-             FROM runs
-             WHERE json_extract(launch_spec, '$.kind') = ?1 AND billed_json IS NULL
-               AND COALESCE(ended_at, updated_at) >= ?2",
-        )
-        .bind::<Text, _>(kind)
-        .bind::<BigInt, _>(since)
-        .load::<UnbilledRow>(&mut *self.conn())?;
+        let ended = store_sql::coalesce(runs::ended_at, runs::updated_at);
+        let rows = runs::table
+            .filter(json_extract_string(runs::launch_spec, "$.kind").eq(kind))
+            .filter(runs::billed_json.is_null())
+            .filter(ended.ge(since))
+            .select((
+                runs::id,
+                runs::status,
+                json_extract_string(runs::launch_spec, "$.options.app"),
+                runs::created_at,
+                ended,
+            ))
+            .load::<(String, String, Option<String>, i64, i64)>(&mut *self.conn())?;
         Ok(rows
             .into_iter()
-            .filter(|row| super::is_terminal_status(&row.status))
-            .map(|row| UnbilledRun {
-                id: row.id,
-                app: row.app,
-                created_at: row.created_at,
-                ended_at: row.ended_at,
+            .filter(|(_, status, ..)| super::is_terminal_status(status))
+            .map(|(id, _, app, created_at, ended_at)| UnbilledRun {
+                id,
+                app,
+                created_at,
+                ended_at,
             })
             .collect())
     }
@@ -142,10 +85,7 @@ impl RunsDb<'_> {
         let rows: Vec<(String, String)> = runs::table
             .filter(runs::price_json.is_null())
             .filter(runs::started_at.is_not_null())
-            .filter(
-                sql::<Nullable<Text>>("json_extract(launch_spec, '$.kind')")
-                    .eq_any(kinds.iter().copied()),
-            )
+            .filter(json_extract_string(runs::launch_spec, "$.kind").eq_any(kinds.iter().copied()))
             .select((runs::id, runs::status))
             .load(&mut *self.conn())?;
         Ok(rows
@@ -172,80 +112,150 @@ impl RunsDb<'_> {
         since: i64,
         chat: Option<&str>,
     ) -> Result<Vec<BilledRun<Q>>> {
-        let rows = diesel::sql_query(
-            "SELECT id, kind, created_at, status, started_at, COALESCE(ended_at, updated_at) AS ended_at, price_json, billed_json FROM (
-                 SELECT id, created_at, COALESCE(json_extract(launch_spec, '$.kind'),
-                                 json_extract(backend_json, '$.handle.descriptor.kind'),
-                                 json_extract(backend_json, '$.kind')) AS kind,
-                        status, started_at, ended_at, updated_at, price_json, billed_json,
-                        chat_session_id
-                 FROM runs
-                 WHERE (?3 IS NULL OR chat_session_id = ?3)
-                   AND (ended_at IS NULL OR ended_at >= ?2)
-             ) WHERE kind IN (SELECT value FROM json_each(?1))",
-        )
-        .bind::<Text, _>(serde_json::to_string(backends)?)
-        .bind::<BigInt, _>(since)
-        .bind::<Nullable<Text>, _>(chat)
-        .load::<BilledRow<Q>>(&mut *self.conn())?;
+        let kind = store_sql::coalesce_nullable(
+            json_extract_string(runs::launch_spec, "$.kind"),
+            store_sql::coalesce_nullable(
+                json_extract_string(runs::backend_json, "$.handle.descriptor.kind"),
+                json_extract_string(runs::backend_json, "$.kind"),
+            ),
+        );
+        let mut query = runs::table
+            .filter(kind.eq_any(backends.iter().copied()))
+            .filter(runs::ended_at.is_null().or(runs::ended_at.ge(since)))
+            .into_boxed();
+        if let Some(chat) = chat {
+            query = query.filter(runs::chat_session_id.eq(chat));
+        }
+        let rows = query
+            .select((
+                runs::id,
+                kind,
+                runs::created_at,
+                runs::status,
+                runs::started_at,
+                store_sql::coalesce(runs::ended_at, runs::updated_at),
+                runs::price_json,
+                runs::billed_json,
+            ))
+            .load::<(
+                String,
+                Option<String>,
+                i64,
+                String,
+                Option<i64>,
+                i64,
+                Option<Value>,
+                Option<Value>,
+            )>(&mut *self.conn())?;
         Ok(rows
             .into_iter()
-            .map(|row| {
-                let finished = super::is_terminal_status(&row.status);
-                BilledRun {
-                    id: row.id,
-                    backend: row.kind,
-                    created_at: row.created_at,
-                    finished,
-                    started_at: row.started_at,
-                    ended_at: row.ended_at.filter(|_| finished),
-                    quote: row.price_json.0,
-                    billed: row.billed_json.0,
-                }
-            })
+            .filter_map(
+                |(id, kind, created_at, status, started_at, ended_at, price, billed)| {
+                    let finished = super::is_terminal_status(&status);
+                    Some(BilledRun {
+                        id,
+                        backend: kind?,
+                        created_at,
+                        finished,
+                        started_at,
+                        ended_at: finished.then_some(ended_at),
+                        quote: price.and_then(|json| serde_json::from_value(json).ok()),
+                        billed: billed.and_then(|json| serde_json::from_value(json).ok()),
+                    })
+                },
+            )
             .collect())
     }
 
     pub fn spent_samples(self, from: i64, to: i64) -> Result<Vec<SpentSample>> {
-        let rows = diesel::sql_query(
-            "SELECT s.harness, date(s.recorded_at / 1000, 'unixepoch', 'localtime') AS day,
-                    s.usage_json, s.cost_micros, s.cost_currency,
-                    CASE WHEN c.harness = s.harness THEN c.profile_id END AS profile
-             FROM chat_usage_samples s
-             LEFT JOIN chat_usage_executions u ON u.execution_id = s.execution_id
-             LEFT JOIN chat_turns t ON t.id = u.turn_id
-             -- A late Codex turn, `codex-late:<chat>:<thread>:<turn>`, has no chat_turns row.
-             LEFT JOIN chat_sessions c ON c.id = COALESCE(t.session_id, CASE
-                 WHEN u.turn_id LIKE 'codex-late:%'
-                 THEN substr(u.turn_id, 12, instr(substr(u.turn_id, 12), ':') - 1) END)
-             WHERE s.recorded_at >= ?1 AND s.recorded_at < ?2
-             UNION ALL
-             SELECT s.harness, date(t.created_at / 1000, 'unixepoch', 'localtime') AS day,
-                    s.usage_json, s.cost_micros, s.cost_currency,
-                    CASE WHEN c.harness = s.harness THEN c.profile_id END AS profile
-             FROM chat_usage_samples s
-             JOIN chat_usage_executions u ON u.execution_id = s.execution_id
-             JOIN chat_turns t ON t.id = u.turn_id
-             LEFT JOIN chat_sessions c ON c.id = t.session_id
-             WHERE s.recorded_at IS NULL AND t.created_at >= ?1 AND t.created_at < ?2",
-        )
-        .bind::<BigInt, _>(from)
-        .bind::<BigInt, _>(to)
-        .load::<SpentRow>(&mut *self.conn())?;
+        use store::schema::{
+            chat_sessions, chat_turns, chat_usage_executions as executions,
+            chat_usage_samples as samples,
+        };
+        type Row = (
+            String,
+            Option<String>,
+            Value,
+            Option<i64>,
+            Option<String>,
+            Option<String>,
+        );
+        let mut conn = self.conn();
+        let recorded = samples::table
+            .left_join(executions::table.on(executions::execution_id.eq(samples::execution_id)))
+            .left_join(chat_turns::table.on(chat_turns::id.eq(executions::turn_id)))
+            .filter(samples::recorded_at.ge(from))
+            .filter(samples::recorded_at.lt(to))
+            .select((
+                samples::harness,
+                store_sql::date_with(samples::recorded_at / 1000_i64, "unixepoch", "localtime"),
+                samples::usage_json,
+                samples::cost_micros,
+                samples::cost_currency,
+                chat_turns::session_id.nullable(),
+                executions::turn_id.nullable(),
+            ))
+            .load::<(
+                String,
+                Option<String>,
+                Value,
+                Option<i64>,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+            )>(&mut *conn)?
+            .into_iter()
+            .map(|(harness, day, usage, micros, currency, session, turn)| {
+                let late = turn.as_deref().and_then(|turn| {
+                    turn.get(..11)
+                        .filter(|prefix| prefix.eq_ignore_ascii_case("codex-late:"))?;
+                    let rest = &turn[11..];
+                    Some(rest[..rest.find(':')?].to_string())
+                });
+                (harness, day, usage, micros, currency, session.or(late))
+            });
+        let unrecorded = samples::table
+            .inner_join(executions::table.on(executions::execution_id.eq(samples::execution_id)))
+            .inner_join(chat_turns::table.on(chat_turns::id.eq(executions::turn_id)))
+            .filter(samples::recorded_at.is_null())
+            .filter(chat_turns::created_at.ge(from))
+            .filter(chat_turns::created_at.lt(to))
+            .select((
+                samples::harness,
+                store_sql::date_with(chat_turns::created_at / 1000_i64, "unixepoch", "localtime"),
+                samples::usage_json,
+                samples::cost_micros,
+                samples::cost_currency,
+                chat_turns::session_id.nullable(),
+            ))
+            .load::<Row>(&mut *conn)?;
+        let rows = recorded.chain(unrecorded).collect::<Vec<Row>>();
+        let chats = chat_sessions::table
+            .filter(chat_sessions::id.eq_any(rows.iter().filter_map(|row| row.5.as_ref())))
+            .select((
+                chat_sessions::id,
+                chat_sessions::harness,
+                chat_sessions::profile_id,
+            ))
+            .load::<(String, String, Option<String>)>(&mut *conn)?
+            .into_iter()
+            .map(|(id, harness, profile)| (id, (harness, profile)))
+            .collect::<std::collections::HashMap<_, _>>();
         rows.into_iter()
-            .map(|row| {
+            .map(|(harness, day, usage, micros, currency, chat)| {
+                let profile = chat
+                    .and_then(|chat| chats.get(&chat))
+                    .filter(|(chat_harness, _)| *chat_harness == harness)
+                    .and_then(|(_, profile)| profile.clone());
                 Ok(SpentSample {
-                    harness: row.harness,
-                    profile: row.profile,
-                    day: row.day,
-                    usage: serde_json::from_value(row.usage_json)?,
-                    cost: row
-                        .cost_micros
-                        .zip(row.cost_currency)
-                        .map(|(micros, currency)| Cost {
-                            micros: micros as u64,
-                            currency,
-                        }),
+                    day: day.ok_or_else(|| anyhow!("A usage sample has no recorded day"))?,
+                    harness,
+                    profile,
+                    usage: serde_json::from_value(usage)?,
+                    cost: micros.zip(currency).map(|(micros, currency)| Cost {
+                        micros: micros as u64,
+                        currency,
+                    }),
                 })
             })
             .collect()
@@ -253,13 +263,13 @@ impl RunsDb<'_> {
 
     pub fn local_day(self, now: i64, offset: i64) -> Result<(String, i64)> {
         let shift = format!("{offset} days");
-        let day = diesel::sql_query(
-            "SELECT date(?1 / 1000, 'unixepoch', 'localtime', ?2) AS day,
-                    CAST(strftime('%s', date(?1 / 1000, 'unixepoch', 'localtime', ?2), 'utc') AS INTEGER) * 1000 AS start",
-        )
-        .bind::<BigInt, _>(now)
-        .bind::<Text, _>(shift)
-        .get_result::<LocalDay>(&mut *self.conn())?;
-        Ok((day.day, day.start))
+        let date = || store_sql::date_shifted(now / 1000, "unixepoch", "localtime", shift.clone());
+        let (day, start) = diesel::select((date(), store_sql::strftime("%s", date(), "utc")))
+            .get_result::<(Option<String>, Option<String>)>(&mut *self.conn())?;
+        let day = day.ok_or_else(|| anyhow!("SQLite could not compute the local day for {now}"))?;
+        let start = start
+            .and_then(|start| start.parse::<i64>().ok())
+            .ok_or_else(|| anyhow!("SQLite could not compute when {day} starts"))?;
+        Ok((day, start * 1000))
     }
 }

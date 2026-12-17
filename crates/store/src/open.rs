@@ -3,12 +3,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use diesel::connection::{AnsiTransactionManager, SimpleConnection, TransactionManager};
-use diesel::dsl::sql;
+use diesel::connection::{AnsiTransactionManager, TransactionManager};
 use diesel::migration::MigrationSource;
 use diesel::prelude::*;
 use diesel::result::{DatabaseErrorKind, Error as DieselError};
-use diesel::sql_types::{Bool, Text};
 use diesel::sqlite::Sqlite;
 use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
 
@@ -92,11 +90,8 @@ pub fn read_only_uri(db: &Path) -> Result<String> {
 pub fn establish(url: &str, path: &Path) -> Result<SqliteConnection> {
     let mut conn = SqliteConnection::establish(url)
         .with_context(|| format!("Could not open {}", path.display()))?;
-    conn.batch_execute(&format!(
-        "PRAGMA busy_timeout = {}; PRAGMA foreign_keys = ON;",
-        BUSY_TIMEOUT.as_millis()
-    ))
-    .with_context(|| format!("Could not open {}", path.display()))?;
+    store_sql::configure(&mut conn, BUSY_TIMEOUT)
+        .with_context(|| format!("Could not open {}", path.display()))?;
     Ok(conn)
 }
 
@@ -105,7 +100,7 @@ pub fn connect(path: &Path) -> Result<SqliteConnection> {
     let mut conn = establish(path_text(path)?, path)?;
     let mut delay = Duration::from_millis(1);
     // WAL conversion can return SQLITE_BUSY without invoking SQLite's busy handler.
-    while let Err(error) = conn.batch_execute("PRAGMA journal_mode = WAL") {
+    while let Err(error) = store_sql::use_wal(&mut conn) {
         let remaining = BUSY_TIMEOUT.saturating_sub(opened_at.elapsed());
         let error = system::error::Error::from(error);
         if remaining.is_zero() || !is_db_locked(&error) {
@@ -119,7 +114,7 @@ pub fn connect(path: &Path) -> Result<SqliteConnection> {
         std::thread::sleep(delay.min(remaining));
         delay = (delay * 2).min(Duration::from_millis(50));
     }
-    conn.batch_execute("PRAGMA synchronous = NORMAL")?;
+    store_sql::synchronous_normal(&mut conn)?;
     Ok(conn)
 }
 
@@ -130,28 +125,18 @@ fn require_known_migrations(conn: &mut SqliteConnection, path: &Path) -> Result<
             path.display()
         )
     };
-    let tracked: bool = diesel::select(sql::<Bool>(
-        "EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' \
-         AND name = '__diesel_schema_migrations')",
-    ))
-    .get_result(conn)
-    .map_err(unread)?;
-    if !tracked {
+    let Some(applied) = store_sql::applied_migrations(conn).map_err(unread)? else {
         return Ok(());
-    }
+    };
     let known: Vec<String> = MigrationSource::<Sqlite>::migrations(&MIGRATIONS)
         .map_err(|error| anyhow!("internal: could not list this version's migrations: {error}"))?
         .iter()
         .map(|migration| migration.name().version().to_string())
         .collect();
-    let unknown: Vec<String> = diesel::select(sql::<Text>(
-        "version FROM __diesel_schema_migrations ORDER BY version",
-    ))
-    .load::<String>(conn)
-    .map_err(unread)?
-    .into_iter()
-    .filter(|version| !known.contains(version))
-    .collect();
+    let unknown: Vec<String> = applied
+        .into_iter()
+        .filter(|version| !known.contains(version))
+        .collect();
     if !unknown.is_empty() {
         let path = path.display();
         bail!(
@@ -260,7 +245,7 @@ impl Store {
         let depth = AnsiTransactionManager::transaction_manager_status_mut(&mut *conn)
             .transaction_depth()?;
         if depth.is_none() {
-            AnsiTransactionManager::begin_transaction_sql(&mut *conn, "BEGIN IMMEDIATE")?;
+            store_sql::begin_immediate(&mut conn)?;
         } else {
             AnsiTransactionManager::begin_transaction(&mut *conn)?;
         }
@@ -271,8 +256,7 @@ impl Store {
     }
 
     pub fn checkpoint(&self) -> Result<()> {
-        self.conn()
-            .batch_execute("PRAGMA wal_checkpoint(TRUNCATE)")?;
+        store_sql::checkpoint(&mut self.conn())?;
         Ok(())
     }
 }

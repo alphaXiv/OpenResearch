@@ -1,29 +1,21 @@
 use super::ProjectsDb;
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Nullable, Text};
 use serde::{Deserialize, Serialize};
 use store::rows::Lossy;
 use store::ComputeDefault;
 use store::SlurmDefaults;
-use store::TOP_LEVEL_CHATS;
 use store::{schema, StoredAgentSelection};
 use store::{LocalExperiment, LocalProject};
 use system::error::{anyhow, Context, Result};
 use system::now_ms;
 
-#[derive(Debug, Clone, QueryableByName)]
+#[derive(Debug, Clone)]
 pub struct ProjectActivitySummary {
-    #[diesel(sql_type = Text)]
     pub project_id: String,
-    #[diesel(sql_type = BigInt)]
     pub total_agents: i64,
-    #[diesel(sql_type = BigInt)]
     pub running_experiments: i64,
-    #[diesel(sql_type = BigInt)]
     pub total_experiments: i64,
-    #[diesel(sql_type = Nullable<BigInt>)]
     pub last_message_at: Option<i64>,
-    #[diesel(sql_type = BigInt)]
     pub last_activity_at: i64,
 }
 
@@ -225,63 +217,90 @@ impl ProjectsDb<'_> {
     }
 
     pub fn list_project_activity_summaries(self) -> Result<Vec<ProjectActivitySummary>> {
-        Ok(diesel::sql_query(
-            format!(
-                "WITH agent_counts AS (
-                 SELECT project_id, COUNT(*) AS total_agents
-                 FROM chat_sessions
-                 WHERE {TOP_LEVEL_CHATS}
-                 GROUP BY project_id
-             ),
-             experiment_counts AS (
-                 SELECT project_id, COUNT(*) AS total_experiments
-                 FROM local_experiments
-                 GROUP BY project_id
-             ),
-             running_experiment_counts AS (
-                 SELECT runs.project_id, COUNT(DISTINCT runs.experiment_id) AS running_experiments
-                 FROM runs
-                 JOIN local_experiments
-                   ON local_experiments.id = runs.experiment_id
-                  AND local_experiments.project_id = runs.project_id
-                 WHERE runs.status IN ('starting', 'running')
-                 GROUP BY runs.project_id
-             ),
-             latest_messages AS (
-                 SELECT chat_sessions.project_id, MAX(chat_messages.created_at) AS last_message_at
-                 FROM chat_messages
-                 JOIN chat_sessions ON chat_sessions.id = chat_messages.session_id
-                 WHERE chat_messages.role IN ('user', 'assistant')
-                 GROUP BY chat_sessions.project_id
-             )
-             , latest_activity AS (
-                 SELECT project_id, MAX(updated_at) AS last_activity_at FROM (
-                     SELECT id AS project_id, updated_at FROM local_projects
-                     UNION ALL SELECT project_id, updated_at FROM chat_sessions
-                     UNION ALL SELECT project_id, updated_at FROM local_experiments
-                     UNION ALL SELECT project_id, updated_at FROM runs
-                     UNION ALL
-                     SELECT chat_sessions.project_id, chat_messages.created_at
-                     FROM chat_messages JOIN chat_sessions ON chat_sessions.id = chat_messages.session_id
-                 ) GROUP BY project_id
-             )
-             SELECT local_projects.id AS project_id,
-                    COALESCE(agent_counts.total_agents, 0) AS total_agents,
-                    COALESCE(running_experiment_counts.running_experiments, 0)
-                        AS running_experiments,
-                    COALESCE(experiment_counts.total_experiments, 0) AS total_experiments,
-                    latest_messages.last_message_at AS last_message_at,
-                    latest_activity.last_activity_at AS last_activity_at
-             FROM local_projects
-             LEFT JOIN agent_counts ON agent_counts.project_id = local_projects.id
-             LEFT JOIN experiment_counts ON experiment_counts.project_id = local_projects.id
-             LEFT JOIN running_experiment_counts
-               ON running_experiment_counts.project_id = local_projects.id
-             LEFT JOIN latest_messages ON latest_messages.project_id = local_projects.id
-             JOIN latest_activity ON latest_activity.project_id = local_projects.id"
-            ),
-        )
-        .load(&mut *self.conn())?)
+        use diesel::dsl::{count, count_star, max};
+        use diesel::AggregateExpressionMethods;
+        use schema::{chat_messages, chat_sessions, local_experiments, local_projects, runs};
+        let project_messages = || {
+            chat_messages::table
+                .inner_join(chat_sessions::table)
+                .filter(chat_sessions::project_id.eq(local_projects::id))
+        };
+        let rows = local_projects::table
+            .select((
+                local_projects::id,
+                chat_sessions::table
+                    .filter(chat_sessions::project_id.eq(local_projects::id))
+                    .filter(store::top_level_chat())
+                    .select(count_star())
+                    .single_value(),
+                runs::table
+                    .inner_join(
+                        local_experiments::table.on(local_experiments::id
+                            .eq(runs::experiment_id)
+                            .and(local_experiments::project_id.eq(runs::project_id))),
+                    )
+                    .filter(runs::status.eq_any(["starting", "running"]))
+                    .filter(runs::project_id.eq(local_projects::id))
+                    .select(count(runs::experiment_id).aggregate_distinct())
+                    .single_value(),
+                local_experiments::table
+                    .filter(local_experiments::project_id.eq(local_projects::id))
+                    .select(count_star())
+                    .single_value(),
+                project_messages()
+                    .filter(chat_messages::role.eq_any(["user", "assistant"]))
+                    .select(max(chat_messages::created_at))
+                    .single_value(),
+                (
+                    local_projects::updated_at,
+                    chat_sessions::table
+                        .filter(chat_sessions::project_id.eq(local_projects::id))
+                        .select(max(chat_sessions::updated_at))
+                        .single_value(),
+                    local_experiments::table
+                        .filter(local_experiments::project_id.eq(local_projects::id))
+                        .select(max(local_experiments::updated_at))
+                        .single_value(),
+                    runs::table
+                        .filter(runs::project_id.eq(local_projects::id))
+                        .select(max(runs::updated_at))
+                        .single_value(),
+                    project_messages()
+                        .select(max(chat_messages::created_at))
+                        .single_value(),
+                ),
+            ))
+            .load::<(
+                String,
+                Option<i64>,
+                Option<i64>,
+                Option<i64>,
+                Option<i64>,
+                (i64, Option<i64>, Option<i64>, Option<i64>, Option<i64>),
+            )>(&mut *self.conn())?;
+        Ok(rows
+            .into_iter()
+            .map(
+                |(
+                    project_id,
+                    total_agents,
+                    running_experiments,
+                    total_experiments,
+                    last_message_at,
+                    (updated_at, chats, experiments, runs, messages),
+                )| ProjectActivitySummary {
+                    project_id,
+                    total_agents: total_agents.unwrap_or(0),
+                    running_experiments: running_experiments.unwrap_or(0),
+                    total_experiments: total_experiments.unwrap_or(0),
+                    last_message_at,
+                    last_activity_at: [chats, experiments, runs, messages]
+                        .into_iter()
+                        .flatten()
+                        .fold(updated_at, i64::max),
+                },
+            )
+            .collect())
     }
 
     pub fn begin_project_move(

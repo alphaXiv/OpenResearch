@@ -4,25 +4,25 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
-use crate::accounts::profiles::{
+use crate::registry::{builtin_agents, lookup as agent};
+use agents_contract::ProfileIdentity;
+use agents_contract::{HarnessAuthState, HarnessInfo};
+use agents_shared::accounts::profiles::{
     forget, invalid_home, label, labels, removed, save, validate_name, Profile, WRITE_LOCK,
 };
-pub use crate::accounts::profiles::{present, validate_icon, Edit, Icon};
-use crate::contract::ProfileIdentity;
-use crate::contract::{HarnessAuthState, HarnessInfo};
-use crate::registry::{builtin_agents, lookup as agent};
+pub use agents_shared::accounts::profiles::{present, validate_icon, Edit, Icon};
 use system::error::{anyhow, bail, Context, Result};
 
 pub fn harness_of(id: &str) -> Option<&'static str> {
     builtin_agents()
         .into_iter()
-        .map(crate::contract::Driver::spec)
+        .map(agents_contract::Driver::spec)
         .find(|spec| spec.owns_profile(id))
         .map(|spec| &*spec.id)
 }
 
 fn read() -> Result<BTreeMap<String, Profile>> {
-    crate::accounts::profiles::read(|id, harness| harness_of(id) == Some(harness))
+    agents_shared::accounts::profiles::read(|id, harness| harness_of(id) == Some(harness))
 }
 
 fn validate_logo(logo: &str) -> Result<()> {
@@ -43,12 +43,12 @@ pub fn edit(key: &str, edit: &Edit) -> Result<bool> {
     }
     let identity = edit.name.is_some() || edit.icon.is_some();
     let (recorded, relabels) = if let Some(id) = key.strip_prefix("opencode:") {
-        if !crate::opencode::local_models::is_found_provider_id(id) {
+        if !agents_opencode::local_models::is_found_provider_id(id) {
             bail!("Choose an existing agent");
         }
-        let recorded = crate::opencode::local_models::providers()?.contains_key(id)
-            || crate::opencode::local_models::read()?.contains_key(id);
-        let relabels = recorded && identity && crate::opencode::local_models::edit(id, edit)?;
+        let recorded = agents_opencode::local_models::providers()?.contains_key(id)
+            || agents_opencode::local_models::read()?.contains_key(id);
+        let relabels = recorded && identity && agents_opencode::local_models::edit(id, edit)?;
         (recorded, relabels)
     } else if harness_of(key).is_some() {
         let _guard = WRITE_LOCK
@@ -127,7 +127,7 @@ pub fn home(id: &str, harness: &str) -> Result<PathBuf> {
                 return Err(removed(&agent.spec().name));
             }
             read()?;
-            crate::accounts::profiles::home(id, agent.spec())
+            agents_shared::accounts::profiles::home(id, agent.spec())
         }
         None => Err(removed("OpenAI Codex")),
     }

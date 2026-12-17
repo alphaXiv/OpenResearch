@@ -421,6 +421,7 @@ export function ChatPanel({
   hidePermissions = false,
   hideDelete = false,
   confirmStop = false,
+  headerTools,
   composerLeading,
   composerTop,
   swarmQuestions,
@@ -485,6 +486,7 @@ export function ChatPanel({
   hidePermissions?: boolean;
   hideDelete?: boolean;
   confirmStop?: boolean;
+  headerTools?: React.ReactNode;
   composerLeading?: React.ReactNode;
   composerTop?: React.ReactNode;
   swarmQuestions?: {
@@ -3173,6 +3175,7 @@ export function ChatPanel({
           </div>
         </div>
 
+        {headerTools}
         <span role="status" className="sr-only">{firstTurnStarting ? statusLine : null}</span>
         {findRequest !== null && <div className="relative z-30 shrink-0 px-4">
           <ChatSearch key={sessionsOptions.queryKey[1]} projectId={projectId} sessionId={activeId} projects={sidebarProjects} assistantLabel={assistantLabel} focusRequest={findRequest} embedded={embedded}

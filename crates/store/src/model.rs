@@ -10,15 +10,7 @@ pub fn scratch_root() -> std::path::PathBuf {
 pub const UNNAMED_SCRATCH: &str = "No project";
 
 #[derive(
-    Debug,
-    Clone,
-    Serialize,
-    Deserialize,
-    Queryable,
-    QueryableByName,
-    Selectable,
-    Insertable,
-    schemars::JsonSchema,
+    Debug, Clone, Serialize, Deserialize, Queryable, Selectable, Insertable, schemars::JsonSchema,
 )]
 #[diesel(table_name = local_projects, check_for_backend(diesel::sqlite::Sqlite))]
 #[serde(rename_all = "camelCase")]
@@ -71,15 +63,7 @@ impl LocalProject {
 }
 
 #[derive(
-    Debug,
-    Clone,
-    Serialize,
-    Deserialize,
-    Queryable,
-    QueryableByName,
-    Selectable,
-    Insertable,
-    schemars::JsonSchema,
+    Debug, Clone, Serialize, Deserialize, Queryable, Selectable, Insertable, schemars::JsonSchema,
 )]
 #[diesel(table_name = local_experiments, check_for_backend(diesel::sqlite::Sqlite))]
 #[serde(rename_all = "camelCase")]
@@ -93,8 +77,8 @@ pub struct LocalExperiment {
     pub description: Option<String>,
     pub run_command: String,
     #[diesel(
-        select_expression = diesel::dsl::sql::<diesel::sql_types::Text>("'idle'"),
-        select_expression_type = diesel::expression::SqlLiteral<diesel::sql_types::Text>,
+        select_expression = diesel::IntoSql::into_sql::<diesel::sql_types::Text>("idle"),
+        select_expression_type = diesel::dsl::AsExprOf<&'static str, diesel::sql_types::Text>,
         skip_insertion,
         sql_type = diesel::sql_types::Text
     )]

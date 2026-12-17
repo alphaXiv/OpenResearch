@@ -1,8 +1,7 @@
 use super::RunsDb;
 use super::WATCH_FLAG;
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Bool, Nullable, Text};
-use store::rows::{Exists, IdRow};
+use diesel::sql_types::{BigInt, Nullable, Text};
 use store::schema;
 use store::ATTENTION;
 use store::RECOVERED;
@@ -68,21 +67,52 @@ impl RunNotice {
 
 const RUN_NOTICE_TURN: &str = "run-notice:";
 
+pub(super) const CHAT_DONE: &str = "chat-done";
+
 const FLAG_WAKE_TURN: &str = "flag-wake:";
 
-pub const PENDING_NOTICE: &str = "n.delivered_at IS NULL AND n.retired_at IS NULL
-    AND (n.kind != 'watch_flag' OR (
-        n.dedupe NOT GLOB 'resume:*'
-        AND (n.client_turn_id IS NULL OR n.client_turn_id GLOB 'flag-wake:*')
-        AND (EXISTS (
-            SELECT 1 FROM chat_turns t WHERE t.session_id = n.chat_session_id
-              AND t.client_turn_id = n.client_turn_id
-        ) OR NOT EXISTS (
-            SELECT 1 FROM run_notices p
-            WHERE p.run_id = n.run_id AND p.chat_session_id = n.chat_session_id
-              AND p.kind = 'terminal' AND p.delivered_at IS NULL AND p.retired_at IS NULL
-        ))
-    ))";
+pub(super) type NoticeFilter = Box<
+    dyn BoxableExpression<
+        schema::run_notices::table,
+        diesel::sqlite::Sqlite,
+        SqlType = diesel::sql_types::Bool,
+    >,
+>;
+
+pub(super) fn notice_has_turn() -> NoticeFilter {
+    use schema::{chat_turns, run_notices as n};
+    Box::new(diesel::dsl::exists(
+        chat_turns::table
+            .filter(chat_turns::session_id.eq(n::chat_session_id))
+            .filter(chat_turns::client_turn_id.nullable().eq(n::client_turn_id)),
+    ))
+}
+
+pub(super) fn pending_notice() -> NoticeFilter {
+    use schema::run_notices as n;
+    let terminal = diesel::alias!(schema::run_notices as terminal);
+    Box::new(
+        n::delivered_at.is_null().and(n::retired_at.is_null()).and(
+            n::kind
+                .ne(WATCH_FLAG)
+                .or(diesel::dsl::not(store_sql::glob("resume:*", n::dedupe))
+                    .and(n::client_turn_id.is_null().or(store_sql::glob(
+                        "flag-wake:*",
+                        n::client_turn_id.assume_not_null(),
+                    )))
+                    .and(
+                        notice_has_turn().or(diesel::dsl::not(diesel::dsl::exists(
+                            terminal
+                                .filter(terminal.field(n::run_id).eq(n::run_id))
+                                .filter(terminal.field(n::chat_session_id).eq(n::chat_session_id))
+                                .filter(terminal.field(n::kind).eq(TERMINAL))
+                                .filter(terminal.field(n::delivered_at).is_null())
+                                .filter(terminal.field(n::retired_at).is_null()),
+                        ))),
+                    )),
+        ),
+    )
+}
 
 const RUN_NOTICE_RETRY_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
 
@@ -107,9 +137,13 @@ impl RunsDb<'_> {
         let withdrawn =
             diesel::delete(notice.filter(n::client_turn_id.is_null())).execute(&mut *conn)?;
         diesel::update(notice.filter(n::retired_at.is_not_null()))
-            .set(n::dedupe.eq(diesel::dsl::sql::<Text>(
-                "'retired:' || client_turn_id || ':' || dedupe",
-            )))
+            .set(
+                n::dedupe.eq("retired:"
+                    .into_sql::<Text>()
+                    .concat(n::client_turn_id.assume_not_null())
+                    .concat(":")
+                    .concat(n::dedupe)),
+            )
             .execute(&mut *conn)?;
         Ok(withdrawn == 0
             && diesel::select(diesel::dsl::exists(notice)).get_result::<bool>(&mut *conn)?)
@@ -124,44 +158,78 @@ impl RunsDb<'_> {
         body: &str,
         created_at: i64,
     ) -> Result<bool> {
-        Ok(diesel::sql_query(
-            "INSERT INTO run_notices (run_id, chat_session_id, kind, dedupe, body, created_at)
-             SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE NOT EXISTS (
-                SELECT 1 FROM run_notices WHERE run_id = ?1 AND chat_session_id = ?2
-                  AND dedupe = 'chat-done'
-             ) AND EXISTS (SELECT 1 FROM runs WHERE id = ?1)
-               AND EXISTS (SELECT 1 FROM chat_sessions WHERE id = ?2)
-             ON CONFLICT(run_id, chat_session_id, flag_id, dedupe) DO NOTHING",
-        )
-        .bind::<Text, _>(run_id)
-        .bind::<Text, _>(chat_session_id)
-        .bind::<Text, _>(kind)
-        .bind::<Text, _>(dedupe)
-        .bind::<Text, _>(body)
-        .bind::<BigInt, _>(created_at)
-        .execute(&mut *self.conn())?
+        use schema::{chat_sessions, run_notices as n, runs};
+        let done = diesel::alias!(schema::run_notices as done);
+        Ok(diesel::insert_into(n::table)
+            .values(
+                runs::table
+                    .filter(runs::id.eq(run_id))
+                    .filter(diesel::dsl::exists(
+                        chat_sessions::table.find(chat_session_id),
+                    ))
+                    .filter(diesel::dsl::not(diesel::dsl::exists(
+                        done.filter(done.field(n::run_id).eq(run_id))
+                            .filter(done.field(n::chat_session_id).eq(chat_session_id))
+                            .filter(done.field(n::dedupe).eq(CHAT_DONE)),
+                    )))
+                    .select((
+                        runs::id,
+                        chat_session_id.into_sql::<Text>(),
+                        kind.into_sql::<Text>(),
+                        dedupe.into_sql::<Text>(),
+                        body.into_sql::<Text>(),
+                        created_at.into_sql::<BigInt>(),
+                    )),
+            )
+            .into_columns((
+                n::run_id,
+                n::chat_session_id,
+                n::kind,
+                n::dedupe,
+                n::body,
+                n::created_at,
+            ))
+            .on_conflict((n::run_id, n::chat_session_id, n::flag_id, n::dedupe))
+            .do_nothing()
+            .execute(&mut *self.conn())?
             == 1)
     }
 
     pub fn dismiss_run_notices(self, run_id: &str, chat: &str, now: i64) -> Result<()> {
-        use schema::run_notices as n;
+        use schema::{chat_sessions, run_notices as n, runs};
         let undelivered = n::table
             .filter(n::run_id.eq(run_id))
             .filter(n::chat_session_id.eq(chat))
             .filter(n::kind.ne(WATCH_FLAG))
             .filter(n::delivered_at.is_null());
         let tx = self.begin_immediate()?;
-        diesel::sql_query(
-            "INSERT INTO run_notices (run_id, chat_session_id, kind, dedupe, body, created_at, delivered_at)
-             SELECT ?1, ?2, 'chat-done', 'chat-done', '', ?3, ?3
-             WHERE EXISTS (SELECT 1 FROM runs WHERE id = ?1)
-               AND EXISTS (SELECT 1 FROM chat_sessions WHERE id = ?2)
-             ON CONFLICT(run_id, chat_session_id, flag_id, dedupe) DO NOTHING",
-        )
-        .bind::<Text, _>(run_id)
-        .bind::<Text, _>(chat)
-        .bind::<BigInt, _>(now)
-        .execute(&mut *self.conn())?;
+        diesel::insert_into(n::table)
+            .values(
+                runs::table
+                    .filter(runs::id.eq(run_id))
+                    .filter(diesel::dsl::exists(chat_sessions::table.find(chat)))
+                    .select((
+                        runs::id,
+                        chat.into_sql::<Text>(),
+                        CHAT_DONE.into_sql::<Text>(),
+                        CHAT_DONE.into_sql::<Text>(),
+                        "".into_sql::<Text>(),
+                        now.into_sql::<BigInt>(),
+                        Some(now).into_sql::<Nullable<BigInt>>(),
+                    )),
+            )
+            .into_columns((
+                n::run_id,
+                n::chat_session_id,
+                n::kind,
+                n::dedupe,
+                n::body,
+                n::created_at,
+                n::delivered_at,
+            ))
+            .on_conflict((n::run_id, n::chat_session_id, n::flag_id, n::dedupe))
+            .do_nothing()
+            .execute(&mut *self.conn())?;
         diesel::delete(undelivered.filter(n::client_turn_id.is_null()))
             .execute(&mut *self.conn())?;
         diesel::update(undelivered.filter(n::retired_at.is_null()))
@@ -175,19 +243,30 @@ impl RunsDb<'_> {
     }
 
     pub fn result_read_by_agent(self, run_id: &str, chat: &str, now: i64) -> Result<bool> {
-        Ok(diesel::sql_query(
-            "UPDATE run_notices SET delivered_at = ?3, next_delivery_at = NULL
-             WHERE run_id = ?1 AND chat_session_id = ?2 AND kind = ?4 AND delivered_at IS NULL
-               AND client_turn_id IS NULL AND retired_at IS NULL
-               AND EXISTS (SELECT 1 FROM runs WHERE id = ?1
-                           AND status IN ('done', 'failed', 'cancelled', 'lost'))",
+        use schema::{run_notices as n, runs};
+        let tx = self.begin_immediate()?;
+        let settled = diesel::select(diesel::dsl::exists(
+            runs::table
+                .filter(runs::id.eq(run_id))
+                .filter(runs::status.eq_any(["done", "failed", "cancelled", "lost"])),
+        ))
+        .get_result::<bool>(&mut *self.conn())?;
+        if !settled {
+            return Ok(false);
+        }
+        let read = diesel::update(
+            n::table
+                .filter(n::run_id.eq(run_id))
+                .filter(n::chat_session_id.eq(chat))
+                .filter(n::kind.eq(TERMINAL))
+                .filter(n::delivered_at.is_null())
+                .filter(n::client_turn_id.is_null())
+                .filter(n::retired_at.is_null()),
         )
-        .bind::<Text, _>(run_id)
-        .bind::<Text, _>(chat)
-        .bind::<BigInt, _>(now)
-        .bind::<Text, _>(TERMINAL)
-        .execute(&mut *self.conn())?
-            > 0)
+        .set((n::delivered_at.eq(now), n::next_delivery_at.eq(None::<i64>)))
+        .execute(&mut *self.conn())?;
+        tx.commit()?;
+        Ok(read > 0)
     }
 
     pub fn queue_cancel_settled_notice(self, run_id: &str, chat: &str, now: i64) -> Result<bool> {
@@ -226,23 +305,26 @@ impl RunsDb<'_> {
     }
 
     pub fn has_unsent_run_notices(self) -> Result<bool> {
-        Ok(diesel::sql_query(format!(
-            "SELECT EXISTS(SELECT 1 FROM run_notices n WHERE {PENDING_NOTICE}) AS found"
-        ))
-        .get_result::<Exists>(&mut *self.conn())?
-        .found)
+        use schema::run_notices as n;
+        Ok(
+            diesel::select(diesel::dsl::exists(n::table.filter(pending_notice())))
+                .get_result(&mut *self.conn())?,
+        )
     }
 
     pub fn pending_run_notice_sessions(self) -> Result<Vec<String>> {
-        let rows = diesel::sql_query(format!(
-            "SELECT DISTINCT n.chat_session_id AS id FROM run_notices n
-             WHERE {PENDING_NOTICE}
-               AND (n.next_delivery_at IS NULL OR n.next_delivery_at <= ?1)
-             ORDER BY n.chat_session_id"
-        ))
-        .bind::<BigInt, _>(now_ms())
-        .load::<IdRow>(&mut *self.conn())?;
-        Ok(rows.into_iter().map(|row| row.id).collect())
+        use schema::run_notices as n;
+        Ok(n::table
+            .filter(pending_notice())
+            .filter(
+                n::next_delivery_at
+                    .is_null()
+                    .or(n::next_delivery_at.le(now_ms())),
+            )
+            .select(n::chat_session_id)
+            .distinct()
+            .order(n::chat_session_id)
+            .load(&mut *self.conn())?)
     }
 
     pub fn record_run_notice_failure(
@@ -312,14 +394,20 @@ impl RunsDb<'_> {
     }
 
     pub fn expire_run_notice_batches(self, now: i64) -> Result<()> {
-        diesel::sql_query(
-            "UPDATE run_notices SET retired_at = ?1, next_delivery_at = NULL,
-             delivery_error = 'Retry window expired after 24 hours: ' || delivery_error
-             WHERE delivered_at IS NULL AND retired_at IS NULL
-             AND first_failure_at <= ?1 - ?2",
+        use schema::run_notices as n;
+        diesel::update(
+            n::table
+                .filter(n::delivered_at.is_null())
+                .filter(n::retired_at.is_null())
+                .filter(n::first_failure_at.le(now - RUN_NOTICE_RETRY_WINDOW_MS)),
         )
-        .bind::<BigInt, _>(now)
-        .bind::<BigInt, _>(RUN_NOTICE_RETRY_WINDOW_MS)
+        .set((
+            n::retired_at.eq(now),
+            n::next_delivery_at.eq(None::<i64>),
+            n::delivery_error.eq(Some("Retry window expired after 24 hours: ")
+                .into_sql::<Nullable<Text>>()
+                .concat(n::delivery_error)),
+        ))
         .execute(&mut *self.conn())?;
         Ok(())
     }
@@ -327,39 +415,38 @@ impl RunsDb<'_> {
     pub fn run_notice_batch(self, chat_session_id: &str) -> Result<Vec<RunNotice>> {
         use schema::run_notices as n;
 
-        #[derive(QueryableByName)]
-        struct Next {
-            #[diesel(sql_type = Bool)]
-            is_flag: bool,
-            #[diesel(sql_type = Nullable<Text>)]
-            client_turn_id: Option<String>,
-        }
-
         let now = now_ms();
         let tx = self.begin_immediate()?;
         self.expire_run_notice_batches(now)?;
         self.retire_unadmitted_flag_wakes(now)?;
-        let next = diesel::sql_query(format!(
-            "SELECT is_flag, client_turn_id FROM (
-                 SELECT n.kind = 'watch_flag' AS is_flag, n.client_turn_id, n.created_at, n.id,
-                        ROW_NUMBER() OVER (
-                            PARTITION BY n.kind = 'watch_flag' ORDER BY n.client_turn_id IS NULL, n.id
-                        ) AS oldest
-                 FROM run_notices n
-                 WHERE n.chat_session_id = ?1 AND {PENDING_NOTICE}
-                   AND (n.next_delivery_at IS NULL OR n.next_delivery_at <= ?2)
-             ) WHERE oldest = 1
-             ORDER BY client_turn_id IS NULL, created_at, id, is_flag LIMIT 1"
-        ))
-        .bind::<Text, _>(chat_session_id)
-        .bind::<BigInt, _>(now)
-        .get_result::<Next>(&mut *self.conn())
-        .optional()?;
-        let Some(Next {
-            is_flag,
-            client_turn_id: assigned,
-        }) = next
-        else {
+        let due = n::table
+            .filter(n::chat_session_id.eq(chat_session_id))
+            .filter(pending_notice())
+            .filter(
+                n::next_delivery_at
+                    .is_null()
+                    .or(n::next_delivery_at.le(now)),
+            )
+            .select((n::kind, n::client_turn_id, n::created_at, n::id))
+            .load::<(String, Option<String>, i64, i64)>(&mut *self.conn())?;
+        let oldest = |flag: bool| {
+            due.iter()
+                .filter(|(kind, ..)| (kind == WATCH_FLAG) == flag)
+                .min_by_key(|(_, client_turn_id, _, id)| (client_turn_id.is_none(), *id))
+        };
+        let next = [oldest(false), oldest(true)]
+            .into_iter()
+            .flatten()
+            .min_by_key(|(kind, client_turn_id, created_at, id)| {
+                (
+                    client_turn_id.is_none(),
+                    *created_at,
+                    *id,
+                    kind == WATCH_FLAG,
+                )
+            })
+            .map(|(kind, client_turn_id, ..)| (kind == WATCH_FLAG, client_turn_id.clone()));
+        let Some((is_flag, assigned)) = next else {
             tx.commit()?;
             return Ok(Vec::new());
         };
@@ -372,17 +459,21 @@ impl RunsDb<'_> {
                     RUN_NOTICE_TURN
                 };
                 let id = format!("{prefix}{}", uuid::Uuid::new_v4());
-                diesel::sql_query(format!(
-                    "UPDATE run_notices SET client_turn_id = ?2 WHERE id IN (
-                         SELECT n.id FROM run_notices n WHERE n.chat_session_id = ?1
-                           AND (n.kind = 'watch_flag') = ?3 AND n.client_turn_id IS NULL
-                           AND {PENDING_NOTICE}
-                     )"
-                ))
-                .bind::<Text, _>(chat_session_id)
-                .bind::<Text, _>(&id)
-                .bind::<Bool, _>(is_flag)
-                .execute(&mut *self.conn())?;
+                let kind = n::kind.eq(WATCH_FLAG);
+                let unassigned = n::table
+                    .filter(n::chat_session_id.eq(chat_session_id))
+                    .filter(n::client_turn_id.is_null())
+                    .filter(pending_notice());
+                let assign = n::client_turn_id.eq(&id);
+                if is_flag {
+                    diesel::update(unassigned.filter(kind))
+                        .set(assign)
+                        .execute(&mut *self.conn())?;
+                } else {
+                    diesel::update(unassigned.filter(diesel::dsl::not(kind)))
+                        .set(assign)
+                        .execute(&mut *self.conn())?;
+                }
                 id
             }
         };
@@ -442,27 +533,40 @@ impl RunsDb<'_> {
     }
 
     fn acknowledge_covered_signal_notice(self, notice: &RunNotice, cause: &str) -> Result<bool> {
+        use schema::{chat_turns, run_notices as n};
         let details = RunNotice::terminal_signal_details(&notice.run_id, cause);
-        Ok(diesel::sql_query(
-            "UPDATE run_notices AS pending SET delivered_at = ?2, next_delivery_at = NULL
-             WHERE pending.id = ?1 AND pending.delivered_at IS NULL
-               AND NOT EXISTS (
-                   SELECT 1 FROM chat_turns t WHERE t.session_id = pending.chat_session_id
-                     AND t.client_turn_id = pending.client_turn_id
-               )
-               AND EXISTS (
-                   SELECT 1 FROM run_notices n JOIN chat_turns t
-                     ON t.session_id = n.chat_session_id AND t.client_turn_id = n.client_turn_id
-                   WHERE n.run_id = pending.run_id AND n.chat_session_id = pending.chat_session_id
-                     AND n.dedupe = 'terminal' AND t.delivery_state = 'accepted'
-                     AND instr(t.prepared_input, ?3) > 0
-               )",
+        let needle = format!("{SIGNAL_AVAILABILITY_PREFIX}{details}");
+        let tx = self.begin_immediate()?;
+        let covered = diesel::select(diesel::dsl::exists(
+            n::table
+                .inner_join(
+                    chat_turns::table.on(chat_turns::session_id
+                        .eq(n::chat_session_id)
+                        .and(chat_turns::client_turn_id.nullable().eq(n::client_turn_id))),
+                )
+                .filter(n::run_id.eq(&notice.run_id))
+                .filter(n::chat_session_id.eq(&notice.chat_session_id))
+                .filter(n::dedupe.eq(TERMINAL))
+                .filter(chat_turns::delivery_state.eq("accepted"))
+                .filter(store_sql::instr(chat_turns::prepared_input, needle).gt(0)),
+        ))
+        .get_result::<bool>(&mut *self.conn())?;
+        if !covered {
+            return Ok(false);
+        }
+        let acknowledged = diesel::update(
+            n::table
+                .filter(n::id.eq(notice.id))
+                .filter(n::delivered_at.is_null())
+                .filter(diesel::dsl::not(notice_has_turn())),
         )
-        .bind::<BigInt, _>(notice.id)
-        .bind::<BigInt, _>(now_ms())
-        .bind::<Text, _>(format!("{SIGNAL_AVAILABILITY_PREFIX}{details}"))
-        .execute(&mut *self.conn())?
-            == 1)
+        .set((
+            n::delivered_at.eq(now_ms()),
+            n::next_delivery_at.eq(None::<i64>),
+        ))
+        .execute(&mut *self.conn())?;
+        tx.commit()?;
+        Ok(acknowledged == 1)
     }
 
     pub fn outage_dedupe(self, run_id: &str, chat: &str, kind: &str) -> Result<String> {
@@ -477,21 +581,37 @@ impl RunsDb<'_> {
     }
 }
 
-#[derive(QueryableByName)]
+mod legacy {
+    diesel::table! {
+        legacy.chat_run_wakeups (run_id, chat_session_id) {
+            run_id -> Text,
+            chat_session_id -> Text,
+            state -> Text,
+            requested_at -> BigInt,
+            delivered_at -> Nullable<BigInt>,
+            monitoring_alerted -> Bool,
+            engine_migrated -> Bool,
+        }
+    }
+
+    diesel::table! {
+        legacy.runs (id) {
+            id -> Text,
+            status -> Text,
+        }
+    }
+
+    diesel::joinable!(chat_run_wakeups -> runs (run_id));
+    diesel::allow_tables_to_appear_in_same_query!(chat_run_wakeups, runs);
+}
+
 struct LegacyWakeup {
-    #[diesel(sql_type = Text)]
     run_id: String,
-    #[diesel(sql_type = Text)]
     chat_session_id: String,
-    #[diesel(sql_type = Text)]
     state: String,
-    #[diesel(sql_type = Text)]
     status: String,
-    #[diesel(sql_type = BigInt)]
     requested_at: i64,
-    #[diesel(sql_type = Nullable<BigInt>)]
     delivered_at: Option<i64>,
-    #[diesel(sql_type = Bool)]
     monitoring_alerted: bool,
 }
 
@@ -519,24 +639,68 @@ pub fn adopt_legacy_notices(
         }
     }
 
-    let wakeups: Vec<LegacyWakeup> = diesel::sql_query(
-        "SELECT w.run_id, w.chat_session_id, w.state, r.status, w.requested_at, w.delivered_at,
-            w.monitoring_alerted
-         FROM legacy.chat_run_wakeups w JOIN legacy.runs r ON r.id = w.run_id
-         WHERE w.engine_migrated = 0 AND w.run_id IN (SELECT id FROM main.runs)
-           AND w.chat_session_id IN (SELECT id FROM main.chat_sessions)
-         ORDER BY w.run_id, w.chat_session_id",
-    )
-    .load(&mut *store.conn())?;
+    let wakeups = legacy::chat_run_wakeups::table
+        .inner_join(legacy::runs::table)
+        .filter(legacy::chat_run_wakeups::engine_migrated.eq(false))
+        .order((
+            legacy::chat_run_wakeups::run_id,
+            legacy::chat_run_wakeups::chat_session_id,
+        ))
+        .select((
+            legacy::chat_run_wakeups::run_id,
+            legacy::chat_run_wakeups::chat_session_id,
+            legacy::chat_run_wakeups::state,
+            legacy::runs::status,
+            legacy::chat_run_wakeups::requested_at,
+            legacy::chat_run_wakeups::delivered_at,
+            legacy::chat_run_wakeups::monitoring_alerted,
+        ))
+        .load::<(String, String, String, String, i64, Option<i64>, bool)>(&mut *store.conn())?;
+    let kept_runs = schema::runs::table
+        .filter(schema::runs::id.eq_any(wakeups.iter().map(|wakeup| &wakeup.0)))
+        .select(schema::runs::id)
+        .load::<String>(&mut *store.conn())?
+        .into_iter()
+        .collect::<std::collections::HashSet<_>>();
+    let kept_chats = schema::chat_sessions::table
+        .filter(schema::chat_sessions::id.eq_any(wakeups.iter().map(|wakeup| &wakeup.1)))
+        .select(schema::chat_sessions::id)
+        .load::<String>(&mut *store.conn())?
+        .into_iter()
+        .collect::<std::collections::HashSet<_>>();
+    let wakeups = wakeups
+        .into_iter()
+        .filter(|wakeup| kept_runs.contains(&wakeup.0) && kept_chats.contains(&wakeup.1))
+        .map(
+            |(
+                run_id,
+                chat_session_id,
+                state,
+                status,
+                requested_at,
+                delivered_at,
+                monitoring_alerted,
+            )| {
+                LegacyWakeup {
+                    run_id,
+                    chat_session_id,
+                    state,
+                    status,
+                    requested_at,
+                    delivered_at,
+                    monitoring_alerted,
+                }
+            },
+        );
     let delivered = |run_id: &str, chat: &str, dedupe: &str, at: i64| -> Result<()> {
-        diesel::sql_query(
-            "UPDATE run_notices SET delivered_at = ?4
-             WHERE run_id = ?1 AND chat_session_id = ?2 AND dedupe = ?3",
+        use schema::run_notices as n;
+        diesel::update(
+            n::table
+                .filter(n::run_id.eq(run_id))
+                .filter(n::chat_session_id.eq(chat))
+                .filter(n::dedupe.eq(dedupe)),
         )
-        .bind::<Text, _>(run_id)
-        .bind::<Text, _>(chat)
-        .bind::<Text, _>(dedupe)
-        .bind::<BigInt, _>(at)
+        .set(n::delivered_at.eq(at))
         .execute(&mut *store.conn())?;
         Ok(())
     };
@@ -581,16 +745,12 @@ pub fn adopt_legacy_notices(
             delivered(run_id, chat, TERMINAL, at)?;
         }
         if wakeup.monitoring_alerted {
-            let generation: i64 = diesel::select(
-                diesel::dsl::sql::<BigInt>("(SELECT COUNT(*) FROM run_notices WHERE run_id = ")
-                    .bind::<Text, _>(run_id)
-                    .sql(" AND chat_session_id = ")
-                    .bind::<Text, _>(chat)
-                    .sql(" AND kind = ")
-                    .bind::<Text, _>(RECOVERED)
-                    .sql(")"),
-            )
-            .get_result(&mut *store.conn())?;
+            let generation: i64 = schema::run_notices::table
+                .filter(schema::run_notices::run_id.eq(run_id))
+                .filter(schema::run_notices::chat_session_id.eq(chat))
+                .filter(schema::run_notices::kind.eq(RECOVERED))
+                .count()
+                .get_result(&mut *store.conn())?;
             let dedupe = format!("{ATTENTION}:{generation}");
             RunsDb(store).insert_run_notice(
                 run_id,

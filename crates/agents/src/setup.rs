@@ -6,11 +6,11 @@ use serde_json::Value;
 use crate::catalog::Catalog;
 use crate::commands::setup::{login_command, update_command};
 use crate::commands::HarnessQuery;
-use crate::contract::HarnessInfo;
 use crate::managed;
+use agents_contract::HarnessInfo;
 use system::error::{anyhow, Result};
 
-pub use crate::opencode::signin::SignIns;
+pub use agents_opencode::signin::SignIns;
 pub use flow::{
     run, Action, InstallStep, Ran, Setup, SetupLog, SetupRequest, SetupTerminal, TerminalScreen,
     Trigger, MANAGED_INSTALL, MANAGED_LOOKUP,
@@ -50,7 +50,7 @@ pub fn settings_command(command: &str) -> Option<Result<SettingsCommand>> {
         .collect();
     let mut env = Vec::new();
     let program = if argv[0] == "zcode"
-        && crate::acp::executable_path("zcode", crate::managed::product).is_none()
+        && agents_acp::executable_path("zcode", crate::managed::product).is_none()
     {
         let mut candidates = Vec::new();
         if let Some(home) = system::paths::home_dir() {
@@ -63,7 +63,7 @@ pub fn settings_command(command: &str) -> Option<Result<SettingsCommand>> {
             candidates.push(data.join("Programs/ZCode/resources/glm/zcode.cjs"));
         }
         match (
-            crate::acp::executable_path("node", crate::managed::product),
+            agents_acp::executable_path("node", crate::managed::product),
             candidates.into_iter().find(|path| path.is_file()),
         ) {
             (Some(node), Some(cli)) => {
@@ -87,7 +87,7 @@ pub fn settings_command(command: &str) -> Option<Result<SettingsCommand>> {
             )),
         }
     } else {
-        crate::acp::executable_path(argv[0], crate::managed::product)
+        agents_acp::executable_path(argv[0], crate::managed::product)
             .map(|path| path.to_string_lossy().into_owned())
             .ok_or_else(|| anyhow!("{} is not installed", argv[0]))
     };
@@ -123,7 +123,7 @@ fn zcode_provider_env(
 }
 
 pub fn accepts_provider(harness: &str, provider: &str) -> bool {
-    harness == "opencode" && crate::opencode::local_models::is_provider_id(provider)
+    harness == "opencode" && agents_opencode::local_models::is_provider_id(provider)
 }
 
 pub fn installs_only(harness: &str) -> bool {
@@ -136,14 +136,14 @@ pub fn installs_automatically(harness: &str) -> bool {
 
 pub fn finished(harness: &str, profile: Option<&str>) {
     if harness == "claude-code" && profile.is_none() {
-        crate::claude::host().clear_runtime_rejection();
+        agents_claude::host().clear_runtime_rejection();
     }
 }
 
 pub fn login_refused(harness: &str, profile: Option<&str>, info: &HarnessInfo) -> bool {
     harness == "claude-code"
         && profile.is_none()
-        && (!info.login_eligible || crate::claude::host().auth_snapshot().runtime_rejected)
+        && (!info.login_eligible || agents_claude::host().auth_snapshot().runtime_rejected)
 }
 
 pub fn login_args(harness: &str, browser_elsewhere: bool) -> Option<Vec<String>> {
@@ -160,7 +160,7 @@ pub fn update_args(harness: &str) -> Option<Vec<String>> {
 
 pub fn profile_login_args(harness: &str) -> Vec<String> {
     if harness == "claude-code" {
-        crate::claude::profile_args().into()
+        agents_claude::profile_args().into()
     } else {
         Vec::new()
     }
@@ -174,7 +174,7 @@ fn antigravity_prompt_ready(output: &str) -> bool {
     output.contains("Antigravity CLI") && output.contains("for shortcuts")
 }
 
-pub struct SignInDatabase(crate::opencode::DatabaseLease);
+pub struct SignInDatabase(agents_opencode::DatabaseLease);
 
 impl SignInDatabase {
     pub fn env(&self) -> (&'static str, OsString) {
@@ -186,9 +186,9 @@ pub async fn sign_in_database(harness: &str) -> Result<Option<SignInDatabase>> {
     if harness != "opencode" {
         return Ok(None);
     }
-    let binary = crate::opencode::resolve_binary().await?;
-    let db = crate::opencode::prepare_opencode(crate::native_store::NativeStore::Isolated)?;
-    crate::opencode::prepare_database(&binary, &db)
+    let binary = agents_opencode::resolve_binary().await?;
+    let db = agents_opencode::prepare_opencode(agents_shared::native_store::NativeStore::Isolated)?;
+    agents_opencode::prepare_database(&binary, &db)
         .await
         .map(|lease| Some(SignInDatabase(lease)))
 }
@@ -259,7 +259,7 @@ pub async fn keep_current(harness: &'static str) -> Result<bool> {
     }
     let mut swap = None;
     if harness == "opencode" {
-        match crate::opencode::IN_USE.try_write() {
+        match agents_opencode::IN_USE.try_write() {
             Ok(guard) => swap = Some(guard),
             Err(_) => return Ok(false),
         }
@@ -283,7 +283,7 @@ pub async fn keep_current(harness: &'static str) -> Result<bool> {
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .kill_on_drop(true);
-            crate::shared::prepare_env(&mut command);
+            agents_shared::prepare_env(&mut command);
             // This is the user's own updater, which that variable would switch off.
             command.env_remove("DISABLE_AUTOUPDATER");
             let _ = tokio::time::timeout(UPDATE_TIMEOUT, command.status()).await;

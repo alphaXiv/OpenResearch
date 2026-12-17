@@ -12,7 +12,7 @@ pub fn update_command(harness: &str) -> Option<(&'static str, Vec<String>)> {
 }
 
 fn cli_command(
-    command: Option<crate::contract::CliCommand>,
+    command: Option<agents_contract::CliCommand>,
 ) -> Option<(&'static str, Vec<String>)> {
     let (label, arguments) = command?;
     Some((label, arguments.iter().copied().map(String::from).collect()))
@@ -105,7 +105,7 @@ impl Command for SetupCommands {
                 SetupCommand::managed(host.to_string(), login, update),
             );
         }
-        for preset in crate::acp::presets() {
+        for preset in agents_acp::presets() {
             let id = preset.launch.id;
             if let Some(host) = managed::source(&id).filter(|_| managed::supported(&id)) {
                 insert(id, SetupCommand::managed(host.to_string(), "", ""));

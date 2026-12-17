@@ -2,11 +2,10 @@ use std::time::Duration;
 
 use system::error::{anyhow, Result};
 
-use crate::contract::OneShot;
-use crate::{contract, title};
+use agents_contract::OneShot;
 
 pub async fn generate_name(
-    agent: &dyn contract::Driver,
+    agent: &dyn agents_contract::Driver,
     prompt: &str,
     model: Option<&str>,
     profile: Option<&str>,
@@ -19,13 +18,13 @@ pub async fn generate_name(
     let request = OneShot {
         profile,
         model,
-        ..title::title_request(prompt)
+        ..agents_shared::title::title_request(prompt)
     };
     let raw = one_shot(agent, request).await.ok()?;
-    title::sanitize_title(&raw)
+    agents_shared::title::sanitize_title(&raw)
 }
 
-pub async fn one_shot(agent: &dyn contract::Driver, request: OneShot<'_>) -> Result<String> {
+pub async fn one_shot(agent: &dyn agents_contract::Driver, request: OneShot<'_>) -> Result<String> {
     ONE_SHOTS
         .run(&agent.spec().name, async {
             Ok(agent.one_shot(request, true).await?.text)
@@ -77,6 +76,6 @@ impl OneShots {
         let mut running = self.running.subscribe();
         let _ = tokio::time::timeout(Self::GRACE, running.wait_for(|running| *running == 0)).await;
         self.ended.send_replace(true);
-        crate::acp::stop_one_shots().await;
+        agents_acp::stop_one_shots().await;
     }
 }

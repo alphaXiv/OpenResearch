@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use system::error::{Context, Result};
 
 use crate::catalog::Catalog;
-use crate::opencode::signin::SignIns;
+use agents_opencode::signin::SignIns;
 
 type RemoveInstall =
     dyn Fn(String) -> BoxFuture<'static, std::result::Result<(), ApiError>> + Send + Sync;
@@ -122,7 +122,7 @@ impl schemars::JsonSchema for HarnessEntry {
     }
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        let label = generator.subschema_for::<crate::accounts::profiles::LabelView>();
+        let label = generator.subschema_for::<agents_shared::accounts::profiles::LabelView>();
         let strings = schemars::json_schema!({ "type": "array", "items": { "type": "string" } });
         let found = schemars::json_schema!({
             "type": "array",
@@ -147,7 +147,7 @@ impl schemars::JsonSchema for HarnessEntry {
         });
         let mut properties = serde_json::json!({
             "id": generator.subschema_for::<system::settings::HarnessId>(),
-            "profile": generator.subschema_for::<crate::accounts::profiles::ProfileView>(),
+            "profile": generator.subschema_for::<agents_shared::accounts::profiles::ProfileView>(),
             "label": label,
             "off": { "type": "boolean" },
             "hasChats": { "type": "boolean" },
@@ -160,7 +160,7 @@ impl schemars::JsonSchema for HarnessEntry {
             "managed": { "type": "boolean" },
             "version": { "type": "string" },
             "authenticated": { "type": "boolean" },
-            "authState": generator.subschema_for::<crate::contract::HarnessAuthState>(),
+            "authState": generator.subschema_for::<agents_contract::HarnessAuthState>(),
             "authMethod": { "enum": ["oauth", "apiKey", "thirdParty", "local"] },
             "authProvider": { "type": "string" },
             "loginEligible": { "type": "boolean" },
@@ -187,10 +187,10 @@ impl schemars::JsonSchema for HarnessEntry {
             "fullAccessNeedsRootConsent": { "type": "boolean" },
             "models": {
                 "type": "array",
-                "items": generator.subschema_for::<crate::shared::detect::ModelView>(),
+                "items": generator.subschema_for::<agents_shared::detect::ModelView>(),
             },
             "defaultModel": { "type": "string" },
-            "options": generator.subschema_for::<crate::options::HarnessOptions>(),
+            "options": generator.subschema_for::<agents_contract::options::HarnessOptions>(),
         });
         if let (Some(properties), Value::Object(rest)) = (properties.as_object_mut(), rest) {
             properties.extend(rest);
@@ -273,7 +273,7 @@ impl Command for ListHarnesses {
             crate::models::routes::name_models(&harness, &mut entry["models"]);
             if harness == "claude-code" {
                 entry["fullAccessNeedsRootConsent"] = json!(
-                    crate::claude::full_access() == crate::claude::FullAccess::NeedsRootConsent
+                    agents_claude::full_access() == agents_claude::FullAccess::NeedsRootConsent
                 );
             }
         }
@@ -329,7 +329,7 @@ impl Command for RemoveHarnessInstall {
 #[derive(Serialize, schemars::JsonSchema)]
 pub struct AgentStatusReply {
     running: bool,
-    agents: Vec<crate::opencode::AgentStatus>,
+    agents: Vec<agents_opencode::AgentStatus>,
 }
 
 pub struct AgentStatus;
@@ -345,7 +345,7 @@ impl Command for AgentStatus {
     type Cx = Cx;
 
     async fn handle(_: Cx, (): (), (): ()) -> std::result::Result<AgentStatusReply, ApiError> {
-        let agents = crate::opencode::host().status().await;
+        let agents = agents_opencode::host().status().await;
         Ok(AgentStatusReply {
             running: !agents.is_empty(),
             agents,

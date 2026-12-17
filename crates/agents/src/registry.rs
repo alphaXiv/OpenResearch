@@ -2,10 +2,9 @@ use futures::StreamExt;
 
 use system::error::{anyhow, Result};
 
-use crate::contract::{Driver, FailureCause, Harness};
-use crate::contract::{HarnessAuthState, HarnessInfo};
-use crate::options::HarnessOptions;
-use crate::{acp, antigravity, claude, codex, contract, cursor, opencode};
+use agents_contract::options::HarnessOptions;
+use agents_contract::{Driver, FailureCause, Harness};
+use agents_contract::{HarnessAuthState, HarnessInfo};
 
 pub const BUILTIN_HARNESSES: [&str; 5] =
     ["claude-code", "codex", "opencode", "cursor", "antigravity"];
@@ -13,7 +12,7 @@ pub const BUILTIN_HARNESSES: [&str; 5] =
 pub fn known_telemetry_harness(id: &str) -> Option<account::telemetry::Harness<'_>> {
     use account::telemetry::Harness;
     if id.starts_with("acp:") {
-        return Some(match acp::telemetry_id(id) {
+        return Some(match agents_acp::telemetry_id(id) {
             Some(wire) => Harness::wire(wire),
             None => Harness::unlisted(id),
         });
@@ -44,35 +43,35 @@ pub fn failure_cause(kind: &str, message: &str) -> Option<FailureCause> {
                 spec.failure_kind_prefix
                     .is_some_and(|prefix| kind.starts_with(prefix))
             });
-            crate::shared::failure::from_message(message, signs_in)
+            agents_shared::failure::from_message(message, signs_in)
         })
 }
 
 pub fn harness_options(harness_id: &str) -> Option<HarnessOptions> {
     if harness_id.starts_with("acp:") {
-        Some(acp::approval_options())
+        Some((agents_contract::specs::ACP.options)())
     } else {
         Some((agent(harness_id)?.spec().options)())
     }
 }
 
 pub fn all() -> Vec<Box<dyn Driver>> {
-    registry_with_acp(crate::acp::registered_definitions())
+    registry_with_acp(agents_acp::registered_definitions())
         .into_iter()
         .map(|harness| harness as Box<dyn Driver>)
         .collect()
 }
 
-fn registry_with_acp(definitions: Vec<crate::acp::Definition>) -> Vec<Box<dyn Harness>> {
+fn registry_with_acp(definitions: Vec<agents_acp::Definition>) -> Vec<Box<dyn Harness>> {
     let mut harnesses: Vec<Box<dyn Harness>> = vec![
-        Box::new(claude::ClaudeCode),
-        Box::new(codex::Codex),
-        Box::new(opencode::OpenCode),
-        Box::new(cursor::Cursor),
-        Box::new(antigravity::Antigravity),
+        Box::new(agents_claude::ClaudeCode),
+        Box::new(agents_codex::Codex),
+        Box::new(agents_opencode::OpenCode),
+        Box::new(agents_cursor::Cursor),
+        Box::new(agents_antigravity::Antigravity),
     ];
     harnesses.extend(definitions.into_iter().map(|definition| {
-        Box::new(acp::Acp::new(definition, crate::managed::product)) as Box<dyn Harness>
+        Box::new(agents_acp::Acp::new(definition, crate::managed::product)) as Box<dyn Harness>
     }));
     harnesses
 }
@@ -83,11 +82,11 @@ pub fn builtin_agents() -> [&'static dyn Driver; 5] {
 
 pub(crate) fn builtin_harnesses() -> [&'static dyn Harness; 5] {
     [
-        &claude::ClaudeCode,
-        &codex::Codex,
-        &cursor::Cursor,
-        &opencode::OpenCode,
-        &antigravity::Antigravity,
+        &agents_claude::ClaudeCode,
+        &agents_codex::Codex,
+        &agents_cursor::Cursor,
+        &agents_opencode::OpenCode,
+        &agents_antigravity::Antigravity,
     ]
 }
 
@@ -108,7 +107,7 @@ pub fn sign_in_revision(harness: &str, profile: Option<&str>) -> Result<String> 
     }
     let configured: Vec<_> = vars
         .iter()
-        .map(|var| crate::shared::detect::api_key(var))
+        .map(|var| agents_shared::detect::api_key(var))
         .collect();
     let revision = serde_json::to_vec(&(times, configured))?;
     Ok(format!("{:x}", Sha256::digest(revision)))
@@ -120,7 +119,7 @@ pub fn agent(id: &str) -> Option<Box<dyn Driver>> {
 
 pub(crate) fn lookup(id: &str) -> Option<Box<dyn Harness>> {
     let definitions = if id.starts_with("acp:") {
-        crate::acp::registered_definitions()
+        agents_acp::registered_definitions()
     } else {
         Vec::new()
     };
@@ -129,23 +128,23 @@ pub(crate) fn lookup(id: &str) -> Option<Box<dyn Harness>> {
         .find(|agent| agent.spec().id == id)
 }
 
-pub fn launched(id: &str, launch: crate::acp::Definition) -> Option<Box<dyn Driver>> {
+pub fn launched(id: &str, launch: agents_acp::Definition) -> Option<Box<dyn Driver>> {
     (launch.id == id)
-        .then(|| Box::new(acp::Acp::new(launch, crate::managed::product)) as Box<dyn Driver>)
+        .then(|| Box::new(agents_acp::Acp::new(launch, crate::managed::product)) as Box<dyn Driver>)
 }
 
 pub fn start_hosts(model_override: Option<String>) {
-    let host = opencode::host();
+    let host = agents_opencode::host();
     host.set_model_override(model_override);
     host.start_reaper();
 }
 
 pub fn start(catalog: &std::sync::Arc<crate::catalog::Catalog>) {
-    claude::host().start(catalog.clone());
-    codex::host().start_reaper();
+    agents_claude::host().start(catalog.clone());
+    agents_codex::host().start_reaper();
 }
 
-pub async fn end_session(session_id: &str, why: contract::EndReason) {
+pub async fn end_session(session_id: &str, why: agents_contract::EndReason) {
     for agent in builtin_agents() {
         agent.end_session(session_id, why).await;
     }
@@ -165,19 +164,23 @@ pub async fn detect(id: &str, depth: Depth) -> Option<HarnessInfo> {
     detect_with(lookup(id)?.as_ref(), depth).await
 }
 
-pub async fn detect_launched(launch: crate::acp::Definition, depth: Depth) -> Option<HarnessInfo> {
-    detect_with(&acp::Acp::new(launch, crate::managed::product), depth).await
+pub async fn detect_launched(launch: agents_acp::Definition, depth: Depth) -> Option<HarnessInfo> {
+    detect_with(
+        &agents_acp::Acp::new(launch, crate::managed::product),
+        depth,
+    )
+    .await
 }
 
 async fn detect_with(agent: &dyn Harness, depth: Depth) -> Option<HarnessInfo> {
     let snapshot = depth == Depth::Snapshot;
-    let timing = crate::shared::detect::detect_timing();
+    let timing = agents_shared::detect::detect_timing();
     let start = std::time::Instant::now();
     let spec = agent.spec();
     let detected = agent
-        .detect(&contract::DetectInput {
+        .detect(&agents_contract::DetectInput {
             snapshot,
-            offer_free_models: crate::opencode::local_models::free_models_offered,
+            offer_free_models: agents_opencode::local_models::free_models_offered,
         })
         .await;
     if timing {
@@ -201,13 +204,17 @@ async fn detect_with(agent: &dyn Harness, depth: Depth) -> Option<HarnessInfo> {
         info.supports_compaction = spec.caps.compaction;
         info.supports_steering &= spec.caps.steering;
         let configured = info.configured_model.take();
-        crate::models::selection::resolve_model(&spec.caps, &mut info, configured.as_deref());
+        agents_shared::models::selection::resolve_model(
+            &spec.caps,
+            &mut info,
+            configured.as_deref(),
+        );
         info
     })
 }
 
 fn catalog_harnesses() -> impl Iterator<Item = Box<dyn Harness>> {
-    registry_with_acp(crate::acp::catalog_definitions(crate::managed::product)).into_iter()
+    registry_with_acp(agents_acp::catalog_definitions(crate::managed::product)).into_iter()
 }
 
 pub fn catalog_harness_ids() -> Vec<String> {
@@ -228,7 +235,7 @@ pub fn resolve_model(info: &mut HarnessInfo, configured: Option<&str>) {
     let caps = agent(&info.id)
         .map(|agent| agent.spec().caps)
         .unwrap_or_default();
-    crate::models::selection::resolve_model(&caps, info, configured);
+    agents_shared::models::selection::resolve_model(&caps, info, configured);
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, schemars::JsonSchema)]
@@ -256,7 +263,7 @@ impl StarterAgent {
 
 pub fn skips_saved_env(harness: &str, key: &str) -> bool {
     match harness {
-        "claude-code" => crate::claude::sign_in_vars().any(|var| var == key),
+        "claude-code" => agents_claude::sign_in_vars().any(|var| var == key),
         "codex" => matches!(key, "CODEX_API_KEY" | "OPENAI_BASE_URL"),
         _ => false,
     }

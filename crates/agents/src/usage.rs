@@ -4,10 +4,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::accounts::usage::provider_plan;
-use crate::contract::usage::{PlanError, Read};
-pub use crate::contract::usage::{PlanUsage, Reader};
 use crate::registry::lookup as agent;
+use agents_contract::usage::{PlanError, Read};
+pub use agents_contract::usage::{PlanUsage, Reader};
+use agents_shared::accounts::usage::provider_plan;
 
 pub const STALE_AFTER: Duration = Duration::from_secs(60);
 

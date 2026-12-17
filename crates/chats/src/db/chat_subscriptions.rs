@@ -1,23 +1,17 @@
 use super::ChatsDb;
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Bool, Nullable, Text};
-use store::rows::{Exists, IdRow};
+use diesel::sql_types::{BigInt, Nullable, Text};
 use store::schema;
 use system::error::Result;
 use system::lease::Leases;
 use system::now_ms;
 
-#[derive(Debug, Clone, PartialEq, Eq, QueryableByName)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatSubscription {
-    #[diesel(sql_type = Text)]
     pub subscriber_session_id: String,
-    #[diesel(sql_type = Text)]
     pub target_session_id: String,
-    #[diesel(sql_type = Bool)]
     pub paused: bool,
-    #[diesel(sql_type = Nullable<Text>)]
     pub told_prompt_id: Option<String>,
-    #[diesel(sql_type = Bool)]
     pub outstanding: bool,
 }
 
@@ -27,63 +21,129 @@ pub enum ToldEvent<'a> {
     Prompt(&'a str),
 }
 
-#[derive(Debug, Clone, QueryableByName)]
+#[derive(Debug, Clone)]
 pub struct ReadyChatSubscription {
-    #[diesel(sql_type = Text)]
     pub subscriber_session_id: String,
-    #[diesel(sql_type = Text)]
     pub target_session_id: String,
-    #[diesel(sql_type = Text)]
     pub turn_id: String,
-    #[diesel(sql_type = Text)]
     pub turn_state: String,
-    #[diesel(sql_type = Text)]
     pub assistant_message_id: String,
-    #[diesel(sql_type = BigInt)]
     subscribed_at: i64,
-    #[diesel(sql_type = Nullable<Text>)]
     told_turn_id: Option<String>,
 }
 
-const LATEST_SUBSCRIBED_TURNS: &str = "subscribed AS (
-    SELECT s.subscriber_session_id, s.target_session_id, s.paused, s.told_turn_id,
-           s.told_prompt_id, s.created_at,
-           t.id AS turn_id, t.state,
-           t.assistant_message_id, t.updated_at,
-           t.state IN ('completed', 'failed', 'interrupted') AND NOT EXISTS (
-               SELECT 1 FROM chat_queued_messages q
-               WHERE q.session_id = s.target_session_id
-           ) AS idle
-    FROM chat_subscriptions s
-    LEFT JOIN chat_turns t ON t.id = (
-        SELECT id FROM chat_turns WHERE session_id = s.target_session_id
-        ORDER BY created_at DESC, rowid DESC LIMIT 1
-    )
-),
-latest AS (
-    SELECT *, NOT (idle IS 1 AND told_turn_id IS turn_id) AS pending FROM subscribed
-)";
+#[derive(Queryable)]
+struct LatestTurn {
+    id: String,
+    state: String,
+    assistant_message_id: String,
+    updated_at: i64,
+}
+
+#[derive(Queryable)]
+struct Subscribed {
+    subscriber_session_id: String,
+    target_session_id: String,
+    paused: bool,
+    told_turn_id: Option<String>,
+    told_prompt_id: Option<String>,
+    created_at: i64,
+    turn: Option<LatestTurn>,
+}
+
+struct Latest {
+    row: Subscribed,
+    idle: bool,
+    pending: bool,
+}
 
 impl ChatsDb<'_> {
+    fn latest_subscribed_turns(self, subscriber: Option<&str>) -> Result<Vec<Latest>> {
+        use schema::{chat_queued_messages as q, chat_subscriptions as s, chat_turns as t};
+        let newest = diesel::alias!(schema::chat_turns as newest);
+        let mut query = s::table
+            .left_join(
+                t::table.on(t::id.nullable().eq(newest
+                    .filter(newest.field(t::session_id).eq(s::target_session_id))
+                    .order((
+                        newest.field(t::created_at).desc(),
+                        store_sql::alias_rowid(newest).desc(),
+                    ))
+                    .select(newest.field(t::id))
+                    .limit(1)
+                    .single_value())),
+            )
+            .select((
+                s::subscriber_session_id,
+                s::target_session_id,
+                s::paused,
+                s::told_turn_id,
+                s::told_prompt_id,
+                s::created_at,
+                (t::id, t::state, t::assistant_message_id, t::updated_at).nullable(),
+            ))
+            .into_boxed();
+        if let Some(subscriber) = subscriber {
+            query = query.filter(s::subscriber_session_id.eq(subscriber));
+        }
+        let rows: Vec<Subscribed> = query.load(&mut *self.conn())?;
+        let targets: Vec<&str> = rows
+            .iter()
+            .map(|row| row.target_session_id.as_str())
+            .collect();
+        let queued: std::collections::HashSet<String> = q::table
+            .filter(q::session_id.eq_any(&targets))
+            .select(q::session_id)
+            .distinct()
+            .load::<String>(&mut *self.conn())?
+            .into_iter()
+            .collect();
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let idle = row.turn.as_ref().is_some_and(|turn| {
+                    matches!(turn.state.as_str(), "completed" | "failed" | "interrupted")
+                }) && !queued.contains(&row.target_session_id);
+                let told_latest =
+                    row.turn.as_ref().map(|turn| turn.id.as_str()) == row.told_turn_id.as_deref();
+                Latest {
+                    pending: !(idle && told_latest),
+                    idle,
+                    row,
+                }
+            })
+            .collect())
+    }
+
     pub fn subscribe_chat(
         self,
         subscriber: &str,
         target: &str,
         told_turn_id: Option<&str>,
     ) -> Result<()> {
-        diesel::sql_query(
-            "INSERT INTO chat_subscriptions
-             (subscriber_session_id, target_session_id, told_turn_id, created_at)
-             SELECT ?1, ?2, ?3, ?4
-             WHERE EXISTS (SELECT 1 FROM chat_sessions WHERE id = ?1)
-               AND EXISTS (SELECT 1 FROM chat_sessions WHERE id = ?2)
-             ON CONFLICT DO NOTHING",
-        )
-        .bind::<Text, _>(subscriber)
-        .bind::<Text, _>(target)
-        .bind::<Nullable<Text>, _>(told_turn_id)
-        .bind::<BigInt, _>(now_ms())
-        .execute(&mut *self.conn())?;
+        use diesel::dsl::exists;
+        use schema::{chat_sessions as c, chat_subscriptions as s};
+        let targets = diesel::alias!(schema::chat_sessions as targets);
+        diesel::insert_into(s::table)
+            .values(
+                c::table
+                    .find(subscriber)
+                    .filter(exists(targets.filter(targets.field(c::id).eq(target))))
+                    .select((
+                        c::id,
+                        target.into_sql::<Text>(),
+                        told_turn_id.into_sql::<Nullable<Text>>(),
+                        now_ms().into_sql::<BigInt>(),
+                    )),
+            )
+            .into_columns((
+                s::subscriber_session_id,
+                s::target_session_id,
+                s::told_turn_id,
+                s::created_at,
+            ))
+            .on_conflict_do_nothing()
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
@@ -110,41 +170,77 @@ impl ChatsDb<'_> {
         self,
         subscriber: Option<&str>,
     ) -> Result<Vec<ChatSubscription>> {
-        Ok(diesel::sql_query(format!(
-            "WITH {LATEST_SUBSCRIBED_TURNS}
-             SELECT subscriber_session_id, target_session_id, paused, told_prompt_id,
-                    pending AS outstanding
-             FROM latest
-             WHERE ?1 IS NULL OR subscriber_session_id = ?1
-             ORDER BY created_at, target_session_id"
-        ))
-        .bind::<Nullable<Text>, _>(subscriber)
-        .load(&mut *self.conn())?)
+        let mut latest = self.latest_subscribed_turns(subscriber)?;
+        latest.sort_by(|a, b| {
+            (a.row.created_at, &a.row.target_session_id)
+                .cmp(&(b.row.created_at, &b.row.target_session_id))
+        });
+        Ok(latest
+            .into_iter()
+            .map(|latest| ChatSubscription {
+                subscriber_session_id: latest.row.subscriber_session_id,
+                target_session_id: latest.row.target_session_id,
+                paused: latest.row.paused,
+                told_prompt_id: latest.row.told_prompt_id,
+                outstanding: latest.pending,
+            })
+            .collect())
     }
 
     pub fn list_ready_chat_subscriptions(
         self,
         leases: &Leases,
     ) -> Result<Vec<ReadyChatSubscription>> {
-        let ready = diesel::sql_query(format!(
-            "WITH {LATEST_SUBSCRIBED_TURNS}
-             SELECT subscriber_session_id, target_session_id, turn_id, state AS turn_state,
-                    assistant_message_id, created_at AS subscribed_at, told_turn_id
-             FROM latest l
-             WHERE l.idle AND l.paused = 0
-               AND l.told_turn_id IS NOT l.turn_id
-               AND NOT EXISTS (
-                   SELECT 1 FROM latest own
-                   JOIN chat_sessions d ON d.id = own.target_session_id
-                       AND d.delegate_parent_id = own.subscriber_session_id
-                   WHERE own.subscriber_session_id = l.target_session_id
-                     AND own.pending
-               )
-             ORDER BY l.updated_at"
-        ))
-        .load::<ReadyChatSubscription>(&mut *self.conn())?;
+        use schema::chat_sessions as c;
+        let latest = self.latest_subscribed_turns(None)?;
+        let targets: Vec<&str> = latest
+            .iter()
+            .map(|latest| latest.row.target_session_id.as_str())
+            .collect();
+        let delegates: std::collections::HashMap<String, Option<String>> = c::table
+            .filter(c::id.eq_any(&targets))
+            .select((c::id, c::delegate_parent_id))
+            .load::<(String, Option<String>)>(&mut *self.conn())?
+            .into_iter()
+            .collect();
+        let waits_on_own_delegate = |subscriber: &str| {
+            latest.iter().any(|own| {
+                own.pending
+                    && own.row.subscriber_session_id == subscriber
+                    && delegates
+                        .get(&own.row.target_session_id)
+                        .and_then(Option::as_deref)
+                        == Some(own.row.subscriber_session_id.as_str())
+            })
+        };
+        let mut ready: Vec<(i64, ReadyChatSubscription)> = Vec::new();
+        for l in &latest {
+            let Some(turn) = l.row.turn.as_ref() else {
+                continue;
+            };
+            if !l.idle
+                || l.row.paused
+                || l.row.told_turn_id.as_deref() == Some(turn.id.as_str())
+                || waits_on_own_delegate(&l.row.target_session_id)
+            {
+                continue;
+            }
+            ready.push((
+                turn.updated_at,
+                ReadyChatSubscription {
+                    subscriber_session_id: l.row.subscriber_session_id.clone(),
+                    target_session_id: l.row.target_session_id.clone(),
+                    turn_id: turn.id.clone(),
+                    turn_state: turn.state.clone(),
+                    assistant_message_id: turn.assistant_message_id.clone(),
+                    subscribed_at: l.row.created_at,
+                    told_turn_id: l.row.told_turn_id.clone(),
+                },
+            ));
+        }
+        ready.sort_by_key(|(updated_at, _)| *updated_at);
         let mut unclaimed = Vec::with_capacity(ready.len());
-        for subscription in ready {
+        for (_, subscription) in ready {
             if !leases.at(self.data_dir()).chat_subscription_claimed(
                 &subscription.subscriber_session_id,
                 &subscription.target_session_id,
@@ -156,25 +252,32 @@ impl ChatsDb<'_> {
     }
 
     pub fn untold_chat_answers(self, ready: &ReadyChatSubscription) -> Result<Vec<String>> {
-        let answers = diesel::sql_query(
-            "SELECT e.assistant_message_id AS id FROM chat_turns e
-             JOIN chat_turns now ON now.id = ?2
-             WHERE e.session_id = ?1 AND e.id != now.id
-               AND e.state IN ('completed', 'failed', 'interrupted')
-               AND e.updated_at >= ?3
-               AND (e.created_at, e.rowid) < (now.created_at, now.rowid)
-               AND NOT EXISTS (
-                   SELECT 1 FROM chat_turns told WHERE told.id = ?4
-                     AND (e.created_at, e.rowid) <= (told.created_at, told.rowid)
-               )
-             ORDER BY e.created_at, e.rowid",
-        )
-        .bind::<Text, _>(&ready.target_session_id)
-        .bind::<Text, _>(&ready.turn_id)
-        .bind::<BigInt, _>(ready.subscribed_at)
-        .bind::<Nullable<Text>, _>(ready.told_turn_id.as_deref())
-        .load::<IdRow>(&mut *self.conn())?;
-        Ok(answers.into_iter().map(|answer| answer.id).collect())
+        use diesel::dsl::{exists, not};
+        use schema::chat_turns as e;
+        let (now, told) = diesel::alias!(schema::chat_turns as now, schema::chat_turns as told);
+        let mut query = e::table
+            .inner_join(now.on(now.field(e::id).eq(&ready.turn_id)))
+            .filter(e::session_id.eq(&ready.target_session_id))
+            .filter(e::id.ne(now.field(e::id)))
+            .filter(e::state.eq_any(["completed", "failed", "interrupted"]))
+            .filter(e::updated_at.ge(ready.subscribed_at))
+            .filter(store_sql::row_lt(
+                (e::created_at, store_sql::rowid(e::table)),
+                (now.field(e::created_at), store_sql::alias_rowid(now)),
+            ))
+            .select(e::assistant_message_id)
+            .order((e::created_at, store_sql::rowid(e::table)))
+            .into_boxed();
+        if let Some(told_turn_id) = ready.told_turn_id.as_deref() {
+            query = query.filter(not(exists(
+                told.filter(told.field(e::id).eq(told_turn_id))
+                    .filter(store_sql::row_le(
+                        (e::created_at, store_sql::rowid(e::table)),
+                        (told.field(e::created_at), store_sql::alias_rowid(told)),
+                    )),
+            )));
+        }
+        Ok(query.load(&mut *self.conn())?)
     }
 
     pub fn claim_chat_subscription(
@@ -184,30 +287,38 @@ impl ChatsDb<'_> {
         target: &str,
         event: ToldEvent,
     ) -> Result<Option<String>> {
-        let (told, id, newer) = match event {
-            ToldEvent::Turn(id) => (
-                "told_turn_id",
-                id,
-                "AND NOT EXISTS (
-                     SELECT 1 FROM chat_turns e JOIN chat_turns t ON t.id = told_turn_id
-                     WHERE e.id = ?3 AND (e.created_at, e.rowid) <= (t.created_at, t.rowid)
-                 )",
-            ),
-            ToldEvent::Prompt(id) => ("told_prompt_id", id, ""),
-        };
+        use schema::{chat_subscriptions as s, chat_turns as t};
         let tx = self.begin_immediate()?;
-        let untold = diesel::sql_query(format!(
-            "SELECT EXISTS (
-                 SELECT 1 FROM chat_subscriptions
-                 WHERE subscriber_session_id = ?1 AND target_session_id = ?2
-                   AND {told} IS NOT ?3 {newer}
-             ) AS found"
-        ))
-        .bind::<Text, _>(subscriber)
-        .bind::<Text, _>(target)
-        .bind::<Text, _>(id)
-        .get_result::<Exists>(&mut *self.conn())?
-        .found;
+        let Some((told_turn, told_prompt)) = s::table
+            .find((subscriber, target))
+            .select((s::told_turn_id, s::told_prompt_id))
+            .first::<(Option<String>, Option<String>)>(&mut *self.conn())
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let untold = match event {
+            ToldEvent::Prompt(id) => told_prompt.as_deref() != Some(id),
+            ToldEvent::Turn(id) => {
+                told_turn.as_deref() != Some(id)
+                    && match told_turn {
+                        None => true,
+                        Some(told_turn) => {
+                            let position = |turn: &str| {
+                                t::table
+                                    .find(turn)
+                                    .select((t::created_at, store_sql::rowid(t::table)))
+                                    .first::<(i64, i64)>(&mut *self.conn())
+                                    .optional()
+                            };
+                            match (position(id)?, position(&told_turn)?) {
+                                (Some(event), Some(told)) => event > told,
+                                _ => true,
+                            }
+                        }
+                    }
+            }
+        };
         if !untold {
             return Ok(None);
         }
@@ -232,17 +343,20 @@ impl ChatsDb<'_> {
             None => (None, None),
         };
         let tx = self.begin_immediate()?;
-        let settled = diesel::sql_query(
-            "UPDATE chat_subscriptions
-             SET told_turn_id = COALESCE(?3, told_turn_id),
-                 told_prompt_id = COALESCE(?4, told_prompt_id)
-             WHERE subscriber_session_id = ?1 AND target_session_id = ?2",
-        )
-        .bind::<Text, _>(subscriber)
-        .bind::<Text, _>(target)
-        .bind::<Nullable<Text>, _>(turn)
-        .bind::<Nullable<Text>, _>(prompt)
-        .execute(&mut *self.conn())?;
+        let settled = {
+            use schema::chat_subscriptions as s;
+            let row = s::table.find((subscriber, target));
+            if turn.is_none() && prompt.is_none() {
+                usize::try_from(row.count().get_result::<i64>(&mut *self.conn())?)?
+            } else {
+                diesel::update(row)
+                    .set((
+                        turn.map(|turn| s::told_turn_id.eq(turn)),
+                        prompt.map(|prompt| s::told_prompt_id.eq(prompt)),
+                    ))
+                    .execute(&mut *self.conn())?
+            }
+        };
         if !leases
             .at(self.data_dir())
             .release_chat_subscription_lease(subscriber, target, token)?

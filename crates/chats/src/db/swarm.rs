@@ -1,13 +1,11 @@
-use super::swarm_rows::{
-    StoredSwarm, StoredSwarmMember, SwarmConfig, SWARM_MEMBER_COLS, SWARM_MEMBER_FROM,
-};
+use super::swarm_rows::{swarm_member_rows, StoredSwarm, StoredSwarmMember, SwarmConfig};
 use super::ChatsDb;
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Bool, Jsonb, Nullable, Text};
+use diesel::sql_types::{BigInt, Text};
 use diesel::sqlite::Sqlite;
 use diesel::OptionalExtension;
 use serde::{Deserialize, Serialize};
-use store::rows::{IdRow, Lossy};
+use store::rows::Lossy;
 use store::schema::{
     chat_sessions, chat_turns, swarm_members, swarm_mentions, swarm_posts,
     swarm_question_subscribers, swarm_questions, swarm_run_posts, swarms,
@@ -176,7 +174,7 @@ pub fn parse_mentions(body: &str, member_names: &[String]) -> Vec<String> {
     found
 }
 
-#[derive(Queryable, QueryableByName, Selectable)]
+#[derive(Queryable, Selectable)]
 #[diesel(table_name = swarm_posts, check_for_backend(Sqlite))]
 struct PostRow {
     id: i64,
@@ -203,18 +201,6 @@ impl From<PostRow> for StoredSwarmPost {
             created_at: row.created_at,
         }
     }
-}
-
-#[derive(QueryableByName)]
-struct ProviderCost {
-    #[diesel(sql_type = Text)]
-    harness: String,
-    #[diesel(sql_type = Nullable<Text>)]
-    profile: Option<String>,
-    #[diesel(sql_type = Text)]
-    cost_currency: String,
-    #[diesel(sql_type = BigInt)]
-    micros: i64,
 }
 
 impl ChatsDb<'_> {
@@ -296,22 +282,15 @@ impl ChatsDb<'_> {
         next_checkin_at: Option<i64>,
         last_checkin_at: Option<i64>,
     ) -> Result<()> {
-        diesel::sql_query(
-            "UPDATE swarms
-             SET checkin_interval_ms = ?1,
-                 checkin_paused = ?2,
-                 next_checkin_at = ?3,
-                 last_checkin_at = COALESCE(?4, last_checkin_at),
-                 updated_at = ?5
-             WHERE id = ?6",
-        )
-        .bind::<Nullable<BigInt>, _>(interval_ms)
-        .bind::<Bool, _>(paused)
-        .bind::<Nullable<BigInt>, _>(next_checkin_at)
-        .bind::<Nullable<BigInt>, _>(last_checkin_at)
-        .bind::<BigInt, _>(now_ms())
-        .bind::<Text, _>(swarm_id)
-        .execute(&mut *self.conn())?;
+        diesel::update(swarms::table.find(swarm_id))
+            .set((
+                swarms::checkin_interval_ms.eq(interval_ms),
+                swarms::checkin_paused.eq(paused),
+                swarms::next_checkin_at.eq(next_checkin_at),
+                last_checkin_at.map(|at| swarms::last_checkin_at.eq(at)),
+                swarms::updated_at.eq(now_ms()),
+            ))
+            .execute(&mut *self.conn())?;
         Ok(())
     }
 
@@ -321,20 +300,26 @@ impl ChatsDb<'_> {
         interval_ms: i64,
         desired_at: i64,
     ) -> Result<bool> {
-        let changed = diesel::sql_query(
-            "UPDATE swarms
-             SET checkin_interval_ms = COALESCE(checkin_interval_ms, ?1),
-                 next_checkin_at = ?2,
-                 updated_at = ?3
-             WHERE id = ?4
-               AND status = 'running'
-               AND checkin_paused = 0
-               AND (next_checkin_at IS NULL OR ?2 < next_checkin_at)",
+        let changed = diesel::update(
+            swarms::table
+                .find(swarm_id)
+                .filter(swarms::status.eq("running"))
+                .filter(swarms::checkin_paused.eq(false))
+                .filter(
+                    swarms::next_checkin_at
+                        .is_null()
+                        .or(swarms::next_checkin_at.gt(desired_at)),
+                ),
         )
-        .bind::<BigInt, _>(interval_ms)
-        .bind::<BigInt, _>(desired_at)
-        .bind::<BigInt, _>(now_ms())
-        .bind::<Text, _>(swarm_id)
+        .set((
+            swarms::checkin_interval_ms.eq(store_sql::coalesce(
+                swarms::checkin_interval_ms,
+                interval_ms,
+            )
+            .nullable()),
+            swarms::next_checkin_at.eq(desired_at),
+            swarms::updated_at.eq(now_ms()),
+        ))
         .execute(&mut *self.conn())?;
         Ok(changed > 0)
     }
@@ -358,63 +343,60 @@ impl ChatsDb<'_> {
     pub fn list_ended_swarms_since(self, since_ms: i64) -> Result<Vec<StoredSwarm>> {
         Ok(swarms::table
             .filter(swarms::status.ne("running"))
-            .filter(
-                diesel::dsl::sql::<Bool>("COALESCE(ended_at, updated_at) >= ")
-                    .bind::<BigInt, _>(since_ms),
-            )
+            .filter(store_sql::coalesce(swarms::ended_at, swarms::updated_at).ge(since_ms))
             .order(swarms::updated_at.desc())
             .select(StoredSwarm::as_select())
             .load(&mut *self.conn())?)
     }
 
     pub fn list_ended_swarms_with_undelivered_director_answers(self) -> Result<Vec<StoredSwarm>> {
+        use diesel::dsl::exists;
+        use swarm_question_subscribers as s;
+        use swarm_questions as q;
         Ok(swarms::table
             .filter(swarms::status.ne("running"))
-            .filter(
-                diesel::dsl::sql::<Bool>(
-                    "EXISTS (
-                        SELECT 1 FROM swarm_questions q
-                        WHERE q.swarm_id = swarms.id
-                          AND q.status = 'answered'
-                          AND (
-                              (q.asker_kind = 'director' AND q.answer_delivered_at IS NULL)
-                              OR EXISTS (
-                                  SELECT 1 FROM swarm_question_subscribers s
-                                  WHERE s.question_id = q.id
-                                    AND s.member_id = ",
-                )
-                .bind::<Text, _>(DIRECTOR_SUBSCRIBER_ID)
-                .sql(
-                    "
-                                    AND s.delivered_at IS NULL
-                              )
-                          )
-                    )",
-                ),
-            )
+            .filter(exists(
+                q::table
+                    .filter(q::swarm_id.eq(swarms::id))
+                    .filter(q::status.eq("answered"))
+                    .filter(
+                        q::asker_kind
+                            .eq("director")
+                            .and(q::answer_delivered_at.is_null())
+                            .or(exists(
+                                s::table
+                                    .filter(s::question_id.eq(q::id))
+                                    .filter(s::member_id.eq(DIRECTOR_SUBSCRIBER_ID))
+                                    .filter(s::delivered_at.is_null()),
+                            )),
+                    ),
+            ))
             .order(swarms::updated_at.desc())
             .select(StoredSwarm::as_select())
             .load(&mut *self.conn())?)
     }
 
     pub fn list_swarm_members(self, swarm_id: &str) -> Result<Vec<StoredSwarmMember>> {
-        Ok(diesel::sql_query(format!(
-            "SELECT {SWARM_MEMBER_COLS} FROM {SWARM_MEMBER_FROM} WHERE m.swarm_id = ?1 ORDER BY m.created_at ASC, m.name ASC"
-        ))
-        .bind::<Text, _>(swarm_id)
-        .load(&mut *self.conn())?)
+        Ok(swarm_member_rows()
+            .filter(swarm_members::swarm_id.eq(swarm_id))
+            .order((swarm_members::created_at.asc(), swarm_members::name.asc()))
+            .load(&mut *self.conn())?)
     }
 
     pub fn swarm_id_of_session(self, session_id: &str) -> Result<Option<String>> {
-        Ok(diesel::sql_query(
-            "SELECT swarm_id AS id FROM swarm_members WHERE session_id = ?1
-             UNION ALL SELECT id FROM swarms WHERE companion_session_id = ?1
-             LIMIT 1",
-        )
-        .bind::<Text, _>(session_id)
-        .get_result::<IdRow>(&mut *self.conn())
-        .optional()?
-        .map(|row| row.id))
+        if let Some(id) = swarm_members::table
+            .filter(swarm_members::session_id.eq(session_id))
+            .select(swarm_members::swarm_id)
+            .first(&mut *self.conn())
+            .optional()?
+        {
+            return Ok(Some(id));
+        }
+        Ok(swarms::table
+            .filter(swarms::companion_session_id.eq(session_id))
+            .select(swarms::id)
+            .first(&mut *self.conn())
+            .optional()?)
     }
 
     pub fn update_swarm_status(
@@ -435,20 +417,14 @@ impl ChatsDb<'_> {
                 .execute(&mut *self.conn())?
         } else {
             let ended_at = matches!(status, "stopped" | "completed").then_some(now);
-            diesel::sql_query(
-                "UPDATE swarms
-                 SET status = ?2,
-                     ended_at = COALESCE(?3, ended_at),
-                     stop_reason = COALESCE(?4, stop_reason),
-                     updated_at = ?5
-                 WHERE id = ?1",
-            )
-            .bind::<Text, _>(swarm_id)
-            .bind::<Text, _>(status)
-            .bind::<Nullable<BigInt>, _>(ended_at)
-            .bind::<Nullable<Text>, _>(stop_reason)
-            .bind::<BigInt, _>(now)
-            .execute(&mut *self.conn())?
+            diesel::update(swarms::table.find(swarm_id))
+                .set((
+                    swarms::status.eq(status),
+                    ended_at.map(|at| swarms::ended_at.eq(at)),
+                    stop_reason.map(|reason| swarms::stop_reason.eq(reason)),
+                    swarms::updated_at.eq(now),
+                ))
+                .execute(&mut *self.conn())?
         };
         Ok(changed > 0)
     }
@@ -521,15 +497,17 @@ impl ChatsDb<'_> {
                 .execute(&mut *self.conn())?;
         }
         if let Some(member_id) = author_member_id {
-            diesel::sql_query(
-                "UPDATE swarm_members SET last_read_post_id = ?2
-                 WHERE id = ?1 AND last_read_post_id >= (
-                     SELECT COALESCE(MAX(id), 0) FROM swarm_posts WHERE swarm_id = ?3 AND id < ?2
-                 )",
+            let previous = swarm_posts::table
+                .filter(swarm_posts::swarm_id.eq(swarm_id))
+                .filter(swarm_posts::id.lt(post_id))
+                .select(diesel::dsl::max(swarm_posts::id))
+                .single_value();
+            diesel::update(
+                swarm_members::table
+                    .find(member_id)
+                    .filter(swarm_members::last_read_post_id.ge(store_sql::coalesce(previous, 0))),
             )
-            .bind::<Text, _>(member_id)
-            .bind::<BigInt, _>(post_id)
-            .bind::<Text, _>(swarm_id)
+            .set(swarm_members::last_read_post_id.eq(post_id))
             .execute(&mut *self.conn())?;
         } else if author_kind == "user" {
             self.mark_swarm_user_read(swarm_id, post_id)?;
@@ -658,18 +636,19 @@ impl ChatsDb<'_> {
         kind: &str,
         member_id: Option<&str>,
     ) -> Result<Vec<StoredSwarmPost>> {
-        let rows = diesel::sql_query(
-            "SELECT id, swarm_id, author_kind, author_member_id, reply_to_post_id, body, meta_json, created_at
-             FROM swarm_posts
-             WHERE swarm_id = ?1 AND author_kind = 'system'
-               AND json_extract(meta_json, '$.kind') = ?2
-               AND (?3 IS NULL OR json_extract(meta_json, '$.ownerMemberId') = ?3)
-             ORDER BY id ASC",
-        )
-        .bind::<Text, _>(swarm_id)
-        .bind::<Text, _>(kind)
-        .bind::<Nullable<Text>, _>(member_id)
-        .load::<PostRow>(&mut *self.conn())?;
+        use diesel::sqlite::expression::dsl::json_extract_string;
+        let mut query = swarm_posts::table
+            .filter(swarm_posts::swarm_id.eq(swarm_id))
+            .filter(swarm_posts::author_kind.eq("system"))
+            .filter(json_extract_string(swarm_posts::meta_json, "$.kind").eq(kind))
+            .select(PostRow::as_select())
+            .into_boxed();
+        if let Some(member_id) = member_id {
+            query = query.filter(
+                json_extract_string(swarm_posts::meta_json, "$.ownerMemberId").eq(member_id),
+            );
+        }
+        let rows = query.order(swarm_posts::id.asc()).load(&mut *self.conn())?;
         Ok(rows.into_iter().map(StoredSwarmPost::from).collect())
     }
 
@@ -709,22 +688,20 @@ impl ChatsDb<'_> {
     ) -> Result<Vec<StoredSwarmPost>> {
         let watermark = member.last_read_post_id.max(member.last_woken_post_id);
         let name_lower = member.name.to_ascii_lowercase();
-        let rows = diesel::sql_query(
-            "SELECT DISTINCT p.id, p.swarm_id, p.author_kind, p.author_member_id,
-                    p.reply_to_post_id, p.body, p.meta_json, p.created_at
-             FROM swarm_posts p
-             JOIN swarm_mentions m ON m.post_id = p.id
-             WHERE p.swarm_id = ?1
-               AND p.id > ?2
-               AND m.target IN (?3, 'all')
-               AND (p.author_member_id IS NULL OR p.author_member_id != ?4)
-             ORDER BY p.id ASC",
-        )
-        .bind::<Text, _>(swarm_id)
-        .bind::<BigInt, _>(watermark)
-        .bind::<Text, _>(name_lower)
-        .bind::<Text, _>(&member.id)
-        .load::<PostRow>(&mut *self.conn())?;
+        let rows = swarm_posts::table
+            .inner_join(swarm_mentions::table)
+            .filter(swarm_posts::swarm_id.eq(swarm_id))
+            .filter(swarm_posts::id.gt(watermark))
+            .filter(swarm_mentions::target.eq_any([name_lower.as_str(), "all"]))
+            .filter(
+                swarm_posts::author_member_id
+                    .is_null()
+                    .or(swarm_posts::author_member_id.ne(&member.id)),
+            )
+            .select(PostRow::as_select())
+            .distinct()
+            .order(swarm_posts::id.asc())
+            .load(&mut *self.conn())?;
         Ok(rows.into_iter().map(StoredSwarmPost::from).collect())
     }
 
@@ -742,16 +719,21 @@ impl ChatsDb<'_> {
         phase: &str,
         post_id: i64,
     ) -> Result<bool> {
-        let inserted = diesel::sql_query(
-            "INSERT INTO swarm_run_posts (swarm_id, run_id, phase, post_id)
-             SELECT ?1, ?2, ?3, ?4 WHERE EXISTS (SELECT 1 FROM swarms WHERE id = ?1)
-             ON CONFLICT DO NOTHING",
-        )
-        .bind::<Text, _>(swarm_id)
-        .bind::<Text, _>(run_id)
-        .bind::<Text, _>(phase)
-        .bind::<BigInt, _>(post_id)
-        .execute(&mut *self.conn())?;
+        let inserted = diesel::insert_into(swarm_run_posts::table)
+            .values(swarms::table.filter(swarms::id.eq(swarm_id)).select((
+                swarms::id,
+                run_id.into_sql::<Text>(),
+                phase.into_sql::<Text>(),
+                post_id.into_sql::<BigInt>(),
+            )))
+            .into_columns((
+                swarm_run_posts::swarm_id,
+                swarm_run_posts::run_id,
+                swarm_run_posts::phase,
+                swarm_run_posts::post_id,
+            ))
+            .on_conflict_do_nothing()
+            .execute(&mut *self.conn())?;
         Ok(inserted > 0)
     }
 
@@ -760,45 +742,61 @@ impl ChatsDb<'_> {
         session_id: &str,
         since: i64,
     ) -> Result<Vec<(SwarmProvider, Cost)>> {
+        use store::schema::{chat_usage_executions as u, chat_usage_samples as s};
         let late = format!("codex-late:{session_id}:");
         let after_late = format!("codex-late:{session_id};");
-        let rows = diesel::sql_query(
-            "SELECT s.harness AS harness, CASE WHEN c.harness = s.harness THEN c.profile_id END AS profile,
-                    s.cost_currency AS cost_currency, SUM(s.cost_micros) AS micros
-             FROM (
-                 SELECT s.harness, s.cost_currency, s.cost_micros FROM chat_turns t
-                 JOIN chat_usage_executions u ON u.turn_id = t.id
-                 JOIN chat_usage_samples s ON s.execution_id = u.execution_id
-                 WHERE t.session_id = ?1 AND t.created_at >= ?2
-                 UNION ALL
-                 SELECT s.harness, s.cost_currency, s.cost_micros FROM chat_usage_executions u
-                 JOIN chat_usage_samples s ON s.execution_id = u.execution_id
-                 WHERE u.turn_id >= ?3 AND u.turn_id < ?4 AND s.recorded_at >= ?2
-             ) s
-             JOIN chat_sessions c ON c.id = ?1
-             WHERE s.cost_micros IS NOT NULL
-             GROUP BY 1, 2, 3",
-        )
-        .bind::<Text, _>(session_id)
-        .bind::<BigInt, _>(since)
-        .bind::<Text, _>(late)
-        .bind::<Text, _>(after_late)
-        .load::<ProviderCost>(&mut *self.conn())?;
-        Ok(rows
+        let Some((chat_harness, chat_profile)) = chat_sessions::table
+            .find(session_id)
+            .select((chat_sessions::harness, chat_sessions::profile_id))
+            .first::<(String, Option<String>)>(&mut *self.conn())
+            .optional()?
+        else {
+            return Ok(Vec::new());
+        };
+        let mut samples: Vec<(String, Option<String>, Option<i64>)> = chat_turns::table
+            .inner_join(u::table.on(u::turn_id.eq(chat_turns::id)))
+            .inner_join(s::table.on(s::execution_id.eq(u::execution_id)))
+            .filter(chat_turns::session_id.eq(session_id))
+            .filter(chat_turns::created_at.ge(since))
+            .filter(s::cost_micros.is_not_null())
+            .select((s::harness, s::cost_currency, s::cost_micros))
+            .load(&mut *self.conn())?;
+        samples.extend(
+            u::table
+                .inner_join(s::table.on(s::execution_id.eq(u::execution_id)))
+                .filter(u::turn_id.ge(&late))
+                .filter(u::turn_id.lt(&after_late))
+                .filter(s::recorded_at.ge(since))
+                .filter(s::cost_micros.is_not_null())
+                .select((s::harness, s::cost_currency, s::cost_micros))
+                .load::<(String, Option<String>, Option<i64>)>(&mut *self.conn())?,
+        );
+        let mut totals =
+            std::collections::BTreeMap::<(String, Option<String>, Option<String>), i64>::new();
+        for (harness, currency, micros) in samples {
+            let profile = (harness == chat_harness)
+                .then(|| chat_profile.clone())
+                .flatten();
+            let total = totals.entry((harness, profile, currency)).or_default();
+            *total = total
+                .checked_add(micros.unwrap_or_default())
+                .context("Swarm spend overflowed while adding usage costs.")?;
+        }
+        totals
             .into_iter()
-            .map(|row| {
-                (
-                    SwarmProvider {
-                        harness: row.harness,
-                        profile: row.profile,
-                    },
+            .map(|((harness, profile, currency), micros)| {
+                let currency = currency.with_context(|| {
+                    format!("A {harness} usage sample in chat {session_id} has a cost without a currency.")
+                })?;
+                Ok((
+                    SwarmProvider { harness, profile },
                     Cost {
-                        currency: row.cost_currency,
-                        micros: row.micros as u64,
+                        currency,
+                        micros: micros as u64,
                     },
-                )
+                ))
             })
-            .collect())
+            .collect()
     }
 
     pub fn create_swarm_question(
@@ -835,12 +833,17 @@ impl ChatsDb<'_> {
                 .filter(swarm_questions::status.eq("open"))
                 .into_boxed(),
         )?;
-        let next_num: i64 = diesel::select(diesel::dsl::sql::<BigInt>(
-            "(SELECT COALESCE(MAX(CAST(SUBSTR(id, 2) AS INTEGER)), 0) + 1
-              FROM swarm_questions
-              WHERE id GLOB 'q[0-9]*')",
-        ))
-        .get_result(&mut *self.conn())?;
+        let next_num: i64 = swarm_questions::table
+            .filter(store_sql::glob("q[0-9]*", swarm_questions::id))
+            .select(
+                store_sql::coalesce(
+                    diesel::dsl::max(
+                        store_sql::substr_from(swarm_questions::id, 2).fallible_cast::<BigInt>(),
+                    ),
+                    0,
+                ) + 1,
+            )
+            .get_result(&mut *self.conn())?;
         let id = format!("q{next_num}");
         let board_post_id = if audience == "operator" {
             Some(self.insert_question_post(
@@ -972,22 +975,20 @@ impl ChatsDb<'_> {
     ) -> Result<bool> {
         let now = now_ms();
         let tx = self.begin_immediate()?;
-        let changed = diesel::sql_query(
-            "UPDATE swarm_questions
-             SET status = 'dismissed',
-                 answer_text = COALESCE(?3, answer_text),
-                 answered_by = ?4,
-                 answered_at = ?5,
-                 answer_delivered_at = ?6,
-                 updated_at = ?5
-             WHERE swarm_id = ?1 AND id = ?2 AND status = 'open'",
+        let changed = diesel::update(
+            swarm_questions::table
+                .filter(swarm_questions::swarm_id.eq(swarm_id))
+                .filter(swarm_questions::id.eq(question_id))
+                .filter(swarm_questions::status.eq("open")),
         )
-        .bind::<Text, _>(swarm_id)
-        .bind::<Text, _>(question_id)
-        .bind::<Nullable<Text>, _>(note)
-        .bind::<Text, _>(dismissed_by)
-        .bind::<BigInt, _>(now)
-        .bind::<Nullable<BigInt>, _>(asker_already_knows.then_some(now))
+        .set((
+            swarm_questions::status.eq("dismissed"),
+            note.map(|note| swarm_questions::answer_text.eq(note)),
+            swarm_questions::answered_by.eq(dismissed_by),
+            swarm_questions::answered_at.eq(now),
+            swarm_questions::answer_delivered_at.eq(asker_already_knows.then_some(now)),
+            swarm_questions::updated_at.eq(now),
+        ))
         .execute(&mut *self.conn())?;
         if changed > 0 {
             self.touch_swarm(swarm_id, now)?;
@@ -1020,19 +1021,23 @@ impl ChatsDb<'_> {
             tx.commit()?;
             return Ok(false);
         }
-        diesel::sql_query(
-            "UPDATE swarm_questions
-             SET status = 'dismissed',
-                 answer_text = COALESCE(answer_text, ?2),
-                 answered_by = 'system',
-                 answered_at = ?3,
-                 answer_delivered_at = ?3,
-                 updated_at = ?3
-             WHERE swarm_id = ?1 AND status = 'open'",
+        diesel::update(
+            swarm_questions::table
+                .filter(swarm_questions::swarm_id.eq(swarm_id))
+                .filter(swarm_questions::status.eq("open")),
         )
-        .bind::<Text, _>(swarm_id)
-        .bind::<Text, _>(reason)
-        .bind::<BigInt, _>(now)
+        .set((
+            swarm_questions::status.eq("dismissed"),
+            swarm_questions::answer_text.eq(store_sql::coalesce(
+                swarm_questions::answer_text,
+                reason,
+            )
+            .nullable()),
+            swarm_questions::answered_by.eq("system"),
+            swarm_questions::answered_at.eq(now),
+            swarm_questions::answer_delivered_at.eq(now),
+            swarm_questions::updated_at.eq(now),
+        ))
         .execute(&mut *self.conn())?;
         let meta = SwarmPostMeta {
             kind: "lifecycle".into(),
@@ -1089,24 +1094,25 @@ impl ChatsDb<'_> {
                 now,
             )?,
         };
-        let changed = diesel::sql_query(
-            "UPDATE swarm_questions
-             SET audience = 'operator',
-                 director_note = COALESCE(?3, director_note),
-                 options_json = CASE WHEN ?4 THEN ?5 ELSE options_json END,
-                 multi_select = COALESCE(?6, multi_select),
-                 board_post_id = COALESCE(board_post_id, ?7),
-                 updated_at = ?8
-             WHERE swarm_id = ?1 AND id = ?2 AND status = 'open' AND audience = 'director'",
+        let changed = diesel::update(
+            swarm_questions::table
+                .filter(swarm_questions::swarm_id.eq(swarm_id))
+                .filter(swarm_questions::id.eq(question_id))
+                .filter(swarm_questions::status.eq("open"))
+                .filter(swarm_questions::audience.eq("director")),
         )
-        .bind::<Text, _>(swarm_id)
-        .bind::<Text, _>(question_id)
-        .bind::<Nullable<Text>, _>(director_note)
-        .bind::<Bool, _>(options_json.is_some())
-        .bind::<Nullable<Jsonb>, _>(options_json.flatten())
-        .bind::<Nullable<Bool>, _>(multi_select)
-        .bind::<BigInt, _>(board_post_id)
-        .bind::<BigInt, _>(now)
+        .set((
+            swarm_questions::audience.eq("operator"),
+            director_note.map(|note| swarm_questions::director_note.eq(note)),
+            options_json.map(|options| swarm_questions::options_json.eq(options)),
+            multi_select.map(|multi| swarm_questions::multi_select.eq(multi)),
+            swarm_questions::board_post_id.eq(store_sql::coalesce(
+                swarm_questions::board_post_id,
+                board_post_id,
+            )
+            .nullable()),
+            swarm_questions::updated_at.eq(now),
+        ))
         .execute(&mut *self.conn())?;
         if changed > 0 {
             self.touch_swarm(swarm_id, now)?;
@@ -1223,21 +1229,25 @@ impl ChatsDb<'_> {
         self,
         swarm_id: &str,
     ) -> Result<Vec<StoredSwarmQuestion>> {
-        let rows: Vec<QuestionRow> = diesel::sql_query(
-            "SELECT * FROM swarm_questions q
-             WHERE q.swarm_id = ?1
-               AND (q.status = 'answered' OR (q.status = 'dismissed' AND q.merged_into_id IS NULL))
-               AND (
-                   q.answer_delivered_at IS NULL
-                   OR EXISTS (
-                       SELECT 1 FROM swarm_question_subscribers s
-                       WHERE s.question_id = q.id AND s.delivered_at IS NULL
-                   )
-               )
-             ORDER BY q.answered_at ASC, q.id ASC",
-        )
-        .bind::<Text, _>(swarm_id)
-        .load(&mut *self.conn())?;
+        use swarm_question_subscribers as s;
+        use swarm_questions as q;
+        let rows: Vec<QuestionRow> = q::table
+            .filter(q::swarm_id.eq(swarm_id))
+            .filter(
+                q::status
+                    .eq("answered")
+                    .or(q::status.eq("dismissed").and(q::merged_into_id.is_null())),
+            )
+            .filter(
+                q::answer_delivered_at.is_null().or(diesel::dsl::exists(
+                    s::table
+                        .filter(s::question_id.eq(q::id))
+                        .filter(s::delivered_at.is_null()),
+                )),
+            )
+            .order((q::answered_at.asc(), q::id.asc()))
+            .select(QuestionRow::as_select())
+            .load(&mut *self.conn())?;
         let mut questions = rows
             .into_iter()
             .map(QuestionRow::into_question)
@@ -1390,7 +1400,7 @@ impl ChatsDb<'_> {
 
 pub const DIRECTOR_SUBSCRIBER_ID: &str = "__director__";
 
-#[derive(Queryable, QueryableByName, Selectable)]
+#[derive(Queryable, Selectable)]
 #[diesel(table_name = swarm_questions, check_for_backend(Sqlite))]
 struct QuestionRow {
     id: String,

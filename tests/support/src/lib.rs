@@ -1,5 +1,4 @@
 // Separate test crate; commands inherit the terminal environment.
-#![allow(clippy::disallowed_methods)]
 #![cfg(unix)]
 
 mod process;
@@ -467,4 +466,8 @@ fn account() -> Result<(String, PathBuf)> {
     // SAFETY: as above, for pw_dir.
     let home = unsafe { CStr::from_ptr(record.pw_dir) }.to_str()?.into();
     Ok((name, home))
+}
+
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    Command::new(program)
 }

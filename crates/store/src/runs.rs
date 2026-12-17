@@ -11,7 +11,6 @@ use system::error::Result;
     Serialize,
     Deserialize,
     Queryable,
-    QueryableByName,
     Selectable,
     Insertable,
     schemars::JsonSchema,
