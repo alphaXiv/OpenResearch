@@ -5,7 +5,6 @@ use diesel::sql_types::BigInt;
 use serde_json::Value;
 use store::schema::{chat_usage_executions, runs, telemetry_pending_events};
 use system::error::Result;
-pub use system::usage::{Cost, TokenUsage};
 
 impl AccountDb<'_> {
     pub fn pending_telemetry(self) -> Result<Vec<(String, Value)>> {

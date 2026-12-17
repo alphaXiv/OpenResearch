@@ -57,9 +57,8 @@ impl K8sAccount {
     fn spec(&self, intent: &RunIntent) -> Result<k8s::ManifestSpec> {
         let mut spec: k8s::ManifestSpec = serde_json::from_value(intent.launch.options.clone())?;
         spec.labels.insert("or_run".into(), intent.run.id.clone());
-        let hooks = crate::hooks::hooks()?;
-        let saved = hooks.saved_run_env(&intent.run)?;
-        spec.pod_env = hooks.run_context_env(&intent.run, &saved);
+        let saved = (intent.env.saved)(&intent.run)?;
+        spec.pod_env = (intent.env.context)(&intent.run, &saved);
         spec.env.extend(saved);
         if let Ok(token) = crate::jobs::huggingface::resolve_token() {
             spec.env.entry("HF_TOKEN".into()).or_insert(token);

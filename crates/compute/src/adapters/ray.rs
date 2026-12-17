@@ -21,7 +21,7 @@ impl Account for RayAccount {
         let mut spec: ray::JobSubmission =
             serde_json::from_value(intent.launch.options.clone()).map_err(hosted::rejected)?;
         spec.submission_id = intent.run.id.clone();
-        spec.env.extend(crate::launch_env(&intent.run).map_err(hosted::rejected)?);
+        spec.env.extend(crate::launch_env(intent).map_err(hosted::rejected)?);
         ray::run_job(&self.address, &spec)
             .await
             .map_err(hosted::launch_error)?;

@@ -1,7 +1,6 @@
 use super::*;
 pub(super) use compute::commands::mask_token;
 use compute::commands::{ProjectCompute, ProjectRef};
-use projects::db::ProjectsDb;
 use remote::db::HostsDb;
 use runs::db::RunsDb;
 
@@ -34,7 +33,7 @@ fn requested_project(
 }
 
 fn project_compute(store: &Store, project: &store::LocalProject) -> Result<ProjectCompute> {
-    let own = ProjectsDb(store).project_settings(&project.id)?;
+    let own = projects::settings(store, &project.id)?;
     Ok(ProjectCompute {
         project_default: own.compute,
         project_slurm: own.slurm,
@@ -64,8 +63,7 @@ pub(super) fn set_project_compute(
     let Some((store, project)) = requested_project(caller, id)? else {
         return Ok(None);
     };
-    ProjectsDb(&store)
-        .update_project_settings(&project.id, |settings| settings.compute = target)?;
+    projects::update_settings(&store, &project.id, |settings| settings.compute = target)?;
     Ok(Some(project_compute(&store, &project)?))
 }
 

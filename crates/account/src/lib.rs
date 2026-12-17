@@ -1,7 +1,7 @@
 pub mod alphaxiv;
 pub mod commands;
 pub mod credentials;
-pub mod db;
+mod db;
 pub mod openresearch;
 pub mod papers;
 pub mod public_feed;

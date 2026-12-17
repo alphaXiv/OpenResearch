@@ -425,8 +425,8 @@ struct Now {
 }
 
 impl Now {
-    fn read(store: &Store, run: &StoredRun, cancel_error: Option<String>) -> Result<Self> {
-        let (projection, body) = super::monitor::monitor(store, run, cancel_error)?;
+    fn read(engine: &crate::Engine, store: &Store, run: &StoredRun) -> Result<Self> {
+        let (projection, body) = super::monitor::monitor(engine, store, run)?;
         let experiment = RunsDb(store).get_local_experiment(&run.experiment_id)?;
         let settings = RunsDb(store)
             .experiment_monitor_settings(&run.experiment_id)?
@@ -876,9 +876,8 @@ fn published(host: &crate::Runs, id: i64) {
     let Ok(store) = Store::open() else { return };
     for run in RunsDb(&store).watch_look_runs(id).unwrap_or_default() {
         if let Ok(Some(row)) = RunsDb(&store).get_run(&run.run_id) {
-            let cancel_error = host.cancel_error(&row.id);
             if let Err(error) =
-                super::monitor::advance(&store, &row, system::now_ms(), cancel_error)
+                super::monitor::advance(&host.engine, &store, &row, system::now_ms())
             {
                 eprintln!("orx up: watcher: publishing run {}: {error:#}", row.id);
             }
@@ -947,7 +946,7 @@ async fn pass(state: &mut State) -> Result<()> {
             } else {
                 watched
             };
-            let now_run = match Now::read(&store, &run, host.cancel_error(&run.id)) {
+            let now_run = match Now::read(&host.engine, &store, &run) {
                 Ok(now_run) => now_run,
                 Err(error) => {
                     eprintln!("orx up: watcher: reading run {}: {error:#}", run.id);
@@ -2236,7 +2235,7 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
         for row in &rows {
             if let Some(run) = RunsDb(&store).get_run(&row.run_id)? {
                 if !never_started(&store, &run)? {
-                    runs.push(Now::read(&store, &run, host.cancel_error(&run.id))?);
+                    runs.push(Now::read(&host.engine, &store, &run)?);
                 }
             }
         }
@@ -2298,9 +2297,7 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
             ))
         })
         .collect();
-    let locale = system::settings::read()?
-        .dashboard_locale
-        .unwrap_or_else(|| "en".into());
+    let locale = system::settings::dashboard_locale();
     let previous: BTreeMap<String, Vec<(String, String)>> = runs
         .iter()
         .map(|run| {

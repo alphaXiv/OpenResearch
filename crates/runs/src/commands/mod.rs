@@ -22,11 +22,10 @@ use system::error::Result;
 
 use crate::db::RunsDb;
 use crate::run::ApiRun;
-use crate::runtime::{ComputeAction, ComputeArgs, Runtime};
+use crate::runtime::Runtime;
 use crate::submit::ExpRunArgs;
 use crate::Engine;
 use compute::backend::{ByteRange, FileIdent, LogPage};
-use projects::db::ProjectsDb;
 
 type Launched = Result<(String, String, Vec<String>)>;
 type Launch = dyn Fn(LocalExperiment, ExpRunArgs) -> BoxFuture<'static, Launched> + Send + Sync;
@@ -78,25 +77,8 @@ impl Runs {
         }))
     }
 
-    pub fn start(&self) {
-        self.runtime.start();
-    }
-
     pub fn events(&self) -> tokio::sync::broadcast::Receiver<crate::RunEvent> {
         self.engine.bus.subscribe()
-    }
-
-    pub async fn launch(&self, args: ExpRunArgs, admission: Box<dyn Send>) -> Result<String> {
-        self.runtime.run(args, admission).await
-    }
-
-    pub async fn cancel(
-        &self,
-        run: &StoredRun,
-        reason: &str,
-        stop: Option<&crate::db::StopContext>,
-    ) -> Result<()> {
-        self.runtime.cancel(run, reason, stop).await
     }
 
     pub fn flag_changed(&self, run_id: String) {
@@ -125,31 +107,6 @@ impl Runs {
         }
     }
 
-    pub fn follow_log(&self, run: &str) -> Result<Box<dyn Send>> {
-        self.runtime.follow_log(run)
-    }
-
-    pub fn collect_signals_now(&self) {
-        self.runtime.collect_signals_now();
-    }
-
-    pub async fn compute(
-        &self,
-        action: ComputeAction,
-        args: ComputeArgs,
-        prompt: Option<remote::transport::Prompt>,
-    ) -> Result<Value> {
-        self.runtime.compute(action, args, prompt).await
-    }
-
-    pub fn host_states(&self, alias: &str) -> Vec<(String, remote::transport::HostState)> {
-        self.runtime.host_states(alias)
-    }
-
-    pub fn host_target(&self, host: &str, slurm: bool) -> Result<remote::ssh::SshTarget> {
-        self.runtime.host_target(host, slurm)
-    }
-
     pub(crate) fn store(&self) -> MutexGuard<'_, Store> {
         self.store
             .lock()
@@ -161,10 +118,35 @@ impl Runs {
     }
 
     pub fn api_run(&self, store: &Store, run: &StoredRun) -> Result<ApiRun> {
-        ApiRun::new(store, run, self.engine.cancel_error(&run.id))
+        ApiRun::new(&self.engine, store, run)
     }
 
-    pub fn cancel_error(&self, run_id: &str) -> Option<String> {
+    pub fn monitor(
+        &self,
+        store: &Store,
+        run: &StoredRun,
+    ) -> Result<(Arc<crate::monitor::Projection>, Value)> {
+        crate::monitor::monitor(&self.engine, store, run)
+    }
+
+    pub fn advance_monitor(
+        &self,
+        store: &Store,
+        run: &StoredRun,
+        now: i64,
+    ) -> Result<Arc<crate::monitor::Projection>> {
+        crate::monitor::advance(&self.engine, store, run, now)
+    }
+
+    pub fn monitor_summary(
+        &self,
+        store: &Store,
+        run: &StoredRun,
+    ) -> Result<Option<Arc<crate::monitor::Projection>>> {
+        crate::monitor::current(&self.engine, store, run)
+    }
+
+    pub(crate) fn cancel_error(&self, run_id: &str) -> Option<String> {
         self.engine.cancel_error(run_id)
     }
 }
@@ -737,8 +719,7 @@ impl Command for ListInstances {
 
     async fn handle(cx: Cx, (): (), (): ()) -> Answer<InstanceList> {
         let store = Store::open()?;
-        let names: HashMap<String, String> = ProjectsDb(&store)
-            .list_local_projects()?
+        let names: HashMap<String, String> = projects::list(&store)?
             .into_iter()
             .map(|p| (p.id, p.name))
             .collect();
@@ -830,7 +811,7 @@ impl Command for CancelRun {
                 crate::db::StopContext::by(crate::db::StopBy::User),
             ),
         };
-        cx.runs.runtime.cancel(&run, &reason, Some(&stop)).await?;
+        cx.runs.cancel(&run, &reason, Some(&stop)).await?;
         let run = crate::resolve::resolve_run(&store, &id)?;
         Ok(CancelledRun::Cancelled {
             ok: true,

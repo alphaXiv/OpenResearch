@@ -3,7 +3,6 @@ pub mod gpus;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use api::compute::{ComputeDefault, ComputeTargetId, SlurmDefaults, SshHostTest};
 use api::{
     bad_request, blocking_api, not_found, Agent, ApiError, Command, ErrorBody, ErrorDetail,
     HeaderMap, Method, OkReply, StatusCode, OK,
@@ -14,6 +13,7 @@ use remote::transport::HostState;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use store::{ComputeDefault, ComputeTargetId, SlurmDefaults, SshHostTest};
 use system::error::{anyhow, Result};
 use system::now_ms;
 

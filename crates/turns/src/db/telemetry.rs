@@ -682,9 +682,9 @@ impl TurnsDb<'_> {
                     } else {
                         "partial"
                     });
-                if let Some((id, payload)) =
-                    account::telemetry::pending_event_payload("chat_model_usage", properties)
-                {
+                if let Some((id, payload)) = account::telemetry::staged(
+                    account::telemetry::Event::ChatModelUsage(properties),
+                ) {
                     self.stage_telemetry(&id, &payload)?;
                 }
             }

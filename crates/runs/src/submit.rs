@@ -69,7 +69,7 @@ impl Engine {
             return Ok(None);
         }
         let (run, state) = self.load(run_id)?;
-        let intent = RunIntent::new(run, &state)?;
+        let intent = RunIntent::new(run, &state, crate::env::RUN_ENV)?;
         let fence = StoreFence {
             store: &self.store,
             run_id,
@@ -166,7 +166,7 @@ impl Engine {
                     return self.unknown(run_id, "The previous submitter could not be stopped.");
                 }
             }
-            let intent = RunIntent::new(run, &state)?;
+            let intent = RunIntent::new(run, &state, crate::env::RUN_ENV)?;
             let recovery_fence = StoreFence {
                 store: &self.store,
                 run_id,
@@ -589,14 +589,13 @@ where
     let identity = args.invocation_identity()?;
     let report = (backend_id != "openresearch")
         .then(|| {
-            account::telemetry::pending_event_payload(
-                "experiment_finished",
+            account::telemetry::staged(account::telemetry::Event::ExperimentFinished(
                 run_attribution(
                     identity.as_ref(),
                     chat_harness,
                     args.agent_origin.as_deref(),
                 ),
-            )
+            ))
         })
         .flatten()
         .map(|(_, payload)| payload);

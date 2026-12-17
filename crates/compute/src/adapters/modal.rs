@@ -22,7 +22,7 @@ impl Account for ModalAccount {
         let mut spec: modal::ModalJobSpec =
             serde_json::from_value(intent.launch.options.clone()).map_err(hosted::rejected)?;
         spec.tags.insert("or_run".into(), intent.run.id.clone());
-        spec.env.extend(crate::launch_env(&intent.run).map_err(hosted::rejected)?);
+        spec.env.extend(crate::launch_env(intent).map_err(hosted::rejected)?);
         modal::ensure_env().await.map_err(hosted::rejected)?;
         modal::run_job(&spec, Some(fence))
             .await

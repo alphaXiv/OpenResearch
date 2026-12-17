@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::time::Duration;
 
@@ -8,11 +8,11 @@ use tokio::sync::OwnedMutexGuard;
 
 pub use super::handle::Handle;
 use super::SourceSnapshot;
-pub(crate) use ::api::compute::{
+pub use orx_host_proto::{ByteRange, FileIdent, LogFile, LogPage};
+pub(crate) use store::{
     Contact, EngineRunState, LaunchSpec, LocalExperiment, LocalProject, Phase, SlurmDefaults,
     StoredRun,
 };
-pub use orx_host_proto::{ByteRange, FileIdent, LogFile, LogPage};
 use system::error::{anyhow, Result};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -183,15 +183,24 @@ impl std::fmt::Display for LaunchError {
     }
 }
 
+type Env = HashMap<String, String>;
+
+#[derive(Debug, Clone, Copy)]
+pub struct RunEnv {
+    pub saved: fn(&StoredRun) -> Result<Env>,
+    pub context: fn(&StoredRun, &Env) -> Vec<(String, String)>,
+}
+
 #[derive(Debug)]
 pub struct RunIntent {
     pub run: StoredRun,
     pub launch: LaunchSpec,
     pub spec_digest: String,
+    pub env: RunEnv,
 }
 
 impl RunIntent {
-    pub fn new(run: StoredRun, state: &EngineRunState) -> Result<Self> {
+    pub fn new(run: StoredRun, state: &EngineRunState, env: RunEnv) -> Result<Self> {
         let launch = state
             .launch
             .clone()
@@ -200,6 +209,7 @@ impl RunIntent {
             run,
             launch,
             spec_digest: state.spec_digest.clone().unwrap_or_default(),
+            env,
         })
     }
 }

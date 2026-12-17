@@ -1,5 +1,4 @@
 use super::*;
-use projects::db::ProjectsDb;
 use remote::db::HostsDb;
 use runs::db::RunsDb;
 
@@ -215,7 +214,7 @@ fn collect_events(
         out.push(UiEvent::UpdateStatus(update.clone()));
     }
 
-    for project in ProjectsDb(store).list_local_projects()? {
+    for project in projects::list(store)? {
         if cursor.projects.get(&project.id) != Some(&project.updated_at) {
             cursor
                 .projects

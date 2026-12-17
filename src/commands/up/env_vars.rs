@@ -1,5 +1,4 @@
 use super::*;
-use projects::db::ProjectsDb;
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -27,7 +26,7 @@ pub(super) struct EnvSettings {
 
 fn env_settings_json(project_id: Option<&str>) -> Result<EnvSettings> {
     let store = Store::open()?;
-    let descriptions = ProjectsDb(&store).env_descriptions()?;
+    let descriptions = projects::env::descriptions(&store)?;
     let row = |key: &str, value: &str, description: Option<&String>| {
         let plain = crate::local::trackio::plain_value(key, value);
         EnvVarView {
@@ -131,15 +130,10 @@ impl command::Command for SetEnvVar {
                     return Err(bad_request(format!("{key} has no value to describe yet")));
                 }
                 if let Some(value) = &value {
-                    match project {
-                        Some(project) => {
-                            ProjectsDb(&store).set_project_env(project, &key, value)?
-                        }
-                        None => system::shell_env::write_synced_env_var(&key, value)?,
-                    }
+                    projects::env::save(&store, project, &key, value)?;
                 }
                 if let Some(description) = &req.description {
-                    ProjectsDb(&store).describe_env(project, &key, description, false)?;
+                    projects::env::describe(&store, project, &key, description, false)?;
                 }
                 Ok(env_settings_json(project)?)
             })
@@ -179,13 +173,7 @@ impl command::Command for DeleteEnvVar {
             tokio::task::spawn_blocking(move || -> std::result::Result<EnvSettings, ApiError> {
                 let store = Store::open()?;
                 let project = scope.project_id.as_deref();
-                match project {
-                    Some(project) => ProjectsDb(&store).delete_project_env(project, &key)?,
-                    None => {
-                        system::shell_env::remove_synced_env_var(&key)?;
-                        ProjectsDb(&store).describe_env(None, &key, "", false)?;
-                    }
-                }
+                projects::env::remove(&store, project, &key)?;
                 Ok(env_settings_json(project)?)
             })
             .await

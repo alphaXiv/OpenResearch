@@ -139,13 +139,6 @@ impl Runtime {
         })
     }
 
-    pub(crate) fn start(self: &Arc<Self>) {
-        tokio::spawn(self.clone().supervise());
-        tokio::spawn(self.clone().collect_pending());
-        tokio::spawn(self.clone().backfill_prices());
-        tokio::spawn(super::spend::keep_modal_bills(self.data_dir.clone()));
-    }
-
     fn store(&self) -> Result<MutexGuard<'_, Store>> {
         let store = self
             .store
@@ -244,6 +237,7 @@ impl Runtime {
                         .ok_or_else(|| anyhow!("The run engine stopped"))?
                         .box_transport(target)
                 }),
+                env: crate::env::RUN_ENV,
             },
         )?;
         Ok(lock(&self.backends)
@@ -623,7 +617,7 @@ impl Runtime {
                 let Some(handle) = handle_of(&run) else {
                     return Ok(());
                 };
-                let backend = self.backend(&run)?;
+                let backend = self.backend_for(&self.key(&run)?)?;
                 let watched = WatchedRun { id: run.id, handle };
                 let quote = tokio::time::timeout(
                     Duration::from_secs(120),
@@ -1417,8 +1411,17 @@ impl Runtime {
     }
 }
 
-impl Runtime {
-    pub(crate) async fn run(
+impl super::Runs {
+    pub fn start(&self) {
+        tokio::spawn(self.runtime.clone().supervise());
+        tokio::spawn(self.runtime.clone().collect_pending());
+        tokio::spawn(self.runtime.clone().backfill_prices());
+        tokio::spawn(super::spend::keep_modal_bills(
+            self.runtime.data_dir.clone(),
+        ));
+    }
+
+    pub async fn launch(
         &self,
         args: super::submit::ExpRunArgs,
         admission: Box<dyn Send>,
@@ -1431,13 +1434,13 @@ impl Runtime {
                 let mut options: compute::adapters::ssh::LaunchOptions =
                     serde_json::from_value(submission.launch.options.clone())?;
                 if let Some(reference) = options.container_reference.take() {
-                    let target = self.target(&key)?;
+                    let target = self.runtime.target(&key)?;
                     let container = remote::ssh::resolve_container(&target, &reference).await?;
                     options.container = Some(container.for_run(&submission.run_id));
                     submission.launch.options = serde_json::to_value(options)?;
                 }
             }
-            let backend = self.backend_for(&key)?;
+            let backend = self.runtime.backend_for(&key)?;
             let mut metadata =
                 compute::jobs::BackendDescriptor::from_value(&json!({ "kind": "engine" }))?;
             submission.source.apply_to_descriptor(&mut metadata);
@@ -1484,21 +1487,25 @@ impl Runtime {
                 PREPARATION_BUDGET.as_secs() / 60
             ),
         };
-        self.changed.notify_one();
+        self.runtime.changed.notify_one();
         Ok(run_id)
     }
 
     pub(crate) fn backend(&self, run: &StoredRun) -> Result<Arc<dyn Backend>> {
-        self.backend_for(&self.key(run)?)
+        self.runtime.backend_for(&self.runtime.key(run)?)
     }
 
-    pub(crate) async fn cancel(
+    pub async fn cancel(
         &self,
         run: &StoredRun,
         reason: &str,
         stop: Option<&crate::db::StopContext>,
     ) -> Result<()> {
-        match self.key(run).and_then(|key| self.backend_for(&key)) {
+        match self
+            .runtime
+            .key(run)
+            .and_then(|key| self.runtime.backend_for(&key))
+        {
             Ok(backend) => {
                 self.engine
                     .stop(backend.as_ref(), &run.id, reason, stop)
@@ -1510,7 +1517,7 @@ impl Runtime {
                 })?;
             }
         }
-        self.changed.notify_one();
+        self.runtime.changed.notify_one();
         Ok(())
     }
 
@@ -1519,7 +1526,7 @@ impl Runtime {
             return Local::new(self.data_dir.join("local-runs")).cleanup(run);
         }
         if run.handle.is_rental() {
-            let backend = self.backend_for(&Key::of_handle(&run.handle)?)?;
+            let backend = self.runtime.backend_for(&Key::of_handle(&run.handle)?)?;
             return match backend.stop(run, Stop::Leftovers).await {
                 super::StopProof::Verified => Ok(orx_host_proto::CleanupAck::NothingLingering),
                 super::StopProof::Undelivered { detail } => bail!("{detail}"),
@@ -1527,11 +1534,11 @@ impl Runtime {
             };
         }
         let key = Key::of_handle(&run.handle)?;
-        let ssh = self.ssh(&key)?;
+        let ssh = self.runtime.ssh(&key)?;
         ssh.cleanup(run).await
     }
 
-    pub(crate) async fn compute(
+    pub async fn compute(
         &self,
         action: ComputeAction,
         args: ComputeArgs,
@@ -1553,8 +1560,8 @@ impl Runtime {
                     .ok_or_else(|| anyhow!("Pass --host or configure a default host."))?,
             };
             let target = SshTarget::alias(&host);
-            self.ssh(&Self::host_key(&host, slurm)?)?;
-            let connections: Vec<_> = lock(&self.conns)
+            self.runtime.ssh(&Runtime::host_key(&host, slurm)?)?;
+            let connections: Vec<_> = lock(&self.runtime.conns)
                 .iter()
                 .filter(|((alias, _), _)| alias == &host)
                 .filter_map(|(_, cell)| cell.get().cloned())
@@ -1580,7 +1587,7 @@ impl Runtime {
             }
         }
         compute::commands::check(
-            &self.compute,
+            &self.runtime.compute,
             backend,
             host,
             args.container.clone(),
@@ -1591,8 +1598,8 @@ impl Runtime {
         .await
     }
 
-    pub(crate) fn host_states(&self, alias: &str) -> Vec<(String, remote::transport::HostState)> {
-        let mut states: Vec<_> = lock(&self.conns)
+    pub fn host_states(&self, alias: &str) -> Vec<(String, remote::transport::HostState)> {
+        let mut states: Vec<_> = lock(&self.runtime.conns)
             .iter()
             .filter(|((host, _), _)| host == alias)
             .filter_map(|((_, root), cell)| {
@@ -1605,7 +1612,7 @@ impl Runtime {
     }
 
     pub(crate) async fn retry_host(&self, alias: &str) {
-        let connections: Vec<_> = lock(&self.conns)
+        let connections: Vec<_> = lock(&self.runtime.conns)
             .iter()
             .filter(|((host, _), _)| host == alias)
             .filter_map(|(_, cell)| cell.get().cloned())
@@ -1618,23 +1625,25 @@ impl Runtime {
         .await;
     }
 
-    pub(crate) fn host_target(&self, host: &str, slurm: bool) -> Result<SshTarget> {
-        self.target(&Self::host_key(host, slurm)?)
+    pub fn host_target(&self, host: &str, slurm: bool) -> Result<SshTarget> {
+        self.runtime.target(&Runtime::host_key(host, slurm)?)
     }
 
-    pub(crate) fn follow_log(&self, run: &str) -> Result<Box<dyn Send>> {
-        let row = RunsDb(&*self.store()?)
+    pub fn follow_log(&self, run: &str) -> Result<Box<dyn Send>> {
+        let row = RunsDb(&*self.runtime.store()?)
             .get_run(run)?
             .ok_or_else(|| anyhow!("Run {run} not found"))?;
-        let key = self.key(&row)?;
+        let key = self.runtime.key(&row)?;
         Ok(match key {
-            Key::Ssh { .. } | Key::Slurm { .. } => Box::new(self.ssh(&key)?.follow_logs(run)),
+            Key::Ssh { .. } | Key::Slurm { .. } => {
+                Box::new(self.runtime.ssh(&key)?.follow_logs(run))
+            }
             _ => Box::new(()),
         })
     }
 
-    pub(crate) fn collect_signals_now(&self) {
-        self.collect_now.notify_one();
+    pub fn collect_signals_now(&self) {
+        self.runtime.collect_now.notify_one();
     }
 }
 

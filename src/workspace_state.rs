@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use projects::db::ProjectsDb;
 use system::error::{anyhow, Result};
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
@@ -270,14 +269,12 @@ pub trait ProjectWorkspace {
 
 impl ProjectWorkspace for store::Store {
     fn project_workspace_state(&self, id: &str) -> Result<Option<WorkspaceState>> {
-        Ok(ProjectsDb(self)
-            .project_workspace_json(id)?
-            .and_then(WorkspaceState::from_stored))
+        Ok(projects::workspace(self, id)?.and_then(WorkspaceState::from_stored))
     }
 
     fn set_project_workspace_state(&self, id: &str, workspace: &WorkspaceState) -> Result<bool> {
         workspace.validate()?;
-        ProjectsDb(self).set_project_workspace_json(id, workspace)
+        projects::set_workspace(self, id, workspace)
     }
 }
 

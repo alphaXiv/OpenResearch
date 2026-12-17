@@ -26,18 +26,6 @@ const MAX_UPLOAD_BYTES: u64 = 8 * 1024 * 1024;
 
 const STDERR_TAIL_BYTES: usize = 2 * 1024;
 
-pub fn token() -> Option<String> {
-    super::credentials::token()
-}
-
-pub fn set_token(token: &str) -> Result<()> {
-    super::credentials::set_token(token)
-}
-
-pub fn clear_token() -> Result<()> {
-    super::credentials::clear_token()
-}
-
 #[derive(Debug, PartialEq, Eq)]
 pub struct Project {
     pub id: String,

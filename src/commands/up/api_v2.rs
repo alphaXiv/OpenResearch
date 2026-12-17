@@ -403,9 +403,7 @@ fn save_view(
         Ok(runs) => {
             let now = system::now_ms();
             for run in runs {
-                if let Err(error) =
-                    ::runs::monitor::advance(&store, &run, now, api.runs.cancel_error(&run.id))
-                {
+                if let Err(error) = api.runs.advance_monitor(&store, &run, now) {
                     eprintln!("orx up: run {} after its view changed: {error:#}", run.id);
                 }
             }
@@ -429,7 +427,7 @@ async fn edit_chart(
     Path(id): Path<String>,
     Json(body): Json<ChartEditBody>,
 ) -> Response {
-    use runs::{monitor, view};
+    use runs::view;
     use view::Refusal;
 
     blocking_view(move || {
@@ -447,8 +445,7 @@ async fn edit_chart(
             let matches = match view::stored(raw.as_ref()) {
                 Some(markup) => !body.is_default && markup == body.markup,
                 None if body.is_default => {
-                    let (_, monitor) =
-                        monitor::monitor(&store, &run, api.runs.cancel_error(&run.id))?;
+                    let (_, monitor) = api.runs.monitor(&store, &run)?;
                     monitor["viewFrom"]["isDefault"] == true
                         && monitor["viewFrom"]["markup"] == body.markup
                 }
@@ -621,7 +618,7 @@ async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) ->
             let run = RunsDb(&store).get_run(&id)?
                 .ok_or_else(|| Refusal::Missing(format!("Run {id} not found.")))?;
             let raw = RunsDb(&store).experiment_monitor_settings(&run.experiment_id)?;
-            let (projection, monitor) = ::runs::monitor::monitor(&store, &run, api.runs.cancel_error(&run.id))?;
+            let (projection, monitor) = api.runs.monitor(&store, &run)?;
 
             let kept = if projection.snapshot().is_none() {
                 ::runs::monitor::checkpoint(&store, &id)?
@@ -682,7 +679,7 @@ async fn monitor(
         let Some(run) = RunsDb(&store).get_run(&id)? else {
             return Ok(None);
         };
-        ::runs::monitor::monitor(&store, &run, api.runs.cancel_error(&run.id)).map(Some)
+        api.runs.monitor(&store, &run).map(Some)
     })
     .await;
     let (projection, monitor) = match read {

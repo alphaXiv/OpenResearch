@@ -1,6 +1,4 @@
 use super::*;
-use crate::db::AppDb;
-use projects::db::ProjectsDb;
 use runs::db::RunsDb;
 
 #[derive(Default, Deserialize, schemars::JsonSchema)]
@@ -98,7 +96,7 @@ pub(super) async fn delete_project_inner(
             in_flight.len()
         )));
     }
-    let projects = ProjectsDb(&store).list_local_projects()?;
+    let projects = projects::list(&store)?;
     let artifacts = projects::artifacts::plan_cleanup(&project, query.delete_artifacts, &projects)?;
     let terminals = state.terminals.clone();
     let closing = id.clone();
@@ -112,7 +110,11 @@ pub(super) async fn delete_project_inner(
                 terminals.close_where(|project, _| project == closing).await;
             },
             move |store, project_id, native_purge| {
-                AppDb(store).delete_local_project_with(&leases, project_id, native_purge)
+                chats::db::ChatsDb(store).delete_local_project_with(
+                    &leases,
+                    project_id,
+                    native_purge,
+                )
             },
         )
         .await?;

@@ -258,6 +258,13 @@ impl RunsDb<'_> {
             .map(|(attempts, error)| (attempts >= COLLECTION_FAILED_AFTER, error)))
     }
 
+    pub fn delete_project_runs(self, project_id: &str) -> Result<()> {
+        self.queue_remote_cleanups("project_id", project_id, true)?;
+        diesel::delete(schema::runs::table.filter(schema::runs::project_id.eq(project_id)))
+            .execute(&mut *self.conn())?;
+        Ok(())
+    }
+
     pub fn queue_remote_cleanups(
         self,
         column: &'static str,
