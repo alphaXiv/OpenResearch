@@ -32,7 +32,7 @@ use crate::{browser, UpArgs};
 use agents::commands::HarnessQuery;
 use chats::Chats;
 use remote::host::HostDescriptor;
-use runs::db::is_terminal_status;
+use runs::is_terminal_status;
 use store::{SshHostTest, Store, StoredAgentSelection};
 use system::error::{anyhow, Context as _, Result};
 use system::now_ms;
@@ -62,7 +62,6 @@ mod project_terminal;
 pub(crate) mod pty;
 mod publish;
 mod raw_files;
-mod search;
 mod self_update;
 mod sidebar;
 pub(crate) mod sign_in;
@@ -84,7 +83,7 @@ use ::runs::commands::refused;
 use agents::catalog::{payload_is_provisional, Catalog, CatalogChange};
 pub(crate) use api::ProjectIdPath;
 use api::{bad_request, blocking_api, not_found, Acknowledged, ApiError, OkReply, OK};
-use chats::commands::{chat_shown_runs_json, sidebar_session_json, sidebar_totals};
+use chats::commands::chat_shown_runs_json;
 use command_terminal::{
     close_socket, command_terminal, continue_in_shell, interactive_shell, reject_cross_origin,
     run_settings_command, send_terminal_error,
@@ -107,7 +106,6 @@ use pty::{
     apply_resize, relay_pty, same_origin, ssh_connect, start_pty_with_env, terminal_env,
     PtySession, DEFAULT_PTY_SIZE,
 };
-use runs::db::RunsDb;
 pub(crate) use server::{guard::*, restart::*, routes::*, state::*};
 
 pub async fn run(args: UpArgs) -> Result<()> {
@@ -283,7 +281,9 @@ pub async fn run(args: UpArgs) -> Result<()> {
         tokio::spawn(async move { remote_sessions.update_saved_remotes().await });
     }
     let recovered = tokio::task::spawn_blocking(|| match Store::open() {
-        Ok(store) => projects::recover_moves(&store),
+        Ok(store) => projects::recover_moves(&store, &|chat, request| {
+            chats::Chats::restore_project_move(&store, chat, request)
+        }),
         Err(error) => {
             eprintln!("orx up: could not open the store to recover project moves: {error}")
         }
@@ -804,7 +804,7 @@ async fn reclaim_orphaned_run_artifacts(
             if !moving.load(Ordering::SeqCst) {
                 let held = leases.clone();
                 match tokio::task::spawn_blocking(move || {
-                    RunsDb(&Store::open()?).cleanup_orphaned_run_artifacts(&held)
+                    ::runs::Runs::cleanup_orphaned_run_artifacts(&Store::open()?, &held)
                 })
                 .await
                 {
@@ -827,12 +827,12 @@ async fn reclaim_orphaned_run_artifacts(
                     (
                         "chat attachments",
                         (|store: &Store, leases: &system::lease::Leases| {
-                            ::chats::db::ChatsDb(store).cleanup_orphaned_chat_attachments(leases)
+                            ::chats::Chats::clean_orphaned_attachments(store, leases)
                         })
                             as fn(&Store, &system::lease::Leases) -> Result<bool>,
                     ),
                     ("native chat history", |store: &Store, leases| {
-                        ::chats::db::ChatsDb(store).cleanup_orphaned_native_sessions(leases)
+                        ::chats::Chats::clean_orphaned_native_sessions(store, leases)
                     }),
                 ];
                 for (label, sweep) in sweeps {

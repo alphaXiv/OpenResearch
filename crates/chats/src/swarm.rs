@@ -16,8 +16,7 @@ use crate::{ChatEvent, Chats};
 use agents::transcript::ORX_MESSAGE_PREFIX;
 use agents::transcript::{OrxDisplay, OrxKind, OrxSource, WirePrompt};
 use agents::{FailureCause, PermissionMode};
-use runs::db::is_terminal_status;
-use runs::db::RunsDb;
+use runs::is_terminal_status;
 use store::{Store, StoredAgentSelection, StoredChatSession, StoredRun};
 use system::error::{anyhow, bail, Result};
 use system::now_ms;
@@ -1361,7 +1360,7 @@ fn swarm_run_counts(
     members: &[StoredSwarmMember],
 ) -> Result<(usize, usize, usize, HashMap<String, usize>)> {
     let member_sessions: HashSet<&str> = members.iter().map(|m| m.session_id.as_str()).collect();
-    let runs = RunsDb(store).list_runs_by_project(&swarm.project_id)?;
+    let runs = runs::Runs::list_runs_by_project(store, &swarm.project_id)?;
     let mut running = 0usize;
     let mut queued = 0usize;
     let mut done = 0usize;
@@ -1875,7 +1874,8 @@ async fn cancel_metered_runs(chat: &Chats, swarm: &StoredSwarm, reason: &str) ->
     {
         let store = Store::open()?;
         for session in swarm_sessions(&store, swarm)? {
-            let billed = RunsDb(&store).billed_runs::<compute::backend::Quote>(
+            let billed = runs::Runs::billed_runs::<compute::backend::Quote>(
+                &store,
                 &compute::handle::BILLED,
                 swarm.started_at,
                 Some(&session),
@@ -1884,16 +1884,16 @@ async fn cancel_metered_runs(chat: &Chats, swarm: &StoredSwarm, reason: &str) ->
                 .into_iter()
                 .filter(|run| !run.finished && run.created_at >= swarm.started_at);
             for run in ours {
-                if let Some(run) = RunsDb(&store).get_run(&run.id)? {
+                if let Some(run) = runs::Runs::get_run(&store, &run.id)? {
                     active.push((session.clone(), run));
                 }
             }
         }
     }
 
-    let stop = runs::db::StopContext {
+    let stop = runs::StopContext {
         reason: Some(reason.to_string()),
-        ..runs::db::StopContext::by(runs::db::StopBy::User)
+        ..runs::StopContext::by(runs::StopBy::User)
     };
     let cancel_reason = format!("Cancel requested because the swarm stopped: {reason}");
     let mut cancelled = Vec::new();
@@ -1907,7 +1907,7 @@ async fn cancel_metered_runs(chat: &Chats, swarm: &StoredSwarm, reason: &str) ->
 
     let store = Store::open()?;
     for (session, run_id) in &cancelled {
-        RunsDb(&store).dismiss_run_notices(run_id, session, now_ms())?;
+        runs::Runs::dismiss_run_notices(&store, run_id, session, now_ms())?;
     }
     if !failures.is_empty() {
         bail!("could not cancel {}", failures.join("; "));
@@ -3578,7 +3578,7 @@ fn sync_swarm_run_cards(
 ) -> Result<()> {
     let member_by_session: HashMap<&str, &StoredSwarmMember> =
         members.iter().map(|m| (m.session_id.as_str(), m)).collect();
-    let runs = RunsDb(store).list_runs_by_project(&swarm.project_id)?;
+    let runs = runs::Runs::list_runs_by_project(store, &swarm.project_id)?;
     let experiments: HashMap<String, String> = store
         .list_experiments_by_project(&swarm.project_id)?
         .into_iter()

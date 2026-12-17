@@ -9,7 +9,7 @@ const TABLES = {
   chat_report_versions: ['chats'],
   chat_reports: ['chats'],
   chat_runs: ['runs'],
-  chat_sessions: ['chats', 'projects', 'turns', 'runs'],
+  chat_sessions: ['chats', 'turns', 'runs'],
   chat_steer_receipts: ['turns'],
   chat_subscriptions: ['chats'],
   chat_turns: ['turns', 'chats'],
@@ -47,7 +47,10 @@ const TABLES = {
   watch_look_runs: ['runs'],
   watch_looks: ['runs'],
 }
-const OUTSIDE_DB = ['src/store_import.rs']
+const OUTSIDE_DB = ['src/store_import.rs', 'src/store_import/legacy_upgrade.rs']
+const SQL_WRITES_PENDING = {
+  'crates/chats/src/db/messages.rs': ['chat_steer_receipts'],
+}
 const DB_TYPES = {
   AccountDb: 'account',
   AppDb: 'src',
@@ -58,40 +61,7 @@ const DB_TYPES = {
   TurnsDb: 'turns',
 }
 const PENDING = {
-  RunsDb: [
-    'crates/chats/src/commands/mod.rs',
-    'crates/chats/src/commands/swarm.rs',
-    'crates/chats/src/commands/tools.rs',
-    'crates/chats/src/handoff.rs',
-    'crates/chats/src/lib.rs',
-    'crates/chats/src/observer.rs',
-    'crates/chats/src/playbook.rs',
-    'crates/chats/src/report.rs',
-    'crates/chats/src/run_notices.rs',
-    'crates/chats/src/swarm.rs',
-    'src/commands/exp_estimate.rs',
-    'src/commands/up.rs',
-    'src/commands/up/api_v2.rs',
-    'src/commands/up/compute_settings.rs',
-    'src/commands/up/delete_project.rs',
-    'src/commands/up/event_stream.rs',
-    'src/commands/up/sidebar.rs',
-    'src/local/demo.rs',
-    'src/local/remote_cleanup.rs',
-    'src/local/share.rs',
-    'src/local/spend.rs',
-    'src/store_import.rs',
-  ],
-  ChatsDb: [
-    'src/commands/up.rs',
-    'src/commands/up/command.rs',
-    'src/commands/up/delete_project.rs',
-    'src/commands/up/search.rs',
-    'src/commands/up/sidebar.rs',
-    'src/commands/up/usage.rs',
-    'src/local/demo.rs',
-    'src/local/share.rs',
-  ],
+  RunsDb: ['crates/chats/src/lib.rs', 'crates/chats/src/observer.rs'],
   TurnsDb: [
     'crates/chats/src/commands/mod.rs',
     'crates/chats/src/commands/swarm.rs',
@@ -115,8 +85,10 @@ const declared = new Set([...schema.matchAll(/^ {4}([a-z_]+) \(/gm)].map(match =
 for (const table of declared) if (!TABLES[table]) errors.push(`crates/store/src/schema.rs: table ${table} has no owner in scripts/check-store-tables.mjs`)
 for (const table of Object.keys(TABLES)) if (!declared.has(table)) errors.push(`scripts/check-store-tables.mjs: ${table} is not a table in crates/store/src/schema.rs`)
 
+const TOKENS = /\/\*[\s\S]*?\*\/|\/\/[^\n]*|(?<!\w)b?r(#*)"[\s\S]*?"\1|'(?:\\[\s\S]|[^'\\])'|"(?:\\[\s\S]|[^"\\])*"/g
+
 function blank(source) {
-  return source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|(?<!\w)b?r(#*)"[\s\S]*?"\1|'(?:\\[\s\S]|[^'\\])'|"(?:\\[\s\S]|[^"\\])*"/g, text => text.replace(/[^\n]/g, ' '))
+  return source.replace(TOKENS, text => text.replace(/[^\n]/g, ' '))
 }
 
 function* files(dir) {
@@ -148,6 +120,20 @@ for (const [crate, root] of roots) {
     }
     for (const [type, pending] of Object.entries(PENDING)) {
       if (pending.includes(shown(path)) && !named.has(type)) errors.push(`${shown(path)}: no longer uses ${type}; remove it from PENDING in scripts/check-store-tables.mjs`)
+    }
+    const outside = !inDb && !OUTSIDE_DB.includes(shown(path))
+    for (const match of text.matchAll(/\.conn\(\)|\bdiesel::|\bsql_query\b/g)) {
+      if (outside) errors.push(`${shown(path)}:${line(match.index)}: queries the store outside ${crate}'s db module; move the query into its db module`)
+    }
+    const source = readFileSync(path, 'utf8')
+    for (const token of source.matchAll(TOKENS)) {
+      if (!token[0].includes('"') || token[0].startsWith('/')) continue
+      for (const write of token[0].matchAll(/\b(?:INSERT(?:\s+OR\s+[A-Z]+)?\s+INTO|REPLACE\s+INTO|UPDATE|DELETE\s+FROM)\s+([a-z_]+)/g)) {
+        const table = write[1]
+        if (!declared.has(table) || TABLES[table].includes(crate) || OUTSIDE_DB.includes(shown(path))) continue
+        if ((SQL_WRITES_PENDING[shown(path)] ?? []).includes(table)) continue
+        errors.push(`${shown(path)}:${line(token.index + write.index)}: ${crate} writes ${table}, which ${TABLES[table][0]} owns; call ${TABLES[table][0]}'s public functions instead`)
+      }
     }
     const used = []
     for (const match of text.matchAll(/\bschema::(\{[^}]*\}|\*|[a-z_]+)/g)) {

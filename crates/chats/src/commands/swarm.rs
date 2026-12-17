@@ -11,8 +11,7 @@ use crate::db::{StoredSwarm, StoredSwarmMember, SwarmConfig};
 use crate::db::{StoredSwarmPost, StoredSwarmQuestion};
 use crate::swarm::{self, StartSwarmRequest, SwapBy};
 use agents::FailureCause;
-use runs::db::is_terminal_status;
-use runs::db::RunsDb;
+use runs::is_terminal_status;
 use store::{Store, StoredAgentSelection};
 use system::now_ms;
 use turns::db::TurnsDb;
@@ -528,7 +527,7 @@ pub async fn build_swarm_detail(
     let questions = ChatsDb(&store).list_swarm_questions(&swarm.id)?;
     let member_session_ids = swarm::swarm_member_session_ids(&members);
 
-    let project_runs = RunsDb(&store).list_runs_by_project(&swarm.project_id)?;
+    let project_runs = runs::Runs::list_runs_by_project(&store, &swarm.project_id)?;
     let mut active_runs_by_session: HashMap<&str, usize> = HashMap::new();
     for run in &project_runs {
         if !is_terminal_status(&run.status) {
@@ -594,8 +593,7 @@ pub async fn build_swarm_detail(
     }
 
     let mut listed = HashSet::new();
-    let shown_runs: Vec<SwarmShownRun> = RunsDb(&store)
-        .chat_shown_runs()?
+    let shown_runs: Vec<SwarmShownRun> = runs::Runs::chat_shown_runs(&store)?
         .into_iter()
         .filter_map(|item| {
             let owner = item

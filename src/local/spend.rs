@@ -3,7 +3,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use agents::usage::PlanUsage;
-use runs::db::RunsDb;
 use runs::spend::{compute_days, BackendSpend, ChatCompute, UNPRICED_CURRENCY};
 use store::Store;
 use system::error::Result;
@@ -16,7 +15,7 @@ pub struct UsageReport {
     pub days: Vec<String>,
     pub agents: Vec<AgentSpend>,
     pub compute: Vec<BackendSpend>,
-    pub limits: Vec<chats::db::UsageLimit>,
+    pub limits: Vec<chats::commands::UsageLimit>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat: Option<ChatSpend>,
 }
@@ -43,7 +42,7 @@ pub fn seven_days(store: &Store, now: i64, plans: Option<&[PlanUsage]>) -> Resul
     let mut days = Vec::new();
     let mut midnights = Vec::new();
     for offset in -6..=1 {
-        let (day, midnight) = RunsDb(store).local_day(now, offset)?;
+        let (day, midnight) = ::runs::Runs::local_day(store, now, offset)?;
         days.push(day);
         midnights.push(midnight);
     }
@@ -52,8 +51,7 @@ pub fn seven_days(store: &Store, now: i64, plans: Option<&[PlanUsage]>) -> Resul
 
     let mut agent_days: BTreeMap<(String, String), [u64; 7]> = BTreeMap::new();
     let mut unpriced_days: BTreeSet<(String, usize)> = BTreeSet::new();
-    let billed = RunsDb(store)
-        .spent_samples(from, to)?
+    let billed = ::runs::Runs::spent_samples(store, from, to)?
         .into_iter()
         .filter(|sample| {
             plans.is_some_and(|plans| {

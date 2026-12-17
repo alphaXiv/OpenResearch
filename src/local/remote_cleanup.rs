@@ -4,7 +4,6 @@ use std::sync::atomic::AtomicBool;
 use compute::jobs::ssh::cleanup::{self, Outcome, RemoteRun, SourceCache};
 use compute::jobs::BackendDescriptor;
 use remote::db::HostsDb;
-use runs::db::RunsDb;
 use store::Store;
 use system::error::Result;
 
@@ -31,7 +30,7 @@ pub fn plan(store: &Store) -> Result<(Vec<HostBatch>, Failures)> {
         .keep_remote_runs;
     let mut hosts: BTreeMap<String, (Vec<RemoteRun>, BTreeSet<SourceCache>)> = BTreeMap::new();
     let mut rejected = Vec::new();
-    for entry in RunsDb(store).due_remote_cleanups(BATCH)? {
+    for entry in ::runs::Runs::due_remote_cleanups(store, BATCH)? {
         let parsed = RemoteRun::from_backend(&entry.run_id, &entry.backend_json, entry.deleted);
         let keeps = |run: &RemoteRun| match run.slurm {
             true => slurm_keeps,
@@ -46,9 +45,9 @@ pub fn plan(store: &Store) -> Result<(Vec<HostBatch>, Failures)> {
                 roots.insert(run.cache());
                 runs.push(run);
             }
-            Ok(_) => RunsDb(store).finish_remote_cleanup(&entry.run_id, entry.deleted)?,
+            Ok(_) => ::runs::Runs::finish_remote_cleanup(store, &entry.run_id, entry.deleted)?,
             Err(error) => {
-                RunsDb(store).finish_remote_cleanup(&entry.run_id, entry.deleted)?;
+                ::runs::Runs::finish_remote_cleanup(store, &entry.run_id, entry.deleted)?;
                 rejected.push((entry.run_id, error.to_string()));
             }
         }
@@ -65,13 +64,12 @@ pub fn plan(store: &Store) -> Result<(Vec<HostBatch>, Failures)> {
 
 fn active_source_digests(store: &Store, host: &str) -> Result<BTreeSet<String>> {
     let mut digests = BTreeSet::new();
-    for run in RunsDb(store).list_engine_runs()? {
+    for run in ::runs::Runs::list_engine_runs(store)? {
         let Ok(descriptor) = BackendDescriptor::from_value(&run.backend_json) else {
             continue;
         };
         let target = match compute::handle::is_engine_row(&run) {
-            true => RunsDb(store)
-                .engine_run_state(&run.id)?
+            true => ::runs::Runs::engine_run_state(store, &run.id)?
                 .and_then(|state| state.launch)
                 .filter(|launch| matches!(launch.kind.as_str(), "ssh_job" | "slurm_job"))
                 .and_then(|launch| launch.target),
@@ -103,7 +101,7 @@ pub async fn clean(
         let eligible = crate::commands::up::with_gated_store(moving, gate, move |store| {
             let mut runs = Vec::new();
             for run in candidates {
-                if RunsDb(store).remote_cleanup_eligible(&run.run_id, run.deleted())? {
+                if ::runs::Runs::remote_cleanup_eligible(store, &run.run_id, run.deleted())? {
                     runs.push(run);
                 }
             }
@@ -161,14 +159,15 @@ pub fn record(store: &Store, results: Vec<HostResult>) -> Result<Failures> {
         }
         for (run_id, deleted, outcome) in result.runs {
             match outcome {
-                Outcome::Removed => RunsDb(store).finish_remote_cleanup(&run_id, deleted)?,
-                Outcome::Busy => RunsDb(store).defer_remote_cleanup(
+                Outcome::Removed => ::runs::Runs::finish_remote_cleanup(store, &run_id, deleted)?,
+                Outcome::Busy => ::runs::Runs::defer_remote_cleanup(
+                    store,
                     &run_id,
                     deleted,
                     "its process group is still running",
                 )?,
                 Outcome::Failed(error) => {
-                    RunsDb(store).defer_remote_cleanup(&run_id, deleted, &error)?;
+                    ::runs::Runs::defer_remote_cleanup(store, &run_id, deleted, &error)?;
                     failures.push((run_id, error));
                 }
             }

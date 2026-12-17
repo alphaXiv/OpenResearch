@@ -9,7 +9,6 @@ use crate::{
     is_client_turn_conflict, turn_request_hash, AnnotatedText, Chats, RecoveryOverrides,
     SendTurnRequest, TranscriptDisplay, TurnAdmission, TurnAttachments, TurnSubmission,
 };
-use runs::db::RunsDb;
 use store::Store;
 use system::error::{anyhow, Result};
 use system::now_ms;
@@ -32,7 +31,7 @@ impl std::error::Error for PermanentRunNoticeError {}
 pub async fn send_run_notice_batch(
     chat: &Arc<Chats>,
     session_id: &str,
-    notices: &[runs::db::RunNotice],
+    notices: &[runs::RunNotice],
     guard: Reservation,
 ) -> Result<TurnSubmission> {
     let store = Store::open()?;
@@ -41,7 +40,8 @@ pub async fn send_run_notice_batch(
     if let Some(turn) = existing.as_ref().filter(|turn| {
         turn.state == "failed" && matches!(turn.delivery_state.as_str(), "not_sent" | "rejected")
     }) {
-        RunsDb(&store).record_run_notice_failure(
+        runs::Runs::record_run_notice_failure(
+            &store,
             session_id,
             &notices[0].client_turn_id,
             turn.error_message
@@ -112,7 +112,7 @@ pub async fn send_run_notice_batch(
 
 pub fn run_notice_request(
     store: &Store,
-    notices: &[runs::db::RunNotice],
+    notices: &[runs::RunNotice],
     guard: Reservation,
 ) -> Result<SendTurnRequest> {
     let flag_wake = notices[0].is_flag_wake();
@@ -158,8 +158,7 @@ pub fn run_notice_request(
             let mut body = std::borrow::Cow::Borrowed(notice.body.as_str());
             if notice.kind == store::TERMINAL
                 && !notices.iter().any(|other| {
-                    other.run_id == notice.run_id
-                        && other.dedupe == runs::db::INCOMPLETE_SIGNAL_NOTICE
+                    other.run_id == notice.run_id && other.dedupe == runs::INCOMPLETE_SIGNAL_NOTICE
                 })
             {
                 let availability = runs::monitor::terminal_signal_note(store, &notice.run_id)
@@ -170,7 +169,7 @@ pub fn run_notice_request(
                     });
                 if let Some(reason) = availability {
                     let body = body.to_mut();
-                    body.push_str(runs::db::SIGNAL_AVAILABILITY_PREFIX);
+                    body.push_str(runs::SIGNAL_AVAILABILITY_PREFIX);
                     body.push_str(&reason);
                 }
             }
@@ -199,7 +198,7 @@ pub fn run_notice_request(
 pub async fn deliver_run_notice_batch(
     chat: &Arc<Chats>,
     session_id: &str,
-    notices: &[runs::db::RunNotice],
+    notices: &[runs::RunNotice],
     guard: Reservation,
 ) -> Result<bool> {
     let flagged = notices[0].is_flag_wake();
@@ -214,7 +213,8 @@ pub async fn deliver_run_notice_batch(
                 .get_chat_turn_by_client_id(session_id, &notices[0].client_turn_id)?
             {
                 if !flagged && turn.delivery_state == "accepted" {
-                    RunsDb(&store).mark_run_notice_batch_delivered(
+                    runs::Runs::mark_run_notice_batch_delivered(
+                        &store,
                         session_id,
                         &notices[0].client_turn_id,
                         now_ms(),
@@ -224,7 +224,7 @@ pub async fn deliver_run_notice_batch(
                     || (turn.state == "failed" && turn.delivery_state == "unknown")
                 {
                     let reason = if flagged && turn.delivery_state == "accepted" {
-                        runs::db::FLAG_DELIVERY_UNCONFIRMED
+                        runs::FLAG_DELIVERY_UNCONFIRMED
                     } else if turn.state == "interrupted" {
                         "Notice delivery was interrupted before confirmation"
                     } else {
@@ -232,7 +232,8 @@ pub async fn deliver_run_notice_batch(
                             .as_deref()
                             .unwrap_or("Notice delivery could not be confirmed")
                     };
-                    RunsDb(&store).record_run_notice_failure(
+                    runs::Runs::record_run_notice_failure(
+                        &store,
                         session_id,
                         &notices[0].client_turn_id,
                         reason,
@@ -253,7 +254,8 @@ pub async fn deliver_run_notice_batch(
         Err(err) => {
             let permanent = is_client_turn_conflict(&err)
                 || err.downcast_ref::<PermanentRunNoticeError>().is_some();
-            if let Some(failures) = RunsDb(&store).record_run_notice_failure(
+            if let Some(failures) = runs::Runs::record_run_notice_failure(
+                &store,
                 session_id,
                 &notices[0].client_turn_id,
                 &err.to_string(),
@@ -282,9 +284,9 @@ pub async fn process_run_notices(
     if gate.moving() {
         return Ok(held);
     }
-    RunsDb(&store).expire_run_notice_batches(now_ms())?;
-    RunsDb(&store).retire_unadmitted_flag_wakes(now_ms())?;
-    for run in RunsDb(&store).retire_unconfirmed_flag_wakes(None, now_ms())? {
+    runs::Runs::expire_run_notice_batches(&store, now_ms())?;
+    runs::Runs::retire_unadmitted_flag_wakes(&store, now_ms())?;
+    for run in runs::Runs::retire_unconfirmed_flag_wakes(&store, None, now_ms())? {
         chat.runs.flag_changed(run);
     }
     if let Err(error) =
@@ -292,7 +294,7 @@ pub async fn process_run_notices(
     {
         eprintln!("orx up: run notices: following up flags: {error:#}");
     }
-    for session_id in RunsDb(&store).pending_run_notice_sessions()? {
+    for session_id in runs::Runs::pending_run_notice_sessions(&store)? {
         if gate.moving() {
             return Ok(held);
         }
@@ -313,7 +315,7 @@ pub async fn process_run_notices(
             guard.release().await;
             return Ok(held);
         }
-        let notices = RunsDb(&store).run_notice_batch(&session_id)?;
+        let notices = runs::Runs::run_notice_batch(&store, &session_id)?;
         if notices.is_empty() {
             held.push(session_id);
             guard.release().await;
@@ -336,7 +338,7 @@ pub async fn process_run_notices(
                             return;
                         }
                         let notices = match Store::open()
-                            .and_then(|store| RunsDb(&store).run_notice_batch(&session))
+                            .and_then(|store| runs::Runs::run_notice_batch(&store, &session))
                         {
                             Ok(notices) if !notices.is_empty() => notices,
                             Ok(_) => {

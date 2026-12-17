@@ -7,7 +7,6 @@ use diesel::dsl::sql;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 
-use ::runs::db::RunsDb;
 use store::schema::runs;
 use store::{
     connect, establish, is_db_locked, migrate, read_only_uri, Store, StoredRun, ATTENTION,
@@ -754,7 +753,7 @@ fn migrate_run_wakeups(store: &Store) -> Result<()> {
         if matches!(wakeup.state.as_str(), "pending" | "claimed")
             && matches!(wakeup.status.as_str(), "done" | "failed" | "lost")
         {
-            let Some(run) = RunsDb(store).get_run(run_id)? else {
+            let Some(run) = ::runs::Runs::get_run(store, run_id)? else {
                 continue;
             };
             let body = ::runs::notify::terminal_notice_body(store, &run).unwrap_or_else(|error| {
@@ -769,7 +768,8 @@ fn migrate_run_wakeups(store: &Store) -> Result<()> {
                     compute::label(&format!("status_{}", run.status))
                 )
             });
-            RunsDb(store).insert_run_notice(
+            ::runs::Runs::insert_run_notice(
+                store,
                 run_id,
                 chat,
                 TERMINAL,
@@ -778,7 +778,8 @@ fn migrate_run_wakeups(store: &Store) -> Result<()> {
                 wakeup.requested_at,
             )?;
         } else if wakeup.state == "delivered" {
-            RunsDb(store).insert_run_notice(
+            ::runs::Runs::insert_run_notice(
+                store,
                 run_id,
                 chat,
                 TERMINAL,
@@ -800,7 +801,8 @@ fn migrate_run_wakeups(store: &Store) -> Result<()> {
             )
             .get_result(&mut *store.conn())?;
             let dedupe = format!("{ATTENTION}:{generation}");
-            RunsDb(store).insert_run_notice(
+            ::runs::Runs::insert_run_notice(
+                store,
                 run_id,
                 chat,
                 ATTENTION,
@@ -922,8 +924,10 @@ fn transfer(dir: &Path, source: &str, importing: &Path) -> Result<Vec<Note>> {
                 compute::label("status_lost")
             )
         });
-        for chat in RunsDb(&store).run_followers(&run.id)? {
-            RunsDb(&store).insert_run_notice(&run.id, &chat, TERMINAL, TERMINAL, &body, now)?;
+        for chat in ::runs::Runs::run_followers(&store, &run.id)? {
+            ::runs::Runs::insert_run_notice(
+                &store, &run.id, &chat, TERMINAL, TERMINAL, &body, now,
+            )?;
         }
     }
     migrate_run_wakeups(&store)?;

@@ -6,7 +6,6 @@ use crate::db::ChatsDb;
 use crate::delegation;
 use crate::forks::active_path;
 use agents::transcript::WirePart;
-use runs::db::RunsDb;
 use store::{Store, StoredChatSession};
 use system::error::Result;
 use turns::db::StoredChatMessage;
@@ -356,8 +355,7 @@ pub fn context(
             }
         }
     }
-    for run in RunsDb(store)
-        .list_runs_by_project(&session.project_id)?
+    for run in runs::Runs::list_runs_by_project(store, &session.project_id)?
         .iter()
         .filter(|run| run.chat_session_id.as_deref() == Some(&session.id))
         .take(15)

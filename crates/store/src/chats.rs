@@ -4,7 +4,6 @@ use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 use serde::{Deserialize, Serialize};
 use system::error::{Context, Result};
-use system::now_ms;
 
 #[derive(Debug, Clone, Queryable, QueryableByName, Selectable)]
 #[diesel(table_name = schema::chat_sessions, check_for_backend(diesel::sqlite::Sqlite))]
@@ -114,39 +113,6 @@ impl Store {
         Ok(chat_sessions::table
             .select((chat_sessions::id, chat_sessions::project_id))
             .load(&mut *self.conn())?)
-    }
-
-    pub fn set_chat_project_move(
-        &self,
-        session_id: &str,
-        name: &str,
-        path: &str,
-        proposal: Option<&str>,
-        scratch: Option<bool>,
-    ) -> Result<i64> {
-        use std::sync::atomic::{AtomicI64, Ordering};
-        static LAST: AtomicI64 = AtomicI64::new(0);
-        let requested_at = loop {
-            let last = LAST.load(Ordering::SeqCst);
-            let next = now_ms().max(last + 1);
-            if LAST
-                .compare_exchange(last, next, Ordering::SeqCst, Ordering::SeqCst)
-                .is_ok()
-            {
-                break next;
-            }
-        };
-        self.update_chat_session(
-            session_id,
-            schema::chat_sessions::project_move.eq(serde_json::to_value(ChatProjectMove {
-                name: name.to_string(),
-                path: path.to_string(),
-                proposal: proposal.map(str::to_string),
-                requested_at,
-                scratch,
-            })?),
-        )?;
-        Ok(requested_at)
     }
 
     pub fn chat_project_move(&self, session_id: &str) -> Result<Option<ChatProjectMove>> {

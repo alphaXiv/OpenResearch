@@ -13,6 +13,7 @@ pub mod monitor;
 pub mod notify;
 pub mod process;
 mod reconcile;
+mod records;
 pub mod resolve;
 mod rules;
 pub mod run;
@@ -38,6 +39,12 @@ use compute::backend::{
     Recovery, RunIntent, Stop, StopProof, WatchedRun,
 };
 use compute::handle::{handle_of, is_engine_row, Handle};
+pub use db::{
+    is_terminal_status, AfterQuit, BilledRun, OrphanPass, PendingWork, RemoteCleanup, RunDismissal,
+    RunNotice, SessionExperiment, SpentSample, StopBy, StopContext, StoredChatShownRun,
+    FLAG_DELIVERY_UNCONFIRMED, INCOMPLETE_SIGNAL_NOTICE, ORPHAN_PASS_BUDGET,
+    SIGNAL_AVAILABILITY_PREFIX, WATCH_FLAG,
+};
 pub use runtime::{ComputeAction, ComputeArgs, PromptEndpoint};
 pub use store::Phase;
 use store::{Contact, EngineRunState, Store, StoredRun, SubmissionFence};

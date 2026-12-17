@@ -58,7 +58,7 @@ impl Chats {
                 ));
             }
         }
-        let requested_at = store.set_chat_project_move(
+        let requested_at = ChatsDb(&store).set_chat_project_move(
             session_id,
             &name,
             path,
@@ -247,8 +247,18 @@ impl Chats {
                         projects::Move {
                             requester: &session_id,
                             owner: &owner,
-                            sessions: &sessions,
                             request: &request,
+                            claim: &|| {
+                                Ok(ChatsDb(&store)
+                                    .take_chat_project_move(
+                                        &session_id,
+                                        Some(request.requested_at),
+                                    )?
+                                    .is_some())
+                            },
+                            adopt: &|project_id| {
+                                ChatsDb(&store).move_chats_to_project(&sessions, project_id)
+                            },
                         },
                     )?;
                     Ok((created, sessions))

@@ -30,20 +30,56 @@ use compute::backend::{ByteRange, FileIdent, LogPage};
 type Launched = Result<(String, String, Vec<String>)>;
 type Launch = dyn Fn(LocalExperiment, ExpRunArgs) -> BoxFuture<'static, Launched> + Send + Sync;
 
+type EmitSession = dyn Fn(Option<StoredChatSession>) -> BoxFuture<'static, ()> + Send + Sync;
+type ResumeChats = dyn Fn(Vec<String>) -> BoxFuture<'static, ()> + Send + Sync;
+
 pub struct Wiring {
-    pub launch: Box<Launch>,
-    pub emit_session:
-        Box<dyn Fn(Option<StoredChatSession>) -> BoxFuture<'static, ()> + Send + Sync>,
-    pub resume_chats: Box<dyn Fn(Vec<String>) -> BoxFuture<'static, ()> + Send + Sync>,
-    pub demo_run_label: fn(&LocalExperiment) -> Option<&'static str>,
-    pub estimate: fn(ExpRunArgs) -> Result<String>,
+    launch: Box<Launch>,
+    emit_session: Box<EmitSession>,
+    resume_chats: Box<ResumeChats>,
+    demo_run_label: fn(&LocalExperiment) -> Option<&'static str>,
+    estimate: fn(ExpRunArgs) -> Result<String>,
+}
+
+impl Wiring {
+    pub fn new(
+        launch: Box<Launch>,
+        emit_session: Box<EmitSession>,
+        resume_chats: Box<ResumeChats>,
+        demo_run_label: fn(&LocalExperiment) -> Option<&'static str>,
+        estimate: fn(ExpRunArgs) -> Result<String>,
+    ) -> Self {
+        Self {
+            launch,
+            emit_session,
+            resume_chats,
+            demo_run_label,
+            estimate,
+        }
+    }
 }
 
 pub struct Cx {
-    pub runs: Arc<Runs>,
-    pub host: Arc<dyn Host>,
-    pub wiring: Arc<Wiring>,
-    pub chat: std::result::Result<Option<String>, ApiError>,
+    runs: Arc<Runs>,
+    host: Arc<dyn Host>,
+    wiring: Arc<Wiring>,
+    chat: std::result::Result<Option<String>, ApiError>,
+}
+
+impl Cx {
+    pub fn new(
+        runs: Arc<Runs>,
+        host: Arc<dyn Host>,
+        wiring: Arc<Wiring>,
+        chat: std::result::Result<Option<String>, ApiError>,
+    ) -> Self {
+        Self {
+            runs,
+            host,
+            wiring,
+            chat,
+        }
+    }
 }
 
 pub struct Runs {

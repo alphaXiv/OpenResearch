@@ -77,7 +77,7 @@ pub enum UiEvent {
     },
     #[serde(rename = "chat.sidebar")]
     ChatSidebar {
-        cards: Vec<SidebarCard>,
+        cards: Vec<chats::commands::SidebarCard>,
         totals: chats::commands::SidebarTotals,
     },
     #[serde(rename = "swarm.updated", rename_all = "camelCase")]
@@ -197,12 +197,4 @@ impl UiEvents {
     pub fn emit(&self, event: impl Into<UiEvent>) {
         let _ = self.0.send(event.into());
     }
-}
-
-#[derive(Clone, Debug, Serialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct SidebarCard {
-    pub session_id: String,
-    pub session: Option<chats::commands::SidebarSession>,
-    pub at_work: bool,
 }

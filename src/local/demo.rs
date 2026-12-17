@@ -15,7 +15,6 @@ use store::{LocalExperiment, LocalProject};
 use projects::demo::{
     BRANCH, FIGURE_SESSION_ID, LITERATURE_SESSION_ID, OWNER, PROJECT_SLUG, REPO, SESSION_ID,
 };
-use runs::db::RunsDb;
 
 pub const PROJECT_ID: &str = "demo_nanochat_v1";
 const FALLBACK_PROJECT_SLUG: &str = "demo_nanochat_v1";
@@ -671,7 +670,8 @@ fn seed_at(
         .join(PROJECT_ID)
         .join(LITERATURE_SESSION_ID);
     projects::git::Repo::open(repo).ensure_worktree_at(&literature_worktree, &commit_sha)?;
-    let newly_created = chats::db::ChatsDb(store).create_demo_snapshot(
+    let newly_created = chats::Chats::create_demo_snapshot(
+        store,
         &project,
         &[experiment, lr_probe, vocab_probe],
         &run,
@@ -742,9 +742,8 @@ fn seed_monitor(store: &Store, data_root: &Path, vocab_probe_config: &Value) -> 
     let signals = data_root.join("run-signals");
     let checkpoint = signals.join(format!("{RUN_ID}.json"));
     if compute::adapters::local::signals::load(&checkpoint)?.is_none() {
-        RunsDb(store).with_run_artifacts_shared(|| {
-            let run = RunsDb(store)
-                .get_run(RUN_ID)?
+        ::runs::Runs::with_run_artifacts_shared(store, || {
+            let run = ::runs::Runs::get_run(store, RUN_ID)?
                 .context("The demo's recorded run is missing")?;
             let ended_at = run
                 .ended_at
@@ -769,10 +768,7 @@ fn seed_monitor(store: &Store, data_root: &Path, vocab_probe_config: &Value) -> 
             Some(vocab_probe_config),
         ),
     ] {
-        if RunsDb(store)
-            .experiment_monitor_settings(experiment)?
-            .is_some()
-        {
+        if ::runs::Runs::experiment_monitor_settings(store, experiment)?.is_some() {
             continue;
         }
         let source = Source {
@@ -835,7 +831,7 @@ fn validate_snapshot(store: &Store, repo: &Path, newly_created: bool) -> Result<
         ));
     }
     let experiments = store.list_experiments_by_project(PROJECT_ID)?;
-    let runs = RunsDb(store).list_runs_by_project(PROJECT_ID)?;
+    let runs = ::runs::Runs::list_runs_by_project(store, PROJECT_ID)?;
     let sessions = store.list_chat_sessions_by_project(PROJECT_ID)?;
     let expected_experiments = [
         (EXPERIMENT_ID, BRANCH),
@@ -861,7 +857,7 @@ fn validate_snapshot(store: &Store, repo: &Path, newly_created: bool) -> Result<
             "the reserved demo project is incomplete or modified; delete it and retry onboarding"
         ));
     }
-    let messages = chats::db::ChatsDb(store).list_chat_messages(SESSION_ID)?;
+    let messages = chats::Chats::messages(store, SESSION_ID)?;
     if messages.len() != 2
         || messages[0].id != USER_MESSAGE_ID
         || messages[0].role != "user"
@@ -872,7 +868,7 @@ fn validate_snapshot(store: &Store, repo: &Path, newly_created: bool) -> Result<
             "the reserved demo conversation is incomplete or modified; delete it and retry onboarding"
         ));
     }
-    let figure_messages = chats::db::ChatsDb(store).list_chat_messages(FIGURE_SESSION_ID)?;
+    let figure_messages = chats::Chats::messages(store, FIGURE_SESSION_ID)?;
     if figure_messages.len() != 2
         || figure_messages[0].id != FIGURE_USER_MESSAGE_ID
         || figure_messages[0].role != "user"
@@ -883,8 +879,7 @@ fn validate_snapshot(store: &Store, repo: &Path, newly_created: bool) -> Result<
             "the reserved demo figure conversation is incomplete or modified; delete it and retry onboarding"
         ));
     }
-    let literature_messages =
-        chats::db::ChatsDb(store).list_chat_messages(LITERATURE_SESSION_ID)?;
+    let literature_messages = chats::Chats::messages(store, LITERATURE_SESSION_ID)?;
     if literature_messages.len() != 2
         || literature_messages[0].id != LITERATURE_USER_MESSAGE_ID
         || literature_messages[0].role != "user"

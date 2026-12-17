@@ -15,7 +15,6 @@ use turns::TurnOverrides;
 use super::Cx;
 use crate::db::ChatsDb;
 use crate::{delegation, env_request, news};
-use runs::db::RunsDb;
 
 pub fn access(caller: &StoredChatSession) -> Result<SwarmToolAccess> {
     let store = Store::open()?;
@@ -2163,8 +2162,7 @@ impl Activity {
         Ok(Self {
             busy: state.chat.turns.busy().await.into_iter().collect(),
             background: state.chat.waiting_on().await?.into_keys().collect(),
-            runs: RunsDb(&Store::open()?)
-                .chat_active_runs()?
+            runs: runs::Runs::chat_active_runs(&Store::open()?)?
                 .into_iter()
                 .map(|(chat, _)| chat)
                 .collect(),

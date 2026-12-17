@@ -1,7 +1,7 @@
 use super::ChatsDb;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
-use runs::db::ORPHAN_PASS_BUDGET;
+use runs::ORPHAN_PASS_BUDGET;
 use std::time::Duration;
 use store::rows::{Exists, IdRow};
 use store::ChatProjectMove;
@@ -663,6 +663,55 @@ impl ChatsDb<'_> {
         )?;
         tx.commit()?;
         Ok(Some(taken))
+    }
+
+    pub fn set_chat_project_move(
+        self,
+        session_id: &str,
+        name: &str,
+        path: &str,
+        proposal: Option<&str>,
+        scratch: Option<bool>,
+    ) -> Result<i64> {
+        use std::sync::atomic::{AtomicI64, Ordering};
+        static LAST: AtomicI64 = AtomicI64::new(0);
+        let requested_at = loop {
+            let last = LAST.load(Ordering::SeqCst);
+            let next = now_ms().max(last + 1);
+            if LAST
+                .compare_exchange(last, next, Ordering::SeqCst, Ordering::SeqCst)
+                .is_ok()
+            {
+                break next;
+            }
+        };
+        self.update_chat_session(
+            session_id,
+            schema::chat_sessions::project_move.eq(serde_json::to_value(ChatProjectMove {
+                name: name.to_string(),
+                path: path.to_string(),
+                proposal: proposal.map(str::to_string),
+                requested_at,
+                scratch,
+            })?),
+        )?;
+        Ok(requested_at)
+    }
+
+    pub fn move_chats_to_project(self, session_ids: &[String], project_id: &str) -> Result<()> {
+        use schema::chat_sessions;
+        diesel::update(chat_sessions::table.filter(chat_sessions::id.eq_any(session_ids)))
+            .set(chat_sessions::project_id.eq(project_id))
+            .execute(&mut *self.conn())?;
+        Ok(())
+    }
+
+    pub fn set_chat_watch_route(self, chat: &str, route: Option<&str>) -> Result<()> {
+        use schema::chat_sessions;
+        diesel::update(chat_sessions::table.find(chat))
+            .set(chat_sessions::watch_model.eq(serde_json::json!({ "route": route })))
+            .execute(&mut *self.conn())?;
+        Ok(())
     }
 
     pub fn record_chat_delegate(self, child: &str, parent: &str, may_delegate: bool) -> Result<()> {
