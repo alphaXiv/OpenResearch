@@ -10,8 +10,8 @@ use crate::steer::SteerReceiver;
 use crate::{stored_to_wire, Turns};
 use agents::contract::{
     Commit, CompactInput, Driver, NativeUsage, OrxMcp, OrxTools, PendingSteer, PromptAnswers,
-    PromptQuery, Reconcile, Record, Report, SessionRef, SteerFate, SteerSource, Steering,
-    TokenCounts, TurnHost, TurnInput, TurnView, UsageEvent, UsageSample, Write,
+    Reconcile, Record, Report, SessionRef, SteerFate, SteerSource, Steering, TokenCounts, TurnHost,
+    TurnInput, TurnView, UsageEvent, UsageSample, Write,
 };
 use agents::transcript::{PromptAnswer, SteerMessage, WireMessage, WirePart, WirePrompt};
 use agents::{Adoption, CompactOutcome, ResumeAction, TurnFailure, TurnResult};
@@ -437,17 +437,14 @@ impl TurnHost for TurnCtx {
                     host.emit(crate::TurnEvent::UsageChanged {})
                 });
             }
-            Report::NativeSession(id) => match id {
-                Some(id) => self.set_native_session_id(id),
-                None => self.native_session_id = None,
-            },
+            Report::NativeSessionSeen(id) => self.set_native_session_id(id),
+            Report::NativeSessionDropped => self.native_session_id = None,
             Report::NativeMessage(id) => {
                 self.native_message_id = Some(id.to_string());
             }
             Report::FinalTextTail => {
                 self.mark_final_text_tail();
             }
-            Report::Delivery(delivery) => TurnCtx::mark_delivery(self, delivery),
             Report::Failed { kind, message } => self.mark_terminal_failure(kind, message),
             Report::SetupFailed { kind, error } => self.mark_setup_failure(kind, error),
             Report::FailureCleared => self.terminal_error = None,
@@ -514,25 +511,36 @@ impl TurnHost for TurnCtx {
         Some(delay)
     }
 
-    fn steer(&mut self, fate: SteerFate<'_>) -> bool {
-        let settle = match fate {
-            SteerFate::Delivered(steer) => {
-                TurnCtx::record_steer(self, steer);
-                return true;
+    fn steer(&mut self, fate: SteerFate<'_>) {
+        match fate {
+            SteerFate::Delivered(steer) => TurnCtx::record_steer(self, steer),
+            SteerFate::DeliveredAt(steer, index) => TurnCtx::record_steer_at(self, steer, index),
+            SteerFate::Released(steer_id) => {
+                self.host
+                    .observer()
+                    .release_steers(&self.session_id, crate::Release::One(steer_id));
             }
-            SteerFate::DeliveredAt(steer, index) => {
-                TurnCtx::record_steer_at(self, steer, index);
-                return true;
-            }
-            SteerFate::Released(steer_id) => crate::Settle::Release(crate::Release::One(steer_id)),
-            SteerFate::ReleasedAll => crate::Settle::Release(crate::Release::All),
+            SteerFate::ReleasedAll => self
+                .host
+                .observer()
+                .release_steers(&self.session_id, crate::Release::All),
             SteerFate::ReleasedExcept(keep) => {
-                crate::Settle::Release(crate::Release::AllExcept(keep))
+                self.host
+                    .observer()
+                    .release_steers(&self.session_id, crate::Release::AllExcept(keep));
             }
-            SteerFate::Forgotten(steer_id) => crate::Settle::Forget(steer_id),
-            SteerFate::Held { steer_id, reason } => crate::Settle::BlockStop { steer_id, reason },
-        };
-        self.host.observer().settle_steer(&self.session_id, settle)
+            SteerFate::Forgotten(steer_id) => {
+                self.host
+                    .observer()
+                    .forget_steer(&self.session_id, steer_id);
+            }
+        }
+    }
+
+    fn block_steer(&mut self, steer_id: &str, reason: &str) -> bool {
+        self.host
+            .observer()
+            .block_steer(&self.session_id, steer_id, reason)
     }
 
     fn pending_steer(&self, which: PendingSteer<'_>) -> Option<SteerMessage> {
@@ -551,12 +559,16 @@ impl TurnHost for TurnCtx {
         self.host.observer().hold_steers(&self.session_id, steers)
     }
 
-    fn prompts(&mut self, query: PromptQuery) -> bool {
-        match query {
-            PromptQuery::PermissionPending => self.host.has_pending_permission(&self.session_id),
-            PromptQuery::Prompted => self.host.bridge_prompted(&self.session_id),
-            PromptQuery::TakePrompted => self.host.take_bridge_prompted(&self.session_id),
-        }
+    fn permission_pending(&self) -> bool {
+        self.host.has_pending_permission(&self.session_id)
+    }
+
+    fn prompted(&self) -> bool {
+        self.host.bridge_prompted(&self.session_id)
+    }
+
+    fn take_prompted(&mut self) -> bool {
+        self.host.take_bridge_prompted(&self.session_id)
     }
 
     fn answers(&self) -> PromptAnswers {

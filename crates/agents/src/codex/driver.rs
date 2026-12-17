@@ -176,7 +176,7 @@ fn collaboration_mask_mode(
 impl Turn<'_> {
     fn forget_native_session(&mut self) {
         self.input.native_session_id = None;
-        self.sink.report(Report::NativeSession(None));
+        self.sink.report(Report::NativeSessionDropped);
     }
 
     fn release_steers(&mut self) {
@@ -381,7 +381,7 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
             let route = client.register_turn(tx);
             let turn_id = state.turn_id.clone().or_else(|| client.active_turn());
             if turn_id.is_none() && !client.awaiting_turn_start() {
-                ctx.sink.report(Report::Delivery(DeliveryState::NotSent));
+                ctx.mark_delivery(DeliveryState::NotSent);
                 return Err(anyhow!(
                     "Codex turn was not sent before the server restarted. Retry the message."
                 ));
@@ -542,9 +542,9 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                 .and_then(Value::as_str)
                 .map(str::to_string);
             if turn_id.is_some() {
-                ctx.sink.report(Report::Delivery(DeliveryState::Accepted));
+                ctx.mark_delivery(DeliveryState::Accepted);
             } else {
-                ctx.sink.report(Report::Delivery(DeliveryState::Unknown));
+                ctx.mark_delivery(DeliveryState::Unknown);
                 return Err(anyhow!("codex turn/start returned no turn id"));
             }
             // Arm the native interrupt now rather than on `turn/started` — an
@@ -676,7 +676,7 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                         .and_then(Value::as_str)
                         .map(str::to_string);
                     state.turn_id = turn_id.clone();
-                    ctx.sink.report(Report::Delivery(DeliveryState::Accepted));
+                    ctx.mark_delivery(DeliveryState::Accepted);
                 }
             }
 
@@ -913,7 +913,7 @@ async fn codex_pre_accept_request(
                 return Ok(value);
             }
             Ok(Err(error)) if error.code == -32001 => {
-                ctx.sink.report(Report::Delivery(DeliveryState::Rejected));
+                ctx.mark_delivery(DeliveryState::Rejected);
                 if !ctx
                     .back_off("Codex app-server is overloaded", retry_after(&error))
                     .await
@@ -926,7 +926,7 @@ async fn codex_pre_accept_request(
                 }
             }
             Ok(Err(error)) => {
-                ctx.sink.report(Report::Delivery(DeliveryState::Rejected));
+                ctx.mark_delivery(DeliveryState::Rejected);
                 ctx.sink.report(Report::Failed {
                     kind: "json_rpc",
                     message: error.to_string(),
@@ -934,11 +934,11 @@ async fn codex_pre_accept_request(
                 return Err(anyhow!("codex {method} failed: {error}"));
             }
             Err(error) => {
-                ctx.sink.report(Report::Delivery(if ambiguous_transport {
+                ctx.mark_delivery(if ambiguous_transport {
                     DeliveryState::Unknown
                 } else {
                     DeliveryState::NotSent
-                }));
+                });
                 return Err(error);
             }
         }
@@ -964,7 +964,7 @@ async fn codex_resume_thread(
                 return Ok((client, Ok(value)));
             }
             Ok(Err(error)) if error.code == -32001 => {
-                ctx.sink.report(Report::Delivery(DeliveryState::Rejected));
+                ctx.mark_delivery(DeliveryState::Rejected);
                 if !ctx
                     .back_off("Codex app-server is overloaded", retry_after(&error))
                     .await
@@ -977,12 +977,12 @@ async fn codex_resume_thread(
                 }
             }
             Ok(Err(error)) => {
-                ctx.sink.report(Report::Delivery(DeliveryState::Rejected));
+                ctx.mark_delivery(DeliveryState::Rejected);
                 return Ok((client, Err(error)));
             }
             Err(error) => {
                 let Some(delay) = ctx.sink.back_off("Reconnecting to Codex", None) else {
-                    ctx.sink.report(Report::Delivery(DeliveryState::NotSent));
+                    ctx.mark_delivery(DeliveryState::NotSent);
                     ctx.sink.report(Report::Failed {
                         kind: "codex_resume",
                         message: error.to_string(),
@@ -1177,7 +1177,7 @@ async fn resume_for_compaction(
 pub(super) async fn run_turn(input: TurnInput, sink: &mut dyn TurnHost) -> TurnResult {
     let mut ctx = Turn::begin(&super::spec::SPEC, input, sink, ());
     if ctx.resume.is_none() && !app_server_supported().await {
-        ctx.sink.report(Report::Delivery(DeliveryState::NotSent));
+        ctx.mark_delivery(DeliveryState::NotSent);
         return ctx.finish(Err(anyhow!(
             "OpenResearch needs Codex 0.144 or newer. Update Codex, then send the message again."
         )));

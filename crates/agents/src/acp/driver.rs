@@ -597,7 +597,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                         return Err(client.connection_error().await);
                     };
                     deadline = tokio::time::Instant::now() + crate::shared::TURN_WATCHDOG;
-                    ctx.sink.report(Report::Delivery(DeliveryState::Accepted));
+                    ctx.mark_delivery(DeliveryState::Accepted);
                     approved_permissions.extend(approve_permissions(ctx, client)?);
                     if matches!(&event, Event::Permission { id, .. } if approved_permissions.remove(id))
                     {
@@ -704,10 +704,7 @@ async fn settle_steers_on_error(
         }
         for (id, reason) in uncertain_or_done {
             if ctx.sink.pending_steer(PendingSteer::Id(&id)).is_some()
-                && !ctx.sink.steer(SteerFate::Held {
-                    steer_id: &id,
-                    reason: &reason,
-                })
+                && !ctx.sink.block_steer(&id, &reason)
             {
                 keep_held.insert(id);
             }

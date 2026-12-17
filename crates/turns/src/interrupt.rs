@@ -256,16 +256,13 @@ impl Turns {
                     true
                 };
                 for steer in &read_steers {
-                    host.observer()
-                        .settle_steer(&session_id, crate::Settle::Forget(&steer.id));
+                    host.observer().forget_steer(&session_id, &steer.id);
                 }
                 if recorded_notices {
                     for steer in retained_steers.iter().chain(&unknown_steers) {
-                        host.observer()
-                            .settle_steer(&session_id, crate::Settle::Forget(&steer.id));
+                        host.observer().forget_steer(&session_id, &steer.id);
                     }
-                    host.observer()
-                        .settle_steer(&session_id, crate::Settle::Release(Release::All));
+                    host.observer().release_steers(&session_id, Release::All);
                 } else {
                     let mut still_held = HashSet::new();
                     for steer in &retained_steers {
@@ -273,13 +270,7 @@ impl Turns {
                             "OpenCode kept this steered message in its inbox after stop; do not resend unless you confirm it did not run: \"{}\"",
                             steer.display
                         );
-                        if !host.observer().settle_steer(
-                            &session_id,
-                            crate::Settle::BlockStop {
-                                steer_id: &steer.id,
-                                reason: &reason,
-                            },
-                        ) {
+                        if !host.observer().block_steer(&session_id, &steer.id, &reason) {
                             still_held.insert(steer.id.clone());
                         }
                     }
@@ -292,40 +283,25 @@ impl Turns {
                             "Could not confirm whether the agent received or cancelled this steered message after stop{detail}: \"{}\"",
                             steer.display
                         );
-                        if !host.observer().settle_steer(
-                            &session_id,
-                            crate::Settle::BlockStop {
-                                steer_id: &steer.id,
-                                reason: &reason,
-                            },
-                        ) {
+                        if !host.observer().block_steer(&session_id, &steer.id, &reason) {
                             still_held.insert(steer.id.clone());
                         }
                     }
-                    host.observer().settle_steer(
-                        &session_id,
-                        crate::Settle::Release(Release::AllExcept(&still_held)),
-                    );
+                    host.observer()
+                        .release_steers(&session_id, Release::AllExcept(&still_held));
                 }
                 let _ = std::fs::remove_file(target_event_path(&session_id, &active.message_id));
                 remove_target_pointer_if_matches(&session_id, &active.message_id);
             } else {
                 for steer in &read_steers {
-                    host.observer()
-                        .settle_steer(&session_id, crate::Settle::Forget(&steer.id));
+                    host.observer().forget_steer(&session_id, &steer.id);
                 }
                 for steer in &retained_steers {
                     let reason = format!(
                         "OpenCode kept this steered message in its inbox after stop; do not resend unless you confirm it did not run: \"{}\"",
                         steer.display
                     );
-                    let _ = host.observer().settle_steer(
-                        &session_id,
-                        crate::Settle::BlockStop {
-                            steer_id: &steer.id,
-                            reason: &reason,
-                        },
-                    );
+                    let _ = host.observer().block_steer(&session_id, &steer.id, &reason);
                 }
                 for steer in &unknown_steers {
                     let detail = unknown_reason
@@ -336,13 +312,7 @@ impl Turns {
                         "Could not confirm whether the agent received or cancelled this steered message after stop{detail}: \"{}\"",
                         steer.display
                     );
-                    let _ = host.observer().settle_steer(
-                        &session_id,
-                        crate::Settle::BlockStop {
-                            steer_id: &steer.id,
-                            reason: &reason,
-                        },
-                    );
+                    let _ = host.observer().block_steer(&session_id, &steer.id, &reason);
                 }
             }
             let _ = host.resolve_stale_prompts(&session_id, true);

@@ -392,10 +392,10 @@ pub enum Report<'a> {
     Context(ContextUsage),
     CompactAt(Option<u64>),
     PlanLimitsChanged,
-    NativeSession(Option<&'a str>),
+    NativeSessionSeen(&'a str),
+    NativeSessionDropped,
     NativeMessage(&'a str),
     FinalTextTail,
-    Delivery(DeliveryState),
     Failed {
         kind: &'a str,
         message: String,
@@ -461,19 +461,11 @@ pub enum SteerFate<'a> {
     ReleasedAll,
     ReleasedExcept(&'a HashSet<String>),
     Forgotten(&'a str),
-    Held { steer_id: &'a str, reason: &'a str },
 }
 
 pub enum PendingSteer<'a> {
     Id(&'a str),
     Unread(&'a dyn Fn(&SteerMessage) -> bool),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PromptQuery {
-    PermissionPending,
-    Prompted,
-    TakePrompted,
 }
 
 pub trait TurnHost: Send {
@@ -486,10 +478,13 @@ pub trait TurnHost: Send {
     fn record(&mut self, record: Record<'_>) -> Result<()>;
     fn replay(&self, agent: &str) -> Result<Option<String>>;
     fn back_off(&mut self, reason: &str, explicit: Option<Duration>) -> Option<Duration>;
-    fn steer(&mut self, fate: SteerFate<'_>) -> bool;
+    fn steer(&mut self, fate: SteerFate<'_>);
+    fn block_steer(&mut self, steer_id: &str, reason: &str) -> bool;
     fn pending_steer(&self, which: PendingSteer<'_>) -> Option<SteerMessage>;
     fn hold_steers(&mut self, steers: Vec<SteerMessage>) -> Result<Vec<SteerMessage>>;
-    fn prompts(&mut self, query: PromptQuery) -> bool;
+    fn permission_pending(&self) -> bool;
+    fn prompted(&self) -> bool;
+    fn take_prompted(&mut self) -> bool;
     fn answers(&self) -> PromptAnswers;
 }
 

@@ -889,11 +889,8 @@ impl TurnCtx {
         self.save(checkpoint)?;
         let host = self.host.clone();
         let session_id = self.session_id.clone();
-        self.read_steers.retain(|id| {
-            !host
-                .observer()
-                .settle_steer(&session_id, crate::Settle::Forget(id))
-        });
+        self.read_steers
+            .retain(|id| !host.observer().forget_steer(&session_id, id));
         Ok(())
     }
 

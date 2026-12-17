@@ -500,10 +500,7 @@ impl Attempt<'_> {
         }
         if let Err(error) = self.commit(ctx) {
             for (id, warning) in retained_to_forget {
-                let _ = ctx.sink.steer(SteerFate::Held {
-                    steer_id: &id,
-                    reason: &warning,
-                });
+                let _ = ctx.sink.block_steer(&id, &warning);
             }
             return Err(error);
         }
