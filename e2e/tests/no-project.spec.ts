@@ -75,8 +75,8 @@ test('naming a new project makes it a project of its own, which outlives its las
   await expect(chat).toContainText('Tokenizer probes')
 
   await chat.click({ button: 'right' })
-  await page.getByRole('menuitem', { name: 'Delete' }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click()
+  await page.getByRole('menuitem', { name: 'Delete Forever', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete Forever', exact: true }).click()
   await expect(chat).toBeHidden()
   expect((await projectsOf(page, orx)).map((candidate) => candidate.name)).toContain('Tokenizer probes')
   await expect(composer(page)).toHaveAccessibleName(/^Describe what to try next/)

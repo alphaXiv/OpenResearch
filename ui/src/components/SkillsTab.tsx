@@ -7,7 +7,8 @@ import { mutDeleteLatexTemplate, mutDeleteUserSkill, mutUpdateUserSkill, mutUplo
 import { fmtBytes, ltr } from "../i18n";
 import { Pencil, RefreshCw, Trash2, Upload, X } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { FileChangedError, fmtNumber, timeAgo, type LatexTemplate, type UserSkill, type SkillDiscovery } from "../api";
+import { FileChangedError, fmtNumber, timeAgo } from "../api";
+import type { LatexTemplate, SkillDiscovery, UserSkillView } from "../api.gen";
 import { Badge, Button, DialogContent, DialogTitle, IconButton, Spinner, Textarea, showAlert } from "./ui";
 import { copyToClipboard } from "../clipboard";
 
@@ -206,7 +207,7 @@ function EditSkillDialog({
 function SkillRow({
   skill,
 }: {
-  skill: UserSkill;
+  skill: UserSkillView;
 }) {
   const workspace = useWorkspace();
   const { showCustomDialog, showConfirmDialog } = workspace.dialogs;

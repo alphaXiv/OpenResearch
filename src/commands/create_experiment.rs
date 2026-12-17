@@ -1,17 +1,7 @@
-use serde_json::json;
-
-use crate::error::Result;
-use crate::local::model::LocalExperiment;
-use crate::plane::local_plane::api;
-
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Created {
-    experiment: LocalExperiment,
-    defaulted_parent: bool,
-    warnings: Vec<String>,
-    repo: String,
-}
+use crate::commands::up::ProjectIdPath;
+use crate::plane::local_plane::invoke;
+use runs::commands::{CreateExperiment, CreateExperimentReq};
+use system::error::Result;
 
 const USAGE: &str = "Usage: orx create-experiment <projectId> --title \"<title>\" [--parent <experimentId>] [--description \"<text>\"] [--run-command \"<cmd>\"]";
 
@@ -28,16 +18,17 @@ pub async fn run(mut args: crate::CreateExperimentArgs) -> Result<()> {
         .project_id
         .as_deref()
         .unwrap_or(crate::local::resolve::CURRENT_PROJECT);
-    let created: Created = api(
-        reqwest::Method::POST,
-        &format!("projects/{}/experiments", urlencoding::encode(project)),
-        Some(&json!({
-            "title": title,
-            "description": args.description,
-            "parent": args.parent,
-            "baseline": args.baseline,
-            "runCommand": args.run_command,
-        })),
+    let created = invoke::<CreateExperiment>(
+        &ProjectIdPath {
+            id: project.to_owned(),
+        },
+        &CreateExperimentReq {
+            title,
+            description: args.description,
+            parent: args.parent,
+            baseline: args.baseline,
+            run_command: args.run_command,
+        },
     )
     .await?;
     let experiment = created.experiment;
@@ -72,7 +63,7 @@ pub async fn run(mut args: crate::CreateExperimentArgs) -> Result<()> {
     } else {
         "project"
     };
-    crate::telemetry::capture_experiment_started("create", true, None);
-    crate::telemetry::capture_first_action(surface, "create_experiment");
+    account::telemetry::capture_experiment_started("create", true, None);
+    account::telemetry::capture_first_action(surface, "create_experiment");
     Ok(())
 }

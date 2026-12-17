@@ -79,8 +79,20 @@ case "$1" in
   *) exit 1 ;;
 esac
 `, { mode: 0o755 })
+      writeFileSync(path.join(root, 'bin', 'kiro-cli.status'), '-32603')
     },
   })
+  const failed = await page.request.get(`${orx.url}/api/harnesses?refresh=1&retry=1`)
+  expect(failed.ok()).toBe(true)
+  expect((await failed.json()).harnesses).toContainEqual(expect.objectContaining({
+    name: 'Kiro CLI', authState: 'unknown', agentReady: false, authCheckFailed: true,
+  }))
+  writeFileSync(path.join(orx.root, 'bin', 'kiro-cli.status'), '-32000')
+  const signedOut = await page.request.get(`${orx.url}/api/harnesses?refresh=1&retry=1`)
+  expect(signedOut.ok()).toBe(true)
+  expect((await signedOut.json()).harnesses).toContainEqual(expect.objectContaining({
+    name: 'Kiro CLI', authState: 'needsLogin', agentReady: false,
+  }))
   await page.goto(orx.url)
   await page.getByRole('button', { name: 'Continue' }).click()
   await page.getByRole('button', { name: /^Other providers/ }).click()
@@ -91,11 +103,9 @@ esac
   const terminal = dialog.getByRole('group', { name: 'kiro-cli login' })
   await expect(terminal).toContainText('Press Enter to sign in')
   await terminal.getByRole('textbox').press('Enter')
-  await expect(page.getByRole('dialog', { name: 'Models from Kiro CLI' })).toBeVisible()
-  writeFileSync(path.join(orx.root, 'bin', 'kiro-cli.status'), '-32603')
-  const response = await page.request.get(`${orx.url}/api/harnesses?refresh=1&retry=1`)
-  expect(response.ok()).toBe(true)
-  expect((await response.json()).harnesses).toContainEqual(expect.objectContaining({
-    name: 'Kiro CLI', authState: 'unknown', agentReady: false, authCheckFailed: true,
-  }))
+  const models = page.getByRole('dialog', { name: 'Models from Kiro CLI' })
+  const signedIn = dialog.getByRole('status').filter({ hasText: 'Signed in' })
+  await expect(models.or(signedIn)).toBeVisible()
+  if (await signedIn.isVisible()) await dialog.getByRole('button', { name: 'Continue' }).click()
+  await expect(models).toBeVisible()
 })

@@ -1,10 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
+import { Bot, Download, FolderInput, KeyRound, Server, Share2, SquareTerminal, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
-import type { AfterQuit, PendingAgent, PendingRun, PendingWork } from "./api";
+import type { AfterQuit, PendingAgent, PendingRun, PendingSession, PendingWork } from "./api";
+import type { SessionKind } from "./api.gen";
 import { BackendLogo } from "./components/BackendLogos";
 import { HarnessLogo } from "./components/HarnessLogo";
 import { Button, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, MenuItem } from "./components/ui";
 import type { createDialogs, DialogContentProps } from "./dialog";
+import { harnessDisplayName } from "./modelSelection";
 import { m } from "./paraglide/messages.js";
 import type { Workspace } from "./workspace";
 import { taskLocation } from "./workspaceState";
@@ -29,18 +32,27 @@ function PendingRow({ icon, name, project, detail, disabled, onOpen }: {
   project: string | null;
   detail?: string;
   disabled: boolean;
-  onOpen: () => void;
+  onOpen?: () => void;
 }) {
+  const content = (
+    <>
+      <span className="flex h-5 shrink-0 items-center">{icon}</span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span dir="auto" className="wrap-anywhere">{name}</span>
+        {detail && <span className="text-xs text-muted">{detail}</span>}
+      </span>
+      {project && <span dir="auto" className="max-w-40 shrink-0 text-muted wrap-anywhere">{project}</span>}
+    </>
+  );
   return (
     <li>
-      <MenuItem className="items-start gap-2.5 text-text" disabled={disabled} onClick={onOpen}>
-        <span className="flex h-5 shrink-0 items-center">{icon}</span>
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span dir="auto" className="wrap-anywhere">{name}</span>
-          {detail && <span className="text-xs text-muted">{detail}</span>}
-        </span>
-        {project && <span dir="auto" className="max-w-40 shrink-0 text-muted wrap-anywhere">{project}</span>}
-      </MenuItem>
+      {onOpen ? (
+        <MenuItem className="items-start gap-2.5 text-text" disabled={disabled} onClick={onOpen}>
+          {content}
+        </MenuItem>
+      ) : (
+        <div className="flex min-h-8 items-start gap-2.5 px-2 py-1.5 text-sm text-text">{content}</div>
+      )}
     </li>
   );
 }
@@ -56,13 +68,59 @@ function agentRows(agents: PendingAgent[], disabled: boolean, go: (href: string)
         key={agent.sessionId}
         icon={<HarnessLogo harness={agent.harness} />}
         name={agent.title ?? untitled}
-        project={agent.project}
+        project={agent.project ?? null}
         disabled={disabled}
         onOpen={() => go(href)}
       />
     );
   });
 }
+
+const sessionIcons: Record<SessionKind, LucideIcon> = {
+  terminal: SquareTerminal,
+  agentSetup: Bot,
+  command: SquareTerminal,
+  signIn: KeyRound,
+  ssh: Server,
+  share: Share2,
+  import: Download,
+  dataDirectoryMove: FolderInput,
+};
+
+function sessionName({ kind, detail }: PendingSession, agent: string): string {
+  const named = detail ?? "";
+  switch (kind) {
+    case "terminal": return m.pending_session_terminal();
+    case "command": return m.pending_session_command({ command: named });
+    case "signIn": return m.pending_session_sign_in({ service: named });
+    case "agentSetup": return m.pending_session_agent_setup({ agent });
+    case "ssh": return m.pending_session_ssh({ host: named });
+    case "share": return m.pending_session_share();
+    case "import": return m.pending_session_import();
+    case "dataDirectoryMove": return m.pending_session_data_move();
+  }
+}
+
+function sessionRows(sessions: PendingSession[], machine: Workspace, disabled: boolean, go: (href: string) => void) {
+  const harnesses = machine.queryClient.getQueryData(machine.queries.getHarnessesQuery().queryKey);
+  return sessions.map((session, index) => {
+    const { kind, detail, projectId } = session;
+    const harness = kind === "agentSetup" ? harnesses?.find((entry) => entry.id === detail && !entry.profile) : undefined;
+    const Icon = sessionIcons[kind];
+    return (
+      <PendingRow
+        key={`${kind}-${index}`}
+        icon={harness ? <HarnessLogo harness={harness.id} /> : <Icon size={16} className="block shrink-0 text-subtext" aria-hidden="true" />}
+        name={sessionName(session, harness ? harnessDisplayName(harness) : detail ?? "")}
+        project={session.project ?? null}
+        disabled={disabled}
+        onOpen={projectId ? () => go(taskLocation(projectId, null)) : undefined}
+      />
+    );
+  });
+}
+
+const movingData = (work: PendingWork | undefined) => work?.sessions?.some((session) => session.kind === "dataDirectoryMove") ?? false;
 
 interface Machine {
   machine: Workspace;
@@ -81,8 +139,9 @@ function CloseDialogContent({ minimizes, machine, open, confirm, cancel, isDisab
   }, []);
 
   const runs = (fate: AfterQuit) => work?.runs.filter((run) => run.afterQuit === fate) ?? [];
-  const blocked = runs("needsApp").length > 0;
-  const finished = work !== undefined && work.agents.length === 0 && work.runs.length === 0;
+  const sessions = work?.sessions ?? [];
+  const blocked = runs("needsApp").length > 0 || movingData(work);
+  const finished = work !== undefined && work.agents.length === 0 && work.runs.length === 0 && sessions.length === 0;
   useEffect(() => {
     if (finished) cancel();
   }, [finished, cancel]);
@@ -99,10 +158,10 @@ function CloseDialogContent({ minimizes, machine, open, confirm, cancel, isDisab
         key={run.runId}
         icon={<BackendLogo kind={run.backend ?? ""} />}
         name={run.name}
-        project={run.project}
+        project={run.project ?? null}
         detail={reason}
         disabled={isDisabled}
-        onOpen={() => go(taskLocation(run.projectId, run.sessionId, pane))}
+        onOpen={() => go(taskLocation(run.projectId, run.sessionId ?? null, pane))}
       />
     );
   };
@@ -110,14 +169,14 @@ function CloseDialogContent({ minimizes, machine, open, confirm, cancel, isDisab
     { heading: m.close_pending_agents(), rows: agentRows(work?.agents ?? [], isDisabled, go) },
     { heading: m.close_pending_needs_open(), rows: runs("needsApp").map(runRow) },
     { heading: m.close_pending_continues(), rows: runs("continues").map(runRow) },
-    { heading: m.close_pending_unsent(), rows: runs("reports").map(runRow) },
+    { heading: m.close_pending_sessions(), rows: sessionRows(sessions, machine, isDisabled, go) },
   ].filter((group) => group.rows.length > 0);
 
   return (
     <DialogContent initialFocus={blocked ? backgroundRef : quitRef} className="flex max-h-[calc(100vh-2.5rem)] flex-col">
       <DialogHeader>
         <DialogTitle>{m.close_pending_title()}</DialogTitle>
-        {blocked && <DialogDescription>{m.close_pending_blocked()}</DialogDescription>}
+        {blocked && <DialogDescription>{movingData(work) ? m.close_pending_blocked_move() : m.close_pending_blocked()}</DialogDescription>}
       </DialogHeader>
       {groups.length > 0 && (
         <div className="-mx-3 mt-4 flex min-h-0 flex-col gap-4 overflow-y-auto px-1 pb-1">
@@ -163,14 +222,25 @@ export function askBeforeClosing({ showCustomDialog }: ReturnType<typeof createD
   });
 }
 
-export const stoppedByRestart = (agents: PendingAgent[]) => agents.filter((agent) => !agent.resumesAfterRestart);
+export interface RestartStops {
+  agents: PendingAgent[];
+  sessions: PendingSession[];
+}
 
-function RestartDialogContent({ agents: found, machine, open, confirm, cancel, isDisabled }: DialogContentProps<void> & { agents: PendingAgent[] } & Machine) {
+export const stoppedByRestart = (work: PendingWork): RestartStops => ({
+  agents: work.agents.filter((agent) => !agent.resumesAfterRestart),
+  sessions: (work.sessions ?? []).filter((session) => session.kind !== "terminal" && session.kind !== "dataDirectoryMove"),
+});
+
+const stopsNothing = ({ agents, sessions }: RestartStops) => agents.length === 0 && sessions.length === 0;
+
+function RestartDialogContent({ stops: found, machine, open, confirm, cancel, isDisabled }: DialogContentProps<RestartStops> & { stops: RestartStops } & Machine) {
   const live = useQuery({ ...machine.queries.getPendingWorkQuery(), gcTime: 0 }, machine.queryClient);
-  const agents = live.data ? stoppedByRestart(live.data.agents) : found;
+  const stops = live.data ? stoppedByRestart(live.data) : found;
+  const idle = stopsNothing(stops);
   useEffect(() => {
-    if (agents.length === 0) cancel();
-  }, [agents.length, cancel]);
+    if (idle) cancel();
+  }, [idle, cancel]);
   const go = (href: string) => {
     cancel();
     open(href);
@@ -179,17 +249,18 @@ function RestartDialogContent({ agents: found, machine, open, confirm, cancel, i
   return (
     <DialogContent className="flex max-h-[calc(100vh-2.5rem)] flex-col">
       <DialogHeader>
-        <DialogTitle>{m.restart_pending_title()}</DialogTitle>
-        <DialogDescription>{m.restart_pending_description()}</DialogDescription>
+        <DialogTitle>{stops.agents.length > 0 ? m.restart_pending_title() : m.close_pending_title()}</DialogTitle>
+        <DialogDescription>{stops.agents.length > 0 ? m.restart_pending_description() : m.restart_pending_tasks_description()}</DialogDescription>
       </DialogHeader>
       <ul className="-mx-3 mt-4 flex min-h-0 list-none flex-col overflow-y-auto p-0 px-1 pb-1">
-        {agentRows(agents, isDisabled, go)}
+        {agentRows(stops.agents, isDisabled, go)}
+        {sessionRows(stops.sessions, machine, isDisabled, go)}
       </ul>
       <DialogFooter>
         <Button onClick={cancel} disabled={isDisabled}>
           {m.common_cancel()}
         </Button>
-        <Button variant="primary" disabled={isDisabled} onClick={() => confirm()}>
+        <Button variant="primary" disabled={isDisabled} onClick={() => confirm(stops)}>
           {m.update_banner_restart()}
         </Button>
       </DialogFooter>
@@ -197,13 +268,14 @@ function RestartDialogContent({ agents: found, machine, open, confirm, cancel, i
   );
 }
 
-export function askBeforeRestarting({ showCustomDialog }: ReturnType<typeof createDialogs>, agents: PendingAgent[], { machine, open }: Machine) {
-  return new Promise<boolean>((resolve) => {
+export function askBeforeRestarting({ showCustomDialog }: ReturnType<typeof createDialogs>, stops: RestartStops, { machine, open }: Machine) {
+  if (stopsNothing(stops)) return Promise.resolve(stops);
+  return new Promise<RestartStops | null>((resolve) => {
     showCustomDialog({
       component: RestartDialogContent,
-      props: { agents, machine, open },
-      onConfirm: () => resolve(true),
-      onCancel: () => resolve(false),
+      props: { stops, machine, open },
+      onConfirm: resolve,
+      onCancel: () => resolve(null),
     });
   });
 }

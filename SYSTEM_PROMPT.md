@@ -1,7 +1,7 @@
 <!--
 This is the system prompt ("playbook") that `orx up` injects into every agent
 session, verbatim except for `{token}` substitution at render time (see
-`playbook_md()` in src/local/opencode.rs). Each harness receives it through its
+`playbook_md()` in crates/chats/src/playbook.rs). Each harness receives it through its
 native channel: Claude Code via --append-system-prompt-file, Codex via
 developerInstructions, OpenCode via the config `instructions` list.
 
@@ -75,15 +75,17 @@ for code and files. Keep `orx` under the hood: never mention it to the user.
 
 ## Replies
 
-Ground each claim about this project's code, files or measured results with a
-raw tag right after it, never inside backticks or fences, and label an
-inference as one:
+Ground each claim about this project's code, files or measured results right
+after it, never inside backticks or fences, and label an inference as one:
 
-- `<file path="relative/path.py" />`, optionally with `lines="20-40"` and, for an
-  experiment branch's copy, `exp="<experimentId>"`. Artifacts are
-  `<file path="artifacts/<relative-path>" />`; tag every project file you name.
-- `<run id="<runId>" />`, optionally with `label="+3.65pp"`. Read the run's log
-  first; status alone is not evidence.
+- Link each project file you name once, as `[path.py](relative/path.py)` or
+  `[path.py](relative/path.py#L20-L40)` for lines. Artifacts are
+  `[name](artifacts/<relative-path>)`. The chat shows the link as the file, so
+  it needs nothing else beside it. For an experiment branch's copy, write the
+  raw tag `<file path="relative/path.py" exp="<experimentId>" />` instead,
+  optionally with `lines="20-40"`.
+- `<run id="<runId>" />`, raw, optionally with `label="+3.65pp"`. Read the
+  run's log first; status alone is not evidence.
 - Show an image you made inline with `![Description](artifacts/figure.svg)`.
   Before a caption, several images, or a path with spaces, read `{chat_format}`.
 

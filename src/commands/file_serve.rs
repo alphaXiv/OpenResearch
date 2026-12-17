@@ -5,8 +5,21 @@ use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use tokio_util::io::ReaderStream;
 
-use crate::error::{anyhow, Result};
-use crate::local::files::{self, FilePresentation};
+use projects::files;
+use system::error::{anyhow, Result};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Serve {
+    Raw,
+    Frame,
+}
+
+const FRAME_SCRIPT: &str = concat!("<script>", include_str!("html_frame.js"), "</script>");
+const HTML: &str = "text/html; charset=utf-8";
+
+fn framed(type_path: &str, serve: Serve) -> bool {
+    serve == Serve::Frame && files::content_type_for_path(type_path) == HTML
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ByteRange {
@@ -80,32 +93,44 @@ fn range_not_satisfiable(size: u64) -> Result<Response> {
 
 fn response(
     type_path: &str,
-    presentation: FilePresentation,
+    framed: bool,
     size: u64,
     range: Option<ByteRange>,
     cache_control: &'static str,
     body: Body,
 ) -> Result<Response> {
+    let content_type = files::content_type_for_path(type_path);
     let selected_length = range.map_or(size, |range| range.length);
+    let length = if framed {
+        selected_length + FRAME_SCRIPT.len() as u64
+    } else {
+        selected_length
+    };
     let mut response = Response::builder()
         .status(if range.is_some() {
             StatusCode::PARTIAL_CONTENT
         } else {
             StatusCode::OK
         })
-        .header(
-            header::CONTENT_TYPE,
-            files::content_type_for_path(type_path),
-        )
+        .header(header::CONTENT_TYPE, content_type)
         .header(
             header::CONTENT_DISPOSITION,
-            files::content_disposition_for_path(type_path),
+            if framed {
+                "inline"
+            } else {
+                files::content_disposition_for_path(type_path)
+            },
         )
         .header(header::CACHE_CONTROL, cache_control)
-        .header(header::ACCEPT_RANGES, "bytes")
-        .header(header::CONTENT_LENGTH, selected_length.to_string())
+        .header(header::CONTENT_LENGTH, length.to_string())
         .header("x-content-type-options", "nosniff")
-        .header("x-openresearch-presentation", presentation.as_str());
+        .header(
+            "x-openresearch-presentation",
+            files::presentation_for_path(type_path).as_str(),
+        );
+    if !framed {
+        response = response.header(header::ACCEPT_RANGES, "bytes");
+    }
     if let Some(range) = range {
         response = response.header(
             header::CONTENT_RANGE,
@@ -117,13 +142,15 @@ fn response(
             ),
         );
     }
-    if matches!(
-        files::content_type_for_path(type_path),
-        "image/svg+xml" | "text/html; charset=utf-8" | "application/xml"
-    ) {
+    if framed {
         response = response.header(
             "content-security-policy",
-            "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'",
+            "sandbox allow-scripts allow-popups allow-downloads; frame-ancestors 'self'",
+        );
+    } else if matches!(content_type, "image/svg+xml" | HTML | "application/xml") {
+        response = response.header(
+            "content-security-policy",
+            "sandbox; default-src 'none'; img-src data:; style-src 'unsafe-inline'; frame-ancestors 'none'",
         );
     }
     response
@@ -135,40 +162,47 @@ fn range_for(
     method: &Method,
     headers: &HeaderMap,
     size: u64,
+    framed: bool,
 ) -> std::result::Result<Option<ByteRange>, ()> {
-    if method != Method::GET {
+    if method != Method::GET || framed {
         return Ok(None);
     }
     requested_byte_range(headers, size)
 }
 
+fn stream<R>(reader: R, framed: bool) -> Body
+where
+    R: tokio::io::AsyncRead + Send + 'static,
+{
+    use tokio::io::AsyncReadExt as _;
+    if framed {
+        Body::from_stream(ReaderStream::new(reader.chain(FRAME_SCRIPT.as_bytes())))
+    } else {
+        Body::from_stream(ReaderStream::new(reader))
+    }
+}
+
 pub async fn disk_response(
     type_path: &str,
     file: std::fs::File,
-    presentation: FilePresentation,
+    serve: Serve,
     method: &Method,
     headers: &HeaderMap,
     cache_control: &'static str,
 ) -> Result<Response> {
+    let framed = framed(type_path, serve);
     let mut file = tokio::fs::File::from_std(file);
     let metadata = file
         .metadata()
         .await
         .map_err(|error| anyhow!("stat failed: {error}"))?;
     let size = metadata.len();
-    let range = match range_for(method, headers, size) {
+    let range = match range_for(method, headers, size, framed) {
         Ok(range) => range,
         Err(()) => return range_not_satisfiable(size),
     };
-    if method == Method::HEAD || size == 0 {
-        let mut result = response(
-            type_path,
-            presentation,
-            size,
-            range,
-            cache_control,
-            Body::empty(),
-        )?;
+    if method == Method::HEAD || (size == 0 && !framed) {
+        let mut result = response(type_path, framed, size, range, cache_control, Body::empty())?;
         if let Ok(modified) = metadata.modified() {
             let version = files::artifact_version(size, modified.max(std::time::UNIX_EPOCH));
             result
@@ -189,11 +223,11 @@ pub async fn disk_response(
     }
     response(
         type_path,
-        presentation,
+        framed,
         size,
         range,
         cache_control,
-        Body::from_stream(ReaderStream::new(file.take(selection.length))),
+        stream(file.take(selection.length), framed),
     )
 }
 
@@ -202,28 +236,22 @@ pub async fn git_response(
     repo: PathBuf,
     spec: String,
     size: u64,
-    presentation: FilePresentation,
+    serve: Serve,
     method: &Method,
     headers: &HeaderMap,
 ) -> Result<Response> {
-    let range = match range_for(method, headers, size) {
+    let framed = framed(type_path, serve);
+    let range = match range_for(method, headers, size, framed) {
         Ok(range) => range,
         Err(()) => return range_not_satisfiable(size),
     };
-    if method == Method::HEAD || size == 0 {
-        return response(
-            type_path,
-            presentation,
-            size,
-            range,
-            "no-cache",
-            Body::empty(),
-        );
+    if method == Method::HEAD || (size == 0 && !framed) {
+        return response(type_path, framed, size, range, "no-cache", Body::empty());
     }
 
     use std::process::Stdio;
     use tokio::io::AsyncReadExt as _;
-    let mut child = tokio::process::Command::from(crate::local::git::git_command())
+    let mut child = tokio::process::Command::from(projects::git::git_command())
         .current_dir(repo)
         .env("GIT_TERMINAL_PROMPT", "0")
         .args(["cat-file", "blob", &spec])
@@ -257,10 +285,10 @@ pub async fn git_response(
     });
     response(
         type_path,
-        presentation,
+        framed,
         size,
         range,
         "no-cache",
-        Body::from_stream(ReaderStream::new(reader)),
+        stream(reader, framed),
     )
 }

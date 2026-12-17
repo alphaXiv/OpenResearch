@@ -26,7 +26,7 @@ function maxBodyHeight(dom?: HTMLElement | null): number {
   const pane = dom?.closest<HTMLElement>(".chat-pane");
   const composer = dom?.closest<HTMLElement>(".composer");
   const chrome = composer && dom ? Math.max(0, composer.offsetHeight - dom.offsetHeight) : 0;
-  return Math.max(MIN_HEIGHT, Math.floor(((pane?.clientHeight || window.innerHeight) - chrome) * 0.8));
+  return Math.max(MIN_HEIGHT, Math.round(((pane?.clientHeight || window.innerHeight) - chrome) * 0.8));
 }
 
 function ModelOffer({ sessionId, needs, onChoose, onOpenSettings }: {
@@ -94,7 +94,7 @@ export function StatusReport({ sessionId, onOpenFile, onOpenRunPage, onOpenSetti
   const { getChatReportQuery, getUiStateQuery } = workspace.queries;
   const query = useQuery(getChatReportQuery(sessionId));
   const forNewChats = useQuery(getUiStateQuery()).data?.statusForNewChats;
-  const openKey = `status-open:${workspace.url("/api/")}:${sessionId}`;
+  const openKey = `status-open:${workspace.storageScope}:${sessionId}`;
   const [open, setOpen] = useState(() => {
     try {
       return sessionStorage.getItem(openKey) === "1";

@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { ChartSpline, ChevronRight, FlaskConical, NotebookText } from "lucide-react";
-import { useContext, useId, useState } from "react";
-import { fmtDuration, fmtNumber, type TrackioMetric } from "../api";
+import { useContext, useId, useLayoutEffect, useState } from "react";
+import { fmtDuration, fmtNumber } from "../api";
+import type { MetricSummary, RunStatus } from "../api.gen";
 import { autoDir, ltr } from "../i18n";
 import { m } from "../paraglide/messages.js";
 import { getLocale } from "../paraglide/runtime.js";
@@ -84,7 +85,7 @@ export function PaperShelf({ papers, discovered }: { papers: ShelfPaper[]; disco
   );
 }
 
-function Sparkline({ metric }: { metric: TrackioMetric }) {
+function Sparkline({ metric }: { metric: MetricSummary }) {
   const width = 120;
   const height = 24;
   const steps = metric.series.map((point) => point.step);
@@ -125,12 +126,17 @@ export function SourceStrip({ papers, discovered }: { papers: CitedPaper[]; disc
   );
 }
 
-export function RunCard({ runId, label, pending, partIds, onOpenRun }: {
+function findRun<T extends { id: string }>(runs: T[], runId: string): T | undefined {
+  return runs.find((candidate) => candidate.id === runId || candidate.id.startsWith(runId));
+}
+
+export function RunCard({ runId, label, pending, partIds, onOpenRun, nested = false }: {
   runId: string;
   label: string;
   pending: boolean;
   partIds: string[];
   onOpenRun?: (runId: string, intent: TabOpenIntent) => void;
+  nested?: boolean;
 }) {
   const scope = useContext(FileScopeContext);
   const projectId = scope?.projectId ?? "";
@@ -138,7 +144,7 @@ export function RunCard({ runId, label, pending, partIds, onOpenRun }: {
   const { data: run } = useQuery({
     ...listRunsQuery(projectId),
     enabled: Boolean(projectId),
-    select: (runs) => runs.find((candidate) => candidate.id === runId || candidate.id.startsWith(runId)),
+    select: (runs) => findRun(runs, runId),
   });
   const live = run ? runActive(run.status) : false;
   const trackio = useTrackioRuns(projectId, live).data;
@@ -152,7 +158,7 @@ export function RunCard({ runId, label, pending, partIds, onOpenRun }: {
   const value = (number: number) => new Intl.NumberFormat(getLocale(), { maximumSignificantDigits: 4 }).format(number);
 
   return (
-    <div className="run-card relative my-2 rounded-lg border border-border-variant bg-surface py-2 ps-2 pe-3">
+    <div className={`run-card relative py-2 ps-2 pe-3 ${nested ? "border-t border-border-variant" : "my-2 rounded-lg border border-border-variant bg-surface"}`}>
       <PartAnchors ids={partIds} />
       <div className="flex items-start gap-2 leading-6">
         <FlaskConical size={16} strokeWidth={1.75} aria-hidden="true" className={`mt-1 shrink-0 ${run?.status === "failed" ? "text-accent-red" : "text-accent-green"}`} />
@@ -193,6 +199,91 @@ export function RunCard({ runId, label, pending, partIds, onOpenRun }: {
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+interface StackedRun {
+  runId: string;
+  label: string;
+  partIds: string[];
+}
+
+export function RunCardStack({ runs, label, pending, expansionState, expansionKey, revealNonce, revealPartId, onOpenRun }: {
+  runs: StackedRun[];
+  label: string;
+  pending: boolean;
+  expansionState?: Map<string, boolean>;
+  expansionKey: string;
+  revealNonce?: number;
+  revealPartId?: string;
+  onOpenRun?: (runId: string, intent: TabOpenIntent) => void;
+}) {
+  const scope = useContext(FileScopeContext);
+  const projectId = scope?.projectId ?? "";
+  const { listRunsQuery } = useWorkspace().queries;
+  const { data: statuses } = useQuery({
+    ...listRunsQuery(projectId),
+    enabled: Boolean(projectId),
+    select: (all) => runs.flatMap(({ runId }) => findRun(all, runId)?.status ?? []),
+  });
+  const [open, setOpen] = useState(() => expansionState?.get(expansionKey) ?? false);
+  const regionId = useId();
+  const partIds = [...new Set(runs.flatMap((run) => run.partIds))];
+  const holdsRevealedPart = revealPartId !== undefined && partIds.includes(revealPartId);
+  useLayoutEffect(() => {
+    if (revealNonce === undefined || !holdsRevealedPart) return;
+    expansionState?.set(expansionKey, true);
+    setOpen(true);
+  }, [revealNonce, holdsRevealedPart, expansionState, expansionKey]);
+  const toggle = () => {
+    expansionState?.set(expansionKey, !open);
+    setOpen(!open);
+  };
+
+  const count = (match: (status: RunStatus) => boolean) => statuses?.filter(match).length ?? 0;
+  const tally = [
+    [count(runActive), m.run_summary_running],
+    [count((status) => status === "done"), m.run_summary_done],
+    [count((status) => status === "failed" || status === "lost"), m.run_summary_failed],
+    [count((status) => status === "cancelled"), m.run_summary_stopped],
+  ] as const;
+  const tallyText = tally.flatMap(([total, words]) => total > 0 ? [words({ count: fmtNumber(total) })] : []).join(" · ");
+  const failed = tally[2][0] > 0;
+
+  return (
+    <div className="run-card-stack relative my-2 rounded-lg border border-border-variant bg-surface">
+      <PartAnchors ids={open ? [] : partIds} />
+      <div className="flex items-start gap-2 py-2 ps-2 pe-3 leading-6">
+        <FlaskConical size={16} strokeWidth={1.75} aria-hidden="true" className={`mt-1 shrink-0 ${failed ? "text-accent-red" : "text-accent-green"}`} />
+        <button
+          type="button"
+          className={`min-w-0 flex-[1_0_50%] cursor-pointer text-start text-base text-subtext hover:text-text ${pending ? "tool-running-shimmer" : ""}`}
+          aria-expanded={open}
+          aria-controls={regionId}
+          onClick={toggle}
+        >
+          {label}
+        </button>
+        {tallyText && <span className="h-6 min-w-0 truncate text-sm leading-6 text-subtext" title={tallyText}>{tallyText}</span>}
+        <button
+          type="button"
+          className="flex h-6 shrink-0 cursor-pointer items-center text-muted hover:text-text"
+          aria-expanded={open}
+          aria-controls={regionId}
+          aria-label={open ? m.chat_collapse_tool_activity() : m.chat_expand_tool_activity()}
+          onClick={toggle}
+        >
+          <ChevronRight size={16} aria-hidden="true" className={`transition-transform duration-120 ease-standard motion-reduce:transition-none ${open ? "rotate-90" : ""}`} />
+        </button>
+      </div>
+      <div id={regionId} className={`tool-group-disclosure ${open ? "open" : ""}`} aria-hidden={!open} inert={!open}>
+        <div className="tool-group-disclosure-inner">
+          {open && runs.map((run) => (
+            <RunCard key={run.runId} runId={run.runId} label={run.label} pending={false} partIds={run.partIds} onOpenRun={onOpenRun} nested />
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

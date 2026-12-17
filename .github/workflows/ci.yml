@@ -26,97 +26,165 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  STICKYDISK_COMMIT: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'on-change' || 'false' }}
 
 jobs:
   changes:
     name: Select checks
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     outputs:
       frontend: ${{ steps.changes.outputs.frontend }}
       rust: ${{ steps.changes.outputs.rust }}
       windows: ${{ steps.changes.outputs.windows }}
       linux: ${{ steps.changes.outputs.linux }}
-      macos: ${{ steps.changes.outputs.macos }}
+      harness: ${{ steps.changes.outputs.harness }}
+      e2e: ${{ steps.changes.outputs.e2e }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &ci-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ inputs.source-sha || github.sha }}
           fetch-depth: 2
       - name: Select checks for changed files
         id: changes
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-          HEAD_SHA: ${{ inputs.source-sha || github.sha }}
           FORCE_ALL: ${{ github.event_name == 'workflow_dispatch' || inputs.plan != '' }}
         run: node scripts/ci-changes.mjs
 
   workflow-lint:
     name: Workflow lint
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &source-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ inputs.source-sha || github.sha }}
+      - name: Mount lint tools cache
+        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
+        with:
+          key: ${{ github.repository }}-lint-tools-v1-${{ runner.os }}-${{ runner.arch }}
+          path: /mnt/orx-lint-tools
+          commit: ${{ env.STICKYDISK_COMMIT }}
       - name: Workflow lint
+        env:
+          TOOLS_DIR: /mnt/orx-lint-tools
+          ACTIONLINT_VERSION: '1.7.12'
+          ACTIONLINT_SHA256: '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8'
+          ZIZMOR_VERSION: '1.31.1'
+          ZIZMOR_SHA256: 'd185f726bdaf92df78273217dfdd24ebcd6b0ef48cf3ce776ff5762b6e138c99'
         run: |
-          docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
-          pipx run zizmor==1.31.1 --offline --format github .github
+          set -euo pipefail
+
+          if [ ! -w "$TOOLS_DIR" ]; then
+            sudo chown -R "$USER" "$TOOLS_DIR"
+          fi
+
+          actionlint_bin="$TOOLS_DIR/actionlint-$ACTIONLINT_VERSION/actionlint"
+          if [ ! -x "$actionlint_bin" ]; then
+            tmp_dir="$(mktemp -d)"
+            archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+            curl --fail --silent --show-error --location --retry 5 --retry-all-errors --tlsv1.2 --proto '=https' \
+              --output "$tmp_dir/$archive" \
+              "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${archive}"
+            echo "${ACTIONLINT_SHA256}  $tmp_dir/$archive" | sha256sum -c -
+            mkdir -p "$(dirname "$actionlint_bin")"
+            tar -xzf "$tmp_dir/$archive" -C "$(dirname "$actionlint_bin")" actionlint
+            chmod +x "$actionlint_bin"
+            rm -rf "$tmp_dir"
+          fi
+
+          zizmor_bin="$TOOLS_DIR/zizmor-$ZIZMOR_VERSION/zizmor"
+          if [ ! -x "$zizmor_bin" ]; then
+            tmp_dir="$(mktemp -d)"
+            archive="zizmor-x86_64-unknown-linux-gnu.tar.gz"
+            curl --fail --silent --show-error --location --retry 5 --retry-all-errors --tlsv1.2 --proto '=https' \
+              --output "$tmp_dir/$archive" \
+              "https://github.com/zizmorcore/zizmor/releases/download/v${ZIZMOR_VERSION}/${archive}"
+            echo "${ZIZMOR_SHA256}  $tmp_dir/$archive" | sha256sum -c -
+            mkdir -p "$(dirname "$zizmor_bin")"
+            tar -xzf "$tmp_dir/$archive" -C "$(dirname "$zizmor_bin")" zizmor
+            chmod +x "$zizmor_bin"
+            rm -rf "$tmp_dir"
+          fi
+
+          shellcheck_bin="$(command -v shellcheck)"
+          "$actionlint_bin" -color -shellcheck "$shellcheck_bin"
+          "$zizmor_bin" --offline --format github .github
 
   frontend:
     name: Frontend
     needs: changes
     if: needs.changes.outputs.frontend == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    env:
+      NODE_OPTIONS: --max-old-space-size=6144
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *source-checkout
+      - &actions-checkout
+        name: Take CI actions from the workflow revision
+        if: inputs.source-sha != '' && inputs.source-sha != github.workflow_sha
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ inputs.source-sha || github.sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
-      - name: Localization catalogs
-        run: node ui/scripts/check-i18n.mjs
+          ref: ${{ github.workflow_sha }}
+          path: .ci-actions
+          sparse-checkout: |
+            .github/actions
+            e2e/src
+      - &actions-sync
+        name: Use workflow revision CI actions
+        if: inputs.source-sha != '' && inputs.source-sha != github.workflow_sha
+        run: |
+          rm -rf .github/actions/setup-node .github/actions/setup-rust
+          mkdir -p .github/actions
+          cp -R .ci-actions/.github/actions/setup-node .ci-actions/.github/actions/setup-rust .github/actions/
       - name: Style tokens
         run: node ui/scripts/check-styles.mjs
-      - uses: pnpm/setup@5d160c5bc68a09337ad0d5654e237e03253b5879 # v1.0.0
+      - name: Setup Node and UI dependencies
+        uses: ./.github/actions/setup-node
         with:
-          package-json-file: ui/package.json
-          install: false
-      - name: Install UI dependencies
+          dirs: ui
+          commit: 'false'
+      - name: Build and typecheck UI
         working-directory: ui
-        run: pnpm install --frozen-lockfile
-      - name: Build UI
-        working-directory: ui
-        run: pnpm exec vite build
-      - name: UI typecheck
-        working-directory: ui
-        run: pnpm typecheck
+        run: pnpm build
       - name: UI lint
         working-directory: ui
         run: pnpm lint
-      - name: E2E harness typecheck
-        run: |
-          pnpm --dir e2e install --frozen-lockfile
-          pnpm --dir e2e typecheck
+
+  harness:
+    name: E2E harness
+    needs: changes
+    if: needs.changes.outputs.harness == 'true'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    steps:
+      - *source-checkout
+      - *actions-checkout
+      - *actions-sync
+      - name: Setup Node and E2E dependencies
+        uses: ./.github/actions/setup-node
+        with:
+          dirs: e2e
+          commit: 'false'
+      - run: pnpm --dir e2e typecheck
+      - run: node e2e/lint.ts
 
   rust-lint:
     name: Rust lint
     needs: changes
     if: needs.changes.outputs.rust == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *source-checkout
+      - *actions-checkout
+      - *actions-sync
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust
         with:
-          persist-credentials: false
-          ref: ${{ inputs.source-sha || github.sha }}
-      - name: Install Rust toolchain
-        run: rustup toolchain install --no-self-update
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: rust-lint
+          cache-key: rust-lint
+          commit: ${{ env.STICKYDISK_COMMIT }}
       - name: Format
         run: |
           cargo fmt --all --check
@@ -127,56 +195,95 @@ jobs:
   e2e:
     name: End-to-end
     needs: changes
-    # Runs in the merge queue, not on pull requests. e2e/ is unclassified, so a change there selects it.
-    if: github.event_name != 'pull_request' && (needs.changes.outputs.rust == 'true' || needs.changes.outputs.frontend == 'true')
-    runs-on: ubuntu-24.04
+    if: needs.changes.outputs.e2e == 'true'
+    runs-on: blacksmith-16vcpu-ubuntu-2404
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: /mnt/orx-ms-playwright
+      ORX_E2E_WORKERS: '12'
+      NODE_OPTIONS: --max-old-space-size=6144
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *source-checkout
+      - *actions-checkout
+      - *actions-sync
+      - name: Use workflow revision fake-ssh for older sources
+        if: inputs.source-sha != '' && inputs.source-sha != github.workflow_sha
+        run: |
+          if [ -f e2e/src/fake-ssh.ts ]; then
+            cp .ci-actions/e2e/src/fake-ssh.ts e2e/src/fake-ssh.ts
+          fi
+      - name: Mount Playwright browsers
+        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
         with:
-          persist-credentials: false
-          ref: ${{ inputs.source-sha || github.sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+          key: ${{ github.repository }}-playwright-browsers-v1-${{ runner.os }}-${{ runner.arch }}
+          path: ${{ env.PLAYWRIGHT_BROWSERS_PATH }}
+          commit: ${{ env.STICKYDISK_COMMIT }}
+      - name: Mount apt package archives
+        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
         with:
-          node-version: 22
-      - uses: pnpm/setup@5d160c5bc68a09337ad0d5654e237e03253b5879 # v1.0.0
+          key: ${{ github.repository }}-apt-e2e-v1-${{ runner.os }}-${{ runner.arch }}
+          path: /var/cache/apt/archives
+          commit: ${{ env.STICKYDISK_COMMIT }}
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust
         with:
-          package-json-file: e2e/package.json
-          install: false
-      - name: Install Rust toolchain
-        run: rustup toolchain install --no-self-update
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: e2e
-      - name: Cache incremental compilation
-        if: github.ref == 'refs/heads/main'
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
-        env: &e2e-incremental-key
-          INCREMENTAL_KEY: incremental-linux-e2e-v1-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '**/Cargo.toml', '**/Cargo.lock', '.cargo/config.toml') }}
-        with: &e2e-incremental-cache
-          path: target/debug/incremental
-          key: ${{ env.INCREMENTAL_KEY }}-${{ github.event.pull_request.base.sha || inputs.source-sha || github.sha }}
-          restore-keys: ${{ env.INCREMENTAL_KEY }}-
-      - name: Restore incremental compilation
-        if: github.ref != 'refs/heads/main'
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
-        env: *e2e-incremental-key
-        with: *e2e-incremental-cache
-      # Compiles while dependencies install; the run's own build reports any error.
+          cache-key: e2e
+          commit: ${{ env.STICKYDISK_COMMIT }}
       - name: Start building orx
         env:
-          CARGO_INCREMENTAL: 1
-        run: cargo build --locked > "$RUNNER_TEMP/build.log" 2>&1 &
-      - name: Install dependencies
+          CARGO_INCREMENTAL: '1'
         run: |
-          pnpm --dir ui install --frozen-lockfile
-          pnpm --dir e2e install --frozen-lockfile
-          pnpm --dir e2e exec playwright install --with-deps chromium
+          {
+            trap 'echo $? > "$RUNNER_TEMP/cargo.status"' EXIT
+            cargo build --locked
+          } > "$RUNNER_TEMP/cargo.log" 2>&1 &
+      - name: Setup Node and dependencies
+        uses: ./.github/actions/setup-node
+        with:
+          dirs: ui e2e
+          commit: ${{ env.STICKYDISK_COMMIT }}
+      - name: Start building UI and system dependencies
+        run: |
+          {
+            trap 'echo $? > "$RUNNER_TEMP/vite.status"' EXIT
+            pnpm --dir ui exec vite build
+          } > "$RUNNER_TEMP/vite.log" 2>&1 &
+          {
+            trap 'echo $? > "$RUNNER_TEMP/apt.status"' EXIT
+            sudo rm -f /etc/apt/apt.conf.d/docker-clean
+            printf 'APT::Keep-Downloaded-Packages "true";\n' | sudo tee /etc/apt/apt.conf.d/99keep-cache > /dev/null
+            pnpm --dir e2e exec playwright install-deps chromium
+          } > "$RUNNER_TEMP/apt.log" 2>&1 &
+      - name: Install Playwright chromium
+        run: |
+          sudo mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"
+          sudo chown -R "$USER" "$PLAYWRIGHT_BROWSERS_PATH"
+          pnpm --dir e2e exec playwright install chromium
+      - name: Wait for builds and system dependencies
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          for task in cargo vite apt; do
+            until [ -s "$RUNNER_TEMP/$task.status" ]; do sleep 1; done
+            status="$(cat "$RUNNER_TEMP/$task.status")"
+            echo "=== $task (exit $status) ==="
+            if [ "$status" != "0" ]; then
+              cat "$RUNNER_TEMP/$task.log"
+              exit "$status"
+            fi
+            tail -n 5 "$RUNNER_TEMP/$task.log"
+          done
       - name: End-to-end tests
         env:
-          CARGO_INCREMENTAL: 1
+          CARGO_INCREMENTAL: '1'
         run: node e2e/run.ts
+      - name: Generated API client is current
+        run: |
+          git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+          "$CARGO_TARGET_DIR/debug/orx" --no-telemetry schema | diff -u ui/src/api.schema.json -
+          "$CARGO_TARGET_DIR/debug/orx" --no-telemetry schema --check-frozen
+          node ui/scripts/api-gen.mjs --check
       - name: Source builds disable production telemetry
-        run: test "$(target/debug/orx --no-telemetry version --build-channel)" = "development"
+        run: test "$("$CARGO_TARGET_DIR/debug/orx" --no-telemetry version --build-channel)" = "development"
       - name: Upload the report
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -195,29 +302,36 @@ jobs:
       fail-fast: false
       matrix:
         arch: [x86_64, aarch64]
-    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-22.04-arm' || 'ubuntu-22.04' }}
+    runs-on: ${{ matrix.arch == 'aarch64' && 'blacksmith-8vcpu-ubuntu-2204-arm' || 'blacksmith-8vcpu-ubuntu-2204' }}
     steps:
+      - name: Mount apt package archives
+        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
+        with:
+          key: ${{ github.repository }}-apt-linux-app-v1-${{ matrix.arch }}
+          path: /var/cache/apt/archives
+          commit: ${{ env.STICKYDISK_COMMIT }}
       # Installs alongside the toolchain and cache restores; "Finish installing WebKitGTK" waits for it.
       - name: Start installing WebKitGTK
         run: |
           {
-            sudo apt-get update &&
-              sudo apt-get remove -y libunwind-14-dev &&
-              sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libgstreamer1.0-dev
-            echo $? > "$RUNNER_TEMP/apt.status"
+            trap 'echo $? > "$RUNNER_TEMP/apt.status"' EXIT
+            sudo rm -f /etc/apt/apt.conf.d/docker-clean
+            sudo apt-get update
+            sudo apt-get remove -y libunwind-14-dev
+            sudo apt-get -o APT::Keep-Downloaded-Packages=true install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libgstreamer1.0-dev
           } > "$RUNNER_TEMP/apt.log" 2>&1 &
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - *source-checkout
+      - *actions-checkout
+      - *actions-sync
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust
         with:
-          persist-credentials: false
-          ref: ${{ inputs.source-sha || github.sha }}
-      - name: Install Rust toolchain
-        run: rustup toolchain install --no-self-update
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: linux-app-dev
+          cache-key: linux-app-${{ matrix.arch }}
+          commit: ${{ env.STICKYDISK_COMMIT }}
+          commit-home: ${{ env.STICKYDISK_COMMIT }}
       - name: Finish installing WebKitGTK
         run: |
-          until [ -e "$RUNNER_TEMP/apt.status" ]; do sleep 1; done
+          until [ -s "$RUNNER_TEMP/apt.status" ]; do sleep 1; done
           cat "$RUNNER_TEMP/apt.log"
           exit "$(cat "$RUNNER_TEMP/apt.status")"
         timeout-minutes: 5
@@ -228,82 +342,50 @@ jobs:
     name: windows
     needs: changes
     if: needs.changes.outputs.windows == 'true'
-    runs-on: windows-latest
+    runs-on: blacksmith-8vcpu-windows-2025
+    defaults:
+      run:
+        shell: pwsh
     env:
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: lld-link
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ inputs.source-sha || github.sha }}
-      # Installs while the Dev Drive is set up; "Finish installing Rust" waits for it.
-      - name: Start installing Rust
+      - *source-checkout
+      - name: Install Rust toolchain
         env:
           RUSTUP_PERMIT_COPY_RENAME: 1
-        run: |
-          $script = Join-Path $env:RUNNER_TEMP 'rustup.ps1'
-          Set-Content -LiteralPath $script -Value @'
-          $log = "$env:RUNNER_TEMP\rustup.log"
-          rustup toolchain install --no-self-update *>> $log
-          Set-Content -LiteralPath "$env:RUNNER_TEMP\rustup.status.tmp" -Value $LASTEXITCODE
-          Move-Item -LiteralPath "$env:RUNNER_TEMP\rustup.status.tmp" -Destination "$env:RUNNER_TEMP\rustup.status"
-          '@
-          Start-Process pwsh -WindowStyle Hidden -WorkingDirectory $env:GITHUB_WORKSPACE -ArgumentList '-NoProfile', '-File', $script
-      - uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0 # v4.1.0
-        with:
-          drive-size: 20GB
-          workspace-copy: true
-          env-mapping: |
-            CARGO_HOME,{{ DEV_DRIVE }}\.cargo
-      - name: Finish installing Rust
-        run: |
-          $status = "$env:RUNNER_TEMP\rustup.status"
-          while (-not (Test-Path -LiteralPath $status)) { Start-Sleep -Milliseconds 250 }
-          Get-Content -LiteralPath "$env:RUNNER_TEMP\rustup.log"
-          exit ([int](Get-Content -LiteralPath $status))
-        timeout-minutes: 10
+        run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: windows-${{ env.CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER }}-lint
           cache-on-failure: true
           workspaces: |
-            ${{ env.DEV_DRIVE_WORKSPACE }} -> target
-            ${{ env.DEV_DRIVE_WORKSPACE }}/windows/launcher -> target
+            . -> target
+            windows/launcher -> target
       # A warm registry skips revalidating the crate index before every build.
       - name: Use the restored crate registry
         run: |
           cargo fetch --locked --offline --target x86_64-pc-windows-msvc
           if ($LASTEXITCODE -eq 0) { 'CARGO_NET_OFFLINE=true' >> $env:GITHUB_ENV }
           $global:LASTEXITCODE = 0
-        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
-        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
       - name: Format app launcher
         run: cargo fmt --manifest-path windows/launcher/Cargo.toml --check
-        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
       - name: Clippy (app launcher)
         run: cargo clippy --manifest-path windows/launcher/Cargo.toml --all-targets --locked -- -D warnings
-        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
       - name: Build app launcher
         run: cargo build --manifest-path windows/launcher/Cargo.toml --locked
-        working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
 
   check:
     name: CI passed
     if: always()
-    needs: [changes, workflow-lint, frontend, rust-lint, e2e, linux-app, windows]
-    runs-on: ubuntu-24.04
+    needs: [changes, workflow-lint, frontend, harness, rust-lint, e2e, linux-app, windows]
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ inputs.source-sha || github.sha }}
+      - *ci-checkout
       - name: Verify all selected checks passed
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-          FLAGS_JSON: ${{ toJSON(needs.changes.outputs) }}
-          EVENT_NAME: ${{ github.event_name }}
         run: node scripts/ci-check-result.mjs
 
   # Guards the version-bump release flow (release-on-bump.yml): the version in
@@ -314,7 +396,7 @@ jobs:
   version-guard:
     name: version sanity
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

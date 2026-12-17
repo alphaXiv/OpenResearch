@@ -15,7 +15,7 @@ import { ProgressBar } from "./ProgressBar";
 import { CommandTerminal } from "./SshConnectTerminal";
 import { initialPhase, recheckedAction, setupAction, type SetupAction, type SetupPhase } from "./harnessSetupState";
 import { renderNote } from "./agentNote";
-import { Button, DialogContent, DialogTitle, Input, Spinner } from "./ui";
+import { Button, DialogActions, DialogContent, DialogTitle, Input, Spinner } from "./ui";
 import { cn } from "./ui/cn";
 
 type SetupProps = {
@@ -58,10 +58,11 @@ export function HarnessSetupDialog({ cancel, isDisabled, onBack, ...props }: Dia
     </DialogContent>;
 }
 
-export function HarnessSetup({ harness, commands, action: forced, profile, onReady, onAuth, onBack, close, disabled = false }: SetupProps & {
+export function HarnessSetup({ harness, commands, action: forced, profile, onReady, onAuth, onBack, close, disabled = false, installOnly = false }: SetupProps & {
   close?: () => void;
   onBack?: () => void;
   disabled?: boolean;
+  installOnly?: boolean;
 }) {
   const { refreshHarnesses, readHarnesses } = useWorkspace().queries;
 
@@ -98,7 +99,8 @@ export function HarnessSetup({ harness, commands, action: forced, profile, onRea
       if (isCancelled()) return;
       const current = selectionHarness(harnesses, { harness: harness.id, profile });
       setNeedsRepair(current?.needsConfigRepair ?? false);
-      if (current?.agentReady && (action !== "login" || current.authenticated)) {
+      const installed = installOnly && current?.installed && !current.installBroken && current.authState !== "unsupported";
+      if (current && (installed || (current.agentReady && (action !== "login" || current.authenticated)))) {
         onReady?.(current);
         close?.();
       } else if (action !== "login" && current?.installed && !current.installBroken && !current.needsConfigRepair && (current.authState === "needsLogin" || (current.id.startsWith("acp:") && !current.adapterMissing))) {
@@ -176,7 +178,7 @@ export function HarnessSetup({ harness, commands, action: forced, profile, onRea
         <p className="text-sm text-subtext">{m.harness_setup_requires_npm()}</p>
       )}
       {error && <p role="alert" className="text-sm text-accent-red">{renderNote(error)}</p>}
-      <div className={cn("mt-5 flex gap-2 empty:hidden", close ? "justify-end" : "justify-start")}>
+      <DialogActions className={cn("mt-5 flex gap-2 empty:hidden", close ? "justify-end" : "justify-start")}>
         {phase === "error" && !pageSignIn && <Button variant="ghost" onClick={() => { setError(null); void verify(); }}>{m.onboarding_re_check()}</Button>}
         {phase === "error" && !needsRepair && <Button onClick={() => {
           setError(null);
@@ -190,7 +192,7 @@ export function HarnessSetup({ harness, commands, action: forced, profile, onRea
         {phase === "preview" && (
           <Button variant="primary" onClick={() => { setStarted(true); setPhase("running"); }}>{m.harness_setup_approve_run()}</Button>
         )}
-      </div>
+      </DialogActions>
     </>;
 }
 
