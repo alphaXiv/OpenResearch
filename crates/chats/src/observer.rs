@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::settings::stamp_turn_revisions;
@@ -7,16 +6,19 @@ use agents::contract::SessionEvents;
 use agents::transcript::SteerMessage;
 use store::{LocalProject, Store, StoredChatSession, StoredChatTurn};
 use system::error::Result;
-use turns::ctx::TurnOverrides;
-use turns::slot::SlotHolder;
-use turns::TurnObserver;
+use turns::{QueueQuery, Release, SessionUpdate, SlotHolder, TurnObserver, TurnOverrides, Usage};
 
 #[async_trait::async_trait]
 impl TurnObserver for ChatHost {
-    async fn turn_ended(self: Arc<Self>, session_id: &str, next: SlotHolder) {
+    async fn slot_passed(self: Arc<Self>, session_id: &str, next: SlotHolder, ended: bool) {
+        if !ended {
+            self.start_slot_holder(session_id, next).await;
+            return;
+        }
+        let none = matches!(next, SlotHolder::None);
         self.start_slot_holder(session_id, next).await;
         self.spawn_project_name_suggestion(session_id);
-        if next == SlotHolder::None
+        if none
             && self
                 .project_moves_waiting
                 .load(std::sync::atomic::Ordering::SeqCst)
@@ -26,33 +28,27 @@ impl TurnObserver for ChatHost {
         }
     }
 
-    async fn slot_passed(self: Arc<Self>, session_id: &str, next: SlotHolder) {
-        self.start_slot_holder(session_id, next).await;
-    }
-
     async fn drain_queue(self: Arc<Self>, session_id: &str) {
         ChatHost::drain_queue(&self, session_id).await;
     }
 
-    fn usage_limit(
-        self: Arc<Self>,
-        account: (&str, Option<&str>),
-        model: Option<&str>,
-        reset_at: i64,
-        since: i64,
-    ) {
-        self.hold_for_usage_limit(account, model, reset_at, since);
+    async fn leases_lost(self: Arc<Self>) {
+        if let Err(error) = self.reconcile_expired_turn_leases().await {
+            eprintln!("orx up: could not reconcile chat turns whose lease was lost: {error}");
+        }
     }
 
-    fn usage_succeeded(
-        self: Arc<Self>,
-        account: (&str, Option<&str>),
-        model: Option<&str>,
-        started: std::time::Instant,
-    ) {
-        self.lift_usage_limit(account, None, Some(started));
-        if model.is_some() {
-            self.lift_usage_limit(account, model, Some(started));
+    fn usage(self: Arc<Self>, account: (&str, Option<&str>), model: Option<&str>, usage: Usage) {
+        match usage {
+            Usage::Limited { reset_at, since } => {
+                self.hold_for_usage_limit(account, model, reset_at, since);
+            }
+            Usage::Succeeded { started } => {
+                self.lift_usage_limit(account, None, Some(started));
+                if model.is_some() {
+                    self.lift_usage_limit(account, model, Some(started));
+                }
+            }
         }
     }
 
@@ -71,16 +67,29 @@ impl TurnObserver for ChatHost {
         );
     }
 
-    fn refresh_queue(&self, session_id: &str) -> bool {
-        self.refresh_persisted_queue(session_id).is_ok()
-    }
-
-    fn drains_queue(&self, session_id: &str) -> bool {
-        ChatHost::drains_queue(self, session_id)
-    }
-
-    fn is_paused(&self, session_id: &str) -> bool {
-        ChatHost::is_paused(self, session_id)
+    fn queue_state(&self, session_id: &str, query: QueueQuery) -> bool {
+        match query {
+            QueueQuery::Refresh => self.refresh_persisted_queue(session_id).is_ok(),
+            QueueQuery::Drains => ChatHost::drains_queue(self, session_id),
+            QueueQuery::Paused => ChatHost::is_paused(self, session_id),
+            QueueQuery::Dispatching => self
+                .queue_dispatch_in_flight
+                .lock()
+                .unwrap()
+                .contains_key(session_id),
+            QueueQuery::SteeringChanged => {
+                if self
+                    .queued
+                    .lock()
+                    .unwrap()
+                    .get(session_id)
+                    .is_some_and(|q| !q.is_empty())
+                {
+                    self.emit_queued(session_id);
+                }
+                false
+            }
+        }
     }
 
     fn queued_sessions(&self) -> Vec<String> {
@@ -91,25 +100,6 @@ impl TurnObserver for ChatHost {
             .filter(|(_, queue)| !queue.is_empty())
             .map(|(session_id, _)| session_id.clone())
             .collect()
-    }
-
-    fn dispatching(&self, session_id: &str) -> bool {
-        self.queue_dispatch_in_flight
-            .lock()
-            .unwrap()
-            .contains_key(session_id)
-    }
-
-    fn steering_changed(&self, session_id: &str) {
-        if self
-            .queued
-            .lock()
-            .unwrap()
-            .get(session_id)
-            .is_some_and(|q| !q.is_empty())
-        {
-            self.emit_queued(session_id);
-        }
     }
 
     fn pending_steers(&self, session_id: &str) -> Vec<SteerMessage> {
@@ -129,24 +119,16 @@ impl TurnObserver for ChatHost {
         ChatHost::hold_steers(self, session_id, steers)
     }
 
-    fn steer_pending(&self, session_id: &str, steer_id: &str) -> bool {
-        ChatHost::steer_pending(self, session_id, steer_id)
-    }
-
     fn forget_steer(&self, session_id: &str, steer_id: &str) -> bool {
         ChatHost::forget_steer(self, session_id, steer_id)
     }
 
-    fn release_steer(self: Arc<Self>, session_id: &str, steer_id: &str) {
-        ChatHost::release_steer(&self, session_id, steer_id);
-    }
-
-    fn release_steers(self: Arc<Self>, session_id: &str) {
-        ChatHost::release_steers(&self, session_id);
-    }
-
-    fn release_steers_except(self: Arc<Self>, session_id: &str, keep: &HashSet<String>) {
-        ChatHost::release_steers_except(&self, session_id, keep);
+    fn release_steers(self: Arc<Self>, session_id: &str, which: Release<'_>) {
+        match which {
+            Release::One(steer_id) => ChatHost::release_steer(&self, session_id, steer_id),
+            Release::All => ChatHost::release_steers(&self, session_id),
+            Release::AllExcept(keep) => ChatHost::release_steers_except(&self, session_id, keep),
+        }
     }
 
     fn block_stop_steer(&self, session_id: &str, steer_id: &str, reason: &str) -> bool {
@@ -162,13 +144,15 @@ impl TurnObserver for ChatHost {
         crate::events::session_events(&self, session_id, harness, project)
     }
 
-    fn session_json(
-        &self,
-        store: Option<&Store>,
-        session: &StoredChatSession,
-        busy: bool,
-    ) -> crate::ChatSessionView {
-        session_json_with(store, session, busy)
+    fn session_view(&self, store: Option<&Store>, session: &StoredChatSession) -> SessionUpdate {
+        let mut view = session_json_with(store, session, false);
+        let forward = self.forward.clone();
+        Box::new(move |busy| {
+            view.busy = busy;
+            forward(crate::ChatEvent::ChatSession {
+                session: Box::new(view),
+            });
+        })
     }
 
     async fn emit_session(&self, session: Option<StoredChatSession>) {

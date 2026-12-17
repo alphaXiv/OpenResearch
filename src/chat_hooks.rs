@@ -4,7 +4,7 @@ use system::error::Result;
 
 use chats::hooks::Hooks;
 
-pub(crate) struct Orx;
+pub struct Orx;
 
 #[async_trait]
 impl Hooks for Orx {

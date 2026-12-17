@@ -8,7 +8,7 @@ use agents::transcript::WirePart;
 use store::StoredChatTurn;
 use store::{Store, StoredChatMessage, StoredChatSession};
 use system::error::Result;
-use turns::stored_to_wire;
+use turns::transcript::stored_to_wire;
 
 pub const SWITCH_TOOL: &str = "provider_switch";
 const MAX_TOKENS: usize = 24_000;
@@ -309,7 +309,7 @@ pub fn context(
     };
     let compacted_after = if seen.is_none() && prior.is_some() {
         path.iter()
-            .rposition(|message| turns::compaction::is_reseeded_compaction(message))
+            .rposition(|message| turns::transcript::is_reseeded_compaction(message))
     } else {
         None
     };

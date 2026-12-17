@@ -14,13 +14,13 @@ use agents::transcript::{OrxDisplay, TextAnnotation, WirePart};
 use store::{Store, StoredChatMessage, StoredChatSession, StoredQueuedChatMessage};
 use system::error::{anyhow, Result};
 use system::now_ms;
-use turns::ctx::TurnOverrides;
-use turns::interrupt::StopMode;
-use turns::slot::{TurnGuard, TurnState};
-use turns::{message_event, sink, stored_to_wire};
+use turns::Stop;
+use turns::TurnOverrides;
+use turns::{session_harness, transcript::stored_to_wire, TurnEvent};
+use turns::{Occupied, Reserve};
 
 pub fn fresh_branches(session: &StoredChatSession) -> bool {
-    sink::session_harness(&session.harness, &session.id)
+    session_harness(&session.harness, &session.id)
         .is_some_and(|agent| agent.spec().caps.fresh_branches)
 }
 
@@ -51,7 +51,9 @@ impl ChatHost {
         session_id: &str,
         agent: store::StoredAgentSelection,
     ) -> Result<StoredChatSession> {
-        let mut guard = TurnGuard::claim_idle(&self.turns, session_id, TurnState::Switching, true)
+        let guard = self
+            .turns
+            .reserve(session_id, Reserve::Switch { allow_queued: true })
             .await
             .ok_or_else(|| anyhow!("Stop the turn before switching agents."))?;
         let store = Store::open()?;
@@ -188,8 +190,8 @@ impl ChatHost {
             command_plan,
         )?;
         drop(store);
-        self.turns.end_agents(session_id).await;
-        self.emit(message_event(&stored_to_wire(&marker), session_id));
+        agents::end_session(session_id, agents::contract::EndReason::Ended).await;
+        self.emit(TurnEvent::message(&stored_to_wire(&marker), session_id));
         Store::open()?
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))
@@ -222,9 +224,8 @@ impl ChatHost {
             .filter(|id| !id.trim().is_empty())
             .unwrap_or_else(|| format!("ct_{}", uuid::Uuid::new_v4()));
         let request_hash = message_request_hash(&text, &overrides, &attachments, &annotations)?;
-        let running = match self.turns.slots.lock().await.get(session_id) {
-            Some(TurnState::Active(active)) => Some(active.turn_id.clone()),
-            Some(TurnState::Reserved { turn_id }) => turn_id.clone(),
+        let running = match self.turns.state(session_id).await {
+            Some(Occupied::Running { turn_id }) => turn_id,
             _ => None,
         };
         {
@@ -286,11 +287,7 @@ impl ChatHost {
             self.refresh_persisted_queue_locked(session_id, &store)?;
         }
         let stopped = match running.filter(|_| interrupt) {
-            Some(turn_id) => {
-                self.turns
-                    .stop_turn(session_id, StopMode::TakeOver(turn_id))
-                    .await?
-            }
+            Some(turn_id) => self.turns.stop(session_id, Stop::TakeOver(turn_id)).await?,
             None => false,
         };
         if !stopped {

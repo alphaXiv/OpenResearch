@@ -55,7 +55,7 @@ impl QueuedMessage {
             let Some(marker) = store.get_chat_message(&id)? else {
                 break;
             };
-            if !turns::stored_to_wire(&marker)
+            if !turns::transcript::stored_to_wire(&marker)
                 .parts
                 .iter()
                 .any(|part| part.tool.as_deref() == Some(crate::handoff::SWITCH_TOOL))
@@ -217,7 +217,7 @@ impl ChatHost {
                 let slice = Duration::from_millis(left.min(60_000) as u64);
                 tokio::time::sleep(system::clock::paced(slice)).await;
             }
-            if host.turns.exiting.load(std::sync::atomic::Ordering::SeqCst) {
+            if host.turns.exiting() {
                 return;
             }
             if let Err(error) = host.lift(
@@ -348,7 +348,10 @@ impl ChatHost {
             .ok_or_else(|| anyhow!("chat session not found"))?;
         store.set_chat_limit_timer_stopped(session_id, stopped)?;
         self.emit(ChatEvent::ChatSession {
-            session: Box::new(session_json(&session, self.turns.is_busy(session_id).await)),
+            session: Box::new(session_json(
+                &session,
+                self.turns.state(session_id).await.is_some(),
+            )),
         });
         if !stopped {
             self.release_chat(session_id, 0).await;

@@ -37,11 +37,11 @@ fn fixed_prompts() -> Vec<(String, String)> {
         ),
         (
             "compaction system prompt",
-            turns::compaction::COMPACT_SYSTEM_PROMPT,
+            turns::transcript::COMPACT_SYSTEM_PROMPT,
         ),
         (
             "director compaction system prompt",
-            turns::compaction::DIRECTOR_COMPACT_SYSTEM_PROMPT,
+            turns::transcript::DIRECTOR_COMPACT_SYSTEM_PROMPT,
         ),
         ("starter system prompt", chats::starter::SYSTEM_PROMPT),
     ]

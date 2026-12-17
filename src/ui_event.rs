@@ -119,7 +119,6 @@ pub enum UiEvent {
 impl From<TurnEvent> for UiEvent {
     fn from(event: TurnEvent) -> Self {
         match event {
-            TurnEvent::ChatSession { session } => UiEvent::ChatSession { session: *session },
             TurnEvent::ChatMessage {
                 session_id,
                 message,

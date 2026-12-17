@@ -15,10 +15,10 @@ use agents::transcript::{TextAnnotation, WirePart};
 use store::{Store, StoredChatMessage, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
-use turns::compaction::{is_reseeded_compaction, COMPACTED_TOOL};
-use turns::ctx::TurnOverrides;
-use turns::slot::TurnGuard;
-use turns::{sink, stored_to_wire};
+use turns::transcript::{is_reseeded_compaction, COMPACTED_TOOL};
+use turns::Reserve;
+use turns::TurnOverrides;
+use turns::{session_harness, transcript::stored_to_wire};
 
 impl ChatHost {
     pub async fn fork_turn(
@@ -80,7 +80,9 @@ impl ChatHost {
         if text.is_empty() && annotations.is_empty() && attachments.is_empty() {
             return Err(anyhow!("nothing to re-sample"));
         }
-        let guard = TurnGuard::claim(&self.turns, session_id, Some(&mut overrides))
+        let guard = self
+            .turns
+            .reserve(session_id, Reserve::Turn(Some(&mut overrides)))
             .await
             .ok_or_else(|| anyhow!("session is busy — interrupt it first"))?;
         let (leaf, display) = match &kind {
@@ -173,7 +175,9 @@ impl ChatHost {
     }
 
     pub async fn select_branch(self: &Arc<Self>, session_id: &str, leaf_id: &str) -> Result<()> {
-        let _guard = TurnGuard::claim(&self.turns, session_id, None)
+        let _guard = self
+            .turns
+            .reserve(session_id, Reserve::Turn(None))
             .await
             .ok_or_else(|| anyhow!("session is busy — interrupt it first"))?;
         let store = Store::open()?;
@@ -225,7 +229,7 @@ impl ChatHost {
     }
 
     pub async fn leave_branch(&self, session: &StoredChatSession) -> Result<()> {
-        if let Some(agent) = sink::session_harness(&session.harness, &session.id) {
+        if let Some(agent) = session_harness(&session.harness, &session.id) {
             agent.stop_idle(&session.id).await?;
         }
         Ok(())
@@ -263,14 +267,7 @@ impl ChatHost {
         store.create_chat_session(&session)?;
         store.set_chat_lit_sources(&session.id, store.chat_lit_sources(&parent.id)?.as_deref())?;
         transaction.commit()?;
-        if self
-            .turns
-            .deleting_sessions
-            .lock()
-            .unwrap()
-            .contains(&parent.id)
-            || store.get_chat_session(&parent.id)?.is_none()
-        {
+        if self.turns.hold(&parent.id).deleting || store.get_chat_session(&parent.id)?.is_none() {
             store.delete_chat_session(&session.id)?;
             return Err(anyhow!("chat session is gone"));
         }

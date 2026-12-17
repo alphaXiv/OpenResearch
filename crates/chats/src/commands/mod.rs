@@ -554,7 +554,7 @@ impl Command for ListChatSessions {
                     updated_at: session.updated_at,
                     id: session.id.clone(),
                 });
-            let busy = state.chat.turns.busy_sessions().await;
+            let busy = state.chat.turns.busy().await;
             let background = state.chat.waiting_on().await?;
             if before.is_none() {
                 let live: Vec<&str> = busy
@@ -592,7 +592,7 @@ impl Command for ListChatSessions {
             (None, Some("all")) => store.list_all_chat_sessions()?,
             (None, _) => return Err(bad_request("projectId or scope=all is required")),
         };
-        let busy = state.chat.turns.busy_sessions().await;
+        let busy = state.chat.turns.busy().await;
         let background = state.chat.waiting_on().await?;
         let sessions: Vec<SidebarSession> = sessions
             .iter()
@@ -762,7 +762,7 @@ impl Command for GetChatSession {
                 reported_model.map(|model| agents::models::routes::canonical(&model)),
             )
         };
-        let busy = cx.chat.turns.is_busy(&id).await;
+        let busy = cx.chat.turns.state(&id).await.is_some();
         Ok(ChatSessionDetail {
             session: cx.chat.session_json(&session, busy).await,
             reported_model,
@@ -1491,7 +1491,10 @@ impl Command for SetChatConfiguration {
         let session = store
             .get_chat_session(&id)?
             .ok_or_else(|| not_found("chat session"))?;
-        turns::sink::configure(&state.chat.turns, &session, &input.option_id, &input.value)
+        state
+            .chat
+            .turns
+            .configure(&session, &input.option_id, &input.value)
             .await
             .map_err(bad_request)?;
         let session = Store::open()?.get_chat_session(&id)?;
@@ -1502,7 +1505,7 @@ impl Command for SetChatConfiguration {
             .ok_or_else(|| bad_request("Chat session no longer exists"))?;
         Ok(state
             .chat
-            .session_json(&session, state.chat.turns.is_busy(&id).await)
+            .session_json(&session, state.chat.turns.state(&id).await.is_some())
             .await)
     }
 }
@@ -1700,7 +1703,7 @@ impl Command for UpdateChatSession {
         } else {
             return Err(bad_request("nothing to update"));
         };
-        let busy = state.chat.turns.is_busy(&id).await;
+        let busy = state.chat.turns.state(&id).await.is_some();
         Ok(SessionReply {
             session: state.chat.session_json(&session, busy).await,
         })
@@ -1740,7 +1743,7 @@ impl Command for ChatSubagent {
                 agents::transcript::find_part_mut(&mut message.parts, &query.part_id)
             })
             .ok_or_else(|| not_found("subagent"))?;
-        Ok(turns::subagent::snapshot(&session, spawn)?)
+        Ok(turns::transcript::subagent_snapshot(&session, spawn)?)
     }
 }
 
@@ -1780,7 +1783,7 @@ impl Command for CitedChatMessage {
         let store = Store::open()?;
         let message = crate::delegation::cited_message(&store, &cited)?
             .ok_or_else(|| not_found("message"))?;
-        let source = turns::stored_to_wire(&message)
+        let source = turns::transcript::stored_to_wire(&message)
             .parts
             .into_iter()
             .find_map(|part| part.orx);
@@ -1961,7 +1964,7 @@ impl Command for RunShellCommand {
         if command.is_empty() {
             return Err(bad_request("command is required"));
         }
-        if state.chat.turns.is_busy(&id).await {
+        if state.chat.turns.state(&id).await.is_some() {
             return Err(ApiError(StatusCode::CONFLICT, "session is busy".into()));
         }
         let session_id = id.clone();
@@ -2013,7 +2016,7 @@ impl Command for CompactChatSession {
         let state = cx;
         state.app.reject_if_stopping()?;
         state.app.reject_if_moving()?;
-        if state.chat.turns.is_busy(&id).await {
+        if state.chat.turns.state(&id).await.is_some() {
             return Err(ApiError(StatusCode::CONFLICT, "session is busy".into()));
         }
         let probe = id.clone();
@@ -2027,7 +2030,7 @@ impl Command for CompactChatSession {
         let message = state
             .chat
             .turns
-            .compact_session(&id)
+            .compact(&id)
             .await
             .map_err(ApiError::from)?;
         Ok(MessageReply { message })
@@ -2129,7 +2132,7 @@ pub async fn submit_chat_message(
             .map_err(|e| ApiError::from(anyhow!("attachment check failed: {e}")))?
             .map_err(bad_request)?;
     }
-    let overrides = turns::ctx::TurnOverrides {
+    let overrides = turns::TurnOverrides {
         clear_model: req.model == Some(None),
         model: req.model.flatten(),
         service_tier: req.service_tier,
@@ -2615,8 +2618,10 @@ impl Command for StopAndArchiveChat {
                     "This chat has queued messages. Remove them, then mark it done.".into(),
                 ));
             }
-            chat.turns.interrupt(&id).await?;
-            let mut guard = turns::slot::TurnGuard::claim(&chat.turns, &id, None)
+            chat.turns.stop(&id, turns::Stop::Cancel).await?;
+            let guard = chat
+                .turns
+                .reserve(&id, turns::Reserve::Turn(None))
                 .await
                 .ok_or_else(|| {
                     ApiError(
@@ -2624,7 +2629,7 @@ impl Command for StopAndArchiveChat {
                         "The chat took on another turn. Try marking it done again.".into(),
                     )
                 })?;
-            chat.turns.interrupt_agent(&id).await?;
+            chat.turns.stop(&id, turns::Stop::Agent).await?;
             chat.stop_delegates(&id).await?;
 
             let mut cancel_sessions = HashSet::from([id.clone()]);
@@ -2648,7 +2653,7 @@ impl Command for StopAndArchiveChat {
                 if let Some(companion_id) = fresh_swarm.companion_session_id.as_deref() {
                     cancel_sessions.insert(companion_id.to_string());
                     if companion_id != id {
-                        let _ = chat.turns.interrupt(companion_id).await;
+                        let _ = chat.turns.stop(companion_id, turns::Stop::Cancel).await;
                     }
                 }
             }
@@ -2658,7 +2663,7 @@ impl Command for StopAndArchiveChat {
                 if cancel_sessions.contains(&session)
                     && run.chat_session_id.as_deref() == Some(session.as_str())
                 {
-                    crate::hooks::hooks()
+                    chat.hooks
                         .cancel_run(
                             &run,
                             &reason,
@@ -2678,7 +2683,7 @@ impl Command for StopAndArchiveChat {
                 .await
                 .ok_or_else(|| not_found("chat session"))?;
             Ok(chat
-                .session_json(&session, chat.turns.is_busy(&id).await)
+                .session_json(&session, chat.turns.state(&id).await.is_some())
                 .await)
         })
         .await

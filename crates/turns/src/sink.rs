@@ -22,9 +22,9 @@ use keep::KeptHandle;
 use store::{Store, StoredChatMessage, TokenUsage};
 use system::error::{anyhow, Error, Result};
 
-pub async fn run_turn(agent: &dyn Agent, ctx: &mut TurnCtx) -> TurnResult {
+pub(crate) async fn run_turn(agent: &dyn Agent, ctx: &mut TurnCtx) -> TurnResult {
     if let Some(model) = ctx.model.as_deref().filter(|_| ctx.resume.is_none()) {
-        if let Err(error) = crate::hooks::hooks().and_then(|hooks| hooks.ensure_offered(model)) {
+        if let Err(error) = (ctx.host.ensure_offered)(model) {
             return Err(TurnFailure::adapter(error, ctx.delivery_state));
         }
     }
@@ -41,7 +41,7 @@ pub async fn run_turn(agent: &dyn Agent, ctx: &mut TurnCtx) -> TurnResult {
         native_session_id: ctx.native_session_id.clone(),
         native_fork_at: ctx.native_fork_at.clone(),
         continuation: ctx.continuation,
-        reset_native_model: ctx.reset_codex_model,
+        reset_native_model: ctx.reset_native_model,
         model: ctx.model.clone(),
         service_tier: ctx.service_tier.clone(),
         permission_mode: ctx.permission_mode,
@@ -60,14 +60,14 @@ pub async fn run_turn(agent: &dyn Agent, ctx: &mut TurnCtx) -> TurnResult {
     agent.run_turn(input, ctx).await
 }
 
-pub async fn adopt(agent: &dyn Agent, chat: &Arc<Turns>, adoption: Adoption) -> Result<()> {
+pub(crate) async fn adopt(agent: &dyn Agent, chat: &Arc<Turns>, adoption: Adoption) -> Result<()> {
     let events = chat
         .observer()
         .session_events(&adoption.session_id, &agent.spec().id, None);
     agent.adopt(adoption, events).await
 }
 
-pub async fn compact(
+pub(crate) async fn compact(
     agent: &dyn Agent,
     ctx: &CompactCtx,
     harness_id: &str,
@@ -91,7 +91,7 @@ pub async fn compact(
     agent.compact(input, events).await
 }
 
-pub async fn answer(
+pub(crate) async fn answer(
     agent: &dyn Agent,
     ctx: &crate::answer::ResumeCtx,
     prompt: &WirePrompt,
@@ -108,24 +108,26 @@ pub async fn answer(
     agent.answer(&session, prompt, answer).await
 }
 
-pub async fn configure(
-    host: &Arc<Turns>,
-    session: &store::StoredChatSession,
-    option_id: &str,
-    value: &str,
-) -> Result<()> {
-    let agent = session_harness(&session.harness, &session.id)
-        .ok_or_else(|| anyhow!("This chat's agent is no longer configured"))?;
-    let reference = SessionRef {
-        session_id: session.id.clone(),
-        native_session_id: session.native_session_id.clone(),
-        events: host
-            .observer()
-            .session_events(&session.id, &session.harness, None),
-    };
-    agent
-        .configure(&reference, orx_tools(host, &session.id), option_id, value)
-        .await
+impl Turns {
+    pub async fn configure(
+        self: &Arc<Self>,
+        session: &store::StoredChatSession,
+        option_id: &str,
+        value: &str,
+    ) -> Result<()> {
+        let agent = session_harness(&session.harness, &session.id)
+            .ok_or_else(|| anyhow!("This chat's agent is no longer configured"))?;
+        let reference = SessionRef {
+            session_id: session.id.clone(),
+            native_session_id: session.native_session_id.clone(),
+            events: self
+                .observer()
+                .session_events(&session.id, &session.harness, None),
+        };
+        agent
+            .configure(&reference, orx_tools(self, &session.id), option_id, value)
+            .await
+    }
 }
 
 pub fn native_sessions(harness: &str) -> Result<Vec<String>> {
@@ -158,7 +160,7 @@ pub fn session_harness(id: &str, session_id: &str) -> Option<Box<dyn Agent>> {
     agents::launched(id, state.launch)
 }
 
-pub fn reconcile_interrupted(
+pub(crate) fn reconcile_interrupted(
     session_id: &str,
     message_id: &str,
     reconcile: Reconcile,
@@ -181,21 +183,16 @@ pub fn reconcile_interrupted(
 }
 
 fn orx_tools(host: &Turns, session_id: &str) -> OrxTools {
-    let mcp = host
-        .up_port
-        .get()
-        .copied()
-        .and_then(|port| crate::env::mcp_server(session_id, port).ok())
-        .map(|server| OrxMcp {
-            command: server.command,
-            args: server.args.iter().map(ToString::to_string).collect(),
-            env: server
-                .env
-                .iter()
-                .map(|(name, value)| (name.to_string(), value.clone()))
-                .collect(),
-            tool_timeout_secs: crate::env::TOOL_TIMEOUT_SECONDS,
-        });
+    let mcp = host.env.mcp_server(session_id).ok().map(|server| OrxMcp {
+        command: server.command,
+        args: server.args.iter().map(ToString::to_string).collect(),
+        env: server
+            .env
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.clone()))
+            .collect(),
+        tool_timeout_secs: crate::env::TOOL_TIMEOUT_SECONDS,
+    });
     OrxTools {
         mcp,
         alphaxiv_write_tools: account::alphaxiv::WRITE_TOOLS.to_vec(),
@@ -477,17 +474,21 @@ impl TurnSink for TurnCtx {
     fn steer_pending(&self, steer_id: &str) -> bool {
         self.host
             .observer()
-            .steer_pending(&self.session_id, steer_id)
+            .pending_steers(&self.session_id)
+            .iter()
+            .any(|steer| steer.id == steer_id)
     }
 
     fn release_steer(&mut self, steer_id: &str) {
         self.host
             .observer()
-            .release_steer(&self.session_id, steer_id);
+            .release_steers(&self.session_id, crate::Release::One(steer_id));
     }
 
     fn release_steers(&mut self) {
-        self.host.observer().release_steers(&self.session_id);
+        self.host
+            .observer()
+            .release_steers(&self.session_id, crate::Release::All);
     }
 
     fn record_steer(&mut self, steer: &SteerMessage) {
@@ -581,7 +582,7 @@ impl TurnSink for TurnCtx {
     fn release_steers_except(&mut self, keep: &HashSet<String>) {
         self.host
             .observer()
-            .release_steers_except(&self.session_id, keep);
+            .release_steers(&self.session_id, crate::Release::AllExcept(keep));
     }
 
     fn record_steer_at(&mut self, steer: &SteerMessage, index: usize) {

@@ -11,9 +11,9 @@ use crate::{
 use store::Store;
 use system::error::{anyhow, Result};
 use system::now_ms;
-use turns::ctx::TurnOverrides;
-use turns::slot::{TurnGuard, TurnState};
 use turns::TurnEvent;
+use turns::TurnOverrides;
+use turns::{Reservation, Reserve};
 
 #[derive(Debug)]
 pub struct PermanentRunNoticeError(String);
@@ -30,7 +30,7 @@ pub async fn send_run_notice_batch(
     chat: &Arc<ChatHost>,
     session_id: &str,
     notices: &[store::RunNotice],
-    mut guard: TurnGuard,
+    guard: Reservation,
 ) -> Result<TurnSubmission> {
     let store = Store::open()?;
     let existing = store.get_chat_turn_by_client_id(session_id, &notices[0].client_turn_id)?;
@@ -104,7 +104,7 @@ pub async fn send_run_notice_batch(
 pub fn run_notice_request(
     store: &Store,
     notices: &[store::RunNotice],
-    guard: TurnGuard,
+    guard: Reservation,
 ) -> Result<SendTurnRequest> {
     let flag_wake = notices[0].is_flag_wake();
     let text = if flag_wake {
@@ -190,7 +190,7 @@ pub async fn deliver_run_notice_batch(
     chat: &Arc<ChatHost>,
     session_id: &str,
     notices: &[store::RunNotice],
-    guard: TurnGuard,
+    guard: Reservation,
 ) -> Result<bool> {
     let flagged = notices[0].is_flag_wake();
     let result = send_run_notice_batch(chat, session_id, notices, guard).await;
@@ -275,24 +275,26 @@ pub async fn process_run_notices(
     store.expire_run_notice_batches(now_ms())?;
     store.retire_unadmitted_flag_wakes(now_ms())?;
     for run in store.retire_unconfirmed_flag_wakes(None, now_ms())? {
-        crate::hooks::hooks().flag_changed(run);
+        chat.hooks.flag_changed(run);
     }
-    if let Err(error) = runs::flags::follow_up_flags(&store, now_ms(), |run| {
-        crate::hooks::hooks().flag_changed(run)
-    }) {
+    if let Err(error) =
+        runs::flags::follow_up_flags(&store, now_ms(), |run| chat.hooks.flag_changed(run))
+    {
         eprintln!("orx up: run notices: following up flags: {error:#}");
     }
     for session_id in store.pending_run_notice_sessions()? {
         if data_dir_move_in_progress.load(std::sync::atomic::Ordering::SeqCst) {
             return Ok(held);
         }
-        let Some(mut guard) = TurnGuard::claim_idle(
-            &chat.turns,
-            &session_id,
-            TurnState::Reserved { turn_id: None },
-            false,
-        )
-        .await
+        let Some(mut guard) = chat
+            .turns
+            .reserve(
+                &session_id,
+                Reserve::Idle {
+                    allow_queued: false,
+                },
+            )
+            .await
         else {
             held.push(session_id);
             continue;
@@ -312,16 +314,12 @@ pub async fn process_run_notices(
             .get_chat_turn_by_client_id(&session_id, &notices[0].client_turn_id)?
             .is_none()
         {
-            if let Some(plan) = chat
-                .turns
-                .plan_resume_compaction(&store, &session_id, flagged)
-            {
+            if let Some(plan) = guard.plan_compaction(&store, flagged) {
                 let session = session_id.clone();
                 let moving = data_dir_move_in_progress.clone();
                 let owner = chat.clone();
-                match chat
-                    .turns
-                    .spawn_resume_compaction(plan, guard, move |mut guard| async move {
+                match guard
+                    .compact_then(plan, move |guard| async move {
                         let chat = owner;
                         if moving.load(std::sync::atomic::Ordering::SeqCst) {
                             guard.release().await;
@@ -371,7 +369,7 @@ pub async fn watch_run_notices(
     data_dir_gate: Arc<tokio::sync::Mutex<()>>,
 ) {
     let mut chats = chat.turns.subscribe();
-    let mut busy: HashSet<String> = chat.turns.busy_sessions().await.into_iter().collect();
+    let mut busy: HashSet<String> = chat.turns.busy().await.into_iter().collect();
     let mut sweep = tokio::time::interval(Duration::from_secs(60));
     loop {
         tokio::select! {

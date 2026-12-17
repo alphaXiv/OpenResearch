@@ -1,5 +1,4 @@
 use std::path::PathBuf;
-use std::sync::OnceLock;
 
 use sha2::{Digest as _, Sha256};
 
@@ -13,7 +12,7 @@ use system::shell_env::{
     UP_VERSION_ENV,
 };
 
-pub const CHAT_SHELL_ENV: &str = "env";
+const CHAT_SHELL_ENV: &str = "env";
 
 pub fn export_to_chat_shell(session_id: &str, vars: &[(&str, &str)]) -> Result<bool> {
     use std::io::Write;
@@ -36,23 +35,13 @@ pub fn export_to_chat_shell(session_id: &str, vars: &[(&str, &str)]) -> Result<b
     Ok(true)
 }
 
-pub fn shell_hook_dir(session_id: &str) -> PathBuf {
+pub(crate) fn shell_hook_dir(session_id: &str) -> PathBuf {
     system::paths::data_dir()
         .join("chat-shell")
         .join(safe_session_name(session_id))
 }
 
-pub static UP_AUTH_TOKEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-
-pub fn set_up_auth_token(token: String) {
-    let _ = UP_AUTH_TOKEN.set(token);
-}
-
-pub fn up_auth_token() -> Option<&'static str> {
-    UP_AUTH_TOKEN.get().map(String::as_str)
-}
-
-pub const BIN_DIR_ENV: &str = "ORX_BIN_DIR";
+const BIN_DIR_ENV: &str = "ORX_BIN_DIR";
 
 /// Re-front [`BIN_DIR_ENV`] on `PATH` once the user's own startup file has run:
 /// a profile prepending its bin dir, or macOS `path_helper`, would otherwise
@@ -60,16 +49,16 @@ pub const BIN_DIR_ENV: &str = "ORX_BIN_DIR";
 /// non-interactive bash sources a file this rides on; an interactive bash
 /// ignores `BASH_ENV`. A harness that snapshots the user's shell inherits the
 /// guarded order, because capturing the snapshot runs these same files.
-pub const PATH_GUARD: &str =
+const PATH_GUARD: &str =
     "if [ -n \"${ORX_BIN_DIR-}\" ] && [ \"${PATH%%:*}\" != \"$ORX_BIN_DIR\" ]; then\n\
      export PATH=\"$ORX_BIN_DIR${PATH:+:$PATH}\"\n\
      fi\n";
 
-pub fn shell_single_quote(path: &std::path::Path) -> String {
+fn shell_single_quote(path: &std::path::Path) -> String {
     format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
 }
 
-pub fn zsh_startup_wrapper(name: &str) -> String {
+fn zsh_startup_wrapper(name: &str) -> String {
     format!(
         "_ORX_CHAT_SHIM_ZDOTDIR=$ZDOTDIR\n\
          ZDOTDIR=$_ORX_CHAT_USER_ZDOTDIR\n\
@@ -79,7 +68,7 @@ pub fn zsh_startup_wrapper(name: &str) -> String {
     ) + PATH_GUARD
 }
 
-pub fn zshenv_hook(original_zdotdir: &std::path::Path) -> String {
+fn zshenv_hook(original_zdotdir: &std::path::Path) -> String {
     format!(
         "_ORX_CHAT_SHIM_ZDOTDIR=$ZDOTDIR\n\
          _ORX_CHAT_USER_ZDOTDIR={}\n\
@@ -99,7 +88,7 @@ pub fn zshenv_hook(original_zdotdir: &std::path::Path) -> String {
     ) + PATH_GUARD
 }
 
-pub fn bash_env_hook(original: Option<String>) -> String {
+fn bash_env_hook(original: Option<String>) -> String {
     let source = original
         .map(|value| {
             format!(
@@ -123,7 +112,7 @@ pub fn bash_env_hook(original: Option<String>) -> String {
     ) + PATH_GUARD
 }
 
-pub fn child_env_value(key: &str) -> Option<std::ffi::OsString> {
+fn child_env_value(key: &str) -> Option<std::ffi::OsString> {
     std::env::var_os(key).or_else(|| {
         system::shell_env::list_synced_env()
             .into_iter()
@@ -139,11 +128,63 @@ fn skips_saved_env(harness: &str, key: &str) -> bool {
     }
 }
 
-pub fn set_chat_session_env(
+pub struct AgentEnv {
+    up_port: u16,
+    auth_token: String,
+    agent_key: String,
+}
+
+impl AgentEnv {
+    pub fn new(up_port: u16, auth_token: String, agent_key: String) -> Self {
+        Self {
+            up_port,
+            auth_token,
+            agent_key,
+        }
+    }
+
+    pub fn up_port(&self) -> u16 {
+        self.up_port
+    }
+
+    pub fn agent_token(&self, session_id: &str) -> String {
+        Sha256::digest(format!("{}:{session_id}", self.agent_key).as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
+    pub(crate) fn mcp_server(&self, session_id: &str) -> Result<McpServer> {
+        let command = system::paths::spawnable_exe()
+            .map_err(|e| anyhow!("cannot resolve the orx binary for its MCP server: {e}"))?;
+        Ok(McpServer {
+            command: command.to_string_lossy().into_owned(),
+            args: ["mcp"],
+            env: [
+                ("ORX_UP_PORT", self.up_port.to_string()),
+                ("ORX_SESSION_ID", session_id.to_string()),
+                ("ORX_AGENT_TOKEN", self.agent_token(session_id)),
+            ],
+        })
+    }
+
+    pub fn prepare(
+        &self,
+        cmd: &mut tokio::process::Command,
+        session_id: &str,
+        harness: &str,
+        up_port: Option<u16>,
+    ) -> Result<()> {
+        set_chat_session_env(cmd, session_id, harness, up_port, self)
+    }
+}
+
+fn set_chat_session_env(
     cmd: &mut tokio::process::Command,
     session_id: &str,
     harness: &str,
     up_port: Option<u16>,
+    env: &AgentEnv,
 ) -> system::error::Result<()> {
     let data_dir = system::paths::canonical_data_dir().map_err(|error| {
         anyhow!("The agent could not be given this dashboard's data directory: {error:#}")
@@ -179,7 +220,7 @@ pub fn set_chat_session_env(
     cmd.env("ORX_DATA_DIR", data_dir);
     cmd.env(LOCAL_SESSION_ENV, "1");
     cmd.env("ORX_SESSION_ID", session_id);
-    cmd.env("ORX_AGENT_TOKEN", agent_token(session_id));
+    cmd.env("ORX_AGENT_TOKEN", env.agent_token(session_id));
     match up_port {
         Some(port) => {
             cmd.env(UP_PORT_ENV, port.to_string());
@@ -190,14 +231,7 @@ pub fn set_chat_session_env(
             cmd.env_remove(UP_VERSION_ENV);
         }
     }
-    match up_auth_token() {
-        Some(token) => {
-            cmd.env(UP_AUTH_TOKEN_ENV, token);
-        }
-        None => {
-            cmd.env_remove(UP_AUTH_TOKEN_ENV);
-        }
-    }
+    cmd.env(UP_AUTH_TOKEN_ENV, &env.auth_token);
     // PATH_GUARD joins on `:`, which a drive letter splits; on Windows only prepare_env's
     // fronting applies.
     #[cfg(windows)]
@@ -263,38 +297,10 @@ pub fn set_chat_session_env(
 }
 
 pub const WAIT_MAX_SECONDS: u64 = 1800;
-pub const TOOL_TIMEOUT_SECONDS: u64 = WAIT_MAX_SECONDS + 60;
+pub(crate) const TOOL_TIMEOUT_SECONDS: u64 = WAIT_MAX_SECONDS + 60;
 
-static AGENT_KEY: OnceLock<String> = OnceLock::new();
-
-pub fn set_agent_key(key: String) {
-    let _ = AGENT_KEY.set(key);
-}
-
-pub fn agent_token(session_id: &str) -> String {
-    let key = AGENT_KEY.get_or_init(|| format!("{}{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4()));
-    Sha256::digest(format!("{key}:{session_id}").as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
-
-pub struct McpServer {
-    pub command: String,
-    pub args: [&'static str; 1],
-    pub env: [(&'static str, String); 3],
-}
-
-pub fn mcp_server(session_id: &str, up_port: u16) -> Result<McpServer> {
-    let command = system::paths::spawnable_exe()
-        .map_err(|e| anyhow!("cannot resolve the orx binary for its MCP server: {e}"))?;
-    Ok(McpServer {
-        command: command.to_string_lossy().into_owned(),
-        args: ["mcp"],
-        env: [
-            ("ORX_UP_PORT", up_port.to_string()),
-            ("ORX_SESSION_ID", session_id.to_string()),
-            ("ORX_AGENT_TOKEN", agent_token(session_id)),
-        ],
-    })
+pub(crate) struct McpServer {
+    pub(crate) command: String,
+    pub(crate) args: [&'static str; 1],
+    pub(crate) env: [(&'static str, String); 3],
 }

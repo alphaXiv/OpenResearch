@@ -4,23 +4,22 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 
 use crate::ctx::TurnCtx;
-use crate::slot::{ActiveTurn, SlotHolder, TurnGuard, TurnState};
+use crate::slot::{ActiveTurn, Reservation, SlotHolder, TurnState};
 use crate::steer::{SteerReceiver, TurnSettings};
 use crate::targets::{
     remove_target_pointer_if_matches, target_event_path, target_event_pointer, target_event_start,
 };
-use crate::TurnEvent;
-use crate::{sink, Turns};
+use crate::{sink, QueueQuery, Turns, Usage};
 use agents::contract::DeliveryState;
 use store::Store;
 use system::error::Result;
 use system::now_ms;
 
 impl Turns {
-    pub async fn launch_turn_ctx(
+    pub(crate) async fn launch_turn_ctx(
         self: &Arc<Self>,
         ctx: TurnCtx,
-        mut guard: TurnGuard,
+        mut guard: Reservation,
     ) -> Result<Option<String>> {
         let sid = ctx.session_id.clone();
         let turn_id = ctx.turn_id.clone();
@@ -30,16 +29,16 @@ impl Turns {
         {
             drop(turns);
             let _ = Store::open().and_then(|store| store.interrupt_chat_turn(&turn_id));
-            guard.release().await;
+            guard.release_in_place().await;
             return Ok(None);
         }
         self.launch_turn_ctx_locked(ctx, guard, turns)
     }
 
-    pub fn launch_turn_ctx_locked(
+    pub(crate) fn launch_turn_ctx_locked(
         self: &Arc<Self>,
         mut ctx: TurnCtx,
-        guard: TurnGuard,
+        guard: Reservation,
         mut turns: tokio::sync::MutexGuard<'_, HashMap<String, TurnState>>,
     ) -> Result<Option<String>> {
         let sid = ctx.session_id.clone();
@@ -200,17 +199,31 @@ impl Turns {
             let model = ctx.model.as_deref();
             if let Some(since) = limited_at {
                 if let Some(reset) = ctx.usage_resets.account.filter(|at| *at > now_ms()) {
-                    ctx.host.observer().usage_limit(account, None, reset, since);
+                    ctx.host.observer().usage(
+                        account,
+                        None,
+                        Usage::Limited {
+                            reset_at: reset,
+                            since,
+                        },
+                    );
                 }
                 if let (Some(model), Some(reset)) =
                     (model, ctx.usage_resets.model.filter(|at| *at > now_ms()))
                 {
-                    ctx.host
-                        .observer()
-                        .usage_limit(account, Some(model), reset, since);
+                    ctx.host.observer().usage(
+                        account,
+                        Some(model),
+                        Usage::Limited {
+                            reset_at: reset,
+                            since,
+                        },
+                    );
                 }
             } else if _terminal_won && usage_outcome == "done" && !resumed {
-                ctx.host.observer().usage_succeeded(account, model, started);
+                ctx.host
+                    .observer()
+                    .usage(account, model, Usage::Succeeded { started });
             }
             ctx.host
                 .finish_turn(&ctx.session_id, Some(&ctx.assistant.id), true)
@@ -230,7 +243,7 @@ impl Turns {
         Ok(Some(turn_id))
     }
 
-    pub async fn finish_turn(
+    pub(crate) async fn finish_turn(
         self: &Arc<Self>,
         session_id: &str,
         message_id: Option<&str>,
@@ -256,14 +269,14 @@ impl Turns {
                 .get_chat_session(session_id)
                 .ok()
                 .flatten()
-                .map(|session| self.observer().session_json(Some(&store), &session, false));
+                .map(|session| self.observer().session_view(Some(&store), &session));
             (session, Self::delegator(&store, session_id))
         } else {
             (None, None)
         };
         let held = held_reply(session_id).await;
         let next = {
-            let refreshed = self.observer().refresh_queue(session_id);
+            let refreshed = self.observer().queue_state(session_id, QueueQuery::Refresh);
             let mut turns = self.slots.lock().await;
             let matches = match (turns.get(session_id), message_id) {
                 (Some(TurnState::Active(active)), Some(message_id)) => {
@@ -275,23 +288,22 @@ impl Turns {
             if !matches {
                 return;
             }
-            let drains = to_queue && refreshed && self.observer().drains_queue(session_id);
+            let drains = to_queue
+                && refreshed
+                && self.observer().queue_state(session_id, QueueQuery::Drains);
             let next = self.pass_slot(&mut turns, session_id, drains, held.as_deref());
-            let busy = next != SlotHolder::None;
-            if let Some(mut session) = session {
-                session.busy = busy;
-                self.emit(TurnEvent::ChatSession {
-                    session: Box::new(session),
-                });
+            let busy = !matches!(next, SlotHolder::None);
+            if let Some(session) = session {
+                session(busy);
             }
             self.emit_busy(session_id, busy, delegator);
             next
         };
-        self.observer().turn_ended(session_id, next).await;
+        self.observer().slot_passed(session_id, next, true).await;
     }
 
-    pub fn pass_slot(
-        &self,
+    pub(crate) fn pass_slot(
+        self: &Arc<Self>,
         turns: &mut HashMap<String, TurnState>,
         session_id: &str,
         drains: bool,
@@ -299,29 +311,31 @@ impl Turns {
     ) -> SlotHolder {
         let admitting = !self.exiting.load(std::sync::atomic::Ordering::SeqCst)
             && !self.deleting_sessions.lock().unwrap().contains(session_id);
-        let next = if drains {
+        let next: SlotHolder<()> = if drains {
             SlotHolder::Queue
         } else if admitting && held.is_some_and(agents::contract::HeldReply::claim) {
-            SlotHolder::HeldReply
+            SlotHolder::HeldReply(())
         } else {
             SlotHolder::None
         };
         match next {
             SlotHolder::Queue => {
                 turns.insert(session_id.to_string(), TurnState::Draining);
+                SlotHolder::Queue
             }
-            SlotHolder::HeldReply => {
+            SlotHolder::HeldReply(()) => {
                 turns.insert(
                     session_id.to_string(),
                     TurnState::Reserved { turn_id: None },
                 );
+                SlotHolder::HeldReply(Reservation::adopt(self, session_id))
             }
             SlotHolder::None => {
                 self.release_durable_turn(session_id);
                 turns.remove(session_id);
+                SlotHolder::None
             }
         }
-        next
     }
 }
 

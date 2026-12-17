@@ -11,8 +11,8 @@ use crate::{ChatHost, TurnSubmission};
 use agents::transcript::{OrxDisplay, OrxKind, OrxSource};
 use store::{ReadyChatSubscription, Store, ToldEvent};
 use system::error::Result;
-use turns::slot::{TurnGuard, TurnState};
-use turns::stored_to_wire;
+use turns::transcript::stored_to_wire;
+use turns::{Reservation, Reserve};
 
 const USER_PREVIEW_CHARS: usize = 300;
 
@@ -289,7 +289,7 @@ async fn deliver_claimed_news(
     chat: &Arc<ChatHost>,
     session_id: &str,
     items: Vec<News>,
-    mut guard: TurnGuard,
+    guard: Reservation,
 ) -> Result<()> {
     let prepared: Result<_> = (|| {
         let store = Store::open()?;
@@ -332,7 +332,7 @@ async fn deliver_claimed_news(
         }
     }
     if let Err(error) = submitted {
-        if !chat.turns.is_busy(session_id).await {
+        if !chat.turns.state(session_id).await.is_some() {
             eprintln!("orx up: news for {session_id}: {error}");
         }
     }
@@ -342,7 +342,7 @@ async fn deliver_claimed_news(
 async fn deliver_session_news(
     chat: &Arc<ChatHost>,
     session_id: &str,
-    guard: TurnGuard,
+    guard: Reservation,
 ) -> Result<()> {
     let pending = {
         let store = Store::open()?;
@@ -350,7 +350,7 @@ async fn deliver_session_news(
     };
     let mut items = Vec::new();
     for item in pending {
-        if matches!(item, News::Answer(_)) && chat.turns.is_busy(item.target()).await {
+        if matches!(item, News::Answer(_)) && chat.turns.state(item.target()).await.is_some() {
             continue;
         }
         items.push(item);
@@ -426,7 +426,7 @@ pub async fn deliver_news(
     }
     let mut by_chat: BTreeMap<String, Vec<News>> = BTreeMap::new();
     for item in chat_news(&store, None)? {
-        if matches!(item, News::Answer(_)) && chat.turns.is_busy(item.target()).await {
+        if matches!(item, News::Answer(_)) && chat.turns.state(item.target()).await.is_some() {
             continue;
         }
         by_chat
@@ -435,21 +435,17 @@ pub async fn deliver_news(
             .push(item);
     }
     for (session_id, items) in by_chat {
-        let Some(mut guard) = TurnGuard::claim_idle(
-            &chat.turns,
-            &session_id,
-            TurnState::Reserved { turn_id: None },
-            false,
-        )
-        .await
+        let Some(mut guard) = chat
+            .turns
+            .reserve(
+                &session_id,
+                Reserve::Idle {
+                    allow_queued: false,
+                },
+            )
+            .await
         else {
-            if chat
-                .turns
-                .steering
-                .lock()
-                .unwrap()
-                .contains_key(&session_id)
-            {
+            if chat.turns.steering(&session_id).is_some() {
                 let steerable: Vec<News> = items
                     .into_iter()
                     .filter(|item| !chat.is_waiting_on_news(&session_id, item.target()))
@@ -464,16 +460,12 @@ pub async fn deliver_news(
             guard.release().await;
             return Ok(());
         }
-        if let Some(plan) = chat
-            .turns
-            .plan_resume_compaction(&store, &session_id, false)
-        {
+        if let Some(plan) = guard.plan_compaction(&store, false) {
             let session = session_id.clone();
             let moving_flag = data_dir_move_in_progress.cloned();
             let owner = chat.clone();
-            match chat
-                .turns
-                .spawn_resume_compaction(plan, guard, move |mut guard| async move {
+            match guard
+                .compact_then(plan, move |guard| async move {
                     let chat = owner;
                     if moving_flag
                         .as_ref()

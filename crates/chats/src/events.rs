@@ -12,16 +12,17 @@ use agents::{HarnessAuthState, PermissionMode};
 use keep::KeptHandle;
 use store::{InvocationIdentity, LocalProject, Store};
 use system::error::{anyhow, Result};
-use turns::sink::record_unowned;
+use turns::record_unowned;
 
 struct ChatEvents {
     host: Weak<ChatHost>,
     session_id: String,
     harness: String,
     project: Option<LocalProject>,
+    env: Arc<turns::AgentEnv>,
 }
 
-pub fn session_events(
+pub(crate) fn session_events(
     host: &Arc<ChatHost>,
     session_id: &str,
     harness: &str,
@@ -32,6 +33,7 @@ pub fn session_events(
         session_id: session_id.to_string(),
         harness: harness.to_string(),
         project,
+        env: host.env.clone(),
     })
 }
 
@@ -67,7 +69,8 @@ impl SessionEvents for ChatEvents {
 
     fn prepare_command(&self, command: &mut tokio::process::Command) -> Result<()> {
         let up_port = self.host.upgrade().and_then(|host| host.up_port());
-        turns::env::set_chat_session_env(command, &self.session_id, &self.harness, up_port)
+        self.env
+            .prepare(command, &self.session_id, &self.harness, up_port)
     }
 
     async fn playbook(&self, skills_dir: Option<&'static str>) -> Result<(PathBuf, String)> {
@@ -97,7 +100,7 @@ impl SessionEvents for ChatEvents {
     }
 
     fn agent_token(&self) -> String {
-        turns::env::agent_token(&self.session_id)
+        self.env.agent_token(&self.session_id)
     }
 
     fn delegated(&self) -> bool {
@@ -182,7 +185,7 @@ impl SessionEvents for ChatEvents {
 
     async fn is_busy(&self) -> bool {
         match self.host.upgrade() {
-            Some(host) => host.turns.is_busy(&self.session_id).await,
+            Some(host) => host.turns.state(&self.session_id).await.is_some(),
             None => false,
         }
     }
@@ -190,7 +193,8 @@ impl SessionEvents for ChatEvents {
     fn resolve_zombie_prompt(&self, prompt_id: &str) {
         if let Some(host) = self.host.upgrade() {
             host.turns
-                .resolve_zombie_prompt(&self.session_id, prompt_id);
+                .permissions()
+                .settle_zombie(&self.session_id, prompt_id);
         }
     }
 
@@ -223,7 +227,10 @@ impl SessionEvents for ChatEvents {
 
     fn mint_gate(&self, plan: bool, bypass: bool) -> String {
         match self.host.upgrade() {
-            Some(host) => host.turns.mint_gate_token(&self.session_id, plan, bypass),
+            Some(host) => host
+                .turns
+                .permissions()
+                .mint_gate(&self.session_id, plan, bypass),
             None => uuid::Uuid::new_v4().to_string(),
         }
     }
@@ -231,12 +238,13 @@ impl SessionEvents for ChatEvents {
     fn restore_gate(&self, token: &str, plan: bool, bypass: bool) {
         if let Some(host) = self.host.upgrade() {
             host.turns
-                .restore_gate_token(&self.session_id, token, plan, bypass);
+                .permissions()
+                .restore_gate(&self.session_id, token, plan, bypass);
         }
     }
 
     fn settle_permission(&self, prompt_id: &str, decision: PermissionDecision) -> Result<()> {
-        self.host()?.turns.settle_permission(prompt_id, decision)
+        self.host()?.turns.permissions().decide(prompt_id, decision)
     }
 
     fn permission_mode(&self) -> Result<Option<PermissionMode>> {
@@ -303,7 +311,8 @@ impl SessionEvents for ChatEvents {
     fn resolve_stale_prompts(&self) -> Result<()> {
         self.host()?
             .turns
-            .resolve_stale_prompts(&self.session_id, true)
+            .permissions()
+            .settle_stale(&self.session_id, true)
     }
 
     async fn set_plan_mode(&self, plan_mode: bool) -> Result<()> {
@@ -383,7 +392,10 @@ impl SessionEvents for ChatEvents {
     }
 
     async fn reserve(&self) -> Result<Box<dyn Send>> {
-        let guard = turns::slot::TurnGuard::claim(&self.host()?.turns, &self.session_id, None)
+        let guard = self
+            .host()?
+            .turns
+            .reserve(&self.session_id, turns::Reserve::Turn(None))
             .await
             .ok_or_else(|| {
                 anyhow!("Chat is busy; try changing the option again after the turn finishes")

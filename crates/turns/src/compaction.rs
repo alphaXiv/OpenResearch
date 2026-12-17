@@ -5,9 +5,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
 
-use crate::slot::{ActiveTurn, TurnGuard, TurnState};
-use crate::TurnEvent;
-use crate::{message_event, sink, stored_to_wire, Turns};
+use crate::slot::{ActiveTurn, Reservation, TurnState};
+use crate::{sink, stored_to_wire, TurnEvent, Turns};
 use agents::transcript::{ContextUsage, WireMessage, WirePart};
 use store::{Store, StoredChatMessage, StoredChatSession};
 use system::error::{anyhow, Result};
@@ -15,7 +14,7 @@ use system::now_ms;
 
 pub const COMPACTED_TOOL: &str = "compacted";
 
-pub fn fail_running_compaction(parts: &mut [WirePart]) {
+pub(crate) fn fail_running_compaction(parts: &mut [WirePart]) {
     for part in parts {
         if part.tool.as_deref() != Some(COMPACTED_TOOL) {
             continue;
@@ -28,7 +27,7 @@ pub fn fail_running_compaction(parts: &mut [WirePart]) {
     }
 }
 
-pub const COMPACT_SUMMARY_TIMEOUT: Duration = Duration::from_secs(180);
+const COMPACT_SUMMARY_TIMEOUT: Duration = Duration::from_secs(180);
 
 pub const COMPACT_SYSTEM_PROMPT: &str = "You are compacting a coding chat so it can continue in a fresh session. \
 Summarize the transcript below: what the user is trying to do, the decisions taken and why, the files and commands that matter, \
@@ -39,8 +38,27 @@ Summarize the planning conversation for the incoming Director: the research goal
 Keep exact commit SHAs, run IDs, file paths, thresholds, and numbers. Write the handoff summary only.";
 
 impl Turns {
-    pub async fn compact_session(self: &Arc<Self>, session_id: &str) -> Result<WireMessage> {
-        let Some(guard) = TurnGuard::claim(self, session_id, None).await else {
+    pub async fn compact(self: &Arc<Self>, session_id: &str) -> Result<WireMessage> {
+        self.compact_session(session_id).await
+    }
+
+    pub async fn compact_director(
+        self: &Arc<Self>,
+        session_id: &str,
+        swarm_id: &str,
+        title: &str,
+        goal: &str,
+    ) {
+        if let Err(err) = self
+            .compact_for_director(swarm_id, session_id, title, goal)
+            .await
+        {
+            self.report_director_compaction_error(session_id, &err);
+        }
+    }
+
+    async fn compact_session(self: &Arc<Self>, session_id: &str) -> Result<WireMessage> {
+        let Some(guard) = Reservation::claim(self, session_id, None).await else {
             return Err(anyhow!("session is busy — interrupt it first"));
         };
         let session = {
@@ -97,14 +115,14 @@ impl Turns {
         Ok(marker)
     }
 
-    pub async fn compact_for_director(
+    async fn compact_for_director(
         self: &Arc<Self>,
         swarm_id: &str,
         session_id: &str,
         swarm_title: &str,
         swarm_goal: &str,
     ) -> Result<bool> {
-        let Some(guard) = TurnGuard::claim(self, session_id, None).await else {
+        let Some(guard) = Reservation::claim(self, session_id, None).await else {
             self.defer_director_compaction(
                 swarm_id.to_string(),
                 session_id.to_string(),
@@ -117,7 +135,7 @@ impl Turns {
             .await
     }
 
-    pub fn defer_director_compaction(
+    pub(crate) fn defer_director_compaction(
         self: &Arc<Self>,
         swarm_id: String,
         session_id: String,
@@ -154,7 +172,7 @@ impl Turns {
                     if !still_attached {
                         return;
                     }
-                    if let Some(guard) = TurnGuard::claim(&host, &session_id, None).await {
+                    if let Some(guard) = Reservation::claim(&host, &session_id, None).await {
                         if let Err(error) = host
                             .compact_for_director_with_guard(
                                 guard,
@@ -181,7 +199,7 @@ impl Turns {
         });
     }
 
-    pub fn report_director_compaction_error(&self, session_id: &str, error: &anyhow::Error) {
+    pub(crate) fn report_director_compaction_error(&self, session_id: &str, error: &anyhow::Error) {
         eprintln!("orx swarm: director compaction failed for {session_id}: {error:#}");
         match Store::open() {
             Ok(store) => {
@@ -206,9 +224,9 @@ impl Turns {
         }
     }
 
-    pub async fn compact_for_director_with_guard(
+    async fn compact_for_director_with_guard(
         self: &Arc<Self>,
-        guard: TurnGuard,
+        guard: Reservation,
         session_id: &str,
         swarm_title: &str,
         swarm_goal: &str,
@@ -226,7 +244,7 @@ impl Turns {
             return Ok(false);
         }
 
-        self.end_agents(session_id).await;
+        agents::end_session(session_id, agents::contract::EndReason::Ended).await;
         {
             let store = Store::open()?;
             store.set_chat_session_native_id(session_id, None)?;
@@ -279,7 +297,7 @@ impl Turns {
         Ok(true)
     }
 
-    pub async fn run_director_compaction(
+    async fn run_director_compaction(
         self: Arc<Self>,
         session_id: String,
         session: StoredChatSession,
@@ -334,7 +352,7 @@ impl Turns {
         self.observer().drain_queue(&session_id).await;
     }
 
-    pub async fn director_compaction_summary(
+    async fn director_compaction_summary(
         &self,
         session: &StoredChatSession,
         snapshot: &str,
@@ -376,7 +394,7 @@ impl Turns {
         )
     }
 
-    pub async fn run_compaction(
+    async fn run_compaction(
         self: Arc<Self>,
         session_id: String,
         session: StoredChatSession,
@@ -419,7 +437,7 @@ impl Turns {
         self.observer().drain_queue(&session_id).await;
     }
 
-    pub async fn compaction_outcome(
+    async fn compaction_outcome(
         self: &Arc<Self>,
         session_id: &str,
         session: &StoredChatSession,
@@ -459,7 +477,7 @@ impl Turns {
         }
     }
 
-    pub fn apply_compaction(
+    pub(crate) fn apply_compaction(
         &self,
         store: &Store,
         session_id: &str,
@@ -477,7 +495,7 @@ impl Turns {
         Ok(())
     }
 
-    pub fn plan_resume_compaction(
+    pub(crate) fn plan_resume_compaction(
         &self,
         store: &Store,
         session_id: &str,
@@ -522,14 +540,14 @@ impl Turns {
         })
     }
 
-    pub async fn spawn_resume_compaction<F, Fut>(
+    pub(crate) async fn spawn_resume_compaction<F, Fut>(
         self: &Arc<Self>,
         plan: ResumeCompaction,
-        guard: TurnGuard,
+        guard: Reservation,
         resume: F,
-    ) -> std::result::Result<(), TurnGuard>
+    ) -> std::result::Result<(), Reservation>
     where
-        F: FnOnce(TurnGuard) -> Fut + Send + 'static,
+        F: FnOnce(Reservation) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = ()> + Send + 'static,
     {
         let (marker, delegator) = {
@@ -615,7 +633,7 @@ impl Turns {
                     return;
                 }
                 turns.insert(session_id.clone(), TurnState::Reserved { turn_id: None });
-                TurnGuard::adopt(&host, &session_id)
+                Reservation::adopt(&host, &session_id)
             };
             resume(guard).await;
         });
@@ -633,14 +651,14 @@ impl Turns {
         Ok(())
     }
 
-    pub async fn owns_compaction(&self, session_id: &str, message_id: &str) -> bool {
+    async fn owns_compaction(&self, session_id: &str, message_id: &str) -> bool {
         matches!(
             self.slots.lock().await.get(session_id),
             Some(TurnState::Active(active)) if active.message_id == message_id
         )
     }
 
-    pub async fn compaction_summary(
+    async fn compaction_summary(
         &self,
         session: &StoredChatSession,
         harness: &dyn agents::contract::Agent,
@@ -679,7 +697,7 @@ impl Turns {
         ))
     }
 
-    pub fn publish_compaction_marker(
+    pub(crate) fn publish_compaction_marker(
         &self,
         store: &Store,
         session_id: &str,
@@ -725,15 +743,15 @@ impl Turns {
         } else {
             message.parent_id = store.upsert_chat_message_on_branch(&stored)?;
         }
-        self.emit(message_event(&message, session_id));
+        self.emit(TurnEvent::message(&message, session_id));
         Ok(message)
     }
 }
 
 pub struct ResumeCompaction {
-    pub session_id: String,
-    pub session: StoredChatSession,
-    pub snapshot: String,
+    session_id: String,
+    session: StoredChatSession,
+    snapshot: String,
 }
 
 pub fn is_reseeded_compaction(message: &StoredChatMessage) -> bool {
@@ -751,10 +769,10 @@ pub fn is_reseeded_compaction(message: &StoredChatMessage) -> bool {
     })
 }
 
-pub const WAKE_COMPACT_SHARE: f64 = 0.70;
-pub const COLD_COMPACT_MIN_TOKENS: u64 = 200_000;
+const WAKE_COMPACT_SHARE: f64 = 0.70;
+const COLD_COMPACT_MIN_TOKENS: u64 = 200_000;
 
-pub struct CompactCtx {
+pub(crate) struct CompactCtx {
     pub profile: Option<String>,
     pub host: Arc<Turns>,
     pub session_id: String,

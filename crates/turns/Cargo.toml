@@ -18,7 +18,6 @@ async-trait.workspace = true
 fd-lock.workspace = true
 futures.workspace = true
 keep = { path = "../keep" }
-reqwest.workspace = true
 rusqlite.workspace = true
 schemars.workspace = true
 serde.workspace = true

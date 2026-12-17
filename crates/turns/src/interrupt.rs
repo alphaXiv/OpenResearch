@@ -5,22 +5,51 @@ use std::time::Duration;
 use crate::compaction::fail_running_compaction;
 use crate::slot::TurnState;
 use crate::targets::{reconcile_target_file, remove_target_pointer_if_matches, target_event_path};
-use crate::{message_event, sink, stored_to_wire, Turns};
-use agents::contract::EndReason;
+use crate::{sink, stored_to_wire, QueueQuery, Release, TurnEvent, Turns};
 use agents::transcript::{SteerMessage, WireMessage, WirePart};
 use store::{Store, StoredChatMessage};
 use system::error::Result;
 use system::now_ms;
 
+pub enum Stop {
+    Cancel,
+    Hold,
+    User,
+    TakeOver(String),
+    Agent,
+}
+
 impl Turns {
-    pub async fn interrupt_all(self: &Arc<Self>) {
-        let sessions = self.busy_sessions().await;
-        futures::future::join_all(sessions.iter().map(|session_id| self.interrupt(session_id)))
-            .await;
+    pub fn lift_hold(&self, session_id: &str) -> bool {
+        self.stopped.lock().unwrap().remove(session_id)
     }
 
-    pub async fn stop_for_shutdown(self: &Arc<Self>) {
-        let sessions = self.busy_sessions().await;
+    pub async fn stop(self: &Arc<Self>, session_id: &str, how: Stop) -> Result<bool> {
+        let mode = match how {
+            Stop::Cancel => StopMode::Cancel,
+            Stop::Hold => StopMode::Hold,
+            Stop::User => StopMode::User,
+            Stop::TakeOver(turn_id) => StopMode::TakeOver(turn_id),
+            Stop::Agent => {
+                self.interrupt_agent(session_id).await?;
+                return Ok(true);
+            }
+        };
+        self.stop_turn(session_id, mode).await
+    }
+
+    pub(crate) async fn interrupt_all(self: &Arc<Self>) {
+        let sessions = self.busy().await;
+        futures::future::join_all(
+            sessions
+                .iter()
+                .map(|session_id| self.stop_turn(session_id, StopMode::Cancel)),
+        )
+        .await;
+    }
+
+    pub(crate) async fn stop_for_shutdown(self: &Arc<Self>) {
+        let sessions = self.busy().await;
         let stops = sessions.iter().map(|session_id| async move {
             if let Err(error) = self.stop_turn(session_id, StopMode::Shutdown).await {
                 eprintln!("orx up: failed to stop turn {session_id} for shutdown: {error}");
@@ -29,7 +58,7 @@ impl Turns {
         futures::future::join_all(stops).await;
     }
 
-    pub async fn interrupt_agent(&self, session_id: &str) -> Result<()> {
+    async fn interrupt_agent(&self, session_id: &str) -> Result<()> {
         let Some(session) = Store::open()?.get_chat_session(session_id)? else {
             return Ok(());
         };
@@ -41,19 +70,11 @@ impl Turns {
         Ok(())
     }
 
-    pub async fn end_agents(&self, session_id: &str) {
-        agents::end_session(session_id, EndReason::Ended).await;
-    }
-
-    pub async fn interrupt(self: &Arc<Self>, session_id: &str) -> Result<bool> {
-        self.stop_turn(session_id, StopMode::Cancel).await
-    }
-
-    pub async fn interrupt_and_hold(self: &Arc<Self>, session_id: &str) -> Result<bool> {
-        self.stop_turn(session_id, StopMode::Hold).await
-    }
-
-    pub async fn stop_turn(self: &Arc<Self>, session_id: &str, mode: StopMode) -> Result<bool> {
+    pub(crate) async fn stop_turn(
+        self: &Arc<Self>,
+        session_id: &str,
+        mode: StopMode,
+    ) -> Result<bool> {
         let takeover = matches!(mode, StopMode::TakeOver(_));
         let user = mode == StopMode::User || takeover;
         let cancel = user || matches!(mode, StopMode::Cancel | StopMode::Hold);
@@ -82,7 +103,9 @@ impl Turns {
             };
             if mode == StopMode::User
                 && matches!(state, TurnState::Reserved { .. })
-                && self.observer().dispatching(session_id)
+                && self
+                    .observer()
+                    .queue_state(session_id, QueueQuery::Dispatching)
             {
                 return Ok(false);
             }
@@ -129,7 +152,7 @@ impl Turns {
                             native_harness: None,
                         });
                     }
-                    self.emit(message_event(&assistant, session_id));
+                    self.emit(TurnEvent::message(&assistant, session_id));
                 }
             }
             active.handle.abort();
@@ -218,7 +241,7 @@ impl Turns {
                             .or(message);
                 }
                 if let Some(message) = message {
-                    host.emit(message_event(&message, &session_id));
+                    host.emit(TurnEvent::message(&message, &session_id));
                 }
                 let recorded_notices = if !read_steers.is_empty()
                     || !retained_steers.is_empty()
@@ -242,7 +265,7 @@ impl Turns {
                     for steer in retained_steers.iter().chain(&unknown_steers) {
                         host.observer().forget_steer(&session_id, &steer.id);
                     }
-                    host.observer().release_steers(&session_id);
+                    host.observer().release_steers(&session_id, Release::All);
                 } else {
                     let mut still_held = HashSet::new();
                     for steer in &retained_steers {
@@ -274,7 +297,7 @@ impl Turns {
                         }
                     }
                     host.observer()
-                        .release_steers_except(&session_id, &still_held);
+                        .release_steers(&session_id, Release::AllExcept(&still_held));
                 }
                 let _ = std::fs::remove_file(target_event_path(&session_id, &active.message_id));
                 remove_target_pointer_if_matches(&session_id, &active.message_id);
@@ -316,7 +339,7 @@ impl Turns {
         Ok(true)
     }
 
-    pub fn record_interruption(&self, session_id: &str) {
+    fn record_interruption(&self, session_id: &str) {
         let mut msg = WireMessage {
             id: format!("msg_{}", uuid::Uuid::new_v4()),
             role: "assistant".into(),
@@ -355,13 +378,13 @@ impl Turns {
         };
         if let Some(parent) = persisted {
             msg.parent_id = parent;
-            self.emit(message_event(&msg, session_id));
+            self.emit(TurnEvent::message(&msg, session_id));
         }
     }
 }
 
 #[derive(PartialEq, Eq)]
-pub enum StopMode {
+pub(crate) enum StopMode {
     Cancel,
     Hold,
     User,
