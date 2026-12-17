@@ -414,9 +414,9 @@ async fn handle_control(
 #[cfg(unix)]
 async fn stop_preview(chat: &Chats, auth: &RemoteAuth) -> StopPreview {
     StopPreview {
-        active_turn_count: chat.busy().working().await.len(),
-        queued_message_count: chat.busy().queued(),
-        pending_permission_count: chat.busy().pending_permissions(),
+        active_turn_count: chat.turns().busy().await.len(),
+        queued_message_count: chat.queued_count(),
+        pending_permission_count: chat.turns().pending_permission_count(),
         // Read-only: opening for writing queues behind every chat writer, past the control timeout.
         active_run_count: Store::open_read_only(system::paths::data_dir())
             .and_then(|store| {

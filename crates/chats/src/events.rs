@@ -125,8 +125,7 @@ impl SessionHost for ChatEvents {
             SessionNote::PromptGone(prompt_id) => {
                 if let Some(host) = self.host.upgrade() {
                     host.turns
-                        .permissions()
-                        .settle_zombie(&self.session_id, prompt_id);
+                        .resolve_zombie_prompt(&self.session_id, prompt_id);
                 }
             }
             SessionNote::SteerReleased(steer_id) => {
@@ -141,8 +140,7 @@ impl SessionHost for ChatEvents {
             } => {
                 if let Some(host) = self.host.upgrade() {
                     host.turns
-                        .permissions()
-                        .restore_gate(&self.session_id, token, plan, bypass);
+                        .restore_gate_token(&self.session_id, token, plan, bypass);
                 }
             }
             SessionNote::Rerouted { key, model } => {
@@ -232,16 +230,13 @@ impl SessionHost for ChatEvents {
 
     fn mint_gate(&self, plan: bool, bypass: bool) -> String {
         match self.host.upgrade() {
-            Some(host) => host
-                .turns
-                .permissions()
-                .mint_gate(&self.session_id, plan, bypass),
+            Some(host) => host.turns.mint_gate_token(&self.session_id, plan, bypass),
             None => uuid::Uuid::new_v4().to_string(),
         }
     }
 
     fn settle_permission(&self, prompt_id: &str, decision: PermissionDecision) -> Result<()> {
-        self.host()?.turns.permissions().decide(prompt_id, decision)
+        self.host()?.turns.settle_permission(prompt_id, decision)
     }
 
     fn permission_mode(&self) -> Result<Option<PermissionMode>> {
@@ -273,8 +268,7 @@ impl SessionHost for ChatEvents {
     fn resolve_stale_prompts(&self) -> Result<()> {
         self.host()?
             .turns
-            .permissions()
-            .settle_stale(&self.session_id, true)
+            .resolve_stale_prompts(&self.session_id, true)
     }
 
     async fn set_plan_mode(&self, plan_mode: bool) -> Result<()> {

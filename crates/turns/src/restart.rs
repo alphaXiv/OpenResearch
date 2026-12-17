@@ -13,43 +13,22 @@ use agents::transcript::{upsert_preserving_children, WireMessage, WirePart};
 use store::Store;
 use system::error::Result;
 
-pub enum Shutdown {
-    StopAdmitting,
-    StopAdmittingUnlessRestartStops,
-    HandOff,
-    InterruptAll,
-    StopAll,
-    StopKept,
-    StopKeptForDataDirMove,
-    ReleaseLeases,
-}
-
 pub enum Adopt {
     Kept { reachable: bool },
     Expired,
 }
 
 impl Turns {
-    pub async fn shut_down(self: &Arc<Self>, how: Shutdown) -> bool {
-        match how {
-            Shutdown::StopAdmitting => self.stop_admitting(),
-            Shutdown::StopAdmittingUnlessRestartStops => {
-                return self.stop_admitting_unless_restart_stops().await
-            }
-            Shutdown::HandOff => self.hand_off().await,
-            Shutdown::InterruptAll => self.interrupt_all().await,
-            Shutdown::StopAll => self.stop_for_shutdown().await,
-            Shutdown::StopKept => adoption::stop_kept(|_| true, "orx up stopped").await,
-            Shutdown::StopKeptForDataDirMove => {
-                adoption::stop_kept(
-                    |owner| !matches!(owner, Some(keep::Owner::Terminal { .. })),
-                    "the data directory moved",
-                )
-                .await
-            }
-            Shutdown::ReleaseLeases => self.release_turn_leases(),
-        }
-        true
+    pub async fn stop_kept(&self) {
+        adoption::stop_kept(|_| true, "orx up stopped").await;
+    }
+
+    pub async fn stop_kept_for_data_dir_move(&self) {
+        adoption::stop_kept(
+            |owner| !matches!(owner, Some(keep::Owner::Terminal { .. })),
+            "the data directory moved",
+        )
+        .await;
     }
 
     pub async fn adopt(self: &Arc<Self>, how: Adopt) -> Result<Vec<StoredChatTurn>> {
@@ -62,7 +41,7 @@ impl Turns {
         }
     }
 
-    async fn stop_admitting_unless_restart_stops(&self) -> bool {
+    pub async fn stop_admitting_unless_restart_stops(&self) -> bool {
         let turns = self.slots.lock().await;
         let idle = self.restart_stops(&turns).is_empty();
         if idle {
@@ -91,7 +70,7 @@ impl Turns {
         sessions
     }
 
-    async fn hand_off(self: &Arc<Self>) {
+    pub async fn hand_off(self: &Arc<Self>) {
         self.stop_admitting();
         let stopped = self.stopped_by_restart().await;
 
@@ -122,7 +101,7 @@ impl Turns {
         }
     }
 
-    fn stop_admitting(&self) {
+    pub fn stop_admitting(&self) {
         self.exiting
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }

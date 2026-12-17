@@ -18,8 +18,8 @@ pub use crate::ctx::TurnOverrides;
 pub use crate::env::{export_to_chat_shell, AgentEnv, WAIT_MAX_SECONDS};
 pub use crate::interrupt::Stop;
 pub use crate::launch::{held_reply, interrupt_background};
-pub use crate::permissions::{HeldPermission, Permissions};
-pub use crate::restart::{Adopt, Shutdown};
+pub use crate::permissions::HeldPermission;
+pub use crate::restart::Adopt;
 pub use crate::sink::{native_sessions, record_unowned, session_harness};
 pub use crate::slot::{
     Admission, DeletionLease, Launching, Occupied, Reservation, Reserve, SlotHolder, State,
@@ -195,11 +195,9 @@ pub enum Usage {
 
 #[derive(Clone, Copy)]
 pub enum QueueQuery {
-    Refresh,
     Drains,
     Dispatching,
     Paused,
-    SteeringChanged,
 }
 
 pub enum Release<'a> {
@@ -244,6 +242,8 @@ pub trait TurnObserver: Send + Sync {
     fn reserved(&self, session_id: &str, overrides: &mut TurnOverrides);
     fn turn_accepted(&self, turn_id: &str);
     fn queue_state(&self, session_id: &str, query: QueueQuery) -> bool;
+    fn refresh_queue(&self, session_id: &str) -> Result<()>;
+    fn steering_changed(&self, session_id: &str);
     fn queued_sessions(&self) -> Vec<String>;
     fn pending_steers(&self, session_id: &str) -> Vec<SteerMessage>;
     fn hold_steers(&self, session_id: &str, steers: Vec<SteerMessage>)

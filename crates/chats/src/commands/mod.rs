@@ -2664,7 +2664,7 @@ impl Command for StopAndArchiveChat {
                         "The chat took on another turn. Try marking it done again.".into(),
                     )
                 })?;
-            chat.turns.stop(&id, turns::Stop::Agent).await?;
+            chat.turns.interrupt_agent(&id).await?;
             chat.stop_delegates(&id).await?;
 
             let mut cancel_sessions = HashSet::from([id.clone()]);

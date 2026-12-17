@@ -354,7 +354,8 @@ pub(in crate::commands::up) async fn begin_restart(
     } else if !stop_agents
         && !state
             .chat
-            .shut_down(turns::Shutdown::StopAdmittingUnlessRestartStops)
+            .turns()
+            .stop_admitting_unless_restart_stops()
             .await
     {
         Some("an agent is working that a restart would stop.")
@@ -365,7 +366,7 @@ pub(in crate::commands::up) async fn begin_restart(
         DRAINING.store(false, Ordering::SeqCst);
         return Err(blocked);
     }
-    state.chat.shut_down(turns::Shutdown::StopAdmitting).await;
+    state.chat.turns().stop_admitting();
     *committed = true;
     Ok(())
 }

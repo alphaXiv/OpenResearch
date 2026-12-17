@@ -3,6 +3,7 @@ use super::super::*;
 #[derive(Clone)]
 pub(in crate::commands::up) struct Server {
     pub(in crate::commands::up) chat: Arc<Chats>,
+    pub(in crate::commands::up) agent_env: Arc<turns::AgentEnv>,
     pub(in crate::commands::up) harnesses: Arc<Catalog>,
     pub(in crate::commands::up) sign_ins: Arc<agents::setup::SignIns>,
     pub(in crate::commands::up) runs: Arc<api_v2::Api>,

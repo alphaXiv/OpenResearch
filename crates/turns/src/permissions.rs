@@ -144,12 +144,7 @@ pub(crate) struct GateToken {
 }
 
 impl Turns {
-    pub(crate) fn mint_gate_token(
-        &self,
-        session_id: &str,
-        plan_mode: bool,
-        bypass: bool,
-    ) -> String {
+    pub fn mint_gate_token(&self, session_id: &str, plan_mode: bool, bypass: bool) -> String {
         let token = uuid::Uuid::new_v4().to_string();
         self.gate_tokens.lock().unwrap().insert(
             session_id.to_string(),
@@ -162,13 +157,7 @@ impl Turns {
         token
     }
 
-    pub(crate) fn restore_gate_token(
-        &self,
-        session_id: &str,
-        token: &str,
-        plan_mode: bool,
-        bypass: bool,
-    ) {
+    pub fn restore_gate_token(&self, session_id: &str, token: &str, plan_mode: bool, bypass: bool) {
         self.gate_tokens.lock().unwrap().insert(
             session_id.to_string(),
             GateToken {
@@ -187,7 +176,7 @@ impl Turns {
         self.bridge_prompted.lock().unwrap().remove(session_id)
     }
 
-    pub(crate) async fn request_permission(
+    pub async fn request_permission(
         self: &Arc<Self>,
         session_id: &str,
         token: &str,
@@ -368,7 +357,7 @@ impl Turns {
         Ok(Posted::Held(held))
     }
 
-    pub(crate) async fn post_held_card(
+    pub async fn post_held_card(
         self: &Arc<Self>,
         session_id: &str,
         prompt_id: String,
@@ -415,11 +404,7 @@ impl Turns {
         pending.remove(prompt_id)?.tx
     }
 
-    pub(crate) fn settle_permission(
-        &self,
-        prompt_id: &str,
-        decision: PermissionDecision,
-    ) -> Result<()> {
+    pub fn settle_permission(&self, prompt_id: &str, decision: PermissionDecision) -> Result<()> {
         let tx = self
             .take_pending_permission(prompt_id)
             .ok_or_else(|| anyhow!("this approval is no longer pending"))?;
@@ -447,7 +432,7 @@ impl Turns {
         }
     }
 
-    pub(crate) fn pending_permission_count(&self) -> usize {
+    pub fn pending_permission_count(&self) -> usize {
         self.pending_permissions.lock().unwrap().len()
     }
 }
@@ -465,75 +450,20 @@ pub(crate) fn is_swarm_member_session(session_id: &str) -> Result<bool> {
         .is_some_and(|swarm| swarm.status == "running"))
 }
 
-pub struct Permissions<'a>(&'a Arc<Turns>);
-
 impl Turns {
-    pub fn permissions(self: &Arc<Self>) -> Permissions<'_> {
-        Permissions(self)
-    }
-}
-
-impl Permissions<'_> {
-    pub async fn post_card(
-        &self,
-        session_id: &str,
-        prompt_id: &str,
-        prompt: WirePrompt,
-    ) -> Result<()> {
-        self.0.post_card(session_id, prompt_id, prompt).await
-    }
-
-    pub async fn hold_card(
-        &self,
-        session_id: &str,
-        prompt_id: String,
-        prompt: WirePrompt,
-    ) -> Result<HeldPermission> {
-        self.0.post_held_card(session_id, prompt_id, prompt).await
-    }
-
-    pub async fn upsert_card(
-        &self,
-        session_id: &str,
-        prompt_id: &str,
-        prompt: WirePrompt,
-    ) -> Result<bool> {
-        self.0.upsert_open_card(session_id, prompt_id, prompt).await
-    }
-
-    pub fn open_card(&self, session_id: &str, kind: &str) -> Result<Option<WirePrompt>> {
-        self.0.latest_open_card_prompt(session_id, kind)
-    }
-
-    pub async fn answer(
-        &self,
+    pub async fn answer_prompt(
+        self: &Arc<Self>,
         agent: &dyn agents::contract::Driver,
         session: &store::StoredChatSession,
         prompt: &WirePrompt,
         answer: &agents::transcript::PromptAnswer,
     ) -> Result<agents::ResumeAction> {
         let resume_ctx = crate::answer::ResumeCtx {
-            host: self.0.clone(),
+            host: self.clone(),
             session_id: session.id.clone(),
             native_session_id: session.native_session_id.clone(),
         };
         crate::sink::answer(agent, &resume_ctx, prompt, answer).await
-    }
-
-    pub async fn respond_lock(&self, session_id: &str) -> Arc<tokio::sync::Mutex<()>> {
-        self.0.respond_lock(session_id).await
-    }
-
-    pub fn settle(&self, answer: &agents::transcript::PromptAnswer) {
-        self.0.resolve_prompt_card(answer);
-    }
-
-    pub fn settle_zombie(&self, session_id: &str, prompt_id: &str) {
-        self.0.resolve_zombie_prompt(session_id, prompt_id);
-    }
-
-    pub fn settle_stale(&self, session_id: &str, native_only: bool) -> Result<()> {
-        self.0.resolve_stale_prompts(session_id, native_only)
     }
 
     pub fn settle_request<T>(
@@ -544,7 +474,6 @@ impl Permissions<'_> {
         decide: impl FnOnce(&Result<T>) -> PermissionDecision,
     ) -> Result<Result<T>> {
         let tx = self
-            .0
             .pending_permissions
             .lock()
             .unwrap()
@@ -554,12 +483,12 @@ impl Permissions<'_> {
         let result = save();
         let decision = decide(&result);
         match mark_prompt_resolved(
-            &self.0.msg_write,
+            &self.msg_write,
             session_id,
             &answer.prompt_id,
             result.is_ok().then_some(answer),
         ) {
-            Ok(Some(msg)) => self.0.emit(TurnEvent::message(&msg, session_id)),
+            Ok(Some(msg)) => self.emit(TurnEvent::message(&msg, session_id)),
             Ok(None) => {}
             Err(error) => eprintln!(
                 "orx up: env request {} could not be marked resolved: {error:#}",
@@ -570,42 +499,12 @@ impl Permissions<'_> {
         Ok(result)
     }
 
-    pub fn decide(&self, prompt_id: &str, decision: PermissionDecision) -> Result<()> {
-        self.0.settle_permission(prompt_id, decision)
-    }
-
-    pub fn mint_gate(&self, session_id: &str, plan_mode: bool, bypass: bool) -> String {
-        self.0.mint_gate_token(session_id, plan_mode, bypass)
-    }
-
-    pub fn restore_gate(&self, session_id: &str, token: &str, plan_mode: bool, bypass: bool) {
-        self.0
-            .restore_gate_token(session_id, token, plan_mode, bypass);
-    }
-
     pub fn set_gate_mode(&self, session_id: &str, plan_mode: Option<bool>, bypass: bool) {
-        if let Some(gate) = self.0.gate_tokens.lock().unwrap().get_mut(session_id) {
+        if let Some(gate) = self.gate_tokens.lock().unwrap().get_mut(session_id) {
             if let Some(plan_mode) = plan_mode {
                 gate.plan_mode = plan_mode;
             }
             gate.bypass = bypass;
         }
-    }
-
-    pub async fn request(
-        &self,
-        session_id: &str,
-        token: &str,
-        tool_name: &str,
-        tool_input: Value,
-        tool_use_id: Option<&str>,
-    ) -> Result<PermissionDecision> {
-        self.0
-            .request_permission(session_id, token, tool_name, tool_input, tool_use_id)
-            .await
-    }
-
-    pub fn pending_count(&self) -> usize {
-        self.0.pending_permission_count()
     }
 }

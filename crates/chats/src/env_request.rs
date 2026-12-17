@@ -34,8 +34,7 @@ impl Chats {
         };
         let held = self
             .turns
-            .permissions()
-            .hold_card(session_id, prompt_id, prompt)
+            .post_held_card(session_id, prompt_id, prompt)
             .await?;
         match held.wait(timeout).await {
             Some(PermissionDecision::Allow { updated_input }) => Ok(updated_input
@@ -73,7 +72,6 @@ impl Chats {
         let host = self.clone();
         tokio::task::spawn_blocking(move || {
             host.turns
-                .permissions()
                 .settle_request(
                     &session.id,
                     &req,

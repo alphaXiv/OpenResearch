@@ -285,7 +285,15 @@ impl Turns {
         };
         let held = held_reply(session_id).await;
         let next = {
-            let refreshed = self.observer().queue_state(session_id, QueueQuery::Refresh);
+            let refreshed = match self.observer().refresh_queue(session_id) {
+                Ok(()) => true,
+                Err(error) => {
+                    eprintln!(
+                        "orx up: could not reload the queued messages of chat {session_id}, so they wait: {error:#}"
+                    );
+                    false
+                }
+            };
             let mut turns = self.slots.lock().await;
             let matches = match (turns.get(session_id), message_id) {
                 (Some(TurnState::Active(active)), Some(message_id)) => {

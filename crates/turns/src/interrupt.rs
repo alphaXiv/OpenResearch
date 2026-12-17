@@ -18,8 +18,6 @@ pub enum Stop {
     Hold,
     User,
     TakeOver(String),
-    Agent,
-    LiftHold,
 }
 
 impl Turns {
@@ -29,16 +27,15 @@ impl Turns {
             Stop::Hold => StopMode::Hold,
             Stop::User => StopMode::User,
             Stop::TakeOver(turn_id) => StopMode::TakeOver(turn_id),
-            Stop::Agent => {
-                self.interrupt_agent(session_id).await?;
-                return Ok(true);
-            }
-            Stop::LiftHold => return Ok(self.stopped.lock().unwrap().remove(session_id)),
         };
         self.stop_turn(session_id, mode).await
     }
 
-    pub(crate) async fn interrupt_all(self: &Arc<Self>) {
+    pub fn lift_hold(&self, session_id: &str) -> bool {
+        self.stopped.lock().unwrap().remove(session_id)
+    }
+
+    pub async fn interrupt_all(self: &Arc<Self>) {
         let sessions = self.busy().await;
         futures::future::join_all(
             sessions
@@ -48,7 +45,7 @@ impl Turns {
         .await;
     }
 
-    pub(crate) async fn stop_for_shutdown(self: &Arc<Self>) {
+    pub async fn stop_for_shutdown(self: &Arc<Self>) {
         let sessions = self.busy().await;
         let stops = sessions.iter().map(|session_id| async move {
             if let Err(error) = self.stop_turn(session_id, StopMode::Shutdown).await {
@@ -58,7 +55,7 @@ impl Turns {
         futures::future::join_all(stops).await;
     }
 
-    async fn interrupt_agent(&self, session_id: &str) -> Result<()> {
+    pub async fn interrupt_agent(&self, session_id: &str) -> Result<()> {
         let Some(session) = Store::open()?.get_chat_session(session_id)? else {
             return Ok(());
         };

@@ -284,7 +284,7 @@ pub fn persisted_queue_delay(next_retry_at: Option<i64>, now: i64) -> Duration {
 }
 
 impl Chats {
-    pub(crate) fn queued_count(&self) -> usize {
+    pub fn queued_count(&self) -> usize {
         self.queued
             .lock()
             .unwrap()

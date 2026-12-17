@@ -100,7 +100,7 @@ impl Chats {
                 .get(session_id)
                 .map_or(1, |(revision, _)| revision + 1);
             changes.insert(session_id.to_string(), (revision, id));
-            self.turns.permissions().set_gate_mode(
+            self.turns.set_gate_mode(
                 session_id,
                 Some(mode == PermissionMode::Plan),
                 mode == PermissionMode::Bypass,
@@ -138,7 +138,6 @@ impl Chats {
             );
         }
         self.turns
-            .permissions()
             .set_gate_mode(session_id, None, permission_mode == "bypass");
         Ok(self.emit_session(store.get_chat_session(session_id)?).await)
     }

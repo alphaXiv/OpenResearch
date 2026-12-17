@@ -14,7 +14,7 @@ use system::error::{anyhow, Result};
 use system::now_ms;
 
 impl Turns {
-    pub(crate) async fn post_card(
+    pub async fn post_card(
         self: &Arc<Self>,
         session_id: &str,
         prompt_id: &str,
@@ -49,7 +49,7 @@ impl Turns {
         Ok(())
     }
 
-    pub(crate) fn latest_open_card_prompt(
+    pub fn latest_open_card_prompt(
         &self,
         session_id: &str,
         kind: &str,
@@ -73,7 +73,7 @@ impl Turns {
         Ok(None)
     }
 
-    pub(crate) async fn upsert_open_card(
+    pub async fn upsert_open_card(
         self: &Arc<Self>,
         session_id: &str,
         new_prompt_id: &str,
@@ -146,7 +146,7 @@ impl Turns {
         ))
     }
 
-    pub(crate) async fn respond_lock(&self, session_id: &str) -> Arc<Mutex<()>> {
+    pub async fn respond_lock(&self, session_id: &str) -> Arc<Mutex<()>> {
         self.respond_locks
             .lock()
             .await
@@ -155,13 +155,13 @@ impl Turns {
             .clone()
     }
 
-    pub(crate) fn resolve_zombie_prompt(&self, session_id: &str, prompt_id: &str) {
+    pub fn resolve_zombie_prompt(&self, session_id: &str, prompt_id: &str) {
         if let Ok(Some(msg)) = mark_prompt_resolved(&self.msg_write, session_id, prompt_id, None) {
             self.emit(TurnEvent::message(&msg, session_id));
         }
     }
 
-    pub(crate) fn resolve_prompt_card(&self, req: &PromptAnswer) {
+    pub fn resolve_prompt_card(&self, req: &PromptAnswer) {
         let resolved =
             mark_prompt_resolved(&self.msg_write, &req.session_id, &req.prompt_id, Some(req))
                 .and_then(|m| m.ok_or_else(|| anyhow!("prompt not found")));
@@ -362,7 +362,7 @@ pub fn resolve_stale_prompts_in_parts(parts: &mut [WirePart], native_only: bool)
 }
 
 impl Turns {
-    pub(crate) fn resolve_stale_prompts(&self, session_id: &str, native_only: bool) -> Result<()> {
+    pub fn resolve_stale_prompts(&self, session_id: &str, native_only: bool) -> Result<()> {
         for msg in resolve_stale_prompts(&self.msg_write, session_id, native_only)? {
             self.emit(TurnEvent::message(&msg, session_id));
         }

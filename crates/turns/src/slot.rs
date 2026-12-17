@@ -77,10 +77,6 @@ impl<'a> Admission<'a> {
         self.slots.get(self.session_id).map(Occupied::of)
     }
 
-    pub fn lift_hold(&self) {
-        self.host.stopped.lock().unwrap().remove(self.session_id);
-    }
-
     pub fn claim_lease(&self) -> bool {
         self.host.claim_durable_turn(self.session_id)
     }
@@ -494,7 +490,7 @@ impl Turns {
         })
     }
 
-    pub(crate) fn release_turn_leases(&self) {
+    pub fn release_turn_leases(&self) {
         let claims = std::mem::take(&mut *self.durable_turns.lock().unwrap());
         let Ok(store) = Store::open() else {
             return;
@@ -613,6 +609,9 @@ pub(crate) async fn keep_leases(turns: Weak<Turns>, gate: LeaseGate) {
         let Some(turns) = turns.upgrade() else {
             return;
         };
+        let Some(observer) = turns.observer.upgrade() else {
+            continue;
+        };
         let lost = turns.renew_turn_leases();
         for (session_id, token) in &lost {
             let _ = turns
@@ -620,7 +619,7 @@ pub(crate) async fn keep_leases(turns: Weak<Turns>, gate: LeaseGate) {
                 .await;
         }
         if !lost.is_empty() {
-            turns.observer().notify(crate::Notice::LeasesLost).await;
+            observer.notify(crate::Notice::LeasesLost).await;
         }
     }
 }

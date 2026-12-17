@@ -136,7 +136,7 @@ fn projects_wiring(chat: Arc<chats::Chats>) -> projects::routes::Wiring {
     projects::routes::Wiring {
         busy_sessions: Box::new(move || {
             let chat = busy.clone();
-            Box::pin(async move { chat.busy().working().await })
+            Box::pin(async move { chat.turns().busy().await })
         }),
         while_idle: Box::new(move |session_ids, f| {
             let chat = chat.clone();
@@ -187,8 +187,12 @@ fn runs_wiring(chat: Arc<chats::Chats>, api: Arc<super::api_v2::Api>) -> runs::c
             })
         }),
         resume_chats: Box::new(move |chats| {
-            let chat = chat.clone();
-            Box::pin(async move { chat.resume(&chats).await })
+            let turns = chat.turns().clone();
+            Box::pin(async move {
+                for chat in &chats {
+                    turns.lift_hold(chat);
+                }
+            })
         }),
         demo_run_label: crate::local::demo::run_label,
         estimate: crate::commands::exp_estimate::estimate,

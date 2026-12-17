@@ -269,7 +269,7 @@ async fn move_data_dir(
     let leases = state.lifecycle.leases.clone();
     let move_claimed = leases
         .at(move_store.data_dir())
-        .claim_data_dir_move(&move_token, &state.chat.held_leases())
+        .claim_data_dir_move(&move_token, &state.chat.turns().state().held_leases())
         .unwrap_or(false);
     if !move_claimed {
         release(&state);
@@ -285,7 +285,7 @@ async fn move_data_dir(
             .release_data_dir_move(token);
     };
 
-    let busy = state.chat.busy().working().await;
+    let busy = state.chat.turns().busy().await;
     let active_runs = tokio::task::spawn_blocking(active_run_count)
         .await
         .unwrap_or(0);
@@ -375,8 +375,7 @@ async fn move_data_dir(
     let chat = state.chat.clone();
     let events = state.events.clone();
     agents::shutdown().await;
-    chat.shut_down(turns::Shutdown::StopKeptForDataDirMove)
-        .await;
+    chat.turns().stop_kept_for_data_dir_move().await;
 
     state.harnesses.wait_persist_idle();
     let harnesses = state.harnesses.clone();

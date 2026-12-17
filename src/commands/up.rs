@@ -313,7 +313,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
                 }
                 events.emit(event);
             }),
-            env: agent_env,
+            env: agent_env.clone(),
             runs: runs.clone(),
             demo_turn_context: crate::local::demo::turn_context,
             ensure_offered: Box::new(agents::commands::model_feed::ensure_offered),
@@ -358,6 +358,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let state = Server {
         runs: api.clone(),
         chat: chat.clone(),
+        agent_env,
         compute,
         events,
         harnesses,
@@ -578,7 +579,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     if persistent_host {
         stopping.store(true, std::sync::atomic::Ordering::SeqCst);
     }
-    state.chat.shut_down(turns::Shutdown::StopAdmitting).await;
+    state.chat.turns().stop_admitting();
     drop(stop_monitoring);
     state.chat.stop().await;
     for (name, task) in [("run monitor", monitor), ("watcher", watcher)] {
@@ -588,20 +589,20 @@ pub async fn run(args: UpArgs) -> Result<()> {
     }
     if hand_off {
         agents::ONE_SHOTS.finish().await;
-        state.chat.shut_down(turns::Shutdown::HandOff).await;
+        state.chat.turns().hand_off().await;
     } else if explicit_stop {
-        state.chat.shut_down(turns::Shutdown::InterruptAll).await;
+        state.chat.turns().interrupt_all().await;
     } else {
-        state.chat.shut_down(turns::Shutdown::StopAll).await;
+        state.chat.turns().stop_for_shutdown().await;
     }
     state.sign_ins.shutdown().await;
     state.remote_sessions.shutdown().await;
     state.terminals.shutdown().await;
     if !hand_off {
         agents::shutdown().await;
-        state.chat.shut_down(turns::Shutdown::StopKept).await;
+        state.chat.turns().stop_kept().await;
     }
-    state.chat.shut_down(turns::Shutdown::ReleaseLeases).await;
+    state.chat.turns().release_turn_leases();
     if let Some(server) = control_server {
         server.shutdown().await;
     }

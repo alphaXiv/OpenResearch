@@ -435,30 +435,6 @@ pub struct Deps {
     pub reachable: bool,
 }
 
-pub struct Busy<'a>(&'a Chats);
-
-impl Busy<'_> {
-    pub async fn working(&self) -> Vec<String> {
-        self.0.turns.busy().await
-    }
-
-    pub async fn stopped_by_restart(&self) -> HashSet<String> {
-        self.0.turns.state().stopped_by_restart().await
-    }
-
-    pub fn queued(&self) -> usize {
-        self.0.queued_count()
-    }
-
-    pub fn pending_permissions(&self) -> usize {
-        self.0.turns.permissions().pending_count()
-    }
-
-    pub async fn background(&self) -> Result<HashMap<String, Value>> {
-        self.0.waiting_on().await
-    }
-}
-
 type Reporter = (tokio::sync::watch::Sender<()>, tokio::task::JoinHandle<()>);
 
 pub struct Chats {
@@ -1022,30 +998,8 @@ impl Chats {
         })
     }
 
-    pub async fn shut_down(&self, how: turns::Shutdown) -> bool {
-        self.turns.shut_down(how).await
-    }
-
-    pub fn busy(&self) -> Busy<'_> {
-        Busy(self)
-    }
-
-    pub fn held_leases(&self) -> Vec<String> {
-        self.turns.state().held_leases()
-    }
-
-    pub async fn request_permission(
-        &self,
-        session_id: &str,
-        token: &str,
-        tool_name: &str,
-        tool_input: Value,
-        tool_use_id: Option<&str>,
-    ) -> Result<agents::contract::PermissionDecision> {
-        self.turns
-            .permissions()
-            .request(session_id, token, tool_name, tool_input, tool_use_id)
-            .await
+    pub fn turns(&self) -> &Arc<Turns> {
+        &self.turns
     }
 
     pub async fn while_idle(
@@ -1067,14 +1021,6 @@ impl Chats {
         self.turns.stop(session_id, Stop::Cancel).await
     }
 
-    pub async fn resume(&self, chats: &[String]) {
-        for chat in chats {
-            if let Err(error) = self.turns.stop(chat, Stop::LiftHold).await {
-                eprintln!("orx up: could not lift the hold on chat {chat}: {error:#}");
-            }
-        }
-    }
-
     pub(crate) fn is_paused(&self, session_id: &str) -> bool {
         self.turns.state().held(session_id)
             || Store::open()
@@ -1090,7 +1036,7 @@ impl Chats {
         let store = Store::open()?;
         let cleared = ChatsDb(&store).unpause_chat(session_id, paused_at)?;
         if cleared || paused_at.is_none() {
-            self.turns.stop(session_id, Stop::LiftHold).await?;
+            self.turns.lift_hold(session_id);
         }
         if cleared {
             self.emit_session(store.get_chat_session(session_id)?).await;
@@ -1133,7 +1079,7 @@ impl Chats {
         Ok(removed.is_some())
     }
 
-    pub(crate) async fn waiting_on(&self) -> Result<HashMap<String, Value>> {
+    pub async fn waiting_on(&self) -> Result<HashMap<String, Value>> {
         let mut background: HashMap<String, (Vec<(String, String)>, i64)> = HashMap::new();
         for host in agents::builtin_agents()
             .into_iter()
@@ -2267,7 +2213,7 @@ impl Chats {
                         }
                         if lifts_pause {
                             ChatsDb(&store).unpause_chat(session_id, None)?;
-                            slot.lift_hold();
+                            self.turns.lift_hold(session_id);
                         }
                         let TurnAttachments::Attached(attachments) = &mut images else {
                             return Err(anyhow!("a re-sampled turn cannot be queued"));
@@ -2903,7 +2849,7 @@ impl Chats {
     }
 
     pub(crate) async fn respond(self: &Arc<Self>, mut req: PromptAnswer) -> Result<()> {
-        let gate = self.turns.permissions().respond_lock(&req.session_id).await;
+        let gate = self.turns.respond_lock(&req.session_id).await;
         let _gate = gate.lock().await;
 
         let session = Store::open()?
@@ -2952,7 +2898,7 @@ impl Chats {
                     )
                     .await;
             }
-            self.turns.permissions().settle(&req);
+            self.turns.resolve_prompt_card(&req);
             return Ok(());
         }
         if prompt.kind == "permission"
@@ -2974,8 +2920,7 @@ impl Chats {
 
         let action = self
             .turns
-            .permissions()
-            .answer(harness.as_ref(), &session, &prompt, &req)
+            .answer_prompt(harness.as_ref(), &session, &prompt, &req)
             .await?;
         ensure_annotation_answer_display(&prompt, &mut req);
 
@@ -3051,14 +2996,14 @@ impl Chats {
                 .await?;
                 let mut prompt_echo = req;
                 prompt_echo.annotations.clear();
-                self.turns.permissions().settle(&prompt_echo);
+                self.turns.resolve_prompt_card(&prompt_echo);
                 Ok(())
             }
             ResumeAction::Handled { plan_mode } => {
                 if let Some(plan_mode) = plan_mode {
                     self.set_plan_mode(&req.session_id, plan_mode).await?;
                 }
-                self.turns.permissions().settle(&req);
+                self.turns.resolve_prompt_card(&req);
                 if prompt.native_id.is_some()
                     && req.from.is_some()
                     && agents::agent(&session.harness)
@@ -3079,7 +3024,7 @@ impl Chats {
                 Ok(())
             }
             ResumeAction::Nothing => {
-                self.turns.permissions().settle(&req);
+                self.turns.resolve_prompt_card(&req);
                 if let Ok(Some(session)) = Store::open()?.get_chat_session(&req.session_id) {
                     self.emit(ChatEvent::ChatSession {
                         session: Box::new(session_json(&session, false)),
@@ -3102,12 +3047,8 @@ impl Chats {
         value
     }
 
-    pub fn leases(&self) -> &system::lease::Leases {
+    pub(crate) fn leases(&self) -> &system::lease::Leases {
         &self.lease_gate.leases
-    }
-
-    pub fn agent_token(&self, session_id: &str) -> String {
-        self.env.agent_token(session_id)
     }
 
     pub async fn emit_session(

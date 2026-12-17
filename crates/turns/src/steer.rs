@@ -6,7 +6,7 @@ use tokio::sync::mpsc;
 use crate::ctx::{TurnCtx, TurnOverrides};
 use crate::db::StoredChatMessage;
 use crate::db::TurnsDb;
-use crate::{stored_to_wire, QueueQuery, Release, TurnEvent, Turns};
+use crate::{stored_to_wire, Release, TurnEvent, Turns};
 use agents::transcript::{SteerMessage, WirePart};
 use store::{Store, StoredChatSession};
 use system::now_ms;
@@ -168,9 +168,7 @@ impl Drop for SteerRoute {
             }
         };
         if removed {
-            self.host
-                .observer()
-                .queue_state(&self.session_id, QueueQuery::SteeringChanged);
+            self.host.observer().steering_changed(&self.session_id);
         }
     }
 }
@@ -210,8 +208,7 @@ impl Turns {
                 settings,
             },
         );
-        self.observer()
-            .queue_state(session_id, QueueQuery::SteeringChanged);
+        self.observer().steering_changed(session_id);
         SteerRoute {
             host: self.clone(),
             session_id: session_id.to_string(),

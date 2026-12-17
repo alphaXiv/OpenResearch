@@ -92,7 +92,6 @@ impl TurnObserver for Chats {
 
     fn queue_state(&self, session_id: &str, query: QueueQuery) -> bool {
         match query {
-            QueueQuery::Refresh => self.refresh_persisted_queue(session_id).is_ok(),
             QueueQuery::Drains => Chats::drains_queue(self, session_id),
             QueueQuery::Paused => Chats::is_paused(self, session_id),
             QueueQuery::Dispatching => self
@@ -100,18 +99,22 @@ impl TurnObserver for Chats {
                 .lock()
                 .unwrap()
                 .contains_key(session_id),
-            QueueQuery::SteeringChanged => {
-                if self
-                    .queued
-                    .lock()
-                    .unwrap()
-                    .get(session_id)
-                    .is_some_and(|q| !q.is_empty())
-                {
-                    self.emit_queued(session_id);
-                }
-                false
-            }
+        }
+    }
+
+    fn refresh_queue(&self, session_id: &str) -> Result<()> {
+        self.refresh_persisted_queue(session_id)
+    }
+
+    fn steering_changed(&self, session_id: &str) {
+        if self
+            .queued
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .is_some_and(|q| !q.is_empty())
+        {
+            self.emit_queued(session_id);
         }
     }
 
