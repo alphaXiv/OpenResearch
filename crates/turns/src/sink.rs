@@ -49,6 +49,8 @@ pub(crate) async fn run_turn(agent: &dyn Driver, ctx: &mut TurnCtx) -> TurnResul
         swarm_answer,
         tools: orx_tools(&ctx.host, &ctx.session_id),
         steering: ctx.steering.take().map(Steering::new),
+        readonly_orx: ctx.host.readonly_orx,
+        skills_fingerprint: ctx.host.skills_fingerprint,
         events: ctx.host.observer().session_events(
             &ctx.session_id,
             &ctx.harness,
@@ -81,6 +83,7 @@ pub(crate) async fn compact(
         plan_mode: ctx.plan_mode,
         service_tier: ctx.service_tier.clone(),
         tools: orx_tools(&ctx.host, &ctx.session_id),
+        skills_fingerprint: ctx.host.skills_fingerprint,
     };
     let events =
         ctx.host
@@ -98,6 +101,7 @@ pub(crate) async fn answer(
     let session = SessionRef {
         session_id: ctx.session_id.clone(),
         native_session_id: ctx.native_session_id.clone(),
+        skills_fingerprint: ctx.host.skills_fingerprint,
         events: ctx
             .host
             .observer()
@@ -118,6 +122,7 @@ impl Turns {
         let reference = SessionRef {
             session_id: session.id.clone(),
             native_session_id: session.native_session_id.clone(),
+            skills_fingerprint: self.skills_fingerprint,
             events: self
                 .observer()
                 .session_events(&session.id, &session.harness, None),

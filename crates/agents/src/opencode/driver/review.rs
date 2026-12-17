@@ -3,7 +3,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::super::spec::local_models::is_loopback_url;
-use crate::contract::SessionHost;
+use crate::contract::ReadonlyCommand;
 use crate::opencode::process::{get, AgentEndpoint};
 use system::error::anyhow;
 
@@ -40,7 +40,7 @@ pub(super) async fn serves_remotely(endpoint: &AgentEndpoint, model: &str) -> bo
 }
 
 pub(super) async fn review(
-    events: &dyn SessionHost,
+    readonly_orx: ReadonlyCommand,
     endpoint: &AgentEndpoint,
     models: &[String],
     user: &str,
@@ -59,7 +59,7 @@ pub(super) async fn review(
                 .collect::<Vec<_>>()
                 .join("\n")
         });
-    if action == "shell" && events.command_is_readonly(&target) {
+    if action == "shell" && crate::plan_gate::command_is_readonly(&target, readonly_orx) {
         return true;
     }
     if target.chars().count() > REVIEW_TARGET_LIMIT {

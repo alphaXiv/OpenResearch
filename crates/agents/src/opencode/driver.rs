@@ -636,6 +636,7 @@ impl Turn<'_> {
         Launch {
             project_id: self.input.project_id.clone(),
             events: self.input.events.clone(),
+            skills_fingerprint: self.input.skills_fingerprint,
             tools: self.input.tools.clone(),
             permission_mode: self.input.permission_mode,
         }
@@ -797,6 +798,7 @@ pub(super) async fn compact(
     let launch = Launch {
         project_id: input.project_id.clone(),
         events,
+        skills_fingerprint: input.skills_fingerprint,
         tools: input.tools.clone(),
         permission_mode: input.permission_mode,
     };

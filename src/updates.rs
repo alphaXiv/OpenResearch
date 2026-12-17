@@ -160,8 +160,12 @@ pub fn running_appimage() -> Option<PathBuf> {
 }
 
 pub fn detect_channel(exe: &Path) -> Result<InstallChannel> {
-    if let Some(root) = system::paths::app_bundle_root(exe) {
-        return Ok(InstallChannel::AppBundle(root));
+    match system::paths::app_install(exe) {
+        Some(system::paths::AppInstall::Bundle(root)) => {
+            return Ok(InstallChannel::AppBundle(root))
+        }
+        Some(system::paths::AppInstall::Portable(dir)) => return Ok(InstallChannel::Portable(dir)),
+        None => {}
     }
     #[cfg(target_os = "linux")]
     if let Some(file) = appimage_file(
@@ -177,12 +181,6 @@ pub fn detect_channel(exe: &Path) -> Result<InstallChannel> {
     }
     if exe_str.starts_with("/opt/homebrew/") || exe_str.contains("/Cellar/") {
         return Ok(InstallChannel::Homebrew);
-    }
-    #[cfg(windows)]
-    if let Some(dir) =
-        system::paths::portable_dir(exe).filter(|dir| dir.join("OpenResearch.exe").is_file())
-    {
-        return Ok(InstallChannel::Portable(dir));
     }
     if let Some(receipt) = load_receipt()? {
         let prefix = PathBuf::from(&receipt.install_prefix);

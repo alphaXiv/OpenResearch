@@ -64,9 +64,7 @@ pub(super) async fn configure(
                 .as_deref()
                 .ok_or_else(|| anyhow!("Start the conversation before changing agent options"))?;
             let (cwd, _) = events.playbook(Some(SESSION_SKILLS_DIR)).await?;
-            let client = host()
-                .get(session_id, launch, &cwd, events, None, copies)
-                .await?;
+            let client = host().get(session, launch, &cwd, None, copies).await?;
             match client
                 .restore(native_id, &cwd, orx_mcp_servers(&tools)?)
                 .await
@@ -222,27 +220,19 @@ pub async fn open_session(
 ) -> Result<OpenSession> {
     ctx.sink.record(Record::StalePrompts)?;
     let host = host();
+    let session = SessionRef {
+        session_id: ctx.session_id.clone(),
+        native_session_id: ctx.native_session_id.clone(),
+        skills_fingerprint: ctx.skills_fingerprint,
+        events: ctx.events.clone(),
+    };
     let mut client = host
-        .get(
-            &ctx.session_id,
-            definition,
-            cwd,
-            &ctx.events,
-            log,
-            ctx.harness.copies,
-        )
+        .get(&session, definition, cwd, log, ctx.harness.copies)
         .await?;
     if client.native_id().is_some() && client.native_id() != ctx.native_session_id {
         host.stop(&ctx.session_id).await;
         client = host
-            .get(
-                &ctx.session_id,
-                definition,
-                cwd,
-                &ctx.events,
-                log,
-                ctx.harness.copies,
-            )
+            .get(&session, definition, cwd, log, ctx.harness.copies)
             .await?;
     }
     let mut prompt = ctx.text.clone();

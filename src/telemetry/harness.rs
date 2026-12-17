@@ -88,7 +88,8 @@ fn ensure_initial(settings: &mut Settings, install: &str, harnesses: &Value) {
             let Some(id) = info["id"]
                 .as_str()
                 .filter(|id| id.starts_with("acp:"))
-                .and_then(agents::telemetry_id)
+                .and_then(agents::known_telemetry_harness)
+                .map(account::telemetry::Harness::id)
             else {
                 continue;
             };

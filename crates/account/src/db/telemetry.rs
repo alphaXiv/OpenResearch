@@ -6,6 +6,17 @@ use serde_json::Value;
 use store::schema::{chat_usage_executions, telemetry_pending_events};
 use system::error::Result;
 
+pub fn stage(store: &store::Store, event_id: &str, payload: &Value) -> Result<()> {
+    diesel::insert_into(telemetry_pending_events::table)
+        .values((
+            telemetry_pending_events::event_id.eq(event_id),
+            telemetry_pending_events::payload_json.eq(payload),
+        ))
+        .on_conflict_do_nothing()
+        .execute(&mut *store.conn())?;
+    Ok(())
+}
+
 impl AccountDb<'_> {
     pub fn pending_telemetry(self) -> Result<Vec<(String, Value)>> {
         Ok(telemetry_pending_events::table
@@ -16,17 +27,6 @@ impl AccountDb<'_> {
                 telemetry_pending_events::payload_json,
             ))
             .load(&mut *self.conn())?)
-    }
-
-    pub fn stage_telemetry(self, event_id: &str, payload: &Value) -> Result<()> {
-        diesel::insert_into(telemetry_pending_events::table)
-            .values((
-                telemetry_pending_events::event_id.eq(event_id),
-                telemetry_pending_events::payload_json.eq(payload),
-            ))
-            .on_conflict_do_nothing()
-            .execute(&mut *self.conn())?;
-        Ok(())
     }
 
     pub fn acknowledge_pending_telemetry(self, event_id: &str) -> Result<()> {

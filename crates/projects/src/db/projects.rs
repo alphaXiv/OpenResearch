@@ -54,6 +54,15 @@ pub struct ProjectSettings {
     unknown: serde_json::Map<String, serde_json::Value>,
 }
 
+pub fn experiments(store: &store::Store, project_id: &str) -> Result<Vec<LocalExperiment>> {
+    use schema::local_experiments;
+    Ok(local_experiments::table
+        .filter(local_experiments::project_id.eq(project_id))
+        .order(local_experiments::created_at.asc())
+        .select(LocalExperiment::as_select())
+        .load(&mut *store.conn())?)
+}
+
 impl ProjectsDb<'_> {
     pub fn project_workspace_json(self, id: &str) -> Result<Option<serde_json::Value>> {
         use schema::local_projects;
@@ -129,15 +138,6 @@ impl ProjectsDb<'_> {
             .select(LocalProject::as_select())
             .first(&mut *self.conn())
             .optional()?)
-    }
-
-    pub fn list_experiments_by_project(self, project_id: &str) -> Result<Vec<LocalExperiment>> {
-        use schema::local_experiments;
-        Ok(local_experiments::table
-            .filter(local_experiments::project_id.eq(project_id))
-            .order(local_experiments::created_at.asc())
-            .select(LocalExperiment::as_select())
-            .load(&mut *self.conn())?)
     }
 
     pub fn list_local_projects(self) -> Result<Vec<LocalProject>> {

@@ -201,24 +201,28 @@ pub fn read(store: &Store, run: &StoredRun) -> Result<Vec<Value>> {
     Ok(flags)
 }
 
+pub enum Admitted {
+    Abort,
+    Proceed(Option<String>),
+}
+
 pub fn admit(
     store: &Store,
     chat: &str,
     client_turn_id: &str,
     wake: bool,
-    carry: bool,
-    created_at: i64,
+    carry_since: Option<i64>,
     now: i64,
-) -> Result<Option<Option<String>>> {
+) -> Result<Admitted> {
     let mut flags = if wake {
         RunsDb(store).admit_flag_wakes(chat, client_turn_id, now)?
     } else {
         Vec::new()
     };
     if wake && flags.is_empty() {
-        return Ok(None);
+        return Ok(Admitted::Abort);
     }
-    if carry {
+    if let Some(created_at) = carry_since {
         if let Some(current) = store.get_chat_session(chat)? {
             flags.extend(carry_cut_flags(
                 store,
@@ -228,7 +232,7 @@ pub fn admit(
             )?);
         }
     }
-    Ok(Some(
+    Ok(Admitted::Proceed(
         (!flags.is_empty()).then(|| batch_text(flags.iter().map(String::as_str))),
     ))
 }

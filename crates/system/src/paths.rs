@@ -331,12 +331,21 @@ pub fn digest_file(path: &Path) -> std::io::Result<(String, u64)> {
     Ok((format!("{:x}", hasher.finalize()), size))
 }
 
-pub fn app_bundle_root(exe: &Path) -> Option<PathBuf> {
-    let macos = exe.parent()?;
-    if !macos.ends_with("Contents/MacOS") {
-        return None;
+pub enum AppInstall {
+    Bundle(PathBuf),
+    Portable(PathBuf),
+}
+
+pub fn app_install(exe: &Path) -> Option<AppInstall> {
+    let macos = exe.parent().filter(|dir| dir.ends_with("Contents/MacOS"));
+    if let Some(root) = macos.and_then(Path::parent).and_then(Path::parent) {
+        return Some(AppInstall::Bundle(root.to_path_buf()));
     }
-    macos.parent()?.parent().map(Path::to_path_buf)
+    #[cfg(windows)]
+    if let Some(dir) = portable_dir(exe).filter(|dir| dir.join("OpenResearch.exe").is_file()) {
+        return Some(AppInstall::Portable(dir));
+    }
+    None
 }
 
 pub fn portable_dir(exe: &Path) -> Option<PathBuf> {

@@ -184,6 +184,8 @@ pub struct OrxTools {
 
 pub type ReadonlyCommand = fn(tokens: &[&str], stage: &str) -> bool;
 
+pub type SkillsFingerprint = fn(harness: &str) -> Option<u64>;
+
 pub struct TurnInput {
     pub session_id: String,
     pub project_id: String,
@@ -204,6 +206,8 @@ pub struct TurnInput {
     pub swarm_answer: Option<String>,
     pub tools: OrxTools,
     pub steering: Option<Steering>,
+    pub readonly_orx: ReadonlyCommand,
+    pub skills_fingerprint: SkillsFingerprint,
     pub events: Arc<dyn SessionHost>,
 }
 
@@ -218,11 +222,13 @@ pub struct CompactInput {
     pub plan_mode: bool,
     pub service_tier: Option<String>,
     pub tools: OrxTools,
+    pub skills_fingerprint: SkillsFingerprint,
 }
 
 pub struct SessionRef {
     pub session_id: String,
     pub native_session_id: Option<String>,
+    pub skills_fingerprint: SkillsFingerprint,
     pub events: Arc<dyn SessionHost>,
 }
 
@@ -533,8 +539,6 @@ pub trait SessionHost: Send + Sync {
     fn notify(&self, note: SessionNote<'_>);
     fn prepare_command(&self, command: &mut tokio::process::Command) -> Result<()>;
     async fn playbook(&self, skills_dir: Option<&'static str>) -> Result<(PathBuf, PathBuf)>;
-    fn skills_fingerprint(&self, harness: &str) -> Option<u64>;
-    fn command_is_readonly(&self, command: &str) -> bool;
     fn provisions(&self) -> Provisions;
     fn delegated(&self) -> bool;
     fn idle_usage(&self, events: &[UsageEvent]) -> Result<()>;

@@ -387,27 +387,19 @@ async fn compact_native(
     .await?;
     let log = log_path(&ctx.session_id);
     let host = host();
+    let session = SessionRef {
+        session_id: ctx.session_id.clone(),
+        native_session_id: Some(native_id.to_owned()),
+        skills_fingerprint: ctx.skills_fingerprint,
+        events,
+    };
     let mut client = host
-        .get(
-            &ctx.session_id,
-            &definition,
-            &repo,
-            &events,
-            Some(&log),
-            copies,
-        )
+        .get(&session, &definition, &repo, Some(&log), copies)
         .await?;
     if client.native_id().is_some_and(|id| id != native_id) {
         host.stop(&ctx.session_id).await;
         client = host
-            .get(
-                &ctx.session_id,
-                &definition,
-                &repo,
-                &events,
-                Some(&log),
-                copies,
-            )
+            .get(&session, &definition, &repo, Some(&log), copies)
             .await?;
     }
     if client.native_id().is_none() {

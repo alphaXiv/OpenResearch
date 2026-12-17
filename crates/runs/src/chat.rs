@@ -207,9 +207,11 @@ impl Runs {
                 Err(error) => failures.push(format!("{}: {error:#}", run.id)),
             }
         }
-        let store = Store::open()?;
-        for (chat, run_id) in &cancelled {
-            RunsDb(&store).dismiss_run_notices(run_id, chat, now_ms())?;
+        if !cancelled.is_empty() {
+            let store = Store::open()?;
+            for (chat, run_id) in &cancelled {
+                RunsDb(&store).dismiss_run_notices(run_id, chat, now_ms())?;
+            }
         }
         Ok(failures)
     }

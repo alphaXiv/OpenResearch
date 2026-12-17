@@ -963,6 +963,7 @@ impl Chats {
                     ensure_offered: deps.ensure_offered,
                     lease_gate: deps.lease_gate.clone(),
                     readonly_orx: deps.readonly_orx,
+                    skills_fingerprint: projects::skills::fingerprint,
                 },
                 chat.clone(),
             ),
@@ -2687,15 +2688,11 @@ impl Chats {
                     session_id,
                     &turn.client_turn_id,
                     flag_wake,
-                    !continuation && turn.flag_input.is_none(),
-                    created_at,
+                    (!continuation && turn.flag_input.is_none()).then_some(created_at),
                     now_ms(),
                 )?;
-                if flags.is_none() {
-                    tx.commit()?;
-                    None
-                } else {
-                    if let Some(Some(text)) = flags {
+                if let runs::flags::Admitted::Proceed(text) = flags {
+                    if let Some(text) = text {
                         turn.flag_input = Some(text);
                     }
                     let start = guard
@@ -2727,6 +2724,9 @@ impl Chats {
                         tx.commit()?;
                     }
                     Some((start, admitted))
+                } else {
+                    tx.commit()?;
+                    None
                 }
             };
             let Some((start, admitted)) = submission else {

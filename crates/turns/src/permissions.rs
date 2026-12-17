@@ -159,10 +159,6 @@ impl Turns {
         token
     }
 
-    pub fn command_is_readonly(&self, command: &str) -> bool {
-        agents::command_is_readonly(command, self.readonly_orx)
-    }
-
     pub fn restore_gate_token(&self, session_id: &str, token: &str, plan_mode: bool, bypass: bool) {
         self.gate_tokens.lock().unwrap().insert(
             session_id.to_string(),

@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+pub use crate::db::stage;
 use crate::db::AccountDb;
 use serde_json::json;
 use system::error::Result;
@@ -211,17 +212,18 @@ fn spotlight_download_pages() -> Option<String> {
 #[cfg(target_os = "macos")]
 fn installer_click_id() -> Option<String> {
     let exe = system::paths::canonicalize(std::env::current_exe().ok()?).ok()?;
-    system::paths::app_bundle_root(&exe)?;
+    let Some(system::paths::AppInstall::Bundle(_)) = system::paths::app_install(&exe) else {
+        return None;
+    };
     latest_click_id(&spotlight_download_pages()?).map(|id| id.to_string())
 }
 
 #[cfg(windows)]
 fn installer_click_id() -> Option<String> {
     let exe = system::paths::canonicalize(std::env::current_exe().ok()?).ok()?;
-    let dir = system::paths::portable_dir(&exe)?;
-    if !dir.join("OpenResearch.exe").is_file() {
+    let Some(system::paths::AppInstall::Portable(dir)) = system::paths::app_install(&exe) else {
         return None;
-    }
+    };
     let saved = std::fs::read_to_string(dir.join("download-click")).ok()?;
     valid_click_id(&saved).map(|id| id.to_string())
 }
@@ -494,10 +496,6 @@ fn hashed_chat_ref(install_id: &str, chat_id: &str) -> String {
         .to_string()
 }
 
-pub fn stage(store: &store::Store, event_id: &str, payload: &serde_json::Value) -> Result<()> {
-    AccountDb(store).stage_telemetry(event_id, payload)
-}
-
 pub fn staged(event: Event<'_>) -> Option<(String, serde_json::Value)> {
     if !is_enabled(flag()) {
         return None;
@@ -722,6 +720,10 @@ impl<'a> Harness<'a> {
         } else {
             id
         })
+    }
+
+    pub fn id(self) -> &'a str {
+        self.0
     }
 }
 

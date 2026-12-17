@@ -11,12 +11,12 @@ pub mod skills;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use store::{scratch_root, ChatProjectMove, LocalExperiment, LocalProject, Store, UNNAMED_SCRATCH};
+use store::{scratch_root, ChatProjectMove, LocalProject, Store, UNNAMED_SCRATCH};
 use system::error::Result;
 use system::now_ms;
 
-pub use crate::db::ProjectSettings;
 use crate::db::ProjectsDb;
+pub use crate::db::{experiments, ProjectSettings};
 use git::Repo;
 
 pub fn create_if_absent(store: &Store, project: &LocalProject) -> Result<bool> {
@@ -33,10 +33,6 @@ pub fn list(store: &Store) -> Result<Vec<LocalProject>> {
 
 pub fn by_slug(store: &Store, slug: &str) -> Result<Option<LocalProject>> {
     ProjectsDb(store).get_local_project_by_slug(slug)
-}
-
-pub fn experiments(store: &Store, project_id: &str) -> Result<Vec<LocalExperiment>> {
-    ProjectsDb(store).list_experiments_by_project(project_id)
 }
 
 pub fn settings(store: &Store, project_id: &str) -> Result<ProjectSettings> {

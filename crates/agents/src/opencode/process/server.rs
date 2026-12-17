@@ -11,7 +11,7 @@ use std::sync::Arc;
 use keep::KeptHandle;
 
 use super::runtime::{self, AgentEndpoint, ResolvedBinary};
-use crate::contract::{InterruptOutcome, OrxTools, SessionHost};
+use crate::contract::{InterruptOutcome, OrxTools, SessionHost, SkillsFingerprint};
 use crate::native_store::NativeStore;
 use crate::opencode::spec::{native_skill_root, SESSION_SKILLS_DIR, SPEC};
 use crate::options::PermissionMode;
@@ -120,6 +120,7 @@ async fn write_agent_files(
 pub struct Launch {
     pub project_id: String,
     pub events: Arc<dyn SessionHost>,
+    pub skills_fingerprint: SkillsFingerprint,
     pub tools: OrxTools,
     pub permission_mode: Option<PermissionMode>,
 }
@@ -939,8 +940,8 @@ impl AgentHost {
         let mut current = system::process::tokio_command(&binary.path);
         prepare_chat_env(&mut current, model, launch.permission_mode)?;
         let config = launch_config(&current);
-        let skills_host = launch.events.clone();
-        let skills = tokio::task::spawn_blocking(move || skills_host.skills_fingerprint(&SPEC.id))
+        let skills_fingerprint = launch.skills_fingerprint;
+        let skills = tokio::task::spawn_blocking(move || skills_fingerprint(&SPEC.id))
             .await
             .map_err(|error| anyhow!("skill catalog task failed: {error}"))?;
         {

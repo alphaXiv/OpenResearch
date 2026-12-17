@@ -78,7 +78,7 @@ pub(super) async fn prompts(
                     _ => false,
                 };
                 let models = reviewers(chat, configured.as_deref(), local);
-                review(ctx.events.as_ref(), endpoint, &models, &ctx.text, request).await
+                review(ctx.readonly_orx, endpoint, &models, &ctx.text, request).await
             });
         if approved
             && reply_permission(endpoint, &format!("{path}/permission/{id}/reply"), "once")
