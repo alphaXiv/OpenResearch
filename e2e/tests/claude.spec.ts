@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
 import type { Orx } from '../src/orx.ts'
-import { composer, expect, send, test } from '../src/test.ts'
+import { chatState, composer, expect, send, test, told } from '../src/test.ts'
 
 type Line = { pid: number; direction: string; body: string }
 
@@ -92,6 +92,59 @@ test('a Claude steer reaches the running turn once', async ({ page, agent, launc
   expect(agent.steers()).toHaveLength(1)
   expect(agent.steers()[0]).toContain('Skip rates above 1e-3.')
   expect(messages(orx, '→', 'result')).toHaveLength(1)
+})
+
+test.fail('a Claude steer the agent reads only after its turn ended is recorded once and never sent again (bug: the continuation turn never records it and it stays "steering" in the queue)', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await openClaude(orx, page, 'claude-steer-late')
+  agent.script('Tune the learning rate.', [{ say: 'Sweeping the learning rate. ' }, { hold: 'sweeping' }, { say: 'The sweep finished.' }])
+  agent.onSteer({ hold: 'reading' })
+  await send(page, 'Tune the learning rate.')
+  await agent.reached('sweeping')
+  await send(page, 'Skip rates above 1e-3.')
+  await agent.reached('reading')
+  agent.release('sweeping')
+  await expect(page.getByText('The sweep finished.')).toBeVisible()
+
+  agent.script('Skip rates above 1e-3.', [{ say: 'Skipping the high rates.' }])
+  agent.release('reading')
+  await expect(page.getByText('Skipping the high rates.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  await page.reload()
+  await expect(page.getByText('Skipping the high rates.')).toHaveCount(1)
+  const state = await chatState(page)
+  expect(told(state, 'Skip rates above 1e-3.')).toEqual({ sent: 0, steered: 1 })
+  expect(state.queued).toEqual([])
+  expect(agent.steers()).toHaveLength(1)
+  expect(messages(orx, '←', 'user').map((message) => message.message.content[0].text)).toEqual([
+    expect.stringContaining('Tune the learning rate.'),
+    expect.stringContaining('Skip rates above 1e-3.'),
+  ])
+})
+
+test('a Claude steer unread when its process dies goes back to the queue and runs once as the next turn', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await openClaude(orx, page, 'claude-steer-crash')
+  agent.script('Tune the learning rate.', [{ say: 'Sweeping the learning rate. ' }, { hold: 'sweeping' }, { exit: 1 }])
+  agent.script('Skip rates above 1e-3.', [{ say: 'Skipping the high rates.' }])
+  agent.onSteer({ hold: 'reading' })
+  await send(page, 'Tune the learning rate.')
+  await agent.reached('sweeping')
+  await send(page, 'Skip rates above 1e-3.')
+  await agent.reached('reading')
+  agent.release('sweeping')
+  const feed = page.getByRole('feed', { name: 'Messages' })
+  await expect(feed.getByText(/claude exited mid-turn/)).toBeVisible()
+  await expect(page.getByText('Skipping the high rates.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  const state = await chatState(page)
+  expect(told(state, 'Skip rates above 1e-3.')).toEqual({ sent: 1, steered: 0 })
+  expect(state.queued).toEqual([])
+  expect(agent.steers()).toHaveLength(1)
+  const [crashed, next] = residents(orx)
+  expect(residents(orx)).toHaveLength(2)
+  expect(messages(orx, '←', 'user', next!.pid).map((message) => message.message.content[0].text)).toEqual([expect.stringContaining('Skip rates above 1e-3.')])
+  expect(messages(orx, '←', 'user', crashed!.pid)).toHaveLength(2)
 })
 
 test('a Claude permission prompt reaches orx through its MCP bridge and is answered during the turn', async ({ page, agent, launchOrx }) => {
@@ -220,6 +273,32 @@ test('a Claude turn survives orx up crashing and finishes without a second promp
   await expect(page.getByText('Profiling the loader.', { exact: true })).toHaveCount(1)
   expect(residents(orx)).toHaveLength(1)
   expect(messages(orx, '←', 'user')).toHaveLength(1)
+})
+
+test('a Claude steer the agent has not read survives orx up crashing and is recorded once when read', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await openClaude(orx, page, 'claude-restart-steer')
+  agent.script('Profile the data loader.', [{ say: 'Profiling the loader. ' }, { hold: 'profiling' }, { say: 'Decoding dominates.' }])
+  agent.onSteer({ hold: 'reading' })
+  await send(page, 'Profile the data loader.')
+  await agent.reached('profiling')
+  await send(page, 'Check the JPEG decoder too.')
+  await agent.reached('reading')
+
+  await orx.restart('SIGKILL')
+  await page.reload()
+  await expect(page.getByText('Profiling the loader.')).toBeVisible()
+  agent.release('reading')
+  await expect(page.getByText('Steer received: Check the JPEG decoder too.')).toBeVisible()
+  agent.release('profiling')
+  await expect(page.getByText('Decoding dominates.', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  const state = await chatState(page)
+  expect(state.messages.flatMap(({ parts }) => parts).filter((part) => part.text === 'Steer received: Check the JPEG decoder too.')).toHaveLength(1)
+  expect(told(state, 'Check the JPEG decoder too.')).toEqual({ sent: 0, steered: 1 })
+  expect(state.queued).toEqual([])
+  expect(residents(orx)).toHaveLength(1)
+  expect(messages(orx, '←', 'user')).toHaveLength(2)
 })
 
 test('marking a chat done stops its running Claude turn', async ({ page, agent, launchOrx }) => {
@@ -482,4 +561,49 @@ test('switching back from a limited profile keeps message order and uses the cur
   await expect(page.getByRole('feed')).toContainText(/Loss plotted\.[\s\S]*Logs summarized\.[\s\S]*Peak labeled\./)
   const turns = messages(orx, '→', 'system').filter((message) => message.subtype === 'init')
   expect(turns.slice(-3)).toMatchObject(Array(3).fill({ model: 'claude-sonnet-4-6', permissionMode: 'auto' }))
+})
+
+test('Stop sends a Claude steer the agent has not acknowledged back to the queue, and it runs once after Resume', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await openClaude(orx, page, 'claude-stop-steer')
+  agent.script('Tune the learning rate.', [{ say: 'Sweeping the learning rate. ' }, { hold: 'sweeping' }, { say: 'The sweep finished.' }])
+  agent.onSteer({ hold: 'steering' })
+  await send(page, 'Tune the learning rate.')
+  await agent.reached('sweeping')
+  await send(page, 'Skip rates above 1e-3.')
+  await agent.reached('steering')
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  const resume = page.getByRole('button', { name: 'Resume', exact: true })
+  await expect(resume).toBeVisible()
+  await expect(page.getByRole('button', { name: /Send queued message now:.*Skip rates above 1e-3\./ })).toBeVisible()
+  agent.script('The user paused this turn', [{ say: 'Resumed the sweep.' }])
+  agent.script('Skip rates above 1e-3.', [{ say: 'Skipping the high rates.' }])
+  await resume.click()
+  await expect(page.getByText('Resumed the sweep.')).toBeVisible()
+  await expect(page.getByText('Skipping the high rates.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  const state = await chatState(page)
+  expect(told(state, 'Skip rates above 1e-3.')).toEqual({ sent: 1, steered: 0 })
+  expect(state.queued).toEqual([])
+  await expect(page.getByText('Steer received: Skip rates above 1e-3.')).toBeHidden()
+})
+
+test('Stop closes a pending Claude permission card without approving it', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await openClaude(orx, page, 'claude-stop-permission')
+  await page.getByRole('button', { name: /^Permissions:/ }).click()
+  await page.getByRole('menuitemradio', { name: /^Manual(?:\s|$)/ }).click()
+  agent.script('Delete the stale checkpoints.', [{ permission: 'rm -rf checkpoints/stale' }, { say: 'The stale checkpoints are gone.' }])
+  await send(page, 'Delete the stale checkpoints.')
+  const allow = page.getByRole('button', { name: 'Allow', exact: true })
+  await expect(allow).toBeVisible()
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeVisible()
+  await expect(allow).toBeHidden()
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeVisible()
+  await expect(allow).toBeHidden()
+  await expect(page.getByText('The stale checkpoints are gone.')).toBeHidden()
+  const approvals = messages(orx, '→', 'user').flatMap((message) => message.message.content).filter((block: { type: string; is_error?: boolean }) => block.type === 'tool_result' && !block.is_error)
+  expect(approvals).toEqual([])
 })
