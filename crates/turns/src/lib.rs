@@ -18,7 +18,7 @@ pub use crate::ctx::TurnOverrides;
 pub use crate::env::{export_to_chat_shell, AgentEnv, WAIT_MAX_SECONDS};
 pub use crate::interrupt::Stop;
 pub use crate::launch::{held_reply, interrupt_background};
-pub use crate::permissions::HeldPermission;
+pub use crate::permissions::Permissions;
 pub use crate::restart::Adopt;
 pub use crate::sink::{record_native_invocation, record_unowned, session_harness};
 pub use crate::slot::{
@@ -28,9 +28,7 @@ pub use crate::slot::{
 pub use crate::steer::{LiveSteer, Steering, TurnSettings};
 
 pub mod transcript {
-    pub use crate::answer::{
-        ensure_annotation_answer_display, first_unresolved_permission_id, unresolved_prompt,
-    };
+    pub use crate::answer::{first_unresolved_permission_id, unresolved_prompt};
     pub use crate::compaction::{
         is_reseeded_compaction, COMPACTED_TOOL, COMPACT_SYSTEM_PROMPT,
         DIRECTOR_COMPACT_SYSTEM_PROMPT,

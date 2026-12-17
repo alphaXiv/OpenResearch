@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::answer::mark_prompt_resolved;
+use crate::answer::{ensure_annotation_answer_display, mark_prompt_resolved};
 use crate::db::TurnsDb;
 use crate::{TurnEvent, Turns};
 use agents::contract::PermissionDecision;
@@ -105,7 +105,7 @@ pub(crate) enum Posted {
     Refused(PermissionDecision),
 }
 
-pub struct HeldPermission {
+pub(crate) struct HeldPermission {
     rx: tokio::sync::oneshot::Receiver<PermissionDecision>,
     _guard: PendingGuard,
 }
@@ -120,7 +120,7 @@ impl HeldPermission {
         })
     }
 
-    pub async fn wait(mut self, timeout: std::time::Duration) -> Option<PermissionDecision> {
+    pub(crate) async fn wait(mut self, timeout: std::time::Duration) -> Option<PermissionDecision> {
         let result = match tokio::time::timeout(timeout, &mut self.rx).await {
             Ok(result) => result,
             Err(_) => {
@@ -146,132 +146,12 @@ pub(crate) struct GateToken {
 }
 
 impl Turns {
-    pub fn mint_gate_token(&self, session_id: &str, plan_mode: bool, bypass: bool) -> String {
-        let token = uuid::Uuid::new_v4().to_string();
-        self.gate_tokens.lock().unwrap().insert(
-            session_id.to_string(),
-            GateToken {
-                value: token.clone(),
-                plan_mode,
-                bypass,
-            },
-        );
-        token
-    }
-
-    pub fn restore_gate_token(&self, session_id: &str, token: &str, plan_mode: bool, bypass: bool) {
-        self.gate_tokens.lock().unwrap().insert(
-            session_id.to_string(),
-            GateToken {
-                value: token.to_string(),
-                plan_mode,
-                bypass,
-            },
-        );
-    }
-
     pub(crate) fn bridge_prompted(&self, session_id: &str) -> bool {
         self.bridge_prompted.lock().unwrap().contains(session_id)
     }
 
     pub(crate) fn take_bridge_prompted(&self, session_id: &str) -> bool {
         self.bridge_prompted.lock().unwrap().remove(session_id)
-    }
-
-    pub async fn request_permission(
-        self: &Arc<Self>,
-        session_id: &str,
-        token: &str,
-        tool_name: &str,
-        tool_input: Value,
-        tool_use_id: Option<&str>,
-    ) -> Result<PermissionDecision> {
-        // The endpoint grants tool permissions, so unlike the rest of the
-        // localhost API it authenticates: the bridge must echo the token its
-        // child was spawned with.
-        let (plan_mode, bypass) = match self.gate_tokens.lock().unwrap().get(session_id) {
-            Some(gate) if gate.value == token => (gate.plan_mode, gate.bypass),
-            _ => return Err(anyhow!("unknown or stale gate token")),
-        };
-        if !self.is_busy(session_id).await && !self.turn_resuming(session_id).await? {
-            return Ok(PermissionDecision::deny(TURN_ENDED));
-        }
-
-        let asks_the_user = matches!(tool_name, "AskUserQuestion" | "ExitPlanMode");
-        if bypass && !asks_the_user {
-            return Ok(PermissionDecision::Allow {
-                updated_input: Some(tool_input),
-            });
-        }
-
-        if plan_mode {
-            if let Some(decision) = plan_auto_policy(tool_name, &tool_input, self.readonly_orx) {
-                return Ok(decision);
-            }
-        }
-
-        let review_lock = self
-            .permission_review_locks
-            .lock()
-            .await
-            .entry(session_id.to_string())
-            .or_default()
-            .clone();
-        let _review = review_lock.lock().await;
-
-        if tool_name == "AskUserQuestion" {
-            if let Some(questions) = tool_input
-                .get("questions")
-                .and_then(Value::as_array)
-                .filter(|q| !q.is_empty())
-            {
-                let mut cards = Vec::with_capacity(questions.len());
-                for (index, question) in questions.iter().enumerate() {
-                    let input = json!({ "questions": [question] });
-                    let prompt_id = tool_use_id.map(|id| format!("perm_{id}_{index}"));
-                    match self
-                        .post_permission(session_id, token, tool_name, input, prompt_id)
-                        .await?
-                    {
-                        Posted::Held(card) => cards.push(card),
-                        Posted::Refused(decision) => return Ok(decision),
-                    }
-                }
-                let mut answers = serde_json::Map::new();
-                for card in cards {
-                    match card.decision().await {
-                        PermissionDecision::Allow {
-                            updated_input: Some(input),
-                        } => {
-                            let returned =
-                                input.get("answers").and_then(Value::as_object).ok_or_else(
-                                    || anyhow!("question response did not contain answers"),
-                                )?;
-                            answers.extend(returned.clone());
-                        }
-                        decision => return Ok(decision),
-                    }
-                }
-                if answers.is_empty() {
-                    return Ok(PermissionDecision::deny(agents::SKIPPED_QUESTION_MESSAGE));
-                }
-                let mut input = tool_input.clone();
-                input["answers"] = Value::Object(answers);
-                return Ok(PermissionDecision::Allow {
-                    updated_input: Some(input),
-                });
-            }
-        }
-        let prompt_id = tool_use_id.map(|id| format!("perm_{id}"));
-        Ok(
-            match self
-                .post_permission(session_id, token, tool_name, tool_input, prompt_id)
-                .await?
-            {
-                Posted::Held(card) => card.decision().await,
-                Posted::Refused(decision) => decision,
-            },
-        )
     }
 
     pub(crate) async fn turn_resuming(&self, session_id: &str) -> Result<bool> {
@@ -364,14 +244,16 @@ impl Turns {
         Ok(Posted::Held(held))
     }
 
-    pub async fn post_held_card(
+    pub(crate) async fn post_held_card(
         self: &Arc<Self>,
         session_id: &str,
         prompt_id: String,
         prompt: WirePrompt,
     ) -> Result<HeldPermission> {
         let held = self.hold_card(session_id, prompt_id.clone());
-        self.post_card(session_id, &prompt_id, prompt).await?;
+        self.permissions()
+            .post_card(session_id, &prompt_id, prompt)
+            .await?;
         Ok(held)
     }
 
@@ -411,14 +293,6 @@ impl Turns {
         pending.remove(prompt_id)?.tx
     }
 
-    pub fn settle_permission(&self, prompt_id: &str, decision: PermissionDecision) -> Result<()> {
-        let tx = self
-            .take_pending_permission(prompt_id)
-            .ok_or_else(|| anyhow!("this approval is no longer pending"))?;
-        let _ = tx.send(decision);
-        Ok(())
-    }
-
     pub(crate) fn has_pending_permission(&self, session_id: &str) -> bool {
         self.pending_permissions
             .lock()
@@ -438,10 +312,6 @@ impl Turns {
             let _ = tx.send(PermissionDecision::deny("the turn was interrupted"));
         }
     }
-
-    pub fn pending_permission_count(&self) -> usize {
-        self.pending_permissions.lock().unwrap().len()
-    }
 }
 
 pub(crate) const SWARM_MEMBER_NO_BLOCKING_QUESTION: &str =
@@ -452,20 +322,177 @@ pub(crate) fn is_swarm_member_session(session_id: &str) -> Result<bool> {
     TurnsDb(&store).swarm_member_is_running(session_id)
 }
 
+pub struct Permissions<'a>(pub(crate) &'a Arc<Turns>);
+
 impl Turns {
+    pub fn permissions(self: &Arc<Self>) -> Permissions<'_> {
+        Permissions(self)
+    }
+}
+
+impl Permissions<'_> {
+    pub fn mint_gate_token(&self, session_id: &str, plan_mode: bool, bypass: bool) -> String {
+        let token = uuid::Uuid::new_v4().to_string();
+        self.0.gate_tokens.lock().unwrap().insert(
+            session_id.to_string(),
+            GateToken {
+                value: token.clone(),
+                plan_mode,
+                bypass,
+            },
+        );
+        token
+    }
+
+    pub fn restore_gate_token(&self, session_id: &str, token: &str, plan_mode: bool, bypass: bool) {
+        self.0.gate_tokens.lock().unwrap().insert(
+            session_id.to_string(),
+            GateToken {
+                value: token.to_string(),
+                plan_mode,
+                bypass,
+            },
+        );
+    }
+
+    pub async fn request_permission(
+        &self,
+        session_id: &str,
+        token: &str,
+        tool_name: &str,
+        tool_input: Value,
+        tool_use_id: Option<&str>,
+    ) -> Result<PermissionDecision> {
+        // The endpoint grants tool permissions, so unlike the rest of the
+        // localhost API it authenticates: the bridge must echo the token its
+        // child was spawned with.
+        let (plan_mode, bypass) = match self.0.gate_tokens.lock().unwrap().get(session_id) {
+            Some(gate) if gate.value == token => (gate.plan_mode, gate.bypass),
+            _ => return Err(anyhow!("unknown or stale gate token")),
+        };
+        if !self.0.is_busy(session_id).await && !self.0.turn_resuming(session_id).await? {
+            return Ok(PermissionDecision::deny(TURN_ENDED));
+        }
+
+        let asks_the_user = matches!(tool_name, "AskUserQuestion" | "ExitPlanMode");
+        if bypass && !asks_the_user {
+            return Ok(PermissionDecision::Allow {
+                updated_input: Some(tool_input),
+            });
+        }
+
+        if plan_mode {
+            if let Some(decision) = plan_auto_policy(tool_name, &tool_input, self.0.readonly_orx) {
+                return Ok(decision);
+            }
+        }
+
+        let review_lock = self
+            .0
+            .permission_review_locks
+            .lock()
+            .await
+            .entry(session_id.to_string())
+            .or_default()
+            .clone();
+        let _review = review_lock.lock().await;
+
+        if tool_name == "AskUserQuestion" {
+            if let Some(questions) = tool_input
+                .get("questions")
+                .and_then(Value::as_array)
+                .filter(|q| !q.is_empty())
+            {
+                let mut cards = Vec::with_capacity(questions.len());
+                for (index, question) in questions.iter().enumerate() {
+                    let input = json!({ "questions": [question] });
+                    let prompt_id = tool_use_id.map(|id| format!("perm_{id}_{index}"));
+                    match self
+                        .0
+                        .post_permission(session_id, token, tool_name, input, prompt_id)
+                        .await?
+                    {
+                        Posted::Held(card) => cards.push(card),
+                        Posted::Refused(decision) => return Ok(decision),
+                    }
+                }
+                let mut answers = serde_json::Map::new();
+                for card in cards {
+                    match card.decision().await {
+                        PermissionDecision::Allow {
+                            updated_input: Some(input),
+                        } => {
+                            let returned =
+                                input.get("answers").and_then(Value::as_object).ok_or_else(
+                                    || anyhow!("question response did not contain answers"),
+                                )?;
+                            answers.extend(returned.clone());
+                        }
+                        decision => return Ok(decision),
+                    }
+                }
+                if answers.is_empty() {
+                    return Ok(PermissionDecision::deny(agents::SKIPPED_QUESTION_MESSAGE));
+                }
+                let mut input = tool_input.clone();
+                input["answers"] = Value::Object(answers);
+                return Ok(PermissionDecision::Allow {
+                    updated_input: Some(input),
+                });
+            }
+        }
+        let prompt_id = tool_use_id.map(|id| format!("perm_{id}"));
+        Ok(
+            match self
+                .0
+                .post_permission(session_id, token, tool_name, tool_input, prompt_id)
+                .await?
+            {
+                Posted::Held(card) => card.decision().await,
+                Posted::Refused(decision) => decision,
+            },
+        )
+    }
+
+    pub async fn ask(
+        &self,
+        session_id: &str,
+        prompt_id: String,
+        prompt: WirePrompt,
+        timeout: Duration,
+    ) -> Result<Option<PermissionDecision>> {
+        let held = self.0.post_held_card(session_id, prompt_id, prompt).await?;
+        Ok(held.wait(timeout).await)
+    }
+
+    pub fn settle_permission(&self, prompt_id: &str, decision: PermissionDecision) -> Result<()> {
+        let tx = self
+            .0
+            .take_pending_permission(prompt_id)
+            .ok_or_else(|| anyhow!("this approval is no longer pending"))?;
+        let _ = tx.send(decision);
+        Ok(())
+    }
+
+    pub fn pending_permission_count(&self) -> usize {
+        self.0.pending_permissions.lock().unwrap().len()
+    }
+
     pub async fn answer_prompt(
-        self: &Arc<Self>,
+        &self,
         agent: &dyn agents::contract::Driver,
         session: &store::StoredChatSession,
         prompt: &WirePrompt,
-        answer: &agents::transcript::PromptAnswer,
+        answer: &mut agents::transcript::PromptAnswer,
     ) -> Result<agents::ResumeAction> {
         let resume_ctx = crate::answer::ResumeCtx {
-            host: self.clone(),
+            host: self.0.clone(),
             session_id: session.id.clone(),
             native_session_id: session.native_session_id.clone(),
         };
-        crate::sink::answer(agent, &resume_ctx, prompt, answer).await
+        let action = crate::sink::answer(agent, &resume_ctx, prompt, answer).await?;
+        ensure_annotation_answer_display(prompt, answer);
+        Ok(action)
     }
 
     pub fn settle_request<T>(
@@ -476,6 +503,7 @@ impl Turns {
         decide: impl FnOnce(&Result<T>) -> PermissionDecision,
     ) -> Result<Result<T>> {
         let tx = self
+            .0
             .pending_permissions
             .lock()
             .unwrap()
@@ -485,12 +513,12 @@ impl Turns {
         let result = save();
         let decision = decide(&result);
         match mark_prompt_resolved(
-            &self.msg_write,
+            &self.0.msg_write,
             session_id,
             &answer.prompt_id,
             result.is_ok().then_some(answer),
         ) {
-            Ok(Some(msg)) => self.emit(TurnEvent::message(&msg, session_id)),
+            Ok(Some(msg)) => self.0.emit(TurnEvent::message(&msg, session_id)),
             Ok(None) => {}
             Err(error) => eprintln!(
                 "orx up: env request {} could not be marked resolved: {error:#}",
@@ -502,7 +530,7 @@ impl Turns {
     }
 
     pub fn set_gate_mode(&self, session_id: &str, plan_mode: Option<bool>, bypass: bool) {
-        if let Some(gate) = self.gate_tokens.lock().unwrap().get_mut(session_id) {
+        if let Some(gate) = self.0.gate_tokens.lock().unwrap().get_mut(session_id) {
             if let Some(plan_mode) = plan_mode {
                 gate.plan_mode = plan_mode;
             }
