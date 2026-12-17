@@ -905,7 +905,7 @@ fn expand_slash_skills(
 }
 
 impl Chats {
-    pub async fn start(deps: Deps) -> Result<Arc<Self>> {
+    pub async fn start(deps: Deps) -> Result<(Arc<Self>, Arc<Turns>)> {
         let reachable = deps.reachable;
         let chat = Self::new(deps);
         chat.turns.adopt(turns::Adopt::Kept { reachable }).await?;
@@ -926,7 +926,8 @@ impl Chats {
         let (stop, stopped) = tokio::sync::watch::channel(());
         let task = tokio::spawn(report::keep_reporting(chat.clone(), stopped));
         *chat.reporter.lock().unwrap() = Some((stop, task));
-        Ok(chat)
+        let turns = chat.turns.clone();
+        Ok((chat, turns))
     }
 
     pub async fn stop(&self) {
@@ -995,10 +996,6 @@ impl Chats {
             swarm_coordinator: swarm::SwarmCoordinatorHandle::new(),
             reporter: std::sync::Mutex::new(None),
         })
-    }
-
-    pub fn turns(&self) -> &Arc<Turns> {
-        &self.turns
     }
 
     pub async fn while_idle(

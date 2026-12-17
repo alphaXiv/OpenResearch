@@ -257,8 +257,7 @@ pub(in crate::commands::up) async fn bridge_permission(
     Json(req): Json<BridgePermissionReq>,
 ) -> ApiResult {
     let decision = state
-        .chat
-        .turns()
+        .turns
         .request_permission(
             &req.session_id,
             &req.token,

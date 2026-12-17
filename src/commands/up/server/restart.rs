@@ -349,7 +349,7 @@ pub(in crate::commands::up) async fn begin_restart(
         DRAINING.store(false, Ordering::SeqCst);
         return Err(format!("OpenResearch can't restart yet: {blocked}"));
     }
-    state.chat.turns().stop_admitting();
+    state.turns.stop_admitting();
     *committed = true;
     Ok(())
 }
@@ -400,13 +400,7 @@ async fn restart_blocker(
         ));
     }
 
-    if !stop_agents
-        && !state
-            .chat
-            .turns()
-            .stop_admitting_unless_restart_stops()
-            .await
-    {
+    if !stop_agents && !state.turns.stop_admitting_unless_restart_stops().await {
         return Some("an agent is working that a restart would stop.".into());
     }
     None

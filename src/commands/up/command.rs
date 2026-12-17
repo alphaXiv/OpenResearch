@@ -58,7 +58,11 @@ impl From<Cx> for projects::routes::Cx {
         let state = cx.state;
         Self {
             catalog: state.harnesses.clone(),
-            wiring: Arc::new(projects_wiring(state.chat.clone(), state.events.clone())),
+            wiring: Arc::new(projects_wiring(
+                state.chat.clone(),
+                state.turns.clone(),
+                state.events.clone(),
+            )),
             creation: state.lifecycle.project_creation_lock.clone(),
             publications: state.lifecycle.publication_locks.clone(),
             host: Arc::new(state),
@@ -83,7 +87,11 @@ impl From<Cx> for runs::commands::Cx {
         let chat = cx.caller().map(|caller| caller.chat_session_id);
         let state = cx.state;
         let runs = state.runs.runs.clone();
-        let wiring = Arc::new(runs_wiring(state.chat.clone(), state.runs.clone()));
+        let wiring = Arc::new(runs_wiring(
+            state.chat.clone(),
+            state.turns.clone(),
+            state.runs.clone(),
+        ));
         Self::new(runs, Arc::new(state), wiring, chat)
     }
 }
@@ -129,12 +137,15 @@ fn chats_wiring(state: Server) -> chats::commands::Wiring {
     }
 }
 
-fn projects_wiring(chat: Arc<chats::Chats>, events: UiEvents) -> projects::routes::Wiring {
-    let busy = chat.clone();
+fn projects_wiring(
+    chat: Arc<chats::Chats>,
+    turns: Arc<turns::Turns>,
+    events: UiEvents,
+) -> projects::routes::Wiring {
     projects::routes::Wiring {
         busy_sessions: Box::new(move || {
-            let chat = busy.clone();
-            Box::pin(async move { chat.turns().busy().await })
+            let turns = turns.clone();
+            Box::pin(async move { turns.busy().await })
         }),
         while_idle: Box::new(move |session_ids, f| {
             let chat = chat.clone();
@@ -189,21 +200,24 @@ fn agents_wiring(state: Server) -> agents::commands::Wiring {
     }
 }
 
-fn runs_wiring(chat: Arc<chats::Chats>, api: Arc<super::api_v2::Api>) -> runs::commands::Wiring {
-    let emitting = chat.clone();
+fn runs_wiring(
+    chat: Arc<chats::Chats>,
+    turns: Arc<turns::Turns>,
+    api: Arc<super::api_v2::Api>,
+) -> runs::commands::Wiring {
     runs::commands::Wiring::new(
         Box::new(move |experiment, args| {
             let api = api.clone();
             Box::pin(async move { api.launch(&experiment, args).await })
         }),
         Box::new(move |session| {
-            let chat = emitting.clone();
+            let chat = chat.clone();
             Box::pin(async move {
                 chat.emit_session(session).await;
             })
         }),
         Box::new(move |chats| {
-            let turns = chat.turns().clone();
+            let turns = turns.clone();
             Box::pin(async move {
                 for chat in &chats {
                     turns.lift_hold(chat);
