@@ -69,7 +69,6 @@ impl ChatsDb<'_> {
 
     pub fn create_chat_session(self, s: &StoredChatSession) -> Result<()> {
         use schema::chat_sessions as c;
-        let acp_state = turns::Turns::acp_launch_for(self.0, s)?;
         let tx = self.begin_immediate()?;
         diesel::insert_into(c::table)
             .values((
@@ -95,9 +94,7 @@ impl ChatsDb<'_> {
                 c::profile_id.eq(&s.profile_id),
             ))
             .execute(&mut *self.conn())?;
-        if let Some(state) = acp_state {
-            turns::Turns::save_acp_state(self.0, &s.id, &state)?;
-        }
+        turns::Turns::start_acp(self.0, s)?;
         tx.commit()
     }
 
@@ -475,14 +472,7 @@ impl ChatsDb<'_> {
     ) -> Result<()> {
         use schema::chat_sessions as c;
         let tx = self.begin_immediate()?;
-        diesel::sql_query(
-            "UPDATE chat_messages SET native_harness = (SELECT harness FROM chat_sessions WHERE id = ?1)
-             WHERE session_id = ?1 AND native_harness IS NULL
-               AND (role = 'user' OR base_native_session_id IS NOT NULL OR result_native_session_id IS NOT NULL)",
-        )
-        .bind::<Text, _>(id)
-        .execute(&mut *self.conn())?;
-        turns::Turns::upsert_message(self.0, marker)?;
+        turns::Turns::switch_agent(self.0, id, marker, native_id, fork_at)?;
         self.update_chat_session(
             id,
             (
@@ -491,41 +481,16 @@ impl ChatsDb<'_> {
                 c::service_tier.eq(agent.service_tier.as_deref()),
                 c::permission_mode.eq(agent.permission_mode.as_deref()),
                 c::reasoning_level.eq(agent.reasoning_level.as_deref()),
-                c::native_session_id.eq(native_id),
-                c::context_usage_json.eq(None::<serde_json::Value>),
-                c::active_leaf_id.eq(&marker.id),
                 c::plan_mode.eq(plan_mode),
                 c::plan_reset_pending.eq(agents::agent(&agent.harness)
                     .is_some_and(|harness| harness.spec().caps.plan_reset)
                     && native_id.is_some()
                     && !plan_mode),
                 c::updated_at.eq(now_ms()),
-                c::native_fork_at.eq(fork_at),
                 c::profile_id.eq(agent.profile.as_deref()),
             ),
         )?;
         tx.commit()
-    }
-
-    pub fn set_chat_session_native_fork(
-        self,
-        id: &str,
-        native_id: Option<&str>,
-        fork_at: Option<&str>,
-    ) -> Result<()> {
-        use schema::chat_sessions as c;
-        self.update_chat_session(
-            id,
-            (
-                c::native_session_id.eq(native_id),
-                c::native_fork_at.eq(fork_at),
-                c::updated_at.eq(now_ms()),
-            ),
-        )
-    }
-
-    pub fn set_chat_session_active_leaf(self, id: &str, leaf_id: Option<&str>) -> Result<()> {
-        self.update_chat_session(id, schema::chat_sessions::active_leaf_id.eq(leaf_id))
     }
 
     pub fn set_chat_session_archived(self, id: &str, archived: bool) -> Result<()> {

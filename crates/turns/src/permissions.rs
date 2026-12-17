@@ -279,7 +279,7 @@ impl Turns {
                 return Ok(true);
             }
             let store = Store::open()?;
-            let resumable = match TurnsDb(&store).latest_chat_turn(session_id)? {
+            let resumable = match Turns::latest_turn(&store, session_id)? {
                 Some(turn) if turn.state == "running" => {
                     TurnsDb(&store).chat_turn_checkpoint(&turn.id)?.is_some()
                 }
@@ -311,9 +311,7 @@ impl Turns {
         }
 
         let prompt_id = prompt_id.unwrap_or_else(|| format!("perm_{}", uuid::Uuid::new_v4()));
-        if let Some(shown) =
-            TurnsDb(&Store::open()?).get_chat_message(&format!("msg_{prompt_id}"))?
-        {
+        if let Some(shown) = Turns::message(&Store::open()?, &format!("msg_{prompt_id}"))? {
             return self.take_over_card(session_id, &prompt_id, shown);
         }
         let prompt = if tool_name == "ExitPlanMode" {

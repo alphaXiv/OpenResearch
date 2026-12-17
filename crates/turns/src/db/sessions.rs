@@ -56,10 +56,6 @@ impl TurnsDb<'_> {
         self.update_chat_session(id, schema::chat_sessions::plan_reset_pending.eq(false))
     }
 
-    pub(crate) fn set_chat_session_archived(self, id: &str, archived: bool) -> Result<()> {
-        self.update_chat_session(id, schema::chat_sessions::archived.eq(archived))
-    }
-
     pub(crate) fn touch_chat_session(self, id: &str) -> Result<()> {
         self.update_chat_session(id, schema::chat_sessions::updated_at.eq(now_ms()))
     }

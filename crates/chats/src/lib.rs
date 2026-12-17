@@ -209,10 +209,7 @@ pub(crate) fn import_native_chat(
         return Ok(existing);
     }
     ChatsDb(store).create_chat_session(&session)?;
-    for row in &rows {
-        turns::Turns::upsert_message(store, row)?;
-    }
-    ChatsDb(store).set_chat_session_active_leaf(&session.id, Some(&leaf))?;
+    turns::Turns::set_branch(store, &session.id, &rows, Some(&leaf), None)?;
     tx.commit()?;
     store
         .get_chat_session(&session.id)?
@@ -1787,7 +1784,7 @@ impl Chats {
                     return Err(anyhow!("session is busy — interrupt it first"));
                 };
                 guard.bind(turn_id).await;
-                if !ChatsDb(&store).reset_chat_turn_for_retry(turn_id, assistant.created_at)? {
+                if !turns::Turns::reset_for_retry(&store, turn_id, assistant.created_at)? {
                     return Err(anyhow!("this recovery action is no longer available"));
                 }
                 let persist_retry = self
@@ -3413,8 +3410,11 @@ pub fn import_session(
     messages: &[StoredChatMessage],
 ) -> Result<()> {
     ChatsDb(store).create_chat_session(session)?;
-    for message in messages {
-        turns::Turns::upsert_message(store, message)?;
-    }
-    ChatsDb(store).set_chat_session_active_leaf(&session.id, session.active_leaf_id.as_deref())
+    turns::Turns::set_branch(
+        store,
+        &session.id,
+        messages,
+        session.active_leaf_id.as_deref(),
+        None,
+    )
 }

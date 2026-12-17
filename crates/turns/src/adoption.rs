@@ -223,8 +223,7 @@ fn claim(
     }
     let harness = session_harness(harness_id, session_id)
         .ok_or_else(|| Refusal::Stop(format!("no harness of this version runs {harness_id}")))?;
-    let turn = TurnsDb(&store)
-        .latest_chat_turn(session_id)
+    let turn = Turns::latest_turn(&store, session_id)
         .map_err(|error| Refusal::unread("its turns", error))?
         .filter(unfinished);
     let Some(turn) = turn else {
@@ -271,8 +270,7 @@ fn resumed_turn(
         .get_local_project(&session.project_id)
         .map_err(|error| Refusal::unread("its project", error))?
         .ok_or_else(|| Refusal::Stop(format!("project {} is gone", session.project_id)))?;
-    let message = TurnsDb(store)
-        .get_chat_message(&turn.assistant_message_id)
+    let message = Turns::message(store, &turn.assistant_message_id)
         .map_err(|error| Refusal::unread("its transcript", error))?;
     let assistant = match message {
         Some(message) => stored_to_wire(&message),
@@ -368,8 +366,7 @@ fn resumed(
     session_id: &str,
     resume: &Resumable,
 ) -> Result<TurnCtx> {
-    let turn = TurnsDb(store)
-        .latest_chat_turn(session_id)?
+    let turn = Turns::latest_turn(store, session_id)?
         .filter(|turn| turn.id == resume.turn_id && unfinished(turn))
         .ok_or_else(|| anyhow!("it is no longer the chat's running turn"))?;
     let ctx = resumed_turn(chat, store, &turn).map_err(|refusal| anyhow!("{refusal}"))?;

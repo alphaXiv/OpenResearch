@@ -129,25 +129,28 @@ impl Turns {
                 if cancel {
                     let _ = TurnsDb(&store).interrupt_chat_turn(&active.turn_id);
                 }
-                if let Ok(Some(stored)) = TurnsDb(&store).get_chat_message(&active.message_id) {
+                if let Ok(Some(stored)) = Turns::message(&store, &active.message_id) {
                     let mut assistant = stored_to_wire(&stored);
                     assistant.completed_at = Some(now_ms());
                     assistant.parts.retain(|part| part.id != "turn-retry");
                     fail_running_compaction(&mut assistant.parts);
                     if let Ok(parts_json) = serde_json::to_value(&assistant.parts) {
-                        let _ = TurnsDb(&store).upsert_chat_message(&StoredChatMessage {
-                            id: assistant.id.clone(),
-                            session_id: session_id.to_string(),
-                            role: assistant.role.clone(),
-                            parts_json,
-                            created_at: assistant.created_at,
-                            completed_at: assistant.completed_at,
-                            parent_id: assistant.parent_id.clone(),
-                            base_native_session_id: None,
-                            result_native_session_id: None,
-                            result_native_message_id: None,
-                            native_harness: None,
-                        });
+                        let _ = Turns::upsert_message(
+                            &store,
+                            &StoredChatMessage {
+                                id: assistant.id.clone(),
+                                session_id: session_id.to_string(),
+                                role: assistant.role.clone(),
+                                parts_json,
+                                created_at: assistant.created_at,
+                                completed_at: assistant.completed_at,
+                                parent_id: assistant.parent_id.clone(),
+                                base_native_session_id: None,
+                                result_native_session_id: None,
+                                result_native_message_id: None,
+                                native_harness: None,
+                            },
+                        );
                     }
                     self.emit(TurnEvent::message(&assistant, session_id));
                 }
@@ -348,8 +351,9 @@ impl Turns {
         // parent a live client reads it as a new branch root and blanks the
         // transcript down to the marker.
         let persisted = match (Store::open(), serde_json::to_value(&msg.parts)) {
-            (Ok(store), Ok(json)) => TurnsDb(&store)
-                .upsert_chat_message_on_branch(&StoredChatMessage {
+            (Ok(store), Ok(json)) => Turns::upsert_message_on_branch(
+                &store,
+                &StoredChatMessage {
                     id: msg.id.clone(),
                     session_id: session_id.to_string(),
                     role: "assistant".into(),
@@ -361,8 +365,9 @@ impl Turns {
                     result_native_session_id: None,
                     result_native_message_id: None,
                     native_harness: None,
-                })
-                .ok(),
+                },
+            )
+            .ok(),
             _ => None,
         };
         if let Some(parent) = persisted {

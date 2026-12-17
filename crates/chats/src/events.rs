@@ -346,19 +346,7 @@ impl NativeState for ChatEvents {
     }
 
     fn configure(&self, change: NativeConfiguration<'_>) -> Result<()> {
-        let store = Store::open()?;
-        match change {
-            NativeConfiguration::Replace(configuration) => {
-                ChatsDb(&store).set_acp_configuration(&self.session_id, configuration)?
-            }
-            NativeConfiguration::Update(update) => {
-                ChatsDb(&store).apply_acp_configuration_update(&self.session_id, update)?
-            }
-            NativeConfiguration::Set { path, value } => {
-                ChatsDb(&store).set_acp_configuration_value(&self.session_id, path, value)?
-            }
-        }
-        Ok(())
+        turns::Turns::configure_acp(&Store::open()?, &self.session_id, change)
     }
 
     fn handed_off(&self) -> Result<bool> {

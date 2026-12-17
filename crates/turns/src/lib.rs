@@ -7,7 +7,6 @@ mod env;
 mod interrupt;
 mod launch;
 mod permissions;
-mod records;
 mod restart;
 mod sink;
 mod slot;
@@ -281,6 +280,7 @@ pub trait TurnObserver: Send + Sync {
     fn session_view(&self, store: Option<&Store>, session: &StoredChatSession) -> SessionUpdate;
     async fn emit_session(&self, session: Option<StoredChatSession>);
     fn transcript(&self, which: Transcript<'_>) -> Result<String>;
+    fn compacted(&self, store: &Store, session_id: &str) -> Result<()>;
 }
 
 pub fn stored_parts(m: &StoredChatMessage) -> Vec<WirePart> {

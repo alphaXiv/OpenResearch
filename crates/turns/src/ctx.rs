@@ -464,19 +464,22 @@ impl TurnCtx {
             }
             if self.assistant.parts.is_empty() {
                 if let Ok(parts_json) = serde_json::to_value(&self.assistant.parts) {
-                    let _ = TurnsDb(&store).upsert_chat_message(&StoredChatMessage {
-                        id: self.assistant.id.clone(),
-                        session_id: self.session_id.clone(),
-                        role: self.assistant.role.clone(),
-                        parts_json,
-                        created_at: self.assistant.created_at,
-                        completed_at: self.assistant.completed_at,
-                        parent_id: self.assistant.parent_id.clone(),
-                        base_native_session_id: None,
-                        result_native_session_id: None,
-                        result_native_message_id: None,
-                        native_harness: None,
-                    });
+                    let _ = Turns::upsert_message(
+                        &store,
+                        &StoredChatMessage {
+                            id: self.assistant.id.clone(),
+                            session_id: self.session_id.clone(),
+                            role: self.assistant.role.clone(),
+                            parts_json,
+                            created_at: self.assistant.created_at,
+                            completed_at: self.assistant.completed_at,
+                            parent_id: self.assistant.parent_id.clone(),
+                            base_native_session_id: None,
+                            result_native_session_id: None,
+                            result_native_message_id: None,
+                            native_harness: None,
+                        },
+                    );
                     self.host
                         .emit(TurnEvent::message(&self.assistant, &self.session_id));
                 }
@@ -923,7 +926,7 @@ impl TurnCtx {
             let host = self.host.clone();
             let _guard = has_prompt.then(|| host.msg_write.lock().unwrap());
             let stored = if has_prompt || self.last_saved.is_none() {
-                TurnsDb(&store).get_chat_message(&self.assistant.id)?
+                Turns::message(&store, &self.assistant.id)?
             } else {
                 None
             };

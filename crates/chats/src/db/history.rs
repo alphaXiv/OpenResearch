@@ -66,46 +66,6 @@ impl ChatsDb<'_> {
         Ok(changed > 0)
     }
 
-    pub fn reset_chat_turn_for_retry(self, id: &str, started_at: i64) -> Result<bool> {
-        use schema::{chat_messages, chat_turns};
-        let transaction = self.begin_immediate()?;
-        let changed = diesel::update(
-            chat_turns::table
-                .find(id)
-                .filter(chat_turns::state.eq("failed"))
-                .filter(chat_turns::recovery_action.eq("retry"))
-                .filter(chat_turns::recovered_by_turn_id.is_null()),
-        )
-        .set((
-            chat_turns::state.eq("preparing"),
-            chat_turns::delivery_state.eq("not_sent"),
-            chat_turns::attempt_count.eq(0),
-            chat_turns::next_retry_at.eq(None::<i64>),
-            chat_turns::error_kind.eq(None::<String>),
-            chat_turns::error_message.eq(None::<String>),
-            chat_turns::recovery_action.eq(None::<String>),
-            chat_turns::updated_at.eq(started_at),
-        ))
-        .execute(&mut *self.conn())?;
-        if changed > 0 {
-            diesel::update(
-                chat_messages::table.filter(
-                    chat_messages::id.nullable().eq(chat_turns::table
-                        .find(id)
-                        .select(chat_turns::assistant_message_id)
-                        .single_value()),
-                ),
-            )
-            .set((
-                chat_messages::completed_at.eq(None::<i64>),
-                chat_messages::created_at.eq(started_at),
-            ))
-            .execute(&mut *self.conn())?;
-        }
-        transaction.commit()?;
-        Ok(changed > 0)
-    }
-
     pub fn set_chat_turn_settings(self, id: &str, settings: &serde_json::Value) -> Result<()> {
         use schema::chat_turns;
         diesel::update(chat_turns::table.find(id))

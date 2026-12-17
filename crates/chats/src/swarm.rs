@@ -69,7 +69,6 @@ const HEADROOM_LAUNCH_CLAIM_TTL_MS: i64 = 3 * 60 * 1000;
 const IDLE_PARTICIPATION_THRESHOLD_MS: i64 = 10 * 60 * 1000;
 const IDLE_PARTICIPATION_SWARM_GAP_MS: i64 = 3 * 60 * 1000;
 const FAILING_RETRY_MS: i64 = 10 * 60 * 1000;
-const ORX_RESTART_FAILURES: &[&str] = &["server_quit", "server_restarted"];
 const ENDED_RUN_CARD_SYNC_WINDOW_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 fn swarm_dispatch_lock() -> &'static Mutex<()> {
@@ -1644,26 +1643,15 @@ pub fn member_failure(
         .list_swarm_notices(&member.swarm_id, "model_swap", Some(&member.id))?
         .last()
         .map_or(0, |post| post.created_at);
-    let turns = turns::Turns::recent_turns(store, &member.session_id, 2)?;
-    let failed = |index: usize| {
-        turns.get(index).is_some_and(|turn| {
-            turn.created_at > changed_at
-                && turn.state == "failed"
-                && !turn
-                    .error_kind
-                    .as_deref()
-                    .is_some_and(|kind| ORX_RESTART_FAILURES.contains(&kind))
-        })
-    };
-    if !failed(0) {
+    let failures = turns::Turns::agent_failures(store, &member.session_id, changed_at)?;
+    let Some(latest) = failures.first() else {
         return Ok(None);
-    }
-    let latest = &turns[0];
+    };
     let message = latest.error_message.clone().unwrap_or_default();
     let cause = agents::failure_cause(latest.error_kind.as_deref().unwrap_or_default(), &message);
     let resets_at = usage_reset(store, &provider_of(member), Some(&member.model), now)?;
-    let streak_at = if failed(1) {
-        turns[1].created_at
+    let streak_at = if let Some(previous) = failures.get(1) {
+        previous.created_at
     } else if cause == Some(FailureCause::UsageLimit) && resets_at.is_some() {
         latest.created_at
     } else {

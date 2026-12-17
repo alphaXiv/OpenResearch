@@ -126,18 +126,20 @@ impl Chats {
             rewind_target(anchor)
         };
         self.leave_branch(&session).await?;
-        ChatsDb(&store).set_chat_session_active_leaf(session_id, leaf.as_deref())?;
-        if forks {
-            fork_branch(
-                &store,
-                session_id,
-                &session.harness,
-                &messages,
-                leaf.as_deref(),
-            )?;
-        } else if let Some(native) = &rewind {
-            ChatsDb(&store).set_chat_session_native_fork(session_id, native.as_deref(), None)?;
-        }
+        let native = if forks {
+            Some(fork_point(&messages, &session.harness, leaf.as_deref()).unzip())
+        } else {
+            rewind.clone().map(|native| (native, None))
+        };
+        turns::Turns::set_branch(
+            &store,
+            session_id,
+            &[],
+            leaf.as_deref(),
+            native
+                .as_ref()
+                .map(|(native, at)| (native.as_deref(), at.as_deref())),
+        )?;
         self.emit(ChatEvent::ChatBranch {
             session_id: session_id.to_string(),
             active_leaf_id: leaf,
@@ -161,15 +163,16 @@ impl Chats {
             .await;
         let started = matches!(&submitted, Ok(TurnSubmission::Started(_)));
         if !started {
-            if forks || rewind.is_some() {
-                let _ = ChatsDb(&store).set_chat_session_native_fork(
-                    session_id,
+            let _ = turns::Turns::set_branch(
+                &store,
+                session_id,
+                &[],
+                session.active_leaf_id.as_deref(),
+                (forks || rewind.is_some()).then_some((
                     session.native_session_id.as_deref(),
                     session.native_fork_at.as_deref(),
-                );
-            }
-            let _ = ChatsDb(&store)
-                .set_chat_session_active_leaf(session_id, session.active_leaf_id.as_deref());
+                )),
+            );
             self.emit(ChatEvent::ChatBranch {
                 session_id: session_id.to_string(),
                 active_leaf_id: session.active_leaf_id,
@@ -199,17 +202,10 @@ impl Chats {
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
         self.leave_branch(&session).await?;
-        ChatsDb(&store).set_chat_session_active_leaf(session_id, Some(&tip.id))?;
-        if forks_at_message(&session.harness) {
-            fork_branch(
-                &store,
-                session_id,
-                &session.harness,
-                &messages,
-                Some(&tip.id),
-            )?;
+        let (native, at) = if forks_at_message(&session.harness) {
+            fork_point(&messages, &session.harness, Some(&tip.id)).unzip()
         } else if fresh_branches(&session) {
-            ChatsDb(&store).set_chat_session_native_fork(session_id, None, None)?;
+            (None, None)
         } else {
             let resume = active_path(&messages, Some(tip.id.as_str()))
                 .into_iter()
@@ -226,8 +222,15 @@ impl Chats {
                         .clone()
                         .or_else(|| message.base_native_session_id.clone())
                 });
-            ChatsDb(&store).set_chat_session_native_fork(session_id, resume.as_deref(), None)?;
-        }
+            (resume, None)
+        };
+        turns::Turns::set_branch(
+            &store,
+            session_id,
+            &[],
+            Some(&tip.id),
+            Some((native.as_deref(), at.as_deref())),
+        )?;
         self.emit(ChatEvent::ChatBranch {
             session_id: session_id.to_string(),
             active_leaf_id: Some(tip.id.clone()),
@@ -309,17 +312,6 @@ pub fn fork_point(
                 message.result_native_message_id.clone()?,
             ))
         })
-}
-
-pub fn fork_branch(
-    store: &Store,
-    session_id: &str,
-    harness: &str,
-    messages: &[StoredChatMessage],
-    leaf: Option<&str>,
-) -> Result<()> {
-    let (native, at) = fork_point(messages, harness, leaf).unzip();
-    ChatsDb(store).set_chat_session_native_fork(session_id, native.as_deref(), at.as_deref())
 }
 
 pub fn rewind_target(anchor: &StoredChatMessage) -> Option<Option<String>> {
