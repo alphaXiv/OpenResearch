@@ -76,14 +76,7 @@ for (const entry of readdirSync(join(repo, 'crates'), { withFileTypes: true })) 
 }
 
 for (const [crate, root] of roots) {
-  let paths
-  try {
-    paths = [...files(root)]
-  } catch (error) {
-    if (error.code === 'ENOENT') continue
-    throw error
-  }
-  for (const path of paths) {
+  for (const path of files(root)) {
     const text = blank(readFileSync(path, 'utf8'))
     const line = at => text.slice(0, at).split('\n').length
     const used = []

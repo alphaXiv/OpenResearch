@@ -5,7 +5,7 @@ pub mod estimate;
 pub mod experiments;
 pub mod flags;
 mod ledger;
-pub mod locks;
+mod locks;
 pub mod logs;
 pub mod media;
 pub mod monitor;

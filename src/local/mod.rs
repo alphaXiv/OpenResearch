@@ -14,8 +14,6 @@ use store::Store;
 use system::error::Result;
 use system::now_ms;
 
-pub const FLAVOR_REQUIRED_BACKENDS: &[&str] = &["hf", "modal", "openresearch"];
-
 pub fn apply_compute_default(
     store: &Store,
     project_id: &str,
