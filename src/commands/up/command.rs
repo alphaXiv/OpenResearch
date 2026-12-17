@@ -185,7 +185,7 @@ fn agents_wiring(state: Server) -> agents::commands::Wiring {
                 execution_id,
             )
         },
-        chat_agents_used: || chats::db::ChatsDb(&store::Store::open()?).chat_agents_used(),
+        chat_agents_used: chats::Chats::agents_used,
     }
 }
 
@@ -697,7 +697,7 @@ commands![
     compute::commands::SaveSshConfig,
     compute::commands::SaveSshDefault,
     compute::commands::SaveSshSettings,
-    super::search::Search,
+    chats::commands::Search,
     account::commands::papers::SearchPapers,
     chats::commands::SelectChatBranch,
     chats::commands::SendChatMessage,

@@ -672,7 +672,8 @@ fn seed_at(
         .join(PROJECT_ID)
         .join(LITERATURE_SESSION_ID);
     projects::git::Repo::open(repo).ensure_worktree_at(&literature_worktree, &commit_sha)?;
-    let newly_created = chats::db::ChatsDb(store).create_demo_snapshot(
+    let newly_created = chats::Chats::create_demo_snapshot(
+        store,
         &project,
         &[experiment, lr_probe, vocab_probe],
         &run,

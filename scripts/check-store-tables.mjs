@@ -82,16 +82,6 @@ const PENDING = {
     'src/local/spend.rs',
     'src/store_import.rs',
   ],
-  ChatsDb: [
-    'src/commands/up.rs',
-    'src/commands/up/command.rs',
-    'src/commands/up/delete_project.rs',
-    'src/commands/up/search.rs',
-    'src/commands/up/sidebar.rs',
-    'src/commands/up/usage.rs',
-    'src/local/demo.rs',
-    'src/local/share.rs',
-  ],
   TurnsDb: [
     'crates/chats/src/commands/mod.rs',
     'crates/chats/src/commands/swarm.rs',

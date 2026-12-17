@@ -853,7 +853,8 @@ fn import_staged(
         if !artifacts_existed {
             let _ = std::fs::remove_dir_all(&artifacts);
         }
-        if let Err(cleanup) = chats::db::ChatsDb(store).delete_local_project_with(
+        if let Err(cleanup) = chats::Chats::delete_project_rows(
+            store,
             leases,
             &project.id,
             None::<fn() -> Result<()>>,

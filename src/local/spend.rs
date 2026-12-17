@@ -16,7 +16,7 @@ pub struct UsageReport {
     pub days: Vec<String>,
     pub agents: Vec<AgentSpend>,
     pub compute: Vec<BackendSpend>,
-    pub limits: Vec<chats::db::UsageLimit>,
+    pub limits: Vec<chats::commands::UsageLimit>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat: Option<ChatSpend>,
 }

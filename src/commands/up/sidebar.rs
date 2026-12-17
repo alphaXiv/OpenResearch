@@ -1,5 +1,4 @@
 use super::*;
-use chats::db::ChatsDb;
 use runs::db::RunsDb;
 
 fn sidebar_change(event: &UiEvent) -> Option<String> {
@@ -100,47 +99,8 @@ pub(super) async fn publish_sidebar_rows(
             for run_id in &changes.runs {
                 chats.extend(RunsDb(&store).run_followers(run_id)?);
             }
-            let mut climbing: Vec<String> = chats.iter().cloned().collect();
-            while let Some(id) = climbing.pop() {
-                if let Some(parent) = store.delegation(&id)?.parent {
-                    if chats.insert(parent.clone()) {
-                        climbing.push(parent);
-                    }
-                }
-            }
-            let totals = sidebar_totals(&store)?;
-            let live: Vec<&str> = busy
-                .iter()
-                .chain(background.keys())
-                .map(String::as_str)
-                .collect();
-            let at_work: HashSet<String> = ChatsDb(&store)
-                .sidebar_chat_sessions_at_work(None, &live)?
-                .into_iter()
-                .map(|session| session.id)
-                .collect();
-            let cards = chats
-                .into_iter()
-                .map(|id| {
-                    let row = ChatsDb(&store)
-                        .get_sidebar_chat_session(&id)?
-                        .map(|session| {
-                            sidebar_session_json(
-                                &store,
-                                &session,
-                                busy.contains(&session.id),
-                                background.get(&session.id),
-                                &catalog,
-                            )
-                        })
-                        .transpose()?;
-                    Ok(crate::ui_event::SidebarCard {
-                        at_work: at_work.contains(&id),
-                        session_id: id,
-                        session: row,
-                    })
-                })
-                .collect::<Result<Vec<_>>>()?;
+            let (cards, totals) =
+                chats::commands::sidebar_cards(&store, chats, &busy, &background, &catalog)?;
             Ok(UiEvent::ChatSidebar { cards, totals })
         })
         .await

@@ -62,7 +62,6 @@ mod project_terminal;
 pub(crate) mod pty;
 mod publish;
 mod raw_files;
-mod search;
 mod self_update;
 mod sidebar;
 pub(crate) mod sign_in;
@@ -84,7 +83,7 @@ use ::runs::commands::refused;
 use agents::catalog::{payload_is_provisional, Catalog, CatalogChange};
 pub(crate) use api::ProjectIdPath;
 use api::{bad_request, blocking_api, not_found, Acknowledged, ApiError, OkReply, OK};
-use chats::commands::{chat_shown_runs_json, sidebar_session_json, sidebar_totals};
+use chats::commands::chat_shown_runs_json;
 use command_terminal::{
     close_socket, command_terminal, continue_in_shell, interactive_shell, reject_cross_origin,
     run_settings_command, send_terminal_error,
@@ -826,12 +825,12 @@ async fn reclaim_orphaned_run_artifacts(
                     (
                         "chat attachments",
                         (|store: &Store, leases: &system::lease::Leases| {
-                            ::chats::db::ChatsDb(store).cleanup_orphaned_chat_attachments(leases)
+                            ::chats::Chats::clean_orphaned_attachments(store, leases)
                         })
                             as fn(&Store, &system::lease::Leases) -> Result<bool>,
                     ),
                     ("native chat history", |store: &Store, leases| {
-                        ::chats::db::ChatsDb(store).cleanup_orphaned_native_sessions(leases)
+                        ::chats::Chats::clean_orphaned_native_sessions(store, leases)
                     }),
                 ];
                 for (label, sweep) in sweeps {

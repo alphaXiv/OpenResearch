@@ -110,11 +110,7 @@ pub(super) async fn delete_project_inner(
                 terminals.close_where(|project, _| project == closing).await;
             },
             move |store, project_id, native_purge| {
-                chats::db::ChatsDb(store).delete_local_project_with(
-                    &leases,
-                    project_id,
-                    native_purge,
-                )
+                chats::Chats::delete_project_rows(store, &leases, project_id, native_purge)
             },
         )
         .await?;

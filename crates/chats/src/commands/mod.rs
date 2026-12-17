@@ -23,6 +23,52 @@ use crate::Chats;
 use runs::db::RunsDb;
 use turns::db::TurnsDb;
 
+pub use crate::db::UsageLimit;
+
+impl Chats {
+    pub fn agents_used() -> Result<Vec<(String, Option<String>)>> {
+        ChatsDb(&Store::open()?).chat_agents_used()
+    }
+
+    pub fn usage_limits(store: &Store) -> Result<Vec<UsageLimit>> {
+        ChatsDb(store).usage_limits()
+    }
+
+    pub fn clean_orphaned_attachments(
+        store: &Store,
+        leases: &system::lease::Leases,
+    ) -> Result<bool> {
+        ChatsDb(store).cleanup_orphaned_chat_attachments(leases)
+    }
+
+    pub fn clean_orphaned_native_sessions(
+        store: &Store,
+        leases: &system::lease::Leases,
+    ) -> Result<bool> {
+        ChatsDb(store).cleanup_orphaned_native_sessions(leases)
+    }
+
+    pub fn delete_project_rows(
+        store: &Store,
+        leases: &system::lease::Leases,
+        project_id: &str,
+        native_purge: Option<impl FnOnce() -> Result<()>>,
+    ) -> Result<()> {
+        ChatsDb(store).delete_local_project_with(leases, project_id, native_purge)
+    }
+
+    pub fn create_demo_snapshot(
+        store: &Store,
+        project: &LocalProject,
+        experiments: &[store::LocalExperiment],
+        run: &store::StoredRun,
+        sessions: &[StoredChatSession],
+        messages: &[turns::db::StoredChatMessage],
+    ) -> Result<bool> {
+        ChatsDb(store).create_demo_snapshot(project, experiments, run, sessions, messages)
+    }
+}
+
 pub struct Wiring {
     pub scratch: Arc<tokio::sync::Mutex<()>>,
     pub delete_unused_scratch: Box<dyn Fn(LocalProject) -> BoxFuture<'static, ()> + Send + Sync>,
@@ -293,6 +339,65 @@ pub fn sidebar_session_json(
             }),
         last_run: None,
     })
+}
+
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SidebarCard {
+    pub session_id: String,
+    pub session: Option<SidebarSession>,
+    pub at_work: bool,
+}
+
+pub fn sidebar_cards(
+    store: &Store,
+    mut chats: HashSet<String>,
+    busy: &[String],
+    background: &std::collections::HashMap<String, Value>,
+    catalog: &Value,
+) -> Result<(Vec<SidebarCard>, SidebarTotals)> {
+    let mut climbing: Vec<String> = chats.iter().cloned().collect();
+    while let Some(id) = climbing.pop() {
+        if let Some(parent) = store.delegation(&id)?.parent {
+            if chats.insert(parent.clone()) {
+                climbing.push(parent);
+            }
+        }
+    }
+    let totals = sidebar_totals(store)?;
+    let live: Vec<&str> = busy
+        .iter()
+        .chain(background.keys())
+        .map(String::as_str)
+        .collect();
+    let at_work: HashSet<String> = ChatsDb(store)
+        .sidebar_chat_sessions_at_work(None, &live)?
+        .into_iter()
+        .map(|session| session.id)
+        .collect();
+    let cards = chats
+        .into_iter()
+        .map(|id| {
+            let row = ChatsDb(store)
+                .get_sidebar_chat_session(&id)?
+                .map(|session| {
+                    sidebar_session_json(
+                        store,
+                        &session,
+                        busy.contains(&session.id),
+                        background.get(&session.id),
+                        catalog,
+                    )
+                })
+                .transpose()?;
+            Ok(SidebarCard {
+                at_work: at_work.contains(&id),
+                session_id: id,
+                session: row,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok((cards, totals))
 }
 
 pub fn sidebar_totals(store: &Store) -> Result<SidebarTotals> {
@@ -3060,5 +3165,33 @@ impl Command for Milestone {
             report::Milestone::Noted => MilestoneNoted::Noted { noted: true },
             report::Milestone::Skipped(why) => MilestoneNoted::Skipped { noted: false, why },
         })
+    }
+}
+
+pub struct Search;
+
+impl Command for Search {
+    const NAME: &'static str = "search";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/search";
+    type Path = ();
+    type Input = crate::db::SearchRequest;
+    type Output = crate::db::SearchPage;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        _: Cx,
+        (): (),
+        request: crate::db::SearchRequest,
+    ) -> std::result::Result<crate::db::SearchPage, ApiError> {
+        let query = request.prepare().map_err(bad_request)?;
+        tokio::task::spawn_blocking(move || {
+            ChatsDb(&Store::open()?)
+                .search_chat_messages(&query)
+                .map_err(ApiError::from)
+        })
+        .await
+        .map_err(|err| ApiError::from(anyhow!("Search task stopped: {err}")))?
     }
 }
