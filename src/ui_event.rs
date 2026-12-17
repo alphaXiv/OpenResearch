@@ -40,7 +40,9 @@ pub enum UiEvent {
     #[serde(rename = "chat.runs")]
     ChatRuns {},
     #[serde(rename = "chat.session")]
-    ChatSession { session: chats::ChatSessionView },
+    ChatSession {
+        session: chats::wire::ChatSessionView,
+    },
     #[serde(rename = "chat.session.deleted", rename_all = "camelCase")]
     ChatSessionDeleted { session_id: String },
     #[serde(rename = "chat.message", rename_all = "camelCase")]
@@ -60,7 +62,7 @@ pub enum UiEvent {
     #[serde(rename = "chat.queued", rename_all = "camelCase")]
     ChatQueued {
         session_id: String,
-        #[schemars(with = "Vec<chats::QueuedItem>")]
+        #[schemars(with = "Vec<chats::wire::QueuedItem>")]
         items: Vec<Value>,
     },
     #[serde(rename = "chat.branch", rename_all = "camelCase")]
@@ -71,7 +73,7 @@ pub enum UiEvent {
     #[serde(rename = "chat.report", rename_all = "camelCase")]
     ChatReport {
         session_id: String,
-        report: Option<chats::report::ReportView>,
+        report: Option<chats::wire::ReportView>,
     },
     #[serde(rename = "chat.sidebar")]
     ChatSidebar {

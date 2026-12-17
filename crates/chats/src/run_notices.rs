@@ -5,7 +5,7 @@ use std::time::Duration;
 use tokio::sync::broadcast;
 
 use crate::{
-    is_client_turn_conflict, turn_request_hash, AnnotatedText, ChatHost, RecoveryOverrides,
+    is_client_turn_conflict, turn_request_hash, AnnotatedText, Chats, RecoveryOverrides,
     SendTurnRequest, TranscriptDisplay, TurnAdmission, TurnAttachments, TurnSubmission,
 };
 use store::Store;
@@ -27,7 +27,7 @@ impl std::fmt::Display for PermanentRunNoticeError {
 impl std::error::Error for PermanentRunNoticeError {}
 
 pub async fn send_run_notice_batch(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Chats>,
     session_id: &str,
     notices: &[store::RunNotice],
     guard: Reservation,
@@ -192,7 +192,7 @@ pub fn run_notice_request(
 }
 
 pub async fn deliver_run_notice_batch(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Chats>,
     session_id: &str,
     notices: &[store::RunNotice],
     guard: Reservation,
@@ -269,7 +269,7 @@ pub async fn deliver_run_notice_batch(
 }
 
 pub async fn process_run_notices(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Chats>,
     store: Store,
     data_dir_move_in_progress: &Arc<std::sync::atomic::AtomicBool>,
 ) -> Result<Vec<String>> {
@@ -280,10 +280,10 @@ pub async fn process_run_notices(
     store.expire_run_notice_batches(now_ms())?;
     store.retire_unadmitted_flag_wakes(now_ms())?;
     for run in store.retire_unconfirmed_flag_wakes(None, now_ms())? {
-        chat.hooks.flag_changed(run);
+        chat.runs.flag_changed(run);
     }
     if let Err(error) =
-        runs::flags::follow_up_flags(&store, now_ms(), |run| chat.hooks.flag_changed(run))
+        runs::flags::follow_up_flags(&store, now_ms(), |run| chat.runs.flag_changed(run))
     {
         eprintln!("orx up: run notices: following up flags: {error:#}");
     }
@@ -368,7 +368,7 @@ pub async fn process_run_notices(
 }
 
 pub async fn watch_run_notices(
-    chat: Arc<ChatHost>,
+    chat: Arc<Chats>,
     mut runs: broadcast::Receiver<runs::RunEvent>,
     data_dir_move_in_progress: Arc<std::sync::atomic::AtomicBool>,
     data_dir_gate: Arc<tokio::sync::Mutex<()>>,

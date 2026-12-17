@@ -8,7 +8,7 @@ use crate::attachments::{
 use crate::switch::fresh_branches;
 use crate::ChatEvent;
 use crate::{
-    handoff, AnnotatedText, ChatHost, SendTurnRequest, TranscriptDisplay, TurnAdmission,
+    handoff, AnnotatedText, Chats, SendTurnRequest, TranscriptDisplay, TurnAdmission,
     TurnAttachments, TurnSubmission,
 };
 use agents::transcript::{TextAnnotation, WirePart};
@@ -20,8 +20,8 @@ use turns::Reserve;
 use turns::TurnOverrides;
 use turns::{session_harness, transcript::stored_to_wire};
 
-impl ChatHost {
-    pub async fn fork_turn(
+impl Chats {
+    pub(crate) async fn fork_turn(
         self: &Arc<Self>,
         session_id: &str,
         message_id: &str,
@@ -174,7 +174,11 @@ impl ChatHost {
         submitted.map(|_| started)
     }
 
-    pub async fn select_branch(self: &Arc<Self>, session_id: &str, leaf_id: &str) -> Result<()> {
+    pub(crate) async fn select_branch(
+        self: &Arc<Self>,
+        session_id: &str,
+        leaf_id: &str,
+    ) -> Result<()> {
         let _guard = self
             .turns
             .reserve(session_id, Reserve::Turn(None))
@@ -228,14 +232,14 @@ impl ChatHost {
         Ok(())
     }
 
-    pub async fn leave_branch(&self, session: &StoredChatSession) -> Result<()> {
+    pub(crate) async fn leave_branch(&self, session: &StoredChatSession) -> Result<()> {
         if let Some(agent) = session_harness(&session.harness, &session.id) {
             agent.stop_idle(&session.id).await?;
         }
         Ok(())
     }
 
-    pub async fn open_side_chat(
+    pub(crate) async fn open_side_chat(
         &self,
         parent: &StoredChatSession,
         agent: Option<store::StoredAgentSelection>,
@@ -267,7 +271,8 @@ impl ChatHost {
         store.create_chat_session(&session)?;
         store.set_chat_lit_sources(&session.id, store.chat_lit_sources(&parent.id)?.as_deref())?;
         transaction.commit()?;
-        if self.turns.hold(&parent.id).deleting || store.get_chat_session(&parent.id)?.is_none() {
+        if self.turns.state().deleting(&parent.id) || store.get_chat_session(&parent.id)?.is_none()
+        {
             store.delete_chat_session(&session.id)?;
             return Err(anyhow!("chat session is gone"));
         }

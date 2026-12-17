@@ -227,7 +227,7 @@ tool!(
                 })
                 .map(|turn| turn.id);
             store.subscribe_chat(&caller.id, &target.id, told.as_deref())?;
-            let working = cx.chat.turns.state(&target.id).await.is_some();
+            let working = cx.chat.turns.state().occupied(&target.id).await.is_some();
             lines.push(delegation::status(&store, &target, working, &caller.id)?);
         }
         format!("Subscribed.\n\n{}", lines.join("\n\n---\n\n"))
@@ -301,7 +301,7 @@ tool!(
         let caller = cx.agent()?;
         let store = Store::open()?;
         let target = chat(&store, required(&args.chat_id, "chatId")?)?;
-        let working = cx.chat.turns.state(&target.id).await.is_some();
+        let working = cx.chat.turns.state().occupied(&target.id).await.is_some();
 
         let unread: Vec<news::News> = news::chat_news(&store, Some(&caller.id))?
             .into_iter()
@@ -1872,14 +1872,27 @@ async fn wait(state: &Cx, caller: &StoredChatSession, args: WaitArgs) -> Result<
     let mut gone: Vec<String> = Vec::new();
     loop {
         let store = Store::open()?;
-        if !state.chat.turns.state(&caller.id).await.is_some() {
+        if !state
+            .chat
+            .turns
+            .state()
+            .occupied(&caller.id)
+            .await
+            .is_some()
+        {
             return Ok("This turn ended before any news arrived.".into());
         }
         let mut asked = false;
         for item in news::chat_news(&store, Some(&caller.id))? {
             if !waiting.iter().any(|id| id == item.target())
                 || (matches!(item, news::News::Answer(_))
-                    && state.chat.turns.state(item.target()).await.is_some())
+                    && state
+                        .chat
+                        .turns
+                        .state()
+                        .occupied(item.target())
+                        .await
+                        .is_some())
             {
                 continue;
             }

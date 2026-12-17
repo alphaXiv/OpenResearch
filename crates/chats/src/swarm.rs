@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::{broadcast, Mutex, Notify};
 
-use crate::{ChatEvent, ChatHost};
+use crate::{ChatEvent, Chats};
 use agents::transcript::ORX_MESSAGE_PREFIX;
 use agents::transcript::{OrxDisplay, OrxKind, OrxSource, WirePrompt};
 use agents::{FailureCause, PermissionMode};
@@ -372,7 +372,7 @@ fn derive_title(explicit: Option<&str>, goal: &str) -> String {
     }
 }
 
-pub fn emit_swarm_updated(chat: &ChatHost, swarm: &StoredSwarm) {
+pub fn emit_swarm_updated(chat: &Chats, swarm: &StoredSwarm) {
     chat.emit(ChatEvent::SwarmUpdated {
         swarm_id: swarm.id.to_string(),
         session_id: swarm.session_id.to_string(),
@@ -382,7 +382,7 @@ pub fn emit_swarm_updated(chat: &ChatHost, swarm: &StoredSwarm) {
 }
 
 pub async fn start_swarm(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Chats>,
     coordinator: &SwarmCoordinatorHandle,
     req: StartSwarmRequest,
     launch_turns: bool,
@@ -596,8 +596,15 @@ pub async fn start_swarm(
 
     if launch_turns {
         chat.turns
-            .compact_director(&companion_id, &swarm.id, &swarm.title, &swarm.goal)
-            .await;
+            .compact(
+                &companion_id,
+                turns::Compact::Director {
+                    swarm_id: &swarm.id,
+                    title: &swarm.title,
+                    goal: &swarm.goal,
+                },
+            )
+            .await?;
         {
             let mut state = headroom_state()
                 .lock()
@@ -954,10 +961,7 @@ fn build_kickoff_prompt(
     )
 }
 
-pub fn open_swarm_proposal(
-    chat: &ChatHost,
-    session_id: &str,
-) -> Result<Option<SwarmSetupProposal>> {
+pub fn open_swarm_proposal(chat: &Chats, session_id: &str) -> Result<Option<SwarmSetupProposal>> {
     let Some(prompt) = chat
         .turns
         .permissions()
@@ -972,7 +976,7 @@ pub fn open_swarm_proposal(
 }
 
 pub async fn propose_swarm_setup(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Chats>,
     session_id: &str,
     proposal: SwarmSetupProposal,
 ) -> Result<String> {
@@ -1219,7 +1223,7 @@ pub fn mcp_swarm_read(caller_session_id: &str, args: &Value) -> Result<String> {
 }
 
 pub fn mcp_swarm_post(
-    chat: &ChatHost,
+    chat: &Chats,
     coordinator: &SwarmCoordinatorHandle,
     caller_session_id: &str,
     args: &Value,
@@ -1282,7 +1286,7 @@ pub fn mcp_swarm_post(
 }
 
 pub fn mcp_swarm_reply(
-    chat: &ChatHost,
+    chat: &Chats,
     coordinator: &SwarmCoordinatorHandle,
     caller_session_id: &str,
     args: &Value,
@@ -1322,7 +1326,7 @@ pub fn mcp_swarm_reply(
     ))
 }
 
-pub fn mcp_swarm_status(chat: &ChatHost, caller_session_id: &str, args: &Value) -> Result<String> {
+pub fn mcp_swarm_status(chat: &Chats, caller_session_id: &str, args: &Value) -> Result<String> {
     let raw = args
         .get("status")
         .and_then(Value::as_str)
@@ -1379,11 +1383,7 @@ fn swarm_run_counts(
     Ok((running, queued, done, active_by_session))
 }
 
-pub async fn mcp_swarm_who(
-    chat: &ChatHost,
-    caller_session_id: &str,
-    args: &Value,
-) -> Result<String> {
+pub async fn mcp_swarm_who(chat: &Chats, caller_session_id: &str, args: &Value) -> Result<String> {
     let store = Store::open()?;
     let (swarm, role) = resolve_swarm_for_reader(&store, caller_session_id, args)?;
     let caller_member = match role {
@@ -1414,7 +1414,7 @@ pub async fn mcp_swarm_who(
     }
     let now = now_ms();
     for m in &members {
-        let busy = chat.turns.state(&m.session_id).await.is_some();
+        let busy = chat.turns.state().occupied(&m.session_id).await.is_some();
         let state = if busy {
             "working"
         } else if member_failure(&store, m, now)?.is_some() {
@@ -1463,7 +1463,7 @@ pub async fn mcp_swarm_who(
 }
 
 pub fn mcp_swarm_steer(
-    chat: &ChatHost,
+    chat: &Chats,
     coordinator: &SwarmCoordinatorHandle,
     caller_session_id: &str,
     args: &Value,
@@ -1786,7 +1786,7 @@ pub struct SwarmSpend {
     pub compute_usd: f64,
 }
 
-pub async fn subscription_accounts(chat: &ChatHost) -> Option<HashSet<SwarmProvider>> {
+pub async fn subscription_accounts(chat: &Chats) -> Option<HashSet<SwarmProvider>> {
     let payload = chat.harnesses.lock().unwrap().clone()?;
     let entries = payload["harnesses"].as_array()?;
     if entries
@@ -1855,7 +1855,7 @@ pub fn swarm_spend(
     })
 }
 
-async fn cancel_metered_runs(chat: &ChatHost, swarm: &StoredSwarm, reason: &str) -> Result<()> {
+async fn cancel_metered_runs(chat: &Chats, swarm: &StoredSwarm, reason: &str) -> Result<()> {
     let mut active = Vec::new();
     {
         let store = Store::open()?;
@@ -1884,11 +1884,7 @@ async fn cancel_metered_runs(chat: &ChatHost, swarm: &StoredSwarm, reason: &str)
     let mut cancelled = Vec::new();
     let mut failures = Vec::new();
     for (session, run) in active {
-        match chat
-            .hooks
-            .cancel_run(&run, &cancel_reason, Some(&stop))
-            .await
-        {
+        match chat.runs.cancel(&run, &cancel_reason, Some(&stop)).await {
             Ok(()) => cancelled.push((session, run.id)),
             Err(error) => failures.push(format!("{}: {error:#}", run.id)),
         }
@@ -1912,7 +1908,7 @@ pub enum SwapBy<'a> {
 const SWITCH_TURN_PREFIX: &str = "swarm-switch-";
 
 pub async fn switch_member_agent(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Chats>,
     coordinator: &SwarmCoordinatorHandle,
     swarm_id: &str,
     member_id: &str,
@@ -1950,7 +1946,13 @@ pub async fn switch_member_agent(
 
     let now = now_ms();
     let failure = member_failure(&store, &member, now)?;
-    let waits = !same_provider && chat.turns.state(&member.session_id).await.is_some();
+    let waits = !same_provider
+        && chat
+            .turns
+            .state()
+            .occupied(&member.session_id)
+            .await
+            .is_some();
     let describe = |harness: &str, model: &str, effort: Option<&str>| {
         let agent = provider_name(harness);
         match effort {
@@ -2142,7 +2144,7 @@ pub fn check_director_swap(
 }
 
 pub async fn post_as_user(
-    chat: &ChatHost,
+    chat: &Chats,
     coordinator: &SwarmCoordinatorHandle,
     swarm_id: &str,
     body: &str,
@@ -2188,7 +2190,7 @@ pub struct SwarmLimitChange {
 pub const ARCHIVED_REASON: &str = "Swarm archived.";
 
 pub async fn control_swarm(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Chats>,
     coordinator: &SwarmCoordinatorHandle,
     swarm_id: &str,
     action: &str,
@@ -2200,7 +2202,7 @@ pub async fn control_swarm(
 }
 
 async fn control_swarm_inner(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Chats>,
     coordinator: &SwarmCoordinatorHandle,
     swarm_id: &str,
     action: &str,
@@ -2529,7 +2531,7 @@ fn format_duration_ms(ms: i64) -> String {
 }
 
 pub async fn ensure_companion_session(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Chats>,
     swarm_id: &str,
 ) -> Result<(StoredSwarm, String)> {
     let store = Store::open()?;
@@ -2741,13 +2743,16 @@ fn build_checkin_prompt(
 pub const SWAP_RULES: &str = "**Swap a failing agent (`swarm_swap_model`):** when orx posts that an agent stopped working, move it to a model on another of this swarm's providers. Prefer models already on the roster. Move to the same tier or lower, never up: Opus may go to Sol or Luna, never to Astra. Spread failures downward, mostly onto the cheapest models: if 8 Claude agents fail, put 2 on Sol and 6 on Luna. When orx posts that a provider works again, decide whether to move its agents back.";
 
 async fn trigger_companion_checkin(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Chats>,
     swarm_id: &str,
     manual: bool,
     completed_reason: Option<&str>,
 ) -> Result<StoredSwarm> {
     let (swarm, companion_id) = ensure_companion_session(chat, swarm_id).await?;
-    if !manual && completed_reason.is_none() && chat.turns.state(&companion_id).await.is_some() {
+    if !manual
+        && completed_reason.is_none()
+        && chat.turns.state().occupied(&companion_id).await.is_some()
+    {
         return Ok(swarm);
     }
     let now = now_ms();
@@ -2928,7 +2933,7 @@ async fn trigger_companion_checkin(
 }
 
 pub async fn control_swarm_checkin(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Chats>,
     coordinator: &SwarmCoordinatorHandle,
     swarm_id: &str,
     action: &str,
@@ -2995,7 +3000,7 @@ pub async fn control_swarm_checkin(
 }
 
 pub async fn run_coordinator(
-    chat: Arc<ChatHost>,
+    chat: Arc<Chats>,
     coordinator: SwarmCoordinatorHandle,
     mut runs: broadcast::Receiver<runs::RunEvent>,
     data_dir_move_in_progress: Arc<AtomicBool>,
@@ -3033,7 +3038,7 @@ pub async fn run_coordinator(
 }
 
 pub async fn coordinator_sweep(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Chats>,
     coordinator: &SwarmCoordinatorHandle,
 ) -> Result<()> {
     let _dispatch_guard = swarm_dispatch_lock().lock().await;
@@ -3183,7 +3188,13 @@ pub async fn coordinator_sweep(
         let mut busy_sessions: HashSet<String> = HashSet::new();
         let mut woken_member_ids: HashSet<String> = HashSet::new();
         for member in &members {
-            if chat.turns.state(&member.session_id).await.is_some() {
+            if chat
+                .turns
+                .state()
+                .occupied(&member.session_id)
+                .await
+                .is_some()
+            {
                 busy_sessions.insert(member.session_id.clone());
             }
         }
@@ -3518,7 +3529,7 @@ pub async fn coordinator_sweep(
 
 fn sync_swarm_run_cards(
     store: &Store,
-    chat: &ChatHost,
+    chat: &Chats,
     swarm: &StoredSwarm,
     members: &[StoredSwarmMember],
     terminal_only: bool,
@@ -3877,7 +3888,7 @@ fn find_similar_open_questions<'a>(
 }
 
 pub fn mcp_swarm_ask(
-    chat: &ChatHost,
+    chat: &Chats,
     coordinator: &SwarmCoordinatorHandle,
     caller_session_id: &str,
     args: &Value,
@@ -4010,7 +4021,7 @@ fn normalize_question_id(raw: &str) -> String {
 }
 
 pub fn mcp_swarm_question_dedupe(
-    chat: &ChatHost,
+    chat: &Chats,
     coordinator: &SwarmCoordinatorHandle,
     caller_session_id: &str,
     args: &Value,
@@ -4147,7 +4158,7 @@ pub fn mcp_swarm_questions(caller_session_id: &str, args: &Value) -> Result<Stri
 }
 
 pub fn mcp_swarm_question_dismiss(
-    chat: &ChatHost,
+    chat: &Chats,
     caller_session_id: &str,
     args: &Value,
 ) -> Result<String> {
@@ -4199,7 +4210,7 @@ pub fn mcp_swarm_question_dismiss(
 }
 
 pub fn mcp_swarm_triage_question(
-    chat: &ChatHost,
+    chat: &Chats,
     coordinator: &SwarmCoordinatorHandle,
     caller_session_id: &str,
     args: &Value,
@@ -4349,7 +4360,7 @@ pub enum QuestionResolveError {
 }
 
 pub async fn answer_question_as_operator(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Chats>,
     coordinator: &SwarmCoordinatorHandle,
     swarm_id: &str,
     question_id: &str,
@@ -4476,7 +4487,7 @@ fn director_chat_exists(store: &Store, swarm: &StoredSwarm) -> Result<bool> {
 }
 
 async fn deliver_director_question_answer(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Chats>,
     swarm: &StoredSwarm,
     q: &StoredSwarmQuestion,
     as_subscriber: bool,
@@ -4545,7 +4556,7 @@ async fn deliver_director_question_answer(
 }
 
 async fn deliver_answered_questions(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Chats>,
     swarm: &StoredSwarm,
     members: &[StoredSwarmMember],
     held: &HashSet<String>,

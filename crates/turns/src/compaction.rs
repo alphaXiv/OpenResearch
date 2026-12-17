@@ -37,23 +37,36 @@ pub const DIRECTOR_COMPACT_SYSTEM_PROMPT: &str = "You are compacting a research 
 Summarize the planning conversation for the incoming Director: the research goal, primary metric, baseline commit and measured numbers, evaluation/guardrail commands, ruled-out dead ends, compute and roster constraints, and any user preferences or hard constraints. \
 Keep exact commit SHAs, run IDs, file paths, thresholds, and numbers. Write the handoff summary only.";
 
-impl Turns {
-    pub async fn compact(self: &Arc<Self>, session_id: &str) -> Result<WireMessage> {
-        self.compact_session(session_id).await
-    }
+pub enum Compact<'a> {
+    Chat,
+    Director {
+        swarm_id: &'a str,
+        title: &'a str,
+        goal: &'a str,
+    },
+}
 
-    pub async fn compact_director(
+impl Turns {
+    pub async fn compact(
         self: &Arc<Self>,
         session_id: &str,
-        swarm_id: &str,
-        title: &str,
-        goal: &str,
-    ) {
-        if let Err(err) = self
-            .compact_for_director(swarm_id, session_id, title, goal)
-            .await
-        {
-            self.report_director_compaction_error(session_id, &err);
+        how: Compact<'_>,
+    ) -> Result<Option<WireMessage>> {
+        match how {
+            Compact::Chat => self.compact_session(session_id).await.map(Some),
+            Compact::Director {
+                swarm_id,
+                title,
+                goal,
+            } => {
+                if let Err(err) = self
+                    .compact_for_director(swarm_id, session_id, title, goal)
+                    .await
+                {
+                    self.report_director_compaction_error(session_id, &err);
+                }
+                Ok(None)
+            }
         }
     }
 
@@ -82,7 +95,10 @@ impl Turns {
                 session.native_session_id.as_deref(),
             )
             .await?;
-        let snapshot = self.observer().context_snapshot(session_id, "")?;
+        let snapshot = self.observer().transcript(crate::Transcript::Recovery {
+            session_id,
+            current_turn_id: "",
+        })?;
         if snapshot.trim().is_empty() {
             return Err(anyhow!("this chat has nothing to compact yet"));
         }
@@ -238,7 +254,10 @@ impl Turns {
                 None => return Ok(false),
             }
         };
-        let snapshot = self.observer().context_snapshot(session_id, "")?;
+        let snapshot = self.observer().transcript(crate::Transcript::Recovery {
+            session_id,
+            current_turn_id: "",
+        })?;
         let has_history = !snapshot.trim().is_empty();
         if !has_history && session.native_session_id.is_none() {
             return Ok(false);
@@ -349,7 +368,9 @@ impl Turns {
             }
         }
         self.finish_turn(&session_id, Some(&marker.id), true).await;
-        self.observer().drain_queue(&session_id).await;
+        self.observer()
+            .notify(crate::Notice::DrainQueue(&session_id))
+            .await;
     }
 
     async fn director_compaction_summary(
@@ -434,7 +455,9 @@ impl Turns {
             }
         }
         self.finish_turn(&session_id, Some(&marker.id), true).await;
-        self.observer().drain_queue(&session_id).await;
+        self.observer()
+            .notify(crate::Notice::DrainQueue(&session_id))
+            .await;
     }
 
     async fn compaction_outcome(
@@ -528,7 +551,10 @@ impl Turns {
             .is_some_and(|harness| harness.spec().caps.compaction);
         let snapshot = self
             .observer()
-            .context_snapshot(session_id, "")
+            .transcript(crate::Transcript::Recovery {
+                session_id,
+                current_turn_id: "",
+            })
             .unwrap_or_default();
         if !supported || snapshot.trim().is_empty() {
             return None;

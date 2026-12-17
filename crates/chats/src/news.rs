@@ -7,7 +7,7 @@ use super::delegation::{
     question_text, PendingPrompt,
 };
 use super::ORX_MESSAGE_PREFIX;
-use crate::{ChatHost, TurnSubmission};
+use crate::{Chats, TurnSubmission};
 use agents::transcript::{OrxDisplay, OrxKind, OrxSource};
 use store::{ReadyChatSubscription, Store, ToldEvent};
 use system::error::Result;
@@ -286,7 +286,7 @@ pub fn mark_told(store: &Store, subscriber: &str, target: &str) -> Result<()> {
 }
 
 async fn deliver_claimed_news(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Chats>,
     session_id: &str,
     items: Vec<News>,
     guard: Reservation,
@@ -332,7 +332,7 @@ async fn deliver_claimed_news(
         }
     }
     if let Err(error) = submitted {
-        if !chat.turns.state(session_id).await.is_some() {
+        if !chat.turns.state().occupied(session_id).await.is_some() {
             eprintln!("orx up: news for {session_id}: {error}");
         }
     }
@@ -340,7 +340,7 @@ async fn deliver_claimed_news(
 }
 
 async fn deliver_session_news(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Chats>,
     session_id: &str,
     guard: Reservation,
 ) -> Result<()> {
@@ -350,7 +350,9 @@ async fn deliver_session_news(
     };
     let mut items = Vec::new();
     for item in pending {
-        if matches!(item, News::Answer(_)) && chat.turns.state(item.target()).await.is_some() {
+        if matches!(item, News::Answer(_))
+            && chat.turns.state().occupied(item.target()).await.is_some()
+        {
             continue;
         }
         items.push(item);
@@ -358,11 +360,7 @@ async fn deliver_session_news(
     deliver_claimed_news(chat, session_id, items, guard).await
 }
 
-async fn steer_claimed_news(
-    chat: &Arc<ChatHost>,
-    session_id: &str,
-    items: Vec<News>,
-) -> Result<()> {
+async fn steer_claimed_news(chat: &Arc<Chats>, session_id: &str, items: Vec<News>) -> Result<()> {
     let prepared: Result<_> = (|| {
         let store = Store::open()?;
         let mut claimed = Vec::new();
@@ -416,7 +414,7 @@ async fn steer_claimed_news(
 }
 
 pub async fn deliver_news(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Chats>,
     store: Store,
     data_dir_move_in_progress: Option<&Arc<AtomicBool>>,
 ) -> Result<()> {
@@ -426,7 +424,9 @@ pub async fn deliver_news(
     }
     let mut by_chat: BTreeMap<String, Vec<News>> = BTreeMap::new();
     for item in chat_news(&store, None)? {
-        if matches!(item, News::Answer(_)) && chat.turns.state(item.target()).await.is_some() {
+        if matches!(item, News::Answer(_))
+            && chat.turns.state().occupied(item.target()).await.is_some()
+        {
             continue;
         }
         by_chat
@@ -445,7 +445,7 @@ pub async fn deliver_news(
             )
             .await
         else {
-            if chat.turns.steering(&session_id).is_some() {
+            if chat.turns.steering().live(&session_id).is_some() {
                 let steerable: Vec<News> = items
                     .into_iter()
                     .filter(|item| !chat.is_waiting_on_news(&session_id, item.target()))

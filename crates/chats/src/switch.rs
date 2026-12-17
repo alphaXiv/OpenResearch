@@ -7,7 +7,7 @@ use crate::attachments::AttachmentRef;
 use crate::forks::{active_path, fork_point, forks_at_message};
 use crate::queue::{new_queued_id, QueuedMessage};
 use crate::{
-    client_turn_conflict, handoff, message_request_hash, message_transcript, ChatHost,
+    client_turn_conflict, handoff, message_request_hash, message_transcript, Chats,
     SendMessageResult,
 };
 use agents::transcript::{OrxDisplay, TextAnnotation, WirePart};
@@ -45,8 +45,8 @@ impl QueuedMessage {
     }
 }
 
-impl ChatHost {
-    pub async fn set_agent(
+impl Chats {
+    pub(crate) async fn set_agent(
         self: &Arc<Self>,
         session_id: &str,
         agent: store::StoredAgentSelection,
@@ -97,7 +97,7 @@ impl ChatHost {
         Ok(session)
     }
 
-    pub async fn switch_agent(
+    pub(crate) async fn switch_agent(
         self: &Arc<Self>,
         session: StoredChatSession,
         mut agent: store::StoredAgentSelection,
@@ -198,9 +198,9 @@ impl ChatHost {
     }
 }
 
-impl ChatHost {
+impl Chats {
     #[expect(clippy::too_many_arguments)]
-    pub async fn take_over(
+    pub(crate) async fn take_over(
         self: &Arc<Self>,
         session_id: &str,
         agent: store::StoredAgentSelection,
@@ -224,7 +224,7 @@ impl ChatHost {
             .filter(|id| !id.trim().is_empty())
             .unwrap_or_else(|| format!("ct_{}", uuid::Uuid::new_v4()));
         let request_hash = message_request_hash(&text, &overrides, &attachments, &annotations)?;
-        let running = match self.turns.state(session_id).await {
+        let running = match self.turns.state().occupied(session_id).await {
             Some(Occupied::Running { turn_id }) => turn_id,
             _ => None,
         };
@@ -300,7 +300,7 @@ impl ChatHost {
         })
     }
 
-    pub async fn take_over_agent(
+    pub(crate) async fn take_over_agent(
         self: &Arc<Self>,
         session_id: &str,
         agent: store::StoredAgentSelection,

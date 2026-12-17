@@ -20,9 +20,10 @@ impl Drop for SteerReceiver {
     fn drop(&mut self) {
         self.rx.close();
         while let Ok(message) = self.rx.try_recv() {
-            self.host
-                .observer()
-                .release_steers(&self.session_id, Release::One(&message.id));
+            self.host.observer().settle_steer(
+                &self.session_id,
+                crate::Settle::Release(Release::One(&message.id)),
+            );
         }
     }
 }
@@ -172,9 +173,26 @@ impl Drop for SteerRoute {
     }
 }
 
+pub struct Steering<'a>(&'a Arc<Turns>);
+
+impl Steering<'_> {
+    pub fn live(&self, session_id: &str) -> Option<LiveSteer> {
+        self.0.steering.lock().unwrap().get(session_id).cloned()
+    }
+
+    pub async fn configure(
+        &self,
+        session: &StoredChatSession,
+        option_id: &str,
+        value: &str,
+    ) -> system::error::Result<()> {
+        self.0.configure(session, option_id, value).await
+    }
+}
+
 impl Turns {
-    pub fn steering(&self, session_id: &str) -> Option<LiveSteer> {
-        self.steering.lock().unwrap().get(session_id).cloned()
+    pub fn steering(self: &Arc<Self>) -> Steering<'_> {
+        Steering(self)
     }
 
     pub(crate) fn register_steering(

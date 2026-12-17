@@ -3,13 +3,12 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use crate::InstructionsCommand;
-use chats::instructions;
 use system::error::{anyhow, bail, Result};
 
 pub async fn run(args: crate::InstructionsArgs) -> Result<()> {
     match args.command {
         None | Some(InstructionsCommand::Show) => {
-            let snapshot = instructions::read(&instructions::path())?;
+            let snapshot = chats::text::read_instructions(&chats::text::instructions_path())?;
             if snapshot.content.trim().is_empty() {
                 eprintln!("No OpenResearch instructions yet.");
             } else {
@@ -40,7 +39,7 @@ async fn propose(draft: &Path, var: impl Fn(&str) -> Option<String>) -> Result<S
         bail!(
             "`orx instructions propose` runs inside an OpenResearch chat, where it asks the user to approve the change. \
              Outside one, edit {} directly or in OpenResearch under Customize.",
-            instructions::path().display()
+            chats::text::instructions_path().display()
         );
     };
     let url = format!("http://127.0.0.1:{port}/api/internal/mcp");

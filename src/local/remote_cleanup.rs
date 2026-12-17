@@ -88,6 +88,7 @@ fn active_source_digests(store: &Store, host: &str) -> Result<BTreeSet<String>> 
 }
 
 pub async fn clean(
+    engine: &::runs::Runs,
     batches: Vec<HostBatch>,
     moving: &AtomicBool,
     gate: &tokio::sync::Mutex<()>,
@@ -120,7 +121,7 @@ pub async fn clean(
         }
         batch.runs = runs;
         let slurm = batch.runs.iter().any(|run| run.slurm);
-        let (outcomes, roots) = match crate::commands::up::api_v2::host_target(&batch.host, slurm) {
+        let (outcomes, roots) = match engine.host_target(&batch.host, slurm) {
             Ok(target) => (
                 cleanup::clean_host(&target, &batch.runs, &batch.roots, &keep_digests).await,
                 batch.roots,

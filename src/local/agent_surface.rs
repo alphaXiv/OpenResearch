@@ -2,7 +2,7 @@ use anyhow::Context;
 use clap::CommandFactory;
 use serde_json::{json, Value};
 
-use chats::playbook::{playbook_md, ProjectState};
+use chats::text::{playbook_md, ProjectState};
 use projects::skills::{self, SkillSet};
 use store::LocalProject;
 
@@ -27,7 +27,7 @@ fn sample_project() -> LocalProject {
 
 fn fixed_prompts() -> Vec<(String, String)> {
     [
-        ("chat-format.md", chats::playbook::CHAT_FORMAT),
+        ("chat-format.md", chats::text::CHAT_FORMAT),
         ("orx skill", crate::commands::skill::SKILL_MD),
         ("global orx skill", agents::CLAUDE_SKILL),
         ("Codex /orx prompt", agents::CODEX_PROMPT),
@@ -43,7 +43,7 @@ fn fixed_prompts() -> Vec<(String, String)> {
             "director compaction system prompt",
             turns::transcript::DIRECTOR_COMPACT_SYSTEM_PROMPT,
         ),
-        ("starter system prompt", chats::starter::SYSTEM_PROMPT),
+        ("starter system prompt", chats::text::STARTER_SYSTEM_PROMPT),
     ]
     .map(|(label, text)| (label.into(), text.into()))
     .into()

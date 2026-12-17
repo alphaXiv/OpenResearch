@@ -85,7 +85,7 @@ impl Turns {
             if !resumed {
                 ctx.attempt_count = 1;
             }
-            let _ = Store::open().and_then(|store| {
+            if let Ok(true) = Store::open().and_then(|store| {
                 store.update_chat_turn_progress(
                     &ctx.turn_id,
                     "running",
@@ -93,7 +93,9 @@ impl Turns {
                     ctx.attempt_count,
                     None,
                 )
-            });
+            }) {
+                ctx.host.observer().turn_accepted(&ctx.turn_id);
+            }
             let profile = ctx
                 .profile
                 .as_deref()
@@ -228,7 +230,10 @@ impl Turns {
             ctx.host
                 .finish_turn(&ctx.session_id, Some(&ctx.assistant.id), true)
                 .await;
-            ctx.host.observer().drain_queue(&ctx.session_id).await;
+            ctx.host
+                .observer()
+                .notify(crate::Notice::DrainQueue(&ctx.session_id))
+                .await;
         });
         self.stopped.lock().unwrap().remove(&sid);
         turns.insert(
@@ -299,7 +304,13 @@ impl Turns {
             self.emit_busy(session_id, busy, delegator);
             next
         };
-        self.observer().slot_passed(session_id, next, true).await;
+        self.observer()
+            .notify(crate::Notice::SlotPassed {
+                session_id,
+                next,
+                ended: true,
+            })
+            .await;
     }
 
     pub(crate) fn pass_slot(

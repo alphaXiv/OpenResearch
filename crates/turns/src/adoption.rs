@@ -326,7 +326,7 @@ pub(crate) async fn resume_turns(chat: &Arc<Turns>, startup: bool) -> Result<Vec
         }
         store.reconcile_unfinished_chat_turns()?
     } else {
-        store.reconcile_expired_unfinished_chat_turns(&chat.held_leases())?
+        store.reconcile_expired_unfinished_chat_turns(&chat.state().held_leases())?
     };
     let on_their_own = unfinished
         .iter()

@@ -49,12 +49,6 @@ impl Occupied {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Hold {
-    pub deleting: bool,
-    pub stopped: bool,
-}
-
 pub enum Reserve<'a> {
     Turn(Option<&'a mut TurnOverrides>),
     Idle { allow_queued: bool },
@@ -69,7 +63,7 @@ pub struct Admission<'a> {
     session_id: &'a str,
 }
 
-impl Admission<'_> {
+impl<'a> Admission<'a> {
     pub fn deleting(&self) -> bool {
         self.host
             .deleting_sessions
@@ -96,6 +90,20 @@ impl Admission<'_> {
             TurnState::Reserved { turn_id: None },
         );
         Reservation::adopt(self.host, self.session_id)
+    }
+
+    pub async fn launching(self, mut guard: Reservation, turn_id: &str) -> Option<Launching<'a>> {
+        let Admission {
+            host, mut slots, ..
+        } = self;
+        let Some(TurnState::Reserved { turn_id: reserved }) = slots.get_mut(&guard.session_id)
+        else {
+            drop(slots);
+            guard.release_in_place().await;
+            return None;
+        };
+        *reserved = Some(turn_id.to_string());
+        Some(Launching { slots, host, guard })
     }
 }
 
@@ -274,7 +282,11 @@ impl Reservation {
         };
         self.host
             .observer()
-            .slot_passed(&self.session_id, next, false)
+            .notify(crate::Notice::SlotPassed {
+                session_id: &self.session_id,
+                next,
+                ended: false,
+            })
             .await;
     }
 }
@@ -437,39 +449,8 @@ impl Turns {
         }
     }
 
-    pub async fn launching<'a>(
-        self: &'a Arc<Self>,
-        mut guard: Reservation,
-        turn_id: &str,
-    ) -> Option<Launching<'a>> {
-        let mut turns = self.slots.lock().await;
-        let Some(TurnState::Reserved { turn_id: reserved }) = turns.get_mut(&guard.session_id)
-        else {
-            drop(turns);
-            guard.release_in_place().await;
-            return None;
-        };
-        *reserved = Some(turn_id.to_string());
-        Some(Launching {
-            slots: turns,
-            host: self,
-            guard,
-        })
-    }
-
-    pub async fn state(&self, session_id: &str) -> Option<Occupied> {
-        self.slots.lock().await.get(session_id).map(Occupied::of)
-    }
-
-    pub fn hold(&self, session_id: &str) -> Hold {
-        Hold {
-            deleting: self.deleting_sessions.lock().unwrap().contains(session_id),
-            stopped: self.stopped.lock().unwrap().contains(session_id),
-        }
-    }
-
-    pub fn exiting(&self) -> bool {
-        self.exiting.load(std::sync::atomic::Ordering::SeqCst)
+    pub fn state(&self) -> State<'_> {
+        State(self)
     }
 
     pub async fn busy(&self) -> Vec<String> {
@@ -557,14 +538,43 @@ impl Turns {
         }
         lost
     }
+}
+
+pub struct State<'a>(&'a Turns);
+
+impl State<'_> {
+    pub async fn occupied(&self, session_id: &str) -> Option<Occupied> {
+        self.0.slots.lock().await.get(session_id).map(Occupied::of)
+    }
+
+    pub fn deleting(&self, session_id: &str) -> bool {
+        self.0
+            .deleting_sessions
+            .lock()
+            .unwrap()
+            .contains(session_id)
+    }
+
+    pub fn held(&self, session_id: &str) -> bool {
+        self.0.stopped.lock().unwrap().contains(session_id)
+    }
+
+    pub fn exiting(&self) -> bool {
+        self.0.exiting.load(std::sync::atomic::Ordering::SeqCst)
+    }
 
     pub fn held_leases(&self) -> Vec<String> {
-        self.durable_turns
+        self.0
+            .durable_turns
             .lock()
             .unwrap()
             .values()
             .cloned()
             .collect()
+    }
+
+    pub async fn stopped_by_restart(&self) -> std::collections::HashSet<String> {
+        self.0.stopped_by_restart().await
     }
 }
 
@@ -588,7 +598,7 @@ pub(crate) async fn keep_leases(turns: Weak<Turns>, gate: LeaseGate) {
                 .await;
         }
         if !lost.is_empty() {
-            turns.observer().leases_lost().await;
+            turns.observer().notify(crate::Notice::LeasesLost).await;
         }
     }
 }

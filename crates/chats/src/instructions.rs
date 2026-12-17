@@ -4,7 +4,7 @@ use std::sync::Arc;
 use sha2::{Digest, Sha256};
 
 use super::ORX_MESSAGE_PREFIX;
-use crate::ChatHost;
+use crate::Chats;
 use agents::transcript::{OrxDisplay, OrxKind, OrxSource, PromptAnswer, WirePrompt};
 use store::StoredChatSession;
 use system::error::{anyhow, bail, Context, Result};
@@ -113,8 +113,8 @@ fn diff(old: &str, new: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-impl ChatHost {
-    pub async fn propose_instructions(
+impl Chats {
+    pub(crate) async fn propose_instructions(
         self: &Arc<Self>,
         session_id: &str,
         content: String,

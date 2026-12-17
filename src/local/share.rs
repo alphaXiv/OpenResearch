@@ -929,10 +929,7 @@ fn shared_session(
         .and_then(|leaf| message_ids.get(leaf))
         .map(|(_, id)| id.clone())
         .or_else(|| messages.last().map(|message| message.id.clone()));
-    let snapshot = chats::handoff::snapshot(
-        chats::forks::active_path(&messages, leaf.as_deref()),
-        chats::handoff::budget(None),
-    );
+    let snapshot = chats::wire::shared_transcript(&messages, leaf.as_deref());
     let same_harness = harness == shared.harness;
     let session = StoredChatSession {
         profile_id: None,

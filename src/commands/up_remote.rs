@@ -17,7 +17,9 @@ use remote::BoxFuture;
 use crate::{browser, UpArgs};
 use system::error::{anyhow, Result};
 
-pub(crate) struct Orx;
+pub(crate) struct Orx {
+    pub(crate) runs: Option<Arc<::runs::Runs>>,
+}
 
 impl remote::gateway::Laptop for Orx {
     fn build_id(&self) -> &'static str {
@@ -108,7 +110,12 @@ impl remote::gateway::Laptop for Orx {
                     },
                 ),
             )
-            .route("/_orx/ssh/connect", get(gateway_ssh_connect))
+            .route("/_orx/ssh/connect", {
+                let runs = self.runs.clone();
+                get(move |session, headers, ws, query| {
+                    gateway_ssh_connect(runs.clone(), session, headers, ws, query)
+                })
+            })
             .route("/_orx/ssh/repair", get(gateway_ssh_repair))
             .with_state(session)
     }
@@ -121,6 +128,7 @@ impl remote::gateway::Laptop for Orx {
 }
 
 async fn gateway_ssh_connect(
+    runs: Option<Arc<::runs::Runs>>,
     State(session): State<Arc<RemoteSession>>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
@@ -133,7 +141,8 @@ async fn gateway_ssh_connect(
             "SSH host does not match this session.".into(),
         );
     }
-    crate::commands::up::pty::ssh_connect_to_target(headers, ws, req, session.target.clone()).await
+    crate::commands::up::pty::ssh_connect_to_target(runs, headers, ws, req, session.target.clone())
+        .await
 }
 
 async fn gateway_ssh_repair(
@@ -300,7 +309,7 @@ fn private_address(address: std::net::IpAddr) -> bool {
 }
 
 pub async fn run(host: &str, args: UpArgs) -> Result<()> {
-    let manager = RemoteSessionManager::new(Arc::new(Orx));
+    let manager = RemoteSessionManager::new(Arc::new(Orx { runs: None }));
     eprintln!("orx up --remote: preparing {host}…");
     let (_, session) = manager
         .create(
@@ -335,7 +344,7 @@ pub async fn run(host: &str, args: UpArgs) -> Result<()> {
             }
             RemoteSessionStatus::NeedsLocalUpdate => {
                 return Err(anyhow!(laptop_outdated(
-                    &Orx,
+                    &Orx { runs: None },
                     host,
                     current.build_id.as_deref(),
                     current.version.as_deref().unwrap_or("unknown"),

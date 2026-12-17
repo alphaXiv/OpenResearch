@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::ChatHost;
+use crate::Chats;
 use agents::transcript::{WireMessage, WirePart};
 use store::{Store, StoredChatMessage};
 use system::error::{anyhow, Result};
@@ -165,8 +165,8 @@ pub const BASH_HINT: &str = " — install Git for Windows to run shell commands.
 #[cfg(not(windows))]
 pub const BASH_HINT: &str = "";
 
-impl ChatHost {
-    pub async fn run_shell_command(
+impl Chats {
+    pub(crate) async fn run_shell_command(
         &self,
         session_id: &str,
         command: String,
@@ -267,7 +267,7 @@ impl ChatHost {
         }
         let store = Store::open()?;
         let session = store.get_chat_session(session_id)?;
-        let (Some(session), false) = (session, self.turns.hold(session_id).deleting) else {
+        let (Some(session), false) = (session, self.turns.state().deleting(session_id)) else {
             return Err(anyhow!("chat session is gone"));
         };
         if session.archived {

@@ -25,7 +25,6 @@ pub trait Hooks: Send + Sync {
     ) -> Result<bool>;
     fn flag_wake(&self, run: &StoredRun, flag: &Value) -> String;
     fn run_display_status(&self, store: &Store, run: &StoredRun) -> Result<(String, bool)>;
-    fn flag_turn_accepted(&self, store: &Store, turn_id: &str);
     fn global_workspace(&self, stored: Value) -> Result<Option<Value>>;
     fn accounting_reports_enabled(&self) -> bool;
     fn chat_ref(&self, chat_id: &str) -> Option<String>;

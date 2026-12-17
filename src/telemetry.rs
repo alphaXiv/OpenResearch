@@ -1,30 +1,6 @@
 pub(crate) mod harness;
 
-use std::path::PathBuf;
-
 use account::telemetry::UpLaunchMode;
-
-pub(crate) struct Orx;
-
-impl account::telemetry::Hooks for Orx {
-    fn harness_wire_id(&self, id: &str) -> Option<&'static str> {
-        harness::wire_id(id)
-    }
-
-    fn app_bundle_install(&self) -> bool {
-        matches!(
-            crate::updates::current_channel(),
-            Ok(crate::updates::InstallChannel::AppBundle(_))
-        )
-    }
-
-    fn portable_install_dir(&self) -> Option<PathBuf> {
-        match crate::updates::current_channel().ok()? {
-            crate::updates::InstallChannel::Portable(dir) => Some(dir.clone()),
-            _ => None,
-        }
-    }
-}
 
 pub(crate) fn launch_mode(args: &crate::UpArgs) -> UpLaunchMode {
     if args.remote_host {
@@ -58,7 +34,7 @@ mod tests {
         if !system::paths::in_test_child(TELEMETRY_ENV) {
             return;
         }
-        install_hooks(&super::Orx);
+        install_hooks(&crate::wiring::Orx);
         assert_eq!(build_channel(), "production");
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let host = format!("http://{}", listener.local_addr().unwrap());
@@ -117,7 +93,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "release workflow production contract gate"]
     async fn production_contract_is_accepted() {
-        install_hooks(&super::Orx);
+        install_hooks(&crate::wiring::Orx);
         assert_eq!(build_channel(), "production");
         harness::assert_production_contract().await;
         let payloads = [

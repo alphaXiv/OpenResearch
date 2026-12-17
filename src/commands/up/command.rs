@@ -35,12 +35,11 @@ impl Cx {
 
 impl From<Cx> for chats::commands::Cx {
     fn from(cx: Cx) -> Self {
-        Self {
-            chat: cx.state.chat.clone(),
-            swarm_coordinator: cx.state.swarm_coordinator.clone(),
-            agent: cx.agent,
-            app: std::sync::Arc::new(cx.state),
-        }
+        Self::new(
+            cx.state.chat.clone(),
+            std::sync::Arc::new(cx.state),
+            cx.agent,
+        )
     }
 }
 
@@ -126,7 +125,7 @@ impl projects::routes::App for AppState {
     }
 
     async fn busy_sessions(&self) -> Vec<String> {
-        self.chat.busy().await
+        self.chat.busy().working().await
     }
 
     async fn while_idle<'a>(
@@ -143,7 +142,7 @@ impl projects::routes::App for AppState {
         locale: String,
         agent: Option<agents::StarterAgent>,
     ) {
-        chats::starter::warm(project, locale, agent);
+        chats::text::warm_starter(project, locale, agent);
     }
 
     fn pick_folder(&self) -> system::error::Result<Option<std::path::PathBuf>> {
@@ -205,7 +204,12 @@ impl agents::commands::App for AppState {
     }
 
     fn lift_usage_limit(&self, harness: &str, profile: Option<&str>) {
-        self.chat.lift_usage_limit((harness, profile), None, None);
+        if let Err(error) = self.chat.usage_limit(chats::LimitChange::Clear {
+            account: (harness, profile),
+            model: None,
+        }) {
+            eprintln!("orx up: could not clear {harness}'s usage limit: {error:#}");
+        }
     }
 
     fn record_antigravity_invocation(
@@ -229,7 +233,7 @@ impl From<Cx> for runs::commands::Cx {
 #[async_trait::async_trait]
 impl runs::commands::App for AppState {
     fn runs(&self) -> system::error::Result<std::sync::Arc<runs::Runs>> {
-        Ok(super::api_v2::installed()?.runs.clone())
+        Ok(self.runs.runs.clone())
     }
 
     fn admit_project(&self, project_id: &str) -> Result<Box<dyn Send>, super::ApiError> {
@@ -249,7 +253,7 @@ impl runs::commands::App for AppState {
         experiment: &store::LocalExperiment,
         args: runs::submit::ExpRunArgs,
     ) -> system::error::Result<(String, String, Vec<String>)> {
-        super::api_v2::installed()?.launch(experiment, args).await
+        self.runs.launch(experiment, args).await
     }
 
     fn demo_run_label(&self, experiment: &store::LocalExperiment) -> Option<&'static str> {
@@ -260,8 +264,8 @@ impl runs::commands::App for AppState {
         crate::commands::exp_estimate::estimate(args)
     }
 
-    fn resume_chats(&self, chats: &[String]) {
-        self.chat.resume(chats);
+    async fn resume_chats(&self, chats: &[String]) {
+        self.chat.resume(chats).await;
     }
 }
 
@@ -271,6 +275,7 @@ impl From<Cx> for compute::commands::Cx {
             remote_sessions: cx.state.remote_sessions.clone(),
             app: std::sync::Arc::new(ComputeApp {
                 headers: cx.headers,
+                runs: std::sync::OnceLock::from(std::sync::Arc::downgrade(&cx.state.runs.runs)),
             }),
         }
     }
@@ -279,9 +284,23 @@ impl From<Cx> for compute::commands::Cx {
 #[derive(Default)]
 pub(crate) struct ComputeApp {
     headers: HeaderMap,
+    runs: std::sync::OnceLock<std::sync::Weak<runs::Runs>>,
 }
 
 impl ComputeApp {
+    pub(crate) fn bind(&self, runs: &std::sync::Arc<runs::Runs>) {
+        if self.runs.set(std::sync::Arc::downgrade(runs)).is_err() {
+            eprintln!("orx up: the run engine was already bound to its compute settings");
+        }
+    }
+
+    fn runs(&self) -> system::error::Result<std::sync::Arc<runs::Runs>> {
+        self.runs
+            .get()
+            .and_then(std::sync::Weak::upgrade)
+            .ok_or_else(|| system::error::anyhow!("Run engine is not initialized"))
+    }
+
     fn caller(&self) -> Result<super::caller::Caller, super::ApiError> {
         super::caller::Caller::from_headers(&self.headers)
     }
@@ -298,14 +317,14 @@ impl compute::commands::App for ComputeApp {
         host: &str,
         slurm: bool,
     ) -> system::error::Result<remote::ssh::SshTarget> {
-        super::api_v2::host_target(host, slurm)
+        self.runs()?.host_target(host, slurm)
     }
 
     fn host_states(
         &self,
         host: &str,
     ) -> system::error::Result<Vec<(String, remote::transport::HostState)>> {
-        super::api_v2::host_states(host)
+        Ok(self.runs()?.host_states(host))
     }
 
     fn ssh_host_tests(&self) -> system::error::Result<Vec<store::SshHostTest>> {
@@ -745,7 +764,7 @@ commands![
     projects::routes::files::ManageProjectFile,
     chats::commands::MarkChatReportRead,
     chats::commands::swarm::MarkSwarmRead,
-    super::api_v2::Milestone,
+    chats::commands::Milestone,
     chats::commands::MoveChatToProject,
     agents::commands::opencode::OpenCodeSignInStatus,
     projects::routes::OpenProject,
