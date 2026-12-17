@@ -970,6 +970,7 @@ fn build_kickoff_prompt(
 pub fn open_swarm_proposal(chat: &Chats, session_id: &str) -> Result<Option<SwarmSetupProposal>> {
     let Some(prompt) = chat
         .turns
+        .permissions()
         .latest_open_card_prompt(session_id, "swarm_setup")?
     else {
         return Ok(None);
@@ -1025,6 +1026,7 @@ pub async fn propose_swarm_setup(
     let prompt_id = format!("swarm_setup_{}", uuid::Uuid::new_v4());
     let updated_existing = chat
         .turns
+        .permissions()
         .upsert_open_card(session_id, &prompt_id, prompt)
         .await?;
     if !updated_existing {

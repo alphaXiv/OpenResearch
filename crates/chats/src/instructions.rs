@@ -131,7 +131,10 @@ impl Chats {
             ..Default::default()
         };
         let prompt_id = format!("instructions_{}", uuid::Uuid::new_v4());
-        self.turns.post_card(session_id, &prompt_id, prompt).await?;
+        self.turns
+            .permissions()
+            .post_card(session_id, &prompt_id, prompt)
+            .await?;
         Ok("Your proposed OpenResearch instructions are waiting for the user on a card in this chat. \
             Nothing has changed yet, so don't say it has. A message here will tell you when they approve or decline it."
             .into())
@@ -179,7 +182,7 @@ impl Chats {
         )
         .await
         .context("The agent couldn't be told your answer. Answer the card again to retry")?;
-        self.turns.resolve_prompt_card(&req);
+        self.turns.permissions().resolve_prompt_card(&req);
         Ok(())
     }
 }

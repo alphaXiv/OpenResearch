@@ -476,7 +476,10 @@ impl TurnHost for TurnCtx {
                 }
                 Ok(())
             }
-            Record::StalePrompts => self.host.resolve_stale_prompts(&self.session_id, true),
+            Record::StalePrompts => self
+                .host
+                .permissions()
+                .resolve_stale_prompts(&self.session_id, true),
         }
     }
 

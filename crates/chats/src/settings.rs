@@ -99,7 +99,7 @@ impl Chats {
                 .get(session_id)
                 .map_or(1, |(revision, _)| revision + 1);
             changes.insert(session_id.to_string(), (revision, id));
-            self.turns.set_gate_mode(
+            self.turns.permissions().set_gate_mode(
                 session_id,
                 Some(mode == PermissionMode::Plan),
                 mode == PermissionMode::Bypass,
@@ -134,8 +134,11 @@ impl Chats {
                 session_id.to_string(),
                 (revision, permission_mode.to_string()),
             );
-            self.turns
-                .set_gate_mode(session_id, None, mode == agents::PermissionMode::Bypass);
+            self.turns.permissions().set_gate_mode(
+                session_id,
+                None,
+                mode == agents::PermissionMode::Bypass,
+            );
         }
         Ok(self.emit_session(store.get_chat_session(session_id)?).await)
     }

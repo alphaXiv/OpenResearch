@@ -258,6 +258,7 @@ pub(in crate::commands::up) async fn bridge_permission(
 ) -> ApiResult {
     let decision = state
         .turns
+        .permissions()
         .request_permission(
             &req.session_id,
             &req.token,
