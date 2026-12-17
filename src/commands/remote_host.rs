@@ -228,23 +228,14 @@ pub(crate) async fn start_control_server(
             }
             let descriptor = task_descriptor.clone();
             let auth = auth.clone();
-            let chat = chat.clone();
-            let turns = turns.clone();
+            let work = (chat.clone(), turns.clone());
             let stopping = stopping.clone();
             let stop = stop.clone();
             let control_gate = control_gate.clone();
             tokio::spawn(async move {
-                let _ = handle_control(
-                    stream,
-                    descriptor,
-                    auth,
-                    chat,
-                    turns,
-                    stopping,
-                    stop,
-                    control_gate,
-                )
-                .await;
+                let _ =
+                    handle_control(stream, descriptor, auth, work, stopping, stop, control_gate)
+                        .await;
             });
         }
     });
@@ -261,8 +252,7 @@ async fn handle_control(
     stream: UnixStream,
     descriptor: HostDescriptor,
     auth: RemoteAuth,
-    chat: Arc<Chats>,
-    turns: Arc<Turns>,
+    (chat, turns): (Arc<Chats>, Arc<Turns>),
     stopping: Arc<AtomicBool>,
     stop: watch::Sender<bool>,
     control_gate: Arc<tokio::sync::Mutex<()>>,
