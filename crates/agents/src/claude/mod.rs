@@ -12,7 +12,7 @@ use crate::contract::Adoption;
 use crate::contract::HarnessInfo;
 use crate::contract::{
     Account, AgentSpec, Background, BackgroundTasks, CompactInput, DetectInput, Driver, EndReason,
-    HeldReply, InterruptOutcome, SessionEvents, SessionRef, SkillPaths, TurnHost, TurnInput,
+    HeldReply, InterruptOutcome, SessionHost, SessionRef, SkillPaths, TurnHost, TurnInput,
 };
 use crate::contract::{CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::options::PermissionMode;
@@ -106,14 +106,14 @@ impl Driver for ClaudeCode {
         InterruptOutcome::default()
     }
 
-    async fn adopt(&self, adoption: Adoption, events: Arc<dyn SessionEvents>) -> Result<()> {
+    async fn adopt(&self, adoption: Adoption, events: Arc<dyn SessionHost>) -> Result<()> {
         host().adopt(adoption, events).await
     }
 
     async fn compact(
         &self,
         input: CompactInput,
-        events: Arc<dyn SessionEvents>,
+        events: Arc<dyn SessionHost>,
     ) -> Result<CompactOutcome> {
         driver::compact(input, events).await
     }

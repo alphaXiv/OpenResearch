@@ -15,7 +15,7 @@ use crate::acp::process::host::{host, Client, Event};
 use crate::acp::spec::{Definition, SESSION_SKILLS_DIR};
 use crate::contract::{Adoption, CompactOutcome, ResumeAction, TurnResult};
 use crate::contract::{
-    CompactInput, SessionEvents, SessionRef, TokenCounts, TurnHost, TurnInput, UsageSample,
+    CompactInput, SessionHost, SessionRef, TokenCounts, TurnHost, TurnInput, UsageSample,
 };
 use crate::options::{PermissionMode, REASONING_DEFAULT_ID};
 use crate::transcript::{PromptAnswer, WirePart, WirePrompt, WireQuestionOption};
@@ -109,7 +109,7 @@ fn write_hooks(repo: &Path) -> Result<()> {
 }
 
 async fn prepare(
-    events: &dyn SessionEvents,
+    events: &dyn SessionHost,
     session_id: &str,
     permission_mode: Option<PermissionMode>,
     plan_mode: bool,
@@ -192,7 +192,7 @@ pub(super) async fn answer(
     })
 }
 
-pub(super) async fn adopt(adoption: Adoption, events: Arc<dyn SessionEvents>) -> Result<()> {
+pub(super) async fn adopt(adoption: Adoption, events: Arc<dyn SessionHost>) -> Result<()> {
     let log = log_path(&adoption.session_id);
     host().adopt(adoption, events, Some(&log), copies).await
 }
@@ -360,7 +360,7 @@ fn logged_error(line: &str) -> Option<&str> {
 
 pub(super) async fn compact(
     input: CompactInput,
-    events: Arc<dyn SessionEvents>,
+    events: Arc<dyn SessionHost>,
 ) -> Result<CompactOutcome> {
     let native_id = input
         .native_session_id
@@ -375,7 +375,7 @@ pub(super) async fn compact(
 
 async fn compact_native(
     ctx: &CompactInput,
-    events: Arc<dyn SessionEvents>,
+    events: Arc<dyn SessionHost>,
     native_id: &str,
 ) -> Result<()> {
     let (definition, repo) = prepare(
@@ -746,7 +746,7 @@ fn apply_text_edits(ctx: &mut Turn<'_>, edits: Vec<(String, String)>) {
     }
 }
 
-fn turn_model(events: &dyn SessionEvents, started: i64) -> Option<String> {
+fn turn_model(events: &dyn SessionHost, started: i64) -> Option<String> {
     let models = events
         .models()
         .used_since(started)

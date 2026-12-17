@@ -16,8 +16,8 @@ mod review;
 mod usage;
 
 use crate::contract::{
-    next_steer, CompactInput, DeliveryState, InterruptOutcome, PromptAnswers, Resume,
-    SessionEvents, TurnHost, TurnInput,
+    next_steer, CompactInput, DeliveryState, InterruptOutcome, PromptAnswers, Resume, SessionHost,
+    TurnHost, TurnInput,
 };
 use crate::contract::{CompactOutcome, TurnResult};
 use crate::native_store::NativeStore;
@@ -792,7 +792,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
 
 pub(super) async fn compact(
     input: CompactInput,
-    events: Arc<dyn SessionEvents>,
+    events: Arc<dyn SessionHost>,
 ) -> Result<CompactOutcome> {
     let Some(native_id) = input.native_session_id.as_deref() else {
         return Ok(CompactOutcome::Fallback);

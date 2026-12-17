@@ -11,13 +11,13 @@ use crate::codex::account::has_chatgpt_oauth;
 use crate::codex::process::host::{app_server_supported, host, TurnEvent};
 use crate::codex::process::{event_turn_id, record_unowned};
 use crate::contract::CompactOutcome;
-use crate::contract::{CompactInput, SessionEvents};
+use crate::contract::{CompactInput, SessionHost};
 use crate::options::PermissionMode;
 use system::error::{anyhow, Result};
 
 pub(in crate::codex) async fn run(
     input: CompactInput,
-    events: Arc<dyn SessionEvents>,
+    events: Arc<dyn SessionHost>,
 ) -> Result<CompactOutcome> {
     let Some(thread_id) = input.native_session_id.as_deref() else {
         return Ok(CompactOutcome::Fallback);

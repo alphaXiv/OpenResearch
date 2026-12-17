@@ -204,7 +204,7 @@ pub struct TurnInput {
     pub swarm_answer: Option<String>,
     pub tools: OrxTools,
     pub steering: Option<Steering>,
-    pub events: Arc<dyn SessionEvents>,
+    pub events: Arc<dyn SessionHost>,
 }
 
 pub struct CompactInput {
@@ -223,7 +223,7 @@ pub struct CompactInput {
 pub struct SessionRef {
     pub session_id: String,
     pub native_session_id: Option<String>,
-    pub events: Arc<dyn SessionEvents>,
+    pub events: Arc<dyn SessionHost>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -519,25 +519,32 @@ pub enum SessionNote<'a> {
         key: &'a str,
         model: &'a str,
     },
+    PromptGone(&'a str),
+    SteerReleased(&'a str),
+    GateRestored {
+        token: &'a str,
+        plan: bool,
+        bypass: bool,
+    },
+}
+
+pub struct Provisions {
+    pub up_port: Option<u16>,
+    pub agent_token: String,
 }
 
 #[async_trait]
-pub trait SessionEvents: Send + Sync {
+pub trait SessionHost: Send + Sync {
     fn notify(&self, note: SessionNote<'_>);
     fn prepare_command(&self, command: &mut tokio::process::Command) -> Result<()>;
-    async fn playbook(&self, skills_dir: Option<&'static str>) -> Result<(PathBuf, String)>;
-    async fn playbook_file(&self, skills_dir: Option<&'static str>) -> Result<(PathBuf, PathBuf)>;
-    fn up_port(&self) -> Option<u16>;
-    fn agent_token(&self) -> String;
+    async fn playbook(&self, skills_dir: Option<&'static str>) -> Result<(PathBuf, PathBuf)>;
+    fn provisions(&self) -> Provisions;
     fn delegated(&self) -> bool;
     fn idle_usage(&self, events: &[UsageEvent]) -> Result<()>;
     async fn is_busy(&self) -> bool;
-    fn resolve_zombie_prompt(&self, prompt_id: &str);
     async fn steer(&self, text: String, shown: Option<OrxDisplay>) -> Result<()>;
     fn steer_pending(&self, steer_id: &str) -> bool;
-    fn release_steer(&self, steer_id: &str);
     fn mint_gate(&self, plan: bool, bypass: bool) -> String;
-    fn restore_gate(&self, token: &str, plan: bool, bypass: bool);
     fn settle_permission(&self, prompt_id: &str, decision: PermissionDecision) -> Result<()>;
     fn permission_mode(&self) -> Result<Option<PermissionMode>>;
     async fn permission_mode_changed(
@@ -593,11 +600,11 @@ pub trait Driver: Send + Sync {
         native_session_id: Option<&str>,
         steers: &[String],
     ) -> InterruptOutcome;
-    async fn adopt(&self, adoption: Adoption, events: Arc<dyn SessionEvents>) -> Result<()>;
+    async fn adopt(&self, adoption: Adoption, events: Arc<dyn SessionHost>) -> Result<()>;
     async fn compact(
         &self,
         input: CompactInput,
-        events: Arc<dyn SessionEvents>,
+        events: Arc<dyn SessionHost>,
     ) -> Result<CompactOutcome>;
     async fn one_shot(&self, request: OneShot<'_>, tools: bool) -> Result<OneShotReply>;
     async fn end_session(&self, session_id: &str, why: EndReason);

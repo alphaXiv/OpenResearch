@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use crate::contract::HarnessInfo;
 use crate::contract::{
     Account, AgentSpec, CompactInput, DetectInput, Driver, EndReason, InterruptOutcome,
-    SessionEvents, SessionRef, SkillPaths, TurnHost, TurnInput,
+    SessionHost, SessionRef, SkillPaths, TurnHost, TurnInput,
 };
 use crate::contract::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::native_store::NativeStore;
@@ -63,14 +63,14 @@ impl Driver for Cursor {
         InterruptOutcome::default()
     }
 
-    async fn adopt(&self, adoption: Adoption, _events: Arc<dyn SessionEvents>) -> Result<()> {
+    async fn adopt(&self, adoption: Adoption, _events: Arc<dyn SessionHost>) -> Result<()> {
         process::adopt(&adoption)
     }
 
     async fn compact(
         &self,
         _input: CompactInput,
-        _events: Arc<dyn SessionEvents>,
+        _events: Arc<dyn SessionHost>,
     ) -> Result<CompactOutcome> {
         Ok(CompactOutcome::Fallback)
     }

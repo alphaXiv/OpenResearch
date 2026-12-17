@@ -7,7 +7,7 @@ use crate::accounts::installs::Copies;
 use crate::contract::HarnessInfo;
 use crate::contract::{
     Account, AgentSpec, CompactInput, DetectInput, Driver, EndReason, InterruptOutcome,
-    NativeConfig, NativeOptions, OrxTools, SessionEvents, SessionRef, SkillPaths, TurnHost,
+    NativeConfig, NativeOptions, OrxTools, SessionHost, SessionRef, SkillPaths, TurnHost,
     TurnInput,
 };
 use crate::contract::{CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
@@ -82,7 +82,7 @@ impl Driver for Acp {
     async fn adopt(
         &self,
         adoption: crate::contract::Adoption,
-        events: Arc<dyn SessionEvents>,
+        events: Arc<dyn SessionHost>,
     ) -> Result<()> {
         host().adopt(adoption, events, None, self.copies).await
     }
@@ -90,7 +90,7 @@ impl Driver for Acp {
     async fn compact(
         &self,
         _input: CompactInput,
-        _events: Arc<dyn SessionEvents>,
+        _events: Arc<dyn SessionHost>,
     ) -> Result<CompactOutcome> {
         Ok(CompactOutcome::Fallback)
     }

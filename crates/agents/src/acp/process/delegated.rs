@@ -10,7 +10,7 @@ use agent_client_protocol::schema::v1::{
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
-use crate::contract::SessionEvents;
+use crate::contract::SessionHost;
 use system::error::{anyhow, bail, Result};
 
 const MAX_OUTPUT: usize = 1024 * 1024;
@@ -85,7 +85,7 @@ pub struct Delegated {
     cwd: PathBuf,
     terminals: Mutex<HashMap<String, Arc<Terminal>>>,
     shell_commands: AtomicBool,
-    session: Option<(String, String, Arc<dyn SessionEvents>)>,
+    session: Option<(String, String, Arc<dyn SessionHost>)>,
 }
 
 impl Delegated {
@@ -111,7 +111,7 @@ impl Delegated {
             .store(matches!(name, "affogato" | "grok"), Ordering::Relaxed);
     }
 
-    pub fn set_session(&mut self, session_id: &str, harness: &str, events: Arc<dyn SessionEvents>) {
+    pub fn set_session(&mut self, session_id: &str, harness: &str, events: Arc<dyn SessionHost>) {
         self.session = Some((session_id.to_owned(), harness.to_owned(), events));
     }
 

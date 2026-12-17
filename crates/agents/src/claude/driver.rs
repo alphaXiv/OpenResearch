@@ -23,9 +23,7 @@ use super::spec::{
     SPEC,
 };
 use crate::contract::HarnessAuthState;
-use crate::contract::{
-    next_steer, CompactInput, DeliveryState, SessionEvents, TurnHost, TurnInput,
-};
+use crate::contract::{next_steer, CompactInput, DeliveryState, SessionHost, TurnHost, TurnInput};
 use crate::contract::{CompactOutcome, TurnResult};
 use crate::native_store::NativeStore;
 use crate::options::PermissionMode;
@@ -59,7 +57,7 @@ fn spawn_config(ctx: &mut Turn<'_>, native_store: NativeStore) -> SpawnConfig {
         profile: ctx.profile.clone(),
         alphaxiv_signed_in: account::alphaxiv::signed_in(),
         bridge_active: uses_permission_bridge(ctx.permission_mode)
-            && ctx.events.up_port().is_some(),
+            && ctx.events.provisions().up_port.is_some(),
         bin: find_claude(),
     }
 }
@@ -624,7 +622,7 @@ const CLAUDE_COMPACT_TIMEOUT: Duration = Duration::from_secs(180);
 
 pub(super) async fn compact(
     input: CompactInput,
-    events: Arc<dyn SessionEvents>,
+    events: Arc<dyn SessionHost>,
 ) -> Result<CompactOutcome> {
     let Some(native_id) = input.native_session_id.clone() else {
         return Ok(CompactOutcome::Fallback);
@@ -655,7 +653,7 @@ pub(super) async fn compact(
             profile: input.profile.clone(),
             alphaxiv_signed_in: ::account::alphaxiv::signed_in(),
             bridge_active: uses_permission_bridge(input.permission_mode)
-                && events.up_port().is_some(),
+                && events.provisions().up_port.is_some(),
             bin: find_claude(),
         },
         skills,
@@ -667,11 +665,11 @@ pub(super) async fn compact(
 }
 
 pub(super) async fn session_files(
-    events: &dyn SessionEvents,
+    events: &dyn SessionHost,
 ) -> Result<(Option<u64>, (PathBuf, PathBuf))> {
     let skills = tokio::task::spawn_blocking(|| crate::hooks::hooks().skills_fingerprint(&SPEC.id))
         .await
         .map_err(|error| anyhow!("playbook task failed: {error}"))?;
-    let files = events.playbook_file(Some(SESSION_SKILLS_DIR)).await?;
+    let files = events.playbook(Some(SESSION_SKILLS_DIR)).await?;
     Ok((skills, files))
 }

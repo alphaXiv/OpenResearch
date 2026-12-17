@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::settings::stamp_turn_revisions;
 use crate::{handoff, session_json_with, Chats};
-use agents::contract::SessionEvents;
+use agents::contract::SessionHost;
 use agents::transcript::SteerMessage;
 use store::{LocalProject, Store, StoredChatSession};
 use system::error::Result;
@@ -168,7 +168,7 @@ impl TurnObserver for Chats {
         session_id: &str,
         harness: &str,
         project: Option<LocalProject>,
-    ) -> Arc<dyn SessionEvents> {
+    ) -> Arc<dyn SessionHost> {
         crate::events::session_events(&self, session_id, harness, project)
     }
 

@@ -14,7 +14,7 @@ use tokio::sync::{mpsc, oneshot, Mutex};
 use super::accounting::{capture_reroute, unowned_usage};
 use crate::codex::spec::{find_codex, find_codex_required, MIN_APP_SERVER_VERSION};
 use crate::contract::SetupFailure;
-use crate::contract::{SessionEvents, UsageEvent};
+use crate::contract::{SessionHost, UsageEvent};
 use crate::lifecycle::IdlePolicy;
 use crate::native_store::NativeStore;
 use crate::shared::detect::{bin_version, parse_version};
@@ -178,7 +178,7 @@ pub struct CodexClient {
     skills: Option<u64>,
     bin: PathBuf,
     session_id: String,
-    events: Arc<dyn SessionEvents>,
+    events: Arc<dyn SessionHost>,
     turn_models: std::sync::Mutex<HashMap<(String, String), String>>,
     last_active: std::sync::Mutex<Instant>,
 }
@@ -872,7 +872,7 @@ pub fn alphaxiv_config(servers: &Value, write_tools: &[&str]) -> Result<Value> {
 
 async fn spawn_client(
     session_id: &str,
-    events: Arc<dyn SessionEvents>,
+    events: Arc<dyn SessionHost>,
     native_store: NativeStore,
     profile: Option<String>,
     bin: PathBuf,
@@ -925,7 +925,7 @@ fn client_from_kept(
     mut child: keep::Kept,
     session_id: &str,
     state: ClientState,
-    events: Arc<dyn SessionEvents>,
+    events: Arc<dyn SessionHost>,
 ) -> Result<Arc<CodexClient>> {
     let stdin = child
         .take_stdin()
@@ -1035,7 +1035,7 @@ impl CodexHost {
     pub async fn adopt(
         &self,
         adoption: crate::contract::Adoption,
-        events: Arc<dyn SessionEvents>,
+        events: Arc<dyn SessionHost>,
     ) -> Result<()> {
         if adoption.state["per_turn"] == true {
             return Err(anyhow!(
@@ -1089,7 +1089,7 @@ impl CodexHost {
         session_id: &str,
         native_store: NativeStore,
         profile: Option<&str>,
-        events: Arc<dyn SessionEvents>,
+        events: Arc<dyn SessionHost>,
     ) -> Result<Arc<CodexClient>> {
         let profile = profile.map(str::to_string);
         let preparing_profile = profile.clone();

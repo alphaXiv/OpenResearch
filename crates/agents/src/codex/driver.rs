@@ -27,7 +27,7 @@ use super::process::{event_turn_id, record_unowned};
 use super::spec::SESSION_SKILLS_DIR;
 use crate::contract::TurnResult;
 use crate::contract::{
-    next_steer, DeliveryState, InterruptOutcome, OrxTools, Reconcile, SessionEvents, TurnHost,
+    next_steer, DeliveryState, InterruptOutcome, OrxTools, Reconcile, SessionHost, TurnHost,
     TurnInput,
 };
 use crate::native_store::{self, NativeStore};
@@ -269,8 +269,10 @@ async fn ensure_codex_pre_accept(
     }
 }
 
-async fn codex_playbook(events: &dyn SessionEvents) -> Result<(PathBuf, String)> {
-    events.playbook(Some(SESSION_SKILLS_DIR)).await
+async fn codex_playbook(events: &dyn SessionHost) -> Result<(PathBuf, String)> {
+    let (repo, playbook) = events.playbook(Some(SESSION_SKILLS_DIR)).await?;
+    let playbook_md = std::fs::read_to_string(&playbook).unwrap_or_default();
+    Ok((repo, playbook_md))
 }
 
 fn add_orx_servers(

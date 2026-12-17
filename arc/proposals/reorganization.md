@@ -225,3 +225,4 @@ Where it differs from the plan:
 - **Raw routes that stayed raw:** share, publish and import (bytes and JSON on one route), and the run monitor and view routes (ETag and 304).
 - **The frozen guard** finds routes by reading `.route(…)` calls in the source, so it works only in a checkout; building every router would need the whole server state.
 - **E2E fakes** now cover Claude and Cursor as well as Codex.
+- **The driver boundary is `TurnHost` and `SessionHost`,** not `TurnSink` and `SessionEvents`: a driver reports what the agent did and names each steer's fate, and `turns` keeps the retry budget, commits, the steer queue and permission cards.

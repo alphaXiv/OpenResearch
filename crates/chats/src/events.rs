@@ -8,7 +8,7 @@ use crate::db::ChatsDb;
 use crate::ChatEvent;
 use crate::Chats;
 use agents::contract::{
-    NativeConfiguration, NativeState, PermissionDecision, SessionEvents, SessionModels,
+    NativeConfiguration, NativeState, PermissionDecision, Provisions, SessionHost, SessionModels,
     SessionNote, UsageEvent,
 };
 use agents::transcript::{OrxDisplay, WirePart};
@@ -31,7 +31,7 @@ pub(crate) fn session_events(
     session_id: &str,
     harness: &str,
     project: Option<LocalProject>,
-) -> Arc<dyn SessionEvents> {
+) -> Arc<dyn SessionHost> {
     Arc::new(ChatEvents {
         host: Arc::downgrade(host),
         session_id: session_id.to_string(),
@@ -66,7 +66,7 @@ impl ChatEvents {
 }
 
 #[async_trait]
-impl SessionEvents for ChatEvents {
+impl SessionHost for ChatEvents {
     fn notify(&self, note: SessionNote<'_>) {
         match note {
             SessionNote::Closed => {
@@ -122,6 +122,29 @@ impl SessionEvents for ChatEvents {
                     self.emit_session(&store, busy);
                 }
             }
+            SessionNote::PromptGone(prompt_id) => {
+                if let Some(host) = self.host.upgrade() {
+                    host.turns
+                        .permissions()
+                        .settle_zombie(&self.session_id, prompt_id);
+                }
+            }
+            SessionNote::SteerReleased(steer_id) => {
+                if let Some(host) = self.host.upgrade() {
+                    host.release_steer(&self.session_id, steer_id);
+                }
+            }
+            SessionNote::GateRestored {
+                token,
+                plan,
+                bypass,
+            } => {
+                if let Some(host) = self.host.upgrade() {
+                    host.turns
+                        .permissions()
+                        .restore_gate(&self.session_id, token, plan, bypass);
+                }
+            }
             SessionNote::Rerouted { key, model } => {
                 let identity = InvocationIdentity {
                     harness: self.harness.clone(),
@@ -143,19 +166,7 @@ impl SessionEvents for ChatEvents {
             .prepare(command, &self.session_id, &self.harness, up_port)
     }
 
-    async fn playbook(&self, skills_dir: Option<&'static str>) -> Result<(PathBuf, String)> {
-        let project = self.project()?;
-        let session_id = self.session_id.clone();
-        let (repo, playbook) = tokio::task::spawn_blocking(move || {
-            crate::playbook::ensure_playbook(&project, &session_id, skills_dir)
-        })
-        .await
-        .map_err(|e| anyhow!("playbook task failed: {e}"))??;
-        let playbook_md = std::fs::read_to_string(&playbook).unwrap_or_default();
-        Ok((repo, playbook_md))
-    }
-
-    async fn playbook_file(&self, skills_dir: Option<&'static str>) -> Result<(PathBuf, PathBuf)> {
+    async fn playbook(&self, skills_dir: Option<&'static str>) -> Result<(PathBuf, PathBuf)> {
         let project = self.project()?;
         let session_id = self.session_id.clone();
         tokio::task::spawn_blocking(move || {
@@ -165,12 +176,11 @@ impl SessionEvents for ChatEvents {
         .map_err(|e| anyhow!("playbook task failed: {e}"))?
     }
 
-    fn up_port(&self) -> Option<u16> {
-        self.host.upgrade().and_then(|host| host.up_port())
-    }
-
-    fn agent_token(&self) -> String {
-        self.env.agent_token(&self.session_id)
+    fn provisions(&self) -> Provisions {
+        Provisions {
+            up_port: self.host.upgrade().and_then(|host| host.up_port()),
+            agent_token: self.env.agent_token(&self.session_id),
+        }
     }
 
     fn delegated(&self) -> bool {
@@ -199,14 +209,6 @@ impl SessionEvents for ChatEvents {
         }
     }
 
-    fn resolve_zombie_prompt(&self, prompt_id: &str) {
-        if let Some(host) = self.host.upgrade() {
-            host.turns
-                .permissions()
-                .settle_zombie(&self.session_id, prompt_id);
-        }
-    }
-
     async fn steer(&self, text: String, shown: Option<OrxDisplay>) -> Result<()> {
         self.host()?
             .steer_message(
@@ -228,12 +230,6 @@ impl SessionEvents for ChatEvents {
             .is_some_and(|host| host.steer_pending(&self.session_id, steer_id))
     }
 
-    fn release_steer(&self, steer_id: &str) {
-        if let Some(host) = self.host.upgrade() {
-            host.release_steer(&self.session_id, steer_id);
-        }
-    }
-
     fn mint_gate(&self, plan: bool, bypass: bool) -> String {
         match self.host.upgrade() {
             Some(host) => host
@@ -241,14 +237,6 @@ impl SessionEvents for ChatEvents {
                 .permissions()
                 .mint_gate(&self.session_id, plan, bypass),
             None => uuid::Uuid::new_v4().to_string(),
-        }
-    }
-
-    fn restore_gate(&self, token: &str, plan: bool, bypass: bool) {
-        if let Some(host) = self.host.upgrade() {
-            host.turns
-                .permissions()
-                .restore_gate(&self.session_id, token, plan, bypass);
         }
     }
 

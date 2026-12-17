@@ -84,7 +84,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
                 "cursor-agent not found on PATH — install Cursor CLI and run `agent login` first"
             )
         })?;
-        let (repo, _playbook) = ctx.events.playbook_file(Some(SESSION_SKILLS_DIR)).await?;
+        let (repo, _playbook) = ctx.events.playbook(Some(SESSION_SKILLS_DIR)).await?;
 
         let native_session = match ctx.native_session_id.clone() {
             Some(id) => tokio::task::spawn_blocking(move || super::process::cursor_session(&id))

@@ -1,8 +1,8 @@
 use serde_json::Value;
 
 use crate::claude::spec::check_full_access;
-use crate::contract::ResumeAction;
 use crate::contract::{PermissionDecision, SessionRef};
+use crate::contract::{ResumeAction, SessionNote};
 use crate::shared::{plan_rejected_without_note, synthesize_resume};
 use crate::transcript::{PromptAnswer, WirePrompt, WireQuestionOption};
 use system::error::{anyhow, Result};
@@ -93,7 +93,7 @@ pub(in crate::claude) async fn answer(
     let events = &session.events;
     if let Some(native_id) = &prompt.native_id {
         if !events.is_busy().await {
-            events.resolve_zombie_prompt(&answer.prompt_id);
+            events.notify(SessionNote::PromptGone(&answer.prompt_id));
             return Err(anyhow!("this approval is no longer pending"));
         }
         let note = answer.note.as_deref().filter(|s| !s.trim().is_empty());

@@ -54,7 +54,7 @@ use crate::db::{StoredChatMessage, StoredChatTurn};
 use crate::permissions::{GateToken, PendingPermission};
 use crate::slot::TurnState;
 use crate::targets::cap_tool_parts;
-use agents::contract::SessionEvents;
+use agents::contract::SessionHost;
 use agents::transcript::{ContextUsage, SteerMessage, WireMessage, WirePart};
 use store::{LocalProject, Store, StoredChatSession};
 use system::error::Result;
@@ -251,7 +251,7 @@ pub trait TurnObserver: Send + Sync {
         session_id: &str,
         harness: &str,
         project: Option<LocalProject>,
-    ) -> Arc<dyn SessionEvents>;
+    ) -> Arc<dyn SessionHost>;
     fn session_view(&self, store: Option<&Store>, session: &StoredChatSession) -> SessionUpdate;
     async fn emit_session(&self, session: Option<StoredChatSession>);
     fn transcript(&self, which: Transcript<'_>) -> Result<String>;

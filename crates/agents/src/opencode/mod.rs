@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use crate::contract::HarnessInfo;
 use crate::contract::{
     Account, AgentSpec, CompactInput, DetectInput, Driver, EndReason, InterruptOutcome,
-    SessionEvents, SessionRef, SkillPaths, TurnHost, TurnInput,
+    SessionHost, SessionRef, SkillPaths, TurnHost, TurnInput,
 };
 use crate::contract::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::transcript::{PromptAnswer, WirePrompt};
@@ -69,14 +69,14 @@ impl Driver for OpenCode {
         driver::interrupt(session_id, native_session_id, steers).await
     }
 
-    async fn adopt(&self, adoption: Adoption, events: Arc<dyn SessionEvents>) -> Result<()> {
+    async fn adopt(&self, adoption: Adoption, events: Arc<dyn SessionHost>) -> Result<()> {
         host().adopt(adoption, events).await
     }
 
     async fn compact(
         &self,
         input: CompactInput,
-        events: Arc<dyn SessionEvents>,
+        events: Arc<dyn SessionHost>,
     ) -> Result<CompactOutcome> {
         driver::compact(input, events).await
     }

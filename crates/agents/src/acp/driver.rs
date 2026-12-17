@@ -19,8 +19,8 @@ use crate::acp::spec::{Definition, SESSION_SKILLS_DIR};
 use crate::contract::AgentSpec;
 use crate::contract::TurnResult;
 use crate::contract::{
-    next_steer, DeliveryState, NativeConfiguration, NativeUsage, OrxTools, SessionEvents,
-    SessionRef, TurnHost, TurnInput,
+    next_steer, DeliveryState, NativeConfiguration, NativeUsage, OrxTools, SessionHost, SessionRef,
+    TurnHost, TurnInput,
 };
 use crate::transcript::SteerMessage;
 use crate::transcript::WirePart;
@@ -88,7 +88,7 @@ pub(super) async fn configure(
 
 struct ActiveTurn {
     client: Arc<Client>,
-    events: Arc<dyn SessionEvents>,
+    events: Arc<dyn SessionHost>,
 }
 impl Drop for ActiveTurn {
     fn drop(&mut self) {

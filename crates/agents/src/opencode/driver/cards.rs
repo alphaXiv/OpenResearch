@@ -3,8 +3,8 @@ use std::collections::HashSet;
 use serde_json::{json, Value};
 
 use super::review::{review, reviewers, serves_remotely};
-use crate::contract::SessionRef;
 use crate::contract::{ResumeAction, Write};
+use crate::contract::{SessionNote, SessionRef};
 use crate::opencode::process::{get, host, post, AgentEndpoint};
 use crate::opencode::spec::opencode_auto_approve;
 use crate::options::PermissionMode;
@@ -416,7 +416,9 @@ async fn reply_inline(
     // POST but no one is consuming the resumed stream, so the reply would be
     // lost and the card would falsely mark answered.
     if !session.events.is_busy().await {
-        session.events.resolve_zombie_prompt(&answer.prompt_id);
+        session
+            .events
+            .notify(SessionNote::PromptGone(&answer.prompt_id));
         return Err(anyhow!(
             "this turn is no longer running — its prompt can't be answered"
         ));

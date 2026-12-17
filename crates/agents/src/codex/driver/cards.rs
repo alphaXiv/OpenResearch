@@ -2,8 +2,8 @@ use serde_json::Value;
 
 use super::events::json_key;
 use crate::codex::process::host::host;
-use crate::contract::ResumeAction;
 use crate::contract::SessionRef;
+use crate::contract::{ResumeAction, SessionNote};
 use crate::shared::should_synthesize_plan;
 use crate::shared::Turn;
 use crate::transcript::{PromptAnswer, WirePart, WirePrompt, WireQuestionOption};
@@ -244,7 +244,9 @@ async fn reply_to_prompt(
     answer: &PromptAnswer,
 ) -> Result<()> {
     if !session.events.is_busy().await {
-        session.events.resolve_zombie_prompt(&answer.prompt_id);
+        session
+            .events
+            .notify(SessionNote::PromptGone(&answer.prompt_id));
         return Err(anyhow!(
             "this turn is no longer running — its prompt can't be answered"
         ));

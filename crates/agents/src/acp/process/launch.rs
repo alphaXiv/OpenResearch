@@ -14,7 +14,7 @@ use super::client::{closed_reason, Client, Stop};
 use super::session::{Event, Permission, SessionIo, MAX_OUTPUT_TAIL_BYTES};
 use crate::accounts::installs::Copies;
 use crate::acp::spec::{apply_key, executable_path, Definition};
-use crate::contract::{NativeConfiguration, SessionEvents};
+use crate::contract::{NativeConfiguration, SessionHost};
 use system::error::{anyhow, bail, Result};
 
 pub(super) const INITIALIZATION_BOUND: std::time::Duration = std::time::Duration::from_secs(60);
@@ -37,7 +37,7 @@ pub(super) async fn spawn(
     definition: &Definition,
     cwd: &Path,
     session_id: &str,
-    events: Arc<dyn SessionEvents>,
+    events: Arc<dyn SessionHost>,
     skills: Option<u64>,
     log: Option<&Path>,
     copies: Copies,
@@ -246,7 +246,7 @@ pub(super) async fn connect(
     definition: &Definition,
     cwd: &Path,
     session_id: &str,
-    events: Option<Arc<dyn SessionEvents>>,
+    events: Option<Arc<dyn SessionHost>>,
     kept: keep::Kept,
     owner: Value,
     resume_at: Option<u64>,

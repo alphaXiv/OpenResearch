@@ -20,7 +20,7 @@ use crate::claude::spec::{
 };
 use crate::contract::HarnessAuthState;
 use crate::contract::SetupFailure;
-use crate::contract::{BackgroundTasks, EndReason, HeldReply, HostEvents, OrxTools, SessionEvents};
+use crate::contract::{BackgroundTasks, EndReason, HeldReply, HostEvents, OrxTools, SessionHost};
 use crate::lifecycle::{IdlePolicy, REAPER_INTERVAL};
 use crate::native_store::NativeStore;
 use crate::options::PermissionMode;
@@ -236,7 +236,7 @@ pub struct SpawnConfig {
 
 #[derive(Clone)]
 pub struct SpawnSpec {
-    pub events: Arc<dyn SessionEvents>,
+    pub events: Arc<dyn SessionHost>,
     pub session_id: String,
     pub repo: PathBuf,
     pub playbook: PathBuf,
@@ -344,7 +344,7 @@ impl AuthIdentity {
 const UNBOUND: u64 = u64::MAX;
 
 pub struct ClaudeClient {
-    events: Arc<dyn SessionEvents>,
+    events: Arc<dyn SessionHost>,
     session_id: String,
     keeper: KeptHandle,
     stdin: Mutex<Option<KeptStdin>>,
@@ -366,7 +366,7 @@ pub struct ClaudeClient {
 
 impl ClaudeClient {
     fn new(
-        events: Arc<dyn SessionEvents>,
+        events: Arc<dyn SessionHost>,
         session_id: &str,
         mut kept: keep::Kept,
         record: Record,
@@ -897,7 +897,7 @@ async fn stop_client_at(client: Arc<ClaudeClient>, reason: &str, now: Instant, i
 fn release_steers(client: &ClaudeClient) {
     let steers = std::mem::take(&mut *client.steers.lock().unwrap());
     for id in steers {
-        client.events.release_steer(&id);
+        client.events.notify(SessionNote::SteerReleased(&id));
     }
 }
 
@@ -954,7 +954,7 @@ async fn spawn_client(
     )?;
     cmd.arg("--settings").arg(settings);
     let gate = if uses_permission_bridge(spec.config.permission_mode) {
-        spec.events.up_port().map(|port| {
+        spec.events.provisions().up_port.map(|port| {
             let token = spec.events.mint_gate(
                 spec.config.permission_mode == Some(PermissionMode::Plan),
                 spec.config.permission_mode == Some(PermissionMode::Bypass),
@@ -966,7 +966,7 @@ async fn spawn_client(
     };
     config.bridge_active = false;
     let gate_config = gate.as_ref().map(|(port, token)| (*port, token.as_str()));
-    let agent_token = spec.events.agent_token();
+    let agent_token = spec.events.provisions().agent_token;
     match write_mcp_config(&spec.repo, &spec.session_id, &agent_token, gate_config) {
         Ok(path) => {
             cmd.arg("--mcp-config").arg(path);
@@ -1707,7 +1707,7 @@ impl ClaudeHost {
     pub async fn adopt(
         self: &Arc<Self>,
         adoption: crate::contract::Adoption,
-        events: Arc<dyn SessionEvents>,
+        events: Arc<dyn SessionHost>,
     ) -> Result<()> {
         let session = adoption.session_id;
         let mut record: Record = serde_json::from_value(adoption.state).map_err(|error| {
@@ -1728,11 +1728,11 @@ impl ClaudeHost {
         client.keeper.set_owner(&client.record())?;
         if let Some(token) = &client.gate {
             let mode = client.config().permission_mode;
-            events.restore_gate(
+            events.notify(SessionNote::GateRestored {
                 token,
-                mode == Some(PermissionMode::Plan),
-                mode == Some(PermissionMode::Bypass),
-            );
+                plan: mode == Some(PermissionMode::Plan),
+                bypass: mode == Some(PermissionMode::Bypass),
+            });
         }
         let session_lock = {
             let mut locks = self.spawn_locks.lock().await;

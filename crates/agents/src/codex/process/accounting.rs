@@ -3,7 +3,7 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use crate::contract::{SessionEvents, TokenCounts, UsageEvent};
+use crate::contract::{SessionHost, TokenCounts, UsageEvent};
 
 pub(in crate::codex) fn codex_native_usage(usage: &Value) -> TokenCounts {
     let field = |name| usage.get(name).and_then(Value::as_u64);
@@ -19,7 +19,7 @@ pub(in crate::codex) fn codex_native_usage(usage: &Value) -> TokenCounts {
 pub(in crate::codex) type TurnModels = std::sync::Mutex<HashMap<(String, String), String>>;
 
 pub(in crate::codex) fn token_notification(
-    events: &dyn SessionEvents,
+    events: &dyn SessionHost,
     models: &TurnModels,
     method: &str,
     params: &Value,
@@ -56,7 +56,7 @@ pub fn reroute_key(thread: &str, turn: &str) -> String {
     format!("codex-reroute:{thread}:{turn}")
 }
 
-pub(super) fn capture_reroute(events: &dyn SessionEvents, models: &TurnModels, params: &Value) {
+pub(super) fn capture_reroute(events: &dyn SessionHost, models: &TurnModels, params: &Value) {
     let (Some(thread), Some(turn), Some(model)) = (
         params.get("threadId").and_then(Value::as_str),
         event_turn_id(params),
@@ -75,7 +75,7 @@ pub(super) fn capture_reroute(events: &dyn SessionEvents, models: &TurnModels, p
 }
 
 pub(in crate::codex) fn record_unowned(
-    events: &dyn SessionEvents,
+    events: &dyn SessionHost,
     models: &TurnModels,
     method: &str,
     params: &Value,
@@ -89,7 +89,7 @@ pub(in crate::codex) fn record_unowned(
 }
 
 pub(super) fn unowned_usage(
-    events: &dyn SessionEvents,
+    events: &dyn SessionHost,
     models: &TurnModels,
     method: &str,
     params: &Value,

@@ -8,7 +8,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::session::{Event, SessionIo};
 use crate::acp::spec::Definition;
-use crate::contract::{NativeConfiguration, SessionEvents};
+use crate::contract::{NativeConfiguration, SessionHost};
 use system::error::{anyhow, bail, Result};
 
 pub struct Client {
@@ -76,7 +76,7 @@ impl Client {
 
     pub async fn configure(
         &self,
-        events: &dyn SessionEvents,
+        events: &dyn SessionHost,
         option_id: &str,
         value: &str,
     ) -> Result<()> {
@@ -158,7 +158,7 @@ impl Client {
 
     pub async fn apply_saved_configuration(
         &self,
-        events: &dyn SessionEvents,
+        events: &dyn SessionHost,
         saved: &Value,
     ) -> Result<()> {
         if let Some(options) = saved["configOptions"].as_array() {

@@ -9,7 +9,7 @@ use super::one_shot::stop_one_shots;
 pub use super::session::Event;
 use crate::accounts::installs::Copies;
 use crate::acp::spec::Definition;
-use crate::contract::{InterruptOutcome, SessionEvents};
+use crate::contract::{InterruptOutcome, SessionHost};
 use system::error::{anyhow, bail, Result};
 
 type ClientSlot = Arc<tokio::sync::Mutex<Option<Arc<Client>>>>;
@@ -32,7 +32,7 @@ impl Host {
         session_id: &str,
         definition: &Definition,
         cwd: &Path,
-        events: &Arc<dyn SessionEvents>,
+        events: &Arc<dyn SessionHost>,
         log: Option<&Path>,
         copies: Copies,
     ) -> Result<Arc<Client>> {
@@ -81,7 +81,7 @@ impl Host {
     pub async fn adopt(
         self: &Arc<Self>,
         adoption: crate::contract::Adoption,
-        events: Arc<dyn SessionEvents>,
+        events: Arc<dyn SessionHost>,
         log: Option<&Path>,
         copies: Copies,
     ) -> Result<()> {
