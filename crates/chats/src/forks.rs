@@ -11,7 +11,7 @@ use crate::{
     handoff, AnnotatedText, ChatHost, SendTurnRequest, TranscriptDisplay, TurnAdmission,
     TurnAttachments, TurnSubmission,
 };
-use agents::contract::{TextAnnotation, WirePart};
+use agents::transcript::{TextAnnotation, WirePart};
 use store::{Store, StoredChatMessage, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;

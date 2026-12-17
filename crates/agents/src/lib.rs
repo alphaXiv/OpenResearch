@@ -21,6 +21,7 @@ pub mod profiles;
 mod registry;
 mod shared;
 pub mod title;
+pub mod transcript;
 pub mod usage;
 
 pub use claude::question_prompt;

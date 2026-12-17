@@ -3,9 +3,10 @@ use serde_json::Value;
 use super::events::json_key;
 use crate::codex::process::host::host;
 use crate::contract::ResumeAction;
-use crate::contract::{PromptAnswer, SessionRef, WirePart, WirePrompt, WireQuestionOption};
+use crate::contract::SessionRef;
 use crate::shared::should_synthesize_plan;
 use crate::shared::Turn;
+use crate::transcript::{PromptAnswer, WirePart, WirePrompt, WireQuestionOption};
 use system::error::{anyhow, Result};
 
 /// The WirePart id of a server-request card (approval OR question), a pure

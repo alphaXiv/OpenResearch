@@ -1,7 +1,7 @@
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::contract::{MessagePhase, WirePart, WirePrompt, WireQuestionOption, WireToolState};
+use crate::transcript::{MessagePhase, WirePart, WirePrompt, WireQuestionOption, WireToolState};
 
 pub(super) fn tool_part(
     id: String,

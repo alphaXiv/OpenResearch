@@ -2,8 +2,8 @@ use sha2::{Digest as _, Sha256};
 
 use super::ORX_MESSAGE_PREFIX;
 use crate::attachments::{attachment_path, attachments_dir};
-use agents::contract::{MessagePhase, OrxKind, OrxSource, WirePart, WirePrompt};
 use agents::models::routes::Route;
+use agents::transcript::{MessagePhase, OrxKind, OrxSource, WirePart, WirePrompt};
 use agents::PermissionMode;
 use store::{Store, StoredChatMessage, StoredChatSession};
 use system::error::{anyhow, Result};

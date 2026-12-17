@@ -3,7 +3,8 @@ use serde_json::Value;
 use super::state::Turn;
 use crate::acp::process::host::{host, Client};
 use crate::contract::ResumeAction;
-use crate::contract::{PromptAnswer, SessionRef, WirePrompt};
+use crate::contract::SessionRef;
+use crate::transcript::{PromptAnswer, WirePrompt};
 use system::error::{anyhow, Result};
 
 pub(in crate::acp) async fn answer(

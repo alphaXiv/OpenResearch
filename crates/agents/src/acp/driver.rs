@@ -13,12 +13,14 @@ use serde_json::{json, Value};
 use crate::accounts::installs::Copies;
 use crate::acp::process::host::{host, Client, Event, Stop};
 use crate::acp::spec::{Definition, SESSION_SKILLS_DIR};
+use crate::contract::AgentSpec;
 use crate::contract::{
     next_steer, DeliveryState, NativeConfiguration, NativeUsage, OrxTools, SessionEvents,
-    SessionRef, TurnInput, TurnSink, WirePart,
+    SessionRef, TurnInput, TurnSink,
 };
-use crate::contract::{AgentSpec, SteerMessage};
 use crate::contract::{TurnFailure, TurnOutcome, TurnResult};
+use crate::transcript::SteerMessage;
+use crate::transcript::WirePart;
 use system::error::{anyhow, Result};
 
 mod cards;

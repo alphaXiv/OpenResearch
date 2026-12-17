@@ -1719,7 +1719,7 @@ impl Command for ChatSubagent {
     const PATH: &'static str = "/api/chat/sessions/{id}/subagent";
     type Path = SessionPath;
     type Input = SubagentQuery;
-    type Output = Option<agents::contract::WirePart>;
+    type Output = Option<agents::transcript::WirePart>;
     type Error = ApiError;
     type Cx = Cx;
 
@@ -1727,14 +1727,16 @@ impl Command for ChatSubagent {
         _: Cx,
         SessionPath { id }: SessionPath,
         query: SubagentQuery,
-    ) -> std::result::Result<Option<agents::contract::WirePart>, ApiError> {
+    ) -> std::result::Result<Option<agents::transcript::WirePart>, ApiError> {
         let session = Store::open()?
             .get_chat_session(&id)?
             .ok_or_else(|| not_found("chat session"))?;
         let mut messages = crate::list_messages(&id)?;
         let spawn = messages
             .iter_mut()
-            .find_map(|message| agents::contract::find_part_mut(&mut message.parts, &query.part_id))
+            .find_map(|message| {
+                agents::transcript::find_part_mut(&mut message.parts, &query.part_id)
+            })
             .ok_or_else(|| not_found("subagent"))?;
         Ok(turns::subagent::snapshot(&session, spawn)?)
     }
@@ -1810,7 +1812,7 @@ impl Command for CitedChatMessage {
 #[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatMessages {
-    messages: Vec<agents::contract::WireMessage>,
+    messages: Vec<agents::transcript::WireMessage>,
     #[schemars(with = "Vec<crate::QueuedItem>")]
     queued: Vec<Value>,
     active_leaf_id: Option<String>,
@@ -1905,7 +1907,7 @@ pub struct SendChatReq {
     #[serde(default)]
     images: Vec<crate::attachments::LegacyImageAttachment>,
     #[serde(default)]
-    annotations: Vec<agents::contract::TextAnnotation>,
+    annotations: Vec<agents::transcript::TextAnnotation>,
     mode: Option<SendMode>,
 }
 
@@ -1930,7 +1932,7 @@ pub struct ShellCommandReq {
 
 #[derive(Serialize, schemars::JsonSchema)]
 pub struct MessageReply {
-    message: agents::contract::WireMessage,
+    message: agents::transcript::WireMessage,
 }
 
 pub struct RunShellCommand;
@@ -2824,9 +2826,9 @@ pub struct RespondReq {
     #[serde(default)]
     note: Option<String>,
     #[serde(default)]
-    annotations: Vec<agents::contract::TextAnnotation>,
+    annotations: Vec<agents::transcript::TextAnnotation>,
     #[serde(default)]
-    env: Vec<agents::contract::EnvAnswer>,
+    env: Vec<agents::transcript::EnvAnswer>,
 }
 
 pub fn default_true() -> bool {
@@ -2854,7 +2856,7 @@ impl Command for RespondChat {
         state.app.reject_if_stopping()?;
         state
             .chat
-            .respond(agents::contract::PromptAnswer {
+            .respond(agents::transcript::PromptAnswer {
                 session_id: id,
                 prompt_id: req.prompt_id,
                 approve: req.approve,

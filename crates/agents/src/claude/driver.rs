@@ -21,14 +21,14 @@ use super::spec::{
 };
 use crate::contract::HarnessAuthState;
 use crate::contract::{
-    next_steer, CompactInput, DeliveryState, SessionEvents, SteerMessage, TurnInput, TurnSink,
-    WirePart, WirePrompt,
+    next_steer, CompactInput, DeliveryState, SessionEvents, TurnInput, TurnSink,
 };
 use crate::contract::{CompactOutcome, TurnFailure, TurnOutcome, TurnResult};
 use crate::native_store::NativeStore;
 use crate::options::PermissionMode;
 use crate::shared::Turn;
 use crate::shared::{Waited, ORX_MAX_ATTEMPTS};
+use crate::transcript::{SteerMessage, WirePart, WirePrompt};
 use events::apply_event;
 use state::TurnState;
 use system::error::{anyhow, Result};

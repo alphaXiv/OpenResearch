@@ -39,7 +39,7 @@ impl schemars::JsonSchema for QueuedItem {
     }
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        let orx = nullable::<agents::contract::OrxSource>(generator);
+        let orx = nullable::<agents::transcript::OrxSource>(generator);
         let harness = generator.subschema_for::<system::settings::HarnessId>();
         schemars::json_schema!({
             "type": "object",

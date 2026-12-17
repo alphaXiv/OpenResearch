@@ -14,9 +14,10 @@ use crate::targets::{
 };
 use crate::TurnEvent;
 use crate::{classify_turn_failure, message_event, stored_parts, Turns};
-use agents::contract::{
-    find_part_mut, upsert_preserving_children, ContextUsage, DeliveryState, MessagePhase, Resume,
-    SteerMessage, WireMessage, WirePart,
+use agents::contract::{DeliveryState, Resume};
+use agents::transcript::{
+    find_part_mut, upsert_preserving_children, ContextUsage, MessagePhase, SteerMessage,
+    WireMessage, WirePart,
 };
 use store::{LocalProject, Store, StoredChatMessage, StoredChatSession, StoredChatTurn};
 use system::error::{anyhow, Result};

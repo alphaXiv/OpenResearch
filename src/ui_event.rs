@@ -5,7 +5,7 @@ use serde_json::Value;
 use tokio::sync::broadcast;
 
 use crate::local::datadir::{MoveOutcome, MoveProgress};
-use agents::contract::{ContextUsage, WireMessage};
+use agents::transcript::{ContextUsage, WireMessage};
 use agents::HarnessAuthState;
 use chats::ChatEvent;
 use turns::TurnEvent;

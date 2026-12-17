@@ -8,7 +8,7 @@ use super::delegation::{
 };
 use super::ORX_MESSAGE_PREFIX;
 use crate::{ChatHost, TurnSubmission};
-use agents::contract::{OrxDisplay, OrxKind, OrxSource};
+use agents::transcript::{OrxDisplay, OrxKind, OrxSource};
 use store::{ReadyChatSubscription, Store, ToldEvent};
 use system::error::Result;
 use turns::slot::{TurnGuard, TurnState};

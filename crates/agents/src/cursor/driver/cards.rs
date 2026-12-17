@@ -1,4 +1,4 @@
-use crate::contract::{WirePart, WirePrompt};
+use crate::transcript::{WirePart, WirePrompt};
 
 pub(super) fn plan_card(parts: &[WirePart], assistant_id: &str, errored: bool) -> Option<WirePart> {
     let last_text = parts

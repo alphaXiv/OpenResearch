@@ -4,11 +4,12 @@ use serde_json::{json, Value};
 
 use super::review::{review, reviewers, serves_remotely};
 use crate::contract::ResumeAction;
-use crate::contract::{PromptAnswer, SessionRef, WirePart, WirePrompt, WireQuestionOption};
+use crate::contract::SessionRef;
 use crate::opencode::process::{get, host, post, AgentEndpoint};
 use crate::opencode::spec::opencode_auto_approve;
 use crate::options::PermissionMode;
 use crate::shared::Turn;
+use crate::transcript::{PromptAnswer, WirePart, WirePrompt, WireQuestionOption};
 use system::error::{anyhow, Result};
 
 async fn reply_permission(endpoint: &AgentEndpoint, path: &str, decision: &str) -> Result<()> {

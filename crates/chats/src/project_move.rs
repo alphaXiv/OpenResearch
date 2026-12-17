@@ -4,7 +4,7 @@ use std::sync::Arc;
 use super::ORX_MESSAGE_PREFIX;
 use crate::ChatEvent;
 use crate::{session_json, ChatHost};
-use agents::contract::{OrxDisplay, OrxKind, OrxSource};
+use agents::transcript::{OrxDisplay, OrxKind, OrxSource};
 use store::{LocalProject, Store};
 use system::error::{anyhow, Result};
 use turns::ctx::TurnOverrides;

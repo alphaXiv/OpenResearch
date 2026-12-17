@@ -5,8 +5,8 @@ use super::state::TurnEnd;
 use super::usage::{codex_used_tokens, used_up_until};
 use crate::codex::process::host::CodexClient;
 use crate::codex::process::{codex_native_usage, event_turn_id};
-use crate::contract::{upsert_preserving_children, ContextUsage, WirePart};
 use crate::shared::Turn;
+use crate::transcript::{upsert_preserving_children, ContextUsage, WirePart};
 
 pub(super) fn apply_notification(
     ctx: &mut Turn<'_>,

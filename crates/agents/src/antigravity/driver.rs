@@ -17,10 +17,10 @@ use crate::contract::{
     Adoption, CompactOutcome, ResumeAction, TurnFailure, TurnOutcome, TurnResult,
 };
 use crate::contract::{
-    CompactInput, PromptAnswer, SessionEvents, SessionRef, TokenCounts, TurnInput, TurnSink,
-    UsageSample, WirePart, WirePrompt, WireQuestionOption,
+    CompactInput, SessionEvents, SessionRef, TokenCounts, TurnInput, TurnSink, UsageSample,
 };
 use crate::options::{PermissionMode, REASONING_DEFAULT_ID};
+use crate::transcript::{PromptAnswer, WirePart, WirePrompt, WireQuestionOption};
 use system::error::{anyhow, Context, Result};
 
 const COMPACT_TIMEOUT: Duration = Duration::from_secs(5 * 60);

@@ -11,9 +11,10 @@ use crate::acp::process::host::host;
 use crate::contract::HarnessInfo;
 use crate::contract::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::contract::{
-    Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, PromptAnswer,
-    SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
+    Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, SessionEvents,
+    SessionRef, TurnInput, TurnSink,
 };
+use crate::transcript::{PromptAnswer, WirePrompt};
 pub use driver::{invocation_sample_id, normalize_tool, without_hook_notice};
 use spec::SPEC;
 pub use spec::{approvals_path, stop_error_path, COPY};

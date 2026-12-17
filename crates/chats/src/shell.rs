@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::ChatHost;
-use agents::contract::{WireMessage, WirePart};
+use agents::transcript::{WireMessage, WirePart};
 use store::{Store, StoredChatMessage};
 use system::error::{anyhow, Result};
 use system::now_ms;

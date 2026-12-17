@@ -11,9 +11,10 @@ use async_trait::async_trait;
 use crate::contract::HarnessInfo;
 use crate::contract::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::contract::{
-    Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, PromptAnswer,
-    SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
+    Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, SessionEvents,
+    SessionRef, TurnInput, TurnSink,
 };
+use crate::transcript::{PromptAnswer, WirePrompt};
 pub use account::providers::{delete_found_provider, FoundProviderGone};
 pub use account::{model_server, signin};
 pub use driver::to_wire_part;

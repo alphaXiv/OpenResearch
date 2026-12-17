@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use crate::env::shell_hook_dir;
 use crate::stored_to_wire;
-use agents::contract::{WireMessage, WirePart, WireToolState};
+use agents::transcript::{WireMessage, WirePart, WireToolState};
 use store::{Store, StoredChatMessage};
 
 pub const TOOL_TEXT_CAP: usize = 16_000;

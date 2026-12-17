@@ -12,10 +12,11 @@ use crate::contract::Adoption;
 use crate::contract::HarnessInfo;
 use crate::contract::{
     Agent, AgentSpec, BackgroundTasks, CompactInput, DetectInput, EndReason, HeldReply, HostEvents,
-    InterruptOutcome, PromptAnswer, SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
+    InterruptOutcome, SessionEvents, SessionRef, TurnInput, TurnSink,
 };
 use crate::contract::{CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::options::PermissionMode;
+use crate::transcript::{PromptAnswer, WirePrompt};
 pub use account::{observe_detection, overlay_auth};
 pub use driver::cards::question_prompt;
 pub(crate) use process::home::isolated_session_files;

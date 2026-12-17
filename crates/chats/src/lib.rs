@@ -42,10 +42,11 @@ use crate::queue::{
 };
 use crate::settings::{resolve_permission_change, resolve_plan_change, stamp_turn_revisions};
 use crate::shell::{pending_shell_exchanges, shell_context};
-use agents::contract::with_selected_chat_context;
-use agents::contract::{
-    DeliveryState, EndReason, OrxDisplay, OrxKind, OrxSource, PromptAnswer, SteerAttachment,
-    SteerMessage, TextAnnotation, WireMessage, WirePart, ORX_MESSAGE_PREFIX,
+use agents::contract::{DeliveryState, EndReason};
+use agents::transcript::with_selected_chat_context;
+use agents::transcript::{
+    OrxDisplay, OrxKind, OrxSource, PromptAnswer, SteerAttachment, SteerMessage, TextAnnotation,
+    WireMessage, WirePart, ORX_MESSAGE_PREFIX,
 };
 use agents::ResumeAction;
 use store::{

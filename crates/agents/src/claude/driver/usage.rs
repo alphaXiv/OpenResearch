@@ -1,8 +1,9 @@
 use serde_json::Value;
 
 use super::state::TurnState;
-use crate::contract::{ContextUsage, TokenCounts, UsageSample};
+use crate::contract::{TokenCounts, UsageSample};
 use crate::shared::Turn;
+use crate::transcript::ContextUsage;
 
 pub(super) fn record_limit(ctx: &mut Turn<'_>, info: &Value) {
     let reset = |window: &Value| window.get("resetsAt")?.as_i64()?.checked_mul(1000);

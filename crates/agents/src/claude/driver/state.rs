@@ -2,10 +2,10 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::contract::{
+use crate::shared::Turn;
+use crate::transcript::{
     find_part_mut, upsert_preserving_children, MessagePhase, SteerMessage, WirePart,
 };
-use crate::shared::Turn;
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]

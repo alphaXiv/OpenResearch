@@ -11,7 +11,7 @@ use crate::slot::{TurnGuard, TurnState};
 use crate::TurnEvent;
 use crate::{message_event, stored_to_wire, Turns};
 use agents::contract::Agent;
-use agents::contract::WireMessage;
+use agents::transcript::WireMessage;
 use agents::Adoption;
 use remote::keep::{self, Liveness, Owner, Record};
 use store::{Store, StoredChatTurn};

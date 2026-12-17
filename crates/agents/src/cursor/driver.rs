@@ -10,7 +10,7 @@ use tokio::io::AsyncWriteExt;
 
 use super::process::cursor_cli_error;
 use super::spec::{find_cursor, SESSION_SKILLS_DIR};
-use crate::contract::{DeliveryState, PromptAnswer, TurnInput, TurnSink, WirePrompt};
+use crate::contract::{DeliveryState, TurnInput, TurnSink};
 use crate::contract::{ResumeAction, TurnFailure, TurnOutcome, TurnResult};
 use crate::native_store::NativeStore;
 use crate::options::PermissionMode;
@@ -18,6 +18,7 @@ use crate::shared::prepare_env;
 use crate::shared::Turn;
 use crate::shared::PLAYBOOK_REL;
 use crate::shared::TURN_WATCHDOG;
+use crate::transcript::{PromptAnswer, WirePrompt};
 use cards::plan_card;
 use events::apply_event;
 use state::TurnState;

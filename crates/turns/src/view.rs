@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use agents::contract::ContextUsage;
+use agents::transcript::ContextUsage;
 use agents::{HarnessId, HarnessOptions, ModelView};
 use system::schema::nullable;
 

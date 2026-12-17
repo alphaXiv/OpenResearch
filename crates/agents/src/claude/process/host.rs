@@ -19,12 +19,11 @@ use crate::claude::spec::{
 };
 use crate::contract::HarnessAuthState;
 use crate::contract::SetupFailure;
-use crate::contract::{
-    BackgroundTasks, EndReason, HeldReply, HostEvents, OrxTools, SessionEvents, SteerMessage,
-};
+use crate::contract::{BackgroundTasks, EndReason, HeldReply, HostEvents, OrxTools, SessionEvents};
 use crate::lifecycle::{IdlePolicy, REAPER_INTERVAL};
 use crate::native_store::NativeStore;
 use crate::options::PermissionMode;
+use crate::transcript::SteerMessage;
 use remote::keep::{self, KeptHandle, KeptLines, KeptStdin};
 use system::error::{anyhow, Result};
 

@@ -14,7 +14,7 @@ use crate::{
     build_steer_message, message_transcript, turn_request_hash, AnnotatedText, ChatHost,
     SendTurnRequest, SteerInput, TranscriptDisplay, TurnAdmission, TurnAttachments, TurnSubmission,
 };
-use agents::contract::{OrxDisplay, SteerMessage, TextAnnotation};
+use agents::transcript::{OrxDisplay, SteerMessage, TextAnnotation};
 use store::StoredQueuedChatMessage;
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};

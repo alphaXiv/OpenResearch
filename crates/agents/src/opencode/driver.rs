@@ -13,10 +13,9 @@ mod events;
 mod review;
 mod usage;
 
-use crate::contract::SteerMessage;
 use crate::contract::{
     next_steer, CompactInput, DeliveryState, InterruptOutcome, PromptAnswers, Resume,
-    SessionEvents, TurnInput, TurnSink, WirePart,
+    SessionEvents, TurnInput, TurnSink,
 };
 use crate::contract::{CompactOutcome, TurnFailure, TurnOutcome, TurnResult};
 use crate::native_store::NativeStore;
@@ -26,6 +25,8 @@ use crate::opencode::process::{
 };
 use crate::options::REASONING_DEFAULT_ID;
 use crate::shared::Turn;
+use crate::transcript::SteerMessage;
+use crate::transcript::WirePart;
 pub(super) use cards::answer;
 use cards::prompts;
 pub use events::to_wire_part;

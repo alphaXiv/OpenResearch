@@ -8,8 +8,8 @@ use serde_json::Value;
 use tokio::sync::{broadcast, Mutex, Notify};
 
 use crate::{ChatEvent, ChatHost};
-use agents::contract::ORX_MESSAGE_PREFIX;
-use agents::contract::{OrxDisplay, OrxKind, OrxSource, WirePrompt};
+use agents::transcript::ORX_MESSAGE_PREFIX;
+use agents::transcript::{OrxDisplay, OrxKind, OrxSource, WirePrompt};
 use agents::{FailureCause, PermissionMode};
 use store::{
     is_terminal_status, Store, StoredAgentSelection, StoredChatSession, StoredRun, StoredSwarm,

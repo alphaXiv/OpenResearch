@@ -7,8 +7,8 @@ use super::parts::{
     append_delta_into, item_parts, namespaced_part_id, part_text_is_empty, streamed_text_kind,
     subagent_thread_ids, tool_part,
 };
-use crate::contract::{find_part_mut, upsert_preserving_children, WirePart};
 use crate::shared::Turn;
+use crate::transcript::{find_part_mut, upsert_preserving_children, WirePart};
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct SubThread {

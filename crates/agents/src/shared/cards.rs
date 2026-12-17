@@ -1,6 +1,6 @@
-use crate::contract::PromptAnswer;
 use crate::contract::ResumeAction;
 use crate::options::PermissionMode;
+use crate::transcript::PromptAnswer;
 
 pub const SKIPPED_QUESTION_MESSAGE: &str =
     "The user skipped this question. Do not retry it or treat it as answered.";

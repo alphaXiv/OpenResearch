@@ -10,7 +10,7 @@ use crate::{
     client_turn_conflict, handoff, message_request_hash, message_transcript, ChatHost,
     SendMessageResult,
 };
-use agents::contract::{OrxDisplay, TextAnnotation, WirePart};
+use agents::transcript::{OrxDisplay, TextAnnotation, WirePart};
 use store::{Store, StoredChatMessage, StoredChatSession, StoredQueuedChatMessage};
 use system::error::{anyhow, Result};
 use system::now_ms;

@@ -10,10 +10,11 @@ use async_trait::async_trait;
 use crate::contract::HarnessInfo;
 use crate::contract::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::contract::{
-    Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, PromptAnswer,
-    SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
+    Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, SessionEvents,
+    SessionRef, TurnInput, TurnSink,
 };
 use crate::native_store::NativeStore;
+use crate::transcript::{PromptAnswer, WirePrompt};
 pub use account::CursorStatusError;
 pub(crate) use process::isolated_session_files;
 pub use spec::COPY;

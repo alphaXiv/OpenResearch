@@ -7,9 +7,10 @@ use crate::accounts::installs::Copies;
 use crate::contract::HarnessInfo;
 use crate::contract::{
     Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, NativeOptions,
-    OrxTools, PromptAnswer, SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
+    OrxTools, SessionEvents, SessionRef, TurnInput, TurnSink,
 };
 use crate::contract::{CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
+use crate::transcript::{PromptAnswer, WirePrompt};
 use system::error::{anyhow, Result};
 
 mod account;

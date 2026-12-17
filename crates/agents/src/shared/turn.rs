@@ -3,10 +3,8 @@ use std::time::Duration;
 
 use serde::Serialize;
 
-use crate::contract::{
-    AgentSpec, ContextUsage, DeliveryState, FlushDue, SteerMessage, Steering, TurnInput, TurnSink,
-    WirePart,
-};
+use crate::contract::{AgentSpec, DeliveryState, FlushDue, Steering, TurnInput, TurnSink};
+use crate::transcript::{ContextUsage, SteerMessage, WirePart};
 use remote::keep::KeptHandle;
 use system::error::Result;
 

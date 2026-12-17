@@ -3,7 +3,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const TIERS = {
-  contract: ['contract', 'options'],
+  contract: ['contract', 'options', 'transcript'],
   shared: ['shared', 'models', 'accounts', 'hooks', 'lifecycle', 'native_store', 'plan_gate', 'title'],
   registry: ['commands', 'isolated_sessions', 'managed', 'models/prices', 'models/routes', 'native_chats', 'one_shots', 'profiles', 'registry', 'usage'],
 }

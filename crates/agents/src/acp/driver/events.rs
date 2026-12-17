@@ -6,7 +6,7 @@ use super::cards::permission_input;
 use super::state::Turn;
 use super::usage::usage_cost;
 use crate::acp::process::host::Event;
-use crate::contract::{NativePermissionChoice, WirePart, WirePrompt};
+use crate::transcript::{NativePermissionChoice, WirePart, WirePrompt};
 use system::error::Result;
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -136,7 +136,7 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, event: Event, tools: &mut ToolUpda
                     tools.session_cost = Some(cost);
                 }
                 if let Some(used_tokens) = update["used"].as_u64() {
-                    ctx.sink.context_usage(crate::contract::ContextUsage {
+                    ctx.sink.context_usage(crate::transcript::ContextUsage {
                         used_tokens,
                         context_window: update["size"].as_u64(),
                         ..Default::default()

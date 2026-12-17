@@ -10,9 +10,12 @@ use crate::ctx::TurnCtx;
 use crate::steer::SteerReceiver;
 use crate::{stored_to_wire, Turns};
 use agents::contract::{
-    Agent, CompactInput, ContextUsage, DeliveryState, FlushDue, NativeUsage, OrxMcp, OrxTools,
-    PromptAnswer, PromptAnswers, Reconcile, SessionRef, SteerMessage, SteerSource, Steering,
-    TokenCounts, TurnInput, TurnSink, UsageEvent, UsageSample, WireMessage, WirePart, WirePrompt,
+    Agent, CompactInput, DeliveryState, FlushDue, NativeUsage, OrxMcp, OrxTools, PromptAnswers,
+    Reconcile, SessionRef, SteerSource, Steering, TokenCounts, TurnInput, TurnSink, UsageEvent,
+    UsageSample,
+};
+use agents::transcript::{
+    ContextUsage, PromptAnswer, SteerMessage, WireMessage, WirePart, WirePrompt,
 };
 use agents::{Adoption, CompactOutcome, ResumeAction, TurnFailure, TurnResult};
 use remote::keep::KeptHandle;

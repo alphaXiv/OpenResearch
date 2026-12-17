@@ -6,9 +6,9 @@ use futures::{StreamExt, TryStreamExt};
 use serde_json::{json, Value};
 
 use super::usage::{opencode_used_tokens, record_message_usage};
-use crate::contract::{upsert_preserving_children, ContextUsage, WirePart, WireToolState};
 use crate::opencode::process::{get, AgentEndpoint};
 use crate::shared::Turn;
+use crate::transcript::{upsert_preserving_children, ContextUsage, WirePart, WireToolState};
 use system::error::{anyhow, Context, Result};
 
 pub(super) async fn subscribe(endpoint: &AgentEndpoint) -> Result<Events> {

@@ -3,7 +3,7 @@ use std::io::{BufRead, BufReader};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::Value;
 
-use agents::contract::{WirePart, WireToolState};
+use agents::transcript::{WirePart, WireToolState};
 use store::StoredChatSession;
 use system::error::Result;
 
