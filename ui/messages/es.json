@@ -1797,7 +1797,6 @@
   "side_chat_search": "Buscar chats secundarios…",
   "side_chat_untitled": "Chat secundario sin título",
   "side_chat_delete": "Eliminar chat secundario",
-  "side_chat_rename": "Renombrar chat secundario",
   "side_chat_title": "Título del chat secundario",
   "side_chat_options": "Opciones de {title}",
   "side_chat_delete_confirm": "¿Eliminar «{title}»?\n\nSu transcripción se eliminará permanentemente.",

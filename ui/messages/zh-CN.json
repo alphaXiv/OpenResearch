@@ -1797,7 +1797,6 @@
   "side_chat_search": "搜索侧边聊天…",
   "side_chat_untitled": "未命名的侧边聊天",
   "side_chat_delete": "删除侧边聊天",
-  "side_chat_rename": "重命名侧边聊天",
   "side_chat_title": "侧边聊天标题",
   "side_chat_options": "{title} 的选项",
   "side_chat_delete_confirm": "删除“{title}”？\n\n其聊天记录将被永久删除。",

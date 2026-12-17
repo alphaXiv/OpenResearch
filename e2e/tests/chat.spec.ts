@@ -211,3 +211,67 @@ test("a chat's hover card holds for a pointer crossing the rows below on its way
   await page.mouse.move(box.x + box.width + 120, box.y + box.height / 2, { steps: 4 })
   await expect(card).toBeHidden()
 })
+
+test("a chat's title is a field that renames it in place", async ({ page, project, agent, orx }) => {
+  agent.script('Sweep the learning rate.', [{ say: 'Sweeping.' }])
+  agent.script('Keep sweeping.', [{ hold: 'sweeping' }, { say: 'Still sweeping.' }])
+  await project.open(page)
+  await send(page, 'Sweep the learning rate.')
+  await expect(page.getByText('Sweeping.', { exact: true })).toBeVisible()
+
+  const sessionId = /\/tasks\/([^/?#]+)/.exec(page.url())?.[1]
+  const title = page.getByRole('textbox', { name: 'Session title' })
+  const row = (name: string) => page.getByRole('complementary').getByRole('button', { name: new RegExp(`^${name}`) })
+  const renameElsewhere = async (name: string) => {
+    const response = await page.request.patch(`${orx.url}/api/chat/sessions/${sessionId}`, { headers: { origin: orx.url }, data: { title: name } })
+    await expect(response).toBeOK()
+  }
+
+  await test.step('Enter saves the name and returns to the composer', async () => {
+    await title.click()
+    await title.fill('LR sweep')
+    await title.press('Enter')
+    await expect(composer(page)).toBeFocused()
+    await expect(row('LR sweep')).toBeVisible()
+  })
+
+  await test.step('a rename made elsewhere shows at once, but never over what is being typed', async () => {
+    await title.click()
+    await renameElsewhere('Renamed from the CLI')
+    await expect(title).toHaveValue('Renamed from the CLI')
+    await title.fill('Typed name')
+    await renameElsewhere('Renamed again from the CLI')
+    await expect(row('Renamed again from the CLI')).toBeVisible()
+    await expect(title).toHaveValue('Typed name')
+    await title.press('Escape')
+    await expect(title).toHaveValue('Renamed again from the CLI')
+    await expect(composer(page)).toBeFocused()
+  })
+
+  await test.step('Escape during a turn cancels the edit without stopping the turn', async () => {
+    await send(page, 'Keep sweeping.')
+    await agent.reached('sweeping')
+    await title.click()
+    await title.fill('Discarded name')
+    await title.press('Escape')
+    await expect(title).toHaveValue('Renamed again from the CLI')
+    agent.release('sweeping')
+    await expect(page.getByText('Still sweeping.', { exact: true })).toBeVisible()
+  })
+
+  await test.step('app shortcuts still work from the title', async () => {
+    await title.click()
+    await page.keyboard.press('ControlOrMeta+f')
+    await expect(page.getByRole('combobox', { name: 'Find in chats' })).toBeFocused()
+    await page.keyboard.press('Escape')
+  })
+
+  await test.step('clicking away saves the name', async () => {
+    await title.click()
+    await title.fill('Saved on blur')
+    await page.getByText('Still sweeping.', { exact: true }).click()
+    await expect(row('Saved on blur')).toBeVisible()
+    await page.reload()
+    await expect(title).toHaveValue('Saved on blur')
+  })
+})

@@ -1797,7 +1797,6 @@
   "side_chat_search": "Поиск по боковым чатам…",
   "side_chat_untitled": "Боковой чат без названия",
   "side_chat_delete": "Удалить боковой чат",
-  "side_chat_rename": "Переименовать боковой чат",
   "side_chat_title": "Название бокового чата",
   "side_chat_options": "Параметры: {title}",
   "side_chat_delete_confirm": "Удалить «{title}»?\n\nСтенограмма будет удалена безвозвратно.",

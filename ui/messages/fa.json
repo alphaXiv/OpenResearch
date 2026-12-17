@@ -1797,7 +1797,6 @@
   "side_chat_search": "جستجوی گفتگوهای جانبی…",
   "side_chat_untitled": "گفتگوی جانبی بدون عنوان",
   "side_chat_delete": "حذف گفتگوی جانبی",
-  "side_chat_rename": "تغییر نام گفتگوی جانبی",
   "side_chat_title": "عنوان گفتگوی جانبی",
   "side_chat_options": "گزینه‌های {title}",
   "side_chat_delete_confirm": "«{title}» حذف شود؟\n\nمتن گفتگو برای همیشه حذف خواهد شد.",

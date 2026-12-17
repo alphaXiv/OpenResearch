@@ -1797,7 +1797,6 @@
   "side_chat_search": "Search side chats…",
   "side_chat_untitled": "Untitled side chat",
   "side_chat_delete": "Delete side chat",
-  "side_chat_rename": "Rename side chat",
   "side_chat_title": "Side chat title",
   "side_chat_options": "Options for {title}",
   "side_chat_delete_confirm": "Delete “{title}”?\n\nIts transcript will be permanently removed.",
