@@ -494,6 +494,10 @@ fn hashed_chat_ref(install_id: &str, chat_id: &str) -> String {
         .to_string()
 }
 
+pub fn stage(store: &store::Store, event_id: &str, payload: &serde_json::Value) -> Result<()> {
+    AccountDb(store).stage_telemetry(event_id, payload)
+}
+
 pub fn staged(event: Event<'_>) -> Option<(String, serde_json::Value)> {
     if !is_enabled(flag()) {
         return None;

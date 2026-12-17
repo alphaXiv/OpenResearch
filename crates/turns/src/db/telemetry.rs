@@ -636,7 +636,7 @@ impl TurnsDb<'_> {
                         properties,
                     })
                 {
-                    self.stage_telemetry(&id, &payload)?;
+                    account::telemetry::stage(self.0, &id, &payload)?;
                 }
             }
         }

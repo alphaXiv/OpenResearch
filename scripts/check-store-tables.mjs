@@ -45,7 +45,7 @@ const TABLES = {
   run_collections: ['runs'],
   run_monitor_events: ['runs'],
   run_notices: ['runs', 'chats'],
-  runs: ['runs', 'account', 'src'],
+  runs: ['runs', 'src'],
   swarm_members: { writes: ['chats'], reads: ['turns'] },
   swarm_mentions: ['chats'],
   swarm_posts: ['chats'],
@@ -60,6 +60,34 @@ const TABLES = {
   watch_counts: ['runs'],
   watch_look_runs: ['runs'],
   watch_looks: ['runs'],
+}
+const LOWER = 'a crate below the owner reads it'
+const STORE_SHARED = {
+  update_chat_session: { tables: ['chat_sessions'], reason: 'turns, below chats, writes its own chat_sessions columns' },
+  get_chat_session: { tables: ['chat_sessions'], reason: `${LOWER}: projects, runs and turns read a chat` },
+  list_chat_sessions_by_project: { tables: ['chat_sessions'], reason: `${LOWER}: projects lists a project's chats` },
+  list_chat_session_project_ids: { tables: ['chat_sessions'], reason: `${LOWER}: projects counts active agents per project` },
+  chat_worktree_owner: { tables: ['chat_sessions'], reason: `${LOWER}: projects finds the chat that owns a worktree` },
+  chat_project_move: { tables: ['chat_sessions'], reason: `${LOWER}: projects reads a chat's pending project move` },
+  delegation: { tables: ['chat_sessions'], reason: `${LOWER}: projects and turns read the delegation chain` },
+  native_session_ids: { tables: ['chat_messages', 'chat_sessions'], reason: `${LOWER}: agents keeps OpenCode sessions orx still refers to` },
+  TOP_LEVEL_CHATS: { tables: ['swarm_members', 'swarms'], reason: `${LOWER}: projects counts top-level chats with this chat_sessions filter` },
+  active_chat_turn: { tables: ['chat_turns'], reason: `${LOWER}: runs finds the turn a run notice wakes` },
+  native_invocation_identity: { tables: ['native_invocation_identities'], reason: `${LOWER}: runs records which agent invoked a run` },
+  confirm_flag_wake_delivery: { tables: ['chat_turns', 'run_notices'], reason: "turns' turn acceptance marks runs' flag notices delivered in the same transaction" },
+  get_local_project: { tables: ['local_projects'], reason: `${LOWER}: turns reads a chat's project` },
+  project_env: { tables: ['project_env_vars'], reason: `${LOWER}: turns passes a project's variables to its agent` },
+  count_active_runs: { tables: ['runs'], reason: `${LOWER}: remote's SSH service waits for active runs` },
+  ui_state: { tables: ['ui_state'], reason: `${LOWER}: agents reads hidden agents and model choices` },
+  unhide_agent: { tables: ['ui_state'], reason: `${LOWER}: agents unhides an agent the user signs in to` },
+}
+const SHARED_TRANSACTIONS = {
+  account: {
+    purge_pending_telemetry: {
+      tables: ['runs'],
+      reason: 'turning analytics off drops staged events and run reports in one transaction; account sits below runs',
+    },
+  },
 }
 const OUTSIDE_DB = ['src/store_import.rs', 'src/store_import/legacy_upgrade.rs']
 const DB_TYPES = {
@@ -126,6 +154,27 @@ const declared = new Set([...schema.matchAll(/^ {4}([a-z_]+) \(/gm)].map(match =
 for (const table of declared) if (!TABLES[table]) errors.push(`crates/store/src/schema.rs: table ${table} has no owner in scripts/check-store-tables.mjs`)
 for (const table of Object.keys(TABLES)) if (!declared.has(table)) errors.push(`scripts/check-store-tables.mjs: ${table} is not a table in crates/store/src/schema.rs`)
 
+function items(text) {
+  const found = []
+  for (const item of text.matchAll(/\b(?:fn\s+([a-z_]\w*)|const\s+([A-Z_][A-Z0-9_]*)\b)/g)) {
+    const start = item.index
+    if (found.some(outer => start > outer.start && start < outer.end)) continue
+    let end
+    if (item[1]) {
+      const open = text.indexOf('{', start)
+      const semi = text.indexOf(';', start)
+      if (open < 0 || (semi >= 0 && semi < open)) continue
+      let depth = 0
+      for (end = open; end < text.length; end++) {
+        if (text[end] === '{') depth++
+        else if (text[end] === '}' && --depth === 0) break
+      }
+    } else end = text.indexOf(';', start)
+    found.push({ name: item[1] ?? item[2], start, end })
+  }
+  return found
+}
+
 const TOKENS = /\/\*[\s\S]*?\*\/|\/\/[^\n]*|(?<!\w)b?r(#*)"[\s\S]*?"\1|'(?:\\[\s\S]|[^'\\])'|"(?:\\[\s\S]|[^"\\])*"/g
 
 function blank(source) {
@@ -140,6 +189,52 @@ function* files(dir) {
   }
 }
 
+const storeRoot = join(repo, 'crates/store/src')
+const sharedFound = new Map()
+for (const path of files(storeRoot)) {
+  if (shown(path) === 'crates/store/src/schema.rs') continue
+  const source = readFileSync(path, 'utf8')
+  const text = blank(source)
+  const aliases = new Map([...declared].map(table => [table, table]))
+  for (const alias of text.matchAll(/\b([a-z_]+)\s+as\s+([a-z_]\w*)/g)) {
+    if (declared.has(alias[1])) aliases.set(alias[2], alias[1])
+  }
+  const code = text.replace(/#\[[^\]]*\]|\buse\s[^;]*;/g, skipped => skipped.replace(/[^\n]/g, ' '))
+  const refs = []
+  for (const path of code.matchAll(/\b([a-z_]\w*)::/g)) {
+    if (aliases.has(path[1])) refs.push({ table: aliases.get(path[1]), at: path.index })
+  }
+  for (const token of source.matchAll(TOKENS)) {
+    if (!token[0].includes('"') || token[0].startsWith('/')) continue
+    for (const sql of token[0].matchAll(/\b(?:FROM|JOIN|INTO|UPDATE)\s+([a-z_]+)/g)) {
+      if (declared.has(sql[1])) refs.push({ table: sql[1], at: token.index + sql.index })
+    }
+  }
+  const named = items(text)
+  for (const { table, at } of refs) {
+    const item = named.find(item => at >= item.start && at <= item.end)
+    const here = `${shown(path)}:${text.slice(0, at).split('\n').length}`
+    if (!item) {
+      errors.push(`${here}: store queries ${table} outside a named function; move the query into ${writers(table)[0]}'s db module`)
+      continue
+    }
+    if (!STORE_SHARED[item.name]) {
+      errors.push(`${here}: store's ${item.name} queries ${table}, which ${writers(table)[0]} owns; move it into ${writers(table)[0]}'s db module, or list it in STORE_SHARED with why a lower crate or a cross-owner transaction needs it`)
+      continue
+    }
+    if (!sharedFound.has(item.name)) sharedFound.set(item.name, new Set())
+    sharedFound.get(item.name).add(table)
+  }
+}
+for (const [name, { tables }] of Object.entries(STORE_SHARED)) {
+  const found = [...(sharedFound.get(name) ?? [])].sort()
+  if (!found.length) errors.push(`scripts/check-store-tables.mjs: STORE_SHARED lists ${name}, which no longer queries the store in crates/store; remove it`)
+  else if (found.join() !== [...tables].sort().join()) {
+    errors.push(`scripts/check-store-tables.mjs: STORE_SHARED says ${name} touches ${tables.join(', ')}, but it touches ${found.join(', ')}`)
+  }
+}
+
+const excusedUsed = new Set()
 const roots = [['src', join(repo, 'src')]]
 for (const entry of readdirSync(join(repo, 'crates'), { withFileTypes: true })) {
   if (entry.isDirectory() && entry.name !== 'store') roots.push([entry.name, join(repo, 'crates', entry.name, 'src')])
@@ -160,19 +255,27 @@ for (const [crate, root] of roots) {
       if (outside) errors.push(`${shown(path)}:${line(match.index)}: queries the store outside ${crate}'s db module; move the query into its db module`)
     }
     const where = at => `${shown(path)}:${line(at)}`
+    const shared = SHARED_TRANSACTIONS[crate] ?? {}
+    const named = Object.keys(shared).length ? items(text) : []
+    const excused = (table, at) => {
+      const item = named.find(item => at >= item.start && at <= item.end)
+      if (!item || !shared[item.name]?.tables.includes(table)) return false
+      excusedUsed.add(`${crate}:${item.name}:${table}`)
+      return true
+    }
     const checked = !OUTSIDE_DB.includes(shown(path))
     const writeRow = (table, at) => {
-      if (!declared.has(table) || writers(table).includes(crate) || !checked) return
+      if (!declared.has(table) || writers(table).includes(crate) || !checked || excused(table, at)) return
       errors.push(`${where(at)}: ${crate} writes ${table}, which ${writers(table)[0]} owns; call ${writers(table)[0]}'s public functions instead`)
     }
     const writeUnknown = (table, at) => {
-      if (!declared.has(table) || !checked || !columnOwned(table) || writesEveryColumn(table, crate)) return
+      if (!declared.has(table) || !checked || !columnOwned(table) || writesEveryColumn(table, crate) || excused(table, at)) return
       errors.push(`${where(at)}: cannot tell which columns of ${table} this writes; name each column so the checker can see who owns it`)
     }
     const writeColumn = (table, column, at) => {
       if (!declared.has(table) || !checked) return
       const allowed = columnWriters(table, column)
-      if (allowed.includes(crate)) return
+      if (allowed.includes(crate) || excused(table, at)) return
       errors.push(`${where(at)}: ${crate} writes ${table}.${column}, which ${allowed.join(' and ')} owns; call ${allowed[0]}'s public functions instead`)
     }
     const source = readFileSync(path, 'utf8')
@@ -241,11 +344,21 @@ for (const [crate, root] of roots) {
         continue
       }
       if (!declared.has(name)) continue
-      if (!owners(name).includes(crate)) {
+      if (!owners(name).includes(crate) && !excused(name, at)) {
         errors.push(`${here}: ${crate} queries ${name}, which ${writers(name)[0]} owns; call ${writers(name)[0]}::db instead`)
       }
       if (!shown(path).split('/').includes('db') && !OUTSIDE_DB.includes(shown(path))) {
         errors.push(`${here}: queries ${name} outside ${crate}'s db module; move the query into its db module`)
+      }
+    }
+  }
+}
+
+for (const [crate, functions] of Object.entries(SHARED_TRANSACTIONS)) {
+  for (const [name, { tables }] of Object.entries(functions)) {
+    for (const table of tables) {
+      if (!excusedUsed.has(`${crate}:${name}:${table}`)) {
+        errors.push(`scripts/check-store-tables.mjs: SHARED_TRANSACTIONS lets ${crate}'s ${name} use ${table}, but it no longer does; remove it`)
       }
     }
   }

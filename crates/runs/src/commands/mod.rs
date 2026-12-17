@@ -421,7 +421,7 @@ impl Command for ListExperiments {
     async fn handle(_: Cx, ProjectIdPath { id }: ProjectIdPath, (): ()) -> Answer<ExperimentList> {
         let store = Store::open()?;
         let project = crate::resolve::resolve_project(&store, &id)?;
-        let experiments = store.list_experiments_by_project(&project.id)?;
+        let experiments = ::projects::experiments(&store, &project.id)?;
         Ok(ExperimentList {
             experiments,
             project: ProjectView::of(project),
@@ -774,11 +774,11 @@ impl Command for ListProjectRuns {
         blocking_api(move || {
             let store = Store::open()?;
             let project = crate::resolve::resolve_project(&store, &id)?;
-            let titles: serde_json::Map<String, Value> = store
-                .list_experiments_by_project(&project.id)?
-                .into_iter()
-                .map(|exp| (exp.id.clone(), json!(exp.display_name())))
-                .collect();
+            let titles: serde_json::Map<String, Value> =
+                ::projects::experiments(&store, &project.id)?
+                    .into_iter()
+                    .map(|exp| (exp.id.clone(), json!(exp.display_name())))
+                    .collect();
             let mut runs = Vec::new();
             let mut stages = serde_json::Map::new();
             for run in RunsDb(&store).list_runs_by_project(&project.id)? {

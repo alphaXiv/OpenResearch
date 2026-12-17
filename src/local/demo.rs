@@ -830,7 +830,7 @@ fn validate_snapshot(store: &Store, repo: &Path, newly_created: bool) -> Result<
             "the reserved demo project already exists with unexpected repository metadata; delete it and retry onboarding"
         ));
     }
-    let experiments = store.list_experiments_by_project(PROJECT_ID)?;
+    let experiments = ::projects::experiments(store, PROJECT_ID)?;
     let runs = ::runs::Runs::find(store, ::runs::Find::Project(PROJECT_ID))?;
     let sessions = store.list_chat_sessions_by_project(PROJECT_ID)?;
     let expected_experiments = [

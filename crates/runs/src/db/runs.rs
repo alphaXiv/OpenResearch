@@ -651,6 +651,25 @@ impl RunsDb<'_> {
         Ok(changed)
     }
 
+    fn stage_run_terminal(self, run_id: &str, status: &str) -> Result<()> {
+        let report: Option<serde_json::Value> = schema::runs::table
+            .find(run_id)
+            .select(schema::runs::telemetry_report)
+            .first::<Option<serde_json::Value>>(&mut *self.conn())
+            .optional()?
+            .flatten();
+        if let Some(mut payload) = report {
+            payload["events"][0]["properties"]["status"] = serde_json::json!(status);
+            payload["events"][0]["occurredAt"] = serde_json::json!(system::iso8601_utc(now_ms()));
+            let id = payload["events"][0]["eventId"]
+                .as_str()
+                .ok_or_else(|| anyhow!("Missing run telemetry event ID"))?
+                .to_string();
+            account::telemetry::stage(self.0, &id, &payload)?;
+        }
+        Ok(())
+    }
+
     pub fn accept_run_stop(
         self,
         run_id: &str,

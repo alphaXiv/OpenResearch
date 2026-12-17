@@ -336,7 +336,7 @@ fn push_experiment_events(
     cursor: &mut EventCursor,
     out: &mut Vec<UiEvent>,
 ) -> Result<()> {
-    for exp in store.list_experiments_by_project(project_id)? {
+    for exp in ::projects::experiments(store, project_id)? {
         if cursor.experiments.get(&exp.id) != Some(&exp.updated_at) {
             cursor.experiments.insert(exp.id.clone(), exp.updated_at);
             out.push(UiEvent::ExperimentUpdated { experiment: exp });

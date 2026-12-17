@@ -11,8 +11,7 @@ use store::{LocalExperiment, LocalProject};
 use system::paths::slugify;
 
 fn unique_slug(store: &Store, project: &LocalProject, base: &str) -> Result<String> {
-    let mut taken: HashSet<String> = store
-        .list_experiments_by_project(&project.id)?
+    let mut taken: HashSet<String> = ::projects::experiments(store, &project.id)?
         .into_iter()
         .map(|e| e.slug)
         .collect();
@@ -49,8 +48,7 @@ pub fn with_parent(
 }
 
 pub fn project_root(store: &Store, project_id: &str) -> Result<Option<LocalExperiment>> {
-    Ok(store
-        .list_experiments_by_project(project_id)?
+    Ok(::projects::experiments(store, project_id)?
         .into_iter()
         .find(|e| e.parent_experiment_id.is_none() && !e.archived))
 }
@@ -86,7 +84,7 @@ pub fn set_archived(
     let selected = RunsDb(store)
         .get_local_experiment(id)?
         .ok_or_else(|| anyhow!("Experiment {id} not found."))?;
-    let experiments = store.list_experiments_by_project(&selected.project_id)?;
+    let experiments = ::projects::experiments(store, &selected.project_id)?;
     let ids = archive_ids(&experiments, &selected, direction);
     RunsDb(store).set_experiments_archived(&ids, archived)
 }
@@ -193,8 +191,7 @@ pub fn delete_experiment(
         .ok_or_else(|| anyhow!("Project {} not found.", experiment.project_id))?;
     let owns_branch = experiment.branch_name.starts_with("orx/")
         && experiment.branch_name != project.baseline_branch
-        && !store
-            .list_experiments_by_project(&project.id)?
+        && !::projects::experiments(store, &project.id)?
             .iter()
             .any(|other| other.id != experiment.id && other.branch_name == experiment.branch_name);
     let runs = RunsDb(store).list_runs_by_experiment(id)?.len();
@@ -239,7 +236,7 @@ fn move_experiment_locked(
     let project = store
         .get_local_project(&selected.project_id)?
         .ok_or_else(|| anyhow!("Project {} not found.", selected.project_id))?;
-    let experiments = store.list_experiments_by_project(&project.id)?;
+    let experiments = ::projects::experiments(store, &project.id)?;
     check_move(&experiments, &project, &selected, parent)?;
     RunsDb(store).set_experiment_parent(&selected.id, parent)?;
     tx.commit()?;

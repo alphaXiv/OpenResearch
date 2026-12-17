@@ -254,7 +254,7 @@ fn stage(
             .filter(|id| chats.iter().any(|chat| &chat.id == id))
     };
 
-    let experiments = store.list_experiments_by_project(&project.id)?;
+    let experiments = ::projects::experiments(store, &project.id)?;
     let runs = ::runs::Runs::find(store, ::runs::Find::Project(&project.id))?
         .into_iter()
         .filter(|run| runs::is_terminal_status(&run.status))

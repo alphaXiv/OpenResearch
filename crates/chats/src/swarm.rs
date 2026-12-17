@@ -3553,8 +3553,7 @@ fn sync_swarm_run_cards(
     let member_by_session: HashMap<&str, &StoredSwarmMember> =
         members.iter().map(|m| (m.session_id.as_str(), m)).collect();
     let runs = runs::Runs::find(store, runs::Find::Project(&swarm.project_id))?;
-    let experiments: HashMap<String, String> = store
-        .list_experiments_by_project(&swarm.project_id)?
+    let experiments: HashMap<String, String> = ::projects::experiments(store, &swarm.project_id)?
         .into_iter()
         .map(|exp| (exp.id, exp.slug))
         .collect();
