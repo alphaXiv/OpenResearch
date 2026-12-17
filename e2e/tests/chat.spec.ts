@@ -31,6 +31,31 @@ test('a reply streams in as the agent writes it and is still there after a reloa
   })
 })
 
+test('a wide Mermaid reply can be zoomed and switched back to source', async ({ page, project, agent }) => {
+  const source = [
+    'flowchart LR',
+    '  A[Raw documents] --> B[Remove duplicates] --> C[Split into chunks] --> D[Tokenize corpus]',
+    '  D --> E[Generate embeddings] --> F[Train reranker] --> G[Evaluate on held-out queries] --> H[Publish metrics]',
+    '  click A "https://example.com/" "View documents"',
+  ].join('\n')
+  agent.script('Diagram the pipeline.', [{ say: '```mermaid\n' + source + '\n```' }, { hold: 'diagram' }])
+  await project.open(page)
+  await send(page, 'Diagram the pipeline.')
+
+  const reply = page.getByRole('feed')
+  await agent.reached('diagram')
+  await expect(reply.getByRole('code')).toHaveText(source)
+  agent.release('diagram')
+
+  await reply.getByRole('button', { name: 'Zoom in' }).click()
+  await expect(reply.getByRole('button', { name: 'Zoom out' })).toBeEnabled()
+  await expect(reply.getByRole('group', { name: 'Diagram' }).getByRole('link')).toHaveCount(0)
+  await reply.getByRole('button', { name: 'Show source' }).click()
+  await expect(reply.getByRole('code')).toHaveText(source)
+  await reply.getByRole('button', { name: 'Show diagram' }).click()
+  await expect(reply.getByRole('button', { name: 'Zoom in' })).toBeVisible()
+})
+
 test('a message sent during a turn waits in the queue and runs when the turn ends', async ({ page, project, agent }) => {
   agent.script('Write the data loader.', [{ say: 'Writing the loader. ' }, { hold: 'busy' }, { say: 'The loader is done.' }])
   agent.script('Then add a validation split.', [{ say: 'Added a 10% validation split.' }])
@@ -67,6 +92,66 @@ test('a message queued behind a turn whose agent exits runs once after the failu
   expect(told(state, 'Then add a validation split.')).toEqual({ sent: 1, steered: 0 })
   expect(state.queued).toEqual([])
   expect(state.messages.flatMap(({ parts }) => parts).some((part) => part.state?.status === 'error')).toBe(true)
+})
+
+test('a queued message can be edited until it sends, and an edit it outruns comes back to the composer', async ({ page, project, agent }) => {
+  agent.script('Write the data loader.', [{ say: 'Writing the loader. ' }, { hold: 'busy' }, { say: 'The loader is done.' }])
+  agent.script('Then add a 20% validation split.', [{ hold: 'splitting' }, { say: 'Added a 20% validation split.' }])
+  agent.script('Then plot the loss.', [{ hold: 'plotting' }, { say: 'Plotted the loss.' }])
+  await project.open(page)
+  await send(page, 'Write the data loader.')
+  await agent.reached('busy')
+  await send(page, 'Then add a validation split.')
+  await send(page, 'Then plot the loss.')
+  const editor = page.getByRole('textbox', { name: 'Edit queued message' })
+
+  await test.step('Enter saves the edit in place', async () => {
+    await page.getByRole('button', { name: /Edit queued message:.*Then add a validation split\./ }).click()
+    await editor.fill('Then add a 20% validation split.')
+    await editor.press('Enter')
+    await expect(editor).toBeHidden()
+    await expect(page.getByText('Then add a 20% validation split.')).toBeVisible()
+  })
+
+  await test.step('Escape drops the edit and leaves the turn running', async () => {
+    await page.getByRole('button', { name: /Edit queued message:.*Then add a 20% validation split\./ }).click()
+    await editor.fill('Then add a 50% validation split.')
+    await editor.press('Escape')
+    await expect(editor).toBeHidden()
+    await expect(page.getByText('Then add a 20% validation split.')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+  })
+
+  await test.step('an edit the send outruns lands in the composer with the reason', async () => {
+    await page.getByRole('button', { name: /Edit queued message:.*Then add a 20% validation split\./ }).click()
+    await editor.fill('Then add a 30% validation split.')
+    agent.release('busy')
+    await agent.reached('splitting')
+    await expect(page.getByText('This message was sent before your edit was saved. Send the change as a new message.')).toBeVisible()
+    await expect(composer(page)).toHaveText('Then add a 30% validation split.')
+  })
+
+  await test.step('a save the send outruns comes back to the composer too', async () => {
+    await composer(page).fill('')
+    let release!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    await page.route(/\/api\/chat\/sessions\/[^/]+\/queue\/[^/]+$/, async (route) => {
+      if (route.request().method() !== 'PATCH') return route.fallback()
+      await held
+      await route.continue()
+    })
+    await page.getByRole('button', { name: /Edit queued message:.*Then plot the loss\./ }).click()
+    await editor.fill('Then plot the loss on a log scale.')
+    await editor.press('Enter')
+    await expect(editor).toBeHidden()
+    agent.release('splitting')
+    await agent.reached('plotting')
+    release()
+    await expect(composer(page)).toHaveText('Then plot the loss on a log scale.')
+    await expect(page.getByText('This message was sent before your edit was saved. Send the change as a new message.')).toBeVisible()
+    agent.release('plotting')
+    await expect(page.getByText('Plotted the loss.')).toBeVisible()
+  })
 })
 
 test('Stop pauses the turn and holds queued messages until Resume continues the turn', async ({ page, project, agent }) => {
@@ -204,4 +289,68 @@ test("a chat's hover card holds for a pointer crossing the rows below on its way
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 })
   await page.mouse.move(box.x + box.width + 120, box.y + box.height / 2, { steps: 4 })
   await expect(card).toBeHidden()
+})
+
+test("a chat's title is a field that renames it in place", async ({ page, project, agent, orx }) => {
+  agent.script('Sweep the learning rate.', [{ say: 'Sweeping.' }])
+  agent.script('Keep sweeping.', [{ hold: 'sweeping' }, { say: 'Still sweeping.' }])
+  await project.open(page)
+  await send(page, 'Sweep the learning rate.')
+  await expect(page.getByText('Sweeping.', { exact: true })).toBeVisible()
+
+  const sessionId = /\/tasks\/([^/?#]+)/.exec(page.url())?.[1]
+  const title = page.getByRole('textbox', { name: 'Session title' })
+  const row = (name: string) => page.getByRole('complementary').getByRole('button', { name: new RegExp(`^${name}`) })
+  const renameElsewhere = async (name: string) => {
+    const response = await page.request.patch(`${orx.url}/api/chat/sessions/${sessionId}`, { headers: { origin: orx.url }, data: { title: name } })
+    await expect(response).toBeOK()
+  }
+
+  await test.step('Enter saves the name and returns to the composer', async () => {
+    await title.click()
+    await title.fill('LR sweep')
+    await title.press('Enter')
+    await expect(composer(page)).toBeFocused()
+    await expect(row('LR sweep')).toBeVisible()
+  })
+
+  await test.step('a rename made elsewhere shows at once, but never over what is being typed', async () => {
+    await title.click()
+    await renameElsewhere('Renamed from the CLI')
+    await expect(title).toHaveValue('Renamed from the CLI')
+    await title.fill('Typed name')
+    await renameElsewhere('Renamed again from the CLI')
+    await expect(row('Renamed again from the CLI')).toBeVisible()
+    await expect(title).toHaveValue('Typed name')
+    await title.press('Escape')
+    await expect(title).toHaveValue('Renamed again from the CLI')
+    await expect(composer(page)).toBeFocused()
+  })
+
+  await test.step('Escape during a turn cancels the edit without stopping the turn', async () => {
+    await send(page, 'Keep sweeping.')
+    await agent.reached('sweeping')
+    await title.click()
+    await title.fill('Discarded name')
+    await title.press('Escape')
+    await expect(title).toHaveValue('Renamed again from the CLI')
+    agent.release('sweeping')
+    await expect(page.getByText('Still sweeping.', { exact: true })).toBeVisible()
+  })
+
+  await test.step('app shortcuts still work from the title', async () => {
+    await title.click()
+    await page.keyboard.press('ControlOrMeta+f')
+    await expect(page.getByRole('combobox', { name: 'Find in chats' })).toBeFocused()
+    await page.keyboard.press('Escape')
+  })
+
+  await test.step('clicking away saves the name', async () => {
+    await title.click()
+    await title.fill('Saved on blur')
+    await page.getByText('Still sweeping.', { exact: true }).click()
+    await expect(row('Saved on blur')).toBeVisible()
+    await page.reload()
+    await expect(title).toHaveValue('Saved on blur')
+  })
 })

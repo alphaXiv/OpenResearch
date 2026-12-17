@@ -564,6 +564,7 @@ commands![
     account::commands::announcement::DismissAnnouncement,
     chats::commands::DismissShownRun,
     agents::commands::profiles::EditAgent,
+    chats::commands::EditQueuedChat,
     projects::routes::git::EnableProjectGithub,
     runs::commands::engine::Estimate,
     runs::commands::ExperimentCommitDiff,
