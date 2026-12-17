@@ -1632,6 +1632,8 @@
   "remote_repair_copied": "Đã sao chép",
   "remote_repair_terminal": "Terminal để sửa lỗi",
   "remote_reconnect": "Kết nối lại",
+  "remote_debug_with_agent": "Gỡ lỗi với tác nhân",
+  "remote_debug_prompt": "OpenResearch trên máy tính này không thể kết nối tới máy từ xa `{host}`. Lần thử gần nhất thất bại với lỗi:\n\n{error}\n\nHãy tìm nguyên nhân và đưa máy về trạng thái kết nối được. Kiểm tra máy qua SSH từ máy tính này. Trước khi thay đổi bất cứ điều gì trên máy, hãy cho tôi biết bạn tìm thấy gì và định thay đổi gì. Khi đã sửa xong, hãy bảo tôi nhấn Kết nối lại.",
   "remote_check_again": "Kiểm tra lại",
   "remote_not_installed_description": "OpenResearch chưa được cài đặt cho {user} trên {host}. Cài đặt ngay?",
   "remote_install_location": "OpenResearch sẽ sử dụng các vị trí này cho người dùng SSH từ xa của bạn và không yêu cầu sudo.",
