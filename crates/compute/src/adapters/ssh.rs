@@ -16,9 +16,9 @@ use crate::api::{
     WatchedRun,
 };
 use crate::jobs::BackendDescriptor;
-use remote::ssh::sh_quote;
 use remote::transport::{HostConn, Status, Unavailable, Unsupported};
 use system::error::{anyhow, bail, Result};
+use system::process::sh_quote;
 
 pub const DEFAULT_ROOT: &str = "~/.orx/engine";
 

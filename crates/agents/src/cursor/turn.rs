@@ -76,7 +76,7 @@ pub(super) fn answer(prompt: &WirePrompt, answer: &PromptAnswer) -> ResumeAction
 async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     let (mut child, mut state, mut offset) = if let Some(resume) = &ctx.resume {
         (
-            remote::keep::attach(&resume.keep_id).await?,
+            keep::attach(&resume.keep_id).await?,
             serde_json::from_value::<TurnState>(resume.state.clone())?,
             resume.offset,
         )
@@ -160,13 +160,13 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         ctx.events.prepare_command(&mut cmd)?;
 
         ctx.sink.persist_delivery(DeliveryState::Unknown)?;
-        let mut child = remote::keep::spawn(remote::keep::Keep {
+        let mut child = keep::spawn(keep::Keep {
             command: cmd.as_std(),
-            io: remote::keep::Io::Pipes {
+            io: keep::Io::Pipes {
                 stderr: Some(log_path.clone()),
             },
-            retain: remote::keep::LOSSLESS,
-            owner: remote::keep::Owner::Agent {
+            retain: keep::LOSSLESS,
+            owner: keep::Owner::Agent {
                 harness: "cursor".into(),
                 session_id: ctx.session_id.clone(),
                 state: serde_json::json!({"per_turn":true}),

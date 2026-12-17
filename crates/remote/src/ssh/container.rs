@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-use super::{sh_quote, ssh_run, SshTarget};
+use super::{ssh_run, SshTarget};
 use system::error::{anyhow, Result};
+use system::process::sh_quote;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

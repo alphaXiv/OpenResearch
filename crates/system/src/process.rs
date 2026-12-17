@@ -426,3 +426,7 @@ fn stop_process_tree(pid: u32) {
         }
     }
 }
+
+pub fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}

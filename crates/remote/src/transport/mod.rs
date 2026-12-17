@@ -2,7 +2,7 @@ pub mod askpass;
 mod ssh;
 
 #[cfg(unix)]
-pub use ssh::local_binary;
+pub use host_binary::Unsupported;
 pub use ssh::read_stderr;
 
 use anyhow::{anyhow, bail, Result};
@@ -82,15 +82,6 @@ impl std::fmt::Display for Unavailable {
 }
 
 impl std::error::Error for Unavailable {}
-
-#[derive(Debug)]
-pub struct Unsupported(pub String);
-
-impl std::fmt::Display for Unsupported {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
 
 #[derive(Clone)]
 pub struct Config {
@@ -640,7 +631,7 @@ impl Actor {
             } else if !attach {
                 self.classify(HostClass::Key);
             }
-            let binary = ssh::binary(self.config.binary_dir.as_deref(), &os, &arch)?;
+            let binary = host_binary::binary(self.config.binary_dir.as_deref(), &os, &arch)?;
             session.bootstrap(&binary).await
         })
         .await

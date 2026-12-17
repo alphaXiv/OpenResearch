@@ -7,7 +7,7 @@ use crate::api::{
     AgentSpec, ContextUsage, DeliveryState, FlushDue, SteerMessage, Steering, TurnInput, TurnSink,
     WirePart,
 };
-use remote::keep::KeptHandle;
+use keep::KeptHandle;
 use system::error::Result;
 
 pub struct Turn<'a, H = ()> {

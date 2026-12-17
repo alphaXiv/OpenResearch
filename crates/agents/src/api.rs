@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::options::{HarnessOptions, PermissionMode};
-use remote::keep::KeptHandle;
+use keep::KeptHandle;
 use system::error::{Error, Result};
 
 mod info;

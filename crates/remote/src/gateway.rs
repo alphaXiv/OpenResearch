@@ -988,7 +988,7 @@ async fn restart_host(
 ) -> Result<()> {
     let operation = format!(
         "restart --expected-instance {}",
-        crate::ssh::sh_quote(instance)
+        system::process::sh_quote(instance)
     );
     crate::ssh::direct_run(
         target,
@@ -2217,7 +2217,7 @@ impl RemoteOrxRejection {
                 "chmod go-w {}",
                 self.writable
                     .iter()
-                    .map(|path| crate::ssh::sh_quote(path))
+                    .map(|path| system::process::sh_quote(path))
                     .collect::<Vec<_>>()
                     .join(" ")
             )
@@ -2305,7 +2305,7 @@ fn remote_orx_rejection_message(host: &str, rejection: &RemoteOrxRejection) -> S
                 .iter()
                 .filter(|entry| *entry != &rejection.path),
         )
-        .map(|path| crate::ssh::sh_quote(path))
+        .map(|path| system::process::sh_quote(path))
         .collect::<Vec<_>>()
         .join(" ");
     format!(
@@ -2398,7 +2398,7 @@ async fn read_remote_settings(
     host: &str,
     path: &str,
 ) -> Result<serde_json::Value> {
-    let quoted = crate::ssh::sh_quote(path);
+    let quoted = system::process::sh_quote(path);
     let command = remote_orx_cmd(&format!(
         "if [ -f {quoted} ]; then cat {quoted}; else printf '{{}}'; fi"
     ));
@@ -2420,10 +2420,10 @@ async fn write_remote_json(
     value: &serde_json::Value,
 ) -> Result<()> {
     let body = format!("{}\n", serde_json::to_string_pretty(value)?);
-    let quoted_path = crate::ssh::sh_quote(path);
+    let quoted_path = system::process::sh_quote(path);
     let parent = posix_path_parent(path)
         .ok_or_else(|| anyhow!("Remote settings path has no parent directory"))?;
-    let parent = crate::ssh::sh_quote(&parent);
+    let parent = system::process::sh_quote(&parent);
     let command = remote_orx_cmd(&format!(
         "mkdir -p {parent} && umask 077 && tmp={quoted_path}.tmp.$$ && \
          trap 'rm -f \"$tmp\"' EXIT && cat > \"$tmp\" && chmod 600 \"$tmp\" && \
@@ -2567,7 +2567,7 @@ async fn probe_remote_orx_path(
     host: &str,
     path: &str,
 ) -> Result<RemoteOrxProbe> {
-    let path = crate::ssh::sh_quote(path);
+    let path = system::process::sh_quote(path);
     let probe = remote_login_orx_cmd(&remote_orx_probe(&format!(
         "p={path}; p=$(readlink -f \"$p\" 2>/dev/null || realpath \"$p\" 2>/dev/null || true);"
     )));
@@ -2594,7 +2594,7 @@ pub async fn install_remote_orx(
             })?;
         install_canary_orx(target, host, &paths.binary, &tag).await?;
     } else {
-        let cargo = crate::ssh::sh_quote(&cargo);
+        let cargo = system::process::sh_quote(&cargo);
         let version = env!("CARGO_PKG_VERSION");
         let installer = remote_installer(version);
         let command = remote_login_orx_cmd(&format!("export CARGO_HOME={cargo}; {installer}"));
@@ -2711,11 +2711,11 @@ fn canary_cli_missing(
 fn canary_cli_installer(url: &str, sha256: &str, binary: &str) -> Result<String> {
     let dir = posix_path_parent(binary)
         .ok_or_else(|| anyhow!("OpenResearch binary has no install directory"))?;
-    let url = crate::ssh::sh_quote(url);
-    let sha256 = crate::ssh::sh_quote(sha256);
-    let binary = crate::ssh::sh_quote(binary);
-    let staged = crate::ssh::sh_quote(&posix_join(&dir, ".orx-install"));
-    let dir = crate::ssh::sh_quote(&dir);
+    let url = system::process::sh_quote(url);
+    let sha256 = system::process::sh_quote(sha256);
+    let binary = system::process::sh_quote(binary);
+    let staged = system::process::sh_quote(&posix_join(&dir, ".orx-install"));
+    let dir = system::process::sh_quote(&dir);
     Ok(format!(
         "report() {{ printf '{CANARY_INSTALL_MARKER}%s\\n' \"$*\"; exit 0; }}; \
          tmp=$(mktemp -d 2>/dev/null) || report tmp; \
@@ -2831,9 +2831,9 @@ fn remote_host_cmd(path: &str, paths: &RemoteInstallPaths, operation: &str) -> R
     let (_, data, cache) = validated_roots(paths)?;
     Ok(remote_orx_cmd(&format!(
         "export ORX_DATA_DIR={} ORX_CACHE_DIR={}; exec {} remote-host {operation}",
-        crate::ssh::sh_quote(&data),
-        crate::ssh::sh_quote(&cache),
-        crate::ssh::sh_quote(path),
+        system::process::sh_quote(&data),
+        system::process::sh_quote(&cache),
+        system::process::sh_quote(path),
     )))
 }
 
@@ -2843,7 +2843,7 @@ fn remote_attach_cmd(path: &str, instance_id: &str, paths: &RemoteInstallPaths) 
         paths,
         &format!(
             "attach --expected-instance {}",
-            crate::ssh::sh_quote(instance_id)
+            system::process::sh_quote(instance_id)
         ),
     )
 }
@@ -2890,7 +2890,7 @@ async fn ensure_remote_host(
         |instance| {
             format!(
                 "ensure --expected-instance {}",
-                crate::ssh::sh_quote(instance)
+                system::process::sh_quote(instance)
             )
         },
     );
@@ -2932,17 +2932,17 @@ fn remote_orx_cmd(cmd: &str) -> String {
     // `sh -c '<body>'`: the login shell sees three plain words and execs /bin/sh,
     // which parses the POSIX body. sh_quote wraps the body so its own quotes,
     // `$…`, and `;` reach `sh` intact rather than being eaten by the login shell.
-    format!("sh -c {}", crate::ssh::sh_quote(&body))
+    format!("sh -c {}", system::process::sh_quote(&body))
 }
 
 pub fn remote_login_orx_cmd(cmd: &str) -> String {
     let body = format!(r#"export PATH="{REMOTE_ORX_PATH}:$PATH"; {cmd}"#);
-    let login_command = format!("exec /bin/sh -c {}", crate::ssh::sh_quote(&body));
+    let login_command = format!("exec /bin/sh -c {}", system::process::sh_quote(&body));
     let outer = format!(
         "exec \"${{SHELL:-/bin/sh}}\" -ilc {}",
-        crate::ssh::sh_quote(&login_command)
+        system::process::sh_quote(&login_command)
     );
-    format!("sh -c {}", crate::ssh::sh_quote(&outer))
+    format!("sh -c {}", system::process::sh_quote(&outer))
 }
 
 pub fn forward_spec(local_port: u16, remote_port: u16) -> String {

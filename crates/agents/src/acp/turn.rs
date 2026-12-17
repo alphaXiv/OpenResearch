@@ -86,7 +86,7 @@ struct ActiveTurn {
 }
 impl Drop for ActiveTurn {
     fn drop(&mut self) {
-        if remote::keep::handing_off() {
+        if keep::handing_off() {
             return;
         }
         self.client.end_turn();
@@ -617,7 +617,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
     let results = match loop_result {
         Ok(results) => results,
         Err(error) => {
-            if !remote::keep::handing_off() {
+            if !keep::handing_off() {
                 settle_steers_on_error(ctx, client, &mut steers).await;
             }
             return Err(error);

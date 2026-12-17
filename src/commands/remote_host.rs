@@ -160,9 +160,9 @@ impl ControlServer {
         task.abort();
         let _ = task.await;
         let _ = std::fs::remove_file(socket_path);
-        if read_descriptor(&descriptor_path).is_some_and(|descriptor| {
-            descriptor.instance_id == instance_id && !remote::keep::handing_off()
-        }) {
+        if read_descriptor(&descriptor_path)
+            .is_some_and(|descriptor| descriptor.instance_id == instance_id && !keep::handing_off())
+        {
             let _ = std::fs::remove_file(descriptor_path);
         }
     }

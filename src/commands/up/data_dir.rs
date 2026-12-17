@@ -293,7 +293,7 @@ async fn move_data_dir(
         ));
     }
 
-    let entries = match remote::keep::entries() {
+    let entries = match keep::entries() {
         Ok(entries) => entries,
         Err(error) => {
             release_move_claim(&move_token);
@@ -304,7 +304,7 @@ async fn move_data_dir(
     let terminals = entries
         .into_iter()
         .filter(|entry| {
-            use remote::keep::{Liveness, Owner, Record};
+            use keep::{Liveness, Owner, Record};
             entry.liveness != Liveness::Dead
                 && matches!(
                     entry.owner,
@@ -365,7 +365,7 @@ async fn move_data_dir(
     let events = state.events.clone();
     chat.shutdown_harnesses().await;
     turns::adoption::stop_kept(
-        |owner| !matches!(owner, Some(remote::keep::Owner::Terminal { .. })),
+        |owner| !matches!(owner, Some(keep::Owner::Terminal { .. })),
         "the data directory moved",
     )
     .await;

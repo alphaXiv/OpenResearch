@@ -13,7 +13,7 @@ use crate::{message_event, stored_to_wire, Turns};
 use agents::api::Agent;
 use agents::api::WireMessage;
 use agents::Adoption;
-use remote::keep::{self, Liveness, Owner, Record};
+use keep::{self, Liveness, Owner, Record};
 use store::{Store, StoredChatTurn};
 use system::error::{anyhow, bail, Result};
 

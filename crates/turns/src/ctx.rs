@@ -861,7 +861,7 @@ impl TurnCtx {
 
     pub fn maybe_flush_at(
         &mut self,
-        keeper: &remote::keep::KeptHandle,
+        keeper: &keep::KeptHandle,
         offset: u64,
         state: &impl Serialize,
     ) {
@@ -880,7 +880,7 @@ impl TurnCtx {
 
     pub fn flush_at(
         &mut self,
-        keeper: &remote::keep::KeptHandle,
+        keeper: &keep::KeptHandle,
         offset: u64,
         state: &impl Serialize,
     ) -> Result<()> {

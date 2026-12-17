@@ -21,6 +21,7 @@ futures.workspace = true
 glob = "0.3"
 orx-host-proto = { path = "../orx-host-proto" }
 orx-signals = { path = "../orx-signals" }
+host-binary = { path = "../host-binary" }
 remote = { path = "../remote" }
 reqwest.workspace = true
 schemars.workspace = true

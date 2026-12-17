@@ -108,8 +108,8 @@ dependencies = [
  "fd-lock",
  "flate2",
  "futures",
+ "keep",
  "libc",
- "remote",
  "reqwest",
  "rusqlite",
  "ruzstd",
@@ -610,6 +610,7 @@ dependencies = [
  "base64 0.22.1",
  "compute",
  "futures",
+ "keep",
  "projects",
  "regex",
  "remote",
@@ -715,6 +716,7 @@ dependencies = [
  "fd-lock",
  "futures",
  "glob",
+ "host-binary",
  "libc",
  "orx-host",
  "orx-host-proto",
@@ -1994,6 +1996,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "host-binary"
+version = "0.2.32"
+dependencies = [
+ "anyhow",
+ "sha2",
+ "system",
+ "uuid",
+]
+
+[[package]]
 name = "html5ever"
 version = "0.39.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2440,6 +2452,21 @@ dependencies = [
  "futures-util",
  "once_cell",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "keep"
+version = "0.2.32"
+dependencies = [
+ "anyhow",
+ "host-binary",
+ "orx-keep",
+ "serde",
+ "serde_json",
+ "system",
+ "tokio",
+ "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3007,6 +3034,7 @@ dependencies = [
  "hmac",
  "hyper",
  "hyper-util",
+ "keep",
  "libc",
  "muda",
  "objc2",
@@ -3721,11 +3749,11 @@ dependencies = [
  "base64 0.22.1",
  "fd-lock",
  "futures",
+ "host-binary",
  "hyper",
  "hyper-util",
  "libc",
  "orx-host-proto",
- "orx-keep",
  "reqwest",
  "rusqlite",
  "schemars 1.2.2",
@@ -5053,6 +5081,7 @@ dependencies = [
  "async-trait",
  "fd-lock",
  "futures",
+ "keep",
  "remote",
  "reqwest",
  "rusqlite",

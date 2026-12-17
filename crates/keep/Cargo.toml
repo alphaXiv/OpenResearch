@@ -1,0 +1,24 @@
+[package]
+name = "keep"
+version.workspace = true
+edition = "2021"
+publish = false
+
+[package.metadata.dist]
+dist = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+host-binary = { path = "../host-binary" }
+orx-keep = { path = "../orx-keep" }
+serde.workspace = true
+serde_json.workspace = true
+system = { path = "../system" }
+tokio.workspace = true
+uuid.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

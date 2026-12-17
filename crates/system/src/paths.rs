@@ -179,3 +179,20 @@ impl Drop for TemporaryDirectory {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
+
+/// Keep sockets out of config paths, which can exceed macOS's 104-byte limit.
+#[cfg(unix)]
+pub fn ssh_control_dir() -> PathBuf {
+    ssh_control_dir_for(&crate::config::config_dir())
+}
+
+#[cfg(unix)]
+pub fn ssh_control_dir_for(config_dir: &std::path::Path) -> PathBuf {
+    use std::hash::{Hash as _, Hasher as _};
+
+    // SAFETY: geteuid takes no arguments, cannot fail and touches no memory.
+    let uid = unsafe { libc::geteuid() };
+    let mut namespace = std::collections::hash_map::DefaultHasher::new();
+    config_dir.hash(&mut namespace);
+    PathBuf::from("/tmp").join(format!("orx-ssh-{uid}-{:08x}", namespace.finish() as u32))
+}

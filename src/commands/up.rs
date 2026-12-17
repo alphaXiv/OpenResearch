@@ -300,7 +300,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         terminals: Arc::default(),
         swarm_coordinator: chats::swarm::SwarmCoordinatorHandle::new(),
     };
-    state.terminals.adopt(remote::keep::entries()?).await;
+    state.terminals.adopt(keep::entries()?).await;
     if let Err(error) = state.remote_sessions.restore().await {
         eprintln!("orx up: {error:#}");
     }
@@ -660,7 +660,7 @@ struct Lineage {
 
 impl Lineage {
     fn path() -> std::path::PathBuf {
-        remote::keep::root().join("lineage.json")
+        keep::root().join("lineage.json")
     }
 
     fn fresh(port: u16) -> Self {
@@ -673,8 +673,8 @@ impl Lineage {
     }
 
     fn inherited() -> Result<Option<Self>> {
-        use remote::keep::{Liveness, Owner, Record};
-        let survives = remote::keep::entries()?.into_iter().any(|entry| {
+        use keep::{Liveness, Owner, Record};
+        let survives = keep::entries()?.into_iter().any(|entry| {
             entry.liveness != Liveness::Dead
                 && matches!(
                     entry.owner,
@@ -712,7 +712,7 @@ impl Lineage {
 
     fn record(&self) -> Result<()> {
         let path = Self::path();
-        let dir = remote::keep::root();
+        let dir = keep::root();
         std::fs::create_dir_all(&dir)
             .map_err(|error| anyhow!("Could not create {}: {error}", dir.display()))?;
         #[cfg(unix)]

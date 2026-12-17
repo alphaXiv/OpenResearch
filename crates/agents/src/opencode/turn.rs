@@ -33,7 +33,7 @@ use events::{
     error_retry_after_ms, error_text, fold, merge_projection, messages, projected_parts, subscribe,
     Events, Folded,
 };
-use remote::keep::KeptHandle;
+use keep::KeptHandle;
 use system::error::{anyhow, Result};
 
 enum PostSteer {
@@ -181,7 +181,7 @@ async fn resume_turn(ctx: &mut Turn<'_>, resume: Resume) -> Result<()> {
     turn.delivered = turn.holds_prompt(&projection)?;
     let ended = turn.idle().await? && !turn.settle_steers(ctx).await?;
     let outcome = turn.follow(ctx, events, answered, ended, Ok(())).await;
-    if outcome.is_err() && !remote::keep::handing_off() {
+    if outcome.is_err() && !keep::handing_off() {
         let _ = turn.settle_steers(ctx).await;
     }
     outcome
@@ -633,7 +633,7 @@ impl Turn<'_> {
 
     fn checkpoint(
         &mut self,
-        keeper: &remote::keep::KeptHandle,
+        keeper: &keep::KeptHandle,
         state: &impl serde::Serialize,
     ) -> Result<()> {
         let state = serde_json::to_value(state)?;
@@ -789,7 +789,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     turn.reconcile(ctx).await?;
     let ended = admission.is_err() && turn.idle().await?;
     let outcome = turn.follow(ctx, events, answered, ended, admission).await;
-    if outcome.is_err() && !remote::keep::handing_off() {
+    if outcome.is_err() && !keep::handing_off() {
         let _ = turn.settle_steers(ctx).await;
     }
     outcome

@@ -10,9 +10,10 @@ OpenResearch turns the coding agents a researcher already has (Claude Code, Code
 | `crates/turns/` | The turn loop: launch, steering, permissions and the Claude permission bridge, checkpoints, compaction, interrupts, restart adoption. |
 | `crates/projects/` | Projects and Git, worktrees, artifacts, skills, LaTeX and Overleaf, GitHub. |
 | `crates/agents/` | One folder per agent with its adapter and process host, agent homes, detection, sign-in and installs; the agent API in `agents::api`. |
-| `crates/runs/`, `crates/orx-host*` | The run engine in `orx up` with its monitor, watcher, run logs, views and spend, and the `orx-host` binary that runs jobs on hosts. |
+| `crates/runs/`, `crates/orx-host*`, `crates/host-binary/` | The run engine in `orx up` with its monitor, watcher, run logs, views and spend, and the `orx-host` binary that runs jobs on hosts, embedded in release builds. |
 | `crates/compute/` | Backend clients (`jobs/`), the backend contract and its adapters. |
 | `crates/remote/` | SSH transport and the auth breaker, saved hosts, connection sharing, the SSH service, the remote workspace gateway. |
+| `crates/keep/` | Holding agent and terminal children across server restarts through `orx-keep` keepers. |
 | `crates/store/` | The SQLite store, its migrations and the Diesel schema generated from them. |
 | `crates/api/` | The `Command` trait every typed route implements, and the shared error types. |
 | `crates/system/` | Paths, settings, processes, locks, keychain, shell environment and Git plumbing every crate shares. |
@@ -98,7 +99,7 @@ Lint rules have no exceptions. Never add a comment or attribute that silences on
 - The only test suite is `e2e/`: Playwright journeys against the real `orx up` and dashboard. It runs in the merge queue, not on pull requests. On the OpenResearch team (you can reach the ORX team in Linear), prefer CI over running `e2e` locally: make sure the fast checks (`fmt`, `clippy`, `ui/` checks, `pnpm --dir e2e typecheck`, `node e2e/lint.ts`) and your own verification of the change are solid, and let the merge queue run the suite. Only run a targeted spec locally (`node e2e/run.ts <spec>.spec.ts --workers=1`) when you add or edit a spec in `e2e/tests/`, are reproducing a CI failure, or the user asks — never run the full suite locally. Outside the team, run the relevant spec(s) locally with `node e2e/run.ts <spec>.spec.ts` when a change touches what a journey covers. Don't add unit tests; extend a spec in `e2e/tests/` or add one for a distinct journey.
 - Fake only what orx doesn't own: agent CLIs, ssh, cloud APIs, openresearch.sh, the network. Never replace an orx function with a reimplementation.
 - `e2e/` coordinates turns and local runs through `agent.script` and `runs.script` holds (`reached`/`release`), fails passing tests on uncaught `pageerror`s in pages watched by the shared `page` fixture, and rejects `mkfifo`, fixed sleeps (`waitForTimeout`, `timers/promises`, `new Promise` + `setTimeout`, and `setTimeout(` in source strings), `route.fulfill` and `.shots`/`ORX_E2E_SHOTS` captures in `e2e/lint.ts`. Background poll, retry and lease timers go through `config::paced` so e2e can speed them up.
-- A few release-only checks stay in Rust and run from the release workflows: `tests/packaged_host.rs`, the embedded host digest test in `crates/remote/src/transport/ssh.rs` and the production telemetry contract in `src/telemetry.rs`.
+- A few release-only checks stay in Rust and run from the release workflows: `tests/packaged_host.rs`, the embedded host digest test in `crates/host-binary/src/lib.rs` and the production telemetry contract in `src/telemetry.rs`.
 
 ## Code
 

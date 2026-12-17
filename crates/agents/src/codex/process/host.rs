@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use remote::keep::{self, KeptHandle, KeptStdin, KeptStdout};
+use keep::{self, KeptHandle, KeptStdin, KeptStdout};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;

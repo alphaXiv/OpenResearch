@@ -459,7 +459,7 @@ fn invocation_overwrite(input: &str) -> Option<Value> {
     identity.validate().ok()?;
     let command = format!(
         "export ORX_INVOCATION_CONTEXT={}; {command}",
-        remote::ssh::sh_quote(&serde_json::to_string(&identity).ok()?)
+        system::process::sh_quote(&serde_json::to_string(&identity).ok()?)
     );
     Some(json!({ "CommandLine": command }))
 }

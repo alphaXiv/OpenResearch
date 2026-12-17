@@ -195,7 +195,7 @@ pub(super) fn chat_settings(plan: bool, tools: &OrxTools, profile: bool) -> Resu
         "type": "command",
         "command": format!(
             "{} plan-gate",
-            remote::ssh::sh_quote(&orx.to_string_lossy())
+            system::process::sh_quote(&orx.to_string_lossy())
         ),
     }]);
     let mut hooks = Vec::new();

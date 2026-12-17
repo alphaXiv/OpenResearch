@@ -3116,7 +3116,7 @@ pub fn list_messages(session_id: &str) -> Result<Vec<WireMessage>> {
 
 impl ChatHost {
     pub async fn reconcile_expired_turn_leases(self: &Arc<Self>) -> Result<()> {
-        if remote::keep::handing_off() {
+        if keep::handing_off() {
             return Ok(());
         }
         let turns = adoption::resume_turns(&self.turns, false).await?;

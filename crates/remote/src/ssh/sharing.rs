@@ -7,8 +7,9 @@ use std::path::Path;
 use std::process::Stdio;
 
 use super::hosts::config_quote;
-use super::{control_dir, control_dir_for, resolved_control_path, sh_quote, SshTarget};
+use super::{control_dir, control_dir_for, resolved_control_path, SshTarget};
 use system::error::{anyhow, Result};
+use system::process::sh_quote;
 
 fn supports_sharing(version: &str) -> bool {
     let Some(version) = version.trim().strip_prefix("OpenSSH_") else {

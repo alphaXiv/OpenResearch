@@ -375,7 +375,7 @@ impl OpenResearch {
             } else {
                 directory
             };
-            let path = remote::ssh::sh_quote(&directory);
+            let path = system::process::sh_quote(&directory);
             let setup = format!("umask 077; mkdir -p {path}; cat > {path}/rental.json.tmp && mv {path}/rental.json.tmp {path}/rental.json");
             let config = account::rental::RemoteConfig {
                 rental: rental.clone(),

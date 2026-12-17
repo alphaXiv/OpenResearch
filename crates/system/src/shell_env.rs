@@ -378,3 +378,11 @@ pub fn orx_bin_dir() -> Option<PathBuf> {
         .filter(|dir| dir.is_absolute() && !dir.to_string_lossy().contains(PATH_LIST_SEPARATOR))
         .map(std::path::Path::to_path_buf)
 }
+
+pub fn prepare_sharing_env(cmd: &mut tokio::process::Command) {
+    cmd.env_remove("ORX_SSH_PROBE");
+    #[cfg(unix)]
+    cmd.env("ORX_SSH_CONTROL_DIR", crate::paths::ssh_control_dir());
+    #[cfg(not(unix))]
+    cmd.env_remove("ORX_SSH_CONTROL_DIR");
+}

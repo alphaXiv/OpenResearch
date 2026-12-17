@@ -15,7 +15,7 @@ use agents::api::{
     TokenCounts, TurnInput, TurnSink, UsageEvent, UsageSample, WireMessage, WirePart, WirePrompt,
 };
 use agents::{Adoption, CompactOutcome, ResumeAction, TurnFailure, TurnResult};
-use remote::keep::KeptHandle;
+use keep::KeptHandle;
 use store::{Store, StoredChatMessage, TokenUsage};
 use system::error::{anyhow, Error, Result};
 

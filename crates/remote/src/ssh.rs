@@ -28,22 +28,8 @@ fn route_configuration(output: &str) -> String {
         .join("\n")
 }
 
-/// Keep sockets out of config paths, which can exceed macOS's 104-byte limit.
 #[cfg(unix)]
-fn control_dir() -> PathBuf {
-    control_dir_for(&system::config::config_dir())
-}
-
-#[cfg(unix)]
-fn control_dir_for(config_dir: &std::path::Path) -> PathBuf {
-    use std::hash::{Hash as _, Hasher as _};
-
-    // SAFETY: geteuid takes no arguments, cannot fail and touches no memory.
-    let uid = unsafe { libc::geteuid() };
-    let mut namespace = std::collections::hash_map::DefaultHasher::new();
-    config_dir.hash(&mut namespace);
-    PathBuf::from("/tmp").join(format!("orx-ssh-{uid}-{:08x}", namespace.finish() as u32))
-}
+use system::paths::{ssh_control_dir as control_dir, ssh_control_dir_for as control_dir_for};
 
 #[cfg(unix)]
 fn prepare_control_dir() -> Result<()> {
@@ -418,14 +404,6 @@ async fn resolved_control_path(target: &SshTarget) -> Result<PathBuf> {
     Ok(prepared::prepare(target, false).await?.path)
 }
 
-pub fn prepare_sharing_env(cmd: &mut tokio::process::Command) {
-    cmd.env_remove("ORX_SSH_PROBE");
-    #[cfg(unix)]
-    cmd.env("ORX_SSH_CONTROL_DIR", control_dir());
-    #[cfg(not(unix))]
-    cmd.env_remove("ORX_SSH_CONTROL_DIR");
-}
-
 pub async fn setup_connection_sharing(target: &SshTarget) -> Option<String> {
     #[cfg(unix)]
     if target.extra_opts.is_empty() && target.transport.is_none() {
@@ -507,10 +485,6 @@ pub async fn direct_run_bytes(
         ));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
-pub fn sh_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
 }
 
 pub struct SshPreflight {

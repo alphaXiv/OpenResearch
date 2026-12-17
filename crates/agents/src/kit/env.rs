@@ -5,7 +5,7 @@ pub fn prepare_env(cmd: &mut tokio::process::Command) {
         cmd.env("PATH", path);
     }
     system::shell_env::restore_host_gui_env(cmd.as_std_mut());
-    remote::ssh::prepare_sharing_env(cmd);
+    system::shell_env::prepare_sharing_env(cmd);
     cmd.env("DISABLE_AUTOUPDATER", "1");
     cmd.env_remove("ORX_INVOCATION_CONTEXT");
 }

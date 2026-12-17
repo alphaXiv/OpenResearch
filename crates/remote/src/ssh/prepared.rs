@@ -5,8 +5,9 @@ use std::sync::{LazyLock, RwLock};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{control_dir, hosts::config_quote, route_configuration, sh_quote, SshTarget};
+use super::{control_dir, hosts::config_quote, route_configuration, SshTarget};
 use system::error::{anyhow, Result};
+use system::process::sh_quote;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Query {

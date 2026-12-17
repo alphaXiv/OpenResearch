@@ -25,7 +25,7 @@ use crate::claude::spec::{
 use crate::lifecycle::{IdlePolicy, REAPER_INTERVAL};
 use crate::native_store::NativeStore;
 use crate::options::PermissionMode;
-use remote::keep::{self, KeptHandle, KeptLines, KeptStdin};
+use keep::{self, KeptHandle, KeptLines, KeptStdin};
 use system::error::{anyhow, Result};
 
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(10);

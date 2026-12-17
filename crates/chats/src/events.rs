@@ -10,7 +10,7 @@ use agents::api::{
     NativeConfiguration, OrxDisplay, PermissionDecision, SessionEvents, UsageEvent, WirePart,
 };
 use agents::{HarnessAuthState, PermissionMode};
-use remote::keep::KeptHandle;
+use keep::KeptHandle;
 use store::{InvocationIdentity, LocalProject, Store};
 use system::error::{anyhow, Result};
 use turns::sink::record_unowned;

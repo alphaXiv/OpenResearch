@@ -46,12 +46,12 @@ pub(super) async fn spawn(
     apply_key(&mut command, definition)?;
     let owner = owner(definition, cwd, session_id, skills);
     let stderr = StderrLog::at(stderr_path(session_id, log), false);
-    let kept = remote::keep::spawn(remote::keep::Keep {
+    let kept = keep::spawn(keep::Keep {
         command: command.as_std(),
-        io: remote::keep::Io::Pipes {
+        io: keep::Io::Pipes {
             stderr: Some(stderr.path.clone()),
         },
-        retain: remote::keep::LOSSLESS,
+        retain: keep::LOSSLESS,
         owner: owner.clone(),
     })
     .await
@@ -85,7 +85,7 @@ pub(super) async fn spawn_here(
         uuid::Uuid::new_v4().simple()
     ));
     let stderr = StderrLog::at(path, true);
-    let kept = remote::keep::spawn_here(&mut command, Some(&stderr.path))
+    let kept = keep::spawn_here(&mut command, Some(&stderr.path))
         .map_err(|error| start_error(definition, &executable, error))?;
     let owner = owner(definition, cwd, session_id, None);
     connect(
@@ -195,7 +195,7 @@ impl Drop for StderrLog {
 }
 
 fn owner(definition: &Definition, cwd: &Path, session_id: &str, skills: Option<u64>) -> Value {
-    remote::keep::Owner::Agent {
+    keep::Owner::Agent {
         harness: definition.id.clone(),
         session_id: session_id.to_owned(),
         state: json!({"definition": definition, "cwd": cwd, "alphaxiv_signed_in": account::alphaxiv::signed_in(), "skills": skills, "id_base": 0}),
@@ -246,7 +246,7 @@ pub(super) async fn connect(
     cwd: &Path,
     session_id: &str,
     events: Option<Arc<dyn SessionEvents>>,
-    kept: remote::keep::Kept,
+    kept: keep::Kept,
     owner: Value,
     resume_at: Option<u64>,
     stderr: StderrLog,
@@ -464,7 +464,7 @@ pub(super) async fn connect(
                     if !requests.emit(Event::Permission {
                         id: id.clone(),
                         request: request.params,
-                    }) && !remote::keep::handing_off()
+                    }) && !keep::handing_off()
                     {
                         if let Some(pending) = requests.permissions.lock().unwrap().remove(&id) {
                             let _ = pending
@@ -549,7 +549,7 @@ pub(super) async fn connect(
             Some(error) => format!("{} {error}.", launch.name),
             None => format!("{} was stopped.", launch.name),
         }));
-        if remote::keep::handing_off() {
+        if keep::handing_off() {
             task_wire.keeper.detach();
             task_wire.gate.close();
             task_io.events.lock().unwrap().take();
@@ -558,7 +558,7 @@ pub(super) async fn connect(
         task_io.cancel_permissions();
         task_io.events.lock().unwrap().take();
         if spare_detached && cfg!(unix) {
-            task_wire.keeper.signal(remote::keep::Signal::Kill);
+            task_wire.keeper.signal(keep::Signal::Kill);
             let _ =
                 tokio::time::timeout(std::time::Duration::from_secs(5), task_wire.keeper.wait())
                     .await;
@@ -568,7 +568,7 @@ pub(super) async fn connect(
             .stop(std::time::Duration::from_secs(5))
             .await
         {
-            Some(exit) => remote::keep::describe_exit(&exit),
+            Some(exit) => keep::describe_exit(&exit),
             None => "still running 5 seconds after it was stopped".to_owned(),
         };
         task_wire.gate.close();
