@@ -3,7 +3,7 @@ use serde::Deserialize;
 const HISTORY_LIMIT: usize = 65_536;
 const URL_CHARS: &str = "-._~:/?#[]@!$&'()*+,;=%";
 
-pub(in crate::commands::up) struct SignInPage {
+pub struct SignInPage {
     hosts: &'static [&'static str],
     history: String,
     url_sent: bool,
@@ -14,7 +14,7 @@ pub(in crate::commands::up) struct SignInPage {
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(in crate::commands::up) struct SignInUpdate {
+pub struct SignInUpdate {
     pub url: Option<String>,
     pub user_code: Option<String>,
     pub failure: Option<String>,
@@ -27,8 +27,8 @@ enum ClientMessage {
 }
 
 impl SignInPage {
-    pub(in crate::commands::up) fn for_login(harness: &str) -> Option<Self> {
-        let hosts = agents::agent(harness)?.spec().sign_in_hosts;
+    pub fn for_login(harness: &str) -> Option<Self> {
+        let hosts = crate::registry::agent(harness)?.spec().sign_in_hosts;
         if hosts.is_empty() {
             return None;
         }
@@ -43,11 +43,11 @@ impl SignInPage {
         })
     }
 
-    pub(in crate::commands::up) fn failure(&self) -> Option<&str> {
+    pub fn failure(&self) -> Option<&str> {
         self.failure.as_deref()
     }
 
-    pub(in crate::commands::up) fn observe(&mut self, bytes: &[u8], cols: u16) -> SignInUpdate {
+    pub fn observe(&mut self, bytes: &[u8], cols: u16) -> SignInUpdate {
         self.history.push_str(&String::from_utf8_lossy(bytes));
         if self.history.len() > HISTORY_LIMIT {
             let cut = self
@@ -75,7 +75,7 @@ impl SignInPage {
         update
     }
 
-    pub(in crate::commands::up) fn code(&mut self, text: &str) -> Option<String> {
+    pub fn code(&mut self, text: &str) -> Option<String> {
         let ClientMessage::Code { code } = serde_json::from_str(text).ok()?;
         let code = code.trim();
         if code.is_empty() || code.len() > 4096 || code.chars().any(char::is_control) {

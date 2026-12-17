@@ -153,6 +153,7 @@ hyper-util.workspace = true
 rust-embed = "8"
 futures.workspace = true
 portable-pty = "0.9"
+async-trait.workspace = true
 agents = { path = "crates/agents" }
 orx-host-proto = { path = "crates/orx-host-proto" }
 orx-keep = { path = "crates/orx-keep" }

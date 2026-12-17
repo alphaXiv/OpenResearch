@@ -468,7 +468,7 @@ pub(super) async fn relay_pty(
     session: PtySession,
     mut output: Option<&mut String>,
     size: &mut PtySize,
-    mut screen: Option<&mut harness_setup::TerminalScreen>,
+    mut screen: Option<&mut agents::setup::TerminalScreen>,
 ) -> Option<std::result::Result<portable_pty::ExitStatus, String>> {
     let PtySession {
         master,

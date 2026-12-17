@@ -2,6 +2,9 @@ use account::telemetry::*;
 use serde_json::{json, Value};
 use system::settings::{InitialSnapshot, Settings};
 
+pub(crate) use agents::setup::InstallStep;
+use agents::setup::{MANAGED_INSTALL, MANAGED_LOOKUP};
+
 pub(crate) use agents::BUILTIN_HARNESSES as IDS;
 
 pub(crate) fn wire_id(id: &str) -> Option<&'static str> {
@@ -186,20 +189,11 @@ pub(crate) fn capture_detect(
     register_pending(tokio::spawn(deliver_payload(path, payload)));
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum InstallStep {
-    ReleaseLookup,
-    NativeUpdater,
-    ManagedCopy,
-}
-
-impl InstallStep {
-    fn label(self) -> &'static str {
-        match self {
-            Self::ReleaseLookup => "managed release lookup",
-            Self::NativeUpdater => "native agent updater",
-            Self::ManagedCopy => "managed agent copy",
-        }
+fn step_label(step: InstallStep) -> &'static str {
+    match step {
+        InstallStep::ReleaseLookup => "managed release lookup",
+        InstallStep::NativeUpdater => "native agent updater",
+        InstallStep::ManagedCopy => "managed agent copy",
     }
 }
 
@@ -224,13 +218,6 @@ impl SetupAttempt {
         };
         attempt.record("started", "detect", None, None, None);
         attempt
-    }
-
-    pub(crate) async fn command<T>(&self, work: impl std::future::Future<Output = T>) -> T {
-        observe_command(work, |outcome, detail| {
-            self.record(outcome, "command", None, None, detail);
-        })
-        .await
     }
 
     pub(crate) fn record(
@@ -289,29 +276,21 @@ impl SetupAttempt {
     }
 }
 
-async fn observe_command<T>(
-    work: impl std::future::Future<Output = T>,
-    report: impl Fn(&'static str, Option<&'static str>),
-) -> T {
-    struct Pending<F: FnOnce()>(Option<F>);
-    impl<F: FnOnce()> Drop for Pending<F> {
-        fn drop(&mut self) {
-            if let Some(report) = self.0.take() {
-                report();
-            }
-        }
+impl agents::setup::SetupLog for SetupAttempt {
+    fn record(
+        &self,
+        outcome: &str,
+        stage: &str,
+        reason: Option<&str>,
+        exit_code: Option<u32>,
+        output: Option<&str>,
+    ) {
+        SetupAttempt::record(self, outcome, stage, reason, exit_code, output);
     }
 
-    report("command_started", None);
-    let mut pending = Pending(Some(|| {
-        report(
-            "interrupted",
-            Some("setup command task ended before a result"),
-        );
-    }));
-    let result = work.await;
-    pending.0.take();
-    result
+    fn install_step(&self, step: InstallStep) {
+        self.set_install_step(step);
+    }
 }
 
 pub(crate) mod contract {
@@ -336,9 +315,6 @@ pub(crate) mod contract {
     ];
     pub(crate) const MAX_ERROR_EXCERPT: usize = 1024;
 }
-
-pub(crate) const MANAGED_LOOKUP: &str = "Managed release lookup failed";
-pub(crate) const MANAGED_INSTALL: &str = "Managed release installation failed";
 
 // Fail closed: only fixed diagnostic phrases from output can leave the machine, never arbitrary tokens.
 const PHRASES: &[&str] = &[
@@ -462,7 +438,7 @@ fn safe_error_excerpt_with_step(output: &str, step: Option<InstallStep>) -> Opti
     // Ingestion caps `errorExcerpt` and rejects the whole event over it, so
     // stop joining before the limit rather than lose the attempt.
     const MAX: usize = contract::MAX_ERROR_EXCERPT;
-    let mut excerpt = step.map_or_else(String::new, |step| step.label().to_owned());
+    let mut excerpt = step.map_or_else(String::new, |step| step_label(step).to_owned());
     for phrase in PHRASES
         .iter()
         .copied()
