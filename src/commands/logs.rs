@@ -155,12 +155,12 @@ async fn host_preview(client: &ApiClient, run_id: &str) -> Result<()> {
         Ok::<_, system::error::Error>(page.page)
     };
     let total = match page(u64::MAX - 1, u64::MAX).await? {
-        compute::api::LogPage::Reset { info: Some(info) } => info.len,
+        compute::backend::LogPage::Reset { info: Some(info) } => info.len,
         _ => 0,
     };
     let bytes = match page(total.saturating_sub(PREVIEW_SUFFIX_BYTES as u64), total).await? {
-        compute::api::LogPage::Data { bytes, .. } => bytes,
-        compute::api::LogPage::Reset { .. } => Vec::new(),
+        compute::backend::LogPage::Data { bytes, .. } => bytes,
+        compute::backend::LogPage::Reset { .. } => Vec::new(),
     };
     let preview = trailing_char_preview(&bytes);
     println!(

@@ -156,7 +156,7 @@ pub enum Recovery {
 }
 
 #[derive(Debug)]
-pub enum CancelOutcome {
+pub enum StopProof {
     Verified,
     Pending,
     Undelivered { detail: String },
@@ -287,49 +287,36 @@ pub trait Ledger: Send + Sync {
     fn seal_kept_log(&self, data_dir: &Path, run_id: &str) -> Result<()>;
 }
 
+pub enum Stop {
+    Run,
+    Leftovers,
+}
+
+#[derive(Clone, Copy)]
+pub enum Release<'a> {
+    Draining(&'a WatchedRun),
+    OutputKept(&'a WatchedRun),
+    Unwatched(&'a WatchedRun),
+    Forgotten(&'a (dyn Fn(&str) -> bool + Sync)),
+}
+
+#[derive(Clone, Copy)]
+pub enum Fold<'a> {
+    Configure(&'a orx_signals::Config),
+    Read {
+        terminal: bool,
+        previous: Option<&'a orx_signals::Snapshot>,
+    },
+}
+
+pub type Folded = (orx_signals::Snapshot, Option<(i64, i64)>);
+
 #[async_trait]
 pub trait Backend: Send + Sync {
     async fn launch(&self, intent: &RunIntent, fence: &dyn Fence) -> Result<Handle, LaunchError>;
-    async fn recover(&self, intent: &RunIntent) -> Recovery;
-    async fn recover_with_cancel(
-        &self,
-        intent: &RunIntent,
-        _cancelled: &(dyn Fn() -> bool + Sync),
-    ) -> Recovery {
-        self.recover(intent).await
-    }
-
+    async fn recover(&self, intent: &RunIntent, fence: &dyn Fence) -> Recovery;
     async fn observe(&self, runs: &[WatchedRun], budget: Duration) -> Vec<(String, Observation)>;
-    async fn cancel(&self, run: &WatchedRun) -> CancelOutcome;
-    async fn cleanup(&self, run: &WatchedRun) -> CancelOutcome {
-        self.cancel(run).await
-    }
-    async fn finish(&self, _run: &WatchedRun) -> Result<()> {
-        Ok(())
-    }
-    async fn quote(&self, _run: &WatchedRun, _launch: &LaunchSpec) -> Result<Option<Quote>> {
-        Ok(None)
-    }
-    async fn unwatch(&self, _run: &WatchedRun) {}
-    fn forget_logs(&self, _forgotten: &dyn Fn(&str) -> bool) {}
-    async fn drain_log(&self, _run: &WatchedRun) -> Result<()> {
-        Ok(())
-    }
-    async fn signals(
-        &self,
-        _run: &WatchedRun,
-        _terminal: bool,
-        _previous: Option<&orx_signals::Snapshot>,
-    ) -> Result<Option<(orx_signals::Snapshot, Option<(i64, i64)>)>> {
-        Ok(None)
-    }
-    async fn configure_signals(
-        &self,
-        _run: &WatchedRun,
-        _config: &orx_signals::Config,
-    ) -> Result<()> {
-        Ok(())
-    }
+    async fn stop(&self, run: &WatchedRun, what: Stop) -> StopProof;
     async fn read_log(
         &self,
         run: &WatchedRun,
@@ -337,6 +324,15 @@ pub trait Backend: Send + Sync {
         range: ByteRange,
         ident: Option<&FileIdent>,
     ) -> Result<LogPage>;
+    async fn quote(&self, _run: &WatchedRun, _launch: &LaunchSpec) -> Result<Option<Quote>> {
+        Ok(None)
+    }
+    async fn signals(&self, _run: &WatchedRun, _fold: Fold<'_>) -> Result<Option<Folded>> {
+        Ok(None)
+    }
+    async fn release(&self, _why: Release<'_>) -> Result<()> {
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
@@ -357,20 +353,17 @@ pub struct Preflight {
     pub detail: Option<String>,
 }
 
-#[derive(Debug, Clone)]
-pub struct StagedSource(pub SourceSnapshot);
-
 #[async_trait]
 // async-trait marks its boxed futures `#[must_use]`; clippy 1.99 flags that generated code.
 #[allow(clippy::double_must_use)]
-pub trait ComputeBackend: Send + Sync {
+pub(crate) trait ComputeBackend: Send + Sync {
     fn capabilities(&self) -> Capabilities;
     async fn preflight(&self, spec: &RunSpec) -> Result<Preflight>;
     async fn stage_source(
         &self,
         project: &LocalProject,
         experiment: &LocalExperiment,
-    ) -> Result<StagedSource>;
+    ) -> Result<SourceSnapshot>;
     async fn prepare(
         &self,
         spec: &RunSpec,

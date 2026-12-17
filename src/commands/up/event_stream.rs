@@ -71,9 +71,9 @@ pub(super) const UPDATE_SAMPLE_INTERVAL: Duration = Duration::from_secs(10);
 
 async fn event_loop(
     tx: mpsc::Sender<UiEvent>,
-    mut runs: Option<tokio::sync::broadcast::Receiver<::runs::bus::RunEvent>>,
+    mut runs: Option<tokio::sync::broadcast::Receiver<::runs::RunEvent>>,
 ) {
-    use ::runs::bus::RunEvent;
+    use ::runs::RunEvent;
     use tokio::sync::broadcast::error::RecvError;
     let period = Duration::from_millis(500);
     let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
@@ -257,9 +257,9 @@ fn push_chat_run_events(
 fn run_events(
     store: &Store,
     cursor: &mut EventCursor,
-    event: Option<::runs::bus::RunEvent>,
+    event: Option<::runs::RunEvent>,
 ) -> Result<Vec<UiEvent>> {
-    use ::runs::bus::RunEvent;
+    use ::runs::RunEvent;
     let first = event.is_none() && cursor.runs.is_empty();
     let runs = match &event {
         None => store.list_runs(200)?,

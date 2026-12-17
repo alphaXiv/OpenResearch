@@ -107,9 +107,10 @@ pub(super) fn unowned_usage(
     token_notification(events, models, method, params)
 }
 
-pub fn running_turn_model(thread: &str) -> Option<(String, Option<String>)> {
+pub fn running_turn_attribution(thread: &str) -> Option<(&'static str, String, Option<String>)> {
     let rollout = std::fs::read_to_string(super::home::codex_session(thread).ok()??.path).ok()?;
-    running_turn(&rollout)
+    let (turn, model) = running_turn(&rollout)?;
+    Some(("codex", reroute_key(thread, &turn), model))
 }
 
 fn running_turn(rollout: &str) -> Option<(String, Option<String>)> {

@@ -4,7 +4,7 @@ use std::time::Duration;
 use diesel::prelude::*;
 
 use super::bus::RunEvent;
-use super::{load, phase_of, CancelOutcome, Engine, Handle, Observation, Phase};
+use super::{load, phase_of, Engine, Handle, Observation, Phase, StopProof};
 use store::schema::runs;
 use store::{Contact, EngineRunState, StoredRun, ATTENTION, RECOVERED, TERMINAL};
 use system::error::{anyhow, Result};
@@ -286,7 +286,7 @@ impl Engine {
         {
             return Ok(());
         }
-        let hosted = matches!(super::handle_of(&row), Some(Handle::Api { .. }));
+        let hosted = super::handle_of(&row).is_some_and(|handle| handle.is_hosted());
         let now = self.clock.wall_ms();
         self.commit(run_id, |phase, state| {
             let verifying = self
@@ -385,11 +385,11 @@ impl Engine {
         Ok(())
     }
 
-    pub(super) fn apply_cancel(&self, run: &StoredRun, outcome: CancelOutcome) -> Result<()> {
+    pub(super) fn apply_cancel(&self, run: &StoredRun, outcome: StopProof) -> Result<()> {
         self.commit(&run.id, |phase, _| match &outcome {
-            CancelOutcome::Verified if phase.is_terminal() => Change::contact(Contact::Live),
-            CancelOutcome::Verified => Change::terminal(Phase::Cancelled, None),
-            CancelOutcome::Undelivered { .. } | CancelOutcome::Pending => Change::default(),
+            StopProof::Verified if phase.is_terminal() => Change::contact(Contact::Live),
+            StopProof::Verified => Change::terminal(Phase::Cancelled, None),
+            StopProof::Undelivered { .. } | StopProof::Pending => Change::default(),
         })
     }
 
@@ -579,7 +579,7 @@ impl Engine {
                         if matches!(
                             contact,
                             Contact::NeedsAuth { .. } | Contact::Unreachable { .. }
-                        ) && matches!(super::handle_of(&run), Some(Handle::OpenResearch { .. }))
+                        ) && super::handle_of(&run).is_some_and(|handle| handle.is_rental())
                         {
                             body.push(' ');
                             body.push_str(&crate::LABELS["run_notice_rental_billing"]);
@@ -629,7 +629,7 @@ impl Engine {
             }
             if phase.is_terminal() && !tombstone {
                 memory.cancels_sent.remove(run_id);
-                memory.cancel_errors.remove(run_id);
+                super::lock(&super::CANCEL_ERRORS).remove(run_id);
                 memory.verifying.remove(run_id);
                 super::locks::release(run_id);
             }

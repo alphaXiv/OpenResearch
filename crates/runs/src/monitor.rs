@@ -707,10 +707,7 @@ fn estimate_input(
         started_at: life.start() as f64,
         contact_lost: life.contact_lost(),
         ends_at: life.ends_at().map(|at| at as f64),
-        machine_cost_unknown: matches!(
-            life.kind.as_str(),
-            "openresearch_job" | "hf_job" | "modal_job" | "vercel_job"
-        ),
+        machine_cost_unknown: compute::handle::machine_cost_unknown(&life.kind),
     };
     let empty;
     let signals = match snapshot {
@@ -1904,9 +1901,10 @@ fn reprojected(store: &Store, run: &StoredRun, now: i64) -> Result<Arc<Projectio
     })
 }
 
-pub async fn keep_current(engine: Arc<super::Engine>, mut stop: tokio::sync::watch::Receiver<()>) {
+pub async fn keep_current(runs: Arc<super::Runs>, mut stop: tokio::sync::watch::Receiver<()>) {
     use super::bus::RunEvent;
     use tokio::sync::broadcast::error::RecvError;
+    let engine = runs.engine.clone();
     let sink = engine.clone();
     install_events(move |run_id, event| sink.bus.publish(RunEvent::Monitor { run_id, event }));
     let mut events = engine.bus.subscribe();
@@ -2144,7 +2142,9 @@ fn check_rules(
             record(store)?;
         }
     }
-    crate::hooks().notices_queued(woken);
+    if let Some(engine) = engine {
+        engine.notices_queued(woken);
+    }
     Ok(())
 }
 

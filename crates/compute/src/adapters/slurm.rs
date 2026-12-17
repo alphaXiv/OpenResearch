@@ -7,11 +7,11 @@ use orx_host_proto::*;
 use serde::Deserialize;
 use tokio::sync::Mutex;
 
-use super::api::interrupted;
+use super::hosted::interrupted;
 use super::ssh::{observations, LaunchOptions, Ssh, CANCELLED, UNEXPECTED};
-use crate::api::{
-    Backend, CancelOutcome, Fence, Handle, LaunchError, Observation, Recovery, RunIntent,
-    WatchedRun,
+use crate::backend::{
+    Backend, Fence, Fold, Folded, Handle, LaunchError, Observation, Recovery, Release, RunIntent,
+    Stop, StopProof, WatchedRun,
 };
 use system::clock::Clock;
 use system::error::{bail, Result};
@@ -141,16 +141,7 @@ impl Backend for Slurm {
         self.submit(intent, fence).await
     }
 
-    async fn recover(&self, intent: &RunIntent) -> Recovery {
-        self.recover_with_cancel(intent, &|| intent.run.cancel_requested)
-            .await
-    }
-
-    async fn recover_with_cancel(
-        &self,
-        intent: &RunIntent,
-        cancelled: &(dyn Fn() -> bool + Sync),
-    ) -> Recovery {
+    async fn recover(&self, intent: &RunIntent, fence: &dyn Fence) -> Recovery {
         match self
             .ssh
             .request(Request::Inspect {
@@ -179,7 +170,7 @@ impl Backend for Slurm {
                     let id = (!job.job.is_empty()).then_some(job.job);
                     Recovery::Found(self.handle(id))
                 }
-                None if cancelled() => match self
+                None if fence.cancelled() => match self
                     .ssh
                     .request(Request::Cancel {
                         run: intent.run.id.clone(),
@@ -286,9 +277,12 @@ impl Backend for Slurm {
         result
     }
 
-    async fn cancel(&self, run: &WatchedRun) -> CancelOutcome {
+    async fn stop(&self, run: &WatchedRun, what: Stop) -> StopProof {
+        if matches!(what, Stop::Leftovers) {
+            return self.ssh.stop(run, what).await;
+        }
         if let Err(error) = self.ssh.validate(run) {
-            return CancelOutcome::Undelivered {
+            return StopProof::Undelivered {
                 detail: error.to_string(),
             };
         }
@@ -296,39 +290,24 @@ impl Backend for Slurm {
             run: run.id.clone(),
         };
         if let Err(error) = self.ssh.request(request).await {
-            return CancelOutcome::Undelivered {
+            return StopProof::Undelivered {
                 detail: error.to_string(),
             };
         }
 
         self.queue.lock().await.next = Duration::ZERO;
-        CancelOutcome::Pending
+        StopProof::Pending
     }
 
-    async fn cleanup(&self, run: &WatchedRun) -> CancelOutcome {
-        Backend::cleanup(self.ssh.as_ref(), run).await
+    async fn release(&self, why: Release<'_>) -> Result<()> {
+        if let Release::Unwatched(run) = why {
+            self.queue.lock().await.jobs.remove(&run.id);
+        }
+        self.ssh.release(why).await
     }
 
-    async fn unwatch(&self, run: &WatchedRun) {
-        self.queue.lock().await.jobs.remove(&run.id);
-        self.ssh.unwatch(run).await;
-    }
-
-    async fn configure_signals(
-        &self,
-        run: &WatchedRun,
-        config: &orx_signals::Config,
-    ) -> Result<()> {
-        self.ssh.configure_signals(run, config).await
-    }
-
-    async fn signals(
-        &self,
-        run: &WatchedRun,
-        terminal: bool,
-        previous: Option<&orx_signals::Snapshot>,
-    ) -> Result<Option<(orx_signals::Snapshot, Option<(i64, i64)>)>> {
-        self.ssh.signals(run, terminal, previous).await
+    async fn signals(&self, run: &WatchedRun, fold: Fold<'_>) -> Result<Option<Folded>> {
+        self.ssh.signals(run, fold).await
     }
 
     async fn read_log(

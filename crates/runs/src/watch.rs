@@ -9,6 +9,7 @@ use futures::StreamExt;
 use serde_json::{json, Map, Value};
 
 use super::{lock, ByteRange, LogPage, Phase};
+use agents::models::routes::{OwnWatcher, WatchPick};
 use agents::{sign_in_revision, OneShot, OneShotAuthError, OneShotQuality, OneShotUsage};
 use store::{
     LookResult, Store, StoredChatSession, StoredRun, StoredUiState, WatchCount, WatchLook,
@@ -117,25 +118,6 @@ impl WatchRoute {
     }
 }
 
-fn cheap_name(model: &str) -> Option<&'static str> {
-    let canonical = agents::models::routes::canonical(model);
-    if canonical.starts_with("claude-") {
-        Some("haiku")
-    } else if canonical.starts_with("gpt-") {
-        Some("luna")
-    } else {
-        None
-    }
-}
-
-fn cheap_kind(model: &str) -> Option<&'static str> {
-    let canonical = agents::models::routes::canonical(model);
-    if canonical == "haiku" {
-        return Some("haiku");
-    }
-    cheap_name(model).filter(|name| canonical.split('-').any(|part| part == *name))
-}
-
 pub fn watch_routes(catalog: &Value, ui: &StoredUiState) -> Result<Option<Vec<WatchRoute>>> {
     use agents::models::routes as model_routes;
 
@@ -163,8 +145,7 @@ pub fn watch_routes(catalog: &Value, ui: &StoredUiState) -> Result<Option<Vec<Wa
             let Some(id) = model["id"].as_str().filter(|id| agents::concrete_model(id)) else {
                 continue;
             };
-            // Claude Code's one-shot runs Haiku whatever model it is given.
-            if harness == "claude-code" && cheap_kind(id) != Some("haiku") {
+            if model_routes::watch_rank(harness, id).is_none() {
                 continue;
             }
             let name = model_routes::parse(
@@ -184,11 +165,7 @@ pub fn watch_routes(catalog: &Value, ui: &StoredUiState) -> Result<Option<Vec<Wa
             });
         }
     }
-    routes.sort_by_key(|route| match route.model.as_str() {
-        model if cheap_kind(model).is_some() => 0,
-        model if model_routes::free(model) => 1,
-        _ => 2,
-    });
+    routes.sort_by_key(|route| model_routes::watch_rank(&route.harness, &route.model));
     Ok(Some(routes))
 }
 
@@ -243,14 +220,14 @@ fn own_route(
 }
 
 fn own_cheap(harness: &str, profile: Option<String>) -> Watching {
-    match harness {
-        "claude-code" => Watching::Selected {
+    match agents::models::routes::own_watcher(harness) {
+        Some(OwnWatcher::Fixed { label }) => Watching::Selected {
             harness: harness.into(),
             profile,
             model: None,
-            label: "Claude Haiku".into(),
+            label: label.into(),
         },
-        "codex" => {
+        Some(OwnWatcher::Catalog { agent, family }) => {
             let known = luna()
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -259,10 +236,10 @@ fn own_cheap(harness: &str, profile: Option<String>) -> Watching {
             match known {
                 None => Watching::ReadingRoutes,
                 Some(Err(cause)) => Watching::Unavailable(format!(
-                    "Couldn't read which models Codex offers: {cause}"
+                    "Couldn't read which models {agent} offers: {cause}"
                 )),
                 Some(Ok(None)) => {
-                    Watching::Unavailable("Codex offers no GPT Luna to watch with".into())
+                    Watching::Unavailable(format!("{agent} offers no {family} to watch with"))
                 }
                 Some(Ok(Some((model, label)))) => Watching::Selected {
                     harness: harness.into(),
@@ -272,51 +249,29 @@ fn own_cheap(harness: &str, profile: Option<String>) -> Watching {
                 },
             }
         }
-        _ => Watching::Unavailable(format!("{harness} has no watching model")),
+        None => Watching::Unavailable(format!("{harness} has no watching model")),
     }
 }
 
 fn unpicked(chat: &StoredChatSession, routes: Option<&[WatchRoute]>) -> Watching {
-    if matches!(chat.harness.as_str(), "claude-code" | "codex") {
-        return own_cheap(&chat.harness, chat.profile_id.clone());
-    }
-    if let Some(agent) = std::env::var("ORX_WATCH_WITH")
-        .ok()
-        .filter(|id| !id.is_empty())
-    {
-        return own_cheap(&agent, None);
-    }
     let model = chat.model.as_deref().unwrap_or_default();
-    if chat.harness == "opencode" && agents::models::routes::free(model) {
-        return own_route(chat, routes)
-            .map_or_else(Watching::Unavailable, |route| route.watching());
+    let pick = agents::models::routes::pick_watcher(&chat.harness, model, routes, |route| {
+        (&route.harness, route.profile.is_some(), &route.model)
+    });
+    match pick {
+        WatchPick::Own {
+            harness,
+            chat_profile,
+        } => own_cheap(&harness, chat.profile_id.clone().filter(|_| chat_profile)),
+        WatchPick::ChatModel => {
+            own_route(chat, routes).map_or_else(Watching::Unavailable, |route| route.watching())
+        }
+        WatchPick::Route(index) => {
+            routes.map_or(Watching::NeedsPick, |routes| routes[index].watching())
+        }
+        WatchPick::ReadingRoutes => Watching::ReadingRoutes,
+        WatchPick::NeedsPick => Watching::NeedsPick,
     }
-    let Some(cheap) = cheap_name(model) else {
-        return Watching::NeedsPick;
-    };
-    let Some(routes) = routes else {
-        return Watching::ReadingRoutes;
-    };
-    let provider = model.split_once('/').map(|(provider, _)| provider);
-    let same_provider = |route: &WatchRoute| {
-        chat.harness == "opencode"
-            && route.harness == "opencode"
-            && route.model.split_once('/').map(|(provider, _)| provider) == provider
-    };
-    let own_agent = if cheap == "haiku" {
-        "claude-code"
-    } else {
-        "codex"
-    };
-    routes
-        .iter()
-        .filter(|route| cheap_kind(&route.model) == Some(cheap))
-        .filter(|route| same_provider(route) || route.harness == own_agent)
-        .min_by_key(|route| {
-            let newest = std::cmp::Reverse(agents::models::routes::canonical(&route.model));
-            (!same_provider(route), route.profile.is_some(), newest)
-        })
-        .map_or(Watching::NeedsPick, WatchRoute::watching)
 }
 
 pub fn watching_model(store: &Store, chat: &StoredChatSession) -> Result<Watching> {
@@ -365,7 +320,7 @@ pub fn watching_model(store: &Store, chat: &StoredChatSession) -> Result<Watchin
             agent.spec().name
         )));
     }
-    if matches!(harness.as_str(), "claude-code" | "codex") {
+    if agents::models::routes::own_watcher(harness).is_some() {
         if let Some(rejected) = store.watch_auth_refusal(harness, profile.as_deref())? {
             if rejected == sign_in_revision(harness, profile.as_deref())? {
                 return Ok(Watching::NeedsSignIn(agent.spec().name.to_string()));
@@ -599,8 +554,8 @@ struct Owned {
     runs: Vec<(Now, Vec<String>)>,
 }
 
-#[derive(Default)]
 struct State {
+    host: Arc<crate::Runs>,
     runs: HashMap<String, Seen>,
     looking: Arc<Mutex<BTreeSet<String>>>,
     looks: tokio::task::JoinSet<()>,
@@ -658,6 +613,7 @@ impl Instrumentation {
 }
 
 async fn instrumentation(
+    host: &crate::Runs,
     store: &Mutex<Store>,
     seen: &mut Seen,
     run: &Now,
@@ -770,9 +726,7 @@ async fn instrumentation(
             &run.run.id,
             std::sync::Arc::new(compiled),
             limit,
-            |range, expected| {
-                crate::hooks().run_log(&run.run.id, range, expected.or_else(|| ident.clone()))
-            },
+            |range, expected| host.log(&run.run.id, range, expected.or_else(|| ident.clone())),
         ))
         .await?;
         if cursor.is_some() && replay.cursor.offset < limit {
@@ -808,6 +762,7 @@ fn wake() -> &'static tokio::sync::Notify {
 }
 
 pub async fn keep_watching<Agents, Detected>(
+    host: Arc<crate::Runs>,
     agents: Agents,
     mut stop: tokio::sync::watch::Receiver<()>,
 ) where
@@ -828,7 +783,12 @@ pub async fn keep_watching<Agents, Detected>(
             prepared.len()
         );
     }
-    let mut state = State::default();
+    let mut state = State {
+        host,
+        runs: HashMap::new(),
+        looking: Arc::default(),
+        looks: tokio::task::JoinSet::new(),
+    };
     let mut tick = tokio::time::interval(system::clock::paced(Duration::from_secs(5)));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
@@ -860,6 +820,7 @@ pub async fn keep_watching<Agents, Detected>(
 
 fn spawn_looks(state: &mut State, chat: String) {
     let looking = state.looking.clone();
+    let host = state.host.clone();
     state.looks.spawn(async move {
         loop {
             let next = Store::open().and_then(|store| store.prepared_watch_looks(&chat));
@@ -873,7 +834,7 @@ fn spawn_looks(state: &mut State, chat: String) {
                     break;
                 }
             };
-            if let Err(error) = take(id).await {
+            if let Err(error) = take(&host, id).await {
                 eprintln!("orx up: watcher: look {id}: {error:#}");
                 let failed = Store::open().and_then(|store| {
                     let result = if error.is::<OneShotAuthError>() {
@@ -944,6 +905,8 @@ fn owner(
 }
 
 async fn pass(state: &mut State) -> Result<()> {
+    let host = state.host.clone();
+    let host = host.as_ref();
     let now = system::now_ms();
     let store = Mutex::new(Store::open()?);
     let (owned, unwatched, codex) = {
@@ -960,10 +923,12 @@ async fn pass(state: &mut State) -> Result<()> {
             let live = !store::is_terminal_status(&run.status);
             let found = owner(&store, &run)?;
             for id in store.run_followers(&run.id)? {
-                if let Some(chat) = store
-                    .get_chat_session(&id)?
-                    .filter(|c| c.harness == "codex")
-                {
+                if let Some(chat) = store.get_chat_session(&id)?.filter(|c| {
+                    matches!(
+                        agents::models::routes::own_watcher(&c.harness),
+                        Some(OwnWatcher::Catalog { .. })
+                    )
+                }) {
                     codex.insert(chat.profile_id);
                 }
             }
@@ -1022,8 +987,8 @@ async fn pass(state: &mut State) -> Result<()> {
         let mut seen = state.runs.remove(&run.run.id).unwrap_or_default();
         let store = &store;
         reads.push(async move {
-            let counts = scan(store, &mut seen, run).await;
-            let warning = match instrumentation(store, &mut seen, run, now).await {
+            let counts = scan(host, store, &mut seen, run).await;
+            let warning = match instrumentation(host, store, &mut seen, run, now).await {
                 Ok(warning) => warning,
                 Err(error) => {
                     eprintln!(
@@ -1033,7 +998,7 @@ async fn pass(state: &mut State) -> Result<()> {
                     None
                 }
             };
-            trip::check(store, &mut seen, run, now).await;
+            trip::check(host, store, &mut seen, run, now).await;
             (
                 run.run.id.clone(),
                 run.run.experiment_id.clone(),
@@ -1105,7 +1070,7 @@ async fn pass(state: &mut State) -> Result<()> {
             }
         }
         tx.commit()?;
-        crate::hooks().notices_queued(notified);
+        host.engine.notices_queued(notified);
     }
     start.extend(waiting);
     for chat in start {
@@ -1136,7 +1101,12 @@ fn never_started(store: &Store, run: &StoredRun) -> Result<bool> {
 
 type CountAdvance = (WatchCount, u64, u64, String);
 
-async fn scan(store: &Mutex<Store>, seen: &mut Seen, run: &Now) -> Vec<CountAdvance> {
+async fn scan(
+    host: &crate::Runs,
+    store: &Mutex<Store>,
+    seen: &mut Seen,
+    run: &Now,
+) -> Vec<CountAdvance> {
     let answered = run.answered();
     let (look, cursor) = answered.map_or((None, &Value::Null), |(look, row)| {
         (Some(look.id), &row.cursor)
@@ -1167,6 +1137,7 @@ async fn scan(store: &Mutex<Store>, seen: &mut Seen, run: &Now) -> Vec<CountAdva
     let mut read_now = Vec::new();
     if unfolded(folded, entry.ident.as_deref(), entry.offset) {
         let read = bounded(read_lines(
+            host,
             &run.run.id,
             entry.ident.as_deref(),
             entry.offset,
@@ -1212,7 +1183,7 @@ async fn scan(store: &Mutex<Store>, seen: &mut Seen, run: &Now) -> Vec<CountAdva
             }
         }
     }
-    count(store, run, &read_now, folded).await
+    count(host, store, run, &read_now, folded).await
 }
 
 fn unfolded(folded: Option<&(String, u64)>, ident: Option<&str>, offset: u64) -> bool {
@@ -1228,6 +1199,7 @@ async fn bounded<T>(read: impl std::future::Future<Output = Result<T>>) -> Resul
 type Read = ((Option<String>, u64), (String, Vec<digest::Line>, u64));
 
 async fn count(
+    host: &crate::Runs,
     store: &Mutex<Store>,
     run: &Now,
     scanned: &[Read],
@@ -1257,7 +1229,7 @@ async fn count(
         let (read_ident, read, to) = match shared {
             Some((_, (ident, lines, to))) => (ident, lines, *to),
             None if !unfolded(folded, expected, offset) => continue,
-            None => match bounded(read_lines(&run.run.id, expected, offset, SCAN)).await {
+            None => match bounded(read_lines(host, &run.run.id, expected, offset, SCAN)).await {
                 Ok((ident, lines, to, _)) => {
                     own = (ident, lines);
                     (&own.0, &own.1, to)
@@ -1292,11 +1264,12 @@ async fn count(
     updates
 }
 
-async fn backfill(run: &str, pattern: &str) -> Result<Option<u64>> {
+async fn backfill(host: &crate::Runs, run: &str, pattern: &str) -> Result<Option<u64>> {
     let regex = reply::pattern(pattern).map_err(|error| anyhow!("{error}"))?;
     let (mut ident, mut offset, mut count) = (None::<String>, 0, 0);
     for _ in 0..16 {
-        let (read_ident, lines, to, len) = read_lines(run, ident.as_deref(), offset, SCAN).await?;
+        let (read_ident, lines, to, len) =
+            read_lines(host, run, ident.as_deref(), offset, SCAN).await?;
         if ident.as_deref().is_some_and(|ident| ident != read_ident) {
             return Ok(None);
         }
@@ -1324,6 +1297,7 @@ async fn backfill(run: &str, pattern: &str) -> Result<Option<u64>> {
 }
 
 async fn read_lines(
+    host: &crate::Runs,
     run: &str,
     ident: Option<&str>,
     from: u64,
@@ -1334,8 +1308,8 @@ async fn read_lines(
         .transpose()
         .map_err(|error| anyhow!("{error}"))?;
     let mut start = from;
-    let mut page = crate::hooks()
-        .run_log(
+    let mut page = host
+        .log(
             run,
             ByteRange {
                 start,
@@ -1346,9 +1320,7 @@ async fn read_lines(
         .await?;
     if let LogPage::Reset { .. } = page {
         start = 0;
-        page = crate::hooks()
-            .run_log(run, ByteRange { start, end: max }, None)
-            .await?;
+        page = host.log(run, ByteRange { start, end: max }, None).await?;
     }
     let LogPage::Data {
         len,
@@ -1385,6 +1357,7 @@ async fn read_lines(
 }
 
 async fn flag_evidence(
+    host: &crate::Runs,
     run: &str,
     log: &digest::LogRead,
     cited: &[(u64, u64)],
@@ -1415,16 +1388,21 @@ async fn flag_evidence(
             return evidence.clone();
         }
     }
-    evidence_of(run, log.ident.as_deref(), &lines).await
+    evidence_of(host, run, log.ident.as_deref(), &lines).await
 }
 
-async fn evidence_of(run: &str, ident: Option<&str>, lines: &[&digest::Line]) -> Value {
+async fn evidence_of(
+    host: &crate::Runs,
+    run: &str,
+    ident: Option<&str>,
+    lines: &[&digest::Line],
+) -> Value {
     let (Some(first), Some(last), Some(ident)) = (lines.first(), lines.last(), ident) else {
         return Value::Null;
     };
     let numbers = tokio::time::timeout(
         READ_TIMEOUT,
-        line_numbers(run, ident, &[first.from, last.from]),
+        line_numbers(host, run, ident, &[first.from, last.from]),
     )
     .await
     .ok()
@@ -1450,12 +1428,14 @@ async fn evidence_of(run: &str, ident: Option<&str>, lines: &[&digest::Line]) ->
     })
 }
 
-async fn line_numbers(run: &str, ident: &str, at: &[u64]) -> Option<Vec<u64>> {
+async fn line_numbers(host: &crate::Runs, run: &str, ident: &str, at: &[u64]) -> Option<Vec<u64>> {
     let end = at.iter().copied().max()?;
     let mut found = vec![None; at.len()];
     let (mut offset, mut counted) = (0, 0);
     for _ in 0..64 {
-        let (read, lines, to, _) = read_lines(run, Some(ident), offset, SCAN).await.ok()?;
+        let (read, lines, to, _) = read_lines(host, run, Some(ident), offset, SCAN)
+            .await
+            .ok()?;
         if read != ident || lines.is_empty() {
             return None;
         }
@@ -2226,7 +2206,7 @@ fn moving(run: &Now) -> Vec<f64> {
     values
 }
 
-async fn take(id: i64) -> Result<()> {
+async fn take(host: &crate::Runs, id: i64) -> Result<()> {
     let (look, rows, chat, watching, runs) = {
         let store = Store::open()?;
         let look = store
@@ -2279,7 +2259,10 @@ async fn take(id: i64) -> Result<()> {
         let cursor = run
             .answered()
             .map_or(Value::Null, |(_, row)| row.cursor.clone());
-        logs.insert(run.run.id.clone(), log_since(&run.run.id, &cursor).await);
+        logs.insert(
+            run.run.id.clone(),
+            log_since(host, &run.run.id, &cursor).await,
+        );
     }
     let unread: BTreeMap<String, digest::LogRead> = logs
         .iter()
@@ -2372,7 +2355,7 @@ async fn take(id: i64) -> Result<()> {
             .rev()
             .find(|(_, row)| matches!(row.result.as_deref(), Some("line" | "same" | "flag")))
             .map_or(Value::Null, |(_, row)| row.cursor);
-        match bounded(log_since(parent, &cursor)).await {
+        match bounded(log_since(host, parent, &cursor)).await {
             Ok(read) => {
                 let mut kinds = read.families;
                 kinds.extend(
@@ -2765,7 +2748,7 @@ async fn take(id: i64) -> Result<()> {
             cursor.remove("withheld");
             cursor.remove("omitted");
         }
-        let notes = withheld_notes(run, &row.key, sent, read_log).await;
+        let notes = withheld_notes(host, run, &row.key, sent, read_log).await;
         if !notes.is_empty() {
             cursor["withheld"] = json!(notes);
         }
@@ -2788,7 +2771,7 @@ async fn take(id: i64) -> Result<()> {
             for (_, token) in reply::tokens(template, false).unwrap_or_default() {
                 if let reply::Token::Count(_, pattern) = token {
                     if !known.contains(&pattern) && !fresh.contains_key(&pattern) {
-                        if let Some(count) = backfill(&run.run.id, &pattern).await? {
+                        if let Some(count) = backfill(host, &run.run.id, &pattern).await? {
                             fresh.insert(pattern, json!(count));
                         }
                     }
@@ -2819,7 +2802,7 @@ async fn take(id: i64) -> Result<()> {
             (read.runs.get(&row.key), result)
         {
             let cited = match read_log {
-                Ok(log) => flag_evidence(&run.run.id, log, evidence, &run.noted).await,
+                Ok(log) => flag_evidence(host, &run.run.id, log, evidence, &run.noted).await,
                 Err(_) => Value::Null,
             };
             let body = json!({
@@ -2862,7 +2845,7 @@ async fn take(id: i64) -> Result<()> {
             let Some(run) = keyed.get(&key) else { continue };
             let counted = Store::open()?.watch_counts(&run.run.id)?;
             if !counted.iter().any(|(known, ..)| *known == pattern) {
-                backfill(&run.run.id, &pattern).await?;
+                backfill(host, &run.run.id, &pattern).await?;
             }
         }
     }
@@ -2911,7 +2894,7 @@ async fn take(id: i64) -> Result<()> {
         &results,
         &flags,
     )?;
-    crate::hooks().notices_queued(woken);
+    host.engine.notices_queued(woken);
     if let Some(said) = read.notes {
         notes()
             .lock()
@@ -2965,6 +2948,7 @@ fn notes() -> &'static Mutex<HashMap<String, String>> {
 }
 
 async fn withheld_notes(
+    host: &crate::Runs,
     run: &Now,
     key: &str,
     sent: &[digest::Digest],
@@ -2989,7 +2973,7 @@ async fn withheld_notes(
     let numbers = match ident {
         Some(ident) if !lines.is_empty() => {
             let at: Vec<u64> = lines.iter().map(|(at, _)| *at).collect();
-            line_numbers(&run.run.id, ident, &at).await
+            line_numbers(host, &run.run.id, ident, &at).await
         }
         _ => None,
     };
@@ -3026,10 +3010,10 @@ async fn withheld_notes(
     notes
 }
 
-async fn log_since(run: &str, cursor: &Value) -> Result<digest::LogRead> {
+async fn log_since(host: &crate::Runs, run: &str, cursor: &Value) -> Result<digest::LogRead> {
     let ident = cursor["ident"].as_str();
     let from = cursor["to"].as_u64().unwrap_or(0);
-    let (head_ident, head, ..) = read_lines(run, None, 0, 16 * 1024).await?;
+    let (head_ident, head, ..) = read_lines(host, run, None, 0, 16 * 1024).await?;
     let head: Vec<digest::Line> = head
         .into_iter()
         .filter(|line| {
@@ -3041,7 +3025,7 @@ async fn log_since(run: &str, cursor: &Value) -> Result<digest::LogRead> {
     let from = if same { from } else { 0 };
     let head_shown = same && cursor["headShown"] == true;
     let (_, mut lines, mut to, len) =
-        read_lines(run, Some(&head_ident), from, READ_HEAD + READ_TAIL).await?;
+        read_lines(host, run, Some(&head_ident), from, READ_HEAD + READ_TAIL).await?;
     let mut unread = 0;
     if let Some(len) = len.filter(|len| *len > to) {
         lines.truncate(
@@ -3052,7 +3036,7 @@ async fn log_since(run: &str, cursor: &Value) -> Result<digest::LogRead> {
         );
         let tail_from = len.saturating_sub(READ_TAIL).max(to);
         let (_, tail, tail_to, _) =
-            read_lines(run, Some(&head_ident), tail_from, READ_TAIL).await?;
+            read_lines(host, run, Some(&head_ident), tail_from, READ_TAIL).await?;
         let skip = usize::from(tail_from > 0 && tail_from != to);
         unread = tail_from.saturating_sub(lines.last().map_or(from, |line| line.to));
         lines.extend(tail.into_iter().skip(skip));

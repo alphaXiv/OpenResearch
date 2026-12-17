@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 use std::time::Duration;
 
 use account::openresearch::SandboxTarget;
-use compute::api::{Per, Quote};
+use compute::backend::{Per, Quote};
 use runs::spend::cost;
 use runs::{estimate, monitor, view};
 use store::Store;

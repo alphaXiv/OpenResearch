@@ -64,7 +64,7 @@ impl Run {
             contact,
             cancelling: !store::is_terminal_status(&run.status)
                 && (run.cancel_requested || accepted),
-            cancel_error: super::hooks().cancel_error(&run.id),
+            cancel_error: super::cancel_error(&run.id),
             cancel_unconfirmed,
             waiting_reason,
             host: run_host(store, run)?,
@@ -314,19 +314,10 @@ pub(crate) fn last_error(log: &str) -> Option<&str> {
 }
 
 pub fn run_host(store: &Store, run: &StoredRun) -> Result<Option<String>> {
-    use compute::handle::Handle;
-    Ok(match compute::handle::handle_of(run) {
-        Some(Handle::Ssh { host, .. } | Handle::Slurm { host, .. }) => Some(host),
-        Some(Handle::Legacy { descriptor })
-            if matches!(descriptor.kind.as_str(), "ssh_job" | "slurm_job") =>
-        {
-            descriptor.namespace
-        }
-        _ => store
+    compute::handle::run_host(run, || {
+        Ok(store
             .engine_run_state(&run.id)?
-            .and_then(|state| state.launch)
-            .filter(|launch| matches!(launch.kind.as_str(), "ssh_job" | "slurm_job"))
-            .and_then(|launch| launch.target),
+            .and_then(|state| state.launch))
     })
 }
 

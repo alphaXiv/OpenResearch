@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::managed_env::ManagedEnv;
-use crate::api::{Per, Quote};
+use crate::backend::{Per, Quote};
 use system::error::{anyhow, Result};
 
 const SOURCE_LAUNCHER: &str = r#"
@@ -419,7 +419,7 @@ pub async fn run_job_with_source(
     spec: &JobSubmission,
     archive: &Path,
     digest: &str,
-    fence: Option<&dyn crate::api::Fence>,
+    fence: Option<&dyn crate::backend::Fence>,
 ) -> Result<JobInfo> {
     let python = CLIENT_ENV.ensure().await?;
     let source_dir = archive

@@ -1862,8 +1862,8 @@ async fn cancel_metered_runs(swarm: &StoredSwarm, reason: &str) -> Result<()> {
     {
         let store = Store::open()?;
         for session in swarm_sessions(&store, swarm)? {
-            let billed = store.billed_runs::<compute::api::Quote>(
-                &runs::spend::BILLED,
+            let billed = store.billed_runs::<compute::backend::Quote>(
+                &compute::handle::BILLED,
                 swarm.started_at,
                 Some(&session),
             )?;
@@ -2998,7 +2998,7 @@ pub async fn control_swarm_checkin(
 pub async fn run_coordinator(
     chat: Arc<ChatHost>,
     coordinator: SwarmCoordinatorHandle,
-    mut runs: broadcast::Receiver<runs::bus::RunEvent>,
+    mut runs: broadcast::Receiver<runs::RunEvent>,
     data_dir_move_in_progress: Arc<AtomicBool>,
     data_dir_gate: Arc<Mutex<()>>,
 ) {

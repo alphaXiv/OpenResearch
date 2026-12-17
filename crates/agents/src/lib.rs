@@ -43,8 +43,8 @@ pub use plan_gate::decide as plan_gate_decide;
 pub use plan_gate::subcommand as plan_gate_subcommand;
 pub use registry::{
     agent, all, builtin_agents, catalog_harness_ids, detect, detect_all, end_session,
-    failure_cause, harness_options, launched, resolve_model, shutdown, sign_in_revision, Depth,
-    StarterAgent, BUILTIN_HARNESSES,
+    failure_cause, harness_options, known_origin, launched, resolve_model, shutdown,
+    sign_in_revision, Depth, StarterAgent, BUILTIN_HARNESSES,
 };
 pub use shared::detect::ModelView;
 pub use shared::detect::{detect_spawn_output_timed, spawn_retrying_busy, unique as unique_bins};

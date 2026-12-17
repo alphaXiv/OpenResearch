@@ -1,5 +1,5 @@
-use super::api::{self, Api};
-use crate::api::*;
+use super::hosted::{self, Account};
+use crate::backend::*;
 use system::error::{anyhow, Result};
 use crate::jobs::modal;
 use async_trait::async_trait;
@@ -15,19 +15,19 @@ fn unseen(sandbox: &str) -> String {
 }
 
 #[async_trait]
-impl Api for ModalAccount {
+impl Account for ModalAccount {
     type Cursor = modal::LogResume;
 
     async fn launch(&self, intent: &RunIntent, fence: &dyn Fence) -> Result<Handle, LaunchError> {
         let mut spec: modal::ModalJobSpec =
-            serde_json::from_value(intent.launch.options.clone()).map_err(api::rejected)?;
+            serde_json::from_value(intent.launch.options.clone()).map_err(hosted::rejected)?;
         spec.tags.insert("or_run".into(), intent.run.id.clone());
-        spec.env.extend(crate::launch_env(&intent.run).map_err(api::rejected)?);
-        modal::ensure_env().await.map_err(api::rejected)?;
+        spec.env.extend(crate::launch_env(&intent.run).map_err(hosted::rejected)?);
+        modal::ensure_env().await.map_err(hosted::rejected)?;
         modal::run_job(&spec, Some(fence))
             .await
-            .map(|sandbox| api::handle(intent, vec![sandbox]))
-            .map_err(api::launch_error)
+            .map(|sandbox| hosted::handle(intent, vec![sandbox]))
+            .map_err(hosted::launch_error)
     }
     async fn quote(&self, _run: &WatchedRun, launch: &LaunchSpec) -> Result<Option<Quote>> {
         let spec: modal::ModalJobSpec = serde_json::from_value(launch.options.clone())?;
@@ -40,19 +40,19 @@ impl Api for ModalAccount {
         modal::hourly_price(&resources).await.map(Some)
     }
     async fn recover(&self, _intent: &RunIntent) -> Recovery {
-        api::unknown(
+        hosted::unknown(
             "Modal has no lookup by run label; abandon the run after inspecting the provider",
         )
     }
     async fn inspect(&self, run: &WatchedRun) -> Result<Observation> {
-        let id = api::id(run, "modal_job", None, None)?;
+        let id = hosted::id(run, "modal_job", None, None)?;
         let Some(state) = modal::inspect_job(id).await? else {
             return Ok(Observation::Unreconciled { detail: unseen(id) });
         };
-        Ok(api::stage(&state.stage, state.message, state.exit_code, None, None))
+        Ok(hosted::stage(&state.stage, state.message, state.exit_code, None, None))
     }
     async fn cancel(&self, run: &WatchedRun) -> Result<()> {
-        let id = api::id(run, "modal_job", None, None)?;
+        let id = hosted::id(run, "modal_job", None, None)?;
         if modal::cancel_job(id).await? {
             Ok(())
         } else {
@@ -66,8 +66,8 @@ impl Api for ModalAccount {
         window: std::time::Duration,
         sink: &mut (dyn for<'b, 'c> FnMut(&'b [u8], Option<&'c modal::LogResume>) + Send),
     ) -> Result<bool> {
-        let id = api::id(run, "modal_job", None, None)?;
-        let idle = system::clock::paced(api::STREAM_IDLE);
+        let id = hosted::id(run, "modal_job", None, None)?;
+        let idle = system::clock::paced(hosted::STREAM_IDLE);
         let mut received = 0;
         let outcome = {
             let mut counted = |bytes: &[u8]| {
@@ -80,7 +80,7 @@ impl Api for ModalAccount {
             };
             tokio::time::timeout(window, follow).await
         };
-        Ok(api::closed(outcome, received)?.is_some())
+        Ok(hosted::closed(outcome, received)?.is_some())
     }
 
     fn resume(len: u64) -> Option<modal::LogResume> {

@@ -920,7 +920,10 @@ pub(crate) fn launch_warnings(
     backend: &str,
 ) -> system::error::Result<Vec<String>> {
     use system::error::Context as _;
-    if !compute::backend(backend).is_ok_and(|b| b.capabilities().remote) {
+    if !compute::kinds()
+        .iter()
+        .any(|kind| kind.id == backend && kind.remote)
+    {
         return Ok(Vec::new());
     }
     let saved = crate::config::saved_project_env(store, project_id)

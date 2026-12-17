@@ -1,9 +1,8 @@
-pub mod bus;
+mod bus;
 pub mod commands;
 pub mod estimate;
 pub mod experiments;
 pub mod flags;
-mod hooks;
 mod ledger;
 pub mod locks;
 pub mod logs;
@@ -11,12 +10,12 @@ pub mod media;
 pub mod monitor;
 pub mod notify;
 pub mod process;
-pub mod reconcile;
+mod reconcile;
 pub mod resolve;
-pub mod rules;
+mod rules;
 pub mod run;
-pub mod runtime;
-pub mod signals;
+mod runtime;
+mod signals;
 pub mod spend;
 pub mod submit;
 pub mod view;
@@ -29,18 +28,18 @@ use std::time::Duration;
 use tokio::sync::OwnedMutexGuard;
 
 use bus::Bus;
-use compute::api::{
-    phase_of, Backend, ByteRange, CancelOutcome, Fence, FileIdent, LaunchError, LogFile, LogPage,
-    Observation, Recovery, RunIntent, WatchedRun,
+pub use bus::RunEvent;
+pub use commands::Runs;
+use compute::backend::{
+    phase_of, Backend, ByteRange, Fence, FileIdent, LaunchError, LogFile, LogPage, Observation,
+    Recovery, RunIntent, Stop, StopProof, WatchedRun,
 };
 use compute::handle::{handle_of, is_engine_row, Handle};
+pub use runtime::{ComputeAction, ComputeArgs, PromptEndpoint};
 pub use store::Phase;
 use store::{Contact, EngineRunState, Store, StoredRun, SubmissionFence};
 use system::clock::Clock;
 use system::error::{anyhow, Result};
-
-pub(crate) use hooks::hooks;
-pub use hooks::{install_hooks, Hooks};
 
 pub static LABELS: std::sync::LazyLock<std::collections::HashMap<String, String>> =
     std::sync::LazyLock::new(|| {
@@ -90,16 +89,22 @@ struct Memory {
     retries: HashMap<String, (u32, Duration)>,
     cancels_sent: HashSet<String>,
     verifying: HashMap<String, Weak<()>>,
-    cancel_errors: HashMap<String, String>,
     notify: HashMap<String, u64>,
     logs: HashMap<String, u64>,
 }
 
-pub struct Engine {
+pub(crate) struct Engine {
     store: Mutex<Store>,
     clock: Arc<dyn Clock>,
     pub bus: Bus,
     memory: Mutex<Memory>,
+}
+
+static CANCEL_ERRORS: std::sync::LazyLock<Mutex<HashMap<String, String>>> =
+    std::sync::LazyLock::new(Mutex::default);
+
+pub(crate) fn cancel_error(run_id: &str) -> Option<String> {
+    lock(&CANCEL_ERRORS).get(run_id).cloned()
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -188,7 +193,7 @@ impl Engine {
         let deliverable = matches!(
             state.contact,
             Contact::Live | Contact::Unreconciled { .. } | Contact::Stopping { .. }
-        ) || matches!(&handle, Handle::OpenResearch { .. });
+        ) || handle.is_rental();
         if !wanted || !deliverable {
             return Ok(());
         }
@@ -207,25 +212,25 @@ impl Engine {
             id: run.id.clone(),
             handle,
         };
-        let outcome = if reconcile::is_tombstone(phase, &state.contact) {
-            backend.cleanup(&watched).await
+        let what = if reconcile::is_tombstone(phase, &state.contact) {
+            Stop::Leftovers
         } else {
-            backend.cancel(&watched).await
+            Stop::Run
         };
+        let outcome = backend.stop(&watched, what).await;
         let refused = match &outcome {
-            CancelOutcome::Undelivered { detail } if !phase.is_terminal() => Some(detail.clone()),
+            StopProof::Undelivered { detail } if !phase.is_terminal() => Some(detail.clone()),
             _ => None,
         };
         let changed = {
             let mut memory = self.memory();
-            if matches!(outcome, CancelOutcome::Undelivered { .. }) {
+            if matches!(outcome, StopProof::Undelivered { .. }) {
                 memory.cancels_sent.remove(run_id);
             }
+            let mut errors = lock(&CANCEL_ERRORS);
             match refused {
-                Some(detail) => {
-                    memory.cancel_errors.insert(run_id.into(), detail.clone()) != Some(detail)
-                }
-                None => memory.cancel_errors.remove(run_id).is_some(),
+                Some(detail) => errors.insert(run_id.into(), detail.clone()) != Some(detail),
+                None => errors.remove(run_id).is_some(),
             }
         };
         if changed {
@@ -239,8 +244,10 @@ impl Engine {
         self.apply_cancel(&run, outcome)
     }
 
-    pub fn cancel_error(&self, run_id: &str) -> Option<String> {
-        self.memory().cancel_errors.get(run_id).cloned()
+    pub(crate) fn notices_queued(&self, chats: Vec<String>) {
+        if !chats.is_empty() {
+            self.bus.publish(bus::RunEvent::Notices { chats });
+        }
     }
 
     fn load(&self, run_id: &str) -> Result<(StoredRun, EngineRunState)> {

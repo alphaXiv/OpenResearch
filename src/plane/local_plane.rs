@@ -519,7 +519,7 @@ impl ApiClient {
         let mut client = self.clone();
         let mut events = client.events(&filter, None).await?;
         let mut cursor = 0;
-        let mut identity: Option<compute::api::FileIdent> = None;
+        let mut identity: Option<compute::backend::FileIdent> = None;
         let mut finished = false;
         let mut backoff = Duration::from_millis(250);
         'follow: loop {
@@ -566,9 +566,9 @@ impl ApiClient {
                     Err(error) => return Err(error.into()),
                 };
                 backoff = Duration::from_millis(250);
-                let page: compute::api::LogPage = serde_json::from_slice(&bytes)?;
+                let page: compute::backend::LogPage = serde_json::from_slice(&bytes)?;
                 match page {
-                    compute::api::LogPage::Data {
+                    compute::backend::LogPage::Data {
                         len: _,
                         ident,
                         start,
@@ -589,7 +589,7 @@ impl ApiClient {
                             break;
                         }
                     }
-                    compute::api::LogPage::Reset { info } => {
+                    compute::backend::LogPage::Reset { info } => {
                         if reset {
                             return Err(anyhow!("Log keeps changing; try again"));
                         }

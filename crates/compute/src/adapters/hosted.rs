@@ -1,4 +1,4 @@
-use crate::api::*;
+use crate::backend::*;
 use crate::handle::ApiAccount;
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
@@ -69,7 +69,7 @@ pub fn id<'a>(
 }
 
 #[async_trait]
-pub trait Api: Send + Sync {
+pub trait Account: Send + Sync {
     type Cursor: Clone + Default + Send + Serialize + DeserializeOwned + 'static;
     async fn launch(&self, intent: &RunIntent, fence: &dyn Fence) -> Result<Handle, LaunchError>;
     async fn recover(&self, intent: &RunIntent) -> Recovery;
@@ -184,7 +184,7 @@ fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-pub struct Adapter<A: Api> {
+pub struct Adapter<A: Account> {
     account: Arc<A>,
     clock: Arc<dyn Clock>,
     spools: PathBuf,
@@ -193,182 +193,7 @@ pub struct Adapter<A: Api> {
     drain_window: Duration,
 }
 
-impl<A: Api + 'static> Adapter<A> {
-    pub fn new(account: A, clock: Arc<dyn Clock>, spools: PathBuf) -> Self {
-        Self {
-            account: Arc::new(account),
-            clock,
-            spools,
-            next_observe: tokio::sync::Mutex::new(Duration::ZERO),
-            logs: std::sync::Mutex::default(),
-            drain_window: DRAIN_WINDOW,
-        }
-    }
-
-    fn log(&self, run: &WatchedRun) -> Result<Arc<Log<A::Cursor>>> {
-        let mut logs = lock(&self.logs);
-        if let Some(log) = logs.get(&run.id) {
-            return Ok(log.clone());
-        }
-        let path = spool_path(&self.spools, &run.id)?;
-        std::fs::create_dir_all(&self.spools)?;
-        let (file, len, cursor) = match Self::reopen(&path)? {
-            Some(kept) => kept,
-            None => {
-                let mut options = std::fs::OpenOptions::new();
-                options.create(true).truncate(true).write(true);
-                #[cfg(unix)]
-                std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-                match std::fs::remove_file(checkpoint_path(&path)) {
-                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                        return Err(error.into())
-                    }
-                    _ => {}
-                }
-                // Create before replacing the old spool so its inode cannot be reused.
-                let part = path.with_extension("log.part");
-                let file = options.open(&part)?;
-                std::fs::rename(&part, &path)?;
-                save_checkpoint::<A::Cursor>(&path, None)?;
-                (file, 0, A::Cursor::default())
-            }
-        };
-        let log = Arc::new(Log {
-            spool: Arc::new(std::sync::Mutex::new(Spool {
-                path,
-                len,
-                file: Some(file),
-                cursor,
-                error: None,
-                complete: false,
-                generation: 0,
-                drain: None,
-            })),
-            drain: tokio::sync::Mutex::new(None),
-        });
-        logs.insert(run.id.clone(), log.clone());
-        Ok(log)
-    }
-
-    fn reopen(path: &Path) -> Result<Option<(File, u64, A::Cursor)>> {
-        let file = match std::fs::OpenOptions::new().write(true).open(path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error.into()),
-        };
-        let len = file.metadata()?.len();
-        let saved = match std::fs::read(checkpoint_path(path)) {
-            Ok(bytes) => match serde_json::from_slice::<Option<Checkpoint<A::Cursor>>>(&bytes) {
-                Ok(Some(saved)) if saved.len <= len => Some((saved.len, saved.cursor)),
-                Ok(Some(_)) => None,
-                Ok(None) => A::resume(len).map(|cursor| (len, cursor)),
-                Err(error) => {
-                    eprintln!(
-                        "orx up: starting the provider log {} over, since its saved position \
-                         is unreadable: {error}",
-                        path.display()
-                    );
-                    None
-                }
-            },
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error.into()),
-        };
-        let Some((len, cursor)) = saved else {
-            return Ok(None);
-        };
-        file.set_len(len)?;
-        Ok(Some((file, len, cursor)))
-    }
-}
-
-#[async_trait]
-impl<A: Api + 'static> Backend for Adapter<A> {
-    async fn launch(&self, intent: &RunIntent, fence: &dyn Fence) -> Result<Handle, LaunchError> {
-        self.account.launch(intent, fence).await
-    }
-
-    async fn recover(&self, intent: &RunIntent) -> Recovery {
-        self.account.recover(intent).await
-    }
-
-    async fn quote(&self, run: &WatchedRun, launch: &LaunchSpec) -> Result<Option<Quote>> {
-        self.account.quote(run, launch).await
-    }
-
-    async fn observe(&self, runs: &[WatchedRun], budget: Duration) -> Vec<(String, Observation)> {
-        let mut next = self.next_observe.lock().await;
-        let now = self.clock.monotonic();
-        if now < *next || runs.is_empty() {
-            return vec![];
-        }
-        *next = now + Duration::from_secs(10);
-        drop(next);
-        let work: Vec<_> = runs
-            .iter()
-            .map(|run| async move {
-                let result = tokio::time::timeout(budget, self.account.inspect(run)).await;
-                let observation = match result {
-                    Ok(Ok(observation)) => observation,
-                    Ok(Err(error)) => observation_error(error),
-                    Err(_) => Observation::Unreachable {
-                        cause: "Provider observation timed out".into(),
-                    },
-                };
-                let reachable = !matches!(
-                    observation,
-                    Observation::Unreachable { .. }
-                        | Observation::Unreconciled { .. }
-                        | Observation::NeedsAuth { .. }
-                );
-                let settled = observation.ends_run();
-                let mut observations = vec![(run.id.clone(), observation)];
-                if settled {
-                    observations
-                        .push((run.id.clone(), Observation::Lingering { pids: Vec::new() }));
-                }
-                if let Some(Ok(log)) = reachable.then(|| self.log(run)) {
-                    {
-                        let mut spool = lock(&log.spool);
-                        spool.generation += 1;
-                        spool.complete = false;
-                    }
-                    let _ = tokio::time::timeout(PAGE_STREAM_WAIT, self.drain_log(run)).await;
-                    let len = lock(&log.spool).len;
-                    observations.push((run.id.clone(), Observation::Log { len }));
-                }
-                observations
-            })
-            .collect();
-        stream::iter(work)
-            .buffer_unordered(8)
-            .flat_map(stream::iter)
-            .collect()
-            .await
-    }
-
-    async fn finish(&self, run: &WatchedRun) -> Result<()> {
-        self.account.finish(run).await
-    }
-
-    async fn unwatch(&self, run: &WatchedRun) {
-        self.forget_logs(&|id| id == run.id);
-        if let Ok(path) = spool_path(&self.spools, &run.id) {
-            let _ = std::fs::remove_file(checkpoint_path(&path));
-            let _ = std::fs::remove_file(path);
-        }
-    }
-
-    fn forget_logs(&self, forgotten: &dyn Fn(&str) -> bool) {
-        lock(&self.logs).retain(|id, log| {
-            if !forgotten(id) {
-                return true;
-            }
-            lock(&log.spool).forget();
-            false
-        });
-    }
-
+impl<A: Account + 'static> Adapter<A> {
     async fn drain_log(&self, run: &WatchedRun) -> Result<()> {
         let log = self.log(run)?;
         let mut drain = log.drain.lock().await;
@@ -458,21 +283,205 @@ impl<A: Api + 'static> Backend for Adapter<A> {
         }
     }
 
-    async fn cancel(&self, run: &WatchedRun) -> CancelOutcome {
+    fn forget_logs(&self, forgotten: &(dyn Fn(&str) -> bool + Sync)) {
+        lock(&self.logs).retain(|id, log| {
+            if !forgotten(id) {
+                return true;
+            }
+            lock(&log.spool).forget();
+            false
+        });
+    }
+
+    fn unwatch(&self, run: &WatchedRun) {
+        self.forget_logs(&|id| id == run.id);
+        if let Ok(path) = spool_path(&self.spools, &run.id) {
+            let _ = std::fs::remove_file(checkpoint_path(&path));
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    pub fn new(account: A, clock: Arc<dyn Clock>, spools: PathBuf) -> Self {
+        Self {
+            account: Arc::new(account),
+            clock,
+            spools,
+            next_observe: tokio::sync::Mutex::new(Duration::ZERO),
+            logs: std::sync::Mutex::default(),
+            drain_window: DRAIN_WINDOW,
+        }
+    }
+
+    fn log(&self, run: &WatchedRun) -> Result<Arc<Log<A::Cursor>>> {
+        let mut logs = lock(&self.logs);
+        if let Some(log) = logs.get(&run.id) {
+            return Ok(log.clone());
+        }
+        let path = spool_path(&self.spools, &run.id)?;
+        std::fs::create_dir_all(&self.spools)?;
+        let (file, len, cursor) = match Self::reopen(&path)? {
+            Some(kept) => kept,
+            None => {
+                let mut options = std::fs::OpenOptions::new();
+                options.create(true).truncate(true).write(true);
+                #[cfg(unix)]
+                std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+                match std::fs::remove_file(checkpoint_path(&path)) {
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                        return Err(error.into())
+                    }
+                    _ => {}
+                }
+                // Create before replacing the old spool so its inode cannot be reused.
+                let part = path.with_extension("log.part");
+                let file = options.open(&part)?;
+                std::fs::rename(&part, &path)?;
+                save_checkpoint::<A::Cursor>(&path, None)?;
+                (file, 0, A::Cursor::default())
+            }
+        };
+        let log = Arc::new(Log {
+            spool: Arc::new(std::sync::Mutex::new(Spool {
+                path,
+                len,
+                file: Some(file),
+                cursor,
+                error: None,
+                complete: false,
+                generation: 0,
+                drain: None,
+            })),
+            drain: tokio::sync::Mutex::new(None),
+        });
+        logs.insert(run.id.clone(), log.clone());
+        Ok(log)
+    }
+
+    fn reopen(path: &Path) -> Result<Option<(File, u64, A::Cursor)>> {
+        let file = match std::fs::OpenOptions::new().write(true).open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let len = file.metadata()?.len();
+        let saved = match std::fs::read(checkpoint_path(path)) {
+            Ok(bytes) => match serde_json::from_slice::<Option<Checkpoint<A::Cursor>>>(&bytes) {
+                Ok(Some(saved)) if saved.len <= len => Some((saved.len, saved.cursor)),
+                Ok(Some(_)) => None,
+                Ok(None) => A::resume(len).map(|cursor| (len, cursor)),
+                Err(error) => {
+                    eprintln!(
+                        "orx up: starting the provider log {} over, since its saved position \
+                         is unreadable: {error}",
+                        path.display()
+                    );
+                    None
+                }
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        let Some((len, cursor)) = saved else {
+            return Ok(None);
+        };
+        file.set_len(len)?;
+        Ok(Some((file, len, cursor)))
+    }
+}
+
+#[async_trait]
+impl<A: Account + 'static> Backend for Adapter<A> {
+    async fn launch(&self, intent: &RunIntent, fence: &dyn Fence) -> Result<Handle, LaunchError> {
+        self.account.launch(intent, fence).await
+    }
+
+    async fn recover(&self, intent: &RunIntent, _fence: &dyn Fence) -> Recovery {
+        self.account.recover(intent).await
+    }
+
+    async fn quote(&self, run: &WatchedRun, launch: &LaunchSpec) -> Result<Option<Quote>> {
+        self.account.quote(run, launch).await
+    }
+
+    async fn observe(&self, runs: &[WatchedRun], budget: Duration) -> Vec<(String, Observation)> {
+        let mut next = self.next_observe.lock().await;
+        let now = self.clock.monotonic();
+        if now < *next || runs.is_empty() {
+            return vec![];
+        }
+        *next = now + Duration::from_secs(10);
+        drop(next);
+        let work: Vec<_> = runs
+            .iter()
+            .map(|run| async move {
+                let result = tokio::time::timeout(budget, self.account.inspect(run)).await;
+                let observation = match result {
+                    Ok(Ok(observation)) => observation,
+                    Ok(Err(error)) => observation_error(error),
+                    Err(_) => Observation::Unreachable {
+                        cause: "Provider observation timed out".into(),
+                    },
+                };
+                let reachable = !matches!(
+                    observation,
+                    Observation::Unreachable { .. }
+                        | Observation::Unreconciled { .. }
+                        | Observation::NeedsAuth { .. }
+                );
+                let settled = observation.ends_run();
+                let mut observations = vec![(run.id.clone(), observation)];
+                if settled {
+                    observations
+                        .push((run.id.clone(), Observation::Lingering { pids: Vec::new() }));
+                }
+                if let Some(Ok(log)) = reachable.then(|| self.log(run)) {
+                    {
+                        let mut spool = lock(&log.spool);
+                        spool.generation += 1;
+                        spool.complete = false;
+                    }
+                    let _ = tokio::time::timeout(PAGE_STREAM_WAIT, self.drain_log(run)).await;
+                    let len = lock(&log.spool).len;
+                    observations.push((run.id.clone(), Observation::Log { len }));
+                }
+                observations
+            })
+            .collect();
+        stream::iter(work)
+            .buffer_unordered(8)
+            .flat_map(stream::iter)
+            .collect()
+            .await
+    }
+
+    async fn stop(&self, run: &WatchedRun, _what: Stop) -> StopProof {
         match self.account.cancel(run).await {
-            Ok(()) => CancelOutcome::Pending,
-            Err(error) => CancelOutcome::Undelivered {
+            Ok(()) => StopProof::Pending,
+            Err(error) => StopProof::Undelivered {
                 detail: error.to_string(),
             },
         }
     }
 
-    async fn signals(
-        &self,
-        run: &WatchedRun,
-        terminal: bool,
-        previous: Option<&orx_signals::Snapshot>,
-    ) -> Result<Option<(orx_signals::Snapshot, Option<(i64, i64)>)>> {
+    async fn release(&self, why: Release<'_>) -> Result<()> {
+        match why {
+            Release::Draining(run) => self.drain_log(run).await,
+            Release::OutputKept(run) => self.account.finish(run).await,
+            Release::Unwatched(run) => {
+                self.unwatch(run);
+                Ok(())
+            }
+            Release::Forgotten(forgotten) => {
+                self.forget_logs(forgotten);
+                Ok(())
+            }
+        }
+    }
+
+    async fn signals(&self, run: &WatchedRun, fold: Fold<'_>) -> Result<Option<Folded>> {
+        let Fold::Read { terminal, previous } = fold else {
+            return Ok(None);
+        };
         let Some(log) = lock(&self.logs).get(&run.id).cloned() else {
             return Err(anyhow!("Run {}'s provider log is not being read", run.id));
         };

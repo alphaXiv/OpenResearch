@@ -1,6 +1,6 @@
 pub mod cleanup;
 
-use crate::api::RunSpec;
+use crate::backend::RunSpec;
 use system::error::{anyhow, Result};
 use system::process::sh_quote;
 

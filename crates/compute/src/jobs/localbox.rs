@@ -134,7 +134,7 @@ const LINGERING_GROUP_WINDOW: std::time::Duration = std::time::Duration::from_se
 pub fn orphaned_job_is_running(dir: &Path) -> Result<bool> {
     #[cfg(unix)]
     if dir.join("launch.json").try_exists()? || dir.join("wrapper.json").try_exists()? {
-        return Ok(orx_host::wrapper::has_live_processes(dir)?);
+        return Ok(orx_host::RunDir::open(dir).has_live_processes()?);
     }
     #[cfg(windows)]
     if dir.join("windows_job").try_exists()? {

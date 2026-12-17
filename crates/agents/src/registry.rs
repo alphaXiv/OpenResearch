@@ -10,6 +10,10 @@ use crate::{acp, antigravity, claude, codex, contract, cursor, hooks, opencode};
 pub const BUILTIN_HARNESSES: [&str; 5] =
     ["claude-code", "codex", "opencode", "cursor", "antigravity"];
 
+pub fn known_origin(origin: &str) -> bool {
+    ["claude-code", "codex", "opencode", "cursor", "unknown"].contains(&origin)
+}
+
 pub fn failure_cause(kind: &str, message: &str) -> Option<FailureCause> {
     let specs = builtin_agents().map(contract::Agent::spec);
     specs

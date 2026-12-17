@@ -5,8 +5,8 @@ use tokio::sync::OwnedMutexGuard;
 
 use super::runtime::Runtime;
 use super::{locks, signals, view, Engine};
-use compute::api::Quote;
-use compute::api::{Backend, ByteRange, FileIdent, Ledger, LogPage, Observation, WatchedRun};
+use compute::backend::Quote;
+use compute::backend::{Backend, ByteRange, FileIdent, Ledger, LogPage, Observation, WatchedRun};
 use store::{EngineRunState, LaunchSpec, StoredRun};
 use system::error::{anyhow, Result};
 

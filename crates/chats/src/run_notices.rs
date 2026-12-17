@@ -277,7 +277,9 @@ pub async fn process_run_notices(
     for run in store.retire_unconfirmed_flag_wakes(None, now_ms())? {
         crate::hooks::hooks().flag_changed(run);
     }
-    if let Err(error) = runs::flags::follow_up_flags(&store, now_ms()) {
+    if let Err(error) = runs::flags::follow_up_flags(&store, now_ms(), |run| {
+        crate::hooks::hooks().flag_changed(run)
+    }) {
         eprintln!("orx up: run notices: following up flags: {error:#}");
     }
     for session_id in store.pending_run_notice_sessions()? {
@@ -364,7 +366,7 @@ pub async fn process_run_notices(
 
 pub async fn watch_run_notices(
     chat: Arc<ChatHost>,
-    mut runs: broadcast::Receiver<runs::bus::RunEvent>,
+    mut runs: broadcast::Receiver<runs::RunEvent>,
     data_dir_move_in_progress: Arc<std::sync::atomic::AtomicBool>,
     data_dir_gate: Arc<tokio::sync::Mutex<()>>,
 ) {
@@ -374,7 +376,7 @@ pub async fn watch_run_notices(
     loop {
         tokio::select! {
             event = runs.recv() => match event {
-                Ok(runs::bus::RunEvent::Notices { .. })
+                Ok(runs::RunEvent::Notices { .. })
                 | Err(broadcast::error::RecvError::Lagged(_)) => {},
                 Err(broadcast::error::RecvError::Closed) => return,
                 _ => continue,

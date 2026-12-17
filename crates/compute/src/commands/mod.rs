@@ -2674,7 +2674,7 @@ pub struct ComputeBackends;
 
 #[derive(Serialize, JsonSchema)]
 pub struct BackendList {
-    backends: Vec<crate::api::Capabilities>,
+    backends: Vec<crate::backend::Capabilities>,
 }
 
 impl Command for ComputeBackends {
@@ -2689,7 +2689,7 @@ impl Command for ComputeBackends {
 
     async fn handle(_: Cx, (): (), (): ()) -> Answer<BackendList> {
         Ok(BackendList {
-            backends: crate::capabilities(),
+            backends: crate::kinds(),
         })
     }
 }
