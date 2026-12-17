@@ -79,6 +79,9 @@ const owners = table => {
   return [...new Set([...entry.writes, ...(entry.reads ?? []), ...Object.values(entry.columns ?? {}).flat()])]
 }
 const columnWriters = (table, column) => TABLES[table].columns?.[column] ?? writers(table)
+const columnOwned = table => !Array.isArray(TABLES[table]) && Boolean(TABLES[table].columns)
+const writesEveryColumn = (table, crate) =>
+  writers(table).includes(crate) && Object.values(TABLES[table].columns ?? {}).every(allowed => allowed.includes(crate))
 
 function closing(text, open) {
   let depth = 0
@@ -108,7 +111,8 @@ function assignedColumns(sql) {
   }
   for (const piece of pieces) {
     const column = piece.match(/^\s*([a-z_]+)\s*=/)
-    if (column) columns.push(column[1])
+    if (!column) return []
+    columns.push(column[1])
   }
   return columns
 }
@@ -161,6 +165,10 @@ for (const [crate, root] of roots) {
       if (!declared.has(table) || writers(table).includes(crate) || !checked) return
       errors.push(`${where(at)}: ${crate} writes ${table}, which ${writers(table)[0]} owns; call ${writers(table)[0]}'s public functions instead`)
     }
+    const writeUnknown = (table, at) => {
+      if (!declared.has(table) || !checked || !columnOwned(table) || writesEveryColumn(table, crate)) return
+      errors.push(`${where(at)}: cannot tell which columns of ${table} this writes; name each column so the checker can see who owns it`)
+    }
     const writeColumn = (table, column, at) => {
       if (!declared.has(table) || !checked) return
       const allowed = columnWriters(table, column)
@@ -177,7 +185,7 @@ for (const [crate, root] of roots) {
         const at = token.index + write.index
         if (!declared.has(write[1])) continue
         const columns = assignedColumns(token[0].slice(write.index + write[0].length))
-        if (!columns.length) errors.push(`${where(at)}: cannot tell which columns of ${write[1]} this writes`)
+        if (!columns.length) writeUnknown(write[1], at)
         for (const column of columns) writeColumn(write[1], column, at)
       }
     }
@@ -196,9 +204,30 @@ for (const [crate, root] of roots) {
     for (const write of text.matchAll(/\.set\(|\bupdate_chat_session\(/g)) {
       const open = write.index + write[0].length - 1
       const changes = text.slice(open, closing(text, open))
+      let named = false
       for (const column of changes.matchAll(/\b([a-z_]\w*)::([a-z_]\w*)\s*\.eq\(/g)) {
-        if (aliases.has(column[1])) writeColumn(aliases.get(column[1]), column[2], write.index)
+        if (!aliases.has(column[1])) continue
+        named = true
+        writeColumn(aliases.get(column[1]), column[2], write.index)
       }
+      if (named) continue
+      if (write[0] !== '.set(') {
+        writeUnknown('chat_sessions', write.index)
+        continue
+      }
+      const statement = text.slice(Math.max(text.lastIndexOf(';', write.index), text.lastIndexOf('{', write.index)) + 1, write.index)
+      const query = [...statement.matchAll(/\bdiesel::(?:update|insert_into|insert_or_ignore_into|replace_into)\(/g)].pop()
+      if (!query) continue
+      const open2 = query.index + query[0].length - 1
+      let target = statement.slice(open2, closing(statement, open2))
+      const bound = target.match(/^\(\s*([a-z_]\w*)\b/)
+      const binding = bound && [...text.slice(0, write.index).matchAll(new RegExp(`\\blet\\s+${bound[1]}\\s*=([^;]*);`, 'g'))].pop()
+      if (binding) target += binding[1]
+      const table = [...target.matchAll(/\b([a-z_]\w*)(?=::[a-z_])/g)]
+        .map(path => aliases.get(path[1]))
+        .find(Boolean)
+      if (table) writeUnknown(table, write.index)
+      else errors.push(`${where(write.index)}: cannot tell which table this writes`)
     }
     const used = []
     for (const match of text.matchAll(/\bschema::(\{[^}]*\}|\*|[a-z_]+)/g)) {
