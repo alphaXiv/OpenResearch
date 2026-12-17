@@ -85,7 +85,7 @@ impl Turns {
             if !resumed {
                 ctx.attempt_count = 1;
             }
-            let _ = Store::open().and_then(|store| {
+            if let Ok(true) = Store::open().and_then(|store| {
                 store.update_chat_turn_progress(
                     &ctx.turn_id,
                     "running",
@@ -93,7 +93,9 @@ impl Turns {
                     ctx.attempt_count,
                     None,
                 )
-            });
+            }) {
+                ctx.host.observer().turn_accepted(&ctx.turn_id);
+            }
             let profile = ctx
                 .profile
                 .as_deref()

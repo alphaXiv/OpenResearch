@@ -1,15 +1,16 @@
 use super::*;
 
 pub(super) async fn events(State(state): State<AppState>) -> Response {
-    let Ok(client) = api_v2::event_client() else {
+    let Ok(client) = state.runs.event_client() else {
         return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     let (tx, rx) = mpsc::channel::<UiEvent>(16);
     // Subscribed before the snapshot, so no run change between them is lost.
-    let runs = api_v2::run_events().ok();
+    let engine = state.runs.runs.clone();
+    let runs = Some(engine.events());
     let chat = tx.clone();
     tokio::spawn(async move {
-        event_loop(tx, runs).await;
+        event_loop(tx, engine, runs).await;
         drop(client);
     });
     tokio::spawn(forward_chat_events(state.events.subscribe(), chat));
@@ -71,6 +72,7 @@ pub(super) const UPDATE_SAMPLE_INTERVAL: Duration = Duration::from_secs(10);
 
 async fn event_loop(
     tx: mpsc::Sender<UiEvent>,
+    engine: Arc<::runs::Runs>,
     mut runs: Option<tokio::sync::broadcast::Receiver<::runs::RunEvent>>,
 ) {
     use ::runs::RunEvent;
@@ -131,6 +133,7 @@ async fn event_loop(
         if tx.is_closed() {
             return;
         }
+        let engine = engine.clone();
         let collected = tokio::task::spawn_blocking(move || {
             let opening = store.is_none();
             let connection = match store.map_or_else(Store::open, Ok) {
@@ -147,7 +150,9 @@ async fn event_loop(
             };
             if opening || event.is_some() {
                 let event = event.filter(|_| !opening).and_then(std::result::Result::ok);
-                batch.extend(run_events(&connection, &mut cursor, event).unwrap_or_default());
+                batch.extend(
+                    run_events(&connection, &engine, &mut cursor, event).unwrap_or_default(),
+                );
             }
             (cursor, Some(connection), batch)
         })
@@ -256,6 +261,7 @@ fn push_chat_run_events(
 
 fn run_events(
     store: &Store,
+    engine: &::runs::Runs,
     cursor: &mut EventCursor,
     event: Option<::runs::RunEvent>,
 ) -> Result<Vec<UiEvent>> {
@@ -304,7 +310,7 @@ fn run_events(
         cursor.tailed.insert(run.id.clone());
         if compute::handle::is_engine_row(&run) && !is_terminal_status(&run.status) {
             if !cursor.followed.contains_key(&run.id) {
-                if let Ok(follow) = api_v2::follow_log(&run.id) {
+                if let Ok(follow) = engine.follow_log(&run.id) {
                     cursor.followed.insert(run.id.clone(), follow);
                 }
             }

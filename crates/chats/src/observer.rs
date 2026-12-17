@@ -77,6 +77,17 @@ impl TurnObserver for Chats {
         );
     }
 
+    fn turn_accepted(&self, turn_id: &str) {
+        match Store::open().and_then(|store| store.flag_wake_runs_for_turn(turn_id)) {
+            Ok(runs) => runs
+                .into_iter()
+                .for_each(|run_id| self.runs.flag_changed(run_id)),
+            Err(error) => {
+                eprintln!("orx up: could not refresh flags for turn {turn_id}: {error:#}")
+            }
+        }
+    }
+
     fn queue_state(&self, session_id: &str, query: QueueQuery) -> bool {
         match query {
             QueueQuery::Refresh => self.refresh_persisted_queue(session_id).is_ok(),

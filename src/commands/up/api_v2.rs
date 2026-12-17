@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::convert::Infallible;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
@@ -25,8 +25,6 @@ pub(crate) use ::runs::{ComputeAction, ComputeArgs, PromptEndpoint};
 use axum::http::Method;
 use store::{Store, StoredRun};
 use system::error::{anyhow, Context, Result};
-
-static SERVER: OnceLock<Arc<Api>> = OnceLock::new();
 
 pub(crate) type Admit = Box<dyn Fn(&str) -> Result<Box<dyn Send>> + Send + Sync>;
 
@@ -215,12 +213,6 @@ impl Api {
     }
 }
 
-pub(crate) fn install(api: Arc<Api>) -> Result<()> {
-    SERVER
-        .set(api)
-        .map_err(|_| anyhow!("The run engine is already installed"))
-}
-
 pub(crate) fn routes(api: Arc<Api>) -> Router {
     Router::new()
         .route("/api/run-events", get(events))
@@ -268,76 +260,18 @@ async fn run_image(
 
 type ApiResult<T> = std::result::Result<T, ApiError>;
 
-pub(crate) fn flag_turn_changed(store: &Store, turn_id: &str) {
-    match store.flag_wake_runs_for_turn(turn_id) {
-        Ok(runs) => runs.into_iter().for_each(flag_changed),
-        Err(error) => eprintln!("orx up: could not refresh flags for turn {turn_id}: {error:#}"),
+impl Api {
+    pub(crate) fn event_client(self: &Arc<Self>) -> Result<impl Send> {
+        self.clients.fetch_add(1, Ordering::SeqCst);
+        let subscription = Subscription {
+            api: self.clone(),
+            _log: None,
+        };
+        if super::IDLE_EXIT.load(Ordering::SeqCst) {
+            return Err(anyhow!("Run engine is shutting down"));
+        }
+        Ok(subscription)
     }
-}
-
-pub(crate) fn flag_changed(run_id: String) {
-    if let Ok(api) = installed() {
-        api.runs.flag_changed(run_id);
-    }
-}
-
-pub(super) fn installed() -> Result<&'static Arc<Api>> {
-    SERVER
-        .get()
-        .ok_or_else(|| anyhow!("Run engine is not initialized"))
-}
-
-pub(crate) async fn busy() -> Result<bool> {
-    installed()?.busy().await
-}
-
-pub(crate) async fn force_stop_runs() {
-    match installed() {
-        Ok(api) => api.force_stop_runs(Duration::from_secs(10)).await,
-        Err(error) => eprintln!("orx up: could not stop runs before quitting: {error:#}"),
-    }
-}
-
-pub(crate) async fn cancel_run(
-    run: &StoredRun,
-    reason: &str,
-    stop: Option<&store::StopContext>,
-) -> Result<()> {
-    installed()?.runs.cancel(run, reason, stop).await
-}
-
-pub(crate) fn host_target(host: &str, slurm: bool) -> Result<remote::ssh::SshTarget> {
-    installed()?.runs.host_target(host, slurm)
-}
-
-pub(crate) fn host_states(host: &str) -> Result<Vec<(String, remote::transport::HostState)>> {
-    Ok(installed()?.runs.host_states(host))
-}
-
-pub(crate) async fn check_compute(
-    action: ComputeAction,
-    args: ComputeArgs,
-    prompt: Option<remote::transport::Prompt>,
-) -> Result<Value> {
-    installed()?.runs.compute(action, args, prompt).await
-}
-
-pub(crate) fn follow_log(run: &str) -> Result<Box<dyn Send>> {
-    installed()?.runs.follow_log(run)
-}
-
-pub(crate) fn run_events() -> Result<broadcast::Receiver<RunEvent>> {
-    Ok(installed()?.runs.events())
-}
-
-pub(crate) fn event_client() -> Result<impl Send> {
-    let api = installed()?.clone();
-    api.clients.fetch_add(1, Ordering::SeqCst);
-    let subscription = Subscription { api, _log: None };
-    if super::IDLE_EXIT.load(Ordering::SeqCst) {
-        return Err(anyhow!("Run engine is shutting down"));
-    }
-    Ok(subscription)
 }
 
 pub(super) async fn older_cli() -> ApiError {
@@ -379,8 +313,8 @@ impl Command for PendingWork {
     type Error = ApiError;
     type Cx = super::command::Cx;
 
-    async fn handle(_: Cx, (): (), (): ()) -> ApiResult<store::PendingWork> {
-        Ok(installed()?.pending_work().await?)
+    async fn handle(cx: Cx, (): (), (): ()) -> ApiResult<store::PendingWork> {
+        Ok(cx.state.runs.pending_work().await?)
     }
 }
 

@@ -211,12 +211,14 @@ pub async fn run(args: UpArgs) -> Result<()> {
     ));
     let remote_auth = persistent_host.then(|| RemoteAuth::new(&token));
     let clock: Arc<dyn system::clock::Clock> = Arc::new(system::clock::SystemClock::new());
+    let compute_app = Arc::new(command::ComputeApp::default());
     let runs = ::runs::Runs::new(
         clock.clone(),
         system::paths::data_dir(),
         Some(remote::ssh::hosts::ssh_config()),
-        Arc::new(command::ComputeApp::default()),
+        compute_app.clone(),
     )?;
+    compute_app.bind(&runs);
     let instance = uuid::Uuid::new_v4().to_string();
     let project_lifecycle = Arc::new(ProjectLifecycle::default());
     let data_dir_move_in_progress = Arc::new(AtomicBool::new(false));
@@ -244,7 +246,9 @@ pub async fn run(args: UpArgs) -> Result<()> {
 
     let remote_instance_id = persistent_host.then(crate::commands::remote_host::instance_id);
     let remote_sessions =
-        remote::gateway::RemoteSessionManager::new(Arc::new(crate::commands::up_remote::Orx));
+        remote::gateway::RemoteSessionManager::new(Arc::new(crate::commands::up_remote::Orx {
+            runs: Some(runs.clone()),
+        }));
     terminals.adopt(keep::entries()?).await;
     if let Err(error) = remote_sessions.restore().await {
         eprintln!("orx up: {error:#}");
@@ -324,11 +328,11 @@ pub async fn run(args: UpArgs) -> Result<()> {
         chat.clone(),
         system::paths::data_dir(),
     )?);
-    api_v2::install(api.clone())?;
 
     let state = AppState {
         agent: agent.clone(),
         agent_env,
+        runs: api.clone(),
         chat: chat.clone(),
         events,
         harnesses,
@@ -374,6 +378,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         state.data_dir_gate.clone(),
     ));
     tokio::spawn(reclaim_remote_run_dirs(
+        runs.clone(),
         state.data_dir_move_in_progress.clone(),
         state.data_dir_gate.clone(),
     ));
@@ -931,6 +936,7 @@ async fn persistent_shutdown_signal() {
 struct AppState {
     agent: Arc<AgentHost>,
     agent_env: Arc<turns::AgentEnv>,
+    runs: Arc<api_v2::Api>,
     chat: Arc<Chats>,
     events: UiEvents,
     harnesses: Arc<HarnessCatalog>,
@@ -1663,7 +1669,11 @@ pub(crate) async fn with_gated_store<T: Send + 'static>(
     )
 }
 
-async fn reclaim_remote_run_dirs(moving: Arc<AtomicBool>, gate: Arc<tokio::sync::Mutex<()>>) {
+async fn reclaim_remote_run_dirs(
+    runs: Arc<::runs::Runs>,
+    moving: Arc<AtomicBool>,
+    gate: Arc<tokio::sync::Mutex<()>>,
+) {
     tokio::time::sleep(Duration::from_secs(30)).await;
     let mut reported = HashSet::new();
     let mut plan_error = None;
@@ -1680,7 +1690,8 @@ async fn reclaim_remote_run_dirs(moving: Arc<AtomicBool>, gate: Arc<tokio::sync:
                 plan_error = None;
                 report(rejected);
                 if !batches.is_empty() {
-                    let results = local::remote_cleanup::clean(batches, &moving, &gate).await;
+                    let results =
+                        local::remote_cleanup::clean(&runs, batches, &moving, &gate).await;
                     match with_gated_store(&moving, &gate, move |store| {
                         local::remote_cleanup::record(store, results)
                     })

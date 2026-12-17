@@ -548,7 +548,7 @@ impl Store {
         delivery_state: &str,
         attempt_count: i64,
         next_retry_at: Option<i64>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         use schema::chat_turns;
         let tx = self.begin_immediate()?;
         let now = now_ms();
@@ -570,13 +570,7 @@ impl Store {
             self.confirm_flag_wake_delivery(id, now)?;
         }
         tx.commit()?;
-        if accepted {
-            match super::hooks::hooks() {
-                Ok(hooks) => hooks.flag_turn_accepted(self, id),
-                Err(error) => eprintln!("orx up: could not refresh flags for turn {id}: {error:#}"),
-            }
-        }
-        Ok(())
+        Ok(accepted)
     }
 
     pub fn complete_chat_turn(&self, id: &str) -> Result<bool> {

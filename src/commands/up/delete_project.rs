@@ -69,12 +69,15 @@ pub(super) async fn delete_project_inner(
     if !in_flight.is_empty() {
         let mut failures = Vec::new();
         for run in &in_flight {
-            if let Err(err) = api_v2::cancel_run(
-                run,
-                "Cancel requested because the project is being deleted.",
-                None,
-            )
-            .await
+            if let Err(err) = state
+                .runs
+                .runs
+                .cancel(
+                    run,
+                    "Cancel requested because the project is being deleted.",
+                    None,
+                )
+                .await
             {
                 failures.push(format!("{}: {err}", run.id));
             }

@@ -239,6 +239,7 @@ pub trait TurnObserver: Send + Sync {
     async fn notify(self: Arc<Self>, notice: Notice<'_>);
     fn usage(self: Arc<Self>, account: (&str, Option<&str>), model: Option<&str>, usage: Usage);
     fn reserved(&self, session_id: &str, overrides: &mut TurnOverrides);
+    fn turn_accepted(&self, turn_id: &str);
     fn queue_state(&self, session_id: &str, query: QueueQuery) -> bool;
     fn queued_sessions(&self) -> Vec<String>;
     fn pending_steers(&self, session_id: &str) -> Vec<SteerMessage>;

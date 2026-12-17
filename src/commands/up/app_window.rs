@@ -73,7 +73,7 @@ impl command::Command for AppWindowState {
             return Err(not_found("route"));
         }
         Ok(AppWindowBusy {
-            busy: api_v2::busy().await?,
+            busy: cx.state.runs.busy().await?,
         })
     }
 }
@@ -96,8 +96,9 @@ impl command::Command for QuitAppWindow {
         if !cx.state.app_window {
             return Err(not_found("route"));
         }
-        tokio::spawn(async {
-            api_v2::force_stop_runs().await;
+        let runs = cx.state.runs;
+        tokio::spawn(async move {
+            runs.force_stop_runs(Duration::from_secs(10)).await;
             SHUTDOWN_REQUESTED.notify_one();
         });
         Ok(())
@@ -122,7 +123,7 @@ impl command::Command for StopHeadlessIfIdle {
         if !cx.state.headless {
             return Err(not_found("route"));
         }
-        let stopping = stop_admitting_if_idle(api_v2::installed()?).await?;
+        let stopping = stop_admitting_if_idle(&cx.state.runs).await?;
         if stopping {
             eprintln!("orx up: stopping for `orx delete`");
             SHUTDOWN_REQUESTED.notify_one();

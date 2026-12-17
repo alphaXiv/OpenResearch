@@ -56,10 +56,6 @@ impl store::Hooks for Orx {
         ))
     }
 
-    fn flag_turn_accepted(&self, store: &Store, turn_id: &str) {
-        crate::commands::up::api_v2::flag_turn_changed(store, turn_id);
-    }
-
     fn global_workspace(&self, stored: Value) -> Result<Option<Value>> {
         Ok(
             crate::workspace_state::GlobalWorkspaceState::from_stored(stored)

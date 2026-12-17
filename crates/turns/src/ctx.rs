@@ -362,7 +362,10 @@ impl TurnCtx {
                 Some(Instant::now() + system::clock::paced(Duration::from_secs(1)));
             return Ok(());
         }
-        saved
+        if saved? {
+            self.host.observer().turn_accepted(&self.turn_id);
+        }
+        Ok(())
     }
 
     pub fn mark_terminal_failure(&mut self, kind: impl Into<String>, message: impl Into<String>) {
@@ -472,13 +475,15 @@ impl TurnCtx {
             return;
         }
         if let Ok(store) = Store::open() {
-            let _ = store.update_chat_turn_progress(
+            if let Ok(true) = store.update_chat_turn_progress(
                 &self.turn_id,
                 "running",
                 self.delivery_state.as_str(),
                 self.attempt_count.max(1),
                 None,
-            );
+            ) {
+                self.host.observer().turn_accepted(&self.turn_id);
+            }
             if self.assistant.parts.is_empty() {
                 if let Ok(parts_json) = serde_json::to_value(&self.assistant.parts) {
                     let _ = store.upsert_chat_message(&StoredChatMessage {
