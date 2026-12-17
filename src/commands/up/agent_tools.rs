@@ -49,11 +49,28 @@ pub(super) async fn agent_tools(
                 Some(args) => args.clone(),
             };
             reject_if_moving(&state)?;
-            let access = access(&caller)?;
-            let cx = Cx::for_agent(state, caller);
-            let answer = command::call_tool(cx, &name, access, args)
-                .await
-                .unwrap_or_else(|| Err(format!("Unknown tool `{name}`.")));
+            let answer = if name.starts_with("gigalean_") {
+                let disabled = crate::local::disabled_lit_sources(
+                    &Store::open()?,
+                    Some(&caller.id),
+                    Some(&caller.project_id),
+                )?;
+                match crate::commands::paper::ensure_source_enabled(
+                    crate::LitSource::Gigalean,
+                    &disabled,
+                ) {
+                    Ok(()) => crate::gigalean::call(&name, &args)
+                        .await
+                        .map_err(|e| e.to_string()),
+                    Err(e) => Err(e.to_string()),
+                }
+            } else {
+                let access = access(&caller)?;
+                let cx = Cx::for_agent(state, caller);
+                command::call_tool(cx, &name, access, args)
+                    .await
+                    .unwrap_or_else(|| Err(format!("Unknown tool `{name}`.")))
+            };
             let (text, is_error) = match answer {
                 Ok(text) => (text, false),
                 Err(error) => (error, true),
@@ -92,5 +109,6 @@ fn tools_for(harness: &str, access: SwarmToolAccess) -> Value {
             _ => {}
         }
     }
+    list.extend(crate::gigalean::TOOLS.iter().cloned());
     Value::Array(list)
 }

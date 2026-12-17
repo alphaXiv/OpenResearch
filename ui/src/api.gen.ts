@@ -426,7 +426,7 @@ export type LimitTimerReq = { stopped: boolean };
 
 export type Link = { label: string; url: string };
 
-export type LitSourcesSettings = { alphaxiv: boolean; openalex: boolean; biorxiv: boolean; pubmed: boolean };
+export type LitSourcesSettings = { alphaxiv: boolean; openalex: boolean; biorxiv: boolean; pubmed: boolean; gigalean: boolean };
 
 export type LocalExperiment = { id: string; projectId: string; parentExperimentId?: string | null; slug: string; branchName: string; title?: string | null; description?: string | null; runCommand: string; agentStatus: string; createdAt: number; updatedAt: number; chatSessionId?: string | null; archived: boolean };
 
@@ -857,6 +857,8 @@ export type SetHfNamespaceReq = { namespace?: string | null };
 export type SetHfTokenReq = { token: string };
 
 export type SetK8sSettingsReq = { context?: string | null; namespace?: string | null };
+
+export type SetLitSourcesReq = { alphaxiv: boolean; openalex: boolean; biorxiv: boolean; pubmed: boolean; gigalean?: boolean | null };
 
 export type SetModalTokenReq = { tokenId: string; tokenSecret: string };
 
@@ -2449,7 +2451,7 @@ export interface Commands {
   };
   "settings.litSources.set": {
     params: null;
-    input: LitSourcesSettings;
+    input: SetLitSourcesReq;
     output: LitSourcesSettings;
     error: ApiError;
   };

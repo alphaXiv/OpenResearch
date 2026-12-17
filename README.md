@@ -78,6 +78,24 @@ You can also [use a local model](https://openresearch.sh/docs/agents) with OpenC
 
 **Ground research hypotheses in the latest literature.** OpenResearch integrates with <img src=".github/readme-assets/alphaxiv.svg" alt="" width="18" height="18" align="absmiddle" /> alphaXiv, <img src=".github/readme-assets/biorxiv.svg" alt="" width="18" height="18" align="absmiddle" /> bioRxiv, and <img src=".github/readme-assets/pubmed.svg" alt="" width="18" height="18" align="absmiddle" /> PubMed so agents can find relevant papers, develop informed hypotheses, and connect their experiments to existing research.
 
+**Find formal proofs.** Choose [GigaLean](https://gigalean.org) in the chat's
+**Data sources** menu and ask the agent to find a formalization of a paper,
+look up Lean 4 declarations by type, or inspect a file's imports and axioms.
+The built-in `/orx-gigalean` skill guides the search. No sign-in is required.
+
+```sh
+orx discover gigalean "2501.03234" --limit 5
+orx paper --source gigalean 2501.03234
+orx paper gigalean:arXiv:2501.03234
+orx skill gigalean
+```
+
+Discovery accepts `--domain` and `--limit` (1–100). Paper lookup lists matching
+repositories with source links and sample files. The directory supplies
+formalization metadata only. Check the hypotheses and verify proofs locally
+before relying on them. Search terms and lookup arguments go to GigaLean's
+public service. Keep unpublished statements out of searches.
+
 **Choose your compute.** Run experiments locally or use SSH,
 Slurm,
 <img src=".github/readme-assets/kubernetes.svg" alt="" width="18" height="18" align="texttop" /> Kubernetes,

@@ -1,6 +1,7 @@
 pub mod alphaxiv;
 pub mod commands;
 pub mod credentials;
+pub mod gigalean;
 pub mod openresearch;
 pub mod papers;
 pub mod public_feed;
