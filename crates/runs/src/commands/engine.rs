@@ -676,7 +676,7 @@ async fn choose(
         }
         crate::db::Chosen::Repeated => {}
         crate::db::Chosen::Recorded if choice == "stop" => {
-            if let Err(error) = api.runtime.cancel(&run, &stop_words, Some(&stop)).await {
+            if let Err(error) = api.cancel(&run, &stop_words, Some(&stop)).await {
                 eprintln!("orx up: stopping run {id} at flag {flag_id}: {error:#}");
             }
         }
@@ -1012,7 +1012,7 @@ impl Command for RetryHost {
     async fn handle(cx: Cx, HostAliasPath { alias }: HostAliasPath, (): ()) -> ApiResult<HostView> {
         use remote::transport::{HostClass, Status};
         let api = cx.runs.clone();
-        let states = api.runtime.host_states(&alias);
+        let states = api.host_states(&alias);
         if states.is_empty() {
             return Err(ApiError(StatusCode::NOT_FOUND, "Host not in use".into()));
         }
@@ -1026,8 +1026,8 @@ impl Command for RetryHost {
                 "Host requires Connect".into(),
             ));
         }
-        api.runtime.retry_host(&alias).await;
-        let states = api.runtime.host_states(&alias);
+        api.retry_host(&alias).await;
+        let states = api.host_states(&alias);
         let (root, state) = states
             .iter()
             .max_by_key(|(_, state)| state.status.severity())
@@ -1073,9 +1073,7 @@ impl Command for Cleanup {
                 ),
             ));
         }
-        Ok(CleanedUp(
-            api.runtime.cleanup(&WatchedRun { id, handle }).await?,
-        ))
+        Ok(CleanedUp(api.cleanup(&WatchedRun { id, handle }).await?))
     }
 }
 
@@ -1165,8 +1163,7 @@ impl Command for Compute {
         } else {
             None
         };
-        api.runtime
-            .compute(action, args, prompt)
+        api.compute(action, args, prompt)
             .await
             .map(ComputeCheck)
             .map_err(bad_request)
@@ -1424,7 +1421,7 @@ pub async fn read_log(
         return Err(ApiError(StatusCode::NOT_FOUND, message.into()));
     };
     let fetch = async {
-        let backend = api.runtime.backend(&run)?;
+        let backend = api.backend(&run)?;
         let watched = WatchedRun {
             id: id.to_owned(),
             handle,
