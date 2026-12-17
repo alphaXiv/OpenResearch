@@ -68,6 +68,12 @@ async function approval(turn: Turn, line: string) {
   const answer = await ask('item/commandExecution/requestApproval', { threadId: turn.threadId, turnId: turn.id, itemId, command: line, reason: 'E2E approval' })
   notify('serverRequest/resolved', { threadId: turn.threadId, requestId })
   const accepted = answer.result?.decision === 'accept'
+  if (answer.result?.decision === 'cancel') {
+    completed(turn, { id: itemId, type: 'commandExecution', command: line, status: 'declined', exitCode: 1, aggregatedOutput: '' })
+    turn.abort.abort()
+    finish(turn, 'interrupted')
+    return
+  }
   completed(turn, { id: itemId, type: 'commandExecution', command: line, status: accepted ? 'completed' : 'declined', exitCode: accepted ? 0 : 1, aggregatedOutput: accepted ? 'approved' : '' })
 }
 
@@ -100,6 +106,20 @@ async function play(turn: Turn, text: string) {
         notify('turn/completed', { threadId: turn.threadId, turn: { id: turn.id, status: 'failed', error, items: [] } })
         return
       }
+      if ('subagent' in step) {
+        const threadId = `thread-sub-${nextId++}`
+        const subTurn = `turn-${nextId++}`
+        completed(turn, { id: `spawn-${nextId++}`, type: 'collabAgentToolCall', tool: 'spawnAgent', receiverThreadIds: [threadId], status: 'inProgress' })
+        finish(turn, 'completed')
+        notify('turn/started', { threadId, turn: { id: subTurn, status: 'inProgress', items: [] } })
+        await fetch(`${control}/hold/${encodeURIComponent(step.subagent)}`, { method: 'POST' })
+        const id = `agentMessage-${nextId++}`
+        const item = { id, type: 'agentMessage', text: 'The sub-agent finished reading.' }
+        notify('item/started', { threadId, turnId: subTurn, item: { ...item, text: '' } })
+        notify('item/completed', { threadId, turnId: subTurn, item })
+        notify('turn/completed', { threadId, turn: { id: subTurn, status: 'completed', items: [] } })
+        return
+      }
       if ('nativeRetry' in step) {
         notify('error', { threadId: turn.threadId, turnId: turn.id, error: { message: 'Reconnecting... 1/5' }, willRetry: true })
         await fetch(`${control}/hold/${encodeURIComponent(step.nativeRetry)}`, { method: 'POST', signal: turn.abort.signal })
@@ -111,7 +131,10 @@ async function play(turn: Turn, text: string) {
         notify('item/plan/delta', { threadId: turn.threadId, turnId: turn.id, itemId: id, delta: step.plan })
         completed(turn, { id, type: 'plan', text: step.plan })
       } else if ('run' in step) await command(turn, step.run)
-      else if ('permission' in step) await approval(turn, step.permission)
+      else if ('permission' in step) {
+        await approval(turn, step.permission)
+        if (turn.abort.signal.aborted) return
+      }
       else if ('hold' in step) {
         turn.onCancel = step.onCancel
         await fetch(`${control}/hold/${encodeURIComponent(step.hold)}`, { method: 'POST', signal: turn.abort.signal })

@@ -6,8 +6,9 @@ export type Step = { say: string } | { think: string } | { plan: string } | { ho
   | { permissionAfterReply: string }
   | { usageLimit: 'fable' | 'credits' | 'both' | 'account' | 'weekly' }
   | { nativeRetry: string }
+  | { subagent: string }
 
-export type SteerFault = { hold?: string; reject?: string }
+export type SteerFault = { hold?: string; reject?: string; quiet?: boolean; fail?: 'admitted' | 'lost' }
 export type Fault = { hold?: string; error?: { code: number; message: string } }
 
 type Hold = { reached: PromiseWithResolvers<void>; response?: ServerResponse }
