@@ -4,15 +4,14 @@ use serde::Deserialize;
 use tokio::sync::Mutex;
 
 use crate::permissions::Posted;
-use crate::TurnEvent;
-use crate::{message_event, stored_parts, stored_to_wire, Turns};
+use crate::{stored_parts, stored_to_wire, TurnEvent, Turns};
 use agents::api::{PermissionDecision, PromptAnswer, WireMessage, WirePart, WirePrompt};
 use store::{Store, StoredChatMessage};
 use system::error::{anyhow, Result};
 use system::now_ms;
 
 impl Turns {
-    pub async fn post_card(
+    pub(crate) async fn post_card(
         self: &Arc<Self>,
         session_id: &str,
         prompt_id: &str,
@@ -39,14 +38,14 @@ impl Turns {
             result_native_message_id: None,
             native_harness: None,
         })?;
-        self.emit(message_event(&msg, session_id));
+        self.emit(TurnEvent::message(&msg, session_id));
         self.observer()
             .emit_session(Store::open()?.get_chat_session(session_id)?)
             .await;
         Ok(())
     }
 
-    pub fn latest_open_card_prompt(
+    pub(crate) fn latest_open_card_prompt(
         &self,
         session_id: &str,
         kind: &str,
@@ -70,7 +69,7 @@ impl Turns {
         Ok(None)
     }
 
-    pub async fn upsert_open_card(
+    pub(crate) async fn upsert_open_card(
         self: &Arc<Self>,
         session_id: &str,
         new_prompt_id: &str,
@@ -101,7 +100,7 @@ impl Turns {
                     ..stored
                 };
                 store.upsert_chat_message(&next)?;
-                self.emit(message_event(&msg, session_id));
+                self.emit(TurnEvent::message(&msg, session_id));
                 self.observer()
                     .emit_session(store.get_chat_session(session_id)?)
                     .await;
@@ -113,7 +112,7 @@ impl Turns {
         Ok(false)
     }
 
-    pub fn take_over_card(
+    pub(crate) fn take_over_card(
         self: &Arc<Self>,
         session_id: &str,
         prompt_id: &str,
@@ -143,7 +142,7 @@ impl Turns {
         ))
     }
 
-    pub async fn respond_lock(&self, session_id: &str) -> Arc<Mutex<()>> {
+    pub(crate) async fn respond_lock(&self, session_id: &str) -> Arc<Mutex<()>> {
         self.respond_locks
             .lock()
             .await
@@ -152,31 +151,26 @@ impl Turns {
             .clone()
     }
 
-    pub fn resolve_zombie_prompt(&self, session_id: &str, prompt_id: &str) {
+    pub(crate) fn resolve_zombie_prompt(&self, session_id: &str, prompt_id: &str) {
         if let Ok(Some(msg)) = mark_prompt_resolved(&self.msg_write, session_id, prompt_id, None) {
-            self.emit(message_event(&msg, session_id));
+            self.emit(TurnEvent::message(&msg, session_id));
         }
     }
 
-    pub fn resolve_prompt_card(&self, req: &PromptAnswer) {
+    pub(crate) fn resolve_prompt_card(&self, req: &PromptAnswer) {
         let resolved =
             mark_prompt_resolved(&self.msg_write, &req.session_id, &req.prompt_id, Some(req))
                 .and_then(|m| m.ok_or_else(|| anyhow!("prompt not found")));
         match resolved {
-            Ok(msg) => self.emit(message_event(&msg, &req.session_id)),
+            Ok(msg) => self.emit(TurnEvent::message(&msg, &req.session_id)),
             Err(e) => eprintln!("orx up: answered prompt not marked resolved: {e}"),
         }
         let _ = self.prompt_answered.send(req.session_id.clone());
         if let Ok(Some(session)) =
             Store::open().and_then(|store| store.get_chat_session(&req.session_id))
         {
-            self.emit(TurnEvent::ChatSession {
-                session: Box::new(self.observer().session_json(
-                    Store::open().ok().as_ref(),
-                    &session,
-                    true,
-                )),
-            });
+            self.observer()
+                .session_view(Store::open().ok().as_ref(), &session)(true);
         }
     }
 }
@@ -190,20 +184,10 @@ pub fn ensure_annotation_answer_display(prompt: &WirePrompt, answer: &mut Prompt
     }
 }
 
-pub struct ResumeCtx {
+pub(crate) struct ResumeCtx {
     pub host: Arc<Turns>,
     pub session_id: String,
     pub native_session_id: Option<String>,
-}
-
-impl ResumeCtx {
-    pub fn http(&self) -> &reqwest::Client {
-        &self.host.http
-    }
-
-    pub async fn is_busy(&self) -> bool {
-        self.host.is_busy(&self.session_id).await
-    }
 }
 
 pub fn unresolved_prompt(session_id: &str, prompt_id: &str) -> Result<Option<WirePrompt>> {
@@ -374,9 +358,9 @@ pub fn resolve_stale_prompts_in_parts(parts: &mut [WirePart], native_only: bool)
 }
 
 impl Turns {
-    pub fn resolve_stale_prompts(&self, session_id: &str, native_only: bool) -> Result<()> {
+    pub(crate) fn resolve_stale_prompts(&self, session_id: &str, native_only: bool) -> Result<()> {
         for msg in resolve_stale_prompts(&self.msg_write, session_id, native_only)? {
-            self.emit(message_event(&msg, session_id));
+            self.emit(TurnEvent::message(&msg, session_id));
         }
         Ok(())
     }

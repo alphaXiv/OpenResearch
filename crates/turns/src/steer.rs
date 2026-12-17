@@ -4,22 +4,16 @@ use serde_json::json;
 use tokio::sync::mpsc;
 
 use crate::ctx::{TurnCtx, TurnOverrides};
-use crate::{message_event, stored_to_wire, Turns};
+use crate::{stored_to_wire, QueueQuery, Release, TurnEvent, Turns};
 use agents::api::{SteerMessage, WirePart};
 use store::{Store, StoredChatMessage, StoredChatSession};
 use system::now_ms;
 
-pub struct SteerReceiver {
-    pub rx: mpsc::UnboundedReceiver<SteerMessage>,
-    pub host: Arc<Turns>,
-    pub session_id: String,
-    pub _route: Option<SteerRoute>,
-}
-
-impl SteerReceiver {
-    pub async fn recv(&mut self) -> Option<SteerMessage> {
-        self.rx.recv().await
-    }
+pub(crate) struct SteerReceiver {
+    pub(crate) rx: mpsc::UnboundedReceiver<SteerMessage>,
+    pub(crate) host: Arc<Turns>,
+    pub(crate) session_id: String,
+    pub(crate) _route: Option<SteerRoute>,
 }
 
 impl Drop for SteerReceiver {
@@ -28,14 +22,25 @@ impl Drop for SteerReceiver {
         while let Ok(message) = self.rx.try_recv() {
             self.host
                 .observer()
-                .release_steer(&self.session_id, &message.id);
+                .release_steers(&self.session_id, Release::One(&message.id));
         }
     }
 }
 
-pub struct SteerSink {
-    pub tx: mpsc::UnboundedSender<SteerMessage>,
-    pub settings: TurnSettings,
+#[derive(Clone)]
+pub struct LiveSteer {
+    tx: mpsc::UnboundedSender<SteerMessage>,
+    settings: TurnSettings,
+}
+
+impl LiveSteer {
+    pub fn sender(&self) -> &mpsc::UnboundedSender<SteerMessage> {
+        &self.tx
+    }
+
+    pub fn settings(&self) -> &TurnSettings {
+        &self.settings
+    }
 }
 
 #[derive(Clone, Default)]
@@ -48,7 +53,7 @@ pub struct TurnSettings {
 }
 
 impl TurnSettings {
-    pub fn of(ctx: &TurnCtx) -> Self {
+    pub(crate) fn of(ctx: &TurnCtx) -> Self {
         Self {
             model: ctx.model.clone(),
             service_tier: ctx.service_tier.clone(),
@@ -139,10 +144,10 @@ impl TurnSettings {
     }
 }
 
-pub struct SteerRoute {
-    pub host: Arc<Turns>,
-    pub session_id: String,
-    pub tx: mpsc::UnboundedSender<SteerMessage>,
+pub(crate) struct SteerRoute {
+    host: Arc<Turns>,
+    session_id: String,
+    tx: mpsc::UnboundedSender<SteerMessage>,
 }
 
 impl Drop for SteerRoute {
@@ -160,13 +165,19 @@ impl Drop for SteerRoute {
             }
         };
         if removed {
-            self.host.observer().steering_changed(&self.session_id);
+            self.host
+                .observer()
+                .queue_state(&self.session_id, QueueQuery::SteeringChanged);
         }
     }
 }
 
 impl Turns {
-    pub fn register_steering(
+    pub fn steering(&self, session_id: &str) -> Option<LiveSteer> {
+        self.steering.lock().unwrap().get(session_id).cloned()
+    }
+
+    pub(crate) fn register_steering(
         self: &Arc<Self>,
         session_id: &str,
         tx: mpsc::UnboundedSender<SteerMessage>,
@@ -174,12 +185,13 @@ impl Turns {
     ) -> SteerRoute {
         self.steering.lock().unwrap().insert(
             session_id.to_string(),
-            SteerSink {
+            LiveSteer {
                 tx: tx.clone(),
                 settings,
             },
         );
-        self.observer().steering_changed(session_id);
+        self.observer()
+            .queue_state(session_id, QueueQuery::SteeringChanged);
         SteerRoute {
             host: self.clone(),
             session_id: session_id.to_string(),
@@ -187,7 +199,7 @@ impl Turns {
         }
     }
 
-    pub fn record_stop_steers(
+    pub(crate) fn record_stop_steers(
         &self,
         session_id: &str,
         message_id: &str,
@@ -259,7 +271,7 @@ impl Turns {
         });
         match recorded {
             Ok(message) => {
-                self.emit(message_event(&message, session_id));
+                self.emit(TurnEvent::message(&message, session_id));
                 true
             }
             Err(error) => {

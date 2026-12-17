@@ -4,14 +4,14 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::answer::mark_prompt_resolved;
-use crate::{message_event, Turns};
+use crate::{TurnEvent, Turns};
 use agents::api::{PermissionDecision, WirePrompt};
 use store::Store;
 use system::error::{anyhow, Result};
 
-pub const BRIDGE_ANSWER_TIMEOUT: Duration = Duration::from_secs(55 * 60);
+const BRIDGE_ANSWER_TIMEOUT: Duration = Duration::from_secs(55 * 60);
 
-pub struct PendingPermission {
+pub(crate) struct PendingPermission {
     pub session_id: String,
     pub tx: Option<tokio::sync::oneshot::Sender<PermissionDecision>>,
     pub held: u64,
@@ -27,7 +27,7 @@ pub struct PendingPermission {
 /// so allow. File edits DENY: with a permission tool configured the CLI
 /// *delegates* plan mode's edit block to it (verified: an allow here creates
 /// files mid-plan), so this branch IS the plan-mode safety, not dead defense.
-pub fn plan_auto_policy(tool_name: &str, tool_input: &Value) -> Option<PermissionDecision> {
+fn plan_auto_policy(tool_name: &str, tool_input: &Value) -> Option<PermissionDecision> {
     if tool_name == "Bash" {
         let readonly = tool_input
             .get("command")
@@ -54,7 +54,7 @@ pub fn plan_auto_policy(tool_name: &str, tool_input: &Value) -> Option<Permissio
     }
 }
 
-pub struct PendingGuard {
+pub(crate) struct PendingGuard {
     pub host: Arc<Turns>,
     pub session_id: String,
     pub prompt_id: String,
@@ -87,27 +87,27 @@ impl Drop for PendingGuard {
             &self.prompt_id,
             None,
         ) {
-            self.host.emit(message_event(&msg, &self.session_id));
+            self.host.emit(TurnEvent::message(&msg, &self.session_id));
         }
     }
 }
 
-pub const TURN_ENDED: &str = "the turn this approval belonged to has already ended";
+const TURN_ENDED: &str = "the turn this approval belonged to has already ended";
 
-pub const RESUMING_TURN_WAIT: Duration = Duration::from_secs(30);
+const RESUMING_TURN_WAIT: Duration = Duration::from_secs(30);
 
-pub enum Posted {
+pub(crate) enum Posted {
     Held(HeldPermission),
     Refused(PermissionDecision),
 }
 
 pub struct HeldPermission {
-    pub rx: tokio::sync::oneshot::Receiver<PermissionDecision>,
-    pub _guard: PendingGuard,
+    rx: tokio::sync::oneshot::Receiver<PermissionDecision>,
+    _guard: PendingGuard,
 }
 
 impl HeldPermission {
-    pub async fn decision(self) -> PermissionDecision {
+    pub(crate) async fn decision(self) -> PermissionDecision {
         self.wait(BRIDGE_ANSWER_TIMEOUT).await.unwrap_or_else(|| {
             PermissionDecision::deny(
                 "No one answered this approval within 55 minutes; treat it as denied \
@@ -135,14 +135,19 @@ impl HeldPermission {
     }
 }
 
-pub struct GateToken {
+pub(crate) struct GateToken {
     pub value: String,
     pub plan_mode: bool,
     pub bypass: bool,
 }
 
 impl Turns {
-    pub fn mint_gate_token(&self, session_id: &str, plan_mode: bool, bypass: bool) -> String {
+    pub(crate) fn mint_gate_token(
+        &self,
+        session_id: &str,
+        plan_mode: bool,
+        bypass: bool,
+    ) -> String {
         let token = uuid::Uuid::new_v4().to_string();
         self.gate_tokens.lock().unwrap().insert(
             session_id.to_string(),
@@ -155,7 +160,13 @@ impl Turns {
         token
     }
 
-    pub fn restore_gate_token(&self, session_id: &str, token: &str, plan_mode: bool, bypass: bool) {
+    pub(crate) fn restore_gate_token(
+        &self,
+        session_id: &str,
+        token: &str,
+        plan_mode: bool,
+        bypass: bool,
+    ) {
         self.gate_tokens.lock().unwrap().insert(
             session_id.to_string(),
             GateToken {
@@ -166,15 +177,15 @@ impl Turns {
         );
     }
 
-    pub fn bridge_prompted(&self, session_id: &str) -> bool {
+    pub(crate) fn bridge_prompted(&self, session_id: &str) -> bool {
         self.bridge_prompted.lock().unwrap().contains(session_id)
     }
 
-    pub fn take_bridge_prompted(&self, session_id: &str) -> bool {
+    pub(crate) fn take_bridge_prompted(&self, session_id: &str) -> bool {
         self.bridge_prompted.lock().unwrap().remove(session_id)
     }
 
-    pub async fn request_permission(
+    pub(crate) async fn request_permission(
         self: &Arc<Self>,
         session_id: &str,
         token: &str,
@@ -263,7 +274,7 @@ impl Turns {
         )
     }
 
-    pub async fn turn_resuming(&self, session_id: &str) -> Result<bool> {
+    pub(crate) async fn turn_resuming(&self, session_id: &str) -> Result<bool> {
         let deadline = tokio::time::Instant::now() + RESUMING_TURN_WAIT;
         loop {
             if self.is_busy(session_id).await {
@@ -283,7 +294,7 @@ impl Turns {
         }
     }
 
-    pub async fn post_permission(
+    pub(crate) async fn post_permission(
         self: &Arc<Self>,
         session_id: &str,
         token: &str,
@@ -352,7 +363,7 @@ impl Turns {
         Ok(Posted::Held(held))
     }
 
-    pub async fn post_held_card(
+    pub(crate) async fn post_held_card(
         self: &Arc<Self>,
         session_id: &str,
         prompt_id: String,
@@ -363,7 +374,11 @@ impl Turns {
         Ok(held)
     }
 
-    pub fn hold_card(self: &Arc<Self>, session_id: &str, prompt_id: String) -> HeldPermission {
+    pub(crate) fn hold_card(
+        self: &Arc<Self>,
+        session_id: &str,
+        prompt_id: String,
+    ) -> HeldPermission {
         static NEXT_HELD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let held = NEXT_HELD.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -386,7 +401,7 @@ impl Turns {
         }
     }
 
-    pub fn take_pending_permission(
+    pub(crate) fn take_pending_permission(
         &self,
         prompt_id: &str,
     ) -> Option<tokio::sync::oneshot::Sender<PermissionDecision>> {
@@ -395,7 +410,11 @@ impl Turns {
         pending.remove(prompt_id)?.tx
     }
 
-    pub fn settle_permission(&self, prompt_id: &str, decision: PermissionDecision) -> Result<()> {
+    pub(crate) fn settle_permission(
+        &self,
+        prompt_id: &str,
+        decision: PermissionDecision,
+    ) -> Result<()> {
         let tx = self
             .take_pending_permission(prompt_id)
             .ok_or_else(|| anyhow!("this approval is no longer pending"))?;
@@ -403,7 +422,7 @@ impl Turns {
         Ok(())
     }
 
-    pub fn has_pending_permission(&self, session_id: &str) -> bool {
+    pub(crate) fn has_pending_permission(&self, session_id: &str) -> bool {
         self.pending_permissions
             .lock()
             .unwrap()
@@ -411,7 +430,7 @@ impl Turns {
             .any(|p| p.session_id == session_id)
     }
 
-    pub fn cancel_pending_permissions(&self, session_id: &str) {
+    pub(crate) fn cancel_pending_permissions(&self, session_id: &str) {
         let drained: Vec<_> = {
             let mut map = self.pending_permissions.lock().unwrap();
             map.extract_if(|_, p| p.session_id == session_id && p.tx.is_some())
@@ -423,15 +442,15 @@ impl Turns {
         }
     }
 
-    pub fn pending_permission_count(&self) -> usize {
+    pub(crate) fn pending_permission_count(&self) -> usize {
         self.pending_permissions.lock().unwrap().len()
     }
 }
 
-pub const SWARM_MEMBER_NO_BLOCKING_QUESTION: &str =
+pub(crate) const SWARM_MEMBER_NO_BLOCKING_QUESTION: &str =
     "Swarm members must not block on interactive questions. Call `swarm_ask` instead and continue working on another lane while waiting for an answer.";
 
-pub fn is_swarm_member_session(session_id: &str) -> Result<bool> {
+pub(crate) fn is_swarm_member_session(session_id: &str) -> Result<bool> {
     let store = Store::open()?;
     let Some(member) = store.get_swarm_member_by_session(session_id)? else {
         return Ok(false);
@@ -439,4 +458,149 @@ pub fn is_swarm_member_session(session_id: &str) -> Result<bool> {
     Ok(store
         .get_swarm(&member.swarm_id)?
         .is_some_and(|swarm| swarm.status == "running"))
+}
+
+pub struct Permissions<'a>(&'a Arc<Turns>);
+
+impl Turns {
+    pub fn permissions(self: &Arc<Self>) -> Permissions<'_> {
+        Permissions(self)
+    }
+}
+
+impl Permissions<'_> {
+    pub async fn post_card(
+        &self,
+        session_id: &str,
+        prompt_id: &str,
+        prompt: WirePrompt,
+    ) -> Result<()> {
+        self.0.post_card(session_id, prompt_id, prompt).await
+    }
+
+    pub async fn hold_card(
+        &self,
+        session_id: &str,
+        prompt_id: String,
+        prompt: WirePrompt,
+    ) -> Result<HeldPermission> {
+        self.0.post_held_card(session_id, prompt_id, prompt).await
+    }
+
+    pub async fn upsert_card(
+        &self,
+        session_id: &str,
+        prompt_id: &str,
+        prompt: WirePrompt,
+    ) -> Result<bool> {
+        self.0.upsert_open_card(session_id, prompt_id, prompt).await
+    }
+
+    pub fn open_card(&self, session_id: &str, kind: &str) -> Result<Option<WirePrompt>> {
+        self.0.latest_open_card_prompt(session_id, kind)
+    }
+
+    pub async fn answer(
+        &self,
+        agent: &dyn agents::api::Agent,
+        session: &store::StoredChatSession,
+        prompt: &WirePrompt,
+        answer: &agents::api::PromptAnswer,
+    ) -> Result<agents::ResumeAction> {
+        let resume_ctx = crate::answer::ResumeCtx {
+            host: self.0.clone(),
+            session_id: session.id.clone(),
+            native_session_id: session.native_session_id.clone(),
+        };
+        crate::sink::answer(agent, &resume_ctx, prompt, answer).await
+    }
+
+    pub async fn respond_lock(&self, session_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.0.respond_lock(session_id).await
+    }
+
+    pub fn settle(&self, answer: &agents::api::PromptAnswer) {
+        self.0.resolve_prompt_card(answer);
+    }
+
+    pub fn settle_zombie(&self, session_id: &str, prompt_id: &str) {
+        self.0.resolve_zombie_prompt(session_id, prompt_id);
+    }
+
+    pub fn settle_stale(&self, session_id: &str, native_only: bool) -> Result<()> {
+        self.0.resolve_stale_prompts(session_id, native_only)
+    }
+
+    pub fn settle_request<T>(
+        &self,
+        session_id: &str,
+        answer: &agents::api::PromptAnswer,
+        save: impl FnOnce() -> Result<T>,
+        decide: impl FnOnce(&Result<T>) -> PermissionDecision,
+    ) -> Result<Result<T>> {
+        let tx = self
+            .0
+            .pending_permissions
+            .lock()
+            .unwrap()
+            .get_mut(&answer.prompt_id)
+            .and_then(|pending| pending.tx.take())
+            .ok_or_else(|| anyhow!("This request has ended. The agent can ask again."))?;
+        let result = save();
+        let decision = decide(&result);
+        match mark_prompt_resolved(
+            &self.0.msg_write,
+            session_id,
+            &answer.prompt_id,
+            result.is_ok().then_some(answer),
+        ) {
+            Ok(Some(msg)) => self.0.emit(TurnEvent::message(&msg, session_id)),
+            Ok(None) => {}
+            Err(error) => eprintln!(
+                "orx up: env request {} could not be marked resolved: {error:#}",
+                answer.prompt_id
+            ),
+        }
+        let _ = tx.send(decision);
+        Ok(result)
+    }
+
+    pub fn decide(&self, prompt_id: &str, decision: PermissionDecision) -> Result<()> {
+        self.0.settle_permission(prompt_id, decision)
+    }
+
+    pub fn mint_gate(&self, session_id: &str, plan_mode: bool, bypass: bool) -> String {
+        self.0.mint_gate_token(session_id, plan_mode, bypass)
+    }
+
+    pub fn restore_gate(&self, session_id: &str, token: &str, plan_mode: bool, bypass: bool) {
+        self.0
+            .restore_gate_token(session_id, token, plan_mode, bypass);
+    }
+
+    pub fn set_gate_mode(&self, session_id: &str, plan_mode: Option<bool>, bypass: bool) {
+        if let Some(gate) = self.0.gate_tokens.lock().unwrap().get_mut(session_id) {
+            if let Some(plan_mode) = plan_mode {
+                gate.plan_mode = plan_mode;
+            }
+            gate.bypass = bypass;
+        }
+    }
+
+    pub async fn request(
+        &self,
+        session_id: &str,
+        token: &str,
+        tool_name: &str,
+        tool_input: Value,
+        tool_use_id: Option<&str>,
+    ) -> Result<PermissionDecision> {
+        self.0
+            .request_permission(session_id, token, tool_name, tool_input, tool_use_id)
+            .await
+    }
+
+    pub fn pending_count(&self) -> usize {
+        self.0.pending_permission_count()
+    }
 }

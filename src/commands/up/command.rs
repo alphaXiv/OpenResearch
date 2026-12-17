@@ -130,7 +130,7 @@ impl projects::commands::App for AppState {
     }
 
     async fn busy_sessions(&self) -> Vec<String> {
-        self.chat.turns.busy_sessions().await
+        self.chat.busy().await
     }
 
     async fn while_idle<'a>(
@@ -138,7 +138,7 @@ impl projects::commands::App for AppState {
         session_ids: &'a [String],
         f: Box<dyn FnOnce() -> system::error::Result<()> + Send + 'a>,
     ) -> system::error::Result<()> {
-        self.chat.turns.while_idle(session_ids, f).await
+        self.chat.while_idle(session_ids, f).await
     }
 
     fn warm_starter(
@@ -291,9 +291,7 @@ impl runs::commands::App for AppState {
     }
 
     fn resume_chats(&self, chats: &[String]) {
-        for chat in chats {
-            self.chat.turns.stopped.lock().unwrap().remove(chat);
-        }
+        self.chat.resume(chats);
     }
 }
 

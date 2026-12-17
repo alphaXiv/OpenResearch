@@ -204,8 +204,11 @@ pub async fn run(args: UpArgs) -> Result<()> {
         eprintln!("orx up: agents started now will not survive a restart: {error:#}");
     }
     let token = lineage.token.clone();
-    turns::env::set_up_auth_token(token.clone());
-    turns::env::set_agent_key(lineage.agent_key);
+    let agent_env = Arc::new(turns::AgentEnv::new(
+        actual_port,
+        token.clone(),
+        lineage.agent_key,
+    ));
     let remote_auth = persistent_host.then(|| RemoteAuth::new(&token));
     let clock: Arc<dyn system::clock::Clock> = Arc::new(system::clock::SystemClock::new());
     let engine = Arc::new(::runs::Engine::new(Store::open()?, clock.clone()));
@@ -218,6 +221,8 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let instance = uuid::Uuid::new_v4().to_string();
     let project_lifecycle = Arc::new(ProjectLifecycle::default());
     let data_dir_move_in_progress = Arc::new(AtomicBool::new(false));
+    let data_dir_gate = Arc::new(tokio::sync::Mutex::new(()));
+    let terminals: Arc<terminals::Terminals> = Arc::default();
     let stopping = Arc::new(AtomicBool::new(false));
 
     let agent = agents::opencode::host().clone();
@@ -229,26 +234,52 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let chat = {
         let events = events.clone();
         let catalog = catalog_slot.clone();
-        ChatHost::new(move |event| {
-            if let chats::ChatEvent::HarnessAuth {
-                ref harness,
-                ref profile,
-                auth_state,
-            } = event
-            {
-                if let Some(catalog) = catalog.get() {
-                    if let Some(profile) = profile.as_deref() {
-                        catalog.mark_profile_auth(harness, profile, auth_state);
-                    } else {
-                        catalog.republish();
+        let lifecycle = project_lifecycle.clone();
+        let moving = data_dir_move_in_progress.clone();
+        let closing = terminals.clone();
+        ChatHost::start(chats::Deps {
+            events: Box::new(move |event| {
+                if let chats::ChatEvent::HarnessAuth {
+                    ref harness,
+                    ref profile,
+                    auth_state,
+                } = event
+                {
+                    if let Some(catalog) = catalog.get() {
+                        if let Some(profile) = profile.as_deref() {
+                            catalog.mark_profile_auth(harness, profile, auth_state);
+                        } else {
+                            catalog.republish();
+                        }
                     }
                 }
-            }
-            events.emit(event);
+                events.emit(event);
+            }),
+            env: agent_env.clone(),
+            hooks: Arc::new(crate::chat_hooks::Orx),
+            ensure_offered: Box::new(model_feed::ensure_offered),
+            lease_gate: turns::LeaseGate {
+                moving: data_dir_move_in_progress.clone(),
+                lock: data_dir_gate.clone(),
+            },
+            project_change: Box::new(move |project| {
+                let change = lifecycle.begin_delete(project)?;
+                let moving = moving.load(Ordering::SeqCst);
+                (!moving).then(|| Box::new(change) as Box<dyn Send>)
+            }),
+            session_teardown: Box::new(move |session_id| {
+                let terminals = closing.clone();
+                let session_id = session_id.to_string();
+                Box::pin(async move {
+                    terminals
+                        .close_where(|_, session| session == Some(session_id.as_str()))
+                        .await;
+                })
+            }),
         })
     };
     let harnesses = Arc::new(HarnessCatalog::new(
-        chat.harnesses.clone(),
+        chat.harnesses(),
         data_dir_move_in_progress.clone(),
     ));
     let _ = catalog_slot.set(harnesses.clone());
@@ -286,7 +317,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         operations: Default::default(),
         publication_locks: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
         data_dir_move_in_progress,
-        data_dir_gate: Arc::new(tokio::sync::Mutex::new(())),
+        data_dir_gate,
         remote_sessions: remote::gateway::RemoteSessionManager::new(),
         remote_instance_id: remote_instance_id.clone(),
         stopping: stopping.clone(),
@@ -297,7 +328,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         reopen: Arc::default(),
         trackio: Arc::default(),
         opencode_signins: Arc::default(),
-        terminals: Arc::default(),
+        terminals,
         swarm_coordinator: chats::swarm::SwarmCoordinatorHandle::new(),
     };
     state.terminals.adopt(remote::keep::entries()?).await;
@@ -308,19 +339,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
         let remote_sessions = state.remote_sessions.clone();
         tokio::spawn(async move { remote_sessions.update_saved_remotes().await });
     }
-    state.chat.set_up_port(actual_port);
-    end_terminals_with_their_chats(&state);
-    {
-        let lifecycle = state.project_lifecycle.clone();
-        let moving = state.data_dir_move_in_progress.clone();
-        state
-            .chat
-            .set_project_change_guard(Box::new(move |project| {
-                let change = lifecycle.begin_delete(project)?;
-                let moving = moving.load(Ordering::SeqCst);
-                (!moving).then(|| Box::new(change) as Box<dyn Send>)
-            }));
-    }
     let recovered = tokio::task::spawn_blocking(|| match Store::open() {
         Ok(store) => projects::recover_project_moves(&store),
         Err(error) => {
@@ -330,8 +348,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     if let Err(error) = recovered.await {
         eprintln!("orx up: recovering interrupted project moves stopped: {error}");
     }
-    turns::adoption::adopt_kept_work(&state.chat.turns, reachable).await?;
-    state.chat.resume_quit_turns().await;
+    state.chat.adopt(reachable).await?;
     {
         let chat = state.chat.clone();
         let moving = state.data_dir_move_in_progress.clone();
@@ -372,11 +389,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
         state.clone(),
         state.events.subscribe(),
         engine.bus.subscribe(),
-    ));
-    tokio::spawn(chats::keep_turn_leases(
-        state.chat.clone(),
-        state.data_dir_move_in_progress.clone(),
-        state.data_dir_gate.clone(),
     ));
     tokio::spawn(chats::run_notices::watch_run_notices(
         state.chat.clone(),
@@ -568,7 +580,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     if persistent_host {
         stopping.store(true, std::sync::atomic::Ordering::SeqCst);
     }
-    state.chat.turns.stop_admitting();
+    state.chat.shut_down(turns::Shutdown::StopAdmitting).await;
     drop(stop_monitoring);
     for (name, task) in [
         ("run monitor", monitor),
@@ -581,20 +593,20 @@ pub async fn run(args: UpArgs) -> Result<()> {
     }
     if hand_off {
         agents::ONE_SHOTS.finish().await;
-        state.chat.turns.hand_off().await;
+        state.chat.shut_down(turns::Shutdown::HandOff).await;
     } else if explicit_stop {
-        state.chat.turns.interrupt_all().await;
+        state.chat.shut_down(turns::Shutdown::InterruptAll).await;
     } else {
-        state.chat.turns.stop_for_shutdown().await;
+        state.chat.shut_down(turns::Shutdown::StopAll).await;
     }
     state.opencode_signins.shutdown().await;
     state.remote_sessions.shutdown().await;
     state.terminals.shutdown().await;
     if !hand_off {
         agents::shutdown().await;
-        turns::adoption::stop_kept(|_| true, "orx up stopped").await;
+        state.chat.shut_down(turns::Shutdown::StopKept).await;
     }
-    state.chat.turns.release_turn_leases();
+    state.chat.shut_down(turns::Shutdown::ReleaseLeases).await;
     if let Some(server) = control_server {
         server.shutdown().await;
     }
@@ -724,19 +736,6 @@ impl Lineage {
         system::atomic_write_with_mode(&path, &serde_json::to_vec(self)?, Some(0o600))
             .map_err(|error| anyhow!("Could not write {}: {error:#}", path.display()))
     }
-}
-
-fn end_terminals_with_their_chats(state: &AppState) {
-    let terminals = state.terminals.clone();
-    state.chat.set_session_teardown(Box::new(move |session_id| {
-        let terminals = terminals.clone();
-        let session_id = session_id.to_string();
-        Box::pin(async move {
-            terminals
-                .close_where(|_, session| session == Some(session_id.as_str()))
-                .await;
-        })
-    }));
 }
 
 #[cfg(desktop_app)]
@@ -1800,7 +1799,12 @@ async fn begin_restart(
         Some("the data directory is moving.")
     } else if state.opencode_signins.in_progress() {
         Some("an OpenCode sign-in is still open.")
-    } else if !stop_agents && !state.chat.turns.stop_admitting_unless_restart_stops().await {
+    } else if !stop_agents
+        && !state
+            .chat
+            .shut_down(turns::Shutdown::StopAdmittingUnlessRestartStops)
+            .await
+    {
         Some("an agent is working that a restart would stop.")
     } else {
         None
@@ -1809,7 +1813,7 @@ async fn begin_restart(
         DRAINING.store(false, Ordering::SeqCst);
         return Err(blocked);
     }
-    state.chat.turns.stop_admitting();
+    state.chat.shut_down(turns::Shutdown::StopAdmitting).await;
     *committed = true;
     Ok(())
 }
@@ -2003,7 +2007,6 @@ async fn bridge_permission(
 ) -> ApiResult {
     let decision = state
         .chat
-        .turns
         .request_permission(
             &req.session_id,
             &req.token,

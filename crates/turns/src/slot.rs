@@ -1,18 +1,22 @@
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Weak};
+use std::time::Duration;
 
-use crate::ctx::TurnOverrides;
+use crate::ctx::{turn_ctx_from_stored, TurnCtx, TurnOverrides};
+use crate::interrupt::StopMode;
 use crate::launch::held_reply;
-use crate::Turns;
-use store::Store;
-use system::error::{anyhow, Result};
+use crate::{LeaseGate, Turns};
+use agents::api::{DeliveryState, WireMessage};
+use store::{LocalProject, Store, StoredChatSession, StoredChatTurn};
+use system::error::Result;
 
-pub struct ActiveTurn {
-    pub handle: tokio::task::JoinHandle<()>,
-    pub message_id: String,
-    pub turn_id: String,
+pub(crate) struct ActiveTurn {
+    pub(crate) handle: tokio::task::JoinHandle<()>,
+    pub(crate) message_id: String,
+    pub(crate) turn_id: String,
 }
 
-pub enum TurnState {
+pub(crate) enum TurnState {
     Reserved { turn_id: Option<String> },
     Switching,
     Draining,
@@ -20,14 +24,139 @@ pub enum TurnState {
     Cancelling,
 }
 
-pub struct TurnGuard {
-    pub host: Arc<Turns>,
-    pub session_id: String,
-    pub armed: bool,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Occupied {
+    Running { turn_id: Option<String> },
+    Switching,
+    Draining,
+    Stopping,
 }
 
-impl TurnGuard {
-    pub fn adopt(host: &Arc<Turns>, session_id: &str) -> Self {
+impl Occupied {
+    fn of(state: &TurnState) -> Self {
+        match state {
+            TurnState::Reserved { turn_id } => Occupied::Running {
+                turn_id: turn_id.clone(),
+            },
+            TurnState::Active(active) => Occupied::Running {
+                turn_id: Some(active.turn_id.clone()),
+            },
+            TurnState::Switching => Occupied::Switching,
+            TurnState::Draining => Occupied::Draining,
+            TurnState::Cancelling => Occupied::Stopping,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Hold {
+    pub deleting: bool,
+    pub stopped: bool,
+}
+
+pub enum Reserve<'a> {
+    Turn(Option<&'a mut TurnOverrides>),
+    Idle { allow_queued: bool },
+    Switch { allow_queued: bool },
+    Drain,
+    TakeDrain,
+}
+
+pub struct Admission<'a> {
+    host: &'a Arc<Turns>,
+    slots: tokio::sync::MutexGuard<'a, HashMap<String, TurnState>>,
+    session_id: &'a str,
+}
+
+impl Admission<'_> {
+    pub fn deleting(&self) -> bool {
+        self.host
+            .deleting_sessions
+            .lock()
+            .unwrap()
+            .contains(self.session_id)
+    }
+
+    pub fn occupied(&self) -> Option<Occupied> {
+        self.slots.get(self.session_id).map(Occupied::of)
+    }
+
+    pub fn lift_hold(&self) {
+        self.host.stopped.lock().unwrap().remove(self.session_id);
+    }
+
+    pub fn claim_lease(&self) -> bool {
+        self.host.claim_durable_turn(self.session_id)
+    }
+
+    pub fn reserve(&mut self) -> Reservation {
+        self.slots.insert(
+            self.session_id.to_string(),
+            TurnState::Reserved { turn_id: None },
+        );
+        Reservation::adopt(self.host, self.session_id)
+    }
+}
+
+pub struct Launching<'a> {
+    slots: tokio::sync::MutexGuard<'a, HashMap<String, TurnState>>,
+    host: &'a Arc<Turns>,
+    guard: Reservation,
+}
+
+impl Launching<'_> {
+    pub fn reservation(&self) -> &Reservation {
+        &self.guard
+    }
+
+    pub async fn skip(self) {
+        let Launching {
+            slots, mut guard, ..
+        } = self;
+        drop(slots);
+        guard.release_in_place().await;
+    }
+
+    pub fn launch(self, start: TurnStart) -> Result<Option<String>> {
+        self.host
+            .launch_turn_ctx_locked(start.0, self.guard, self.slots)
+    }
+}
+
+pub struct TurnStart(TurnCtx);
+
+impl TurnStart {
+    pub fn delivering(mut self, delivery: DeliveryState, continuation: bool) -> Self {
+        self.0.delivery_state = delivery;
+        self.0.continuation = continuation;
+        self
+    }
+
+    pub fn session_id(&self) -> &str {
+        &self.0.session_id
+    }
+
+    pub fn harness(&self) -> &str {
+        &self.0.harness
+    }
+
+    pub fn model(&self) -> Option<&str> {
+        self.0.model.as_deref()
+    }
+
+    pub fn profile(&self) -> Option<&str> {
+        self.0.profile.as_deref()
+    }
+}
+
+pub struct Reservation {
+    host: Arc<Turns>,
+    session_id: String,
+    armed: bool,
+}
+
+impl Reservation {
+    pub(crate) fn adopt(host: &Arc<Turns>, session_id: &str) -> Self {
         Self {
             host: host.clone(),
             session_id: session_id.to_string(),
@@ -35,7 +164,7 @@ impl TurnGuard {
         }
     }
 
-    pub async fn claim(
+    pub(crate) async fn claim(
         host: &Arc<Turns>,
         session_id: &str,
         overrides: Option<&mut TurnOverrides>,
@@ -66,7 +195,7 @@ impl TurnGuard {
         })
     }
 
-    pub async fn claim_idle(
+    pub(crate) async fn claim_idle(
         host: &Arc<Turns>,
         session_id: &str,
         reservation: TurnState,
@@ -86,7 +215,9 @@ impl TurnGuard {
                     .any(|queued| queued == session_id)
             || (matches!(reservation, TurnState::Reserved { .. })
                 && (host.stopped.lock().unwrap().contains(session_id)
-                    || host.observer().is_paused(session_id)))
+                    || host
+                        .observer()
+                        .queue_state(session_id, crate::QueueQuery::Paused)))
         {
             return None;
         }
@@ -101,11 +232,15 @@ impl TurnGuard {
         })
     }
 
-    pub fn defuse(mut self) {
+    pub(crate) fn defuse(mut self) {
         self.armed = false;
     }
 
-    pub async fn release(&mut self) {
+    pub async fn release(mut self) {
+        self.release_in_place().await;
+    }
+
+    pub(crate) async fn release_in_place(&mut self) {
         if !self.armed {
             return;
         }
@@ -122,65 +257,256 @@ impl TurnGuard {
             ) {
                 return;
             }
-            let drains = self.host.observer().drains_queue(&self.session_id);
+            let drains = self
+                .host
+                .observer()
+                .queue_state(&self.session_id, crate::QueueQuery::Drains);
             let next = self
                 .host
                 .pass_slot(&mut turns, &self.session_id, drains, held.as_deref());
-            self.host
-                .emit_busy(&self.session_id, next != SlotHolder::None, delegator);
+            self.host.emit_busy(
+                &self.session_id,
+                !matches!(next, SlotHolder::None),
+                delegator,
+            );
             next
         };
         self.host
             .observer()
-            .slot_passed(&self.session_id, next)
+            .slot_passed(&self.session_id, next, false)
             .await;
     }
 }
 
-impl Drop for TurnGuard {
+impl Reservation {
+    pub fn announce(&self, delegator: Option<String>) {
+        self.host.emit_busy(&self.session_id, true, delegator);
+    }
+
+    pub async fn bind(&self, turn_id: &str) {
+        if let Some(TurnState::Reserved { turn_id: reserved }) =
+            self.host.slots.lock().await.get_mut(&self.session_id)
+        {
+            *reserved = Some(turn_id.to_string());
+        }
+    }
+
+    pub fn prepare(
+        &self,
+        store: &Store,
+        session: &StoredChatSession,
+        project: LocalProject,
+        turn: &StoredChatTurn,
+        assistant: WireMessage,
+    ) -> Result<TurnStart> {
+        turn_ctx_from_stored(self.host.clone(), store, session, project, turn, assistant)
+            .map(TurnStart)
+    }
+
+    pub async fn launch(self, start: TurnStart) -> Result<Option<String>> {
+        let host = self.host.clone();
+        host.launch_turn_ctx(start.0, self).await
+    }
+
+    pub async fn compact_then<F, Fut>(
+        self,
+        plan: crate::compaction::ResumeCompaction,
+        resume: F,
+    ) -> std::result::Result<(), Reservation>
+    where
+        F: FnOnce(Reservation) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = ()> + Send + 'static,
+    {
+        let host = self.host.clone();
+        host.spawn_resume_compaction(plan, self, resume).await
+    }
+
+    pub fn plan_compaction(
+        &self,
+        store: &Store,
+        flag_wake: bool,
+    ) -> Option<crate::compaction::ResumeCompaction> {
+        self.host
+            .plan_resume_compaction(store, &self.session_id, flag_wake)
+    }
+}
+
+impl Drop for Reservation {
     fn drop(&mut self) {
         if !self.armed {
             return;
         }
         let host = self.host.clone();
         let session_id = self.session_id.clone();
-        tokio::spawn(async move { TurnGuard::adopt(&host, &session_id).release().await });
+        tokio::spawn(async move { Reservation::adopt(&host, &session_id).release().await });
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum SlotHolder {
+pub enum SlotHolder<R = Reservation> {
     Queue,
-    HeldReply,
+    HeldReply(R),
     None,
 }
 
+pub struct DeletionLease {
+    host: Arc<Turns>,
+    session_id: String,
+}
+
+impl DeletionLease {
+    pub async fn end_chat(&self) {
+        let _ = self
+            .host
+            .stop_turn(&self.session_id, StopMode::Cancel)
+            .await;
+        agents::end_session(&self.session_id, agents::api::EndReason::Ended).await;
+        self.host
+            .respond_locks
+            .lock()
+            .await
+            .remove(&self.session_id);
+    }
+}
+
+impl Drop for DeletionLease {
+    fn drop(&mut self) {
+        self.host
+            .deleting_sessions
+            .lock()
+            .unwrap()
+            .remove(&self.session_id);
+    }
+}
+
 impl Turns {
-    pub async fn busy_sessions(&self) -> Vec<String> {
+    pub async fn reserve(
+        self: &Arc<Self>,
+        session_id: &str,
+        kind: Reserve<'_>,
+    ) -> Option<Reservation> {
+        match kind {
+            Reserve::Turn(overrides) => Reservation::claim(self, session_id, overrides).await,
+            Reserve::Idle { allow_queued } => {
+                Reservation::claim_idle(
+                    self,
+                    session_id,
+                    TurnState::Reserved { turn_id: None },
+                    allow_queued,
+                )
+                .await
+            }
+            Reserve::Switch { allow_queued } => {
+                Reservation::claim_idle(self, session_id, TurnState::Switching, allow_queued).await
+            }
+            Reserve::Drain => {
+                let mut turns = self.slots.lock().await;
+                if self.deleting_sessions.lock().unwrap().contains(session_id)
+                    || turns.contains_key(session_id)
+                    || !self.claim_durable_turn(session_id)
+                {
+                    None
+                } else {
+                    turns.insert(session_id.to_string(), TurnState::Draining);
+                    let mut drained = Reservation::adopt(self, session_id);
+                    drained.armed = false;
+                    Some(drained)
+                }
+            }
+            Reserve::TakeDrain => {
+                {
+                    let mut turns = self.slots.lock().await;
+                    if !matches!(turns.get(session_id), Some(TurnState::Draining)) {
+                        return None;
+                    }
+                    turns.insert(
+                        session_id.to_string(),
+                        TurnState::Reserved { turn_id: None },
+                    );
+                }
+                Some(Reservation::adopt(self, session_id))
+            }
+        }
+    }
+
+    pub async fn admit<'a>(self: &'a Arc<Self>, session_id: &'a str) -> Admission<'a> {
+        Admission {
+            host: self,
+            slots: self.slots.lock().await,
+            session_id,
+        }
+    }
+
+    pub async fn launching<'a>(
+        self: &'a Arc<Self>,
+        mut guard: Reservation,
+        turn_id: &str,
+    ) -> Option<Launching<'a>> {
+        let mut turns = self.slots.lock().await;
+        let Some(TurnState::Reserved { turn_id: reserved }) = turns.get_mut(&guard.session_id)
+        else {
+            drop(turns);
+            guard.release_in_place().await;
+            return None;
+        };
+        *reserved = Some(turn_id.to_string());
+        Some(Launching {
+            slots: turns,
+            host: self,
+            guard,
+        })
+    }
+
+    pub async fn state(&self, session_id: &str) -> Option<Occupied> {
+        self.slots.lock().await.get(session_id).map(Occupied::of)
+    }
+
+    pub fn hold(&self, session_id: &str) -> Hold {
+        Hold {
+            deleting: self.deleting_sessions.lock().unwrap().contains(session_id),
+            stopped: self.stopped.lock().unwrap().contains(session_id),
+        }
+    }
+
+    pub fn exiting(&self) -> bool {
+        self.exiting.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub async fn busy(&self) -> Vec<String> {
         self.slots.lock().await.keys().cloned().collect()
     }
 
-    pub async fn is_busy(&self, session_id: &str) -> bool {
+    pub(crate) async fn is_busy(&self, session_id: &str) -> bool {
         self.slots.lock().await.contains_key(session_id)
     }
 
-    pub async fn while_idle<T>(
+    pub async fn while_idle<T, F: std::future::Future<Output = Result<T>>>(
         &self,
-        session_ids: &[String],
-        f: impl FnOnce() -> Result<T>,
-    ) -> Result<T> {
+        store: Store,
+        session_ids: impl FnOnce(&Store) -> Result<Vec<String>>,
+        f: impl FnOnce(Vec<String>) -> F,
+    ) -> Result<Option<T>> {
         let turns = self.slots.lock().await;
-        for session_id in session_ids {
-            if turns.contains_key(session_id) || Store::open()?.chat_turn_leased(session_id)? {
-                return Err(anyhow!(
-                    "Wait for the running chats to finish, then try again."
-                ));
+        let sessions = session_ids(&store)?;
+        for session_id in &sessions {
+            if turns.contains_key(session_id) || store.chat_turn_leased(session_id)? {
+                return Ok(None);
             }
         }
-        f()
+        f(sessions).await.map(Some)
     }
 
-    pub fn release_turn_leases(&self) {
+    pub fn delete(self: &Arc<Self>, session_id: &str) -> Option<DeletionLease> {
+        let mut deleting = self.deleting_sessions.lock().unwrap();
+        if !deleting.insert(session_id.to_string()) {
+            return None;
+        }
+        Some(DeletionLease {
+            host: self.clone(),
+            session_id: session_id.to_string(),
+        })
+    }
+
+    pub(crate) fn release_turn_leases(&self) {
         let claims = std::mem::take(&mut *self.durable_turns.lock().unwrap());
         let Ok(store) = Store::open() else {
             return;
@@ -190,7 +516,7 @@ impl Turns {
         }
     }
 
-    pub fn claim_durable_turn(&self, session_id: &str) -> bool {
+    pub(crate) fn claim_durable_turn(&self, session_id: &str) -> bool {
         if self.exiting.load(std::sync::atomic::Ordering::SeqCst) {
             return false;
         }
@@ -210,14 +536,14 @@ impl Turns {
         true
     }
 
-    pub fn release_durable_turn(&self, session_id: &str) {
+    pub(crate) fn release_durable_turn(&self, session_id: &str) {
         let token = self.durable_turns.lock().unwrap().remove(session_id);
         if let (Some(token), Ok(store)) = (token, Store::open()) {
             let _ = store.release_chat_turn(session_id, &token);
         }
     }
 
-    pub fn renew_turn_leases(&self) -> Vec<(String, String)> {
+    fn renew_turn_leases(&self) -> Vec<(String, String)> {
         let claims = self.durable_turns.lock().unwrap().clone();
         let Ok(store) = Store::open() else {
             return Vec::new();
@@ -231,12 +557,37 @@ impl Turns {
         lost
     }
 
-    pub fn held_turn_leases(&self) -> Vec<String> {
+    pub fn held_leases(&self) -> Vec<String> {
         self.durable_turns
             .lock()
             .unwrap()
             .values()
             .cloned()
             .collect()
+    }
+}
+
+pub(crate) async fn keep_leases(turns: Weak<Turns>, gate: LeaseGate) {
+    loop {
+        tokio::time::sleep(system::config::paced(Duration::from_secs(3))).await;
+        if gate.moving.load(std::sync::atomic::Ordering::SeqCst) {
+            continue;
+        }
+        let _data_dir_guard = gate.lock.lock().await;
+        if gate.moving.load(std::sync::atomic::Ordering::SeqCst) {
+            continue;
+        }
+        let Some(turns) = turns.upgrade() else {
+            return;
+        };
+        let lost = turns.renew_turn_leases();
+        for (session_id, token) in &lost {
+            let _ = turns
+                .stop_turn(session_id, StopMode::LeaseLost(token.clone()))
+                .await;
+        }
+        if !lost.is_empty() {
+            turns.observer().leases_lost().await;
+        }
     }
 }

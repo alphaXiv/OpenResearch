@@ -10,8 +10,8 @@ use store::{Store, StoredChatMessage};
 use system::error::{anyhow, Result};
 use system::now_ms;
 use system::process::kill_shell_group;
-use turns::targets::cap_tool_text;
-use turns::{message_event, stored_to_wire};
+use turns::transcript::cap_tool_text;
+use turns::{transcript::stored_to_wire, TurnEvent};
 
 pub const USER_SHELL_TOOL: &str = "bash";
 
@@ -267,14 +267,7 @@ impl ChatHost {
         }
         let store = Store::open()?;
         let session = store.get_chat_session(session_id)?;
-        let (Some(session), false) = (
-            session,
-            self.turns
-                .deleting_sessions
-                .lock()
-                .unwrap()
-                .contains(session_id),
-        ) else {
+        let (Some(session), false) = (session, self.turns.hold(session_id).deleting) else {
             return Err(anyhow!("chat session is gone"));
         };
         if session.archived {
@@ -302,7 +295,7 @@ impl ChatHost {
             native_harness: None,
         })?;
         store.touch_chat_session(session_id)?;
-        self.emit(message_event(&message, session_id));
+        self.emit(TurnEvent::message(&message, session_id));
         self.emit_session(store.get_chat_session(session_id)?).await;
         Ok(message)
     }

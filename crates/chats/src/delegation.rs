@@ -8,7 +8,7 @@ use agents::PermissionMode;
 use store::{Store, StoredChatMessage, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
-use turns::stored_to_wire;
+use turns::transcript::stored_to_wire;
 
 const ANSWER_INLINE_BYTES: usize = 16 * 1024;
 

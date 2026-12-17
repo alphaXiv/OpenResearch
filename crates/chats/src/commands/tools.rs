@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use store::search::SearchRequest;
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, bail, Result};
-use turns::ctx::TurnOverrides;
+use turns::TurnOverrides;
 
 use super::Cx;
 use crate::{delegation, env_request, news};
@@ -227,7 +227,7 @@ tool!(
                 })
                 .map(|turn| turn.id);
             store.subscribe_chat(&caller.id, &target.id, told.as_deref())?;
-            let working = cx.chat.turns.is_busy(&target.id).await;
+            let working = cx.chat.turns.state(&target.id).await.is_some();
             lines.push(delegation::status(&store, &target, working, &caller.id)?);
         }
         format!("Subscribed.\n\n{}", lines.join("\n\n---\n\n"))
@@ -301,7 +301,7 @@ tool!(
         let caller = cx.agent()?;
         let store = Store::open()?;
         let target = chat(&store, required(&args.chat_id, "chatId")?)?;
-        let working = cx.chat.turns.is_busy(&target.id).await;
+        let working = cx.chat.turns.state(&target.id).await.is_some();
 
         let unread: Vec<news::News> = news::chat_news(&store, Some(&caller.id))?
             .into_iter()
@@ -1227,7 +1227,7 @@ pub const WAIT_DEFAULT_SECONDS: u64 = 600;
 pub fn longest_wait(harness: &str) -> u64 {
     agents::builtin(harness)
         .and_then(|agent| agent.spec().wait_limit_secs)
-        .unwrap_or(turns::env::WAIT_MAX_SECONDS)
+        .unwrap_or(turns::WAIT_MAX_SECONDS)
 }
 
 fn read(caller: &StoredChatSession, args: &ReadArgs) -> Result<String> {
@@ -1384,7 +1384,7 @@ async fn cancel(state: &Cx, caller: &StoredChatSession, args: &CancelArgs) -> Re
         );
     }
     let mut stopped = Vec::new();
-    if state.chat.turns.interrupt_and_hold(&target.id).await? {
+    if state.chat.turns.stop(&target.id, turns::Stop::Hold).await? {
         stopped.push(target.id.clone());
         news::mark_told(&store, &caller.id, &target.id)?;
     }
@@ -1872,14 +1872,14 @@ async fn wait(state: &Cx, caller: &StoredChatSession, args: WaitArgs) -> Result<
     let mut gone: Vec<String> = Vec::new();
     loop {
         let store = Store::open()?;
-        if !state.chat.turns.is_busy(&caller.id).await {
+        if !state.chat.turns.state(&caller.id).await.is_some() {
             return Ok("This turn ended before any news arrived.".into());
         }
         let mut asked = false;
         for item in news::chat_news(&store, Some(&caller.id))? {
             if !waiting.iter().any(|id| id == item.target())
                 || (matches!(item, news::News::Answer(_))
-                    && state.chat.turns.is_busy(item.target()).await)
+                    && state.chat.turns.state(item.target()).await.is_some())
             {
                 continue;
             }
@@ -2139,7 +2139,7 @@ struct Activity {
 impl Activity {
     async fn read(state: &Cx) -> Result<Self> {
         Ok(Self {
-            busy: state.chat.turns.busy_sessions().await.into_iter().collect(),
+            busy: state.chat.turns.busy().await.into_iter().collect(),
             background: state.chat.waiting_on().await?.into_keys().collect(),
             runs: Store::open()?
                 .chat_active_runs()?

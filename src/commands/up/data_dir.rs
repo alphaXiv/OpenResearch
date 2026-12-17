@@ -258,7 +258,7 @@ async fn move_data_dir(
         }
     };
     let move_claimed = move_store
-        .claim_data_dir_move(&move_token, &state.chat.turns.held_turn_leases())
+        .claim_data_dir_move(&move_token, &state.chat.held_leases())
         .unwrap_or(false);
     if !move_claimed {
         release(&state);
@@ -274,7 +274,7 @@ async fn move_data_dir(
         }
     };
 
-    let busy = state.chat.turns.busy_sessions().await;
+    let busy = state.chat.busy().await;
     let active_runs = tokio::task::spawn_blocking(active_run_count)
         .await
         .unwrap_or(0);
@@ -364,11 +364,8 @@ async fn move_data_dir(
     let chat = state.chat.clone();
     let events = state.events.clone();
     chat.shutdown_harnesses().await;
-    turns::adoption::stop_kept(
-        |owner| !matches!(owner, Some(remote::keep::Owner::Terminal { .. })),
-        "the data directory moved",
-    )
-    .await;
+    chat.shut_down(turns::Shutdown::StopKeptForDataDirMove)
+        .await;
 
     state.harnesses.wait_persist_idle();
     let harnesses = state.harnesses.clone();

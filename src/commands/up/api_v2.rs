@@ -194,8 +194,8 @@ impl Api {
     }
 
     pub(crate) async fn pending_work(&self) -> Result<store::PendingWork> {
-        let working = self.chat.turns.busy_sessions().await;
-        let stopped = self.chat.turns.stopped_by_restart().await;
+        let working = self.chat.busy().await;
+        let stopped = self.chat.stopped_by_restart().await;
         let mut work = self.runs.store().pending_work(&working)?;
         for agent in &mut work.agents {
             agent.resumes_after_restart = !stopped.contains(&agent.session_id);

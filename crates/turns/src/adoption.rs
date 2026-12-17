@@ -7,9 +7,8 @@ use serde_json::Value;
 use crate::ctx::{turn_ctx_from_stored, TurnCtx};
 use crate::restart::materialize_unfinished_turns;
 use crate::sink::session_harness;
-use crate::slot::{TurnGuard, TurnState};
-use crate::TurnEvent;
-use crate::{message_event, stored_to_wire, Turns};
+use crate::slot::{Reservation, TurnState};
+use crate::{stored_to_wire, TurnEvent, Turns};
 use agents::api::Agent;
 use agents::api::WireMessage;
 use agents::Adoption;
@@ -22,7 +21,7 @@ const ADOPT_TIMEOUT: Duration = Duration::from_secs(30);
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Resumable {
+pub(crate) struct Resumable {
     turn_id: String,
     keep_id: String,
     offset: u64,
@@ -56,7 +55,7 @@ fn unfinished(turn: &StoredChatTurn) -> bool {
     matches!(turn.state.as_str(), "preparing" | "retrying" | "running")
 }
 
-pub async fn adopt_kept_work(chat: &Arc<Turns>, reachable: bool) -> Result<()> {
+pub(crate) async fn adopt_kept_work(chat: &Arc<Turns>, reachable: bool) -> Result<()> {
     let mut kept: BTreeMap<(String, String), Kept> = BTreeMap::new();
     let mut strays = Vec::new();
     for entry in keep::entries()? {
@@ -291,7 +290,7 @@ fn resumed_turn(
     Ok(ctx)
 }
 
-pub async fn resume_turns(chat: &Arc<Turns>, startup: bool) -> Result<Vec<StoredChatTurn>> {
+pub(crate) async fn resume_turns(chat: &Arc<Turns>, startup: bool) -> Result<Vec<StoredChatTurn>> {
     let store = Store::open()?;
     let pending: Vec<(String, Resumable)> = chat
         .resumable
@@ -302,7 +301,7 @@ pub async fn resume_turns(chat: &Arc<Turns>, startup: bool) -> Result<Vec<Stored
         .collect();
     let mut claimed = Vec::new();
     for (session_id, resume) in pending {
-        let Some(guard) = TurnGuard::claim(chat, &session_id, None).await else {
+        let Some(guard) = Reservation::claim(chat, &session_id, None).await else {
             continue;
         };
         chat.resumable.lock().unwrap().remove(&session_id);
@@ -327,7 +326,7 @@ pub async fn resume_turns(chat: &Arc<Turns>, startup: bool) -> Result<Vec<Stored
         }
         store.reconcile_unfinished_chat_turns()?
     } else {
-        store.reconcile_expired_unfinished_chat_turns(&chat.held_turn_leases())?
+        store.reconcile_expired_unfinished_chat_turns(&chat.held_leases())?
     };
     let on_their_own = unfinished
         .iter()
@@ -335,7 +334,7 @@ pub async fn resume_turns(chat: &Arc<Turns>, startup: bool) -> Result<Vec<Stored
         .cloned()
         .collect();
     for (session_id, message) in materialize_unfinished_turns(&store, unfinished)? {
-        chat.emit(message_event(&message, &session_id));
+        chat.emit(TurnEvent::message(&message, &session_id));
     }
 
     for (ctx, guard) in claimed {
@@ -390,7 +389,7 @@ async fn stop(id: String, reason: String) {
     }
 }
 
-pub async fn stop_kept(which: impl Fn(Option<&Owner>) -> bool, because: &str) {
+pub(crate) async fn stop_kept(which: impl Fn(Option<&Owner>) -> bool, because: &str) {
     let entries = match keep::entries() {
         Ok(entries) => entries,
         Err(error) => return eprintln!("orx up: leaving kept children running: {error:#}"),
@@ -409,7 +408,7 @@ pub async fn stop_kept(which: impl Fn(Option<&Owner>) -> bool, because: &str) {
     futures::future::join_all(stops).await;
 }
 
-pub struct Survivors {
+pub(crate) struct Survivors {
     keepers: HashMap<String, HashSet<String>>,
     store: Option<Store>,
 }

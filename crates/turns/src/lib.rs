@@ -1,80 +1,113 @@
-pub mod adoption;
-pub mod answer;
-pub mod compaction;
-pub mod ctx;
-pub mod env;
-pub mod hooks;
-pub mod interrupt;
-pub mod launch;
-pub mod permissions;
-pub mod restart;
-pub mod sink;
-pub mod slot;
-pub mod steer;
-pub mod subagent;
-pub mod targets;
-pub mod view;
+mod adoption;
+mod answer;
+mod compaction;
+mod ctx;
+mod env;
+mod interrupt;
+mod launch;
+mod permissions;
+mod restart;
+mod sink;
+mod slot;
+mod steer;
+mod subagent;
+mod targets;
+
+pub use crate::compaction::ResumeCompaction;
+pub use crate::ctx::TurnOverrides;
+pub use crate::env::{export_to_chat_shell, AgentEnv, WAIT_MAX_SECONDS};
+pub use crate::interrupt::Stop;
+pub use crate::launch::{held_reply, interrupt_background};
+pub use crate::permissions::{HeldPermission, Permissions};
+pub use crate::restart::Shutdown;
+pub use crate::sink::{native_sessions, record_unowned, session_harness};
+pub use crate::slot::{
+    Admission, DeletionLease, Hold, Launching, Occupied, Reservation, Reserve, SlotHolder,
+    TurnStart,
+};
+pub use crate::steer::{LiveSteer, TurnSettings};
+
+pub mod transcript {
+    pub use crate::answer::{
+        ensure_annotation_answer_display, first_unresolved_permission_id, unresolved_prompt,
+    };
+    pub use crate::compaction::{
+        is_reseeded_compaction, COMPACTED_TOOL, COMPACT_SYSTEM_PROMPT,
+        DIRECTOR_COMPACT_SYSTEM_PROMPT,
+    };
+    pub use crate::subagent::snapshot as subagent_snapshot;
+    pub use crate::targets::{
+        cap_tool_text, cleanup_session_transcript_artifacts, record_chat_target,
+    };
+    pub use crate::{stored_parts, stored_to_wire};
+}
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, Weak};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, Mutex};
 
 use crate::adoption::Resumable;
-use crate::ctx::TurnOverrides;
 use crate::permissions::{GateToken, PendingPermission};
-use crate::slot::{SlotHolder, TurnState};
-use crate::steer::SteerSink;
+use crate::slot::TurnState;
 use crate::targets::cap_tool_parts;
-use crate::view::ChatSessionView;
 use agents::api::{ContextUsage, SessionEvents, SteerMessage, WireMessage, WirePart};
 use store::{LocalProject, Store, StoredChatMessage, StoredChatSession, StoredChatTurn};
 use system::error::Result;
 
+pub type EnsureOffered = Box<dyn Fn(&str) -> Result<()> + Send + Sync>;
+
+pub struct TurnsConfig {
+    pub events: Box<dyn Fn(TurnEvent) + Send + Sync>,
+    pub env: Arc<AgentEnv>,
+    pub ensure_offered: EnsureOffered,
+    pub lease_gate: LeaseGate,
+}
+
+#[derive(Clone)]
+pub struct LeaseGate {
+    pub moving: Arc<AtomicBool>,
+    pub lock: Arc<Mutex<()>>,
+}
+
 pub struct Turns {
     observer: Weak<dyn TurnObserver>,
-    pub http: reqwest::Client,
     forward: Box<dyn Fn(TurnEvent) + Send + Sync>,
+    env: Arc<AgentEnv>,
+    ensure_offered: EnsureOffered,
     events: broadcast::Sender<TurnEvent>,
-    pub slots: Mutex<HashMap<String, TurnState>>,
-    pub durable_turns: std::sync::Mutex<HashMap<String, String>>,
-    pub exiting: AtomicBool,
-    pub resuming_quit_turns: AtomicBool,
-    pub deleting_sessions: Arc<std::sync::Mutex<HashSet<String>>>,
-    pub respond_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
-    pub msg_write: std::sync::Mutex<()>,
-    pub prompt_answered: broadcast::Sender<String>,
-    pub pending_permissions: std::sync::Mutex<HashMap<String, PendingPermission>>,
-    pub permission_review_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
-    pub gate_tokens: std::sync::Mutex<HashMap<String, GateToken>>,
-    pub bridge_prompted: std::sync::Mutex<HashSet<String>>,
-    pub up_port: OnceLock<u16>,
-    pub steering: std::sync::Mutex<HashMap<String, SteerSink>>,
-    pub resumable: std::sync::Mutex<HashMap<String, Resumable>>,
-    pub stopped: std::sync::Mutex<HashSet<String>>,
+    slots: Mutex<HashMap<String, TurnState>>,
+    durable_turns: std::sync::Mutex<HashMap<String, String>>,
+    exiting: AtomicBool,
+    deleting_sessions: std::sync::Mutex<HashSet<String>>,
+    respond_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    msg_write: std::sync::Mutex<()>,
+    prompt_answered: broadcast::Sender<String>,
+    pending_permissions: std::sync::Mutex<HashMap<String, PendingPermission>>,
+    permission_review_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    gate_tokens: std::sync::Mutex<HashMap<String, GateToken>>,
+    bridge_prompted: std::sync::Mutex<HashSet<String>>,
+    steering: std::sync::Mutex<HashMap<String, LiveSteer>>,
+    resumable: std::sync::Mutex<HashMap<String, Resumable>>,
+    stopped: std::sync::Mutex<HashSet<String>>,
 }
 
 impl Turns {
-    pub fn new(
-        observer: Weak<dyn TurnObserver>,
-        forward: Box<dyn Fn(TurnEvent) + Send + Sync>,
-    ) -> Self {
+    pub fn start(cfg: TurnsConfig, observer: Weak<dyn TurnObserver>) -> Arc<Self> {
         let (events, _) = broadcast::channel(256);
-        Self {
+        let turns = Arc::new(Self {
             observer,
-            http: system::net::loopback_client()
-                .build()
-                .expect("loopback http client"),
-            forward,
+            forward: cfg.events,
+            env: cfg.env,
+            ensure_offered: cfg.ensure_offered,
             events,
             slots: Mutex::new(HashMap::new()),
             durable_turns: std::sync::Mutex::new(HashMap::new()),
             exiting: AtomicBool::new(false),
-            resuming_quit_turns: AtomicBool::new(false),
-            deleting_sessions: Arc::new(std::sync::Mutex::new(HashSet::new())),
+            deleting_sessions: std::sync::Mutex::new(HashSet::new()),
             respond_locks: Mutex::new(HashMap::new()),
             msg_write: std::sync::Mutex::new(()),
             prompt_answered: broadcast::channel(16).0,
@@ -82,14 +115,15 @@ impl Turns {
             permission_review_locks: Mutex::new(HashMap::new()),
             gate_tokens: std::sync::Mutex::new(HashMap::new()),
             bridge_prompted: std::sync::Mutex::new(HashSet::new()),
-            up_port: OnceLock::new(),
             steering: std::sync::Mutex::new(HashMap::new()),
             resumable: std::sync::Mutex::new(HashMap::new()),
             stopped: std::sync::Mutex::new(HashSet::new()),
-        }
+        });
+        tokio::spawn(slot::keep_leases(Arc::downgrade(&turns), cfg.lease_gate));
+        turns
     }
 
-    pub fn observer(&self) -> Arc<dyn TurnObserver> {
+    fn observer(&self) -> Arc<dyn TurnObserver> {
         self.observer
             .upgrade()
             .expect("the chat host outlives its turns")
@@ -99,16 +133,16 @@ impl Turns {
         self.events.subscribe()
     }
 
-    pub fn emit(&self, event: TurnEvent) {
+    fn emit(&self, event: TurnEvent) {
         (self.forward)(event.clone());
         let _ = self.events.send(event);
     }
 
-    pub fn delegator(store: &Store, session_id: &str) -> Option<String> {
+    fn delegator(store: &Store, session_id: &str) -> Option<String> {
         store.delegation(session_id).ok()?.parent
     }
 
-    pub fn emit_busy(&self, session_id: &str, busy: bool, delegator: Option<String>) {
+    fn emit_busy(&self, session_id: &str, busy: bool, delegator: Option<String>) {
         self.emit(TurnEvent::ChatBusy {
             session_id: session_id.to_string(),
             busy,
@@ -121,9 +155,6 @@ impl Turns {
 
 #[derive(Clone, Debug)]
 pub enum TurnEvent {
-    ChatSession {
-        session: Box<ChatSessionView>,
-    },
     ChatMessage {
         session_id: String,
         message: WireMessage,
@@ -142,40 +173,52 @@ pub enum TurnEvent {
     UsageChanged {},
 }
 
+impl TurnEvent {
+    pub fn message(m: &WireMessage, session_id: &str) -> Self {
+        TurnEvent::ChatMessage {
+            session_id: session_id.to_string(),
+            message: m.clone(),
+        }
+    }
+}
+
+pub type SessionUpdate = Box<dyn FnOnce(bool) + Send>;
+
+pub enum Usage {
+    Limited { reset_at: i64, since: i64 },
+    Succeeded { started: std::time::Instant },
+}
+
+#[derive(Clone, Copy)]
+pub enum QueueQuery {
+    Refresh,
+    Drains,
+    Dispatching,
+    Paused,
+    SteeringChanged,
+}
+
+pub enum Release<'a> {
+    One(&'a str),
+    All,
+    AllExcept(&'a HashSet<String>),
+}
+
 #[async_trait::async_trait]
 pub trait TurnObserver: Send + Sync {
-    async fn turn_ended(self: Arc<Self>, session_id: &str, next: SlotHolder);
-    async fn slot_passed(self: Arc<Self>, session_id: &str, next: SlotHolder);
+    async fn slot_passed(self: Arc<Self>, session_id: &str, next: SlotHolder, ended: bool);
     async fn drain_queue(self: Arc<Self>, session_id: &str);
-    fn usage_limit(
-        self: Arc<Self>,
-        account: (&str, Option<&str>),
-        model: Option<&str>,
-        reset_at: i64,
-        since: i64,
-    );
-    fn usage_succeeded(
-        self: Arc<Self>,
-        account: (&str, Option<&str>),
-        model: Option<&str>,
-        started: std::time::Instant,
-    );
+    async fn leases_lost(self: Arc<Self>);
+    fn usage(self: Arc<Self>, account: (&str, Option<&str>), model: Option<&str>, usage: Usage);
     async fn stopped_by_user(self: Arc<Self>, session_id: &str);
     fn reserved(&self, session_id: &str, overrides: &mut TurnOverrides);
-    fn refresh_queue(&self, session_id: &str) -> bool;
-    fn drains_queue(&self, session_id: &str) -> bool;
-    fn is_paused(&self, session_id: &str) -> bool;
+    fn queue_state(&self, session_id: &str, query: QueueQuery) -> bool;
     fn queued_sessions(&self) -> Vec<String>;
-    fn dispatching(&self, session_id: &str) -> bool;
-    fn steering_changed(&self, session_id: &str);
     fn pending_steers(&self, session_id: &str) -> Vec<SteerMessage>;
     fn hold_steers(&self, session_id: &str, steers: Vec<SteerMessage>)
         -> Result<Vec<SteerMessage>>;
-    fn steer_pending(&self, session_id: &str, steer_id: &str) -> bool;
     fn forget_steer(&self, session_id: &str, steer_id: &str) -> bool;
-    fn release_steer(self: Arc<Self>, session_id: &str, steer_id: &str);
-    fn release_steers(self: Arc<Self>, session_id: &str);
-    fn release_steers_except(self: Arc<Self>, session_id: &str, keep: &HashSet<String>);
+    fn release_steers(self: Arc<Self>, session_id: &str, which: Release<'_>);
     fn block_stop_steer(&self, session_id: &str, steer_id: &str, reason: &str) -> bool;
     fn session_events(
         self: Arc<Self>,
@@ -183,12 +226,7 @@ pub trait TurnObserver: Send + Sync {
         harness: &str,
         project: Option<LocalProject>,
     ) -> Arc<dyn SessionEvents>;
-    fn session_json(
-        &self,
-        store: Option<&Store>,
-        session: &StoredChatSession,
-        busy: bool,
-    ) -> ChatSessionView;
+    fn session_view(&self, store: Option<&Store>, session: &StoredChatSession) -> SessionUpdate;
     async fn emit_session(&self, session: Option<StoredChatSession>);
     fn turn_text(
         &self,
@@ -197,13 +235,6 @@ pub trait TurnObserver: Send + Sync {
         turn: &StoredChatTurn,
     ) -> Result<String>;
     fn context_snapshot(&self, session_id: &str, current_turn_id: &str) -> Result<String>;
-}
-
-pub fn message_event(m: &WireMessage, session_id: &str) -> TurnEvent {
-    TurnEvent::ChatMessage {
-        session_id: session_id.to_string(),
-        message: m.clone(),
-    }
 }
 
 pub fn stored_parts(m: &StoredChatMessage) -> Vec<WirePart> {
@@ -234,7 +265,7 @@ pub fn stored_to_wire(m: &StoredChatMessage) -> WireMessage {
     message
 }
 
-pub fn classify_turn_failure(part: &mut WirePart) {
+fn classify_turn_failure(part: &mut WirePart) {
     let Some(state) = part.state.as_mut() else {
         return;
     };
@@ -255,7 +286,7 @@ pub fn classify_turn_failure(part: &mut WirePart) {
     }
 }
 
-pub fn native_recovery_context(ctx: &crate::ctx::TurnCtx, harness: &str) -> Result<Option<String>> {
+fn native_recovery_context(ctx: &crate::ctx::TurnCtx, harness: &str) -> Result<Option<String>> {
     let snapshot = ctx
         .host
         .observer()

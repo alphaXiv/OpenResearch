@@ -80,7 +80,7 @@ pub(super) async fn publish_sidebar_rows(
             state.events.emit(UiEvent::ResyncRequired {});
             continue;
         }
-        let busy = state.chat.turns.busy_sessions().await;
+        let busy = state.chat.busy().await;
         let background = match state.chat.waiting_on().await {
             Ok(background) => background,
             Err(error) => {

@@ -5054,7 +5054,6 @@ dependencies = [
  "fd-lock",
  "futures",
  "remote",
- "reqwest",
  "rusqlite",
  "schemars 1.2.2",
  "serde",

@@ -13,7 +13,6 @@ mod run_hooks;
 mod store_hooks;
 mod store_import;
 mod telemetry;
-mod turn_hooks;
 mod ui_event;
 mod updates;
 mod workspace_state;
@@ -1209,8 +1208,6 @@ fn main() {
     projects::install_hooks(&project_hooks::Orx);
     compute::install_hooks(&compute_hooks::Orx);
     runs::install_hooks(&run_hooks::Orx);
-    turns::hooks::install_hooks(&turn_hooks::Orx);
-    chats::hooks::install_hooks(&chat_hooks::Orx);
     run_cli();
     commands::up::flush_stderr();
 }

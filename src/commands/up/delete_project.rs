@@ -107,7 +107,7 @@ pub(super) async fn delete_project_inner(
         .await;
     for session in &sessions {
         state.chat.clear_queue(&session.id)?;
-        let _ = state.chat.turns.interrupt(&session.id).await;
+        let _ = state.chat.interrupt(&session.id).await;
         agents::end_session(&session.id, agents::api::EndReason::Deleted).await;
     }
     let projects = store.list_local_projects()?;
@@ -146,7 +146,7 @@ pub(super) async fn delete_project_inner(
     }
     for session in &sessions {
         agents::end_session(&session.id, agents::api::EndReason::Deleted).await;
-        turns::targets::cleanup_session_transcript_artifacts(&session.id);
+        turns::transcript::cleanup_session_transcript_artifacts(&session.id);
         chats::cleanup_session_worktree(&project, &session.id);
     }
     let _ = std::fs::remove_dir(projects::git::worktrees_root(&id));

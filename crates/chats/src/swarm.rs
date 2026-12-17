@@ -18,7 +18,8 @@ use store::{
 };
 use system::error::{anyhow, bail, Result};
 use system::now_ms;
-use turns::ctx::TurnOverrides;
+use turns::Stop;
+use turns::TurnOverrides;
 
 const MEMBER_NAMES: &[&str] = &[
     "blip", "whir", "thrum", "chirp", "thud", "boop", "tilde", "caret", "brace", "serif", "kern",
@@ -594,14 +595,9 @@ pub async fn start_swarm(
     emit_swarm_updated(chat, &swarm);
 
     if launch_turns {
-        if let Err(err) = chat
-            .turns
-            .compact_for_director(&swarm.id, &companion_id, &swarm.title, &swarm.goal)
-            .await
-        {
-            chat.turns
-                .report_director_compaction_error(&companion_id, &err);
-        }
+        chat.turns
+            .compact_director(&companion_id, &swarm.id, &swarm.title, &swarm.goal)
+            .await;
         {
             let mut state = headroom_state()
                 .lock()
@@ -958,7 +954,8 @@ pub fn open_swarm_proposal(
 ) -> Result<Option<SwarmSetupProposal>> {
     let Some(prompt) = chat
         .turns
-        .latest_open_card_prompt(session_id, "swarm_setup")?
+        .permissions()
+        .open_card(session_id, "swarm_setup")?
     else {
         return Ok(None);
     };
@@ -1013,7 +1010,8 @@ pub async fn propose_swarm_setup(
     let prompt_id = format!("swarm_setup_{}", uuid::Uuid::new_v4());
     let updated_existing = chat
         .turns
-        .upsert_open_card(session_id, &prompt_id, prompt)
+        .permissions()
+        .upsert_card(session_id, &prompt_id, prompt)
         .await?;
     if !updated_existing {
         account::telemetry::capture_swarm_proposed(
@@ -1407,7 +1405,7 @@ pub async fn mcp_swarm_who(
     }
     let now = now_ms();
     for m in &members {
-        let busy = chat.turns.is_busy(&m.session_id).await;
+        let busy = chat.turns.state(&m.session_id).await.is_some();
         let state = if busy {
             "working"
         } else if member_failure(&store, m, now)?.is_some() {
@@ -1848,7 +1846,7 @@ pub fn swarm_spend(
     })
 }
 
-async fn cancel_metered_runs(swarm: &StoredSwarm, reason: &str) -> Result<()> {
+async fn cancel_metered_runs(chat: &ChatHost, swarm: &StoredSwarm, reason: &str) -> Result<()> {
     let mut active = Vec::new();
     {
         let store = Store::open()?;
@@ -1877,7 +1875,8 @@ async fn cancel_metered_runs(swarm: &StoredSwarm, reason: &str) -> Result<()> {
     let mut cancelled = Vec::new();
     let mut failures = Vec::new();
     for (session, run) in active {
-        match crate::hooks::hooks()
+        match chat
+            .hooks
             .cancel_run(&run, &cancel_reason, Some(&stop))
             .await
         {
@@ -1942,7 +1941,7 @@ pub async fn switch_member_agent(
 
     let now = now_ms();
     let failure = member_failure(&store, &member, now)?;
-    let waits = !same_provider && chat.turns.is_busy(&member.session_id).await;
+    let waits = !same_provider && chat.turns.state(&member.session_id).await.is_some();
     let describe = |harness: &str, model: &str, effort: Option<&str>| {
         let agent = provider_name(harness);
         match effort {
@@ -2233,7 +2232,7 @@ async fn control_swarm_inner(
             drop(store);
             if should_interrupt {
                 for m in &members {
-                    let _ = chat.turns.interrupt_and_hold(&m.session_id).await;
+                    let _ = chat.turns.stop(&m.session_id, Stop::Hold).await;
                 }
             }
             emit_swarm_updated(chat, &updated);
@@ -2335,7 +2334,7 @@ async fn control_swarm_inner(
             drop(store);
             if should_interrupt {
                 for m in &members {
-                    let _ = chat.turns.interrupt_and_hold(&m.session_id).await;
+                    let _ = chat.turns.stop(&m.session_id, Stop::Hold).await;
                 }
             }
             let mut held_member_qids: Vec<String> = Vec::new();
@@ -2739,7 +2738,7 @@ async fn trigger_companion_checkin(
     completed_reason: Option<&str>,
 ) -> Result<StoredSwarm> {
     let (swarm, companion_id) = ensure_companion_session(chat, swarm_id).await?;
-    if !manual && completed_reason.is_none() && chat.turns.is_busy(&companion_id).await {
+    if !manual && completed_reason.is_none() && chat.turns.state(&companion_id).await.is_some() {
         return Ok(swarm);
     }
     let now = now_ms();
@@ -3108,7 +3107,7 @@ pub async fn coordinator_sweep(
                         swarm.id
                     );
                 } else if let Some(compute_reason) = compute_reason {
-                    if let Err(error) = cancel_metered_runs(&swarm, compute_reason).await {
+                    if let Err(error) = cancel_metered_runs(chat, &swarm, compute_reason).await {
                         eprintln!(
                             "orx up: swarm {}: stopped at its compute limit, but its runs on metered backends keep running: {error:#}",
                             swarm.id
@@ -3175,7 +3174,7 @@ pub async fn coordinator_sweep(
         let mut busy_sessions: HashSet<String> = HashSet::new();
         let mut woken_member_ids: HashSet<String> = HashSet::new();
         for member in &members {
-            if chat.turns.is_busy(&member.session_id).await {
+            if chat.turns.state(&member.session_id).await.is_some() {
                 busy_sessions.insert(member.session_id.clone());
             }
         }

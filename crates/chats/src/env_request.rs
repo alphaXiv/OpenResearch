@@ -7,8 +7,6 @@ use crate::ChatHost;
 use agents::api::{EnvRequestVar, EnvScope, PermissionDecision, PromptAnswer, WirePrompt};
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, bail, Context, Result};
-use turns::answer::mark_prompt_resolved;
-use turns::message_event;
 
 pub const MAX_VARIABLES: usize = 10;
 
@@ -20,7 +18,7 @@ impl ChatHost {
         variables: Vec<EnvRequestVar>,
         timeout: Duration,
     ) -> Result<String> {
-        if !self.turns.is_busy(session_id).await {
+        if !self.turns.state(session_id).await.is_some() {
             bail!("This chat's turn has ended, so there is no one to show the request to.");
         }
         let prompt_id = format!("env_{}", uuid::Uuid::new_v4());
@@ -34,7 +32,8 @@ impl ChatHost {
         };
         let held = self
             .turns
-            .post_held_card(session_id, prompt_id, prompt)
+            .permissions()
+            .hold_card(session_id, prompt_id, prompt)
             .await?;
         match held.wait(timeout).await {
             Some(PermissionDecision::Allow { updated_input }) => Ok(updated_input
@@ -71,32 +70,22 @@ impl ChatHost {
 
         let host = self.clone();
         tokio::task::spawn_blocking(move || {
-            let tx = host.turns.pending_permissions.lock().unwrap()
-                .get_mut(&req.prompt_id)
-                .and_then(|pending| pending.tx.take())
-                .ok_or_else(|| anyhow!("This request has ended. The agent can ask again."))?;
-
-            let result = save(&session, &prompt, &req);
-            let decision = match &result {
-                Ok(told) => PermissionDecision::Allow {
-                    updated_input: Some(json!({ "text": told })),
-                },
-                Err(error) => PermissionDecision::deny(format!(
-                    "Couldn't finish saving the requested variables. Check Environment settings before asking again. {error:#}"
-                )),
-            };
-            match mark_prompt_resolved(
-                &host.turns.msg_write,
-                &session.id,
-                &req.prompt_id,
-                result.is_ok().then_some(&req),
-            ) {
-                Ok(Some(msg)) => host.emit(message_event(&msg, &session.id)),
-                Ok(None) => {}
-                Err(error) => eprintln!("orx up: env request {} could not be marked resolved: {error:#}", req.prompt_id),
-            }
-            let _ = tx.send(decision);
-            result.map(|_| ())
+            host.turns
+                .permissions()
+                .settle_request(
+                    &session.id,
+                    &req,
+                    || save(&session, &prompt, &req),
+                    |result| match result {
+                        Ok(told) => PermissionDecision::Allow {
+                            updated_input: Some(json!({ "text": told })),
+                        },
+                        Err(error) => PermissionDecision::deny(format!(
+                            "Couldn't finish saving the requested variables. Check Environment settings before asking again. {error:#}"
+                        )),
+                    },
+                )?
+                .map(|_| ())
         })
         .await
         .context("Couldn't finish the environment request")?
@@ -156,14 +145,13 @@ fn save(session: &StoredChatSession, prompt: &WirePrompt, req: &PromptAnswer) ->
         lines.push(line);
     }
     if !exported.is_empty() {
-        let live =
-            turns::env::export_to_chat_shell(&session.id, &exported).unwrap_or_else(|error| {
-                eprintln!(
-                    "orx up: chat {} keeps its old environment until its agent restarts: {error:#}",
-                    session.id
-                );
-                false
-            });
+        let live = turns::export_to_chat_shell(&session.id, &exported).unwrap_or_else(|error| {
+            eprintln!(
+                "orx up: chat {} keeps its old environment until its agent restarts: {error:#}",
+                session.id
+            );
+            false
+        });
         lines.push(if live && !cfg!(windows) {
             "Your next shell command can use the saved values.".into()
         } else {

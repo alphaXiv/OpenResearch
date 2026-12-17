@@ -12,16 +12,15 @@ use crate::targets::{
     attach_target_event, cap_tool_parts, tool_state_signature, TOOL_TARGET_INSPECTION_CAP,
     TOOL_TARGET_SCAN_BYTES,
 };
-use crate::TurnEvent;
-use crate::{classify_turn_failure, message_event, stored_parts, Turns};
+use crate::{classify_turn_failure, stored_parts, TurnEvent, Turns};
 use agents::api::{
-    find_part_mut, upsert_preserving_children, ContextUsage, DeliveryState, MessagePhase, Resume,
-    SteerMessage, WireMessage, WirePart,
+    upsert_preserving_children, ContextUsage, DeliveryState, MessagePhase, Resume, SteerMessage,
+    WireMessage, WirePart,
 };
 use store::{LocalProject, Store, StoredChatMessage, StoredChatSession, StoredChatTurn};
 use system::error::{anyhow, Result};
 
-pub const FLUSH_INTERVAL: Duration = Duration::from_millis(75);
+pub(crate) const FLUSH_INTERVAL: Duration = Duration::from_millis(75);
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -73,7 +72,7 @@ impl TurnOverrides {
     }
 }
 
-pub struct TurnCtx {
+pub(crate) struct TurnCtx {
     pub profile: Option<String>,
     pub host: Arc<Turns>,
     pub turn_id: String,
@@ -99,7 +98,7 @@ pub struct TurnCtx {
     pub native_fork_at: Option<String>,
     pub native_message_id: Option<String>,
     pub model: Option<String>,
-    pub reset_codex_model: bool,
+    pub reset_native_model: bool,
     pub service_tier: Option<String>,
     pub permission_mode: Option<agents::PermissionMode>,
     pub plan_mode: bool,
@@ -126,7 +125,7 @@ pub struct TurnCtx {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SavedMessageSnapshot {
+pub(crate) struct SavedMessageSnapshot {
     pub parts_json: String,
     pub completed_at: Option<i64>,
     pub result_native_session_id: Option<String>,
@@ -136,7 +135,7 @@ pub struct SavedMessageSnapshot {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub struct CtxCheckpoint {
+pub(crate) struct CtxCheckpoint {
     pub delivery_state: Option<DeliveryState>,
     pub attempt_count: i64,
     pub usage_execution_id: String,
@@ -157,7 +156,7 @@ pub struct CtxCheckpoint {
     pub continuation: bool,
 }
 
-pub fn turn_ctx_from_stored(
+pub(crate) fn turn_ctx_from_stored(
     host: Arc<Turns>,
     store: &Store,
     session: &StoredChatSession,
@@ -193,7 +192,7 @@ pub fn turn_ctx_from_stored(
         native_fork_at: session.native_fork_at.clone(),
         native_message_id: None,
         model: session.model.clone(),
-        reset_codex_model: TurnOverrides::deserialize(&turn.settings_json)
+        reset_native_model: TurnOverrides::deserialize(&turn.settings_json)
             .is_ok_and(|settings| settings.clear_model),
         service_tier: session.service_tier.clone(),
         permission_mode: session.permission_mode.as_deref().and_then(|mode| {
@@ -317,14 +316,6 @@ impl TurnCtx {
         }) {
             eprintln!("orx up: could not persist native token usage: {error}");
         }
-    }
-
-    pub fn http(&self) -> &reqwest::Client {
-        &self.host.http
-    }
-
-    pub fn delivery_state(&self) -> DeliveryState {
-        self.delivery_state
     }
 
     pub fn mark_delivery(&mut self, delivery: DeliveryState) {
@@ -499,7 +490,7 @@ impl TurnCtx {
                         native_harness: None,
                     });
                     self.host
-                        .emit(message_event(&self.assistant, &self.session_id));
+                        .emit(TurnEvent::message(&self.assistant, &self.session_id));
                 }
             } else {
                 let _ = self.flush();
@@ -642,28 +633,6 @@ impl TurnCtx {
         }
     }
 
-    pub fn set_title(&self, title: &str) {
-        let title = title.trim();
-        if title.is_empty() {
-            return;
-        }
-        if let Ok(store) = Store::open() {
-            match store.set_chat_session_title_if_placeholder(&self.session_id, title) {
-                Ok(true) => {}
-                _ => return,
-            }
-            if let Ok(Some(session)) = store.get_chat_session(&self.session_id) {
-                self.host.emit(TurnEvent::ChatSession {
-                    session: Box::new(self.host.observer().session_json(
-                        Store::open().ok().as_ref(),
-                        &session,
-                        true,
-                    )),
-                });
-            }
-        }
-    }
-
     pub fn report_usage(&mut self, mut usage: ContextUsage) {
         if let Some(prev) = &self.context_usage {
             if usage.context_window.is_none() {
@@ -749,11 +718,6 @@ impl TurnCtx {
         }
     }
 
-    pub fn upsert_part_preserving_children(&mut self, part: WirePart) {
-        self.clear_retry_status();
-        self.upsert_part_raw(part);
-    }
-
     pub fn mark_final_text_tail(&mut self) {
         let ids: HashSet<_> = self
             .assistant
@@ -786,32 +750,6 @@ impl TurnCtx {
         }
     }
 
-    pub fn upsert_child(&mut self, parent_id: &str, part: WirePart) {
-        self.clear_retry_status();
-        if let Some(parent) = find_part_mut(&mut self.assistant.parts, parent_id) {
-            upsert_preserving_children(&mut parent.children, part);
-        }
-    }
-
-    pub fn append_child_text(
-        &mut self,
-        parent_id: &str,
-        child_id: &str,
-        delta: &str,
-        make: impl FnOnce() -> WirePart,
-    ) {
-        self.clear_retry_status();
-        let Some(parent) = find_part_mut(&mut self.assistant.parts, parent_id) else {
-            return;
-        };
-        if !parent.children.iter().any(|p| p.id == child_id) {
-            parent.children.push(make());
-        }
-        if let Some(child) = parent.children.iter_mut().find(|p| p.id == child_id) {
-            child.text.get_or_insert_with(String::new).push_str(delta);
-        }
-    }
-
     pub fn push_error(&mut self, message: String) {
         let id = format!("err-{}", self.assistant.parts.len());
         self.assistant
@@ -833,18 +771,6 @@ impl TurnCtx {
         let extra =
             ((bytes - SMALL_BYTES) * EXTRA_MAX_MS / (LARGE_BYTES - SMALL_BYTES)).min(EXTRA_MAX_MS);
         FLUSH_INTERVAL + Duration::from_millis(extra as u64)
-    }
-
-    pub fn maybe_flush(&mut self) {
-        let tool_states = tool_state_signature(&self.assistant.parts);
-        let unattempted_state = tool_states != self.last_flushed_tool_states
-            && tool_states != self.last_attempted_tool_states;
-        if unattempted_state || self.last_flush.elapsed() >= self.flush_interval() {
-            self.last_attempted_tool_states = tool_states;
-            let _ = self.flush();
-        } else {
-            self.deferred_flush = true;
-        }
     }
 
     pub fn flush_due(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
@@ -1060,7 +986,7 @@ impl TurnCtx {
                     checkpoint,
                 )?;
                 self.host
-                    .emit(message_event(&wire_assistant, &self.session_id));
+                    .emit(TurnEvent::message(&wire_assistant, &self.session_id));
             }
             self.last_saved = Some(snapshot);
         }
@@ -1072,13 +998,9 @@ impl TurnCtx {
         });
         if asking != self.asking {
             if let Some(session) = store.get_chat_session(&self.session_id)? {
-                self.host.emit(TurnEvent::ChatSession {
-                    session: Box::new(self.host.observer().session_json(
-                        Store::open().ok().as_ref(),
-                        &session,
-                        true,
-                    )),
-                });
+                self.host
+                    .observer()
+                    .session_view(Store::open().ok().as_ref(), &session)(true);
             }
             self.asking = asking;
         }

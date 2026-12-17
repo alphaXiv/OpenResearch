@@ -19,12 +19,12 @@ use store::StoredQueuedChatMessage;
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
-use turns::ctx::TurnOverrides;
-use turns::launch::held_reply;
-use turns::slot::SlotHolder;
-use turns::slot::{TurnGuard, TurnState};
-use turns::steer::TurnSettings;
-use turns::targets::cap_tool_text;
+use turns::held_reply;
+use turns::transcript::cap_tool_text;
+use turns::SlotHolder;
+use turns::TurnOverrides;
+use turns::TurnSettings;
+use turns::{Reservation, Reserve};
 
 pub struct PendingClientTurnGuard {
     pub host: Arc<ChatHost>,
@@ -292,7 +292,7 @@ impl ChatHost {
     }
 
     pub fn drains_queue(&self, session_id: &str) -> bool {
-        if self.turns.exiting.load(std::sync::atomic::Ordering::SeqCst) {
+        if self.turns.exiting() {
             return false;
         }
         let cancelled = self
@@ -326,11 +326,8 @@ impl ChatHost {
     pub fn queued_items(&self, session_id: &str) -> Vec<Value> {
         let settings = self
             .turns
-            .steering
-            .lock()
-            .unwrap()
-            .get(session_id)
-            .map(|sink| sink.settings.clone());
+            .steering(session_id)
+            .map(|sink| sink.settings().clone());
         let has_queued = self
             .queued
             .lock()
@@ -465,7 +462,6 @@ impl ChatHost {
 
     pub fn resume_persisted_queues(self: &Arc<Self>) {
         if self
-            .turns
             .resuming_quit_turns
             .load(std::sync::atomic::Ordering::SeqCst)
         {
@@ -518,24 +514,12 @@ impl ChatHost {
             if !delay.is_zero() {
                 tokio::time::sleep(delay).await;
             }
-            let should_drain = {
-                let mut turns = host.turns.slots.lock().await;
-                if host
-                    .turns
-                    .deleting_sessions
-                    .lock()
-                    .unwrap()
-                    .contains(&session_id)
-                    || turns.contains_key(&session_id)
-                    || !host.turns.claim_durable_turn(&session_id)
-                {
-                    false
-                } else {
-                    turns.insert(session_id.clone(), TurnState::Draining);
-                    true
-                }
-            };
-            if should_drain {
+            if host
+                .turns
+                .reserve(&session_id, Reserve::Drain)
+                .await
+                .is_some()
+            {
                 host.drain_queue(&session_id).await;
             }
         });
@@ -743,12 +727,9 @@ impl ChatHost {
             .ok_or_else(|| anyhow!("chat session not found"))?;
         let settings = self
             .turns
-            .steering
-            .lock()
-            .unwrap()
-            .get(session_id)
-            .map(|sink| sink.settings.clone());
-        if settings.is_none() && !self.turns.is_busy(session_id).await {
+            .steering(session_id)
+            .map(|sink| sink.settings().clone());
+        if settings.is_none() && !self.turns.state(session_id).await.is_some() {
             return self.start_queued_now(session_id, item_id, &session).await;
         }
         if let Some(reason) =
@@ -796,23 +777,16 @@ impl ChatHost {
                 .lock()
                 .unwrap()
                 .contains(session_id)
-                || self
-                    .turns
-                    .deleting_sessions
-                    .lock()
-                    .unwrap()
-                    .contains(session_id)
+                || self.turns.hold(session_id).deleting
             {
                 return Ok(SteerQueuedOutcome::Conflict(
                     "This queued message is no longer waiting.",
                 ));
             }
-            let sink = {
-                let steering = self.turns.steering.lock().unwrap();
-                steering
-                    .get(session_id)
-                    .map(|sink| (sink.tx.clone(), sink.settings.clone()))
-            };
+            let sink = self
+                .turns
+                .steering(session_id)
+                .map(|sink| (sink.sender().clone(), sink.settings().clone()));
             let current_session = Store::open()?.get_chat_session(session_id)?;
             let mut queued = self.queued.lock().unwrap();
             let Some(q) = queued.get_mut(session_id) else {
@@ -889,7 +863,7 @@ impl ChatHost {
                 "This chat is waiting for its usage limit to reset.",
             ));
         }
-        let Some(mut guard) = TurnGuard::claim(&self.turns, session_id, None).await else {
+        let Some(guard) = self.turns.reserve(session_id, Reserve::Turn(None)).await else {
             return Ok(SteerQueuedOutcome::Conflict(
                 "This chat is already running.",
             ));
@@ -910,12 +884,7 @@ impl ChatHost {
                 .lock()
                 .unwrap()
                 .contains(session_id)
-                || self
-                    .turns
-                    .deleting_sessions
-                    .lock()
-                    .unwrap()
-                    .contains(session_id)
+                || self.turns.hold(session_id).deleting
             {
                 Err("This queued message is no longer waiting.")
             } else {
@@ -963,17 +932,9 @@ impl ChatHost {
         session_id: &'a str,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
         Box::pin(async move {
-            {
-                let mut turns = self.turns.slots.lock().await;
-                if !matches!(turns.get(session_id), Some(TurnState::Draining)) {
-                    return;
-                }
-                turns.insert(
-                    session_id.to_string(),
-                    TurnState::Reserved { turn_id: None },
-                );
-            }
-            let mut guard = TurnGuard::adopt(&self.turns, session_id);
+            let Some(guard) = self.turns.reserve(session_id, Reserve::TakeDrain).await else {
+                return;
+            };
             if self.refresh_persisted_queue(session_id).is_err() {
                 guard.release().await;
                 return;
@@ -990,11 +951,7 @@ impl ChatHost {
                     .lock()
                     .unwrap()
                     .contains(session_id);
-                if cancelled
-                    || suppressed
-                    || self.turns.exiting.load(std::sync::atomic::Ordering::SeqCst)
-                    || self.holds_queue(session_id)
-                {
+                if cancelled || suppressed || self.turns.exiting() || self.holds_queue(session_id) {
                     (None, None)
                 } else {
                     let _plan_changes = self.plan_changes.lock().unwrap();
@@ -1030,7 +987,7 @@ impl ChatHost {
         self: &Arc<Self>,
         session_id: &str,
         item: QueuedMessage,
-        mut guard: TurnGuard,
+        guard: Reservation,
         mut dispatch_cleanup: QueueDispatchGuard,
     ) {
         let overrides = item.overrides.clone();
@@ -1116,12 +1073,7 @@ impl ChatHost {
                         .lock()
                         .unwrap()
                         .contains(session_id);
-                    let deleting = self
-                        .turns
-                        .deleting_sessions
-                        .lock()
-                        .unwrap()
-                        .contains(session_id);
+                    let deleting = self.turns.hold(session_id).deleting;
                     dispatch_cleanup.finish_locked(true);
                     !cancelled
                         && !deleting
@@ -1152,12 +1104,7 @@ impl ChatHost {
                     .lock()
                     .unwrap()
                     .contains(session_id);
-                let deleting = self
-                    .turns
-                    .deleting_sessions
-                    .lock()
-                    .unwrap()
-                    .contains(session_id);
+                let deleting = self.turns.hold(session_id).deleting;
                 if cancelled || deleting {
                     dispatch_cleanup.finish_locked(true);
                     return;
@@ -1234,24 +1181,12 @@ impl ChatHost {
                             .lock()
                             .unwrap()
                             .remove(&session_id);
-                        let should_drain = {
-                            let mut turns = host.turns.slots.lock().await;
-                            if host
-                                .turns
-                                .deleting_sessions
-                                .lock()
-                                .unwrap()
-                                .contains(&session_id)
-                                || turns.contains_key(&session_id)
-                                || !host.turns.claim_durable_turn(&session_id)
-                            {
-                                false
-                            } else {
-                                turns.insert(session_id.clone(), TurnState::Draining);
-                                true
-                            }
-                        };
-                        if should_drain {
+                        if host
+                            .turns
+                            .reserve(&session_id, Reserve::Drain)
+                            .await
+                            .is_some()
+                        {
                             host.drain_queue(&session_id).await;
                         }
                     });
@@ -1274,12 +1209,7 @@ impl ChatHost {
             .lock()
             .unwrap()
             .contains(session_id)
-            || self
-                .turns
-                .deleting_sessions
-                .lock()
-                .unwrap()
-                .contains(session_id)
+            || self.turns.hold(session_id).deleting
         {
             return Ok(());
         }
@@ -1565,7 +1495,7 @@ pub fn send_live_steer(
 
 impl ChatHost {
     pub async fn record_continuation(self: &Arc<Self>, session_id: &str) {
-        let Some(mut guard) = TurnGuard::claim(&self.turns, session_id, None).await else {
+        let Some(guard) = self.turns.reserve(session_id, Reserve::Turn(None)).await else {
             return;
         };
         if !held_reply(session_id)
@@ -1578,7 +1508,11 @@ impl ChatHost {
         self.record_claimed_continuation(session_id, guard).await;
     }
 
-    pub async fn record_claimed_continuation(self: &Arc<Self>, session_id: &str, guard: TurnGuard) {
+    pub async fn record_claimed_continuation(
+        self: &Arc<Self>,
+        session_id: &str,
+        guard: Reservation,
+    ) {
         let request = SendTurnRequest {
             messages: Vec::new(),
             prepared_input: Some(String::new()),
@@ -1601,20 +1535,17 @@ impl ChatHost {
         }
     }
 
-    pub async fn start_slot_holder(self: &Arc<Self>, session_id: &str, next: SlotHolder) {
+    pub(crate) async fn start_slot_holder(self: &Arc<Self>, session_id: &str, next: SlotHolder) {
         match next {
             SlotHolder::Queue => self.drain_queue(session_id).await,
-            SlotHolder::HeldReply => self.record_held_continuation(session_id),
+            SlotHolder::HeldReply(guard) => {
+                let chat = self.clone();
+                let session_id = session_id.to_string();
+                tokio::spawn(async move {
+                    chat.record_claimed_continuation(&session_id, guard).await;
+                });
+            }
             SlotHolder::None => {}
         }
-    }
-
-    pub fn record_held_continuation(self: &Arc<Self>, session_id: &str) {
-        let chat = self.clone();
-        let session_id = session_id.to_string();
-        tokio::spawn(async move {
-            let guard = TurnGuard::adopt(&chat.turns, &session_id);
-            chat.record_claimed_continuation(&session_id, guard).await;
-        });
     }
 }

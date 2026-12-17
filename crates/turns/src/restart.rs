@@ -11,8 +11,49 @@ use agents::api::{upsert_preserving_children, WireMessage, WirePart};
 use store::{Store, StoredChatMessage, StoredChatTurn};
 use system::error::Result;
 
+pub enum Shutdown {
+    StopAdmitting,
+    StopAdmittingUnlessRestartStops,
+    HandOff,
+    InterruptAll,
+    StopAll,
+    StopKept,
+    StopKeptForDataDirMove,
+    ReleaseLeases,
+}
+
 impl Turns {
-    pub async fn stop_admitting_unless_restart_stops(&self) -> bool {
+    pub async fn shut_down(self: &Arc<Self>, how: Shutdown) -> bool {
+        match how {
+            Shutdown::StopAdmitting => self.stop_admitting(),
+            Shutdown::StopAdmittingUnlessRestartStops => {
+                return self.stop_admitting_unless_restart_stops().await
+            }
+            Shutdown::HandOff => self.hand_off().await,
+            Shutdown::InterruptAll => self.interrupt_all().await,
+            Shutdown::StopAll => self.stop_for_shutdown().await,
+            Shutdown::StopKept => adoption::stop_kept(|_| true, "orx up stopped").await,
+            Shutdown::StopKeptForDataDirMove => {
+                adoption::stop_kept(
+                    |owner| !matches!(owner, Some(remote::keep::Owner::Terminal { .. })),
+                    "the data directory moved",
+                )
+                .await
+            }
+            Shutdown::ReleaseLeases => self.release_turn_leases(),
+        }
+        true
+    }
+
+    pub async fn adopt(self: &Arc<Self>, reachable: bool) -> Result<()> {
+        adoption::adopt_kept_work(self, reachable).await
+    }
+
+    pub async fn resume_expired(self: &Arc<Self>) -> Result<Vec<StoredChatTurn>> {
+        adoption::resume_turns(self, false).await
+    }
+
+    async fn stop_admitting_unless_restart_stops(&self) -> bool {
         let turns = self.slots.lock().await;
         let idle = self.restart_stops(&turns).is_empty();
         if idle {
@@ -26,7 +67,7 @@ impl Turns {
         self.restart_stops(&turns)
     }
 
-    pub fn restart_stops(&self, turns: &HashMap<String, TurnState>) -> HashSet<String> {
+    fn restart_stops(&self, turns: &HashMap<String, TurnState>) -> HashSet<String> {
         let mut sessions: HashSet<String> = turns.keys().cloned().collect();
         sessions.extend(self.observer().queued_sessions());
         sessions.extend(
@@ -41,7 +82,7 @@ impl Turns {
         sessions
     }
 
-    pub async fn hand_off(self: &Arc<Self>) {
+    async fn hand_off(self: &Arc<Self>) {
         self.stop_admitting();
         let stopped = self.stopped_by_restart().await;
 
@@ -49,7 +90,7 @@ impl Turns {
             if let Err(error) = self.stop_turn(session_id, StopMode::Shutdown).await {
                 eprintln!("orx up: failed to stop turn {session_id} for a restart: {error}");
             }
-            self.end_agents(session_id).await;
+            agents::end_session(session_id, agents::api::EndReason::Ended).await;
         });
         futures::future::join_all(stops).await;
         adoption::stop_kept(
@@ -72,13 +113,13 @@ impl Turns {
         }
     }
 
-    pub fn stop_admitting(&self) {
+    fn stop_admitting(&self) {
         self.exiting
             .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
-pub fn materialize_unfinished_turns(
+pub(crate) fn materialize_unfinished_turns(
     store: &Store,
     turns: Vec<StoredChatTurn>,
 ) -> Result<Vec<(String, WireMessage)>> {
