@@ -187,12 +187,19 @@ impl Turns {
         // The endpoint grants tool permissions, so unlike the rest of the
         // localhost API it authenticates: the bridge must echo the token its
         // child was spawned with.
-        let plan_mode = match self.gate_tokens.lock().unwrap().get(session_id) {
-            Some(gate) if gate.value == token => gate.plan_mode,
+        let (plan_mode, bypass) = match self.gate_tokens.lock().unwrap().get(session_id) {
+            Some(gate) if gate.value == token => (gate.plan_mode, gate.bypass),
             _ => return Err(anyhow!("unknown or stale gate token")),
         };
         if !self.is_busy(session_id).await && !self.turn_resuming(session_id).await? {
             return Ok(PermissionDecision::deny(TURN_ENDED));
+        }
+
+        let asks_the_user = matches!(tool_name, "AskUserQuestion" | "ExitPlanMode");
+        if bypass && !asks_the_user {
+            return Ok(PermissionDecision::Allow {
+                updated_input: Some(tool_input),
+            });
         }
 
         if plan_mode {

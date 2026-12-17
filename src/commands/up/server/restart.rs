@@ -320,7 +320,10 @@ pub(in crate::commands::up) fn spawn_restart_when_idle(state: Server) {
             {
                 continue;
             }
-            if begin_restart(&state, 0, false).await.is_ok() {
+            if begin_restart(&state, false, false, Duration::ZERO)
+                .await
+                .is_ok()
+            {
                 state.lifecycle.restart.notify_one();
                 return;
             }
@@ -333,40 +336,92 @@ pub(in crate::commands::up) static RESTART_COMMITTED: tokio::sync::Mutex<bool> =
 
 pub(in crate::commands::up) async fn begin_restart(
     state: &Server,
-    own_requests: usize,
     stop_agents: bool,
-) -> std::result::Result<(), &'static str> {
+    stop_sessions: bool,
+    wait: Duration,
+) -> std::result::Result<(), String> {
     let mut committed = RESTART_COMMITTED.lock().await;
     if *committed {
         return Ok(());
     }
     DRAINING.store(true, Ordering::SeqCst);
-    let blocked = if ACTIVE.load(Ordering::SeqCst) > own_requests {
-        Some("a request, a sign-in, a terminal or an import is still in progress.")
-    } else if state
-        .lifecycle
-        .data_dir_move_in_progress
-        .load(Ordering::SeqCst)
+    if let Some(blocked) = restart_blocker(state, stop_agents, stop_sessions, wait).await {
+        DRAINING.store(false, Ordering::SeqCst);
+        return Err(format!("OpenResearch can't restart yet: {blocked}"));
+    }
+    state.chat.turns().stop_admitting();
+    *committed = true;
+    Ok(())
+}
+
+async fn restart_blocker(
+    state: &Server,
+    stop_agents: bool,
+    stop_sessions: bool,
+    wait: Duration,
+) -> Option<String> {
+    let own = format!(
+        "POST {}",
+        <self_update::RestartAfterUpdate as command::Command>::PATH
+    );
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        let writes = system::holds::writes();
+        let Some(write) = writes.iter().find(|write| **write != own) else {
+            break;
+        };
+        if tokio::time::Instant::now() >= deadline {
+            return Some(format!(
+                "a change is still being saved ({write}). Try again in a moment."
+            ));
+        }
+        tokio::time::sleep(system::clock::paced(Duration::from_millis(50))).await;
+    }
+
+    let sessions = system::holds::sessions();
+    if sessions
+        .iter()
+        .any(|session| session.kind == SessionKind::DataDirectoryMove)
     {
-        Some("the data directory is moving.")
-    } else if state.sign_ins.in_progress() {
-        Some("an OpenCode sign-in is still open.")
-    } else if !stop_agents
+        return Some("the data folder is moving. Try again once the move finishes.".into());
+    }
+    let mut stopped = sessions
+        .iter()
+        .filter(|session| !session.survives_restart());
+    if let (false, Some(session)) = (stop_sessions, stopped.next()) {
+        let more = match stopped.count() {
+            0 => String::new(),
+            1 => " One more task is also running.".into(),
+            others => format!(" {others} more tasks are also running."),
+        };
+        return Some(format!(
+            "{} Try again once it finishes.{more}",
+            restart_stops(session)
+        ));
+    }
+
+    if !stop_agents
         && !state
             .chat
             .turns()
             .stop_admitting_unless_restart_stops()
             .await
     {
-        Some("an agent is working that a restart would stop.")
-    } else {
-        None
-    };
-    if let Some(blocked) = blocked {
-        DRAINING.store(false, Ordering::SeqCst);
-        return Err(blocked);
+        return Some("an agent is working that a restart would stop.".into());
     }
-    state.chat.turns().stop_admitting();
-    *committed = true;
-    Ok(())
+    None
+}
+
+fn restart_stops(session: &PendingSession) -> String {
+    let detail = session.detail.as_deref().unwrap_or_default();
+    match session.kind {
+        SessionKind::Command => format!("`{detail}` is still running in Settings."),
+        SessionKind::SignIn => format!("the {detail} sign-in is still open."),
+        SessionKind::AgentSetup => "an agent is still being set up.".into(),
+        SessionKind::Ssh => format!("an SSH session to {detail} is still open."),
+        SessionKind::Share => "a project is still being shared.".into(),
+        SessionKind::Import => "a project is still being imported.".into(),
+        SessionKind::Terminal => "a terminal is still open.".into(),
+        SessionKind::DataDirectoryMove => "the data folder is moving.".into(),
+    }
 }

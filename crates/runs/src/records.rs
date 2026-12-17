@@ -163,8 +163,12 @@ impl Runs {
         RunsDb(store).pending_run_notice_sessions()
     }
 
-    pub fn pending_work(store: &Store, working: &[String]) -> Result<PendingWork> {
-        RunsDb(store).pending_work(working)
+    pub fn pending_work(
+        store: &Store,
+        working: &[String],
+        sessions: Vec<system::holds::PendingSession>,
+    ) -> Result<PendingWork> {
+        RunsDb(store).pending_work(working, sessions)
     }
 
     pub fn record_run_notice_failure(

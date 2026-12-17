@@ -116,9 +116,12 @@ pub(crate) async fn ssh_connect_to_target(
     if host.is_empty() {
         return bad_request("host is required").into_response();
     }
-    let active = Active::new();
+    let held = match admit_session(PendingSession::new(SessionKind::Ssh, host.clone())).await {
+        Ok(held) => held,
+        Err(unavailable) => return unavailable.into_response(),
+    };
     ws.on_upgrade(move |socket| async move {
-        let _active = active;
+        let _held = held;
         ssh_connect_socket(runs, socket, host, req.backend, target).await
     })
 }
@@ -134,9 +137,12 @@ pub(crate) async fn ssh_run_to_target(
         return ApiError(StatusCode::FORBIDDEN, "SSH terminal origin rejected".into())
             .into_response();
     }
-    let active = Active::new();
+    let held = match admit_session(PendingSession::new(SessionKind::Ssh, host.clone())).await {
+        Ok(held) => held,
+        Err(unavailable) => return unavailable.into_response(),
+    };
     ws.on_upgrade(move |socket| async move {
-        let _active = active;
+        let _held = held;
         ssh_run_socket(socket, host, target, command).await
     })
 }

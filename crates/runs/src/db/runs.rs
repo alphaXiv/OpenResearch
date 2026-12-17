@@ -104,6 +104,8 @@ pub struct PendingRun {
 pub struct PendingWork {
     pub agents: Vec<PendingAgent>,
     pub runs: Vec<PendingRun>,
+    #[serde(default)]
+    pub sessions: Vec<system::holds::PendingSession>,
 }
 
 impl PendingWork {
@@ -115,6 +117,10 @@ impl PendingWork {
         self.runs
             .iter()
             .any(|run| run.after_quit == AfterQuit::NeedsApp)
+            || self
+                .sessions
+                .iter()
+                .any(|session| session.kind == system::holds::SessionKind::DataDirectoryMove)
     }
 }
 
@@ -145,7 +151,11 @@ impl RunsDb<'_> {
         Ok(rows)
     }
 
-    pub fn pending_work(self, working: &[String]) -> Result<PendingWork> {
+    pub fn pending_work(
+        self,
+        working: &[String],
+        mut sessions: Vec<system::holds::PendingSession>,
+    ) -> Result<PendingWork> {
         #[derive(QueryableByName)]
         struct RunWorkRow {
             #[diesel(sql_type = Text)]
@@ -214,7 +224,26 @@ impl RunsDb<'_> {
                 after_quit,
             });
         }
-        Ok(PendingWork { agents, runs })
+        #[derive(QueryableByName)]
+        struct ProjectName {
+            #[diesel(sql_type = Text)]
+            name: String,
+        }
+        for session in &mut sessions {
+            if let Some(id) = &session.project_id {
+                session.project =
+                    diesel::sql_query("SELECT name FROM local_projects WHERE id = ?1")
+                        .bind::<Text, _>(id)
+                        .get_result::<ProjectName>(&mut *self.conn())
+                        .optional()?
+                        .map(|project| project.name);
+            }
+        }
+        Ok(PendingWork {
+            agents,
+            runs,
+            sessions,
+        })
     }
 
     pub fn list_engine_runs(self) -> Result<Vec<StoredRun>> {

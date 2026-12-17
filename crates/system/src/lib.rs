@@ -6,6 +6,7 @@ mod editors;
 pub mod error;
 mod file_lock;
 pub mod git;
+pub mod holds;
 mod invocation;
 mod keychain;
 pub mod lease;

@@ -6,9 +6,10 @@ use axum::response::{IntoResponse, Response};
 use portable_pty::PtySize;
 use serde_json::json;
 
-use super::{bad_request, Server};
+use super::{admit_session, bad_request, Server};
 use crate::telemetry::harness::SetupAttempt;
 use agents::setup::{self, Action, Ran, SetupRequest, TerminalScreen};
+use system::holds::{PendingSession, SessionKind};
 
 pub(super) async fn connect(
     State(state): State<Server>,
@@ -22,7 +23,13 @@ pub(super) async fn connect(
     if let Some(refusal) = request.refusal() {
         return bad_request(refusal).into_response();
     }
+    let session = PendingSession::new(SessionKind::AgentSetup, request.harness.clone());
+    let held = match admit_session(session).await {
+        Ok(held) => held,
+        Err(unavailable) => return unavailable.into_response(),
+    };
     ws.on_upgrade(move |socket| async move {
+        let _held = held;
         let attempt = SetupAttempt::new(
             &request.harness,
             request.action.label(),

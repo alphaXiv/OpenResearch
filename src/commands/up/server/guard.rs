@@ -154,8 +154,6 @@ pub(in crate::commands::up) fn remote_route_forbidden(path: &str) -> bool {
                 || path.ends_with("/files/reveal")))
 }
 
-pub(in crate::commands::up) static ACTIVE: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
 pub(in crate::commands::up) static DRAINING: AtomicBool = AtomicBool::new(false);
 pub(in crate::commands::up) static IDLE_EXIT: AtomicBool = AtomicBool::new(false);
 
@@ -164,26 +162,34 @@ pub(in crate::commands::up) async fn stop_admitting_if_idle(api: &api_v2::Api) -
     let idle = api
         .busy()
         .await
-        .map(|busy| !busy && ACTIVE.load(Ordering::SeqCst) == 0);
+        .map(|busy| !busy && system::holds::is_empty());
     if !matches!(idle, Ok(true)) {
         IDLE_EXIT.store(false, Ordering::SeqCst);
     }
     idle
 }
 
-pub(in crate::commands::up) struct Active;
-
-impl Active {
-    pub(in crate::commands::up) fn new() -> Self {
-        ACTIVE.fetch_add(1, Ordering::SeqCst);
-        Active
+// Count first, then check: paired with the drain's set-then-count, one side always sees the other.
+async fn admit(hold: impl Fn() -> Hold, drains: bool) -> Option<Hold> {
+    loop {
+        let held = hold();
+        if IDLE_EXIT.load(Ordering::SeqCst) {
+            return None;
+        }
+        if !drains || !DRAINING.load(Ordering::SeqCst) {
+            return Some(held);
+        }
+        drop(held);
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 
-impl Drop for Active {
-    fn drop(&mut self) {
-        ACTIVE.fetch_sub(1, Ordering::SeqCst);
-    }
+pub(in crate::commands::up) async fn admit_session(
+    session: PendingSession,
+) -> std::result::Result<Hold, StatusCode> {
+    admit(|| Hold::session(session.clone()), true)
+        .await
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)
 }
 
 pub(crate) async fn track_active(request: axum::extract::Request, next: Next) -> Response {
@@ -224,32 +230,22 @@ pub(crate) async fn track_active(request: axum::extract::Request, next: Next) ->
     } else {
         request
     };
-    // Count first, then check: paired with the drain's set-then-count, one side always sees the other.
-    let active = loop {
-        let active = Active::new();
-        if IDLE_EXIT.load(Ordering::SeqCst) {
-            return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
-        }
-        if !DRAINING.load(Ordering::SeqCst) {
-            break active;
-        }
-        drop(active);
-        tokio::time::sleep(Duration::from_millis(50)).await;
+    let write = !request.method().is_safe();
+    let described = format!("{} {}", request.method(), request.uri().path());
+    let Some(held) = admit(|| Hold::request(described.clone(), write), write).await else {
+        return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
-    next.run(request).await.map(|body| {
-        axum::body::Body::new(ActiveBody {
-            body,
-            _active: active,
-        })
-    })
+    next.run(request)
+        .await
+        .map(|body| axum::body::Body::new(HeldBody { body, _held: held }))
 }
 
-pub(in crate::commands::up) struct ActiveBody {
+pub(in crate::commands::up) struct HeldBody {
     pub(in crate::commands::up) body: axum::body::Body,
-    pub(in crate::commands::up) _active: Active,
+    pub(in crate::commands::up) _held: Hold,
 }
 
-impl axum::body::HttpBody for ActiveBody {
+impl axum::body::HttpBody for HeldBody {
     type Data = axum::body::Bytes;
     type Error = axum::Error;
 

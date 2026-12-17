@@ -20,7 +20,8 @@ pub(super) async fn run_settings_command(
         Ok((program, args, env)) => (Ok(program), args, env),
         Err(error) => (Err(error), Vec::new(), Vec::new()),
     };
-    command_terminal(&headers, ws, program, args, env, true).await
+    let session = PendingSession::new(SessionKind::Command, req.command.trim().to_string());
+    command_terminal(&headers, ws, program, args, env, true, session).await
 }
 
 pub(super) fn interactive_shell() -> (String, Vec<String>) {
@@ -45,13 +46,17 @@ pub(super) async fn command_terminal(
     args: Vec<String>,
     env: Vec<(&'static str, std::ffi::OsString)>,
     shell_after: bool,
+    session: PendingSession,
 ) -> Response {
     if let Some(rejected) = reject_cross_origin(headers) {
         return rejected;
     }
-    let active = Active::new();
+    let held = match admit_session(session).await {
+        Ok(held) => held,
+        Err(unavailable) => return unavailable.into_response(),
+    };
     ws.on_upgrade(move |mut socket| async move {
-        let _active = active;
+        let _held = held;
         let mut size = DEFAULT_PTY_SIZE;
         let started = match program {
             Ok(program) => spawn_pty(program, args, env, size).await,

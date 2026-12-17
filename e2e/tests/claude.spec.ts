@@ -162,6 +162,33 @@ test('a Claude permission prompt reaches orx through its MCP bridge and is answe
   expect(answered).toMatchObject({ content: 'approved', is_error: false })
 })
 
+test('switching to Bypass permissions mid-turn approves the rest of that Claude turn without a card, but questions still wait', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await openClaude(orx, page, 'claude-bypass')
+  await page.getByRole('button', { name: /^Permissions:/ }).click()
+  await page.getByRole('menuitemradio', { name: /^Manual(?:\s|$)/ }).click()
+  agent.script('Delete the stale checkpoints.', [{ say: 'Checking the checkpoints. ' }, { hold: 'listing' }, { permission: 'rm -rf checkpoints/stale' }, { question: 'Keep the latest checkpoint?', options: ['Keep it', 'Delete it'] }, { say: 'The stale checkpoints are gone.' }])
+  await send(page, 'Delete the stale checkpoints.')
+  await agent.reached('listing')
+
+  await page.getByRole('button', { name: /^Permissions:/ }).click()
+  const saved = page.waitForResponse((response) => response.request().method() === 'PATCH' && response.url().includes('/api/chat/sessions/') && response.ok())
+  await page.getByRole('menuitemradio', { name: /^Bypass permissions(?:\s|$)/ }).click()
+  await saved
+  agent.release('listing')
+  const question = page.getByRole('group', { name: 'Keep the latest checkpoint?' })
+  await expect(question).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Allow', exact: true })).toBeHidden()
+  await expect(page.getByText('The stale checkpoints are gone.')).toBeHidden()
+  await question.getByRole('button', { name: /Keep it/ }).click()
+  await expect(page.getByText('The stale checkpoints are gone.')).toBeVisible()
+  const [resident, ...respawned] = residents(orx)
+  expect(respawned).toHaveLength(0)
+  expect(resident!.argv).toEqual(expect.arrayContaining(['--permission-mode', 'manual', '--permission-prompt-tool', 'mcp__orx__approve']))
+  const answered = messages(orx, '→', 'user').flatMap((message) => message.message.content).filter((block: { type: string }) => block.type === 'tool_result')
+  expect(answered).toMatchObject([{ content: 'approved', is_error: false }, { content: JSON.stringify({ 'Keep the latest checkpoint?': 'Keep it' }), is_error: false }])
+})
+
 test('Enter steers a Claude turn waiting on a permission, and Stop there holds the queue through a restart until Resume', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ claude: true })
   await openClaude(orx, page, 'claude-permission-pause')

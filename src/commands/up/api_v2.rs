@@ -194,7 +194,8 @@ impl Api {
     pub(crate) async fn pending_work(&self) -> Result<runs::PendingWork> {
         let working = self.chat.turns().busy().await;
         let stopped = self.chat.turns().state().stopped_by_restart().await;
-        let mut work = ::runs::Runs::pending_work(&self.store(), &working)?;
+        let mut work =
+            ::runs::Runs::pending_work(&self.store(), &working, system::holds::sessions())?;
         for agent in &mut work.agents {
             agent.resumes_after_restart = !stopped.contains(&agent.session_id);
         }
@@ -897,9 +898,6 @@ impl Idle {
     }
 
     pub async fn check(&mut self, api: &Api, now: Duration) -> Result<bool> {
-        Ok(self.should_exit(
-            now,
-            api.busy().await? || super::ACTIVE.load(Ordering::SeqCst) != 0,
-        ))
+        Ok(self.should_exit(now, api.busy().await? || !system::holds::is_empty()))
     }
 }

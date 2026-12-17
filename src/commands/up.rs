@@ -35,6 +35,7 @@ use remote::host::HostDescriptor;
 use runs::is_terminal_status;
 use store::{SshHostTest, Store, StoredAgentSelection};
 use system::error::{anyhow, Context as _, Result};
+use system::holds::{Hold, PendingSession, SessionKind};
 use system::now_ms;
 
 pub(crate) mod agent_tools;
@@ -508,7 +509,10 @@ pub async fn run(args: UpArgs) -> Result<()> {
         tokio::spawn(async move {
             crate::commands::remote_host::RESTART.notified().await;
             loop {
-                if begin_restart(&state, 0, true).await.is_ok() {
+                if begin_restart(&state, true, false, Duration::ZERO)
+                    .await
+                    .is_ok()
+                {
                     state.lifecycle.restart.notify_one();
                     return;
                 }
