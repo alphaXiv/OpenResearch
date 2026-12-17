@@ -2,10 +2,101 @@ use super::super::detect::{detect_spawn_output_timed, HarnessAuthState};
 use super::super::HarnessInfo;
 use crate::acp::runtime::{executable_path, Definition};
 use serde_json::Value;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::Duration;
+use system::error::{anyhow, Result};
 
 mod config_auth;
 use config_auth::Context;
+
+static KEY_LOCK: Mutex<()> = Mutex::new(());
+
+fn keys_path() -> PathBuf {
+    system::config::config_dir().join("acp-keys.json")
+}
+
+fn read_keys() -> Result<BTreeMap<String, String>> {
+    let path = keys_path();
+    match std::fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
+            anyhow!(
+                "{} is not valid ACP key settings ({error}). Fix or remove this file, then re-check the agent.",
+                path.display()
+            )
+        }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+        Err(error) => Err(anyhow!("Cannot read {}: {error}", path.display())),
+    }
+}
+
+fn write_keys(keys: &BTreeMap<String, String>) -> Result<()> {
+    let path = keys_path();
+    std::fs::create_dir_all(
+        path.parent()
+            .ok_or_else(|| anyhow!("ACP key settings have no directory"))?,
+    )?;
+    system::atomic_write_with_mode(&path, &serde_json::to_vec_pretty(keys)?, Some(0o600))
+}
+
+pub fn env_key_for(definition: &Definition) -> Option<&'static str> {
+    let stem = Path::new(&definition.executable)
+        .file_stem()
+        .and_then(|name| name.to_str());
+    match stem {
+        Some("dsh") => Some("DEEPSEEK_API_KEY"),
+        _ => None,
+    }
+}
+
+pub fn save_key(id: &str, api_key: &str) -> Result<()> {
+    let definition = crate::acp::runtime::registered_definitions()
+        .into_iter()
+        .find(|definition| definition.id == id)
+        .ok_or_else(|| anyhow!("This agent no longer exists."))?;
+    if env_key_for(&definition).is_none() {
+        return Err(anyhow!(
+            "{} does not take an API key here.",
+            definition.name
+        ));
+    }
+    let key = api_key.trim();
+    crate::local_models::validate_key(key)?;
+    let _lock = KEY_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut keys = read_keys()?;
+    keys.insert(id.to_owned(), key.to_owned());
+    write_keys(&keys)
+}
+
+pub fn remove_key(id: &str) -> Result<()> {
+    let _lock = KEY_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut keys = read_keys()?;
+    if keys.remove(id).is_some() {
+        write_keys(&keys)?;
+    }
+    Ok(())
+}
+
+pub fn apply_key(command: &mut tokio::process::Command, definition: &Definition) -> Result<()> {
+    let Some(env_key) = env_key_for(definition) else {
+        return Ok(());
+    };
+    match read_keys()?.get(&definition.id) {
+        Some(key) => {
+            command.env(env_key, key);
+        }
+        None if system::shell_env::var(env_key).is_none() => {
+            command.env_remove(env_key);
+        }
+        None => {}
+    }
+    Ok(())
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Status {
@@ -133,6 +224,9 @@ async fn deepseek(definition: &Definition) -> Status {
     command.stdin(std::process::Stdio::null());
     crate::prepare_env(&mut command);
     super::super::managed::environment(&mut command, &executable);
+    if apply_key(&mut command, definition).is_err() {
+        return Status::Unknown;
+    }
     match detect_spawn_output_timed(command, Duration::from_secs(15)).await {
         Some(Ok(output)) if output.status.success() => match output.stdout.as_slice() {
             b"configured" => Status::Configured,

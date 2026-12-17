@@ -759,7 +759,7 @@ export const mutSetReleaseChannel = mutations.define({
 
 export const mutRestartApp = mutations.define({
   id: "update/restart",
-  mutate: (ws: Workspace, stopAgents: boolean) => ws.api.restartApp(stopAgents),
+  mutate: (ws: Workspace, stop: api.RestartReq) => ws.api.restartApp(stop),
   optimistic: () => {},
   describe: "restart OpenResearch",
   describeResult: null,

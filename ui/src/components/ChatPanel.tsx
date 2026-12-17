@@ -29,7 +29,7 @@ import { mutCreateScratchProject, mutUpdateProject } from "../queries/projects";
 import { mutSetChatLitSources, mutClearUsageLimit } from "../queries/settings";
 import { sessionNeedsSetup, showRemoteHostDialog } from "./RemoteHostDialog";
 import { AgentMessageCard } from "./AgentMessageCard";
-import { delegateAncestors, delegateModelLabel, delegateStatus, delegatesOf } from "../delegates";
+import { delegateAncestors, delegateModelLabel, delegateStatus, delegatesOf, type DelegateRow } from "../delegates";
 import { taskLocation } from "../workspaceState";
 import { useShell } from "./Shell";
 import { markLiveUpdate } from "../queries/live";
@@ -45,11 +45,13 @@ import {
   mutPatchChatSession,
   mutRecoverChatTurn,
   mutRespondChat,
+  mutResumeChat,
   mutRetryQueuedMessage,
   mutRunShellCommand,
   mutSelectChatBranch,
   mutSetChatConfiguration,
   mutSteerQueuedMessage,
+  mutEditQueuedMessage,
 } from "../queries/chat";
 import { useMutate } from "@clo/react-mutation";
 import { nativeOptions, sessionAcpHarness } from "../acp";
@@ -94,6 +96,7 @@ import {
   MoreHorizontal,
   Paperclip,
   Pencil,
+  Play,
   Search,
   Square,
   SquareTerminal,
@@ -156,6 +159,7 @@ import { pluralMessage } from "./ResearchCards";
 import { ChatLitSources, useChatLitSources } from "./LitSourcesPicker";
 import type { LitSource } from "./LitSourceLogo";
 import { ChatImageScope } from "./Md";
+import { SteerUserBubble } from "./chat/MessageAttachments";
 import { ChatLinksContext, type ChatLinks } from "./ChatLinks";
 import { CITED_ID } from "../agentMessages";
 import { PlanStrip } from "./PlanStrip";
@@ -217,7 +221,7 @@ import {
 import { isSignInFailure, findPartById, type FailureInput, type FailureActions } from "./chat/ToolRows";
 import { USER_MESSAGE_BUBBLE_CLASS_NAME } from "./chat/AssistantTurn";
 import { latestTurnIndex, shellExchangePart } from "./chat/Message";
-import { firstPendingPermission, Transcript, type DelegateRow, type FocusedMessage } from "./chat/Transcript";
+import { Transcript, type FocusedMessage } from "./chat/Transcript";
 import {
   TitleReveal,
   EMPTY_HARNESSES,
@@ -336,6 +340,49 @@ const STARTER_TONES = [
 const STARTER_GRID_CLASS =
   "mt-7 grid w-full max-w-readable grid-cols-1 gap-3 sm:grid-cols-2";
 
+function ChatTitleField({ title, label, revealing, onRename, onDone }: {
+  title: string;
+  label: string;
+  revealing: boolean;
+  onRename: (title: string) => void;
+  onDone: () => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const shown = draft ?? title;
+
+  return (
+    <span className="-ms-1.5 grid min-w-0 grid-cols-1 text-ellipsis text-base font-semibold text-text">
+      <span aria-hidden="true" className="invisible col-start-1 row-start-1 overflow-hidden whitespace-pre border border-transparent ps-1.5 pe-2">
+        {shown || m.chat_untitled()}
+      </span>
+      <input
+        dir="auto"
+        size={1}
+        aria-label={label}
+        title={title || undefined}
+        placeholder={m.chat_untitled()}
+        value={shown}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={() => {
+          const next = draft?.trim();
+          setDraft(null);
+          if (next && next !== title) onRename(next);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") event.stopPropagation();
+          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+          if (event.key === "Escape") flushSync(() => setDraft(null));
+          else if (event.key !== "Enter") return;
+          event.preventDefault();
+          event.currentTarget.blur();
+          onDone();
+        }}
+        className={`col-start-1 row-start-1 h-7 w-full min-w-0 rounded-sm border border-transparent bg-transparent px-1.5 text-ellipsis text-text outline-none [font:inherit] transition-colors duration-120 ease-standard placeholder:text-muted hover:border-border focus:border-focus-border focus:bg-background ${revealing ? "title-reveal" : ""}`}
+      />
+    </span>
+  );
+}
+
 const isEmptyMedia = (file: File) =>
   file.size === 0 && (isPictureType(file.type) || isVideoType(file.type, file.name) || isAudioType(file.type, file.name) || isPdfType(file.type, file.name));
 
@@ -374,6 +421,7 @@ export function ChatPanel({
   hidePermissions = false,
   hideDelete = false,
   confirmStop = false,
+  headerTools,
   composerLeading,
   composerTop,
   swarmQuestions,
@@ -438,6 +486,7 @@ export function ChatPanel({
   hidePermissions?: boolean;
   hideDelete?: boolean;
   confirmStop?: boolean;
+  headerTools?: React.ReactNode;
   composerLeading?: React.ReactNode;
   composerTop?: React.ReactNode;
   swarmQuestions?: {
@@ -689,7 +738,7 @@ export function ChatPanel({
   const threadRef = useRef<HTMLDivElement>(null);
   const localFind = useState<number | null>(null);
   const [findRequest, setFindRequest] = find ?? localFind;
-  const [titleDraft, setTitleDraft] = useState<{ sessionId: string; text: string } | null>(null);
+  const [editingQueued, setEditingQueued] = useState<{ sessionId: string; id: string; original: string; text: string } | null>(null);
   const [branchReturn, setBranchReturn] = useState<{ sessionId: string; leafId: string } | null>(null);
   const searchRegion = useSyncExternalStore(subscribeCommandRegion, commandRegion);
   const openFind = useCallback(() => setFindRequest(Date.now()), [setFindRequest]);
@@ -941,6 +990,9 @@ export function ChatPanel({
 
   const serverBusy = activeId ? state.busySessions.has(activeId) : false;
   const busy = serverBusy || messages.some((m) => m.id.startsWith(LOCAL_UPLOAD_PREFIX));
+  const paused = !busy && Boolean(openSession?.paused);
+  const [resumingSessionId, setResumingSessionId] = useState<string | null>(null);
+  const resuming = resumingSessionId !== null && resumingSessionId === activeId;
   const usage = useQuery(getUsageQuery()).data;
   const limitTimerStopped = openSession?.limitTimerStopped ?? false;
   const limitTurn = messages[latestTurnIndex(messages)]?.parts
@@ -1549,9 +1601,10 @@ export function ChatPanel({
     }
   }, [queued]);
   const historyLoading = !!activeId && historyQuery.isPending;
-  const awaitingInput = busy && messages.some((message) => message.parts.some(
-    (part) => part.type === "prompt" && part.prompt && !part.prompt.resolved && part.prompt.nativeId,
-  ));
+  const pendingNativePrompts = busy ? messages.flatMap((message) => message.parts.flatMap((part) =>
+    part.type === "prompt" && part.prompt && !part.prompt.resolved && part.prompt.nativeId ? [part.prompt] : [],
+  )) : [];
+  const awaitingInput = pendingNativePrompts.length > 0;
   const pendingQuestions = useMemo(() => messages.flatMap((message) => message.parts.filter((part) =>
     part.type === "prompt" && part.prompt?.kind === "question" && !part.prompt.resolved && (!part.prompt.nativeId || busy),
   )), [messages, busy]);
@@ -1577,6 +1630,8 @@ export function ChatPanel({
     || messages.some((message) => message.parts.some((part) =>
       (part.type === "steer" || (message.role === "user" && part.type === "text")) && Boolean(part.text) && !part.orx)));
   const activeTitleReveal = activeSession ? titleReveals.get(activeSession.id) : undefined;
+  const renamable = !embedded || (Boolean(activeSession?.sideParentSessionId) && !hideDelete);
+  const savedTitle = activeSession?.title?.replace(/\s*\n\s*/g, " ").trim() || "";
 
   const pendingPlan = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -1639,18 +1694,12 @@ export function ChatPanel({
     if (!stillBusy || replaced) setRevising(null);
   }, [revising, pendingPlan, state.busySessions, activeId]);
 
-  const pendingPermission = useMemo(() => firstPendingPermission(messages), [messages]);
   const canSteerTurn =
     busy &&
     !!activeHarness?.supportsSteering &&
     !!activeHarness.agentReady &&
     !pendingPlan &&
-    !awaitingInput &&
-    !pendingPermission;
-  const steering =
-    canSteerTurn &&
-    cited.attachments.length === 0 &&
-    annotations.length === 0;
+    pendingNativePrompts.every((prompt) => prompt.kind === "permission");
 
   const openPlan = useMemo(
     () =>
@@ -1708,6 +1757,10 @@ export function ChatPanel({
   else if (launch?.sessionId && !launch.reached && activeId === launch.sessionId) setLaunch({ ...launch, reached: true });
   const launching = launch && !launch.left && launchHere ? launch : null;
   const launchingMessage = launching?.message;
+  const saveProject = savesProject && activeSession && currentProject && !launching
+    ? { project: currentProject, session: activeSession }
+    : null;
+  const bottomThreshold = saveProject ? 14 : 60;
   const launchMessages = useMemo(() => launchingMessage ? [launchingMessage] : null, [launchingMessage]);
   const firstTurnStarting = launching !== null || (busy && allMessages.length === 1);
   const statusLine = firstTurnStarting ? (activeSession?.sideParentSessionId || sideParentSessionId ? m.chat_starting() : m.chat_setting_up_worktree())
@@ -1782,7 +1835,8 @@ export function ChatPanel({
     projectId === DEMO_PROJECT_ID && draft === DEMO_RUN_EXPERIMENT_PROMPT && !demoHintDismissed;
   const updateTranscriptBottom = useCallback((el: HTMLDivElement) => {
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
-    const atBottom = distance < 60;
+    const atBottom = distance < bottomThreshold;
+    const nearBottom = distance < 60;
     const programmatic = programmaticScroll.current !== null && Math.abs(el.scrollTop - programmaticScroll.current) <= 1;
     const movedUp = el.scrollTop < lastTranscriptTop.current;
     // Chromium can reset the offset while the pane resizes; that is no user scroll, and the resize re-pins.
@@ -1791,9 +1845,9 @@ export function ChatPanel({
     programmaticScroll.current = null;
     lastTranscriptTop.current = el.scrollTop;
     lastTranscriptSize.current = size;
-    if (!programmatic && !resized) stickToBottom.current = distance <= 1 || (atBottom && !movedUp);
+    if (!programmatic && !resized) stickToBottom.current = distance <= 1 || (nearBottom && !movedUp);
     setTranscriptAtBottom(atBottom);
-  }, []);
+  }, [bottomThreshold]);
   const pinTranscriptToBottom = useCallback(() => {
     stickToBottom.current = true;
     setTranscriptAtBottom(true);
@@ -1806,14 +1860,16 @@ export function ChatPanel({
     const el = threadRef.current;
     const inner = threadInnerRef.current;
     if (!el || !inner) return;
-    const observer = new ResizeObserver(() => {
+    const sync = () => {
       if (stickToBottom.current) scrollToEndRef.current?.();
-      else setTranscriptAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 60);
-    });
+      else setTranscriptAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < bottomThreshold);
+    };
+    sync();
+    const observer = new ResizeObserver(sync);
     observer.observe(el);
     observer.observe(inner);
     return () => observer.disconnect();
-  }, [threadMounted]);
+  }, [threadMounted, bottomThreshold]);
 
   const scrollToTranscriptBottom = useCallback((event: ReactMouseEvent<HTMLButtonElement>) => {
     event.currentTarget.blur();
@@ -2041,7 +2097,13 @@ export function ChatPanel({
     const clientTurnId = retry?.id ?? `ct_${crypto.randomUUID()}`;
     const takeover = openSession && effective && (effective.harness !== openSession.harness
       || (effective.profile ?? null) !== (openSession.profile ?? null)) ? effective : undefined;
-    const mode = retry ? retry.mode : busy && steering && !queue && !takeover && !planRequested && !goalRequested ? "steer" : null;
+    const mode = retry
+      ? retry.mode
+      : queue && (busy || paused) && !takeover
+        ? "queue"
+        : busy && canSteerTurn && !queue && !takeover && !planRequested && !goalRequested
+          ? "steer"
+          : null;
     const compactFirst = autoCompactOffered && !fullContext && !retry && !takeover;
     const turnOpts = retry?.options ?? (effective ? {
       agent: takeover,
@@ -2116,7 +2178,7 @@ export function ChatPanel({
         );
       });
     };
-    if (busy || turnOpts.agent || compactFirst) {
+    if (busy || (paused && mode === "queue") || turnOpts.agent || compactFirst) {
       if (!activeId || !activeHarness?.agentReady || confirmedEmpty) {
         clearFailedPlanCommand();
         return;
@@ -2265,7 +2327,7 @@ export function ChatPanel({
       }
       if (!isCurrentScope(sessionsOptions.queryKey) || deletedSessionIds.has(sid)
         || (sideParentSessionId && deletedSessionIds.has(sideParentSessionId))) return;
-      if (!usageLimit && !queued.length && !(retry && mode === "steer")) {
+      if (!usageLimit && (!queued.length || paused) && mode !== "queue" && !(retry && mode === "steer")) {
         if (activeId !== null && inSourceScope()) riseIntoPlace(threadRef, threadInnerRef, sentTail(), 500);
         dispatch({
           type: "optimisticUser",
@@ -2471,6 +2533,28 @@ export function ChatPanel({
     mutInterruptChat.runWithOptions(workspace, activeId, {
       onError: (error) => setSettingsError(m.chat_stop_failed({ error: ltr(error instanceof Error ? error.message : String(error)) })),
     });
+  }
+
+  async function resume() {
+    if (!activeId || resuming) return;
+    const sessionId = activeId;
+    setSettingsError(null);
+    setResumingSessionId(sessionId);
+    try {
+      const turnOpts = composerSelection && !pendingAgent ? {
+        model: composerSelection.model,
+        serviceTier: composerSelection.serviceTier,
+        permissionMode: composerSelection.permissionMode,
+        planMode: planActivation === "command" ? (planModeOverride ?? openSession?.planMode) : undefined,
+        reasoningLevel: composerSelection.reasoningLevel,
+      } : {};
+      const response = await mutResumeChat.runAsHeadlessPromise(workspace, sessionId, turnOpts, {});
+      if (response.turn?.existing) await reseedSession(sessionId);
+    } catch (error) {
+      setSettingsError(m.chat_resume_failed({ error: ltr(error instanceof Error ? error.message : String(error)) }));
+    } finally {
+      setResumingSessionId((current) => current === sessionId ? null : current);
+    }
   }
 
   const recoverFailedTurn = useCallback(
@@ -2849,11 +2933,39 @@ export function ChatPanel({
     });
   }
 
-  function steerQueued(itemId: string) {
+  function commitQueuedEdit() {
+    const editing = editingQueued;
+    if (!editing) return;
+    setEditingQueued(null);
+    const next = editing.text.trim();
+    if (!next || next === editing.original.trim()) return;
+    setSettingsError(null);
+    mutEditQueuedMessage.runWithOptions(workspace, editing.sessionId, editing.id, next, {
+      onError: (error) => {
+        setSettingsError(m.chat_edit_queued_failed({ error: ltr(error instanceof Error ? error.message : String(error)) }));
+        setEditingQueued((current) => current ?? { ...editing, text: next });
+      },
+    });
+  }
+
+  useEffect(() => {
+    const editing = editingQueued;
+    if (!editing || editing.sessionId !== activeId || !queueItems || parked.some((item) => item.id === editing.id)) return;
+    setEditingQueued(null);
+    const unsaved = editing.text.trim();
+    if (!unsaved || unsaved === editing.original.trim()) return;
+    setSettingsError(m.chat_edit_queued_sent_first());
+    if (!draft.trim()) {
+      composerRef.current?.setText(unsaved, unsaved.length);
+      composerRef.current?.focus("end");
+    }
+  }, [editingQueued, activeId, queueItems, parked, draft]);
+
+  function sendQueuedNow(itemId: string) {
     if (!activeId) return;
     setSettingsError(null);
-    mutSteerQueuedMessage.runWithOptions(workspace, activeId, itemId, {
-      onError: (error) => setSettingsError(m.chat_steer_queued_failed({ error: ltr(error instanceof Error ? error.message : String(error)) })),
+    mutSteerQueuedMessage.runWithOptions(workspace, activeId, itemId, busy, {
+      onError: (error) => setSettingsError(m.chat_send_queued_failed({ error: ltr(error instanceof Error ? error.message : String(error)) })),
     });
   }
 
@@ -3006,38 +3118,21 @@ export function ChatPanel({
                   })}
                 </nav>
               )}
-              {titleDraft?.sessionId === activeSession.id ? (
-                <>
-                  <input
-                    autoFocus
-                    onFocus={(event) => event.currentTarget.select()}
-                    aria-label={m.side_chat_title()}
-                    value={titleDraft.text}
-                    onChange={(event) => setTitleDraft({ sessionId: activeSession.id, text: event.target.value })}
-                    onBlur={() => {
-                      const next = titleDraft.text.trim();
-                      setTitleDraft(null);
-                      if (next && next !== (activeSession.title?.trim() || "")) rename(activeSession, next);
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
-                        event.preventDefault();
-                        event.currentTarget.blur();
-                      }
-                    }}
-                    className="h-7 min-w-0 flex-1 rounded-sm border border-focus-border bg-background px-1.5 text-base text-text outline-none"
-                  />
-                  <EscapeScope onEscape={() => setTitleDraft(null)} />
-                </>
-              ) : activeSession.title?.trim() ? (
-                <PaperTitle variant="header" className="flex-initial" title={activeSession.title.trim()}>
-                  <TitleReveal
-                    key={activeTitleReveal ?? "static"}
-                    title={activeSession.title.trim()}
-                    animate={activeTitleReveal !== undefined}
-                  />
+              {renamable ? (
+                <ChatTitleField
+                  key={activeSession.id}
+                  title={savedTitle}
+                  label={embedded ? m.side_chat_title() : m.chat_panel_session_title()}
+                  revealing={activeTitleReveal !== undefined}
+                  onRename={(title) => rename(activeSession, title)}
+                  onDone={() => composerRef.current?.focus()}
+                />
+              ) : savedTitle && (
+                <PaperTitle variant="header" className="flex-initial" title={savedTitle}>
+                  <TitleReveal key={activeTitleReveal ?? "static"} title={savedTitle} animate={activeTitleReveal !== undefined} />
                 </PaperTitle>
-              ) : busy ? <Spinner /> : null}
+              )}
+              {!savedTitle && busy && <Spinner />}
               {savesProject ? null : activeSession.pendingProject ? <PendingProjectMove session={activeSession} /> : (
                 <span className="min-w-0 truncate rounded-md border border-border bg-surface px-2.5 py-0.5 text-sm font-normal text-subtext" title={projectName}>
                   {projectName}
@@ -3045,11 +3140,6 @@ export function ChatPanel({
               )}
             </>}
           </div>
-          {embedded && activeSession?.sideParentSessionId && !hideDelete && titleDraft?.sessionId !== activeSession.id && (
-            <IconButton aria-label={m.side_chat_rename()} data-tip={m.side_chat_rename()} onClick={() => setTitleDraft({ sessionId: activeSession.id, text: activeSession.title?.trim() || "" })}>
-              <Pencil size={16} />
-            </IconButton>
-          )}
           {embedded && activeSession && !hideDelete && (
             <IconButton aria-label={m.side_chat_delete()} data-tip={m.side_chat_delete()} onClick={() => removeSession(activeSession)}>
               <Trash2 size={16} />
@@ -3085,6 +3175,7 @@ export function ChatPanel({
           </div>
         </div>
 
+        {headerTools}
         <span role="status" className="sr-only">{firstTurnStarting ? statusLine : null}</span>
         {findRequest !== null && <div className="relative z-30 shrink-0 px-4">
           <ChatSearch key={sessionsOptions.queryKey[1]} projectId={projectId} sessionId={activeId} projects={sidebarProjects} assistantLabel={assistantLabel} focusRequest={findRequest} embedded={embedded}
@@ -3210,7 +3301,7 @@ export function ChatPanel({
           >
             {/* Clips the rows' bleed, and the launch rise at the composer, since a transform still extends the scroll range. */}
             <div className="min-h-full overflow-hidden supports-[overflow:clip]:overflow-clip">
-            <div className="chat-thread-inner max-w-readable my-0 mx-auto pt-4 px-4 pb-8 flex flex-col gap-4" ref={threadInnerRef}>
+            <div className={`chat-thread-inner max-w-readable my-0 mx-auto pt-4 px-4 ${saveProject ? "pb-14" : "pb-8"} flex flex-col gap-4`} ref={threadInnerRef}>
               <ChatImageScope projectId={projectId} sessionId={activeId}>
                 <ChatLinksContext value={chatLinks}>
                 <Transcript
@@ -3272,9 +3363,14 @@ export function ChatPanel({
                       />
                     </ChatLinksContext>
                   ) : (
-                    <div key={item.id} dir="auto" role="note" aria-label={m.chat_panel_you_mid_task()} className={`ms-auto w-fit max-w-[88%] ${USER_MESSAGE_BUBBLE_CLASS_NAME}`}>
-                      {item.text}
-                    </div>
+                    <SteerUserBubble
+                      key={item.id}
+                      text={item.text}
+                      images={item.images}
+                      annotations={item.annotations?.map((text, idx) => ({ id: `${item.id}-ann-${idx}`, text }))}
+                      className="ms-auto w-fit max-w-[88%]"
+                      bubbleClassName={USER_MESSAGE_BUBBLE_CLASS_NAME}
+                    />
                   ))}
                   {unreadSteers.length > 0 || !sentBehindCompaction ? (
                     <span role="status" className="tool-running-shimmer -mt-3 ms-auto px-1 text-xs">{m.chat_steering()}</span>
@@ -3320,7 +3416,7 @@ export function ChatPanel({
           scroll away. Actions mirror the (now compact) inline card's wire. */}
         <div inert={contentLoading || Boolean(contentError) || historyLoading} className={`composer flex flex-col px-3 pb-3 ${questions.part ? "min-h-0" : "shrink-0"} relative z-4 bg-background w-full max-w-readable my-0 mx-auto`}>
           {threadMounted && (
-            <Tooltip interactive content={m.chat_scroll_to_bottom()} className={`absolute bottom-full left-1/2 z-5 mb-6 -translate-x-1/2 transition-opacity duration-150 ease-standard ${transcriptAtBottom ? "pointer-events-none opacity-0" : "opacity-100"}`}>
+            <Tooltip interactive content={m.chat_scroll_to_bottom()} className={`absolute bottom-full left-1/2 z-5 ${saveProject ? "mb-14" : "mb-6"} -translate-x-1/2 transition-opacity duration-150 ease-standard ${transcriptAtBottom ? "pointer-events-none opacity-0" : "opacity-100"}`}>
               <IconButton
                 className="h-9 w-9 rounded-full border border-border bg-background shadow-control"
                 aria-label={m.chat_scroll_to_bottom()}
@@ -3334,6 +3430,17 @@ export function ChatPanel({
                 )}
               </IconButton>
             </Tooltip>
+          )}
+          {saveProject && (
+            <div className="pointer-events-none absolute inset-x-3 bottom-full z-5 mb-2.5 flex items-center">
+              <div className="pointer-events-auto flex w-fit max-w-full items-center rounded-md shadow-control">
+                {saveProject.session.pendingProject ? <PendingProjectMove session={saveProject.session} /> : (
+                  <Button className="gap-2 font-normal" onClick={() => showCreateProject(workspace, saveProject.project, saveProject.session)}>
+                    <FolderPlus size={14} aria-hidden="true" />{m.create_project_save()}
+                  </Button>
+                )}
+              </div>
+            </div>
           )}
           {activeId && (
             <RunBanner
@@ -3390,7 +3497,11 @@ export function ChatPanel({
           )}
           {parked.length > 0 && (
             <div className="composer-queued flex flex-col gap-1 mb-2.5">
-              {parked.map((q, index) => (
+              {parked.map((q, index) => {
+                const canStartPaused = paused && !usageLimit && !limitTimerStopped && !(limitTurn && !usageLimit);
+                const canSendNow = q.dispatchState === "queued" && ((canSteerTurn && q.canSteer === true) || canStartPaused);
+                const editing = editingQueued?.sessionId === activeId && editingQueued.id === q.id ? editingQueued : null;
+                return (
                 <div
                   key={q.id}
                   className="queued-chip flex flex-wrap items-center gap-x-2 gap-y-1 py-1.5 px-2.5 text-sm text-subtext bg-background border border-border rounded-sm"
@@ -3399,10 +3510,33 @@ export function ChatPanel({
                   {q.dispatchState === "blocked"
                     ? <TriangleAlert size={14} className="shrink-0 text-accent-amber" />
                     : <Clock size={14} className="shrink-0 text-muted" />}
-                  <span className="flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-text">
-                    {q.text}
-                  </span>
-                  {q.dispatchState !== "blocked" && (
+                  {editing ? (
+                    <>
+                      <textarea
+                        dir="auto"
+                        autoFocus
+                        rows={1}
+                        aria-label={m.chat_edit_queued_message()}
+                        value={editing.text}
+                        onFocus={(event) => event.currentTarget.setSelectionRange(event.currentTarget.value.length, event.currentTarget.value.length)}
+                        onChange={(event) => setEditingQueued({ ...editing, text: event.target.value })}
+                        onBlur={commitQueuedEdit}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
+                            event.preventDefault();
+                            event.currentTarget.blur();
+                          }
+                        }}
+                        className="min-w-0 flex-1 resize-none field-sizing-content max-h-40 rounded-sm border border-focus-border bg-background px-1.5 py-0.5 text-sm text-text outline-none"
+                      />
+                      <EscapeScope onEscape={() => setEditingQueued(null)} />
+                    </>
+                  ) : (
+                    <span className="flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-text">
+                      {q.text}
+                    </span>
+                  )}
+                  {q.dispatchState !== "blocked" && !canSendNow && !editing && (
                     <span className="shrink-0 text-sm text-muted">
                       {q.dispatchState === "retrying" ? queuedRetryLabel(q.nextRetryAt, queueClock)
                         : limitTimerStopped || (limitTurn && !usageLimit) ? m.chat_queued_waiting()
@@ -3433,15 +3567,27 @@ export function ChatPanel({
                       )}
                     </>
                   ) : (
-                    <>
-                      {canSteerTurn && q.dispatchState === "queued" && q.canSteer === true && (
+                    editing ? null : <>
+                      {activeId && q.dispatchState === "queued" && q.canEdit === true && (
+                        <Tooltip interactive content={m.chat_edit_queued_message()}>
+                          <button
+                            type="button"
+                            aria-label={m.a11y_edit_queued_message({ text: autoDir(q.text) })}
+                            onClick={() => setEditingQueued({ sessionId: activeId, id: q.id, original: q.text, text: q.text })}
+                            className="shrink-0 inline-flex items-center justify-center w-4 h-4 p-0 border-0 rounded-full text-muted bg-transparent cursor-pointer [&:hover]:text-text"
+                          >
+                            <Pencil size={12} />
+                          </button>
+                        </Tooltip>
+                      )}
+                      {canSendNow && (
                         <Button
                           type="button"
                           size="compact"
-                          onClick={() => steerQueued(q.id)}
-                          aria-label={m.a11y_steer_queued_message({ text: autoDir(q.text) })}
+                          onClick={() => sendQueuedNow(q.id)}
+                          aria-label={m.a11y_send_queued_now({ text: autoDir(q.text) })}
                         >
-                          {m.chat_queued_steer()}
+                          {m.chat_queued_send_now()}
                         </Button>
                       )}
                       <button
@@ -3455,7 +3601,8 @@ export function ChatPanel({
                     </>
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
           {demoHintVisible && (
@@ -3555,15 +3702,6 @@ export function ChatPanel({
               />
             );
           })()}
-          {savesProject && activeSession && currentProject && !launching && (
-            <div className="relative mb-2 flex w-fit max-w-full items-center gap-1.5">
-              {activeSession.pendingProject ? <PendingProjectMove session={activeSession} /> : (
-                <Button className="gap-2 font-normal" onClick={() => showCreateProject(workspace, currentProject, activeSession)}>
-                  <FolderPlus size={14} aria-hidden="true" />{m.create_project_save()}
-                </Button>
-              )}
-            </div>
-          )}
           <RemoteConnectionStrip />
           {limitName && (
             <LimitBanner
@@ -4031,6 +4169,18 @@ export function ChatPanel({
                         }}
                       >
                         <X size={16} />
+                      </IconButton>
+                    </Tooltip>
+                  ) : paused && !bashMode && !draft.trim() && attachments.length === 0 && annotations.length === 0 ? (
+                    <Tooltip interactive content={m.chat_panel_resume()}>
+                      <IconButton
+                        className="send-btn"
+                        variant="primary"
+                        aria-label={m.chat_panel_resume()}
+                        onClick={() => void resume()}
+                        disabled={switchingAgent || !canRun || resuming}
+                      >
+                        <Play size={16} className="ms-0.5 fill-current" />
                       </IconButton>
                     </Tooltip>
                   ) : (

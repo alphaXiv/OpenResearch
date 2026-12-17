@@ -68,6 +68,8 @@ pub struct ChatSessionView {
     pub created_at: i64,
     pub updated_at: i64,
     pub busy: bool,
+    #[serde(default)]
+    pub paused: bool,
     #[schemars(with = "Option<ContextUsage>")]
     pub context_usage: Option<Value>,
     #[schemars(schema_with = "nullable::<String>")]

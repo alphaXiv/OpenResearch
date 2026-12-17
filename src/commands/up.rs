@@ -34,6 +34,7 @@ use chats::ChatHost;
 use remote::host::HostDescriptor;
 use store::{is_terminal_status, SshHostTest, Store, StoredAgentSelection, UiStateChanges};
 use system::error::{anyhow, Context as _, Result};
+use system::holds::{Hold, PendingSession, SessionKind};
 use system::now_ms;
 
 pub(crate) mod agent_tools;
@@ -77,7 +78,7 @@ use ::runs::commands::refused;
 use ::runs::run::ApiRun;
 pub(crate) use api::ProjectIdPath;
 use api::{bad_request, blocking_api, not_found, Acknowledged, ApiError, OkReply, OK};
-use chats::commands::{chat_shown_runs_json, sidebar_row_json, sidebar_totals, SessionPath};
+use chats::commands::{chat_shown_runs_json, sidebar_session_json, sidebar_totals, SessionPath};
 use command_terminal::{
     close_socket, command_terminal, continue_in_shell, interactive_shell, reject_cross_origin,
     run_settings_command, send_terminal_error,
@@ -85,10 +86,9 @@ use command_terminal::{
 use compute_settings::*;
 use delete_project::{delete_project_inner, DeleteProjectQuery};
 use harness_catalog::{
-    detected_harnesses, harnesses_payload, payload_is_provisional, prune_opencode_env,
-    prune_opencode_provider, publish_harness, recheck_opencode, refresh_harness,
-    remove_harness_install, spawn_agent_preflight, spawn_agent_updates, AgentHostEvents,
-    HarnessCatalog,
+    detected_harnesses, harnesses_payload, payload_is_provisional, prune_opencode_provider,
+    publish_harness, recheck_opencode, refresh_harness, remove_harness_install,
+    spawn_agent_preflight, spawn_agent_updates, AgentHostEvents, HarnessCatalog,
 };
 use project_terminal::project_terminal_root;
 use projects::commands::files::{
@@ -514,7 +514,10 @@ pub async fn run(args: UpArgs) -> Result<()> {
         tokio::spawn(async move {
             crate::commands::remote_host::RESTART.notified().await;
             loop {
-                if begin_restart(&state, 0, true).await.is_ok() {
+                if begin_restart(&state, true, false, Duration::ZERO)
+                    .await
+                    .is_ok()
+                {
                     state.restart.notify_one();
                     return;
                 }
@@ -1520,7 +1523,6 @@ fn spawn_background_tasks(check_updates: bool) {
     });
 }
 
-static ACTIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static DRAINING: AtomicBool = AtomicBool::new(false);
 static IDLE_EXIT: AtomicBool = AtomicBool::new(false);
 
@@ -1529,26 +1531,32 @@ async fn stop_admitting_if_idle(api: &api_v2::Api) -> Result<bool> {
     let idle = api
         .busy()
         .await
-        .map(|busy| !busy && ACTIVE.load(Ordering::SeqCst) == 0);
+        .map(|busy| !busy && system::holds::is_empty());
     if !matches!(idle, Ok(true)) {
         IDLE_EXIT.store(false, Ordering::SeqCst);
     }
     idle
 }
 
-struct Active;
-
-impl Active {
-    fn new() -> Self {
-        ACTIVE.fetch_add(1, Ordering::SeqCst);
-        Active
+// Count first, then check: paired with the drain's set-then-count, one side always sees the other.
+async fn admit(hold: impl Fn() -> Hold, drains: bool) -> Option<Hold> {
+    loop {
+        let held = hold();
+        if IDLE_EXIT.load(Ordering::SeqCst) {
+            return None;
+        }
+        if !drains || !DRAINING.load(Ordering::SeqCst) {
+            return Some(held);
+        }
+        drop(held);
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 
-impl Drop for Active {
-    fn drop(&mut self) {
-        ACTIVE.fetch_sub(1, Ordering::SeqCst);
-    }
+async fn admit_session(session: PendingSession) -> std::result::Result<Hold, StatusCode> {
+    admit(|| Hold::session(session.clone()), true)
+        .await
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)
 }
 
 pub(crate) async fn track_active(request: axum::extract::Request, next: Next) -> Response {
@@ -1589,32 +1597,22 @@ pub(crate) async fn track_active(request: axum::extract::Request, next: Next) ->
     } else {
         request
     };
-    // Count first, then check: paired with the drain's set-then-count, one side always sees the other.
-    let active = loop {
-        let active = Active::new();
-        if IDLE_EXIT.load(Ordering::SeqCst) {
-            return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
-        }
-        if !DRAINING.load(Ordering::SeqCst) {
-            break active;
-        }
-        drop(active);
-        tokio::time::sleep(Duration::from_millis(50)).await;
+    let write = !request.method().is_safe();
+    let described = format!("{} {}", request.method(), request.uri().path());
+    let Some(held) = admit(|| Hold::request(described.clone(), write), write).await else {
+        return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
-    next.run(request).await.map(|body| {
-        axum::body::Body::new(ActiveBody {
-            body,
-            _active: active,
-        })
-    })
+    next.run(request)
+        .await
+        .map(|body| axum::body::Body::new(HeldBody { body, _held: held }))
 }
 
-struct ActiveBody {
+struct HeldBody {
     body: axum::body::Body,
-    _active: Active,
+    _held: Hold,
 }
 
-impl axum::body::HttpBody for ActiveBody {
+impl axum::body::HttpBody for HeldBody {
     type Data = axum::body::Bytes;
     type Error = axum::Error;
 
@@ -1775,7 +1773,10 @@ fn spawn_restart_when_idle(state: AppState) {
             {
                 continue;
             }
-            if begin_restart(&state, 0, false).await.is_ok() {
+            if begin_restart(&state, false, false, Duration::ZERO)
+                .await
+                .is_ok()
+            {
                 state.restart.notify_one();
                 return;
             }
@@ -1787,32 +1788,88 @@ static RESTART_COMMITTED: tokio::sync::Mutex<bool> = tokio::sync::Mutex::const_n
 
 async fn begin_restart(
     state: &AppState,
-    own_requests: usize,
     stop_agents: bool,
-) -> std::result::Result<(), &'static str> {
+    stop_sessions: bool,
+    wait: Duration,
+) -> std::result::Result<(), String> {
     let mut committed = RESTART_COMMITTED.lock().await;
     if *committed {
         return Ok(());
     }
     DRAINING.store(true, Ordering::SeqCst);
-    let blocked = if ACTIVE.load(Ordering::SeqCst) > own_requests {
-        Some("a request, a sign-in, a terminal or an import is still in progress.")
-    } else if state.data_dir_move_in_progress.load(Ordering::SeqCst) {
-        Some("the data directory is moving.")
-    } else if state.opencode_signins.in_progress() {
-        Some("an OpenCode sign-in is still open.")
-    } else if !stop_agents && !state.chat.turns.stop_admitting_unless_restart_stops().await {
-        Some("an agent is working that a restart would stop.")
-    } else {
-        None
-    };
-    if let Some(blocked) = blocked {
+    if let Some(blocked) = restart_blocker(state, stop_agents, stop_sessions, wait).await {
         DRAINING.store(false, Ordering::SeqCst);
-        return Err(blocked);
+        return Err(format!("OpenResearch can't restart yet: {blocked}"));
     }
     state.chat.turns.stop_admitting();
     *committed = true;
     Ok(())
+}
+
+async fn restart_blocker(
+    state: &AppState,
+    stop_agents: bool,
+    stop_sessions: bool,
+    wait: Duration,
+) -> Option<String> {
+    let own = format!(
+        "POST {}",
+        <self_update::RestartAfterUpdate as command::Command>::PATH
+    );
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        let writes = system::holds::writes();
+        let Some(write) = writes.iter().find(|write| **write != own) else {
+            break;
+        };
+        if tokio::time::Instant::now() >= deadline {
+            return Some(format!(
+                "a change is still being saved ({write}). Try again in a moment."
+            ));
+        }
+        tokio::time::sleep(system::config::paced(Duration::from_millis(50))).await;
+    }
+
+    let sessions = system::holds::sessions();
+    if sessions
+        .iter()
+        .any(|session| session.kind == SessionKind::DataDirectoryMove)
+    {
+        return Some("the data folder is moving. Try again once the move finishes.".into());
+    }
+    let mut stopped = sessions
+        .iter()
+        .filter(|session| !session.survives_restart());
+    if let (false, Some(session)) = (stop_sessions, stopped.next()) {
+        let more = match stopped.count() {
+            0 => String::new(),
+            1 => " One more task is also running.".into(),
+            others => format!(" {others} more tasks are also running."),
+        };
+        return Some(format!(
+            "{} Try again once it finishes.{more}",
+            restart_stops(session)
+        ));
+    }
+
+    if !stop_agents && !state.chat.turns.stop_admitting_unless_restart_stops().await {
+        return Some("an agent is working that a restart would stop.".into());
+    }
+    None
+}
+
+fn restart_stops(session: &PendingSession) -> String {
+    let detail = session.detail.as_deref().unwrap_or_default();
+    match session.kind {
+        SessionKind::Command => format!("`{detail}` is still running in Settings."),
+        SessionKind::SignIn => format!("the {detail} sign-in is still open."),
+        SessionKind::AgentSetup => "an agent is still being set up.".into(),
+        SessionKind::Ssh => format!("an SSH session to {detail} is still open."),
+        SessionKind::Share => "a project is still being shared.".into(),
+        SessionKind::Import => "a project is still being imported.".into(),
+        SessionKind::Terminal => "a terminal is still open.".into(),
+        SessionKind::DataDirectoryMove => "the data folder is moving.".into(),
+    }
 }
 
 impl AppState {

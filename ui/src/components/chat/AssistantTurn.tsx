@@ -1,6 +1,7 @@
 import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useWorkspace } from "../../workspace";
 import { AgentMessageCard } from "../AgentMessageCard";
+import { DelegateCard } from "../DelegateCard";
 import { useQuery } from "@tanstack/react-query";
 import { m } from "../../paraglide/messages.js";
 import { fmtClock } from "../../i18n";
@@ -29,6 +30,8 @@ import {
   type OpenSubagent,
 } from "./ToolRows";
 import { PromptCard } from "./PromptCard";
+import type { DelegateRow } from "../../delegates";
+import { SteerUserBubble } from "./MessageAttachments";
 
 export const USER_MESSAGE_BUBBLE_CLASS_NAME = "bg-panel rounded-2xl py-2.5 px-4 text-base leading-normal whitespace-pre-wrap wrap-anywhere";
 
@@ -110,65 +113,132 @@ function useTurnFigures(messages: ChatMessage[], finished: boolean): string[] {
   }, [artifacts, mentioned, messages, text]);
 }
 
-export function AssistantTurn({ messages, response, checkinAt, latestCheckin, foldAnswer, footer, options }: {
-  messages: ChatMessage[];
-  response: ReturnType<typeof splitResponseParts>;
+type WorkTurn = { id: string; parts: ChatPart[] };
+
+type WorkSegment =
+  | { kind: "work"; key: string; turns: WorkTurn[]; elapsed: number | null }
+  | { kind: "steer"; part: ChatPart };
+
+function formatWorkDuration(elapsed: number | null): string | null {
+  if (elapsed === null) return null;
+  return elapsed < 60_000 || elapsed >= 3_600_000
+    ? fmtDuration(elapsed)
+    : m.chat_work_duration({ minutes: fmtNumber(Math.floor(elapsed / 60_000)), seconds: fmtNumber(Math.floor(elapsed / 1000) % 60) });
+}
+
+function containsPartId(parts: ChatPart[], id: string): boolean {
+  return parts.some((part) => part.id === id || (part.children ? containsPartId(part.children, id) : false));
+}
+
+function partitionWork(
+  work: WorkTurn[],
+  messages: ChatMessage[],
+  streaming: boolean,
+  activePermissionId: string | null | undefined,
+): WorkSegment[] {
+  const lastMessage = messages[messages.length - 1];
+  const totalElapsed = messages.reduce<number | null>((total, turn) => {
+    const end = turn.completedAt ?? (streaming && turn.id === lastMessage.id ? Date.now() : null);
+    return end === null ? total : (total ?? 0) + Math.max(0, end - turn.createdAt);
+  }, null);
+  const hasSteer = work.some((turn) => turn.parts.some((part) => part.type === "steer"));
+  if (!hasSteer) {
+    return work.length > 0
+      ? [{ kind: "work", key: messages[0].id, turns: work, elapsed: totalElapsed }]
+      : [];
+  }
+  const msgById = new Map(messages.map((turn) => [turn.id, turn]));
+  const segments: WorkSegment[] = [];
+  let currentTurns: WorkTurn[] = [];
+  let currentStart: number | null = messages[0]?.createdAt ?? null;
+  let foldIndex = 0;
+  const pushFold = (endedAt: number | null) => {
+    if (currentTurns.length === 0) return;
+    const elapsed = currentStart !== null && endedAt !== null ? Math.max(0, endedAt - currentStart) : null;
+    segments.push({
+      kind: "work",
+      key: foldIndex === 0 ? messages[0].id : `${messages[0].id}:work:${foldIndex}`,
+      turns: currentTurns,
+      elapsed,
+    });
+    foldIndex += 1;
+    currentTurns = [];
+  };
+  for (const turn of work) {
+    const msg = msgById.get(turn.id);
+    if (currentStart === null && msg) currentStart = msg.createdAt;
+    let chunk: ChatPart[] = [];
+    for (const part of turn.parts) {
+      if (part.type === "steer") {
+        if (chunk.some((item) => partIsVisible(item, activePermissionId))) {
+          currentTurns.push({ id: turn.id, parts: chunk });
+        }
+        chunk = [];
+        pushFold(part.sentAt ?? null);
+        segments.push({ kind: "steer", part });
+        currentStart = part.sentAt ?? null;
+      } else {
+        chunk.push(part);
+      }
+    }
+    if (chunk.some((item) => partIsVisible(item, activePermissionId))) {
+      currentTurns.push({ id: turn.id, parts: chunk });
+    }
+  }
+  const end = lastMessage.completedAt ?? (streaming ? Date.now() : null);
+  pushFold(end);
+  return segments;
+}
+
+function WorkFold({
+  foldKey,
+  turns,
+  elapsed,
+  messageId,
+  checkinAt,
+  latestCheckin,
+  foldAnswer,
+  answerBlock,
+  footer,
+  figures,
+  projectId,
+  artifactUrl,
+  openFigure,
+  options,
+}: {
+  foldKey: string;
+  turns: WorkTurn[];
+  elapsed: number | null;
+  messageId: string;
   checkinAt?: number;
   latestCheckin?: boolean;
   foldAnswer: boolean;
+  answerBlock: React.ReactNode;
   footer: React.ReactNode;
+  figures: string[];
+  projectId: string | undefined;
+  artifactUrl: (projectId: string, path: string) => string;
+  openFigure: (path: string, intent: TabOpenIntent) => void;
   options: Parameters<typeof renderParts>[1];
 }) {
-  const streaming = options.predictTextTail ?? false;
-  const { work, answer, answerMessageId } = response;
-  const message = messages[messages.length - 1];
-  const answerOptions = { ...options, predictTextTail: streaming && answerMessageId === message.id };
-  const key = messages[0].id;
-  const [chosen, setChosen] = useState(() => options.expansionState?.get(key));
+  const [chosen, setChosen] = useState(() => options.expansionState?.get(foldKey));
   const expanded = chosen ?? latestCheckin === true;
   const [opened, setOpened] = useState(false);
   const hasOpened = opened || expanded;
   useLayoutEffect(() => {
     if (options.revealNonce === undefined) return;
-    options.expansionState?.set(key, true);
+    if (options.revealPartId && !turns.some((turn) => containsPartId(turn.parts, options.revealPartId!))) return;
+    options.expansionState?.set(foldKey, true);
     setOpened(true);
     setChosen(true);
-  }, [options.revealNonce, options.expansionState, key]);
-  const [, tick] = useState(0);
-  const finished = !streaming || message.completedAt != null;
-  const figures = useTurnFigures(messages, finished && work.length > 0);
-  const { artifactUrl } = useWorkspace().api;
-  const projectId = useContext(FileScopeContext)?.projectId;
-  useEffect(() => {
-    if (!streaming || message.completedAt != null || work.length === 0 || checkinAt !== undefined) return;
-    const timer = window.setInterval(() => tick((value) => value + 1), 1000);
-    return () => window.clearInterval(timer);
-  }, [streaming, message.completedAt, work.length, checkinAt]);
-  if (work.length === 0 && checkinAt === undefined) return <>{renderParts(answer, answerOptions)}</>;
-  const elapsed = messages.reduce<number | null>((total, turn) => {
-    const end = turn.completedAt ?? (streaming && turn.id === message.id ? Date.now() : null);
-    return end === null ? total : (total ?? 0) + Math.max(0, end - turn.createdAt);
-  }, null);
-  const duration = elapsed === null ? null : elapsed < 60_000 || elapsed >= 3_600_000
-    ? fmtDuration(elapsed)
-    : m.chat_work_duration({ minutes: fmtNumber(Math.floor(elapsed / 60_000)), seconds: fmtNumber(Math.floor(elapsed / 1000) % 60) });
-  const turnParts = [...work.flatMap((turn) => turn.parts), ...answer];
-  const receipt = turnReceipt(work.flatMap((turn) => turn.parts), figures.length, options.runExperimentName);
-  const sources = finished ? answerSources(answer, turnParts) : [];
-  const openFigure = (path: string, intent: TabOpenIntent) => options.onOpenFile?.(`artifacts/${path}`, undefined, undefined, undefined, intent);
-  const answerBlock = (
-    <div className="turn-answer">
-      {renderParts(answer, answerOptions)}
-      {sources.length > 0 && (
-        <SourceStrip
-          papers={sources}
-          discovered={discoveredPapers(turnParts.flatMap((part) => part.type === "tool" && part.state?.output ? [part.state.output] : []))}
-        />
-      )}
-    </div>
-  );
-
-  const toggle = () => { setOpened(true); options.expansionState?.set(key, !expanded); setChosen(!expanded); };
+  }, [options.revealNonce, options.revealPartId, options.expansionState, foldKey, turns]);
+  const toggle = () => {
+    setOpened(true);
+    options.expansionState?.set(foldKey, !expanded);
+    setChosen(!expanded);
+  };
+  const duration = formatWorkDuration(elapsed);
+  const receipt = turnReceipt(turns.flatMap((turn) => turn.parts), figures.length, options.runExperimentName);
   const update = checkinAt === undefined ? null : m.chat_director_update({ time: fmtClock(checkinAt) });
   const updateLabel = (
     <>
@@ -176,24 +246,22 @@ export function AssistantTurn({ messages, response, checkinAt, latestCheckin, fo
       <span className="min-w-0 truncate">{update}</span>
     </>
   );
-
   return (
-    <>
-      <div className={`turn-work ${foldAnswer ? "" : "mb-4"}`}>
-        {update !== null ? (work.length > 0 || foldAnswer ? (
-          <button
-            type="button"
-            className="flex w-fit max-w-full items-center gap-2 rounded-full bg-panel py-1.5 ps-3 pe-2.5 text-start text-base text-subtext cursor-pointer hover:bg-surface hover:text-text focus-visible:outline-2 focus-visible:outline-focus"
-            aria-expanded={expanded}
-            data-work-toggle
-            onClick={toggle}
-          >
-            {updateLabel}
-            <ChevronDown size={14} aria-hidden="true" className={`shrink-0 text-muted transition-transform duration-200 ease-standard motion-reduce:transition-none ${expanded ? "rotate-180" : ""}`} />
-          </button>
-        ) : (
-          <div className="flex w-fit max-w-full items-center gap-2 rounded-full bg-panel py-1.5 ps-3 pe-3.5 text-base text-subtext">{updateLabel}</div>
-        )) : (
+    <div className={`turn-work ${foldAnswer ? "" : "mb-4"}`}>
+      {update !== null ? (turns.length > 0 || foldAnswer ? (
+        <button
+          type="button"
+          className="flex w-fit max-w-full items-center gap-2 rounded-full bg-panel py-1.5 ps-3 pe-2.5 text-start text-base text-subtext cursor-pointer hover:bg-surface hover:text-text focus-visible:outline-2 focus-visible:outline-focus"
+          aria-expanded={expanded}
+          data-work-toggle
+          onClick={toggle}
+        >
+          {updateLabel}
+          <ChevronDown size={14} aria-hidden="true" className={`shrink-0 text-muted transition-transform duration-200 ease-standard motion-reduce:transition-none ${expanded ? "rotate-180" : ""}`} />
+        </button>
+      ) : (
+        <div className="flex w-fit max-w-full items-center gap-2 rounded-full bg-panel py-1.5 ps-3 pe-3.5 text-base text-subtext">{updateLabel}</div>
+      )) : (
         <button
           type="button"
           className="flex w-full items-center gap-1.5 border-b border-border/50 pb-2 text-start text-base text-subtext cursor-pointer hover:text-text focus-visible:outline-2 focus-visible:outline-focus"
@@ -215,28 +283,117 @@ export function AssistantTurn({ messages, response, checkinAt, latestCheckin, fo
           )}
           <ChevronRight size={16} className={`shrink-0 text-muted transition-transform duration-200 ease-standard motion-reduce:transition-none ${expanded ? "rotate-90" : ""}`} />
         </button>
-        )}
-        <div className={`tool-group-disclosure ${expanded ? "open" : ""}`} aria-hidden={!expanded} inert={!expanded}>
-          <div className="tool-group-disclosure-inner">
-            <div className="turn-work-content flex flex-col gap-4 pt-4">
-              {hasOpened && work.map((turn) => (
-                <div key={turn.id}>{renderParts(turn.parts, { ...options, predictTextTail: false, pendingTailToolId: turn.id === message.id ? options.pendingTailToolId : null })}</div>
-              ))}
-              {hasOpened && projectId && figures.length > 0 && (
-                <FigureReveal
-                  figures={figures}
-                  src={(path) => artifactUrl(projectId, path)}
-                  onOpen={options.onOpenFile && openFigure}
-                  expansionState={options.expansionState}
-                  expansionKey={`figures:${key}`}
-                />
-              )}
-              {hasOpened && foldAnswer && <div>{answerBlock}{footer}</div>}
-            </div>
+      )}
+      <div className={`tool-group-disclosure ${expanded ? "open" : ""}`} aria-hidden={!expanded} inert={!expanded}>
+        <div className="tool-group-disclosure-inner">
+          <div className="turn-work-content flex flex-col gap-4 pt-4">
+            {hasOpened && turns.map((turn, turnIndex) => (
+              <div key={`${turn.id}-${turnIndex}`}>{renderParts(turn.parts, { ...options, predictTextTail: false, pendingTailToolId: turn.id === messageId ? options.pendingTailToolId : null })}</div>
+            ))}
+            {hasOpened && projectId && figures.length > 0 && (
+              <FigureReveal
+                figures={figures}
+                src={(path) => artifactUrl(projectId, path)}
+                onOpen={options.onOpenFile && openFigure}
+                expansionState={options.expansionState}
+                expansionKey={`figures:${foldKey}`}
+              />
+            )}
+            {hasOpened && foldAnswer && <div>{answerBlock}{footer}</div>}
           </div>
         </div>
       </div>
-      {!foldAnswer && answerBlock}
+    </div>
+  );
+}
+
+export function AssistantTurn({ messages, response, checkinAt, latestCheckin, foldAnswer, footer, options }: {
+  messages: ChatMessage[];
+  response: ReturnType<typeof splitResponseParts>;
+  checkinAt?: number;
+  latestCheckin?: boolean;
+  foldAnswer: boolean;
+  footer: React.ReactNode;
+  options: Parameters<typeof renderParts>[1];
+}) {
+  const streaming = options.predictTextTail ?? false;
+  const { work, answer, answerMessageId } = response;
+  const message = messages[messages.length - 1];
+  const answerOptions = { ...options, predictTextTail: streaming && answerMessageId === message.id };
+  const [, tick] = useState(0);
+  const finished = !streaming || message.completedAt != null;
+  const figures = useTurnFigures(messages, finished && work.length > 0);
+  const { artifactUrl } = useWorkspace().api;
+  const projectId = useContext(FileScopeContext)?.projectId;
+  useEffect(() => {
+    if (!streaming || message.completedAt != null || work.length === 0 || checkinAt !== undefined) return;
+    const timer = window.setInterval(() => tick((value) => value + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [streaming, message.completedAt, work.length, checkinAt]);
+  if (work.length === 0 && checkinAt === undefined) return <>{renderParts(answer, answerOptions)}</>;
+  const turnParts = [...work.flatMap((turn) => turn.parts), ...answer];
+  const sources = finished ? answerSources(answer, turnParts) : [];
+  const openFigure = (path: string, intent: TabOpenIntent) => options.onOpenFile?.(`artifacts/${path}`, undefined, undefined, undefined, intent);
+  const answerBlock = (
+    <div className="turn-answer">
+      {renderParts(answer, answerOptions)}
+      {sources.length > 0 && (
+        <SourceStrip
+          papers={sources}
+          discovered={discoveredPapers(turnParts.flatMap((part) => part.type === "tool" && part.state?.output ? [part.state.output] : []))}
+        />
+      )}
+    </div>
+  );
+  const segments = partitionWork(work, messages, streaming, options.activePermissionId);
+  const firstWorkIndex = segments.findIndex((segment) => segment.kind === "work");
+  const lastWorkIndex = segments.reduce((last, segment, index) => (segment.kind === "work" ? index : last), -1);
+  const checkinFold = firstWorkIndex === -1 && checkinAt !== undefined;
+  const answerFolded = foldAnswer && (firstWorkIndex !== -1 || checkinFold);
+  return (
+    <>
+      {segments.map((segment, index) => segment.kind === "steer" ? (
+        <Fragment key={segment.part.id}>
+          {renderParts([segment.part], { ...options, predictTextTail: false })}
+        </Fragment>
+      ) : (
+        <WorkFold
+          key={segment.key}
+          foldKey={segment.key}
+          turns={segment.turns}
+          elapsed={segment.elapsed}
+          messageId={message.id}
+          checkinAt={index === firstWorkIndex ? checkinAt : undefined}
+          latestCheckin={latestCheckin}
+          foldAnswer={foldAnswer && index === lastWorkIndex}
+          answerBlock={answerBlock}
+          footer={footer}
+          figures={index === lastWorkIndex ? figures : []}
+          projectId={projectId}
+          artifactUrl={artifactUrl}
+          openFigure={openFigure}
+          options={options}
+        />
+      ))}
+      {checkinFold && (
+        <WorkFold
+          foldKey={messages[0].id}
+          turns={[]}
+          elapsed={null}
+          messageId={message.id}
+          checkinAt={checkinAt}
+          latestCheckin={latestCheckin}
+          foldAnswer={foldAnswer}
+          answerBlock={answerBlock}
+          footer={footer}
+          figures={[]}
+          projectId={projectId}
+          artifactUrl={artifactUrl}
+          openFigure={openFigure}
+          options={options}
+        />
+      )}
+      {!answerFolded && answerBlock}
     </>
   );
 }
@@ -259,6 +416,8 @@ export function renderParts(
     onRespond?: (answer: RespondReq) => Promise<boolean>;
     onOpenPlan?: (plan: string, promptId: string, intent: TabOpenIntent) => void;
     onOpenSubagent?: OpenSubagent;
+    delegatesAt?: ReadonlyMap<string, DelegateRow[]>;
+    onOpenDelegate?: (sessionId: string) => void;
     predictTextTail?: boolean;
   },
 ): React.ReactNode[] {
@@ -278,6 +437,8 @@ export function renderParts(
     onRespond,
     onOpenPlan,
     onOpenSubagent,
+    delegatesAt,
+    onOpenDelegate,
     predictTextTail = false,
   } = opts;
   const visibleTail = parts
@@ -321,7 +482,20 @@ export function renderParts(
       continue;
     }
     if (part.type === "tool") {
+      const spawned = onOpenDelegate && delegatesAt?.get(part.id);
+      if (!spawned) {
+        toolRun.push(part);
+        continue;
+      }
+
+      flushTools();
       toolRun.push(part);
+      flushTools();
+      rendered.push(
+        <div key={`delegates-${part.id}`} className="my-3 flex flex-col gap-2">
+          {spawned.map(({ session, status }) => <DelegateCard key={session.id} session={session} status={status} onOpen={onOpenDelegate} />)}
+        </div>,
+      );
       continue;
     }
     flushTools();
@@ -338,6 +512,13 @@ export function renderParts(
       );
     else if (part.type === "steer") {
       const { orx } = part;
+      const children = part.children ?? [];
+      const steerImages = children
+        .filter((child) => child.type === "image" && child.text)
+        .map((child) => child.text ?? "");
+      const steerAnnotations = children
+        .filter((child) => child.type === "annotation" && child.text)
+        .map((child) => ({ id: child.id, text: child.text ?? "" }));
       rendered.push(orx ? (
         <div key={part.id} className="my-2">
           <AgentMessageCard
@@ -348,16 +529,15 @@ export function renderParts(
           />
         </div>
       ) : (
-        <div
+        <SteerUserBubble
           key={part.id}
-          dir="auto"
-          role="note"
-          aria-label={m.chat_panel_you_mid_task()}
-          className={`msg-steer my-4 first:mt-0 last:mb-0 ms-auto w-fit max-w-[88%] ${USER_MESSAGE_BUBBLE_CLASS_NAME}`}
-        >
-          {replies?.questionById.has(part.id) && <div className="mb-1 truncate text-subtext">{replies.questionById.get(part.id)}</div>}
-          {replies?.textById.get(part.id) ?? part.text}
-        </div>
+          text={replies?.textById.get(part.id) ?? part.text ?? ""}
+          question={replies?.questionById.get(part.id)}
+          images={steerImages}
+          annotations={steerAnnotations}
+          className="msg-steer my-4 first:mt-0 last:mb-0 ms-auto w-fit max-w-[88%]"
+          bubbleClassName={USER_MESSAGE_BUBBLE_CLASS_NAME}
+        />
       ));
     }
     else if (part.type === "prompt" && part.prompt?.kind === "question" && !part.prompt.resolved)

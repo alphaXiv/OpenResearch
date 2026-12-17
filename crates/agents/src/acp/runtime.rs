@@ -243,6 +243,7 @@ pub fn remove(id: &str) -> Result<()> {
     system::settings::mutate_settings(|settings| {
         settings.acp_harnesses.retain(|saved| saved.id != id)
     })?;
+    crate::acp::auth::remove_key(id)?;
     Ok(())
 }
 

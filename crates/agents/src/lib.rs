@@ -424,7 +424,7 @@ pub fn service_tier_for<'a>(harness_id: &str, id: &'a str) -> Option<&'a str> {
 
 pub enum Waited<T> {
     Event(T),
-    Steer(SteerMessage),
+    Steer(Box<SteerMessage>),
     Flush,
 }
 
@@ -659,11 +659,6 @@ pub fn prepare_env(cmd: &mut tokio::process::Command) {
         cmd.env("PATH", path);
     }
     system::shell_env::restore_host_gui_env(cmd.as_std_mut());
-    for (key, value) in system::synced_env::list_synced_env() {
-        if system::shell_env::var(&key).is_none() {
-            cmd.env(key, value);
-        }
-    }
     remote::ssh::prepare_sharing_env(cmd);
     cmd.env("DISABLE_AUTOUPDATER", "1");
     cmd.env_remove("ORX_INVOCATION_CONTEXT");

@@ -23,7 +23,6 @@ use crate::opencode::signin::SignIns;
 #[async_trait]
 pub trait App: Send + Sync {
     async fn catalog(&self, query: &HarnessQuery) -> Value;
-    async fn cached_catalog(&self) -> Option<Value>;
     async fn refresh_harness(&self, id: &str, reset: bool);
     fn catalog_changed(&self);
     async fn recheck_opencode(&self);
@@ -111,7 +110,7 @@ pub struct EntryPath {
 
 #[derive(Serialize, schemars::JsonSchema)]
 pub struct CreatedId {
-    id: String,
+    pub id: String,
 }
 
 #[derive(Serialize, Deserialize, Default, schemars::JsonSchema)]

@@ -186,10 +186,19 @@ enum CloseAnswer {
 #[cfg_attr(not(desktop_app), allow(dead_code))]
 fn close_alert_description(work: &store::PendingWork) -> String {
     use store::AfterQuit;
+    use system::holds::SessionKind;
 
     let mut lines = Vec::new();
-    if work.blocks_quit() {
+    let runs = |fate| work.runs.iter().filter(move |run| run.after_quit == fate);
+    if runs(AfterQuit::NeedsApp).next().is_some() {
         lines.push("Force Quit stops the experiments that need OpenResearch open.".to_string());
+    }
+    if work
+        .sessions
+        .iter()
+        .any(|session| session.kind == SessionKind::DataDirectoryMove)
+    {
+        lines.push("Force Quit interrupts the data folder move.".to_string());
     }
     let mut section = |heading: &str, items: Vec<String>| {
         if !items.is_empty() {
@@ -206,7 +215,24 @@ fn close_alert_description(work: &store::PendingWork) -> String {
         }
     });
     section("Agents stop when you quit:", agents.collect());
-    let runs = |fate| work.runs.iter().filter(move |run| run.after_quit == fate);
+    let sessions = work.sessions.iter().map(|session| {
+        let detail = session.detail.as_deref().unwrap_or_default();
+        let name = match session.kind {
+            SessionKind::Terminal => "Terminal".to_string(),
+            SessionKind::Command => format!("Running {detail}"),
+            SessionKind::SignIn => format!("Signing in to {detail}"),
+            SessionKind::AgentSetup => format!("Setting up {detail}"),
+            SessionKind::Ssh => format!("SSH session to {detail}"),
+            SessionKind::Share => "Publishing a project link".to_string(),
+            SessionKind::Import => "Importing a project".to_string(),
+            SessionKind::DataDirectoryMove => "Moving the data folder".to_string(),
+        };
+        match &session.project {
+            Some(project) => format!("{name} ({project})"),
+            None => name,
+        }
+    });
+    section("Tasks that stop when you quit:", sessions.collect());
     let needs_app = runs(AfterQuit::NeedsApp).map(|run| {
         let reason = match run.backend.as_deref() {
             Some("local_job") => "runs on this computer",
@@ -2024,7 +2050,8 @@ mod imp {
         match read {
             Ok(work) => {
                 let empty = |list: &str| work[list].as_array().is_some_and(Vec::is_empty);
-                (!(empty("agents") && empty("runs"))).then_some(work)
+                let sessions = work["sessions"].is_null() || empty("sessions");
+                (!(empty("agents") && empty("runs") && sessions)).then_some(work)
             }
             Err(error) => {
                 eprintln!("openresearch app: could not check for pending work: {error:#}");

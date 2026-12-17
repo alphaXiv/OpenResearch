@@ -24,7 +24,8 @@ Other programs can write progress lines to stdout.
 {"plan": [{"phase": "install"}, {"phase": "train", "of": 5000, "unit": "steps"}, {"phase": "eval"}]}
 ```
 
-Children inherit their own copy of the view, patterns, plan and rules.
+Children inherit their own copy of the view, patterns, plan and rules;
+update a child's stage plan when its workload changes before running `--estimate`.
 `orx exp view check <runId>` diagnoses missing measurements. You can fix
 charts and extract data from the existing log during a run. Changes to
 stop rules take effect on the next run.

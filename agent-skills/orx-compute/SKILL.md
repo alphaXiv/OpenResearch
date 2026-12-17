@@ -18,9 +18,10 @@ orx metrics <runId> [<runId>…]         # what runs logged to Trackio
 
 The default says where a run goes. Take the budget, deadline and share of
 the machine from the researcher's instructions. Check `orx runs` for work
-already in flight. Account for GPUs per run, including jobs that could start
-together, and respect any separate concurrency limit. Other projects may
-share the hardware. If the allocation is unclear, clarify before scaling up.
+already in flight in this project; when hardware is shared, also check
+live capacity on the target host or scheduler. Account for GPUs per run,
+including jobs that could start together, and respect any separate
+concurrency limit. If the allocation is unclear, clarify before scaling up.
 
 When time or spend affects a decision, or the researcher asks, use
 `orx exp run <expId> --estimate` with the intended launch options. This needs

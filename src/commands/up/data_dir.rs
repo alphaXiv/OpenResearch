@@ -228,6 +228,7 @@ async fn move_data_dir(
             "A data-directory move is already in progress.".into(),
         ));
     }
+    let held = Hold::session(PendingSession::new(SessionKind::DataDirectoryMove, None));
 
     let release = |state: &AppState| {
         state
@@ -377,6 +378,7 @@ async fn move_data_dir(
     let (restart, reopen) = (state.restart.clone(), state.reopen.clone());
     let target = std::path::PathBuf::from(path);
     tokio::spawn(async move {
+        let _held = held;
         let _data_dir_guard = data_dir_guard;
         let _move_lock = move_lock;
         use crate::local::datadir::MoveProgress;

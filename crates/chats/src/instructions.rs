@@ -158,7 +158,7 @@ impl ChatHost {
         } else {
             "The user declined your proposed change to their OpenResearch instructions, so they stay as they were."
         };
-        self.send_message(
+        self.steer_message(
             &session.id,
             format!("{ORX_MESSAGE_PREFIX}{told}"),
             TurnOverrides::default(),

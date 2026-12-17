@@ -270,7 +270,7 @@ pub async fn integrations(binary: &ResolvedBinary) -> Result<Vec<Integration>> {
                 methods,
                 connected: integration["connections"]
                     .as_array()
-                    .is_some_and(|items| !items.is_empty()),
+                    .is_some_and(|items| items.iter().any(|item| item["type"] != "env")),
             })
         })
         .collect())
@@ -494,7 +494,11 @@ impl SignIns {
                 commands,
             },
         );
-        tokio::spawn(run_attempt(
+        let held = system::holds::Hold::session(system::holds::PendingSession::new(
+            system::holds::SessionKind::SignIn,
+            "OpenCode".to_string(),
+        ));
+        let attempt = run_attempt(
             server,
             req,
             remote_id,
@@ -502,7 +506,11 @@ impl SignIns {
             self.records.clone(),
             status,
             incoming,
-        ));
+        );
+        tokio::spawn(async move {
+            let _held = held;
+            attempt.await;
+        });
         Ok(SignInStarted {
             attempt: id,
             url: url.to_owned(),
@@ -512,15 +520,6 @@ impl SignIns {
                 .unwrap_or_default()
                 .to_owned(),
         })
-    }
-
-    pub fn in_progress(&self) -> bool {
-        self.attempts
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .iter()
-            .flat_map(|attempts| attempts.values())
-            .any(|attempt| !attempt.commands.is_closed())
     }
 
     pub fn status(&self, id: &str) -> Option<SignInStatus> {
