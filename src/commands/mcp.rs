@@ -291,14 +291,7 @@ fn chat_asks_before_tools() -> bool {
     let Ok(session) = std::env::var("ORX_SESSION_ID") else {
         return false;
     };
-    let path = agents::gate_approvals_path(&session);
-    path.try_exists().unwrap_or_else(|error| {
-        eprintln!(
-            "orx antigravity-gate: could not read {}: {error}",
-            path.display()
-        );
-        false
-    })
+    agents::gate_asks_before_tools(&session)
 }
 
 const STOP_HOLD_LIMIT: std::time::Duration = std::time::Duration::from_secs(20 * 60);
@@ -352,10 +345,7 @@ fn save_stop_error(payload: &Value) {
         return;
     };
     let saved = json!({"conversationId": payload["conversationId"], "error": error});
-    if let Err(failure) = std::fs::write(agents::gate_stop_error_path(&session), saved.to_string())
-    {
-        eprintln!("orx antigravity-gate: could not save agy's turn error: {failure}");
-    }
+    agents::gate_save_stop_error(&session, &saved);
 }
 
 struct Inbox {

@@ -229,8 +229,7 @@ tool!(
             if target.id == caller.id {
                 return Err(anyhow!("A chat cannot subscribe to itself.").into());
             }
-            let told = ChatsDb(&store)
-                .latest_chat_turn(&target.id)?
+            let told = turns::Turns::latest_turn(&store, &target.id)?
                 .filter(|turn| {
                     matches!(turn.state.as_str(), "completed" | "failed" | "interrupted")
                 })
@@ -1725,7 +1724,7 @@ async fn delegate(state: &Cx, caller: &StoredChatSession, args: DelegateArgs) ->
     }
     let request = trimmed(&args.client_request_id);
     let id = delegation::started_chat_id(caller, request);
-    if request.is_some() && ChatsDb(&store).latest_chat_turn(&id)?.is_some() {
+    if request.is_some() && turns::Turns::latest_turn(&store, &id)?.is_some() {
         return Ok(format!(
             "Already started chat `{id}` for this clientRequestId."
         ));
@@ -2197,7 +2196,7 @@ impl Activity {
         if let Some(text) = at_work {
             return Ok((text.to_string(), true));
         }
-        let text = match ChatsDb(store).latest_chat_turn(&session.id)? {
+        let text = match turns::Turns::latest_turn(store, &session.id)? {
             _ if session.archived => "done",
             Some(turn) if turn.state == "failed" => "failed",
             Some(_) => "idle",

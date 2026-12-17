@@ -233,12 +233,6 @@ pub enum Release<'a> {
     AllExcept(&'a HashSet<String>),
 }
 
-pub enum Settle<'a> {
-    Forget(&'a str),
-    BlockStop { steer_id: &'a str, reason: &'a str },
-    Release(Release<'a>),
-}
-
 pub enum Notice<'a> {
     SlotPassed {
         session_id: &'a str,
@@ -275,7 +269,9 @@ pub trait TurnObserver: Send + Sync {
     fn pending_steers(&self, session_id: &str) -> Vec<SteerMessage>;
     fn hold_steers(&self, session_id: &str, steers: Vec<SteerMessage>)
         -> Result<Vec<SteerMessage>>;
-    fn settle_steer(self: Arc<Self>, session_id: &str, how: Settle<'_>) -> bool;
+    fn release_steers(self: Arc<Self>, session_id: &str, which: Release<'_>);
+    fn forget_steer(&self, session_id: &str, steer_id: &str) -> bool;
+    fn block_steer(&self, session_id: &str, steer_id: &str, reason: &str) -> bool;
     fn session_events(
         self: Arc<Self>,
         session_id: &str,

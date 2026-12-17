@@ -48,30 +48,6 @@ impl TurnOverrides {
             self.model.as_deref().or(session.model.as_deref())
         }
     }
-
-    pub fn apply_explicit(&mut self, next: &Self) {
-        if next.clear_model {
-            self.model = None;
-            self.clear_model = true;
-        } else if next.model.is_some() {
-            self.model.clone_from(&next.model);
-            self.clear_model = false;
-        }
-        if next.service_tier.is_some() {
-            self.service_tier.clone_from(&next.service_tier);
-        }
-        if next.permission_mode.is_some() {
-            self.permission_mode.clone_from(&next.permission_mode);
-            self.permission_revision = next.permission_revision;
-        }
-        if next.plan_mode.is_some() {
-            self.plan_mode = next.plan_mode;
-            self.plan_revision = next.plan_revision;
-        }
-        if next.reasoning_level.is_some() {
-            self.reasoning_level.clone_from(&next.reasoning_level);
-        }
-    }
 }
 
 pub(crate) struct TurnCtx {
@@ -913,11 +889,8 @@ impl TurnCtx {
         self.save(checkpoint)?;
         let host = self.host.clone();
         let session_id = self.session_id.clone();
-        self.read_steers.retain(|id| {
-            !host
-                .observer()
-                .settle_steer(&session_id, crate::Settle::Forget(id))
-        });
+        self.read_steers
+            .retain(|id| !host.observer().forget_steer(&session_id, id));
         Ok(())
     }
 

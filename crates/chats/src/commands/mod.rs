@@ -44,7 +44,7 @@ impl Chats {
     }
 
     pub fn messages(store: &Store, session_id: &str) -> Result<Vec<turns::db::StoredChatMessage>> {
-        ChatsDb(store).list_chat_messages(session_id)
+        turns::Turns::messages(store, session_id)
     }
 
     pub fn usage_limits(store: &Store) -> Result<Vec<UsageLimit>> {
@@ -346,14 +346,12 @@ pub fn sidebar_session_json(
         session: view,
         background: background.cloned().unwrap_or(Value::Null),
         awaiting_input: ChatsDb(store).chat_session_awaiting_input(&session.id, busy)?,
-        last_turn: ChatsDb(store)
-            .latest_chat_turn(&session.id)?
-            .map(|turn| LastTurn {
-                state: turn.state,
-                started_at: turn.created_at,
-                error_kind: turn.error_kind,
-                error: turn.error_message,
-            }),
+        last_turn: turns::Turns::latest_turn(store, &session.id)?.map(|turn| LastTurn {
+            state: turn.state,
+            started_at: turn.created_at,
+            error_kind: turn.error_kind,
+            error: turn.error_message,
+        }),
         last_run: None,
     })
 }
@@ -1796,7 +1794,7 @@ impl Command for UpdateChatSession {
                 }
             }
             let store = Store::open()?;
-            turns::Turns::set_archived(&store, &id, archived)?;
+            ChatsDb(&store).set_chat_session_archived(&id, archived)?;
             state
                 .chat
                 .emit_session(store.get_chat_session(&id)?)
@@ -2043,7 +2041,7 @@ impl Command for ChatSubmission {
             return Err(not_found("chat session"));
         }
         Ok(Submission {
-            accepted: turns::Turns::has_submission(&store, &id, &client_id)?,
+            accepted: ChatsDb(&store).has_chat_submission(&id, &client_id)?,
         })
     }
 }
@@ -2486,7 +2484,7 @@ impl Command for RecoverChatTurn {
         state.host.admit(Admit::Server)?;
         state.host.admit(Admit::DataDir)?;
         let latest = Store::open()
-            .and_then(|store| ChatsDb(&store).latest_chat_turn(&id))
+            .and_then(|store| turns::Turns::latest_turn(&store, &id))
             .map_err(|error| ApiError(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
         if latest.is_some_and(|turn| turn.id != turn_id) {
             return Err(ApiError(
@@ -2830,7 +2828,7 @@ impl Command for StopAndArchiveChat {
                     runs::Runs::dismiss_run_notices(&store, &run.id, &session, now_ms())?;
                 }
             }
-            turns::Turns::set_archived(&store, &id, true)?;
+            ChatsDb(&store).set_chat_session_archived(&id, true)?;
             guard.release().await;
             let session = chat
                 .emit_session(store.get_chat_session(&id)?)

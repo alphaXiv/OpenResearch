@@ -145,7 +145,7 @@ fn echoes_its_subscriber(store: &Store, ready: &ReadyChatSubscription) -> Result
     };
     let Some(message) = turn
         .user_message_id
-        .map(|id| ChatsDb(store).get_chat_message(&id))
+        .map(|id| turns::Turns::message(store, &id))
         .transpose()?
         .flatten()
     else {
@@ -224,7 +224,7 @@ fn answer_text(
     }
     let user_message = turn
         .and_then(|turn| turn.user_message_id)
-        .map(|id| ChatsDb(store).get_chat_message(&id))
+        .map(|id| turns::Turns::message(store, &id))
         .transpose()?
         .flatten();
     if let Some(message) = user_message {
@@ -292,7 +292,7 @@ pub fn tell(store: &Store, leases: &Leases, items: Vec<News>) -> Result<Vec<Stri
 }
 
 pub fn mark_told(store: &Store, leases: &Leases, subscriber: &str, target: &str) -> Result<()> {
-    let Some(turn) = ChatsDb(store).latest_chat_turn(target)? else {
+    let Some(turn) = turns::Turns::latest_turn(store, target)? else {
         return Ok(());
     };
     let event = ToldEvent::Turn(&turn.id);

@@ -80,7 +80,7 @@ pub fn pending_shell_exchanges(store: &Store, leaf: Option<&str>) -> Result<Vec<
     let mut cursor = leaf.map(str::to_string);
     let mut at_leaf = true;
     while let Some(id) = cursor {
-        let Some(stored) = ChatsDb(store).get_chat_message(&id)? else {
+        let Some(stored) = turns::Turns::message(store, &id)? else {
             break;
         };
         let message = stored_to_wire(&stored);
@@ -273,7 +273,7 @@ impl Chats {
             return Err(anyhow!("chat session is gone"));
         };
         if session.archived {
-            turns::Turns::set_archived(&store, session_id, false)?;
+            ChatsDb(&store).set_chat_session_archived(session_id, false)?;
         }
         let mut message = WireMessage {
             id: format!("msg_{}", uuid::Uuid::new_v4()),
@@ -299,7 +299,7 @@ impl Chats {
                 native_harness: None,
             },
         )?;
-        turns::Turns::touch_chat(&store, session_id)?;
+        ChatsDb(&store).touch_chat_session(session_id)?;
         self.emit(TurnEvent::message(&message, session_id));
         self.emit_session(store.get_chat_session(session_id)?).await;
         Ok(message)

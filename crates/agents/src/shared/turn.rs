@@ -1,4 +1,4 @@
-use crate::contract::{Commit, Report};
+use crate::contract::{Commit, DeliveryState, Record, Report};
 use std::hash::{Hash, Hasher};
 use std::time::Duration;
 
@@ -92,9 +92,18 @@ impl<H> Turn<'_, H> {
         }
     }
 
+    pub(crate) fn mark_delivery(&mut self, delivery: DeliveryState) {
+        if let Err(error) = self.sink.record(Record::Delivery(delivery)) {
+            eprintln!(
+                "orx up: could not record delivery of turn {}: {error:#}",
+                self.turn_id
+            );
+        }
+    }
+
     pub(crate) fn set_native_session_id(&mut self, native_id: &str) {
         self.input.native_session_id = Some(native_id.to_string());
-        self.sink.report(Report::NativeSession(Some(native_id)));
+        self.sink.report(Report::NativeSessionSeen(native_id));
     }
 }
 

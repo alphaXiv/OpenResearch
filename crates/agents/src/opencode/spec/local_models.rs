@@ -1,9 +1,11 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use crate::accounts::profiles::{validate_identity, validate_key, Edit};
-use crate::hooks::HostedEndpoint;
+use account::public_feed::{known_item, PublicFeed};
+use serde::de::{DeserializeOwned, Deserializer};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use system::error::{anyhow, Result};
@@ -407,7 +409,7 @@ pub fn prepare_env(cmd: &mut tokio::process::Command, model: Option<&str>) -> Re
     crate::shared::prepare_env(cmd);
     let connections = read()?;
     let records = providers()?;
-    let hosted = crate::hooks::hooks().hosted_endpoints();
+    let hosted = hosted_endpoints();
     if connections.is_empty() && records.is_empty() && hosted.is_empty() {
         return Ok(());
     }
@@ -676,4 +678,129 @@ pub fn merge_config(
         config.insert("share".into(), json!("disabled"));
     }
     Ok(())
+}
+
+pub(crate) static FEED: PublicFeed = PublicFeed {
+    path: "/models/feed",
+    file: "model-feed.json",
+    what: "a model feed",
+    every: Duration::from_secs(6 * 60 * 60),
+    absent: None,
+};
+
+pub fn hosted_endpoints() -> Vec<HostedEndpoint> {
+    if !free_models_offered() {
+        return Vec::new();
+    }
+    FEED.read::<HostedFeed>()
+        .map(|feed| feed.endpoints)
+        .unwrap_or_default()
+}
+
+pub fn free_models_offered() -> bool {
+    match store::Store::open().and_then(|store| store.ui_state()) {
+        Ok(state) => state.opencode_free_models,
+        Err(error) => {
+            eprintln!("orx up: could not read whether free models are offered: {error:#}");
+            true
+        }
+    }
+}
+
+#[derive(Default, Deserialize)]
+struct HostedFeed {
+    #[serde(default, deserialize_with = "known_items")]
+    endpoints: Vec<HostedEndpoint>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(try_from = "EndpointWire")]
+pub struct HostedEndpoint {
+    pub id: String,
+    pub base_url: reqwest::Url,
+    pub key: String,
+    pub models: Vec<HostedModel>,
+}
+
+#[derive(Deserialize)]
+struct EndpointWire {
+    id: String,
+    #[serde(rename = "baseURL")]
+    base_url: String,
+    auth: EndpointAuth,
+    models: Vec<HostedModel>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum EndpointAuth {
+    Key { key: String },
+}
+
+impl TryFrom<EndpointWire> for HostedEndpoint {
+    type Error = String;
+
+    fn try_from(wire: EndpointWire) -> std::result::Result<Self, String> {
+        let EndpointAuth::Key { key } = wire.auth;
+        let id_ok = wire.id.starts_with(crate::contract::HOSTED_PROVIDER_PREFIX)
+            && is_provider_id(&wire.id);
+        if !id_ok {
+            return Err(format!("{:?} is not a hosted endpoint id", wire.id));
+        }
+        let base_url = reqwest::Url::parse(&wire.base_url)
+            .ok()
+            .filter(|url| url.scheme() == "https")
+            .ok_or_else(|| format!("{:?} is not an https URL", wire.base_url))?;
+        Ok(Self {
+            id: wire.id,
+            base_url,
+            key,
+            models: wire.models,
+        })
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct HostedModel {
+    pub id: String,
+    pub name: String,
+    pub context: u64,
+    pub output: u64,
+    #[serde(default, deserialize_with = "known_item")]
+    icon: Option<ModelIcon>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct ModelIcon {
+    #[serde(rename = "type")]
+    kind: IconType,
+    data: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+enum IconType {
+    #[serde(rename = "image/png")]
+    Png,
+    #[serde(rename = "image/webp")]
+    Webp,
+}
+
+pub(crate) fn known_items<'de, D: Deserializer<'de>, T: DeserializeOwned>(
+    items: D,
+) -> std::result::Result<Vec<T>, D::Error> {
+    Ok(Vec::<Value>::deserialize(items)?
+        .into_iter()
+        .filter_map(|item| serde_json::from_value(item).ok())
+        .collect())
+}
+
+pub(crate) fn hosted_icon<'a>(endpoints: &'a [HostedEndpoint], id: &str) -> Option<&'a ModelIcon> {
+    let (provider, model) = id.split_once('/')?;
+    endpoints
+        .iter()
+        .filter(|endpoint| endpoint.id == provider)
+        .flat_map(|endpoint| &endpoint.models)
+        .find(|hosted| hosted.id == model)?
+        .icon
+        .as_ref()
 }

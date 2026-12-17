@@ -321,76 +321,6 @@ impl TurnsDb<'_> {
         Ok(self.recent_chat_turns(session_id, 1)?.pop())
     }
 
-    pub fn steer_receipt(
-        self,
-        session_id: &str,
-        client_turn_id: &str,
-    ) -> Result<Option<(String, bool)>> {
-        use schema::chat_steer_receipts;
-        Ok(chat_steer_receipts::table
-            .find((session_id, client_turn_id))
-            .select((
-                chat_steer_receipts::request_hash,
-                chat_steer_receipts::delivered,
-            ))
-            .first(&mut *self.conn())
-            .optional()?)
-    }
-
-    pub fn claim_steer(
-        self,
-        session_id: &str,
-        client_turn_id: &str,
-        request_hash: &str,
-    ) -> Result<bool> {
-        Ok(diesel::sql_query(
-            "INSERT OR IGNORE INTO chat_steer_receipts (session_id, client_turn_id, request_hash)
-             SELECT ?1, ?2, ?3 WHERE EXISTS (SELECT 1 FROM chat_sessions WHERE id = ?1)
-             AND NOT EXISTS (SELECT 1 FROM chat_turns WHERE session_id = ?1 AND client_turn_id = ?2)
-             AND NOT EXISTS (SELECT 1 FROM chat_queued_messages WHERE session_id = ?1 AND client_turn_id = ?2)",
-        )
-        .bind::<Text, _>(session_id)
-        .bind::<Text, _>(client_turn_id)
-        .bind::<Text, _>(request_hash)
-        .execute(&mut *self.conn())?
-            == 1)
-    }
-
-    pub(crate) fn consume_queued_steer(self, id: &str) -> Result<()> {
-        use schema::chat_queued_messages;
-        let tx = self.begin_immediate()?;
-        diesel::sql_query(
-            "INSERT OR IGNORE INTO chat_steer_receipts (session_id, client_turn_id, request_hash, delivered)
-             SELECT session_id, client_turn_id, request_hash, 1
-             FROM chat_queued_messages
-             WHERE id = ?1",
-        )
-        .bind::<Text, _>(id)
-        .execute(&mut *self.conn())?;
-        diesel::delete(chat_queued_messages::table.find(id)).execute(&mut *self.conn())?;
-        tx.commit()?;
-        Ok(())
-    }
-
-    pub fn finish_steer(self, session_id: &str, client_turn_id: &str) -> Result<()> {
-        use schema::chat_steer_receipts;
-        diesel::update(chat_steer_receipts::table.find((session_id, client_turn_id)))
-            .set(chat_steer_receipts::delivered.eq(true))
-            .execute(&mut *self.conn())?;
-        Ok(())
-    }
-
-    pub fn discard_steer(self, session_id: &str, client_turn_id: &str) -> Result<()> {
-        use schema::chat_steer_receipts;
-        diesel::delete(
-            chat_steer_receipts::table
-                .find((session_id, client_turn_id))
-                .filter(chat_steer_receipts::delivered.eq(false)),
-        )
-        .execute(&mut *self.conn())?;
-        Ok(())
-    }
-
     pub(crate) fn get_chat_turn_by_client_id(
         self,
         session_id: &str,
@@ -403,29 +333,6 @@ impl TurnsDb<'_> {
             .select(StoredChatTurn::as_select())
             .first(&mut *self.conn())
             .optional()?)
-    }
-
-    pub fn has_chat_submission(self, session_id: &str, client_turn_id: &str) -> Result<bool> {
-        use diesel::dsl::exists;
-        use schema::{chat_queued_messages, chat_steer_receipts, chat_turns};
-        Ok(diesel::select(
-            exists(
-                chat_queued_messages::table
-                    .filter(chat_queued_messages::session_id.eq(session_id))
-                    .filter(chat_queued_messages::client_turn_id.eq(client_turn_id)),
-            )
-            .or(exists(
-                chat_turns::table
-                    .filter(chat_turns::session_id.eq(session_id))
-                    .filter(chat_turns::client_turn_id.eq(client_turn_id)),
-            ))
-            .or(exists(
-                chat_steer_receipts::table
-                    .find((session_id, client_turn_id))
-                    .filter(chat_steer_receipts::delivered.eq(true)),
-            )),
-        )
-        .get_result(&mut *self.conn())?)
     }
 
     pub(crate) fn update_chat_turn_progress(

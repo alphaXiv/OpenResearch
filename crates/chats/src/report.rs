@@ -845,7 +845,7 @@ fn inputs(
             Some(summary_note),
         )
     } else {
-        let messages = ChatsDb(store).list_chat_messages(&chat.id)?;
+        let messages = turns::Turns::messages(store, &chat.id)?;
         let path = crate::forks::active_path(&messages, chat.active_leaf_id.as_deref());
         let last = path.last().map(|message| message.id.clone());
         let fresh: Vec<_> = path

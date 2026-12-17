@@ -2,6 +2,7 @@ use api::{bad_request, not_found, Agent, Command, Method, OkReply, UnlistedCode,
 use serde::{Deserialize, Serialize};
 
 use super::{Cx, EntryPath, OpenCodeError};
+pub use crate::opencode::local_models::{Connect, Probe};
 
 pub struct ListLocalModels;
 

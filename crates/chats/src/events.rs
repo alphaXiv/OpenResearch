@@ -284,7 +284,7 @@ impl SessionHost for ChatEvents {
 
     fn saved_parts(&self) -> Result<Vec<WirePart>> {
         let mut parts = Vec::new();
-        for message in ChatsDb(&Store::open()?).list_chat_messages(&self.session_id)? {
+        for message in turns::Turns::messages(&Store::open()?, &self.session_id)? {
             parts.extend(serde_json::from_value::<Vec<WirePart>>(message.parts_json)?);
         }
         Ok(parts)

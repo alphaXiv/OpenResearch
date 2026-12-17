@@ -300,7 +300,7 @@ pub fn project_name_input(
     {
         return None;
     }
-    let messages = ChatsDb(&store).list_chat_messages(session_id).ok()?;
+    let messages = turns::Turns::messages(&store, session_id).ok()?;
     let path = active_path(&messages, session.active_leaf_id.as_deref());
     let turns = path.iter().filter(|message| message.role == "user").count();
     if turns == 0 || turns > 2 {

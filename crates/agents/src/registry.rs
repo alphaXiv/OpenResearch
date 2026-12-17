@@ -159,7 +159,7 @@ async fn detect_with(agent: &dyn Harness, depth: Depth) -> Option<HarnessInfo> {
     let detected = agent
         .detect(&contract::DetectInput {
             snapshot,
-            offer_free_models: crate::commands::model_feed::free_models_offered,
+            offer_free_models: crate::opencode::local_models::free_models_offered,
         })
         .await;
     if timing {

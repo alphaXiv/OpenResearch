@@ -4,9 +4,9 @@ mod state;
 mod subagents;
 mod usage;
 
+use crate::contract::Record;
 use crate::contract::SessionNote;
 use crate::contract::{commit_due, Commit, PendingSteer, Report, SteerFate, Write};
-use crate::contract::{PromptQuery, Record};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -297,7 +297,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                 deadline = tokio::time::Instant::now() + crate::shared::TURN_WATCHDOG;
                 event
             }
-            Waited::Event(Err(_)) if ctx.sink.prompts(PromptQuery::PermissionPending) => {
+            Waited::Event(Err(_)) if ctx.sink.permission_pending() => {
                 deadline = tokio::time::Instant::now()
                     + if progress.saw_event {
                         crate::shared::TURN_WATCHDOG
@@ -344,7 +344,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                         .is_some_and(|uuid| started_command(&value) == Some(uuid));
                 if accepted_now {
                     progress.accepted = true;
-                    ctx.sink.report(Report::Delivery(DeliveryState::Accepted));
+                    ctx.mark_delivery(DeliveryState::Accepted);
                 }
                 if accepted_now && progress.folds_before_start {
                     progress.turn.turn_errored = false;
@@ -370,7 +370,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                 if progress.turn.had_activity {
                     commit_attempt_session(ctx, &progress.turn);
                 }
-                progress.turn.saw_prompt |= ctx.sink.prompts(PromptQuery::Prompted);
+                progress.turn.saw_prompt |= ctx.sink.prompted();
                 ctx.maybe_save(keeper, applied, &progress);
             }
             TurnEvent::Closed => {
@@ -398,7 +398,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
     }
 
     if state.auth_failed && !progress.accepted {
-        ctx.sink.report(Report::Delivery(DeliveryState::Rejected));
+        ctx.mark_delivery(DeliveryState::Rejected);
     }
     commit_attempt_session(ctx, &state);
     if !state.turn_errored {
@@ -431,7 +431,7 @@ fn abandon_fork(ctx: &mut Turn<'_>, spec: &SpawnSpec, log: &Path) -> system::err
         "orx up: Claude could not branch session={} native={:?} at={:?}",
         ctx.session_id, spec.resume, spec.fork_at
     );
-    ctx.sink.report(Report::Delivery(DeliveryState::Rejected));
+    ctx.mark_delivery(DeliveryState::Rejected);
     ctx.input.native_session_id = None;
     ctx.input.native_fork_at = None;
     match ctx.sink.record(Record::NativeSession(None)) {
@@ -457,7 +457,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     let (skills, (repo, playbook)) = session_files(ctx.events.as_ref()).await?;
 
     let plan_mode = ctx.permission_mode == Some(PermissionMode::Plan);
-    let _ = ctx.sink.prompts(PromptQuery::TakePrompted);
+    ctx.sink.take_prompted();
     if ctx.resume.is_none() {
         let _ = ctx.sink.record(Record::StalePrompts);
     }
@@ -582,7 +582,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         break;
     }
 
-    let saw_prompt = state.saw_prompt || ctx.sink.prompts(PromptQuery::TakePrompted);
+    let saw_prompt = state.saw_prompt || ctx.sink.take_prompted();
     if crate::shared::should_synthesize_plan(
         plan_mode,
         saw_prompt,

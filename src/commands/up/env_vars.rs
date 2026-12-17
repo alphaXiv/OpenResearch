@@ -247,7 +247,7 @@ impl command::Command for AddOpenCodeProviderFromEnv {
         agents::commands::opencode::AddOpenCodeProvider::handle(
             cx.into(),
             (),
-            agents::local_models::AddProvider {
+            agents::commands::opencode::AddProvider {
                 provider: req.provider,
                 api_key,
                 name: req.name,

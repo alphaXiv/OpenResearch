@@ -31,10 +31,7 @@ pub use acp::{
     presets as custom_agent_presets, registered_definitions as custom_agent_definitions,
     telemetry_id as custom_agent_telemetry_id,
 };
-pub use antigravity::{
-    approvals_path as gate_approvals_path, invocation_sample_id as gate_invocation_sample_id,
-    stop_error_path as gate_stop_error_path,
-};
+pub use antigravity::invocation_sample_id as gate_invocation_sample_id;
 pub use contract::{
     Adoption, CompactOutcome, FailureCause, HarnessAuthState, HarnessInfo, OneShot,
     OneShotAuthError, OneShotQuality, OneShotUsage, ResumeAction, SetupFailure, TurnFailure,
@@ -45,7 +42,7 @@ pub use models::selection::{
     catalog_default, catalog_entry, concrete_model, selected_model, ModelSelectionError,
 };
 pub use one_shots::{generate_name, one_shot, ONE_SHOTS};
-pub use opencode::local_models;
+pub use opencode::local_models::is_loopback_url;
 pub use options::{HarnessOptions, PermissionMode, PlanActivation, REASONING_DEFAULT_ID};
 pub use plan_gate::command_is_readonly;
 pub use plan_gate::decide as plan_gate_decide;
@@ -61,6 +58,25 @@ pub use shared::{
     PLAYBOOK_REL, SKIPPED_QUESTION_MESSAGE,
 };
 pub use system::settings::HarnessId;
+
+pub fn gate_asks_before_tools(session_id: &str) -> bool {
+    let path = antigravity::approvals_path(session_id);
+    path.try_exists().unwrap_or_else(|error| {
+        eprintln!(
+            "orx antigravity-gate: could not read {}: {error}",
+            path.display()
+        );
+        false
+    })
+}
+
+pub fn gate_save_stop_error(session_id: &str, saved: &serde_json::Value) {
+    if let Err(failure) =
+        std::fs::write(antigravity::stop_error_path(session_id), saved.to_string())
+    {
+        eprintln!("orx antigravity-gate: could not save agy's turn error: {failure}");
+    }
+}
 
 pub fn auth_unknown_causes() -> impl Iterator<Item = &'static str> {
     cursor::CursorStatusError::ALL

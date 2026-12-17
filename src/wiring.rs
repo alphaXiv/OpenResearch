@@ -14,27 +14,6 @@ impl agents::hooks::Hooks for Orx {
         projects::skills::fingerprint(harness)
     }
 
-    fn hosted_endpoints(&self) -> Vec<agents::hooks::HostedEndpoint> {
-        agents::commands::model_feed::hosted_endpoints()
-            .into_iter()
-            .map(|endpoint| agents::hooks::HostedEndpoint {
-                id: endpoint.id,
-                base_url: endpoint.base_url,
-                key: endpoint.key,
-                models: endpoint
-                    .models
-                    .into_iter()
-                    .map(|model| agents::hooks::HostedModel {
-                        id: model.id,
-                        name: model.name,
-                        context: model.context,
-                        output: model.output,
-                    })
-                    .collect(),
-            })
-            .collect()
-    }
-
     fn readonly_orx(&self, tokens: &[&str], stage: &str) -> bool {
         crate::commands::plan_gate::readonly_orx(tokens, stage)
     }

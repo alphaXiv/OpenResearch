@@ -22,10 +22,9 @@ impl Drop for SteerReceiver {
     fn drop(&mut self) {
         self.rx.close();
         while let Ok(message) = self.rx.try_recv() {
-            self.host.observer().settle_steer(
-                &self.session_id,
-                crate::Settle::Release(Release::One(&message.id)),
-            );
+            self.host
+                .observer()
+                .release_steers(&self.session_id, Release::One(&message.id));
         }
     }
 }

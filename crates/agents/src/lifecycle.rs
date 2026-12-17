@@ -98,10 +98,7 @@ pub fn spawn_reaper<T, F>(
 {
     let host = Arc::downgrade(host);
     tokio::spawn(async move {
-        let mut interval = tokio::time::interval_at(
-            tokio::time::Instant::now() + REAPER_INTERVAL,
-            REAPER_INTERVAL,
-        );
+        let mut interval = tokio::time::interval(REAPER_INTERVAL);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             match &wake {

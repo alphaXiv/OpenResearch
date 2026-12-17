@@ -35,7 +35,7 @@ pub(crate) struct Api {
     store: std::sync::Mutex<Store>,
     data_dir: PathBuf,
     admit: Admit,
-    chat: Arc<chats::Chats>,
+    turns: Arc<turns::Turns>,
     clients: AtomicUsize,
 }
 
@@ -45,7 +45,7 @@ impl Api {
         token: String,
         runs: Arc<Runs>,
         admit: Admit,
-        chat: Arc<chats::Chats>,
+        turns: Arc<turns::Turns>,
         data_dir: PathBuf,
     ) -> Result<Self> {
         Ok(Self {
@@ -55,7 +55,7 @@ impl Api {
             store: std::sync::Mutex::new(Store::open_at(data_dir.clone())?),
             data_dir,
             admit,
-            chat,
+            turns,
             clients: AtomicUsize::new(0),
         })
     }
@@ -192,8 +192,8 @@ impl Api {
     }
 
     pub(crate) async fn pending_work(&self) -> Result<runs::PendingWork> {
-        let working = self.chat.turns().busy().await;
-        let stopped = self.chat.turns().state().stopped_by_restart().await;
+        let working = self.turns.busy().await;
+        let stopped = self.turns.state().stopped_by_restart().await;
         let mut work =
             ::runs::Runs::pending_work(&self.store(), &working, system::holds::sessions())?;
         for agent in &mut work.agents {

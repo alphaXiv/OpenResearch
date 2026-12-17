@@ -1,10 +1,10 @@
 use super::ChatsDb;
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Bool, Text};
+use diesel::sql_types::Bool;
 use store::schema;
 use system::error::Result;
 use system::now_ms;
-use turns::db::{StoredChatMessage, StoredChatTurn};
+use turns::db::StoredChatTurn;
 
 #[derive(Debug, Clone, QueryableByName)]
 #[diesel(table_name = schema::chat_queued_messages, check_for_backend(diesel::sqlite::Sqlite))]
@@ -141,61 +141,5 @@ impl ChatsDb<'_> {
                 .filter(chat_turns::state.eq_any(["preparing", "retrying", "running"])),
         ))
         .get_result(&mut *self.conn())?)
-    }
-
-    pub fn get_chat_turn_by_client_id(
-        self,
-        session_id: &str,
-        client_turn_id: &str,
-    ) -> Result<Option<StoredChatTurn>> {
-        use schema::chat_turns;
-        Ok(chat_turns::table
-            .filter(chat_turns::session_id.eq(session_id))
-            .filter(chat_turns::client_turn_id.eq(client_turn_id))
-            .select(StoredChatTurn::as_select())
-            .first(&mut *self.conn())
-            .optional()?)
-    }
-
-    pub fn recent_chat_turns(self, session_id: &str, limit: usize) -> Result<Vec<StoredChatTurn>> {
-        Ok(diesel::sql_query(
-            "SELECT * FROM chat_turns WHERE session_id = ?1
-             ORDER BY created_at DESC, rowid DESC LIMIT ?2",
-        )
-        .bind::<Text, _>(session_id)
-        .bind::<BigInt, _>(limit as i64)
-        .load::<StoredChatTurn>(&mut *self.conn())?)
-    }
-
-    pub fn latest_chat_turn(self, session_id: &str) -> Result<Option<StoredChatTurn>> {
-        Ok(self.recent_chat_turns(session_id, 1)?.pop())
-    }
-
-    pub fn list_chat_messages(self, session_id: &str) -> Result<Vec<StoredChatMessage>> {
-        self.list_chat_messages_since(session_id, i64::MIN)
-    }
-
-    pub fn list_chat_messages_since(
-        self,
-        session_id: &str,
-        since: i64,
-    ) -> Result<Vec<StoredChatMessage>> {
-        Ok(diesel::sql_query(
-            // rowid tiebreak: a user message and its reply can share a millisecond.
-            "SELECT * FROM chat_messages
-             WHERE session_id = ?1 AND created_at >= ?2 ORDER BY created_at ASC, rowid ASC",
-        )
-        .bind::<diesel::sql_types::Text, _>(session_id)
-        .bind::<diesel::sql_types::BigInt, _>(since)
-        .load::<StoredChatMessage>(&mut *self.conn())?)
-    }
-
-    pub fn get_chat_message(self, id: &str) -> Result<Option<StoredChatMessage>> {
-        use schema::chat_messages;
-        Ok(chat_messages::table
-            .find(id)
-            .select(StoredChatMessage::as_select())
-            .first(&mut *self.conn())
-            .optional()?)
     }
 }

@@ -4,13 +4,13 @@ import { fileURLToPath } from 'node:url'
 
 const TABLES = {
   chat_messages: ['chats', 'turns'],
-  chat_queued_messages: ['chats', 'turns'],
+  chat_queued_messages: ['chats'],
   chat_report_notes: ['chats'],
   chat_report_versions: ['chats'],
   chat_reports: ['chats'],
   chat_runs: ['runs'],
   chat_sessions: ['chats', 'turns', 'runs'],
-  chat_steer_receipts: ['turns'],
+  chat_steer_receipts: ['chats', 'turns'],
   chat_subscriptions: ['chats'],
   chat_turns: ['turns', 'chats'],
   chat_usage_executions: ['turns', 'account'],

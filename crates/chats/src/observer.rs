@@ -7,7 +7,7 @@ use agents::transcript::SteerMessage;
 use store::{LocalProject, Store, StoredChatSession};
 use system::error::Result;
 use turns::{
-    Notice, QueueQuery, Release, SessionUpdate, Settle, SlotHolder, Transcript, TurnObserver,
+    Notice, QueueQuery, Release, SessionUpdate, SlotHolder, Transcript, TurnObserver,
     TurnOverrides, Usage,
 };
 
@@ -136,25 +136,20 @@ impl TurnObserver for Chats {
         Chats::hold_steers(self, session_id, steers)
     }
 
-    fn settle_steer(self: Arc<Self>, session_id: &str, how: Settle<'_>) -> bool {
-        match how {
-            Settle::Forget(steer_id) => Chats::forget_steer(&self, session_id, steer_id),
-            Settle::BlockStop { steer_id, reason } => {
-                Chats::block_stop_steer(&self, session_id, steer_id, reason)
-            }
-            Settle::Release(Release::One(steer_id)) => {
-                Chats::release_steer(&self, session_id, steer_id);
-                true
-            }
-            Settle::Release(Release::All) => {
-                Chats::release_steers(&self, session_id);
-                true
-            }
-            Settle::Release(Release::AllExcept(keep)) => {
-                Chats::release_steers_except(&self, session_id, keep);
-                true
-            }
+    fn release_steers(self: Arc<Self>, session_id: &str, which: Release<'_>) {
+        match which {
+            Release::One(steer_id) => Chats::release_steer(&self, session_id, steer_id),
+            Release::All => Chats::release_steers(&self, session_id),
+            Release::AllExcept(keep) => Chats::release_steers_except(&self, session_id, keep),
         }
+    }
+
+    fn forget_steer(&self, session_id: &str, steer_id: &str) -> bool {
+        Chats::forget_steer(self, session_id, steer_id)
+    }
+
+    fn block_steer(&self, session_id: &str, steer_id: &str, reason: &str) -> bool {
+        Chats::block_stop_steer(self, session_id, steer_id, reason)
     }
 
     fn session_events(

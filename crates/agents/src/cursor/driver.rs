@@ -173,7 +173,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         })
         .await
         .inspect_err(|_| {
-            ctx.sink.report(Report::Delivery(DeliveryState::NotSent));
+            ctx.mark_delivery(DeliveryState::NotSent);
         })?;
         let mut stdin = child
             .take_stdin()
@@ -210,7 +210,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
                 let Ok(event) = serde_json::from_str::<Value>(&line) else {
                     continue;
                 };
-                ctx.sink.report(Report::Delivery(DeliveryState::Accepted));
+                ctx.mark_delivery(DeliveryState::Accepted);
                 let terminal = apply_event(ctx, &mut state, &event);
                 if let Some(sid) = state.native_session_id.as_deref() {
                     ctx.set_native_session_id(sid);

@@ -27,6 +27,7 @@ use remote::host::{
 use store::Store;
 use system::error::{anyhow, Context, Result};
 pub(crate) use system::paths::canonical_data_dir;
+use turns::Turns;
 
 static RESTART_BINARY: Mutex<Option<PathBuf>> = Mutex::new(None);
 pub(crate) static RESTART: tokio::sync::Notify = tokio::sync::Notify::const_new();
@@ -173,6 +174,7 @@ pub(crate) async fn start_control_server(
     _descriptor: HostDescriptor,
     _auth: RemoteAuth,
     _chat: Arc<Chats>,
+    _turns: Arc<Turns>,
     _stopping: Arc<AtomicBool>,
     _stop: watch::Sender<bool>,
 ) -> Result<ControlServer> {
@@ -187,6 +189,7 @@ pub(crate) async fn start_control_server(
     descriptor: HostDescriptor,
     auth: RemoteAuth,
     chat: Arc<Chats>,
+    turns: Arc<Turns>,
     stopping: Arc<AtomicBool>,
     stop: watch::Sender<bool>,
 ) -> Result<ControlServer> {
@@ -225,13 +228,13 @@ pub(crate) async fn start_control_server(
             }
             let descriptor = task_descriptor.clone();
             let auth = auth.clone();
-            let chat = chat.clone();
+            let work = (chat.clone(), turns.clone());
             let stopping = stopping.clone();
             let stop = stop.clone();
             let control_gate = control_gate.clone();
             tokio::spawn(async move {
                 let _ =
-                    handle_control(stream, descriptor, auth, chat, stopping, stop, control_gate)
+                    handle_control(stream, descriptor, auth, work, stopping, stop, control_gate)
                         .await;
             });
         }
@@ -249,7 +252,7 @@ async fn handle_control(
     stream: UnixStream,
     descriptor: HostDescriptor,
     auth: RemoteAuth,
-    chat: Arc<Chats>,
+    (chat, turns): (Arc<Chats>, Arc<Turns>),
     stopping: Arc<AtomicBool>,
     stop: watch::Sender<bool>,
     control_gate: Arc<tokio::sync::Mutex<()>>,
@@ -302,7 +305,7 @@ async fn handle_control(
                 write_response(reader.get_mut(), &ControlResponse::Stopping { descriptor }).await?;
                 return Ok(());
             }
-            let preview = stop_preview(&chat, &auth).await;
+            let preview = stop_preview(&chat, &turns, &auth).await;
             write_response(
                 reader.get_mut(),
                 &ControlResponse::Status {
@@ -376,7 +379,7 @@ async fn handle_control(
                 .await?;
                 return Ok(());
             }
-            let preview = stop_preview(&chat, &auth).await;
+            let preview = stop_preview(&chat, &turns, &auth).await;
             if expected_instance_id != descriptor.instance_id || expected_preview != preview {
                 write_response(
                     reader.get_mut(),
@@ -412,11 +415,11 @@ async fn handle_control(
 }
 
 #[cfg(unix)]
-async fn stop_preview(chat: &Chats, auth: &RemoteAuth) -> StopPreview {
+async fn stop_preview(chat: &Chats, turns: &Turns, auth: &RemoteAuth) -> StopPreview {
     StopPreview {
-        active_turn_count: chat.turns().busy().await.len(),
+        active_turn_count: turns.busy().await.len(),
         queued_message_count: chat.queued_count(),
-        pending_permission_count: chat.turns().pending_permission_count(),
+        pending_permission_count: turns.pending_permission_count(),
         // Read-only: opening for writing queues behind every chat writer, past the control timeout.
         active_run_count: Store::open_read_only(system::paths::data_dir())
             .and_then(|store| {

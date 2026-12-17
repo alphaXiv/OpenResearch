@@ -293,7 +293,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     if let Err(error) = recovered.await {
         eprintln!("orx up: recovering interrupted project moves stopped: {error}");
     }
-    let chat = {
+    let (chat, turns) = {
         let events = events.clone();
         let catalog = harnesses.clone();
         let lifecycle = project_lifecycle.clone();
@@ -353,13 +353,14 @@ pub async fn run(args: UpArgs) -> Result<()> {
             data_dir_move_in_progress.clone(),
             stopping.clone(),
         ),
-        chat.clone(),
+        turns.clone(),
         system::paths::data_dir(),
     )?);
 
     let state = Server {
         runs: api.clone(),
         chat: chat.clone(),
+        turns,
         agent_env,
         compute,
         events,
@@ -466,6 +467,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
                 },
                 remote_auth.clone().expect("persistent remote auth"),
                 state.chat.clone(),
+                state.turns.clone(),
                 stopping.clone(),
                 stop_tx,
             )
@@ -564,7 +566,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     if persistent_host {
         stopping.store(true, std::sync::atomic::Ordering::SeqCst);
     }
-    state.chat.turns().stop_admitting();
+    state.turns.stop_admitting();
     drop(stop_monitoring);
     state.chat.stop().await;
     for (name, task) in [("run monitor", monitor), ("watcher", watcher)] {
@@ -574,20 +576,20 @@ pub async fn run(args: UpArgs) -> Result<()> {
     }
     if hand_off {
         agents::ONE_SHOTS.finish().await;
-        state.chat.turns().hand_off().await;
+        state.turns.hand_off().await;
     } else if explicit_stop {
-        state.chat.turns().interrupt_all().await;
+        state.turns.interrupt_all().await;
     } else {
-        state.chat.turns().stop_for_shutdown().await;
+        state.turns.stop_for_shutdown().await;
     }
     state.sign_ins.shutdown().await;
     state.remote_sessions.shutdown().await;
     state.terminals.shutdown().await;
     if !hand_off {
         agents::shutdown().await;
-        state.chat.turns().stop_kept().await;
+        state.turns.stop_kept().await;
     }
-    state.chat.turns().release_turn_leases();
+    state.turns.release_turn_leases();
     if let Some(server) = control_server {
         server.shutdown().await;
     }

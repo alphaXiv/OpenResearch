@@ -6,25 +6,40 @@ use crate::db::{AcpSessionState, ChatTurnAdmission, StoredChatMessage, StoredCha
 use crate::Turns;
 
 impl Turns {
-    pub fn set_native_session(
+    pub fn messages(store: &Store, session_id: &str) -> Result<Vec<StoredChatMessage>> {
+        TurnsDb(store).list_chat_messages(session_id)
+    }
+
+    pub fn messages_since(
         store: &Store,
         session_id: &str,
-        native_id: Option<&str>,
-        fork_at: Option<&str>,
-    ) -> Result<()> {
-        TurnsDb(store).set_chat_session_native_fork(session_id, native_id, fork_at)
+        since: i64,
+    ) -> Result<Vec<StoredChatMessage>> {
+        TurnsDb(store).list_chat_messages_since(session_id, since)
     }
 
-    pub fn set_active_leaf(store: &Store, session_id: &str, leaf_id: Option<&str>) -> Result<()> {
-        TurnsDb(store).set_chat_session_active_leaf(session_id, leaf_id)
+    pub fn message(store: &Store, id: &str) -> Result<Option<StoredChatMessage>> {
+        TurnsDb(store).get_chat_message(id)
     }
 
-    pub fn set_archived(store: &Store, session_id: &str, archived: bool) -> Result<()> {
-        TurnsDb(store).set_chat_session_archived(session_id, archived)
+    pub fn latest_turn(store: &Store, session_id: &str) -> Result<Option<StoredChatTurn>> {
+        TurnsDb(store).latest_chat_turn(session_id)
     }
 
-    pub fn touch_chat(store: &Store, session_id: &str) -> Result<()> {
-        TurnsDb(store).touch_chat_session(session_id)
+    pub fn recent_turns(
+        store: &Store,
+        session_id: &str,
+        limit: usize,
+    ) -> Result<Vec<StoredChatTurn>> {
+        TurnsDb(store).recent_chat_turns(session_id, limit)
+    }
+
+    pub fn turn_by_client_id(
+        store: &Store,
+        session_id: &str,
+        client_turn_id: &str,
+    ) -> Result<Option<StoredChatTurn>> {
+        TurnsDb(store).get_chat_turn_by_client_id(session_id, client_turn_id)
     }
 
     pub fn upsert_message(store: &Store, message: &StoredChatMessage) -> Result<()> {
@@ -67,41 +82,8 @@ impl Turns {
         TurnsDb(store).append_chat_turn(user_message, turn)
     }
 
-    pub fn has_submission(store: &Store, session_id: &str, client_turn_id: &str) -> Result<bool> {
-        TurnsDb(store).has_chat_submission(session_id, client_turn_id)
-    }
-
     pub fn turns_to_resume(store: &Store) -> Result<Vec<StoredChatTurn>> {
         TurnsDb(store).chat_turns_to_resume()
-    }
-
-    pub fn steer_receipt(
-        store: &Store,
-        session_id: &str,
-        client_turn_id: &str,
-    ) -> Result<Option<(String, bool)>> {
-        TurnsDb(store).steer_receipt(session_id, client_turn_id)
-    }
-
-    pub fn claim_steer(
-        store: &Store,
-        session_id: &str,
-        client_turn_id: &str,
-        request_hash: &str,
-    ) -> Result<bool> {
-        TurnsDb(store).claim_steer(session_id, client_turn_id, request_hash)
-    }
-
-    pub fn finish_steer(store: &Store, session_id: &str, client_turn_id: &str) -> Result<()> {
-        TurnsDb(store).finish_steer(session_id, client_turn_id)
-    }
-
-    pub fn discard_steer(store: &Store, session_id: &str, client_turn_id: &str) -> Result<()> {
-        TurnsDb(store).discard_steer(session_id, client_turn_id)
-    }
-
-    pub fn consume_queued_steer(store: &Store, queued_id: &str) -> Result<()> {
-        TurnsDb(store).consume_queued_steer(queued_id)
     }
 
     pub fn acp_state(store: &Store, session_id: &str) -> Result<Option<AcpSessionState>> {
