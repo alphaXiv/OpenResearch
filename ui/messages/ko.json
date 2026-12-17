@@ -1632,6 +1632,8 @@
   "remote_repair_copied": "복사됨",
   "remote_repair_terminal": "복구 터미널",
   "remote_reconnect": "다시 연결",
+  "remote_debug_with_agent": "에이전트로 디버그",
+  "remote_debug_prompt": "이 컴퓨터의 OpenResearch가 원격 머신 `{host}`에 연결할 수 없습니다. 마지막 시도가 다음 오류로 실패했습니다:\n\n{error}\n\n원인을 찾아 머신이 다시 연결될 수 있도록 해 주세요. 이 컴퓨터에서 SSH로 머신을 살펴보세요. 머신에서 무엇이든 바꾸기 전에 찾은 내용과 바꿀 계획을 알려 주세요. 고쳐지면 \"다시 연결\"을 누르라고 알려 주세요.",
   "remote_check_again": "다시 확인",
   "remote_not_installed_description": "{host}의 {user} 사용자에게 OpenResearch가 설치되지 않았습니다. 지금 설치할까요?",
   "remote_install_location": "OpenResearch는 원격 SSH 사용자를 위해 이 위치를 사용하며 sudo가 필요하지 않습니다.",

@@ -1632,6 +1632,8 @@
   "remote_repair_copied": "Copiado",
   "remote_repair_terminal": "Terminal de reparación",
   "remote_reconnect": "Reconectar",
+  "remote_debug_with_agent": "Depurar con un agente",
+  "remote_debug_prompt": "OpenResearch en este ordenador no puede conectarse a la máquina remota `{host}`. El último intento falló con:\n\n{error}\n\nAverigua por qué y deja la máquina lista para conectarse de nuevo. Inspecciónala por SSH desde este ordenador. Antes de cambiar nada en la máquina, cuéntame qué encontraste y qué piensas cambiar. Cuando esté arreglado, dime que pulse Reconectar.",
   "remote_check_again": "Volver a comprobar",
   "remote_not_installed_description": "OpenResearch no está instalado para {user} en {host}. ¿Instalarlo ahora?",
   "remote_install_location": "OpenResearch usará estas ubicaciones para tu usuario SSH remoto y no necesita sudo.",

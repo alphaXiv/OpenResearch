@@ -1631,6 +1631,8 @@
   "remote_repair_copied": "تم النسخ",
   "remote_repair_terminal": "طرفية الإصلاح",
   "remote_reconnect": "إعادة الاتصال",
+  "remote_debug_with_agent": "تصحيح بمساعدة وكيل",
+  "remote_debug_prompt": "لا يستطيع OpenResearch على هذا الكمبيوتر الاتصال بالجهاز البعيد `{host}`. فشلت المحاولة الأخيرة بالخطأ:\n\n{error}\n\nاكتشف السبب وجهّز الجهاز للاتصال مجددًا. افحصه عبر SSH من هذا الكمبيوتر. قبل أن تغيّر أي شيء على الجهاز، أخبرني بما وجدته وما تنوي تغييره. عند إصلاحه، أخبرني أن أضغط «إعادة الاتصال».",
   "remote_check_again": "تحقق مجددًا",
   "remote_not_installed_description": "‏OpenResearch غير مثبّت للمستخدم {user} على {host}. هل تريد تثبيته الآن؟",
   "remote_install_location": "سيستخدم OpenResearch هذه المواقع لمستخدم SSH البعيد ولا يتطلب sudo.",

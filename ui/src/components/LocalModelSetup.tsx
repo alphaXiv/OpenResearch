@@ -11,7 +11,7 @@ import lmStudioLogo from "../assets/lm-studio-logo.svg";
 import ollamaLogo from "../assets/ollama-logo.png";
 import omlxLogo from "../assets/omlx-logo.svg";
 import rapidMlxLogo from "../assets/rapid-mlx-logo.svg";
-import { Button, Input, Spinner } from "./ui";
+import { Button, DialogActions, Input, Spinner } from "./ui";
 
 type Server = {
   id: string;
@@ -282,9 +282,11 @@ export function LocalModelGuide({ disabled, onFound }: { disabled: boolean; onFo
           </li>
         ))}
       </ol>
-      <Button className="justify-self-start" onClick={() => void detect.refetch()} disabled={disabled || detect.isFetching}>
-        {detect.isFetching ? <Spinner /> : <RefreshCw size={14} />}{m.onboarding_re_check()}
-      </Button>
+      <DialogActions className="justify-self-start">
+        <Button onClick={() => void detect.refetch()} disabled={disabled || detect.isFetching}>
+          {detect.isFetching ? <Spinner /> : <RefreshCw size={14} />}{m.onboarding_re_check()}
+        </Button>
+      </DialogActions>
     </div>
   );
 }

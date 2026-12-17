@@ -12,7 +12,7 @@ import { autoDir, ltr } from "../i18n";
 import { getLocale } from "../paraglide/runtime.js";
 import { m } from "../paraglide/messages.js";
 import { mutAddComputeHost, mutAddRemoteHost } from "../queries/settings";
-import { RemoteSetupBody, RemoteUpdateAction, RuntimeContext, usable } from "../RemoteRuntime";
+import { DebugWithAgent, RemoteSetupBody, RuntimeContext, usable } from "../RemoteRuntime";
 
 import { StepBar } from "./AddAgentDialog";
 import { ProgressBar } from "./ProgressBar";
@@ -22,7 +22,7 @@ import { forgetMachine } from "./RemoteStopDialog";
 import { AgentList } from "./SettingsPage";
 import { cn } from "./ui/cn";
 import { SshConnectTerminal, SshTerminalTranscript } from "./SshConnectTerminal";
-import { Badge, Button, DialogContent, DialogDescription, DialogTitle, IconButton, Input, Spinner, StatusIndicator, Tooltip } from "./ui";
+import { Badge, Button, DialogActionsSlot, DialogContent, DialogDescription, DialogTitle, IconButton, Input, Spinner, StatusIndicator, Tooltip } from "./ui";
 
 interface RemoteHostDialogOptions {
   initialHost?: string;
@@ -185,6 +185,7 @@ function RemoteHostDialog({
   );
   const [retriedInteractiveError, setRetriedInteractiveError] = useState<string | null>(null);
   const [onboarding, setOnboarding] = useState(resumedOnboarding);
+  const [actions, setActions] = useState<HTMLDivElement | null>(null);
 
   const connectAttempt = useRef(0);
   const autoStartedInitial = useRef(false);
@@ -371,6 +372,21 @@ function RemoteHostDialog({
   const checkResult = computeCheck?.state === "done" ? computeCheck.result : null;
   const computeReady = Boolean(checkResult?.reachable && checkResult.toolsFound);
   const missingTools = checkResult?.missingTools ?? [];
+  const computeError = computeCheck?.state === "failed"
+    ? computeCheck.error
+    : checkResult?.reachable && !checkResult.toolsFound
+      ? m.ssh_use_missing_tools({ host: shownName, tools: new Intl.ListFormat(getLocale()).format(missingTools.map(ltr)) })
+      : checkResult?.error ?? null;
+  const retry = step !== "connect" || !selectedHost
+    ? null
+    : agentsPath
+      ? connectError && !connecting ? () => void startConnect(selectedHost) : null
+      : computeCheck && computeCheck.state !== "running" && !computeReady
+        ? () => setComputeCheck({ state: "running", attempt: computeCheck.attempt + 1 })
+        : null;
+  const debugError = !retry || machines.oneMachine ? null
+    : agentsPath ? connectError
+      : computeSession === null ? computeError : null;
 
   const useOptions = [
     {
@@ -422,6 +438,7 @@ function RemoteHostDialog({
       </div>
 
       <div ref={bodyRef} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto outline-none">
+        <DialogActionsSlot value={actions}>
         {step === "host" && (
           <>
             <div className="px-6 pt-4 pb-4">
@@ -577,26 +594,13 @@ function RemoteHostDialog({
             ) : computeCheck && (
               <>
                 {checkResult?.reachable && !checkResult.toolsFound ? (
-                  <p role="alert" className="m-0 text-sm text-accent-red">
-                    {m.ssh_use_missing_tools({ host: shownName, tools: new Intl.ListFormat(getLocale()).format(missingTools.map(ltr)) })}
-                  </p>
+                  <p role="alert" className="m-0 text-sm text-accent-red">{computeError}</p>
                 ) : (
                   <>
                     <p role="alert" className="m-0 text-sm text-accent-red">{m.remote_failed_title({ host: shownName })}</p>
-                    {(computeCheck.state === "failed" ? computeCheck.error : checkResult?.error) && (
-                      <SshTerminalTranscript host={selectedHost} transcript={computeCheck.state === "failed" ? computeCheck.error : checkResult?.error ?? ""} />
-                    )}
+                    {computeError && <SshTerminalTranscript host={selectedHost} transcript={computeError} />}
                   </>
                 )}
-                <div className="flex justify-end">
-                  <Button
-                    variant="primary"
-                    disabled={busy}
-                    onClick={() => setComputeCheck({ state: "running", attempt: computeCheck.attempt + 1 })}
-                  >
-                    {m.app_retry()}
-                  </Button>
-                </div>
               </>
             )}
           </div>
@@ -609,14 +613,7 @@ function RemoteHostDialog({
                 <ProgressBar label={m.remote_connecting_title({ host: shownName })} />
               </div>
             ) : connectError ? (
-              <div className="space-y-4">
-                <p role="alert" className="m-0 text-sm text-accent-red">{connectError}</p>
-                <div className="flex justify-end">
-                  <Button variant="primary" disabled={busy} onClick={() => void startConnect(selectedHost)}>
-                    {m.app_retry()}
-                  </Button>
-                </div>
-              </div>
+              <p role="alert" className="m-0 text-sm text-accent-red">{connectError}</p>
             ) : liveSession && remoteMachine ? (
               <ScopedRemoteWorkspace
                 key={remoteMachine.workspace.identity}
@@ -630,6 +627,7 @@ function RemoteHostDialog({
                   embedded
                   retriedInteractiveError={retriedInteractiveError}
                   setRetriedInteractiveError={setRetriedInteractiveError}
+                  onDebugStarted={cancel}
                 />
               </ScopedRemoteWorkspace>
             ) : (
@@ -682,40 +680,38 @@ function RemoteHostDialog({
             </div>
           </ScopedRemoteWorkspace>
         )}
+        </DialogActionsSlot>
       </div>
 
-      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-t border-border px-6 py-3">
-        {stepIndex > 0 && (
+      {step !== "host" && (
+        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-t border-border px-6 py-3">
           <Button variant="ghost" onClick={() => backTo(steps[stepIndex - 1] === "connect" ? steps[stepIndex - 2] : steps[stepIndex - 1])} disabled={busy}>
             <ArrowLeft size={14} aria-hidden="true" />
             {m.onboarding_back()}
           </Button>
-        )}
-        <div className="ms-auto flex gap-2">
-          {step === "use" ? (
-            <>
-              <Button onClick={cancel} disabled={isDisabled}>{m.common_cancel()}</Button>
-              <Button variant="primary" onClick={() => void addAndConnect()} disabled={busy || (!useAgents && !useCompute)}>
-                {addingHost && <Spinner />}
-                {m.settings_connect()}
-              </Button>
-            </>
-          ) : step === "agents" || (step === "connect" && computeReady) ? (
-            <Button variant="primary" onClick={finish} disabled={isDisabled}>{m.status_done()}</Button>
-          ) : step === "connect" && liveSession && remoteMachine && (liveSession.status === "needsUpdate" || liveSession.status === "needsLocalUpdate") ? (
-            <ScopedRemoteWorkspace
-              key={remoteMachine.workspace.identity}
-              workspace={remoteMachine.workspace}
-              session={liveSession}
-              pollRuntime={false}
-            >
-              <RemoteUpdateAction session={liveSession} />
-            </ScopedRemoteWorkspace>
-          ) : (
-            <Button onClick={cancel} disabled={isDisabled}>{m.tour_close()}</Button>
-          )}
+          <div className="ms-auto flex flex-wrap items-center justify-end gap-2">
+            <div ref={setActions} className="contents" />
+            {step === "use" ? (
+              <>
+                <Button onClick={cancel} disabled={isDisabled}>{m.common_cancel()}</Button>
+                <Button variant="primary" onClick={() => void addAndConnect()} disabled={busy || (!useAgents && !useCompute)}>
+                  {addingHost && <Spinner />}
+                  {m.settings_connect()}
+                </Button>
+              </>
+            ) : step === "agents" || computeReady ? (
+              <Button variant="primary" onClick={finish} disabled={isDisabled}>{m.status_done()}</Button>
+            ) : retry ? (
+              <>
+                <Button variant={debugError ? "default" : "primary"} disabled={busy} onClick={retry}>
+                  {m.app_retry()}
+                </Button>
+                {debugError && selectedHost && <DebugWithAgent host={selectedHost} error={debugError} onStarted={cancel} />}
+              </>
+            ) : null}
+          </div>
         </div>
-      </div>
+      )}
     </DialogContent>
   );
 }
