@@ -317,11 +317,11 @@ pub async fn run(args: UpArgs) -> Result<()> {
             runs: runs.clone(),
             demo_turn_context: crate::local::demo::turn_context,
             ensure_offered: Box::new(agents::commands::model_feed::ensure_offered),
-            lease_gate: turns::LeaseGate {
-                leases: leases.clone(),
-                moving: data_dir_move_in_progress.clone(),
-                lock: data_dir_gate.clone(),
-            },
+            lease_gate: turns::LeaseGate::new(
+                leases.clone(),
+                data_dir_move_in_progress.clone(),
+                data_dir_gate.clone(),
+            ),
             project_change: Box::new(move |project| {
                 let change = lifecycle.begin_delete(project)?;
                 let moving = moving.load(Ordering::SeqCst);

@@ -14,7 +14,6 @@ use runs::watch::{digest, paced_ms, refresh_catalogs, watching_model, Watching, 
 use store::LocalExperiment;
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};
-use turns::db::TurnsDb;
 
 const CARD_PX: usize = 430;
 const ROW_PX: usize = 24;
@@ -113,7 +112,7 @@ fn unreported(store: &Store, chat: &StoredChatSession) -> Result<Option<String>>
     Ok(
         if chat.side_parent_session_id.is_some()
             || store.delegation(&chat.id)?.parent.is_some()
-            || TurnsDb(store)
+            || ChatsDb(store)
                 .get_swarm_member_by_session(&chat.id)?
                 .is_some()
             || ChatsDb(store)
@@ -315,7 +314,7 @@ fn next_at(report: &ChatReport) -> i64 {
 
 fn turn_ready(store: &Store, chat: &str, report: &ChatReport) -> Result<Option<i64>> {
     Ok(match report.turn_due_at {
-        Some(at) if !TurnsDb(store).chat_turn_running_from(chat, at)? => Some(at),
+        Some(at) if !ChatsDb(store).chat_turn_running_from(chat, at)? => Some(at),
         _ => None,
     })
 }
@@ -762,7 +761,7 @@ fn inputs(
     let (goal, conversation, notices, listed, extra_milestone) = if let Some(swarm) = swarm.as_ref()
     {
         let members = ChatsDb(store).list_swarm_members(&swarm.id)?;
-        let member_by_id: HashMap<&str, &turns::db::StoredSwarmMember> =
+        let member_by_id: HashMap<&str, &crate::db::StoredSwarmMember> =
             members.iter().map(|m| (m.id.as_str(), m)).collect();
         let member_sessions: HashSet<&str> =
             members.iter().map(|m| m.session_id.as_str()).collect();
@@ -843,7 +842,7 @@ fn inputs(
             Some(summary_note),
         )
     } else {
-        let messages = TurnsDb(store).list_chat_messages(&chat.id)?;
+        let messages = ChatsDb(store).list_chat_messages(&chat.id)?;
         let path = crate::forks::active_path(&messages, chat.active_leaf_id.as_deref());
         let last = path.last().map(|message| message.id.clone());
         let fresh: Vec<_> = path

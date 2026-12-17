@@ -283,7 +283,7 @@ pub fn sidebar_session_json(
         session: view,
         background: background.cloned().unwrap_or(Value::Null),
         awaiting_input: ChatsDb(store).chat_session_awaiting_input(&session.id, busy)?,
-        last_turn: TurnsDb(store)
+        last_turn: ChatsDb(store)
             .latest_chat_turn(&session.id)?
             .map(|turn| LastTurn {
                 state: turn.state,
@@ -2366,7 +2366,7 @@ impl Command for RecoverChatTurn {
         state.host.admit(Admit::Server)?;
         state.host.admit(Admit::DataDir)?;
         let latest = Store::open()
-            .and_then(|store| TurnsDb(&store).latest_chat_turn(&id))
+            .and_then(|store| ChatsDb(&store).latest_chat_turn(&id))
             .map_err(|error| ApiError(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
         if latest.is_some_and(|turn| turn.id != turn_id) {
             return Err(ApiError(
@@ -2680,7 +2680,7 @@ impl Command for StopAndArchiveChat {
                     .await
                     .map_err(|error| anyhow!("Could not stop swarm {}: {error}", swarm.id))?;
                 }
-                let fresh_swarm = TurnsDb(&store).get_swarm(&swarm.id)?.unwrap_or(swarm);
+                let fresh_swarm = ChatsDb(&store).get_swarm(&swarm.id)?.unwrap_or(swarm);
                 for member in ChatsDb(&store).list_swarm_members(&fresh_swarm.id)? {
                     cancel_sessions.insert(member.session_id);
                 }

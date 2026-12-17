@@ -20,7 +20,7 @@ pub use crate::interrupt::Stop;
 pub use crate::launch::{held_reply, interrupt_background};
 pub use crate::permissions::HeldPermission;
 pub use crate::restart::Adopt;
-pub use crate::sink::{native_sessions, record_unowned, session_harness};
+pub use crate::sink::{native_sessions, record_native_invocation, record_unowned, session_harness};
 pub use crate::slot::{
     Admission, DeletionLease, Launching, Occupied, Reservation, Reserve, SlotHolder, State,
     TurnStart,
@@ -70,9 +70,35 @@ pub struct TurnsConfig {
 
 #[derive(Clone)]
 pub struct LeaseGate {
-    pub moving: Arc<AtomicBool>,
-    pub lock: Arc<Mutex<()>>,
-    pub leases: system::lease::Leases,
+    moving: Arc<AtomicBool>,
+    lock: Arc<Mutex<()>>,
+    leases: system::lease::Leases,
+}
+
+impl LeaseGate {
+    pub fn new(
+        leases: system::lease::Leases,
+        moving: Arc<AtomicBool>,
+        lock: Arc<Mutex<()>>,
+    ) -> Self {
+        Self {
+            moving,
+            lock,
+            leases,
+        }
+    }
+
+    pub fn moving(&self) -> bool {
+        self.moving.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub async fn lock(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.lock.lock().await
+    }
+
+    pub fn leases(&self) -> &system::lease::Leases {
+        &self.leases
+    }
 }
 
 pub struct Turns {

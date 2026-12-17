@@ -5,6 +5,7 @@ use serde_json::json;
 
 use crate::attachments::AttachmentRef;
 use crate::db::ChatsDb;
+use crate::db::StoredQueuedChatMessage;
 use crate::forks::{active_path, fork_point, forks_at_message};
 use crate::queue::{new_queued_id, QueuedMessage};
 use crate::{
@@ -15,8 +16,8 @@ use agents::transcript::{OrxDisplay, TextAnnotation, WirePart};
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
+use turns::db::StoredChatMessage;
 use turns::db::TurnsDb;
-use turns::db::{StoredChatMessage, StoredQueuedChatMessage};
 use turns::Stop;
 use turns::TurnOverrides;
 use turns::{session_harness, transcript::stored_to_wire, TurnEvent};
@@ -132,7 +133,7 @@ impl Chats {
         {
             agent.permission_mode = Some("plan".into());
         }
-        let messages = TurnsDb(&store).list_chat_messages(session_id)?;
+        let messages = ChatsDb(&store).list_chat_messages(session_id)?;
         let (resume, fork_at) = if forks_at_message(&agent.harness) {
             fork_point(&messages, &agent.harness, session.active_leaf_id.as_deref()).unzip()
         } else {
@@ -235,7 +236,7 @@ impl Chats {
             let _mutation = self.queue_persistence.lock().unwrap();
             let store = Store::open()?;
             if let Some(turn) =
-                TurnsDb(&store).get_chat_turn_by_client_id(session_id, &client_turn_id)?
+                ChatsDb(&store).get_chat_turn_by_client_id(session_id, &client_turn_id)?
             {
                 return Ok(SendMessageResult {
                     turn_id: turn.id,

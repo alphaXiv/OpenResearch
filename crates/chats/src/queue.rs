@@ -10,6 +10,7 @@ use tokio::sync::watch;
 use crate::attachments::{save_legacy_images, AttachmentRef, LegacyImageAttachment};
 use crate::client_turn_conflict;
 use crate::db::ChatsDb;
+use crate::db::StoredQueuedChatMessage;
 use crate::ChatEvent;
 use crate::{
     build_steer_message, message_transcript, turn_request_hash, AnnotatedText, Chats,
@@ -19,7 +20,6 @@ use agents::transcript::{OrxDisplay, SteerMessage, TextAnnotation};
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
-use turns::db::StoredQueuedChatMessage;
 use turns::db::TurnsDb;
 use turns::held_reply;
 use turns::transcript::cap_tool_text;
@@ -158,7 +158,7 @@ pub fn legacy_opening_message(
     text: String,
     created_at: i64,
     brief_recorded: bool,
-) -> Result<turns::db::StoredQueuedChatMessage> {
+) -> Result<crate::db::StoredQueuedChatMessage> {
     let id = format!("legacy_spawn_{session_id}");
     let transcript_text = brief_recorded.then(String::new);
     let overrides = TurnOverrides::default();
@@ -193,7 +193,7 @@ pub fn legacy_opening_message(
         next_retry_at: None,
         agent: None,
     };
-    Ok(turns::db::StoredQueuedChatMessage {
+    Ok(crate::db::StoredQueuedChatMessage {
         id: id.clone(),
         session_id: session_id.to_string(),
         client_turn_id: id,

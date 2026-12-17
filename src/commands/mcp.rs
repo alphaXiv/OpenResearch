@@ -7,7 +7,6 @@ use tokio::sync::mpsc;
 
 use agents::commands::usage::{AntigravityInvocation, RecordAntigravityInvocation};
 use system::error::{anyhow, Result};
-use turns::db::TurnsDb;
 
 struct GateEnv {
     up_port: u16,
@@ -490,19 +489,13 @@ pub(crate) fn record_post_invocation(
     let key = planner
         .clone()
         .unwrap_or_else(|| format!("antigravity:{conversation}:invocation:{step}"));
-    TurnsDb(store).record_native_invocation(&key, &identity, Some(conversation))?;
-    if let (Some(planner), Some(execution)) = (planner, execution) {
-        TurnsDb(store).record_usage_sample(
-            execution,
-            &planner,
-            "antigravity",
-            Some(model),
-            None,
-            &Default::default(),
-            turns::db::SampleCost::Unreported { one_request: false },
-        )?;
-    }
-    Ok(())
+    turns::record_native_invocation(
+        store,
+        &key,
+        &identity,
+        conversation,
+        execution.zip(planner.as_deref()),
+    )
 }
 
 fn invocation_key(payload: &Value, conversation: &str, step: i64) -> Option<String> {

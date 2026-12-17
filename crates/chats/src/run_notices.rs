@@ -1,3 +1,4 @@
+use crate::db::ChatsDb;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -36,7 +37,7 @@ pub async fn send_run_notice_batch(
 ) -> Result<TurnSubmission> {
     let store = Store::open()?;
     let existing =
-        TurnsDb(&store).get_chat_turn_by_client_id(session_id, &notices[0].client_turn_id)?;
+        ChatsDb(&store).get_chat_turn_by_client_id(session_id, &notices[0].client_turn_id)?;
     if let Some(turn) = existing.as_ref().filter(|turn| {
         turn.state == "failed" && matches!(turn.delivery_state.as_str(), "not_sent" | "rejected")
     }) {
@@ -209,7 +210,7 @@ pub async fn deliver_run_notice_batch(
             if let Err(error) = crate::report::after_turn(&store, session_id) {
                 eprintln!("orx up: report: marking chat {session_id}'s results: {error:#}");
             }
-            if let Some(turn) = TurnsDb(&store)
+            if let Some(turn) = ChatsDb(&store)
                 .get_chat_turn_by_client_id(session_id, &notices[0].client_turn_id)?
             {
                 if !flagged && turn.delivery_state == "accepted" {
@@ -275,10 +276,10 @@ pub async fn deliver_run_notice_batch(
 pub async fn process_run_notices(
     chat: &Arc<Chats>,
     store: Store,
-    data_dir_move_in_progress: &Arc<std::sync::atomic::AtomicBool>,
+    gate: &turns::LeaseGate,
 ) -> Result<Vec<String>> {
     let mut held = Vec::new();
-    if data_dir_move_in_progress.load(std::sync::atomic::Ordering::SeqCst) {
+    if gate.moving() {
         return Ok(held);
     }
     RunsDb(&store).expire_run_notice_batches(now_ms())?;
@@ -292,7 +293,7 @@ pub async fn process_run_notices(
         eprintln!("orx up: run notices: following up flags: {error:#}");
     }
     for session_id in RunsDb(&store).pending_run_notice_sessions()? {
-        if data_dir_move_in_progress.load(std::sync::atomic::Ordering::SeqCst) {
+        if gate.moving() {
             return Ok(held);
         }
         let Some(mut guard) = chat
@@ -308,7 +309,7 @@ pub async fn process_run_notices(
             held.push(session_id);
             continue;
         };
-        if data_dir_move_in_progress.load(std::sync::atomic::Ordering::SeqCst) {
+        if gate.moving() {
             guard.release().await;
             return Ok(held);
         }
@@ -319,18 +320,18 @@ pub async fn process_run_notices(
             continue;
         }
         let flagged = notices[0].is_flag_wake();
-        if TurnsDb(&store)
+        if ChatsDb(&store)
             .get_chat_turn_by_client_id(&session_id, &notices[0].client_turn_id)?
             .is_none()
         {
             if let Some(plan) = guard.plan_compaction(&store, flagged) {
                 let session = session_id.clone();
-                let moving = data_dir_move_in_progress.clone();
+                let moving = gate.clone();
                 let owner = chat.clone();
                 match guard
                     .compact_then(plan, move |guard| async move {
                         let chat = owner;
-                        if moving.load(std::sync::atomic::Ordering::SeqCst) {
+                        if moving.moving() {
                             guard.release().await;
                             return;
                         }
@@ -374,8 +375,7 @@ pub async fn process_run_notices(
 pub async fn watch_run_notices(
     chat: Arc<Chats>,
     mut runs: broadcast::Receiver<runs::RunEvent>,
-    data_dir_move_in_progress: Arc<std::sync::atomic::AtomicBool>,
-    data_dir_gate: Arc<tokio::sync::Mutex<()>>,
+    gate: turns::LeaseGate,
 ) {
     let mut chats = chat.turns.subscribe();
     let mut busy: HashSet<String> = chat.turns.busy().await.into_iter().collect();
@@ -403,12 +403,12 @@ pub async fn watch_run_notices(
             },
             _ = sweep.tick() => {},
         }
-        if data_dir_move_in_progress.load(std::sync::atomic::Ordering::SeqCst) {
+        if gate.moving() {
             continue;
         }
-        let _data_dir_guard = data_dir_gate.lock().await;
+        let _data_dir_guard = gate.lock().await;
         let Ok(store) = Store::open() else { continue };
-        match process_run_notices(&chat, store, &data_dir_move_in_progress).await {
+        match process_run_notices(&chat, store, &gate).await {
             Ok(held) => busy.extend(held),
             Err(err) => eprintln!("orx up: run notices: {err}"),
         }

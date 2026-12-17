@@ -442,12 +442,7 @@ pub(crate) const SWARM_MEMBER_NO_BLOCKING_QUESTION: &str =
 
 pub(crate) fn is_swarm_member_session(session_id: &str) -> Result<bool> {
     let store = Store::open()?;
-    let Some(member) = TurnsDb(&store).get_swarm_member_by_session(session_id)? else {
-        return Ok(false);
-    };
-    Ok(TurnsDb(&store)
-        .get_swarm(&member.swarm_id)?
-        .is_some_and(|swarm| swarm.status == "running"))
+    TurnsDb(&store).swarm_member_is_running(session_id)
 }
 
 impl Turns {

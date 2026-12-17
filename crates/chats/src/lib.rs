@@ -71,6 +71,7 @@ use crate::attachments::{
     is_picture_ext, resolve_attachments, without_attachment_tokens, AttachmentRef, SavedAttachment,
 };
 use crate::db::ChatsDb;
+use crate::db::StoredQueuedChatMessage;
 use crate::handoff::rebase_prepared_attachment_paths;
 use crate::queue::{
     new_queued_id, send_live_steer, PendingClientTurn, PendingClientTurnGuard, QueuedMessage,
@@ -89,7 +90,7 @@ use store::{LocalProject, Store, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
 use turns::db::TurnsDb;
-use turns::db::{ChatTurnAdmission, StoredChatMessage, StoredChatTurn, StoredQueuedChatMessage};
+use turns::db::{ChatTurnAdmission, StoredChatMessage, StoredChatTurn};
 use turns::interrupt_background;
 use turns::transcript::cleanup_session_transcript_artifacts;
 use turns::transcript::{
@@ -914,15 +915,13 @@ impl Chats {
         tokio::spawn(run_notices::watch_run_notices(
             chat.clone(),
             chat.runs.events(),
-            chat.lease_gate.moving.clone(),
-            chat.lease_gate.lock.clone(),
+            chat.lease_gate.clone(),
         ));
         tokio::spawn(swarm::run_coordinator(
             chat.clone(),
             chat.swarm_coordinator.clone(),
             chat.runs.events(),
-            chat.lease_gate.moving.clone(),
-            chat.lease_gate.lock.clone(),
+            chat.lease_gate.clone(),
         ));
         let (stop, stopped) = tokio::sync::watch::channel(());
         let task = tokio::spawn(report::keep_reporting(chat.clone(), stopped));
@@ -1097,7 +1096,7 @@ impl Chats {
             .map(|(id, (_, since))| (id.clone(), *since))
             .collect();
         for id in busy {
-            let started = TurnsDb(&store)
+            let started = ChatsDb(&store)
                 .latest_chat_turn(&id)?
                 .map_or_else(system::now_ms, |turn| turn.created_at);
             let first = active.entry(id).or_insert(started);
@@ -1320,7 +1319,7 @@ impl Chats {
                 }
                 return Err(anyhow!("Steering delivery could not be confirmed"));
             }
-            let existing_turn = TurnsDb(&store)
+            let existing_turn = ChatsDb(&store)
                 .get_chat_turn_by_client_id(session_id, id)?
                 .is_some();
             let existing_queue = ChatsDb(&store)
@@ -1622,7 +1621,7 @@ impl Chats {
                 "This chat is not stopped, so there is nothing to resume."
             ));
         };
-        let stopped_turn = TurnsDb(&store)
+        let stopped_turn = ChatsDb(&store)
             .latest_chat_turn(session_id)?
             .filter(|turn| turn.state == "interrupted" && turn.recovered_by_turn_id.is_none());
         let resumed = match stopped_turn {
@@ -1664,7 +1663,7 @@ impl Chats {
         let mut session = store
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
-        let mut turn = TurnsDb(&store)
+        let mut turn = ChatsDb(&store)
             .get_chat_turn(session_id, turn_id)?
             .ok_or_else(|| anyhow!("chat turn not found"))?;
         if let Some(recovered_by) = turn.recovered_by_turn_id.clone() {
@@ -1711,8 +1710,8 @@ impl Chats {
             .user_message_id
             .as_deref()
             .unwrap_or(&turn.assistant_message_id);
-        let original = TurnsDb(&store).get_chat_message(anchor)?;
-        let messages = TurnsDb(&store).list_chat_messages(session_id)?;
+        let original = ChatsDb(&store).get_chat_message(anchor)?;
+        let messages = ChatsDb(&store).list_chat_messages(session_id)?;
         let agent_switched = messages
             .iter()
             .skip_while(|message| message.id != anchor)
@@ -1769,7 +1768,7 @@ impl Chats {
                     .get_local_project(&session.project_id)?
                     .ok_or_else(|| anyhow!("project not found"))?;
                 let settings_json = serde_json::to_value(&settings)?;
-                let mut assistant = TurnsDb(&store)
+                let mut assistant = ChatsDb(&store)
                     .get_chat_message(&turn.assistant_message_id)?
                     .as_ref()
                     .map(stored_to_wire)
@@ -1796,12 +1795,12 @@ impl Chats {
                     return Err(anyhow!("session is busy — interrupt it first"));
                 };
                 guard.bind(turn_id).await;
-                if !TurnsDb(&store).reset_chat_turn_for_retry(turn_id, assistant.created_at)? {
+                if !ChatsDb(&store).reset_chat_turn_for_retry(turn_id, assistant.created_at)? {
                     return Err(anyhow!("this recovery action is no longer available"));
                 }
                 let persist_retry = self
                     .persist_recovery_settings(&store, &mut session, &settings, None)
-                    .and_then(|()| TurnsDb(&store).set_chat_turn_settings(turn_id, &settings_json))
+                    .and_then(|()| ChatsDb(&store).set_chat_turn_settings(turn_id, &settings_json))
                     .and_then(|()| {
                         TurnsDb(&store).upsert_chat_message(&StoredChatMessage {
                             id: assistant.id.clone(),
@@ -1928,7 +1927,7 @@ impl Chats {
                     _ => return Err(anyhow!("recovery turn did not start")),
                 };
                 if let Some(stored) =
-                    TurnsDb(&store).get_chat_message(&turn.assistant_message_id)?
+                    ChatsDb(&store).get_chat_message(&turn.assistant_message_id)?
                 {
                     let mut failed_assistant = stored_to_wire(&stored);
                     let failure = failed_assistant
@@ -1965,7 +1964,7 @@ impl Chats {
                     )? {
                         self.emit(TurnEvent::message(&failed_assistant, session_id));
                     }
-                } else if !TurnsDb(&store).mark_chat_turn_recovered(turn_id, &recovered_by)? {
+                } else if !ChatsDb(&store).mark_chat_turn_recovered(turn_id, &recovered_by)? {
                     return Ok(SendMessageResult {
                         turn_id: recovered_by,
                         queued: false,
@@ -2088,7 +2087,7 @@ impl Chats {
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
         if let Some(existing) =
-            TurnsDb(&store).get_chat_turn_by_client_id(session_id, &client_turn_id)?
+            ChatsDb(&store).get_chat_turn_by_client_id(session_id, &client_turn_id)?
         {
             return if existing.request_hash == request_hash {
                 Ok(TurnSubmission::Existing(existing.id))
@@ -2382,7 +2381,7 @@ impl Chats {
             match session.native_session_id.as_deref() {
                 Some(native_id) => {
                     session.model.is_some()
-                        || TurnsDb(&store)
+                        || ChatsDb(&store)
                             .chat_native_thread_has_named_model(session_id, native_id)?
                 }
                 None => false,
@@ -3048,7 +3047,7 @@ impl Chats {
     }
 
     pub(crate) fn leases(&self) -> &system::lease::Leases {
-        &self.lease_gate.leases
+        self.lease_gate.leases()
     }
 
     pub async fn emit_session(
@@ -3082,7 +3081,7 @@ impl Chats {
             let (members, companion_id) = {
                 let _dispatch_guard = crate::swarm::lock_swarm_dispatch().await;
                 let store = Store::open()?;
-                let fresh_swarm = TurnsDb(&store).get_swarm(&swarm.id)?.unwrap_or(swarm);
+                let fresh_swarm = ChatsDb(&store).get_swarm(&swarm.id)?.unwrap_or(swarm);
                 let members = ChatsDb(&store).list_swarm_members(&fresh_swarm.id)?;
                 let member_ids: Vec<String> = members.iter().map(|m| m.id.clone()).collect();
                 ChatsDb(&store).update_swarm_status(
@@ -3336,7 +3335,7 @@ pub(crate) fn turn_request_hash(
 
 pub(crate) fn list_messages(session_id: &str) -> Result<Vec<WireMessage>> {
     let store = Store::open()?;
-    Ok(TurnsDb(&store)
+    Ok(ChatsDb(&store)
         .list_chat_messages(session_id)?
         .iter()
         .map(stored_to_wire)
@@ -3361,11 +3360,11 @@ async fn keep_reconciling(chat: Arc<Chats>) {
         system::clock::paced(system::lease::CHAT_TURN_LEASE_TTL + Duration::from_secs(1));
     loop {
         tokio::time::sleep(interval).await;
-        if gate.moving.load(std::sync::atomic::Ordering::SeqCst) {
+        if gate.moving() {
             continue;
         }
-        let _gate = gate.lock.lock().await;
-        if gate.moving.load(std::sync::atomic::Ordering::SeqCst) {
+        let _gate = gate.lock().await;
+        if gate.moving() {
             continue;
         }
         if let Err(err) = chat.reconcile_expired_turn_leases().await {
@@ -3379,15 +3378,15 @@ async fn keep_delivering_news(chat: Arc<Chats>) {
     let gate = chat.lease_gate.clone();
     loop {
         tokio::time::sleep(system::clock::paced(Duration::from_secs(3))).await;
-        if gate.moving.load(std::sync::atomic::Ordering::SeqCst) {
+        if gate.moving() {
             continue;
         }
-        let _data_dir_guard = gate.lock.lock().await;
-        if gate.moving.load(std::sync::atomic::Ordering::SeqCst) {
+        let _data_dir_guard = gate.lock().await;
+        if gate.moving() {
             continue;
         }
         let Ok(store) = Store::open() else { continue };
-        if let Err(err) = news::deliver_news(&chat, store, Some(&gate.moving)).await {
+        if let Err(err) = news::deliver_news(&chat, store, &gate).await {
             eprintln!("orx up: news watcher: {err}");
         }
     }

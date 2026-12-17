@@ -1,5 +1,4 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -8,6 +7,7 @@ use serde_json::Value;
 use tokio::sync::{broadcast, Mutex, Notify};
 
 use crate::db::ChatsDb;
+use crate::db::{StoredSwarm, StoredSwarmMember, SwarmAgentConfig, SwarmConfig};
 use crate::db::{
     StoredSwarmPost, StoredSwarmQuestion, SwarmPostMeta, SwarmProvider, SwarmQuestionOption,
     DIRECTOR_SUBSCRIBER_ID,
@@ -21,8 +21,6 @@ use runs::db::RunsDb;
 use store::{Store, StoredAgentSelection, StoredChatSession, StoredRun};
 use system::error::{anyhow, bail, Result};
 use system::now_ms;
-use turns::db::TurnsDb;
-use turns::db::{StoredSwarm, StoredSwarmMember, SwarmAgentConfig, SwarmConfig};
 use turns::Stop;
 use turns::TurnOverrides;
 
@@ -632,7 +630,7 @@ pub async fn start_swarm(
             for member in &members_bg {
                 let still_running = Store::open()
                     .ok()
-                    .and_then(|s| TurnsDb(&s).get_swarm(&swarm_bg.id).ok().flatten())
+                    .and_then(|s| ChatsDb(&s).get_swarm(&swarm_bg.id).ok().flatten())
                     .is_some_and(|s| s.status == "running");
                 if !still_running {
                     break;
@@ -732,7 +730,7 @@ fn resolve_companion_session(
             if source.project_id == project_id && source.id != parent_session_id {
                 let already_attached = source.side_parent_session_id.is_some()
                     || ChatsDb(store).get_swarm_by_session(&source.id)?.is_some()
-                    || TurnsDb(store)
+                    || ChatsDb(store)
                         .get_swarm_member_by_session(&source.id)?
                         .is_some()
                     || ChatsDb(store)
@@ -1113,7 +1111,7 @@ fn resolve_swarm_for_reader(
     caller_session_id: &str,
     args: &Value,
 ) -> Result<(StoredSwarm, ReaderRole)> {
-    if let Some(member) = TurnsDb(store).get_swarm_member_by_session(caller_session_id)? {
+    if let Some(member) = ChatsDb(store).get_swarm_member_by_session(caller_session_id)? {
         let swarm = require_swarm(store, &member.swarm_id)?;
         return Ok((swarm, ReaderRole::Member(Box::new(member))));
     }
@@ -1647,7 +1645,7 @@ pub fn member_failure(
         .list_swarm_notices(&member.swarm_id, "model_swap", Some(&member.id))?
         .last()
         .map_or(0, |post| post.created_at);
-    let turns = TurnsDb(store).recent_chat_turns(&member.session_id, 2)?;
+    let turns = ChatsDb(store).recent_chat_turns(&member.session_id, 2)?;
     let failed = |index: usize| {
         turns.get(index).is_some_and(|turn| {
             turn.created_at > changed_at
@@ -3047,8 +3045,7 @@ pub async fn run_coordinator(
     chat: Arc<Chats>,
     coordinator: SwarmCoordinatorHandle,
     mut runs: broadcast::Receiver<runs::RunEvent>,
-    data_dir_move_in_progress: Arc<AtomicBool>,
-    data_dir_gate: Arc<Mutex<()>>,
+    gate: turns::LeaseGate,
 ) {
     let mut chats = chat.turns.subscribe();
     let mut tick = tokio::time::interval(system::clock::paced(Duration::from_secs(5)));
@@ -3068,11 +3065,11 @@ pub async fn run_coordinator(
             },
             _ = tick.tick() => {},
         }
-        if data_dir_move_in_progress.load(Ordering::SeqCst) {
+        if gate.moving() {
             continue;
         }
-        let _guard = data_dir_gate.lock().await;
-        if data_dir_move_in_progress.load(Ordering::SeqCst) {
+        let _guard = gate.lock().await;
+        if gate.moving() {
             continue;
         }
         if let Err(err) = coordinator_sweep(&chat, &coordinator).await {
@@ -3771,13 +3768,13 @@ fn format_post_for_agent(
 }
 
 fn require_member(store: &Store, session_id: &str) -> Result<StoredSwarmMember> {
-    TurnsDb(store)
+    ChatsDb(store)
         .get_swarm_member_by_session(session_id)?
         .ok_or_else(|| anyhow!("This chat does not belong to a swarm."))
 }
 
 fn require_swarm(store: &Store, swarm_id: &str) -> Result<StoredSwarm> {
-    TurnsDb(store)
+    ChatsDb(store)
         .get_swarm(swarm_id)?
         .ok_or_else(|| anyhow!("Swarm `{swarm_id}` was not found."))
 }
@@ -3804,7 +3801,7 @@ fn swarm_for_caller(
     store: &Store,
     session_id: &str,
 ) -> Result<Option<(StoredSwarm, Option<StoredSwarmMember>)>> {
-    if let Some(member) = TurnsDb(store).get_swarm_member_by_session(session_id)? {
+    if let Some(member) = ChatsDb(store).get_swarm_member_by_session(session_id)? {
         let swarm = require_swarm(store, &member.swarm_id)?;
         return Ok(Some((swarm, Some(member))));
     }
@@ -4438,7 +4435,7 @@ pub async fn answer_question_as_operator(
         ));
     }
     let store = Store::open().map_err(QuestionResolveError::Internal)?;
-    let swarm = TurnsDb(&store)
+    let swarm = ChatsDb(&store)
         .get_swarm(swarm_id)
         .map_err(QuestionResolveError::Internal)?
         .ok_or_else(|| QuestionResolveError::NotFound("Swarm was not found.".into()))?;

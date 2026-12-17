@@ -11,7 +11,6 @@ use store::{Store, StoredChatSession};
 use system::error::Result;
 use turns::db::StoredChatMessage;
 use turns::db::StoredChatTurn;
-use turns::db::TurnsDb;
 use turns::transcript::stored_to_wire;
 
 pub const SWITCH_TOOL: &str = "provider_switch";
@@ -282,13 +281,13 @@ pub fn position_for(store: &Store, session: &StoredChatSession) -> Result<Positi
     let Some(leaf) = session.active_leaf_id.as_deref() else {
         return Ok(Position::default());
     };
-    let messages = TurnsDb(store).list_chat_messages(&session.id)?;
+    let messages = ChatsDb(store).list_chat_messages(&session.id)?;
     let path = active_path(&messages, Some(leaf));
 
     Ok(position(
         session,
         &path,
-        &TurnsDb(store).unconfirmed_chat_replies(&session.id)?,
+        &ChatsDb(store).unconfirmed_chat_replies(&session.id)?,
     ))
 }
 
@@ -299,7 +298,7 @@ pub fn context(
     since: Option<&str>,
     context_window: Option<u64>,
 ) -> Result<String> {
-    let messages = TurnsDb(store).list_chat_messages(&session.id)?;
+    let messages = ChatsDb(store).list_chat_messages(&session.id)?;
     let path = session
         .active_leaf_id
         .as_deref()
@@ -497,7 +496,7 @@ pub fn recovery_snapshot(session_id: &str, current_turn_id: &str) -> Result<Stri
     let session = store
         .get_chat_session(session_id)?
         .ok_or_else(|| system::error::anyhow!("chat session not found"))?;
-    let current_user_id = TurnsDb(&store)
+    let current_user_id = ChatsDb(&store)
         .get_chat_turn(session_id, current_turn_id)?
         .and_then(|turn| turn.user_message_id);
     let window = session

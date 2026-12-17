@@ -165,7 +165,7 @@ pub fn playbook_md(project: &LocalProject, state: &ProjectState) -> String {
     )
 }
 
-fn append_director_playbook(playbook: String, swarm: &turns::db::StoredSwarm) -> String {
+fn append_director_playbook(playbook: String, swarm: &crate::db::StoredSwarm) -> String {
     let mut facts = vec![
         format!(
             "- Swarm: **{}** (`{}` · status: `{}`)",

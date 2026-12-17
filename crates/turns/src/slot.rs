@@ -599,11 +599,11 @@ impl State<'_> {
 pub(crate) async fn keep_leases(turns: Weak<Turns>, gate: LeaseGate) {
     loop {
         tokio::time::sleep(system::clock::paced(Duration::from_secs(3))).await;
-        if gate.moving.load(std::sync::atomic::Ordering::SeqCst) {
+        if gate.moving() {
             continue;
         }
-        let _data_dir_guard = gate.lock.lock().await;
-        if gate.moving.load(std::sync::atomic::Ordering::SeqCst) {
+        let _data_dir_guard = gate.lock().await;
+        if gate.moving() {
             continue;
         }
         let Some(turns) = turns.upgrade() else {

@@ -12,7 +12,6 @@ use store::{LocalExperiment, LocalProject};
 use system::error::{anyhow, Context, Result};
 use system::now_ms;
 use turns::db::StoredChatMessage;
-use turns::db::TurnsDb;
 
 pub const EXTENSION: &str = "orx";
 const FORMAT: u32 = 1;
@@ -232,7 +231,7 @@ fn stage(
         }
     }
     for chat in &chats {
-        let messages = TurnsDb(store)
+        let messages = chats::db::ChatsDb(store)
             .list_chat_messages(&chat.id)?
             .into_iter()
             .map(|message| {

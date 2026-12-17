@@ -1,6 +1,6 @@
 use super::TurnsDb;
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Bool, Jsonb, Nullable, Text};
+use diesel::sql_types::{BigInt, Jsonb, Nullable, Text};
 use store::rows::IdRow;
 use store::schema;
 use store::UNFINISHED_TURN_STATES;
@@ -11,7 +11,7 @@ use system::now_ms;
 const RECOVERY_ACTION_SQL: &str =
     "CASE WHEN delivery_state IN ('not_sent', 'rejected') THEN 'retry' ELSE 'continue' END";
 
-pub const QUIT_ERROR_KIND: &str = "server_quit";
+pub(crate) const QUIT_ERROR_KIND: &str = "server_quit";
 
 const RESTART_RETRY_SQL: &str =
     "delivery_state IN ('not_sent', 'rejected') AND restart_retried = 0";
@@ -33,13 +33,13 @@ pub struct StoredChatMessage {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StoredTurnCheckpoint {
+pub(crate) struct StoredTurnCheckpoint {
     pub keep_id: String,
     pub offset: u64,
     pub state_json: serde_json::Value,
 }
 
-pub enum TurnCheckpointWrite<'a> {
+pub(crate) enum TurnCheckpointWrite<'a> {
     Keep,
     Set {
         turn_id: &'a str,
@@ -76,17 +76,6 @@ pub struct StoredChatTurn {
     pub updated_at: i64,
 }
 
-#[derive(Debug, Clone, QueryableByName)]
-#[diesel(table_name = schema::chat_queued_messages, check_for_backend(diesel::sqlite::Sqlite))]
-pub struct StoredQueuedChatMessage {
-    pub id: String,
-    pub session_id: String,
-    pub client_turn_id: String,
-    pub request_hash: String,
-    pub payload_json: serde_json::Value,
-    pub created_at: i64,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatTurnAdmission {
     Inserted,
@@ -95,7 +84,10 @@ pub enum ChatTurnAdmission {
 }
 
 impl TurnsDb<'_> {
-    pub fn write_chat_turn_checkpoint(self, checkpoint: TurnCheckpointWrite<'_>) -> Result<()> {
+    pub(crate) fn write_chat_turn_checkpoint(
+        self,
+        checkpoint: TurnCheckpointWrite<'_>,
+    ) -> Result<()> {
         use schema::chat_turns;
         let (turn_id, keep_id, offset, state) = match checkpoint {
             TurnCheckpointWrite::Keep => return Ok(()),
@@ -122,7 +114,10 @@ impl TurnsDb<'_> {
         Ok(())
     }
 
-    pub fn chat_turn_checkpoint(self, turn_id: &str) -> Result<Option<StoredTurnCheckpoint>> {
+    pub(crate) fn chat_turn_checkpoint(
+        self,
+        turn_id: &str,
+    ) -> Result<Option<StoredTurnCheckpoint>> {
         use schema::chat_turns;
         let checkpoint = chat_turns::table
             .find(turn_id)
@@ -192,7 +187,7 @@ impl TurnsDb<'_> {
         self.upsert_chat_message_with_checkpoint(m, TurnCheckpointWrite::Keep)
     }
 
-    pub fn upsert_chat_message_with_checkpoint(
+    pub(crate) fn upsert_chat_message_with_checkpoint(
         self,
         m: &StoredChatMessage,
         checkpoint: TurnCheckpointWrite<'_>,
@@ -225,7 +220,7 @@ impl TurnsDb<'_> {
         Ok(parent)
     }
 
-    pub fn reattach_root_recovery_cards(self) -> Result<()> {
+    pub(crate) fn reattach_root_recovery_cards(self) -> Result<()> {
         diesel::sql_query(
             "UPDATE chat_messages AS m SET parent_id = (
                    SELECT p.id FROM chat_messages p
@@ -241,7 +236,7 @@ impl TurnsDb<'_> {
         Ok(())
     }
 
-    pub fn upsert_chat_recovery_message_if_actionable(
+    pub(crate) fn upsert_chat_recovery_message_if_actionable(
         self,
         turn_id: &str,
         message: &StoredChatMessage,
@@ -308,17 +303,11 @@ impl TurnsDb<'_> {
         Ok(ChatTurnAdmission::Inserted)
     }
 
-    pub fn get_chat_turn(self, session_id: &str, turn_id: &str) -> Result<Option<StoredChatTurn>> {
-        use schema::chat_turns;
-        Ok(chat_turns::table
-            .find(turn_id)
-            .filter(chat_turns::session_id.eq(session_id))
-            .select(StoredChatTurn::as_select())
-            .first(&mut *self.conn())
-            .optional()?)
-    }
-
-    pub fn recent_chat_turns(self, session_id: &str, limit: usize) -> Result<Vec<StoredChatTurn>> {
+    pub(crate) fn recent_chat_turns(
+        self,
+        session_id: &str,
+        limit: usize,
+    ) -> Result<Vec<StoredChatTurn>> {
         Ok(diesel::sql_query(
             "SELECT * FROM chat_turns WHERE session_id = ?1
              ORDER BY created_at DESC, rowid DESC LIMIT ?2",
@@ -328,7 +317,7 @@ impl TurnsDb<'_> {
         .load::<StoredChatTurn>(&mut *self.conn())?)
     }
 
-    pub fn latest_chat_turn(self, session_id: &str) -> Result<Option<StoredChatTurn>> {
+    pub(crate) fn latest_chat_turn(self, session_id: &str) -> Result<Option<StoredChatTurn>> {
         Ok(self.recent_chat_turns(session_id, 1)?.pop())
     }
 
@@ -386,7 +375,7 @@ impl TurnsDb<'_> {
         Ok(())
     }
 
-    pub fn get_chat_turn_by_client_id(
+    pub(crate) fn get_chat_turn_by_client_id(
         self,
         session_id: &str,
         client_turn_id: &str,
@@ -423,28 +412,7 @@ impl TurnsDb<'_> {
         .get_result(&mut *self.conn())?)
     }
 
-    pub fn chat_native_thread_has_named_model(
-        self,
-        session_id: &str,
-        native_session_id: &str,
-    ) -> Result<bool> {
-        use diesel::dsl::sql;
-        use schema::{chat_messages, chat_turns};
-        Ok(diesel::select(diesel::dsl::exists(
-            chat_turns::table
-                .inner_join(
-                    chat_messages::table.on(chat_messages::id.eq(chat_turns::assistant_message_id)),
-                )
-                .filter(chat_turns::session_id.eq(session_id))
-                .filter(chat_messages::result_native_session_id.eq(native_session_id))
-                .filter(sql::<Bool>(
-                    "json_extract(chat_turns.settings_json, '$.model') IS NOT NULL",
-                )),
-        ))
-        .get_result(&mut *self.conn())?)
-    }
-
-    pub fn update_chat_turn_progress(
+    pub(crate) fn update_chat_turn_progress(
         self,
         id: &str,
         state: &str,
@@ -476,7 +444,7 @@ impl TurnsDb<'_> {
         Ok(accepted)
     }
 
-    pub fn complete_chat_turn(self, id: &str) -> Result<bool> {
+    pub(crate) fn complete_chat_turn(self, id: &str) -> Result<bool> {
         use schema::chat_turns;
         let tx = self.begin_immediate()?;
         let now = now_ms();
@@ -529,7 +497,7 @@ impl TurnsDb<'_> {
         Ok(changed > 0)
     }
 
-    pub fn interrupt_chat_turn(self, id: &str) -> Result<()> {
+    pub(crate) fn interrupt_chat_turn(self, id: &str) -> Result<()> {
         use schema::chat_turns;
         diesel::update(
             chat_turns::table
@@ -548,75 +516,7 @@ impl TurnsDb<'_> {
         Ok(())
     }
 
-    pub fn mark_chat_turn_recovered(self, id: &str, recovered_by: &str) -> Result<bool> {
-        use schema::chat_turns;
-        let changed = diesel::update(
-            chat_turns::table
-                .find(id)
-                .filter(chat_turns::recovered_by_turn_id.is_null())
-                .filter(chat_turns::state.eq_any(["failed", "interrupted"])),
-        )
-        .set((
-            chat_turns::recovered_by_turn_id.eq(recovered_by),
-            chat_turns::recovery_action.eq(None::<String>),
-            chat_turns::updated_at.eq(now_ms()),
-        ))
-        .execute(&mut *self.conn())?;
-        Ok(changed > 0)
-    }
-
-    pub fn reset_chat_turn_for_retry(self, id: &str, started_at: i64) -> Result<bool> {
-        use schema::{chat_messages, chat_turns};
-        let transaction = self.begin_immediate()?;
-        let changed = diesel::update(
-            chat_turns::table
-                .find(id)
-                .filter(chat_turns::state.eq("failed"))
-                .filter(chat_turns::recovery_action.eq("retry"))
-                .filter(chat_turns::recovered_by_turn_id.is_null()),
-        )
-        .set((
-            chat_turns::state.eq("preparing"),
-            chat_turns::delivery_state.eq("not_sent"),
-            chat_turns::attempt_count.eq(0),
-            chat_turns::next_retry_at.eq(None::<i64>),
-            chat_turns::error_kind.eq(None::<String>),
-            chat_turns::error_message.eq(None::<String>),
-            chat_turns::recovery_action.eq(None::<String>),
-            chat_turns::updated_at.eq(started_at),
-        ))
-        .execute(&mut *self.conn())?;
-        if changed > 0 {
-            diesel::update(
-                chat_messages::table.filter(
-                    chat_messages::id.nullable().eq(chat_turns::table
-                        .find(id)
-                        .select(chat_turns::assistant_message_id)
-                        .single_value()),
-                ),
-            )
-            .set((
-                chat_messages::completed_at.eq(None::<i64>),
-                chat_messages::created_at.eq(started_at),
-            ))
-            .execute(&mut *self.conn())?;
-        }
-        transaction.commit()?;
-        Ok(changed > 0)
-    }
-
-    pub fn set_chat_turn_settings(self, id: &str, settings: &serde_json::Value) -> Result<()> {
-        use schema::chat_turns;
-        diesel::update(chat_turns::table.find(id))
-            .set((
-                chat_turns::settings_json.eq(settings),
-                chat_turns::updated_at.eq(now_ms()),
-            ))
-            .execute(&mut *self.conn())?;
-        Ok(())
-    }
-
-    pub fn fail_chat_turn_for_quit(self, turn_id: &str) -> Result<()> {
+    pub(crate) fn fail_chat_turn_for_quit(self, turn_id: &str) -> Result<()> {
         diesel::sql_query(format!(
             "UPDATE chat_turns
              SET state = 'failed', error_kind = '{QUIT_ERROR_KIND}',
@@ -647,12 +547,15 @@ impl TurnsDb<'_> {
         .load::<StoredChatTurn>(&mut *self.conn())?)
     }
 
-    pub fn reconcile_unfinished_chat_turns(self, leases: &Leases) -> Result<Vec<StoredChatTurn>> {
+    pub(crate) fn reconcile_unfinished_chat_turns(
+        self,
+        leases: &Leases,
+    ) -> Result<Vec<StoredChatTurn>> {
         self.finalize_usage_turns("codex-late:", "cancelled")?;
         self.reconcile_unfinished_chat_turns_inner(leases, true, &[])
     }
 
-    pub fn reconcile_expired_unfinished_chat_turns(
+    pub(crate) fn reconcile_expired_unfinished_chat_turns(
         self,
         leases: &Leases,
         held: &[String],
@@ -707,26 +610,11 @@ impl TurnsDb<'_> {
         }
     }
 
-    pub fn list_chat_messages(self, session_id: &str) -> Result<Vec<StoredChatMessage>> {
+    pub(crate) fn list_chat_messages(self, session_id: &str) -> Result<Vec<StoredChatMessage>> {
         self.list_chat_messages_since(session_id, i64::MIN)
     }
 
-    pub fn unconfirmed_chat_replies(
-        self,
-        session_id: &str,
-    ) -> Result<std::collections::HashSet<String>> {
-        use schema::chat_turns;
-        Ok(chat_turns::table
-            .filter(chat_turns::session_id.eq(session_id))
-            .filter(chat_turns::state.ne("completed"))
-            .filter(chat_turns::delivery_state.ne("accepted"))
-            .select(chat_turns::assistant_message_id)
-            .load::<String>(&mut *self.conn())?
-            .into_iter()
-            .collect())
-    }
-
-    pub fn list_chat_messages_since(
+    pub(crate) fn list_chat_messages_since(
         self,
         session_id: &str,
         since: i64,
@@ -741,23 +629,12 @@ impl TurnsDb<'_> {
         .load::<StoredChatMessage>(&mut *self.conn())?)
     }
 
-    pub fn get_chat_message(self, id: &str) -> Result<Option<StoredChatMessage>> {
+    pub(crate) fn get_chat_message(self, id: &str) -> Result<Option<StoredChatMessage>> {
         use schema::chat_messages;
         Ok(chat_messages::table
             .find(id)
             .select(StoredChatMessage::as_select())
             .first(&mut *self.conn())
             .optional()?)
-    }
-
-    pub fn chat_turn_running_from(self, chat: &str, at: i64) -> Result<bool> {
-        use schema::chat_turns;
-        Ok(diesel::select(diesel::dsl::exists(
-            chat_turns::table
-                .filter(chat_turns::session_id.eq(chat))
-                .filter(chat_turns::created_at.le(at))
-                .filter(chat_turns::state.eq_any(["preparing", "retrying", "running"])),
-        ))
-        .get_result(&mut *self.conn())?)
     }
 }

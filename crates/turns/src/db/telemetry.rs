@@ -15,7 +15,7 @@ use system::error::{anyhow, Result};
 use system::now_ms;
 pub use system::usage::{Cost, TokenUsage};
 
-pub enum SampleCost<'a> {
+pub(crate) enum SampleCost<'a> {
     Reported(&'a Cost),
     Unreported { one_request: bool },
 }
@@ -129,7 +129,7 @@ impl TurnsDb<'_> {
         Ok(models.into_iter().collect())
     }
 
-    pub fn record_native_invocation(
+    pub(crate) fn record_native_invocation(
         self,
         call_id: &str,
         identity: &InvocationIdentity,
@@ -269,7 +269,7 @@ impl TurnsDb<'_> {
         Ok(latest)
     }
 
-    pub fn cumulative_counted(
+    pub(crate) fn cumulative_counted(
         self,
         harness: &str,
         native_scope: &str,
@@ -303,7 +303,7 @@ impl TurnsDb<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn record_cumulative_usage(
+    pub(crate) fn record_cumulative_usage(
         self,
         execution_id: &str,
         harness: &str,
@@ -357,7 +357,7 @@ impl TurnsDb<'_> {
         Ok(())
     }
 
-    pub fn begin_native_usage_attempt(
+    pub(crate) fn begin_native_usage_attempt(
         self,
         execution_id: &str,
         prefix: &str,
@@ -384,7 +384,7 @@ impl TurnsDb<'_> {
         Ok(())
     }
 
-    pub fn replace_native_usage_aggregate(
+    pub(crate) fn replace_native_usage_aggregate(
         self,
         execution_id: &str,
         prefix: &str,
@@ -506,7 +506,7 @@ impl TurnsDb<'_> {
         Ok(())
     }
 
-    pub fn begin_usage_execution(
+    pub(crate) fn begin_usage_execution(
         self,
         execution_id: &str,
         turn_id: &str,
@@ -526,7 +526,7 @@ impl TurnsDb<'_> {
         Ok(())
     }
 
-    pub fn recover_terminal_usage(
+    pub(crate) fn recover_terminal_usage(
         self,
         leases: &system::lease::Leases,
         held: &[String],
@@ -566,7 +566,7 @@ impl TurnsDb<'_> {
         Ok(())
     }
 
-    pub fn finalize_turn_usage(self, turn_id: &str, outcome: &str) -> Result<()> {
+    pub(crate) fn finalize_turn_usage(self, turn_id: &str, outcome: &str) -> Result<()> {
         let tx = self.begin_immediate()?;
         let rows: Vec<(String, String, String, bool)> = diesel::update(
             chat_usage_executions::table
@@ -693,7 +693,7 @@ impl TurnsDb<'_> {
         Ok(())
     }
 
-    pub fn record_acp_prompt_usage(
+    pub(crate) fn record_acp_prompt_usage(
         self,
         execution_id: &str,
         harness: &str,
@@ -720,7 +720,7 @@ impl TurnsDb<'_> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn record_usage_sample(
+    pub(crate) fn record_usage_sample(
         self,
         execution_id: &str,
         sample_id: &str,
@@ -797,7 +797,7 @@ impl TurnsDb<'_> {
         Ok(())
     }
 
-    pub fn record_acp_cost(
+    pub(crate) fn record_acp_cost(
         self,
         execution_id: &str,
         harness: &str,

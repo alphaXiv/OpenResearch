@@ -166,11 +166,10 @@ impl Turns {
             loop {
                 if !host.is_busy(&session_id).await {
                     let still_attached = match Store::open() {
-                        Ok(store) => match TurnsDb(&store).get_swarm(&swarm_id) {
-                            Ok(Some(swarm)) => {
-                                swarm.status == "running"
-                                    && swarm.companion_session_id.as_deref()
-                                        == Some(session_id.as_str())
+                        Ok(store) => match TurnsDb(&store).swarm_status(&swarm_id) {
+                            Ok(Some((status, companion_session_id))) => {
+                                status == "running"
+                                    && companion_session_id.as_deref() == Some(session_id.as_str())
                             }
                             Ok(None) => false,
                             Err(error) => {

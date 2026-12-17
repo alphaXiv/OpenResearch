@@ -1,3 +1,6 @@
+use super::swarm_rows::{
+    StoredSwarm, StoredSwarmMember, SwarmConfig, SWARM_MEMBER_COLS, SWARM_MEMBER_FROM,
+};
 use super::ChatsDb;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Jsonb, Nullable, Text};
@@ -12,11 +15,6 @@ use store::schema::{
 use system::error::{Context, Result};
 use system::now_ms;
 use system::usage::Cost;
-use turns::db::StoredSwarm;
-use turns::db::StoredSwarmMember;
-use turns::db::SwarmConfig;
-use turns::db::SWARM_MEMBER_COLS;
-use turns::db::SWARM_MEMBER_FROM;
 
 #[derive(schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]

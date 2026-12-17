@@ -1,3 +1,4 @@
+use crate::db::ChatsDb;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -80,7 +81,7 @@ pub fn pending_shell_exchanges(store: &Store, leaf: Option<&str>) -> Result<Vec<
     let mut cursor = leaf.map(str::to_string);
     let mut at_leaf = true;
     while let Some(id) = cursor {
-        let Some(stored) = TurnsDb(store).get_chat_message(&id)? else {
+        let Some(stored) = ChatsDb(store).get_chat_message(&id)? else {
             break;
         };
         let message = stored_to_wire(&stored);

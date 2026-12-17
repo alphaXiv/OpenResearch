@@ -238,6 +238,28 @@ fn late_execution(harness: &str, session_id: &str, scope: &str, turn: &str) -> S
     format!("{harness}-late:{session_id}:{scope}:{turn}")
 }
 
+pub fn record_native_invocation(
+    store: &Store,
+    call_id: &str,
+    identity: &store::InvocationIdentity,
+    conversation: &str,
+    sample: Option<(&str, &str)>,
+) -> Result<()> {
+    TurnsDb(store).record_native_invocation(call_id, identity, Some(conversation))?;
+    if let Some((execution, sample_id)) = sample {
+        TurnsDb(store).record_usage_sample(
+            execution,
+            sample_id,
+            &identity.harness,
+            Some(&identity.model),
+            None,
+            &Default::default(),
+            crate::db::SampleCost::Unreported { one_request: false },
+        )?;
+    }
+    Ok(())
+}
+
 pub fn record_unowned(
     store: &Store,
     harness: &str,

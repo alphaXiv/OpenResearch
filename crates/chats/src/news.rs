@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use system::lease::Leases;
 
@@ -14,7 +13,6 @@ use crate::{Chats, TurnSubmission};
 use agents::transcript::{OrxDisplay, OrxKind, OrxSource};
 use store::Store;
 use system::error::Result;
-use turns::db::TurnsDb;
 use turns::transcript::stored_to_wire;
 use turns::{Reservation, Reserve};
 
@@ -142,12 +140,12 @@ pub fn chat_news(store: &Store, leases: &Leases, subscriber: Option<&str>) -> Re
 }
 
 fn echoes_its_subscriber(store: &Store, ready: &ReadyChatSubscription) -> Result<bool> {
-    let Some(turn) = TurnsDb(store).get_chat_turn(&ready.target_session_id, &ready.turn_id)? else {
+    let Some(turn) = ChatsDb(store).get_chat_turn(&ready.target_session_id, &ready.turn_id)? else {
         return Ok(false);
     };
     let Some(message) = turn
         .user_message_id
-        .map(|id| TurnsDb(store).get_chat_message(&id))
+        .map(|id| ChatsDb(store).get_chat_message(&id))
         .transpose()?
         .flatten()
     else {
@@ -204,7 +202,7 @@ fn answer_text(
     model: &str,
 ) -> Result<(String, OrxDisplay)> {
     let id = &ready.target_session_id;
-    let turn = TurnsDb(store).get_chat_turn(id, &ready.turn_id)?;
+    let turn = ChatsDb(store).get_chat_turn(id, &ready.turn_id)?;
     let answer = answer(store, &ready.assistant_message_id)?;
     let mut text = format!(
         "{ORX_MESSAGE_PREFIX}Chat `{id}` ({model}) finished its turn: **{}**.",
@@ -226,7 +224,7 @@ fn answer_text(
     }
     let user_message = turn
         .and_then(|turn| turn.user_message_id)
-        .map(|id| TurnsDb(store).get_chat_message(&id))
+        .map(|id| ChatsDb(store).get_chat_message(&id))
         .transpose()?
         .flatten();
     if let Some(message) = user_message {
@@ -294,7 +292,7 @@ pub fn tell(store: &Store, leases: &Leases, items: Vec<News>) -> Result<Vec<Stri
 }
 
 pub fn mark_told(store: &Store, leases: &Leases, subscriber: &str, target: &str) -> Result<()> {
-    let Some(turn) = TurnsDb(store).latest_chat_turn(target)? else {
+    let Some(turn) = ChatsDb(store).latest_chat_turn(target)? else {
         return Ok(());
     };
     let event = ToldEvent::Turn(&turn.id);
@@ -434,12 +432,8 @@ async fn steer_claimed_news(chat: &Arc<Chats>, session_id: &str, items: Vec<News
     Ok(())
 }
 
-pub async fn deliver_news(
-    chat: &Arc<Chats>,
-    store: Store,
-    data_dir_move_in_progress: Option<&Arc<AtomicBool>>,
-) -> Result<()> {
-    let moving = || data_dir_move_in_progress.is_some_and(|flag| flag.load(Ordering::SeqCst));
+pub async fn deliver_news(chat: &Arc<Chats>, store: Store, gate: &turns::LeaseGate) -> Result<()> {
+    let moving = || gate.moving();
     if moving() {
         return Ok(());
     }
@@ -483,15 +477,12 @@ pub async fn deliver_news(
         }
         if let Some(plan) = guard.plan_compaction(&store, false) {
             let session = session_id.clone();
-            let moving_flag = data_dir_move_in_progress.cloned();
+            let moving_flag = gate.clone();
             let owner = chat.clone();
             match guard
                 .compact_then(plan, move |guard| async move {
                     let chat = owner;
-                    if moving_flag
-                        .as_ref()
-                        .is_some_and(|flag| flag.load(Ordering::SeqCst))
-                    {
+                    if moving_flag.moving() {
                         guard.release().await;
                         return;
                     }

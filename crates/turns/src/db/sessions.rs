@@ -30,22 +30,30 @@ impl TurnsDb<'_> {
         self.update_chat_session(id, schema::chat_sessions::active_leaf_id.eq(leaf_id))
     }
 
-    pub fn set_chat_session_context_usage(self, id: &str, usage: &serde_json::Value) -> Result<()> {
+    pub(crate) fn set_chat_session_context_usage(
+        self,
+        id: &str,
+        usage: &serde_json::Value,
+    ) -> Result<()> {
         self.update_chat_session(id, schema::chat_sessions::context_usage_json.eq(usage))
     }
 
-    pub fn clear_chat_session_context_usage(self, id: &str) -> Result<()> {
+    pub(crate) fn clear_chat_session_context_usage(self, id: &str) -> Result<()> {
         self.update_chat_session(
             id,
             schema::chat_sessions::context_usage_json.eq(None::<serde_json::Value>),
         )
     }
 
-    pub fn set_chat_session_bootstrap_context(self, id: &str, context: Option<&str>) -> Result<()> {
+    pub(crate) fn set_chat_session_bootstrap_context(
+        self,
+        id: &str,
+        context: Option<&str>,
+    ) -> Result<()> {
         self.update_chat_session(id, schema::chat_sessions::bootstrap_context.eq(context))
     }
 
-    pub fn clear_chat_session_plan_reset(self, id: &str) -> Result<()> {
+    pub(crate) fn clear_chat_session_plan_reset(self, id: &str) -> Result<()> {
         self.update_chat_session(id, schema::chat_sessions::plan_reset_pending.eq(false))
     }
 

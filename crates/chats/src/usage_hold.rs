@@ -12,7 +12,6 @@ use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
 use turns::db::StoredChatTurn;
-use turns::db::TurnsDb;
 
 pub type Account<'a> = (&'a str, Option<&'a str>);
 
@@ -47,7 +46,7 @@ impl QueuedMessage {
             return Ok(true);
         }
 
-        let Some(turn) = TurnsDb(store)
+        let Some(turn) = ChatsDb(store)
             .latest_chat_turn(&session.id)?
             .filter(waiting_for_recovery)
         else {
@@ -58,7 +57,7 @@ impl QueuedMessage {
             if id == turn.assistant_message_id {
                 return Ok(true);
             }
-            let Some(marker) = TurnsDb(store).get_chat_message(&id)? else {
+            let Some(marker) = ChatsDb(store).get_chat_message(&id)? else {
                 break;
             };
             if !turns::transcript::stored_to_wire(&marker)
@@ -308,7 +307,7 @@ impl Chats {
             {
                 return Ok(None);
             }
-            Ok(TurnsDb(&store)
+            Ok(ChatsDb(&store)
                 .latest_chat_turn(session_id)?
                 .filter(|turn| session.active_leaf_id.as_ref() == Some(&turn.assistant_message_id)))
         });

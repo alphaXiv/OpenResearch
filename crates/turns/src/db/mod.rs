@@ -5,7 +5,6 @@ mod telemetry;
 mod turns;
 
 pub use acp::*;
-pub use swarm::*;
 pub use telemetry::*;
 pub use turns::*;
 

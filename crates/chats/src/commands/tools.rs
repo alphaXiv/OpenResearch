@@ -16,12 +16,11 @@ use super::Cx;
 use crate::db::ChatsDb;
 use crate::{delegation, env_request, news};
 use runs::db::RunsDb;
-use turns::db::TurnsDb;
 
 pub fn access(caller: &StoredChatSession) -> Result<SwarmToolAccess> {
     let store = Store::open()?;
     Ok(
-        if TurnsDb(&store)
+        if ChatsDb(&store)
             .get_swarm_member_by_session(&caller.id)?
             .is_some()
         {
@@ -231,7 +230,7 @@ tool!(
             if target.id == caller.id {
                 return Err(anyhow!("A chat cannot subscribe to itself.").into());
             }
-            let told = TurnsDb(&store)
+            let told = ChatsDb(&store)
                 .latest_chat_turn(&target.id)?
                 .filter(|turn| {
                     matches!(turn.state.as_str(), "completed" | "failed" | "interrupted")
@@ -1727,7 +1726,7 @@ async fn delegate(state: &Cx, caller: &StoredChatSession, args: DelegateArgs) ->
     }
     let request = trimmed(&args.client_request_id);
     let id = delegation::started_chat_id(caller, request);
-    if request.is_some() && TurnsDb(&store).latest_chat_turn(&id)?.is_some() {
+    if request.is_some() && ChatsDb(&store).latest_chat_turn(&id)?.is_some() {
         return Ok(format!(
             "Already started chat `{id}` for this clientRequestId."
         ));
@@ -2200,7 +2199,7 @@ impl Activity {
         if let Some(text) = at_work {
             return Ok((text.to_string(), true));
         }
-        let text = match TurnsDb(store).latest_chat_turn(&session.id)? {
+        let text = match ChatsDb(store).latest_chat_turn(&session.id)? {
             _ if session.archived => "done",
             Some(turn) if turn.state == "failed" => "failed",
             Some(_) => "idle",

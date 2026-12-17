@@ -1,11 +1,11 @@
 use super::ChatsDb;
+use super::StoredQueuedChatMessage;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Jsonb, Text};
 use store::schema;
 use system::error::{anyhow, Result};
 use turns::db::StoredChatMessage;
 use turns::db::StoredChatTurn;
-use turns::db::StoredQueuedChatMessage;
 
 impl ChatsDb<'_> {
     pub fn chat_turn_for_user_message(
@@ -112,7 +112,7 @@ impl ChatsDb<'_> {
         message: &StoredChatMessage,
     ) -> Result<bool> {
         let transaction = self.begin_immediate()?;
-        let changed = turns::db::TurnsDb(self.0).mark_chat_turn_recovered(id, recovered_by)?;
+        let changed = self.mark_chat_turn_recovered(id, recovered_by)?;
         if changed {
             turns::db::TurnsDb(self.0).upsert_chat_message(message)?;
         }

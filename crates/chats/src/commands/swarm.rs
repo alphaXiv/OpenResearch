@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{check_agent, Cx, SessionPath};
 use crate::db::ChatsDb;
+use crate::db::{StoredSwarm, StoredSwarmMember, SwarmConfig};
 use crate::db::{StoredSwarmPost, StoredSwarmQuestion};
 use crate::swarm::{self, StartSwarmRequest, SwapBy};
 use agents::FailureCause;
@@ -15,7 +16,6 @@ use runs::db::RunsDb;
 use store::{Store, StoredAgentSelection};
 use system::now_ms;
 use turns::db::TurnsDb;
-use turns::db::{StoredSwarm, StoredSwarmMember, SwarmConfig};
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -167,7 +167,7 @@ impl Command for GetSwarm {
         (): (),
     ) -> Result<SwarmDetail, ApiError> {
         let store = Store::open()?;
-        let Some(swarm) = TurnsDb(&store).get_swarm(&swarm_id)? else {
+        let Some(swarm) = ChatsDb(&store).get_swarm(&swarm_id)? else {
             return Err(not_found("swarm"));
         };
         Ok(build_swarm_detail(&cx, &swarm).await?)
@@ -263,7 +263,7 @@ impl Command for MarkSwarmRead {
         body: MarkReadBody,
     ) -> Result<OkReply, ApiError> {
         let store = Store::open()?;
-        let Some(swarm) = TurnsDb(&store).get_swarm(&swarm_id)? else {
+        let Some(swarm) = ChatsDb(&store).get_swarm(&swarm_id)? else {
             return Err(not_found("swarm"));
         };
         ChatsDb(&store).mark_swarm_user_read(&swarm_id, body.post_id)?;
@@ -400,7 +400,7 @@ impl Command for SwitchMemberAgent {
         )
         .await
         .map_err(bad_request)?;
-        let updated = TurnsDb(&Store::open()?)
+        let updated = ChatsDb(&Store::open()?)
             .get_swarm(&swarm_id)?
             .ok_or_else(|| not_found("swarm"))?;
         Ok(build_swarm_detail(&state, &updated).await?)

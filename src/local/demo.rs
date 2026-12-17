@@ -16,7 +16,6 @@ use projects::demo::{
     BRANCH, FIGURE_SESSION_ID, LITERATURE_SESSION_ID, OWNER, PROJECT_SLUG, REPO, SESSION_ID,
 };
 use runs::db::RunsDb;
-use turns::db::TurnsDb;
 
 pub const PROJECT_ID: &str = "demo_nanochat_v1";
 const FALLBACK_PROJECT_SLUG: &str = "demo_nanochat_v1";
@@ -862,7 +861,7 @@ fn validate_snapshot(store: &Store, repo: &Path, newly_created: bool) -> Result<
             "the reserved demo project is incomplete or modified; delete it and retry onboarding"
         ));
     }
-    let messages = TurnsDb(store).list_chat_messages(SESSION_ID)?;
+    let messages = chats::db::ChatsDb(store).list_chat_messages(SESSION_ID)?;
     if messages.len() != 2
         || messages[0].id != USER_MESSAGE_ID
         || messages[0].role != "user"
@@ -873,7 +872,7 @@ fn validate_snapshot(store: &Store, repo: &Path, newly_created: bool) -> Result<
             "the reserved demo conversation is incomplete or modified; delete it and retry onboarding"
         ));
     }
-    let figure_messages = TurnsDb(store).list_chat_messages(FIGURE_SESSION_ID)?;
+    let figure_messages = chats::db::ChatsDb(store).list_chat_messages(FIGURE_SESSION_ID)?;
     if figure_messages.len() != 2
         || figure_messages[0].id != FIGURE_USER_MESSAGE_ID
         || figure_messages[0].role != "user"
@@ -884,7 +883,8 @@ fn validate_snapshot(store: &Store, repo: &Path, newly_created: bool) -> Result<
             "the reserved demo figure conversation is incomplete or modified; delete it and retry onboarding"
         ));
     }
-    let literature_messages = TurnsDb(store).list_chat_messages(LITERATURE_SESSION_ID)?;
+    let literature_messages =
+        chats::db::ChatsDb(store).list_chat_messages(LITERATURE_SESSION_ID)?;
     if literature_messages.len() != 2
         || literature_messages[0].id != LITERATURE_USER_MESSAGE_ID
         || literature_messages[0].role != "user"

@@ -32,7 +32,7 @@ impl Chats {
     ) -> Result<bool> {
         let mut overrides = TurnOverrides::default();
         let store = Store::open()?;
-        let messages = TurnsDb(&store).list_chat_messages(session_id)?;
+        let messages = ChatsDb(&store).list_chat_messages(session_id)?;
         let target = messages
             .iter()
             .find(|m| m.id == message_id)
@@ -190,7 +190,7 @@ impl Chats {
             .await
             .ok_or_else(|| anyhow!("session is busy — interrupt it first"))?;
         let store = Store::open()?;
-        let messages = TurnsDb(&store).list_chat_messages(session_id)?;
+        let messages = ChatsDb(&store).list_chat_messages(session_id)?;
         let selected = messages
             .iter()
             .find(|m| m.id == leaf_id)
@@ -255,7 +255,7 @@ impl Chats {
         let parent = store
             .get_chat_session(&parent.id)?
             .ok_or_else(|| anyhow!("chat session is gone"))?;
-        let messages = TurnsDb(&store).list_chat_messages(&parent.id)?;
+        let messages = ChatsDb(&store).list_chat_messages(&parent.id)?;
         let mut session = side_chat_session(&parent, &messages);
         if let Some(agent) = agent {
             session.harness = agent.harness;
@@ -393,7 +393,7 @@ pub fn effective_bootstrap_context(
     session: &StoredChatSession,
 ) -> Result<Option<String>> {
     if let Some(context) = &session.bootstrap_context {
-        let messages = TurnsDb(store).list_chat_messages(&session.id)?;
+        let messages = ChatsDb(store).list_chat_messages(&session.id)?;
         let compacted = messages
             .iter()
             .rev()
@@ -426,7 +426,7 @@ pub fn effective_bootstrap_context(
     ) else {
         return Ok(None);
     };
-    let messages = TurnsDb(store).list_chat_messages(parent)?;
+    let messages = ChatsDb(store).list_chat_messages(parent)?;
     if !messages.iter().any(|message| &message.id == leaf) {
         return Err(anyhow!("side chat parent context is unavailable"));
     }
