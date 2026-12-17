@@ -1,4 +1,5 @@
 use crate::contract::Report;
+use crate::contract::SessionNote;
 use std::collections::HashMap;
 
 use serde_json::{json, Value};
@@ -129,7 +130,7 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, event: Event, tools: &mut ToolUpda
             }
             Some("session_info_update") => {
                 if let Some(title) = update["title"].as_str() {
-                    ctx.events.title(title, true);
+                    ctx.events.notify(SessionNote::Title { title, busy: true });
                 }
             }
             Some("usage_update") => {

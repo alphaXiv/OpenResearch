@@ -71,7 +71,7 @@ pub(super) async fn prompts(
         }
         let approved = opencode_auto_approve(ctx.permission_mode)
             || (ctx.permission_mode == Some(PermissionMode::Auto) && {
-                let configured = ctx.events.review_model()?;
+                let configured = ctx.events.models().review()?;
                 let chat = ctx.model.as_deref();
                 let local = match (&configured, chat) {
                     (Some(_), Some(chat)) => !serves_remotely(endpoint, chat).await,

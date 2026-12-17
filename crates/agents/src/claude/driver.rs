@@ -5,6 +5,7 @@ mod subagents;
 mod usage;
 
 use crate::contract::Report;
+use crate::contract::SessionNote;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -499,8 +500,10 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         }
         if let Some(profile) = ctx.profile.as_deref() {
             signed_out = true;
-            ctx.events
-                .auth_changed(Some(profile), HarnessAuthState::NeedsLogin);
+            ctx.events.notify(SessionNote::AuthChanged {
+                profile: Some(profile),
+                state: HarnessAuthState::NeedsLogin,
+            });
             ctx.sink.push_error(
                 "Claude Code is signed out of this account. Sign in to it again, then retry this message."
                     .to_string(),
@@ -520,7 +523,10 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         };
         let snapshot = host().auth_snapshot();
         if host().claim_auth_announcement(snapshot.generation) {
-            ctx.events.auth_changed(None, snapshot.state);
+            ctx.events.notify(SessionNote::AuthChanged {
+                profile: None,
+                state: snapshot.state,
+            });
         }
         if auth == HarnessAuthState::Ready
             && !attempt.had_activity

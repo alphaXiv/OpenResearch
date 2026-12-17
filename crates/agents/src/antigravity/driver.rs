@@ -742,7 +742,8 @@ fn apply_text_edits(ctx: &mut Turn<'_>, edits: Vec<(String, String)>) {
 
 fn turn_model(events: &dyn SessionEvents, started: i64) -> Option<String> {
     let models = events
-        .invocation_models(started)
+        .models()
+        .used_since(started)
         .inspect_err(|error| {
             eprintln!("orx up: could not read Antigravity's invocation models: {error}")
         })

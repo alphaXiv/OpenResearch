@@ -1,3 +1,4 @@
+use crate::contract::SessionNote;
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -36,7 +37,8 @@ pub(in crate::codex) fn token_notification(
     let known = models.lock().unwrap().get(&key).cloned();
     let model = known.or_else(|| {
         let model = events
-            .rerouted_model(&reroute_key(thread, turn))
+            .models()
+            .rerouted(&reroute_key(thread, turn))
             .or_else(|| rollout_turn_model(thread, turn))?;
         models.lock().unwrap().insert(key, model.clone());
         Some(model)
@@ -66,7 +68,10 @@ pub(super) fn capture_reroute(events: &dyn SessionEvents, models: &TurnModels, p
         .lock()
         .unwrap()
         .insert((thread.to_string(), turn.to_string()), model.to_string());
-    events.record_reroute(&reroute_key(thread, turn), model);
+    events.notify(SessionNote::Rerouted {
+        key: &reroute_key(thread, turn),
+        model,
+    });
 }
 
 pub(in crate::codex) fn record_unowned(

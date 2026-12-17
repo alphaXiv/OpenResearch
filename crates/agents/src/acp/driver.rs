@@ -1,4 +1,5 @@
 use crate::contract::Report;
+use crate::contract::SessionNote;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -46,7 +47,8 @@ pub(super) async fn configure(
     let events = &session.events;
     let session_id = &session.session_id;
     events
-        .native_configuration()?
+        .native()
+        .configuration()?
         .ok_or_else(|| anyhow!("This chat is not an ACP session"))?;
     let _reservation;
     let client = match host().connected(session_id).await {
@@ -55,7 +57,7 @@ pub(super) async fn configure(
             client
         }
         Err(_) => {
-            _reservation = Some(events.reserve().await?);
+            _reservation = Some(events.native().reserve().await?);
             let native_id = session
                 .native_session_id
                 .as_deref()
@@ -68,9 +70,9 @@ pub(super) async fn configure(
                 .restore(native_id, &cwd, orx_mcp_servers(&tools)?)
                 .await
             {
-                Ok(configuration) => {
-                    events.configure_natively(NativeConfiguration::Replace(&configuration))?
-                }
+                Ok(configuration) => events
+                    .native()
+                    .configure(NativeConfiguration::Replace(&configuration))?,
                 Err(error) => {
                     host().stop(session_id).await;
                     return Err(error);
@@ -145,7 +147,7 @@ async fn run_turn(ctx: &mut Turn<'_>, definition: &Definition) -> Result<()> {
         return Ok(());
     }
 
-    let apply_model = ctx.native_session_id.is_none() || ctx.events.handed_off()?;
+    let apply_model = ctx.native_session_id.is_none() || ctx.events.native().handed_off()?;
 
     let (cwd, _) = ctx.events.playbook(Some(SESSION_SKILLS_DIR)).await?;
     let session = open_session(ctx, definition, &cwd, true, None).await?;
@@ -156,7 +158,8 @@ async fn run_turn(ctx: &mut Turn<'_>, definition: &Definition) -> Result<()> {
     {
         let configuration = ctx
             .events
-            .native_configuration()?
+            .native()
+            .configuration()?
             .ok_or_else(|| anyhow!("ACP session no longer exists"))?;
         let option = configuration["configOptions"]
             .as_array()
@@ -180,7 +183,8 @@ async fn run_turn(ctx: &mut Turn<'_>, definition: &Definition) -> Result<()> {
                 .client
                 .configure(ctx.events.as_ref(), id, model)
                 .await?;
-            ctx.events.session_changed(true);
+            ctx.events
+                .notify(SessionNote::SessionChanged { busy: true });
         }
     }
     prompt_session(ctx, &session).await?;
@@ -244,7 +248,7 @@ pub async fn open_session(
     let mut restored = false;
     if client.native_id().is_none() {
         let saved_configuration = if persist_configuration {
-            ctx.events.native_configuration()?
+            ctx.events.native().configuration()?
         } else {
             None
         };
@@ -305,7 +309,8 @@ pub async fn open_session(
         restored = !created;
         if let Some(configuration) = configuration.filter(|_| persist_configuration) {
             ctx.events
-                .configure_natively(NativeConfiguration::Replace(&configuration))?;
+                .native()
+                .configure(NativeConfiguration::Replace(&configuration))?;
             if created {
                 if let Some(saved) = saved_configuration {
                     client
@@ -313,7 +318,8 @@ pub async fn open_session(
                         .await?;
                 }
             }
-            ctx.events.session_changed(true);
+            ctx.events
+                .notify(SessionNote::SessionChanged { busy: true });
         }
     }
     let native_id = client

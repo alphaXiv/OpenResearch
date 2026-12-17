@@ -469,28 +469,37 @@ pub trait Prompts {
     fn answers(&self) -> PromptAnswers;
 }
 
+pub enum SessionNote<'a> {
+    Closed,
+    BackgroundChanged,
+    Continuation,
+    AuthChanged {
+        profile: Option<&'a str>,
+        state: HarnessAuthState,
+    },
+    Title {
+        title: &'a str,
+        busy: bool,
+    },
+    SessionChanged {
+        busy: bool,
+    },
+    Rerouted {
+        key: &'a str,
+        model: &'a str,
+    },
+}
+
 #[async_trait]
 pub trait SessionEvents: Send + Sync {
-    fn session_id(&self) -> &str;
+    fn notify(&self, note: SessionNote<'_>);
     fn prepare_command(&self, command: &mut tokio::process::Command) -> Result<()>;
     async fn playbook(&self, skills_dir: Option<&'static str>) -> Result<(PathBuf, String)>;
     async fn playbook_file(&self, skills_dir: Option<&'static str>) -> Result<(PathBuf, PathBuf)>;
     fn up_port(&self) -> Option<u16>;
     fn agent_token(&self) -> String;
     fn delegated(&self) -> bool;
-    fn invocation_context(&self, model: &str) -> Result<String>;
-    async fn resolved_model(&self, profile: Option<&str>, model: &str) -> Option<String>;
-    fn record_reroute(&self, key: &str, model: &str);
-    fn rerouted_model(&self, key: &str) -> Option<String>;
     fn idle_usage(&self, events: &[UsageEvent]) -> Result<()>;
-    fn idle_output(
-        &self,
-        keeper: &KeptHandle,
-        offset: u64,
-        events: &[UsageEvent],
-        saved: &mut dyn FnMut() -> Result<()>,
-    ) -> Result<()>;
-    fn closed(&self);
     async fn is_busy(&self) -> bool;
     fn resolve_zombie_prompt(&self, prompt_id: &str);
     async fn steer(&self, text: String, shown: Option<OrxDisplay>) -> Result<()>;
@@ -505,22 +514,29 @@ pub trait SessionEvents: Send + Sync {
         previous: PermissionMode,
         mode: PermissionMode,
     ) -> Result<()>;
-    fn background_changed(&self);
-    fn continuation(&self);
-    fn auth_changed(&self, profile: Option<&str>, state: HarnessAuthState);
-
-    fn workdir(&self) -> Result<PathBuf>;
-    fn saved_parts(&self) -> Result<Vec<WirePart>>;
+    fn permission_id(&self) -> Result<Option<String>>;
     fn resolve_stale_prompts(&self) -> Result<()>;
     async fn set_plan_mode(&self, plan_mode: bool) -> Result<()>;
-    fn review_model(&self) -> Result<Option<String>>;
-    fn title(&self, title: &str, busy: bool);
-    fn permission_id(&self) -> Result<Option<String>>;
+    fn workdir(&self) -> Result<PathBuf>;
+    fn saved_parts(&self) -> Result<Vec<WirePart>>;
+    fn models(&self) -> &dyn SessionModels;
+    fn native(&self) -> &dyn NativeState;
+}
+
+#[async_trait]
+pub trait SessionModels: Send + Sync {
+    fn invocation_context(&self, model: &str) -> Result<String>;
+    async fn resolved(&self, profile: Option<&str>, model: &str) -> Option<String>;
+    fn rerouted(&self, key: &str) -> Option<String>;
+    fn used_since(&self, since: i64) -> Result<Vec<String>>;
+    fn review(&self) -> Result<Option<String>>;
+}
+
+#[async_trait]
+pub trait NativeState: Send + Sync {
+    fn configuration(&self) -> Result<Option<Value>>;
+    fn configure(&self, change: NativeConfiguration<'_>) -> Result<()>;
     fn handed_off(&self) -> Result<bool>;
-    fn invocation_models(&self, since: i64) -> Result<Vec<String>>;
-    fn native_configuration(&self) -> Result<Option<Value>>;
-    fn configure_natively(&self, change: NativeConfiguration<'_>) -> Result<()>;
-    fn session_changed(&self, busy: bool);
     async fn reserve(&self) -> Result<Box<dyn Send>>;
 }
 
