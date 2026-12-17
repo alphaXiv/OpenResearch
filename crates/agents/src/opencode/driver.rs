@@ -1,5 +1,5 @@
-use crate::contract::Record;
 use crate::contract::Report;
+use crate::contract::{commit_due, Commit, PendingSteer, Record, SteerFate, Write};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -107,8 +107,8 @@ async fn ensure_runtime(
                 if changed.is_err() { progress_open = false; continue; }
                 let mut part = WirePart::tool("opencode-setup", "OpenCode", "running", None);
                 if let Some(state) = &mut part.state { state.title = Some(progress.borrow().clone()); }
-                ctx.sink.upsert(part);
-                ctx.sink.save()?;
+                ctx.sink.write(Write::Part(part));
+                ctx.sink.commit(Commit::Message)?;
             }
         }
     };
@@ -122,7 +122,7 @@ async fn ensure_runtime(
         state.status = if result.is_ok() { "completed" } else { "error" }.into();
         state.error = result.as_ref().err().map(ToString::to_string);
     }
-    ctx.sink.save()?;
+    ctx.sink.commit(Commit::Message)?;
     result
 }
 
@@ -152,7 +152,7 @@ async fn resume_turn(ctx: &mut Turn<'_>, resume: Resume) -> Result<()> {
         .map_err(|error| anyhow!("This OpenCode turn has an unreadable checkpoint: {error}"))?;
     let saved_steers = std::mem::take(&mut checkpoint.steers);
     if !saved_steers.is_empty() {
-        match ctx.sink.steers().hold(saved_steers) {
+        match ctx.sink.hold_steers(saved_steers) {
             Ok(held) => checkpoint.steers = held,
             Err(error) => eprintln!(
                 "orx up: could not hold the steers turn {} sent before the restart: {error:#}",
@@ -230,7 +230,7 @@ impl Attempt<'_> {
         let mut stale = false;
         while !ended {
             let waited = {
-                let flush_due = ctx.sink.flush_due();
+                let flush_due = commit_due(ctx.sink.view().commit_due);
                 let steering = &mut ctx.steering;
                 tokio::select! {
                     event = events.next() => Waited::Event(event),
@@ -267,14 +267,17 @@ impl Attempt<'_> {
             let kind = event["type"].as_str().unwrap_or_default();
             let data = &event["data"];
             match fold(&mut self.steps, self.native_id, &event) {
-                Some(Folded::Text { part, delta }) => ctx.sink.append(&part, delta),
+                Some(Folded::Text { part, delta }) => ctx.sink.write(Write::Text {
+                    part_id: &part,
+                    delta,
+                }),
                 Some(Folded::Step(index)) => {
                     if kind == "session.step.started" && self.checkpoint.retry.take().is_some() {
                         self.commit(ctx)?;
-                        ctx.sink.retry().clear();
+                        ctx.sink.report(Report::RetryCleared);
                     }
                     for (part, _) in projected_parts(&self.steps[index]) {
-                        ctx.sink.upsert(part);
+                        ctx.sink.write(Write::Part(part));
                     }
                 }
                 None if kind == "session.inbox.delivered" => {
@@ -289,7 +292,7 @@ impl Attempt<'_> {
                         .position(|steer| inbox == Some(steer_inbox_id(&steer.id).as_str()))
                     {
                         let steer = self.checkpoint.steers.remove(index);
-                        ctx.sink.steers().record(&steer);
+                        ctx.sink.steer(SteerFate::Delivered(&steer));
                         self.commit(ctx)?;
                         stale = true;
                     }
@@ -344,16 +347,21 @@ impl Attempt<'_> {
                 && answered
                 && (stopped || matches!(outcome, Some("succeeded" | "interrupted")))
             {
-                ctx.sink.persist_delivery(DeliveryState::Accepted)?;
+                ctx.sink.record(Record::Delivery(DeliveryState::Accepted))?;
                 ctx.sink.report(Report::FinalTextTail);
                 return Ok(());
             }
             if let (true, Some(message)) = (delivered, &failure) {
-                ctx.sink.retry().native_exhausted();
+                ctx.sink.report(Report::NativeRetryExhausted);
                 if let Some(wait) = failure_retry_after {
-                    ctx.sink.usage_resets().model = Some(system::now_ms().saturating_add(wait));
+                    let mut resets = ctx.sink.view().usage_resets.clone();
+                    resets.model = Some(system::now_ms().saturating_add(wait));
+                    ctx.sink.report(Report::UsageResets(resets));
                 }
-                ctx.sink.fail("opencode_terminal", message.clone());
+                ctx.sink.report(Report::Failed {
+                    kind: "opencode_terminal",
+                    message: message.clone(),
+                });
                 return Err(anyhow!("OpenCode V2: {message}"));
             }
         }
@@ -364,11 +372,15 @@ impl Attempt<'_> {
     }
 
     async fn steer(&mut self, ctx: &mut Turn<'_>, steer: SteerMessage) -> Result<()> {
-        if !ctx.sink.steers().pending(&steer.id) {
+        if ctx
+            .sink
+            .pending_steer(PendingSteer::Id(&steer.id))
+            .is_none()
+        {
             return Ok(());
         }
         if self.endpoint.legacy_v2_api {
-            ctx.sink.steers().release(&steer.id);
+            ctx.sink.steer(SteerFate::Released(&steer.id));
             return Ok(());
         }
         let inbox_id = steer_inbox_id(&steer.id);
@@ -380,7 +392,7 @@ impl Attempt<'_> {
             self.checkpoint
                 .steers
                 .retain(|candidate| candidate.id != steer.id);
-            ctx.sink.steers().release(&steer.id);
+            ctx.sink.steer(SteerFate::Released(&steer.id));
             return Err(error);
         }
         match post_steer(self.endpoint, &format!("{}/prompt", self.path), &body).await {
@@ -393,7 +405,7 @@ impl Attempt<'_> {
                 self.checkpoint
                     .steers
                     .retain(|candidate| candidate.id != steer.id);
-                ctx.sink.steers().release(&steer.id);
+                ctx.sink.steer(SteerFate::Released(&steer.id));
                 self.commit(ctx)?;
             }
             PostSteer::Uncertain(error) => {
@@ -447,11 +459,11 @@ impl Attempt<'_> {
             let in_inbox = inbox_ids.as_ref().map(|ids| ids.contains(&inbox_id));
             match (in_export, in_inbox, cancelled) {
                 (Ok(true), _, _) => {
-                    ctx.sink.steers().record(&steer);
+                    ctx.sink.steer(SteerFate::Delivered(&steer));
                     delivered = true;
                 }
                 (_, _, Ok(true)) | (Ok(false), Ok(false), _) => {
-                    ctx.sink.steers().release(&steer.id);
+                    ctx.sink.steer(SteerFate::Released(&steer.id));
                 }
                 (Ok(false), Ok(true), cancel_result) => {
                     if let Err(error) = cancel_result {
@@ -464,7 +476,7 @@ impl Attempt<'_> {
                         "OpenCode kept a steered message in its inbox and could not cancel it; it will run on the next turn: \"{}\"",
                         steer.display
                     );
-                    ctx.sink.push_error(warning.clone());
+                    ctx.sink.write(Write::Error(warning.clone()));
                     retained_to_forget.push((steer.id, warning));
                 }
                 (export_res, inbox_res, cancel_res) => {
@@ -478,22 +490,25 @@ impl Attempt<'_> {
                         "orx up: could not confirm OpenCode steer {inbox_id} for chat {}: {cause}",
                         ctx.session_id
                     );
-                    ctx.sink.steers().record(&steer);
-                    ctx.sink.push_error(format!(
+                    ctx.sink.steer(SteerFate::Delivered(&steer));
+                    ctx.sink.write(Write::Error(format!(
                         "OpenCode did not confirm whether this steering message was delivered ({cause})"
-                    ));
+                    )));
                     unresolved_error = Some(cause);
                 }
             }
         }
         if let Err(error) = self.commit(ctx) {
             for (id, warning) in retained_to_forget {
-                let _ = ctx.sink.steers().block_stop(&id, &warning);
+                let _ = ctx.sink.steer(SteerFate::Held {
+                    steer_id: &id,
+                    reason: &warning,
+                });
             }
             return Err(error);
         }
         for (id, _) in retained_to_forget {
-            ctx.sink.steers().forget(&id);
+            ctx.sink.steer(SteerFate::Forgotten(&id));
         }
         if let Some(cause) = unresolved_error {
             return Err(anyhow!(
@@ -515,7 +530,7 @@ impl Attempt<'_> {
                 .any(|message| message["id"].as_str() == Some(inbox_id.as_str()))
             {
                 let steer = self.checkpoint.steers.remove(idx);
-                ctx.sink.steers().record(&steer);
+                ctx.sink.steer(SteerFate::Delivered(&steer));
                 recorded_steer = true;
             } else {
                 idx += 1;
@@ -572,8 +587,8 @@ impl Attempt<'_> {
             &mut self.recorded,
         )
         .await?;
-        if self.holds_prompt(&projection)? && ctx.sink.delivery() != DeliveryState::Accepted {
-            ctx.sink.persist_delivery(DeliveryState::Accepted)?;
+        if self.holds_prompt(&projection)? && ctx.sink.view().delivery != DeliveryState::Accepted {
+            ctx.sink.record(Record::Delivery(DeliveryState::Accepted))?;
         }
         let surfaced = self.surfaced.len();
         prompts(ctx, self.endpoint, self.path, &mut self.surfaced).await?;
@@ -630,7 +645,7 @@ impl Turn<'_> {
     }
 
     fn persist_native_session_id(&mut self, id: &str) -> Result<()> {
-        self.sink.persist_native_session(id)?;
+        self.sink.record(Record::NativeSession(Some(id)))?;
         self.input.native_session_id = Some(id.to_string());
         Ok(())
     }
@@ -672,7 +687,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         .map(|session| session.store)
         .unwrap_or(NativeStore::Isolated);
     if ctx.native_session_id.is_some() && native_session.is_none() {
-        if let Some(recovery) = ctx.sink.recovery_context("OpenCode")? {
+        if let Some(recovery) = ctx.sink.replay("OpenCode")? {
             ctx.text = format!("{recovery}\n\n{}", ctx.text);
         }
         ctx.native_session_id = None;
@@ -742,7 +757,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         steers: Vec::new(),
         retry: None,
     };
-    ctx.sink.persist_delivery(DeliveryState::Unknown)?;
+    ctx.sink.record(Record::Delivery(DeliveryState::Unknown))?;
     // A transport failure can follow durable admission. Never replay this POST.
     let admission = post(
         &endpoint,
@@ -751,7 +766,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     )
     .await;
     if admission.is_ok() {
-        ctx.sink.persist_delivery(DeliveryState::Accepted)?;
+        ctx.sink.record(Record::Delivery(DeliveryState::Accepted))?;
     }
     let mut turn = Attempt {
         endpoint: &endpoint,

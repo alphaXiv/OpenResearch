@@ -157,11 +157,16 @@ pub(super) async fn merge_projection(
                 .filter(|error| !error.is_null() && !is_interrupted_step(error))
             {
                 let message = error_text(error);
-                ctx.sink.retry().native_exhausted();
+                ctx.sink.report(Report::NativeRetryExhausted);
                 if let Some(wait) = error_retry_after_ms(error) {
-                    ctx.sink.usage_resets().model = Some(system::now_ms().saturating_add(wait));
+                    let mut resets = ctx.sink.view().usage_resets.clone();
+                    resets.model = Some(system::now_ms().saturating_add(wait));
+                    ctx.sink.report(Report::UsageResets(resets));
                 }
-                ctx.sink.fail("opencode_terminal", message.clone());
+                ctx.sink.report(Report::Failed {
+                    kind: "opencode_terminal",
+                    message: message.clone(),
+                });
                 return Err(anyhow!("OpenCode V2: {message}"));
             }
         }
@@ -206,15 +211,13 @@ pub(super) async fn merge_projection(
         }
     }
     if let Some(retry) = latest_retry {
-        ctx.sink.retry().show(
-            "native",
-            &error_text(&retry["error"]),
-            retry["attempt"].as_i64().unwrap_or(1),
-            None,
-            retry["at"].as_i64(),
-        );
+        ctx.sink.report(Report::NativeRetry {
+            reason: &error_text(&retry["error"]),
+            attempt: retry["attempt"].as_i64().unwrap_or(1),
+            next_retry_at: retry["at"].as_i64(),
+        });
     } else {
-        ctx.sink.retry().clear();
+        ctx.sink.report(Report::RetryCleared);
     }
     if let Some(usage) = latest_usage {
         ctx.sink.report(Report::Context(usage));
