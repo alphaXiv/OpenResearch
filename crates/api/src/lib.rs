@@ -215,6 +215,9 @@ impl From<system::error::Error> for ApiError {
         if store::is_db_locked(&err) {
             return Self(StatusCode::SERVICE_UNAVAILABLE, DB_BUSY.into());
         }
+        if err.downcast_ref::<system::settings::Unreadable>().is_some() {
+            return Self(StatusCode::BAD_REQUEST, format!("{err:#}"));
+        }
         if err.is::<NotFound>() {
             return Self(StatusCode::NOT_FOUND, format!("{err:#}"));
         }

@@ -196,11 +196,24 @@ pub fn read() -> Result<Settings> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(Settings::default())
         }
-        Err(error) => return Err(anyhow!("Could not read {}: {error}", path.display())),
+        Err(error) => {
+            return Err(Unreadable(format!("Could not read {}: {error}", path.display())).into())
+        }
     };
     serde_json::from_str(&raw)
-        .map_err(|error| anyhow!("Could not parse {}: {error}", path.display()))
+        .map_err(|error| Unreadable(format!("Could not parse {}: {error}", path.display())).into())
 }
+
+#[derive(Debug)]
+pub struct Unreadable(String);
+
+impl std::fmt::Display for Unreadable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unreadable {}
 
 pub(crate) fn read_for_paths() -> Option<Settings> {
     match read() {
@@ -211,6 +224,17 @@ pub(crate) fn read_for_paths() -> Option<Settings> {
                 eprintln!("orx: {error:#}; using the default data and cache directories")
             });
             None
+        }
+    }
+}
+
+pub fn dashboard_locale() -> String {
+    match read() {
+        Ok(settings) => settings.dashboard_locale.unwrap_or_else(|| "en".into()),
+        Err(error) => {
+            static WARNED: std::sync::Once = std::sync::Once::new();
+            WARNED.call_once(|| eprintln!("orx: {error:#}; using the English dashboard locale"));
+            "en".into()
         }
     }
 }
