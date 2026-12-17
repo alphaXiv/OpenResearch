@@ -109,9 +109,9 @@ impl ChatHost {
         let Some(session) = store.get_chat_session(session_id)? else {
             return Ok(None);
         };
-        if agents::permission_mode_for(&session.harness, permission_mode).is_none() {
+        let Some(mode) = agents::permission_mode_for(&session.harness, permission_mode) else {
             return Err(anyhow!("invalid permission mode for the selected agent"));
-        }
+        };
         {
             let mut changes = self.permission_changes.lock().unwrap();
             let revision = changes
@@ -122,9 +122,9 @@ impl ChatHost {
                 session_id.to_string(),
                 (revision, permission_mode.to_string()),
             );
-        }
-        if let Some(gate) = self.turns.gate_tokens.lock().unwrap().get_mut(session_id) {
-            gate.bypass = permission_mode == "bypass";
+            if let Some(gate) = self.turns.gate_tokens.lock().unwrap().get_mut(session_id) {
+                gate.bypass = mode == agents::PermissionMode::Bypass;
+            }
         }
         Ok(self.emit_session(store.get_chat_session(session_id)?).await)
     }
