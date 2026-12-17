@@ -1,5 +1,5 @@
 pub(crate) mod browser_cookies;
-mod credentials;
+pub(crate) mod credentials;
 pub(crate) mod latex;
 pub(crate) mod live;
 pub(crate) mod overleaf;

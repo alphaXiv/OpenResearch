@@ -29,10 +29,6 @@ const RATE_LIMIT_PAUSE: Duration = Duration::from_secs(15);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 const RETRY_AFTER_NETWORK_ERROR: Duration = Duration::from_secs(5);
 
-pub fn session() -> Option<(String, String)> {
-    super::credentials::session()
-}
-
 pub fn set_session(host: &str, raw: &str) -> Result<()> {
     let normalized = normalize_session(raw)?;
     let host = host.trim().to_ascii_lowercase();

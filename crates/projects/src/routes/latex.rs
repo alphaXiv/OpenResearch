@@ -101,8 +101,8 @@ pub struct ImportedOverleafSession {
 
 pub fn overleaf_state(link: Option<&crate::db::OverleafLink>) -> OverleafState {
     OverleafState {
-        has_token: crate::paper::overleaf::token().is_some(),
-        has_session: crate::paper::live::session().is_some(),
+        has_token: crate::paper::credentials::token().is_some(),
+        has_session: crate::paper::credentials::session().is_some(),
         link: link.map(|link| {
             let project = link.project();
             OverleafLinkView {
@@ -156,8 +156,8 @@ impl Command for GetOverleafSettings {
     async fn handle(_: Cx, (): (), (): ()) -> std::result::Result<OverleafSettings, ApiError> {
         blocking_api(move || {
             Ok(OverleafSettings {
-                has_token: crate::paper::overleaf::token().is_some(),
-                has_session: crate::paper::live::session().is_some(),
+                has_token: crate::paper::credentials::token().is_some(),
+                has_session: crate::paper::credentials::session().is_some(),
             })
         })
         .await
@@ -199,7 +199,7 @@ impl Command for SetOverleafToken {
                 "That does not look like an Overleaf token — it has spaces, line breaks, or characters a token does not contain. Copy it again from Overleaf's Account Settings.",
             ));
         }
-        crate::paper::overleaf::set_token(&token)?;
+        crate::paper::credentials::set_token(&token)?;
         Ok(OverleafToken { has_token: true })
     })
     .await
@@ -218,7 +218,7 @@ impl Command for DeleteOverleafToken {
 
     async fn handle(_: Cx, (): (), (): ()) -> std::result::Result<OverleafToken, ApiError> {
         blocking_api(move || {
-            crate::paper::overleaf::clear_token()?;
+            crate::paper::credentials::clear_token()?;
             Ok(OverleafToken { has_token: false })
         })
         .await
@@ -389,7 +389,7 @@ impl Command for StartOverleafLive {
         let events = cx.wiring.live_events.clone();
         blocking_api(move || {
         let target = overleaf_live_target(&id, &req.path, req.session_id.as_deref())?;
-        let (host, cookie) = crate::paper::live::session()
+        let (host, cookie) = crate::paper::credentials::session()
             .ok_or_else(|| bad_request("Add an Overleaf session cookie in Settings first."))?;
         if host != target.project.live_host() {
             return Err(bad_request(format!(
@@ -480,7 +480,7 @@ impl Command for LinkOverleaf {
     ) -> std::result::Result<OverleafState, ApiError> {
         blocking_api(move || {
             let (rel, _, full) = resolve_project_tex(&id, &req.path, req.session_id.as_deref())?;
-            let token = crate::paper::overleaf::token()
+            let token = crate::paper::credentials::token()
                 .ok_or_else(|| bad_request("Add an Overleaf Git authentication token first."))?;
             let raw = req.project.unwrap_or_default();
             let project = crate::paper::overleaf::parse_project(&raw).map_err(bad_request)?;
@@ -634,7 +634,7 @@ pub fn linked(
     id: &str,
     path: &str,
 ) -> std::result::Result<(String, crate::db::OverleafLink), ApiError> {
-    let token = crate::paper::overleaf::token()
+    let token = crate::paper::credentials::token()
         .ok_or_else(|| bad_request("Add an Overleaf Git authentication token first."))?;
     let link = ProjectsDb(&Store::open()?)
         .overleaf_link(id, path)?

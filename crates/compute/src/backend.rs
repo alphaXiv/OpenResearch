@@ -8,11 +8,11 @@ use tokio::sync::OwnedMutexGuard;
 
 pub use super::handle::Handle;
 use super::SourceSnapshot;
-pub(crate) use ::api::compute::{
+pub use orx_host_proto::{ByteRange, FileIdent, LogFile, LogPage};
+pub(crate) use store::{
     Contact, EngineRunState, LaunchSpec, LocalExperiment, LocalProject, Phase, SlurmDefaults,
     StoredRun,
 };
-pub use orx_host_proto::{ByteRange, FileIdent, LogFile, LogPage};
 use system::error::{anyhow, Result};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
