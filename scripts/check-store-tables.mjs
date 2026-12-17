@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -48,9 +48,6 @@ const TABLES = {
   watch_looks: ['runs'],
 }
 const OUTSIDE_DB = ['src/store_import.rs', 'src/store_import/legacy_upgrade.rs']
-const SQL_WRITES_PENDING = {
-  'crates/chats/src/db/messages.rs': ['chat_steer_receipts'],
-}
 const DB_TYPES = {
   AccountDb: 'account',
   AppDb: 'src',
@@ -59,20 +56,6 @@ const DB_TYPES = {
   RemoteDb: 'remote',
   RunsDb: 'runs',
   TurnsDb: 'turns',
-}
-const PENDING = {
-  TurnsDb: [
-    'crates/chats/src/commands/mod.rs',
-    'crates/chats/src/commands/swarm.rs',
-    'crates/chats/src/events.rs',
-    'crates/chats/src/forks.rs',
-    'crates/chats/src/lib.rs',
-    'crates/chats/src/queue.rs',
-    'crates/chats/src/run_notices.rs',
-    'crates/chats/src/shell.rs',
-    'crates/chats/src/switch.rs',
-    'src/commands/up/usage.rs',
-  ],
 }
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -108,17 +91,10 @@ for (const [crate, root] of roots) {
     const text = blank(readFileSync(path, 'utf8'))
     const line = at => text.slice(0, at).split('\n').length
     const inDb = shown(path).split('/').includes('db')
-    const named = new Set()
     for (const match of text.matchAll(new RegExp(`\\b(${Object.keys(DB_TYPES).join('|')})\\b`, 'g'))) {
       const [type, owner] = [match[1], DB_TYPES[match[1]]]
       if (owner === crate || inDb) continue
-      named.add(type)
-      if (!(PENDING[type] ?? []).includes(shown(path))) {
-        errors.push(`${shown(path)}:${line(match.index)}: ${crate} uses ${type}; call ${owner}'s public functions instead`)
-      }
-    }
-    for (const [type, pending] of Object.entries(PENDING)) {
-      if (pending.includes(shown(path)) && !named.has(type)) errors.push(`${shown(path)}: no longer uses ${type}; remove it from PENDING in scripts/check-store-tables.mjs`)
+      errors.push(`${shown(path)}:${line(match.index)}: ${crate} uses ${type}; call ${owner}'s public functions instead`)
     }
     const outside = !inDb && !OUTSIDE_DB.includes(shown(path))
     for (const match of text.matchAll(/\.conn\(\)|\bdiesel::|\bsql_query\b/g)) {
@@ -130,7 +106,6 @@ for (const [crate, root] of roots) {
       for (const write of token[0].matchAll(/\b(?:INSERT(?:\s+OR\s+[A-Z]+)?\s+INTO|REPLACE\s+INTO|UPDATE|DELETE\s+FROM)\s+([a-z_]+)/g)) {
         const table = write[1]
         if (!declared.has(table) || TABLES[table].includes(crate) || OUTSIDE_DB.includes(shown(path))) continue
-        if ((SQL_WRITES_PENDING[shown(path)] ?? []).includes(table)) continue
         errors.push(`${shown(path)}:${line(token.index + write.index)}: ${crate} writes ${table}, which ${TABLES[table][0]} owns; call ${TABLES[table][0]}'s public functions instead`)
       }
     }
@@ -154,10 +129,6 @@ for (const [crate, root] of roots) {
       }
     }
   }
-}
-
-for (const [type, pending] of Object.entries(PENDING)) {
-  for (const path of pending) if (!existsSync(join(repo, path))) errors.push(`scripts/check-store-tables.mjs: PENDING lists ${path} for ${type}, which does not exist`)
 }
 
 if (errors.length) {

@@ -15,7 +15,6 @@ use agents::transcript::{OrxDisplay, WirePart};
 use agents::PermissionMode;
 use store::{InvocationIdentity, LocalProject, Store};
 use system::error::{anyhow, Result};
-use turns::db::TurnsDb;
 use turns::record_unowned;
 
 struct ChatEvents {
@@ -71,9 +70,9 @@ impl SessionHost for ChatEvents {
         match note {
             SessionNote::Closed => {
                 let prefix = format!("{}-late:{}:", self.harness, self.session_id);
-                if let Err(error) = Store::open()
-                    .and_then(|store| TurnsDb(&store).finalize_usage_turns(&prefix, "cancelled"))
-                {
+                if let Err(error) = Store::open().and_then(|store| {
+                    turns::Turns::finalize_usage_turns(&store, &prefix, "cancelled")
+                }) {
                     eprintln!(
                         "orx up: could not close {} sub-agent usage: {error}",
                         self.harness
@@ -150,7 +149,7 @@ impl SessionHost for ChatEvents {
                     provider: None,
                 };
                 if let Err(error) = Store::open()
-                    .and_then(|store| TurnsDb(&store).record_native_reroute(key, &identity))
+                    .and_then(|store| turns::Turns::record_native_reroute(&store, key, &identity))
                 {
                     eprintln!("orx up: could not record {} reroute: {error}", self.harness);
                 }
@@ -331,7 +330,7 @@ impl SessionModels for ChatEvents {
     }
 
     fn used_since(&self, since: i64) -> Result<Vec<String>> {
-        TurnsDb(&Store::open()?).chat_invocation_models(&self.harness, &self.session_id, since)
+        turns::Turns::invocation_models(&Store::open()?, &self.harness, &self.session_id, since)
     }
 
     fn review(&self) -> Result<Option<String>> {
@@ -342,8 +341,7 @@ impl SessionModels for ChatEvents {
 #[async_trait]
 impl NativeState for ChatEvents {
     fn configuration(&self) -> Result<Option<Value>> {
-        Ok(TurnsDb(&Store::open()?)
-            .acp_session_state(&self.session_id)?
+        Ok(turns::Turns::acp_state(&Store::open()?, &self.session_id)?
             .map(|state| state.configuration))
     }
 

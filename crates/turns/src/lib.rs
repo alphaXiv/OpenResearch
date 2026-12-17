@@ -7,6 +7,7 @@ mod env;
 mod interrupt;
 mod launch;
 mod permissions;
+mod records;
 mod restart;
 mod sink;
 mod slot;

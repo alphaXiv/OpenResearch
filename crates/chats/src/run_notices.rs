@@ -12,7 +12,6 @@ use crate::{
 use store::Store;
 use system::error::{anyhow, Result};
 use system::now_ms;
-use turns::db::TurnsDb;
 use turns::TurnEvent;
 use turns::TurnOverrides;
 use turns::{Reservation, Reserve};
@@ -62,7 +61,7 @@ pub async fn send_run_notice_batch(
             .ok_or_else(|| PermanentRunNoticeError("Chat was deleted".into()))?;
         let launch = if session.harness.starts_with("acp:") {
             Some(
-                match TurnsDb(&store).acp_session_state(session_id)? {
+                match turns::Turns::acp_state(&store, session_id)? {
                     Some(state) => Some(state),
                     None if session.native_session_id.is_some()
                         || !agents::custom_agent_definitions()
@@ -71,7 +70,7 @@ pub async fn send_run_notice_batch(
                     {
                         None
                     }
-                    None => TurnsDb(&store).ensure_acp_session_state(session_id)?,
+                    None => turns::Turns::ensure_acp_state(&store, session_id)?,
                 }
                 .filter(|state| state.launch.id == session.harness)
                 .ok_or_else(|| {

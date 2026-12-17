@@ -17,7 +17,6 @@ use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
 use turns::db::StoredChatMessage;
-use turns::db::TurnsDb;
 use turns::Stop;
 use turns::TurnOverrides;
 use turns::{session_harness, transcript::stored_to_wire, TurnEvent};
@@ -30,8 +29,7 @@ pub fn fresh_branches(session: &StoredChatSession) -> bool {
 
 pub fn refuse_acp_switch(store: &Store, session_id: &str, harness: &str) -> Result<()> {
     if harness.starts_with("acp:")
-        && TurnsDb(store)
-            .acp_session_state(session_id)?
+        && turns::Turns::acp_state(store, session_id)?
             .is_some_and(|state| state.launch.id != harness)
     {
         return Err(anyhow!(

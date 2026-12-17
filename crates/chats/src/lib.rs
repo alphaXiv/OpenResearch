@@ -91,7 +91,6 @@ use agents::ResumeAction;
 use store::{LocalProject, Store, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
-use turns::db::TurnsDb;
 use turns::db::{ChatTurnAdmission, StoredChatMessage, StoredChatTurn};
 use turns::interrupt_background;
 use turns::transcript::cleanup_session_transcript_artifacts;
@@ -211,9 +210,9 @@ pub(crate) fn import_native_chat(
     }
     ChatsDb(store).create_chat_session(&session)?;
     for row in &rows {
-        TurnsDb(store).upsert_chat_message(row)?;
+        turns::Turns::upsert_message(store, row)?;
     }
-    TurnsDb(store).set_chat_session_active_leaf(&session.id, Some(&leaf))?;
+    turns::Turns::set_active_leaf(store, &session.id, Some(&leaf))?;
     tx.commit()?;
     store
         .get_chat_session(&session.id)?
@@ -328,8 +327,7 @@ fn native_harness(
     store: &Store,
     session: &StoredChatSession,
 ) -> Result<Option<(Box<dyn agents::contract::Driver>, Value)>> {
-    let Some(state) = TurnsDb(store)
-        .acp_session_state(&session.id)?
+    let Some(state) = turns::Turns::acp_state(store, &session.id)?
         .filter(|state| state.launch.id == session.harness)
     else {
         return Ok(None);
@@ -1182,7 +1180,7 @@ impl Chats {
     pub(crate) async fn resume_quit_turns(self: &Arc<Self>) {
         self.resuming_quit_turns
             .store(true, std::sync::atomic::Ordering::SeqCst);
-        let turns = match Store::open().and_then(|store| TurnsDb(&store).chat_turns_to_resume()) {
+        let turns = match Store::open().and_then(|store| turns::Turns::turns_to_resume(&store)) {
             Ok(turns) => turns,
             Err(error) => {
                 eprintln!("orx up: could not read the turns the last server stopped: {error:#}");
@@ -1312,7 +1310,7 @@ impl Chats {
         let id = client_turn_id.as_deref().filter(|id| !id.trim().is_empty());
         let request_hash = message_request_hash(&text, &overrides, &attachments, &annotations)?;
         if let Some(id) = id {
-            if let Some((hash, delivered)) = TurnsDb(&store).steer_receipt(session_id, id)? {
+            if let Some((hash, delivered)) = turns::Turns::steer_receipt(&store, session_id, id)? {
                 if hash != request_hash {
                     return Err(client_turn_conflict());
                 }
@@ -1458,7 +1456,7 @@ impl Chats {
         } = req;
         if let Some(id) = client_turn_id.as_deref().filter(|id| !id.trim().is_empty()) {
             if let Some((hash, delivered)) =
-                TurnsDb(&Store::open()?).steer_receipt(session_id, id)?
+                turns::Turns::steer_receipt(&Store::open()?, session_id, id)?
             {
                 if hash != message_request_hash(&text, &overrides, &attachments, &annotations)? {
                     return Err(client_turn_conflict());
@@ -1804,22 +1802,26 @@ impl Chats {
                     .persist_recovery_settings(&store, &mut session, &settings, None)
                     .and_then(|()| ChatsDb(&store).set_chat_turn_settings(turn_id, &settings_json))
                     .and_then(|()| {
-                        TurnsDb(&store).upsert_chat_message(&StoredChatMessage {
-                            id: assistant.id.clone(),
-                            session_id: session_id.to_string(),
-                            role: assistant.role.clone(),
-                            parts_json: assistant_parts,
-                            created_at: assistant.created_at,
-                            completed_at: assistant.completed_at,
-                            parent_id: assistant.parent_id.clone(),
-                            base_native_session_id: None,
-                            result_native_session_id: None,
-                            result_native_message_id: None,
-                            native_harness: None,
-                        })
+                        turns::Turns::upsert_message(
+                            &store,
+                            &StoredChatMessage {
+                                id: assistant.id.clone(),
+                                session_id: session_id.to_string(),
+                                role: assistant.role.clone(),
+                                parts_json: assistant_parts,
+                                created_at: assistant.created_at,
+                                completed_at: assistant.completed_at,
+                                parent_id: assistant.parent_id.clone(),
+                                base_native_session_id: None,
+                                result_native_session_id: None,
+                                result_native_message_id: None,
+                                native_harness: None,
+                            },
+                        )
                     });
                 if let Err(error) = persist_retry {
-                    let _ = TurnsDb(&store).fail_chat_turn(
+                    let _ = turns::Turns::fail_turn(
+                        &store,
                         turn_id,
                         "not_sent",
                         "recovery_setup",
@@ -1854,7 +1856,8 @@ impl Chats {
                 let submission = match launched {
                     Ok(submission) => submission,
                     Err(error) => {
-                        let _ = TurnsDb(&store).fail_chat_turn(
+                        let _ = turns::Turns::fail_turn(
+                            &store,
                             turn_id,
                             "not_sent",
                             "recovery_launch",
@@ -2510,7 +2513,7 @@ impl Chats {
             }
         }
         if session.archived && !flag_wake {
-            TurnsDb(&store).set_chat_session_archived(&session.id, false)?;
+            turns::Turns::set_archived(&store, &session.id, false)?;
             session.archived = false;
         }
         let saved_images = images.resolve()?;
@@ -2735,7 +2738,7 @@ impl Chats {
                             },
                         )?
                         .delivering(delivery, continuation);
-                    let admitted = TurnsDb(&store).append_chat_turn(stored_user.as_ref(), &turn)?;
+                    let admitted = turns::Turns::append_turn(&store, stored_user.as_ref(), &turn)?;
                     if matches!(admitted, ChatTurnAdmission::Inserted) {
                         if let Some(previous) = previous_flag_turn {
                             runs::Runs::reattach_flag_wakes(
@@ -2776,7 +2779,7 @@ impl Chats {
             if let Some(user_msg) = user_msg.as_ref() {
                 self.emit(TurnEvent::message(user_msg, &session.id));
             }
-            let _ = TurnsDb(&store).touch_chat_session(&session.id);
+            let _ = turns::Turns::touch_chat(&store, &session.id);
             let session = store
                 .get_chat_session(&session.id)
                 .ok()
@@ -3422,7 +3425,7 @@ pub fn import_session(
 ) -> Result<()> {
     ChatsDb(store).create_chat_session(session)?;
     for message in messages {
-        TurnsDb(store).upsert_chat_message(message)?;
+        turns::Turns::upsert_message(store, message)?;
     }
-    TurnsDb(store).set_chat_session_active_leaf(&session.id, session.active_leaf_id.as_deref())
+    turns::Turns::set_active_leaf(store, &session.id, session.active_leaf_id.as_deref())
 }

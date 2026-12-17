@@ -20,7 +20,6 @@ use system::now_ms;
 use crate::db::ChatsDb;
 use crate::swarm::SwarmCoordinatorHandle;
 use crate::Chats;
-use turns::db::TurnsDb;
 
 pub use crate::db::UsageLimit;
 
@@ -904,7 +903,7 @@ impl Command for GetChatSession {
             let session = store
                 .get_chat_session(&id)?
                 .ok_or_else(|| not_found("chat session"))?;
-            let reported_model = TurnsDb(&store).last_reported_chat_model(&id)?;
+            let reported_model = turns::Turns::last_reported_model(&store, &id)?;
             (
                 session,
                 reported_model.map(|model| agents::models::routes::canonical(&model)),
@@ -1797,7 +1796,7 @@ impl Command for UpdateChatSession {
                 }
             }
             let store = Store::open()?;
-            TurnsDb(&store).set_chat_session_archived(&id, archived)?;
+            turns::Turns::set_archived(&store, &id, archived)?;
             state
                 .chat
                 .emit_session(store.get_chat_session(&id)?)
@@ -2044,7 +2043,7 @@ impl Command for ChatSubmission {
             return Err(not_found("chat session"));
         }
         Ok(Submission {
-            accepted: TurnsDb(&store).has_chat_submission(&id, &client_id)?,
+            accepted: turns::Turns::has_submission(&store, &id, &client_id)?,
         })
     }
 }
@@ -2831,7 +2830,7 @@ impl Command for StopAndArchiveChat {
                     runs::Runs::dismiss_run_notices(&store, &run.id, &session, now_ms())?;
                 }
             }
-            TurnsDb(&store).set_chat_session_archived(&id, true)?;
+            turns::Turns::set_archived(&store, &id, true)?;
             guard.release().await;
             let session = chat
                 .emit_session(store.get_chat_session(&id)?)

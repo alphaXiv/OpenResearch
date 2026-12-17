@@ -12,7 +12,6 @@ use system::error::{anyhow, Result};
 use system::now_ms;
 use system::process::kill_shell_group;
 use turns::db::StoredChatMessage;
-use turns::db::TurnsDb;
 use turns::transcript::cap_tool_text;
 use turns::{transcript::stored_to_wire, TurnEvent};
 
@@ -274,7 +273,7 @@ impl Chats {
             return Err(anyhow!("chat session is gone"));
         };
         if session.archived {
-            TurnsDb(&store).set_chat_session_archived(session_id, false)?;
+            turns::Turns::set_archived(&store, session_id, false)?;
         }
         let mut message = WireMessage {
             id: format!("msg_{}", uuid::Uuid::new_v4()),
@@ -284,20 +283,23 @@ impl Chats {
             completed_at: None,
             parent_id: None,
         };
-        message.parent_id = TurnsDb(&store).upsert_chat_message_on_branch(&StoredChatMessage {
-            id: message.id.clone(),
-            session_id: session_id.to_string(),
-            role: "user".into(),
-            parts_json: serde_json::to_value(&message.parts)?,
-            created_at: message.created_at,
-            completed_at: message.completed_at,
-            parent_id: None,
-            base_native_session_id: None,
-            result_native_session_id: None,
-            result_native_message_id: None,
-            native_harness: None,
-        })?;
-        TurnsDb(&store).touch_chat_session(session_id)?;
+        message.parent_id = turns::Turns::upsert_message_on_branch(
+            &store,
+            &StoredChatMessage {
+                id: message.id.clone(),
+                session_id: session_id.to_string(),
+                role: "user".into(),
+                parts_json: serde_json::to_value(&message.parts)?,
+                created_at: message.created_at,
+                completed_at: message.completed_at,
+                parent_id: None,
+                base_native_session_id: None,
+                result_native_session_id: None,
+                result_native_message_id: None,
+                native_harness: None,
+            },
+        )?;
+        turns::Turns::touch_chat(&store, session_id)?;
         self.emit(TurnEvent::message(&message, session_id));
         self.emit_session(store.get_chat_session(session_id)?).await;
         Ok(message)

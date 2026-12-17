@@ -27,7 +27,7 @@ impl ChatsDb<'_> {
             self.create_chat_session(session)?;
         }
         for message in messages {
-            turns::db::TurnsDb(self.0).insert_chat_message(message)?;
+            turns::Turns::insert_message(self.0, message)?;
         }
         tx.commit()?;
         Ok(true)

@@ -14,7 +14,6 @@ use agents::FailureCause;
 use runs::is_terminal_status;
 use store::{Store, StoredAgentSelection};
 use system::now_ms;
-use turns::db::TurnsDb;
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -571,8 +570,7 @@ pub async fn build_swarm_detail(
             .get(member.session_id.as_str())
             .copied()
             .unwrap_or(0);
-        let listed_usd: u64 = TurnsDb(&store)
-            .chat_cost(&member.session_id)?
+        let listed_usd: u64 = turns::Turns::chat_cost(&store, &member.session_id)?
             .into_iter()
             .filter(|cost| cost.currency == "USD")
             .map(|cost| cost.micros)

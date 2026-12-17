@@ -69,7 +69,7 @@ impl ChatsDb<'_> {
 
     pub fn create_chat_session(self, s: &StoredChatSession) -> Result<()> {
         use schema::chat_sessions as c;
-        let acp_state = turns::db::TurnsDb(self.0).acp_launch_for_session(s)?;
+        let acp_state = turns::Turns::acp_launch_for(self.0, s)?;
         let tx = self.begin_immediate()?;
         diesel::insert_into(c::table)
             .values((
@@ -96,7 +96,7 @@ impl ChatsDb<'_> {
             ))
             .execute(&mut *self.conn())?;
         if let Some(state) = acp_state {
-            turns::db::TurnsDb(self.0).save_acp_session_state(&s.id, &state)?;
+            turns::Turns::save_acp_state(self.0, &s.id, &state)?;
         }
         tx.commit()
     }
@@ -482,7 +482,7 @@ impl ChatsDb<'_> {
         )
         .bind::<Text, _>(id)
         .execute(&mut *self.conn())?;
-        turns::db::TurnsDb(self.0).upsert_chat_message(marker)?;
+        turns::Turns::upsert_message(self.0, marker)?;
         self.update_chat_session(
             id,
             (

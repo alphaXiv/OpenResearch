@@ -17,7 +17,6 @@ use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
 use turns::db::StoredChatMessage;
-use turns::db::TurnsDb;
 use turns::transcript::{is_reseeded_compaction, COMPACTED_TOOL};
 use turns::Reserve;
 use turns::TurnOverrides;
@@ -127,7 +126,7 @@ impl Chats {
             rewind_target(anchor)
         };
         self.leave_branch(&session).await?;
-        TurnsDb(&store).set_chat_session_active_leaf(session_id, leaf.as_deref())?;
+        turns::Turns::set_active_leaf(&store, session_id, leaf.as_deref())?;
         if forks {
             fork_branch(
                 &store,
@@ -137,7 +136,7 @@ impl Chats {
                 leaf.as_deref(),
             )?;
         } else if let Some(native) = &rewind {
-            TurnsDb(&store).set_chat_session_native_id(session_id, native.as_deref())?;
+            turns::Turns::set_native_session(&store, session_id, native.as_deref(), None)?;
         }
         self.emit(ChatEvent::ChatBranch {
             session_id: session_id.to_string(),
@@ -163,14 +162,18 @@ impl Chats {
         let started = matches!(&submitted, Ok(TurnSubmission::Started(_)));
         if !started {
             if forks || rewind.is_some() {
-                let _ = TurnsDb(&store).set_chat_session_native_fork(
+                let _ = turns::Turns::set_native_session(
+                    &store,
                     session_id,
                     session.native_session_id.as_deref(),
                     session.native_fork_at.as_deref(),
                 );
             }
-            let _ = TurnsDb(&store)
-                .set_chat_session_active_leaf(session_id, session.active_leaf_id.as_deref());
+            let _ = turns::Turns::set_active_leaf(
+                &store,
+                session_id,
+                session.active_leaf_id.as_deref(),
+            );
             self.emit(ChatEvent::ChatBranch {
                 session_id: session_id.to_string(),
                 active_leaf_id: session.active_leaf_id,
@@ -200,7 +203,7 @@ impl Chats {
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
         self.leave_branch(&session).await?;
-        TurnsDb(&store).set_chat_session_active_leaf(session_id, Some(&tip.id))?;
+        turns::Turns::set_active_leaf(&store, session_id, Some(&tip.id))?;
         if forks_at_message(&session.harness) {
             fork_branch(
                 &store,
@@ -210,7 +213,7 @@ impl Chats {
                 Some(&tip.id),
             )?;
         } else if fresh_branches(&session) {
-            TurnsDb(&store).set_chat_session_native_id(session_id, None)?;
+            turns::Turns::set_native_session(&store, session_id, None, None)?;
         } else {
             let resume = active_path(&messages, Some(tip.id.as_str()))
                 .into_iter()
@@ -227,7 +230,7 @@ impl Chats {
                         .clone()
                         .or_else(|| message.base_native_session_id.clone())
                 });
-            TurnsDb(&store).set_chat_session_native_id(session_id, resume.as_deref())?;
+            turns::Turns::set_native_session(&store, session_id, resume.as_deref(), None)?;
         }
         self.emit(ChatEvent::ChatBranch {
             session_id: session_id.to_string(),
@@ -320,7 +323,7 @@ pub fn fork_branch(
     leaf: Option<&str>,
 ) -> Result<()> {
     let (native, at) = fork_point(messages, harness, leaf).unzip();
-    TurnsDb(store).set_chat_session_native_fork(session_id, native.as_deref(), at.as_deref())
+    turns::Turns::set_native_session(store, session_id, native.as_deref(), at.as_deref())
 }
 
 pub fn rewind_target(anchor: &StoredChatMessage) -> Option<Option<String>> {

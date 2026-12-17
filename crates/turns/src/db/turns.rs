@@ -356,6 +356,22 @@ impl TurnsDb<'_> {
             == 1)
     }
 
+    pub(crate) fn consume_queued_steer(self, id: &str) -> Result<()> {
+        use schema::chat_queued_messages;
+        let tx = self.begin_immediate()?;
+        diesel::sql_query(
+            "INSERT OR IGNORE INTO chat_steer_receipts (session_id, client_turn_id, request_hash, delivered)
+             SELECT session_id, client_turn_id, request_hash, 1
+             FROM chat_queued_messages
+             WHERE id = ?1",
+        )
+        .bind::<Text, _>(id)
+        .execute(&mut *self.conn())?;
+        diesel::delete(chat_queued_messages::table.find(id)).execute(&mut *self.conn())?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn finish_steer(self, session_id: &str, client_turn_id: &str) -> Result<()> {
         use schema::chat_steer_receipts;
         diesel::update(chat_steer_receipts::table.find((session_id, client_turn_id)))

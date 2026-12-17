@@ -9,7 +9,7 @@ pub use telemetry::*;
 pub use turns::*;
 
 #[derive(Clone, Copy)]
-pub struct TurnsDb<'a>(pub &'a store::Store);
+pub(crate) struct TurnsDb<'a>(pub(crate) &'a store::Store);
 
 impl std::ops::Deref for TurnsDb<'_> {
     type Target = store::Store;
