@@ -21,44 +21,30 @@ impl AgentSkill {
     }
 }
 
-static BUNDLED: &[AgentSkill] = include!(concat!(env!("OUT_DIR"), "/agent_skills.rs"));
+pub static BUNDLED: &[AgentSkill] = include!(concat!(env!("OUT_DIR"), "/agent_skills.rs"));
 
-pub const RETIRED_SKILL_NAMES: &[&str] = &[
+const RETIRED_SKILL_NAMES: &[&str] = &[
     "orx-lit",
     "orx-compute-k8s",
     "orx-evidence",
     "orx-logs",
     "orx-instances",
+    "orx-agent-delegation",
+    "orx-create",
+    "orx-experiment-tree",
+    "orx-results",
 ];
 
-const FULL_ONLY: &[&str] = &["orx-create"];
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SkillSet {
-    Local,
-    Full,
-}
-
-pub fn skills(set: SkillSet) -> Vec<&'static AgentSkill> {
+pub fn find(name: &str) -> Option<&'static AgentSkill> {
+    let want = name.trim();
     BUNDLED
         .iter()
-        .filter(|skill| set == SkillSet::Full || !FULL_ONLY.contains(&skill.name))
-        .collect()
-}
-
-pub fn find(name: &str, set: SkillSet) -> Option<&'static AgentSkill> {
-    let want = name.trim();
-    skills(set)
-        .into_iter()
         .find(|s| s.name == want || s.name.strip_prefix("orx-") == Some(want))
 }
 
-pub fn find_resource(
-    path: &str,
-    set: SkillSet,
-) -> Option<(&'static AgentSkill, &'static AgentSkillResource)> {
+pub fn find_resource(path: &str) -> Option<(&'static AgentSkill, &'static AgentSkillResource)> {
     let (skill_name, requested) = path.trim().split_once('/')?;
-    let skill = find(skill_name, set)?;
+    let skill = find(skill_name)?;
     let exact = requested.trim();
     let shorthand = format!("references/{exact}.md");
     skill
@@ -68,24 +54,18 @@ pub fn find_resource(
         .map(|resource| (skill, resource))
 }
 
-pub fn ensure_session_skills(worktree: &Path, skills_dir_rel: &str) -> Result<()> {
-    let base = worktree.join(skills_dir_rel);
+pub fn install(base: &Path) -> Result<()> {
+    let remove = |dir: &Path| match std::fs::remove_dir_all(dir) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(anyhow!("Could not remove {}: {}", dir.display(), error)),
+    };
     for name in RETIRED_SKILL_NAMES {
-        let dir = base.join(name);
-        match std::fs::remove_dir_all(&dir) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(anyhow!("Could not remove {}: {}", dir.display(), error));
-            }
-        }
+        remove(&base.join(name))?;
     }
-    for skill in skills(SkillSet::Local) {
+    for skill in BUNDLED {
         let dir = base.join(skill.name);
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir)
-                .map_err(|e| anyhow!("Could not refresh {}: {}", dir.display(), e))?;
-        }
+        remove(&dir)?;
         std::fs::create_dir_all(&dir)
             .map_err(|e| anyhow!("Could not create {}: {}", dir.display(), e))?;
         let path = dir.join("SKILL.md");

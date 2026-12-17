@@ -6,16 +6,17 @@ same data benefits from multiple distinct views; never add views just to fill
 the selector. The template handles chart styling, controls, and interactions.
 Use real run data, preserve raw values, and state the seed count.
 
-Vendor both files beside the rendering script:
+Work in the output folder under the absolute Artifacts directory from the
+playbook. Put both files beside the rendering script.
 
 ```sh
-orx skill figures/assets/orx-chart.html > artifacts/orx-chart.html
-orx skill figures/assets/orx_chart.py > artifacts/orx_chart.py
+orx skill figures/assets/orx-chart.html > orx-chart.html
+orx skill figures/assets/orx_chart.py > orx_chart.py
 ```
 
 ```python
 from orx_chart import render_chart
-render_chart("artifacts/loss.html", title="Learning-rate comparison",
+render_chart("loss.html", title="Learning-rate comparison",
     subtitle="20 steps · single seed",
     metrics=[dict(key="loss", label="Validation loss", unit="nats/token")],
     series=[dict(name="LR 0.001", points=baseline_rows),
@@ -27,7 +28,8 @@ metric is skipped. Pass at least one finite point per metric; use matching steps
 for run comparisons. Import from the directory where you vendored the helper.
 Keep HTML self-contained: no CDN scripts, external fonts, or network dependency.
 
-Embed the result inline using image syntax (HTML opens as a sandboxed figure):
+Embed the result using its path from the Artifacts directory. For a chart
+at the root, the chat link looks like this.
 
 ```markdown
 ![Learning-rate comparison](artifacts/loss.html)

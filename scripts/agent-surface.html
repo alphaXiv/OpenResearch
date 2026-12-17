@@ -266,8 +266,7 @@ const fanout = (() => {
   for (const t of alphaxivTools) add(`tool:alphaxiv:${t.name}`, "mcp", t.name, tokens(JSON.stringify(t)), ["mcp", t.name]);
   for (const c of commands) if (c.texts.size) add(`cmd:${c.path}`, "cli", `orx ${c.path}`, 0, ["cli", c.path]);
 
-  const local = S.skills.filter((s) => s.inLocalSet);
-  for (const s of local) link("playbook", s.name, "context");
+  for (const s of S.skills) link("playbook", s.name, "context");
   link("playbook", "mcp:orx", "inject");
   link("playbook", "mcp:alphaxiv", "inject");
   for (const t of orxTools) link("mcp:orx", `tool:orx:${t.name}`, "inject");
@@ -325,7 +324,7 @@ function graph() {
     row.nodes += 1; row.n += n.n;
     byDepth.set(key, row);
   }
-  const descriptions = S.skills.filter((s) => s.inLocalSet).reduce((n, s) => n + tokens(s.description), 0);
+  const descriptions = S.skills.reduce((n, s) => n + tokens(s.description), 0);
   const rows = [...byDepth].sort(([a], [b]) => (a === "unreached") - (b === "unreached") || a - b).map(([d, r]) => {
     const name = d === "unreached" ? "Not reached" : d === 0 ? "In context" : `${d} hop${d > 1 ? "s" : ""}`;
     return `<tr><td>${name}</td><td class="num">${r.nodes}</td><td class="num">≈${fmt(r.n)}</td></tr>`;
@@ -540,7 +539,7 @@ function documents(tab) {
   const items = docs.filter((d) => d.tab === tab && (!q || `${d.id}\n${d.content}`.toLowerCase().includes(q)));
   if (!items.some((d) => d.id === state.selected[tab]) && items[0]) state.selected[tab] = items[0].id;
   for (const d of items) {
-    const b = el(`<button class="${d.parent ? "child" : ""}" aria-current="${d.id === state.selected[tab]}"><span>${esc(d.label)}${d.skill && !d.skill.inLocalSet ? ` <span class="badge">--full only</span>` : ""}</span><span class="size">≈${fmt(tokens(d.content))}</span></button>`);
+    const b = el(`<button class="${d.parent ? "child" : ""}" aria-current="${d.id === state.selected[tab]}"><span>${esc(d.label)}</span><span class="size">≈${fmt(tokens(d.content))}</span></button>`);
     b.onclick = () => go(tab, d.id);
     list.append(b);
   }
@@ -559,9 +558,7 @@ function documents(tab) {
     view.append(el(`<h2 style="margin-top:0">${esc(doc.parent ? `${doc.parent} · ${doc.label}` : doc.label)} <span class="meta">${fmt(lines)} lines · ≈${fmt(tokens(doc.content))} tokens</span></h2>`));
     if (doc.skill) {
       const slash = slashAliases.filter((p) => p.expands === doc.id).map((p) => `<code>${esc(p.label)}</code>`);
-      const local = doc.skill.inLocalSet ? "" : " Installed only by <code>orx install-skills --full</code>.";
-      const note = `${slash.length ? `The ${slash.join(", ")} command sends this body.` : ""}${local}`;
-      if (note) view.append(el(`<p class="note">${note}</p>`));
+      if (slash.length) view.append(el(`<p class="note">The ${slash.join(", ")} command sends this body.</p>`));
     }
     const used = commands.filter((c) => c.texts.has(doc.id));
     if (used.length) {

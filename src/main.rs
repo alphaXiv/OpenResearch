@@ -962,10 +962,8 @@ pub struct InstallSkillsArgs {
     #[arg(long)]
     pub agent: Option<String>,
 
-    /// Also install the full set of modular `orx` skills (~8 always-listed
-    /// skills) into the agent's global skills dir, not just the thin shim.
-    /// Intended for dedicated/orx-only environments. In a general-purpose setup
-    /// the always-on skills add noise, so the default is the shim alone.
+    /// Install every bundled skill in the agent's global skills directory.
+    /// By default, only the entry point for `orx skill` is installed.
     #[arg(long)]
     pub full: bool,
 }

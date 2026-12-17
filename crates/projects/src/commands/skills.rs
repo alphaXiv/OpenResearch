@@ -87,7 +87,7 @@ impl Command for ListSkills {
                 .iter()
                 .map(|s| builtin(s.name, s.description.to_string()))
                 .collect();
-            for s in crate::agent_skills::skills(crate::agent_skills::SkillSet::Local) {
+            for s in crate::agent_skills::BUNDLED {
                 skills.push(builtin(s.name, s.description()));
             }
             for s in crate::user_skills::list_for_harness(q.harness.as_deref()) {
@@ -148,8 +148,8 @@ impl Command for GetSkill {
         if let Some(content) = crate::skills::instructions(&name, false, github_enabled) {
             return Ok(SkillContent { name, content });
         }
-        let bundled = crate::agent_skills::skills(crate::agent_skills::SkillSet::Local)
-            .into_iter()
+        let bundled = crate::agent_skills::BUNDLED
+            .iter()
             .find(|skill| skill.name == name);
         if let Some(content) =
             bundled.and_then(|skill| crate::user_skills::strip_frontmatter(skill.content))
