@@ -1,8 +1,9 @@
+use super::is_terminal_status;
+use super::RunsDb;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Jsonb, Nullable, Text};
-
-use super::rows::IdRow;
-use super::{is_terminal_status, schema, Contact, Store, StoredRun};
+use store::rows::IdRow;
+use store::{schema, Contact, StoredRun};
 use system::error::Result;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -37,8 +38,8 @@ const OPEN_FLAG: &str = "(f.kind = 'flag' AND r.cancel_requested = 0
                      AND json_extract(c.body_json, '$.flagId') = json_extract(f.body_json, '$.id')
                      AND json_extract(c.body_json, '$.c') IN ('keep', 'stop')))";
 
-impl Store {
-    pub fn chat_active_runs(&self) -> Result<Vec<(String, StoredRun)>> {
+impl RunsDb<'_> {
+    pub fn chat_active_runs(self) -> Result<Vec<(String, StoredRun)>> {
         #[derive(QueryableByName)]
         struct ChatRunRow {
             #[diesel(sql_type = Text)]
@@ -61,11 +62,11 @@ impl Store {
         Ok(rows.into_iter().map(|row| (row.chat, row.run)).collect())
     }
 
-    pub fn chat_shown_runs(&self) -> Result<Vec<StoredChatShownRun>> {
+    pub fn chat_shown_runs(self) -> Result<Vec<StoredChatShownRun>> {
         Ok(diesel::sql_query(shown_runs_sql()).load(&mut *self.conn())?)
     }
 
-    pub fn dismiss_chat_run(&self, session_id: &str, run_id: &str) -> Result<RunDismissal> {
+    pub fn dismiss_chat_run(self, session_id: &str, run_id: &str) -> Result<RunDismissal> {
         use schema::chat_runs;
         #[derive(QueryableByName)]
         struct RunState {
@@ -128,12 +129,7 @@ impl Store {
         Ok(RunDismissal::Dismissed)
     }
 
-    pub fn subscribe_run(
-        &self,
-        run_id: &str,
-        chat_session_id: &str,
-        created_at: i64,
-    ) -> Result<()> {
+    pub fn subscribe_run(self, run_id: &str, chat_session_id: &str, created_at: i64) -> Result<()> {
         diesel::sql_query(
             "INSERT INTO chat_runs (chat_session_id, run_id, subscribed_at)
              SELECT ?2, ?1, ?3
@@ -149,7 +145,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn run_followers(&self, run_id: &str) -> Result<Vec<String>> {
+    pub fn run_followers(self, run_id: &str) -> Result<Vec<String>> {
         let rows = diesel::sql_query(
             "SELECT chat_session_id AS id FROM (
                  SELECT chat_session_id, 0 AS at FROM runs WHERE id = ?1 AND chat_session_id IS NOT NULL

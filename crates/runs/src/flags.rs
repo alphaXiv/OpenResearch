@@ -2,7 +2,9 @@ use std::collections::BTreeSet;
 
 use serde_json::{json, Value};
 
-use store::{flag_ask_dedupe, FlagEvent, FlagWake, NewFlag, Store, StoredChatSession, StoredRun};
+use crate::db::RunsDb;
+use crate::db::{flag_ask_dedupe, FlagEvent, FlagWake, NewFlag};
+use store::{Store, StoredChatSession, StoredRun};
 use system::error::Result;
 
 pub(crate) const UNTRUSTED: &str =
@@ -22,7 +24,7 @@ pub(crate) fn new_id() -> String {
 }
 
 fn home(store: &Store, run: &StoredRun) -> Result<Option<StoredChatSession>> {
-    for id in store.run_followers(&run.id)? {
+    for id in RunsDb(store).run_followers(&run.id)? {
         if let Some(chat) = store.get_chat_session(&id)? {
             return Ok(Some(chat));
         }
@@ -78,18 +80,18 @@ fn needs_redelivery(notice: &FlagWake) -> bool {
 }
 
 pub fn read(store: &Store, run: &StoredRun) -> Result<Vec<Value>> {
-    let events = store.run_flag_events(&run.id)?;
+    let events = RunsDb(store).run_flag_events(&run.id)?;
     if events.is_empty() {
         return Ok(Vec::new());
     }
-    let notices = store.run_flag_wakes(&run.id)?;
+    let notices = RunsDb(store).run_flag_wakes(&run.id)?;
     let home = home(store, run)?;
-    let live = !store::is_terminal_status(&run.status);
-    let accepted = store
+    let live = !crate::db::is_terminal_status(&run.status);
+    let accepted = RunsDb(store)
         .engine_run_state(&run.id)?
         .and_then(|state| state.cancel_accepted_at);
     let stopped = if run.cancel_requested || accepted.is_some() {
-        let stop = store.run_stop(&run.id)?;
+        let stop = RunsDb(store).run_stop(&run.id)?;
         Some(json!({
             "by": stop.as_ref().map(|stop| stop.by),
             "c": "stop",
@@ -206,15 +208,15 @@ pub fn carry_cut_flags(
     if !active(chat) {
         return Ok(Vec::new());
     }
-    store.retire_unconfirmed_flag_wakes(Some(&chat.id), now)?;
+    RunsDb(store).retire_unconfirmed_flag_wakes(Some(&chat.id), now)?;
 
     let mut bodies = Vec::new();
-    for run_id in store.flag_follow_up_runs(Some((&chat.id, client_turn_id)))? {
-        let Some(run) = store.get_run(&run_id)? else {
+    for run_id in RunsDb(store).flag_follow_up_runs(Some((&chat.id, client_turn_id)))? {
+        let Some(run) = RunsDb(store).get_run(&run_id)? else {
             continue;
         };
-        let events = store.run_flag_events(&run_id)?;
-        let notices = store.run_flag_wakes(&run_id)?;
+        let events = RunsDb(store).run_flag_events(&run_id)?;
+        let notices = RunsDb(store).run_flag_wakes(&run_id)?;
         for (id, flag) in unrouted(&events) {
             let latest = notices
                 .iter()
@@ -236,7 +238,7 @@ pub fn carry_cut_flags(
                     wake(&run, flag, false)
                 };
                 let dedupe = format!("resume:{client_turn_id}");
-                store.insert_flag_wake(&run_id, &chat.id, id, &dedupe, &body, now)?;
+                RunsDb(store).insert_flag_wake(&run_id, &chat.id, id, &dedupe, &body, now)?;
                 bodies.push(body);
             }
         }
@@ -259,12 +261,12 @@ pub fn follow_up_flags(
     now: i64,
     mut flag_changed: impl FnMut(String),
 ) -> Result<()> {
-    for run_id in store.flag_follow_up_runs(None)? {
-        let Some(run) = store.get_run(&run_id)? else {
+    for run_id in RunsDb(store).flag_follow_up_runs(None)? {
+        let Some(run) = RunsDb(store).get_run(&run_id)? else {
             continue;
         };
-        let events = store.run_flag_events(&run_id)?;
-        let notices = store.run_flag_wakes(&run_id)?;
+        let events = RunsDb(store).run_flag_events(&run_id)?;
+        let notices = RunsDb(store).run_flag_wakes(&run_id)?;
         let mut changed = false;
         for (id, flag) in unrouted(&events) {
             let chats: BTreeSet<&str> = notices
@@ -291,14 +293,14 @@ pub fn follow_up_flags(
                         && notice.flag_id == id
                         && notice.dedupe == REMIND
                 });
-                if latest.retired && !latest.claimed && store::is_terminal_status(&run.status) {
+                if latest.retired && !latest.claimed && crate::db::is_terminal_status(&run.status) {
                     let ended = run.ended_at.unwrap_or(run.updated_at);
                     let body = if reminded {
                         remind(&run, flag, chat)
                     } else {
                         wake(&run, flag, false)
                     };
-                    changed |= store.queue_flag_follow_up(
+                    changed |= RunsDb(store).queue_flag_follow_up(
                         &run_id,
                         latest,
                         AFTER_RESULT,
@@ -314,7 +316,7 @@ pub fn follow_up_flags(
                     if run.chat_session_id.as_deref() != Some(chat) {
                         continue;
                     }
-                    let keep = store::FlagChoice {
+                    let keep = crate::db::FlagChoice {
                         run_id: run_id.clone(),
                         body: json!({
                             "flagId": id, "c": "keep", "by": "agent", "reason": null,
@@ -322,11 +324,11 @@ pub fn follow_up_flags(
                         }),
                         wakes: Vec::new(),
                     };
-                    changed |=
-                        store.record_flag_choices(&[keep], None, now)? == store::Chosen::Recorded;
+                    changed |= RunsDb(store).record_flag_choices(&[keep], None, now)?
+                        == crate::db::Chosen::Recorded;
                     break;
                 }
-                changed |= store.queue_flag_follow_up(
+                changed |= RunsDb(store).queue_flag_follow_up(
                     &run_id,
                     latest,
                     REMIND,
@@ -364,7 +366,7 @@ pub(crate) fn open(flags: &[Value]) -> Option<&Value> {
 
 pub(crate) fn wakes(store: &Store, run: &StoredRun, flag: &Value) -> Result<Vec<(String, String)>> {
     let mut wakes = Vec::new();
-    for id in store.run_followers(&run.id)? {
+    for id in RunsDb(store).run_followers(&run.id)? {
         if store
             .get_chat_session(&id)?
             .is_some_and(|chat| active(&chat))
@@ -479,7 +481,7 @@ fn review_steps(run: &StoredRun, flag: &Value, asked: bool) -> String {
     } else {
         "Settle this review before ending the turn."
     };
-    let action = if store::is_terminal_status(&run.status) {
+    let action = if crate::db::is_terminal_status(&run.status) {
         format!(
             "Run {id} has ended ({}). Check its result and say what you found. \
              If it does not stand, fix experiment {exp} and run it again.",
@@ -510,7 +512,7 @@ fn tuning(run: &StoredRun, flag: &Value) -> String {
              `::orx:: {\"phase\":\"eval\",\"step\":1,\"of\":10}` and advancing steps."
                 .into()
         }
-        Some("look") if !store::is_terminal_status(&run.status) => format!(
+        Some("look") if !crate::db::is_terminal_status(&run.status) => format!(
             "For recurring watcher noise, read `orx exp view get {exp} --json` and use \
              `orx exp view set {exp} --config PATH` to edit the brief's `noise` or `worth_a_flag`, \
              or increase `watch.minGapS` to space out change-triggered looks. Changes apply to the \

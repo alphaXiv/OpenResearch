@@ -1,13 +1,17 @@
 use super::*;
 pub(super) use compute::commands::mask_token;
 use compute::commands::{ProjectCompute, ProjectRef};
+use projects::db::ProjectsDb;
+use remote::db::HostsDb;
+use runs::db::RunsDb;
 
 pub(super) async fn record_ssh_host_test(test: &SshHostTest) {
     let record = test.clone();
-    if let Err(e) = tokio::task::spawn_blocking(move || Store::open()?.save_host_test(&record))
-        .await
-        .map_err(|e| anyhow!("ssh task failed: {e}"))
-        .and_then(|r| r)
+    if let Err(e) =
+        tokio::task::spawn_blocking(move || HostsDb(&Store::open()?).save_host_test(&record))
+            .await
+            .map_err(|e| anyhow!("ssh task failed: {e}"))
+            .and_then(|r| r)
     {
         eprintln!("orx up: could not record ssh test for {}: {e}", test.host);
     }
@@ -30,7 +34,7 @@ fn requested_project(
 }
 
 fn project_compute(store: &Store, project: &store::LocalProject) -> Result<ProjectCompute> {
-    let own = store.project_settings(&project.id)?;
+    let own = ProjectsDb(store).project_settings(&project.id)?;
     Ok(ProjectCompute {
         project_default: own.compute,
         project_slurm: own.slurm,
@@ -60,15 +64,16 @@ pub(super) fn set_project_compute(
     let Some((store, project)) = requested_project(caller, id)? else {
         return Ok(None);
     };
-    store.update_project_settings(&project.id, |settings| settings.compute = target)?;
+    ProjectsDb(&store)
+        .update_project_settings(&project.id, |settings| settings.compute = target)?;
     Ok(Some(project_compute(&store, &project)?))
 }
 
 pub(super) fn live_runs(backend: &str) -> Result<Vec<compute::commands::gpus::LiveRun>> {
     let store = Store::open()?;
     let mut runs = Vec::new();
-    for run in store.list_active_runs()? {
-        let launch = store
+    for run in RunsDb(&store).list_active_runs()? {
+        let launch = RunsDb(&store)
             .engine_run_state(&run.id)?
             .and_then(|state| state.launch)
             .filter(|launch| launch.kind == backend);

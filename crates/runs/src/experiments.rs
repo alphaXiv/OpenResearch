@@ -5,6 +5,8 @@ use store::Store;
 use system::error::{anyhow, Result};
 use system::now_ms;
 
+use crate::db::RunsDb;
+use projects::db::ProjectsDb;
 use projects::git::Repo;
 use store::{LocalExperiment, LocalProject};
 use system::paths::slugify;
@@ -68,12 +70,12 @@ pub fn set_archived(
     direction: ArchiveDirection,
     archived: bool,
 ) -> Result<Vec<String>> {
-    let selected = store
+    let selected = RunsDb(store)
         .get_local_experiment(id)?
         .ok_or_else(|| anyhow!("Experiment {id} not found."))?;
     let experiments = store.list_experiments_by_project(&selected.project_id)?;
     let ids = archive_ids(&experiments, &selected, direction);
-    store.set_experiments_archived(&ids, archived)
+    RunsDb(store).set_experiments_archived(&ids, archived)
 }
 
 fn archive_ids(
@@ -166,7 +168,7 @@ pub struct DeletedExperiment {
 }
 
 pub fn delete_experiment(store: &Store, id: &str) -> Result<DeletedExperiment> {
-    let experiment = store
+    let experiment = RunsDb(store)
         .get_local_experiment(id)?
         .ok_or_else(|| anyhow!("Experiment {id} not found."))?;
     let project = store
@@ -178,10 +180,10 @@ pub fn delete_experiment(store: &Store, id: &str) -> Result<DeletedExperiment> {
             .list_experiments_by_project(&project.id)?
             .iter()
             .any(|other| other.id != experiment.id && other.branch_name == experiment.branch_name);
-    let runs = store.list_runs_by_experiment(id)?.len();
+    let runs = RunsDb(store).list_runs_by_experiment(id)?.len();
     let branch = &experiment.branch_name;
     let mut branch_commit = None;
-    let deleted = store.delete_local_experiment(id, || {
+    let deleted = RunsDb(store).delete_local_experiment(id, || {
         if owns_branch {
             branch_commit = Repo::open(&project.repo_path)
                 .delete_branch(branch)
@@ -205,7 +207,7 @@ pub fn delete_experiment(store: &Store, id: &str) -> Result<DeletedExperiment> {
 }
 
 pub fn move_experiment(store: &Store, id: &str, parent: Option<&str>) -> Result<LocalExperiment> {
-    store.with_run_artifacts_shared(|| move_experiment_locked(store, id, parent))
+    RunsDb(store).with_run_artifacts_shared(|| move_experiment_locked(store, id, parent))
 }
 
 fn move_experiment_locked(
@@ -214,7 +216,7 @@ fn move_experiment_locked(
     parent: Option<&str>,
 ) -> Result<LocalExperiment> {
     let tx = store.begin_immediate()?;
-    let selected = store
+    let selected = RunsDb(store)
         .get_local_experiment(id)?
         .ok_or_else(|| anyhow!("Experiment {id} not found."))?;
     let project = store
@@ -222,7 +224,7 @@ fn move_experiment_locked(
         .ok_or_else(|| anyhow!("Project {} not found.", selected.project_id))?;
     let experiments = store.list_experiments_by_project(&project.id)?;
     check_move(&experiments, &project, &selected, parent)?;
-    store.set_experiment_parent(&selected.id, parent)?;
+    RunsDb(store).set_experiment_parent(&selected.id, parent)?;
     tx.commit()?;
     Ok(selected)
 }
@@ -284,13 +286,13 @@ pub fn create_experiment(
     run_command: Option<String>,
     chat_session_id: Option<String>,
 ) -> Result<LocalExperiment> {
-    store.with_run_artifacts_shared(|| {
+    RunsDb(store).with_run_artifacts_shared(|| {
         let project = store
             .get_local_project(&project.id)?
             .ok_or_else(|| anyhow!("Project {} no longer exists.", project.id))?;
         let parent = match parent {
             Some(p) => Some(
-                store
+                RunsDb(store)
                     .get_local_experiment(&p.id)?
                     .ok_or_else(|| anyhow!("Parent experiment {} no longer exists.", p.id))?,
             ),
@@ -361,14 +363,14 @@ fn create_experiment_locked(
         chat_session_id,
         archived: false,
     };
-    store.create_local_experiment(&experiment)?;
+    RunsDb(store).create_local_experiment(&experiment)?;
     Ok(experiment)
 }
 
-pub fn experiment_project_settings(exp_id: &str) -> Result<store::ProjectSettings> {
+pub fn experiment_project_settings(exp_id: &str) -> Result<projects::db::ProjectSettings> {
     let store = Store::open()?;
-    match store.get_local_experiment(exp_id)? {
-        Some(experiment) => store.project_settings(&experiment.project_id),
+    match RunsDb(&store).get_local_experiment(exp_id)? {
+        Some(experiment) => ProjectsDb(&store).project_settings(&experiment.project_id),
         None => Ok(Default::default()),
     }
 }

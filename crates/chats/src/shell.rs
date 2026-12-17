@@ -6,10 +6,12 @@ use serde_json::{json, Value};
 
 use crate::Chats;
 use agents::transcript::{WireMessage, WirePart};
-use store::{Store, StoredChatMessage};
+use store::Store;
 use system::error::{anyhow, Result};
 use system::now_ms;
 use system::process::kill_shell_group;
+use turns::db::StoredChatMessage;
+use turns::db::TurnsDb;
 use turns::transcript::cap_tool_text;
 use turns::{transcript::stored_to_wire, TurnEvent};
 
@@ -78,7 +80,7 @@ pub fn pending_shell_exchanges(store: &Store, leaf: Option<&str>) -> Result<Vec<
     let mut cursor = leaf.map(str::to_string);
     let mut at_leaf = true;
     while let Some(id) = cursor {
-        let Some(stored) = store.get_chat_message(&id)? else {
+        let Some(stored) = TurnsDb(store).get_chat_message(&id)? else {
             break;
         };
         let message = stored_to_wire(&stored);
@@ -271,7 +273,7 @@ impl Chats {
             return Err(anyhow!("chat session is gone"));
         };
         if session.archived {
-            store.set_chat_session_archived(session_id, false)?;
+            TurnsDb(&store).set_chat_session_archived(session_id, false)?;
         }
         let mut message = WireMessage {
             id: format!("msg_{}", uuid::Uuid::new_v4()),
@@ -281,7 +283,7 @@ impl Chats {
             completed_at: None,
             parent_id: None,
         };
-        message.parent_id = store.upsert_chat_message_on_branch(&StoredChatMessage {
+        message.parent_id = TurnsDb(&store).upsert_chat_message_on_branch(&StoredChatMessage {
             id: message.id.clone(),
             session_id: session_id.to_string(),
             role: "user".into(),
@@ -294,7 +296,7 @@ impl Chats {
             result_native_message_id: None,
             native_harness: None,
         })?;
-        store.touch_chat_session(session_id)?;
+        TurnsDb(&store).touch_chat_session(session_id)?;
         self.emit(TurnEvent::message(&message, session_id));
         self.emit_session(store.get_chat_session(session_id)?).await;
         Ok(message)

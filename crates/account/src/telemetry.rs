@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use crate::db::AccountDb;
 use serde_json::json;
 use system::error::Result;
 use system::settings::ResearchProfile;
@@ -532,7 +533,7 @@ fn transfer_pending_events() {
     let requested = marker.try_exists().unwrap_or(true);
     if requested || !preference_enabled() {
         let purged = store::Store::open()
-            .and_then(|store| store.purge_pending_telemetry())
+            .and_then(|store| AccountDb(&store).purge_pending_telemetry())
             .map_err(|error| format!("could not drop queued analytics events after analytics were turned off: {error:#}"))
             .and_then(|()| {
                 if !requested {
@@ -559,7 +560,7 @@ fn transfer_pending_events() {
     let Ok(store) = store::Store::open() else {
         return;
     };
-    let Ok(events) = store.pending_telemetry() else {
+    let Ok(events) = AccountDb(&store).pending_telemetry() else {
         return;
     };
     for (id, payload) in events {
@@ -567,7 +568,7 @@ fn transfer_pending_events() {
             continue;
         };
         if persist_payload(outbox_dir(), event_id, &payload).is_some() {
-            let _ = store.acknowledge_pending_telemetry(&id);
+            let _ = AccountDb(&store).acknowledge_pending_telemetry(&id);
         }
     }
 }

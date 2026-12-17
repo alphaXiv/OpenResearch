@@ -5,10 +5,12 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
 
+use crate::db::StoredChatMessage;
+use crate::db::TurnsDb;
 use crate::slot::{ActiveTurn, Reservation, TurnState};
 use crate::{sink, stored_to_wire, TurnEvent, Turns};
 use agents::transcript::{ContextUsage, WireMessage, WirePart};
-use store::{Store, StoredChatMessage, StoredChatSession};
+use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
 
@@ -164,7 +166,7 @@ impl Turns {
             loop {
                 if !host.is_busy(&session_id).await {
                     let still_attached = match Store::open() {
-                        Ok(store) => match store.get_swarm(&swarm_id) {
+                        Ok(store) => match TurnsDb(&store).get_swarm(&swarm_id) {
                             Ok(Some(swarm)) => {
                                 swarm.status == "running"
                                     && swarm.companion_session_id.as_deref()
@@ -266,8 +268,8 @@ impl Turns {
         agents::end_session(session_id, agents::contract::EndReason::Ended).await;
         {
             let store = Store::open()?;
-            store.set_chat_session_native_id(session_id, None)?;
-            store.clear_chat_session_context_usage(session_id)?;
+            TurnsDb(&store).set_chat_session_native_id(session_id, None)?;
+            TurnsDb(&store).clear_chat_session_context_usage(session_id)?;
         }
         self.emit(TurnEvent::ChatUsage {
             session_id: session_id.to_string(),
@@ -333,7 +335,9 @@ impl Turns {
                 Ok(store) => {
                     let settled = self
                         .apply_compaction(&store, &session_id, Some(summary))
-                        .and_then(|()| store.set_chat_session_archived(&session_id, false))
+                        .and_then(|()| {
+                            TurnsDb(&store).set_chat_session_archived(&session_id, false)
+                        })
                         .err();
                     if let Some(error) = &settled {
                         eprintln!(
@@ -432,7 +436,9 @@ impl Turns {
                         let was_reseeded = reseed.is_some();
                         let err = self
                             .apply_compaction(&store, &session_id, reseed)
-                            .and_then(|()| store.set_chat_session_archived(&session_id, false))
+                            .and_then(|()| {
+                                TurnsDb(&store).set_chat_session_archived(&session_id, false)
+                            })
                             .err();
                         (was_reseeded && err.is_none(), err)
                     }
@@ -507,10 +513,10 @@ impl Turns {
         reseed: Option<String>,
     ) -> Result<()> {
         if let Some(summary) = reseed {
-            store.set_chat_session_bootstrap_context(session_id, Some(&summary))?;
-            store.set_chat_session_native_id(session_id, None)?;
+            TurnsDb(store).set_chat_session_bootstrap_context(session_id, Some(&summary))?;
+            TurnsDb(store).set_chat_session_native_id(session_id, None)?;
         }
-        store.clear_chat_session_context_usage(session_id)?;
+        TurnsDb(store).clear_chat_session_context_usage(session_id)?;
         self.emit(TurnEvent::ChatUsage {
             session_id: session_id.to_string(),
             usage: None,
@@ -765,9 +771,9 @@ impl Turns {
             native_harness: None,
         };
         if previous.is_some() {
-            store.upsert_chat_message(&stored)?;
+            TurnsDb(store).upsert_chat_message(&stored)?;
         } else {
-            message.parent_id = store.upsert_chat_message_on_branch(&stored)?;
+            message.parent_id = TurnsDb(store).upsert_chat_message_on_branch(&stored)?;
         }
         self.emit(TurnEvent::message(&message, session_id));
         Ok(message)

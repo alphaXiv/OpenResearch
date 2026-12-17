@@ -4,10 +4,12 @@ use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
+use crate::db::StoredChatMessage;
+use crate::db::TurnsDb;
 use crate::env::shell_hook_dir;
 use crate::stored_to_wire;
 use agents::transcript::{WireMessage, WirePart, WireToolState};
-use store::{Store, StoredChatMessage};
+use store::Store;
 
 pub const TOOL_TEXT_CAP: usize = 16_000;
 pub const TOOL_TEXT_TRUNCATION_MARKER: &str = "\n… [output truncated]";
@@ -497,7 +499,7 @@ pub fn reconcile_target_file(session_id: &str, message_id: &str) -> Option<WireM
     let Ok(store) = Store::open() else {
         return None;
     };
-    let Ok(messages) = store.list_chat_messages(session_id) else {
+    let Ok(messages) = TurnsDb(&store).list_chat_messages(session_id) else {
         return None;
     };
     let stored = messages.iter().find(|message| message.id == message_id)?;
@@ -536,7 +538,7 @@ pub fn reconcile_target_file(session_id: &str, message_id: &str) -> Option<WireM
         claimed.extend(part_ids);
     }
     settle_interrupted_tool_parts(&mut message.parts);
-    if store
+    if TurnsDb(&store)
         .upsert_chat_message(&StoredChatMessage {
             id: message.id.clone(),
             session_id: session_id.to_string(),

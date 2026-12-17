@@ -3,11 +3,13 @@ use std::sync::Arc;
 use serde::Deserialize;
 use tokio::sync::Mutex;
 
+use crate::db::StoredChatMessage;
+use crate::db::TurnsDb;
 use crate::permissions::Posted;
 use crate::{stored_parts, stored_to_wire, TurnEvent, Turns};
 use agents::contract::PermissionDecision;
 use agents::transcript::{PromptAnswer, WireMessage, WirePart, WirePrompt};
-use store::{Store, StoredChatMessage};
+use store::Store;
 use system::error::{anyhow, Result};
 use system::now_ms;
 
@@ -26,19 +28,20 @@ impl Turns {
             completed_at: None,
             parent_id: None,
         };
-        msg.parent_id = Store::open()?.upsert_chat_message_on_branch(&StoredChatMessage {
-            id: msg.id.clone(),
-            session_id: session_id.to_string(),
-            role: "assistant".into(),
-            parts_json: serde_json::to_value(&msg.parts)?,
-            created_at: msg.created_at,
-            completed_at: msg.completed_at,
-            parent_id: None,
-            base_native_session_id: None,
-            result_native_session_id: None,
-            result_native_message_id: None,
-            native_harness: None,
-        })?;
+        msg.parent_id =
+            TurnsDb(&Store::open()?).upsert_chat_message_on_branch(&StoredChatMessage {
+                id: msg.id.clone(),
+                session_id: session_id.to_string(),
+                role: "assistant".into(),
+                parts_json: serde_json::to_value(&msg.parts)?,
+                created_at: msg.created_at,
+                completed_at: msg.completed_at,
+                parent_id: None,
+                base_native_session_id: None,
+                result_native_session_id: None,
+                result_native_message_id: None,
+                native_harness: None,
+            })?;
         self.emit(TurnEvent::message(&msg, session_id));
         self.observer()
             .emit_session(Store::open()?.get_chat_session(session_id)?)
@@ -52,7 +55,7 @@ impl Turns {
         kind: &str,
     ) -> Result<Option<WirePrompt>> {
         let store = Store::open()?;
-        let messages = store.list_chat_messages(session_id)?;
+        let messages = TurnsDb(&store).list_chat_messages(session_id)?;
         for stored in messages.iter().rev() {
             if stored.role != "assistant" {
                 continue;
@@ -77,7 +80,7 @@ impl Turns {
         prompt: WirePrompt,
     ) -> Result<bool> {
         let store = Store::open()?;
-        let messages = store.list_chat_messages(session_id)?;
+        let messages = TurnsDb(&store).list_chat_messages(session_id)?;
         for stored in messages.into_iter().rev() {
             if stored.role != "assistant" {
                 continue;
@@ -100,7 +103,7 @@ impl Turns {
                     parts_json: serde_json::to_value(&msg.parts)?,
                     ..stored
                 };
-                store.upsert_chat_message(&next)?;
+                TurnsDb(&store).upsert_chat_message(&next)?;
                 self.emit(TurnEvent::message(&msg, session_id));
                 self.observer()
                     .emit_session(store.get_chat_session(session_id)?)
@@ -193,7 +196,7 @@ pub(crate) struct ResumeCtx {
 
 pub fn unresolved_prompt(session_id: &str, prompt_id: &str) -> Result<Option<WirePrompt>> {
     let store = Store::open()?;
-    for msg in store.list_chat_messages(session_id)?.iter().rev() {
+    for msg in TurnsDb(&store).list_chat_messages(session_id)?.iter().rev() {
         if msg.role != "assistant" {
             continue;
         }
@@ -227,7 +230,7 @@ pub fn first_unresolved_permission_in_parts(parts: &[WirePart]) -> Option<String
 
 pub fn first_unresolved_permission_id(session_id: &str) -> Result<Option<String>> {
     let store = Store::open()?;
-    for msg in store.list_chat_messages(session_id)? {
+    for msg in TurnsDb(&store).list_chat_messages(session_id)? {
         if msg.role != "assistant" {
             continue;
         }
@@ -265,7 +268,7 @@ pub fn mark_prompt_resolved(
 ) -> Result<Option<WireMessage>> {
     let _guard = msg_write.lock().unwrap();
     let store = Store::open()?;
-    for msg in store.list_chat_messages(session_id)?.iter().rev() {
+    for msg in TurnsDb(&store).list_chat_messages(session_id)?.iter().rev() {
         if msg.role != "assistant" {
             continue;
         }
@@ -280,7 +283,7 @@ pub fn mark_prompt_resolved(
                 }
                 stamp_resolved(prompt, answer);
             }
-            store.upsert_chat_message(&StoredChatMessage {
+            TurnsDb(&store).upsert_chat_message(&StoredChatMessage {
                 parts_json: serde_json::to_value(&parts)?,
                 ..msg.clone()
             })?;
@@ -320,14 +323,14 @@ pub fn resolve_stale_prompts(
     let _guard = msg_write.lock().unwrap();
     let store = Store::open()?;
     let mut updated = Vec::new();
-    for msg in store.list_chat_messages(session_id)? {
+    for msg in TurnsDb(&store).list_chat_messages(session_id)? {
         if msg.role != "assistant" {
             continue;
         }
         let mut parts = stored_parts(&msg);
         let changed = resolve_stale_prompts_in_parts(&mut parts, native_only);
         if changed {
-            store.upsert_chat_message(&StoredChatMessage {
+            TurnsDb(&store).upsert_chat_message(&StoredChatMessage {
                 parts_json: serde_json::to_value(&parts)?,
                 ..msg.clone()
             })?;

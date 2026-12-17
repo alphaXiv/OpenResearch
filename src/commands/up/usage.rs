@@ -3,6 +3,8 @@ use tokio::sync::broadcast::error::RecvError;
 use super::*;
 use crate::local::spend::{ChatSpend, UsageReport};
 use agents::usage::{Reader, Sweep, PLANS};
+use chats::db::ChatsDb;
+use turns::db::TurnsDb;
 
 const SIGN_IN_CHECK: Duration = Duration::from_secs(120);
 
@@ -71,7 +73,7 @@ async fn report(
             .chat
             .map(|id| -> Result<ChatSpend> {
                 Ok(ChatSpend {
-                    agent: store.chat_cost(&id)?,
+                    agent: TurnsDb(&store).chat_cost(&id)?,
                     compute: ::runs::spend::chat_compute(&store, &id, now)?,
                 })
             })
@@ -80,7 +82,7 @@ async fn report(
         Ok(UsageReport {
             plans,
             chat,
-            limits: store.usage_limits()?,
+            limits: ChatsDb(&store).usage_limits()?,
             ..week
         })
     })

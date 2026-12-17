@@ -1,4 +1,7 @@
 use super::*;
+use crate::db::AppDb;
+use projects::db::ProjectsDb;
+use runs::db::RunsDb;
 
 #[derive(Default, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -61,7 +64,7 @@ pub(super) async fn delete_project_inner(
             artifacts_error: None,
         });
     }
-    let in_flight: Vec<_> = store
+    let in_flight: Vec<_> = RunsDb(&store)
         .list_runs_by_project(&id)?
         .into_iter()
         .filter(|r| !is_terminal_status(&r.status))
@@ -94,15 +97,22 @@ pub(super) async fn delete_project_inner(
             in_flight.len()
         )));
     }
-    let projects = store.list_local_projects()?;
+    let projects = ProjectsDb(&store).list_local_projects()?;
     let artifacts = projects::artifacts::plan_cleanup(&project, query.delete_artifacts, &projects)?;
     let terminals = state.terminals.clone();
     let closing = id.clone();
     state
         .chat
-        .delete_project_chats(store, &project, async move {
-            terminals.close_where(|project, _| project == closing).await;
-        })
+        .delete_project_chats(
+            store,
+            &project,
+            async move {
+                terminals.close_where(|project, _| project == closing).await;
+            },
+            |store, project_id, native_purge| {
+                AppDb(store).delete_local_project_with(project_id, native_purge)
+            },
+        )
         .await?;
     let _ = std::fs::remove_dir(projects::git::worktrees_root(&id));
     let artifacts_error = match tokio::task::spawn_blocking(move || artifacts.apply()).await {

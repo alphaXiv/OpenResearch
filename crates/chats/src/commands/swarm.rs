@@ -6,13 +6,16 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::{check_agent, Cx, SessionPath};
+use crate::db::ChatsDb;
+use crate::db::{StoredSwarmPost, StoredSwarmQuestion};
 use crate::swarm::{self, StartSwarmRequest, SwapBy};
 use agents::FailureCause;
-use store::{
-    is_terminal_status, Store, StoredAgentSelection, StoredSwarm, StoredSwarmMember,
-    StoredSwarmPost, StoredSwarmQuestion, SwarmConfig,
-};
+use runs::db::is_terminal_status;
+use runs::db::RunsDb;
+use store::{Store, StoredAgentSelection};
 use system::now_ms;
+use turns::db::TurnsDb;
+use turns::db::{StoredSwarm, StoredSwarmMember, SwarmConfig};
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -103,7 +106,7 @@ impl Command for ListProjectSwarms {
         (): (),
     ) -> Result<SwarmList, ApiError> {
         let store = Store::open()?;
-        let swarms = store.list_project_swarms(&project_id)?;
+        let swarms = ChatsDb(&store).list_project_swarms(&project_id)?;
         Ok(SwarmList { swarms })
     }
 }
@@ -164,7 +167,7 @@ impl Command for GetSwarm {
         (): (),
     ) -> Result<SwarmDetail, ApiError> {
         let store = Store::open()?;
-        let Some(swarm) = store.get_swarm(&swarm_id)? else {
+        let Some(swarm) = TurnsDb(&store).get_swarm(&swarm_id)? else {
             return Err(not_found("swarm"));
         };
         Ok(build_swarm_detail(&cx, &swarm).await?)
@@ -196,7 +199,7 @@ impl Command for GetSessionSwarm {
         (): (),
     ) -> Result<SessionSwarm, ApiError> {
         let store = Store::open()?;
-        let Some(swarm) = store.get_swarm_by_session(&session_id)? else {
+        let Some(swarm) = ChatsDb(&store).get_swarm_by_session(&session_id)? else {
             return Ok(SessionSwarm::Missing { swarm: () });
         };
         Ok(SessionSwarm::Found(Box::new(
@@ -260,10 +263,10 @@ impl Command for MarkSwarmRead {
         body: MarkReadBody,
     ) -> Result<OkReply, ApiError> {
         let store = Store::open()?;
-        let Some(swarm) = store.get_swarm(&swarm_id)? else {
+        let Some(swarm) = TurnsDb(&store).get_swarm(&swarm_id)? else {
             return Err(not_found("swarm"));
         };
-        store.mark_swarm_user_read(&swarm_id, body.post_id)?;
+        ChatsDb(&store).mark_swarm_user_read(&swarm_id, body.post_id)?;
         swarm::emit_swarm_updated(&cx.chat, &swarm);
         Ok(OK)
     }
@@ -397,7 +400,7 @@ impl Command for SwitchMemberAgent {
         )
         .await
         .map_err(bad_request)?;
-        let updated = Store::open()?
+        let updated = TurnsDb(&Store::open()?)
             .get_swarm(&swarm_id)?
             .ok_or_else(|| not_found("swarm"))?;
         Ok(build_swarm_detail(&state, &updated).await?)
@@ -520,12 +523,12 @@ pub async fn build_swarm_detail(
     swarm: &StoredSwarm,
 ) -> system::error::Result<SwarmDetail> {
     let store = Store::open()?;
-    let members = store.list_swarm_members(&swarm.id)?;
-    let posts = store.list_recent_swarm_posts(&swarm.id, 5_000)?;
-    let questions = store.list_swarm_questions(&swarm.id)?;
+    let members = ChatsDb(&store).list_swarm_members(&swarm.id)?;
+    let posts = ChatsDb(&store).list_recent_swarm_posts(&swarm.id, 5_000)?;
+    let questions = ChatsDb(&store).list_swarm_questions(&swarm.id)?;
     let member_session_ids = swarm::swarm_member_session_ids(&members);
 
-    let project_runs = store.list_runs_by_project(&swarm.project_id)?;
+    let project_runs = RunsDb(&store).list_runs_by_project(&swarm.project_id)?;
     let mut active_runs_by_session: HashMap<&str, usize> = HashMap::new();
     for run in &project_runs {
         if !is_terminal_status(&run.status) {
@@ -569,7 +572,7 @@ pub async fn build_swarm_detail(
             .get(member.session_id.as_str())
             .copied()
             .unwrap_or(0);
-        let listed_usd: u64 = store
+        let listed_usd: u64 = TurnsDb(&store)
             .chat_cost(&member.session_id)?
             .into_iter()
             .filter(|cost| cost.currency == "USD")
@@ -591,7 +594,7 @@ pub async fn build_swarm_detail(
     }
 
     let mut listed = HashSet::new();
-    let shown_runs: Vec<SwarmShownRun> = store
+    let shown_runs: Vec<SwarmShownRun> = RunsDb(&store)
         .chat_shown_runs()?
         .into_iter()
         .filter_map(|item| {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::db::ProjectsDb;
 
 #[derive(Serialize, schemars::JsonSchema)]
 pub struct GitRemote {
@@ -157,7 +158,8 @@ impl Command for InitializeProjectGit {
             crate::git::initialize_repository(path)?;
             crate::git::validate_project_repository(path)?;
             project.baseline_branch = Repo::open(path).require_current_branch()?;
-            store.set_project_baseline_branch(&project.id, &project.baseline_branch)?;
+            ProjectsDb(&store)
+                .set_project_baseline_branch(&project.id, &project.baseline_branch)?;
             Ok(project_git(&project, github_status))
         })
         .await
@@ -226,7 +228,7 @@ pub async fn create_independent_project_repository(
             source_repository.as_ref(),
         )?;
     }
-    store.set_project_github_repository(&project.id, &owner, &repo)?;
+    ProjectsDb(&store).set_project_github_repository(&project.id, &owner, &repo)?;
     project.github_owner = owner;
     project.github_repo = repo;
     project.github_sync_enabled = false;
@@ -280,7 +282,7 @@ pub async fn push_project_for_sync(
             .map_err(|error| anyhow!("Git push task failed: {error}"))??;
     }
 
-    Store::open()?.set_project_github_sync(&project.id, true)?;
+    ProjectsDb(&Store::open()?).set_project_github_sync(&project.id, true)?;
     project.github_sync_enabled = true;
     Ok((project, github_status))
 }
@@ -358,7 +360,7 @@ impl Command for DisableProjectGithub {
         let _lock = state.publication_lock(&id).await;
         let store = Store::open()?;
         let mut project = crate::get(&store, &id)?;
-        store.set_project_github_sync(&project.id, false)?;
+        ProjectsDb(&store).set_project_github_sync(&project.id, false)?;
         project.github_sync_enabled = false;
         let github_status = crate::github::status().await;
         let git = project_git(&project, github_status);

@@ -3,6 +3,8 @@ use std::sync::atomic::AtomicBool;
 
 use compute::jobs::ssh::cleanup::{self, Outcome, RemoteRun, SourceCache};
 use compute::jobs::BackendDescriptor;
+use remote::db::HostsDb;
+use runs::db::RunsDb;
 use store::Store;
 use system::error::Result;
 
@@ -29,7 +31,7 @@ pub fn plan(store: &Store) -> Result<(Vec<HostBatch>, Failures)> {
         .keep_remote_runs;
     let mut hosts: BTreeMap<String, (Vec<RemoteRun>, BTreeSet<SourceCache>)> = BTreeMap::new();
     let mut rejected = Vec::new();
-    for entry in store.due_remote_cleanups(BATCH)? {
+    for entry in RunsDb(store).due_remote_cleanups(BATCH)? {
         let parsed = RemoteRun::from_backend(&entry.run_id, &entry.backend_json, entry.deleted);
         let keeps = |run: &RemoteRun| match run.slurm {
             true => slurm_keeps,
@@ -44,14 +46,14 @@ pub fn plan(store: &Store) -> Result<(Vec<HostBatch>, Failures)> {
                 roots.insert(run.cache());
                 runs.push(run);
             }
-            Ok(_) => store.finish_remote_cleanup(&entry.run_id, entry.deleted)?,
+            Ok(_) => RunsDb(store).finish_remote_cleanup(&entry.run_id, entry.deleted)?,
             Err(error) => {
-                store.finish_remote_cleanup(&entry.run_id, entry.deleted)?;
+                RunsDb(store).finish_remote_cleanup(&entry.run_id, entry.deleted)?;
                 rejected.push((entry.run_id, error.to_string()));
             }
         }
     }
-    for (host, root) in store.due_source_sweeps()? {
+    for (host, root) in HostsDb(store).due_source_sweeps()? {
         hosts.entry(host).or_default().1.insert((root, false));
     }
     let batches = hosts
@@ -63,12 +65,12 @@ pub fn plan(store: &Store) -> Result<(Vec<HostBatch>, Failures)> {
 
 fn active_source_digests(store: &Store, host: &str) -> Result<BTreeSet<String>> {
     let mut digests = BTreeSet::new();
-    for run in store.list_engine_runs()? {
+    for run in RunsDb(store).list_engine_runs()? {
         let Ok(descriptor) = BackendDescriptor::from_value(&run.backend_json) else {
             continue;
         };
         let target = match compute::handle::is_engine_row(&run) {
-            true => store
+            true => RunsDb(store)
                 .engine_run_state(&run.id)?
                 .and_then(|state| state.launch)
                 .filter(|launch| matches!(launch.kind.as_str(), "ssh_job" | "slurm_job"))
@@ -101,7 +103,7 @@ pub async fn clean(
         let eligible = crate::commands::up::with_gated_store(moving, gate, move |store| {
             let mut runs = Vec::new();
             for run in candidates {
-                if store.remote_cleanup_eligible(&run.run_id, run.deleted())? {
+                if RunsDb(store).remote_cleanup_eligible(&run.run_id, run.deleted())? {
                     runs.push(run);
                 }
             }
@@ -152,21 +154,21 @@ pub fn record(store: &Store, results: Vec<HostResult>) -> Result<Failures> {
     for result in results {
         for (root, _) in result.roots.iter().filter(|(_, engine)| !engine) {
             if result.runs.is_empty() {
-                store.finish_source_sweep(&result.host, root.as_deref())?;
+                HostsDb(store).finish_source_sweep(&result.host, root.as_deref())?;
             } else {
-                store.schedule_source_sweep(&result.host, root.as_deref())?;
+                HostsDb(store).schedule_source_sweep(&result.host, root.as_deref())?;
             }
         }
         for (run_id, deleted, outcome) in result.runs {
             match outcome {
-                Outcome::Removed => store.finish_remote_cleanup(&run_id, deleted)?,
-                Outcome::Busy => store.defer_remote_cleanup(
+                Outcome::Removed => RunsDb(store).finish_remote_cleanup(&run_id, deleted)?,
+                Outcome::Busy => RunsDb(store).defer_remote_cleanup(
                     &run_id,
                     deleted,
                     "its process group is still running",
                 )?,
                 Outcome::Failed(error) => {
-                    store.defer_remote_cleanup(&run_id, deleted, &error)?;
+                    RunsDb(store).defer_remote_cleanup(&run_id, deleted, &error)?;
                     failures.push((run_id, error));
                 }
             }

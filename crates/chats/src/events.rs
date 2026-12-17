@@ -4,6 +4,7 @@ use std::sync::{Arc, Weak};
 use async_trait::async_trait;
 use serde_json::Value;
 
+use crate::db::ChatsDb;
 use crate::ChatEvent;
 use crate::Chats;
 use agents::contract::{
@@ -14,6 +15,7 @@ use agents::transcript::{OrxDisplay, WirePart};
 use agents::PermissionMode;
 use store::{InvocationIdentity, LocalProject, Store};
 use system::error::{anyhow, Result};
+use turns::db::TurnsDb;
 use turns::record_unowned;
 
 struct ChatEvents {
@@ -69,8 +71,8 @@ impl SessionEvents for ChatEvents {
         match note {
             SessionNote::Closed => {
                 let prefix = format!("{}-late:{}:", self.harness, self.session_id);
-                if let Err(error) =
-                    Store::open().and_then(|store| store.finalize_usage_turns(&prefix, "cancelled"))
+                if let Err(error) = Store::open()
+                    .and_then(|store| TurnsDb(&store).finalize_usage_turns(&prefix, "cancelled"))
                 {
                     eprintln!(
                         "orx up: could not close {} sub-agent usage: {error}",
@@ -108,7 +110,7 @@ impl SessionEvents for ChatEvents {
                 let Ok(store) = Store::open() else {
                     return;
                 };
-                if store
+                if ChatsDb(&store)
                     .set_chat_session_title_if_placeholder(&self.session_id, title)
                     .unwrap_or(false)
                 {
@@ -126,8 +128,8 @@ impl SessionEvents for ChatEvents {
                     model: model.to_string(),
                     provider: None,
                 };
-                if let Err(error) =
-                    Store::open().and_then(|store| store.record_native_reroute(key, &identity))
+                if let Err(error) = Store::open()
+                    .and_then(|store| TurnsDb(&store).record_native_reroute(key, &identity))
                 {
                     eprintln!("orx up: could not record {} reroute: {error}", self.harness);
                 }
@@ -307,7 +309,7 @@ impl SessionEvents for ChatEvents {
 
     fn saved_parts(&self) -> Result<Vec<WirePart>> {
         let mut parts = Vec::new();
-        for message in Store::open()?.list_chat_messages(&self.session_id)? {
+        for message in TurnsDb(&Store::open()?).list_chat_messages(&self.session_id)? {
             parts.extend(serde_json::from_value::<Vec<WirePart>>(message.parts_json)?);
         }
         Ok(parts)
@@ -353,7 +355,7 @@ impl SessionModels for ChatEvents {
     }
 
     fn used_since(&self, since: i64) -> Result<Vec<String>> {
-        Store::open()?.chat_invocation_models(&self.harness, &self.session_id, since)
+        TurnsDb(&Store::open()?).chat_invocation_models(&self.harness, &self.session_id, since)
     }
 
     fn review(&self) -> Result<Option<String>> {
@@ -364,7 +366,7 @@ impl SessionModels for ChatEvents {
 #[async_trait]
 impl NativeState for ChatEvents {
     fn configuration(&self) -> Result<Option<Value>> {
-        Ok(Store::open()?
+        Ok(TurnsDb(&Store::open()?)
             .acp_session_state(&self.session_id)?
             .map(|state| state.configuration))
     }
@@ -373,13 +375,13 @@ impl NativeState for ChatEvents {
         let store = Store::open()?;
         match change {
             NativeConfiguration::Replace(configuration) => {
-                store.set_acp_configuration(&self.session_id, configuration)?
+                ChatsDb(&store).set_acp_configuration(&self.session_id, configuration)?
             }
             NativeConfiguration::Update(update) => {
-                store.apply_acp_configuration_update(&self.session_id, update)?
+                ChatsDb(&store).apply_acp_configuration_update(&self.session_id, update)?
             }
             NativeConfiguration::Set { path, value } => {
-                store.set_acp_configuration_value(&self.session_id, path, value)?
+                ChatsDb(&store).set_acp_configuration_value(&self.session_id, path, value)?
             }
         }
         Ok(())

@@ -1,3 +1,4 @@
+use super::RunsDb;
 use diesel::dsl::sql;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Jsonb, Nullable, Text};
@@ -5,11 +6,11 @@ use diesel::OptionalExtension;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
-
-use super::rows::Lossy;
-use super::schema::runs;
-use super::{Cost, LaunchSpec, Store, TokenUsage};
+use store::rows::Lossy;
+use store::schema::runs;
+use store::LaunchSpec;
 use system::error::Result;
+use system::usage::{Cost, TokenUsage};
 
 pub struct BilledRun<Q> {
     pub id: String,
@@ -95,8 +96,8 @@ struct LocalDay {
     start: i64,
 }
 
-impl Store {
-    pub fn record_run_price(&self, run_id: &str, quote: &impl Serialize) -> Result<bool> {
+impl RunsDb<'_> {
+    pub fn record_run_price(self, run_id: &str, quote: &impl Serialize) -> Result<bool> {
         Ok(
             diesel::update(runs::table.find(run_id).filter(runs::price_json.is_null()))
                 .set(runs::price_json.eq(serde_json::to_value(quote)?))
@@ -105,7 +106,7 @@ impl Store {
         )
     }
 
-    pub fn record_run_bill(&self, run_id: &str, billed: &Cost) -> Result<bool> {
+    pub fn record_run_bill(self, run_id: &str, billed: &Cost) -> Result<bool> {
         Ok(
             diesel::update(runs::table.find(run_id).filter(runs::billed_json.is_null()))
                 .set(runs::billed_json.eq(serde_json::to_value(billed)?))
@@ -114,7 +115,7 @@ impl Store {
         )
     }
 
-    pub fn unbilled_runs(&self, kind: &str, since: i64) -> Result<Vec<UnbilledRun>> {
+    pub fn unbilled_runs(self, kind: &str, since: i64) -> Result<Vec<UnbilledRun>> {
         let rows = diesel::sql_query(
             "SELECT id, status, json_extract(launch_spec, '$.options.app') AS app, created_at,
                     COALESCE(ended_at, updated_at) AS ended_at
@@ -137,7 +138,7 @@ impl Store {
             .collect())
     }
 
-    pub fn unpriced_finished(&self, kinds: &[&str]) -> Result<Vec<String>> {
+    pub fn unpriced_finished(self, kinds: &[&str]) -> Result<Vec<String>> {
         let rows: Vec<(String, String)> = runs::table
             .filter(runs::price_json.is_null())
             .filter(runs::started_at.is_not_null())
@@ -154,7 +155,7 @@ impl Store {
             .collect())
     }
 
-    pub fn unpriced_launch(&self, run_id: &str) -> Result<Option<LaunchSpec>> {
+    pub fn unpriced_launch(self, run_id: &str) -> Result<Option<LaunchSpec>> {
         let launch: Option<Value> = runs::table
             .find(run_id)
             .filter(runs::price_json.is_null())
@@ -166,7 +167,7 @@ impl Store {
     }
 
     pub fn billed_runs<Q: DeserializeOwned + 'static>(
-        &self,
+        self,
         backends: &[&str],
         since: i64,
         chat: Option<&str>,
@@ -205,7 +206,7 @@ impl Store {
             .collect())
     }
 
-    pub fn spent_samples(&self, from: i64, to: i64) -> Result<Vec<SpentSample>> {
+    pub fn spent_samples(self, from: i64, to: i64) -> Result<Vec<SpentSample>> {
         let rows = diesel::sql_query(
             "SELECT s.harness, date(s.recorded_at / 1000, 'unixepoch', 'localtime') AS day,
                     s.usage_json, s.cost_micros, s.cost_currency,
@@ -250,7 +251,7 @@ impl Store {
             .collect()
     }
 
-    pub fn local_day(&self, now: i64, offset: i64) -> Result<(String, i64)> {
+    pub fn local_day(self, now: i64, offset: i64) -> Result<(String, i64)> {
         let shift = format!("{offset} days");
         let day = diesel::sql_query(
             "SELECT date(?1 / 1000, 'unixepoch', 'localtime', ?2) AS day,

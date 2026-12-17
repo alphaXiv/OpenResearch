@@ -15,6 +15,7 @@ account = { path = "../account" }
 agents = { path = "../agents" }
 anyhow.workspace = true
 async-trait.workspace = true
+diesel.workspace = true
 fd-lock.workspace = true
 futures.workspace = true
 keep = { path = "../keep" }

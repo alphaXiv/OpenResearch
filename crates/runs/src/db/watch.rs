@@ -1,8 +1,5 @@
-use super::rows::{Exists, IdRow, Lossy};
-use super::schema::{
-    chat_sessions, runs, ui_state, watch_auth_refusals, watch_counts, watch_look_runs, watch_looks,
-};
-use super::{NewFlag, Raise, Store};
+use super::RunsDb;
+use super::{NewFlag, Raise};
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Nullable, Text};
 use diesel::sqlite::Sqlite;
@@ -10,6 +7,10 @@ use diesel::OptionalExtension;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::collections::BTreeSet;
+use store::rows::{Exists, IdRow, Lossy};
+use store::schema::{
+    chat_sessions, runs, ui_state, watch_auth_refusals, watch_counts, watch_look_runs, watch_looks,
+};
 use system::error::{anyhow, Result};
 
 #[derive(Debug, Clone, PartialEq, Queryable, Selectable)]
@@ -74,9 +75,9 @@ struct Company {
     label: Option<String>,
 }
 
-impl Store {
+impl RunsDb<'_> {
     pub fn prepare_watch_look(
-        &self,
+        self,
         chat_session_id: &str,
         kind: &str,
         reason: &str,
@@ -128,7 +129,7 @@ impl Store {
         Ok(id)
     }
 
-    pub fn watch_look_sent(&self, id: i64) -> Result<bool> {
+    pub fn watch_look_sent(self, id: i64) -> Result<bool> {
         Ok(diesel::update(
             watch_looks::table
                 .filter(watch_looks::id.eq(id))
@@ -146,7 +147,7 @@ impl Store {
 
     #[allow(clippy::too_many_arguments)]
     pub fn finish_watch_look(
-        &self,
+        self,
         id: i64,
         state: &str,
         now: i64,
@@ -187,8 +188,7 @@ impl Store {
                 continue;
             }
             let events = self.run_flag_events(&flag.run_id)?;
-            let open =
-                super::flags::open_flag(&events).expect("Raise::Waits requires an open flag");
+            let open = super::open_flag(&events).expect("Raise::Waits requires an open flag");
             let body = serde_json::json!({
                 "flagId": open,
                 "lookId": flag.body["lookId"],
@@ -221,7 +221,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn recover_watch_looks(&self, now: i64) -> Result<Vec<WatchLook>> {
+    pub fn recover_watch_looks(self, now: i64) -> Result<Vec<WatchLook>> {
         let tx = self.begin_immediate()?;
         diesel::update(
             watch_look_runs::table
@@ -250,7 +250,7 @@ impl Store {
             .load(&mut *self.conn())?)
     }
 
-    pub fn prepared_watch_looks(&self, chat_session_id: &str) -> Result<Vec<WatchLook>> {
+    pub fn prepared_watch_looks(self, chat_session_id: &str) -> Result<Vec<WatchLook>> {
         Ok(watch_looks::table
             .filter(watch_looks::chat_session_id.eq(chat_session_id))
             .filter(watch_looks::state.eq("prepared"))
@@ -259,7 +259,7 @@ impl Store {
             .load(&mut *self.conn())?)
     }
 
-    pub fn prepared_watch_looks_chats(&self) -> Result<Vec<String>> {
+    pub fn prepared_watch_looks_chats(self) -> Result<Vec<String>> {
         Ok(watch_looks::table
             .filter(watch_looks::state.eq("prepared"))
             .select(watch_looks::chat_session_id)
@@ -267,7 +267,7 @@ impl Store {
             .load(&mut *self.conn())?)
     }
 
-    pub fn watch_look(&self, id: i64) -> Result<Option<WatchLook>> {
+    pub fn watch_look(self, id: i64) -> Result<Option<WatchLook>> {
         Ok(watch_looks::table
             .find(id)
             .select(WatchLook::as_select())
@@ -275,7 +275,7 @@ impl Store {
             .optional()?)
     }
 
-    pub fn watch_look_runs(&self, look_id: i64) -> Result<Vec<WatchLookRun>> {
+    pub fn watch_look_runs(self, look_id: i64) -> Result<Vec<WatchLookRun>> {
         Ok(watch_look_runs::table
             .filter(watch_look_runs::look_id.eq(look_id))
             .order(watch_look_runs::key)
@@ -284,7 +284,7 @@ impl Store {
     }
 
     pub fn run_watch_looks(
-        &self,
+        self,
         run_id: &str,
         limit: usize,
     ) -> Result<Vec<(WatchLook, WatchLookRun)>> {
@@ -299,7 +299,7 @@ impl Store {
         Ok(looks)
     }
 
-    pub fn watch_look_company(&self, run_id: &str) -> Result<Vec<(i64, Option<String>)>> {
+    pub fn watch_look_company(self, run_id: &str) -> Result<Vec<(i64, Option<String>)>> {
         let rows = diesel::sql_query(
             "SELECT o.look_id, COALESCE(NULLIF(TRIM(e.title), ''), e.slug, x.experiment_id) AS label
              FROM watch_look_runs r
@@ -316,7 +316,7 @@ impl Store {
             .collect())
     }
 
-    pub fn run_watch_version(&self, run_id: &str) -> Result<String> {
+    pub fn run_watch_version(self, run_id: &str) -> Result<String> {
         Ok(diesel::sql_query(
             "SELECT (SELECT IFNULL(MAX(look_id), 0) || ':' || COUNT(result) FROM watch_look_runs WHERE run_id = ?1)
                     || ':' || (SELECT IFNULL(SUM(lines), 0) || ':' || COUNT(*) FROM watch_counts WHERE run_id = ?1)
@@ -327,7 +327,7 @@ impl Store {
         .id)
     }
 
-    pub fn chat_has_watch_look_since(&self, chat: &str, since: i64) -> Result<bool> {
+    pub fn chat_has_watch_look_since(self, chat: &str, since: i64) -> Result<bool> {
         Ok(diesel::select(diesel::dsl::exists(
             watch_looks::table
                 .filter(watch_looks::chat_session_id.eq(chat))
@@ -340,7 +340,7 @@ impl Store {
         .get_result(&mut *self.conn())?)
     }
 
-    pub fn chat_watch_looks(&self, chat_session_id: &str, since: i64) -> Result<Vec<WatchLook>> {
+    pub fn chat_watch_looks(self, chat_session_id: &str, since: i64) -> Result<Vec<WatchLook>> {
         Ok(watch_looks::table
             .filter(watch_looks::chat_session_id.eq(chat_session_id))
             .filter(
@@ -354,7 +354,7 @@ impl Store {
     }
 
     pub fn watch_auth_refusal(
-        &self,
+        self,
         harness: &str,
         profile: Option<&str>,
     ) -> Result<Option<String>> {
@@ -366,7 +366,7 @@ impl Store {
     }
 
     pub fn record_watch_auth_refusal(
-        &self,
+        self,
         harness: &str,
         profile: Option<&str>,
         revision: &str,
@@ -384,7 +384,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn chat_watch_route(&self, chat: &str) -> Result<Option<Option<String>>> {
+    pub fn chat_watch_route(self, chat: &str) -> Result<Option<Option<String>>> {
         let model = chat_sessions::table
             .find(chat)
             .select(chat_sessions::watch_model)
@@ -394,21 +394,21 @@ impl Store {
         Ok(model.map(|model| model["route"].as_str().map(str::to_owned)))
     }
 
-    pub fn set_chat_watch_route(&self, chat: &str, route: Option<&str>) -> Result<()> {
+    pub fn set_chat_watch_route(self, chat: &str, route: Option<&str>) -> Result<()> {
         diesel::update(chat_sessions::table.find(chat))
             .set(chat_sessions::watch_model.eq(serde_json::json!({ "route": route })))
             .execute(&mut *self.conn())?;
         Ok(())
     }
 
-    pub fn last_chat_watch_at(&self, chat: &str) -> Result<Option<i64>> {
+    pub fn last_chat_watch_at(self, chat: &str) -> Result<Option<i64>> {
         Ok(watch_looks::table
             .filter(watch_looks::chat_session_id.eq(chat))
             .select(diesel::dsl::max(watch_looks::created_at))
             .first(&mut *self.conn())?)
     }
 
-    pub fn run_watch_owner(&self, run_id: &str) -> Result<Option<String>> {
+    pub fn run_watch_owner(self, run_id: &str) -> Result<Option<String>> {
         Ok(watch_look_runs::table
             .inner_join(watch_looks::table)
             .filter(watch_look_runs::run_id.eq(run_id))
@@ -418,7 +418,7 @@ impl Store {
             .optional()?)
     }
 
-    pub fn watch_counts(&self, run_id: &str) -> Result<Vec<WatchCount>> {
+    pub fn watch_counts(self, run_id: &str) -> Result<Vec<WatchCount>> {
         let rows = watch_counts::table
             .filter(watch_counts::run_id.eq(run_id))
             .order(watch_counts::pattern)
@@ -436,7 +436,7 @@ impl Store {
     }
 
     pub fn advance_watch_count(
-        &self,
+        self,
         run_id: &str,
         before: &WatchCount,
         lines: u64,
@@ -461,7 +461,7 @@ impl Store {
     }
 
     pub fn set_watch_count(
-        &self,
+        self,
         run_id: &str,
         pattern: &str,
         lines: u64,
@@ -482,7 +482,7 @@ impl Store {
         Ok(())
     }
 
-    pub fn run_watch_terminal_done(&self, run_id: &str) -> Result<bool> {
+    pub fn run_watch_terminal_done(self, run_id: &str) -> Result<bool> {
         Ok(diesel::sql_query(
             "SELECT COUNT(CASE WHEN r.result IS NULL OR r.result IN ('line', 'same', 'flag') THEN 1 END) > 0
                     OR COUNT(CASE WHEN r.result IN ('error', 'interrupted') THEN 1 END) >= ?2 AS found

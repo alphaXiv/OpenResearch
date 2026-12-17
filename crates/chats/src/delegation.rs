@@ -2,12 +2,15 @@ use sha2::{Digest as _, Sha256};
 
 use super::ORX_MESSAGE_PREFIX;
 use crate::attachments::{attachment_path, attachments_dir};
+use crate::db::ChatsDb;
 use agents::models::routes::Route;
 use agents::transcript::{MessagePhase, OrxKind, OrxSource, WirePart, WirePrompt};
 use agents::PermissionMode;
-use store::{Store, StoredChatMessage, StoredChatSession};
+use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
+use turns::db::StoredChatMessage;
+use turns::db::TurnsDb;
 use turns::transcript::stored_to_wire;
 
 const ANSWER_INLINE_BYTES: usize = 16 * 1024;
@@ -156,7 +159,7 @@ pub fn message_text(message: &StoredChatMessage) -> String {
 }
 
 pub fn answer(store: &Store, assistant_message_id: &str) -> Result<String> {
-    Ok(store
+    Ok(TurnsDb(store)
         .get_chat_message(assistant_message_id)?
         .map(|message| message_text(&message))
         .unwrap_or_default())
@@ -210,14 +213,14 @@ pub fn cited_message(store: &Store, cited: &str) -> Result<Option<StoredChatMess
     let Some(hex) = cited.strip_prefix("msg_") else {
         return Ok(None);
     };
-    if let Some(message) = store.get_chat_message(cited)? {
+    if let Some(message) = TurnsDb(store).get_chat_message(cited)? {
         return Ok(Some(message));
     }
-    let ids = store.chat_message_ids_with_prefix(hex)?;
+    let ids = ChatsDb(store).chat_message_ids_with_prefix(hex)?;
     let [id] = ids.as_slice() else {
         return Ok(None);
     };
-    store.get_chat_message(id)
+    TurnsDb(store).get_chat_message(id)
 }
 
 fn quote(message: &StoredChatMessage) -> Result<String> {
@@ -325,13 +328,13 @@ impl PendingPrompt {
 }
 
 pub fn pending_prompt(store: &Store, session_id: &str) -> Result<Option<PendingPrompt>> {
-    let Some(turn) = store.latest_chat_turn(session_id)? else {
+    let Some(turn) = TurnsDb(store).latest_chat_turn(session_id)? else {
         return Ok(None);
     };
-    let mut messages = store.list_chat_messages_since(session_id, turn.created_at)?;
+    let mut messages = TurnsDb(store).list_chat_messages_since(session_id, turn.created_at)?;
     messages
         .retain(|message| message.role == "assistant" && message.id != turn.assistant_message_id);
-    messages.extend(store.get_chat_message(&turn.assistant_message_id)?);
+    messages.extend(TurnsDb(store).get_chat_message(&turn.assistant_message_id)?);
     Ok(messages.iter().find_map(|message| {
         stored_to_wire(message).parts.into_iter().find_map(|part| {
             let prompt = part.prompt.filter(|prompt| !prompt.resolved)?;
@@ -387,7 +390,7 @@ pub fn status(
         Some(pending) => asks_agents(store, &target.id, pending)?,
         None => false,
     };
-    let turn = store.latest_chat_turn(&target.id)?;
+    let turn = TurnsDb(store).latest_chat_turn(&target.id)?;
     let mut text = match (&pending, working, &turn) {
         (Some(pending), _, _) if asks_agents => question_text(&target.id, &model, pending),
         (Some(pending), _, _) => format!(
@@ -412,7 +415,7 @@ pub fn status(
         }
         (None, false, None) => format!("Chat `{}` ({model}) has not run a turn.", target.id),
     };
-    let paused = store
+    let paused = ChatsDb(store)
         .list_chat_subscriptions(Some(viewer))?
         .into_iter()
         .any(|sub| sub.target_session_id == target.id && sub.paused);
@@ -439,7 +442,7 @@ pub fn transcript(
     limit: usize,
     before: Option<&str>,
 ) -> Result<String> {
-    let messages = store.list_chat_messages(session_id)?;
+    let messages = TurnsDb(store).list_chat_messages(session_id)?;
     let session = store.get_chat_session(session_id)?;
     let path = crate::forks::active_path(
         &messages,
@@ -520,11 +523,11 @@ pub fn session_links(
     let Some(parent) = delegation.parent else {
         return Ok(None);
     };
-    let notifies = store
+    let notifies = ChatsDb(store)
         .list_chat_subscriptions(Some(&parent))?
         .into_iter()
         .any(|sub| sub.target_session_id == session.id && !sub.paused);
-    let turn = store.latest_chat_turn(&session.id)?;
+    let turn = TurnsDb(store).latest_chat_turn(&session.id)?;
     let answer = turn
         .as_ref()
         .filter(|turn| turn.state != "running")
@@ -557,8 +560,8 @@ pub fn release_delegate(store: &Store, id: &str) -> Result<Option<StoredChatSess
         .delegation(id)?
         .parent
         .ok_or_else(|| anyhow!("This chat is not a delegate."))?;
-    store.pause_chat_subscription(&parent, id)?;
-    store.remove_chat_delegate(id)?;
+    ChatsDb(store).pause_chat_subscription(&parent, id)?;
+    ChatsDb(store).remove_chat_delegate(id)?;
     Ok(Some(session))
 }
 

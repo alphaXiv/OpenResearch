@@ -1,5 +1,6 @@
 use super::*;
-use store::Raise;
+use crate::db::Raise;
+use crate::db::RunsDb;
 
 const ERROR_WORDS: [&str; 8] = [
     "exception",
@@ -282,7 +283,7 @@ fn route(host: &crate::Runs, store: &Store, run: &StoredRun) -> Result<()> {
     let mut chats = Vec::new();
     for (chat, body) in super::super::flags::wakes(store, run, flag)? {
         let at = system::now_ms();
-        if store.insert_flag_wake(&run.id, &chat, id, "initial", &body, at)? {
+        if RunsDb(store).insert_flag_wake(&run.id, &chat, id, "initial", &body, at)? {
             chats.push(chat);
         }
     }
@@ -324,7 +325,7 @@ pub(super) async fn check(
     if !run.summary["flag"].is_null() {
         return;
     }
-    let config = super::lock(store).run_monitor_config(&run.run.id);
+    let config = RunsDb(&super::lock(store)).run_monitor_config(&run.run.id);
     let covered: BTreeSet<(&str, String)> = config
         .and_then(|config| super::super::rules::frozen(&run.run.id, config.as_ref()))
         .unwrap_or_default()
@@ -412,7 +413,7 @@ pub(super) async fn check(
             let store = super::lock(store);
             let flag = super::super::flags::new_flag(&store, &run.run, body, true)?;
             let chats = flag.wakes.iter().map(|(chat, _)| chat.clone()).collect();
-            let raised = store.append_flags(&[flag], now)?;
+            let raised = RunsDb(&store).append_flags(&[flag], now)?;
             if raised.first() == Some(&Raise::Raised) {
                 super::super::monitor::advance(&store, &run.run, now)?;
                 host.engine.notices_queued(chats);

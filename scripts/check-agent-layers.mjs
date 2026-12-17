@@ -477,8 +477,8 @@ for (const cycle of cycles([...harnesses], across.map(edge => ({ from: harnessOf
 const VENDOR_IDS_ALLOWED = {
   'crates/account/src/alphaxiv.rs:cursor': 'the alphaXiv API pagination parameter, not the agent',
   'crates/chats/src/commands/tools.rs:cursor': 'the alphaXiv API pagination parameter, not the agent',
-  'crates/store/src/chats.rs': 'store sits below agents and cannot read its specs',
   'crates/store/src/telemetry.rs': 'store sits below agents and cannot read its specs',
+  'crates/turns/src/db/telemetry.rs': 'usage attribution rules per agent, moved verbatim from the store',
   'crates/system/src/settings.rs': 'serde names of the harness keys in the settings file',
   'src/commands/agents.rs': 'orx agents reads vendor fields of the catalog payload it prints',
   'src/commands/mcp.rs': 'the Antigravity gate hook records invocations under that agent',

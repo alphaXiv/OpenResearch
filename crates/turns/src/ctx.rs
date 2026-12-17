@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::db::TurnsDb;
+use crate::db::{StoredChatMessage, StoredChatTurn};
 use crate::steer::SteerReceiver;
 use crate::targets::{
     attach_target_event, cap_tool_parts, tool_state_signature, TOOL_TARGET_INSPECTION_CAP,
@@ -17,7 +19,7 @@ use agents::contract::{DeliveryState, Resume};
 use agents::transcript::{
     upsert_preserving_children, ContextUsage, MessagePhase, SteerMessage, WireMessage, WirePart,
 };
-use store::{LocalProject, Store, StoredChatMessage, StoredChatSession, StoredChatTurn};
+use store::{LocalProject, Store, StoredChatSession};
 use system::error::{anyhow, Result};
 
 pub(crate) const FLUSH_INTERVAL: Duration = Duration::from_millis(75);
@@ -236,14 +238,14 @@ impl TurnCtx {
         native_scope: &str,
         native_turn: &str,
         model: Option<&str>,
-        total: store::TokenUsage,
-        last: store::TokenUsage,
+        total: system::usage::TokenUsage,
+        last: system::usage::TokenUsage,
     ) {
         if !self.durable {
             return;
         }
         if let Err(error) = Store::open().and_then(|store| {
-            store.record_cumulative_usage(
+            TurnsDb(&store).record_cumulative_usage(
                 &self.usage_execution_id,
                 &self.harness,
                 native_scope,
@@ -264,15 +266,15 @@ impl TurnCtx {
         samples: &[(
             String,
             Option<String>,
-            store::TokenUsage,
-            Option<store::Cost>,
+            system::usage::TokenUsage,
+            Option<system::usage::Cost>,
         )],
     ) {
         if !self.durable {
             return;
         }
         if let Err(error) = Store::open().and_then(|store| {
-            store.replace_native_usage_aggregate(
+            TurnsDb(&store).replace_native_usage_aggregate(
                 &self.usage_execution_id,
                 prefix,
                 &self.harness,
@@ -297,18 +299,18 @@ impl TurnCtx {
         sample_id: &str,
         model: Option<&str>,
         provider: Option<&str>,
-        usage: store::TokenUsage,
-        cost: Option<store::Cost>,
+        usage: system::usage::TokenUsage,
+        cost: Option<system::usage::Cost>,
     ) {
         if !self.durable {
             return;
         }
         let cost = match &cost {
-            Some(cost) => store::SampleCost::Reported(cost),
-            None => store::SampleCost::Unreported { one_request: false },
+            Some(cost) => crate::db::SampleCost::Reported(cost),
+            None => crate::db::SampleCost::Unreported { one_request: false },
         };
         if let Err(error) = Store::open().and_then(|store| {
-            store.record_usage_sample(
+            TurnsDb(&store).record_usage_sample(
                 &self.usage_execution_id,
                 sample_id,
                 &self.harness,
@@ -343,7 +345,7 @@ impl TurnCtx {
             return Ok(());
         }
         let saved = Store::open().and_then(|store| {
-            store.update_chat_turn_progress(
+            TurnsDb(&store).update_chat_turn_progress(
                 &self.turn_id,
                 "running",
                 delivery.as_str(),
@@ -454,7 +456,7 @@ impl TurnCtx {
             return;
         }
         let _ = Store::open().and_then(|store| {
-            store.update_chat_turn_progress(
+            TurnsDb(&store).update_chat_turn_progress(
                 &self.turn_id,
                 "retrying",
                 self.delivery_state.as_str(),
@@ -475,7 +477,7 @@ impl TurnCtx {
             return;
         }
         if let Ok(store) = Store::open() {
-            if let Ok(true) = store.update_chat_turn_progress(
+            if let Ok(true) = TurnsDb(&store).update_chat_turn_progress(
                 &self.turn_id,
                 "running",
                 self.delivery_state.as_str(),
@@ -486,7 +488,7 @@ impl TurnCtx {
             }
             if self.assistant.parts.is_empty() {
                 if let Ok(parts_json) = serde_json::to_value(&self.assistant.parts) {
-                    let _ = store.upsert_chat_message(&StoredChatMessage {
+                    let _ = TurnsDb(&store).upsert_chat_message(&StoredChatMessage {
                         id: self.assistant.id.clone(),
                         session_id: self.session_id.clone(),
                         role: self.assistant.role.clone(),
@@ -626,7 +628,7 @@ impl TurnCtx {
     }
 
     pub fn persist_native_session_id(&mut self, native_id: &str) -> Result<()> {
-        Store::open()?.set_chat_session_native_id(&self.session_id, Some(native_id))?;
+        TurnsDb(&Store::open()?).set_chat_session_native_id(&self.session_id, Some(native_id))?;
         self.native_session_id = Some(native_id.to_string());
         self.native_fork_at = None;
         Ok(())
@@ -639,7 +641,7 @@ impl TurnCtx {
         self.native_session_id = Some(native_id.to_string());
         self.native_fork_at = None;
         if let Ok(store) = Store::open() {
-            let _ = store.set_chat_session_native_id(&self.session_id, Some(native_id));
+            let _ = TurnsDb(&store).set_chat_session_native_id(&self.session_id, Some(native_id));
         }
     }
 
@@ -679,7 +681,7 @@ impl TurnCtx {
         }
         if self.durable {
             let _ = Store::open().and_then(|store| {
-                store.set_chat_session_context_usage(
+                TurnsDb(&store).set_chat_session_context_usage(
                     &self.session_id,
                     &serde_json::to_value(&usage)?,
                 )
@@ -818,7 +820,7 @@ impl TurnCtx {
             "ctx": self.ctx_checkpoint(),
             "harness": state,
         });
-        self.flush_with(store::TurnCheckpointWrite::Set {
+        self.flush_with(crate::db::TurnCheckpointWrite::Set {
             turn_id: &self.turn_id.clone(),
             keep_id: keeper.id(),
             offset,
@@ -852,7 +854,10 @@ impl TurnCtx {
         }
     }
 
-    pub fn restore_checkpoint(&mut self, checkpoint: &store::StoredTurnCheckpoint) -> Result<()> {
+    pub fn restore_checkpoint(
+        &mut self,
+        checkpoint: &crate::db::StoredTurnCheckpoint,
+    ) -> Result<()> {
         let mut state = checkpoint.state_json.clone();
         let ctx: CtxCheckpoint = serde_json::from_value(state["ctx"].take()).map_err(|error| {
             anyhow!(
@@ -895,16 +900,16 @@ impl TurnCtx {
         let turn_id = self.turn_id.clone();
         let stale = self.checkpointed && self.deferred_flush;
         let checkpoint = if stale {
-            store::TurnCheckpointWrite::Clear { turn_id: &turn_id }
+            crate::db::TurnCheckpointWrite::Clear { turn_id: &turn_id }
         } else {
-            store::TurnCheckpointWrite::Keep
+            crate::db::TurnCheckpointWrite::Keep
         };
         self.flush_with(checkpoint)?;
         self.checkpointed &= !stale;
         Ok(())
     }
 
-    pub fn flush_with(&mut self, checkpoint: store::TurnCheckpointWrite<'_>) -> Result<()> {
+    pub fn flush_with(&mut self, checkpoint: crate::db::TurnCheckpointWrite<'_>) -> Result<()> {
         self.save(checkpoint)?;
         let host = self.host.clone();
         let session_id = self.session_id.clone();
@@ -916,7 +921,7 @@ impl TurnCtx {
         Ok(())
     }
 
-    pub fn save(&mut self, checkpoint: store::TurnCheckpointWrite<'_>) -> Result<()> {
+    pub fn save(&mut self, checkpoint: crate::db::TurnCheckpointWrite<'_>) -> Result<()> {
         self.last_flush = Instant::now();
         self.deferred_flush = false;
         if self
@@ -926,7 +931,7 @@ impl TurnCtx {
             self.mark_delivery(self.delivery_state);
         }
         if self.assistant.parts.is_empty() {
-            return Store::open()?.write_chat_turn_checkpoint(checkpoint);
+            return TurnsDb(&Store::open()?).write_chat_turn_checkpoint(checkpoint);
         }
         self.apply_target_events();
         cap_tool_parts(&mut self.assistant.parts);
@@ -945,7 +950,7 @@ impl TurnCtx {
             let host = self.host.clone();
             let _guard = has_prompt.then(|| host.msg_write.lock().unwrap());
             let stored = if has_prompt || self.last_saved.is_none() {
-                store.get_chat_message(&self.assistant.id)?
+                TurnsDb(&store).get_chat_message(&self.assistant.id)?
             } else {
                 None
             };
@@ -973,10 +978,10 @@ impl TurnCtx {
                 self.last_saved.as_ref() == Some(&snapshot)
             };
             if unchanged {
-                store.write_chat_turn_checkpoint(checkpoint)?;
+                TurnsDb(&store).write_chat_turn_checkpoint(checkpoint)?;
             } else {
                 let mut wire_assistant = self.assistant.clone();
-                wire_assistant.parent_id = store.upsert_chat_message_with_checkpoint(
+                wire_assistant.parent_id = TurnsDb(&store).upsert_chat_message_with_checkpoint(
                     &StoredChatMessage {
                         id: wire_assistant.id.clone(),
                         session_id: self.session_id.clone(),

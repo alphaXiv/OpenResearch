@@ -17,6 +17,7 @@ test-hooks = ["system/test-hooks"]
 anyhow.workspace = true
 axum.workspace = true
 base64.workspace = true
+diesel.workspace = true
 fd-lock.workspace = true
 futures.workspace = true
 host-binary = { path = "../host-binary" }

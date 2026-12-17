@@ -1,4 +1,5 @@
 use super::*;
+use projects::db::ProjectsDb;
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -26,7 +27,7 @@ pub(super) struct EnvSettings {
 
 fn env_settings_json(project_id: Option<&str>) -> Result<EnvSettings> {
     let store = Store::open()?;
-    let descriptions = store.env_descriptions()?;
+    let descriptions = ProjectsDb(&store).env_descriptions()?;
     let row = |key: &str, value: &str, description: Option<&String>| {
         let plain = crate::local::trackio::plain_value(key, value);
         EnvVarView {
@@ -131,12 +132,14 @@ impl command::Command for SetEnvVar {
                 }
                 if let Some(value) = &value {
                     match project {
-                        Some(project) => store.set_project_env(project, &key, value)?,
+                        Some(project) => {
+                            ProjectsDb(&store).set_project_env(project, &key, value)?
+                        }
                         None => system::shell_env::write_synced_env_var(&key, value)?,
                     }
                 }
                 if let Some(description) = &req.description {
-                    store.describe_env(project, &key, description, false)?;
+                    ProjectsDb(&store).describe_env(project, &key, description, false)?;
                 }
                 Ok(env_settings_json(project)?)
             })
@@ -177,10 +180,10 @@ impl command::Command for DeleteEnvVar {
                 let store = Store::open()?;
                 let project = scope.project_id.as_deref();
                 match project {
-                    Some(project) => store.delete_project_env(project, &key)?,
+                    Some(project) => ProjectsDb(&store).delete_project_env(project, &key)?,
                     None => {
                         system::shell_env::remove_synced_env_var(&key)?;
-                        store.describe_env(None, &key, "", false)?;
+                        ProjectsDb(&store).describe_env(None, &key, "", false)?;
                     }
                 }
                 Ok(env_settings_json(project)?)

@@ -7,10 +7,13 @@ use super::delegation::{
     question_text, PendingPrompt,
 };
 use super::ORX_MESSAGE_PREFIX;
+use crate::db::ChatsDb;
+use crate::db::{ReadyChatSubscription, ToldEvent};
 use crate::{Chats, TurnSubmission};
 use agents::transcript::{OrxDisplay, OrxKind, OrxSource};
-use store::{ReadyChatSubscription, Store, ToldEvent};
+use store::Store;
 use system::error::Result;
+use turns::db::TurnsDb;
 use turns::transcript::stored_to_wire;
 use turns::{Reservation, Reserve};
 
@@ -42,12 +45,12 @@ impl News {
 
     pub fn claim(&self, store: &Store) -> Result<Option<String>> {
         match self {
-            News::Answer(ready) => store.claim_chat_subscription(
+            News::Answer(ready) => ChatsDb(store).claim_chat_subscription(
                 self.subscriber(),
                 self.target(),
                 ToldEvent::Turn(&ready.turn_id),
             ),
-            News::Question { prompt, .. } => store.claim_chat_subscription(
+            News::Question { prompt, .. } => ChatsDb(store).claim_chat_subscription(
                 self.subscriber(),
                 self.target(),
                 ToldEvent::Prompt(&prompt.id),
@@ -60,12 +63,22 @@ impl News {
             News::Answer(ready) => {
                 let event = ToldEvent::Turn(&ready.turn_id);
                 let told = told.then_some(event);
-                store.settle_chat_subscription(self.subscriber(), self.target(), token, told)?;
+                ChatsDb(store).settle_chat_subscription(
+                    self.subscriber(),
+                    self.target(),
+                    token,
+                    told,
+                )?;
             }
             News::Question { prompt, .. } => {
                 let event = ToldEvent::Prompt(&prompt.id);
                 let told = told.then_some(event);
-                store.settle_chat_subscription(self.subscriber(), self.target(), token, told)?;
+                ChatsDb(store).settle_chat_subscription(
+                    self.subscriber(),
+                    self.target(),
+                    token,
+                    told,
+                )?;
             }
         }
         Ok(())
@@ -81,7 +94,7 @@ pub fn chat_news(store: &Store, subscriber: Option<&str>) -> Result<Vec<News>> {
         Ok(prompts[target].clone())
     };
     let mut news = Vec::new();
-    for sub in store.list_chat_subscriptions(subscriber)? {
+    for sub in ChatsDb(store).list_chat_subscriptions(subscriber)? {
         if sub.paused || !sub.outstanding {
             continue;
         }
@@ -99,7 +112,7 @@ pub fn chat_news(store: &Store, subscriber: Option<&str>) -> Result<Vec<News>> {
             });
         }
     }
-    for ready in store.list_ready_chat_subscriptions()? {
+    for ready in ChatsDb(store).list_ready_chat_subscriptions()? {
         if subscriber.is_some_and(|id| id != ready.subscriber_session_id) {
             continue;
         }
@@ -123,12 +136,12 @@ pub fn chat_news(store: &Store, subscriber: Option<&str>) -> Result<Vec<News>> {
 }
 
 fn echoes_its_subscriber(store: &Store, ready: &ReadyChatSubscription) -> Result<bool> {
-    let Some(turn) = store.get_chat_turn(&ready.target_session_id, &ready.turn_id)? else {
+    let Some(turn) = TurnsDb(store).get_chat_turn(&ready.target_session_id, &ready.turn_id)? else {
         return Ok(false);
     };
     let Some(message) = turn
         .user_message_id
-        .map(|id| store.get_chat_message(&id))
+        .map(|id| TurnsDb(store).get_chat_message(&id))
         .transpose()?
         .flatten()
     else {
@@ -185,7 +198,7 @@ fn answer_text(
     model: &str,
 ) -> Result<(String, OrxDisplay)> {
     let id = &ready.target_session_id;
-    let turn = store.get_chat_turn(id, &ready.turn_id)?;
+    let turn = TurnsDb(store).get_chat_turn(id, &ready.turn_id)?;
     let answer = answer(store, &ready.assistant_message_id)?;
     let mut text = format!(
         "{ORX_MESSAGE_PREFIX}Chat `{id}` ({model}) finished its turn: **{}**.",
@@ -207,7 +220,7 @@ fn answer_text(
     }
     let user_message = turn
         .and_then(|turn| turn.user_message_id)
-        .map(|id| store.get_chat_message(&id))
+        .map(|id| TurnsDb(store).get_chat_message(&id))
         .transpose()?
         .flatten();
     if let Some(message) = user_message {
@@ -224,7 +237,7 @@ fn answer_text(
             ));
         }
     }
-    let untold = store.untold_chat_answers(ready)?;
+    let untold = ChatsDb(store).untold_chat_answers(ready)?;
     if !untold.is_empty() {
         let turns = if untold.len() == 1 { "turn" } else { "turns" };
         text.push_str(&format!(
@@ -275,12 +288,12 @@ pub fn tell(store: &Store, items: Vec<News>) -> Result<Vec<String>> {
 }
 
 pub fn mark_told(store: &Store, subscriber: &str, target: &str) -> Result<()> {
-    let Some(turn) = store.latest_chat_turn(target)? else {
+    let Some(turn) = TurnsDb(store).latest_chat_turn(target)? else {
         return Ok(());
     };
     let event = ToldEvent::Turn(&turn.id);
-    if let Some(token) = store.claim_chat_subscription(subscriber, target, event)? {
-        store.settle_chat_subscription(subscriber, target, &token, Some(event))?;
+    if let Some(token) = ChatsDb(store).claim_chat_subscription(subscriber, target, event)? {
+        ChatsDb(store).settle_chat_subscription(subscriber, target, &token, Some(event))?;
     }
     Ok(())
 }
