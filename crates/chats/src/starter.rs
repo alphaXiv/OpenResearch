@@ -253,11 +253,13 @@ pub async fn resolve_agent(selection: Option<StarterAgent>) -> Option<StarterAge
         .ok()
         .flatten();
     if let Some(mut agent) = agent {
-        let harness = agents::agent(&agent.harness)?;
+        if agents::agent(&agent.harness).is_none() {
+            return None;
+        }
         if agent.model.as_deref().is_some_and(agents::concrete_model) {
             return Some(agent);
         }
-        let info = agents::detect(harness.as_ref(), agents::Depth::Full).await?;
+        let info = agents::detect(&agent.harness, agents::Depth::Full).await?;
         let resolved = match agent.profile.as_deref() {
             Some(profile_id) => {
                 let profile = agents::profiles::list().ok()?.into_iter().find(|profile| {

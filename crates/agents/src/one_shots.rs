@@ -6,7 +6,7 @@ use crate::contract::OneShot;
 use crate::{contract, title};
 
 pub async fn generate_name(
-    agent: &dyn contract::Agent,
+    agent: &dyn contract::Driver,
     prompt: &str,
     model: Option<&str>,
     profile: Option<&str>,
@@ -25,7 +25,7 @@ pub async fn generate_name(
     title::sanitize_title(&raw)
 }
 
-pub async fn one_shot(agent: &dyn contract::Agent, request: OneShot<'_>) -> Result<String> {
+pub async fn one_shot(agent: &dyn contract::Driver, request: OneShot<'_>) -> Result<String> {
     ONE_SHOTS
         .run(&agent.spec().name, async {
             Ok(agent.one_shot(request, true).await?.text)

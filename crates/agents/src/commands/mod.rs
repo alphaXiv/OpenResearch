@@ -244,8 +244,7 @@ impl Command for HarnessSnapshot {
         EntryPath { id }: EntryPath,
         (): (),
     ) -> std::result::Result<HarnessEntry, ApiError> {
-        let agent = crate::registry::agent(&id).ok_or_else(|| not_found("harness"))?;
-        let info = crate::registry::detect(agent.as_ref(), crate::registry::Depth::Snapshot)
+        let info = crate::registry::detect(&id, crate::registry::Depth::Snapshot)
             .await
             .ok_or_else(|| not_found("harness"))?;
         Ok(HarnessEntry(json!(info)))

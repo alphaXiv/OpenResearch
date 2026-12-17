@@ -514,9 +514,8 @@ pub trait HostEvents: Send + Sync {
 }
 
 #[async_trait]
-pub trait Agent: Send + Sync {
+pub trait Driver: Send + Sync {
     fn spec(&self) -> &AgentSpec;
-    async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo>;
     async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult;
     async fn answer(
         &self,
@@ -539,8 +538,7 @@ pub trait Agent: Send + Sync {
     async fn one_shot(&self, request: OneShot<'_>, tools: bool) -> Result<OneShotReply>;
     async fn end_session(&self, session_id: &str, why: EndReason);
     async fn shutdown(&self);
-
-    fn start(&self, _events: Arc<dyn HostEvents>) {}
+    fn skills(&self) -> SkillPaths;
 
     fn check_mode(&self, _mode: PermissionMode) -> Result<()> {
         Ok(())
@@ -548,22 +546,6 @@ pub trait Agent: Send + Sync {
 
     async fn stop_idle(&self, _session_id: &str) -> Result<()> {
         Ok(())
-    }
-
-    async fn held_reply(&self, _session_id: &str) -> Option<Arc<dyn HeldReply>> {
-        None
-    }
-
-    async fn background_tasks(&self) -> Vec<BackgroundTasks> {
-        Vec::new()
-    }
-
-    async fn stop_background(&self, _session_id: &str, _task_id: &str) -> Result<bool> {
-        Ok(false)
-    }
-
-    async fn interrupt_background(&self, _session_id: &str) -> bool {
-        false
     }
 
     async fn compact_ready(
@@ -575,50 +557,60 @@ pub trait Agent: Send + Sync {
         Ok(())
     }
 
-    fn native_options(&self, _configuration: &Value) -> Option<NativeOptions> {
+    fn background(&self) -> Option<&dyn Background> {
         None
     }
 
-    fn missing_prompt(&self) -> Result<()> {
-        Ok(())
+    fn native_config(&self) -> Option<&dyn NativeConfig> {
+        None
     }
+}
 
+#[async_trait]
+pub trait Background: Send + Sync {
+    async fn held_reply(&self, session_id: &str) -> Option<Arc<dyn HeldReply>>;
+    async fn tasks(&self) -> Vec<BackgroundTasks>;
+    async fn stop(&self, session_id: &str, task_id: &str) -> Result<bool>;
+    async fn interrupt(&self, session_id: &str) -> bool;
+}
+
+#[async_trait]
+pub trait NativeConfig: Send + Sync {
+    fn options(&self, configuration: &Value) -> NativeOptions;
+    fn missing_prompt(&self) -> Result<()>;
     async fn configure(
         &self,
-        _session: &SessionRef,
-        _tools: OrxTools,
-        _option_id: &str,
-        _value: &str,
-    ) -> Result<()> {
-        Err(system::error::anyhow!(
-            "This agent has no options to change"
-        ))
-    }
+        session: &SessionRef,
+        tools: OrxTools,
+        option_id: &str,
+        value: &str,
+    ) -> Result<()>;
+}
 
-    fn config_home(&self) -> Option<PathBuf> {
-        None
-    }
+pub struct SkillPaths {
+    pub config_home: Option<PathBuf>,
+    pub roots: Vec<PathBuf>,
+    pub target: Option<PathBuf>,
+    pub extra_targets: Vec<(PathBuf, &'static str)>,
+    pub plugins: fn() -> Vec<(String, PathBuf)>,
+}
 
-    fn native_skill_roots(&self) -> Vec<PathBuf> {
-        Vec::new()
+impl SkillPaths {
+    pub(crate) fn new(config_home: Option<PathBuf>, roots: Vec<PathBuf>) -> Self {
+        let target = roots.first().map(|root| root.join("orx").join("SKILL.md"));
+        Self {
+            config_home,
+            roots,
+            target,
+            extra_targets: Vec::new(),
+            plugins: Vec::new,
+        }
     }
+}
 
-    fn skill_target(&self) -> Option<PathBuf> {
-        Some(
-            self.native_skill_roots()
-                .first()?
-                .join("orx")
-                .join("SKILL.md"),
-        )
-    }
-
-    fn extra_skill_targets(&self) -> Vec<(PathBuf, &'static str)> {
-        Vec::new()
-    }
-
-    fn plugin_skills_dirs(&self) -> Vec<(String, PathBuf)> {
-        Vec::new()
-    }
+#[async_trait]
+pub(crate) trait Account: Send + Sync {
+    async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo>;
 
     fn candidates(&self) -> Vec<PathBuf> {
         Vec::new()
@@ -657,3 +649,7 @@ pub trait Agent: Send + Sync {
         base.profile_base(identity)
     }
 }
+
+pub(crate) trait Harness: Driver + Account {}
+
+impl<T: Driver + Account> Harness for T {}

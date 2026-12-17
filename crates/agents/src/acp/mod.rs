@@ -6,8 +6,9 @@ use serde_json::Value;
 use crate::accounts::installs::Copies;
 use crate::contract::HarnessInfo;
 use crate::contract::{
-    Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, NativeOptions,
-    OrxTools, SessionEvents, SessionRef, TurnInput, TurnSink,
+    Account, AgentSpec, CompactInput, DetectInput, Driver, EndReason, InterruptOutcome,
+    NativeConfig, NativeOptions, OrxTools, SessionEvents, SessionRef, SkillPaths, TurnInput,
+    TurnSink,
 };
 use crate::contract::{CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::transcript::{PromptAnswer, WirePrompt};
@@ -44,13 +45,16 @@ impl Acp {
 }
 
 #[async_trait]
-impl Agent for Acp {
-    fn spec(&self) -> &AgentSpec {
-        &self.spec
-    }
-
+impl Account for Acp {
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
         account::detect(&self.launch, input.snapshot, self.copies).await
+    }
+}
+
+#[async_trait]
+impl Driver for Acp {
+    fn spec(&self) -> &AgentSpec {
+        &self.spec
     }
 
     async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
@@ -108,8 +112,19 @@ impl Agent for Acp {
         Ok(())
     }
 
-    fn native_options(&self, configuration: &Value) -> Option<NativeOptions> {
-        Some(process::native_options(configuration))
+    fn skills(&self) -> SkillPaths {
+        SkillPaths::new(None, Vec::new())
+    }
+
+    fn native_config(&self) -> Option<&dyn NativeConfig> {
+        Some(self)
+    }
+}
+
+#[async_trait]
+impl NativeConfig for Acp {
+    fn options(&self, configuration: &Value) -> NativeOptions {
+        process::native_options(configuration)
     }
 
     fn missing_prompt(&self) -> Result<()> {

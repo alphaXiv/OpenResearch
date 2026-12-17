@@ -11,8 +11,8 @@ use async_trait::async_trait;
 use crate::contract::Adoption;
 use crate::contract::HarnessInfo;
 use crate::contract::{
-    Agent, AgentSpec, BackgroundTasks, CompactInput, DetectInput, EndReason, HeldReply, HostEvents,
-    InterruptOutcome, SessionEvents, SessionRef, TurnInput, TurnSink,
+    Account, AgentSpec, Background, BackgroundTasks, CompactInput, DetectInput, Driver, EndReason,
+    HeldReply, InterruptOutcome, SessionEvents, SessionRef, SkillPaths, TurnInput, TurnSink,
 };
 use crate::contract::{CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::options::PermissionMode;
@@ -30,11 +30,7 @@ use system::error::Result;
 pub struct ClaudeCode;
 
 #[async_trait]
-impl Agent for ClaudeCode {
-    fn spec(&self) -> &AgentSpec {
-        &SPEC
-    }
-
+impl Account for ClaudeCode {
     fn candidates(&self) -> Vec<PathBuf> {
         spec::claude_candidates()
     }
@@ -78,6 +74,13 @@ impl Agent for ClaudeCode {
 
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
         account::detect_at(HarnessInfo::new(&*SPEC.id, &*SPEC.name), input.snapshot).await
+    }
+}
+
+#[async_trait]
+impl Driver for ClaudeCode {
+    fn spec(&self) -> &AgentSpec {
+        &SPEC
     }
 
     async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
@@ -127,10 +130,6 @@ impl Agent for ClaudeCode {
         host().shutdown().await;
     }
 
-    fn start(&self, events: Arc<dyn HostEvents>) {
-        host().start(events);
-    }
-
     fn check_mode(&self, mode: PermissionMode) -> Result<()> {
         check_full_access(Some(mode))
     }
@@ -139,32 +138,37 @@ impl Agent for ClaudeCode {
         host().stop_idle(session_id).await
     }
 
+    fn background(&self) -> Option<&dyn Background> {
+        Some(self)
+    }
+
+    fn skills(&self) -> SkillPaths {
+        SkillPaths {
+            plugins: || spec::installed_plugin_skills_dirs(&spec::config_home()),
+            ..SkillPaths::new(
+                Some(spec::config_home()),
+                vec![spec::config_home().join("skills")],
+            )
+        }
+    }
+}
+
+#[async_trait]
+impl Background for ClaudeCode {
     async fn held_reply(&self, session_id: &str) -> Option<Arc<dyn HeldReply>> {
         let live = host().live(session_id).await?;
         Some(live)
     }
 
-    async fn background_tasks(&self) -> Vec<BackgroundTasks> {
+    async fn tasks(&self) -> Vec<BackgroundTasks> {
         host().background_tasks().await
     }
 
-    async fn stop_background(&self, session_id: &str, task_id: &str) -> Result<bool> {
+    async fn stop(&self, session_id: &str, task_id: &str) -> Result<bool> {
         host().stop_task(session_id, task_id).await
     }
 
-    async fn interrupt_background(&self, session_id: &str) -> bool {
+    async fn interrupt(&self, session_id: &str) -> bool {
         host().interrupt_background(session_id).await
-    }
-
-    fn config_home(&self) -> Option<PathBuf> {
-        Some(spec::config_home())
-    }
-
-    fn native_skill_roots(&self) -> Vec<PathBuf> {
-        vec![spec::config_home().join("skills")]
-    }
-
-    fn plugin_skills_dirs(&self) -> Vec<(String, PathBuf)> {
-        spec::installed_plugin_skills_dirs(&spec::config_home())
     }
 }

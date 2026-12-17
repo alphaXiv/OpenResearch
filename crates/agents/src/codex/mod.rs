@@ -9,11 +9,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use crate::contract::HarnessInfo;
-use crate::contract::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::contract::{
-    Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, SessionEvents,
-    SessionRef, TurnInput, TurnSink,
+    Account, AgentSpec, CompactInput, DetectInput, Driver, EndReason, InterruptOutcome,
+    SessionEvents, SessionRef, SkillPaths, TurnInput, TurnSink,
 };
+use crate::contract::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::transcript::{PromptAnswer, WirePrompt};
 pub use account::{codex_luna, consume_reset, AccountError, ResetOutcome};
 use account::{detect, plugin_skills_dirs};
@@ -28,11 +28,7 @@ use system::error::Result;
 pub struct Codex;
 
 #[async_trait]
-impl Agent for Codex {
-    fn spec(&self) -> &AgentSpec {
-        &SPEC
-    }
-
+impl Account for Codex {
     fn candidates(&self) -> Vec<PathBuf> {
         spec::codex_candidates()
     }
@@ -83,6 +79,13 @@ impl Agent for Codex {
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
         detect(input.snapshot).await
     }
+}
+
+#[async_trait]
+impl Driver for Codex {
+    fn spec(&self) -> &AgentSpec {
+        &SPEC
+    }
 
     async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
         run_turn(input, sink).await
@@ -130,27 +133,13 @@ impl Agent for Codex {
         host().shutdown().await;
     }
 
-    fn start(&self, _events: Arc<dyn crate::contract::HostEvents>) {
-        host().start_reaper();
-    }
-
-    fn config_home(&self) -> Option<PathBuf> {
-        Some(spec::config_home())
-    }
-
-    fn native_skill_roots(&self) -> Vec<PathBuf> {
-        spec::native_skill_roots()
-    }
-
-    fn skill_target(&self) -> Option<PathBuf> {
-        spec::skill_target()
-    }
-
-    fn extra_skill_targets(&self) -> Vec<(PathBuf, &'static str)> {
-        spec::extra_skill_targets()
-    }
-
-    fn plugin_skills_dirs(&self) -> Vec<(String, PathBuf)> {
-        plugin_skills_dirs()
+    fn skills(&self) -> SkillPaths {
+        SkillPaths {
+            config_home: Some(spec::config_home()),
+            roots: spec::native_skill_roots(),
+            target: spec::skill_target(),
+            extra_targets: spec::extra_skill_targets(),
+            plugins: plugin_skills_dirs,
+        }
     }
 }

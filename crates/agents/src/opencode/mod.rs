@@ -9,11 +9,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use crate::contract::HarnessInfo;
-use crate::contract::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::contract::{
-    Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, SessionEvents,
-    SessionRef, TurnInput, TurnSink,
+    Account, AgentSpec, CompactInput, DetectInput, Driver, EndReason, InterruptOutcome,
+    SessionEvents, SessionRef, SkillPaths, TurnInput, TurnSink,
 };
+use crate::contract::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::transcript::{PromptAnswer, WirePrompt};
 pub use account::providers::{delete_found_provider, FoundProviderGone};
 pub use account::{model_server, signin};
@@ -32,17 +32,20 @@ use system::error::Result;
 pub struct OpenCode;
 
 #[async_trait]
-impl Agent for OpenCode {
-    fn spec(&self) -> &AgentSpec {
-        &SPEC
-    }
-
+impl Account for OpenCode {
     fn candidates(&self) -> Vec<PathBuf> {
         spec::opencode_candidates()
     }
 
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
         account::detect_at(input).await
+    }
+}
+
+#[async_trait]
+impl Driver for OpenCode {
+    fn spec(&self) -> &AgentSpec {
+        &SPEC
     }
 
     async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
@@ -100,11 +103,7 @@ impl Agent for OpenCode {
         driver::compact_ready(session_id, model, native_session_id).await
     }
 
-    fn config_home(&self) -> Option<PathBuf> {
-        Some(spec::config_home())
-    }
-
-    fn native_skill_roots(&self) -> Vec<PathBuf> {
-        vec![spec::native_skill_root()]
+    fn skills(&self) -> SkillPaths {
+        SkillPaths::new(Some(spec::config_home()), vec![spec::native_skill_root()])
     }
 }

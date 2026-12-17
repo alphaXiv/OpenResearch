@@ -423,13 +423,13 @@ fn discover_mirrored() -> (Vec<Mirrored>, Vec<SkillDiscovery>) {
     let mut out = Vec::new();
     let mut reports = Vec::new();
     for harness in agents::all() {
-        let roots = harness
-            .native_skill_roots()
+        let skills = harness.skills();
+        let roots = skills
+            .roots
             .into_iter()
             .map(|dir| (harness.spec().name.to_string(), dir, false))
             .chain(
-                harness
-                    .plugin_skills_dirs()
+                (skills.plugins)()
                     .into_iter()
                     .map(|(plugin, dir)| (plugin, dir, true)),
             );
@@ -602,7 +602,7 @@ pub fn list_for_harness(harness: Option<&str>) -> Vec<UserSkill> {
 
 pub fn fingerprint(harness: &str) -> Option<u64> {
     let roots = agents::agent(harness)
-        .map(|agent| agent.native_skill_roots())
+        .map(|agent| agent.skills().roots)
         .unwrap_or_default();
     fingerprint_in(&root(), harness, &roots)
 }

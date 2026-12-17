@@ -10,7 +10,7 @@ use crate::ctx::TurnCtx;
 use crate::steer::SteerReceiver;
 use crate::{stored_to_wire, Turns};
 use agents::contract::{
-    Agent, CompactInput, DeliveryState, FlushDue, NativeUsage, OrxMcp, OrxTools, PromptAnswers,
+    CompactInput, DeliveryState, Driver, FlushDue, NativeUsage, OrxMcp, OrxTools, PromptAnswers,
     Reconcile, SessionRef, SteerSource, Steering, TokenCounts, TurnInput, TurnSink, UsageEvent,
     UsageSample,
 };
@@ -22,7 +22,7 @@ use keep::KeptHandle;
 use store::{Store, StoredChatMessage, TokenUsage};
 use system::error::{anyhow, Error, Result};
 
-pub(crate) async fn run_turn(agent: &dyn Agent, ctx: &mut TurnCtx) -> TurnResult {
+pub(crate) async fn run_turn(agent: &dyn Driver, ctx: &mut TurnCtx) -> TurnResult {
     if let Some(model) = ctx.model.as_deref().filter(|_| ctx.resume.is_none()) {
         if let Err(error) = (ctx.host.ensure_offered)(model) {
             return Err(TurnFailure::adapter(error, ctx.delivery_state));
@@ -60,7 +60,7 @@ pub(crate) async fn run_turn(agent: &dyn Agent, ctx: &mut TurnCtx) -> TurnResult
     agent.run_turn(input, ctx).await
 }
 
-pub(crate) async fn adopt(agent: &dyn Agent, chat: &Arc<Turns>, adoption: Adoption) -> Result<()> {
+pub(crate) async fn adopt(agent: &dyn Driver, chat: &Arc<Turns>, adoption: Adoption) -> Result<()> {
     let events = chat
         .observer()
         .session_events(&adoption.session_id, &agent.spec().id, None);
@@ -68,7 +68,7 @@ pub(crate) async fn adopt(agent: &dyn Agent, chat: &Arc<Turns>, adoption: Adopti
 }
 
 pub(crate) async fn compact(
-    agent: &dyn Agent,
+    agent: &dyn Driver,
     ctx: &CompactCtx,
     harness_id: &str,
 ) -> Result<CompactOutcome> {
@@ -92,7 +92,7 @@ pub(crate) async fn compact(
 }
 
 pub(crate) async fn answer(
-    agent: &dyn Agent,
+    agent: &dyn Driver,
     ctx: &crate::answer::ResumeCtx,
     prompt: &WirePrompt,
     answer: &PromptAnswer,
@@ -124,9 +124,14 @@ impl Turns {
                 .observer()
                 .session_events(&session.id, &session.harness, None),
         };
-        agent
-            .configure(&reference, orx_tools(self, &session.id), option_id, value)
-            .await
+        match agent.native_config() {
+            Some(native) => {
+                native
+                    .configure(&reference, orx_tools(self, &session.id), option_id, value)
+                    .await
+            }
+            None => Err(anyhow!("This agent has no options to change")),
+        }
     }
 }
 
@@ -149,7 +154,7 @@ pub fn native_sessions(harness: &str) -> Result<Vec<String>> {
     Ok(ids)
 }
 
-pub fn session_harness(id: &str, session_id: &str) -> Option<Box<dyn Agent>> {
+pub fn session_harness(id: &str, session_id: &str) -> Option<Box<dyn Driver>> {
     if !id.starts_with("acp:") {
         return agents::agent(id);
     }

@@ -10,13 +10,13 @@ use crate::accounts::profiles::{
 pub use crate::accounts::profiles::{present, validate_icon, Edit, Icon};
 use crate::contract::ProfileIdentity;
 use crate::contract::{HarnessAuthState, HarnessInfo};
-use crate::registry::{agent, builtin_agents};
+use crate::registry::{builtin_agents, lookup as agent};
 use system::error::{anyhow, bail, Context, Result};
 
 pub fn harness_of(id: &str) -> Option<&'static str> {
     builtin_agents()
         .into_iter()
-        .map(crate::contract::Agent::spec)
+        .map(crate::contract::Driver::spec)
         .find(|spec| spec.owns_profile(id))
         .map(|spec| &*spec.id)
 }

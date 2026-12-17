@@ -8,11 +8,11 @@ use std::path::PathBuf;
 use async_trait::async_trait;
 
 use crate::contract::HarnessInfo;
-use crate::contract::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::contract::{
-    Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, SessionEvents,
-    SessionRef, TurnInput, TurnSink,
+    Account, AgentSpec, CompactInput, DetectInput, Driver, EndReason, InterruptOutcome,
+    SessionEvents, SessionRef, SkillPaths, TurnInput, TurnSink,
 };
+use crate::contract::{Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
 use crate::native_store::NativeStore;
 use crate::transcript::{PromptAnswer, WirePrompt};
 pub use account::CursorStatusError;
@@ -25,17 +25,20 @@ use system::error::Result;
 pub struct Cursor;
 
 #[async_trait]
-impl Agent for Cursor {
-    fn spec(&self) -> &AgentSpec {
-        &SPEC
-    }
-
+impl Account for Cursor {
     fn candidates(&self) -> Vec<PathBuf> {
         spec::cursor_candidates()
     }
 
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
         account::detect_at(HarnessInfo::new(&*SPEC.id, &*SPEC.name), input.snapshot).await
+    }
+}
+
+#[async_trait]
+impl Driver for Cursor {
+    fn spec(&self) -> &AgentSpec {
+        &SPEC
     }
 
     async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
@@ -80,11 +83,10 @@ impl Agent for Cursor {
 
     async fn shutdown(&self) {}
 
-    fn config_home(&self) -> Option<PathBuf> {
-        Some(cursor_home(NativeStore::Legacy))
-    }
-
-    fn native_skill_roots(&self) -> Vec<PathBuf> {
-        vec![cursor_skills_dir()]
+    fn skills(&self) -> SkillPaths {
+        SkillPaths::new(
+            Some(cursor_home(NativeStore::Legacy)),
+            vec![cursor_skills_dir()],
+        )
     }
 }

@@ -10,7 +10,7 @@ use tokio::io::AsyncWriteExt;
 use system::error::{anyhow, bail, Context, Result};
 
 use crate::accounts::installs::{self, node, parse, root, ManagedCopy, NODE};
-use crate::registry::agent;
+use crate::registry::lookup as agent;
 use crate::{acp, antigravity, claude, codex, cursor, opencode};
 
 mod catalog;

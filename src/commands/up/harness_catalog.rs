@@ -682,10 +682,7 @@ pub(super) async fn prune_opencode_provider(state: &AppState, provider: &str, mo
 
 pub(super) async fn refresh_harness(state: &AppState, id: &str, reset: bool) {
     let snapshot = if reset {
-        match agents::agent(id) {
-            Some(agent) => agents::detect(agent.as_ref(), agents::Depth::Snapshot).await,
-            None => None,
-        }
+        agents::detect(id, agents::Depth::Snapshot).await
     } else {
         None
     };
@@ -925,10 +922,7 @@ async fn detect_and_publish_one(state: &AppState, id: &str) {
     if id == "claude-code" {
         agents::claude::host().reserve_auth_check();
     }
-    let detected = match agents::agent(id) {
-        Some(agent) => agents::detect(agent.as_ref(), agents::Depth::Full).await,
-        None => None,
-    };
+    let detected = agents::detect(id, agents::Depth::Full).await;
     if let Some(info) = detected {
         apply_entry(state, seq, info).await;
     }

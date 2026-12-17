@@ -503,7 +503,7 @@ impl Permissions<'_> {
 
     pub async fn answer(
         &self,
-        agent: &dyn agents::contract::Agent,
+        agent: &dyn agents::contract::Driver,
         session: &store::StoredChatSession,
         prompt: &WirePrompt,
         answer: &agents::transcript::PromptAnswer,

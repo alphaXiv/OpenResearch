@@ -11,7 +11,7 @@ pub use system::parse_iso_ms;
 const BACKFILL_MESSAGES: usize = 500;
 
 fn chats(harness: &str) -> Option<&'static dyn NativeChats> {
-    crate::registry::agent(harness).and_then(|agent| agent.native_chats())
+    crate::registry::lookup(harness).and_then(|agent| agent.native_chats())
 }
 
 pub fn is_importable(harness: &str) -> bool {
@@ -19,9 +19,9 @@ pub fn is_importable(harness: &str) -> bool {
 }
 
 pub fn list(owned: &HashSet<String>, limit: usize) -> Vec<NativeChat> {
-    let mut found: Vec<NativeSource> = crate::registry::builtin_agents()
+    let mut found: Vec<NativeSource> = crate::registry::builtin_harnesses()
         .into_iter()
-        .filter_map(crate::contract::Agent::native_chats)
+        .filter_map(crate::contract::Account::native_chats)
         .flat_map(NativeChats::sources)
         .filter(|source| !owned.contains(&source.native_id))
         .collect();
