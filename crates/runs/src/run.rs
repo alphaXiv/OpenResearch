@@ -389,7 +389,7 @@ impl ApiRun {
             .and_then(|state| state.launch);
         let collection = RunsDb(store).log_collection(&run.id)?;
         Ok(Self {
-            run: Run::new(store, run, cancel_error.clone())?,
+            run: Run::new(store, run, cancel_error)?,
             project_id: run.project_id.clone(),
             backend: store::public_backend(&run.backend_json, launch.as_ref()),
             command: Some(run.command.clone()).filter(|c| !c.is_empty()),

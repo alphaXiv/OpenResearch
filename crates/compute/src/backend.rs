@@ -183,10 +183,12 @@ impl std::fmt::Display for LaunchError {
     }
 }
 
+type Env = HashMap<String, String>;
+
 #[derive(Debug, Clone, Copy)]
 pub struct RunEnv {
-    pub saved: fn(&StoredRun) -> Result<HashMap<String, String>>,
-    pub context: fn(&StoredRun, &HashMap<String, String>) -> Vec<(String, String)>,
+    pub saved: fn(&StoredRun) -> Result<Env>,
+    pub context: fn(&StoredRun, &Env) -> Vec<(String, String)>,
 }
 
 #[derive(Debug)]

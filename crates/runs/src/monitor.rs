@@ -1991,7 +1991,7 @@ fn watch(
             continue;
         };
         let now = system::now_ms();
-        let advanced = advance(&engine, store, &run, now);
+        let advanced = advance(engine, store, &run, now);
         if let Ok(projection) = &advanced {
             let checked = check_rules(store, engine, &run, projection, system::now_ms());
             let mut failing = rule_errors().lock().unwrap_or_else(PoisonError::into_inner);
