@@ -1632,6 +1632,8 @@
   "remote_repair_copied": "Copied",
   "remote_repair_terminal": "Repair terminal",
   "remote_reconnect": "Reconnect",
+  "remote_debug_with_agent": "Debug with agent",
+  "remote_debug_prompt": "OpenResearch on this computer can't connect to the remote machine `{host}`. The last attempt failed with:\n\n{error}\n\nFind out why and get the machine ready to connect again. Inspect it over SSH from this computer. Before you change anything on the machine, tell me what you found and what you plan to change. When it's fixed, tell me to press Reconnect.",
   "remote_check_again": "Check again",
   "remote_not_installed_description": "OpenResearch is not installed for {user} on {host}. Install it now?",
   "remote_install_location": "OpenResearch will use these locations for your remote SSH user and does not require sudo.",

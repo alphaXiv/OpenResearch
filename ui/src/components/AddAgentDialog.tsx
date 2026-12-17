@@ -29,7 +29,7 @@ import { DeviceCode, HarnessSetup, SignInSteps } from "./HarnessSetupDialog";
 import { EndpointMark, LocalModelGuide, useLocalModelForm } from "./LocalModelSetup";
 import { renderNote } from "./agentNote";
 import { RefreshAgents, useAgentRefresh } from "./RefreshAgents";
-import { Button, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, Spinner, Switch } from "./ui";
+import { Button, DialogActions, DialogActionsSlot, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, Spinner, Switch } from "./ui";
 import { cn } from "./ui/cn";
 
 export function sortHarnesses(harnesses: Harness[]) {
@@ -333,6 +333,7 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
   const warnFirst = useDatacenterWarning(host);
   const endpoint = useLocalModelForm(isDisabled);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const [actions, setActions] = useState<HTMLDivElement | null>(null);
   const formId = useId();
   const moreId = useId();
   const harnesses = sortHarnesses(harnessQuery.data ?? []);
@@ -887,7 +888,9 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
         ) : (
           <ModelList models={listed} harness={methodHarness?.id} owner={saved?.kind === "provider" ? saved.name : undefined} />
         )}
-        <RefreshAgents refresh={recheck} disabled={disabled} label={recheckLabel} />
+        <DialogActions>
+          <RefreshAgents refresh={recheck} disabled={disabled} label={recheckLabel} />
+        </DialogActions>
       </div>
       {tile.id === "opencode-go" && uiState.data?.opencodeFreeModels && (
         <div className="flex items-center gap-3">
@@ -923,7 +926,7 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
         {step !== "provider" && !fromEnv && <StepBar labels={stepLabels} current={index} disabled={disabled} onStep={(target) => leave(STEPS[target])} />}
       </div>
       <div ref={bodyRef} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto px-5 py-4 outline-none">
-        {body}
+        <DialogActionsSlot value={actions}>{body}</DialogActionsSlot>
         {shownError && (
           <p role="alert" className="mt-4 mb-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-accent-red first:mt-0">
             {renderNote(shownError)}
@@ -931,9 +934,10 @@ export function AddAgentDialog({ remote, host, tile: opening, fromEnv, hideRecom
           </p>
         )}
       </div>
-      <div className="flex shrink-0 items-center gap-2 border-t border-border px-5 py-3">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border px-5 py-3">
         {canGoBack && <Button variant="ghost" onClick={back} disabled={disabled}><ArrowLeft size={14} />{m.onboarding_back()}</Button>}
-        <div className="ms-auto flex gap-2">
+        <div className="ms-auto flex flex-wrap items-center justify-end gap-2">
+          <div ref={setActions} className="contents" />
           <Button onClick={() => leave("close")} disabled={disabled}>{m.settings_page_cancel()}</Button>
           {primary}
         </div>
@@ -1232,13 +1236,15 @@ function AgentSignIn({ harness, commands, remote, disabled, definition, formId, 
     <p className="m-0 text-sm text-subtext" role="status">
       {needsZCode ? m.harness_zcode_required() : renderNote(harness.agentNote) ?? m.harness_install_help({ name: harness.name })}
     </p>
-    <div className="flex flex-wrap items-start gap-2">
+    {harness.setupUrl && (
+      <p className="m-0 text-sm">
+        <a href={needsZCode ? "https://zcode.z.ai/en/docs/install" : harness.setupUrl} target="_blank" rel="noreferrer" className="text-accent-blue-strong underline">{m.acp_setup_docs()}</a>
+      </p>
+    )}
+    <DialogActions className="flex flex-wrap items-start gap-2">
       <RefreshAgents refresh={refresh} disabled={disabled} />
-      {harness.setupUrl && (
-        <a href={needsZCode ? "https://zcode.z.ai/en/docs/install" : harness.setupUrl} target="_blank" rel="noreferrer" className="py-1.5 text-sm text-accent-blue-strong underline">{m.acp_setup_docs()}</a>
-      )}
       {definition && !harness.setupUrl && <Button onClick={() => onEdit(definition)}>{m.activity_edit()}</Button>}
-    </div>
+    </DialogActions>
   </div>;
 }
 
