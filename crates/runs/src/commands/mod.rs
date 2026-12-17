@@ -36,7 +36,7 @@ pub trait App: Send + Sync {
     ) -> Result<(String, String, Vec<String>)>;
     fn demo_run_label(&self, experiment: &LocalExperiment) -> Option<&'static str>;
     fn estimate(&self, args: ExpRunArgs) -> Result<String>;
-    fn resume_chats(&self, chats: &[String]);
+    async fn resume_chats(&self, chats: &[String]);
 }
 
 pub struct Cx {

@@ -19,7 +19,7 @@ impl ChatHost {
         variables: Vec<EnvRequestVar>,
         timeout: Duration,
     ) -> Result<String> {
-        if !self.turns.state(session_id).await.is_some() {
+        if !self.turns.state().occupied(session_id).await.is_some() {
             bail!("This chat's turn has ended, so there is no one to show the request to.");
         }
         let prompt_id = format!("env_{}", uuid::Uuid::new_v4());

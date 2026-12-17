@@ -164,7 +164,11 @@ pub(crate) fn turn_ctx_from_stored(
     turn: &StoredChatTurn,
     assistant: WireMessage,
 ) -> Result<TurnCtx> {
-    let text = host.observer().turn_text(store, session, turn)?;
+    let text = host.observer().transcript(crate::Transcript::Turn {
+        store,
+        session,
+        turn,
+    })?;
 
     Ok(TurnCtx {
         profile: session.profile_id.clone(),
@@ -905,8 +909,11 @@ impl TurnCtx {
         self.save(checkpoint)?;
         let host = self.host.clone();
         let session_id = self.session_id.clone();
-        self.read_steers
-            .retain(|id| !host.observer().forget_steer(&session_id, id));
+        self.read_steers.retain(|id| {
+            !host
+                .observer()
+                .settle_steer(&session_id, crate::Settle::Forget(id))
+        });
         Ok(())
     }
 

@@ -13,19 +13,19 @@ mod steer;
 mod subagent;
 mod targets;
 
-pub use crate::compaction::ResumeCompaction;
+pub use crate::compaction::{Compact, ResumeCompaction};
 pub use crate::ctx::TurnOverrides;
 pub use crate::env::{export_to_chat_shell, AgentEnv, WAIT_MAX_SECONDS};
 pub use crate::interrupt::Stop;
 pub use crate::launch::{held_reply, interrupt_background};
 pub use crate::permissions::{HeldPermission, Permissions};
-pub use crate::restart::Shutdown;
+pub use crate::restart::{Adopt, Shutdown};
 pub use crate::sink::{native_sessions, record_unowned, session_harness};
 pub use crate::slot::{
-    Admission, DeletionLease, Hold, Launching, Occupied, Reservation, Reserve, SlotHolder,
+    Admission, DeletionLease, Launching, Occupied, Reservation, Reserve, SlotHolder, State,
     TurnStart,
 };
-pub use crate::steer::{LiveSteer, TurnSettings};
+pub use crate::steer::{LiveSteer, Steering, TurnSettings};
 
 pub mod transcript {
     pub use crate::answer::{
@@ -205,22 +205,46 @@ pub enum Release<'a> {
     AllExcept(&'a HashSet<String>),
 }
 
+pub enum Settle<'a> {
+    Forget(&'a str),
+    BlockStop { steer_id: &'a str, reason: &'a str },
+    Release(Release<'a>),
+}
+
+pub enum Notice<'a> {
+    SlotPassed {
+        session_id: &'a str,
+        next: SlotHolder,
+        ended: bool,
+    },
+    DrainQueue(&'a str),
+    LeasesLost,
+    StoppedByUser(&'a str),
+}
+
+pub enum Transcript<'a> {
+    Turn {
+        store: &'a Store,
+        session: &'a StoredChatSession,
+        turn: &'a StoredChatTurn,
+    },
+    Recovery {
+        session_id: &'a str,
+        current_turn_id: &'a str,
+    },
+}
+
 #[async_trait::async_trait]
 pub trait TurnObserver: Send + Sync {
-    async fn slot_passed(self: Arc<Self>, session_id: &str, next: SlotHolder, ended: bool);
-    async fn drain_queue(self: Arc<Self>, session_id: &str);
-    async fn leases_lost(self: Arc<Self>);
+    async fn notify(self: Arc<Self>, notice: Notice<'_>);
     fn usage(self: Arc<Self>, account: (&str, Option<&str>), model: Option<&str>, usage: Usage);
-    async fn stopped_by_user(self: Arc<Self>, session_id: &str);
     fn reserved(&self, session_id: &str, overrides: &mut TurnOverrides);
     fn queue_state(&self, session_id: &str, query: QueueQuery) -> bool;
     fn queued_sessions(&self) -> Vec<String>;
     fn pending_steers(&self, session_id: &str) -> Vec<SteerMessage>;
     fn hold_steers(&self, session_id: &str, steers: Vec<SteerMessage>)
         -> Result<Vec<SteerMessage>>;
-    fn forget_steer(&self, session_id: &str, steer_id: &str) -> bool;
-    fn release_steers(self: Arc<Self>, session_id: &str, which: Release<'_>);
-    fn block_stop_steer(&self, session_id: &str, steer_id: &str, reason: &str) -> bool;
+    fn settle_steer(self: Arc<Self>, session_id: &str, how: Settle<'_>) -> bool;
     fn session_events(
         self: Arc<Self>,
         session_id: &str,
@@ -229,13 +253,7 @@ pub trait TurnObserver: Send + Sync {
     ) -> Arc<dyn SessionEvents>;
     fn session_view(&self, store: Option<&Store>, session: &StoredChatSession) -> SessionUpdate;
     async fn emit_session(&self, session: Option<StoredChatSession>);
-    fn turn_text(
-        &self,
-        store: &Store,
-        session: &StoredChatSession,
-        turn: &StoredChatTurn,
-    ) -> Result<String>;
-    fn context_snapshot(&self, session_id: &str, current_turn_id: &str) -> Result<String>;
+    fn transcript(&self, which: Transcript<'_>) -> Result<String>;
 }
 
 pub fn stored_parts(m: &StoredChatMessage) -> Vec<WirePart> {
@@ -288,10 +306,10 @@ fn classify_turn_failure(part: &mut WirePart) {
 }
 
 fn native_recovery_context(ctx: &crate::ctx::TurnCtx, harness: &str) -> Result<Option<String>> {
-    let snapshot = ctx
-        .host
-        .observer()
-        .context_snapshot(&ctx.session_id, &ctx.turn_id)?;
+    let snapshot = ctx.host.observer().transcript(Transcript::Recovery {
+        session_id: &ctx.session_id,
+        current_turn_id: &ctx.turn_id,
+    })?;
     Ok((!snapshot.is_empty()).then(|| format!(
         "<orx-recovery-context>\nThe native {harness} session was unavailable. Continue from the saved conversation and inspect completed work before repeating actions.\n{snapshot}\n</orx-recovery-context>"
     )))

@@ -185,7 +185,12 @@ impl SessionEvents for ChatEvents {
 
     async fn is_busy(&self) -> bool {
         match self.host.upgrade() {
-            Some(host) => host.turns.state(&self.session_id).await.is_some(),
+            Some(host) => host
+                .turns
+                .state()
+                .occupied(&self.session_id)
+                .await
+                .is_some(),
             None => false,
         }
     }

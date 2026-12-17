@@ -596,8 +596,15 @@ pub async fn start_swarm(
 
     if launch_turns {
         chat.turns
-            .compact_director(&companion_id, &swarm.id, &swarm.title, &swarm.goal)
-            .await;
+            .compact(
+                &companion_id,
+                turns::Compact::Director {
+                    swarm_id: &swarm.id,
+                    title: &swarm.title,
+                    goal: &swarm.goal,
+                },
+            )
+            .await?;
         {
             let mut state = headroom_state()
                 .lock()
@@ -1414,7 +1421,7 @@ pub async fn mcp_swarm_who(
     }
     let now = now_ms();
     for m in &members {
-        let busy = chat.turns.state(&m.session_id).await.is_some();
+        let busy = chat.turns.state().occupied(&m.session_id).await.is_some();
         let state = if busy {
             "working"
         } else if member_failure(&store, m, now)?.is_some() {
@@ -1950,7 +1957,13 @@ pub async fn switch_member_agent(
 
     let now = now_ms();
     let failure = member_failure(&store, &member, now)?;
-    let waits = !same_provider && chat.turns.state(&member.session_id).await.is_some();
+    let waits = !same_provider
+        && chat
+            .turns
+            .state()
+            .occupied(&member.session_id)
+            .await
+            .is_some();
     let describe = |harness: &str, model: &str, effort: Option<&str>| {
         let agent = provider_name(harness);
         match effort {
@@ -2747,7 +2760,10 @@ async fn trigger_companion_checkin(
     completed_reason: Option<&str>,
 ) -> Result<StoredSwarm> {
     let (swarm, companion_id) = ensure_companion_session(chat, swarm_id).await?;
-    if !manual && completed_reason.is_none() && chat.turns.state(&companion_id).await.is_some() {
+    if !manual
+        && completed_reason.is_none()
+        && chat.turns.state().occupied(&companion_id).await.is_some()
+    {
         return Ok(swarm);
     }
     let now = now_ms();
@@ -3183,7 +3199,13 @@ pub async fn coordinator_sweep(
         let mut busy_sessions: HashSet<String> = HashSet::new();
         let mut woken_member_ids: HashSet<String> = HashSet::new();
         for member in &members {
-            if chat.turns.state(&member.session_id).await.is_some() {
+            if chat
+                .turns
+                .state()
+                .occupied(&member.session_id)
+                .await
+                .is_some()
+            {
                 busy_sessions.insert(member.session_id.clone());
             }
         }

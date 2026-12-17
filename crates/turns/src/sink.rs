@@ -109,7 +109,7 @@ pub(crate) async fn answer(
 }
 
 impl Turns {
-    pub async fn configure(
+    pub(crate) async fn configure(
         self: &Arc<Self>,
         session: &store::StoredChatSession,
         option_id: &str,
@@ -480,15 +480,17 @@ impl TurnSink for TurnCtx {
     }
 
     fn release_steer(&mut self, steer_id: &str) {
-        self.host
-            .observer()
-            .release_steers(&self.session_id, crate::Release::One(steer_id));
+        self.host.observer().settle_steer(
+            &self.session_id,
+            crate::Settle::Release(crate::Release::One(steer_id)),
+        );
     }
 
     fn release_steers(&mut self) {
-        self.host
-            .observer()
-            .release_steers(&self.session_id, crate::Release::All);
+        self.host.observer().settle_steer(
+            &self.session_id,
+            crate::Settle::Release(crate::Release::All),
+        );
     }
 
     fn record_steer(&mut self, steer: &SteerMessage) {
@@ -570,19 +572,21 @@ impl TurnSink for TurnCtx {
     fn forget_steer(&mut self, steer_id: &str) {
         self.host
             .observer()
-            .forget_steer(&self.session_id, steer_id);
+            .settle_steer(&self.session_id, crate::Settle::Forget(steer_id));
     }
 
     fn block_stop_steer(&mut self, steer_id: &str, reason: &str) -> bool {
-        self.host
-            .observer()
-            .block_stop_steer(&self.session_id, steer_id, reason)
+        self.host.observer().settle_steer(
+            &self.session_id,
+            crate::Settle::BlockStop { steer_id, reason },
+        )
     }
 
     fn release_steers_except(&mut self, keep: &HashSet<String>) {
-        self.host
-            .observer()
-            .release_steers(&self.session_id, crate::Release::AllExcept(keep));
+        self.host.observer().settle_steer(
+            &self.session_id,
+            crate::Settle::Release(crate::Release::AllExcept(keep)),
+        );
     }
 
     fn record_steer_at(&mut self, steer: &SteerMessage, index: usize) {

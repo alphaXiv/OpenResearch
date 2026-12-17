@@ -22,6 +22,11 @@ pub enum Shutdown {
     ReleaseLeases,
 }
 
+pub enum Adopt {
+    Kept { reachable: bool },
+    Expired,
+}
+
 impl Turns {
     pub async fn shut_down(self: &Arc<Self>, how: Shutdown) -> bool {
         match how {
@@ -45,12 +50,14 @@ impl Turns {
         true
     }
 
-    pub async fn adopt(self: &Arc<Self>, reachable: bool) -> Result<()> {
-        adoption::adopt_kept_work(self, reachable).await
-    }
-
-    pub async fn resume_expired(self: &Arc<Self>) -> Result<Vec<StoredChatTurn>> {
-        adoption::resume_turns(self, false).await
+    pub async fn adopt(self: &Arc<Self>, how: Adopt) -> Result<Vec<StoredChatTurn>> {
+        match how {
+            Adopt::Kept { reachable } => {
+                adoption::adopt_kept_work(self, reachable).await?;
+                Ok(Vec::new())
+            }
+            Adopt::Expired => adoption::resume_turns(self, false).await,
+        }
     }
 
     async fn stop_admitting_unless_restart_stops(&self) -> bool {
@@ -62,7 +69,7 @@ impl Turns {
         idle
     }
 
-    pub async fn stopped_by_restart(&self) -> HashSet<String> {
+    pub(crate) async fn stopped_by_restart(&self) -> HashSet<String> {
         let turns = self.slots.lock().await;
         self.restart_stops(&turns)
     }

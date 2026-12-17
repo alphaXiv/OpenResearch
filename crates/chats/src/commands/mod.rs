@@ -762,7 +762,7 @@ impl Command for GetChatSession {
                 reported_model.map(|model| agents::models::routes::canonical(&model)),
             )
         };
-        let busy = cx.chat.turns.state(&id).await.is_some();
+        let busy = cx.chat.turns.state().occupied(&id).await.is_some();
         Ok(ChatSessionDetail {
             session: cx.chat.session_json(&session, busy).await,
             reported_model,
@@ -1494,6 +1494,7 @@ impl Command for SetChatConfiguration {
         state
             .chat
             .turns
+            .steering()
             .configure(&session, &input.option_id, &input.value)
             .await
             .map_err(bad_request)?;
@@ -1505,7 +1506,10 @@ impl Command for SetChatConfiguration {
             .ok_or_else(|| bad_request("Chat session no longer exists"))?;
         Ok(state
             .chat
-            .session_json(&session, state.chat.turns.state(&id).await.is_some())
+            .session_json(
+                &session,
+                state.chat.turns.state().occupied(&id).await.is_some(),
+            )
             .await)
     }
 }
@@ -1703,7 +1707,7 @@ impl Command for UpdateChatSession {
         } else {
             return Err(bad_request("nothing to update"));
         };
-        let busy = state.chat.turns.state(&id).await.is_some();
+        let busy = state.chat.turns.state().occupied(&id).await.is_some();
         Ok(SessionReply {
             session: state.chat.session_json(&session, busy).await,
         })
@@ -1964,7 +1968,7 @@ impl Command for RunShellCommand {
         if command.is_empty() {
             return Err(bad_request("command is required"));
         }
-        if state.chat.turns.state(&id).await.is_some() {
+        if state.chat.turns.state().occupied(&id).await.is_some() {
             return Err(ApiError(StatusCode::CONFLICT, "session is busy".into()));
         }
         let session_id = id.clone();
@@ -2016,7 +2020,7 @@ impl Command for CompactChatSession {
         let state = cx;
         state.app.reject_if_stopping()?;
         state.app.reject_if_moving()?;
-        if state.chat.turns.state(&id).await.is_some() {
+        if state.chat.turns.state().occupied(&id).await.is_some() {
             return Err(ApiError(StatusCode::CONFLICT, "session is busy".into()));
         }
         let probe = id.clone();
@@ -2030,9 +2034,10 @@ impl Command for CompactChatSession {
         let message = state
             .chat
             .turns
-            .compact(&id)
+            .compact(&id, turns::Compact::Chat)
             .await
-            .map_err(ApiError::from)?;
+            .map_err(ApiError::from)?
+            .ok_or_else(|| ApiError::from(anyhow!("compaction of chat {id} did not start")))?;
         Ok(MessageReply { message })
     }
 }
@@ -2683,7 +2688,7 @@ impl Command for StopAndArchiveChat {
                 .await
                 .ok_or_else(|| not_found("chat session"))?;
             Ok(chat
-                .session_json(&session, chat.turns.state(&id).await.is_some())
+                .session_json(&session, chat.turns.state().occupied(&id).await.is_some())
                 .await)
         })
         .await

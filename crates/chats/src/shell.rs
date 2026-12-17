@@ -267,7 +267,7 @@ impl ChatHost {
         }
         let store = Store::open()?;
         let session = store.get_chat_session(session_id)?;
-        let (Some(session), false) = (session, self.turns.hold(session_id).deleting) else {
+        let (Some(session), false) = (session, self.turns.state().deleting(session_id)) else {
             return Err(anyhow!("chat session is gone"));
         };
         if session.archived {

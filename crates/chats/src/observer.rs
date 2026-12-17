@@ -4,37 +4,51 @@ use crate::settings::stamp_turn_revisions;
 use crate::{handoff, session_json_with, ChatHost};
 use agents::contract::SessionEvents;
 use agents::transcript::SteerMessage;
-use store::{LocalProject, Store, StoredChatSession, StoredChatTurn};
+use store::{LocalProject, Store, StoredChatSession};
 use system::error::Result;
-use turns::{QueueQuery, Release, SessionUpdate, SlotHolder, TurnObserver, TurnOverrides, Usage};
+use turns::{
+    Notice, QueueQuery, Release, SessionUpdate, Settle, SlotHolder, Transcript, TurnObserver,
+    TurnOverrides, Usage,
+};
 
 #[async_trait::async_trait]
 impl TurnObserver for ChatHost {
-    async fn slot_passed(self: Arc<Self>, session_id: &str, next: SlotHolder, ended: bool) {
-        if !ended {
-            self.start_slot_holder(session_id, next).await;
-            return;
-        }
-        let none = matches!(next, SlotHolder::None);
-        self.start_slot_holder(session_id, next).await;
-        self.spawn_project_name_suggestion(session_id);
-        if none
-            && self
-                .project_moves_waiting
-                .load(std::sync::atomic::Ordering::SeqCst)
-        {
-            let host = self.clone();
-            tokio::spawn(async move { host.apply_project_moves().await });
-        }
-    }
-
-    async fn drain_queue(self: Arc<Self>, session_id: &str) {
-        ChatHost::drain_queue(&self, session_id).await;
-    }
-
-    async fn leases_lost(self: Arc<Self>) {
-        if let Err(error) = self.reconcile_expired_turn_leases().await {
-            eprintln!("orx up: could not reconcile chat turns whose lease was lost: {error}");
+    async fn notify(self: Arc<Self>, notice: Notice<'_>) {
+        match notice {
+            Notice::SlotPassed {
+                session_id,
+                next,
+                ended,
+            } => {
+                if !ended {
+                    self.start_slot_holder(session_id, next).await;
+                    return;
+                }
+                let none = matches!(next, SlotHolder::None);
+                self.start_slot_holder(session_id, next).await;
+                self.spawn_project_name_suggestion(session_id);
+                if none
+                    && self
+                        .project_moves_waiting
+                        .load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    let host = self.clone();
+                    tokio::spawn(async move { host.apply_project_moves().await });
+                }
+            }
+            Notice::DrainQueue(session_id) => {
+                ChatHost::drain_queue(&self, session_id).await;
+            }
+            Notice::LeasesLost => {
+                if let Err(error) = self.reconcile_expired_turn_leases().await {
+                    eprintln!(
+                        "orx up: could not reconcile chat turns whose lease was lost: {error}"
+                    );
+                }
+            }
+            Notice::StoppedByUser(session_id) => {
+                self.stop_delegates_of_stopped(session_id).await;
+            }
         }
     }
 
@@ -50,10 +64,6 @@ impl TurnObserver for ChatHost {
                 }
             }
         }
-    }
-
-    async fn stopped_by_user(self: Arc<Self>, session_id: &str) {
-        self.stop_delegates_of_stopped(session_id).await;
     }
 
     fn reserved(&self, session_id: &str, overrides: &mut TurnOverrides) {
@@ -119,20 +129,25 @@ impl TurnObserver for ChatHost {
         ChatHost::hold_steers(self, session_id, steers)
     }
 
-    fn forget_steer(&self, session_id: &str, steer_id: &str) -> bool {
-        ChatHost::forget_steer(self, session_id, steer_id)
-    }
-
-    fn release_steers(self: Arc<Self>, session_id: &str, which: Release<'_>) {
-        match which {
-            Release::One(steer_id) => ChatHost::release_steer(&self, session_id, steer_id),
-            Release::All => ChatHost::release_steers(&self, session_id),
-            Release::AllExcept(keep) => ChatHost::release_steers_except(&self, session_id, keep),
+    fn settle_steer(self: Arc<Self>, session_id: &str, how: Settle<'_>) -> bool {
+        match how {
+            Settle::Forget(steer_id) => ChatHost::forget_steer(&self, session_id, steer_id),
+            Settle::BlockStop { steer_id, reason } => {
+                ChatHost::block_stop_steer(&self, session_id, steer_id, reason)
+            }
+            Settle::Release(Release::One(steer_id)) => {
+                ChatHost::release_steer(&self, session_id, steer_id);
+                true
+            }
+            Settle::Release(Release::All) => {
+                ChatHost::release_steers(&self, session_id);
+                true
+            }
+            Settle::Release(Release::AllExcept(keep)) => {
+                ChatHost::release_steers_except(&self, session_id, keep);
+                true
+            }
         }
-    }
-
-    fn block_stop_steer(&self, session_id: &str, steer_id: &str, reason: &str) -> bool {
-        ChatHost::block_stop_steer(self, session_id, steer_id, reason)
     }
 
     fn session_events(
@@ -159,16 +174,17 @@ impl TurnObserver for ChatHost {
         ChatHost::emit_session(self, session).await;
     }
 
-    fn turn_text(
-        &self,
-        store: &Store,
-        session: &StoredChatSession,
-        turn: &StoredChatTurn,
-    ) -> Result<String> {
-        handoff::turn_text(store, session, turn)
-    }
-
-    fn context_snapshot(&self, session_id: &str, current_turn_id: &str) -> Result<String> {
-        handoff::recovery_snapshot(session_id, current_turn_id)
+    fn transcript(&self, which: Transcript<'_>) -> Result<String> {
+        match which {
+            Transcript::Turn {
+                store,
+                session,
+                turn,
+            } => handoff::turn_text(store, session, turn),
+            Transcript::Recovery {
+                session_id,
+                current_turn_id,
+            } => handoff::recovery_snapshot(session_id, current_turn_id),
+        }
     }
 }

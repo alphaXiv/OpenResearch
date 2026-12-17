@@ -217,7 +217,7 @@ impl ChatHost {
                 let slice = Duration::from_millis(left.min(60_000) as u64);
                 tokio::time::sleep(system::clock::paced(slice)).await;
             }
-            if host.turns.exiting() {
+            if host.turns.state().exiting() {
                 return;
             }
             if let Err(error) = host.lift(
@@ -350,7 +350,7 @@ impl ChatHost {
         self.emit(ChatEvent::ChatSession {
             session: Box::new(session_json(
                 &session,
-                self.turns.state(session_id).await.is_some(),
+                self.turns.state().occupied(session_id).await.is_some(),
             )),
         });
         if !stopped {

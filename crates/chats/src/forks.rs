@@ -267,7 +267,8 @@ impl ChatHost {
         store.create_chat_session(&session)?;
         store.set_chat_lit_sources(&session.id, store.chat_lit_sources(&parent.id)?.as_deref())?;
         transaction.commit()?;
-        if self.turns.hold(&parent.id).deleting || store.get_chat_session(&parent.id)?.is_none() {
+        if self.turns.state().deleting(&parent.id) || store.get_chat_session(&parent.id)?.is_none()
+        {
             store.delete_chat_session(&session.id)?;
             return Err(anyhow!("chat session is gone"));
         }

@@ -17,13 +17,10 @@ pub enum Stop {
     User,
     TakeOver(String),
     Agent,
+    LiftHold,
 }
 
 impl Turns {
-    pub fn lift_hold(&self, session_id: &str) -> bool {
-        self.stopped.lock().unwrap().remove(session_id)
-    }
-
     pub async fn stop(self: &Arc<Self>, session_id: &str, how: Stop) -> Result<bool> {
         let mode = match how {
             Stop::Cancel => StopMode::Cancel,
@@ -34,6 +31,7 @@ impl Turns {
                 self.interrupt_agent(session_id).await?;
                 return Ok(true);
             }
+            Stop::LiftHold => return Ok(self.stopped.lock().unwrap().remove(session_id)),
         };
         self.stop_turn(session_id, mode).await
     }
@@ -259,13 +257,16 @@ impl Turns {
                     true
                 };
                 for steer in &read_steers {
-                    host.observer().forget_steer(&session_id, &steer.id);
+                    host.observer()
+                        .settle_steer(&session_id, crate::Settle::Forget(&steer.id));
                 }
                 if recorded_notices {
                     for steer in retained_steers.iter().chain(&unknown_steers) {
-                        host.observer().forget_steer(&session_id, &steer.id);
+                        host.observer()
+                            .settle_steer(&session_id, crate::Settle::Forget(&steer.id));
                     }
-                    host.observer().release_steers(&session_id, Release::All);
+                    host.observer()
+                        .settle_steer(&session_id, crate::Settle::Release(Release::All));
                 } else {
                     let mut still_held = HashSet::new();
                     for steer in &retained_steers {
@@ -273,10 +274,13 @@ impl Turns {
                             "OpenCode kept this steered message in its inbox after stop; do not resend unless you confirm it did not run: \"{}\"",
                             steer.display
                         );
-                        if !host
-                            .observer()
-                            .block_stop_steer(&session_id, &steer.id, &reason)
-                        {
+                        if !host.observer().settle_steer(
+                            &session_id,
+                            crate::Settle::BlockStop {
+                                steer_id: &steer.id,
+                                reason: &reason,
+                            },
+                        ) {
                             still_held.insert(steer.id.clone());
                         }
                     }
@@ -289,30 +293,40 @@ impl Turns {
                             "Could not confirm whether the agent received or cancelled this steered message after stop{detail}: \"{}\"",
                             steer.display
                         );
-                        if !host
-                            .observer()
-                            .block_stop_steer(&session_id, &steer.id, &reason)
-                        {
+                        if !host.observer().settle_steer(
+                            &session_id,
+                            crate::Settle::BlockStop {
+                                steer_id: &steer.id,
+                                reason: &reason,
+                            },
+                        ) {
                             still_held.insert(steer.id.clone());
                         }
                     }
-                    host.observer()
-                        .release_steers(&session_id, Release::AllExcept(&still_held));
+                    host.observer().settle_steer(
+                        &session_id,
+                        crate::Settle::Release(Release::AllExcept(&still_held)),
+                    );
                 }
                 let _ = std::fs::remove_file(target_event_path(&session_id, &active.message_id));
                 remove_target_pointer_if_matches(&session_id, &active.message_id);
             } else {
                 for steer in &read_steers {
-                    host.observer().forget_steer(&session_id, &steer.id);
+                    host.observer()
+                        .settle_steer(&session_id, crate::Settle::Forget(&steer.id));
                 }
                 for steer in &retained_steers {
                     let reason = format!(
                         "OpenCode kept this steered message in its inbox after stop; do not resend unless you confirm it did not run: \"{}\"",
                         steer.display
                     );
-                    let _ = host
-                        .observer()
-                        .block_stop_steer(&session_id, &steer.id, &reason);
+                    let _ = host.observer().settle_steer(
+                        &session_id,
+                        crate::Settle::BlockStop {
+                            steer_id: &steer.id,
+                            reason: &reason,
+                        },
+                    );
                 }
                 for steer in &unknown_steers {
                     let detail = unknown_reason
@@ -323,15 +337,21 @@ impl Turns {
                         "Could not confirm whether the agent received or cancelled this steered message after stop{detail}: \"{}\"",
                         steer.display
                     );
-                    let _ = host
-                        .observer()
-                        .block_stop_steer(&session_id, &steer.id, &reason);
+                    let _ = host.observer().settle_steer(
+                        &session_id,
+                        crate::Settle::BlockStop {
+                            steer_id: &steer.id,
+                            reason: &reason,
+                        },
+                    );
                 }
             }
             let _ = host.resolve_stale_prompts(&session_id, true);
             if user {
                 host.record_interruption(&session_id);
-                host.observer().stopped_by_user(&session_id).await;
+                host.observer()
+                    .notify(crate::Notice::StoppedByUser(&session_id))
+                    .await;
             }
             host.finish_turn(&session_id, None, takeover).await;
         });

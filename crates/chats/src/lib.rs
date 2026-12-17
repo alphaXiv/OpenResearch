@@ -909,7 +909,7 @@ impl ChatHost {
     }
 
     pub async fn adopt(self: &Arc<Self>, reachable: bool) -> Result<()> {
-        self.turns.adopt(reachable).await?;
+        self.turns.adopt(turns::Adopt::Kept { reachable }).await?;
         self.resume_quit_turns().await;
         tokio::spawn(keep_delivering_news(self.clone()));
         Ok(())
@@ -924,11 +924,11 @@ impl ChatHost {
     }
 
     pub fn held_leases(&self) -> Vec<String> {
-        self.turns.held_leases()
+        self.turns.state().held_leases()
     }
 
     pub async fn stopped_by_restart(&self) -> HashSet<String> {
-        self.turns.stopped_by_restart().await
+        self.turns.state().stopped_by_restart().await
     }
 
     pub async fn request_permission(
@@ -968,9 +968,11 @@ impl ChatHost {
         self.turns.stop(session_id, Stop::Cancel).await
     }
 
-    pub fn resume(&self, chats: &[String]) {
+    pub async fn resume(&self, chats: &[String]) {
         for chat in chats {
-            self.turns.lift_hold(chat);
+            if let Err(error) = self.turns.stop(chat, Stop::LiftHold).await {
+                eprintln!("orx up: could not lift the hold on chat {chat}: {error:#}");
+            }
         }
     }
 
@@ -983,7 +985,7 @@ impl ChatHost {
     }
 
     pub(crate) fn is_paused(&self, session_id: &str) -> bool {
-        self.turns.hold(session_id).stopped
+        self.turns.state().held(session_id)
             || Store::open()
                 .and_then(|store| store.chat_paused_at(session_id))
                 .map(|paused_at| paused_at.is_some())
@@ -997,7 +999,7 @@ impl ChatHost {
         let store = Store::open()?;
         let cleared = store.unpause_chat(session_id, paused_at)?;
         if cleared || paused_at.is_none() {
-            self.turns.lift_hold(session_id);
+            self.turns.stop(session_id, Stop::LiftHold).await?;
         }
         if cleared {
             self.emit_session(store.get_chat_session(session_id)?).await;
@@ -1006,7 +1008,7 @@ impl ChatHost {
     }
 
     pub fn is_deleting(&self, session_id: &str) -> bool {
-        self.turns.hold(session_id).deleting
+        self.turns.state().deleting(session_id)
     }
 
     pub(crate) fn up_port(&self) -> Option<u16> {
@@ -1218,7 +1220,8 @@ impl ChatHost {
         let _submission = lock.lock().await;
         let sink = self
             .turns
-            .steering(session_id)
+            .steering()
+            .live(session_id)
             .map(|sink| sink.sender().clone());
         let Some(sink) = sink else {
             return Ok(false);
@@ -1300,7 +1303,8 @@ impl ChatHost {
         if !text.trim().is_empty() || !attachments.is_empty() || !annotations.is_empty() {
             let sink = self
                 .turns
-                .steering(session_id)
+                .steering()
+                .live(session_id)
                 .filter(|sink| sink.settings().accept(&overrides))
                 .map(|sink| sink.sender().clone());
             if let Some(sink) = sink {
@@ -2610,7 +2614,13 @@ impl ChatHost {
             .delegation(session_id)
             .ok()
             .and_then(|delegation| delegation.parent);
-        let Some(launching) = self.turns.launching(guard, &turn_id).await else {
+        let Some(launching) = self
+            .turns
+            .admit(session_id)
+            .await
+            .launching(guard, &turn_id)
+            .await
+        else {
             return Ok(TurnSubmission::NotStarted);
         };
         let prepared = (|| -> Result<Prepared<_, _>> {
@@ -2864,7 +2874,9 @@ impl ChatHost {
                 mode,
                 plan_mode,
             } => {
-                if prompt.native_id.is_some() && self.turns.state(&req.session_id).await.is_some() {
+                if prompt.native_id.is_some()
+                    && self.turns.state().occupied(&req.session_id).await.is_some()
+                {
                     self.turns.stop(&req.session_id, Stop::Cancel).await?;
                 }
                 let overrides = TurnOverrides {
@@ -2971,11 +2983,11 @@ impl ChatHost {
         session: Option<StoredChatSession>,
     ) -> Option<StoredChatSession> {
         let session = session?;
-        let busy = self.turns.state(&session.id).await.is_some();
+        let busy = self.turns.state().occupied(&session.id).await.is_some();
         self.emit(ChatEvent::ChatSession {
             session: Box::new(self.session_json(&session, busy).await),
         });
-        if self.turns.steering(&session.id).is_some()
+        if self.turns.steering().live(&session.id).is_some()
             && self
                 .queued
                 .lock()
@@ -3192,7 +3204,7 @@ impl ChatHost {
         if keep::handing_off() {
             return Ok(());
         }
-        let turns = self.turns.resume_expired().await?;
+        let turns = self.turns.adopt(turns::Adopt::Expired).await?;
         self.resume_turns_on_their_own(turns).await;
         self.resume_persisted_queues();
         Ok(())

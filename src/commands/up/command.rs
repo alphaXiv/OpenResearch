@@ -278,8 +278,8 @@ impl runs::commands::App for AppState {
         crate::commands::exp_estimate::estimate(args)
     }
 
-    fn resume_chats(&self, chats: &[String]) {
-        self.chat.resume(chats);
+    async fn resume_chats(&self, chats: &[String]) {
+        self.chat.resume(chats).await;
     }
 }
 

@@ -224,7 +224,7 @@ impl ChatHost {
             .filter(|id| !id.trim().is_empty())
             .unwrap_or_else(|| format!("ct_{}", uuid::Uuid::new_v4()));
         let request_hash = message_request_hash(&text, &overrides, &attachments, &annotations)?;
-        let running = match self.turns.state(session_id).await {
+        let running = match self.turns.state().occupied(session_id).await {
             Some(Occupied::Running { turn_id }) => turn_id,
             _ => None,
         };

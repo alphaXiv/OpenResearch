@@ -332,7 +332,7 @@ async fn deliver_claimed_news(
         }
     }
     if let Err(error) = submitted {
-        if !chat.turns.state(session_id).await.is_some() {
+        if !chat.turns.state().occupied(session_id).await.is_some() {
             eprintln!("orx up: news for {session_id}: {error}");
         }
     }
@@ -350,7 +350,9 @@ async fn deliver_session_news(
     };
     let mut items = Vec::new();
     for item in pending {
-        if matches!(item, News::Answer(_)) && chat.turns.state(item.target()).await.is_some() {
+        if matches!(item, News::Answer(_))
+            && chat.turns.state().occupied(item.target()).await.is_some()
+        {
             continue;
         }
         items.push(item);
@@ -426,7 +428,9 @@ pub async fn deliver_news(
     }
     let mut by_chat: BTreeMap<String, Vec<News>> = BTreeMap::new();
     for item in chat_news(&store, None)? {
-        if matches!(item, News::Answer(_)) && chat.turns.state(item.target()).await.is_some() {
+        if matches!(item, News::Answer(_))
+            && chat.turns.state().occupied(item.target()).await.is_some()
+        {
             continue;
         }
         by_chat
@@ -445,7 +449,7 @@ pub async fn deliver_news(
             )
             .await
         else {
-            if chat.turns.steering(&session_id).is_some() {
+            if chat.turns.steering().live(&session_id).is_some() {
                 let steerable: Vec<News> = items
                     .into_iter()
                     .filter(|item| !chat.is_waiting_on_news(&session_id, item.target()))

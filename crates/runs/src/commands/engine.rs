@@ -670,12 +670,12 @@ async fn choose(
         }
         store::Chosen::Recorded => {}
     }
-    let store = api.store();
     let woken: Vec<String> = choices
         .iter()
         .flat_map(|choice| choice.wakes.iter().map(|(chat, _)| chat.clone()))
         .collect();
-    app.resume_chats(&woken);
+    app.resume_chats(&woken).await;
+    let store = api.store();
     api.engine.notices_queued(woken);
     for touched in &touched {
         let Some(touched) = &store.get_run(&touched.id)? else {

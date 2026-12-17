@@ -292,7 +292,7 @@ impl ChatHost {
     }
 
     pub fn drains_queue(&self, session_id: &str) -> bool {
-        if self.turns.exiting() {
+        if self.turns.state().exiting() {
             return false;
         }
         let cancelled = self
@@ -326,7 +326,8 @@ impl ChatHost {
     pub fn queued_items(&self, session_id: &str) -> Vec<Value> {
         let settings = self
             .turns
-            .steering(session_id)
+            .steering()
+            .live(session_id)
             .map(|sink| sink.settings().clone());
         let has_queued = self
             .queued
@@ -726,9 +727,10 @@ impl ChatHost {
             .ok_or_else(|| anyhow!("chat session not found"))?;
         let settings = self
             .turns
-            .steering(session_id)
+            .steering()
+            .live(session_id)
             .map(|sink| sink.settings().clone());
-        if settings.is_none() && !self.turns.state(session_id).await.is_some() {
+        if settings.is_none() && !self.turns.state().occupied(session_id).await.is_some() {
             return self.start_queued_now(session_id, item_id, &session).await;
         }
         if let Some(reason) =
@@ -776,7 +778,7 @@ impl ChatHost {
                 .lock()
                 .unwrap()
                 .contains(session_id)
-                || self.turns.hold(session_id).deleting
+                || self.turns.state().deleting(session_id)
             {
                 return Ok(SteerQueuedOutcome::Conflict(
                     "This queued message is no longer waiting.",
@@ -784,7 +786,8 @@ impl ChatHost {
             }
             let sink = self
                 .turns
-                .steering(session_id)
+                .steering()
+                .live(session_id)
                 .map(|sink| (sink.sender().clone(), sink.settings().clone()));
             let current_session = Store::open()?.get_chat_session(session_id)?;
             let mut queued = self.queued.lock().unwrap();
@@ -883,7 +886,7 @@ impl ChatHost {
                 .lock()
                 .unwrap()
                 .contains(session_id)
-                || self.turns.hold(session_id).deleting
+                || self.turns.state().deleting(session_id)
             {
                 Err("This queued message is no longer waiting.")
             } else {
@@ -950,7 +953,11 @@ impl ChatHost {
                     .lock()
                     .unwrap()
                     .contains(session_id);
-                if cancelled || suppressed || self.turns.exiting() || self.holds_queue(session_id) {
+                if cancelled
+                    || suppressed
+                    || self.turns.state().exiting()
+                    || self.holds_queue(session_id)
+                {
                     (None, None)
                 } else {
                     let _plan_changes = self.plan_changes.lock().unwrap();
@@ -1072,7 +1079,7 @@ impl ChatHost {
                         .lock()
                         .unwrap()
                         .contains(session_id);
-                    let deleting = self.turns.hold(session_id).deleting;
+                    let deleting = self.turns.state().deleting(session_id);
                     dispatch_cleanup.finish_locked(true);
                     !cancelled
                         && !deleting
@@ -1103,7 +1110,7 @@ impl ChatHost {
                     .lock()
                     .unwrap()
                     .contains(session_id);
-                let deleting = self.turns.hold(session_id).deleting;
+                let deleting = self.turns.state().deleting(session_id);
                 if cancelled || deleting {
                     dispatch_cleanup.finish_locked(true);
                     return;
@@ -1206,7 +1213,7 @@ impl ChatHost {
             .lock()
             .unwrap()
             .contains(session_id)
-            || self.turns.hold(session_id).deleting
+            || self.turns.state().deleting(session_id)
         {
             return Ok(());
         }
