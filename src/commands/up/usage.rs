@@ -1,10 +1,30 @@
 use tokio::sync::broadcast::error::RecvError;
 
 use super::*;
-use crate::local::spend::{ChatSpend, UsageReport};
-use agents::usage::{Reader, Sweep, PLANS};
+use agents::usage::{PlanUsage, Reader, Sweep, PLANS};
 
 const SIGN_IN_CHECK: Duration = Duration::from_secs(120);
+
+#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct UsageReport {
+    #[schemars(schema_with = "system::schema::nullable::<Vec<PlanUsage>>")]
+    plans: Option<Vec<PlanUsage>>,
+    days: Vec<String>,
+    agents: Vec<::runs::spend::AgentSpend>,
+    compute: Vec<::runs::spend::BackendSpend>,
+    limits: Vec<chats::commands::UsageLimit>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chat: Option<ChatSpend>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct ChatSpend {
+    agent: Vec<system::usage::Cost>,
+    #[schemars(schema_with = "system::schema::nullable::<::runs::spend::ChatCompute>")]
+    compute: Option<::runs::spend::ChatCompute>,
+}
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub(super) struct UsageQuery {
@@ -76,12 +96,14 @@ async fn report(
                 })
             })
             .transpose()?;
-        let week = local::spend::seven_days(&store, now, plans.as_deref())?;
+        let week = ::runs::spend::seven_days(&store, now, plans.as_deref())?;
         Ok(UsageReport {
             plans,
-            chat,
+            days: week.days,
+            agents: week.agents,
+            compute: week.compute,
             limits: chats::Chats::usage_limits(&store)?,
-            ..week
+            chat,
         })
     })
     .await

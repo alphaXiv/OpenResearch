@@ -43,15 +43,6 @@ impl Runs {
         RunsDb(store).create_local_experiment(e)
     }
 
-    pub fn defer_remote_cleanup(
-        store: &Store,
-        run_id: &str,
-        deleted: bool,
-        error: &str,
-    ) -> Result<()> {
-        RunsDb(store).defer_remote_cleanup(run_id, deleted, error)
-    }
-
     pub fn delete_project_runs(store: &Store, project_id: &str) -> Result<()> {
         RunsDb(store).delete_project_runs(project_id)
     }
@@ -62,10 +53,6 @@ impl Runs {
 
     pub fn dismiss_run_notices(store: &Store, run_id: &str, chat: &str, now: i64) -> Result<()> {
         RunsDb(store).dismiss_run_notices(run_id, chat, now)
-    }
-
-    pub fn due_remote_cleanups(store: &Store, limit: usize) -> Result<Vec<RemoteCleanup>> {
-        RunsDb(store).due_remote_cleanups(limit)
     }
 
     pub fn engine_run_state(store: &Store, run_id: &str) -> Result<Option<EngineRunState>> {
@@ -81,10 +68,6 @@ impl Runs {
 
     pub fn expire_run_notice_batches(store: &Store, now: i64) -> Result<()> {
         RunsDb(store).expire_run_notice_batches(now)
-    }
-
-    pub fn finish_remote_cleanup(store: &Store, run_id: &str, deleted: bool) -> Result<()> {
-        RunsDb(store).finish_remote_cleanup(run_id, deleted)
     }
 
     pub fn get_local_experiment(store: &Store, id: &str) -> Result<Option<LocalExperiment>> {
@@ -123,10 +106,6 @@ impl Runs {
         RunsDb(store).list_active_runs()
     }
 
-    pub fn list_engine_runs(store: &Store) -> Result<Vec<StoredRun>> {
-        RunsDb(store).list_engine_runs()
-    }
-
     pub fn list_experiments_by_chat_session(
         store: &Store,
         session_id: &str,
@@ -144,10 +123,6 @@ impl Runs {
 
     pub fn list_runs_by_project(store: &Store, project_id: &str) -> Result<Vec<StoredRun>> {
         RunsDb(store).list_runs_by_project(project_id)
-    }
-
-    pub fn local_day(store: &Store, now: i64, offset: i64) -> Result<(String, i64)> {
-        RunsDb(store).local_day(now, offset)
     }
 
     pub fn mark_run_notice_batch_delivered(
@@ -191,10 +166,6 @@ impl Runs {
         RunsDb(store).record_watch_auth_refusal(harness, profile, revision)
     }
 
-    pub fn remote_cleanup_eligible(store: &Store, run_id: &str, deleted: bool) -> Result<bool> {
-        RunsDb(store).remote_cleanup_eligible(run_id, deleted)
-    }
-
     pub fn retire_unadmitted_flag_wakes(store: &Store, now: i64) -> Result<()> {
         RunsDb(store).retire_unadmitted_flag_wakes(now)
     }
@@ -213,10 +184,6 @@ impl Runs {
 
     pub fn run_notice_batch(store: &Store, chat_session_id: &str) -> Result<Vec<RunNotice>> {
         RunsDb(store).run_notice_batch(chat_session_id)
-    }
-
-    pub fn spent_samples(store: &Store, from: i64, to: i64) -> Result<Vec<SpentSample>> {
-        RunsDb(store).spent_samples(from, to)
     }
 
     pub fn while_deleting(

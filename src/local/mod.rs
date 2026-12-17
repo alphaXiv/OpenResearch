@@ -3,7 +3,6 @@ pub mod datadir;
 pub mod demo;
 pub mod resolve;
 pub mod share;
-pub mod spend;
 pub mod storage;
 pub mod trackio;
 
