@@ -1,3 +1,4 @@
+use crate::contract::Report;
 use std::hash::{Hash, Hasher};
 use std::time::Duration;
 
@@ -41,7 +42,7 @@ impl<'a, H> Turn<'a, H> {
         sink: &'a mut dyn TurnSink,
         harness: H,
     ) -> Self {
-        let steering = sink.take_steering();
+        let steering = sink.steers().take();
         Self {
             spec,
             input,
@@ -59,19 +60,11 @@ impl<H> Turn<'_, H> {
             .map_err(|error| TurnFailure::adapter(error, self.sink.delivery()))
     }
 
-    pub(crate) fn within_budget<T, F: Future<Output = T>>(
-        &self,
-        what: &str,
-        work: F,
-    ) -> impl Future<Output = Result<T>> {
-        within_retry_budget(self.sink.retry_remaining(), what.to_string(), work)
-    }
-
     pub(crate) async fn back_off(&mut self, reason: &str, explicit: Option<Duration>) -> bool {
-        let Some((retry_number, delay)) = self.sink.schedule_retry(explicit) else {
+        let Some((retry_number, delay)) = self.sink.retry().schedule(explicit) else {
             return false;
         };
-        self.sink.show_retry(
+        self.sink.retry().show(
             "orx",
             reason,
             retry_number as i64 + 1,
@@ -101,13 +94,13 @@ impl<H> Turn<'_, H> {
 
     pub(crate) fn set_native_session_id(&mut self, native_id: &str) {
         self.input.native_session_id = Some(native_id.to_string());
-        self.sink.native_session(Some(native_id));
+        self.sink.report(Report::NativeSession(Some(native_id)));
     }
 }
 
-async fn within_retry_budget<T>(
+pub(crate) async fn within_budget<T>(
     remaining: Option<Duration>,
-    what: String,
+    what: &str,
     work: impl Future<Output = T>,
 ) -> Result<T> {
     match remaining {

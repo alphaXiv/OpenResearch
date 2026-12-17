@@ -1,3 +1,4 @@
+use crate::contract::Report;
 use serde_json::Value;
 
 use super::parts::{item_parts, part_text_is_empty, plan_part_id, streamed_text_kind, tool_part};
@@ -14,27 +15,27 @@ pub(super) fn apply_notification(
     params: &Value,
 ) -> Option<TurnEnd> {
     if method != "error" {
-        ctx.sink.clear_retry();
+        ctx.sink.retry().clear();
     }
     match method {
         "account/rateLimits/updated" => {
             if let Some(reset_at) = used_up_until(&params["rateLimits"]) {
                 ctx.sink.usage_resets().account = Some(reset_at);
             }
-            ctx.sink.plan_limits_changed();
+            ctx.sink.report(Report::PlanLimitsChanged);
         }
         "thread/tokenUsage/updated" => {
             if let Some(last) = params.pointer("/tokenUsage/last") {
                 if let Some(used_tokens) =
                     codex_native_usage(last).total().filter(|total| *total > 0)
                 {
-                    ctx.sink.context_usage(ContextUsage {
+                    ctx.sink.report(Report::Context(ContextUsage {
                         used_tokens,
                         context_window: params
                             .pointer("/tokenUsage/modelContextWindow")
                             .and_then(Value::as_u64),
                         ..Default::default()
-                    });
+                    }));
                 }
             }
         }
@@ -91,10 +92,11 @@ pub(super) fn apply_notification(
                 .unwrap_or(false);
             if will_retry {
                 ctx.sink
-                    .show_retry("native", "Codex CLI is retrying", 1, None, None);
+                    .retry()
+                    .show("native", "Codex CLI is retrying", 1, None, None);
             } else {
                 ctx.mark_native_retry_exhausted();
-                ctx.sink.clear_retry();
+                ctx.sink.retry().clear();
                 let mut message = error_message(params.get("error"));
                 if let Some(info) = params.get("codexErrorInfo").or_else(|| {
                     params
@@ -125,11 +127,11 @@ pub(super) fn apply_notification(
                     .get("model_context_window")
                     .or_else(|| params.get("model_context_window"))
                     .and_then(Value::as_u64);
-                ctx.sink.context_usage(ContextUsage {
+                ctx.sink.report(Report::Context(ContextUsage {
                     used_tokens: used,
                     context_window,
                     ..Default::default()
-                });
+                }));
             }
             let status = turn.get("status").and_then(Value::as_str).unwrap_or("");
             if status == "failed" {

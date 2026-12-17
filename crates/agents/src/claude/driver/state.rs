@@ -39,14 +39,14 @@ pub(super) struct PendingTask {
 
 impl Turn<'_> {
     pub(super) fn pending_steer(
-        &self,
+        &mut self,
         sent: impl Fn(&SteerMessage) -> bool,
     ) -> Option<SteerMessage> {
-        self.sink.pending_steer(&sent)
+        self.sink.steers().first_pending(&sent)
     }
 
     pub(super) fn upsert_child(&mut self, parent_id: &str, part: WirePart) {
-        self.sink.clear_retry();
+        self.sink.retry().clear();
         if let Some(parent) = find_part_mut(self.sink.parts(), parent_id) {
             upsert_preserving_children(&mut parent.children, part);
         }
@@ -59,7 +59,7 @@ impl Turn<'_> {
         delta: &str,
         make: impl FnOnce() -> WirePart,
     ) {
-        self.sink.clear_retry();
+        self.sink.retry().clear();
         let Some(parent) = find_part_mut(self.sink.parts(), parent_id) else {
             return;
         };

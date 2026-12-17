@@ -1,3 +1,4 @@
+use crate::contract::Report;
 use std::collections::HashSet;
 
 use serde_json::Value;
@@ -60,7 +61,7 @@ pub(super) fn record_message_usage(
     if !ran || !recorded.insert(format!("{id}:{completed}")) {
         return;
     }
-    ctx.sink.usage_sample(UsageSample {
+    ctx.sink.report(Report::Sample(UsageSample {
         id: id.to_string(),
         model: message
             .pointer("/model/id")
@@ -76,5 +77,5 @@ pub(super) fn record_message_usage(
             .map(opencode_native_usage)
             .unwrap_or_default(),
         cost_usd: opencode_cost(message).filter(|_| completed),
-    });
+    }));
 }

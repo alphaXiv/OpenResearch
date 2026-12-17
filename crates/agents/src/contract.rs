@@ -379,8 +379,26 @@ pub struct UsageResets {
     pub model: Option<i64>,
 }
 
+pub enum Report<'a> {
+    Usage(UsageEvent),
+    Sample(UsageSample),
+    Samples {
+        prefix: &'a str,
+        scope: &'a str,
+        samples: Vec<UsageSample>,
+    },
+    Native(NativeUsage),
+    Context(ContextUsage),
+    CompactAt(Option<u64>),
+    PlanLimitsChanged,
+    NativeSession(Option<&'a str>),
+    NativeMessage(&'a str),
+    FinalTextTail,
+}
+
 pub trait TurnSink: Send {
     fn message_id(&self) -> &str;
+    fn started_at(&self) -> i64;
     fn parts(&mut self) -> &mut Vec<WirePart>;
     fn upsert(&mut self, part: WirePart);
     fn append(&mut self, part_id: &str, delta: &str);
@@ -391,20 +409,13 @@ pub trait TurnSink: Send {
     fn maybe_checkpoint(&mut self, keeper: &KeptHandle, offset: u64, state: &Value);
     fn flush_due(&self) -> FlushDue;
 
-    fn native_session(&mut self, id: Option<&str>);
+    fn report(&mut self, report: Report<'_>);
+    fn current_context_usage(&self) -> Option<ContextUsage>;
     fn forget_native_session(&mut self) -> Result<()>;
-    fn native_message(&mut self, id: &str);
-    fn usage(&mut self, event: UsageEvent);
+    fn persist_native_session(&mut self, id: &str) -> Result<()>;
     fn usage_attempt(&self) -> i64;
     fn begin_usage_attempt(&mut self, prefix: &str) -> Result<()>;
-    fn usage_sample(&mut self, sample: UsageSample);
-    fn usage_samples(&mut self, prefix: &str, scope: &str, samples: Vec<UsageSample>);
-    fn native_usage(&mut self, usage: NativeUsage);
-    fn context_usage(&mut self, usage: ContextUsage);
-    fn current_context_usage(&self) -> Option<ContextUsage>;
-    fn compact_at(&mut self, compact_at: Option<u64>);
     fn usage_resets(&mut self) -> &mut UsageResets;
-    fn plan_limits_changed(&mut self);
     fn plan_reset_applied(&mut self) -> Result<()>;
 
     fn delivery(&self) -> DeliveryState;
@@ -413,11 +424,18 @@ pub trait TurnSink: Send {
     fn fail(&mut self, kind: &str, message: String);
     fn fail_setup(&mut self, kind: &'static str, error: &Error);
     fn clear_failure(&mut self);
+    fn recovery_context(&self, agent: &str) -> Result<Option<String>>;
 
-    fn schedule_retry(&mut self, explicit: Option<Duration>) -> Option<(u32, Duration)>;
-    fn retry_remaining(&self) -> Option<Duration>;
-    fn pause_retry_budget(&mut self, paused: Duration);
-    fn show_retry(
+    fn retry(&mut self) -> &mut dyn Retry;
+    fn steers(&mut self) -> &mut dyn Steers;
+    fn prompts(&mut self) -> &mut dyn Prompts;
+}
+
+pub trait Retry {
+    fn schedule(&mut self, explicit: Option<Duration>) -> Option<(u32, Duration)>;
+    fn remaining(&self) -> Option<Duration>;
+    fn pause_budget(&mut self, paused: Duration);
+    fn show(
         &mut self,
         owner: &str,
         reason: &str,
@@ -425,31 +443,30 @@ pub trait TurnSink: Send {
         max_attempts: Option<i64>,
         next_retry_at: Option<i64>,
     );
-    fn clear_retry(&mut self);
-    fn native_retry_exhausted(&mut self);
+    fn clear(&mut self);
+    fn native_exhausted(&mut self);
+}
 
-    fn take_steering(&mut self) -> Option<Steering>;
-    fn steer_pending(&self, steer_id: &str) -> bool;
-    fn release_steer(&mut self, steer_id: &str);
-    fn release_steers(&mut self);
-    fn record_steer(&mut self, steer: &SteerMessage);
-    fn pending_steer(&self, sent: &dyn Fn(&SteerMessage) -> bool) -> Option<SteerMessage>;
-    fn hold_steers(&mut self, steers: Vec<SteerMessage>) -> Result<Vec<SteerMessage>>;
+pub trait Steers {
+    fn take(&mut self) -> Option<Steering>;
+    fn pending(&self, steer_id: &str) -> bool;
+    fn first_pending(&self, sent: &dyn Fn(&SteerMessage) -> bool) -> Option<SteerMessage>;
+    fn record(&mut self, steer: &SteerMessage);
+    fn record_at(&mut self, steer: &SteerMessage, index: usize);
+    fn hold(&mut self, steers: Vec<SteerMessage>) -> Result<Vec<SteerMessage>>;
+    fn release(&mut self, steer_id: &str);
+    fn release_all(&mut self);
+    fn release_except(&mut self, keep: &HashSet<String>);
+    fn forget(&mut self, steer_id: &str);
+    fn block_stop(&mut self, steer_id: &str, reason: &str) -> bool;
+}
 
+pub trait Prompts {
     fn permission_pending(&self) -> bool;
     fn prompted(&self) -> bool;
     fn take_prompted(&mut self) -> bool;
-    fn resolve_stale_prompts(&mut self) -> Result<()>;
-    fn recovery_context(&self, agent: &str) -> Result<Option<String>>;
-
-    fn persist_native_session(&mut self, id: &str) -> Result<()>;
-    fn final_text_tail(&mut self);
-    fn prompt_answers(&self) -> PromptAnswers;
-    fn forget_steer(&mut self, steer_id: &str);
-    fn block_stop_steer(&mut self, steer_id: &str, reason: &str) -> bool;
-    fn release_steers_except(&mut self, keep: &HashSet<String>);
-    fn record_steer_at(&mut self, steer: &SteerMessage, index: usize);
-    fn started_at(&self) -> i64;
+    fn resolve_stale(&mut self) -> Result<()>;
+    fn answers(&self) -> PromptAnswers;
 }
 
 #[async_trait]

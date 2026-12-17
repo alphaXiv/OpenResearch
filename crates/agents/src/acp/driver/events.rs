@@ -1,3 +1,4 @@
+use crate::contract::Report;
 use std::collections::HashMap;
 
 use serde_json::{json, Value};
@@ -136,11 +137,12 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, event: Event, tools: &mut ToolUpda
                     tools.session_cost = Some(cost);
                 }
                 if let Some(used_tokens) = update["used"].as_u64() {
-                    ctx.sink.context_usage(crate::transcript::ContextUsage {
-                        used_tokens,
-                        context_window: update["size"].as_u64(),
-                        ..Default::default()
-                    });
+                    ctx.sink
+                        .report(Report::Context(crate::transcript::ContextUsage {
+                            used_tokens,
+                            context_window: update["size"].as_u64(),
+                            ..Default::default()
+                        }));
                 }
             }
             _ => {}

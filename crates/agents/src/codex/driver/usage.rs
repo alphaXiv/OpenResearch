@@ -1,3 +1,4 @@
+use crate::contract::Report;
 use serde_json::Value;
 
 use crate::codex::process::{token_notification, TurnModels};
@@ -10,7 +11,7 @@ pub(super) fn capture_token_notification(
     params: &Value,
 ) {
     if let Some(usage) = token_notification(ctx.events.as_ref(), models, method, params) {
-        ctx.sink.usage(usage);
+        ctx.sink.report(Report::Usage(usage));
     }
 }
 

@@ -1,3 +1,4 @@
+use crate::contract::Report;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -214,7 +215,7 @@ pub async fn open_session(
     persist_configuration: bool,
     log: Option<&std::path::Path>,
 ) -> Result<OpenSession> {
-    ctx.sink.resolve_stale_prompts()?;
+    ctx.sink.prompts().resolve_stale()?;
     let host = host();
     let mut client = host
         .get(
@@ -379,7 +380,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                     )
                 })
                 .collect();
-            match ctx.sink.hold_steers(saved) {
+            match ctx.sink.steers().hold(saved) {
                 Ok(held) => {
                     let held_ids: HashSet<&str> = held.iter().map(|s| s.id.as_str()).collect();
                     for (req_id, steer_id) in existing.steer_requests {
@@ -461,7 +462,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
             match waited {
                 Waited::Steer(steer) => {
                     let steer = *steer;
-                    if !ctx.sink.steer_pending(&steer.id) {
+                    if !ctx.sink.steers().pending(&steer.id) {
                         continue;
                     }
                     while let Ok(event) = events.try_recv() {
@@ -515,7 +516,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                                     if !in_flight.is_empty() || !results.is_empty() {
                                         let (_, steer, _) = steers.remove(pos);
                                         client.wire.take_steer_outcome(&steer.id);
-                                        ctx.sink.release_steer(&steer.id);
+                                        ctx.sink.steers().release(&steer.id);
                                         checkpoint(ctx, session, &tools, &steers)?;
                                         client.wire.advance();
                                         if !in_flight.is_empty() {
@@ -543,14 +544,14 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                             true
                         };
                         if succeeded {
-                            ctx.sink.record_steer_at(&steer, insert_at);
+                            ctx.sink.steers().record_at(&steer, insert_at);
                             for (_, _, other_pos) in &mut steers {
                                 if *other_pos >= insert_at {
                                     *other_pos += 1;
                                 }
                             }
                         } else {
-                            ctx.sink.release_steer(&steer.id);
+                            ctx.sink.steers().release(&steer.id);
                         }
                     }
                     if let Some(samples) = prompt_token_usage(
@@ -558,7 +559,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                         &result,
                         session.restored,
                     ) {
-                        ctx.sink.native_usage(NativeUsage::Prompts(samples));
+                        ctx.sink.report(Report::Native(NativeUsage::Prompts(samples)));
                     }
                     results.push(result);
                     if !in_flight.is_empty() {
@@ -617,11 +618,11 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
         }
     };
     if let Some(cost) = tools.session_cost.clone() {
-        ctx.sink.native_usage(NativeUsage::SessionCost {
+        ctx.sink.report(Report::Native(NativeUsage::SessionCost {
             native_session: session.native_id.clone(),
             cost,
             restored: session.restored,
-        });
+        }));
     }
     if results
         .last()
@@ -651,7 +652,7 @@ async fn settle_steers_on_error(
         let (outcome, sent) = client.wire.settle_steer_state(&steer.id);
         match (outcome, sent) {
             (Some(true), _) => {
-                ctx.sink.record_steer_at(&steer, insert_at);
+                ctx.sink.steers().record_at(&steer, insert_at);
                 for (_, _, other_pos) in steers.iter_mut() {
                     if *other_pos >= insert_at {
                         *other_pos += 1;
@@ -667,14 +668,14 @@ async fn settle_steers_on_error(
                 touched = true;
             }
             (Some(false), _) | (None, false) => {
-                ctx.sink.release_steer(&steer.id);
+                ctx.sink.steers().release(&steer.id);
             }
             (None, true) => {
                 let reason = format!(
                     "The agent disconnected before confirming whether this steering message was applied: \"{}\"",
                     steer.display
                 );
-                ctx.sink.record_steer_at(&steer, insert_at);
+                ctx.sink.steers().record_at(&steer, insert_at);
                 for (_, _, other_pos) in steers.iter_mut() {
                     if *other_pos >= insert_at {
                         *other_pos += 1;
@@ -695,12 +696,12 @@ async fn settle_steers_on_error(
             );
         }
         for (id, reason) in uncertain_or_done {
-            if ctx.sink.steer_pending(&id) && !ctx.sink.block_stop_steer(&id, &reason) {
+            if ctx.sink.steers().pending(&id) && !ctx.sink.steers().block_stop(&id, &reason) {
                 keep_held.insert(id);
             }
         }
     }
-    ctx.sink.release_steers_except(&keep_held);
+    ctx.sink.steers().release_except(&keep_held);
 }
 
 fn is_explicit_rpc_rejection(client: &Client, error: &system::error::Error) -> bool {

@@ -1,3 +1,4 @@
+use crate::contract::Report;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -147,7 +148,7 @@ pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult
     if result.is_err() {
         host().stop(&session_id).await;
         if !prompted && !keep::handing_off() {
-            ctx.sink.release_steers();
+            ctx.sink.steers().release_all();
         }
     }
     ctx.finish(result)
@@ -265,7 +266,7 @@ async fn turn(ctx: &mut Turn<'_>, log: &Path, logged: u64, prompted: &mut bool) 
             } else {
                 format!("antigravity-acp-{}-steer-{index}", ctx.sink.usage_attempt())
             };
-            ctx.sink.usage_sample(UsageSample {
+            ctx.sink.report(Report::Sample(UsageSample {
                 id: sample,
                 model: model.clone(),
                 provider: None,
@@ -277,7 +278,7 @@ async fn turn(ctx: &mut Turn<'_>, log: &Path, logged: u64, prompted: &mut bool) 
                     reasoning_tokens: usage.reasoning_tokens,
                 },
                 cost_usd: None,
-            });
+            }));
         }
     }
     drop_question_fallback(ctx);
