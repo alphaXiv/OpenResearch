@@ -580,7 +580,9 @@ export type PendingProject = { name: string; path: string; proposal: string | nu
 
 export type PendingRun = { projectId: string; project?: string | null; experimentId: string; runId: string; sessionId?: string | null; name: string; backend?: string | null; afterQuit: AfterQuit };
 
-export type PendingWork = { agents: PendingAgent[]; runs: PendingRun[] };
+export type PendingSession = { kind: SessionKind; detail?: string | null; projectId?: string | null; project?: string | null };
+
+export type PendingWork = { agents: PendingAgent[]; runs: PendingRun[]; sessions?: PendingSession[] };
 
 export type PickedFolder = { path?: string | null };
 
@@ -744,7 +746,7 @@ export type ResolvedPaperOutput = { paper: ResolvedPaper };
 
 export type RespondReq = { promptId: string; approve?: boolean; resumeMode?: string | null; answers?: string[]; note?: string | null; annotations?: TextAnnotation[]; env?: EnvAnswer[] };
 
-export type RestartReq = { stopAgents: boolean };
+export type RestartReq = { stopAgents: boolean; stopSessions?: boolean };
 
 export type Restarting = { restarting: boolean; version: string };
 
@@ -827,6 +829,8 @@ export type SessionCurrentRun = { id: string; experimentId: string; status: RunS
 export type SessionExperimentRow = { experiment: LocalExperiment; projectName: string; currentRun: SessionCurrentRun | null };
 
 export type SessionExperiments = { experiments: SessionExperimentRow[] };
+
+export type SessionKind = "terminal" | "command" | "signIn" | "agentSetup" | "ssh" | "share" | "import" | "dataDirectoryMove";
 
 export type SessionPath = { id: string };
 
