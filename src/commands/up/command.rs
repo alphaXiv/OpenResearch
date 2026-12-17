@@ -82,12 +82,9 @@ impl From<Cx> for runs::commands::Cx {
     fn from(cx: Cx) -> Self {
         let chat = cx.caller().map(|caller| caller.chat_session_id);
         let state = cx.state;
-        Self {
-            runs: state.runs.runs.clone(),
-            wiring: Arc::new(runs_wiring(state.chat.clone(), state.runs.clone())),
-            host: Arc::new(state),
-            chat,
-        }
+        let runs = state.runs.runs.clone();
+        let wiring = Arc::new(runs_wiring(state.chat.clone(), state.runs.clone()));
+        Self::new(runs, Arc::new(state), wiring, chat)
     }
 }
 
@@ -194,24 +191,24 @@ fn agents_wiring(state: Server) -> agents::commands::Wiring {
 
 fn runs_wiring(chat: Arc<chats::Chats>, api: Arc<super::api_v2::Api>) -> runs::commands::Wiring {
     let emitting = chat.clone();
-    runs::commands::Wiring {
-        launch: Box::new(move |experiment, args| {
+    runs::commands::Wiring::new(
+        Box::new(move |experiment, args| {
             let api = api.clone();
             Box::pin(async move { api.launch(&experiment, args).await })
         }),
-        emit_session: Box::new(move |session| {
+        Box::new(move |session| {
             let chat = emitting.clone();
             Box::pin(async move {
                 chat.emit_session(session).await;
             })
         }),
-        resume_chats: Box::new(move |chats| {
+        Box::new(move |chats| {
             let chat = chat.clone();
             Box::pin(async move { chat.resume(&chats).await })
         }),
-        demo_run_label: crate::local::demo::run_label,
-        estimate: crate::commands::exp_estimate::estimate,
-    }
+        crate::local::demo::run_label,
+        crate::commands::exp_estimate::estimate,
+    )
 }
 
 pub(super) fn compute_wiring(
