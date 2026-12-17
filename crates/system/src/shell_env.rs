@@ -197,7 +197,7 @@ fn npx_bins(roots: Vec<PathBuf>) -> Vec<PathBuf> {
     bins.into_iter().map(|(_, bin)| bin).collect()
 }
 
-pub fn find_on_path(binary: &str) -> Option<PathBuf> {
+pub(crate) fn find_on_path(binary: &str) -> Option<PathBuf> {
     search_in(&search_path()?, binary)
 }
 
