@@ -1,5 +1,5 @@
-use crate::contract::Report;
 use crate::contract::SessionNote;
+use crate::contract::{Report, Write};
 use std::collections::HashMap;
 
 use serde_json::{json, Value};
@@ -55,7 +55,7 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, event: Event, tools: &mut ToolUpda
                     })
                 })
                 .collect();
-            ctx.sink.upsert(WirePart::prompt(
+            ctx.sink.write(Write::Part(WirePart::prompt(
                 format!("acp-permission-{id}"),
                 WirePrompt {
                     kind: "permission".into(),
@@ -71,7 +71,7 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, event: Event, tools: &mut ToolUpda
                     }),
                     ..Default::default()
                 },
-            ));
+            )));
         }
         Event::Update(update) => match update["sessionUpdate"].as_str() {
             Some(kind @ ("agent_message_chunk" | "agent_thought_chunk")) => {
@@ -94,13 +94,17 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, event: Event, tools: &mut ToolUpda
                     tools.text_break = false;
                     let id = id.unwrap_or_else(|| format!("acp-chunk-{}", uuid::Uuid::new_v4()));
                     if !ctx.sink.parts().iter().any(|part| part.id == id) {
-                        ctx.sink.upsert(if kind == "agent_thought_chunk" {
-                            WirePart::reasoning(&id, "")
-                        } else {
-                            WirePart::text(&id, "")
-                        });
+                        ctx.sink
+                            .write(Write::Part(if kind == "agent_thought_chunk" {
+                                WirePart::reasoning(&id, "")
+                            } else {
+                                WirePart::text(&id, "")
+                            }));
                     }
-                    ctx.sink.append(&id, text);
+                    ctx.sink.write(Write::Text {
+                        part_id: &id,
+                        delta: text,
+                    });
                 }
             }
             Some("tool_call" | "tool_call_update") => {
@@ -125,8 +129,10 @@ pub(super) fn apply_event(ctx: &mut Turn<'_>, event: Event, tools: &mut ToolUpda
                     .filter_map(|entry| entry["content"].as_str())
                     .collect::<Vec<_>>()
                     .join("\n- ");
-                ctx.sink
-                    .upsert(WirePart::text("acp-plan", format!("- {lines}")));
+                ctx.sink.write(Write::Part(WirePart::text(
+                    "acp-plan",
+                    format!("- {lines}"),
+                )));
             }
             Some("session_info_update") => {
                 if let Some(title) = update["title"].as_str() {
@@ -194,9 +200,9 @@ fn render_tool(ctx: &mut Turn<'_>, id: &str, tool: &Value, terminals: &HashMap<S
         state.input = input;
         state.output = tool_output(tool, terminals).map(|output| (flavor.tool_output)(&output));
     }
-    ctx.sink.upsert(part);
+    ctx.sink.write(Write::Part(part));
     for question in questions {
-        ctx.sink.upsert(question);
+        ctx.sink.write(Write::Part(question));
     }
 }
 

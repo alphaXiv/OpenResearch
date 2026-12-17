@@ -1,6 +1,6 @@
-use crate::contract::Record;
 use crate::contract::Report;
 use crate::contract::SessionNote;
+use crate::contract::{Commit, PendingSteer, Record, SteerFate, Write};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -281,11 +281,11 @@ pub async fn open_session(
                 }
             }
             if configuration.is_none() {
-                if let Some(recovery) = ctx.sink.recovery_context(definition.name.as_str())? {
+                if let Some(recovery) = ctx.sink.replay(definition.name.as_str())? {
                     prompt = format!("{recovery}\n\n{prompt}");
                 }
-                ctx.sink.upsert(WirePart::annotation("acp-recovery", "The agent could not restore its native session. Continuing with the saved conversation transcript."));
-                ctx.sink.save()?;
+                ctx.sink.write(Write::Part(WirePart::annotation("acp-recovery", "The agent could not restore its native session. Continuing with the saved conversation transcript.")));
+                ctx.sink.commit(Commit::Message)?;
             }
         }
         if configuration.is_none() {
@@ -300,7 +300,7 @@ pub async fn open_session(
                 .as_str()
                 .ok_or_else(|| anyhow!("ACP agent did not return a session ID"))?;
             client.set_native_id(native_id)?;
-            ctx.sink.persist_native_session(native_id)?;
+            ctx.sink.record(Record::NativeSession(Some(native_id)))?;
             configuration = Some(response);
             prompt = format!(
                 "Read and follow {}.\n\n{prompt}",
@@ -326,7 +326,7 @@ pub async fn open_session(
     let native_id = client
         .native_id()
         .ok_or_else(|| anyhow!("ACP session was not initialized"))?;
-    ctx.sink.persist_native_session(&native_id)?;
+    ctx.sink.record(Record::NativeSession(Some(&native_id)))?;
     Ok(OpenSession {
         client,
         native_id,
@@ -387,7 +387,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                     )
                 })
                 .collect();
-            match ctx.sink.steers().hold(saved) {
+            match ctx.sink.hold_steers(saved) {
                 Ok(held) => {
                     let held_ids: HashSet<&str> = held.iter().map(|s| s.id.as_str()).collect();
                     for (req_id, steer_id) in existing.steer_requests {
@@ -417,7 +417,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
         *client.wire.state.lock().unwrap() = state;
         client.wire.advance();
     } else {
-        ctx.sink.persist_delivery(DeliveryState::Unknown)?;
+        ctx.sink.record(Record::Delivery(DeliveryState::Unknown))?;
     }
 
     let mut prompts: FuturesUnordered<BoxFuture<'static, (u64, Result<Value>)>> =
@@ -469,7 +469,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
             match waited {
                 Waited::Steer(steer) => {
                     let steer = *steer;
-                    if !ctx.sink.steers().pending(&steer.id) {
+                    if ctx.sink.pending_steer(PendingSteer::Id(&steer.id)).is_none() {
                         continue;
                     }
                     while let Ok(event) = events.try_recv() {
@@ -523,7 +523,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                                     if !in_flight.is_empty() || !results.is_empty() {
                                         let (_, steer, _) = steers.remove(pos);
                                         client.wire.take_steer_outcome(&steer.id);
-                                        ctx.sink.steers().release(&steer.id);
+                                        ctx.sink.steer(SteerFate::Released(&steer.id));
                                         checkpoint(ctx, session, &tools, &steers)?;
                                         client.wire.advance();
                                         if !in_flight.is_empty() {
@@ -536,7 +536,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                             return Err(error);
                         }
                     };
-                    ctx.sink.persist_delivery(DeliveryState::Accepted)?;
+                    ctx.sink.record(Record::Delivery(DeliveryState::Accepted))?;
                     let mut idx = 0;
                     while idx < steers.len() {
                         if steers[idx].0 != seq {
@@ -551,14 +551,14 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                             true
                         };
                         if succeeded {
-                            ctx.sink.steers().record_at(&steer, insert_at);
+                            ctx.sink.steer(SteerFate::DeliveredAt(&steer, insert_at));
                             for (_, _, other_pos) in &mut steers {
                                 if *other_pos >= insert_at {
                                     *other_pos += 1;
                                 }
                             }
                         } else {
-                            ctx.sink.steers().release(&steer.id);
+                            ctx.sink.steer(SteerFate::Released(&steer.id));
                         }
                     }
                     if let Some(samples) = prompt_token_usage(
@@ -597,7 +597,7 @@ pub async fn prompt_session(ctx: &mut Turn<'_>, session: &OpenSession) -> Result
                         return Err(client.connection_error().await);
                     };
                     deadline = tokio::time::Instant::now() + crate::shared::TURN_WATCHDOG;
-                    ctx.sink.mark_delivery(DeliveryState::Accepted);
+                    ctx.sink.report(Report::Delivery(DeliveryState::Accepted));
                     approved_permissions.extend(approve_permissions(ctx, client)?);
                     if matches!(&event, Event::Permission { id, .. } if approved_permissions.remove(id))
                     {
@@ -659,7 +659,7 @@ async fn settle_steers_on_error(
         let (outcome, sent) = client.wire.settle_steer_state(&steer.id);
         match (outcome, sent) {
             (Some(true), _) => {
-                ctx.sink.steers().record_at(&steer, insert_at);
+                ctx.sink.steer(SteerFate::DeliveredAt(&steer, insert_at));
                 for (_, _, other_pos) in steers.iter_mut() {
                     if *other_pos >= insert_at {
                         *other_pos += 1;
@@ -675,20 +675,20 @@ async fn settle_steers_on_error(
                 touched = true;
             }
             (Some(false), _) | (None, false) => {
-                ctx.sink.steers().release(&steer.id);
+                ctx.sink.steer(SteerFate::Released(&steer.id));
             }
             (None, true) => {
                 let reason = format!(
                     "The agent disconnected before confirming whether this steering message was applied: \"{}\"",
                     steer.display
                 );
-                ctx.sink.steers().record_at(&steer, insert_at);
+                ctx.sink.steer(SteerFate::DeliveredAt(&steer, insert_at));
                 for (_, _, other_pos) in steers.iter_mut() {
                     if *other_pos >= insert_at {
                         *other_pos += 1;
                     }
                 }
-                ctx.sink.push_error(reason.clone());
+                ctx.sink.write(Write::Error(reason.clone()));
                 uncertain_or_done.push((steer.id, reason));
                 touched = true;
             }
@@ -696,19 +696,24 @@ async fn settle_steers_on_error(
     }
     let mut keep_held = HashSet::new();
     if touched {
-        if let Err(error) = ctx.sink.save() {
+        if let Err(error) = ctx.sink.commit(Commit::Message) {
             eprintln!(
                 "orx up: could not save unsettled ACP steers in chat {}: {error}",
                 ctx.session_id
             );
         }
         for (id, reason) in uncertain_or_done {
-            if ctx.sink.steers().pending(&id) && !ctx.sink.steers().block_stop(&id, &reason) {
+            if ctx.sink.pending_steer(PendingSteer::Id(&id)).is_some()
+                && !ctx.sink.steer(SteerFate::Held {
+                    steer_id: &id,
+                    reason: &reason,
+                })
+            {
                 keep_held.insert(id);
             }
         }
     }
-    ctx.sink.steers().release_except(&keep_held);
+    ctx.sink.steer(SteerFate::ReleasedExcept(&keep_held));
 }
 
 fn is_explicit_rpc_rejection(client: &Client, error: &system::error::Error) -> bool {
