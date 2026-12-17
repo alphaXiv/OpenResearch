@@ -1534,7 +1534,7 @@ impl Runtime {
                 root: engine_root(settings.remote_root.as_deref()),
             }
         } else {
-            let saved = system::settings::ssh_settings()?.hosts.remove(host);
+            let saved = system::settings::read()?.ssh()?.hosts.remove(host);
             Key::Ssh {
                 host: host.into(),
                 root: engine_root(saved.and_then(|saved| saved.remote_root).as_deref()),
@@ -1683,7 +1683,8 @@ impl Commands for Runtime {
                     .unwrap_or_default()
                     .host
                     .ok_or_else(|| anyhow!("Pass --host or configure a default host."))?,
-                None => system::settings::ssh_settings()?
+                None => system::settings::read()?
+                    .ssh()?
                     .default_host
                     .ok_or_else(|| anyhow!("Pass --host or configure a default host."))?,
             };

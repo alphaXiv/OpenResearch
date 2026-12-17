@@ -240,8 +240,9 @@ async fn update_remote_host(
             {
                 remote::ssh::hosts::UpdateOutcome::Updated { changed } => {
                     if changed && block.host != existing {
-                        let keep = system::settings::load_settings()
-                            .is_some_and(|settings| settings.matched_remotes.contains(&existing));
+                        let keep = system::settings::read()?
+                            .matched_remotes
+                            .contains(&existing);
                         remote::gateway::set_keeps_matched(&existing, false)?;
                         remote::gateway::set_keeps_matched(&block.host, keep)?;
                         let known =

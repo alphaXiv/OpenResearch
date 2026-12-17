@@ -18,9 +18,13 @@ pub use system::settings::AcpDefinition as Definition;
 pub const SESSION_SKILLS_DIR: &str = ".agents/skills";
 
 pub fn definitions() -> Vec<Definition> {
-    system::settings::load_settings()
-        .map(|settings| settings.acp_harnesses)
-        .unwrap_or_default()
+    match system::settings::read() {
+        Ok(settings) => settings.acp_harnesses,
+        Err(error) => {
+            eprintln!("orx: could not load the saved ACP agents: {error:#}");
+            Vec::new()
+        }
+    }
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -265,7 +269,7 @@ pub fn save(definition: Definition, create: bool) -> Result<()> {
         bail!("Built-in coding agents cannot be edited; add a custom configuration instead");
     }
     let mut found = false;
-    system::settings::mutate_settings(|settings| {
+    system::settings::update(|settings| {
         if let Some(saved) = settings
             .acp_harnesses
             .iter_mut()
@@ -293,9 +297,7 @@ pub fn save(definition: Definition, create: bool) -> Result<()> {
 }
 
 pub fn remove(id: &str) -> Result<()> {
-    system::settings::mutate_settings(|settings| {
-        settings.acp_harnesses.retain(|saved| saved.id != id)
-    })?;
+    system::settings::update(|settings| settings.acp_harnesses.retain(|saved| saved.id != id))?;
     remove_key(id)?;
     Ok(())
 }

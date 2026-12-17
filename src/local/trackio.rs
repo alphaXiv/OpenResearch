@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::config::synced_env_var;
+use system::synced_env::synced_env_var;
 
 pub use compute::trackio::{PROJECT, SERVER_URL, SPACE_ID, WRITE_TOKEN};
 const DIR: &str = "TRACKIO_DIR";
@@ -212,7 +212,7 @@ impl Preflight {
 }
 
 pub async fn check() -> Result<Preflight, String> {
-    let saved = crate::config::list_synced_env().into_iter().collect();
+    let saved = system::synced_env::list_synced_env().into_iter().collect();
     match target(&saved) {
         Target::Space(id) => Ok(space_preflight(&id).await),
         Target::Server(base) => {
@@ -874,7 +874,7 @@ async fn start_local() -> Result<(LocalChild, String), String> {
         .append(true)
         .open(&log_path)
         .map_err(|error| error.to_string())?;
-    cmd.envs(crate::config::list_synced_env())
+    cmd.envs(system::synced_env::list_synced_env())
         .env(DIR, &dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::from(

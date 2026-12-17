@@ -45,10 +45,12 @@ pub fn compute_default(store: &Store, project_id: &str) -> Result<Option<Compute
             value: (own.backend, own.flavor),
             project: true,
         }),
-        None => system::settings::compute_default().map(|value| ComputeTarget {
-            value,
-            project: false,
-        }),
+        None => system::settings::read()?
+            .compute_default()
+            .map(|value| ComputeTarget {
+                value,
+                project: false,
+            }),
     })
 }
 

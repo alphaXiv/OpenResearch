@@ -2303,7 +2303,9 @@ async fn take(id: i64) -> Result<()> {
             ))
         })
         .collect();
-    let locale = system::settings::dashboard_locale().unwrap_or_else(|| "en".into());
+    let locale = system::settings::read()?
+        .dashboard_locale
+        .unwrap_or_else(|| "en".into());
     let previous: BTreeMap<String, Vec<(String, String)>> = runs
         .iter()
         .map(|run| {

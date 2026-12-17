@@ -21,7 +21,15 @@ pub fn current_release_channel() -> ReleaseChannel {
 }
 
 pub fn update_channel() -> ReleaseChannel {
-    system::settings::stored_update_channel().unwrap_or_else(current_release_channel)
+    match system::settings::read() {
+        Ok(settings) => settings
+            .update_channel()
+            .unwrap_or_else(current_release_channel),
+        Err(error) => {
+            eprintln!("orx: using this build's release channel: {error:#}");
+            current_release_channel()
+        }
+    }
 }
 
 pub fn current_build_id() -> &'static str {

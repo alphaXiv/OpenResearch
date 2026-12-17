@@ -1263,7 +1263,16 @@ mod imp {
         #[cfg(target_os = "macos")]
         add_window_material(&webview);
 
-        let mut zoom_percent = crate::config::desktop_zoom_percent();
+        let mut zoom_percent = match system::settings::read() {
+            Ok(settings) => settings
+                .desktop_zoom_percent
+                .filter(|percent| (50..=200).contains(percent))
+                .unwrap_or(100),
+            Err(error) => {
+                eprintln!("openresearch app: could not read the saved page zoom: {error:#}");
+                100
+            }
+        };
         if let Err(error) = sync_page_zoom(&webview, zoom_percent, false) {
             eprintln!("openresearch app: could not restore page zoom: {error}");
         }
@@ -1511,7 +1520,9 @@ mod imp {
                             zoom_percent = next;
                             #[cfg(target_os = "macos")]
                             align_traffic_lights(&window, zoom_percent);
-                            if let Err(error) = crate::config::set_desktop_zoom_percent(next) {
+                            if let Err(error) = system::settings::update(|settings| {
+                                settings.desktop_zoom_percent = Some(next)
+                            }) {
                                 eprintln!("openresearch app: could not save page zoom: {error}");
                             }
                         }

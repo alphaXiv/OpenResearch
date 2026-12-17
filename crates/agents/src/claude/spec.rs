@@ -138,10 +138,17 @@ pub enum FullAccess {
 pub fn full_access() -> FullAccess {
     if !runs_as_root() {
         FullAccess::Allowed
-    } else if system::settings::claude_root_full_access() {
-        FullAccess::RootConsented
     } else {
-        FullAccess::NeedsRootConsent
+        match system::settings::read() {
+            Ok(settings) if settings.claude_root_full_access == Some(true) => {
+                FullAccess::RootConsented
+            }
+            Ok(_) => FullAccess::NeedsRootConsent,
+            Err(error) => {
+                eprintln!("orx: could not read the root full access confirmation: {error:#}");
+                FullAccess::NeedsRootConsent
+            }
+        }
     }
 }
 

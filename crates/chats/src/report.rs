@@ -937,7 +937,7 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
         milestones.push(field(&note, MAX_NOTE * 4));
     }
     Ok(json!({
-        "locale": system::settings::dashboard_locale().unwrap_or_else(|| "en".into()),
+        "locale": system::settings::read()?.dashboard_locale.unwrap_or_else(|| "en".into()),
         "goal": goal,
         "report": report.body.as_deref().filter(|_| !report.read).map(|body| field(body, REPORT_BYTES)),
         "read": report.body.as_deref().filter(|_| report.read).map(|body| field(body, REPORT_BYTES)),

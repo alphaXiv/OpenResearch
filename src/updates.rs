@@ -319,9 +319,19 @@ pub fn current_channel() -> Result<&'static InstallChannel> {
     Ok(CHANNEL.get_or_init(|| channel))
 }
 
+fn auto_update_enabled() -> bool {
+    match system::settings::read() {
+        Ok(settings) => settings.auto_update(),
+        Err(error) => {
+            eprintln!("orx: not updating automatically: {error:#}");
+            false
+        }
+    }
+}
+
 pub fn auto_update_eligible() -> bool {
     !opted_out()
-        && crate::config::auto_update_enabled()
+        && auto_update_enabled()
         && current_channel()
             .map(InstallChannel::self_updates)
             .unwrap_or(false)
@@ -951,7 +961,7 @@ pub fn status() -> UpdateStatus {
         release_channel: account::updates::update_channel(),
         release_channels_available: desktop,
         self_updates: channel.map(InstallChannel::self_updates).unwrap_or(false),
-        auto_update: !opted_out() && crate::config::auto_update_enabled(),
+        auto_update: !opted_out() && auto_update_enabled(),
         env_disabled: opted_out(),
         current: if desktop {
             current_build_id().to_string()

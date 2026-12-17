@@ -1221,7 +1221,7 @@ async fn ssh_settings(app: &Arc<dyn App>) -> Answer<SshSettings> {
     let app = app.clone();
     tokio::task::spawn_blocking(move || {
         let mut hosts = list_ssh_hosts();
-        let settings = system::settings::ssh_settings()?;
+        let settings = system::settings::read()?.ssh()?;
         for host in &mut hosts {
             let options = host
                 .get("host")
@@ -1289,7 +1289,8 @@ async fn save_ssh_settings(req: SaveSshSettingsReq) -> Answer<OkReply> {
     let host = req.host.trim().to_string();
     require_configured_ssh_host(&host).await?;
     blocking_api(move || {
-        let saved = system::settings::ssh_settings()?
+        let saved = system::settings::read()?
+            .ssh()?
             .hosts
             .get(&host)
             .cloned()
@@ -1305,7 +1306,7 @@ async fn save_ssh_settings(req: SaveSshSettingsReq) -> Answer<OkReply> {
         };
         system::settings::validate_host_options(&options).map_err(bad_request)?;
         system::settings::validate_host_options(&options)?;
-        system::settings::set_ssh_host(host, options).map_err(system::error::Error::from)?;
+        system::settings::update(|settings| settings.set_ssh_host(host, options))?;
         Ok(OK)
     })
     .await
@@ -1334,7 +1335,7 @@ async fn save_ssh_default(req: SaveSshDefaultReq) -> Answer<OkReply> {
         require_configured_ssh_host(host).await?;
     }
     blocking_api(move || {
-        system::settings::set_ssh_default(host).map_err(system::error::Error::from)?;
+        system::settings::update(|settings| settings.ssh.default_host = host)?;
         Ok(OK)
     })
     .await
@@ -2213,8 +2214,8 @@ pub struct ProjectRef {
     pub name: String,
 }
 
-fn compute_settings_view(ssh: SshReadiness) -> ComputeSettings {
-    let default = system::settings::compute_default();
+fn compute_settings_view(ssh: SshReadiness) -> Result<ComputeSettings> {
+    let default = system::settings::read()?.compute_default();
     let (default_backend, default_flavor) = match &default {
         Some((b, f)) => (Some(b.as_str()), f.as_deref()),
         None => (None, None),
@@ -2331,14 +2332,14 @@ fn compute_settings_view(ssh: SshReadiness) -> ComputeSettings {
             )
         },
     ];
-    ComputeSettings {
+    Ok(ComputeSettings {
         default_backend: default_backend.unwrap_or("local").to_string(),
         default_flavor: default_flavor.map(str::to_string),
         configured_default_backend: default_backend.map(str::to_string),
         configured_default_flavor: default_flavor.map(str::to_string),
         targets,
         project: None,
-    }
+    })
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2361,7 +2362,7 @@ command!(
         let ssh = openresearch_ssh_readiness().await;
         let app = cx.app;
         blocking_api(move || {
-            let mut payload = compute_settings_view(ssh);
+            let mut payload = compute_settings_view(ssh)?;
             payload.project = app.project_compute(query.project_id.as_deref())?;
             Ok(payload)
         })
@@ -2415,11 +2416,10 @@ async fn set_compute_default(
             flavor: flavor.clone(),
         });
         let Some(project) = app.set_project_compute(req.project_id.as_deref(), target)? else {
-            system::settings::set_compute_default(backend, flavor)
-                .map_err(system::error::Error::from)?;
-            return Ok(compute_settings_view(ssh));
+            system::settings::update(|settings| settings.set_compute_default(backend, flavor))?;
+            return Ok(compute_settings_view(ssh)?);
         };
-        let mut payload = compute_settings_view(ssh);
+        let mut payload = compute_settings_view(ssh)?;
         payload.project = Some(project);
         Ok(payload)
     })
@@ -2554,7 +2554,8 @@ async fn configure(app: &Arc<dyn App>, backend: String, body: Value) -> Answer<V
                     Some(container) => container.clone(),
                     None => {
                         let host = body["host"].as_str().unwrap_or_default().trim();
-                        json!(system::settings::ssh_settings()?
+                        json!(system::settings::read()?
+                            .ssh()?
                             .hosts
                             .get(host)
                             .and_then(|saved| saved.container.clone()))
@@ -2605,7 +2606,7 @@ pub async fn check(
 ) -> Result<Value> {
     let mut value = match backend {
         "ssh" => {
-            let settings = system::settings::ssh_settings()?;
+            let settings = system::settings::read()?.ssh()?;
             let host = host
                 .or(settings.default_host)
                 .ok_or_else(|| anyhow!("Pass --host or configure a default SSH host."))?;

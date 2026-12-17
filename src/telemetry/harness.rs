@@ -1,6 +1,6 @@
 use account::telemetry::*;
 use serde_json::{json, Value};
-use system::settings::{load_settings, mutate_settings, InitialSnapshot, Settings};
+use system::settings::{InitialSnapshot, Settings};
 
 pub(crate) use agents::BUILTIN_HARNESSES as IDS;
 
@@ -48,7 +48,7 @@ pub(crate) fn capture_initial(harnesses: &Value) {
     if !is_enabled(flag()) {
         return;
     }
-    if load_settings().is_some_and(|settings| {
+    if system::settings::read().is_ok_and(|settings| {
         [settings.harness_snapshot, settings.acp_harness_snapshot]
             .into_iter()
             .all(|snapshot| snapshot.is_some_and(|snapshot| snapshot.queued))
@@ -62,11 +62,11 @@ pub(crate) fn capture_initial(harnesses: &Value) {
         return;
     }
     let Some(install) = install_id() else { return };
-    if mutate_settings(|settings| ensure_initial(settings, &install, harnesses)).is_err() {
+    if system::settings::update(|settings| ensure_initial(settings, &install, harnesses)).is_err() {
         return;
     }
     let mut queued = Vec::new();
-    let saved = mutate_settings(|settings| {
+    let saved = system::settings::update(|settings| {
         for snapshot in [
             &mut settings.harness_snapshot,
             &mut settings.acp_harness_snapshot,

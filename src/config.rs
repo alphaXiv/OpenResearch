@@ -3,10 +3,7 @@ use std::path::PathBuf;
 use compute::RUN_ID_ENV;
 use system::config::config_dir;
 use system::error::{Context, Result};
-use system::settings::SshSettings;
-pub use system::synced_env::{
-    list_synced_env, remove_synced_env_var, synced_env_var, write_synced_env_var,
-};
+use system::synced_env::list_synced_env;
 
 pub(crate) fn linear_bug_reports_marker() -> PathBuf {
     #[cfg(not(test))]
@@ -39,56 +36,6 @@ pub(crate) fn set_linear_bug_reports(enabled: bool) -> Result<()> {
         }
     };
     written.with_context(|| format!("could not update {}", marker.display()))
-}
-
-#[cfg(desktop_app)]
-pub fn desktop_zoom_percent() -> i32 {
-    system::settings::load_settings()
-        .and_then(|settings| settings.desktop_zoom_percent)
-        .filter(|percent| (50..=200).contains(percent))
-        .unwrap_or(100)
-}
-
-#[cfg(desktop_app)]
-pub fn set_desktop_zoom_percent(percent: i32) -> Result<()> {
-    system::settings::mutate_settings(|settings| settings.desktop_zoom_percent = Some(percent))?;
-    Ok(())
-}
-
-pub fn set_settings_data_dir(data_dir: Option<String>) -> Result<()> {
-    system::settings::set_persisted_data_dir(data_dir)?;
-    Ok(())
-}
-
-pub fn disabled_lit_sources() -> Vec<String> {
-    system::settings::disabled_lit_sources()
-}
-
-pub fn github_for_new_projects() -> bool {
-    system::settings::github_for_new_projects()
-}
-
-pub fn set_github_for_new_projects(enabled: bool) -> Result<()> {
-    system::settings::set_github_for_new_projects(enabled)?;
-    Ok(())
-}
-
-pub fn auto_update_enabled() -> bool {
-    system::settings::auto_update_enabled()
-}
-
-pub fn set_auto_update_enabled(enabled: bool) -> Result<()> {
-    system::settings::set_auto_update_enabled(enabled)?;
-    Ok(())
-}
-
-pub fn github_default_prompt_seen() -> bool {
-    system::settings::github_default_prompt_seen()
-}
-
-pub fn set_github_default_prompt_seen(seen: bool) -> Result<()> {
-    system::settings::set_github_default_prompt_seen(seen)?;
-    Ok(())
 }
 
 pub fn saved_project_env(
@@ -171,8 +118,4 @@ fn stored_run_context(
         }
     }
     Ok(env)
-}
-
-pub fn ssh_settings() -> Result<SshSettings> {
-    system::settings::ssh_settings()
 }

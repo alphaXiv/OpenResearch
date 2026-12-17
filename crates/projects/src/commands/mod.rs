@@ -368,9 +368,12 @@ impl Command for CreateProject {
             ),
             _ => None,
         };
-        let github_sync_enabled = req
-            .github_sync_enabled
-            .unwrap_or_else(system::settings::github_for_new_projects);
+        let github_sync_enabled = match req.github_sync_enabled {
+            Some(enabled) => enabled,
+            None => system::settings::read()?
+                .github_for_new_projects
+                .unwrap_or(false),
+        };
         let repo_size_kb = match clone_url.as_deref() {
             Some(url) => crate::github::public_repo_size_kb(url).await,
             None => None,

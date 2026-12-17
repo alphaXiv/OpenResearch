@@ -88,12 +88,17 @@ fn compare_build(version: &str, build_id: Option<&str>) -> Build {
 }
 
 pub fn keeps_matched(host: &str) -> bool {
-    system::settings::load_settings()
-        .is_some_and(|settings| settings.matched_remotes.iter().any(|saved| saved == host))
+    match system::settings::read() {
+        Ok(settings) => settings.matched_remotes.iter().any(|saved| saved == host),
+        Err(error) => {
+            eprintln!("orx up: not updating {host} to match: {error:#}");
+            false
+        }
+    }
 }
 
 pub fn set_keeps_matched(host: &str, keep: bool) -> Result<()> {
-    system::settings::mutate_settings(|settings| {
+    system::settings::update(|settings| {
         settings.matched_remotes.retain(|saved| saved != host);
         if keep {
             settings.matched_remotes.push(host.to_string());
@@ -491,13 +496,17 @@ impl RemoteSessionManager {
                 return;
             }
         }
+        let matched = match system::settings::read() {
+            Ok(settings) => settings.matched_remotes,
+            Err(error) => {
+                eprintln!("orx up: not updating saved remotes: {error:#}");
+                return;
+            }
+        };
         if let Err(error) = system::atomic_write_with_mode(&marker, build.as_bytes(), None) {
             eprintln!("orx up: could not write {}: {error:#}", marker.display());
             return;
         }
-        let matched = system::settings::load_settings()
-            .map(|settings| settings.matched_remotes)
-            .unwrap_or_default();
         let saved = match tokio::task::spawn_blocking(|| {
             crate::ssh::hosts::read(crate::ssh::hosts::List::Remotes)
         })

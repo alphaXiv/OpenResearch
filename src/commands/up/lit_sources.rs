@@ -8,15 +8,15 @@ pub(super) struct LitSourcesSettings {
     pubmed: bool,
 }
 
-fn lit_sources_json() -> LitSourcesSettings {
-    let disabled = crate::config::disabled_lit_sources();
+fn lit_sources_json() -> Result<LitSourcesSettings> {
+    let disabled = system::settings::read()?.disabled_lit_sources;
     let enabled = |name: &str| !disabled.iter().any(|d| d == name);
-    LitSourcesSettings {
+    Ok(LitSourcesSettings {
         alphaxiv: enabled(crate::LitSource::Alphaxiv.as_str()),
         openalex: enabled(crate::LitSource::Openalex.as_str()),
         biorxiv: enabled(crate::LitSource::Biorxiv.as_str()),
         pubmed: enabled(crate::LitSource::Pubmed.as_str()),
-    }
+    })
 }
 
 pub(super) struct GetLitSources;
@@ -36,9 +36,9 @@ impl command::Command for GetLitSources {
         (): (),
         (): (),
     ) -> std::result::Result<LitSourcesSettings, ApiError> {
-        tokio::task::spawn_blocking(lit_sources_json)
+        Ok(tokio::task::spawn_blocking(lit_sources_json)
             .await
-            .map_err(|e| ApiError::from(anyhow!("lit-sources task failed: {e}")))
+            .map_err(|e| ApiError::from(anyhow!("lit-sources task failed: {e}")))??)
     }
 }
 
@@ -112,9 +112,9 @@ impl command::Command for SetLitSources {
                     disabled.push(source.as_str().to_string());
                 }
             }
-            system::settings::set_disabled_lit_sources(disabled)
+            system::settings::update(|settings| settings.disabled_lit_sources = disabled)
                 .map_err(|e| ApiError::from(anyhow!("could not save literature sources: {e}")))?;
-            Ok(lit_sources_json())
+            Ok(lit_sources_json()?)
         })
         .await
         .map_err(|e| ApiError::from(anyhow!("lit-sources task failed: {e}")))?

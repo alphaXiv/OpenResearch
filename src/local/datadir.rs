@@ -206,7 +206,8 @@ fn finalize(
     });
     super::storage::repair_paths(target, &[(source.to_path_buf(), target.to_path_buf())])?;
     super::demo::repair_installed_origin(target)?;
-    crate::config::set_settings_data_dir(Some(target.to_string_lossy().into_owned()))
+    let target = target.to_string_lossy().into_owned();
+    system::settings::update(|settings| settings.set_data_dir(Some(target)))
 }
 
 fn finalize_rename(

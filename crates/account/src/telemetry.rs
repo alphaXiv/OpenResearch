@@ -4,9 +4,8 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde_json::json;
-use system::settings::{
-    load_settings, mutate_settings, read_settings_state, ResearchProfile, SettingsState,
-};
+use system::error::Result;
+use system::settings::ResearchProfile;
 
 const EVENT_PREFIX: &str = "cli_";
 pub const ANALYTICS_PATH: &str = "/analytics/v1/cli-events";
@@ -153,12 +152,12 @@ pub fn install_id() -> Option<String> {
 }
 
 fn install_id_or_create(click_id: impl FnOnce() -> Option<String>) -> Option<String> {
-    if let Some(id) = load_settings().and_then(|s| s.install_id) {
+    if let Some(id) = system::settings::read().ok().and_then(|s| s.install_id) {
         return Some(id);
     }
     let click_id = click_id();
     let mut result = None;
-    mutate_settings(|s| {
+    system::settings::update(|s| {
         if s.install_id.is_none() {
             s.install_id = Some(uuid::Uuid::new_v4().to_string());
             s.download_click_id = click_id;
@@ -289,12 +288,10 @@ fn preference_disabled_reason(cli_flag: bool) -> Option<DisabledReason> {
     if cli_flag {
         return Some(DisabledReason::Flag);
     }
-    match read_settings_state() {
-        SettingsState::Loaded(s) if s.telemetry_disabled == Some(true) => {
-            Some(DisabledReason::Persisted)
-        }
-        SettingsState::Corrupt => Some(DisabledReason::CorruptSettings),
-        _ => None,
+    match system::settings::read() {
+        Ok(s) if s.telemetry_disabled == Some(true) => Some(DisabledReason::Persisted),
+        Ok(_) => None,
+        Err(_) => Some(DisabledReason::CorruptSettings),
     }
 }
 
@@ -314,13 +311,13 @@ pub fn is_enabled(cli_flag: bool) -> bool {
     disabled_reason(cli_flag).is_none()
 }
 
-pub fn set_persisted_disabled(disabled: bool) -> std::io::Result<()> {
+pub fn set_persisted_disabled(disabled: bool) -> Result<()> {
     if disabled {
         let dir = outbox_dir();
         std::fs::create_dir_all(&dir)?;
         std::fs::write(purge_marker(&dir), [])?;
     }
-    let result = mutate_settings(|s| {
+    let result = system::settings::update(|s| {
         s.telemetry_disabled = if disabled { Some(true) } else { None };
     });
     if result.is_ok() && disabled {
@@ -384,7 +381,7 @@ pub fn build_payload_with_id(
     if let Some(sign_in) = sign_in() {
         payload["context"]["signIn"] = json!(sign_in);
     }
-    let settings = load_settings();
+    let settings = system::settings::read().ok();
     let settings = settings.as_ref();
     if let Some(locale) = settings.and_then(|s| s.dashboard_locale.as_deref()) {
         payload["context"]["locale"] = json!(locale);
@@ -1058,7 +1055,7 @@ pub fn capture_first_action(surface: &str, action: &str) {
 
 fn claim_first_action_surface(surface: &str) -> bool {
     let mut claimed = false;
-    let _ = mutate_settings(|settings| {
+    let _ = system::settings::update(|settings| {
         if settings
             .first_action_reported
             .iter()

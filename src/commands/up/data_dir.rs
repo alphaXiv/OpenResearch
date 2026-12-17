@@ -164,9 +164,11 @@ impl command::Command for SetDataDir {
             .map_err(|error| ApiError(StatusCode::CONFLICT, error.to_string()))?;
 
         state.chat.shutdown_harnesses().await;
-        tokio::task::spawn_blocking(move || crate::config::set_settings_data_dir(Some(path)))
-            .await
-            .map_err(|e| ApiError::from(anyhow!("settings task failed: {e}")))??;
+        tokio::task::spawn_blocking(move || {
+            system::settings::update(|settings| settings.set_data_dir(Some(path)))
+        })
+        .await
+        .map_err(|e| ApiError::from(anyhow!("settings task failed: {e}")))??;
         state.dashboard_locks.lock().unwrap().push(next_lock);
         state.chat.shutdown_harnesses().await;
         state.reopen.store(true, Ordering::SeqCst);

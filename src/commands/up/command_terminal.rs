@@ -65,7 +65,8 @@ pub(super) async fn run_settings_command(
             (Some(node), Some(cli)) => {
                 let home = system::shell_env::var("ZCODE_HOME")
                     .or_else(|| {
-                        crate::config::synced_env_var("ZCODE_HOME").map(std::ffi::OsString::from)
+                        system::synced_env::synced_env_var("ZCODE_HOME")
+                            .map(std::ffi::OsString::from)
                     })
                     .filter(|home| !home.is_empty())
                     .map(std::path::PathBuf::from)
