@@ -390,12 +390,12 @@ impl RunsDb<'_> {
         f()
     }
 
-    pub fn while_deleting(
+    pub fn while_deleting<T>(
         self,
         leases: &system::lease::Leases,
         noun: &str,
-        delete: impl FnOnce() -> Result<()>,
-    ) -> Result<()> {
+        delete: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
         let mut lock = self.run_artifacts_lock()?;
         let deadline = std::time::Instant::now() + RUN_ARTIFACTS_WAIT;
         let _guard = loop {

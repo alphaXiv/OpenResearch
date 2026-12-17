@@ -22,14 +22,6 @@ impl Runs {
         RunsDb(store).chat_shown_runs()
     }
 
-    pub fn cleanup_deleted_run_artifacts(
-        store: &Store,
-        runs: &[StoredRun],
-        noun: &str,
-    ) -> Result<()> {
-        RunsDb(store).cleanup_deleted_run_artifacts(runs, noun)
-    }
-
     pub fn cleanup_orphaned_run_artifacts(
         store: &Store,
         leases: &system::lease::Leases,
@@ -39,10 +31,6 @@ impl Runs {
 
     pub fn create_local_experiment(store: &Store, e: &LocalExperiment) -> Result<()> {
         RunsDb(store).create_local_experiment(e)
-    }
-
-    pub fn delete_project_runs(store: &Store, project_id: &str) -> Result<()> {
-        RunsDb(store).delete_project_runs(project_id)
     }
 
     pub fn dismiss_chat_run(store: &Store, session_id: &str, run_id: &str) -> Result<RunDismissal> {
@@ -74,10 +62,6 @@ impl Runs {
 
     pub fn has_unsent_run_notices(store: &Store) -> Result<bool> {
         RunsDb(store).has_unsent_run_notices()
-    }
-
-    pub fn insert_local_experiment(store: &Store, e: &LocalExperiment) -> Result<()> {
-        RunsDb(store).insert_local_experiment(e)
     }
 
     pub fn insert_run(store: &Store, run: &StoredRun) -> Result<()> {
@@ -164,15 +148,6 @@ impl Runs {
         RunsDb(store).run_notice_batch(chat_session_id)
     }
 
-    pub fn while_deleting(
-        store: &Store,
-        leases: &system::lease::Leases,
-        noun: &str,
-        delete: impl FnOnce() -> Result<()>,
-    ) -> Result<()> {
-        RunsDb(store).while_deleting(leases, noun, delete)
-    }
-
     pub fn with_run_artifacts_shared<T>(store: &Store, f: impl FnOnce() -> Result<T>) -> Result<T> {
         RunsDb(store).with_run_artifacts_shared(f)
     }
@@ -217,5 +192,39 @@ impl Runs {
                 eprintln!("orx up: could not refresh flags for turn {turn_id}: {error:#}")
             }
         }
+    }
+
+    pub fn delete_project<T>(
+        store: &Store,
+        leases: &system::lease::Leases,
+        id: &str,
+        purge: impl FnOnce() -> Result<()>,
+        rows: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        RunsDb(store).while_deleting(leases, "project", || {
+            RunsDb(store).cleanup_deleted_run_artifacts(
+                &RunsDb(store).list_runs_by_project(id)?,
+                "project",
+            )?;
+            purge()?;
+            // A deferred read-to-write upgrade can skip SQLite's busy timeout.
+            let tx = store.begin_immediate()?;
+            let deleted = rows()?;
+            RunsDb(store).delete_project_runs(id)?;
+            projects::delete_row(store, id)?;
+            tx.commit()?;
+            Ok(deleted)
+        })
+    }
+
+    pub fn copy_project(
+        store: &Store,
+        experiments: &[LocalExperiment],
+        run: &StoredRun,
+    ) -> Result<()> {
+        for experiment in experiments {
+            RunsDb(store).insert_local_experiment(experiment)?;
+        }
+        RunsDb(store).insert_run(run)
     }
 }
