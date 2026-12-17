@@ -82,7 +82,10 @@ async fn lookup(descriptor: &BackendDescriptor) -> Result<Option<account::openre
         .await?
         .ok_or_else(|| anyhow!("Missing OpenResearch credentials"))?;
     let lookup = async {
-        match account::openresearch::get_sandbox(&creds, id).await {
+        match account::openresearch::OpenResearch::new(&creds)
+            .sandbox(id)
+            .await
+        {
             Ok(envelope) => Ok(Some(envelope.sandbox)),
             Err(error) if crate::jobs::openresearch::is_not_found_error(&error.to_string()) => {
                 crate::jobs::openresearch::confirm_gone(&creds, org, id)
@@ -581,28 +584,26 @@ impl Backend for OpenResearch {
             .await
             .map_err(super::api::rejected)?
             .ok_or_else(|| super::api::rejected("Missing OpenResearch credentials"))?;
-        let created = account::openresearch::create_sandbox(
-            &creds,
-            &account::openresearch::CreateSandboxBody {
+        let created = account::openresearch::OpenResearch::new(&creds)
+            .create_sandbox(&account::openresearch::CreateSandboxBody {
                 organization_id: org.clone(),
                 target,
                 rental_lease: Some(account::openresearch::CreateRentalLease {
                     version: 1,
                     max_active_seconds: timeout + collection_grace,
                 }),
-            },
-        )
-        .await
-        .map_err(|error| {
-            let refused = error
-                .downcast_ref::<account::openresearch::ApiResponseError>()
-                .is_some_and(|response| super::api::refuses(response.0));
-            if refused {
-                super::api::rejected(crate::prepare::openresearch::billing_friendly(error))
-            } else {
-                super::api::interrupted(error)
-            }
-        })?;
+            })
+            .await
+            .map_err(|error| {
+                let refused = error
+                    .downcast_ref::<account::openresearch::ApiResponseError>()
+                    .is_some_and(|response| super::api::refuses(response.0));
+                if refused {
+                    super::api::rejected(crate::prepare::openresearch::billing_friendly(error))
+                } else {
+                    super::api::interrupted(error)
+                }
+            })?;
         if let Ok(quote) = box_quote(&created.sandbox) {
             if let Err(error) = self.ledger.record_run_price(&intent.run.id, &quote) {
                 eprintln!(

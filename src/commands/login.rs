@@ -96,7 +96,9 @@ async fn keep(
         match linking {
             Some(token) => {
                 let creds = Credentials { api_url, token };
-                account::openresearch::link_alphaxiv(&creds, &id_token).await?;
+                account::openresearch::OpenResearch::new(&creds)
+                    .link_alphaxiv(&id_token)
+                    .await?;
                 account::alphaxiv::store(&tokens, None).await?;
                 Ok(creds)
             }

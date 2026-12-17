@@ -298,7 +298,7 @@ impl Command for ControlSwarm {
         )
         .await
         .map_err(|err| ApiError(StatusCode::BAD_REQUEST, err.to_string()))?;
-        account::telemetry::capture_swarm_control(&body.action);
+        account::telemetry::capture(account::telemetry::Event::SwarmControl(&body.action));
         Ok(build_swarm_detail(&state, &updated).await?)
     }
 }
@@ -338,7 +338,7 @@ impl Command for ControlSwarmCheckin {
             "set_interval" => Some("checkin_interval"),
             _ => None,
         } {
-            account::telemetry::capture_swarm_control(action);
+            account::telemetry::capture(account::telemetry::Event::SwarmControl(action));
         }
         Ok(build_swarm_detail(&state, &updated).await?)
     }

@@ -4,7 +4,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use account::credentials::Credentials;
-use account::openresearch::{list_ssh_keys, SshKey};
+use account::openresearch::{OpenResearch, SshKey};
 
 pub fn fingerprint(line: &str) -> Option<String> {
     let mut parts = line.split_whitespace();
@@ -162,7 +162,7 @@ pub async fn local_keys() -> Vec<LocalKey> {
 const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub async fn check(creds: &Credentials) -> KeyStatus {
-    match tokio::time::timeout(CHECK_TIMEOUT, list_ssh_keys(creds)).await {
+    match tokio::time::timeout(CHECK_TIMEOUT, OpenResearch::new(creds).ssh_keys()).await {
         Ok(Ok(k)) => compare(&k.ssh_keys, local_keys().await),
         Ok(Err(err)) => KeyStatus::Unknown {
             reason: err.to_string(),

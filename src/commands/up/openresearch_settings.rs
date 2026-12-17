@@ -107,7 +107,10 @@ async fn openresearch_settings() -> Answer<OpenResearchSettings> {
         }));
     };
     let mut error: Option<String> = None;
-    let orgs = match account::openresearch::list_orgs(&creds).await {
+    let orgs = match account::openresearch::OpenResearch::new(&creds)
+        .orgs()
+        .await
+    {
         Ok(o) => Some(o.orgs),
         Err(e) => {
             error = Some(e.to_string());

@@ -382,14 +382,16 @@ impl TurnCtx {
         self.mark_terminal_failure(kind, error.to_string());
     }
 
-    pub fn exhausted_retry_properties(&self, owner: &str, kind: &str) -> Option<Value> {
-        self.retry_exhausted.then(|| {
-            json!({
-                "harness": self.harness,
-                "owner": owner,
-                "reason": self.setup_failure_reason.unwrap_or(kind),
-                "attempt": self.attempt_count,
-            })
+    pub fn exhausted_retry<'a>(
+        &'a self,
+        owner: &'a str,
+        kind: &'a str,
+    ) -> Option<account::telemetry::Retry<'a>> {
+        self.retry_exhausted.then(|| account::telemetry::Retry {
+            harness: &self.harness,
+            owner,
+            reason: self.setup_failure_reason.unwrap_or(kind),
+            attempt: self.attempt_count,
         })
     }
 
@@ -423,19 +425,18 @@ impl TurnCtx {
     ) {
         if self.durable && !self.retry_started_emitted {
             self.retry_started_emitted = true;
-            account::telemetry::capture(
-                "chat_retry_started",
-                json!({
-                    "harness": self.harness,
-                    "owner": owner,
-                    "reason": if owner == "native" {
+            account::telemetry::capture(account::telemetry::Event::ChatRetryStarted(
+                account::telemetry::Retry {
+                    harness: &self.harness,
+                    owner,
+                    reason: if owner == "native" {
                         "provider_transient"
                     } else {
                         "local_control_plane"
                     },
-                    "attempt": attempt,
-                }),
-            );
+                    attempt,
+                },
+            ));
         }
         self.attempt_count = self.attempt_count.max(attempt);
         self.retry_owner = Some(owner.to_string());

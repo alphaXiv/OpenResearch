@@ -588,7 +588,7 @@ backend_adapter!(
         {
             if let Ok(Ok(catalog)) = tokio::time::timeout(
                 std::time::Duration::from_secs(10),
-                account::openresearch::list_catalog(&creds),
+                account::openresearch::OpenResearch::new(&creds).catalog(),
             )
             .await
             {

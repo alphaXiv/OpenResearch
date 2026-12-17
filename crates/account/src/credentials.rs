@@ -4,14 +4,14 @@ use serde::{Deserialize, Serialize};
 use tokio::fs;
 
 use system::config::config_dir;
-use system::error::Result;
+use system::error::{anyhow, Result};
 
 pub fn default_api_url() -> String {
     std::env::var("OPENRESEARCH_API_URL")
         .unwrap_or_else(|_| "https://api.openresearch.sh".to_string())
 }
 
-pub fn alphaxiv_api_url() -> String {
+pub(crate) fn alphaxiv_api_url() -> String {
     std::env::var("ALPHAXIV_API_URL").unwrap_or_else(|_| "https://api.alphaxiv.org".to_string())
 }
 
@@ -53,7 +53,7 @@ pub async fn openresearch_api_url() -> String {
     }
 }
 
-pub async fn save_credentials(creds: &Credentials) -> Result<()> {
+pub(crate) async fn save_credentials(creds: &Credentials) -> Result<()> {
     let path = credentials_path();
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).await?;
@@ -79,15 +79,12 @@ pub async fn clear_credentials() -> Result<()> {
     }
 }
 
-pub async fn require_credentials() -> Credentials {
+pub async fn require_credentials() -> Result<Credentials> {
     match load_credentials().await {
-        Ok(Some(creds)) => creds,
-        _ => {
-            eprintln!(
-                "Not logged in. Run `{} login` first.",
-                system::invocation::orx()
-            );
-            std::process::exit(1);
-        }
+        Ok(Some(creds)) => Ok(creds),
+        _ => Err(anyhow!(
+            "Not logged in. Run `{} login` first.",
+            system::invocation::orx()
+        )),
     }
 }

@@ -2246,9 +2246,15 @@ pub async fn submit_chat_message(
         )
     };
     if capture_message {
-        account::telemetry::capture_chat_message_sent(&harness);
+        account::telemetry::capture(account::telemetry::Event::ChatMessageSent {
+            harness: &harness,
+        });
         for skill in slash_skills {
-            account::telemetry::capture_skill_invoked(skill, "slash", Some(&harness));
+            account::telemetry::capture(account::telemetry::Event::SkillInvoked {
+                skill: skill,
+                source: "slash",
+                harness: Some(&harness),
+            });
         }
     }
     Ok(response)
@@ -2394,9 +2400,15 @@ impl Command for ForkChatTurn {
             .map_err(bad_request)?;
         if started {
             if let Some((harness, skills)) = invocation {
-                account::telemetry::capture_chat_message_sent(&harness);
+                account::telemetry::capture(account::telemetry::Event::ChatMessageSent {
+                    harness: &harness,
+                });
                 for skill in skills {
-                    account::telemetry::capture_skill_invoked(skill, "slash", Some(&harness));
+                    account::telemetry::capture(account::telemetry::Event::SkillInvoked {
+                        skill: skill,
+                        source: "slash",
+                        harness: Some(&harness),
+                    });
                 }
             }
         }

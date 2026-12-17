@@ -247,15 +247,22 @@ impl SetupAttempt {
             reason.is_none_or(|reason| contract::REASONS.contains(&reason)),
             "{reason:?}"
         );
-        capture(
-            "harness_setup",
-            json!({
-                "attemptId": self.id.to_string(), "harness": self.harness, "action": self.action, "trigger": self.trigger,
-                "outcome": outcome, "stage": stage, "reason": reason,
-                "exitCode": exit_code, "durationMs": self.started.elapsed().as_millis().min(9_007_199_254_740_991) as u64,
-                "errorExcerpt": self.error_excerpt(outcome, stage, exit_code, output),
-            }),
-        );
+        capture(Event::HarnessSetup(HarnessSetup {
+            attempt_id: self.id,
+            harness: &self.harness,
+            action: self.action,
+            trigger: self.trigger,
+            outcome,
+            stage,
+            reason,
+            exit_code,
+            duration_ms: self
+                .started
+                .elapsed()
+                .as_millis()
+                .min(9_007_199_254_740_991) as u64,
+            error_excerpt: self.error_excerpt(outcome, stage, exit_code, output),
+        }));
     }
 
     pub(crate) fn set_install_step(&self, step: InstallStep) {

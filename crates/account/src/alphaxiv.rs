@@ -379,7 +379,7 @@ pub fn signed_in() -> bool {
     signed_in_checked().unwrap_or(false)
 }
 
-pub fn signed_in_checked() -> std::io::Result<bool> {
+pub(crate) fn signed_in_checked() -> std::io::Result<bool> {
     Ok(tokens_path().try_exists()? || forwarded_path().try_exists()?)
 }
 

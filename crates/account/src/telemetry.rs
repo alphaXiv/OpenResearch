@@ -663,9 +663,322 @@ fn cancel_pending() {
     }
 }
 
-pub fn capture(event: impl Into<String>, extra: serde_json::Value) {
+fn emit(event: impl Into<String>, extra: serde_json::Value) {
     if let Some(handle) = spawn_event(event, extra) {
         register_pending(handle);
+    }
+}
+
+pub struct Retry<'a> {
+    pub harness: &'a str,
+    pub owner: &'a str,
+    pub reason: &'a str,
+    pub attempt: i64,
+}
+
+impl Retry<'_> {
+    fn properties(&self) -> serde_json::Value {
+        json!({
+            "harness": self.harness,
+            "owner": self.owner,
+            "reason": self.reason,
+            "attempt": self.attempt,
+        })
+    }
+}
+
+pub struct HarnessSetup<'a> {
+    pub attempt_id: uuid::Uuid,
+    pub harness: &'a str,
+    pub action: &'a str,
+    pub trigger: &'a str,
+    pub outcome: &'a str,
+    pub stage: &'a str,
+    pub reason: Option<&'a str>,
+    pub exit_code: Option<u32>,
+    pub duration_ms: u64,
+    pub error_excerpt: Option<String>,
+}
+
+pub enum Event<'a> {
+    OnboardingCompleted,
+    OnboardingResearchProfile(&'a ResearchProfile),
+    OnboardingStepViewed(&'a str),
+    BrowserOpenFailed(UpLaunchMode),
+    ProjectCreated {
+        local: bool,
+        mode: Option<ProjectCreationMode>,
+    },
+    ProjectStarterClicked(u8),
+    DemoWelcomeChoice(&'a str),
+    DemoExperimentStarted {
+        kind: &'a str,
+        experiment: &'a str,
+    },
+    FirstAction {
+        surface: &'a str,
+        action: &'a str,
+    },
+    ExperimentStarted {
+        kind: &'a str,
+        local: bool,
+        target: Option<&'a str>,
+    },
+    ChatSessionStarted {
+        harness: &'a str,
+    },
+    ChatMessageSent {
+        harness: &'a str,
+    },
+    ChatRetryStarted(Retry<'a>),
+    ChatRetryExhausted(Retry<'a>),
+    ChatRecoveryAction {
+        retry: Retry<'a>,
+        action: &'a str,
+    },
+    SkillInvoked {
+        skill: &'a str,
+        source: &'a str,
+        harness: Option<&'a str>,
+    },
+    ModelCallout {
+        kind: &'a str,
+        action: &'a str,
+        model: &'a str,
+        harness: &'a str,
+    },
+    ModelPicked {
+        section: &'a str,
+        model: &'a str,
+        harness: &'a str,
+        new: bool,
+        free: bool,
+    },
+    Announcement {
+        id: &'a str,
+        action: &'a str,
+    },
+    PaneOpened(&'a str),
+    DashboardLocale,
+    SwarmProposed(SwarmRoster<'a>),
+    SwarmStarted(SwarmRoster<'a>),
+    SwarmControl(&'a str),
+    SwarmEnded {
+        reason: &'a str,
+        duration_ms: i64,
+        members: usize,
+    },
+    HarnessSetup(HarnessSetup<'a>),
+}
+
+pub struct SwarmRoster<'a> {
+    pub members: u64,
+    pub harnesses: Vec<&'a str>,
+    pub compute_backend: Option<&'a str>,
+}
+
+impl Event<'_> {
+    fn wire(self) -> Option<(&'static str, serde_json::Value)> {
+        Some(match self {
+            Self::OnboardingCompleted => ("onboarding_completed", json!({})),
+            Self::OnboardingResearchProfile(profile) => (
+                "onboarding_research_profile_submitted",
+                json!({
+                    "researchAreas": profile.research_areas,
+                    "otherArea": profile.other_area,
+                    "background": profile.background,
+                    "paperCount": profile.papers.len(),
+                }),
+            ),
+            Self::OnboardingStepViewed(step) => {
+                if !ONBOARDING_STEPS.contains(&step) {
+                    return None;
+                }
+                ("onboarding_step_viewed", json!({ "step": step }))
+            }
+            Self::BrowserOpenFailed(mode) => ("browser_open_failed", json!({ "mode": mode })),
+            Self::ProjectCreated { local, mode } => {
+                let mut properties = json!({ "local": local });
+                if let Some(mode) = mode {
+                    properties["creationMode"] = json!(mode);
+                }
+                ("project_created", properties)
+            }
+            Self::ProjectStarterClicked(slot) => {
+                if !STARTER_SLOTS.contains(&slot) {
+                    return None;
+                }
+                ("project_starter_clicked", json!({ "slot": slot }))
+            }
+            Self::DemoWelcomeChoice(choice) => {
+                if !WELCOME_CHOICES.contains(&choice) {
+                    return None;
+                }
+                ("demo_welcome_choice", json!({ "choice": choice }))
+            }
+            Self::DemoExperimentStarted { kind, experiment } => {
+                if !DEMO_EXPERIMENT_KINDS.contains(&kind) || experiment.is_empty() {
+                    return None;
+                }
+                (
+                    "demo_experiment_started",
+                    json!({ "kind": kind, "experiment": experiment }),
+                )
+            }
+            Self::FirstAction { surface, action } => {
+                if !FIRST_ACTION_SURFACES.contains(&surface) || !FIRST_ACTIONS.contains(&action) {
+                    return None;
+                }
+                // Check enablement before claiming: `capture` drops the event when telemetry
+                // is off, and claiming first would burn the slot for a later opt-in.
+                if !is_enabled(flag()) {
+                    return None;
+                }
+                if !claim_first_action_surface(surface) {
+                    return None;
+                }
+                (
+                    "first_action",
+                    json!({ "surface": surface, "action": action }),
+                )
+            }
+            Self::ExperimentStarted {
+                kind,
+                local,
+                target,
+            } => {
+                let mut extra = json!({ "kind": kind, "local": local });
+                if let (Some(obj), Some(t)) = (extra.as_object_mut(), target) {
+                    obj.insert("computeTarget".to_string(), json!(t));
+                }
+                ("experiment_started", extra)
+            }
+            Self::ChatSessionStarted { harness } => {
+                ("chat_session_started", json!({ "harness": harness }))
+            }
+            Self::ChatMessageSent { harness } => {
+                ("chat_message_sent", json!({ "harness": harness }))
+            }
+            Self::ChatRetryStarted(retry) => ("chat_retry_started", retry.properties()),
+            Self::ChatRetryExhausted(retry) => ("chat_retry_exhausted", retry.properties()),
+            Self::ChatRecoveryAction { retry, action } => {
+                let mut properties = retry.properties();
+                properties["action"] = json!(action);
+                ("chat_recovery_action", properties)
+            }
+            Self::SkillInvoked {
+                skill,
+                source,
+                harness,
+            } => {
+                let mut properties = json!({ "skill": skill, "source": source });
+                if let Some(harness) = harness {
+                    properties["harness"] = json!(harness);
+                }
+                ("skill_invoked", properties)
+            }
+            Self::ModelCallout {
+                kind,
+                action,
+                model,
+                harness,
+            } => {
+                let (Some(model), Some(harness)) = (model_label(model), bounded_label(harness))
+                else {
+                    return None;
+                };
+                if !MODEL_CALLOUT_KINDS.contains(&kind) || !MODEL_CALLOUT_ACTIONS.contains(&action)
+                {
+                    return None;
+                }
+                (
+                    "model_callout",
+                    json!({ "kind": kind, "action": action, "model": model, "harness": harness }),
+                )
+            }
+            Self::ModelPicked {
+                section,
+                model,
+                harness,
+                new,
+                free,
+            } => {
+                let (Some(model), Some(harness)) = (model_label(model), bounded_label(harness))
+                else {
+                    return None;
+                };
+                if !MODEL_PICKER_SECTIONS.contains(&section) {
+                    return None;
+                }
+                (
+                    "model_picked",
+                    json!({ "section": section, "model": model, "harness": harness, "new": new, "free": free }),
+                )
+            }
+            Self::Announcement { id, action } => {
+                let id = bounded_label(id)?;
+                if !ANNOUNCEMENT_ACTIONS.contains(&action) {
+                    return None;
+                }
+                (
+                    "announcement",
+                    json!({ "announcement": id, "action": action }),
+                )
+            }
+            Self::PaneOpened(pane) => {
+                if !WORKSPACE_PANES.contains(&pane) {
+                    return None;
+                }
+                ("pane_opened", json!({ "pane": pane }))
+            }
+            Self::DashboardLocale => ("dashboard_locale", json!({})),
+            Self::SwarmProposed(roster) => (
+                "swarm_proposed",
+                swarm_roster(roster.members, roster.harnesses, roster.compute_backend),
+            ),
+            Self::SwarmStarted(roster) => (
+                "swarm_started",
+                swarm_roster(roster.members, roster.harnesses, roster.compute_backend),
+            ),
+            Self::SwarmControl(action) => {
+                if !SWARM_CONTROL_ACTIONS.contains(&action) {
+                    return None;
+                }
+                ("swarm_control", json!({ "action": action }))
+            }
+            Self::SwarmEnded {
+                reason,
+                duration_ms,
+                members,
+            } => {
+                if !SWARM_END_REASONS.contains(&reason) {
+                    return None;
+                }
+                (
+                    "swarm_ended",
+                    json!({
+                        "reason": reason,
+                        "durationMinutes": duration_ms.max(0) / 60_000,
+                        "members": members,
+                    }),
+                )
+            }
+            Self::HarnessSetup(setup) => (
+                "harness_setup",
+                json!({
+                    "attemptId": setup.attempt_id.to_string(), "harness": setup.harness, "action": setup.action, "trigger": setup.trigger,
+                    "outcome": setup.outcome, "stage": setup.stage, "reason": setup.reason,
+                    "exitCode": setup.exit_code, "durationMs": setup.duration_ms,
+                    "errorExcerpt": setup.error_excerpt,
+                }),
+            ),
+        })
+    }
+}
+
+pub fn capture(event: Event<'_>) {
+    if let Some((name, properties)) = event.wire() {
+        emit(name, properties);
     }
 }
 
@@ -708,22 +1021,6 @@ pub async fn record_consent(agreed: bool) {
     let _ = tokio::time::timeout(Duration::from_secs(3), send).await;
 }
 
-pub fn capture_onboarding_completed() {
-    capture("onboarding_completed", json!({}));
-}
-
-pub fn capture_onboarding_research_profile(profile: &ResearchProfile) {
-    capture(
-        "onboarding_research_profile_submitted",
-        json!({
-            "researchAreas": profile.research_areas,
-            "otherArea": profile.other_area,
-            "background": profile.background,
-            "paperCount": profile.papers.len(),
-        }),
-    );
-}
-
 #[derive(serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ProjectCreationMode {
@@ -740,41 +1037,6 @@ pub enum UpLaunchMode {
     Ssh,
     Remote,
     RemoteHost,
-}
-
-pub fn capture_browser_open_failed(mode: UpLaunchMode) {
-    capture("browser_open_failed", json!({ "mode": mode }));
-}
-
-pub fn capture_project_created(local: bool, mode: Option<ProjectCreationMode>) {
-    let mut properties = json!({ "local": local });
-    if let Some(mode) = mode {
-        properties["creationMode"] = json!(mode);
-    }
-    capture("project_created", properties);
-}
-
-pub fn capture_demo_welcome_choice(choice: &str) {
-    if !WELCOME_CHOICES.contains(&choice) {
-        return;
-    }
-    capture("demo_welcome_choice", json!({ "choice": choice }));
-}
-
-pub fn capture_chat_session_started(harness: &str) {
-    capture("chat_session_started", json!({ "harness": harness }));
-}
-
-pub fn capture_chat_message_sent(harness: &str) {
-    capture("chat_message_sent", json!({ "harness": harness }));
-}
-
-pub fn capture_skill_invoked(skill: &str, source: &str, harness: Option<&str>) {
-    let mut properties = json!({ "skill": skill, "source": source });
-    if let Some(harness) = harness {
-        properties["harness"] = json!(harness);
-    }
-    capture("skill_invoked", properties);
 }
 
 pub async fn flush_pending() {
@@ -798,14 +1060,14 @@ impl TelemetrySession {
             if let Some(mode) = mode {
                 properties["mode"] = json!(mode);
             }
-            capture("command", properties);
+            emit("command", properties);
         }
         TelemetrySession
     }
 
     pub fn start_app() -> TelemetrySession {
         retry_outbox();
-        capture("app_started", json!({}));
+        emit("app_started", json!({}));
         TelemetrySession
     }
 
@@ -815,12 +1077,12 @@ impl TelemetrySession {
     }
 }
 
-pub const ONBOARDING_STEPS: [&str; 3] = ["welcome", "environment", "profile"];
-pub const WELCOME_CHOICES: [&str; 3] = ["explore_demo", "create_project", "dismiss"];
-pub const DEMO_EXPERIMENT_KINDS: [&str; 2] = ["curated", "run"];
-pub const STARTER_SLOTS: std::ops::RangeInclusive<u8> = 1..=8;
-pub const FIRST_ACTION_SURFACES: [&str; 2] = ["demo", "project"];
-pub const FIRST_ACTIONS: [&str; 7] = [
+const ONBOARDING_STEPS: [&str; 3] = ["welcome", "environment", "profile"];
+const WELCOME_CHOICES: [&str; 3] = ["explore_demo", "create_project", "dismiss"];
+const DEMO_EXPERIMENT_KINDS: [&str; 2] = ["curated", "run"];
+const STARTER_SLOTS: std::ops::RangeInclusive<u8> = 1..=8;
+const FIRST_ACTION_SURFACES: [&str; 2] = ["demo", "project"];
+const FIRST_ACTIONS: [&str; 7] = [
     "starter_click",
     "typed_prompt",
     "open_experiment",
@@ -830,10 +1092,10 @@ pub const FIRST_ACTIONS: [&str; 7] = [
     "open_settings",
 ];
 
-pub const MODEL_CALLOUT_KINDS: [&str; 2] = ["release", "free"];
-pub const MODEL_CALLOUT_ACTIONS: [&str; 3] = ["shown", "opened", "dismissed"];
-pub const ANNOUNCEMENT_ACTIONS: [&str; 3] = ["shown", "clicked", "dismissed"];
-pub const MODEL_PICKER_SECTIONS: [&str; 5] = ["free", "favorites", "lab", "older", "search"];
+const MODEL_CALLOUT_KINDS: [&str; 2] = ["release", "free"];
+const MODEL_CALLOUT_ACTIONS: [&str; 3] = ["shown", "opened", "dismissed"];
+const ANNOUNCEMENT_ACTIONS: [&str; 3] = ["shown", "clicked", "dismissed"];
+const MODEL_PICKER_SECTIONS: [&str; 5] = ["free", "favorites", "lab", "older", "search"];
 pub const WORKSPACE_PANES: [&str; 10] = [
     "search",
     "files",
@@ -847,9 +1109,9 @@ pub const WORKSPACE_PANES: [&str; 10] = [
     "active_experiment",
 ];
 
-pub const LABEL_CHARS: usize = 64;
+pub(crate) const LABEL_CHARS: usize = 64;
 
-pub fn bounded_label(text: &str) -> Option<&str> {
+pub(crate) fn bounded_label(text: &str) -> Option<&str> {
     let text = text.trim();
     (1..=LABEL_CHARS)
         .contains(&text.chars().count())
@@ -875,52 +1137,6 @@ fn model_label(model: &str) -> Option<&str> {
                 .any(|prefix| rest.starts_with(prefix))
         });
     (!path).then_some(model)
-}
-
-pub fn capture_model_callout(kind: &str, action: &str, model: &str, harness: &str) {
-    let (Some(model), Some(harness)) = (model_label(model), bounded_label(harness)) else {
-        return;
-    };
-    if !MODEL_CALLOUT_KINDS.contains(&kind) || !MODEL_CALLOUT_ACTIONS.contains(&action) {
-        return;
-    }
-    capture(
-        "model_callout",
-        json!({ "kind": kind, "action": action, "model": model, "harness": harness }),
-    );
-}
-
-pub fn capture_announcement(id: &str, action: &str) {
-    let Some(id) = bounded_label(id) else {
-        return;
-    };
-    if !ANNOUNCEMENT_ACTIONS.contains(&action) {
-        return;
-    }
-    capture(
-        "announcement",
-        json!({ "announcement": id, "action": action }),
-    );
-}
-
-pub fn capture_model_picked(section: &str, model: &str, harness: &str, new: bool, free: bool) {
-    let (Some(model), Some(harness)) = (model_label(model), bounded_label(harness)) else {
-        return;
-    };
-    if !MODEL_PICKER_SECTIONS.contains(&section) {
-        return;
-    }
-    capture(
-        "model_picked",
-        json!({ "section": section, "model": model, "harness": harness, "new": new, "free": free }),
-    );
-}
-
-pub fn capture_pane_opened(pane: &str) {
-    if !WORKSPACE_PANES.contains(&pane) {
-        return;
-    }
-    capture("pane_opened", json!({ "pane": pane }));
 }
 
 pub const SWARM_CONTROL_ACTIONS: [&str; 8] = [
@@ -968,91 +1184,6 @@ pub fn swarm_roster<'a>(
     properties
 }
 
-pub fn capture_swarm_proposed<'a>(
-    members: u64,
-    harnesses: impl IntoIterator<Item = &'a str>,
-    compute_backend: Option<&str>,
-) {
-    capture(
-        "swarm_proposed",
-        swarm_roster(members, harnesses, compute_backend),
-    );
-}
-
-pub fn capture_swarm_started<'a>(
-    members: u64,
-    harnesses: impl IntoIterator<Item = &'a str>,
-    compute_backend: Option<&str>,
-) {
-    capture(
-        "swarm_started",
-        swarm_roster(members, harnesses, compute_backend),
-    );
-}
-
-pub fn capture_swarm_control(action: &str) {
-    if !SWARM_CONTROL_ACTIONS.contains(&action) {
-        return;
-    }
-    capture("swarm_control", json!({ "action": action }));
-}
-
-pub fn capture_swarm_ended(reason: &str, duration_ms: i64, members: usize) {
-    if !SWARM_END_REASONS.contains(&reason) {
-        return;
-    }
-    capture(
-        "swarm_ended",
-        json!({
-            "reason": reason,
-            "durationMinutes": duration_ms.max(0) / 60_000,
-            "members": members,
-        }),
-    );
-}
-
-pub fn capture_onboarding_step_viewed(step: &str) {
-    if !ONBOARDING_STEPS.contains(&step) {
-        return;
-    }
-    capture("onboarding_step_viewed", json!({ "step": step }));
-}
-
-pub fn capture_demo_experiment_started(kind: &str, experiment: &str) {
-    if !DEMO_EXPERIMENT_KINDS.contains(&kind) || experiment.is_empty() {
-        return;
-    }
-    capture(
-        "demo_experiment_started",
-        json!({ "kind": kind, "experiment": experiment }),
-    );
-}
-
-pub fn capture_project_starter_clicked(slot: u8) {
-    if !STARTER_SLOTS.contains(&slot) {
-        return;
-    }
-    capture("project_starter_clicked", json!({ "slot": slot }));
-}
-
-pub fn capture_first_action(surface: &str, action: &str) {
-    if !FIRST_ACTION_SURFACES.contains(&surface) || !FIRST_ACTIONS.contains(&action) {
-        return;
-    }
-    // Check enablement before claiming: `capture` drops the event when telemetry
-    // is off, and claiming first would burn the slot for a later opt-in.
-    if !is_enabled(flag()) {
-        return;
-    }
-    if !claim_first_action_surface(surface) {
-        return;
-    }
-    capture(
-        "first_action",
-        json!({ "surface": surface, "action": action }),
-    );
-}
-
 fn claim_first_action_surface(surface: &str) -> bool {
     let mut claimed = false;
     let _ = system::settings::update(|settings| {
@@ -1067,12 +1198,4 @@ fn claim_first_action_surface(surface: &str) -> bool {
         claimed = true;
     });
     claimed
-}
-
-pub fn capture_experiment_started(kind: &str, local: bool, target: Option<&str>) {
-    let mut extra = json!({ "kind": kind, "local": local });
-    if let (Some(obj), Some(t)) = (extra.as_object_mut(), target) {
-        obj.insert("computeTarget".to_string(), json!(t));
-    }
-    capture("experiment_started", extra);
 }

@@ -155,9 +155,11 @@ impl command::Command for CompleteOnboarding {
         .await
         .map_err(|e| ApiError::from(anyhow!("demo seed task failed: {e}")))??;
         if completion.newly_created {
-            account::telemetry::capture_onboarding_completed();
+            account::telemetry::capture(account::telemetry::Event::OnboardingCompleted);
             if let Some(profile) = &profile_for_event {
-                account::telemetry::capture_onboarding_research_profile(profile);
+                account::telemetry::capture(account::telemetry::Event::OnboardingResearchProfile(
+                    profile,
+                ));
             }
         }
         Ok(OnboardingCompletion {

@@ -147,7 +147,7 @@ async fn price(backend: &str, args: &crate::ExpRunArgs) -> Result<Option<Quote>>
                     disk_gb,
                     provider,
                 } => {
-                    let offers = account::openresearch::list_catalog(&creds).await?.offers;
+                    let offers = account::openresearch::OpenResearch::new(&creds).catalog().await?.offers;
                     let cheapest = offers
                         .iter()
                         .filter(|offer| {
@@ -176,7 +176,7 @@ async fn price(backend: &str, args: &crate::ExpRunArgs) -> Result<Option<Quote>>
                 SandboxTarget::NewCpu {
                     cpu_flavor,
                     vcpu_count,
-                } => account::openresearch::list_cpu_catalog(&creds)
+                } => account::openresearch::OpenResearch::new(&creds).cpu_catalog()
                     .await?
                     .offers
                     .into_iter()

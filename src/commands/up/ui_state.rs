@@ -37,7 +37,7 @@ impl command::Command for SetDashboardLocale {
                 })
                 .map_err(|e| ApiError::from(anyhow!("could not save the dashboard locale: {e}")))?;
             }
-            account::telemetry::capture("dashboard_locale", json!({}));
+            account::telemetry::capture(account::telemetry::Event::DashboardLocale);
             Ok(DashboardLocale { locale })
         })
         .await

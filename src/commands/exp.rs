@@ -172,10 +172,20 @@ async fn launch(mut args: crate::ExpRunArgs) -> Result<()> {
         system::invocation::follow_up(&run.experiment_id, &run.id, in_chat)
     );
     if launched.backend != "openresearch" {
-        account::telemetry::capture_experiment_started("run", true, Some(&launched.backend));
+        account::telemetry::capture(account::telemetry::Event::ExperimentStarted {
+            kind: "run",
+            local: true,
+            target: Some(&launched.backend),
+        });
         if let Some(label) = launched.demo_run_label {
-            account::telemetry::capture_demo_experiment_started("run", &label);
-            account::telemetry::capture_first_action("demo", "run_experiment");
+            account::telemetry::capture(account::telemetry::Event::DemoExperimentStarted {
+                kind: "run",
+                experiment: &label,
+            });
+            account::telemetry::capture(account::telemetry::Event::FirstAction {
+                surface: "demo",
+                action: "run_experiment",
+            });
         }
     }
     Ok(())

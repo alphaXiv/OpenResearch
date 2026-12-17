@@ -695,16 +695,15 @@ impl ChatHost {
             .remove(session_id);
         drop(_mutation);
         self.emit_queued(session_id);
-        account::telemetry::capture(
-            "chat_recovery_action",
-            json!({
-                "harness": harness,
-                "owner": "orx",
-                "reason": "queue_dispatch",
-                "attempt": exhausted_attempts,
-                "action": "retry",
-            }),
-        );
+        account::telemetry::capture(account::telemetry::Event::ChatRecoveryAction {
+            retry: account::telemetry::Retry {
+                harness: &harness,
+                owner: "orx",
+                reason: "queue_dispatch",
+                attempt: i64::from(exhausted_attempts),
+            },
+            action: "retry",
+        });
         self.resume_persisted_queues();
         Ok(true)
     }
@@ -1174,29 +1173,27 @@ impl ChatHost {
                     .map(|session| session.harness)
                     .unwrap_or_else(|| "unknown".into());
                 if item.dispatch_attempts == 1 {
-                    account::telemetry::capture(
-                        "chat_retry_started",
-                        json!({
-                            "harness": &harness,
-                            "owner": "orx",
-                            "reason": "queue_dispatch",
-                            "attempt": item.dispatch_attempts,
-                        }),
-                    );
+                    account::telemetry::capture(account::telemetry::Event::ChatRetryStarted(
+                        account::telemetry::Retry {
+                            harness: &harness,
+                            owner: "orx",
+                            reason: "queue_dispatch",
+                            attempt: i64::from(item.dispatch_attempts),
+                        },
+                    ));
                 }
                 let retry_delay =
                     agents::orx_retry_delay(&item.client_turn_id, item.dispatch_attempts, None);
                 item.next_retry_at = retry_delay.map(|delay| now_ms() + delay.as_millis() as i64);
                 if retry_delay.is_none() {
-                    account::telemetry::capture(
-                        "chat_retry_exhausted",
-                        json!({
-                            "harness": &harness,
-                            "owner": "orx",
-                            "reason": "queue_dispatch",
-                            "attempt": item.dispatch_attempts,
-                        }),
-                    );
+                    account::telemetry::capture(account::telemetry::Event::ChatRetryExhausted(
+                        account::telemetry::Retry {
+                            harness: &harness,
+                            owner: "orx",
+                            reason: "queue_dispatch",
+                            attempt: i64::from(item.dispatch_attempts),
+                        },
+                    ));
                 }
                 if let Ok(store) = Store::open() {
                     if let Ok(payload) = serde_json::to_value(&item) {

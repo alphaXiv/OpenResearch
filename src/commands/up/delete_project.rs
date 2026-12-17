@@ -138,11 +138,11 @@ pub(super) async fn delete_project_inner(
     .map_err(|error| anyhow!("project row deletion task failed: {error}"))??;
     drop(swarm_dispatch);
     for (started_at, members) in ending_swarms {
-        account::telemetry::capture_swarm_ended(
-            "deleted",
-            system::now_ms().saturating_sub(started_at),
-            members,
-        );
+        account::telemetry::capture(account::telemetry::Event::SwarmEnded {
+            reason: "deleted",
+            duration_ms: system::now_ms().saturating_sub(started_at),
+            members: members,
+        });
     }
     for session in &sessions {
         agents::end_session(&session.id, agents::api::EndReason::Deleted).await;

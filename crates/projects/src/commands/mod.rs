@@ -422,7 +422,10 @@ impl Command for CreateProject {
         } else {
             (project, None)
         };
-        account::telemetry::capture_project_created(true, req.creation_mode);
+        account::telemetry::capture(account::telemetry::Event::ProjectCreated {
+            local: true,
+            mode: req.creation_mode,
+        });
         Ok(CreatedProject {
             project: ProjectView::of(project),
             github_publication_error,

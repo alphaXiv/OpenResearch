@@ -689,11 +689,16 @@ pub async fn start_swarm(
         coordinator.notify();
     }
 
-    account::telemetry::capture_swarm_started(
-        members.len() as u64,
-        members.iter().map(|member| member.harness.as_str()),
-        swarm.config.compute_backend.as_deref(),
-    );
+    account::telemetry::capture(account::telemetry::Event::SwarmStarted(
+        account::telemetry::SwarmRoster {
+            members: members.len() as u64,
+            harnesses: members
+                .iter()
+                .map(|member| member.harness.as_str())
+                .collect(),
+            compute_backend: swarm.config.compute_backend.as_deref(),
+        },
+    ));
     Ok((swarm, members))
 }
 
@@ -1016,15 +1021,18 @@ pub async fn propose_swarm_setup(
         .upsert_open_card(session_id, &prompt_id, prompt)
         .await?;
     if !updated_existing {
-        account::telemetry::capture_swarm_proposed(
-            normalized.agents.iter().map(|a| u64::from(a.count)).sum(),
-            normalized
-                .agents
-                .iter()
-                .filter(|a| a.count > 0)
-                .map(|a| a.harness.as_str()),
-            normalized.compute_backend.as_deref(),
-        );
+        account::telemetry::capture(account::telemetry::Event::SwarmProposed(
+            account::telemetry::SwarmRoster {
+                members: normalized.agents.iter().map(|a| u64::from(a.count)).sum(),
+                harnesses: normalized
+                    .agents
+                    .iter()
+                    .filter(|a| a.count > 0)
+                    .map(|a| a.harness.as_str())
+                    .collect(),
+                compute_backend: normalized.compute_backend.as_deref(),
+            },
+        ));
     }
 
     let mut summary = Vec::new();
@@ -2306,15 +2314,15 @@ async fn control_swarm_inner(
                 "Swarm stopped by operator."
             });
             if store.end_swarm_and_dismiss_questions(swarm_id, next_status, msg)? {
-                account::telemetry::capture_swarm_ended(
-                    limit_reached.unwrap_or(if reason == Some(ARCHIVED_REASON) {
+                account::telemetry::capture(account::telemetry::Event::SwarmEnded {
+                    reason: limit_reached.unwrap_or(if reason == Some(ARCHIVED_REASON) {
                         "archived"
                     } else {
                         "stopped"
                     }),
-                    now_ms().saturating_sub(swarm.started_at),
-                    members.len(),
-                );
+                    duration_ms: now_ms().saturating_sub(swarm.started_at),
+                    members: members.len(),
+                });
                 should_interrupt = true;
                 if action == "complete" {
                     completed_msg = Some(msg.to_string());
