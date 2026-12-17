@@ -28,9 +28,10 @@ impl Command for ProjectWorkingTree {
     ) -> std::result::Result<WorkingTree, ApiError> {
         blocking_api(move || {
             let store = Store::open()?;
-            let project = crate::resolve_project(&store, &id)?;
-            let repo = std::path::Path::new(&project.repo_path);
-            let (branch, payload) = crate::git::working_tree_diff(repo)?;
+            let project = crate::get(&store, &id)?;
+            let repo = Repo::open(&project.repo_path);
+            let branch = repo.current_branch();
+            let payload = repo.diff(crate::git::Diff::WorkingTree { base: None })?;
             let experiment_id = match &branch {
                 Some(b) => store
                     .list_experiments_by_project(&project.id)?
@@ -89,7 +90,7 @@ impl Command for ProjectCodeTree {
     ) -> std::result::Result<CodeTree, ApiError> {
         blocking_api(move || {
             let store = Store::open()?;
-            let project = crate::resolve_project(&store, &id)?;
+            let project = crate::get(&store, &id)?;
             let ref_name = q.r#ref.as_deref().map(str::trim).filter(|s| !s.is_empty());
             let session_id = q
                 .session_id
@@ -99,20 +100,23 @@ impl Command for ProjectCodeTree {
             if ref_name.is_some() && session_id.is_some() {
                 return Err(bad_request("ref and sessionId are mutually exclusive"));
             }
-            let (root, root_kind) = resolve_checkout_root(&store, &project, session_id)?;
+            let crate::Checkout { root, kind } =
+                crate::checkout(&store, &project, session_id, crate::Create::No)?;
+            let root_kind = kind.as_str();
             let path = ref_name
                 .is_none()
                 .then(|| root.to_string_lossy().into_owned());
             let (root_kind, branch, mut entries) = match ref_name {
                 Some(name) => {
-                    let sha = crate::git::resolve_branch_commit(&root, name)?
+                    let sha = Repo::open(&root)
+                        .branch_commit(name)?
                         .ok_or_else(|| not_found("branch"))?;
                     let entries = crate::git::list_tree_files(&root, &sha)?;
                     ("branch", Some(name.to_string()), entries)
                 }
                 None => {
-                    let branch = crate::git::current_branch(&root);
-                    let entries = crate::git::list_worktree_files(&root)?;
+                    let branch = Repo::open(&root).current_branch();
+                    let entries = Repo::open(&root).files()?;
                     (root_kind, branch, entries)
                 }
             };
@@ -151,7 +155,7 @@ pub struct ProjectFileResponse {
     binary: bool,
     not_found: bool,
     root: &'static str,
-    presentation: crate::files::FilePresentation,
+    presentation: api::mime::FilePresentation,
     version: Option<String>,
 }
 
@@ -159,7 +163,7 @@ impl ProjectFileResponse {
     fn missing(
         path: String,
         root: &'static str,
-        presentation: crate::files::FilePresentation,
+        presentation: api::mime::FilePresentation,
     ) -> Self {
         Self {
             path,
@@ -176,7 +180,7 @@ impl ProjectFileResponse {
     fn non_text(
         path: String,
         root: &'static str,
-        presentation: crate::files::FilePresentation,
+        presentation: api::mime::FilePresentation,
     ) -> Self {
         Self {
             path,
@@ -196,7 +200,7 @@ impl ProjectFileResponse {
         content: String,
         truncated: bool,
         binary: bool,
-        presentation: crate::files::FilePresentation,
+        presentation: api::mime::FilePresentation,
         version: Option<String>,
     ) -> Self {
         Self {
@@ -281,30 +285,31 @@ impl Command for GetProjectFile {
             let (rel, rel_path) = validated_project_file_path(&q.path)?;
 
             let store = Store::open()?;
-            let project = crate::resolve_project(&store, &id)?;
-            let presentation = crate::files::presentation_for_path(&rel);
+            let project = crate::get(&store, &id)?;
+            let presentation = api::mime::presentation_for_path(&rel);
             let ref_name = q.r#ref.as_deref().map(str::trim).filter(|s| !s.is_empty());
             if let Some(name) = ref_name {
-                let (root, _) = resolve_checkout_root(&store, &project, None)?;
-                let sha = crate::git::resolve_branch_commit(&root, name)?
+                let root = crate::checkout(&store, &project, None, crate::Create::No)?.root;
+                let sha = Repo::open(&root)
+                    .branch_commit(name)?
                     .ok_or_else(|| not_found("branch"))?;
                 if !matches!(
                     presentation,
-                    crate::files::FilePresentation::Text | crate::files::FilePresentation::Unknown
+                    api::mime::FilePresentation::Text | api::mime::FilePresentation::Unknown
                 ) {
-                    return if crate::git::file_size_at(&root, &sha, &rel)?.is_some() {
+                    return if Repo::open(&root).file_size_at(&sha, &rel)?.is_some() {
                         Ok(ProjectFileResponse::non_text(rel, "branch", presentation))
                     } else {
                         Ok(ProjectFileResponse::missing(rel, "branch", presentation))
                     };
                 }
-                return match crate::git::file_bytes_at_capped(&root, &sha, &rel, FILE_READ_LIMIT)? {
+                return match Repo::open(&root).file_at(&sha, &rel, FILE_READ_LIMIT)? {
                     Some((bytes, truncated)) => {
                         let (content, binary) = decode_project_file_text(bytes, truncated);
                         let presentation = if binary {
-                            crate::files::FilePresentation::Download
+                            api::mime::FilePresentation::Download
                         } else {
-                            crate::files::FilePresentation::Text
+                            api::mime::FilePresentation::Text
                         };
                         Ok(ProjectFileResponse::text(
                             rel,
@@ -319,8 +324,9 @@ impl Command for GetProjectFile {
                     None => Ok(ProjectFileResponse::missing(rel, "branch", presentation)),
                 };
             }
-            let (root, root_kind) =
-                resolve_checkout_root(&store, &project, q.session_id.as_deref())?;
+            let crate::Checkout { root, kind } =
+                crate::checkout(&store, &project, q.session_id.as_deref(), crate::Create::No)?;
+            let root_kind = kind.as_str();
             let full = match system::paths::canonicalize(root.join(&rel_path)) {
                 Ok(p) => p,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -336,7 +342,7 @@ impl Command for GetProjectFile {
             }
             if !matches!(
                 presentation,
-                crate::files::FilePresentation::Text | crate::files::FilePresentation::Unknown
+                api::mime::FilePresentation::Text | api::mime::FilePresentation::Unknown
             ) {
                 return Ok(ProjectFileResponse::non_text(rel, root_kind, presentation));
             }
@@ -356,9 +362,9 @@ impl Command for GetProjectFile {
             let (content, binary) = decode_project_file_text(buf, truncated);
             let version = (!truncated && !binary).then(|| file_version(content.as_bytes()));
             let presentation = if binary {
-                crate::files::FilePresentation::Download
+                api::mime::FilePresentation::Download
             } else {
-                crate::files::FilePresentation::Text
+                api::mime::FilePresentation::Text
             };
             Ok(ProjectFileResponse::text(
                 rel,
@@ -629,13 +635,17 @@ impl Command for ManageProjectFile {
         ProjectIdPath { id }: ProjectIdPath,
         req: ManageFileReq,
     ) -> std::result::Result<ManagedFile, ApiError> {
-        cx.app.reject_if_moving()?;
+        cx.app.admit(None)?;
         blocking_api(move || {
             let store = Store::open()?;
-            let project = crate::resolve_project(&store, &id)?;
-            let (root, root_kind) =
-                resolve_checkout_root(&store, &project, req.session_id.as_deref())?;
-            if req.session_id.is_some() && root_kind == "clone" {
+            let project = crate::get(&store, &id)?;
+            let crate::Checkout { root, kind } = crate::checkout(
+                &store,
+                &project,
+                req.session_id.as_deref(),
+                crate::Create::No,
+            )?;
+            if req.session_id.is_some() && kind == crate::CheckoutKind::Clone {
                 return Err(bad_request(
                     "this session's worktree is no longer available — reload the files",
                 ));
@@ -665,7 +675,7 @@ impl Command for WriteProjectFile {
         ProjectIdPath { id }: ProjectIdPath,
         req: WriteProjectFileReq,
     ) -> std::result::Result<SavedProjectFile, SaveFileError> {
-        cx.app.reject_if_moving()?;
+        cx.app.admit(None)?;
         tokio::task::spawn_blocking(move || {
             let (rel, rel_path) = validated_project_file_path(&req.path)?;
             if touches_git_dir(&rel_path) {
@@ -675,16 +685,21 @@ impl Command for WriteProjectFile {
                 return Err(bad_request("file too large to save").into());
             }
             if !matches!(
-                crate::files::presentation_for_path(&rel),
-                crate::files::FilePresentation::Text | crate::files::FilePresentation::Unknown
+                api::mime::presentation_for_path(&rel),
+                api::mime::FilePresentation::Text | api::mime::FilePresentation::Unknown
             ) {
                 return Err(bad_request("not an editable text file").into());
             }
             let store = Store::open().map_err(ApiError::from)?;
-            let project = crate::resolve_project(&store, &id).map_err(ApiError::from)?;
-            let (root, root_kind) =
-                resolve_checkout_root(&store, &project, req.session_id.as_deref())?;
-            if req.session_id.is_some() && root_kind == "clone" {
+            let project = crate::get(&store, &id).map_err(ApiError::from)?;
+            let crate::Checkout { root, kind } = crate::checkout(
+                &store,
+                &project,
+                req.session_id.as_deref(),
+                crate::Create::No,
+            )
+            .map_err(ApiError::from)?;
+            if req.session_id.is_some() && kind == crate::CheckoutKind::Clone {
                 return Err(bad_request(
                     "this session's worktree is no longer available — reload the file",
                 )
@@ -722,10 +737,10 @@ impl Command for WriteProjectFile {
             }
             std::fs::write(&full, req.content.as_bytes())
                 .map_err(|e| ApiError::from(anyhow!("save failed: {e}")))?;
-            crate::overleaf_live::nudge(&full);
+            crate::paper::live::nudge(&full);
             Ok(SavedProjectFile {
                 ok: true,
-                root: root_kind,
+                root: kind.as_str(),
                 bytes_written: req.content.len(),
                 version: file_version(req.content.as_bytes()),
             })
@@ -752,8 +767,14 @@ pub fn confined_checkout_file(
         return Err(bad_request(format!("cannot {verb} files under .git")));
     }
     let store = Store::open()?;
-    let project = crate::resolve_project(&store, id)?;
-    let (root, _) = resolve_checkout_root(&store, &project, req.session_id.as_deref())?;
+    let project = crate::get(&store, id)?;
+    let root = crate::checkout(
+        &store,
+        &project,
+        req.session_id.as_deref(),
+        crate::Create::No,
+    )?
+    .root;
     let full = match system::paths::canonicalize(root.join(&rel_path)) {
         Ok(p) => p,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(not_found("file")),
@@ -814,8 +835,14 @@ impl Command for RevealProjectFile {
         blocking_api(move || {
             let full = if req.path == "." {
                 let store = Store::open()?;
-                let project = crate::resolve_project(&store, &id)?;
-                resolve_checkout_root(&store, &project, req.session_id.as_deref())?.0
+                let project = crate::get(&store, &id)?;
+                crate::checkout(
+                    &store,
+                    &project,
+                    req.session_id.as_deref(),
+                    crate::Create::No,
+                )?
+                .root
             } else {
                 confined_checkout_file(&id, &req, "reveal")?
             };
@@ -871,7 +898,7 @@ impl Command for GetAbsoluteFile {
         tokio::task::spawn_blocking(move || {
             use std::io::Read as _;
             let (display, abs) = validated_absolute_file_path(&q.path)?;
-            let presentation = crate::files::presentation_for_path(&display);
+            let presentation = api::mime::presentation_for_path(&display);
             let full = match system::paths::canonicalize(&abs) {
                 Ok(p) => p,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -884,7 +911,7 @@ impl Command for GetAbsoluteFile {
             }
             if !matches!(
                 presentation,
-                crate::files::FilePresentation::Text | crate::files::FilePresentation::Unknown
+                api::mime::FilePresentation::Text | api::mime::FilePresentation::Unknown
             ) {
                 return Ok(ProjectFileResponse::non_text(display, "abs", presentation));
             }
@@ -903,9 +930,9 @@ impl Command for GetAbsoluteFile {
             buf.truncate(FILE_READ_LIMIT as usize);
             let (content, binary) = decode_project_file_text(buf, truncated);
             let presentation = if binary {
-                crate::files::FilePresentation::Download
+                api::mime::FilePresentation::Download
             } else {
-                crate::files::FilePresentation::Text
+                api::mime::FilePresentation::Text
             };
             Ok(ProjectFileResponse::text(
                 display,
@@ -933,7 +960,7 @@ impl Command for ListArtifacts {
     const PATH: &'static str = "/api/projects/{id}/files";
     type Path = ProjectIdPath;
     type Input = ();
-    type Output = crate::files::ArtifactsListing;
+    type Output = crate::artifacts::ArtifactsListing;
     type Error = ApiError;
     type Cx = Cx;
 
@@ -941,12 +968,12 @@ impl Command for ListArtifacts {
         cx: Cx,
         ProjectIdPath { id }: ProjectIdPath,
         (): (),
-    ) -> std::result::Result<crate::files::ArtifactsListing, ApiError> {
+    ) -> std::result::Result<crate::artifacts::ArtifactsListing, ApiError> {
         blocking_api(move || {
-            let _admission = cx.app.admit_project(&id)?;
+            let _admission = cx.app.admit(Some(&id))?;
             let store = Store::open()?;
-            let project = crate::resolve_project(&store, &id)?;
-            crate::files::list(&project).map_err(ApiError::from)
+            let project = crate::get(&store, &id)?;
+            crate::artifacts::list(&project).map_err(ApiError::from)
         })
         .await
     }
@@ -968,10 +995,10 @@ impl Command for ManageArtifactFile {
         req: ManageFileReq,
     ) -> std::result::Result<ManagedFile, ApiError> {
         blocking_api(move || {
-            let _admission = cx.app.admit_project(&id)?;
+            let _admission = cx.app.admit(Some(&id))?;
             let store = Store::open()?;
-            let project = crate::resolve_project(&store, &id)?;
-            let root = crate::files::ensure_dir(&project)?;
+            let project = crate::get(&store, &id)?;
+            let root = crate::artifacts::ensure_dir(&project)?;
             let path =
                 manage_local_file(&root, &req.path, req.action, req.new_name.as_deref(), false)?;
             Ok(ManagedFile { ok: true, path })
@@ -1006,10 +1033,10 @@ impl Command for RevealArtifactFile {
         req: ArtifactRevealReq,
     ) -> std::result::Result<Done, ApiError> {
         blocking_api(move || {
-            let _admission = cx.app.admit_project(&id)?;
+            let _admission = cx.app.admit(Some(&id))?;
             let store = Store::open()?;
-            let project = crate::resolve_project(&store, &id)?;
-            let full = crate::files::file_path(&project, &req.path)
+            let project = crate::get(&store, &id)?;
+            let full = crate::artifacts::resolve(&crate::artifacts::dir(&project), &req.path)
                 .map_err(|e| ApiError::from(anyhow!("could not resolve artifact: {e}")))?;
             system::editors::reveal_in_file_manager(&full)
                 .map_err(|e| ApiError::from(anyhow!("could not reveal file: {e}")))?;
@@ -1035,10 +1062,10 @@ impl Command for DeleteArtifact {
         q: ArtifactPathQuery,
     ) -> std::result::Result<Done, ApiError> {
         blocking_api(move || {
-            let _admission = cx.app.admit_project(&id)?;
+            let _admission = cx.app.admit(Some(&id))?;
             let store = Store::open()?;
-            let project = crate::resolve_project(&store, &id)?;
-            crate::files::delete_entry(&project, &q.path)?;
+            let project = crate::get(&store, &id)?;
+            crate::artifacts::delete(&project, &q.path)?;
             Ok(Done { ok: true })
         })
         .await

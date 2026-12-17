@@ -8,6 +8,8 @@ use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+pub mod mime;
+
 pub mod compute {
     pub use store::{
         ComputeDefault, ComputeTargetId, Contact, EngineRunState, LaunchSpec, LocalExperiment,

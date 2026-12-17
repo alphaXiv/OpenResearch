@@ -380,7 +380,10 @@ struct ScratchDir(PathBuf);
 impl ScratchDir {
     fn new(stem: &str) -> Result<Self> {
         let unique = unique_suffix();
-        let dir = std::env::temp_dir().join(format!("orx-latex-{}-{unique}", crate::slugify(stem)));
+        let dir = std::env::temp_dir().join(format!(
+            "orx-latex-{}-{unique}",
+            system::paths::slugify(stem)
+        ));
         std::fs::create_dir(&dir)
             .map_err(|e| anyhow!("could not create a scratch directory: {e}"))?;
         Ok(Self(dir))

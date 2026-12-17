@@ -8,7 +8,7 @@ pub(crate) struct Orx;
 
 impl Hooks for Orx {
     fn skills_fingerprint(&self, harness: &str) -> Option<u64> {
-        projects::user_skills::fingerprint(harness)
+        projects::skills::fingerprint(harness)
     }
 
     fn hosted_endpoints(&self) -> Vec<HostedEndpoint> {
@@ -41,7 +41,7 @@ impl Hooks for Orx {
     }
 
     fn is_tracked(&self, repo: &Path, path: &str) -> bool {
-        projects::git::is_tracked(repo, path)
+        projects::git::Repo::open(repo).is_tracked(path)
     }
 
     fn agent_forgotten(&self, key: &str) -> Result<()> {

@@ -1,7 +1,7 @@
 use super::*;
 
 fn git_out(args: &[&str]) -> Option<String> {
-    let out = projects::git::git_command().args(args).output().ok()?;
+    let out = system::git::command().args(args).output().ok()?;
     if !out.status.success() {
         return None;
     }
@@ -162,7 +162,7 @@ impl command::Command for SetGitSettings {
         tokio::task::spawn_blocking(move || {
             for (key, value) in [("user.name", name), ("user.email", email)] {
                 if let Some(v) = value.filter(|v| !v.is_empty()) {
-                    let ok = projects::git::git_command()
+                    let ok = system::git::command()
                         .args(["config", "--global", key, &v])
                         .status()
                         .map(|s| s.success())

@@ -31,7 +31,7 @@ pub enum UiEvent {
     ExperimentUpdated { experiment: store::LocalExperiment },
     #[serde(rename = "project.updated")]
     ProjectUpdated {
-        project: Box<projects::view::ProjectView>,
+        project: Box<projects::routes::ProjectView>,
     },
     #[serde(rename = "files.updated", rename_all = "camelCase")]
     FilesUpdated { project_id: String },
@@ -105,7 +105,7 @@ pub enum UiEvent {
     #[serde(rename = "overleaf.live")]
     OverleafLive {
         key: String,
-        status: projects::overleaf_live::Status,
+        status: projects::paper::Status,
     },
     #[serde(rename = "overleaf.pulled", rename_all = "camelCase")]
     OverleafPulled {

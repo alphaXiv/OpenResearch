@@ -179,3 +179,62 @@ impl Drop for TemporaryDirectory {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
+
+pub fn slugify(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars().flat_map(char::to_lowercase) {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let out: String = out.trim_matches('-').chars().take(48).collect();
+    let out = out.trim_matches('-').to_string();
+    if out.is_empty() {
+        "experiment".to_string()
+    } else {
+        out
+    }
+}
+
+pub fn expand_path(path: &str) -> crate::error::Result<PathBuf> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err(crate::error::anyhow!("project path is required"));
+    }
+    if let Some(rest) = under_home(trimmed) {
+        let home = crate::config::home_dir()
+            .ok_or_else(|| crate::error::anyhow!("Could not resolve the home directory"))?;
+        return Ok(if rest.is_empty() {
+            home
+        } else {
+            home.join(rest)
+        });
+    }
+    let path = PathBuf::from(trimmed);
+    if path.is_absolute() {
+        Ok(path)
+    } else {
+        Ok(relative_base()?.join(path))
+    }
+}
+
+pub fn under_home(path: &str) -> Option<&str> {
+    if path == "~" {
+        return Some("");
+    }
+    path.strip_prefix("~/")
+        .or_else(|| path.strip_prefix("~\\").filter(|_| cfg!(windows)))
+}
+
+/// Where a relative path is anchored: the working directory, except in the Linux
+/// AppImage, whose working directory is its read-only mount (see linux/AppRun).
+pub fn relative_base() -> crate::error::Result<PathBuf> {
+    let cwd = std::env::current_dir()?;
+    let in_image = in_appimage_mount(&cwd, std::env::var_os("APPDIR").as_deref());
+    Ok(match crate::config::home_dir() {
+        Some(home) if in_image => home,
+        _ => cwd,
+    })
+}

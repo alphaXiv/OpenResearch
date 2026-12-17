@@ -68,7 +68,7 @@ impl Command for ListSkills {
             let project_skills = project
                 .as_ref()
                 .map(|project| {
-                    crate::user_skills::list_project_skills(
+                    crate::skills::uploaded::list_project_skills(
                         std::path::Path::new(&project.repo_path),
                         q.harness.as_deref(),
                     )
@@ -83,14 +83,14 @@ impl Command for ListSkills {
                 plugin: None,
                 harness: None,
             };
-            let mut skills: Vec<SkillEntry> = crate::skills::CATALOG
+            let mut skills: Vec<SkillEntry> = crate::skills::catalog::CATALOG
                 .iter()
                 .map(|s| builtin(s.name, s.description.to_string()))
                 .collect();
-            for s in crate::agent_skills::skills(crate::agent_skills::SkillSet::Local) {
+            for s in crate::skills::bundled::skills(crate::skills::bundled::SkillSet::Local) {
                 skills.push(builtin(s.name, s.description()));
             }
-            for s in crate::user_skills::list_for_harness(q.harness.as_deref()) {
+            for s in crate::skills::uploaded::list_for_harness(q.harness.as_deref()) {
                 skills.push(SkillEntry {
                     name: if project_names.contains(&s.name) {
                         format!("{}@u", s.name)
@@ -134,7 +134,7 @@ impl Command for GetSkill {
         SkillNamePath { name }: SkillNamePath,
         q: SkillsQ,
     ) -> std::result::Result<SkillContent, ApiError> {
-        if crate::user_skills::parse_selection(&name).is_none() {
+        if crate::skills::uploaded::parse_selection(&name).is_none() {
             return Err(bad_request("invalid skill name"));
         }
         let github_enabled = if let Some(project_id) = q.project.as_deref() {
@@ -145,14 +145,14 @@ impl Command for GetSkill {
         } else {
             false
         };
-        if let Some(content) = crate::skills::instructions(&name, false, github_enabled) {
+        if let Some(content) = crate::skills::catalog::instructions(&name, false, github_enabled) {
             return Ok(SkillContent { name, content });
         }
-        let bundled = crate::agent_skills::skills(crate::agent_skills::SkillSet::Local)
+        let bundled = crate::skills::bundled::skills(crate::skills::bundled::SkillSet::Local)
             .into_iter()
             .find(|skill| skill.name == name);
         if let Some(content) =
-            bundled.and_then(|skill| crate::user_skills::strip_frontmatter(skill.content))
+            bundled.and_then(|skill| crate::skills::uploaded::strip_frontmatter(skill.content))
         {
             return Ok(SkillContent {
                 name,
@@ -166,7 +166,7 @@ impl Command for GetSkill {
             .and_then(|id| Store::open().ok()?.get_local_project(id).ok().flatten())
             .map(|project| project.repo_path);
         let content = tokio::task::spawn_blocking(move || {
-            crate::user_skills::content(
+            crate::skills::uploaded::content(
                 &skill_name,
                 q.harness.as_deref(),
                 project_repo.as_deref().map(std::path::Path::new),
@@ -189,7 +189,7 @@ pub struct UserSkillView {
 }
 
 impl UserSkillView {
-    fn of(s: crate::user_skills::UserSkill) -> Self {
+    fn of(s: crate::skills::uploaded::UserSkill) -> Self {
         Self {
             name: s.name,
             origin: s.origin,
@@ -202,7 +202,7 @@ impl UserSkillView {
 #[derive(Serialize, schemars::JsonSchema)]
 pub struct UserSkillList {
     skills: Vec<UserSkillView>,
-    discovery: Vec<crate::user_skills::SkillDiscovery>,
+    discovery: Vec<crate::skills::uploaded::SkillDiscovery>,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -222,7 +222,7 @@ impl Command for ListUserSkills {
 
     async fn handle(_: Cx, (): (), (): ()) -> std::result::Result<UserSkillList, ApiError> {
         tokio::task::spawn_blocking(|| {
-            let (skills, discovery) = crate::user_skills::list();
+            let (skills, discovery) = crate::skills::uploaded::list();
             UserSkillList {
                 skills: skills.into_iter().map(UserSkillView::of).collect(),
                 discovery,
@@ -259,7 +259,8 @@ impl Command for UploadUserSkill {
             .decode(req.content_base64.trim())
             .map_err(|e| bad_request(format!("invalid file data: {e}")))?;
 
-        let saved = crate::user_skills::save_upload(&req.filename, &bytes).map_err(bad_request)?;
+        let saved =
+            crate::skills::uploaded::save_upload(&req.filename, &bytes).map_err(bad_request)?;
 
         Ok(SavedUserSkill {
             skill: UserSkillView::of(saved),
@@ -283,7 +284,7 @@ impl Command for DeleteUserSkill {
     type Cx = Cx;
 
     async fn handle(_: Cx, (): (), q: DeleteByNameQ) -> std::result::Result<Done, ApiError> {
-        tokio::task::spawn_blocking(move || crate::user_skills::delete(&q.name))
+        tokio::task::spawn_blocking(move || crate::skills::uploaded::delete(&q.name))
             .await
             .map_err(|e| ApiError::from(anyhow!(e)))?
             .map_err(bad_request)?;
@@ -308,7 +309,7 @@ impl Command for GetUserSkill {
     ) -> std::result::Result<SkillContent, ApiError> {
         let lookup = name.clone();
         let content =
-            tokio::task::spawn_blocking(move || crate::user_skills::read_markdown(&lookup))
+            tokio::task::spawn_blocking(move || crate::skills::uploaded::read_markdown(&lookup))
                 .await
                 .map_err(|e| ApiError::from(anyhow!(e)))?
                 .map_err(bad_request)?
@@ -338,7 +339,7 @@ impl Command for UpdateUserSkill {
         req: UpdateSkillReq,
     ) -> std::result::Result<SavedUserSkill, ApiError> {
         let saved = tokio::task::spawn_blocking(move || {
-            crate::user_skills::update_markdown(&name, &req.content)
+            crate::skills::uploaded::update_markdown(&name, &req.content)
         })
         .await
         .map_err(|e| ApiError::from(anyhow!(e)))?
@@ -355,12 +356,12 @@ pub struct DeleteLatexTemplate;
 
 #[derive(Serialize, schemars::JsonSchema)]
 pub struct LatexTemplateList {
-    templates: Vec<crate::latex_templates::LatexTemplate>,
+    templates: Vec<crate::skills::templates::LatexTemplate>,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
 pub struct SavedLatexTemplate {
-    template: crate::latex_templates::LatexTemplate,
+    template: crate::skills::templates::LatexTemplate,
 }
 
 impl Command for ListLatexTemplates {
@@ -375,7 +376,7 @@ impl Command for ListLatexTemplates {
 
     async fn handle(_: Cx, (): (), (): ()) -> std::result::Result<LatexTemplateList, ApiError> {
         Ok(LatexTemplateList {
-            templates: crate::latex_templates::list(),
+            templates: crate::skills::templates::list(),
         })
     }
 }
@@ -399,7 +400,7 @@ impl Command for UploadLatexTemplate {
             .decode(req.content_base64.trim())
             .map_err(|e| bad_request(format!("invalid file data: {e}")))?;
         let template =
-            crate::latex_templates::save_upload(&req.filename, &bytes).map_err(bad_request)?;
+            crate::skills::templates::save_upload(&req.filename, &bytes).map_err(bad_request)?;
         Ok(SavedLatexTemplate { template })
     }
 }
@@ -415,7 +416,7 @@ impl Command for DeleteLatexTemplate {
     type Cx = Cx;
 
     async fn handle(_: Cx, (): (), q: DeleteByNameQ) -> std::result::Result<Done, ApiError> {
-        crate::latex_templates::delete(&q.name).map_err(bad_request)?;
+        crate::skills::templates::delete(&q.name).map_err(bad_request)?;
         Ok(Done { ok: true })
     }
 }

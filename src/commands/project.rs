@@ -9,7 +9,7 @@ use crate::ProjectCommand;
 use account::credentials::Credentials;
 use account::openresearch::PublishedProject;
 use api::ProjectIdPath;
-use projects::commands::{GetProject, UpdateProject, UpdateProjectReq};
+use projects::routes::{GetProject, UpdateProject, UpdateProjectReq};
 use runs::commands::{ExperimentList, ListExperiments};
 use store::LocalProject;
 use system::error::{anyhow, Result};

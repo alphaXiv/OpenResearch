@@ -46,9 +46,9 @@ pub fn project_git(
     github_status: crate::github::Status,
 ) -> ProjectGit {
     let path = std::path::Path::new(&project.repo_path);
-    let initialized = crate::git::is_repository(path);
+    let initialized = Repo::open(path).is_repository();
     let branch = initialized
-        .then(|| crate::git::require_current_branch(path).ok())
+        .then(|| Repo::open(path).require_current_branch().ok())
         .flatten();
     let clean = initialized
         .then(|| crate::git::is_clean(path).ok())
@@ -63,7 +63,7 @@ pub fn project_git(
         Vec::new()
     };
     let (name, email, name_source, email_source) = if initialized {
-        crate::git::identity(path)
+        Repo::open(path).identity()
     } else {
         (None, None, None, None)
     };
@@ -120,7 +120,7 @@ impl Command for ProjectGitStatus {
     ) -> std::result::Result<ProjectGit, ApiError> {
         let github_status = crate::github::status().await;
         tokio::task::spawn_blocking(move || {
-            let project = crate::resolve_project(&Store::open()?, &id)?;
+            let project = crate::get(&Store::open()?, &id)?;
             Ok(project_git(&project, github_status))
         })
         .await
@@ -146,17 +146,17 @@ impl Command for InitializeProjectGit {
         (): (),
     ) -> std::result::Result<ProjectGit, ApiError> {
         let state = cx;
-        let _admission = state.app.admit_project(&id)?;
-        let _lock = state.app.publication_lock(&id).await;
-        let _creation_guard = state.app.creation_lock().await;
+        let _admission = state.app.admit(Some(&id))?;
+        let _lock = state.publication_lock(&id).await;
+        let _creation_guard = state.creation.clone().lock_owned().await;
         let github_status = crate::github::status().await;
         tokio::task::spawn_blocking(move || {
             let store = Store::open()?;
-            let mut project = crate::resolve_project(&store, &id)?;
+            let mut project = crate::get(&store, &id)?;
             let path = std::path::Path::new(&project.repo_path);
             crate::git::initialize_repository(path)?;
             crate::git::validate_project_repository(path)?;
-            project.baseline_branch = crate::git::require_current_branch(path)?;
+            project.baseline_branch = Repo::open(path).require_current_branch()?;
             store.set_project_baseline_branch(&project.id, &project.baseline_branch)?;
             Ok(project_git(&project, github_status))
         })
@@ -217,8 +217,8 @@ pub async fn create_independent_project_repository(
     let reroot_shallow = crate::git::prepare_shallow_repository_for_publication(
         std::path::Path::new(&project.repo_path),
     )?;
-    let name = crate::slugify(&project.name);
-    let (owner, repo) = crate::github::create_project_repo(&name, organization).await?;
+    let name = system::paths::slugify(&project.name);
+    let (owner, repo) = crate::github::create_repo(&name, organization).await?;
     if reroot_shallow {
         crate::git::reroot_shallow_repository(
             std::path::Path::new(&project.repo_path),
@@ -317,10 +317,10 @@ impl Command for EnableProjectGithub {
         req: EnableProjectGithubReq,
     ) -> std::result::Result<ProjectWithGit, ApiError> {
         let state = cx;
-        let _admission = state.app.admit_project(&id)?;
-        let _lock = state.app.publication_lock(&id).await;
+        let _admission = state.app.admit(Some(&id))?;
+        let _lock = state.publication_lock(&id).await;
         let store = Store::open()?;
-        let project = crate::resolve_project(&store, &id)?;
+        let project = crate::get(&store, &id)?;
         let organization = req
             .organization
             .as_deref()
@@ -354,10 +354,10 @@ impl Command for DisableProjectGithub {
         (): (),
     ) -> std::result::Result<ProjectWithGit, ApiError> {
         let state = cx;
-        let _admission = state.app.admit_project(&id)?;
-        let _lock = state.app.publication_lock(&id).await;
+        let _admission = state.app.admit(Some(&id))?;
+        let _lock = state.publication_lock(&id).await;
         let store = Store::open()?;
-        let mut project = crate::resolve_project(&store, &id)?;
+        let mut project = crate::get(&store, &id)?;
         store.set_project_github_sync(&project.id, false)?;
         project.github_sync_enabled = false;
         let github_status = crate::github::status().await;
@@ -385,9 +385,9 @@ impl Command for PushProjectGithub {
         (): (),
     ) -> std::result::Result<ProjectWithGit, ApiError> {
         let state = cx;
-        let _admission = state.app.admit_project(&id)?;
-        let _lock = state.app.publication_lock(&id).await;
-        let project = crate::resolve_project(&Store::open()?, &id)?;
+        let _admission = state.app.admit(Some(&id))?;
+        let _lock = state.publication_lock(&id).await;
+        let project = crate::get(&Store::open()?, &id)?;
         let project_for_push = project.clone();
         let github_status = crate::github::status().await;
         let git = tokio::task::spawn_blocking(move || -> Result<ProjectGit> {

@@ -1,10 +1,11 @@
+use crate::git::Repo;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::agent_skills::SkillSet;
+use crate::skills::bundled::SkillSet;
 use system::error::{anyhow, Result};
 
 const MAX_FILES: usize = 500;
@@ -213,9 +214,11 @@ pub fn parse_selection(token: &str) -> Option<(&str, SkillSelection)> {
 fn is_reserved(name: &str) -> bool {
     name == "plan"
         || name.starts_with("orx-")
-        || crate::agent_skills::find(name, SkillSet::Full).is_some()
-        || crate::agent_skills::find(name, SkillSet::Local).is_some()
-        || crate::skills::CATALOG.iter().any(|s| s.name == name)
+        || crate::skills::bundled::find(name, SkillSet::Full).is_some()
+        || crate::skills::bundled::find(name, SkillSet::Local).is_some()
+        || crate::skills::catalog::CATALOG
+            .iter()
+            .any(|s| s.name == name)
 }
 
 fn validate_name(name: &str) -> Result<()> {
@@ -419,11 +422,11 @@ impl SkillDiscovery {
 fn discover_mirrored() -> (Vec<Mirrored>, Vec<SkillDiscovery>) {
     let mut out = Vec::new();
     let mut reports = Vec::new();
-    for harness in crate::hooks::hooks().skill_agents() {
+    for harness in agents::all() {
         let roots = harness
             .native_skill_roots()
             .into_iter()
-            .map(|dir| (harness.name().to_string(), dir, false))
+            .map(|dir| (harness.spec().name.to_string(), dir, false))
             .chain(
                 harness
                     .plugin_skills_dirs()
@@ -437,9 +440,15 @@ fn discover_mirrored() -> (Vec<Mirrored>, Vec<SkillDiscovery>) {
             {
                 continue;
             }
-            let mut report =
-                collect_mirrored(&dir, &origin, harness.id(), plugin, reports.len(), &mut out);
-            report.agent = harness.name().to_string();
+            let mut report = collect_mirrored(
+                &dir,
+                &origin,
+                &harness.spec().id,
+                plugin,
+                reports.len(),
+                &mut out,
+            );
+            report.agent = harness.spec().name.to_string();
             reports.push(report);
         }
     }
@@ -592,8 +601,7 @@ pub fn list_for_harness(harness: Option<&str>) -> Vec<UserSkill> {
 }
 
 pub fn fingerprint(harness: &str) -> Option<u64> {
-    let roots = crate::hooks::hooks()
-        .chat_skill_agent(harness)
+    let roots = agents::agent(harness)
         .map(|agent| agent.native_skill_roots())
         .unwrap_or_default();
     fingerprint_in(&root(), harness, &roots)
@@ -626,8 +634,8 @@ fn fingerprint_in(root: &Path, harness: &str, native_roots: &[PathBuf]) -> Optio
 
 pub fn list_project_skills(repo: &Path, harness: Option<&str>) -> Vec<UserSkill> {
     let Some(dir) = harness
-        .and_then(|harness| crate::hooks::hooks().chat_skill_agent(harness))
-        .map(|agent| agent.session_skills_dir())
+        .and_then(agents::agent)
+        .map(|agent| agent.spec().session_skills_dir)
     else {
         return Vec::new();
     };
@@ -742,8 +750,8 @@ fn source_dirs(root: &Path, mirrored: &[Mirrored]) -> Vec<(String, PathBuf)> {
 pub fn content(name: &str, harness: Option<&str>, project_repo: Option<&Path>) -> Option<String> {
     let (name, selection) = parse_selection(name)?;
     let project_file = harness
-        .and_then(|harness| crate::hooks::hooks().chat_skill_agent(harness))
-        .map(|agent| agent.session_skills_dir())
+        .and_then(agents::agent)
+        .map(|agent| agent.spec().session_skills_dir)
         .and_then(|dir| project_repo.map(|repo| repo.join(dir).join(name).join("SKILL.md")));
     content_selected_in(
         &root(),
@@ -833,7 +841,7 @@ fn update_markdown_in(root: &Path, name: &str, content: &str) -> Result<UserSkil
             "the `name:` in SKILL.md must stay `{name}`; duplicate the skill to rename it"
         ));
     }
-    crate::git::atomic_write(&md_path, content.as_bytes())?;
+    system::atomic_write_with_mode(&md_path, content.as_bytes(), None)?;
     read_uploaded_at(&dir)
 }
 
@@ -972,8 +980,8 @@ pub fn instructions(
 ) -> Option<String> {
     let (skill_name, selection) = parse_selection(name)?;
     let skills_dir = harness
-        .and_then(|harness| crate::hooks::hooks().chat_skill_agent(harness))
-        .map(|agent| agent.session_skills_dir());
+        .and_then(agents::agent)
+        .map(|agent| agent.spec().session_skills_dir);
     let session_file = skills_dir.and_then(|dir| {
         worktree.map(|worktree| worktree.join(dir).join(skill_name).join("SKILL.md"))
     });
@@ -1008,7 +1016,7 @@ fn instructions_selected_in(
                     .strip_prefix(worktree)
                     .ok()
                     .and_then(|path| path.to_str())
-                    .is_some_and(|path| crate::git::is_tracked(worktree, path));
+                    .is_some_and(|path| Repo::open(worktree).is_tracked(path));
                 let matches_project = project_file.is_some_and(|project| {
                     fs::read(file)
                         .ok()

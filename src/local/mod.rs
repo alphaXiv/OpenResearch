@@ -8,7 +8,6 @@ pub mod spend;
 pub mod storage;
 pub mod trackio;
 
-pub use compute::validate_compute_default;
 use store::Store;
 use system::error::Result;
 use system::now_ms;

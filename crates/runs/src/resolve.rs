@@ -1,5 +1,5 @@
 use api::NotFound;
-pub use projects::resolve_project;
+pub use projects::get as resolve_project;
 use store::{LocalExperiment, Store, StoredRun};
 use system::error::Result;
 

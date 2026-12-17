@@ -99,34 +99,30 @@ impl chats::commands::App for AppState {
     }
 }
 
-impl From<Cx> for projects::commands::Cx {
+impl From<Cx> for projects::routes::Cx {
     fn from(cx: Cx) -> Self {
         Self {
+            creation: cx.state.project_creation_lock.clone(),
+            publications: cx.state.publication_locks.clone(),
             app: std::sync::Arc::new(cx.state),
         }
     }
 }
 
 #[async_trait::async_trait]
-impl projects::commands::App for AppState {
-    fn reject_if_moving(&self) -> Result<(), super::ApiError> {
-        super::reject_if_moving(self)
-    }
-
-    fn admit_project(&self, project_id: &str) -> Result<Box<dyn Send>, super::ApiError> {
-        Ok(Box::new(AppState::admit_project(self, project_id)?))
+impl projects::routes::App for AppState {
+    fn admit(&self, project_id: Option<&str>) -> Result<Box<dyn Send>, super::ApiError> {
+        match project_id {
+            Some(project_id) => Ok(Box::new(AppState::admit_project(self, project_id)?)),
+            None => {
+                super::reject_if_moving(self)?;
+                Ok(Box::new(()))
+            }
+        }
     }
 
     fn hold_project(&self, project_id: &str) -> Result<Box<dyn Send>, super::ApiError> {
         Ok(Box::new(self.project_lifecycle.admit(project_id)?))
-    }
-
-    async fn creation_lock(&self) -> tokio::sync::OwnedMutexGuard<()> {
-        self.project_creation_lock.clone().lock_owned().await
-    }
-
-    async fn publication_lock(&self, project_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
-        super::project_publication_lock(self, project_id).await
     }
 
     async fn busy_sessions(&self) -> Vec<String> {
@@ -161,14 +157,6 @@ impl projects::commands::App for AppState {
         model: Option<&str>,
     ) -> system::error::Result<Option<String>> {
         super::selected_chat_model(self, harness, profile, model).await
-    }
-
-    fn validate_compute_default(
-        &self,
-        backend: &str,
-        flavor: Option<&str>,
-    ) -> system::error::Result<()> {
-        crate::local::validate_compute_default(backend, flavor)
     }
 
     fn lit_sources(&self, names: Vec<String>) -> system::error::Result<Vec<String>> {
@@ -644,7 +632,7 @@ commands![
     runs::commands::engine::Cleanup,
     super::usage::ClearUsageLimit,
     chats::commands::CompactChatSession,
-    projects::commands::latex::CompileProjectLatex,
+    projects::routes::latex::CompileProjectLatex,
     super::onboarding::CompleteOnboarding,
     runs::commands::engine::Compute,
     compute::commands::ComputeBackends,
@@ -656,29 +644,29 @@ commands![
     agents::commands::profiles::CreateAgentProfile,
     chats::commands::CreateChatSession,
     runs::commands::CreateExperiment,
-    projects::commands::CreateProject,
+    projects::routes::CreateProject,
     compute::commands::workspaces::CreateRemoteSession,
     runs::commands::engine::CreateRun,
-    projects::commands::CreateScratchProject,
+    projects::routes::CreateScratchProject,
     chats::commands::swarm::CreateSwarm,
     agents::commands::acp::DeleteAcpHarness,
     agents::commands::profiles::DeleteAgentProfile,
-    projects::commands::files::DeleteArtifact,
+    projects::routes::files::DeleteArtifact,
     chats::commands::DeleteChatSession,
     super::env_vars::DeleteEnvVar,
     runs::commands::DeleteExperiment,
-    projects::commands::skills::DeleteLatexTemplate,
-    projects::commands::latex::DeleteOverleafSession,
-    projects::commands::latex::DeleteOverleafToken,
+    projects::routes::skills::DeleteLatexTemplate,
+    projects::routes::latex::DeleteOverleafSession,
+    projects::routes::latex::DeleteOverleafToken,
     super::delete_project::DeleteProject,
-    projects::commands::skills::DeleteUserSkill,
-    projects::commands::git::DisableProjectGithub,
+    projects::routes::skills::DeleteUserSkill,
+    projects::routes::git::DisableProjectGithub,
     compute::commands::workspaces::DisconnectRemoteSession,
     agents::commands::models::DiscoverLocalModels,
     account::commands::announcement::DismissAnnouncement,
     chats::commands::DismissShownRun,
     agents::commands::profiles::EditAgent,
-    projects::commands::git::EnableProjectGithub,
+    projects::routes::git::EnableProjectGithub,
     runs::commands::engine::Estimate,
     runs::commands::ExperimentCommitDiff,
     runs::commands::ExperimentCommits,
@@ -686,7 +674,7 @@ commands![
     runs::commands::engine::ExperimentStatus,
     super::app_window::FileManager,
     chats::commands::ForkChatTurn,
-    projects::commands::files::GetAbsoluteFile,
+    projects::routes::files::GetAbsoluteFile,
     account::commands::announcement::GetAnnouncement,
     super::telemetry_settings::GetBugReportSettings,
     account::commands::GetBuildNotes,
@@ -706,14 +694,14 @@ commands![
     account::commands::GetOpenResearchAccount,
     super::openresearch_settings::GetOpenResearchSettings,
     super::publish::GetOperation,
-    projects::commands::latex::GetOverleafLink,
-    projects::commands::latex::GetOverleafSettings,
+    projects::routes::latex::GetOverleafLink,
+    projects::routes::latex::GetOverleafSettings,
     super::onboarding::GetProfile,
-    projects::commands::GetProject,
+    projects::routes::GetProject,
     super::git_settings::GetProjectDefaults,
-    projects::commands::files::GetProjectFile,
+    projects::routes::files::GetProjectFile,
     super::publish::GetProjectLink,
-    projects::commands::settings::GetProjectSettings,
+    projects::routes::settings::GetProjectSettings,
     super::ui_state::GetProjectUiState,
     super::network::GetPublicNetwork,
     super::publish::GetPublishedProject,
@@ -721,7 +709,7 @@ commands![
     compute::commands::workspaces::GetRemoteSession,
     runs::commands::GetRun,
     chats::commands::swarm::GetSessionSwarm,
-    projects::commands::skills::GetSkill,
+    projects::routes::skills::GetSkill,
     compute::commands::GetSlurmSettings,
     compute::commands::GetSshConfig,
     compute::commands::GetSshSettings,
@@ -731,68 +719,68 @@ commands![
     super::ui_state::GetUiState,
     super::self_update::GetUpdateStatus,
     super::usage::GetUsage,
-    projects::commands::skills::GetUserSkill,
+    projects::routes::skills::GetUserSkill,
     compute::commands::GetVercelScopes,
     compute::commands::GetVercelSettings,
-    projects::commands::git::GithubAccount,
-    projects::commands::git::GithubOrganizations,
-    projects::commands::git::GithubProjectRepoPreview,
-    projects::commands::git::GithubRepoAccess,
+    projects::routes::git::GithubAccount,
+    projects::routes::git::GithubOrganizations,
+    projects::routes::git::GithubProjectRepoPreview,
+    projects::routes::git::GithubRepoAccess,
     agents::commands::HarnessSnapshot,
     super::Health,
     runs::commands::engine::Hosts,
     chats::commands::ImportNativeChat,
-    projects::commands::latex::ImportOverleafSession,
-    projects::commands::git::InitializeProjectGit,
+    projects::routes::latex::ImportOverleafSession,
+    projects::routes::git::InitializeProjectGit,
     super::install_cli::InstallCli,
-    projects::commands::InstallGit,
+    projects::routes::InstallGit,
     chats::commands::InterruptChat,
     chats::commands::ResumeChat,
-    projects::commands::latex::LatexEngine,
-    projects::commands::latex::LinkOverleaf,
+    projects::routes::latex::LatexEngine,
+    projects::routes::latex::LinkOverleaf,
     agents::commands::acp::ListAcpHarnesses,
     agents::commands::acp::ListAcpPresets,
-    projects::commands::files::ListArtifacts,
+    projects::routes::files::ListArtifacts,
     chats::commands::ListChatSessions,
     runs::commands::ListExperiments,
     agents::commands::ListHarnesses,
     runs::commands::ListInstances,
-    projects::commands::skills::ListLatexTemplates,
+    projects::routes::skills::ListLatexTemplates,
     agents::commands::models::ListLocalModels,
     chats::commands::ListNativeChats,
     agents::commands::opencode::ListOpenCodeIntegrations,
     agents::commands::opencode::ListOpenCodeProviders,
-    projects::commands::ListProjectActivity,
+    projects::routes::ListProjectActivity,
     runs::commands::ListProjectRuns,
     chats::commands::swarm::ListProjectSwarms,
-    projects::commands::ListProjects,
+    projects::routes::ListProjects,
     compute::commands::workspaces::ListRemoteHosts,
     compute::commands::workspaces::ListRemoteSessions,
     runs::commands::engine::ListRuns,
-    projects::commands::skills::ListSkills,
-    projects::commands::skills::ListUserSkills,
+    projects::routes::skills::ListSkills,
+    projects::routes::skills::ListUserSkills,
     account::commands::LogoutOpenResearch,
     runs::commands::engine::Look,
-    projects::commands::files::ManageArtifactFile,
-    projects::commands::files::ManageProjectFile,
+    projects::routes::files::ManageArtifactFile,
+    projects::routes::files::ManageProjectFile,
     chats::commands::MarkChatReportRead,
     chats::commands::swarm::MarkSwarmRead,
     super::api_v2::Milestone,
     chats::commands::MoveChatToProject,
     agents::commands::opencode::OpenCodeSignInStatus,
-    projects::commands::OpenProject,
-    projects::commands::files::OpenProjectFile,
+    projects::routes::OpenProject,
+    projects::routes::files::OpenProjectFile,
     chats::commands::OpenSideChat,
-    projects::commands::latex::OverleafRemoteStatus,
-    projects::commands::PickProjectFolder,
+    projects::routes::latex::OverleafRemoteStatus,
+    projects::routes::PickProjectFolder,
     chats::commands::swarm::PostSwarmMessage,
     super::starter_prompts::PrewarmStarterPrompts,
-    projects::commands::files::ProjectCodeTree,
-    projects::commands::git::ProjectGitStatus,
-    projects::commands::ProjectPathStatus,
+    projects::routes::files::ProjectCodeTree,
+    projects::routes::git::ProjectGitStatus,
+    projects::routes::ProjectPathStatus,
     super::starter_prompts::ProjectStarterPrompts,
-    projects::commands::files::ProjectWorkingTree,
-    projects::commands::git::PushProjectGithub,
+    projects::routes::files::ProjectWorkingTree,
+    projects::routes::git::PushProjectGithub,
     compute::commands::RayPreflightCheck,
     runs::commands::engine::ReadLog,
     compute::commands::workspaces::ReconnectRemoteSession,
@@ -813,8 +801,8 @@ commands![
     super::self_update::RestartAfterUpdate,
     runs::commands::engine::RetryHost,
     chats::commands::RetryQueuedChat,
-    projects::commands::files::RevealArtifactFile,
-    projects::commands::files::RevealProjectFile,
+    projects::routes::files::RevealArtifactFile,
+    projects::routes::files::RevealProjectFile,
     runs::commands::engine::Revise,
     runs::commands::RunDiff,
     runs::commands::RunEngineSettings,
@@ -850,8 +838,8 @@ commands![
     compute::commands::SetK8sSettings,
     super::lit_sources::SetLitSources,
     compute::commands::SetModalToken,
-    projects::commands::latex::SetOverleafSession,
-    projects::commands::latex::SetOverleafToken,
+    projects::routes::latex::SetOverleafSession,
+    projects::routes::latex::SetOverleafToken,
     super::onboarding::SetProfile,
     super::git_settings::SetProjectDefaults,
     super::ui_state::SetProjectUiState,
@@ -869,33 +857,33 @@ commands![
     compute::commands::SshPreflightCheck,
     runs::commands::SshServiceActiveRuns,
     agents::commands::opencode::StartOpenCodeSignIn,
-    projects::commands::latex::StartOverleafLive,
+    projects::routes::latex::StartOverleafLive,
     chats::commands::SteerQueuedChat,
     chats::commands::StopAndArchiveChat,
     chats::commands::StopBackgroundTask,
-    projects::commands::latex::StopOverleafLive,
+    projects::routes::latex::StopOverleafLive,
     chats::commands::swarm::SwitchMemberAgent,
-    projects::commands::latex::SyncOverleaf,
+    projects::routes::latex::SyncOverleaf,
     chats::commands::TakeOverChat,
     agents::commands::acp::TestAcpHarness,
     super::trackio::TrackioMetrics,
     super::trackio::TrackioPreflight,
     super::trackio::TrackioProjectRuns,
     super::trackio::TrackioRunMetrics,
-    projects::commands::latex::UnlinkOverleaf,
+    projects::routes::latex::UnlinkOverleaf,
     agents::commands::acp::UpdateAcpHarness,
     chats::commands::UpdateChatSession,
     runs::commands::UpdateExperiment,
-    projects::commands::UpdateProject,
-    projects::commands::settings::UpdateProjectSettings,
+    projects::routes::UpdateProject,
+    projects::routes::settings::UpdateProjectSettings,
     compute::commands::workspaces::UpdateRemoteHost,
     compute::commands::workspaces::UpdateRemoteSession,
-    projects::commands::skills::UpdateUserSkill,
-    projects::commands::skills::UploadLatexTemplate,
-    projects::commands::skills::UploadUserSkill,
+    projects::routes::skills::UpdateUserSkill,
+    projects::routes::skills::UploadLatexTemplate,
+    projects::routes::skills::UploadUserSkill,
     super::data_dir::ValidateDataDir,
     runs::commands::engine::Wake,
-    projects::commands::files::WriteProjectFile,
+    projects::routes::files::WriteProjectFile,
     ;
     tools:
     chats::commands::tools::Models,

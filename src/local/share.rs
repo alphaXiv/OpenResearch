@@ -6,7 +6,6 @@ use std::sync::LazyLock;
 use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 
-use projects::git;
 use store::{log_path, Store, StoredChatMessage, StoredChatSession, StoredRun};
 use store::{LocalExperiment, LocalProject};
 use system::error::{anyhow, Context, Result};
@@ -162,7 +161,7 @@ pub fn export(
     options: &ShareOptions,
     out: &Path,
 ) -> Result<Manifest> {
-    let artifacts = projects::files::files_dir(project);
+    let artifacts = projects::artifacts::dir(project);
     export_from(
         store,
         &system::data_dir::data_dir(),
@@ -181,7 +180,7 @@ fn export_from(
     options: &ShareOptions,
     out: &Path,
 ) -> Result<Manifest> {
-    let scratch = git::TemporaryDirectory::new("orx-share-export")?;
+    let scratch = system::paths::TemporaryDirectory::new("orx-share-export")?;
     let staging = scratch.path();
     let manifest = stage(store, data_root, artifacts, project, options, staging)?;
     let findings = scan_secrets(staging)?;
@@ -364,7 +363,7 @@ fn stage(
 }
 
 fn bundle(repo: &Path, manifest: &Manifest, to: &Path) -> Result<()> {
-    if git::is_shallow_repository(repo)? {
+    if projects::git::Repo::open(repo).is_shallow()? {
         return Err(anyhow!(
             "This project's repository is a shallow clone, so its history can't be shared. Run `git fetch --unshallow` in {} and share again.",
             repo.display()
@@ -374,7 +373,7 @@ fn bundle(repo: &Path, manifest: &Manifest, to: &Path) -> Result<()> {
     for experiment in &manifest.experiments {
         let reference = format!("refs/heads/{}", experiment.branch);
         if !refs.contains(&reference)
-            && git::git(Some(repo), &["rev-parse", "--verify", "-q", &reference]).is_ok()
+            && system::git::run(Some(repo), &["rev-parse", "--verify", "-q", &reference]).is_ok()
         {
             refs.push(reference);
         }
@@ -382,7 +381,7 @@ fn bundle(repo: &Path, manifest: &Manifest, to: &Path) -> Result<()> {
     let to = to.to_string_lossy();
     let mut args = vec!["bundle", "create", "-q", to.as_ref()];
     args.extend(refs.iter().map(String::as_str));
-    git::git(Some(repo), &args)?;
+    system::git::run(Some(repo), &args)?;
     Ok(())
 }
 
@@ -473,7 +472,7 @@ fn files_under(root: &Path) -> Result<Vec<String>> {
         for entry in std::fs::read_dir(root.join(&relative))? {
             let entry = entry?;
             let name = entry.file_name().to_string_lossy().into_owned();
-            if projects::files::is_ignored(&name) {
+            if projects::artifacts::is_ignored(&name) {
                 continue;
             }
             let kind = entry.file_type()?;
@@ -552,7 +551,7 @@ pub fn import(
     target: &Path,
     on_progress: &mut dyn FnMut(ImportProgress),
 ) -> Result<Imported> {
-    let artifacts_root = projects::files::files_root();
+    let artifacts_root = projects::artifacts::root();
     import_into(
         store,
         &system::data_dir::data_dir(),
@@ -578,7 +577,7 @@ fn import_into(
             target.display()
         ));
     }
-    let staging = git::TemporaryDirectory::new("orx-share-import")?;
+    let staging = system::paths::TemporaryDirectory::new("orx-share-import")?;
     let imported = extract(file, staging.path(), &mut |done, total| {
         on_progress(ImportProgress::Unpacking { done, total })
     })
@@ -678,7 +677,7 @@ fn import_staged(
     }
 
     let baseline = &manifest.project.baseline_branch;
-    git::git(
+    system::git::run(
         None,
         &[
             "clone",
@@ -696,16 +695,16 @@ fn import_staged(
             continue;
         }
         let remote = format!("refs/remotes/origin/{branch}");
-        if git::git(Some(target), &["rev-parse", "--verify", "-q", &remote]).is_err() {
+        if system::git::run(Some(target), &["rev-parse", "--verify", "-q", &remote]).is_err() {
             missing_branches.push(branch.clone());
         } else {
-            git::git(
+            system::git::run(
                 Some(target),
                 &["branch", "--no-track", "-f", branch, &remote],
             )?;
         }
     }
-    git::git(Some(target), &["remote", "remove", "origin"])?;
+    system::git::run(Some(target), &["remote", "remove", "origin"])?;
 
     let new_id = || uuid::Uuid::new_v4().to_string();
     let chat_ids: HashMap<&str, String> = manifest
@@ -736,11 +735,11 @@ fn import_staged(
         .unwrap_or_else(|| "claude-code".to_string());
 
     let tx = store.begin_immediate()?;
-    let project = projects::create_project(
+    let project = projects::create(
         store,
         &manifest.project.name,
         &target.to_string_lossy(),
-        projects::CreateProjectOptions {
+        projects::CreateOptions {
             run_command: manifest.project.run_command.clone(),
             paper_id: manifest.project.paper_id.clone(),
             ..Default::default()

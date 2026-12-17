@@ -581,20 +581,18 @@ pub(crate) async fn build_steer_message(
     } else {
         resolve_attachments(&attachments)?
     };
-    let (project, worktree) = {
+    let (project, mut worktree) = {
         let store = Store::open()?;
         let project = store.get_local_project(&session.project_id)?;
-        let worktree = project
-            .as_ref()
-            .map(|project| {
-                projects::git::existing_session_worktree_path(&store, project, &session.id)
-            })
-            .transpose()?;
+        let worktree = match &project {
+            Some(project) => existing_worktree(&store, project, &session.id)?,
+            None => None,
+        };
         (project, worktree)
     };
     if orx.is_none() {
-        if let (Some(project), Some(worktree)) = (&project, &worktree) {
-            prepare_project_slash_worktree(project, &text, &session.id, worktree).await;
+        if let Some(project) = &project {
+            worktree = prepare_project_slash_worktree(project, &text, &session.id, worktree).await;
         }
     }
     let store = Store::open()?;
@@ -707,30 +705,42 @@ fn slash_skill_name(token: &str) -> Option<String> {
     Some(name.to_ascii_lowercase())
 }
 
+fn existing_worktree(
+    store: &Store,
+    project: &LocalProject,
+    session_id: &str,
+) -> Result<Option<std::path::PathBuf>> {
+    let checkout = projects::checkout(store, project, Some(session_id), projects::Create::No)?;
+    Ok((checkout.kind == projects::CheckoutKind::Worktree).then_some(checkout.root))
+}
+
 async fn prepare_project_slash_worktree(
     project: &LocalProject,
     text: &str,
     session_id: &str,
-    worktree: &std::path::Path,
-) {
+    worktree: Option<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
     let has_project_skill = text
         .split_whitespace()
         .filter_map(slash_skill_name)
-        .any(|name| {
-            matches!(
-                projects::user_skills::parse_selection(&name),
-                Some((_, projects::user_skills::SkillSelection::Project))
-            )
-        });
-    if !has_project_skill || worktree.exists() {
-        return;
+        .any(|name| projects::skills::selects_project_skill(&name));
+    if !has_project_skill || worktree.is_some() {
+        return worktree;
     }
     let project = project.clone();
     let session_id = session_id.to_string();
-    let _ = tokio::task::spawn_blocking(move || {
-        projects::git::ensure_session_worktree(&Store::open()?, &project, &session_id)
+    tokio::task::spawn_blocking(move || {
+        projects::checkout(
+            &Store::open()?,
+            &project,
+            Some(&session_id),
+            projects::Create::Yes,
+        )
     })
-    .await;
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .map(|checkout| checkout.root)
 }
 
 fn selected_slash_skills(
@@ -743,6 +753,13 @@ fn selected_slash_skills(
         .split_whitespace()
         .filter(|token| slash_skill_name(token).is_none())
         .any(|token| token.chars().any(char::is_alphanumeric));
+    let cx = projects::skills::Context {
+        has_request,
+        github_enabled: project.github_enabled(),
+        harness,
+        worktree,
+        project_repo: Some(std::path::Path::new(&project.repo_path)),
+    };
     let mut seen = HashSet::new();
     let mut selected = Vec::new();
     for token in text.split_whitespace() {
@@ -752,40 +769,19 @@ fn selected_slash_skills(
         if seen.contains(&name) {
             continue;
         }
-        if let Some(skill) = projects::skills::CATALOG
-            .iter()
-            .find(|skill| skill.name.eq_ignore_ascii_case(&name))
-        {
-            if let Some(instructions) =
-                projects::skills::instructions(skill.name, has_request, project.github_enabled())
-            {
+        match projects::skills::instructions(&name, &cx) {
+            Some(projects::skills::Instructions::Builtin { name: skill, text }) => {
                 seen.insert(name);
                 selected.push(SelectedSlashSkill::Builtin {
-                    name: skill.name,
-                    instructions,
+                    name: skill,
+                    instructions: text,
                 });
             }
-        } else if let Some(skill) =
-            projects::agent_skills::skills(projects::agent_skills::SkillSet::Local)
-                .into_iter()
-                .find(|skill| skill.name == name)
-        {
-            seen.insert(name);
-            selected.push(SelectedSlashSkill::Builtin {
-                name: skill.name,
-                instructions: format!(
-                    "Use the bundled `{0}` skill: run `orx skill {0}` and follow it.",
-                    skill.name
-                ),
-            });
-        } else if let Some(instructions) = projects::user_skills::instructions(
-            &name,
-            harness,
-            worktree,
-            Some(std::path::Path::new(&project.repo_path)),
-        ) {
-            seen.insert(name);
-            selected.push(SelectedSlashSkill::User { instructions });
+            Some(projects::skills::Instructions::User(instructions)) => {
+                seen.insert(name);
+                selected.push(SelectedSlashSkill::User { instructions });
+            }
+            None => {}
         }
     }
     (selected, has_request)
@@ -2433,12 +2429,12 @@ impl ChatHost {
             &store,
             session.active_leaf_id.as_deref(),
         )?);
-        let worktree =
-            projects::git::existing_session_worktree_path(&store, &project, &session.id)?;
+        let mut worktree = existing_worktree(&store, &project, &session.id)?;
         if prepared_input.is_none() && orx.is_empty() {
             for message in &messages {
-                prepare_project_slash_worktree(&project, &message.text, &session.id, &worktree)
-                    .await;
+                worktree =
+                    prepare_project_slash_worktree(&project, &message.text, &session.id, worktree)
+                        .await;
             }
         }
         let message_ref = user_msg
@@ -2457,7 +2453,7 @@ impl ChatHost {
                         &project,
                         text,
                         Some(&session.harness),
-                        Some(&worktree),
+                        worktree.as_deref(),
                     );
                     delegation::expand_refs(&store, &text).unwrap_or(text)
                 } else {
@@ -3017,7 +3013,7 @@ pub fn cleanup_session_worktree(project: &LocalProject, session_id: &str) {
     let project = project.clone();
     let session_id = session_id.to_string();
     tokio::task::spawn_blocking(move || {
-        projects::git::remove_session_worktree(&project, &session_id);
+        projects::remove_checkout(&project, &session_id);
     });
 }
 

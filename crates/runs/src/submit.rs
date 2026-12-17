@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use super::reconcile::{is_tombstone, Change, ABANDONED};
 use super::{
     handle_of, phase_of, process, Backend, Engine, Fence, Handle, LaunchError, Phase, Recovery,
@@ -653,8 +651,7 @@ where
     })
     .await?;
     if project.github_enabled() {
-        if let Err(error) = projects::git::spawn_branch_publication(
-            Path::new(&project.repo_path),
+        if let Err(error) = projects::git::Repo::open(&project.repo_path).publish(
             &branch,
             &project.github_owner,
             &project.github_repo,

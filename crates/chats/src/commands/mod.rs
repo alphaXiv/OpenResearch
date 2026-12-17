@@ -8,7 +8,7 @@ use api::{
     bad_request, blocking_api, not_found, ApiError, Command, Method, OkReply, StatusCode, OK,
 };
 use async_trait::async_trait;
-use projects::view::{resolve_checkout_root, session_checkout_root, ProjectView};
+use projects::routes::ProjectView;
 use runs::run::ApiRun;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -155,7 +155,7 @@ pub struct WorktreeChanges {
     baseline_branch: String,
     base_sha: String,
     files: Vec<projects::git::ChangedFile>,
-    diff: projects::view::DiffView,
+    diff: projects::routes::DiffView,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -191,23 +191,25 @@ impl Command for ChatWorktree {
                 .get_chat_session(&id)?
                 .ok_or_else(|| not_found("chat session"))?;
             let project = runs::resolve::resolve_project(&store, &session.project_id)?;
-            let (root, root_kind) = resolve_checkout_root(&store, &project, Some(&id))?;
-            if root_kind != "worktree" {
+            let checkout = projects::checkout(&store, &project, Some(&id), projects::Create::No)?;
+            if checkout.kind != projects::CheckoutKind::Worktree {
                 return Ok(SessionWorktree::Missing { exists: false });
             }
-            let branch = projects::git::current_branch(&root);
+            let root = projects::git::Repo::open(checkout.root);
+            let branch = root.current_branch();
             let baseline = &project.baseline_branch;
-            let base = projects::git::merge_base(&root, baseline, "HEAD")?
+            let base = root
+                .merge_base(baseline, "HEAD")?
                 .unwrap_or_else(|| "HEAD".to_string());
-            let files = projects::git::changed_files(&root, &base)?;
-            let payload = projects::git::working_tree_diff_against(&root, Some(&base))?;
+            let files = root.changed_files(&base)?;
+            let payload = root.diff(projects::git::Diff::WorkingTree { base: Some(&base) })?;
             Ok(SessionWorktree::Found(Box::new(WorktreeChanges {
                 exists: true,
                 branch,
                 baseline_branch: baseline.clone(),
                 base_sha: base,
                 files,
-                diff: projects::view::diff_view(payload),
+                diff: projects::routes::diff_view(payload),
             })))
         })
         .await
@@ -1111,7 +1113,7 @@ impl Command for CreateChatSession {
         let _scratch_guard = if project.is_unnamed_scratch() {
             let guard = state.app.scratch_lock().await;
             if !store.list_chat_sessions_by_project(&project.id)?.is_empty() {
-                req.project_id = projects::scratch_project(&store)?.id;
+                req.project_id = projects::scratch(&store)?.id;
             }
             Some(guard)
         } else {
@@ -1969,7 +1971,16 @@ impl Command for RunShellCommand {
                 .get_chat_session(&session_id)?
                 .ok_or_else(|| not_found("chat session"))?;
             let project = runs::resolve::resolve_project(&store, &session.project_id)?;
-            session_checkout_root(&store, &project, &session.id)
+            projects::checkout(&store, &project, Some(&session.id), projects::Create::Yes)
+                .map(|checkout| {
+                    system::paths::canonicalize(&checkout.root).unwrap_or(checkout.root)
+                })
+                .or_else(|error| {
+                    eprintln!("orx up: session worktree unavailable, using the clone: {error}");
+                    projects::checkout(&store, &project, Some(&session.id), projects::Create::No)
+                        .map(|checkout| checkout.root)
+                })
+                .map_err(ApiError::from)
         })
         .await
         .map_err(|e| ApiError::from(anyhow!("shell task failed: {e}")))??;

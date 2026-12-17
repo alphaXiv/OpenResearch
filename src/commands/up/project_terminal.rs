@@ -109,9 +109,18 @@ pub(super) fn project_terminal_root(
                 .get_chat_session(session_id)?
                 .filter(|session| session.project_id == project.id)
                 .ok_or_else(|| anyhow!("chat session not found"))?;
-            session_checkout_root(&store, &project, &session.id)
+            projects::checkout(&store, &project, Some(&session.id), projects::Create::Yes)
+                .map(|checkout| {
+                    system::paths::canonicalize(&checkout.root).unwrap_or(checkout.root)
+                })
+                .or_else(|error| {
+                    eprintln!("orx up: session worktree unavailable, using the clone: {error}");
+                    projects::checkout(&store, &project, Some(&session.id), projects::Create::No)
+                        .map(|checkout| checkout.root)
+                })
         }
-        None => resolve_checkout_root(&store, &project, None).map(|(root, _)| root),
+        None => projects::checkout(&store, &project, None, projects::Create::No)
+            .map(|checkout| checkout.root),
     };
-    root.map_err(|ApiError(_, message)| anyhow!(message))
+    root.map_err(|error| anyhow!(ApiError::from(error).1))
 }

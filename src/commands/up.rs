@@ -90,16 +90,16 @@ use harness_catalog::{
     spawn_agent_preflight, spawn_agent_updates, AgentHostEvents, HarnessCatalog,
 };
 use project_terminal::project_terminal_root;
-use projects::commands::files::{
+use projects::routes::files::{
     validated_absolute_file_path, validated_project_file_path, AbsoluteFileQuery,
     ArtifactPathQuery, ProjectFileQuery, SaveFileError,
 };
-use projects::commands::latex::{resolve_project_tex, OverleafFileQ};
-use projects::commands::settings::{
+use projects::routes::latex::{overleaf_upload_page, OverleafFileQ};
+use projects::routes::settings::{
     preferred_permission_mode, stored_agent_selection, StoredAgentSelectionReq,
 };
-pub(crate) use projects::commands::{double_option, Done};
-use projects::view::{resolve_checkout_root, session_checkout_root, ProjectView};
+use projects::routes::ProjectView;
+pub(crate) use projects::routes::{double_option, Done};
 use pty::{
     apply_resize, relay_pty, same_origin, ssh_connect, start_pty_with_env, terminal_env,
     PtySession, DEFAULT_PTY_SIZE,
@@ -322,7 +322,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
             }));
     }
     let recovered = tokio::task::spawn_blocking(|| match Store::open() {
-        Ok(store) => projects::recover_project_moves(&store),
+        Ok(store) => projects::recover_moves(&store),
         Err(error) => {
             eprintln!("orx up: could not open the store to recover project moves: {error}")
         }
@@ -405,12 +405,12 @@ pub async fn run(args: UpArgs) -> Result<()> {
         spawn_restart_when_idle(state.clone());
     }
     let live_events = state.events.clone();
-    projects::overleaf_live::set_event_sink(Box::new(move |event| {
+    projects::paper::set_event_sink(Box::new(move |event| {
         live_events.emit(match event {
-            projects::overleaf_live::LiveEvent::Status { key, status } => {
+            projects::paper::LiveEvent::Status { key, status } => {
                 UiEvent::OverleafLive { key, status }
             }
-            projects::overleaf_live::LiveEvent::Pulled {
+            projects::paper::LiveEvent::Pulled {
                 key,
                 project_id,
                 session_id,
@@ -978,7 +978,7 @@ struct AppState {
     project_lifecycle: Arc<ProjectLifecycle>,
     project_creation_lock: Arc<tokio::sync::Mutex<()>>,
     operations: publish::Operations,
-    publication_locks: Arc<tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
+    publication_locks: projects::routes::Locks,
     data_dir_move_in_progress: Arc<std::sync::atomic::AtomicBool>,
     data_dir_gate: Arc<tokio::sync::Mutex<()>>,
     remote_sessions: remote::gateway::RemoteSessionManager,
@@ -993,20 +993,6 @@ struct AppState {
     opencode_signins: Arc<agents::opencode::signin::SignIns>,
     terminals: Arc<terminals::Terminals>,
     swarm_coordinator: chats::swarm::SwarmCoordinatorHandle,
-}
-
-async fn project_publication_lock(
-    state: &AppState,
-    project_id: &str,
-) -> tokio::sync::OwnedMutexGuard<()> {
-    let lock = {
-        let mut locks = state.publication_locks.lock().await;
-        locks
-            .entry(project_id.to_string())
-            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
-            .clone()
-    };
-    lock.lock_owned().await
 }
 
 #[derive(Default)]

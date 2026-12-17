@@ -324,12 +324,14 @@ pub fn context(
     }
     let mut state = format!("Chat: `{}`\n", session.id);
     if let Some(project) = store.get_local_project(&session.project_id)? {
-        let cwd = projects::git::existing_session_worktree_path(store, &project, &session.id)?;
-        let _ = writeln!(state, "Worktree: {}", cwd.display());
-        if cwd.exists() {
-            let branch = projects::git::current_branch(&cwd);
+        let checkout =
+            projects::checkout(store, &project, Some(&session.id), projects::Create::No)?;
+        if checkout.kind == projects::CheckoutKind::Worktree {
+            let cwd = projects::git::Repo::open(checkout.root);
+            let _ = writeln!(state, "Worktree: {}", cwd.path().display());
+            let branch = cwd.current_branch();
             let _ = writeln!(state, "Branch: {}", branch.as_deref().unwrap_or("detached"));
-            if let Ok(files) = projects::git::changed_files(&cwd, "HEAD") {
+            if let Ok(files) = cwd.changed_files("HEAD") {
                 let _ = writeln!(
                     state,
                     "Uncommitted files: {}",
@@ -341,7 +343,7 @@ pub fn context(
                         .join(", ")
                 );
             }
-            if let Ok(commits) = projects::git::list_commits(&cwd, "HEAD", 15) {
+            if let Ok(commits) = cwd.commits(None, "HEAD", 15) {
                 for commit in commits
                     .iter()
                     .filter(|commit| commit.committed_at * 1000 >= session.created_at)

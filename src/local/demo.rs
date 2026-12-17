@@ -11,23 +11,20 @@ use system::now_ms;
 use agents::transcript::{WirePart, WireToolState};
 use store::{LocalExperiment, LocalProject};
 
+use projects::demo::{
+    BRANCH, FIGURE_SESSION_ID, LITERATURE_SESSION_ID, OWNER, PROJECT_SLUG, REPO, SESSION_ID,
+};
+
 pub const PROJECT_ID: &str = "demo_nanochat_v1";
-pub const PROJECT_SLUG: &str = "nanochat";
 const FALLBACK_PROJECT_SLUG: &str = "demo_nanochat_v1";
 const EXPERIMENT_ID: &str = "demo_nanochat_cpu_v1";
 const RUN_ID: &str = "demo_nanochat_run_v1";
-const SESSION_ID: &str = "chat_demo_nanochat_v1";
 const USER_MESSAGE_ID: &str = "msg_demo_nanochat_user_v1";
 const ASSISTANT_MESSAGE_ID: &str = "msg_demo_nanochat_assistant_v1";
-const FIGURE_SESSION_ID: &str = "chat_demo_nanochat_figures_v1";
 const FIGURE_USER_MESSAGE_ID: &str = "msg_demo_nanochat_figures_user_v1";
 const FIGURE_ASSISTANT_MESSAGE_ID: &str = "msg_demo_nanochat_figures_assistant_v1";
-const LITERATURE_SESSION_ID: &str = "chat_demo_nanochat_literature_v1";
 const LITERATURE_USER_MESSAGE_ID: &str = "msg_demo_nanochat_literature_user_v1";
 const LITERATURE_ASSISTANT_MESSAGE_ID: &str = "msg_demo_nanochat_literature_assistant_v1";
-const OWNER: &str = "openresearch-demo";
-const REPO: &str = "nanochat";
-const BRANCH: &str = "orx/cpu-apple-silicon-end-to-end-baseline";
 const LR_PROBE_EXPERIMENT_ID: &str = "demo_nanochat_lr_probe_v1";
 const LR_PROBE_BRANCH: &str = "orx/tiny-learning-rate-probe-interactive";
 const VOCAB_PROBE_EXPERIMENT_ID: &str = "demo_nanochat_vocab_probe_v1";
@@ -244,7 +241,7 @@ fn prewarm_repository(repo: &Path, bare: &Path) -> Result<()> {
         install_repository(repo, bare)?;
         return Ok(());
     }
-    let staging = projects::git::TemporaryDirectory::new("orx-demo-prewarm")?;
+    let staging = system::paths::TemporaryDirectory::new("orx-demo-prewarm")?;
     install_repository(&staging.path().join(REPO), bare)?;
     Ok(())
 }
@@ -255,15 +252,6 @@ fn demo_bare_path() -> PathBuf {
 
 fn demo_bare_path_in(data_root: &std::path::Path) -> PathBuf {
     data_root.join("demo-repos").join("nanochat.git")
-}
-
-pub(crate) fn installed_origin(owner: &str, repo: &str) -> Option<PathBuf> {
-    if owner != OWNER || repo != REPO {
-        return None;
-    }
-    Store::open().ok()?.get_local_project(PROJECT_ID).ok()??;
-    let origin = demo_bare_path();
-    origin.exists().then_some(origin)
 }
 
 pub(crate) fn run_label(experiment: &LocalExperiment) -> Option<&'static str> {
@@ -277,16 +265,6 @@ pub(crate) fn run_label(experiment: &LocalExperiment) -> Option<&'static str> {
 
 pub(crate) fn turn_context(project_id: &str) -> Option<&'static str> {
     (project_id == PROJECT_ID).then_some(TURN_CONTEXT)
-}
-
-pub(crate) fn session_start_ref(owner: &str, repo: &str, session_id: &str) -> Option<&'static str> {
-    (owner == OWNER
-        && repo == REPO
-        && matches!(
-            session_id,
-            SESSION_ID | FIGURE_SESSION_ID | LITERATURE_SESSION_ID
-        ))
-    .then_some(BRANCH)
 }
 
 pub fn repair_installed_origin(data_root: &Path) -> Result<()> {
@@ -348,7 +326,7 @@ fn seed_at(
         if !same_path(&project.repo_path, repo)
             || project.github_owner != OWNER
             || project.github_repo != REPO
-            || !projects::git::is_repository(repo)
+            || !projects::git::Repo::open(repo).is_repository()
         {
             return Err(anyhow!(
                 "The existing demo repository could not be located; its files have been preserved."
@@ -384,16 +362,16 @@ fn seed_at(
                 newly_created: false,
             });
         }
-        if !projects::git::is_repository_root(repo)
+        if !projects::git::Repo::open(repo).is_root()
             || git(repo, &["merge-base", "--is-ancestor", BASELINE_SHA, "HEAD"]).is_err()
         {
             return Err(anyhow!("The reserved demo path at {} contains an unrecognized repository; its files have been preserved.", repo.display()));
         }
-        let project = projects::create_project(
+        let project = projects::create(
             store,
             "nanochat (demo)",
             &repo.to_string_lossy(),
-            projects::CreateProjectOptions::default(),
+            projects::CreateOptions::default(),
         )?;
         return Ok(DemoCompletion {
             project,
@@ -681,17 +659,17 @@ fn seed_at(
         .join("worktrees")
         .join(PROJECT_ID)
         .join(SESSION_ID);
-    projects::git::ensure_worktree_at(repo, &worktree, &commit_sha)?;
+    projects::git::Repo::open(repo).ensure_worktree_at(&worktree, &commit_sha)?;
     let figure_worktree = data_root
         .join("worktrees")
         .join(PROJECT_ID)
         .join(FIGURE_SESSION_ID);
-    projects::git::ensure_worktree_at(repo, &figure_worktree, &commit_sha)?;
+    projects::git::Repo::open(repo).ensure_worktree_at(&figure_worktree, &commit_sha)?;
     let literature_worktree = data_root
         .join("worktrees")
         .join(PROJECT_ID)
         .join(LITERATURE_SESSION_ID);
-    projects::git::ensure_worktree_at(repo, &literature_worktree, &commit_sha)?;
+    projects::git::Repo::open(repo).ensure_worktree_at(&literature_worktree, &commit_sha)?;
     let newly_created = store.create_demo_snapshot(
         &project,
         &[experiment, lr_probe, vocab_probe],
@@ -1510,7 +1488,7 @@ fn install_repository(repo: &Path, bare: &Path) -> Result<String> {
         validate_worktree(repo)?;
     } else if bare.join("HEAD").is_file() {
         validate_bare_origin(bare)?;
-        projects::git::restore_local_repository(repo, bare, "main")?;
+        projects::git::Repo::open(repo).restore_from(bare, "main")?;
         validate_worktree(repo)?;
     } else {
         let parent = repo
@@ -1751,7 +1729,7 @@ fn commit(repo: &Path, message: &str) -> Result<()> {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let mut command = projects::git::git_command();
+    let mut command = system::git::command();
     #[cfg(windows)]
     if BACKGROUND_BUILD.get() && !FOREGROUND_WANTED.load(std::sync::atomic::Ordering::Relaxed) {
         use std::os::windows::process::CommandExt;
