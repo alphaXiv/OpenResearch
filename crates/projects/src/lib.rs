@@ -1,6 +1,7 @@
 pub mod artifacts;
-pub mod db;
+mod db;
 pub mod demo;
+pub mod env;
 pub mod git;
 pub mod github;
 pub mod paper;
@@ -14,8 +15,64 @@ use store::{scratch_root, ChatProjectMove, LocalProject, Store, UNNAMED_SCRATCH}
 use system::error::Result;
 use system::now_ms;
 
+pub use crate::db::ProjectSettings;
 use crate::db::ProjectsDb;
 use git::Repo;
+
+pub fn create_if_absent(store: &Store, project: &LocalProject) -> Result<bool> {
+    ProjectsDb(store).create_local_project_if_absent(project)
+}
+
+pub fn delete_row(store: &Store, project_id: &str) -> Result<()> {
+    ProjectsDb(store).delete_local_project(project_id)
+}
+
+pub fn list(store: &Store) -> Result<Vec<LocalProject>> {
+    ProjectsDb(store).list_local_projects()
+}
+
+pub fn by_slug(store: &Store, slug: &str) -> Result<Option<LocalProject>> {
+    ProjectsDb(store).get_local_project_by_slug(slug)
+}
+
+pub fn settings(store: &Store, project_id: &str) -> Result<ProjectSettings> {
+    ProjectsDb(store).project_settings(project_id)
+}
+
+pub fn update_settings(
+    store: &Store,
+    project_id: &str,
+    edit: impl FnOnce(&mut ProjectSettings),
+) -> Result<ProjectSettings> {
+    ProjectsDb(store).update_project_settings(project_id, edit)
+}
+
+pub fn disabled_lit_sources(store: &Store, project_id: Option<&str>) -> Result<Vec<String>> {
+    let project = match project_id {
+        Some(id) => ProjectsDb(store).project_settings(id)?.disabled_lit_sources,
+        None => None,
+    };
+    match project {
+        Some(project) => Ok(project),
+        None => Ok(system::settings::read()?.disabled_lit_sources),
+    }
+}
+
+pub fn workspace(store: &Store, project_id: &str) -> Result<Option<serde_json::Value>> {
+    ProjectsDb(store).project_workspace_json(project_id)
+}
+
+pub fn set_workspace<T: serde::Serialize>(
+    store: &Store,
+    project_id: &str,
+    workspace: &T,
+) -> Result<bool> {
+    ProjectsDb(store).set_project_workspace_json(project_id, workspace)
+}
+
+pub fn relocate_paths(store: &Store, paths: &[(String, String)]) -> Result<()> {
+    ProjectsDb(store).relocate_project_paths(paths)
+}
 
 #[derive(Debug, Clone)]
 pub struct ComputeTarget {

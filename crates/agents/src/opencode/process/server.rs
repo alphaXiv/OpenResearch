@@ -88,7 +88,14 @@ async fn write_agent_files(
 ) -> Result<(PathBuf, Option<PathBuf>)> {
     let (repo, _) = launch.events.playbook(Some(SESSION_SKILLS_DIR)).await?;
     let playbook = repo.join(PLAYBOOK_REL);
-    let config_override = if crate::hooks::hooks().is_tracked(&repo, "opencode.json") {
+    let tracked =
+        system::git::run(Some(&repo), &["ls-files", "--", "opencode.json"]).map_err(|e| {
+            anyhow!(
+                "Could not check whether {} is tracked by Git: {e:#}",
+                repo.join("opencode.json").display()
+            )
+        })?;
+    let config_override = if !tracked.trim().is_empty() {
         let path = repo
             .join(".openresearch")
             .join("agent")

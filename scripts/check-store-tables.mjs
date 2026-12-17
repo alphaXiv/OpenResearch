@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -9,7 +9,7 @@ const TABLES = {
   chat_report_versions: ['chats'],
   chat_reports: ['chats'],
   chat_runs: ['runs'],
-  chat_sessions: ['chats', 'projects', 'turns', 'runs', 'src'],
+  chat_sessions: ['chats', 'projects', 'turns', 'runs'],
   chat_steer_receipts: ['turns'],
   chat_subscriptions: ['chats'],
   chat_turns: ['turns', 'chats'],
@@ -19,8 +19,8 @@ const TABLES = {
   env_var_descriptions: ['projects'],
   host_roots: ['remote'],
   hosts: ['remote'],
-  local_experiments: ['projects', 'runs', 'src'],
-  local_projects: ['projects', 'src'],
+  local_experiments: ['projects', 'runs'],
+  local_projects: ['projects'],
   native_invocation_identities: ['turns'],
   native_usage_baselines: ['turns'],
   native_usage_totals: ['turns'],
@@ -48,6 +48,74 @@ const TABLES = {
   watch_looks: ['runs'],
 }
 const OUTSIDE_DB = ['src/store_import.rs']
+const DB_TYPES = {
+  AccountDb: 'account',
+  AppDb: 'src',
+  ChatsDb: 'chats',
+  ProjectsDb: 'projects',
+  RemoteDb: 'remote',
+  RunsDb: 'runs',
+  TurnsDb: 'turns',
+}
+const PENDING = {
+  RunsDb: [
+    'crates/chats/src/commands/mod.rs',
+    'crates/chats/src/commands/swarm.rs',
+    'crates/chats/src/commands/tools.rs',
+    'crates/chats/src/handoff.rs',
+    'crates/chats/src/lib.rs',
+    'crates/chats/src/observer.rs',
+    'crates/chats/src/playbook.rs',
+    'crates/chats/src/report.rs',
+    'crates/chats/src/run_notices.rs',
+    'crates/chats/src/swarm.rs',
+    'src/commands/exp_estimate.rs',
+    'src/commands/up.rs',
+    'src/commands/up/api_v2.rs',
+    'src/commands/up/compute_settings.rs',
+    'src/commands/up/delete_project.rs',
+    'src/commands/up/event_stream.rs',
+    'src/commands/up/sidebar.rs',
+    'src/local/demo.rs',
+    'src/local/remote_cleanup.rs',
+    'src/local/share.rs',
+    'src/local/spend.rs',
+    'src/store_import.rs',
+  ],
+  ChatsDb: [
+    'src/commands/up.rs',
+    'src/commands/up/command.rs',
+    'src/commands/up/delete_project.rs',
+    'src/commands/up/search.rs',
+    'src/commands/up/sidebar.rs',
+    'src/commands/up/usage.rs',
+    'src/local/demo.rs',
+    'src/local/share.rs',
+  ],
+  TurnsDb: [
+    'crates/chats/src/commands/mod.rs',
+    'crates/chats/src/commands/swarm.rs',
+    'crates/chats/src/commands/tools.rs',
+    'crates/chats/src/delegation.rs',
+    'crates/chats/src/events.rs',
+    'crates/chats/src/forks.rs',
+    'crates/chats/src/handoff.rs',
+    'crates/chats/src/lib.rs',
+    'crates/chats/src/news.rs',
+    'crates/chats/src/queue.rs',
+    'crates/chats/src/report.rs',
+    'crates/chats/src/run_notices.rs',
+    'crates/chats/src/settings.rs',
+    'crates/chats/src/shell.rs',
+    'crates/chats/src/swarm.rs',
+    'crates/chats/src/switch.rs',
+    'crates/chats/src/usage_hold.rs',
+    'src/commands/mcp.rs',
+    'src/commands/up/usage.rs',
+    'src/local/demo.rs',
+    'src/local/share.rs',
+  ],
+}
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const shown = file => relative(repo, file).replaceAll('\\', '/')
@@ -59,7 +127,7 @@ for (const table of declared) if (!TABLES[table]) errors.push(`crates/store/src/
 for (const table of Object.keys(TABLES)) if (!declared.has(table)) errors.push(`scripts/check-store-tables.mjs: ${table} is not a table in crates/store/src/schema.rs`)
 
 function blank(source) {
-  return source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:\\.|[^"\\])*"/g, text => text.replace(/[^\n]/g, ' '))
+  return source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|(?<!\w)b?r(#*)"[\s\S]*?"\1|'(?:\\[\s\S]|[^'\\])'|"(?:\\[\s\S]|[^"\\])*"/g, text => text.replace(/[^\n]/g, ' '))
 }
 
 function* files(dir) {
@@ -76,16 +144,22 @@ for (const entry of readdirSync(join(repo, 'crates'), { withFileTypes: true })) 
 }
 
 for (const [crate, root] of roots) {
-  let paths
-  try {
-    paths = [...files(root)]
-  } catch (error) {
-    if (error.code === 'ENOENT') continue
-    throw error
-  }
-  for (const path of paths) {
+  for (const path of files(root)) {
     const text = blank(readFileSync(path, 'utf8'))
     const line = at => text.slice(0, at).split('\n').length
+    const inDb = shown(path).split('/').includes('db')
+    const named = new Set()
+    for (const match of text.matchAll(new RegExp(`\\b(${Object.keys(DB_TYPES).join('|')})\\b`, 'g'))) {
+      const [type, owner] = [match[1], DB_TYPES[match[1]]]
+      if (owner === crate || inDb) continue
+      named.add(type)
+      if (!(PENDING[type] ?? []).includes(shown(path))) {
+        errors.push(`${shown(path)}:${line(match.index)}: ${crate} uses ${type}; call ${owner}'s public functions instead`)
+      }
+    }
+    for (const [type, pending] of Object.entries(PENDING)) {
+      if (pending.includes(shown(path)) && !named.has(type)) errors.push(`${shown(path)}: no longer uses ${type}; remove it from PENDING in scripts/check-store-tables.mjs`)
+    }
     const used = []
     for (const match of text.matchAll(/\bschema::(\{[^}]*\}|\*|[a-z_]+)/g)) {
       const names = match[1].startsWith('{') ? match[1].slice(1, -1).match(/[a-z_*]+/g) ?? [] : [match[1]]
@@ -106,6 +180,10 @@ for (const [crate, root] of roots) {
       }
     }
   }
+}
+
+for (const [type, pending] of Object.entries(PENDING)) {
+  for (const path of pending) if (!existsSync(join(repo, path))) errors.push(`scripts/check-store-tables.mjs: PENDING lists ${path} for ${type}, which does not exist`)
 }
 
 if (errors.length) {

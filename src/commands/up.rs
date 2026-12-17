@@ -418,25 +418,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
     if !persistent_host && !args.app_window {
         spawn_restart_when_idle(state.clone());
     }
-    let live_events = state.events.clone();
-    projects::paper::set_event_sink(Box::new(move |event| {
-        live_events.emit(match event {
-            projects::paper::LiveEvent::Status { key, status } => {
-                UiEvent::OverleafLive { key, status }
-            }
-            projects::paper::LiveEvent::Pulled {
-                key,
-                project_id,
-                session_id,
-                paths,
-            } => UiEvent::OverleafPulled {
-                key,
-                project_id,
-                session_id,
-                paths,
-            },
-        })
-    }));
 
     let app = router(state.clone(), api.clone(), remote_auth.clone(), reach)
         .into_make_service_with_connect_info::<SocketAddr>();

@@ -1,3 +1,4 @@
+use crate::ui_event::{UiEvent, UiEvents};
 use axum::extract::{FromRequest, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -57,7 +58,7 @@ impl From<Cx> for projects::routes::Cx {
         let state = cx.state;
         Self {
             catalog: state.harnesses.clone(),
-            wiring: Arc::new(projects_wiring(state.chat.clone())),
+            wiring: Arc::new(projects_wiring(state.chat.clone(), state.events.clone())),
             creation: state.lifecycle.project_creation_lock.clone(),
             publications: state.lifecycle.publication_locks.clone(),
             host: Arc::new(state),
@@ -131,7 +132,7 @@ fn chats_wiring(state: Server) -> chats::commands::Wiring {
     }
 }
 
-fn projects_wiring(chat: Arc<chats::Chats>) -> projects::routes::Wiring {
+fn projects_wiring(chat: Arc<chats::Chats>, events: UiEvents) -> projects::routes::Wiring {
     let busy = chat.clone();
     projects::routes::Wiring {
         busy_sessions: Box::new(move || {
@@ -145,6 +146,24 @@ fn projects_wiring(chat: Arc<chats::Chats>) -> projects::routes::Wiring {
         warm_starter: Box::new(chats::text::warm_starter),
         pick_folder: crate::folder_picker::pick_folder,
         lit_sources: super::lit_sources,
+        live_events: Arc::new(move |event| {
+            events.emit(match event {
+                projects::paper::LiveEvent::Status { key, status } => {
+                    UiEvent::OverleafLive { key, status }
+                }
+                projects::paper::LiveEvent::Pulled {
+                    key,
+                    project_id,
+                    session_id,
+                    paths,
+                } => UiEvent::OverleafPulled {
+                    key,
+                    project_id,
+                    session_id,
+                    paths,
+                },
+            })
+        }),
     }
 }
 

@@ -8,13 +8,9 @@ pub mod spend;
 pub mod storage;
 pub mod trackio;
 
-use chats::db::ChatsDb;
-use projects::db::ProjectsDb;
 use store::Store;
 use system::error::Result;
 use system::now_ms;
-
-pub const FLAVOR_REQUIRED_BACKENDS: &[&str] = &["hf", "modal", "openresearch"];
 
 pub fn apply_compute_default(
     store: &Store,
@@ -30,28 +26,6 @@ pub fn apply_compute_default(
     *backend = b;
     *flavor = f;
     Ok(())
-}
-
-pub fn disabled_lit_sources(
-    store: &Store,
-    chat: Option<&str>,
-    project_id: Option<&str>,
-) -> Result<Vec<String>> {
-    if let Some(own) = chat
-        .map(|chat| ChatsDb(store).chat_lit_sources(chat))
-        .transpose()?
-        .flatten()
-    {
-        return Ok(own);
-    }
-    let project = match project_id {
-        Some(id) => ProjectsDb(store).project_settings(id)?.disabled_lit_sources,
-        None => None,
-    };
-    match project {
-        Some(project) => Ok(project),
-        None => Ok(system::settings::read()?.disabled_lit_sources),
-    }
 }
 
 pub async fn disabled_lit_sources_here() -> Result<Vec<String>> {

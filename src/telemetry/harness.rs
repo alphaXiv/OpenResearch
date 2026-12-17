@@ -1,6 +1,6 @@
 use account::telemetry::*;
 use serde_json::{json, Value};
-use system::settings::{InitialSnapshot, Settings};
+use system::settings::Settings;
 
 pub(crate) use agents::setup::InstallStep;
 use agents::setup::{MANAGED_INSTALL, MANAGED_LOOKUP};
@@ -68,30 +68,7 @@ pub(crate) fn capture_initial(harnesses: &Value) {
     if system::settings::update(|settings| ensure_initial(settings, &install, harnesses)).is_err() {
         return;
     }
-    let mut queued = Vec::new();
-    let saved = system::settings::update(|settings| {
-        for snapshot in [
-            &mut settings.harness_snapshot,
-            &mut settings.acp_harness_snapshot,
-        ]
-        .into_iter()
-        .filter_map(Option::as_mut)
-        .filter(|snapshot| !snapshot.queued)
-        {
-            if let Some(path) = uuid::Uuid::parse_str(&snapshot.event_id)
-                .ok()
-                .and_then(|id| persist_payload(outbox_dir(), id, &snapshot.payload))
-            {
-                snapshot.queued = true;
-                queued.push((path, snapshot.payload.clone()));
-            }
-        }
-    });
-    if saved.is_ok() {
-        for (path, payload) in queued {
-            register_pending(tokio::spawn(deliver_payload(Some(path), payload)));
-        }
-    }
+    send_initial_state_snapshots();
 }
 
 fn ensure_initial(settings: &mut Settings, install: &str, harnesses: &Value) {
@@ -100,7 +77,7 @@ fn ensure_initial(settings: &mut Settings, install: &str, harnesses: &Value) {
         .map(Vec::as_slice)
         .unwrap_or_default();
     if settings.harness_snapshot.is_none() {
-        settings.harness_snapshot = Some(initial_snapshot(
+        settings.harness_snapshot = Some(initial_state_snapshot(
             install,
             IDS.iter().map(|id| {
                 let info = items
@@ -128,33 +105,11 @@ fn ensure_initial(settings: &mut Settings, install: &str, harnesses: &Value) {
             }
         }
         if !acp.is_empty() {
-            settings.acp_harness_snapshot = Some(initial_snapshot(
+            settings.acp_harness_snapshot = Some(initial_state_snapshot(
                 install,
                 acp.into_iter().map(|(id, info)| state(id, info)),
             ));
         }
-    }
-}
-
-fn initial_snapshot(install: &str, states: impl Iterator<Item = Value>) -> InitialSnapshot {
-    let event_id = uuid::Uuid::new_v4();
-    let mut payload = build_payload_with_id("harness_initial_state", install, event_id, json!({}));
-    let template = payload["events"][0].clone();
-    payload["events"] = Value::Array(
-        states
-            .map(|properties| {
-                let mut event = template.clone();
-                event["eventId"] = json!(uuid::Uuid::new_v4().to_string());
-                event["properties"] = properties;
-                event
-            })
-            .collect(),
-    );
-    InitialSnapshot {
-        event_id: event_id.to_string(),
-        payload,
-        queued: false,
-        unknown: Default::default(),
     }
 }
 
@@ -170,23 +125,14 @@ pub(crate) fn capture_detect(
         return;
     }
     debug_assert!(contract::DETECT_PASSES.contains(&pass), "{pass}");
-    let Some(install) = install_id() else { return };
-    let event_id = uuid::Uuid::new_v4();
-    let payload = build_payload_with_id(
-        "harness_detect",
-        &install,
-        event_id,
-        json!({
-            "fillId": fill_id.to_string(),
-            "pass": pass,
-            "durationMs": duration_ms.min(9_007_199_254_740_991),
-            "firstReadyMs": first_ready_ms.map(|ms| ms.min(9_007_199_254_740_991)),
-            "installed": installed.min(64),
-            "ready": ready.min(64),
-        }),
-    );
-    let path = persist_payload(outbox_dir(), event_id, &payload);
-    register_pending(tokio::spawn(deliver_payload(path, payload)));
+    capture(Event::HarnessDetect {
+        fill_id,
+        pass,
+        duration_ms,
+        first_ready_ms,
+        installed,
+        ready,
+    });
 }
 
 fn step_label(step: InstallStep) -> &'static str {

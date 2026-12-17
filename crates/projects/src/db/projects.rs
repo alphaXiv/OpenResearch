@@ -103,6 +103,18 @@ impl ProjectsDb<'_> {
         Ok(settings)
     }
 
+    pub fn create_local_project_if_absent(self, p: &LocalProject) -> Result<bool> {
+        let inserted = diesel::insert_or_ignore_into(schema::local_projects::table)
+            .values(p)
+            .execute(&mut *self.conn())?;
+        Ok(inserted != 0)
+    }
+
+    pub fn delete_local_project(self, id: &str) -> Result<()> {
+        diesel::delete(schema::local_projects::table.find(id)).execute(&mut *self.conn())?;
+        Ok(())
+    }
+
     pub fn create_local_project(self, p: &LocalProject) -> Result<()> {
         diesel::insert_into(schema::local_projects::table)
             .values(p)

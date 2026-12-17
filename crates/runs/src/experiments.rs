@@ -6,7 +6,6 @@ use system::error::{anyhow, Result};
 use system::now_ms;
 
 use crate::db::RunsDb;
-use projects::db::ProjectsDb;
 use projects::git::Repo;
 use store::{LocalExperiment, LocalProject};
 use system::paths::slugify;
@@ -371,10 +370,10 @@ fn create_experiment_locked(
     Ok(experiment)
 }
 
-pub fn experiment_project_settings(exp_id: &str) -> Result<projects::db::ProjectSettings> {
+pub fn experiment_project_settings(exp_id: &str) -> Result<projects::ProjectSettings> {
     let store = Store::open()?;
     match RunsDb(&store).get_local_experiment(exp_id)? {
-        Some(experiment) => ProjectsDb(&store).project_settings(&experiment.project_id),
+        Some(experiment) => projects::settings(&store, &experiment.project_id),
         None => Ok(Default::default()),
     }
 }

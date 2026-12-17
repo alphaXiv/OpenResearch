@@ -17,6 +17,13 @@ pub struct SessionExperiment {
 }
 
 impl RunsDb<'_> {
+    pub fn insert_local_experiment(self, e: &LocalExperiment) -> Result<()> {
+        diesel::insert_into(schema::local_experiments::table)
+            .values(e)
+            .execute(&mut *self.conn())?;
+        Ok(())
+    }
+
     pub fn create_local_experiment(self, e: &LocalExperiment) -> Result<()> {
         use schema::local_experiments;
         let tx = self.begin_immediate()?;

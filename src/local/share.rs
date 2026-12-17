@@ -6,9 +6,6 @@ use std::sync::LazyLock;
 use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 
-use crate::db::AppDb;
-use chats::db::ChatsDb;
-use projects::db::ProjectsDb;
 use runs::db::RunsDb;
 use store::{log_path, Store, StoredChatSession, StoredRun};
 use store::{LocalExperiment, LocalProject};
@@ -603,13 +600,11 @@ fn import_into(
     });
     let registered = || {
         let target = system::paths::canonicalize(target).ok();
-        ProjectsDb(store)
-            .list_local_projects()
-            .is_ok_and(|projects| {
-                projects
-                    .iter()
-                    .any(|project| system::paths::canonicalize(&project.repo_path).ok() == target)
-            })
+        projects::list(store).is_ok_and(|projects| {
+            projects
+                .iter()
+                .any(|project| system::paths::canonicalize(&project.repo_path).ok() == target)
+        })
     };
     if imported.is_err() && target.exists() && !registered() {
         let _ = std::fs::remove_dir_all(target);
@@ -789,12 +784,7 @@ fn import_staged(
         else {
             continue;
         };
-        ChatsDb(store).create_chat_session(&session)?;
-        for message in &messages {
-            TurnsDb(store).upsert_chat_message(message)?;
-        }
-        TurnsDb(store)
-            .set_chat_session_active_leaf(&session.id, session.active_leaf_id.as_deref())?;
+        chats::import_session(store, &session, &messages)?;
     }
     for experiment in &manifest.experiments {
         RunsDb(store).create_local_experiment(&LocalExperiment {
@@ -863,9 +853,11 @@ fn import_staged(
         if !artifacts_existed {
             let _ = std::fs::remove_dir_all(&artifacts);
         }
-        if let Err(cleanup) =
-            AppDb(store).delete_local_project_with(leases, &project.id, None::<fn() -> Result<()>>)
-        {
+        if let Err(cleanup) = chats::db::ChatsDb(store).delete_local_project_with(
+            leases,
+            &project.id,
+            None::<fn() -> Result<()>>,
+        ) {
             return Err(anyhow!(
                 "{} {} was added but is incomplete, and removing it failed ({cleanup}): delete it from OpenResearch.",
                 error.to_string().trim_end_matches('.').to_string() + ".",

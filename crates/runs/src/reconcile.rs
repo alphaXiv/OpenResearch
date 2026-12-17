@@ -76,14 +76,14 @@ fn observed(phase: Phase, contact: &Contact, observation: Observation, now: i64)
             exit_code: code.map(i64::from),
             reason: note.as_ref().map(|unreadable| {
                 if unreadable.is_empty() {
-                    crate::LABELS["run_notice_cancel_uncovered"].clone()
+                    compute::label("run_notice_cancel_uncovered").to_owned()
                 } else {
                     let pids = unreadable
                         .iter()
                         .map(u32::to_string)
                         .collect::<Vec<_>>()
                         .join(", ");
-                    crate::LABELS["run_notice_cancel_unreadable"].replace("{pids}", &pids)
+                    compute::label("run_notice_cancel_unreadable").replace("{pids}", &pids)
                 }
             }),
             cancel_unconfirmed: Some(note),
@@ -577,7 +577,7 @@ impl Engine {
                         ) && super::handle_of(&run).is_some_and(|handle| handle.is_rental())
                         {
                             body.push(' ');
-                            body.push_str(&crate::LABELS["run_notice_rental_billing"]);
+                            body.push_str(compute::label("run_notice_rental_billing"));
                         }
                         (ATTENTION, body)
                     })

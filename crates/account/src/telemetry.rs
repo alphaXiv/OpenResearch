@@ -6,7 +6,7 @@ use std::time::Duration;
 use crate::db::AccountDb;
 use serde_json::json;
 use system::error::Result;
-use system::settings::ResearchProfile;
+use system::settings::{InitialSnapshot, ResearchProfile};
 
 const EVENT_PREFIX: &str = "cli_";
 pub const ANALYTICS_PATH: &str = "/analytics/v1/cli-events";
@@ -83,7 +83,7 @@ fn sign_in() -> Option<&'static str> {
     }
 }
 
-pub fn outbox_dir() -> PathBuf {
+fn outbox_dir() -> PathBuf {
     system::paths::config_dir().join("telemetry-outbox")
 }
 
@@ -352,7 +352,7 @@ fn is_ci() -> bool {
     std::env::var_os("CI").is_some()
 }
 
-pub fn build_payload_with_id(
+fn build_payload_with_id(
     event: &str,
     install_id: &str,
     event_id: uuid::Uuid,
@@ -432,7 +432,7 @@ pub async fn post_payload(payload: &serde_json::Value) -> DeliveryOutcome {
     }
 }
 
-pub fn persist_payload(
+fn persist_payload(
     dir: PathBuf,
     event_id: uuid::Uuid,
     payload: &serde_json::Value,
@@ -446,7 +446,7 @@ pub fn persist_payload(
     Some(path)
 }
 
-pub async fn deliver_payload(path: Option<PathBuf>, payload: serde_json::Value) {
+async fn deliver_payload(path: Option<PathBuf>, payload: serde_json::Value) {
     if !is_enabled(flag()) {
         return;
     }
@@ -469,7 +469,7 @@ async fn deliver_retry_payload(path: PathBuf, payload: serde_json::Value) {
     }
 }
 
-pub fn register_pending(handle: tokio::task::JoinHandle<()>) {
+fn register_pending(handle: tokio::task::JoinHandle<()>) {
     if let Ok(mut handles) = pending().lock() {
         handles.retain(|pending| !pending.is_finished());
         handles.push(handle);
@@ -513,16 +513,66 @@ fn hashed_chat_ref(install_id: &str, chat_id: &str) -> String {
         .to_string()
 }
 
-pub fn pending_event_payload(
-    event: &str,
-    properties: serde_json::Value,
-) -> Option<(String, serde_json::Value)> {
+pub fn staged(event: Event<'_>) -> Option<(String, serde_json::Value)> {
     if !is_enabled(flag()) {
         return None;
     }
+    let (name, properties) = event.wire()?;
     let event_id = uuid::Uuid::new_v4();
-    let payload = build_payload_with_id(event, &install_id()?, event_id, properties);
+    let payload = build_payload_with_id(name, &install_id()?, event_id, properties);
     Some((event_id.to_string(), payload))
+}
+
+pub fn initial_state_snapshot(
+    install: &str,
+    states: impl Iterator<Item = serde_json::Value>,
+) -> InitialSnapshot {
+    let event_id = uuid::Uuid::new_v4();
+    let mut payload = build_payload_with_id("harness_initial_state", install, event_id, json!({}));
+    let template = payload["events"][0].clone();
+    payload["events"] = serde_json::Value::Array(
+        states
+            .map(|properties| {
+                let mut event = template.clone();
+                event["eventId"] = json!(uuid::Uuid::new_v4().to_string());
+                event["properties"] = properties;
+                event
+            })
+            .collect(),
+    );
+    InitialSnapshot {
+        event_id: event_id.to_string(),
+        payload,
+        queued: false,
+        unknown: Default::default(),
+    }
+}
+
+pub fn send_initial_state_snapshots() {
+    let mut queued = Vec::new();
+    let saved = system::settings::update(|settings| {
+        for snapshot in [
+            &mut settings.harness_snapshot,
+            &mut settings.acp_harness_snapshot,
+        ]
+        .into_iter()
+        .filter_map(Option::as_mut)
+        .filter(|snapshot| !snapshot.queued)
+        {
+            if let Some(path) = uuid::Uuid::parse_str(&snapshot.event_id)
+                .ok()
+                .and_then(|id| persist_payload(outbox_dir(), id, &snapshot.payload))
+            {
+                snapshot.queued = true;
+                queued.push((path, snapshot.payload.clone()));
+            }
+        }
+    });
+    if saved.is_ok() {
+        for (path, payload) in queued {
+            register_pending(tokio::spawn(deliver_payload(Some(path), payload)));
+        }
+    }
 }
 
 fn transfer_pending_events() {
@@ -771,6 +821,16 @@ pub enum Event<'a> {
         members: usize,
     },
     HarnessSetup(HarnessSetup<'a>),
+    HarnessDetect {
+        fill_id: uuid::Uuid,
+        pass: &'a str,
+        duration_ms: u64,
+        first_ready_ms: Option<u64>,
+        installed: usize,
+        ready: usize,
+    },
+    ChatModelUsage(serde_json::Value),
+    ExperimentFinished(serde_json::Value),
 }
 
 pub struct SwarmRoster<'a> {
@@ -974,6 +1034,26 @@ impl Event<'_> {
                     "errorExcerpt": setup.error_excerpt,
                 }),
             ),
+            Self::HarnessDetect {
+                fill_id,
+                pass,
+                duration_ms,
+                first_ready_ms,
+                installed,
+                ready,
+            } => (
+                "harness_detect",
+                json!({
+                    "fillId": fill_id.to_string(),
+                    "pass": pass,
+                    "durationMs": duration_ms.min(9_007_199_254_740_991),
+                    "firstReadyMs": first_ready_ms.map(|ms| ms.min(9_007_199_254_740_991)),
+                    "installed": installed.min(64),
+                    "ready": ready.min(64),
+                }),
+            ),
+            Self::ChatModelUsage(properties) => ("chat_model_usage", properties),
+            Self::ExperimentFinished(properties) => ("experiment_finished", properties),
         })
     }
 }

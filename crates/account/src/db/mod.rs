@@ -1,8 +1,6 @@
 mod telemetry;
 mod ui_state;
 
-pub use telemetry::*;
-
 #[derive(Clone, Copy)]
 pub struct AccountDb<'a>(pub &'a store::Store);
 

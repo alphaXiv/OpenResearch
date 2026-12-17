@@ -15,7 +15,6 @@ use turns::TurnOverrides;
 use super::Cx;
 use crate::db::ChatsDb;
 use crate::{delegation, env_request, news};
-use projects::db::ProjectsDb;
 use runs::db::RunsDb;
 use turns::db::TurnsDb;
 
@@ -1990,8 +1989,7 @@ async fn chats(state: &Cx, caller: &StoredChatSession, args: &ChatsArgs) -> Resu
     let store = Store::open()?;
     let listing = Listing {
         activity,
-        projects: ProjectsDb(&store)
-            .list_local_projects()?
+        projects: projects::list(&store)?
             .into_iter()
             .map(|project| (project.id, project.name))
             .collect(),

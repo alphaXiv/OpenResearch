@@ -2,13 +2,10 @@ pub mod adapters;
 pub mod backend;
 pub mod commands;
 pub mod handle;
-mod hooks;
 pub mod jobs;
 pub mod prepare;
 pub mod ssh_identity;
 pub mod trackio;
-
-pub use hooks::{install_hooks, Hooks};
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -60,10 +57,19 @@ pub fn validate_compute_default(backend: &str, flavor: Option<&str>) -> Result<(
 
 pub const RUN_ID_ENV: &str = "ORX_RUN_ID";
 
-pub fn launch_env(run: &StoredRun) -> Result<HashMap<String, String>> {
-    let hooks = hooks::hooks()?;
-    let mut env = hooks.saved_run_env(run)?;
-    let context = hooks.run_context_env(run, &env);
+static LABELS: std::sync::LazyLock<HashMap<String, String>> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../ui/messages/en.json"))
+        .expect("English message catalog")
+});
+
+pub fn label(key: &str) -> &'static str {
+    &LABELS[key]
+}
+
+fn launch_env(intent: &backend::RunIntent) -> Result<HashMap<String, String>> {
+    let run = &intent.run;
+    let mut env = (intent.env.saved)(run)?;
+    let context = (intent.env.context)(run, &env);
     env.extend(context);
     if let Ok(token) = crate::jobs::huggingface::resolve_token() {
         env.entry("HF_TOKEN".to_string()).or_insert(token);
@@ -642,6 +648,7 @@ pub struct Deps<'a> {
     pub ledger: Arc<dyn backend::Ledger>,
     pub ssh: &'a dyn Fn(&handle::Key) -> Result<Arc<adapters::ssh::Ssh>>,
     pub boxes: adapters::openresearch::TransportFactory,
+    pub env: backend::RunEnv,
 }
 
 pub fn open(key: &handle::Key, deps: Deps<'_>) -> Result<Arc<dyn backend::Backend>> {
@@ -660,6 +667,7 @@ pub fn open(key: &handle::Key, deps: Deps<'_>) -> Result<Arc<dyn backend::Backen
         Key::OpenResearch { .. } => Arc::new(adapters::openresearch::OpenResearch::new(
             deps.ledger,
             deps.boxes,
+            deps.env,
         )),
     })
 }

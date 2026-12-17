@@ -12,8 +12,6 @@ use turns::db::StoredChatMessage;
 use agents::transcript::{WirePart, WireToolState};
 use store::{LocalExperiment, LocalProject};
 
-use crate::db::AppDb;
-use projects::db::ProjectsDb;
 use projects::demo::{
     BRANCH, FIGURE_SESSION_ID, LITERATURE_SESSION_ID, OWNER, PROJECT_SLUG, REPO, SESSION_ID,
 };
@@ -356,8 +354,7 @@ fn seed_at(
         });
     }
     if repo.exists() {
-        if let Some(project) = ProjectsDb(store)
-            .list_local_projects()?
+        if let Some(project) = projects::list(store)?
             .into_iter()
             .find(|project| same_path(&project.repo_path, repo))
         {
@@ -675,7 +672,7 @@ fn seed_at(
         .join(PROJECT_ID)
         .join(LITERATURE_SESSION_ID);
     projects::git::Repo::open(repo).ensure_worktree_at(&literature_worktree, &commit_sha)?;
-    let newly_created = AppDb(store).create_demo_snapshot(
+    let newly_created = chats::db::ChatsDb(store).create_demo_snapshot(
         &project,
         &[experiment, lr_probe, vocab_probe],
         &run,
@@ -813,18 +810,12 @@ fn demo_project_slug(store: &Store) -> Result<String> {
     if let Some(project) = store.get_local_project(PROJECT_ID)? {
         return Ok(project.slug);
     }
-    if ProjectsDb(store)
-        .get_local_project_by_slug(PROJECT_SLUG)?
-        .is_none()
-    {
+    if projects::by_slug(store, PROJECT_SLUG)?.is_none() {
         return Ok(PROJECT_SLUG.into());
     }
     let mut candidate = FALLBACK_PROJECT_SLUG.to_string();
     let mut suffix = 2;
-    while ProjectsDb(store)
-        .get_local_project_by_slug(&candidate)?
-        .is_some()
-    {
+    while projects::by_slug(store, &candidate)?.is_some() {
         candidate = format!("{FALLBACK_PROJECT_SLUG}_{suffix}");
         suffix += 1;
     }

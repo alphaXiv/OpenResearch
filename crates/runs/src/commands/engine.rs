@@ -339,20 +339,18 @@ impl Command for ExperimentStatus {
                     .or_else(|| rows.first()),
             };
             let (monitor, monitor_error) = match selected {
-                Some(run) => {
-                    match crate::monitor::monitor(&store, run, api.cancel_error(&run.id)) {
-                        Ok((_, monitor)) => (crate::monitor::bounded(monitor), None),
-                        Err(cause) => (
-                            crate::monitor::offline(
-                                &store,
-                                run,
-                                system::now_ms(),
-                                api.cancel_error(&run.id),
-                            )?,
-                            Some(format!("{cause:#}")),
-                        ),
-                    }
-                }
+                Some(run) => match crate::monitor::monitor(&api.engine, &store, run) {
+                    Ok((_, monitor)) => (crate::monitor::bounded(monitor), None),
+                    Err(cause) => (
+                        crate::monitor::offline(
+                            &store,
+                            run,
+                            system::now_ms(),
+                            api.cancel_error(&run.id),
+                        )?,
+                        Some(format!("{cause:#}")),
+                    ),
+                },
                 None => (Value::Null, None),
             };
             let mut runs = rows
@@ -605,7 +603,7 @@ impl Command for Revise {
             ));
         };
         RunsDb(&store).record_revision(&id, &turn)?;
-        crate::monitor::advance(&store, &run, system::now_ms(), api.cancel_error(&id))?;
+        crate::monitor::advance(&api.engine, &store, &run, system::now_ms())?;
         drop(store);
         let state = RunsDb(&api.store()).engine_run_state(&id)?;
         api.engine.bus.publish(crate::bus::RunEvent::Changed {
@@ -678,7 +676,7 @@ async fn choose(
         }
         crate::db::Chosen::Repeated => {}
         crate::db::Chosen::Recorded if choice == "stop" => {
-            if let Err(error) = api.runtime.cancel(&run, &stop_words, Some(&stop)).await {
+            if let Err(error) = api.cancel(&run, &stop_words, Some(&stop)).await {
                 eprintln!("orx up: stopping run {id} at flag {flag_id}: {error:#}");
             }
         }
@@ -695,7 +693,7 @@ async fn choose(
         let Some(touched) = &RunsDb(&store).get_run(&touched.id)? else {
             continue;
         };
-        crate::monitor::advance(&store, touched, now, api.cancel_error(&touched.id))?;
+        crate::monitor::advance(&api.engine, &store, touched, now)?;
         let state = RunsDb(&store).engine_run_state(&touched.id)?;
         let phase = Phase::parse(&touched.status).unwrap_or(Phase::Running);
         api.engine.bus.publish(crate::bus::RunEvent::Changed {
@@ -1014,7 +1012,7 @@ impl Command for RetryHost {
     async fn handle(cx: Cx, HostAliasPath { alias }: HostAliasPath, (): ()) -> ApiResult<HostView> {
         use remote::transport::{HostClass, Status};
         let api = cx.runs.clone();
-        let states = api.runtime.host_states(&alias);
+        let states = api.host_states(&alias);
         if states.is_empty() {
             return Err(ApiError(StatusCode::NOT_FOUND, "Host not in use".into()));
         }
@@ -1028,8 +1026,8 @@ impl Command for RetryHost {
                 "Host requires Connect".into(),
             ));
         }
-        api.runtime.retry_host(&alias).await;
-        let states = api.runtime.host_states(&alias);
+        api.retry_host(&alias).await;
+        let states = api.host_states(&alias);
         let (root, state) = states
             .iter()
             .max_by_key(|(_, state)| state.status.severity())
@@ -1075,9 +1073,7 @@ impl Command for Cleanup {
                 ),
             ));
         }
-        Ok(CleanedUp(
-            api.runtime.cleanup(&WatchedRun { id, handle }).await?,
-        ))
+        Ok(CleanedUp(api.cleanup(&WatchedRun { id, handle }).await?))
     }
 }
 
@@ -1167,8 +1163,7 @@ impl Command for Compute {
         } else {
             None
         };
-        api.runtime
-            .compute(action, args, prompt)
+        api.compute(action, args, prompt)
             .await
             .map(ComputeCheck)
             .map_err(bad_request)
@@ -1426,7 +1421,7 @@ pub async fn read_log(
         return Err(ApiError(StatusCode::NOT_FOUND, message.into()));
     };
     let fetch = async {
-        let backend = api.runtime.backend(&run)?;
+        let backend = api.backend(&run)?;
         let watched = WatchedRun {
             id: id.to_owned(),
             handle,

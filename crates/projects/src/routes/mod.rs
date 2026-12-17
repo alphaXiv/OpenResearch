@@ -41,6 +41,7 @@ pub struct Wiring {
     pub warm_starter: Box<dyn Fn(LocalProject, String, Option<agents::StarterAgent>) + Send + Sync>,
     pub pick_folder: fn() -> Result<Option<PathBuf>>,
     pub lit_sources: fn(Vec<String>) -> Result<Vec<String>>,
+    pub live_events: crate::paper::Events,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
