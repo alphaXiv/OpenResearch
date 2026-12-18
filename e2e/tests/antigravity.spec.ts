@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import type { Page } from '@playwright/test'
 import type { Orx } from '../src/orx.ts'
 import { chatState, expect, send, test, told } from '../src/test.ts'
@@ -16,7 +17,11 @@ function agentLog(orx: Orx): Logged[] {
 
 const prompts = (orx: Orx) => agentLog(orx).filter(({ direction, message }) => direction === '←' && message.method === 'session/prompt')
 const promptText = ({ message }: Logged) => (message.params.prompt as { text?: string }[]).map((block) => block.text ?? '').join('\n')
-const steerPrompts = (orx: Orx) => prompts(orx).filter((prompt) => !promptText(prompt).includes('.openresearch/agent/'))
+const steerPrompts = (orx: Orx) => {
+  const log = agentLog(orx)
+  const answered = (request: Logged, until: number) => log.slice(0, until).some(({ pid, direction, message }) => pid === request.pid && direction === '→' && message.id === request.message.id && !message.method)
+  return log.filter((entry, at) => entry.direction === '←' && entry.message.method === 'session/prompt' && log.slice(0, at).some((earlier) => earlier.pid === entry.pid && earlier.direction === '←' && earlier.message.method === 'session/prompt' && !answered(earlier, at)))
+}
 
 async function openAntigravity(orx: Orx, page: Page, name: string) {
   await orx.onboard('', { harness: 'antigravity' })
@@ -38,6 +43,36 @@ test('an Antigravity turn streams text and a command, and the next turn reuses i
   const sessions = agentLog(orx).filter(({ direction, message }) => direction === '←' && message.method === 'session/new')
   expect(sessions).toHaveLength(1)
   expect(prompts(orx).map(promptText)).toEqual([expect.stringContaining('Plan the ablation.'), expect.stringContaining('Start with the decoder.')])
+})
+
+test('Antigravity gets its playbook as a system prompt when its session starts, not again when it reopens', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ antigravity: true })
+  await openAntigravity(orx, page, 'agy-playbook')
+  agent.script('Plan the ablation.', [{ say: 'The ablation plan is ready.' }, { exit: 1 }])
+  agent.script('Start with the decoder.', [{ say: 'Starting with the decoder heads.' }])
+  await send(page, 'Plan the ablation.')
+  await expect(page.getByText('The ablation plan is ready.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  await send(page, 'Start with the decoder.')
+  await expect(page.getByText('Starting with the decoder heads.')).toBeVisible()
+  const opened = agentLog(orx).filter(({ direction, message }) => direction === '←' && /^session\/(new|load|resume)$/.test(message.method ?? ''))
+  expect(opened.map(({ message }) => message.method)).toEqual(['session/new', 'session/load'])
+  const created = opened[0]!.message.params
+  expect(created._meta.antigravity.systemPrompt.append).toBe(readFileSync(path.join(created.cwd, '.openresearch/agent/autoresearch-local.md'), 'utf8'))
+  expect(opened[1]!.message.params._meta).toBeUndefined()
+  expect(prompts(orx).map(promptText)).toEqual([expect.stringContaining('Plan the ablation.'), expect.stringContaining('Start with the decoder.')])
+  expect(prompts(orx).map(promptText).filter((text) => text.includes('Read and follow'))).toEqual([])
+})
+
+test('an Antigravity build without the system-prompt append is told to read its playbook instead', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ antigravity: true, env: { ORX_E2E_AGENT_NO_SYSTEM_PROMPT: '1' } })
+  await openAntigravity(orx, page, 'agy-playbook-prefix')
+  agent.script('Plan the ablation.', [{ say: 'The ablation plan is ready.' }])
+  await send(page, 'Plan the ablation.')
+  await expect(page.getByText('The ablation plan is ready.')).toBeVisible()
+  const created = agentLog(orx).find(({ direction, message }) => direction === '←' && message.method === 'session/new')!
+  expect(created.message.params._meta).toBeUndefined()
+  expect(prompts(orx).map(promptText)).toEqual([expect.stringMatching(/^Read and follow \.openresearch\/agent\/autoresearch-local\.md\.\n\n[\s\S]*Plan the ablation\./)])
 })
 
 test('an Antigravity steer reaches the running turn once', async ({ page, agent, launchOrx }) => {

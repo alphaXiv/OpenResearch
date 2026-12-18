@@ -7,7 +7,8 @@ import type { OperationProgress, Project, ShareChoice } from "../api";
 import type { DialogContentProps } from "../dialog";
 import { fmtBytes } from "../i18n";
 import { m } from "../paraglide/messages.js";
-import { useWorkspace } from "../workspace";
+import { useWorkspace, type Workspace } from "../workspace";
+import { downloadFile } from "../download";
 import { mutPublishProject } from "../queries/projects";
 import { useSignIn } from "./AccountChip";
 import { OperationProgressBar } from "./OperationProgressBar";
@@ -17,19 +18,32 @@ import { errorText } from "../errorText";
 
 const SHARE_FILE_LIMIT_BYTES = 50 * 1024 * 1024;
 
-export function showShareExclusions(count: number) {
+function showShareExclusions(count: number) {
   if (count === 0) return;
   const size = fmtBytes(SHARE_FILE_LIMIT_BYTES);
   showAlert(count === 1 ? m.share_skipped_one({ size }) : m.share_skipped({ count, size }), "warning");
 }
 
-export function ShareProjectDialog({ project, remote, returnFocus, cancel, confirm, isDisabled: pending, isPending, errorMessage }: DialogContentProps<ShareChoice> & {
+export function openShareProject(workspace: Workspace, project: Project, returnFocus: RefObject<HTMLElement | null>) {
+  workspace.dialogs.showCustomDialog({
+    component: ShareProjectDialog,
+    props: { project, returnFocus },
+    onCancel: "close",
+    onConfirm: async (choice) => {
+      const { file, fileName, skipped } = await workspace.api.shareProject(project.id, choice);
+      downloadFile(fileName, file);
+      showShareExclusions(skipped.length);
+    },
+  });
+}
+
+function ShareProjectDialog({ project, returnFocus, cancel, confirm, isDisabled: pending, isPending, errorMessage }: DialogContentProps<ShareChoice> & {
   project: Project;
-  remote: boolean;
-  returnFocus: RefObject<HTMLButtonElement | null>;
+  returnFocus: RefObject<HTMLElement | null>;
 }) {
   const workspace = useWorkspace();
-  const { listChatSessionsQuery, getProjectLinkQuery } = workspace.queries;
+  const { listChatSessionsQuery, getProjectLinkQuery, getRuntimeQuery } = workspace.queries;
+  const remote = useQuery(getRuntimeQuery()).data?.kind === "ssh";
   const openSignIn = useSignIn();
   const chatsQuery = useQuery(listChatSessionsQuery(project.id));
   const chats = chatsQuery.data?.filter((chat) => !chat.sideParentSessionId);
