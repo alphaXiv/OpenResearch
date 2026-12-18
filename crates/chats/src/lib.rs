@@ -282,7 +282,8 @@ pub(crate) fn session_json_with(
     });
     let researching = store.and_then(|store| {
         ChatsDb(store)
-            .is_research_chat(&s.id)
+            .research_chat(&s.id)
+            .map(|research| research.is_some())
             .map_err(|error| eprintln!("orx up: research of {}: {error:#}", s.id))
             .ok()
     });

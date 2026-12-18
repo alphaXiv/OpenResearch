@@ -41,7 +41,6 @@ import {
   mutForkChatTurn,
   mutImportNativeChat,
   mutInterruptChat,
-  mutStopResearch,
   mutOpenSideChat,
   mutPatchChatSession,
   mutRecoverChatTurn,
@@ -52,6 +51,7 @@ import {
   mutSelectChatBranch,
   mutSetChatConfiguration,
   mutSteerQueuedMessage,
+  mutStopResearch,
   mutEditQueuedMessage,
 } from "../queries/chat";
 import { useMutate } from "@clo/react-mutation";

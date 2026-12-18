@@ -43,15 +43,6 @@ fn research_chats<'a>() -> c::BoxedQuery<'a, Sqlite> {
 }
 
 impl ChatsDb<'_> {
-    pub fn is_research_chat(self, session_id: &str) -> Result<bool> {
-        Ok(research_chats()
-            .filter(c::id.eq(session_id))
-            .select(c::id)
-            .first::<String>(&mut *self.conn())
-            .optional()?
-            .is_some())
-    }
-
     pub fn research_chat(self, session_id: &str) -> Result<Option<ChatResearch>> {
         Ok(research_chats()
             .filter(c::id.eq(session_id))

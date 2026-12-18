@@ -29,7 +29,7 @@ pub(crate) enum Stop {
 
 pub(crate) fn may_stop(store: &Store, session_id: &str) -> Result<Stop> {
     if !account::ui_state(store)?.keep_researching
-        || !ChatsDb(store).is_research_chat(session_id)?
+        || ChatsDb(store).research_chat(session_id)?.is_none()
     {
         return Ok(Stop::NotResearching);
     }
@@ -204,6 +204,7 @@ fn plan(research: &ChatResearch, waiting: &Waiting, now: i64) -> Result<Plan> {
     if quiet_wakes >= EMPTY_WAKES_BEFORE_STOP {
         return Ok(Plan::GiveUp(from));
     }
+    let review = review && !(quiet && quiet_wakes + 1 == EMPTY_WAKES_BEFORE_STOP);
     let backoff = quiet_wakes.saturating_add(i64::from(unsent));
     let wait = match u32::try_from(backoff).unwrap_or(u32::MAX) {
         0 => Duration::ZERO,
