@@ -733,13 +733,8 @@ fn import_staged(
         .map(|run| (run.id.as_str(), new_id()))
         .collect();
     let chat = |id: &Option<String>| id.as_deref().and_then(|id| chat_ids.get(id)).cloned();
-    let acp = agents::custom_agent_definitions();
-    let known = |harness: &agents::Harness| {
-        !harness.is_acp()
-            || acp
-                .iter()
-                .any(|definition| agents::acp_harness(definition).is_ok_and(|id| id == *harness))
-    };
+    let known =
+        |harness: &agents::Harness| !harness.is_acp() || agents::acp_definition(harness).is_some();
     let fallback_harness = account::ui_state(store)?
         .preferred_agent
         .map(|agent| agent.harness)

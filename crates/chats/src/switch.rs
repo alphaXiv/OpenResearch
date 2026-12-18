@@ -29,8 +29,10 @@ pub fn fresh_branches(session: &StoredChatSession) -> bool {
 
 pub fn refuse_acp_switch(store: &Store, session_id: &str, harness: &agents::Harness) -> Result<()> {
     if harness.is_acp()
-        && turns::Turns::acp_state(store, session_id)?
-            .is_some_and(|state| !agents::acp_harness(&state.launch).is_ok_and(|id| id == *harness))
+        && turns::Turns::native_state(store, session_id)?
+            .map(agents::AcpSessionState::parse)
+            .transpose()?
+            .is_some_and(|state| !state.launched_as(harness))
     {
         return Err(anyhow!(
             "This chat already uses another ACP agent. Start a new chat for this agent."

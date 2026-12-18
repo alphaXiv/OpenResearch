@@ -142,8 +142,9 @@ pub fn session_harness(id: &agents::Harness, session_id: &str) -> Option<Box<dyn
     if !id.is_acp() {
         return agents::agent(id);
     }
-    let state = Turns::ensure_acp_state(&Store::open().ok()?, session_id).ok()??;
-    agents::launched(id, state.launch)
+    let state = Turns::ensure_native_state(&Store::open().ok()?, session_id).ok()??;
+    agents::AcpSessionState::parse(state)
+        .and_then(|state| agents::launched(id, state.launch))
         .inspect_err(|error| {
             eprintln!("orx up: chat {session_id} cannot start its ACP agent: {error:#}")
         })

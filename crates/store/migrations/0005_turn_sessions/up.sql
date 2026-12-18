@@ -6,16 +6,17 @@ CREATE TABLE turn_sessions (
     context_usage_json JSONB BLOB,
     bootstrap_context  TEXT,
     active_leaf_id     TEXT,
-    acp_launch         JSONB BLOB,
-    acp_configuration  JSONB BLOB,
+    native_state       JSONB BLOB,
     updated_at         BIGINT NOT NULL
 );
 
 INSERT INTO turn_sessions (session_id, native_session_id, native_fork_at, plan_reset_pending,
-    context_usage_json, bootstrap_context, active_leaf_id, acp_launch, acp_configuration,
-    updated_at)
+    context_usage_json, bootstrap_context, active_leaf_id, native_state, updated_at)
 SELECT id, native_session_id, native_fork_at, plan_reset_pending, context_usage_json,
-    bootstrap_context, active_leaf_id, acp_launch, acp_configuration, updated_at
+    bootstrap_context, active_leaf_id,
+    CASE WHEN acp_launch IS NOT NULL THEN jsonb_object('launch', json(acp_launch),
+        'configuration', json(coalesce(acp_configuration, jsonb('[]')))) END,
+    updated_at
 FROM chat_sessions;
 
 ALTER TABLE chat_sessions DROP COLUMN native_session_id;

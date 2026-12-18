@@ -17,6 +17,7 @@ use system::error::{anyhow, Result};
 mod account;
 pub mod driver;
 pub mod process;
+mod state;
 
 use driver::configure;
 use process::host::host;
@@ -27,6 +28,7 @@ pub use process::native::{
     remove, same_launch, save, save_key, telemetry_id, user_executable_path, Preset, COPIES,
 };
 pub use process::{stop_one_shots, test_connection, TestResult};
+pub use state::{definition, start, SessionState};
 pub struct Acp {
     launch: Definition,
     spec: AgentSpec,

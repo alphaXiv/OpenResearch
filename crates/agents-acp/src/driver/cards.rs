@@ -2,6 +2,7 @@ use serde_json::Value;
 
 use super::state::Turn;
 use crate::process::host::{host, Client};
+use agents_contract::options::PermissionMode;
 use agents_contract::transcript::{PromptAnswer, WirePrompt};
 use agents_contract::ResumeAction;
 use agents_contract::SessionRef;
@@ -27,7 +28,7 @@ pub(super) fn approve_permissions(ctx: &mut Turn<'_>, client: &Client) -> Result
     if ctx.spec.caps.native_permissions || !client.awaiting_permission() {
         return Ok(Vec::new());
     }
-    if ctx.events.permission_id()?.as_deref() != Some("auto-approve") {
+    if ctx.events.permission_mode()? != Some(PermissionMode::Bypass) {
         return Ok(Vec::new());
     }
     let approved = client.approve_pending()?;

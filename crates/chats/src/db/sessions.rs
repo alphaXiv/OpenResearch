@@ -128,7 +128,7 @@ impl ChatsDb<'_> {
                 active_leaf_id: s.active_leaf_id.clone(),
             },
         )?;
-        turns::Turns::start_acp(self.0, s)?;
+        turns::Turns::start_native(self.0, s)?;
         tx.commit()
     }
 
@@ -176,7 +176,11 @@ impl ChatsDb<'_> {
                     .eq(harness)
                     .or(c::harness.eq(executable))
                     .or(c::harness.like("acp:%").and(
-                        turns::db::acp_executable_of(store_sql::fragment(c::id)).eq(executable),
+                        turns::db::native_state_at(
+                            store_sql::fragment(c::id),
+                            agents::AcpSessionState::EXECUTABLE,
+                        )
+                        .eq(executable),
                     )),
             )
             .select(c::id)

@@ -71,20 +71,6 @@ pub fn active_leaf_of(session: store_sql::Fragment<Text>) -> store_sql::Fragment
     )
 }
 
-pub fn acp_executable_of(
-    session: store_sql::Fragment<Text>,
-) -> store_sql::Fragment<Nullable<Text>> {
-    store_sql::fragment(
-        turn_sessions::table
-            .filter(turn_sessions::session_id.eq(session))
-            .select(diesel::sqlite::expression::dsl::json_extract_string(
-                turn_sessions::acp_launch,
-                "$.executable",
-            ))
-            .single_value(),
-    )
-}
-
 macro_rules! update {
     ($store:expr, $id:expr, $($change:expr),+ $(,)?) => {
         diesel::update($crate::db::schema::turn_sessions::table.find($id))

@@ -324,8 +324,10 @@ fn native_harness(
     store: &Store,
     session: &StoredChatSession,
 ) -> Result<Option<(Box<dyn agents::contract::Driver>, Value)>> {
-    let Some(state) = turns::Turns::acp_state(store, &session.id)?
-        .filter(|state| agents::acp_harness(&state.launch).is_ok_and(|id| id == session.harness))
+    let Some(state) = turns::Turns::native_state(store, &session.id)?
+        .map(agents::AcpSessionState::parse)
+        .transpose()?
+        .filter(|state| state.launched_as(&session.harness))
     else {
         return Ok(None);
     };

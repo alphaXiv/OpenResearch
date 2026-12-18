@@ -147,11 +147,12 @@ LEFT JOIN legacy.chat_watch_models w ON w.chat_session_id = s.id
 LEFT JOIN legacy.chat_limit_timer_stops t ON t.session_id = s.id;
 
 INSERT INTO turn_sessions (session_id, native_session_id, native_fork_at, plan_reset_pending,
-    context_usage_json, bootstrap_context, active_leaf_id, acp_launch, acp_configuration,
-    updated_at)
+    context_usage_json, bootstrap_context, active_leaf_id, native_state, updated_at)
 SELECT s.id, s.native_session_id, s.native_fork_at, s.plan_reset_pending,
-    @json(s.context_usage_json), s.bootstrap_context, s.active_leaf_id, @json(a.launch_json),
-    @json(a.configuration_json), s.updated_at
+    @json(s.context_usage_json), s.bootstrap_context, s.active_leaf_id,
+    CASE WHEN json_valid(a.launch_json) THEN jsonb_object('launch', json(a.launch_json),
+        'configuration', json(@json(a.configuration_json, '[]'))) END,
+    s.updated_at
 FROM legacy.chat_sessions s
 LEFT JOIN legacy.acp_sessions a ON a.session_id = s.id;
 

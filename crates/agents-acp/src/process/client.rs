@@ -8,7 +8,7 @@ use tokio::sync::{mpsc, oneshot};
 
 use super::session::{Event, SessionIo};
 use crate::process::native::Definition;
-use agents_contract::{NativeConfiguration, SessionHost};
+use agents_contract::SessionHost;
 use system::error::{anyhow, bail, Result};
 
 pub struct Client {
@@ -85,9 +85,7 @@ impl Client {
             client: self,
             was_idle: self.idle_since.lock().unwrap().take().is_some(),
         };
-        let configuration = events
-            .native()
-            .configuration()?
+        let configuration = crate::state::configuration(events)?
             .ok_or_else(|| anyhow!("ACP session no longer exists"))?;
         let native_id = self
             .native_id()
@@ -112,11 +110,7 @@ impl Client {
             if !response["configOptions"].is_array() {
                 bail!("Agent did not return its updated configuration");
             }
-            events.native().configure(
-                NativeConfiguration::Update(
-                    &json!({"sessionUpdate": "config_option_update", "configOptions": response["configOptions"]}),
-                ),
-            )?;
+            crate::state::configure(events, ".configOptions", &response["configOptions"])?;
         } else {
             let (section, available, current, method, key) = match option_id {
                 "mode" => (
@@ -148,10 +142,7 @@ impl Client {
             }
             self.request(method, json!({"sessionId": native_id, key: value}))
                 .await?;
-            events.native().configure(NativeConfiguration::Set {
-                path: &format!("$.{section}.{current}"),
-                value: &json!(value),
-            })?;
+            crate::state::configure(events, &format!(".{section}.{current}"), &json!(value))?;
         }
         Ok(())
     }
@@ -168,7 +159,7 @@ impl Client {
                 else {
                     continue;
                 };
-                let current = events.native().configuration()?.unwrap_or_default();
+                let current = crate::state::configuration(events)?.unwrap_or_default();
                 let available = current["configOptions"]
                     .as_array()
                     .into_iter()
@@ -197,7 +188,7 @@ impl Client {
                 let Some(value) = saved[section][current].as_str() else {
                     continue;
                 };
-                let configuration = events.native().configuration()?.unwrap_or_default();
+                let configuration = crate::state::configuration(events)?.unwrap_or_default();
                 if !configuration["configOptions"].is_array()
                     && configuration[section][current].as_str() != Some(value)
                     && configuration[section][available]

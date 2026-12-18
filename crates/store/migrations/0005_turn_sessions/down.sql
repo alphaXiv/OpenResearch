@@ -14,8 +14,8 @@ UPDATE chat_sessions SET
     context_usage_json = t.context_usage_json,
     bootstrap_context = t.bootstrap_context,
     active_leaf_id = t.active_leaf_id,
-    acp_launch = t.acp_launch,
-    acp_configuration = t.acp_configuration
+    acp_launch = jsonb_extract(t.native_state, '$.launch'),
+    acp_configuration = jsonb_extract(t.native_state, '$.configuration')
 FROM turn_sessions AS t
 WHERE t.session_id = chat_sessions.id;
 

@@ -62,20 +62,18 @@ pub async fn send_run_notice_batch(
             .ok_or_else(|| PermanentRunNoticeError("Chat was deleted".into()))?;
         let launch = if session.harness.is_acp() {
             Some(
-                match turns::Turns::acp_state(&store, session_id)? {
+                match turns::Turns::native_state(&store, session_id)? {
                     Some(state) => Some(state),
                     None if session.native_session_id.is_some()
-                        || !agents::custom_agent_definitions().iter().any(|definition| {
-                            agents::acp_harness(definition).is_ok_and(|id| id == session.harness)
-                        }) =>
+                        || agents::acp_definition(&session.harness).is_none() =>
                     {
                         None
                     }
-                    None => turns::Turns::ensure_acp_state(&store, session_id)?,
+                    None => turns::Turns::ensure_native_state(&store, session_id)?,
                 }
-                .filter(|state| {
-                    agents::acp_harness(&state.launch).is_ok_and(|id| id == session.harness)
-                })
+                .map(agents::AcpSessionState::parse)
+                .transpose()?
+                .filter(|state| state.launched_as(&session.harness))
                 .ok_or_else(|| {
                     PermanentRunNoticeError("Chat harness is no longer configured".into())
                 })?

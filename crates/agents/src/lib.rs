@@ -13,20 +13,19 @@ pub mod usage;
 
 pub mod contract {
     pub use agents_contract::{
-        Commit, CompactInput, DeliveryState, Driver, EndReason, HeldReply, NativeConfiguration,
-        NativeState, NativeUsage, OrxMcp, OrxTools, PendingSteer, PermissionDecision,
-        PromptAnswers, Provisions, ReadonlyCommand, Reconcile, Record, Report, Resume, SessionHost,
-        SessionModels, SessionNote, SessionRef, SkillsFingerprint, SteerFate, SteerSource,
-        Steering, TokenCounts, TurnHost, TurnInput, TurnView, UsageEvent, UsageResets, UsageSample,
-        Write,
+        Commit, CompactInput, DeliveryState, Driver, EndReason, HeldReply, NativeUsage, OrxMcp,
+        OrxTools, PendingSteer, PermissionDecision, PromptAnswers, Provisions, ReadonlyCommand,
+        Reconcile, Record, Report, Resume, SessionHost, SessionNote, SessionRef, SkillsFingerprint,
+        SteerFate, SteerSource, Steering, TokenCounts, TurnHost, TurnInput, TurnView, UsageEvent,
+        UsageResets, UsageSample, Write,
     };
 }
 pub use agents_contract::transcript;
 pub use agents_shared::{native_store, title};
 
 pub use agents_acp::{
-    harness as acp_harness, presets as custom_agent_presets,
-    registered_definitions as custom_agent_definitions,
+    definition as acp_definition, presets as custom_agent_presets, start as start_native_state,
+    SessionState as AcpSessionState,
 };
 pub use agents_antigravity::invocation_sample_id as gate_invocation_sample_id;
 pub use agents_contract::options::{

@@ -20,8 +20,7 @@ use agents_contract::transcript::WirePart;
 use agents_contract::AgentSpec;
 use agents_contract::TurnResult;
 use agents_contract::{
-    next_steer, DeliveryState, NativeConfiguration, NativeUsage, OrxTools, SessionHost, SessionRef,
-    TurnHost, TurnInput,
+    next_steer, DeliveryState, NativeUsage, OrxTools, SessionHost, SessionRef, TurnHost, TurnInput,
 };
 use agents_shared::accounts::installs::Copies;
 use system::error::{anyhow, Result};
@@ -47,9 +46,7 @@ pub(super) async fn configure(
 ) -> Result<()> {
     let events = &session.events;
     let session_id = &session.session_id;
-    events
-        .native()
-        .configuration()?
+    crate::state::configuration(events.as_ref())?
         .ok_or_else(|| anyhow!("This chat is not an ACP session"))?;
     let _reservation;
     let client = match host().connected(session_id).await {
@@ -58,7 +55,7 @@ pub(super) async fn configure(
             client
         }
         Err(_) => {
-            _reservation = Some(events.native().reserve().await?);
+            _reservation = Some(events.reserve().await?);
             let native_id = session
                 .native_session_id
                 .as_deref()
@@ -71,9 +68,7 @@ pub(super) async fn configure(
                 .restore(native_id, &cwd, orx_mcp_servers(&tools)?)
                 .await
             {
-                Ok(configuration) => events
-                    .native()
-                    .configure(NativeConfiguration::Replace(&configuration))?,
+                Ok(configuration) => crate::state::configure(events.as_ref(), "", &configuration)?,
                 Err(error) => {
                     host().stop(session_id).await;
                     return Err(error);
@@ -148,7 +143,7 @@ async fn run_turn(ctx: &mut Turn<'_>, definition: &Definition) -> Result<()> {
         return Ok(());
     }
 
-    let apply_model = ctx.native_session_id.is_none() || ctx.events.native().handed_off()?;
+    let apply_model = ctx.native_session_id.is_none() || ctx.events.handed_off()?;
 
     let (cwd, _) = ctx
         .events
@@ -160,10 +155,7 @@ async fn run_turn(ctx: &mut Turn<'_>, definition: &Definition) -> Result<()> {
         .as_deref()
         .filter(|model| apply_model && agents_shared::models::selection::concrete_model(model))
     {
-        let configuration = ctx
-            .events
-            .native()
-            .configuration()?
+        let configuration = crate::state::configuration(ctx.events.as_ref())?
             .ok_or_else(|| anyhow!("ACP session no longer exists"))?;
         let option = configuration["configOptions"]
             .as_array()
@@ -244,7 +236,7 @@ pub async fn open_session(
     let mut restored = false;
     if client.native_id().is_none() {
         let saved_configuration = if persist_configuration {
-            ctx.events.native().configuration()?
+            crate::state::configuration(ctx.events.as_ref())?
         } else {
             None
         };
@@ -304,9 +296,7 @@ pub async fn open_session(
         }
         restored = !created;
         if let Some(configuration) = configuration.filter(|_| persist_configuration) {
-            ctx.events
-                .native()
-                .configure(NativeConfiguration::Replace(&configuration))?;
+            crate::state::configure(ctx.events.as_ref(), "", &configuration)?;
             if created {
                 if let Some(saved) = saved_configuration {
                     client

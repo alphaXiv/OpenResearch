@@ -1,6 +1,6 @@
-mod acp;
 mod history;
 mod links;
+mod native;
 mod schema;
 mod search;
 mod sessions;
@@ -8,13 +8,13 @@ mod swarm;
 mod telemetry;
 mod turns;
 
-pub use acp::*;
 pub use history::*;
 pub use links::*;
+pub use native::*;
 pub use search::{search_messages, MessageHit, MessageHits, MessageScope, MessageSearch};
 pub use sessions::{
-    acp_executable_of, active_leaf_of, create_turn_session, native_session_id_of,
-    set_plan_reset_pending, turn_states, TurnState,
+    active_leaf_of, create_turn_session, native_session_id_of, set_plan_reset_pending, turn_states,
+    TurnState,
 };
 pub use telemetry::*;
 pub use turns::*;

@@ -37,7 +37,6 @@ pub(crate) fn token_notification(
     let known = models.lock().unwrap().get(&key).cloned();
     let model = known.or_else(|| {
         let model = events
-            .models()
             .rerouted(&reroute_key(thread, turn))
             .or_else(|| rollout_turn_model(thread, turn))?;
         models.lock().unwrap().insert(key, model.clone());

@@ -7,10 +7,7 @@ use serde_json::Value;
 use crate::db::ChatsDb;
 use crate::ChatEvent;
 use crate::Chats;
-use agents::contract::{
-    NativeConfiguration, NativeState, PermissionDecision, Provisions, SessionHost, SessionModels,
-    SessionNote, UsageEvent,
-};
+use agents::contract::{PermissionDecision, Provisions, SessionHost, SessionNote, UsageEvent};
 use agents::transcript::{OrxDisplay, WirePart};
 use agents::PermissionMode;
 use store::{InvocationIdentity, LocalProject, Store};
@@ -249,10 +246,13 @@ impl SessionHost for ChatEvents {
     }
 
     fn permission_mode(&self) -> Result<Option<PermissionMode>> {
-        let session = Store::open()?.get_chat_session(&self.session_id)?;
+        let Some(session) = Store::open()?.get_chat_session(&self.session_id)? else {
+            return Ok(None);
+        };
         Ok(session
-            .and_then(|session| session.permission_mode)
-            .and_then(|id| PermissionMode::from_id(&id)))
+            .permission_mode
+            .filter(|_| session.harness == self.harness)
+            .and_then(|id| agents::harness_options(&self.harness)?.permission_mode(&id)))
     }
 
     async fn permission_mode_changed(
@@ -263,15 +263,6 @@ impl SessionHost for ChatEvents {
         self.host()?
             .sync_permission_mode(&self.session_id, &self.harness, previous, mode)
             .await
-    }
-
-    fn permission_id(&self) -> Result<Option<String>> {
-        let session = Store::open()?
-            .get_chat_session(&self.session_id)?
-            .ok_or_else(|| anyhow!("chat session not found"))?;
-        Ok(session
-            .permission_mode
-            .filter(|_| session.harness == self.harness))
     }
 
     fn resolve_stale_prompts(&self) -> Result<()> {
@@ -301,17 +292,6 @@ impl SessionHost for ChatEvents {
         Ok(parts)
     }
 
-    fn models(&self) -> &dyn SessionModels {
-        self
-    }
-
-    fn native(&self) -> &dyn NativeState {
-        self
-    }
-}
-
-#[async_trait]
-impl SessionModels for ChatEvents {
     fn invocation_context(&self, model: &str) -> Result<String> {
         let identity = InvocationIdentity {
             harness: self.harness.clone(),
@@ -322,7 +302,7 @@ impl SessionModels for ChatEvents {
         Ok(serde_json::to_string(&identity)?)
     }
 
-    async fn resolved(&self, profile: Option<&str>, model: &str) -> Option<String> {
+    async fn resolved_model(&self, profile: Option<&str>, model: &str) -> Option<String> {
         let host = self.host.upgrade()?;
         let payload = host.harnesses.lock().unwrap().clone()?;
         agents::catalog_entry(&payload, &self.harness, profile)?["models"]
@@ -339,24 +319,20 @@ impl SessionModels for ChatEvents {
         Some(identity.ok()??.model)
     }
 
-    fn used_since(&self, since: i64) -> Result<Vec<String>> {
+    fn models_used_since(&self, since: i64) -> Result<Vec<String>> {
         turns::Turns::invocation_models(&Store::open()?, &self.harness, &self.session_id, since)
     }
 
-    fn review(&self) -> Result<Option<String>> {
+    fn review_model(&self) -> Result<Option<String>> {
         Ok(account::ui_state(&Store::open()?)?.opencode_review_model)
     }
-}
 
-#[async_trait]
-impl NativeState for ChatEvents {
-    fn configuration(&self) -> Result<Option<Value>> {
-        Ok(turns::Turns::acp_state(&Store::open()?, &self.session_id)?
-            .map(|state| state.configuration))
+    fn native_state(&self) -> Result<Option<Value>> {
+        turns::Turns::native_state(&Store::open()?, &self.session_id)
     }
 
-    fn configure(&self, change: NativeConfiguration<'_>) -> Result<()> {
-        turns::Turns::configure_acp(&Store::open()?, &self.session_id, change)
+    fn set_native_state(&self, path: &str, value: &Value) -> Result<bool> {
+        turns::Turns::set_native_state(&Store::open()?, &self.session_id, path, value)
     }
 
     fn handed_off(&self) -> Result<bool> {

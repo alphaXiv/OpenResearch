@@ -309,12 +309,6 @@ pub struct NativeOptions {
     pub models: Vec<ModelInfo>,
 }
 
-pub enum NativeConfiguration<'a> {
-    Replace(&'a Value),
-    Update(&'a Value),
-    Set { path: &'a str, value: &'a Value },
-}
-
 pub struct PromptAnswers {
     session_id: String,
     answered: tokio::sync::broadcast::Receiver<String>,
@@ -561,28 +555,17 @@ pub trait SessionHost: Send + Sync {
         previous: PermissionMode,
         mode: PermissionMode,
     ) -> Result<()>;
-    fn permission_id(&self) -> Result<Option<String>>;
     fn resolve_stale_prompts(&self) -> Result<()>;
     async fn set_plan_mode(&self, plan_mode: bool) -> Result<()>;
     fn workdir(&self) -> Result<PathBuf>;
     fn saved_parts(&self) -> Result<Vec<WirePart>>;
-    fn models(&self) -> &dyn SessionModels;
-    fn native(&self) -> &dyn NativeState;
-}
-
-#[async_trait]
-pub trait SessionModels: Send + Sync {
     fn invocation_context(&self, model: &str) -> Result<String>;
-    async fn resolved(&self, profile: Option<&str>, model: &str) -> Option<String>;
+    async fn resolved_model(&self, profile: Option<&str>, model: &str) -> Option<String>;
     fn rerouted(&self, key: &str) -> Option<String>;
-    fn used_since(&self, since: i64) -> Result<Vec<String>>;
-    fn review(&self) -> Result<Option<String>>;
-}
-
-#[async_trait]
-pub trait NativeState: Send + Sync {
-    fn configuration(&self) -> Result<Option<Value>>;
-    fn configure(&self, change: NativeConfiguration<'_>) -> Result<()>;
+    fn models_used_since(&self, since: i64) -> Result<Vec<String>>;
+    fn review_model(&self) -> Result<Option<String>>;
+    fn native_state(&self) -> Result<Option<Value>>;
+    fn set_native_state(&self, path: &str, value: &Value) -> Result<bool>;
     fn handed_off(&self) -> Result<bool>;
     async fn reserve(&self) -> Result<Box<dyn Send>>;
 }

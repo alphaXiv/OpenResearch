@@ -105,8 +105,7 @@ diesel::table! {
         context_usage_json -> Nullable<Jsonb>,
         bootstrap_context -> Nullable<Text>,
         active_leaf_id -> Nullable<Text>,
-        acp_launch -> Nullable<Jsonb>,
-        acp_configuration -> Nullable<Jsonb>,
+        native_state -> Nullable<Jsonb>,
         updated_at -> BigInt,
     }
 }

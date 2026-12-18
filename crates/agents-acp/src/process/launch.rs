@@ -13,7 +13,7 @@ use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 use super::client::{closed_reason, Client, Stop};
 use super::session::{Event, Permission, SessionIo, MAX_OUTPUT_TAIL_BYTES};
 use crate::process::native::{apply_key, executable_path, Definition};
-use agents_contract::{NativeConfiguration, SessionHost};
+use agents_contract::SessionHost;
 use agents_shared::accounts::installs::Copies;
 use system::error::{anyhow, bail, Result};
 
@@ -318,13 +318,12 @@ pub(super) async fn connect(
                                         .data("ACP session no longer exists")
                                 })?;
                                 let busy = notifications.events.lock().unwrap().is_some();
-                                events
-                                    .native()
-                                    .configure(NativeConfiguration::Update(update))
-                                    .map_err(|error| {
+                                crate::state::apply_update(events.as_ref(), update).map_err(
+                                    |error| {
                                         agent_client_protocol::Error::internal_error()
                                             .data(error.to_string())
-                                    })?;
+                                    },
+                                )?;
                                 events.notify(SessionNote::SessionChanged { busy });
                             }
                             let delivered = notifications.emit(Event::Update(update.clone()));
