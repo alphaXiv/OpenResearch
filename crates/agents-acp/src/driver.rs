@@ -149,7 +149,7 @@ async fn run_turn(ctx: &mut Turn<'_>, definition: &Definition) -> Result<()> {
         .events
         .playbook(Some(crate::SPEC.session_skills_dir))
         .await?;
-    let session = open_session(ctx, definition, &cwd, true, None).await?;
+    let session = open_session(ctx, definition, &cwd, true, None, None).await?;
     if let Some(model) = ctx
         .model
         .as_deref()
@@ -208,12 +208,18 @@ pub async fn resumed_session(ctx: &mut Turn<'_>) -> Result<OpenSession> {
     })
 }
 
+pub struct SessionMeta {
+    pub capability: &'static str,
+    pub meta: serde_json::Map<String, Value>,
+}
+
 pub async fn open_session(
     ctx: &mut Turn<'_>,
     definition: &Definition,
     cwd: &std::path::Path,
     persist_configuration: bool,
     log: Option<&std::path::Path>,
+    session_meta: Option<SessionMeta>,
 ) -> Result<OpenSession> {
     ctx.sink.record(Record::StalePrompts)?;
     let host = host();
@@ -277,10 +283,18 @@ pub async fn open_session(
         }
         if configuration.is_none() {
             created = true;
+            let meta = session_meta
+                .filter(|meta| {
+                    client.initialized.pointer(meta.capability) == Some(&Value::Bool(true))
+                })
+                .map(|meta| meta.meta);
+            let instructed = meta.is_some();
             let response = client
                 .request(
                     "session/new",
-                    NewSessionRequest::new(cwd).mcp_servers(orx_mcp_servers(&ctx.tools)?),
+                    NewSessionRequest::new(cwd)
+                        .mcp_servers(orx_mcp_servers(&ctx.tools)?)
+                        .meta(meta),
                 )
                 .await?;
             let native_id = response["sessionId"]
@@ -289,10 +303,12 @@ pub async fn open_session(
             client.set_native_id(native_id)?;
             ctx.sink.record(Record::NativeSession(Some(native_id)))?;
             configuration = Some(response);
-            prompt = format!(
-                "Read and follow {}.\n\n{prompt}",
-                agents_contract::playbook::PLAYBOOK_REL
-            );
+            if !instructed {
+                prompt = format!(
+                    "Read and follow {}.\n\n{prompt}",
+                    agents_contract::playbook::PLAYBOOK_REL
+                );
+            }
         }
         restored = !created;
         if let Some(configuration) = configuration.filter(|_| persist_configuration) {
