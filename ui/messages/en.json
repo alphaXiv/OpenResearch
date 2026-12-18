@@ -3124,5 +3124,9 @@
   "settings_env_scope_note": "Variables passed to runs and agent shell commands. Add AI providers in Agents.",
   "settings_env_add_as_agent": "Add as Research Agent",
   "settings_env_add_as_agent_for": "Add {name} as Research Agent",
-  "settings_env_added_agent": "Added {name} to Agents."
+  "settings_env_added_agent": "Added {name} to Agents.",
+  "file_viewer_edit": "Edit",
+  "file_viewer_stop_editing": "Stop editing",
+  "artifacts_tab_edit_in_tab": "Edit in tab",
+  "tab_unsaved_aria": "{label} (unsaved changes)"
 }

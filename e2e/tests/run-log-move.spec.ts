@@ -75,25 +75,18 @@ test('completed logs survive a data directory rename and copy', async ({ page, a
     await expect(page.getByText(logText)).toBeVisible()
   }
   const move = async (target: string) => {
+    const serves = orx.serves()
     await expect.poll(async () => {
       const response = await page.request.post(`${orx.url}/api/settings/data-dir/move`, { headers: { origin: orx.url }, data: { path: target } })
       if (response.status() === 409) return false
       if (response.status() !== 202) throw new Error(`Move failed: ${response.status()} ${await response.text()}`)
       return true
     }, { timeout: 30_000 }).toBe(true)
-    await expect.poll(async () => {
-      try {
-        const response = await page.request.get(`${orx.url}/api/settings/data-dir`)
-        if (response.ok()) return (await response.json()).current
-      } catch { return undefined }
-      return undefined
-    }, { timeout: 30_000 }).toBe(target)
-    await expect.poll(async () => {
-      try {
-        const response = await page.request.get(`${orx.url}/api/runs/${run}/log?start=0&end=1024`)
-        return response.ok() ? await response.json() : null
-      } catch { return null }
-    }, { timeout: 30_000 }).toEqual(originalPage)
+    await expect.poll(() => orx.serves(), { message: 'orx up serves again after the move', timeout: 30_000 }).toBe(serves + 1)
+    const dataDir = await page.request.get(`${orx.url}/api/settings/data-dir`)
+    expect((await dataDir.json()).current).toBe(target)
+    const log = await page.request.get(`${orx.url}/api/runs/${run}/log?start=0&end=1024`)
+    expect(await log.json()).toEqual(originalPage)
   }
 
   const renamed = path.join(orx.root, 'renamed-data')

@@ -200,23 +200,49 @@ async fn artifact_file(
     method: &Method,
     headers: &HeaderMap,
 ) -> std::result::Result<Response, ApiError> {
-    let (type_path, file) = tokio::task::spawn_blocking(move || {
+    let compute_version = *method == Method::GET;
+    let (type_path, file, version) = tokio::task::spawn_blocking(move || {
         let store = Store::open()?;
         let project = ::runs::resolve::resolve_project(&store, &id)?;
         let path = projects::artifacts::resolve(&projects::artifacts::dir(&project), &path)
             .map_err(|_| not_found("file"))?;
-        let file = std::fs::File::open(&path).map_err(|_| not_found("file"))?;
+        let mut file = std::fs::File::open(&path).map_err(|_| not_found("file"))?;
         let metadata = file
             .metadata()
             .map_err(|e| ApiError::from(anyhow!("stat failed: {e}")))?;
         if !metadata.is_file() {
             return Err(not_found("file"));
         }
-        Ok((path.to_string_lossy().into_owned(), file))
+        let type_path = path.to_string_lossy().into_owned();
+        let editable = matches!(
+            api::mime::presentation_for_path(&type_path),
+            api::mime::FilePresentation::Text | api::mime::FilePresentation::Unknown
+        );
+        let version = if compute_version
+            && editable
+            && metadata.len() <= projects::routes::files::FILE_READ_LIMIT
+        {
+            let mut hasher = Sha256::new();
+            std::io::copy(&mut file, &mut hasher)
+                .and_then(|_| std::io::Seek::rewind(&mut file))
+                .map_err(|e| ApiError::from(anyhow!("read failed: {e}")))?;
+            Some(format!("{:x}", hasher.finalize()))
+        } else {
+            None
+        };
+        Ok((type_path, file, version))
     })
     .await
     .map_err(|e| ApiError::from(anyhow!("file task failed: {e}")))??;
-    file_serve::disk_response(&type_path, file, serve, method, headers, "no-cache")
-        .await
-        .map_err(ApiError::from)
+
+    let mut response =
+        file_serve::disk_response(&type_path, file, serve, method, headers, "no-cache")
+            .await
+            .map_err(ApiError::from)?;
+    if let Some(version) = version.and_then(|v| header::HeaderValue::from_str(&v).ok()) {
+        response
+            .headers_mut()
+            .insert("x-openresearch-version", version);
+    }
+    Ok(response)
 }
