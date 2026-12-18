@@ -1322,7 +1322,7 @@ function Sidebar({
         onPointerDown={onResize}
       />}
       <RailHeader onCollapse={onCollapse} />
-      <div data-titlebar-drag className="rail-section-head @container flex items-center justify-between gap-2 shrink-0 pt-0 pe-2 pb-0.5 ps-3.25 select-none mac-titlebar:-mt-1">
+      <div data-titlebar-drag className="rail-section-head @container flex items-center justify-between gap-2 shrink-0 pt-0 pe-2 pb-0.5 ps-3.25 select-none">
         <Button variant="ghost" size="small" className="-ms-2 min-w-0 px-2 font-normal text-subtext hover:text-text" aria-label={m.chat_panel_new_chat()} onClick={() => { void startNewTask(); }}>
           <SquarePen size={14} aria-hidden="true" />
           {/* Beside the new project button, a rail at its narrowest has room for the icon only. */}
