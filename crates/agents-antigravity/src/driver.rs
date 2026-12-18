@@ -109,22 +109,6 @@ fn write_hooks(repo: &Path) -> Result<()> {
     Ok(())
 }
 
-fn system_prompt(playbook: &Path) -> Result<SessionMeta> {
-    let append = std::fs::read_to_string(playbook).with_context(|| {
-        format!(
-            "could not read this chat's playbook at {}",
-            playbook.display()
-        )
-    })?;
-    Ok(SessionMeta {
-        capability: "/agentCapabilities/_meta/antigravity/systemPrompt/append",
-        meta: serde_json::Map::from_iter([(
-            "antigravity".to_string(),
-            json!({"systemPrompt": {"append": append}}),
-        )]),
-    })
-}
-
 async fn prepare(
     events: &dyn SessionHost,
     session_id: &str,
@@ -242,7 +226,19 @@ async fn turn(ctx: &mut Turn<'_>, log: &Path, logged: u64, prompted: &mut bool) 
             ctx.plan_mode,
         )
         .await?;
-        let meta = system_prompt(&playbook)?;
+        let append = std::fs::read_to_string(&playbook).with_context(|| {
+            format!(
+                "could not read this chat's playbook at {}",
+                playbook.display()
+            )
+        })?;
+        let meta = SessionMeta {
+            capability: "/agentCapabilities/_meta/antigravity/systemPrompt/append",
+            meta: serde_json::Map::from_iter([(
+                "antigravity".to_string(),
+                json!({"systemPrompt": {"append": append}}),
+            )]),
+        };
         open_session(ctx, &definition, &repo, false, Some(log), Some(meta)).await?
     };
     let native_id = session.native_id.clone();
