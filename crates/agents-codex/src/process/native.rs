@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -16,55 +15,46 @@ use system::shell_env::installs;
 const CODEX_REASONING_LEVELS: [&str; 4] = ["low", "medium", "high", "xhigh"];
 const CODEX_SKILLS_DIR: &str = ".agents/skills";
 
-pub(crate) static SPEC: AgentSpec = AgentSpec {
-    id: Harness::Codex,
-    name: Cow::Borrowed("OpenAI Codex"),
-    caps: AgentCaps {
+pub(crate) static SPEC: AgentSpec = {
+    let mut spec = AgentSpec::base(
+        Harness::Codex,
+        "OpenAI Codex",
+        codex_options,
+        CODEX_SKILLS_DIR,
+    );
+    spec.caps = AgentCaps {
         steering: true,
         resume: true,
         compaction: true,
         one_shot_without_tools: true,
         one_shot_honours_model: true,
-        forks_at_message: false,
-        requires_model: false,
-        fresh_branches: false,
         service_tiers: true,
         plan_reset: true,
-        native_permissions: false,
-        spells_variants: false,
-        context_suffix: false,
         model_in_thread: true,
         watcher_catalog: true,
-        skill_name_from_dir: false,
-        skills_ignore_config_dir: false,
-        reports_own_cost: false,
         flagship: Some(agents_contract::Family::Sol),
-    },
-    options: codex_options,
-    session_skills_dir: CODEX_SKILLS_DIR,
-    skill_shim: Some(agents_contract::playbook::CLAUDE_SKILL),
-    login: Some(("codex login", &["login"])),
-    update: Some(("codex update", &["update"])),
-    plan_provider: Some("ChatGPT"),
-    profile_prefix: Some("codex"),
-    model_maker: Some("openai"),
-    aliases: &[],
-    sign_in_hosts: &["auth.openai.com"],
-    wait_limit_secs: None,
-    origin_env: Some("CODEX_THREAD_ID"),
-    placeholder_model: None,
-    routing_model: None,
-    first_party: Some(agents_contract::FirstParty {
+        ..AgentCaps::NONE
+    };
+    spec.skill_shim = Some(agents_contract::playbook::CLAUDE_SKILL);
+    spec.login = Some(("codex login", &["login"]));
+    spec.update = Some(("codex update", &["update"]));
+    spec.plan_provider = Some("ChatGPT");
+    spec.profile_prefix = Some("codex");
+    spec.model_maker = Some("openai");
+    spec.sign_in_hosts = &["auth.openai.com"];
+    spec.origin_env = Some("CODEX_THREAD_ID");
+    spec.first_party = Some(agents_contract::FirstParty {
         prefix: "gpt-",
         cheap: "luna",
-    }),
-    own_watcher: Some(agents_contract::OwnWatcher::Catalog {
+    });
+    spec.own_watcher = Some(agents_contract::OwnWatcher::Catalog {
         agent: "Codex",
         family: "GPT Luna",
-    }),
-    sign_in_env: &["CODEX_API_KEY", "OPENAI_BASE_URL"],
-    failure_kind_prefix: Some("codex_"),
-    failure_kinds: &[("server_overloaded", FailureCause::Overloaded)],
+    });
+    spec.sign_in_env = &["CODEX_API_KEY", "OPENAI_BASE_URL"];
+    spec.failure_kind_prefix = Some("codex_");
+    spec.failure_kinds = &[("server_overloaded", FailureCause::Overloaded)];
+    spec
 };
 
 fn codex_options() -> HarnessOptions {

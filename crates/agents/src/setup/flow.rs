@@ -65,9 +65,7 @@ impl SetupRequest {
         if managed::source(&key).is_none() || !managed::supported(&key) {
             return Some("Agent installation is unavailable for this platform");
         }
-        if super::installs_only(&self.harness)
-            && !matches!(self.action, Action::Install | Action::Update)
-        {
+        if self.harness.is_acp() && !matches!(self.action, Action::Install | Action::Update) {
             return Some("ACP agents support installation and updates here");
         }
         if !self.provider_allowed() {
@@ -87,7 +85,9 @@ impl SetupRequest {
 
     fn provider_allowed(&self) -> bool {
         self.provider.as_deref().is_none_or(|provider| {
-            matches!(self.action, Action::Login) && super::accepts_provider(&self.harness, provider)
+            matches!(self.action, Action::Login)
+                && crate::registry::agent(&self.harness)
+                    .is_some_and(|agent| agent.accepts_provider(provider))
         })
     }
 
@@ -175,7 +175,9 @@ pub async fn run(
     let result = attempt(request, &setup, terminal).await;
     match &result {
         Ok(harness) => {
-            super::finished(&request.harness, request.profile.as_deref());
+            if let Some(agent) = crate::registry::agent(&request.harness) {
+                agent.sign_in_finished(request.profile.as_deref());
+            }
             setup.catalog.publish(harness).await;
             if matches!(request.action, Action::Login) {
                 crate::usage::PLANS.accounts_changed();
@@ -225,6 +227,10 @@ async fn attempt(
         command_failure = observe_command(log, command).await?;
     }
     if run_command {
+        let agent = match request.action {
+            Action::Login => crate::registry::agent(&request.harness),
+            Action::Install | Action::Update => None,
+        };
         let (program, mut args, name) = match request.action {
             Action::Install => return Err("Agent installation requires a managed release".into()),
             Action::Login | Action::Update => {
@@ -233,14 +239,21 @@ async fn attempt(
                 let harness =
                     harness.ok_or_else(|| SetupBlock::NoDetection.record(log, "detect"))?;
                 if matches!(request.action, Action::Login)
-                    && super::login_refused(&request.harness, request.profile.as_deref(), &harness)
+                    && agent.as_ref().is_some_and(|agent| {
+                        agent.login_refused(request.profile.as_deref(), &harness)
+                    })
                 {
                     log.record("interrupted", "detect", Some("not_eligible"), None, None);
                     return Err(format!("{} account login is not applicable to the reported provider or auth state. Check its provider configuration and re-check the harness.", harness.name));
                 }
                 let bin = setup_program(&harness).map_err(|error| error.record(log, "detect"))?;
                 let args = if matches!(request.action, Action::Login) {
-                    super::login_args(&request.harness, setup.browser_elsewhere)
+                    super::login_command(&request.harness).map(|(_, mut args)| {
+                        if let Some(agent) = &agent {
+                            args.extend(agent.login_args(setup.browser_elsewhere));
+                        }
+                        args
+                    })
                 } else {
                     super::update_args(&request.harness)
                 }
@@ -249,7 +262,11 @@ async fn attempt(
             }
         };
         let lease = if matches!(request.action, Action::Login) {
-            match super::sign_in_lease(&request.harness).await {
+            let lease = match &agent {
+                Some(agent) => agent.sign_in_lease().await,
+                None => Ok(None),
+            };
+            match lease {
                 Ok(lease) => lease,
                 Err(error) => {
                     log.record(
@@ -285,7 +302,13 @@ async fn attempt(
         }
         if let Some(profile) = &request.profile {
             if matches!(request.action, Action::Login) {
-                args.splice(..0, super::profile_login_args(&request.harness));
+                args.splice(
+                    ..0,
+                    agent
+                        .as_ref()
+                        .map(|agent| agent.profile_login_args())
+                        .unwrap_or_default(),
+                );
             }
             env.extend(
                 crate::profiles::login_env(profile)
@@ -294,9 +317,7 @@ async fn attempt(
         }
         let login = matches!(request.action, Action::Login);
         let mut screen = TerminalScreen {
-            completed: login
-                .then(|| super::login_completed(&request.harness))
-                .flatten(),
+            completed: login.then(|| agent.as_ref()?.login_completed()).flatten(),
             sign_in: login
                 .then(|| SignInPage::for_login(&request.harness))
                 .flatten(),

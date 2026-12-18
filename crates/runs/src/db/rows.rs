@@ -23,83 +23,27 @@ pub(super) struct RunRow {
     chat_session_id: Option<String>,
 }
 
-impl From<RunRow> for StoredRun {
-    fn from(row: RunRow) -> Self {
-        let RunRow {
-            id,
-            experiment_id,
-            project_id,
-            status,
-            backend_json,
-            command,
-            created_at,
-            updated_at,
-            ended_at,
-            exit_code,
-            commit_sha,
-            result_markdown,
-            cancel_requested,
-            cancel_reason,
-            chat_session_id,
-        } = row;
-        Self {
-            id,
-            experiment_id,
-            project_id,
-            status,
-            backend_json,
-            command,
-            created_at,
-            updated_at,
-            ended_at,
-            exit_code,
-            commit_sha,
-            result_markdown,
-            cancel_requested,
-            cancel_reason,
-            chat_session_id,
-        }
-    }
-}
-
-impl From<&StoredRun> for RunRow {
-    fn from(stored: &StoredRun) -> Self {
-        let StoredRun {
-            id,
-            experiment_id,
-            project_id,
-            status,
-            backend_json,
-            command,
-            created_at,
-            updated_at,
-            ended_at,
-            exit_code,
-            commit_sha,
-            result_markdown,
-            cancel_requested,
-            cancel_reason,
-            chat_session_id,
-        } = stored.clone();
-        Self {
-            id,
-            experiment_id,
-            project_id,
-            status,
-            backend_json,
-            command,
-            created_at,
-            updated_at,
-            ended_at,
-            exit_code,
-            commit_sha,
-            result_markdown,
-            cancel_requested,
-            cancel_reason,
-            chat_session_id,
-        }
-    }
-}
+store::mirror_rows!(
+    RunRow,
+    StoredRun,
+    [
+        id,
+        experiment_id,
+        project_id,
+        status,
+        backend_json,
+        command,
+        created_at,
+        updated_at,
+        ended_at,
+        exit_code,
+        commit_sha,
+        result_markdown,
+        cancel_requested,
+        cancel_reason,
+        chat_session_id,
+    ]
+);
 
 #[derive(Queryable, Selectable, Insertable)]
 #[diesel(table_name = schema::local_experiments, check_for_backend(diesel::sqlite::Sqlite))]
@@ -125,72 +69,22 @@ pub(super) struct ExperimentRow {
     archived: bool,
 }
 
-impl From<ExperimentRow> for LocalExperiment {
-    fn from(row: ExperimentRow) -> Self {
-        let ExperimentRow {
-            id,
-            project_id,
-            parent_experiment_id,
-            slug,
-            branch_name,
-            title,
-            description,
-            run_command,
-            agent_status,
-            created_at,
-            updated_at,
-            chat_session_id,
-            archived,
-        } = row;
-        Self {
-            id,
-            project_id,
-            parent_experiment_id,
-            slug,
-            branch_name,
-            title,
-            description,
-            run_command,
-            agent_status,
-            created_at,
-            updated_at,
-            chat_session_id,
-            archived,
-        }
-    }
-}
-
-impl From<&LocalExperiment> for ExperimentRow {
-    fn from(stored: &LocalExperiment) -> Self {
-        let LocalExperiment {
-            id,
-            project_id,
-            parent_experiment_id,
-            slug,
-            branch_name,
-            title,
-            description,
-            run_command,
-            agent_status,
-            created_at,
-            updated_at,
-            chat_session_id,
-            archived,
-        } = stored.clone();
-        Self {
-            id,
-            project_id,
-            parent_experiment_id,
-            slug,
-            branch_name,
-            title,
-            description,
-            run_command,
-            agent_status,
-            created_at,
-            updated_at,
-            chat_session_id,
-            archived,
-        }
-    }
-}
+store::mirror_rows!(
+    ExperimentRow,
+    LocalExperiment,
+    [
+        id,
+        project_id,
+        parent_experiment_id,
+        slug,
+        branch_name,
+        title,
+        description,
+        run_command,
+        agent_status,
+        created_at,
+        updated_at,
+        chat_session_id,
+        archived,
+    ]
+);

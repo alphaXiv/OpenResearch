@@ -56,3 +56,21 @@ impl<K, V> From<Lossy<Self>> for std::collections::BTreeMap<K, V> {
         json.0
     }
 }
+
+#[macro_export]
+macro_rules! mirror_rows {
+    ($row:ty, $domain:ty, [$($field:ident),* $(,)?]) => {
+        impl From<$row> for $domain {
+            fn from(row: $row) -> Self {
+                Self { $($field: row.$field),* }
+            }
+        }
+
+        impl From<&$domain> for $row {
+            fn from(domain: &$domain) -> Self {
+                let domain = domain.clone();
+                Self { $($field: domain.$field),* }
+            }
+        }
+    };
+}

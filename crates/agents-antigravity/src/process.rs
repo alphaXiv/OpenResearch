@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use agents_acp::Definition;
@@ -8,49 +7,30 @@ use agents_shared::accounts::installs::ManagedCopy;
 use agents_shared::detect::resolve_symlinks;
 use system::shell_env::installs;
 
-pub(crate) static SPEC: AgentSpec = AgentSpec {
-    id: Harness::Antigravity,
-    name: Cow::Borrowed("Google Antigravity"),
-    caps: AgentCaps {
+pub(crate) static SPEC: AgentSpec = {
+    let mut spec = AgentSpec::base(
+        Harness::Antigravity,
+        "Google Antigravity",
+        antigravity_options,
+        ".agents/skills",
+    );
+    spec.caps = AgentCaps {
         steering: true,
         resume: true,
         compaction: true,
-        one_shot_without_tools: false,
         one_shot_honours_model: true,
-        requires_model: false,
-        forks_at_message: false,
-        fresh_branches: false,
-        service_tiers: false,
-        plan_reset: false,
         native_permissions: true,
         spells_variants: true,
-        context_suffix: false,
-        model_in_thread: false,
-        watcher_catalog: false,
         skill_name_from_dir: true,
-        skills_ignore_config_dir: false,
-        reports_own_cost: false,
-        flagship: None,
-    },
-    options: antigravity_options,
-    session_skills_dir: ".agents/skills",
-    skill_shim: Some(agents_contract::playbook::CLAUDE_SKILL),
-    login: Some(("agy", &[])),
-    update: Some(("agy update", &["update"])),
-    plan_provider: None,
-    profile_prefix: None,
-    model_maker: Some("google"),
-    aliases: &["agy"],
-    sign_in_hosts: &[],
-    wait_limit_secs: Some(170),
-    origin_env: None,
-    placeholder_model: None,
-    routing_model: None,
-    first_party: None,
-    own_watcher: None,
-    sign_in_env: &[],
-    failure_kind_prefix: None,
-    failure_kinds: &[],
+        ..AgentCaps::NONE
+    };
+    spec.skill_shim = Some(agents_contract::playbook::CLAUDE_SKILL);
+    spec.login = Some(("agy", &[]));
+    spec.update = Some(("agy update", &["update"]));
+    spec.model_maker = Some("google");
+    spec.aliases = &["agy"];
+    spec.wait_limit_secs = Some(170);
+    spec
 };
 
 fn antigravity_options() -> HarnessOptions {

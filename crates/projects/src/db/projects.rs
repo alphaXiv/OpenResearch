@@ -69,79 +69,26 @@ struct ProjectRow {
     updated_at: i64,
 }
 
-impl From<ProjectRow> for LocalProject {
-    fn from(row: ProjectRow) -> Self {
-        let ProjectRow {
-            id,
-            name,
-            slug,
-            github_owner,
-            github_repo,
-            github_sync_enabled,
-            baseline_branch,
-            repo_path,
-            run_command,
-            paper_id,
-            icon,
-            proposal,
-            created_at,
-            updated_at,
-        } = row;
-        Self {
-            id,
-            name,
-            slug,
-            github_owner,
-            github_repo,
-            github_sync_enabled,
-            baseline_branch,
-            repo_path,
-            run_command,
-            paper_id,
-            icon,
-            proposal,
-            created_at,
-            updated_at,
-        }
-    }
-}
-
-impl From<&LocalProject> for ProjectRow {
-    fn from(project: &LocalProject) -> Self {
-        let LocalProject {
-            id,
-            name,
-            slug,
-            github_owner,
-            github_repo,
-            github_sync_enabled,
-            baseline_branch,
-            repo_path,
-            run_command,
-            paper_id,
-            icon,
-            proposal,
-            created_at,
-            updated_at,
-        } = project.clone();
-        Self {
-            id,
-            name,
-            slug,
-            github_owner,
-            github_repo,
-            github_sync_enabled,
-            baseline_branch,
-            repo_path,
-            run_command,
-            paper_id,
-            icon,
-            proposal,
-            created_at,
-            updated_at,
-        }
-    }
-}
+store::mirror_rows!(
+    ProjectRow,
+    LocalProject,
+    [
+        id,
+        name,
+        slug,
+        github_owner,
+        github_repo,
+        github_sync_enabled,
+        baseline_branch,
+        repo_path,
+        run_command,
+        paper_id,
+        icon,
+        proposal,
+        created_at,
+        updated_at,
+    ]
+);
 
 pub fn get_local_project(store: &store::Store, id: &str) -> Result<Option<LocalProject>> {
     use schema::local_projects;

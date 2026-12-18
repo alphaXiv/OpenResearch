@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
@@ -17,59 +16,50 @@ use system::shell_env::installs;
 const CLAUDE_EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 const CLAUDE_SKILLS_DIR: &str = ".claude/skills";
 
-pub(crate) static SPEC: AgentSpec = AgentSpec {
-    id: Harness::ClaudeCode,
-    name: Cow::Borrowed("Claude Code"),
-    caps: AgentCaps {
+pub(crate) static SPEC: AgentSpec = {
+    let mut spec = AgentSpec::base(
+        Harness::ClaudeCode,
+        "Claude Code",
+        claude_options,
+        CLAUDE_SKILLS_DIR,
+    );
+    spec.caps = AgentCaps {
         steering: true,
         resume: true,
         compaction: true,
         one_shot_without_tools: true,
-        one_shot_honours_model: false,
         forks_at_message: true,
-        fresh_branches: false,
-        requires_model: false,
-        service_tiers: false,
-        plan_reset: false,
-        native_permissions: false,
-        spells_variants: false,
         context_suffix: true,
-        model_in_thread: false,
-        watcher_catalog: false,
-        skill_name_from_dir: false,
-        skills_ignore_config_dir: false,
         reports_own_cost: true,
         flagship: Some(agents_contract::Family::Opus),
-    },
-    options: claude_options,
-    session_skills_dir: CLAUDE_SKILLS_DIR,
-    skill_shim: Some(agents_contract::playbook::CLAUDE_SKILL),
-    login: Some(("claude auth login", &["auth", "login"])),
-    update: Some(("claude update", &["update"])),
-    plan_provider: Some("Claude"),
-    profile_prefix: Some("claude"),
-    model_maker: Some("anthropic"),
-    aliases: &["claude"],
-    sign_in_hosts: &["claude.ai", "claude.com", "anthropic.com"],
-    wait_limit_secs: None,
-    origin_env: Some("CLAUDECODE"),
-    placeholder_model: Some("<synthetic>"),
-    routing_model: None,
-    first_party: Some(agents_contract::FirstParty {
+        ..AgentCaps::NONE
+    };
+    spec.skill_shim = Some(agents_contract::playbook::CLAUDE_SKILL);
+    spec.login = Some(("claude auth login", &["auth", "login"]));
+    spec.update = Some(("claude update", &["update"]));
+    spec.plan_provider = Some("Claude");
+    spec.profile_prefix = Some("claude");
+    spec.model_maker = Some("anthropic");
+    spec.aliases = &["claude"];
+    spec.sign_in_hosts = &["claude.ai", "claude.com", "anthropic.com"];
+    spec.origin_env = Some("CLAUDECODE");
+    spec.placeholder_model = Some("<synthetic>");
+    spec.first_party = Some(agents_contract::FirstParty {
         prefix: "claude-",
         cheap: "haiku",
-    }),
-    own_watcher: Some(agents_contract::OwnWatcher::Fixed {
+    });
+    spec.own_watcher = Some(agents_contract::OwnWatcher::Fixed {
         label: "Claude Haiku",
-    }),
-    sign_in_env: &SIGN_IN_VARS,
-    failure_kind_prefix: Some("claude_"),
-    failure_kinds: &[
+    });
+    spec.sign_in_env = &SIGN_IN_VARS;
+    spec.failure_kind_prefix = Some("claude_");
+    spec.failure_kinds = &[
         ("claude_signed_out", FailureCause::SignIn),
         ("claude_model_credits", FailureCause::ModelUnavailable),
         ("claude_usage_limit", FailureCause::UsageLimit),
         ("claude_model_limit", FailureCause::UsageLimit),
-    ],
+    ];
+    spec
 };
 
 fn claude_options() -> HarnessOptions {
