@@ -144,6 +144,10 @@ impl Driver for ClaudeCode {
         Some(self)
     }
 
+    fn start(&self, start: &agents_contract::HostStart) {
+        host().start(start.events.clone());
+    }
+
     fn skills(&self) -> SkillPaths {
         SkillPaths {
             plugins: || {

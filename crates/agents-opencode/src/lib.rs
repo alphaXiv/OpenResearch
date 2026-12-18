@@ -101,6 +101,12 @@ impl Driver for OpenCode {
         driver::compact_ready(session_id, model, native_session_id).await
     }
 
+    fn start(&self, start: &agents_contract::HostStart) {
+        let host = process::host();
+        host.set_model_override(start.model_override.clone());
+        host.start_reaper();
+    }
+
     fn skills(&self) -> SkillPaths {
         SkillPaths::new(
             Some(process::native::config_home()),

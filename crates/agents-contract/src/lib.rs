@@ -24,7 +24,6 @@ mod one_shot;
 pub mod options;
 mod outcome;
 pub mod playbook;
-pub mod specs;
 pub mod transcript;
 pub mod usage;
 
@@ -100,6 +99,8 @@ pub struct AgentSpec {
     pub aliases: &'static [&'static str],
     pub sign_in_hosts: &'static [&'static str],
     pub wait_limit_secs: Option<u64>,
+    pub origin_env: Option<&'static str>,
+    pub sign_in_env: &'static [&'static str],
     pub failure_kind_prefix: Option<&'static str>,
     pub failure_kinds: &'static [(&'static str, FailureCause)],
 }
@@ -585,6 +586,11 @@ pub trait NativeState: Send + Sync {
     async fn reserve(&self) -> Result<Box<dyn Send>>;
 }
 
+pub struct HostStart {
+    pub model_override: Option<String>,
+    pub events: Arc<dyn HostEvents>,
+}
+
 pub trait HostEvents: Send + Sync {
     fn auth_changed(&self, harness: &Harness, state: HarnessAuthState);
     fn catalog_changed(&self);
@@ -617,6 +623,8 @@ pub trait Driver: Send + Sync {
     async fn end_session(&self, session_id: &str, why: EndReason);
     async fn shutdown(&self);
     fn skills(&self) -> SkillPaths;
+
+    fn start(&self, _start: &HostStart) {}
 
     fn check_mode(&self, _mode: PermissionMode) -> Result<()> {
         Ok(())

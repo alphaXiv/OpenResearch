@@ -1,17 +1,90 @@
+use std::borrow::Cow;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use agents_contract::options::{PermissionMode, REASONING_DEFAULT_ID};
-use agents_contract::OrxTools;
+use agents_contract::options::{
+    HarnessOptions, OptionChoice, PermissionMode, PlanActivation, REASONING_DEFAULT_ID,
+};
+use agents_contract::{AgentCaps, AgentSpec, FailureCause, Harness, OrxTools};
 use agents_shared::accounts::installs::ManagedCopy;
 use agents_shared::detect::read_json;
 use agents_shared::native_store::{home_dir, user_env, user_env_path, NativeStore};
 use system::error::{anyhow, Result};
 use system::shell_env::installs;
 
-pub(crate) use agents_contract::specs::CLAUDE as SPEC;
+const CLAUDE_EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+const CLAUDE_SKILLS_DIR: &str = ".claude/skills";
+
+pub(crate) static SPEC: AgentSpec = AgentSpec {
+    id: Harness::ClaudeCode,
+    name: Cow::Borrowed("Claude Code"),
+    caps: AgentCaps {
+        steering: true,
+        resume: true,
+        compaction: true,
+        one_shot_without_tools: true,
+        one_shot_honours_model: false,
+        forks_at_message: true,
+        fresh_branches: false,
+        requires_model: false,
+        service_tiers: false,
+        plan_reset: false,
+        native_permissions: false,
+        spells_variants: false,
+        context_suffix: true,
+        model_in_thread: false,
+        watcher_catalog: false,
+        skill_name_from_dir: false,
+        skills_ignore_config_dir: false,
+        flagship: Some(agents_contract::Family::Opus),
+    },
+    options: claude_options,
+    session_skills_dir: CLAUDE_SKILLS_DIR,
+    skill_shim: Some(agents_contract::playbook::CLAUDE_SKILL),
+    login: Some(("claude auth login", &["auth", "login"])),
+    update: Some(("claude update", &["update"])),
+    plan_provider: Some("Claude"),
+    profile_prefix: Some("claude"),
+    model_maker: Some("anthropic"),
+    aliases: &["claude"],
+    sign_in_hosts: &["claude.ai", "claude.com", "anthropic.com"],
+    wait_limit_secs: None,
+    origin_env: Some("CLAUDECODE"),
+    sign_in_env: &SIGN_IN_VARS,
+    failure_kind_prefix: Some("claude_"),
+    failure_kinds: &[
+        ("claude_signed_out", FailureCause::SignIn),
+        ("claude_model_credits", FailureCause::ModelUnavailable),
+        ("claude_usage_limit", FailureCause::UsageLimit),
+        ("claude_model_limit", FailureCause::UsageLimit),
+    ],
+};
+
+fn claude_options() -> HarnessOptions {
+    HarnessOptions::none()
+        .with_permission_choices(
+            vec![
+                OptionChoice::described("manual", "Manual", "Always ask before making changes"),
+                OptionChoice::described(
+                    "acceptEdits",
+                    "Accept edits",
+                    "Automatically accept all file edits",
+                ),
+                OptionChoice::described("plan", "Plan", "Create a plan before making changes"),
+                OptionChoice::described("auto", "Auto", "Claude handles permission decisions"),
+                OptionChoice::described(
+                    "bypassPermissions",
+                    "Bypass permissions",
+                    "Accepts all permissions",
+                ),
+            ],
+            "auto",
+            PlanActivation::Permission,
+        )
+        .with_reasoning_levels(&CLAUDE_EFFORT_LEVELS)
+}
 
 pub static COPY: ManagedCopy = ManagedCopy {
     key: "claude-code",
@@ -27,7 +100,18 @@ pub(crate) const MIN_CLAUDE_VERSION: (u64, u64, u64) = (2, 1, 211);
 
 pub const CLAUDE_ENTRYPOINT: &str = "openresearch";
 
-pub(crate) const CLAUDE_CREDENTIAL_VARS: [&str; 2] = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
+const SIGN_IN_VARS: [&str; 8] = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_CUSTOM_HEADERS",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+];
+
+pub(crate) const CLAUDE_CREDENTIAL_VARS: [&str; 2] = [SIGN_IN_VARS[0], SIGN_IN_VARS[1]];
 
 pub(crate) fn launch_settings(profile: bool) -> Value {
     if !profile {
@@ -42,14 +126,7 @@ pub(crate) fn launch_settings(profile: bool) -> Value {
 }
 
 pub fn sign_in_vars() -> impl Iterator<Item = &'static str> {
-    CLAUDE_CREDENTIAL_VARS.into_iter().chain([
-        "ANTHROPIC_BASE_URL",
-        "ANTHROPIC_CUSTOM_HEADERS",
-        "CLAUDE_CODE_OAUTH_TOKEN",
-        "CLAUDE_CODE_USE_BEDROCK",
-        "CLAUDE_CODE_USE_VERTEX",
-        "CLAUDE_CODE_USE_FOUNDRY",
-    ])
+    SIGN_IN_VARS.into_iter()
 }
 
 pub fn profile_args() -> [String; 2] {

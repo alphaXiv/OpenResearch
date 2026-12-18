@@ -11,7 +11,6 @@ use crate::restart::materialize_unfinished_turns;
 use crate::sink::session_harness;
 use crate::slot::{Reservation, TurnState};
 use crate::{stored_to_wire, TurnEvent, Turns};
-use agents::contract::Driver;
 use agents::transcript::WireMessage;
 use agents::Adoption;
 use keep::{self, Liveness, Owner, Record};
@@ -209,7 +208,7 @@ fn claim(
     harness_id: &str,
     session_id: &str,
     keepers: &[&str],
-) -> std::result::Result<(Box<dyn Driver>, Option<Resumable>), Refusal> {
+) -> std::result::Result<(agents::AgentRef, Option<Resumable>), Refusal> {
     let store = Store::open().map_err(|error| Refusal::unread("the store", error))?;
     let session = store
         .get_chat_session(session_id)

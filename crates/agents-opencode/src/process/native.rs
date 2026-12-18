@@ -1,16 +1,78 @@
 pub mod local_models;
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
-use agents_contract::options::PermissionMode;
+use agents_contract::options::{HarnessOptions, OptionChoice, PermissionMode, PlanActivation};
+use agents_contract::{AgentCaps, AgentSpec, Harness};
 use agents_shared::accounts::installs::ManagedCopy;
 use agents_shared::native_store::{home_dir, user_env_path, NativeStore};
 use local_models::is_loopback_url;
 use system::error::{anyhow, Result};
 
-pub(crate) use agents_contract::specs::OPENCODE as SPEC;
+const OPENCODE_SKILLS_DIR: &str = ".opencode/skills";
+
+pub(crate) static SPEC: AgentSpec = AgentSpec {
+    id: Harness::OpenCode,
+    name: Cow::Borrowed("OpenCode"),
+    caps: AgentCaps {
+        steering: true,
+        resume: true,
+        compaction: true,
+        one_shot_without_tools: true,
+        one_shot_honours_model: true,
+        forks_at_message: false,
+        requires_model: true,
+        fresh_branches: false,
+        service_tiers: false,
+        plan_reset: false,
+        native_permissions: false,
+        spells_variants: false,
+        context_suffix: false,
+        model_in_thread: false,
+        watcher_catalog: false,
+        skill_name_from_dir: false,
+        skills_ignore_config_dir: false,
+        flagship: None,
+    },
+    options: opencode_options,
+    session_skills_dir: OPENCODE_SKILLS_DIR,
+    skill_shim: Some(agents_contract::playbook::CLAUDE_SKILL),
+    login: Some(("opencode auth login", &["auth", "login"])),
+    update: Some(("opencode upgrade", &["upgrade"])),
+    plan_provider: None,
+    profile_prefix: None,
+    model_maker: None,
+    aliases: &[],
+    sign_in_hosts: &[],
+    wait_limit_secs: None,
+    origin_env: Some("OPENCODE"),
+    sign_in_env: &[],
+    failure_kind_prefix: None,
+    failure_kinds: &[],
+};
+
+fn opencode_options() -> HarnessOptions {
+    HarnessOptions::none().with_permission_choices(
+        vec![
+            OptionChoice::described("manual", "Manual", "Always ask before making changes"),
+            OptionChoice::described(
+                "auto",
+                "Auto",
+                "Uses the same model to review each command, and asks you when unsure",
+            ),
+            OptionChoice::described(
+                "auto-approve",
+                "Full access",
+                "Approve every request without asking, except actions you have denied",
+            ),
+        ],
+        "auto-approve",
+        PlanActivation::Command,
+    )
+}
 
 pub static COPY: ManagedCopy = ManagedCopy {
     key: "opencode",

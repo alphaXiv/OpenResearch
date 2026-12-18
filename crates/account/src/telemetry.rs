@@ -707,15 +707,25 @@ fn emit(event: impl Into<String>, extra: serde_json::Value) {
 #[derive(Clone)]
 pub struct Harness<'a>(std::borrow::Cow<'a, str>);
 
-impl<'a> Harness<'a> {
-    pub fn wire(id: impl Into<std::borrow::Cow<'a, str>>) -> Self {
-        Self(id.into())
+impl Harness<'static> {
+    pub fn new(harness: &agents_contract::Harness) -> Self {
+        Self(std::borrow::Cow::Borrowed(match harness {
+            agents_contract::Harness::Acp(_) => "acp:custom",
+            agents_contract::Harness::Unknown(_) => "unknown",
+            builtin => builtin.builtin_id().unwrap_or("unknown"),
+        }))
     }
 
-    pub fn custom_acp() -> Self {
-        Self(std::borrow::Cow::Borrowed("acp:custom"))
+    pub fn unknown() -> Self {
+        Self(std::borrow::Cow::Borrowed("unknown"))
     }
 
+    pub fn acp_preset(label: &'static str) -> Self {
+        Self(std::borrow::Cow::Borrowed(label))
+    }
+}
+
+impl Harness<'_> {
     pub fn id(&self) -> &str {
         &self.0
     }

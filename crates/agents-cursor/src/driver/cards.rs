@@ -1,4 +1,4 @@
-use agents_contract::transcript::{WirePart, WirePrompt};
+use agents_contract::transcript::WirePart;
 
 pub(super) fn plan_card(parts: &[WirePart], assistant_id: &str, errored: bool) -> Option<WirePart> {
     let last_text = parts
@@ -14,24 +14,6 @@ pub(super) fn plan_card(parts: &[WirePart], assistant_id: &str, errored: bool) -
                 .flatten()
                 .filter(|plan| !plan.trim().is_empty())
         })
-        .or_else(|| {
-            parts.iter().rev().find_map(|part| {
-                (part.kind == "text")
-                    .then_some(part.text.as_deref())
-                    .flatten()
-                    .filter(|text| !text.trim().is_empty())
-            })
-        })?;
-    if !agents_shared::should_synthesize_plan(true, false, errored, last_text) {
-        return None;
-    }
-    Some(WirePart::prompt(
-        format!("plan-synth-{assistant_id}"),
-        WirePrompt {
-            kind: "plan".into(),
-            plan: Some(last_text.to_string()),
-            synthesized: true,
-            ..Default::default()
-        },
-    ))
+        .or_else(|| agents_shared::last_text(parts))?;
+    (!errored).then(|| agents_shared::plan_card(assistant_id, last_text, true))
 }

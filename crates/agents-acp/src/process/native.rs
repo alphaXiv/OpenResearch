@@ -5,7 +5,8 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 
-use agents_contract::{AgentSpec, Harness};
+use agents_contract::options::{HarnessOptions, OptionChoice};
+use agents_contract::{AgentCaps, AgentSpec, Harness};
 use agents_shared::accounts::installs::{
     installed, key_of, node, preferred, root, version_of, Copies, ManagedCopy, NODE,
 };
@@ -406,11 +407,68 @@ pub fn harness(definition: &Definition) -> Result<Harness> {
     }
 }
 
+const ACP_SKILLS_DIR: &str = ".agents/skills";
+
+pub static SPEC: AgentSpec = AgentSpec {
+    id: Harness::Acp(String::new()),
+    name: Cow::Borrowed("ACP"),
+    caps: AgentCaps {
+        steering: false,
+        resume: true,
+        compaction: false,
+        one_shot_without_tools: false,
+        one_shot_honours_model: true,
+        requires_model: false,
+        forks_at_message: false,
+        fresh_branches: true,
+        service_tiers: false,
+        plan_reset: false,
+        native_permissions: false,
+        spells_variants: false,
+        context_suffix: false,
+        model_in_thread: false,
+        watcher_catalog: false,
+        skill_name_from_dir: false,
+        skills_ignore_config_dir: false,
+        flagship: None,
+    },
+    options: acp_options,
+    session_skills_dir: ACP_SKILLS_DIR,
+    skill_shim: None,
+    login: None,
+    update: None,
+    plan_provider: None,
+    profile_prefix: None,
+    model_maker: None,
+    aliases: &[],
+    sign_in_hosts: &[],
+    wait_limit_secs: None,
+    origin_env: None,
+    sign_in_env: &[],
+    failure_kind_prefix: None,
+    failure_kinds: &[],
+};
+
+fn acp_options() -> HarnessOptions {
+    HarnessOptions {
+        permission_modes: vec![
+            OptionChoice::described("ask", "Ask", "Ask before actions that need approval"),
+            OptionChoice::described(
+                "auto-approve",
+                "Full access",
+                "Approve each request without asking, except ones that can only be allowed permanently",
+            ),
+        ],
+        default_permission_mode: Some("ask".into()),
+        ..HarnessOptions::none()
+    }
+}
+
 pub(crate) fn agent_spec(launch: &Definition) -> Result<AgentSpec> {
     Ok(AgentSpec {
         id: harness(launch)?,
         name: Cow::Owned(launch.name.clone()),
-        ..agents_contract::specs::ACP
+        ..SPEC
     })
 }
 

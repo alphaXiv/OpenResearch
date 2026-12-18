@@ -24,18 +24,20 @@ pub enum Harness {
     Unknown(String),
 }
 
-#[derive(Debug, Clone, Copy, Serialize, schemars::JsonSchema)]
-enum BuiltinHarness {
-    #[serde(rename = "claude-code")]
-    ClaudeCode,
-    #[serde(rename = "codex")]
-    Codex,
-    #[serde(rename = "opencode")]
-    OpenCode,
-    #[serde(rename = "cursor")]
-    Cursor,
-    #[serde(rename = "antigravity")]
-    Antigravity,
+struct BuiltinHarness;
+
+impl schemars::JsonSchema for BuiltinHarness {
+    fn schema_name() -> Cow<'static, str> {
+        Cow::Borrowed("BuiltinHarness")
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let ids: Vec<_> = Harness::BUILTIN
+            .iter()
+            .filter_map(Harness::builtin_id)
+            .collect();
+        schemars::json_schema!({ "type": "string", "enum": ids })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,27 +85,23 @@ impl Harness {
         }
     }
 
-    fn builtin(&self) -> Option<BuiltinHarness> {
+    pub fn builtin_id(&self) -> Option<&'static str> {
         Some(match self {
-            Self::ClaudeCode => BuiltinHarness::ClaudeCode,
-            Self::Codex => BuiltinHarness::Codex,
-            Self::OpenCode => BuiltinHarness::OpenCode,
-            Self::Cursor => BuiltinHarness::Cursor,
-            Self::Antigravity => BuiltinHarness::Antigravity,
-            Self::Acp(_) | Self::Unknown(_) => return None,
-        })
-    }
-
-    fn id(&self) -> Cow<'_, str> {
-        Cow::Borrowed(match self {
             Self::ClaudeCode => "claude-code",
             Self::Codex => "codex",
             Self::OpenCode => "opencode",
             Self::Cursor => "cursor",
             Self::Antigravity => "antigravity",
-            Self::Acp(id) => return Cow::Owned(format!("{ACP_PREFIX}{id}")),
-            Self::Unknown(id) => id,
+            Self::Acp(_) | Self::Unknown(_) => return None,
         })
+    }
+
+    fn id(&self) -> Cow<'_, str> {
+        match self {
+            Self::Acp(id) => Cow::Owned(format!("{ACP_PREFIX}{id}")),
+            Self::Unknown(id) => Cow::Borrowed(id),
+            builtin => Cow::Borrowed(builtin.builtin_id().unwrap_or_default()),
+        }
     }
 }
 
@@ -141,10 +139,7 @@ impl Ord for Harness {
 
 impl Serialize for Harness {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self.builtin() {
-            Some(builtin) => builtin.serialize(serializer),
-            None => serializer.serialize_str(&self.id()),
-        }
+        serializer.serialize_str(&self.id())
     }
 }
 

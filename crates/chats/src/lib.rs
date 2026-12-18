@@ -321,7 +321,7 @@ pub(crate) fn session_json_with(
 fn native_harness(
     store: &Store,
     session: &StoredChatSession,
-) -> Result<Option<(Box<dyn agents::contract::Driver>, Value)>> {
+) -> Result<Option<(agents::AgentRef, Value)>> {
     let Some(state) = turns::Turns::acp_state(store, &session.id)?
         .filter(|state| agents::acp_harness(&state.launch).is_ok_and(|id| id == session.harness))
     else {

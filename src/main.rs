@@ -707,8 +707,7 @@ pub enum ViewCommand {
 }
 
 pub(crate) fn agent_origin() -> Option<String> {
-    let found: Vec<_> = agents::ORIGIN_MARKERS
-        .into_iter()
+    let found: Vec<_> = agents::origin_markers()
         .filter(|(key, _)| std::env::var(key).is_ok_and(|value| !value.is_empty()))
         .map(|(_, harness)| harness.to_string())
         .collect();

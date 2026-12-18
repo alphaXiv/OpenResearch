@@ -5,7 +5,6 @@ use crate::process::host::host;
 use agents_contract::transcript::{PromptAnswer, WirePart, WirePrompt, WireQuestionOption};
 use agents_contract::SessionRef;
 use agents_contract::{ResumeAction, SessionNote};
-use agents_shared::should_synthesize_plan;
 use agents_shared::Turn;
 use system::error::{anyhow, Result};
 
@@ -176,35 +175,16 @@ pub(super) fn plan_card(parts: &[WirePart], assistant_id: &str) -> Option<WirePa
         .find(|p| p.id.starts_with("plan-item-"))
         .and_then(|p| p.text.as_deref())
         .filter(|t| !t.trim().is_empty());
-    let card = if let Some(text) = plan_text {
-        WirePrompt {
-            kind: "plan".into(),
-            plan: Some(text.to_string()),
-            synthesized: false,
-            ..Default::default()
-        }
-    } else {
-        let last_text = parts
-            .iter()
-            .rev()
-            .find(|p| p.kind == "text" && p.text.as_deref().is_some_and(|t| !t.trim().is_empty()))
-            .and_then(|p| p.text.as_deref())?;
-        let errored = parts.iter().any(|p| {
-            p.state
-                .as_ref()
-                .is_some_and(|s| s.status == "error" && s.error.is_some())
-        });
-        if !should_synthesize_plan(true, false, errored, last_text) {
-            return None;
-        }
-        WirePrompt {
-            kind: "plan".into(),
-            plan: Some(last_text.to_string()),
-            synthesized: true,
-            ..Default::default()
-        }
-    };
-    Some(WirePart::prompt(format!("plan-synth-{assistant_id}"), card))
+    if let Some(text) = plan_text {
+        return Some(agents_shared::plan_card(assistant_id, text, false));
+    }
+    let last_text = agents_shared::last_text(parts)?;
+    let errored = parts.iter().any(|p| {
+        p.state
+            .as_ref()
+            .is_some_and(|s| s.status == "error" && s.error.is_some())
+    });
+    (!errored).then(|| agents_shared::plan_card(assistant_id, last_text, true))
 }
 
 pub(super) fn resolve_card(ctx: &mut Turn<'_>, part_id: &str) {

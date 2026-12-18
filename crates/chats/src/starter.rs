@@ -83,7 +83,7 @@ pub async fn prompts(project: &LocalProject, agent: &StarterAgent, locale: &str)
             let prompts = generate(brief, kind, project.paper_id.as_deref(), agent, locale).await;
             match (kind, prompts) {
                 (Kind::Blank, None) => Starter::Blank,
-                (_, None) if agent.missing_opencode_model() => Starter::Blank,
+                (_, None) if agent.missing_model() => Starter::Blank,
                 (_, prompts) => Starter::Generated(prompts),
             }
         }
@@ -169,7 +169,7 @@ async fn generate(
         }
         _ => {}
     }
-    if agent.missing_opencode_model() {
+    if agent.missing_model() {
         return None;
     }
     let prompts = generate_uncached(brief, kind, paper_id, agent, locale).await;

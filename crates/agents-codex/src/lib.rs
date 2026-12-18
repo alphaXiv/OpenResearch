@@ -132,6 +132,10 @@ impl Driver for Codex {
         host().shutdown().await;
     }
 
+    fn start(&self, _start: &agents_contract::HostStart) {
+        host().start_reaper();
+    }
+
     fn skills(&self) -> SkillPaths {
         SkillPaths {
             config_home: Some(process::native::config_home()),

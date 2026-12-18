@@ -138,7 +138,7 @@ impl Turns {
     }
 }
 
-pub fn session_harness(id: &agents::Harness, session_id: &str) -> Option<Box<dyn Driver>> {
+pub fn session_harness(id: &agents::Harness, session_id: &str) -> Option<agents::AgentRef> {
     if !id.is_acp() {
         return agents::agent(id);
     }

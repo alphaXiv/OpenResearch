@@ -1,5 +1,5 @@
 use agents_contract::options::PermissionMode;
-use agents_contract::transcript::PromptAnswer;
+use agents_contract::transcript::{PromptAnswer, WirePart, WirePrompt};
 use agents_contract::ResumeAction;
 
 pub const SKIPPED_QUESTION_MESSAGE: &str =
@@ -67,11 +67,23 @@ pub fn plan_answer(answer: &PromptAnswer) -> ResumeAction {
     }
 }
 
-pub fn should_synthesize_plan(
-    plan_mode: bool,
-    saw_prompt: bool,
-    errored: bool,
-    final_text: &str,
-) -> bool {
-    plan_mode && !saw_prompt && !errored && !final_text.trim().is_empty()
+pub fn plan_card(assistant_id: &str, plan: &str, synthesized: bool) -> WirePart {
+    WirePart::prompt(
+        format!("plan-synth-{assistant_id}"),
+        WirePrompt {
+            kind: "plan".into(),
+            plan: Some(plan.to_string()),
+            synthesized,
+            ..Default::default()
+        },
+    )
+}
+
+pub fn last_text(parts: &[WirePart]) -> Option<&str> {
+    parts.iter().rev().find_map(|part| {
+        (part.kind == "text")
+            .then_some(part.text.as_deref())
+            .flatten()
+            .filter(|text| !text.trim().is_empty())
+    })
 }

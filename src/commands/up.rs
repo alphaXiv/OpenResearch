@@ -237,7 +237,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let terminals: Arc<terminals::Terminals> = Arc::default();
     let stopping = Arc::new(AtomicBool::new(false));
 
-    agents::start_hosts(args.model.clone());
     let events = UiEvents::default();
     let published_harnesses = Arc::new(std::sync::Mutex::new(None));
     let harnesses = {
@@ -266,7 +265,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
             },
         )
     };
-    agents::start(&harnesses);
+    agents::start(args.model.clone(), harnesses.clone());
     tokio::spawn(agents::models::prices::keep_fresh());
 
     let remote_instance_id = persistent_host.then(crate::commands::remote_host::instance_id);
