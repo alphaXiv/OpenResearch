@@ -737,14 +737,17 @@ fn selected_slash_skills(
     harness: Option<&str>,
     worktree: Option<&std::path::Path>,
 ) -> (Vec<SelectedSlashSkill>, bool) {
-    let has_request = text
-        .split_whitespace()
-        .filter(|token| slash_skill_name(token).is_none())
-        .any(|token| token.chars().any(char::is_alphanumeric));
+    enum Resolved {
+        Catalog(&'static str),
+        Ready(SelectedSlashSkill),
+    }
+
+    let mut has_request = false;
     let mut seen = HashSet::new();
-    let mut selected = Vec::new();
+    let mut resolved = Vec::new();
     for token in text.split_whitespace() {
         let Some(name) = slash_skill_name(token) else {
+            has_request = true;
             continue;
         };
         if seen.contains(&name) {
@@ -754,28 +757,21 @@ fn selected_slash_skills(
             .iter()
             .find(|skill| skill.name.eq_ignore_ascii_case(&name))
         {
-            if let Some(instructions) =
-                projects::skills::instructions(skill.name, has_request, project.github_enabled())
-            {
-                seen.insert(name);
-                selected.push(SelectedSlashSkill::Builtin {
-                    name: skill.name,
-                    instructions,
-                });
-            }
+            seen.insert(name);
+            resolved.push(Resolved::Catalog(skill.name));
         } else if let Some(skill) =
             projects::agent_skills::skills(projects::agent_skills::SkillSet::Local)
                 .into_iter()
                 .find(|skill| skill.name == name)
         {
             seen.insert(name);
-            selected.push(SelectedSlashSkill::Builtin {
+            resolved.push(Resolved::Ready(SelectedSlashSkill::Builtin {
                 name: skill.name,
                 instructions: format!(
                     "Use the bundled `{0}` skill: run `orx skill {0}` and follow it.",
                     skill.name
                 ),
-            });
+            }));
         } else if let Some(instructions) = projects::user_skills::instructions(
             &name,
             harness,
@@ -783,9 +779,22 @@ fn selected_slash_skills(
             Some(std::path::Path::new(&project.repo_path)),
         ) {
             seen.insert(name);
-            selected.push(SelectedSlashSkill::User { instructions });
+            resolved.push(Resolved::Ready(SelectedSlashSkill::User { instructions }));
+        } else {
+            has_request = true;
         }
     }
+    let selected = resolved
+        .into_iter()
+        .filter_map(|skill| match skill {
+            Resolved::Catalog(name) => {
+                let instructions =
+                    projects::skills::instructions(name, has_request, project.github_enabled())?;
+                Some(SelectedSlashSkill::Builtin { name, instructions })
+            }
+            Resolved::Ready(skill) => Some(skill),
+        })
+        .collect();
     (selected, has_request)
 }
 
