@@ -92,6 +92,7 @@ import type {
   OptionChoice,
   PendingAgent,
   PendingRun,
+  PendingSession,
   PendingWork,
   PlanUsage,
   Preset,
@@ -99,6 +100,7 @@ import type {
   ProviderView,
   QueuedMessage,
   ReportView,
+  RestartReq,
   RunLogPage,
   RunStatus,
   SessionExperimentRow,
@@ -150,9 +152,11 @@ export type {
   OptionChoice,
   PendingAgent,
   PendingRun,
+  PendingSession,
   PendingWork,
   PlanUsage,
   QueuedMessage,
+  RestartReq,
   RunStatus,
   SessionWorktree,
   SlurmSettings,
@@ -450,6 +454,7 @@ export interface FileTextBody {
   content: string;
   binary: boolean;
   truncated: boolean;
+  version?: string;
 }
 
 export const FILE_PREVIEW_BYTES = 512 * 1024;
@@ -1465,7 +1470,7 @@ export function createApi(
 
   const applyUpdate = () => call("update.apply", null, null);
 
-  const restartApp = (stopAgents = false) => call("update.restart", null, { stopAgents });
+  const restartApp = (stop: RestartReq) => call("update.restart", null, stop);
 
   const setAutoUpdate = (enabled: boolean) => call("update.auto", null, { enabled });
 
@@ -1647,6 +1652,14 @@ export function createApi(
   const revealArtifactInManager = (projectId: string, path: string) =>
     call("artifacts.reveal", { id: projectId }, { path });
 
+  const saveArtifactFile = (
+    projectId: string,
+    path: string,
+    content: string,
+    opts: { expectedVersion: string },
+  ) =>
+    call("artifacts.write", { id: projectId }, { path, content, expectedVersion: opts.expectedVersion });
+
   const getArtifactFileText = (
     projectId: string,
     path: string,
@@ -1656,12 +1669,16 @@ export function createApi(
       headers: { Range: `bytes=0-${FILE_PREVIEW_BYTES - 1}` },
     }).then((r) => {
       if (r.status === 404) return null;
+      const version = r.headers.get("x-openresearch-version") ?? undefined;
       if (r.status === 416 && r.headers.get("content-range") === "bytes */0") {
-        return { content: "", binary: false, truncated: false };
+        return { content: "", binary: false, truncated: false, version };
       }
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const total = Number(r.headers.get("content-range")?.split("/").pop());
-      return r.arrayBuffer().then((bytes) => decodeFileText(bytes, Number.isFinite(total) && total > bytes.byteLength));
+      return r.arrayBuffer().then((bytes) => {
+        const body = decodeFileText(bytes, Number.isFinite(total) && total > bytes.byteLength);
+        return !body.truncated && !body.binary && version ? { ...body, version } : body;
+      });
     });
   };
 
@@ -1933,6 +1950,9 @@ export function createApi(
 
   const retryQueuedMessage = (sessionId: string, itemId: string) =>
     call("chats.queue.retry", { id: sessionId, itemId }, null);
+
+  const editQueuedMessage = (sessionId: string, itemId: string, text: string) =>
+    call("chats.queue.edit", { id: sessionId, itemId }, { text });
 
   const steerQueuedMessage = (sessionId: string, itemId: string) =>
     call("chats.queue.steer", { id: sessionId, itemId }, null);
@@ -2306,6 +2326,7 @@ export function createApi(
     deleteArtifact,
     manageArtifactFile,
     revealArtifactInManager,
+    saveArtifactFile,
     getArtifactFileText,
     getArtifactFileMetadata,
     getGitSettings,
@@ -2372,6 +2393,7 @@ export function createApi(
     cancelQueuedMessage,
     retryQueuedMessage,
     steerQueuedMessage,
+    editQueuedMessage,
     sendChatMessage,
     getChatSubmission,
     compactChatSession,

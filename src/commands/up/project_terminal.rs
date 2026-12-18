@@ -8,7 +8,7 @@ pub(super) struct ProjectTerminalReq {
 }
 
 pub(super) async fn project_terminal(
-    State(state): State<AppState>,
+    State(state): State<Server>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
     Path(id): Path<String>,
@@ -33,9 +33,12 @@ pub(super) async fn project_terminal(
                 .await
         });
     }
-    let active = Active::new();
+    let held = match admit_session(PendingSession::in_project(SessionKind::Terminal, &id)).await {
+        Ok(held) => held,
+        Err(unavailable) => return unavailable.into_response(),
+    };
     ws.on_upgrade(move |mut socket| async move {
-        let _active = active;
+        let _held = held;
         let mut size = DEFAULT_PTY_SIZE;
         let started = tokio::task::spawn_blocking(move || {
             let root = project_terminal_root(&id, req.session_id.as_deref())?;
@@ -105,13 +108,33 @@ pub(super) fn project_terminal_root(
     let session_id = session_id.map(str::trim).filter(|s| !s.is_empty());
     let root = match session_id {
         Some(session_id) => {
-            let session = store
-                .get_chat_session(session_id)?
+            let session = crate::OWNERS
+                .chats
+                .get_chat_session(&store, session_id)?
                 .filter(|session| session.project_id == project.id)
                 .ok_or_else(|| anyhow!("chat session not found"))?;
-            session_checkout_root(&store, &project, &session.id)
+            projects::checkout(
+                &store,
+                crate::OWNERS,
+                &project,
+                Some(&session.id),
+                projects::Create::Yes,
+            )
+            .map(|checkout| system::paths::canonicalize(&checkout.root).unwrap_or(checkout.root))
+            .or_else(|error| {
+                eprintln!("orx up: session worktree unavailable, using the clone: {error}");
+                projects::checkout(
+                    &store,
+                    crate::OWNERS,
+                    &project,
+                    Some(&session.id),
+                    projects::Create::No,
+                )
+                .map(|checkout| checkout.root)
+            })
         }
-        None => resolve_checkout_root(&store, &project, None).map(|(root, _)| root),
+        None => projects::checkout(&store, crate::OWNERS, &project, None, projects::Create::No)
+            .map(|checkout| checkout.root),
     };
-    root.map_err(|ApiError(_, message)| anyhow!(message))
+    root.map_err(|error| anyhow!(ApiError::from(error).1))
 }

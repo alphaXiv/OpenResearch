@@ -1,0 +1,29 @@
+[package]
+name = "agents-claude"
+version.workspace = true
+edition = "2021"
+publish = false
+
+[package.metadata.dist]
+dist = false
+
+[lints]
+workspace = true
+
+[dependencies]
+account = { path = "../account" }
+agents-contract = { path = "../agents-contract" }
+agents-shared = { path = "../agents-shared" }
+async-trait.workspace = true
+futures.workspace = true
+keep = { path = "../keep" }
+reqwest.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+system = { path = "../system" }
+tokio.workspace = true
+uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true

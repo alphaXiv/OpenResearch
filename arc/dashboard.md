@@ -88,7 +88,7 @@ The desktop app's window adds what only it can do ([desktop](desktop.md)).
 
 ## Restarting into an update
 
-**A server relaunches into a new binary only when that interrupts nothing** (`src/commands/up.rs`). Without a restart, a long-lived `orx up` keeps launching runs on old code. What it keeps alive it hands to the next server ([restarts](restarts.md)), so only work it would cut off holds it back.
+**A server relaunches into a new binary only when that interrupts nothing** (`src/commands/up/server/restart.rs`). Without a restart, a long-lived `orx up` keeps launching runs on old code. What it keeps alive it hands to the next server ([restarts](restarts.md)), so only work it would cut off holds it back.
 
 A terminal or headless `orx up` with automatic updates tries by itself once a deferred update is due or a newer binary is on disk ([desktop](desktop.md)). The desktop app's server restarts only when the page asks through `POST /api/update/restart`, and a busy server refuses. A persistent remote host does neither.
 

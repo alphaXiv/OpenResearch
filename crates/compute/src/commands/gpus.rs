@@ -113,8 +113,8 @@ impl Command for ComputeGpus {
         }
 
         let backend = query.backend.clone();
-        let app = cx.app;
-        let runs = tokio::task::spawn_blocking(move || app.live_runs(&backend))
+        let live_runs = cx.wiring.live_runs;
+        let runs = tokio::task::spawn_blocking(move || live_runs(&backend))
             .await
             .map_err(|e| ApiError::from(anyhow!("GPU read task failed: {e}")))??;
         let report = read(&query.backend, runs).await?;

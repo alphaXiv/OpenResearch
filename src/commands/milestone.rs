@@ -1,5 +1,4 @@
-use crate::commands::up::api_v2::{Milestone, MilestoneNoted, MilestoneRequest};
-use chats::commands::SessionPath;
+use chats::commands::{Milestone, MilestoneNoted, MilestoneRequest, SessionPath};
 use system::error::{anyhow, Result};
 
 pub async fn run(args: crate::MilestoneArgs) -> Result<()> {
@@ -8,7 +7,7 @@ pub async fn run(args: crate::MilestoneArgs) -> Result<()> {
 }
 
 pub(crate) async fn noted(note: &str, stop: bool) -> Result<String> {
-    let chat = system::session::launching_chat_session().ok_or_else(|| {
+    let chat = system::shell_env::launching_chat_session().ok_or_else(|| {
         anyhow!("`orx milestone` notes a milestone in the status report of the chat it runs in; run it from the agent's shell in an OpenResearch chat.")
     })?;
     let answer = crate::plane::local_plane::invoke::<Milestone>(

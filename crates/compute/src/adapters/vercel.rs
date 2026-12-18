@@ -1,5 +1,5 @@
-use super::api::{self, Api};
-use crate::api::*;
+use super::hosted::{self, Account};
+use crate::backend::*;
 use system::error::{anyhow, Result};
 use crate::jobs::vercel;
 use async_trait::async_trait;
@@ -30,23 +30,23 @@ fn unseen(sandbox: &str) -> String {
 }
 
 #[async_trait]
-impl Api for VercelAccount {
+impl Account for VercelAccount {
     type Cursor = u64;
 
     async fn launch(&self, intent: &RunIntent, fence: &dyn Fence) -> Result<Handle, LaunchError> {
         let mut spec: vercel::VercelJobSpec =
-            serde_json::from_value(intent.launch.options.clone()).map_err(api::rejected)?;
+            serde_json::from_value(intent.launch.options.clone()).map_err(hosted::rejected)?;
         spec.name = vercel::sandbox_name(&intent.run.id);
         spec.tags.insert("or_run".into(), intent.run.id.clone());
-        spec.env.extend(crate::launch_env(&intent.run).map_err(api::rejected)?);
+        spec.env.extend(crate::launch_env(intent).map_err(hosted::rejected)?);
         vercel::strip_credentials(&mut spec.env);
-        vercel::ensure_env().await.map_err(api::rejected)?;
-        let submitted = vercel::run_job(&spec, Some(fence)).await.map_err(api::launch_error)?;
-        Ok(api::handle(intent, vec![submitted.sandbox_name, submitted.process_id]))
+        vercel::ensure_env().await.map_err(hosted::rejected)?;
+        let submitted = vercel::run_job(&spec, Some(fence)).await.map_err(hosted::launch_error)?;
+        Ok(hosted::handle(intent, vec![submitted.sandbox_name, submitted.process_id]))
     }
 
     async fn recover(&self, intent: &RunIntent) -> Recovery {
-        api::unknown(format!(
+        hosted::unknown(format!(
             "Vercel did not return a process ID. Inspect sandbox {} in Vercel before abandoning this run.",
             vercel::sandbox_name(&intent.run.id)
         ))
@@ -59,7 +59,7 @@ impl Api for VercelAccount {
                 detail: unseen(sandbox),
             });
         };
-        Ok(api::stage(&state.stage, state.message, state.exit_code, None, None))
+        Ok(hosted::stage(&state.stage, state.message, state.exit_code, None, None))
     }
 
     async fn cancel(&self, run: &WatchedRun) -> Result<()> {
@@ -84,11 +84,11 @@ impl Api for VercelAccount {
     ) -> Result<bool> {
         let mut received = 0;
         let outcome = {
-            let mut lines = api::lines(sink, &mut received);
+            let mut lines = hosted::lines(sink, &mut received);
             let pass = vercel::stream_logs(ids(run)?.0, *cursor, window.saturating_mul(2), &mut lines);
             tokio::time::timeout(window, pass).await
         };
-        let closed = api::closed(outcome, received)?;
+        let closed = hosted::closed(outcome, received)?;
         *cursor += received;
         Ok(closed.is_some())
     }

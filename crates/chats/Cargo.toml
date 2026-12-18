@@ -17,9 +17,11 @@ api = { path = "../api" }
 async-trait.workspace = true
 base64.workspace = true
 compute = { path = "../compute" }
+diesel.workspace = true
 futures.workspace = true
 projects = { path = "../projects" }
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "perf"] }
+keep = { path = "../keep" }
 remote = { path = "../remote" }
 runs = { path = "../runs" }
 schemars.workspace = true
@@ -27,6 +29,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 store = { path = "../store" }
+store-sql = { path = "../store-sql" }
 system = { path = "../system" }
 tokio.workspace = true
 turns = { path = "../turns" }

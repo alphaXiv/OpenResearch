@@ -1,7 +1,7 @@
-use crate::api::{LaunchSpec, RunSpec};
+use crate::backend::{LaunchSpec, RunSpec};
 use crate::jobs::openresearch;
 use crate::ssh_identity;
-use account::openresearch::list_orgs;
+use account::openresearch::OpenResearch;
 use system::error::{anyhow, Result};
 
 pub async fn launch_spec(spec: &RunSpec) -> Result<LaunchSpec> {
@@ -40,7 +40,7 @@ pub async fn launch_spec(spec: &RunSpec) -> Result<LaunchSpec> {
     let org_id = match &spec.org {
         Some(org) => org.clone(),
         None => {
-            let orgs = list_orgs(&creds).await?.orgs;
+            let orgs = OpenResearch::new(&creds).orgs().await?.orgs;
             match orgs.len() {
                 0 => {
                     return Err(anyhow!(

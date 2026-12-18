@@ -1,18 +1,19 @@
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use agents::api::{OrxDisplay, OrxKind, OrxSource, ORX_MESSAGE_PREFIX};
-use store::{ChatResearch, Store};
-use system::config::paced;
+use agents::transcript::{OrxDisplay, OrxKind, OrxSource};
+use store::Store;
+use system::clock::paced;
 use system::error::Result;
 use system::now_ms;
 use tokio::sync::broadcast;
-use turns::slot::{TurnGuard, TurnState};
+use turns::Reserve;
 
+use super::ORX_MESSAGE_PREFIX;
+use crate::db::{ChatResearch, ChatStore, ChatsDb};
 use crate::swarm::with_delegates;
-use crate::ChatHost;
+use crate::Chats;
 
 const REVIEW_AFTER_RESULTS: i64 = 3;
 pub const REVIEWS_BEFORE_STOP: i64 = 3;
@@ -21,7 +22,10 @@ const IDLE_WAIT: Duration = Duration::from_secs(2 * 60);
 const MAX_IDLE_WAIT: Duration = Duration::from_secs(4 * 60 * 60);
 
 pub fn researching(store: &Store, session_id: &str) -> Result<bool> {
-    Ok(store.ui_state()?.keep_researching && store.is_research_chat(session_id)?)
+    Ok(
+        account::ui_state(store)?.keep_researching
+            && ChatsDb(store).is_research_chat(session_id)?,
+    )
 }
 
 pub enum Stop {
@@ -34,7 +38,7 @@ pub fn may_stop(store: &Store, session_id: &str) -> Result<Stop> {
     if !researching(store, session_id)? {
         return Ok(Stop::NotResearching);
     }
-    let reviews = store.chat_research_reviews(session_id)?;
+    let reviews = ChatsDb(store).chat_research_reviews(session_id)?;
     Ok(if reviews < REVIEWS_BEFORE_STOP {
         Stop::TooSoon { reviews }
     } else {
@@ -46,11 +50,10 @@ fn millis(duration: Duration) -> i64 {
     i64::try_from(paced(duration).as_millis()).unwrap_or(i64::MAX)
 }
 
-pub async fn run_research(
-    chat: Arc<ChatHost>,
-    mut runs: broadcast::Receiver<runs::bus::RunEvent>,
-    data_dir_move_in_progress: Arc<AtomicBool>,
-    data_dir_gate: Arc<tokio::sync::Mutex<()>>,
+pub(crate) async fn run_research(
+    chat: Arc<Chats>,
+    mut runs: broadcast::Receiver<runs::RunEvent>,
+    gate: turns::LeaseGate,
 ) {
     let mut chats = chat.turns.subscribe();
     let mut tick = tokio::time::interval(paced(Duration::from_secs(30)));
@@ -69,11 +72,11 @@ pub async fn run_research(
             },
             _ = tick.tick() => {},
         }
-        if data_dir_move_in_progress.load(Ordering::SeqCst) {
+        if gate.moving() {
             continue;
         }
-        let _guard = data_dir_gate.lock().await;
-        if data_dir_move_in_progress.load(Ordering::SeqCst) {
+        let _guard = gate.lock().await;
+        if gate.moving() {
             continue;
         }
         if let Err(error) = sweep(&chat).await {
@@ -82,22 +85,28 @@ pub async fn run_research(
     }
 }
 
-async fn sweep(chat: &Arc<ChatHost>) -> Result<()> {
+async fn sweep(chat: &Arc<Chats>) -> Result<()> {
+    let busy: HashSet<String> = chat.turns.busy().await.into_iter().collect();
     let (chats, pending, news) = {
         let store = Store::open()?;
-        if !store.ui_state()?.keep_researching {
+        if !account::ui_state(&store)?.keep_researching {
             return Ok(());
         }
-        let pending: HashSet<String> = store.pending_run_notice_sessions()?.into_iter().collect();
-        let news: HashSet<String> = store
-            .list_ready_chat_subscriptions()?
+        let pending: HashSet<String> = runs::chats_with_pending_notices(&store)?
+            .into_iter()
+            .collect();
+        let news: HashSet<String> = ChatsDb(&store)
+            .list_ready_chat_subscriptions(chat.leases())?
             .into_iter()
             .map(|ready| ready.subscriber_session_id)
             .collect();
-        (store.researching_chats()?, pending, news)
+        (ChatsDb(&store).researching_chats()?, pending, news)
     };
     for research in chats {
-        if let Err(error) = consider(chat, &research, &pending, &news).await {
+        if busy.contains(&research.session_id) {
+            continue;
+        }
+        if let Err(error) = consider(chat, &research, &busy, &pending, &news).await {
             eprintln!("orx up: research: chat {}: {error:#}", research.session_id);
         }
     }
@@ -129,14 +138,17 @@ fn plan(
     if pending.contains(id) || news.contains(id) {
         return Ok(Step::Wait);
     }
-    let Some(ended_at) = store.chat_last_turn_ended_at(id)? else {
+    let Some(ended_at) = turns::Turns::latest_turn(&store, id)?
+        .filter(|turn| turn.state == "completed")
+        .map(|turn| turn.updated_at)
+    else {
         return Ok(Step::Wait);
     };
     let Some(session) = store.get_chat_session(id)? else {
         return Ok(Step::Wait);
     };
-    if store.chat_limit_timer_stopped(id)?
-        || store
+    if ChatsDb(&store).chat_limit_timer_stopped(id)?
+        || ChatsDb(&store)
             .usage_limit(
                 &session.harness,
                 session.profile_id.as_deref(),
@@ -147,13 +159,13 @@ fn plan(
         return Ok(Step::Wait);
     }
     let reviewed_at = research.reviewed_at.unwrap_or(from);
-    let results = store.chat_results_delivered_since(id, reviewed_at)?;
+    let results = runs::chat_results_since(&store, id, reviewed_at)?;
     let review = results >= REVIEW_AFTER_RESULTS || now - reviewed_at >= millis(REVIEW_EVERY);
-    if !review && store.chat_runs_in_flight(id)? {
+    if !review && ChatsDb(&store).chat_runs_in_flight(id)? {
         return Ok(Step::Wait);
     }
     let quiet = match research.woke_at.filter(|woke_at| *woke_at >= from) {
-        Some(woke_at) if !review => !store.chat_runs_launched_since(id, woke_at)?,
+        Some(woke_at) if !review => !runs::chat_launched_run_since(&store, id, woke_at)?,
         _ => false,
     };
     let wait = match u32::try_from(research.quiet_wakes).unwrap_or(u32::MAX) {
@@ -179,37 +191,38 @@ fn plan(
 }
 
 async fn consider(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Chats>,
     research: &ChatResearch,
+    busy: &HashSet<String>,
     pending: &HashSet<String>,
     news: &HashSet<String>,
 ) -> Result<()> {
     let id = research.session_id.as_str();
-    if chat.turns.is_busy(id).await {
-        return Ok(());
-    }
     let now = now_ms();
     let Step::Wake { wake, delegates } = plan(research, pending, news, now)? else {
         return Ok(());
     };
-    if !wake.review {
-        for delegate in &delegates {
-            if chat.turns.is_busy(delegate).await {
-                return Ok(());
-            }
-        }
+    if !wake.review && delegates.iter().any(|delegate| busy.contains(delegate)) {
+        return Ok(());
     }
-    let Some(guard) = TurnGuard::claim_idle(
-        &chat.turns,
-        id,
-        TurnState::Reserved { turn_id: None },
-        false,
-    )
-    .await
+    let Some(guard) = chat
+        .turns
+        .reserve(
+            id,
+            Reserve::Idle {
+                allow_queued: false,
+            },
+        )
+        .await
     else {
         return Ok(());
     };
-    Store::open()?.record_chat_research_wake(id, now, wake.review, wake.quiet)?;
+    if let Err(error) =
+        ChatsDb(&Store::open()?).record_chat_research_wake(id, now, wake.review, wake.quiet)
+    {
+        guard.release().await;
+        return Err(error);
+    }
     let Wake {
         review, results, ..
     } = wake;

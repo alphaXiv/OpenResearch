@@ -254,7 +254,7 @@ test('a result waiting to be sent after a stopped flag wake never holds a quit',
 
   runs.release(nanGate)
   await expect(banner).toContainText('Done in')
-  await expect.poll(async () => (await page.request.get(`${orx.url}/api/pending-work`)).json()).toEqual({ agents: [], runs: [] })
+  await expect.poll(async () => (await page.request.get(`${orx.url}/api/pending-work`)).json()).toEqual({ agents: [], runs: [], sessions: [] })
   await expect(page.getByText('Flagged run finished.', { exact: true })).toBeHidden()
 
   await orx.restart('SIGTERM')
@@ -266,7 +266,9 @@ test('a result waiting to be sent after a stopped flag wake never holds a quit',
   agent.script('The user paused this turn', [{ say: 'Back on the flagged run.' }])
   agent.script('ended without settling flag', [{ say: 'Kept the flagged run.' }])
   await resume.click()
+  await expect(page.getByText('Back on the flagged run.', { exact: true })).toBeVisible()
   await expect(page.getByText('Flagged run finished.', { exact: true })).toBeVisible()
+  await expect(page.getByText('Kept the flagged run.', { exact: true })).toBeVisible()
 })
 
 test('a run with a metric and virtualized rows follows live updates and holds scroll under the reader', async ({ page, project, agent, runs, orx }) => {

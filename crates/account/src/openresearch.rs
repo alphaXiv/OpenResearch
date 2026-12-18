@@ -194,7 +194,7 @@ pub struct SshKeyEnvelope {
     pub ssh_key: SshKey,
 }
 
-pub fn transport_error(base: &str, err: reqwest::Error) -> system::error::Error {
+pub(crate) fn transport_error(base: &str, err: reqwest::Error) -> system::error::Error {
     let mut detail = err.to_string();
     let mut source: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(&err);
     while let Some(cause) = source {
@@ -225,7 +225,7 @@ impl std::fmt::Display for Unauthorized {
 impl std::error::Error for Unauthorized {}
 
 #[derive(Debug)]
-pub struct ApiTransportError(pub String);
+pub(crate) struct ApiTransportError(pub String);
 
 impl std::fmt::Display for ApiTransportError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -363,17 +363,6 @@ async fn api_post<T: DeserializeOwned>(creds: &Credentials, path: &str, body: Va
 
 const ACCOUNT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
-pub async fn current_user(creds: &Credentials) -> Result<CurrentUserResponse> {
-    tokio::time::timeout(ACCOUNT_TIMEOUT, api_get(creds, "/users/me"))
-        .await
-        .map_err(|_| {
-            ApiTransportError(format!(
-                "Could not reach the API at {}: timed out",
-                creds.api_url
-            ))
-        })?
-}
-
 async fn post_alphaxiv_id_token(
     api_url: &str,
     path: &str,
@@ -427,78 +416,6 @@ pub async fn alphaxiv_desktop_token(api_url: &str, id_token: &str) -> Result<Str
             "Request to /auth/alphaxiv/desktop failed ({status})."
         )),
     }
-}
-
-pub async fn link_alphaxiv(creds: &Credentials, id_token: &str) -> Result<()> {
-    let response = post_alphaxiv_id_token(
-        &creds.api_url,
-        "/auth/alphaxiv/link",
-        Some(&creds.token),
-        id_token,
-    )
-    .await?;
-    match response.status().as_u16() {
-        200..=299 => Ok(()),
-        409 => Err(anyhow!(
-            "This alphaXiv account or your OpenResearch account is already linked to another account."
-        )),
-        status => Err(anyhow!("Request to /auth/alphaxiv/link failed ({status}).")),
-    }
-}
-
-pub async fn list_orgs(creds: &Credentials) -> Result<ListOrgs> {
-    api_get(creds, "/orgs").await
-}
-
-pub async fn list_catalog(creds: &Credentials) -> Result<ListCatalog> {
-    api_get(creds, "/compute/catalog").await
-}
-
-pub async fn list_cpu_catalog(creds: &Credentials) -> Result<ListCpuCatalog> {
-    api_get(creds, "/compute/catalog/cpu").await
-}
-
-pub async fn create_sandbox(
-    creds: &Credentials,
-    body: &CreateSandboxBody,
-) -> Result<SandboxEnvelope> {
-    let body = serde_json::to_value(body)?;
-    api_post(creds, "/sandboxes", body).await
-}
-
-pub async fn get_sandbox(creds: &Credentials, sandbox_id: &str) -> Result<SandboxEnvelope> {
-    api_get(creds, &format!("/sandboxes/{sandbox_id}")).await
-}
-
-pub async fn delete_sandbox(creds: &Credentials, sandbox_id: &str) -> Result<()> {
-    request_no_content(
-        creds,
-        Method::DELETE,
-        &format!("/sandboxes/{sandbox_id}"),
-        None,
-    )
-    .await
-}
-
-pub async fn list_sandboxes(creds: &Credentials, org_id: &str) -> Result<ListSandboxes> {
-    api_get(creds, &format!("/sandboxes?organizationId={org_id}")).await
-}
-
-pub async fn list_ssh_keys(creds: &Credentials) -> Result<ListSshKeys> {
-    api_get(creds, "/ssh-keys").await
-}
-
-pub async fn create_ssh_key(
-    creds: &Credentials,
-    name: &str,
-    public_key: &str,
-) -> Result<SshKeyEnvelope> {
-    api_post(
-        creds,
-        "/ssh-keys",
-        serde_json::json!({ "name": name, "publicKey": public_key }),
-    )
-    .await
 }
 
 const MAX_PUBLISHED_PROJECT_BYTES: u64 = 1024 * 1024 * 1024;
@@ -559,7 +476,7 @@ async fn shared_projects_request(
 }
 
 fn transfer_stall() -> std::time::Duration {
-    system::config::paced(std::time::Duration::from_secs(60))
+    system::clock::paced(std::time::Duration::from_secs(60))
 }
 
 pub trait PublishedSummary: Sync {
@@ -568,155 +485,6 @@ pub trait PublishedSummary: Sync {
     fn experiments(&self) -> usize;
     fn runs(&self) -> usize;
     fn chats(&self) -> usize;
-}
-
-pub async fn publish_project(
-    creds: &Credentials,
-    source_project_id: &str,
-    manifest: &impl PublishedSummary,
-    file: &std::path::Path,
-    mut on_progress: impl FnMut(u64, u64) + Send + 'static,
-) -> Result<PublishedProject> {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Reserved {
-        shared_project_id: String,
-        upload_id: String,
-        upload: Upload,
-    }
-    #[derive(Deserialize)]
-    struct Upload {
-        url: String,
-        headers: HashMap<String, String>,
-    }
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Published {
-        shared_project: PublishedProject,
-    }
-
-    let digest_path = file.to_path_buf();
-    let (sha256, byte_size) =
-        tokio::task::spawn_blocking(move || system::digest_file(&digest_path))
-            .await
-            .map_err(|error| anyhow!("hashing the project failed: {error}"))??;
-    if byte_size > MAX_PUBLISHED_PROJECT_BYTES {
-        return Err(anyhow!(
-            "This project is {} as a .orx file; published projects can be at most {}. Leave out logs or artifacts and try again.",
-            system::data_dir::human_bytes(byte_size),
-            system::data_dir::human_bytes(MAX_PUBLISHED_PROJECT_BYTES)
-        ));
-    }
-    let stall = transfer_stall();
-    let stalled =
-        |_| anyhow!("openresearch.sh stopped answering. Check your connection and try again.");
-    let reserved = shared_projects_request(
-        creds,
-        Method::POST,
-        "/shared-projects",
-        Some(serde_json::json!({
-            "sourceProjectId": source_project_id,
-            "name": manifest.name().trim().chars().take(200).collect::<String>(),
-            "paperId": manifest.paper_id(),
-            "summary": {
-                "experiments": manifest.experiments(),
-                "runs": manifest.runs(),
-                "chats": manifest.chats(),
-            },
-            "byteSize": byte_size,
-            "sha256": sha256,
-        })),
-    );
-    let reserved: Reserved =
-        tokio::time::timeout(stall, async { anyhow::Ok(reserved.await?.json().await?) })
-            .await
-            .map_err(stalled)??;
-    let body = tokio::fs::File::open(file).await?;
-    on_progress(0, byte_size);
-    let sent = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-    let counter = sent.clone();
-    let body = futures::StreamExt::inspect(tokio_util::io::ReaderStream::new(body), move |chunk| {
-        if let Ok(chunk) = chunk {
-            let len = chunk.len() as u64;
-            let sent = counter.fetch_add(len, std::sync::atomic::Ordering::Relaxed) + len;
-            on_progress(sent, byte_size);
-        }
-    });
-    // The presigned URL signs the length, and R2 refuses chunked uploads.
-    let mut put = http()
-        .put(&reserved.upload.url)
-        .header(reqwest::header::CONTENT_LENGTH, byte_size)
-        .body(reqwest::Body::wrap_stream(body));
-    for (header, value) in &reserved.upload.headers {
-        put = put.header(header, value);
-    }
-    let upload = put.send();
-    tokio::pin!(upload);
-    let mut seen = 0;
-    let response = loop {
-        tokio::select! {
-            response = &mut upload => {
-                break response.map_err(|err| anyhow!("Uploading the project failed: {err}"))?;
-            }
-            () = tokio::time::sleep(stall) => {
-                let now = sent.load(std::sync::atomic::Ordering::Relaxed);
-                if now == seen {
-                    return Err(anyhow!(
-                        "Uploading the project stalled. Check your connection and try again."
-                    ));
-                }
-                seen = now;
-            }
-        }
-    };
-    if !response.status().is_success() {
-        return Err(anyhow!(
-            "Uploading the project failed ({}).",
-            response.status()
-        ));
-    }
-    let publish_path = format!("/shared-projects/{}/publish", reserved.shared_project_id);
-    let published = shared_projects_request(
-        creds,
-        Method::POST,
-        &publish_path,
-        Some(serde_json::json!({ "uploadId": reserved.upload_id })),
-    );
-    let published: Published =
-        tokio::time::timeout(stall, async { anyhow::Ok(published.await?.json().await?) })
-            .await
-            .map_err(stalled)??;
-    Ok(published.shared_project)
-}
-
-pub async fn find_published_project(
-    creds: &Credentials,
-    project_id: &str,
-) -> Result<Option<PublishedProject>> {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct List {
-        shared_projects: Vec<PublishedProject>,
-    }
-    let list: List = shared_projects_request(creds, Method::GET, "/shared-projects", None)
-        .await?
-        .json()
-        .await?;
-    Ok(list
-        .shared_projects
-        .into_iter()
-        .find(|link| link.source_project_id == project_id))
-}
-
-pub async fn delete_published_project(creds: &Credentials, id: &str) -> Result<()> {
-    shared_projects_request(
-        creds,
-        Method::DELETE,
-        &format!("/shared-projects/{id}"),
-        None,
-    )
-    .await?;
-    Ok(())
 }
 
 pub fn published_project_slug(link: &str) -> Option<&str> {
@@ -808,7 +576,7 @@ pub async fn download_public_project(
         if received > MAX_PUBLISHED_PROJECT_BYTES {
             return Err(anyhow!(
                 "The project file is larger than {}.",
-                system::data_dir::human_bytes(MAX_PUBLISHED_PROJECT_BYTES)
+                system::output::human_bytes(MAX_PUBLISHED_PROJECT_BYTES)
             ));
         }
         file.write_all(&chunk).await?;
@@ -816,4 +584,252 @@ pub async fn download_public_project(
     }
     file.flush().await?;
     Ok(())
+}
+
+pub struct OpenResearch<'a>(&'a Credentials);
+
+impl<'a> OpenResearch<'a> {
+    pub fn new(creds: &'a Credentials) -> Self {
+        Self(creds)
+    }
+
+    pub async fn current_user(&self) -> Result<CurrentUserResponse> {
+        let creds = self.0;
+        tokio::time::timeout(ACCOUNT_TIMEOUT, api_get(creds, "/users/me"))
+            .await
+            .map_err(|_| {
+                ApiTransportError(format!(
+                    "Could not reach the API at {}: timed out",
+                    creds.api_url
+                ))
+            })?
+    }
+
+    pub async fn link_alphaxiv(&self, id_token: &str) -> Result<()> {
+        let creds = self.0;
+        let response = post_alphaxiv_id_token(
+            &creds.api_url,
+            "/auth/alphaxiv/link",
+            Some(&creds.token),
+            id_token,
+        )
+        .await?;
+        match response.status().as_u16() {
+        200..=299 => Ok(()),
+        409 => Err(anyhow!(
+            "This alphaXiv account or your OpenResearch account is already linked to another account."
+        )),
+        status => Err(anyhow!("Request to /auth/alphaxiv/link failed ({status}).")),
+    }
+    }
+
+    pub async fn orgs(&self) -> Result<ListOrgs> {
+        let creds = self.0;
+        api_get(creds, "/orgs").await
+    }
+
+    pub async fn catalog(&self) -> Result<ListCatalog> {
+        let creds = self.0;
+        api_get(creds, "/compute/catalog").await
+    }
+
+    pub async fn cpu_catalog(&self) -> Result<ListCpuCatalog> {
+        let creds = self.0;
+        api_get(creds, "/compute/catalog/cpu").await
+    }
+
+    pub async fn create_sandbox(&self, body: &CreateSandboxBody) -> Result<SandboxEnvelope> {
+        let creds = self.0;
+        let body = serde_json::to_value(body)?;
+        api_post(creds, "/sandboxes", body).await
+    }
+
+    pub async fn sandbox(&self, sandbox_id: &str) -> Result<SandboxEnvelope> {
+        let creds = self.0;
+        api_get(creds, &format!("/sandboxes/{sandbox_id}")).await
+    }
+
+    pub async fn delete_sandbox(&self, sandbox_id: &str) -> Result<()> {
+        let creds = self.0;
+        request_no_content(
+            creds,
+            Method::DELETE,
+            &format!("/sandboxes/{sandbox_id}"),
+            None,
+        )
+        .await
+    }
+
+    pub async fn sandboxes(&self, org_id: &str) -> Result<ListSandboxes> {
+        let creds = self.0;
+        api_get(creds, &format!("/sandboxes?organizationId={org_id}")).await
+    }
+
+    pub async fn ssh_keys(&self) -> Result<ListSshKeys> {
+        let creds = self.0;
+        api_get(creds, "/ssh-keys").await
+    }
+
+    pub async fn create_ssh_key(&self, name: &str, public_key: &str) -> Result<SshKeyEnvelope> {
+        let creds = self.0;
+        api_post(
+            creds,
+            "/ssh-keys",
+            serde_json::json!({ "name": name, "publicKey": public_key }),
+        )
+        .await
+    }
+
+    pub async fn publish_project(
+        &self,
+        source_project_id: &str,
+        manifest: &impl PublishedSummary,
+        file: &std::path::Path,
+        mut on_progress: impl FnMut(u64, u64) + Send + 'static,
+    ) -> Result<PublishedProject> {
+        let creds = self.0;
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Reserved {
+            shared_project_id: String,
+            upload_id: String,
+            upload: Upload,
+        }
+        #[derive(Deserialize)]
+        struct Upload {
+            url: String,
+            headers: HashMap<String, String>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Published {
+            shared_project: PublishedProject,
+        }
+
+        let digest_path = file.to_path_buf();
+        let (sha256, byte_size) =
+            tokio::task::spawn_blocking(move || system::paths::digest_file(&digest_path))
+                .await
+                .map_err(|error| anyhow!("hashing the project failed: {error}"))??;
+        if byte_size > MAX_PUBLISHED_PROJECT_BYTES {
+            return Err(anyhow!(
+            "This project is {} as a .orx file; published projects can be at most {}. Leave out logs or artifacts and try again.",
+            system::output::human_bytes(byte_size),
+            system::output::human_bytes(MAX_PUBLISHED_PROJECT_BYTES)
+        ));
+        }
+        let stall = transfer_stall();
+        let stalled =
+            |_| anyhow!("openresearch.sh stopped answering. Check your connection and try again.");
+        let reserved = shared_projects_request(
+            creds,
+            Method::POST,
+            "/shared-projects",
+            Some(serde_json::json!({
+                "sourceProjectId": source_project_id,
+                "name": manifest.name().trim().chars().take(200).collect::<String>(),
+                "paperId": manifest.paper_id(),
+                "summary": {
+                    "experiments": manifest.experiments(),
+                    "runs": manifest.runs(),
+                    "chats": manifest.chats(),
+                },
+                "byteSize": byte_size,
+                "sha256": sha256,
+            })),
+        );
+        let reserved: Reserved =
+            tokio::time::timeout(stall, async { anyhow::Ok(reserved.await?.json().await?) })
+                .await
+                .map_err(stalled)??;
+        let body = tokio::fs::File::open(file).await?;
+        on_progress(0, byte_size);
+        let sent = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let counter = sent.clone();
+        let body =
+            futures::StreamExt::inspect(tokio_util::io::ReaderStream::new(body), move |chunk| {
+                if let Ok(chunk) = chunk {
+                    let len = chunk.len() as u64;
+                    let sent = counter.fetch_add(len, std::sync::atomic::Ordering::Relaxed) + len;
+                    on_progress(sent, byte_size);
+                }
+            });
+        // The presigned URL signs the length, and R2 refuses chunked uploads.
+        let mut put = http()
+            .put(&reserved.upload.url)
+            .header(reqwest::header::CONTENT_LENGTH, byte_size)
+            .body(reqwest::Body::wrap_stream(body));
+        for (header, value) in &reserved.upload.headers {
+            put = put.header(header, value);
+        }
+        let upload = put.send();
+        tokio::pin!(upload);
+        let mut seen = 0;
+        let response = loop {
+            tokio::select! {
+                response = &mut upload => {
+                    break response.map_err(|err| anyhow!("Uploading the project failed: {err}"))?;
+                }
+                () = tokio::time::sleep(stall) => {
+                    let now = sent.load(std::sync::atomic::Ordering::Relaxed);
+                    if now == seen {
+                        return Err(anyhow!(
+                            "Uploading the project stalled. Check your connection and try again."
+                        ));
+                    }
+                    seen = now;
+                }
+            }
+        };
+        if !response.status().is_success() {
+            return Err(anyhow!(
+                "Uploading the project failed ({}).",
+                response.status()
+            ));
+        }
+        let publish_path = format!("/shared-projects/{}/publish", reserved.shared_project_id);
+        let published = shared_projects_request(
+            creds,
+            Method::POST,
+            &publish_path,
+            Some(serde_json::json!({ "uploadId": reserved.upload_id })),
+        );
+        let published: Published =
+            tokio::time::timeout(stall, async { anyhow::Ok(published.await?.json().await?) })
+                .await
+                .map_err(stalled)??;
+        Ok(published.shared_project)
+    }
+
+    pub async fn find_published_project(
+        &self,
+        project_id: &str,
+    ) -> Result<Option<PublishedProject>> {
+        let creds = self.0;
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct List {
+            shared_projects: Vec<PublishedProject>,
+        }
+        let list: List = shared_projects_request(creds, Method::GET, "/shared-projects", None)
+            .await?
+            .json()
+            .await?;
+        Ok(list
+            .shared_projects
+            .into_iter()
+            .find(|link| link.source_project_id == project_id))
+    }
+
+    pub async fn delete_published_project(&self, id: &str) -> Result<()> {
+        let creds = self.0;
+        shared_projects_request(
+            creds,
+            Method::DELETE,
+            &format!("/shared-projects/{id}"),
+            None,
+        )
+        .await?;
+        Ok(())
+    }
 }

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::api::{LaunchSpec, RunSpec};
+use crate::backend::{LaunchSpec, RunSpec};
 use crate::jobs::{huggingface as hf, vercel};
 use crate::SourceSnapshot;
 use system::error::Result;

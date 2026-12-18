@@ -47,7 +47,10 @@ pub async fn openresearch_account() -> std::result::Result<OpenResearchAccount, 
     let Some(creds) = crate::credentials::load_credentials().await? else {
         return Ok(signed_out);
     };
-    match crate::openresearch::current_user(&creds).await {
+    match crate::openresearch::OpenResearch::new(&creds)
+        .current_user()
+        .await
+    {
         Ok(response) => Ok(OpenResearchAccount::Session {
             logged_in: true,
             api_url: Some(creds.api_url),

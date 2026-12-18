@@ -401,6 +401,27 @@
       }
     },
     {
+      "name": "artifacts.write",
+      "method": "PUT",
+      "path": "/api/projects/{id}/files",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "$ref": "#/$defs/WriteArtifactFileReq"
+      },
+      "output": {
+        "$ref": "#/$defs/SavedProjectFile"
+      },
+      "error": {
+        "$ref": "#/$defs/SaveFileError"
+      }
+    },
+    {
       "name": "chat.milestone",
       "method": "POST",
       "path": "/api/chat/sessions/{id}/milestone",
@@ -860,6 +881,27 @@
       },
       "output": {
         "$ref": "#/$defs/QueueRemoved"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "chats.queue.edit",
+      "method": "PATCH",
+      "path": "/api/chat/sessions/{id}/queue/{itemId}",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/QueueItemPath"
+      },
+      "input": {
+        "$ref": "#/$defs/EditQueuedReq"
+      },
+      "output": {
+        "$ref": "#/$defs/OkReply"
       },
       "error": {
         "$ref": "#/$defs/ApiError"
@@ -9745,6 +9787,17 @@
         "icon": true
       }
     },
+    "EditQueuedReq": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
     "Empty": {
       "type": "object"
     },
@@ -11070,6 +11123,10 @@
         {
           "type": "string",
           "pattern": "^acp:"
+        },
+        {
+          "type": "string",
+          "description": "An agent saved by a newer version of OpenResearch"
         }
       ]
     },
@@ -14151,6 +14208,35 @@
         "afterQuit"
       ]
     },
+    "PendingSession": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/SessionKind"
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
     "PendingWork": {
       "type": "object",
       "properties": {
@@ -14165,6 +14251,13 @@
           "items": {
             "$ref": "#/$defs/PendingRun"
           }
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PendingSession"
+          },
+          "default": []
         }
       },
       "required": [
@@ -15538,6 +15631,9 @@
         "canSteer": {
           "type": "boolean"
         },
+        "canEdit": {
+          "type": "boolean"
+        },
         "dispatchState": {
           "enum": [
             "queued",
@@ -16273,6 +16369,10 @@
       "properties": {
         "stopAgents": {
           "type": "boolean"
+        },
+        "stopSessions": {
+          "type": "boolean",
+          "default": false
         }
       },
       "required": [
@@ -17341,6 +17441,19 @@
       },
       "required": [
         "experiments"
+      ]
+    },
+    "SessionKind": {
+      "type": "string",
+      "enum": [
+        "terminal",
+        "command",
+        "signIn",
+        "agentSetup",
+        "ssh",
+        "share",
+        "import",
+        "dataDirectoryMove"
       ]
     },
     "SessionPath": {
@@ -22818,6 +22931,27 @@
         "baseSha",
         "files",
         "diff"
+      ]
+    },
+    "WriteArtifactFileReq": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "expectedVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "content"
       ]
     },
     "WriteProjectFileReq": {

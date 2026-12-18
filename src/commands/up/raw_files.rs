@@ -5,23 +5,9 @@ pub(super) async fn overleaf_upload(
     Path(id): Path<String>,
     Query(q): Query<OverleafFileQ>,
 ) -> Response {
-    let built = tokio::task::spawn_blocking(move || {
-        let (_, _, full) = resolve_project_tex(&id, &q.path, q.session_id.as_deref())
-            .map_err(|e| anyhow!("{}", e.1))?;
-        let payload = projects::overleaf::collect(&full)?;
-        projects::overleaf::upload_form_html(&payload)
-    })
-    .await;
-    match built {
+    match tokio::task::spawn_blocking(move || overleaf_upload_page(crate::OWNERS, &q, &id)).await {
         Ok(Ok(html)) => Html(html).into_response(),
-        Ok(Err(e)) => (
-            StatusCode::BAD_REQUEST,
-            Html(format!(
-                "<!doctype html><meta charset=\"utf-8\"><p>{}</p>",
-                projects::overleaf::escape(&e.to_string())
-            )),
-        )
-            .into_response(),
+        Ok(Err(page)) => (StatusCode::BAD_REQUEST, Html(page)).into_response(),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Html(format!("<!doctype html><meta charset=\"utf-8\"><p>{e}</p>")),
@@ -83,11 +69,16 @@ async fn project_file(
         let project = ::runs::resolve::resolve_project(&store, &id)?;
         let ref_name = q.r#ref.as_deref().map(str::trim).filter(|s| !s.is_empty());
         if let Some(name) = ref_name {
-            let (root, _) = resolve_checkout_root(&store, &project, None)?;
-            let sha = projects::git::resolve_branch_commit(&root, name)?
+            let root =
+                projects::checkout(&store, crate::OWNERS, &project, None, projects::Create::No)?
+                    .root;
+            let repo = projects::git::Repo::open(&root);
+            let sha = repo
+                .branch_commit(name)?
                 .ok_or_else(|| not_found("branch"))?;
-            let size =
-                projects::git::file_size_at(&root, &sha, &rel)?.ok_or_else(|| not_found("file"))?;
+            let size = repo
+                .file_size_at(&sha, &rel)?
+                .ok_or_else(|| not_found("file"))?;
             return Ok((
                 rel.clone(),
                 RawProjectFileSource::Git {
@@ -98,7 +89,14 @@ async fn project_file(
             ));
         }
 
-        let (root, _) = resolve_checkout_root(&store, &project, q.session_id.as_deref())?;
+        let root = projects::checkout(
+            &store,
+            crate::OWNERS,
+            &project,
+            q.session_id.as_deref(),
+            projects::Create::No,
+        )?
+        .root;
         let full = system::paths::canonicalize(root.join(rel_path)).map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 not_found("file")
@@ -202,22 +200,49 @@ async fn artifact_file(
     method: &Method,
     headers: &HeaderMap,
 ) -> std::result::Result<Response, ApiError> {
-    let (type_path, file) = tokio::task::spawn_blocking(move || {
+    let compute_version = *method == Method::GET;
+    let (type_path, file, version) = tokio::task::spawn_blocking(move || {
         let store = Store::open()?;
         let project = ::runs::resolve::resolve_project(&store, &id)?;
-        let path = projects::files::file_path(&project, &path).map_err(|_| not_found("file"))?;
-        let file = std::fs::File::open(&path).map_err(|_| not_found("file"))?;
+        let path = projects::artifacts::resolve(&projects::artifacts::dir(&project), &path)
+            .map_err(|_| not_found("file"))?;
+        let mut file = std::fs::File::open(&path).map_err(|_| not_found("file"))?;
         let metadata = file
             .metadata()
             .map_err(|e| ApiError::from(anyhow!("stat failed: {e}")))?;
         if !metadata.is_file() {
             return Err(not_found("file"));
         }
-        Ok((path.to_string_lossy().into_owned(), file))
+        let type_path = path.to_string_lossy().into_owned();
+        let editable = matches!(
+            api::mime::presentation_for_path(&type_path),
+            api::mime::FilePresentation::Text | api::mime::FilePresentation::Unknown
+        );
+        let version = if compute_version
+            && editable
+            && metadata.len() <= projects::routes::files::FILE_READ_LIMIT
+        {
+            let mut hasher = Sha256::new();
+            std::io::copy(&mut file, &mut hasher)
+                .and_then(|_| std::io::Seek::rewind(&mut file))
+                .map_err(|e| ApiError::from(anyhow!("read failed: {e}")))?;
+            Some(format!("{:x}", hasher.finalize()))
+        } else {
+            None
+        };
+        Ok((type_path, file, version))
     })
     .await
     .map_err(|e| ApiError::from(anyhow!("file task failed: {e}")))??;
-    file_serve::disk_response(&type_path, file, serve, method, headers, "no-cache")
-        .await
-        .map_err(ApiError::from)
+
+    let mut response =
+        file_serve::disk_response(&type_path, file, serve, method, headers, "no-cache")
+            .await
+            .map_err(ApiError::from)?;
+    if let Some(version) = version.and_then(|v| header::HeaderValue::from_str(&v).ok()) {
+        response
+            .headers_mut()
+            .insert("x-openresearch-version", version);
+    }
+    Ok(response)
 }

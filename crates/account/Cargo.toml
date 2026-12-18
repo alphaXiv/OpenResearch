@@ -11,9 +11,11 @@ dist = false
 workspace = true
 
 [dependencies]
+agents-contract = { path = "../agents-contract" }
 anyhow.workspace = true
 api = { path = "../api" }
 base64 = "0.22"
+diesel.workspace = true
 futures = "0.3"
 httpdate = "1"
 reqwest.workspace = true
@@ -25,6 +27,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 store = { path = "../store" }
+store-sql = { path = "../store-sql" }
 system = { path = "../system" }
 tokio.workspace = true
 tokio-util = { version = "0.7", features = ["io"] }

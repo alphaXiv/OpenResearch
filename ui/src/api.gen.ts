@@ -250,6 +250,8 @@ export type Done = { ok: boolean };
 
 export type Edit = { name?: string | null; logo?: string | null; icon?: unknown };
 
+export type EditQueuedReq = { text: string };
+
 export type Empty = Record<string, unknown>;
 
 export type EnableProjectGithubReq = { organization?: string | null };
@@ -344,7 +346,7 @@ export type Harness = { id: HarnessId; profile?: AgentProfile; label?: AgentLabe
 
 export type HarnessAuthState = "ready" | "needsLogin" | "unknown" | "unsupported";
 
-export type HarnessId = BuiltinHarness | `acp:${string}`;
+export type HarnessId = BuiltinHarness | `acp:${string}` | string;
 
 export type HarnessList = { harnesses: Harness[] };
 
@@ -580,7 +582,9 @@ export type PendingProject = { name: string; path: string; proposal: string | nu
 
 export type PendingRun = { projectId: string; project?: string | null; experimentId: string; runId: string; sessionId?: string | null; name: string; backend?: string | null; afterQuit: AfterQuit };
 
-export type PendingWork = { agents: PendingAgent[]; runs: PendingRun[] };
+export type PendingSession = { kind: SessionKind; detail?: string | null; projectId?: string | null; project?: string | null };
+
+export type PendingWork = { agents: PendingAgent[]; runs: PendingRun[]; sessions?: PendingSession[] };
 
 export type PickedFolder = { path?: string | null };
 
@@ -682,7 +686,7 @@ export type QueueRetried = { ok: boolean; retried: boolean };
 
 export type QueueSteered = { ok: boolean; steered: boolean };
 
-export type QueuedMessage = { id: string; text: string; orx?: OrxSource | null; images?: string[]; annotations?: string[]; target?: { harness: HarnessId; profile: string | null; model: string | null } | null; planMode?: boolean | null; canSteer?: boolean; dispatchState: "queued" | "retrying" | "blocked" | "steering"; nextRetryAt?: number | null; error?: string | null };
+export type QueuedMessage = { id: string; text: string; orx?: OrxSource | null; images?: string[]; annotations?: string[]; target?: { harness: HarnessId; profile: string | null; model: string | null } | null; planMode?: boolean | null; canSteer?: boolean; canEdit?: boolean; dispatchState: "queued" | "retrying" | "blocked" | "steering"; nextRetryAt?: number | null; error?: string | null };
 
 export type RayPreflight = { reachable: boolean; address: string; rayVersion: string | null; error: string | null };
 
@@ -744,7 +748,7 @@ export type ResolvedPaperOutput = { paper: ResolvedPaper };
 
 export type RespondReq = { promptId: string; approve?: boolean; resumeMode?: string | null; answers?: string[]; note?: string | null; annotations?: TextAnnotation[]; env?: EnvAnswer[] };
 
-export type RestartReq = { stopAgents: boolean };
+export type RestartReq = { stopAgents: boolean; stopSessions?: boolean };
 
 export type Restarting = { restarting: boolean; version: string };
 
@@ -827,6 +831,8 @@ export type SessionCurrentRun = { id: string; experimentId: string; status: RunS
 export type SessionExperimentRow = { experiment: LocalExperiment; projectName: string; currentRun: SessionCurrentRun | null };
 
 export type SessionExperiments = { experiments: SessionExperimentRow[] };
+
+export type SessionKind = "terminal" | "command" | "signIn" | "agentSetup" | "ssh" | "share" | "import" | "dataDirectoryMove";
 
 export type SessionPath = { id: string };
 
@@ -1114,6 +1120,8 @@ export type WorkspaceState = { version: number; lastTaskId?: string | null; last
 
 export type WorktreeChanges = { exists: true; branch?: string | null; baselineBranch: string; baseSha: string; files: ChangedFile[]; diff: DiffView };
 
+export type WriteArtifactFileReq = { path: string; content: string; expectedVersion?: string | null };
+
 export type WriteProjectFileReq = { path: string; content: string; sessionId?: string | null; expectedVersion?: string | null };
 
 export interface Commands {
@@ -1230,6 +1238,12 @@ export interface Commands {
     input: ArtifactRevealReq;
     output: Done;
     error: ApiError;
+  };
+  "artifacts.write": {
+    params: ProjectIdPath;
+    input: WriteArtifactFileReq;
+    output: SavedProjectFile;
+    error: SaveFileError;
   };
   "chat.milestone": {
     params: SessionPath;
@@ -1361,6 +1375,12 @@ export interface Commands {
     params: QueueItemPath;
     input: null;
     output: QueueRemoved;
+    error: ApiError;
+  };
+  "chats.queue.edit": {
+    params: QueueItemPath;
+    input: EditQueuedReq;
+    output: OkReply;
     error: ApiError;
   };
   "chats.queue.retry": {
@@ -2923,6 +2943,7 @@ export const commands = {
   "artifacts.list": { method: "GET", path: "/api/projects/{id}/files" },
   "artifacts.manage": { method: "PATCH", path: "/api/projects/{id}/files" },
   "artifacts.reveal": { method: "POST", path: "/api/projects/{id}/files/reveal" },
+  "artifacts.write": { method: "PUT", path: "/api/projects/{id}/files" },
   "chat.milestone": { method: "POST", path: "/api/chat/sessions/{id}/milestone" },
   "chats.activeRuns": { method: "GET", path: "/api/chat/active-runs" },
   "chats.cancelProjectMove": { method: "DELETE", path: "/api/chat/sessions/{id}/project" },
@@ -2945,6 +2966,7 @@ export const commands = {
   "chats.native.list": { method: "GET", path: "/api/chat/native-sessions" },
   "chats.openSide": { method: "POST", path: "/api/chat/sessions/{id}/side" },
   "chats.queue.cancel": { method: "DELETE", path: "/api/chat/sessions/{id}/queue/{itemId}" },
+  "chats.queue.edit": { method: "PATCH", path: "/api/chat/sessions/{id}/queue/{itemId}" },
   "chats.queue.retry": { method: "POST", path: "/api/chat/sessions/{id}/queue/{itemId}" },
   "chats.queue.steer": { method: "POST", path: "/api/chat/sessions/{id}/queue/{itemId}/steer" },
   "chats.recoverTurn": { method: "POST", path: "/api/chat/sessions/{id}/turns/{turnId}/recover" },

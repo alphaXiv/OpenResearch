@@ -1,0 +1,36 @@
+mod artifacts;
+mod chat_runs;
+mod collections;
+mod costs;
+mod experiments;
+mod flags;
+mod notices;
+mod reports;
+mod rows;
+mod runs;
+mod schema;
+mod tables;
+mod watch;
+
+pub use artifacts::*;
+pub use chat_runs::*;
+pub use collections::*;
+pub use costs::*;
+pub use experiments::experiments;
+pub use flags::*;
+pub use notices::*;
+pub use reports::*;
+pub use runs::*;
+pub use tables::{chat_has_active_run, count_active_runs, RunTables};
+pub use watch::*;
+
+#[derive(Clone, Copy)]
+pub struct RunsDb<'a>(pub &'a store::Store);
+
+impl std::ops::Deref for RunsDb<'_> {
+    type Target = store::Store;
+
+    fn deref(&self) -> &store::Store {
+        self.0
+    }
+}

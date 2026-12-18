@@ -51,6 +51,7 @@ import {
   mutSelectChatBranch,
   mutSetChatConfiguration,
   mutSteerQueuedMessage,
+  mutEditQueuedMessage,
 } from "../queries/chat";
 import { useMutate } from "@clo/react-mutation";
 import { nativeOptions, sessionAcpHarness } from "../acp";
@@ -178,6 +179,7 @@ import { SidebarToggle } from "./Header";
 import {
   defaultSelection,
   harnessLabel,
+  knownHarness,
   ModelPicker,
   usePopover,
   type ModelSelection,
@@ -340,6 +342,49 @@ const STARTER_TONES = [
 const STARTER_GRID_CLASS =
   "mt-7 grid w-full max-w-readable grid-cols-1 gap-3 sm:grid-cols-2";
 
+function ChatTitleField({ title, label, revealing, onRename, onDone }: {
+  title: string;
+  label: string;
+  revealing: boolean;
+  onRename: (title: string) => void;
+  onDone: () => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const shown = draft ?? title;
+
+  return (
+    <span className="-ms-1.5 grid min-w-0 grid-cols-1 text-ellipsis text-base font-semibold text-text">
+      <span aria-hidden="true" className="invisible col-start-1 row-start-1 overflow-hidden whitespace-pre border border-transparent ps-1.5 pe-2">
+        {shown || m.chat_untitled()}
+      </span>
+      <input
+        dir="auto"
+        size={1}
+        aria-label={label}
+        title={title || undefined}
+        placeholder={m.chat_untitled()}
+        value={shown}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={() => {
+          const next = draft?.trim();
+          setDraft(null);
+          if (next && next !== title) onRename(next);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") event.stopPropagation();
+          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+          if (event.key === "Escape") flushSync(() => setDraft(null));
+          else if (event.key !== "Enter") return;
+          event.preventDefault();
+          event.currentTarget.blur();
+          onDone();
+        }}
+        className={`col-start-1 row-start-1 h-7 w-full min-w-0 rounded-sm border border-transparent bg-transparent px-1.5 text-ellipsis text-text outline-none [font:inherit] transition-colors duration-120 ease-standard placeholder:text-muted hover:border-border focus:border-focus-border focus:bg-background ${revealing ? "title-reveal" : ""}`}
+      />
+    </span>
+  );
+}
+
 const isEmptyMedia = (file: File) =>
   file.size === 0 && (isPictureType(file.type) || isVideoType(file.type, file.name) || isAudioType(file.type, file.name) || isPdfType(file.type, file.name));
 
@@ -378,6 +423,7 @@ export function ChatPanel({
   hidePermissions = false,
   hideDelete = false,
   confirmStop = false,
+  headerTools,
   composerLeading,
   composerTop,
   swarmQuestions,
@@ -442,6 +488,7 @@ export function ChatPanel({
   hidePermissions?: boolean;
   hideDelete?: boolean;
   confirmStop?: boolean;
+  headerTools?: React.ReactNode;
   composerLeading?: React.ReactNode;
   composerTop?: React.ReactNode;
   swarmQuestions?: {
@@ -693,7 +740,7 @@ export function ChatPanel({
   const threadRef = useRef<HTMLDivElement>(null);
   const localFind = useState<number | null>(null);
   const [findRequest, setFindRequest] = find ?? localFind;
-  const [titleDraft, setTitleDraft] = useState<{ sessionId: string; text: string } | null>(null);
+  const [editingQueued, setEditingQueued] = useState<{ sessionId: string; id: string; original: string; text: string } | null>(null);
   const [branchReturn, setBranchReturn] = useState<{ sessionId: string; leafId: string } | null>(null);
   const searchRegion = useSyncExternalStore(subscribeCommandRegion, commandRegion);
   const openFind = useCallback(() => setFindRequest(Date.now()), [setFindRequest]);
@@ -1587,6 +1634,8 @@ export function ChatPanel({
     || messages.some((message) => message.parts.some((part) =>
       (part.type === "steer" || (message.role === "user" && part.type === "text")) && Boolean(part.text) && !part.orx)));
   const activeTitleReveal = activeSession ? titleReveals.get(activeSession.id) : undefined;
+  const renamable = !embedded || (Boolean(activeSession?.sideParentSessionId) && !hideDelete);
+  const savedTitle = activeSession?.title?.replace(/\s*\n\s*/g, " ").trim() || "";
 
   const pendingPlan = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -2888,6 +2937,34 @@ export function ChatPanel({
     });
   }
 
+  function commitQueuedEdit() {
+    const editing = editingQueued;
+    if (!editing) return;
+    setEditingQueued(null);
+    const next = editing.text.trim();
+    if (!next || next === editing.original.trim()) return;
+    setSettingsError(null);
+    mutEditQueuedMessage.runWithOptions(workspace, editing.sessionId, editing.id, next, {
+      onError: (error) => {
+        setSettingsError(m.chat_edit_queued_failed({ error: ltr(error instanceof Error ? error.message : String(error)) }));
+        setEditingQueued((current) => current ?? { ...editing, text: next });
+      },
+    });
+  }
+
+  useEffect(() => {
+    const editing = editingQueued;
+    if (!editing || editing.sessionId !== activeId || !queueItems || parked.some((item) => item.id === editing.id)) return;
+    setEditingQueued(null);
+    const unsaved = editing.text.trim();
+    if (!unsaved || unsaved === editing.original.trim()) return;
+    setSettingsError(m.chat_edit_queued_sent_first());
+    if (!draft.trim()) {
+      composerRef.current?.setText(unsaved, unsaved.length);
+      composerRef.current?.focus("end");
+    }
+  }, [editingQueued, activeId, queueItems, parked, draft]);
+
   function sendQueuedNow(itemId: string) {
     if (!activeId) return;
     setSettingsError(null);
@@ -3045,38 +3122,21 @@ export function ChatPanel({
                   })}
                 </nav>
               )}
-              {titleDraft?.sessionId === activeSession.id ? (
-                <>
-                  <input
-                    autoFocus
-                    onFocus={(event) => event.currentTarget.select()}
-                    aria-label={m.side_chat_title()}
-                    value={titleDraft.text}
-                    onChange={(event) => setTitleDraft({ sessionId: activeSession.id, text: event.target.value })}
-                    onBlur={() => {
-                      const next = titleDraft.text.trim();
-                      setTitleDraft(null);
-                      if (next && next !== (activeSession.title?.trim() || "")) rename(activeSession, next);
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
-                        event.preventDefault();
-                        event.currentTarget.blur();
-                      }
-                    }}
-                    className="h-7 min-w-0 flex-1 rounded-sm border border-focus-border bg-background px-1.5 text-base text-text outline-none"
-                  />
-                  <EscapeScope onEscape={() => setTitleDraft(null)} />
-                </>
-              ) : activeSession.title?.trim() ? (
-                <PaperTitle variant="header" className="flex-initial" title={activeSession.title.trim()}>
-                  <TitleReveal
-                    key={activeTitleReveal ?? "static"}
-                    title={activeSession.title.trim()}
-                    animate={activeTitleReveal !== undefined}
-                  />
+              {renamable ? (
+                <ChatTitleField
+                  key={activeSession.id}
+                  title={savedTitle}
+                  label={embedded ? m.side_chat_title() : m.chat_panel_session_title()}
+                  revealing={activeTitleReveal !== undefined}
+                  onRename={(title) => rename(activeSession, title)}
+                  onDone={() => composerRef.current?.focus()}
+                />
+              ) : savedTitle && (
+                <PaperTitle variant="header" className="flex-initial" title={savedTitle}>
+                  <TitleReveal key={activeTitleReveal ?? "static"} title={savedTitle} animate={activeTitleReveal !== undefined} />
                 </PaperTitle>
-              ) : busy ? <Spinner /> : null}
+              )}
+              {!savedTitle && busy && <Spinner />}
               {savesProject ? null : activeSession.pendingProject ? <PendingProjectMove session={activeSession} /> : (
                 <span className="min-w-0 truncate rounded-md border border-border bg-surface px-2.5 py-0.5 text-sm font-normal text-subtext" title={projectName}>
                   {projectName}
@@ -3084,11 +3144,6 @@ export function ChatPanel({
               )}
             </>}
           </div>
-          {embedded && activeSession?.sideParentSessionId && !hideDelete && titleDraft?.sessionId !== activeSession.id && (
-            <IconButton aria-label={m.side_chat_rename()} data-tip={m.side_chat_rename()} onClick={() => setTitleDraft({ sessionId: activeSession.id, text: activeSession.title?.trim() || "" })}>
-              <Pencil size={16} />
-            </IconButton>
-          )}
           {embedded && activeSession && !hideDelete && (
             <IconButton aria-label={m.side_chat_delete()} data-tip={m.side_chat_delete()} onClick={() => removeSession(activeSession)}>
               <Trash2 size={16} />
@@ -3124,6 +3179,7 @@ export function ChatPanel({
           </div>
         </div>
 
+        {headerTools}
         <span role="status" className="sr-only">{firstTurnStarting ? statusLine : null}</span>
         {findRequest !== null && <div className="relative z-30 shrink-0 px-4">
           <ChatSearch key={sessionsOptions.queryKey[1]} projectId={projectId} sessionId={activeId} projects={sidebarProjects} assistantLabel={assistantLabel} focusRequest={findRequest} embedded={embedded}
@@ -3448,6 +3504,7 @@ export function ChatPanel({
               {parked.map((q, index) => {
                 const canStartPaused = paused && !usageLimit && !limitTimerStopped && !(limitTurn && !usageLimit);
                 const canSendNow = q.dispatchState === "queued" && ((canSteerTurn && q.canSteer === true) || canStartPaused);
+                const editing = editingQueued?.sessionId === activeId && editingQueued.id === q.id ? editingQueued : null;
                 return (
                 <div
                   key={q.id}
@@ -3457,10 +3514,33 @@ export function ChatPanel({
                   {q.dispatchState === "blocked"
                     ? <TriangleAlert size={14} className="shrink-0 text-accent-amber" />
                     : <Clock size={14} className="shrink-0 text-muted" />}
-                  <span className="flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-text">
-                    {q.text}
-                  </span>
-                  {q.dispatchState !== "blocked" && !canSendNow && (
+                  {editing ? (
+                    <>
+                      <textarea
+                        dir="auto"
+                        autoFocus
+                        rows={1}
+                        aria-label={m.chat_edit_queued_message()}
+                        value={editing.text}
+                        onFocus={(event) => event.currentTarget.setSelectionRange(event.currentTarget.value.length, event.currentTarget.value.length)}
+                        onChange={(event) => setEditingQueued({ ...editing, text: event.target.value })}
+                        onBlur={commitQueuedEdit}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
+                            event.preventDefault();
+                            event.currentTarget.blur();
+                          }
+                        }}
+                        className="min-w-0 flex-1 resize-none field-sizing-content max-h-40 rounded-sm border border-focus-border bg-background px-1.5 py-0.5 text-sm text-text outline-none"
+                      />
+                      <EscapeScope onEscape={() => setEditingQueued(null)} />
+                    </>
+                  ) : (
+                    <span className="flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-text">
+                      {q.text}
+                    </span>
+                  )}
+                  {q.dispatchState !== "blocked" && !canSendNow && !editing && (
                     <span className="shrink-0 text-sm text-muted">
                       {q.dispatchState === "retrying" ? queuedRetryLabel(q.nextRetryAt, queueClock)
                         : limitTimerStopped || (limitTurn && !usageLimit) ? m.chat_queued_waiting()
@@ -3491,7 +3571,19 @@ export function ChatPanel({
                       )}
                     </>
                   ) : (
-                    <>
+                    editing ? null : <>
+                      {activeId && q.dispatchState === "queued" && q.canEdit === true && (
+                        <Tooltip interactive content={m.chat_edit_queued_message()}>
+                          <button
+                            type="button"
+                            aria-label={m.a11y_edit_queued_message({ text: autoDir(q.text) })}
+                            onClick={() => setEditingQueued({ sessionId: activeId, id: q.id, original: q.text, text: q.text })}
+                            className="shrink-0 inline-flex items-center justify-center w-4 h-4 p-0 border-0 rounded-full text-muted bg-transparent cursor-pointer [&:hover]:text-text"
+                          >
+                            <Pencil size={12} />
+                          </button>
+                        </Tooltip>
+                      )}
                       {canSendNow && (
                         <Button
                           type="button"
@@ -3867,6 +3959,8 @@ export function ChatPanel({
                         ? m.swarm_question_composer_placeholder()
                       : dockedSwarmProposal
                         ? m.swarm_proposal_composer_placeholder()
+                      : composerSelection && !knownHarness(composerSelection.harness)
+                        ? m.chat_harness_needs_update({ harness: ltr(harnessLabel(composerSelection.harness, activeHarness?.name)) })
                       : composerSelection && !activeHarness?.agentReady && !activeHarness?.catalogPending
                         ? composerSignIn
                           ? m.add_agent_sign_in_title({ name: autoDir(agentName ?? activeHarness?.name ?? "") })

@@ -21,7 +21,7 @@ fn status() -> Result<()> {
     }
     println!("  Build channel: {}", telemetry::build_channel());
 
-    match system::settings::load_settings().and_then(|s| s.install_id) {
+    match system::settings::read()?.install_id {
         Some(id) => println!("  Anonymous install id: {id}"),
         None => println!("  Anonymous install id: (not yet generated)"),
     }
@@ -32,7 +32,7 @@ fn status() -> Result<()> {
 
 async fn set_enabled(enabled: bool) -> Result<()> {
     telemetry::record_consent(enabled).await;
-    telemetry::set_persisted_disabled(!enabled)
+    telemetry::set_persisted_disabled(crate::OWNERS, !enabled)
         .map_err(|e| anyhow!("Could not save telemetry setting: {e}"))?;
     if enabled {
         match telemetry::effective_disabled_reason() {

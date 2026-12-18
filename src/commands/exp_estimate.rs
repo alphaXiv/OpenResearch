@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 use std::time::Duration;
 
 use account::openresearch::SandboxTarget;
-use compute::api::{Per, Quote};
+use compute::backend::{Per, Quote};
 use runs::spend::cost;
 use runs::{estimate, monitor, view};
 use store::Store;
@@ -21,15 +21,14 @@ pub async fn run(args: crate::ExpRunArgs) -> Result<()> {
 pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
     let store = &Store::open()?;
     let experiment = runs::resolve::resolve_experiment(store, &args.exp_id)?;
-    let settings = store.experiment_monitor_settings(&experiment.id)?;
-    let plan = view::stored_plan(&experiment.id, settings.as_ref())?;
+    let plan = view::saved(store, &experiment.id)?.plan()?;
     let project = ::runs::resolve::resolve_project(store, &experiment.project_id)?;
     let command =
         runs::experiments::effective_run_command(&experiment, project.run_command.as_deref())
             .ok_or_else(|| {
                 anyhow!(
                     "{}",
-                    system::invocation::no_run_command(&experiment.project_id)
+                    system::shell_env::no_run_command(&experiment.project_id)
                 )
             })?;
     if plan.is_empty() {
@@ -45,12 +44,14 @@ pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
     compute::validate_run_args(&args.run_spec())?;
     let mut parent = None;
     if let Some(id) = &experiment.parent_experiment_id {
-        let experiment = store.get_local_experiment(id)?.ok_or_else(|| {
-            runs::resolve::not_found(format!(
-                "Parent experiment {id} was not found. `orx project view` lists their ids."
-            ))
-        })?;
-        for run in store.list_runs_by_experiment(id)? {
+        let experiment = runs::experiments::with_parent(store, &experiment.id)?
+            .and_then(|(_, parent)| parent)
+            .ok_or_else(|| {
+                runs::resolve::not_found(format!(
+                    "Parent experiment {id} was not found. `orx project view` lists their ids."
+                ))
+            })?;
+        for run in ::runs::Runs::find(store, ::runs::Find::Experiment(id))? {
             if run.status != "done" {
                 continue;
             }
@@ -70,7 +71,7 @@ pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
         None => format!("--backend {backend}"),
     };
     let compute = flags(&backend, args.flavor.as_deref());
-    let limit = system::config::paced(Duration::from_secs(60));
+    let limit = system::clock::paced(Duration::from_secs(60));
     let quote = tokio::runtime::Handle::current()
         .block_on(tokio::time::timeout(limit, price(&backend, &args)))
         .unwrap_or_else(|_| Err(anyhow!("no price within 60 s")));
@@ -78,8 +79,8 @@ pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
     writeln!(out, "Command: {command}")?;
     match &parent {
         Some((experiment, run, _)) => {
-            let launch = match store.engine_run_state(&run.id) {
-                Ok(state) => state.and_then(|state| state.launch),
+            let launch = match ::runs::Runs::launch_spec(store, &run.id) {
+                Ok(launch) => launch,
                 Err(error) => {
                     writeln!(
                         out,
@@ -89,7 +90,7 @@ pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
                     None
                 }
             };
-            let ran = store::public_backend(&run.backend_json, launch.as_ref());
+            let ran = compute::public_backend(&run.backend_json, launch.as_ref());
             let gpu = launch.as_ref().and_then(|launch| launch.options["gpu"].as_str());
             let ran_on = match ran["kind"].as_str() {
                 Some(kind) => flags(
@@ -147,7 +148,7 @@ async fn price(backend: &str, args: &crate::ExpRunArgs) -> Result<Option<Quote>>
                     disk_gb,
                     provider,
                 } => {
-                    let offers = account::openresearch::list_catalog(&creds).await?.offers;
+                    let offers = account::openresearch::OpenResearch::new(&creds).catalog().await?.offers;
                     let cheapest = offers
                         .iter()
                         .filter(|offer| {
@@ -176,7 +177,7 @@ async fn price(backend: &str, args: &crate::ExpRunArgs) -> Result<Option<Quote>>
                 SandboxTarget::NewCpu {
                     cpu_flavor,
                     vcpu_count,
-                } => account::openresearch::list_cpu_catalog(&creds)
+                } => account::openresearch::OpenResearch::new(&creds).cpu_catalog()
                     .await?
                     .offers
                     .into_iter()

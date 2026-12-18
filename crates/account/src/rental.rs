@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use system::error::{anyhow, Result};
 
-pub const HEARTBEAT: Duration = Duration::from_secs(30);
+pub(crate) const HEARTBEAT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -54,7 +54,7 @@ impl Rental {
                 if let Err(error) = rental.operation("heartbeat").await {
                     eprintln!("rental heartbeat unavailable: {error}");
                 }
-                tokio::time::sleep(system::config::paced(HEARTBEAT)).await;
+                tokio::time::sleep(system::clock::paced(HEARTBEAT)).await;
             }
         }))
     }

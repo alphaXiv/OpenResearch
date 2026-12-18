@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use store::Store;
 
 use super::Cx;
+use crate::db::AccountDb;
 use crate::public_feed::{known_item, Day, PublicFeed};
 use crate::telemetry::{bounded_label, LABEL_CHARS};
 
@@ -119,7 +120,9 @@ impl Command for GetAnnouncement {
 
     async fn handle(_: Cx, (): (), (): ()) -> std::result::Result<AnnouncementView, ApiError> {
         let shown = match FEED.read::<Feed>()?.announcement {
-            Some(live) if !Store::open()?.announcement_dismissed(&live.id)? => Some(live),
+            Some(live) if !AccountDb(&Store::open()?).announcement_dismissed(&live.id)? => {
+                Some(live)
+            }
             _ => None,
         };
         Ok(AnnouncementView {
@@ -152,7 +155,7 @@ impl Command for DismissAnnouncement {
                 req.id
             ))
         })?;
-        Store::open()?.dismiss_announcement(id)?;
+        AccountDb(&Store::open()?).dismiss_announcement(id)?;
         Ok(Acknowledged { ok: true })
     }
 }

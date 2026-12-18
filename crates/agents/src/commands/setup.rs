@@ -2,27 +2,21 @@ use api::{ApiError, Command, Method};
 
 use super::Cx;
 use crate::managed;
+use agents_contract::Harness;
 
-pub fn login_command(harness: &str) -> Option<(&'static str, Vec<String>)> {
-    match harness {
-        "claude-code" => Some(("claude auth login", vec!["auth".into(), "login".into()])),
-        "codex" => Some(("codex login", vec!["login".into()])),
-        "opencode" => Some(("opencode auth login", vec!["auth".into(), "login".into()])),
-        "antigravity" => Some(("agy", vec![])),
-        "cursor" => Some(("agent login", vec!["login".into()])),
-        _ => None,
-    }
+pub fn login_command(harness: &Harness) -> Option<(&'static str, Vec<String>)> {
+    cli_command(crate::registry::agent(harness)?.spec().login)
 }
 
-pub fn update_command(harness: &str) -> Option<(&'static str, Vec<String>)> {
-    match harness {
-        "claude-code" => Some(("claude update", vec!["update".into()])),
-        "codex" => Some(("codex update", vec!["update".into()])),
-        "opencode" => Some(("opencode upgrade", vec!["upgrade".into()])),
-        "antigravity" => Some(("agy update", vec!["update".into()])),
-        "cursor" => Some(("agent update", vec!["update".into()])),
-        _ => None,
-    }
+pub fn update_command(harness: &Harness) -> Option<(&'static str, Vec<String>)> {
+    cli_command(crate::registry::agent(harness)?.spec().update)
+}
+
+fn cli_command(
+    command: Option<agents_contract::CliCommand>,
+) -> Option<(&'static str, Vec<String>)> {
+    let (label, arguments) = command?;
+    Some((label, arguments.iter().copied().map(String::from).collect()))
 }
 
 pub struct SetupCommands;
@@ -96,23 +90,20 @@ impl Command for SetupCommands {
             Some(slot) => slot.1 = command,
             None => result.push((id, command)),
         };
-        for harness in crate::BUILTIN_HARNESSES {
-            let Some(host) = managed::source(harness).filter(|_| managed::supported(harness))
-            else {
+        for harness in Harness::BUILTIN {
+            let id = harness.to_string();
+            let Some(host) = managed::source(&id).filter(|_| managed::supported(&id)) else {
                 continue;
             };
-            let login = login_command(harness)
+            let login = login_command(&harness)
                 .map(|(label, _)| label)
                 .unwrap_or_default();
-            let update = update_command(harness)
+            let update = update_command(&harness)
                 .map(|(label, _)| label)
                 .unwrap_or_default();
-            insert(
-                harness.to_string(),
-                SetupCommand::managed(host.to_string(), login, update),
-            );
+            insert(id, SetupCommand::managed(host.to_string(), login, update));
         }
-        for preset in crate::acp::runtime::presets() {
+        for preset in agents_acp::presets() {
             let id = preset.launch.id;
             if let Some(host) = managed::source(&id).filter(|_| managed::supported(&id)) {
                 insert(id, SetupCommand::managed(host.to_string(), "", ""));

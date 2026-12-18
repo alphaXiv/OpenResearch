@@ -13,6 +13,7 @@ export function ClosableTab({
   icon,
   shimmer = false,
   preview = false,
+  dirty = false,
   onSelect,
   shortcut,
   onPromote,
@@ -23,6 +24,7 @@ export function ClosableTab({
   icon?: React.ReactNode;
   shimmer?: boolean;
   preview?: boolean;
+  dirty?: boolean;
   onSelect: () => void;
   shortcut?: Hotkey | null;
   onPromote?: () => void;
@@ -49,15 +51,18 @@ export function ClosableTab({
       }}
       title={shortcut ? `${title} (${formatForDisplay(shortcut)})` : title}
       aria-label={
-        preview
-          ? m.tab_preview_aria({ label })
-          : label
+        dirty
+          ? m.tab_unsaved_aria({ label })
+          : preview
+            ? m.tab_preview_aria({ label })
+            : label
       }
     >
       {icon}
       <span className="tab-label" data-label={label}>
         <span className={shimmer ? "tool-running-shimmer" : ""}>{label}</span>
       </span>
+      {dirty && <span className="tab-dirty size-1.5 rounded-full bg-accent-amber shrink-0" aria-hidden="true" />}
       <span
         role="button"
         className="tab-close"

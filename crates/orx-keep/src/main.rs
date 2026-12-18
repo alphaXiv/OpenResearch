@@ -1,5 +1,4 @@
 #![allow(clippy::disallowed_methods)]
-
 use std::io::{BufRead, Write};
 
 fn main() {

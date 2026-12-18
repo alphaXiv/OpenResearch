@@ -1,16 +1,19 @@
+use crate::db::ChatStore;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use crate::db::ChatsDb;
+use crate::db::{ChatReport, ReportOutcome, ReportTaken};
 use crate::ChatEvent;
-use crate::ChatHost;
+use crate::Chats;
 use agents::{sign_in_revision, OneShot, OneShotAuthError, OneShotQuality};
 use runs::watch::{digest, paced_ms, refresh_catalogs, watching_model, Watching, MIN_GAP_S};
 use store::LocalExperiment;
-use store::{ChatReport, ReportOutcome, ReportTaken, Store, StoredChatSession};
-use system::error::{anyhow, Result};
+use store::{Store, StoredChatSession};
+use system::error::Result;
 
 const CARD_PX: usize = 430;
 const ROW_PX: usize = 24;
@@ -109,8 +112,12 @@ fn unreported(store: &Store, chat: &StoredChatSession) -> Result<Option<String>>
     Ok(
         if chat.side_parent_session_id.is_some()
             || store.delegation(&chat.id)?.parent.is_some()
-            || store.get_swarm_member_by_session(&chat.id)?.is_some()
-            || store.get_swarm_by_companion_session(&chat.id)?.is_some()
+            || ChatsDb(store)
+                .get_swarm_member_by_session(&chat.id)?
+                .is_some()
+            || ChatsDb(store)
+                .get_swarm_by_companion_session(&chat.id)?
+                .is_some()
         {
             Some("Delegates, side chats, and swarm members keep no status report; the chat that started this one keeps it.".into())
         } else {
@@ -144,8 +151,8 @@ pub struct ReportView {
     needs_model: Option<runs::watch::NeedsModel>,
 }
 
-pub fn report_json(store: &Store, chat: &str) -> Result<Option<ReportView>> {
-    let Some(report) = store.chat_report(chat)? else {
+pub fn report_json(owners: store::Owners, store: &Store, chat: &str) -> Result<Option<ReportView>> {
+    let Some(report) = ChatsDb(store).chat_report(chat)? else {
         return Ok(None);
     };
     let Some(enabled) = report.enabled else {
@@ -163,21 +170,23 @@ pub fn report_json(store: &Store, chat: &str) -> Result<Option<ReportView>> {
             at: report.failed_at,
         }),
         needs_model: match store.get_chat_session(chat)? {
-            Some(chat) => runs::watch::needs_model(store, &chat)?,
+            Some(chat) => runs::watch::needs_model(owners, store, &chat)?,
             None => None,
         },
     }))
 }
 
-pub fn picked_model(host: &ChatHost, store: &Store, chat: &str) -> Result<Option<ReportView>> {
-    store.chat_report_due(chat, None, system::now_ms())?;
+pub fn picked_model(host: &Chats, store: &Store, chat: &str) -> Result<Option<ReportView>> {
+    let owners = host.owners;
+    ChatsDb(store).chat_report_due(chat, None, system::now_ms())?;
     wake().notify_one();
     emit(host, chat);
-    report_json(store, chat)
+    report_json(owners, store, chat)
 }
 
-fn emit(host: &ChatHost, chat: &str) {
-    match Store::open().and_then(|store| report_json(&store, chat)) {
+fn emit(host: &Chats, chat: &str) {
+    let owners = host.owners;
+    match Store::open().and_then(|store| report_json(owners, &store, chat)) {
         Ok(report) => host.emit(ChatEvent::ChatReport {
             session_id: chat.to_string(),
             report,
@@ -187,12 +196,12 @@ fn emit(host: &ChatHost, chat: &str) {
 }
 
 pub fn after_turn(store: &Store, chat: &str) -> Result<()> {
-    store.chat_report_due_after_turn(chat, system::now_ms())?;
+    ChatsDb(store).chat_report_due_after_turn(chat, system::now_ms())?;
     wake().notify_one();
     Ok(())
 }
 
-pub fn on_swarm_activity(host: &ChatHost, store: &Store, root_session_id: &str) -> Result<()> {
+pub fn on_swarm_activity(host: &Chats, store: &Store, root_session_id: &str) -> Result<()> {
     let Some(chat) = store.get_chat_session(root_session_id)? else {
         return Ok(());
     };
@@ -200,14 +209,14 @@ pub fn on_swarm_activity(host: &ChatHost, store: &Store, root_session_id: &str) 
         return Ok(());
     }
     let now = system::now_ms();
-    match store.chat_report(root_session_id)? {
-        None if store.ui_state()?.status_for_new_chats => {
-            store.open_chat_report(root_session_id, now)?;
+    match ChatsDb(store).chat_report(root_session_id)? {
+        None if account::ui_state(store)?.status_for_new_chats => {
+            ChatsDb(store).open_chat_report(root_session_id, now)?;
             emit(host, root_session_id);
             wake().notify_one();
         }
         Some(report) if report.enabled == Some(true) => {
-            store.chat_report_due(root_session_id, None, now)?;
+            ChatsDb(store).chat_report_due(root_session_id, None, now)?;
             wake().notify_one();
         }
         _ => {}
@@ -225,7 +234,7 @@ pub fn milestone(store: &Store, chat: &StoredChatSession, note: &str) -> Result<
     if let Some(why) = refusal(store, chat)? {
         return Ok(Milestone::Skipped(why));
     }
-    if store
+    if ChatsDb(store)
         .chat_report(&chat.id)?
         .is_some_and(|report| report.enabled == Some(false))
     {
@@ -233,7 +242,7 @@ pub fn milestone(store: &Store, chat: &StoredChatSession, note: &str) -> Result<
             "The user turned the status report off for this chat.".into(),
         ));
     }
-    store.chat_report_due(&chat.id, Some(note), system::now_ms())?;
+    ChatsDb(store).chat_report_due(&chat.id, Some(note), system::now_ms())?;
     wake().notify_one();
     Ok(Milestone::Noted)
 }
@@ -242,18 +251,19 @@ fn refusal(store: &Store, chat: &StoredChatSession) -> Result<Option<String>> {
     if let Some(why) = unreported(store, chat)? {
         return Ok(Some(why));
     }
-    Ok((!store.ui_state()?.run_watching).then(|| WATCHING_OFF.into()))
+    Ok((!account::ui_state(store)?.run_watching).then(|| WATCHING_OFF.into()))
 }
 
 pub fn retry(
-    host: &ChatHost,
+    host: &Chats,
     store: &Store,
     chat: &StoredChatSession,
 ) -> Result<std::result::Result<Option<ReportView>, String>> {
+    let owners = host.owners;
     if let Some(why) = refusal(store, chat)? {
         return Ok(Err(why));
     }
-    if !store
+    if !ChatsDb(store)
         .chat_report(&chat.id)?
         .is_some_and(|report| report.enabled == Some(true))
     {
@@ -261,43 +271,45 @@ pub fn retry(
             "The status report is off for this chat. Turn it on to update it.".into(),
         ));
     }
-    store.clear_chat_report_error(&chat.id)?;
-    store.chat_report_due(&chat.id, None, system::now_ms())?;
+    ChatsDb(store).clear_chat_report_error(&chat.id)?;
+    ChatsDb(store).chat_report_due(&chat.id, None, system::now_ms())?;
     wake().notify_one();
     emit(host, &chat.id);
-    report_json(store, &chat.id).map(Ok)
+    report_json(owners, store, &chat.id).map(Ok)
 }
 
 pub fn set_enabled(
-    host: &ChatHost,
+    host: &Chats,
     store: &Store,
     chat: &StoredChatSession,
     enabled: bool,
 ) -> Result<std::result::Result<Option<ReportView>, String>> {
+    let owners = host.owners;
     if enabled {
         if let Some(why) = refusal(store, chat)? {
             return Ok(Err(why));
         }
     }
-    store.set_chat_report_enabled(&chat.id, enabled, system::now_ms())?;
+    ChatsDb(store).set_chat_report_enabled(&chat.id, enabled, system::now_ms())?;
     wake().notify_one();
     emit(host, &chat.id);
-    report_json(store, &chat.id).map(Ok)
+    report_json(owners, store, &chat.id).map(Ok)
 }
 
 pub fn mark_read(
-    host: &ChatHost,
+    host: &Chats,
     store: &Store,
     chat: &str,
     version: i64,
 ) -> Result<std::result::Result<Option<ReportView>, String>> {
-    if !store.mark_chat_report_read(chat, version)? {
+    let owners = host.owners;
+    if !ChatsDb(store).mark_chat_report_read(chat, version)? {
         return Ok(Err(
             "This chat's status has no such version. Reload the page and try again.".into(),
         ));
     }
     emit(host, chat);
-    report_json(store, chat).map(Ok)
+    report_json(owners, store, chat).map(Ok)
 }
 
 fn next_at(report: &ChatReport) -> i64 {
@@ -307,13 +319,13 @@ fn next_at(report: &ChatReport) -> i64 {
 
 fn turn_ready(store: &Store, chat: &str, report: &ChatReport) -> Result<Option<i64>> {
     Ok(match report.turn_due_at {
-        Some(at) if !store.chat_turn_running_from(chat, at)? => Some(at),
+        Some(at) if !turns::db::chat_turn_running_from(store, chat, at)? => Some(at),
         _ => None,
     })
 }
 
-pub async fn keep_reporting(host: Arc<ChatHost>, mut stop: tokio::sync::watch::Receiver<()>) {
-    let mut tick = tokio::time::interval(system::config::paced(Duration::from_secs(5)));
+pub async fn keep_reporting(host: Arc<Chats>, mut stop: tokio::sync::watch::Receiver<()>) {
+    let mut tick = tokio::time::interval(system::clock::paced(Duration::from_secs(5)));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
@@ -328,13 +340,14 @@ pub async fn keep_reporting(host: Arc<ChatHost>, mut stop: tokio::sync::watch::R
     }
 }
 
-async fn pass(host: &Arc<ChatHost>) -> Result<()> {
+async fn pass(host: &Arc<Chats>) -> Result<()> {
+    let owners = host.owners;
     let now = system::now_ms();
     let mut ready = Vec::new();
     {
         let store = Store::open()?;
-        let opening = if store.ui_state()?.status_for_new_chats {
-            store.chats_opening_reports(now, paced_ms(OPEN_AFTER_S), paced_ms(3600))?
+        let opening = if account::ui_state(&store)?.status_for_new_chats {
+            ChatsDb(&store).chats_opening_reports(now, paced_ms(OPEN_AFTER_S), paced_ms(3600))?
         } else {
             Vec::new()
         };
@@ -343,27 +356,29 @@ async fn pass(host: &Arc<ChatHost>) -> Result<()> {
                 continue;
             };
             if refusal(&store, &chat)?.is_none() {
-                store.open_chat_report(&id, now)?;
+                ChatsDb(&store).open_chat_report(&id, now)?;
                 emit(host, &id);
             }
         }
-        if store.ui_state()?.status_for_new_chats {
-            for swarm in store.list_active_swarms()? {
-                if store.chat_report(&swarm.session_id)?.is_some() {
+        if account::ui_state(&store)?.status_for_new_chats {
+            for swarm in ChatsDb(&store).list_active_swarms()? {
+                if ChatsDb(&store).chat_report(&swarm.session_id)?.is_some() {
                     continue;
                 }
                 let Some(chat) = store.get_chat_session(&swarm.session_id)? else {
                     continue;
                 };
                 if refusal(&store, &chat)?.is_none()
-                    && !store.list_swarm_posts(&swarm.id, 0, 1)?.is_empty()
+                    && !ChatsDb(&store)
+                        .list_swarm_posts(&swarm.id, 0, 1)?
+                        .is_empty()
                 {
-                    store.open_chat_report(&swarm.session_id, now)?;
+                    ChatsDb(&store).open_chat_report(&swarm.session_id, now)?;
                     emit(host, &swarm.session_id);
                 }
             }
         }
-        for id in store.due_chat_reports()? {
+        for id in ChatsDb(&store).due_chat_reports()? {
             let holding = held()
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -372,9 +387,10 @@ async fn pass(host: &Arc<ChatHost>) -> Result<()> {
             if is_writing(&id) || holding {
                 continue;
             }
-            let (Some(report), Some(chat)) =
-                (store.chat_report(&id)?, store.get_chat_session(&id)?)
-            else {
+            let (Some(report), Some(chat)) = (
+                ChatsDb(&store).chat_report(&id)?,
+                store.get_chat_session(&id)?,
+            ) else {
                 continue;
             };
             let due = report.due_at.is_some() || turn_ready(&store, &id, &report)?.is_some();
@@ -385,17 +401,19 @@ async fn pass(host: &Arc<ChatHost>) -> Result<()> {
     }
     let codex = ready
         .iter()
-        .filter(|chat| chat.harness == "codex")
+        .filter(|chat| {
+            agents::agent(&chat.harness).is_some_and(|agent| agent.spec().caps.watcher_catalog)
+        })
         .map(|chat| chat.profile_id.clone())
         .collect();
     refresh_catalogs(codex).await;
     let store = Store::open()?;
     for chat in ready {
-        let watching = watching_model(&store, &chat)?;
+        let watching = watching_model(owners, &store, &chat)?;
         if let Watching::Selected { .. } = watching {
             start(host, &chat.id, watching);
         } else if let Some(why) = blocked(&watching) {
-            if store.chat_report_blocked(&chat.id, &why, now)? {
+            if ChatsDb(&store).chat_report_blocked(&chat.id, &why, now)? {
                 emit(host, &chat.id);
             }
         } else if watching == Watching::NeedsPick {
@@ -411,7 +429,7 @@ async fn pass(host: &Arc<ChatHost>) -> Result<()> {
     Ok(())
 }
 
-fn start(host: &Arc<ChatHost>, chat: &str, watching: Watching) {
+fn start(host: &Arc<Chats>, chat: &str, watching: Watching) {
     let fresh = writing()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -423,7 +441,7 @@ fn start(host: &Arc<ChatHost>, chat: &str, watching: Watching) {
     let chat = chat.to_owned();
     tokio::spawn(async move {
         emit(&host, &chat);
-        let written = write(&chat, &watching).await;
+        let written = write(&host.runs, &chat, &watching).await;
         let mut held = held().lock().unwrap_or_else(PoisonError::into_inner);
         match written {
             Ok(()) => {
@@ -456,7 +474,7 @@ enum Ended {
     Failed(String),
 }
 
-async fn write(chat_id: &str, watching: &Watching) -> Result<()> {
+async fn write(runs: &runs::Runs, chat_id: &str, watching: &Watching) -> Result<()> {
     let Watching::Selected {
         harness,
         profile,
@@ -467,7 +485,7 @@ async fn write(chat_id: &str, watching: &Watching) -> Result<()> {
         return Ok(());
     };
     let selected = (
-        harness.as_str(),
+        harness,
         profile.as_deref(),
         model.as_deref(),
         label.as_str(),
@@ -476,7 +494,7 @@ async fn write(chat_id: &str, watching: &Watching) -> Result<()> {
         let (taken, given, previous) = {
             let store = Store::open()?;
             let (Some(report), Some(chat)) = (
-                store.chat_report(chat_id)?,
+                ChatsDb(&store).chat_report(chat_id)?,
                 store.get_chat_session(chat_id)?,
             ) else {
                 return Ok(());
@@ -491,7 +509,7 @@ async fn write(chat_id: &str, watching: &Watching) -> Result<()> {
                 turn_due_at: turn_ready(&store, chat_id, &report)?,
                 unread_version: (!report.read).then_some(report.version).flatten(),
             };
-            let given = inputs(&store, &chat, &report)?;
+            let given = inputs(&store, runs, &chat, &report)?;
             let previous = report.body.filter(|_| !report.read);
             (taken, given, previous)
         };
@@ -500,18 +518,33 @@ async fn write(chat_id: &str, watching: &Watching) -> Result<()> {
         let now = system::now_ms();
         match ended {
             Ended::Written(body) => {
-                if !store.finish_chat_report(chat_id, ReportOutcome::Written(&body), taken, now)? {
+                if !ChatsDb(&store).finish_chat_report(
+                    chat_id,
+                    ReportOutcome::Written(&body),
+                    taken,
+                    now,
+                )? {
                     continue;
                 }
             }
             Ended::Unchanged => {
-                store.finish_chat_report(chat_id, ReportOutcome::Unchanged, taken, now)?;
+                ChatsDb(&store).finish_chat_report(
+                    chat_id,
+                    ReportOutcome::Unchanged,
+                    taken,
+                    now,
+                )?;
             }
             Ended::Blocked(why) => {
-                store.chat_report_blocked(chat_id, &why, now)?;
+                ChatsDb(&store).chat_report_blocked(chat_id, &why, now)?;
             }
             Ended::Failed(why) => {
-                store.finish_chat_report(chat_id, ReportOutcome::Failed(&why), taken, now)?;
+                ChatsDb(&store).finish_chat_report(
+                    chat_id,
+                    ReportOutcome::Failed(&why),
+                    taken,
+                    now,
+                )?;
             }
         }
         break;
@@ -523,33 +556,35 @@ async fn update(
     chat: &str,
     given: Value,
     previous: Option<&str>,
-    (harness, profile, model, label): (&str, Option<&str>, Option<&str>, &str),
+    (harness, profile, model, label): (&agents::Harness, Option<&str>, Option<&str>, &str),
 ) -> Result<Ended> {
-    let agent = agents::chat_harness(harness)
-        .ok_or_else(|| anyhow!("{harness} is not an agent this orx knows"))?;
+    let agent = agents::require(harness)?;
     let known = Known::of(&given);
     let prompt = format!("{PREAMBLE}{given}");
     let mut correction = String::new();
     for last in [false, true] {
-        if !Store::open()?.ui_state()?.run_watching {
+        if !account::ui_state(&Store::open()?)?.run_watching {
             return Ok(Ended::Blocked(WATCHING_OFF.into()));
         }
         let revision = sign_in_revision(harness, profile)?;
         let answer = agent
-            .one_shot_without_tools(OneShot {
-                profile,
-                system: SYSTEM,
-                prompt: &format!("{prompt}{correction}"),
-                quality: OneShotQuality::Cheap,
-                model,
-                timeout: WRITE_TIMEOUT,
-            })
+            .one_shot(
+                OneShot {
+                    profile,
+                    system: SYSTEM,
+                    prompt: &format!("{prompt}{correction}"),
+                    quality: OneShotQuality::Cheap,
+                    model,
+                    timeout: WRITE_TIMEOUT,
+                },
+                false,
+            )
             .await;
         let answer = match answer {
             Ok(answer) => answer,
             Err(error) if error.is::<OneShotAuthError>() => {
-                Store::open()?.record_watch_auth_refusal(harness, profile, &revision)?;
-                let signed_out = Watching::NeedsSignIn(agent.name().into());
+                let signed_out =
+                    runs::watch::signed_out(harness, profile, &revision, &agent.spec().name)?;
                 return Ok(Ended::Blocked(blocked(&signed_out).unwrap_or_default()));
             }
             Err(error) => {
@@ -720,18 +755,23 @@ fn field(text: &str, max: usize) -> Value {
     }
 }
 
-fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Result<Value> {
+fn inputs(
+    store: &Store,
+    engine: &runs::Runs,
+    chat: &StoredChatSession,
+    report: &ChatReport,
+) -> Result<Value> {
     let since = report.updated_at.unwrap_or(0);
-    let swarm = store.get_swarm_by_session(&chat.id)?;
+    let swarm = ChatsDb(store).get_swarm_by_session(&chat.id)?;
     let (goal, conversation, notices, listed, extra_milestone) = if let Some(swarm) = swarm.as_ref()
     {
-        let members = store.list_swarm_members(&swarm.id)?;
-        let member_by_id: HashMap<&str, &store::StoredSwarmMember> =
+        let members = ChatsDb(store).list_swarm_members(&swarm.id)?;
+        let member_by_id: HashMap<&str, &crate::db::StoredSwarmMember> =
             members.iter().map(|m| (m.id.as_str(), m)).collect();
         let member_sessions: HashSet<&str> =
             members.iter().map(|m| m.session_id.as_str()).collect();
 
-        let all_posts = store.list_recent_swarm_posts(&swarm.id, 5_000)?;
+        let all_posts = ChatsDb(store).list_recent_swarm_posts(&swarm.id, 5_000)?;
         let fresh_posts: Vec<_> = all_posts
             .iter()
             .filter(|post| post.created_at > since)
@@ -768,20 +808,20 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
         chunks.reverse();
         let conversation = chunks.join("\n\n");
 
-        let mut swarm_runs: Vec<_> = store
-            .list_runs_by_project(&swarm.project_id)?
-            .into_iter()
-            .filter(|run| {
-                run.created_at >= swarm.started_at
-                    && run
-                        .chat_session_id
-                        .as_deref()
-                        .is_some_and(|sid| member_sessions.contains(sid))
-            })
-            .collect();
+        let mut swarm_runs: Vec<_> =
+            runs::Runs::find(store, runs::Find::Project(&swarm.project_id))?
+                .into_iter()
+                .filter(|run| {
+                    run.created_at >= swarm.started_at
+                        && run
+                            .chat_session_id
+                            .as_deref()
+                            .is_some_and(|sid| member_sessions.contains(sid))
+                })
+                .collect();
         let active_count = swarm_runs
             .iter()
-            .filter(|r| !store::is_terminal_status(&r.status))
+            .filter(|r| !runs::is_terminal_status(&r.status))
             .count();
         let done_count = swarm_runs.iter().filter(|r| r.status == "done").count();
         swarm_runs.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
@@ -807,7 +847,7 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
             Some(summary_note),
         )
     } else {
-        let messages = store.list_chat_messages(&chat.id)?;
+        let messages = turns::Turns::messages(store, &chat.id)?;
         let path = crate::forks::active_path(&messages, chat.active_leaf_id.as_deref());
         let last = path.last().map(|message| message.id.clone());
         let fresh: Vec<_> = path
@@ -824,13 +864,12 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
             })
             .collect();
         let conversation = crate::handoff::snapshot(&fresh, CONVERSATION_BYTES);
-        let mut notices: Vec<Value> = store
-            .chat_report_notices(&chat.id, since, NOTICES)?
+        let mut notices: Vec<Value> = ::runs::chat_report_notices(store, &chat.id, since, NOTICES)?
             .iter()
             .map(|(run, body)| json!({"run": run, "text": field(body, NOTICE_BYTES)}))
             .collect();
         notices.reverse();
-        let listed = store.chat_report_runs(&chat.id, since, RUNS)?;
+        let listed = ::runs::chat_report_runs(store, &chat.id, since, RUNS)?;
         (
             chat.goal.as_deref().map(|goal| field(goal, GOAL_BYTES)),
             conversation,
@@ -845,7 +884,7 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
     {
         let fresh = !listed.iter().chain(&cited).any(|run| run.id == id);
         if fresh && cited.len() < CITED {
-            cited.extend(store.get_run(id)?);
+            cited.extend(runs::Runs::find(store, runs::Find::Id(id))?);
         }
     }
     let mut runs = Vec::new();
@@ -854,13 +893,10 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
         .map(|run| (run, true))
         .chain(cited.into_iter().map(|run| (run, false)))
     {
-        let experiment = store.get_local_experiment(&run.experiment_id)?;
-        let parent = match experiment
-            .as_ref()
-            .and_then(|e| e.parent_experiment_id.as_deref())
+        let (experiment, parent) = match runs::experiments::with_parent(store, &run.experiment_id)?
         {
-            Some(parent) => store.get_local_experiment(parent)?,
-            None => None,
+            Some((experiment, parent)) => (Some(experiment), parent),
+            None => (None, None),
         };
         let name = |experiment: Option<LocalExperiment>| {
             experiment.map(|experiment| field(experiment.display_name(), FIELD_BYTES))
@@ -871,7 +907,7 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
             "parent": name(parent),
             "status": run.status,
         });
-        match runs::monitor::current(store, &run) {
+        match engine.monitor_summary(store, &run) {
             Ok(Some(projection)) => {
                 let summary = projection.summary();
                 let measures: serde_json::Map<String, Value> = summary["signals"]
@@ -887,7 +923,7 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
                     .take(MEASURES)
                     .collect();
                 if !measures.is_empty() {
-                    let ended = store::is_terminal_status(&run.status);
+                    let ended = runs::is_terminal_status(&run.status);
                     if ended {
                         said["figure"] = json!(true);
                     }
@@ -934,7 +970,7 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
         milestones.push(field(&note, MAX_NOTE * 4));
     }
     Ok(json!({
-        "locale": system::settings::dashboard_locale().unwrap_or_else(|| "en".into()),
+        "locale": system::settings::dashboard_locale(),
         "goal": goal,
         "report": report.body.as_deref().filter(|_| !report.read).map(|body| field(body, REPORT_BYTES)),
         "read": report.body.as_deref().filter(|_| report.read).map(|body| field(body, REPORT_BYTES)),

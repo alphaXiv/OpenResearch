@@ -1,44 +1,128 @@
 pub mod swarm;
 pub mod tools;
 
+use crate::db::ChatStore;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use account::StoredAgentSelection;
 use api::{
-    bad_request, blocking_api, not_found, ApiError, Command, Method, OkReply, StatusCode, OK,
+    bad_request, blocking_api, not_found, Admit, ApiError, Command, Host, Method, OkReply,
+    StatusCode, OK,
 };
-use async_trait::async_trait;
-use projects::view::{resolve_checkout_root, session_checkout_root, ProjectView};
+use futures::future::BoxFuture;
+use projects::routes::ProjectView;
 use runs::run::ApiRun;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use store::{LocalProject, Store, StoredAgentSelection, StoredChatSession};
+use store::{LocalProject, Store, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
 
+use crate::db::ChatsDb;
 use crate::swarm::SwarmCoordinatorHandle;
-use crate::ChatHost;
+use crate::Chats;
 
-#[async_trait]
-pub trait App: Send + Sync {
-    async fn catalog(&self) -> Value;
-    fn reject_if_moving(&self) -> std::result::Result<(), ApiError>;
-    fn reject_if_stopping(&self) -> std::result::Result<(), ApiError>;
-    fn admit_project(&self, project_id: &str) -> std::result::Result<Box<dyn Send>, ApiError>;
-    async fn scratch_lock(&self) -> tokio::sync::OwnedMutexGuard<()>;
-    async fn delete_unused_scratch(&self, project: LocalProject);
-    fn lit_sources(&self, names: Vec<String>) -> Result<Vec<String>>;
+pub use crate::db::UsageLimit;
+
+impl Chats {
+    pub fn agents_used() -> Result<Vec<(agents::Harness, Option<String>)>> {
+        ChatsDb(&Store::open()?).chat_agents_used()
+    }
+
+    pub fn restore_project_move(
+        store: &Store,
+        session_id: &str,
+        request: &store::ChatProjectMove,
+    ) -> Result<()> {
+        ChatsDb(store).set_chat_project_move(
+            session_id,
+            &request.name,
+            &request.path,
+            request.proposal.as_deref(),
+            request.scratch,
+        )?;
+        Ok(())
+    }
+
+    pub fn messages(store: &Store, session_id: &str) -> Result<Vec<turns::db::StoredChatMessage>> {
+        turns::Turns::messages(store, session_id)
+    }
+
+    pub fn usage_limits(store: &Store) -> Result<Vec<UsageLimit>> {
+        ChatsDb(store).usage_limits()
+    }
+
+    pub fn clean_orphaned_attachments(
+        store: &Store,
+        leases: &system::lease::Leases,
+    ) -> Result<bool> {
+        ChatsDb(store).cleanup_orphaned_chat_attachments(leases)
+    }
+
+    pub fn clean_orphaned_native_sessions(
+        store: &Store,
+        leases: &system::lease::Leases,
+    ) -> Result<bool> {
+        ChatsDb(store).cleanup_orphaned_native_sessions(leases)
+    }
+
+    pub fn delete_project_rows(
+        store: &Store,
+        leases: &system::lease::Leases,
+        project_id: &str,
+        native_purge: Option<impl FnOnce() -> Result<()>>,
+    ) -> Result<()> {
+        ChatsDb(store).delete_local_project_with(leases, project_id, native_purge)
+    }
+
+    pub fn create_demo_snapshot(
+        owners: store::Owners,
+        store: &Store,
+        project: &LocalProject,
+        experiments: &[store::LocalExperiment],
+        run: &compute::StoredRun,
+        sessions: &[StoredChatSession],
+        messages: &[turns::db::StoredChatMessage],
+    ) -> Result<bool> {
+        ChatsDb(store).create_demo_snapshot(owners, project, experiments, run, sessions, messages)
+    }
+}
+
+pub struct Wiring {
+    pub scratch: Arc<tokio::sync::Mutex<()>>,
+    pub delete_unused_scratch: Box<dyn Fn(LocalProject) -> BoxFuture<'static, ()> + Send + Sync>,
+    pub lit_sources: fn(Vec<String>) -> Result<Vec<String>>,
 }
 
 #[derive(Clone)]
 pub struct Cx {
-    pub chat: Arc<ChatHost>,
-    pub swarm_coordinator: SwarmCoordinatorHandle,
-    pub app: Arc<dyn App>,
-    pub agent: Option<StoredChatSession>,
+    pub(crate) chat: Arc<Chats>,
+    pub(crate) swarm_coordinator: SwarmCoordinatorHandle,
+    pub(crate) host: Arc<dyn Host>,
+    pub(crate) catalog: Arc<agents::catalog::Catalog>,
+    pub(crate) wiring: Arc<Wiring>,
+    pub(crate) agent: Option<StoredChatSession>,
 }
 
 impl Cx {
+    pub fn new(
+        chat: Arc<Chats>,
+        host: Arc<dyn Host>,
+        catalog: Arc<agents::catalog::Catalog>,
+        wiring: Arc<Wiring>,
+        agent: Option<StoredChatSession>,
+    ) -> Self {
+        Self {
+            swarm_coordinator: chat.swarm_coordinator.clone(),
+            chat,
+            host,
+            catalog,
+            wiring,
+            agent,
+        }
+    }
+
     pub fn agent(&self) -> std::result::Result<&StoredChatSession, ApiError> {
         self.agent
             .as_ref()
@@ -91,7 +175,7 @@ impl Command for MoveChatToProject {
         req: ChatProjectReq,
     ) -> std::result::Result<ChatProjectMove, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::DataDir)?;
         let moved = state
             .chat
             .move_to_new_project(
@@ -155,7 +239,7 @@ pub struct WorktreeChanges {
     baseline_branch: String,
     base_sha: String,
     files: Vec<projects::git::ChangedFile>,
-    diff: projects::view::DiffView,
+    diff: projects::routes::DiffView,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -181,33 +265,37 @@ impl Command for ChatWorktree {
     type Cx = Cx;
 
     async fn handle(
-        _: Cx,
+        cx: Cx,
         SessionPath { id }: SessionPath,
         (): (),
     ) -> std::result::Result<SessionWorktree, ApiError> {
+        let owners = cx.chat.owners;
         blocking_api(move || {
             let store = Store::open()?;
             let session = store
                 .get_chat_session(&id)?
                 .ok_or_else(|| not_found("chat session"))?;
             let project = runs::resolve::resolve_project(&store, &session.project_id)?;
-            let (root, root_kind) = resolve_checkout_root(&store, &project, Some(&id))?;
-            if root_kind != "worktree" {
+            let checkout =
+                projects::checkout(&store, owners, &project, Some(&id), projects::Create::No)?;
+            if checkout.kind != projects::CheckoutKind::Worktree {
                 return Ok(SessionWorktree::Missing { exists: false });
             }
-            let branch = projects::git::current_branch(&root);
+            let root = projects::git::Repo::open(checkout.root);
+            let branch = root.current_branch();
             let baseline = &project.baseline_branch;
-            let base = projects::git::merge_base(&root, baseline, "HEAD")?
+            let base = root
+                .merge_base(baseline, "HEAD")?
                 .unwrap_or_else(|| "HEAD".to_string());
-            let files = projects::git::changed_files(&root, &base)?;
-            let payload = projects::git::working_tree_diff_against(&root, Some(&base))?;
+            let files = root.changed_files(&base)?;
+            let payload = root.diff(projects::git::Diff::WorkingTree { base: Some(&base) })?;
             Ok(SessionWorktree::Found(Box::new(WorktreeChanges {
                 exists: true,
                 branch,
                 baseline_branch: baseline.clone(),
                 base_sha: base,
                 files,
-                diff: projects::view::diff_view(payload),
+                diff: projects::routes::diff_view(payload),
             })))
         })
         .await
@@ -262,8 +350,8 @@ pub fn sidebar_session_json(
     Ok(SidebarSession {
         session: view,
         background: background.cloned().unwrap_or(Value::Null),
-        awaiting_input: store.chat_session_awaiting_input(&session.id, busy)?,
-        last_turn: store.latest_chat_turn(&session.id)?.map(|turn| LastTurn {
+        awaiting_input: ChatsDb(store).chat_session_awaiting_input(&session.id, busy)?,
+        last_turn: turns::Turns::latest_turn(store, &session.id)?.map(|turn| LastTurn {
             state: turn.state,
             started_at: turn.created_at,
             error_kind: turn.error_kind,
@@ -273,35 +361,70 @@ pub fn sidebar_session_json(
     })
 }
 
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SidebarCard {
+    pub session_id: String,
+    pub session: Option<SidebarSession>,
+    pub at_work: bool,
+}
+
+pub fn sidebar_cards(
+    store: &Store,
+    mut chats: HashSet<String>,
+    busy: &[String],
+    background: &std::collections::HashMap<String, Value>,
+    catalog: &Value,
+) -> Result<(Vec<SidebarCard>, SidebarTotals)> {
+    let mut climbing: Vec<String> = chats.iter().cloned().collect();
+    while let Some(id) = climbing.pop() {
+        if let Some(parent) = store.delegation(&id)?.parent {
+            if chats.insert(parent.clone()) {
+                climbing.push(parent);
+            }
+        }
+    }
+    let totals = sidebar_totals(store)?;
+    let live: Vec<&str> = busy
+        .iter()
+        .chain(background.keys())
+        .map(String::as_str)
+        .collect();
+    let at_work: HashSet<String> = ChatsDb(store)
+        .sidebar_chat_sessions_at_work(None, &live)?
+        .into_iter()
+        .map(|session| session.id)
+        .collect();
+    let cards = chats
+        .into_iter()
+        .map(|id| {
+            let row = ChatsDb(store)
+                .get_sidebar_chat_session(&id)?
+                .map(|session| {
+                    sidebar_session_json(
+                        store,
+                        &session,
+                        busy.contains(&session.id),
+                        background.get(&session.id),
+                        catalog,
+                    )
+                })
+                .transpose()?;
+            Ok(SidebarCard {
+                at_work: at_work.contains(&id),
+                session_id: id,
+                session: row,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok((cards, totals))
+}
+
 pub fn sidebar_totals(store: &Store) -> Result<SidebarTotals> {
     Ok(SidebarTotals {
-        active: store.count_sidebar_chat_sessions(Some(false))?,
-        archived: store.count_sidebar_chat_sessions(Some(true))?,
+        active: ChatsDb(store).count_sidebar_chat_sessions(Some(false))?,
+        archived: ChatsDb(store).count_sidebar_chat_sessions(Some(true))?,
     })
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatActiveRun {
-    session_id: String,
-    run: ApiRun,
-    #[schemars(schema_with = "system::schema::nullable::<String>")]
-    experiment_name: Option<String>,
-}
-
-pub fn chat_active_runs_json(store: &Store) -> Result<Vec<ChatActiveRun>> {
-    let mut rows = Vec::new();
-    for (session_id, run) in store.chat_active_runs()? {
-        let experiment_name = store
-            .get_local_experiment(&run.experiment_id)?
-            .map(|experiment| experiment.display_name().to_string());
-        rows.push(ChatActiveRun {
-            session_id,
-            run: ApiRun::new(store, &run)?,
-            experiment_name,
-        });
-    }
-    Ok(rows)
 }
 
 pub struct ChatActiveRuns;
@@ -312,85 +435,24 @@ impl Command for ChatActiveRuns {
     const PATH: &'static str = "/api/chat/active-runs";
     type Path = ();
     type Input = ();
-    type Output = Vec<ChatActiveRun>;
+    type Output = Vec<runs::ChatActiveRun>;
     type Error = ApiError;
     type Cx = Cx;
 
-    async fn handle(_: Cx, (): (), (): ()) -> std::result::Result<Vec<ChatActiveRun>, ApiError> {
-        Ok(chat_active_runs_json(&Store::open()?)?)
+    async fn handle(
+        cx: Cx,
+        (): (),
+        (): (),
+    ) -> std::result::Result<Vec<runs::ChatActiveRun>, ApiError> {
+        Ok(cx.chat.runs.chat_active_runs(&Store::open()?)?)
     }
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatShownRun {
-    session_id: String,
-    run: ApiRun,
-    #[schemars(schema_with = "system::schema::nullable::<String>")]
-    experiment_name: Option<String>,
-    experiment_slug: String,
-    run_no: i64,
-    run_count: i64,
-    #[schemars(schema_with = "system::schema::nullable::<runs::watch::ChatWatchSummary>")]
-    watch: Option<runs::watch::ChatWatchSummary>,
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatShownRunList {
-    runs: Vec<ChatShownRun>,
-    failed_sessions: std::collections::BTreeSet<String>,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
 #[serde(untagged)]
 pub enum ShownRuns {
-    Runs(Vec<ChatShownRun>),
-    WithFailures(ChatShownRunList),
-}
-
-pub fn chat_shown_runs_json(store: &Store) -> Result<ChatShownRunList> {
-    let mut failed_sessions = std::collections::BTreeSet::new();
-    let mut watched = std::collections::HashMap::new();
-    let mut runs = Vec::new();
-    for item in store.chat_shown_runs()? {
-        let run = match ApiRun::new(store, &item.run) {
-            Ok(run) => run,
-            Err(error) => {
-                eprintln!(
-                    "orx up: could not show run {} above the composer: {error:#}",
-                    item.run.id
-                );
-                failed_sessions.insert(item.session_id);
-                continue;
-            }
-        };
-        runs.push(ChatShownRun {
-            session_id: item.session_id,
-            run,
-            experiment_name: item.experiment_name,
-            experiment_slug: item.experiment_slug,
-            run_no: item.run_no,
-            run_count: item.run_count,
-            watch: None,
-        });
-    }
-    for row in &mut runs {
-        let watch = watched.entry(row.session_id.clone()).or_insert_with(|| {
-            runs::watch::chat_summary(store, &row.session_id).unwrap_or_else(|error| {
-                eprintln!(
-                    "orx up: could not read chat {}'s watcher summary: {error:#}",
-                    row.session_id
-                );
-                None
-            })
-        });
-        row.watch = watch.clone();
-    }
-    Ok(ChatShownRunList {
-        runs,
-        failed_sessions,
-    })
+    Runs(Vec<runs::ChatShownRun>),
+    WithFailures(runs::ChatShownRunList),
 }
 
 #[derive(Default, Deserialize, schemars::JsonSchema)]
@@ -413,12 +475,13 @@ impl Command for ChatShownRuns {
     type Cx = Cx;
 
     async fn handle(
-        _: Cx,
+        cx: Cx,
         (): (),
         query: ChatShownRunsQuery,
     ) -> std::result::Result<ShownRuns, ApiError> {
+        let api = cx.chat.runs.clone();
         blocking_api(move || {
-            let projection = chat_shown_runs_json(&Store::open()?)?;
+            let projection = api.shown_runs(&Store::open()?)?;
             Ok(if query.include_failures {
                 ShownRuns::WithFailures(projection)
             } else {
@@ -453,26 +516,17 @@ impl Command for DismissShownRun {
     type Cx = Cx;
 
     async fn handle(
-        _: Cx,
+        cx: Cx,
         ShownRunPath {
             id: session_id,
             run_id,
         }: ShownRunPath,
         (): (),
     ) -> std::result::Result<Dismissed, ApiError> {
+        let owners = cx.chat.owners;
         blocking_api(move || {
-            let store = Store::open()?;
-            if store.get_chat_session(&session_id)?.is_none() {
-                return Err(not_found("chat"));
-            }
-            runs::resolve::resolve_run(&store, &run_id)?;
-            match store.dismiss_chat_run(&session_id, &run_id)? {
-                store::RunDismissal::Dismissed => Ok(Dismissed { dismissed: true }),
-                store::RunDismissal::NotAssociated => Err(not_found("run in this chat")),
-                store::RunDismissal::Refused(reason) => {
-                    Err(ApiError(StatusCode::CONFLICT, reason.into()))
-                }
-            }
+            runs::Runs::dismiss_shown(owners, &Store::open()?, &session_id, &run_id)?;
+            Ok(Dismissed { dismissed: true })
         })
         .await
     }
@@ -542,7 +596,7 @@ impl Command for ListChatSessions {
                 (None, None) => None,
                 _ => return Err(bad_request("both cursor fields are required")),
             };
-            let mut sessions = store.list_sidebar_chat_sessions(q.archived, before)?;
+            let mut sessions = ChatsDb(&store).list_sidebar_chat_sessions(q.archived, before)?;
             let has_more = sessions.len() > 50;
             sessions.truncate(50);
             let next = sessions
@@ -552,7 +606,7 @@ impl Command for ListChatSessions {
                     updated_at: session.updated_at,
                     id: session.id.clone(),
                 });
-            let busy = state.chat.turns.busy_sessions().await;
+            let busy = state.chat.turns.busy().await;
             let background = state.chat.waiting_on().await?;
             if before.is_none() {
                 let live: Vec<&str> = busy
@@ -560,7 +614,7 @@ impl Command for ListChatSessions {
                     .chain(background.keys())
                     .map(String::as_str)
                     .collect();
-                for session in store.sidebar_chat_sessions_at_work(q.archived, &live)? {
+                for session in ChatsDb(&store).sidebar_chat_sessions_at_work(q.archived, &live)? {
                     if !sessions.iter().any(|listed| listed.id == session.id) {
                         sessions.push(session);
                     }
@@ -581,16 +635,16 @@ impl Command for ListChatSessions {
             return Ok(ChatSessionList::Sidebar {
                 sessions,
                 next,
-                total: store.count_sidebar_chat_sessions(q.archived)?,
+                total: ChatsDb(&store).count_sidebar_chat_sessions(q.archived)?,
                 totals: sidebar_totals(&store)?,
             });
         }
         let sessions = match (q.project_id.as_deref(), q.scope.as_deref()) {
             (Some(project_id), _) => store.list_chat_sessions_by_project(project_id)?,
-            (None, Some("all")) => store.list_all_chat_sessions()?,
+            (None, Some("all")) => ChatsDb(&store).list_all_chat_sessions()?,
             (None, _) => return Err(bad_request("projectId or scope=all is required")),
         };
-        let busy = state.chat.turns.busy_sessions().await;
+        let busy = state.chat.turns.busy().await;
         let background = state.chat.waiting_on().await?;
         let sessions: Vec<SidebarSession> = sessions
             .iter()
@@ -613,7 +667,8 @@ impl Command for ListChatSessions {
 pub struct CreateChatSessionReq {
     profile: Option<String>,
     project_id: String,
-    harness: Option<String>,
+    #[schemars(with = "Option<String>")]
+    harness: Option<agents::Harness>,
     model: Option<String>,
     service_tier: Option<String>,
     permission_mode: Option<String>,
@@ -626,7 +681,7 @@ pub struct CreateChatSessionReq {
 
 pub fn new_chat_settings(
     project_id: String,
-    preferences: store::StoredUiState,
+    preferences: account::StoredUiState,
     catalog: &Value,
 ) -> Result<CreateChatSessionReq> {
     let harnesses = catalog
@@ -636,7 +691,12 @@ pub fn new_chat_settings(
     let saved = preferences.preferred_agent;
     let selected = match saved.as_ref() {
         Some(saved) => harnesses.iter().find(|h| {
-            h.get("id").and_then(Value::as_str) == Some(&saved.harness)
+            h.get("id")
+                .and_then(Value::as_str)
+                .map(str::parse)
+                .and_then(Result::ok)
+                .as_ref()
+                == Some(&saved.harness)
                 && h.get("profile")
                     .and_then(|p| p.get("id"))
                     .and_then(Value::as_str)
@@ -654,7 +714,11 @@ pub fn new_chat_settings(
         return Err(anyhow!("Your New Chat agent is unavailable. Check its installation and sign-in in OpenResearch."));
     }
     let string = |value: Option<&Value>| value.and_then(Value::as_str).map(str::to_string);
-    let harness = string(selected.get("id"));
+    let harness: Option<agents::Harness> = selected
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::parse)
+        .transpose()?;
     let models = selected.get("models").and_then(Value::as_array);
     let model = saved
         .as_ref()
@@ -696,7 +760,12 @@ pub fn new_chat_settings(
     let tiers = metadata
         .and_then(|m| m.get("serviceTiers"))
         .and_then(Value::as_array);
-    let service_tier = if harness.as_deref() == Some("codex") && tiers.is_some() {
+    let service_tier = if harness
+        .as_ref()
+        .and_then(agents::agent)
+        .is_some_and(|agent| agent.spec().caps.service_tiers)
+        && tiers.is_some()
+    {
         Some(
             saved
                 .as_ref()
@@ -754,13 +823,13 @@ impl Command for GetChatSession {
             let session = store
                 .get_chat_session(&id)?
                 .ok_or_else(|| not_found("chat session"))?;
-            let reported_model = store.last_reported_chat_model(&id)?;
+            let reported_model = turns::Turns::last_reported_model(&store, &id)?;
             (
                 session,
-                reported_model.map(|model| agents::model_routes::canonical(&model)),
+                reported_model.map(|model| agents::models::routes::canonical(&model)),
             )
         };
-        let busy = cx.chat.turns.is_busy(&id).await;
+        let busy = cx.chat.turns.state().occupied(&id).await.is_some();
         Ok(ChatSessionDetail {
             session: cx.chat.session_json(&session, busy).await,
             reported_model,
@@ -781,16 +850,17 @@ impl Command for ChatReport {
     type Cx = Cx;
 
     async fn handle(
-        _: Cx,
+        cx: Cx,
         SessionPath { id }: SessionPath,
         (): (),
     ) -> std::result::Result<Option<crate::report::ReportView>, ApiError> {
+        let owners = cx.chat.owners;
         blocking_api(move || {
             let store = Store::open()?;
             store
                 .get_chat_session(&id)?
                 .ok_or_else(|| not_found("chat session"))?;
-            Ok(crate::report::report_json(&store, &id)?)
+            Ok(crate::report::report_json(owners, &store, &id)?)
         })
         .await
     }
@@ -898,8 +968,7 @@ impl Command for SetChatReportEnabled {
 
 #[derive(Serialize, schemars::JsonSchema)]
 pub struct ReportRoute {
-    #[schemars(with = "system::settings::HarnessId")]
-    harness: String,
+    harness: agents::Harness,
     profile: Option<String>,
     model: String,
 }
@@ -926,7 +995,7 @@ impl Command for ChatReportModels {
         SessionPath { id }: SessionPath,
         (): (),
     ) -> std::result::Result<ReportRoutes, ApiError> {
-        let catalog = cx.app.catalog().await;
+        let catalog = cx.catalog.payload(&Default::default()).await;
         blocking_api(move || {
             let store = Store::open()?;
             store
@@ -950,7 +1019,7 @@ pub fn report_routes(
     store: &Store,
     catalog: &Value,
 ) -> std::result::Result<Vec<runs::watch::WatchRoute>, ApiError> {
-    runs::watch::watch_routes(catalog, &store.ui_state()?)?.ok_or_else(|| {
+    runs::watch::watch_routes(catalog, &account::ui_state(store)?)?.ok_or_else(|| {
         ApiError(
             StatusCode::SERVICE_UNAVAILABLE,
             "orx is still reading which models your agents offer. Try again in a moment.".into(),
@@ -962,7 +1031,8 @@ pub fn report_routes(
 pub struct ReportModelReq {
     #[serde(default)]
     same: bool,
-    harness: Option<String>,
+    #[schemars(with = "Option<String>")]
+    harness: Option<agents::Harness>,
     profile: Option<String>,
     model: Option<String>,
 }
@@ -998,7 +1068,7 @@ impl Command for SetChatReportModel {
                 ))
             }
         };
-        let catalog = state.app.catalog().await;
+        let catalog = state.catalog.payload(&Default::default()).await;
         blocking_api(move || {
             let store = Store::open()?;
             let chat = store
@@ -1006,37 +1076,12 @@ impl Command for SetChatReportModel {
                 .ok_or_else(|| not_found("chat session"))?;
             let routes = report_routes(&store, &catalog)?;
             runs::watch::check_pick(&chat, pick.as_deref(), &routes).map_err(bad_request)?;
-            store.set_chat_watch_route(&chat.id, pick.as_deref())?;
+            ChatsDb(&store).set_chat_watch_route(&chat.id, pick.as_deref())?;
             runs::watch::remember_routes(&catalog);
             Ok(crate::report::picked_model(&state.chat, &store, &chat.id)?)
         })
         .await
     }
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct SessionExperimentRow {
-    experiment: store::LocalExperiment,
-    project_name: String,
-    #[schemars(schema_with = "system::schema::nullable::<SessionCurrentRun>")]
-    current_run: Option<SessionCurrentRun>,
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct SessionCurrentRun {
-    #[serde(flatten)]
-    run: ApiRun,
-    cancel_requested: bool,
-    #[serde(skip_serializing_if = "Option::is_some")]
-    #[schemars(skip)]
-    ended_at: Option<i64>,
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-pub struct SessionExperiments {
-    experiments: Vec<SessionExperimentRow>,
 }
 
 pub struct ChatSessionExperiments;
@@ -1047,43 +1092,16 @@ impl Command for ChatSessionExperiments {
     const PATH: &'static str = "/api/chat/sessions/{id}/experiments";
     type Path = SessionPath;
     type Input = ();
-    type Output = SessionExperiments;
+    type Output = runs::SessionExperiments;
     type Error = ApiError;
     type Cx = Cx;
 
     async fn handle(
-        _: Cx,
+        cx: Cx,
         SessionPath { id }: SessionPath,
         (): (),
-    ) -> std::result::Result<SessionExperiments, ApiError> {
-        let store = Store::open()?;
-        store
-            .get_chat_session(&id)?
-            .ok_or_else(|| not_found("chat session"))?;
-        let experiments = store
-            .list_experiments_by_chat_session(&id)?
-            .into_iter()
-            .map(|row| {
-                let current_run = row
-                    .current_run
-                    .map(|run| {
-                        Ok::<_, system::error::Error>(SessionCurrentRun {
-                            run: ApiRun::new(&store, &run)?,
-                            cancel_requested: run.cancel_requested,
-                            ended_at: run.ended_at,
-                        })
-                    })
-                    .transpose()?;
-
-                Ok(SessionExperimentRow {
-                    experiment: row.experiment,
-                    project_name: row.project_name,
-                    current_run,
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
-
-        Ok(SessionExperiments { experiments })
+    ) -> std::result::Result<runs::SessionExperiments, ApiError> {
+        cx.chat.runs.session_experiments(&Store::open()?, &id)
     }
 }
 
@@ -1104,32 +1122,32 @@ impl Command for CreateChatSession {
         (): (),
         mut req: CreateChatSessionReq,
     ) -> std::result::Result<SessionReply, ApiError> {
+        let owners = cx.chat.owners;
         let state = cx;
-        let _admission = state.app.admit_project(&req.project_id)?;
+        let _admission = state.host.admit(Admit::Project(&req.project_id))?;
         let store = Store::open()?;
         let project = runs::resolve::resolve_project(&store, &req.project_id)?;
         let _scratch_guard = if project.is_unnamed_scratch() {
-            let guard = state.app.scratch_lock().await;
+            let guard = state.wiring.scratch.clone().lock_owned().await;
             if !store.list_chat_sessions_by_project(&project.id)?.is_empty() {
-                req.project_id = projects::scratch_project(&store)?.id;
+                req.project_id = projects::scratch(&store, owners)?.id;
             }
             Some(guard)
         } else {
             None
         };
-        let catalog = state.app.catalog().await;
+        let catalog = state.catalog.payload(&Default::default()).await;
         if req.harness.is_none() {
             if let Some(profile) = req.profile.as_deref() {
                 req.harness = Some(
                     agents::profiles::harness_of(profile)
-                        .ok_or_else(|| bad_request("Choose an existing agent account"))?
-                        .to_string(),
+                        .ok_or_else(|| bad_request("Choose an existing agent account"))?,
                 );
             }
         }
         if req.harness.is_none() {
-            let mut preferences = store.ui_state()?;
-            let project = store.project_settings(&req.project_id)?;
+            let mut preferences = account::ui_state(&store)?;
+            let project = projects::settings(&store, &req.project_id)?;
             let pinned = project.agent;
             let from_project = pinned.is_some();
             if pinned.is_some() {
@@ -1148,27 +1166,31 @@ impl Command for CreateChatSession {
         let harness = req
             .harness
             .ok_or_else(|| bad_request("no agent selected"))?;
-        if !agents::is_chat_harness(&harness) {
-            return Err(bad_request(format!("unknown harness: {harness}")));
-        }
+        agents::require_requested(&harness).map_err(|error| bad_request(error.to_string()))?;
         let nonempty = |s: Option<String>| s.filter(|v| !v.trim().is_empty());
         let permission_mode = nonempty(req.permission_mode);
         let service_tier = nonempty(req.service_tier);
-        if permission_mode
-            .as_deref()
-            .is_some_and(|mode| agents::permission_mode_for(&harness, mode).is_none())
-        {
+        if permission_mode.as_deref().is_some_and(|mode| {
+            agents::harness_options(&harness)
+                .and_then(|options| options.permission_mode(mode))
+                .is_none()
+        }) {
             return Err(bad_request(
                 "invalid permission mode for the selected agent",
             ));
         }
-        if service_tier
-            .as_deref()
-            .is_some_and(|tier| agents::service_tier_for(&harness, tier).is_none())
-        {
+        if service_tier.as_deref().is_some_and(|tier| {
+            agents::agent(&harness)
+                .and_then(|agent| agent.spec().caps.service_tier(tier))
+                .is_none()
+        }) {
             return Err(bad_request("invalid speed for the selected agent"));
         }
-        if req.plan_mode && !agents::supports_command_plan(&harness) {
+        if req.plan_mode
+            && !agents::agent(&harness).is_some_and(|agent| {
+                (agent.spec().options)().plan_activation == Some(agents::PlanActivation::Command)
+            })
+        {
             return Err(bad_request("this agent activates Plan through permissions"));
         }
         if let Some(id) = &req.profile {
@@ -1183,7 +1205,7 @@ impl Command for CreateChatSession {
         .map_err(bad_request)?;
         let disabled_lit_sources = req
             .disabled_lit_sources
-            .map(|names| state.app.lit_sources(names))
+            .map(state.wiring.lit_sources)
             .transpose()
             .map_err(bad_request)?;
         let session = StoredChatSession {
@@ -1211,9 +1233,9 @@ impl Command for CreateChatSession {
             created_at: now_ms(),
             updated_at: now_ms(),
         };
-        store.create_chat_session(&session)?;
+        ChatsDb(&store).create_chat_session(&session)?;
         if let Some(disabled) = &disabled_lit_sources {
-            store.set_chat_lit_sources(&session.id, Some(disabled))?;
+            ChatsDb(&store).set_chat_lit_sources(&session.id, Some(disabled))?;
         }
         state.chat.emit_session(Some(session.clone())).await;
         Ok(SessionReply {
@@ -1225,8 +1247,7 @@ impl Command for CreateChatSession {
 #[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct NativeChatView {
-    #[schemars(with = "system::settings::HarnessId")]
-    harness: &'static str,
+    harness: agents::Harness,
     native_id: String,
     title: Option<String>,
     cwd: Option<String>,
@@ -1252,7 +1273,7 @@ impl Command for ListNativeChats {
 
     async fn handle(_: Cx, (): (), (): ()) -> std::result::Result<NativeChats, ApiError> {
         let chats = tokio::task::spawn_blocking(|| {
-            let owned = Store::open()?.native_ids_outside(&[])?;
+            let owned = ChatsDb(&Store::open()?).native_ids_outside(&[])?;
             Ok::<_, system::error::Error>(agents::native_chats::list(
                 &owned,
                 agents::native_chats::LISTING_LIMIT,
@@ -1278,7 +1299,8 @@ impl Command for ListNativeChats {
 #[serde(rename_all = "camelCase")]
 pub struct ImportNativeChatReq {
     project_id: String,
-    harness: String,
+    #[schemars(with = "String")]
+    harness: agents::Harness,
     native_id: String,
     title: Option<String>,
 }
@@ -1300,19 +1322,21 @@ impl Command for ImportNativeChat {
         (): (),
         req: ImportNativeChatReq,
     ) -> std::result::Result<SessionReply, ApiError> {
+        let owners = cx.chat.owners;
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::DataDir)?;
         if !agents::native_chats::is_importable(&req.harness) {
             return Err(bad_request("that agent's chats cannot be adopted"));
         }
-        let catalog = state.app.catalog().await;
+        let catalog = state.catalog.payload(&Default::default()).await;
         let native_model =
             agents::native_chats::selection_model(&catalog, &req.harness, None, &req.native_id)?;
         let model = agents::selected_model(&catalog, &req.harness, None, native_model.as_deref())
             .map_err(bad_request)?;
-        let _admission = state.app.admit_project(&req.project_id)?;
+        let _admission = state.host.admit(Admit::Project(&req.project_id))?;
         let session = tokio::task::spawn_blocking(move || {
             crate::import_native_chat(
+                owners,
                 &Store::open()?,
                 &req.project_id,
                 &req.harness,
@@ -1336,7 +1360,7 @@ impl Command for ImportNativeChat {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct OpenSideChatReq {
-    agent: Option<store::StoredAgentSelection>,
+    agent: Option<account::StoredAgentSelection>,
 }
 
 pub struct OpenSideChat;
@@ -1357,7 +1381,7 @@ impl Command for OpenSideChat {
         req: OpenSideChatReq,
     ) -> std::result::Result<SessionReply, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::DataDir)?;
         if let Some(agent) = &req.agent {
             check_agent(agent)?;
         }
@@ -1367,8 +1391,8 @@ impl Command for OpenSideChat {
         if parent.side_parent_session_id.is_some() {
             return Err(bad_request("a side chat cannot open its own side chat"));
         }
-        let _admission = state.app.admit_project(&parent.project_id)?;
-        state.app.catalog().await;
+        let _admission = state.host.admit(Admit::Project(&parent.project_id))?;
+        state.catalog.payload(&Default::default()).await;
         let session = state
             .chat
             .open_side_chat(&parent, req.agent)
@@ -1404,12 +1428,12 @@ impl Command for DeleteChatSession {
         (): (),
     ) -> std::result::Result<OkReply, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::DataDir)?;
         let chat = state.chat.clone();
         let store = Store::open()?;
         let scratch = store
             .get_chat_session(&id)?
-            .map(|session| store.get_local_project(&session.project_id))
+            .map(|session| ::projects::get_local_project(&store, &session.project_id))
             .transpose()?
             .flatten()
             .filter(store::LocalProject::is_unnamed_scratch);
@@ -1419,7 +1443,7 @@ impl Command for DeleteChatSession {
             let Some(project) = scratch else {
                 return Ok(());
             };
-            state.app.delete_unused_scratch(project).await;
+            (state.wiring.delete_unused_scratch)(project).await;
             Ok::<_, system::error::Error>(())
         })
         .await
@@ -1431,8 +1455,9 @@ impl Command for DeleteChatSession {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateChatSessionReq {
-    agent: Option<store::StoredAgentSelection>,
-    harness: Option<String>,
+    agent: Option<account::StoredAgentSelection>,
+    #[schemars(with = "Option<String>")]
+    harness: Option<agents::Harness>,
     #[serde(default, deserialize_with = "present_nullable_string")]
     #[schemars(with = "Option<String>")]
     profile: Option<Option<String>>,
@@ -1478,12 +1503,16 @@ impl Command for SetChatConfiguration {
         input: NativeConfigurationInput,
     ) -> std::result::Result<crate::ChatSessionView, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::DataDir)?;
         let store = Store::open()?;
         let session = store
             .get_chat_session(&id)?
             .ok_or_else(|| not_found("chat session"))?;
-        turns::sink::configure(&state.chat.turns, &session, &input.option_id, &input.value)
+        state
+            .chat
+            .turns
+            .steering()
+            .configure(&session, &input.option_id, &input.value)
             .await
             .map_err(bad_request)?;
         let session = Store::open()?.get_chat_session(&id)?;
@@ -1494,32 +1523,35 @@ impl Command for SetChatConfiguration {
             .ok_or_else(|| bad_request("Chat session no longer exists"))?;
         Ok(state
             .chat
-            .session_json(&session, state.chat.turns.is_busy(&id).await)
+            .session_json(
+                &session,
+                state.chat.turns.state().occupied(&id).await.is_some(),
+            )
             .await)
     }
 }
 
-pub fn check_agent(agent: &store::StoredAgentSelection) -> Result<(), ApiError> {
-    if !agents::is_chat_harness(&agent.harness) {
+pub fn check_agent(agent: &account::StoredAgentSelection) -> Result<(), ApiError> {
+    if agents::agent(&agent.harness).is_none() {
         return Err(bad_request("Choose an available agent"));
     }
     if let Some(profile) = &agent.profile {
         agents::profiles::home(profile, &agent.harness).map_err(bad_request)?;
     }
-    if agent
-        .permission_mode
-        .as_deref()
-        .is_some_and(|mode| agents::permission_mode_for(&agent.harness, mode).is_none())
-    {
+    if agent.permission_mode.as_deref().is_some_and(|mode| {
+        agents::harness_options(&agent.harness)
+            .and_then(|options| options.permission_mode(mode))
+            .is_none()
+    }) {
         return Err(bad_request(
             "invalid permission mode for the selected agent",
         ));
     }
-    if agent
-        .service_tier
-        .as_deref()
-        .is_some_and(|tier| agents::service_tier_for(&agent.harness, tier).is_none())
-    {
+    if agent.service_tier.as_deref().is_some_and(|tier| {
+        agents::agent(&agent.harness)
+            .and_then(|agent| agent.spec().caps.service_tier(tier))
+            .is_none()
+    }) {
         return Err(bad_request("invalid speed for the selected agent"));
     }
     Ok(())
@@ -1543,7 +1575,7 @@ impl Command for UpdateChatSession {
         req: UpdateChatSessionReq,
     ) -> std::result::Result<SessionReply, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::DataDir)?;
         let session = if req.agent.is_some() || req.harness.is_some() || req.profile.is_some() {
             let current = Store::open()?
                 .get_chat_session(&id)?
@@ -1595,7 +1627,7 @@ impl Command for UpdateChatSession {
                 }
             };
             check_agent(&selection)?;
-            let catalog = state.app.catalog().await;
+            let catalog = state.catalog.payload(&Default::default()).await;
             selection.model = agents::selected_model(
                 &catalog,
                 &selection.harness,
@@ -1620,7 +1652,7 @@ impl Command for UpdateChatSession {
                 .ok_or_else(|| not_found("chat session"))?
         } else if let Some(archived) = req.archived {
             if archived {
-                if let Some(swarm) = Store::open()?.get_swarm_by_session(&id)? {
+                if let Some(swarm) = ChatsDb(&Store::open()?).get_swarm_by_session(&id)? {
                     if matches!(swarm.status.as_str(), "running" | "paused") {
                         let _ = crate::swarm::control_swarm(
                             &state.chat,
@@ -1635,7 +1667,7 @@ impl Command for UpdateChatSession {
                 }
             }
             let store = Store::open()?;
-            store.set_chat_session_archived(&id, archived)?;
+            ChatsDb(&store).set_chat_session_archived(&id, archived)?;
             state
                 .chat
                 .emit_session(store.get_chat_session(&id)?)
@@ -1661,12 +1693,12 @@ impl Command for UpdateChatSession {
                 .get_chat_session(&id)?
                 .ok_or_else(|| not_found("chat session"))?
                 .harness;
-            if harness == "claude-code" {
-                agents::claude::check_full_access(agents::permission_mode_for(
-                    &harness,
-                    &permission_mode,
-                ))
-                .map_err(bad_request)?;
+            if let (Some(agent), Some(mode)) = (
+                agents::agent(&harness),
+                agents::harness_options(&harness)
+                    .and_then(|options| options.permission_mode(&permission_mode)),
+            ) {
+                agent.check_mode(mode).map_err(bad_request)?;
             }
             state
                 .chat
@@ -1692,7 +1724,7 @@ impl Command for UpdateChatSession {
         } else {
             return Err(bad_request("nothing to update"));
         };
-        let busy = state.chat.turns.is_busy(&id).await;
+        let busy = state.chat.turns.state().occupied(&id).await.is_some();
         Ok(SessionReply {
             session: state.chat.session_json(&session, busy).await,
         })
@@ -1713,7 +1745,7 @@ impl Command for ChatSubagent {
     const PATH: &'static str = "/api/chat/sessions/{id}/subagent";
     type Path = SessionPath;
     type Input = SubagentQuery;
-    type Output = Option<agents::api::WirePart>;
+    type Output = Option<agents::transcript::WirePart>;
     type Error = ApiError;
     type Cx = Cx;
 
@@ -1721,16 +1753,21 @@ impl Command for ChatSubagent {
         _: Cx,
         SessionPath { id }: SessionPath,
         query: SubagentQuery,
-    ) -> std::result::Result<Option<agents::api::WirePart>, ApiError> {
+    ) -> std::result::Result<Option<agents::transcript::WirePart>, ApiError> {
         let session = Store::open()?
             .get_chat_session(&id)?
             .ok_or_else(|| not_found("chat session"))?;
         let mut messages = crate::list_messages(&id)?;
         let spawn = messages
             .iter_mut()
-            .find_map(|message| agents::api::find_part_mut(&mut message.parts, &query.part_id))
+            .find_map(|message| {
+                agents::transcript::find_part_mut(&mut message.parts, &query.part_id)
+            })
             .ok_or_else(|| not_found("subagent"))?;
-        Ok(turns::subagent::snapshot(&session, spawn)?)
+        Ok(agents::subagents::snapshot(
+            session.native_session_id.as_deref(),
+            spawn,
+        )?)
     }
 }
 
@@ -1745,8 +1782,7 @@ pub struct CitedMessage {
     project_id: Option<String>,
     session_id: String,
     message_id: String,
-    #[schemars(with = "Option<system::settings::HarnessId>")]
-    harness: Option<String>,
+    harness: Option<agents::Harness>,
     preview: String,
 }
 
@@ -1770,7 +1806,7 @@ impl Command for CitedChatMessage {
         let store = Store::open()?;
         let message = crate::delegation::cited_message(&store, &cited)?
             .ok_or_else(|| not_found("message"))?;
-        let source = turns::stored_to_wire(&message)
+        let source = turns::transcript::stored_to_wire(&message)
             .parts
             .into_iter()
             .find_map(|part| part.orx);
@@ -1804,7 +1840,7 @@ impl Command for CitedChatMessage {
 #[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatMessages {
-    messages: Vec<agents::api::WireMessage>,
+    messages: Vec<agents::transcript::WireMessage>,
     #[schemars(with = "Vec<crate::QueuedItem>")]
     queued: Vec<Value>,
     active_leaf_id: Option<String>,
@@ -1877,7 +1913,7 @@ impl Command for ChatSubmission {
             return Err(not_found("chat session"));
         }
         Ok(Submission {
-            accepted: store.has_chat_submission(&id, &client_id)?,
+            accepted: ChatsDb(&store).has_chat_submission(&id, &client_id)?,
         })
     }
 }
@@ -1899,13 +1935,13 @@ pub struct SendChatReq {
     #[serde(default)]
     images: Vec<crate::attachments::LegacyImageAttachment>,
     #[serde(default)]
-    annotations: Vec<agents::api::TextAnnotation>,
+    annotations: Vec<agents::transcript::TextAnnotation>,
     mode: Option<SendMode>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct TakeOverChatReq {
-    agent: store::StoredAgentSelection,
+    agent: account::StoredAgentSelection,
     #[serde(flatten)]
     message: SendChatReq,
 }
@@ -1924,7 +1960,7 @@ pub struct ShellCommandReq {
 
 #[derive(Serialize, schemars::JsonSchema)]
 pub struct MessageReply {
-    message: agents::api::WireMessage,
+    message: agents::transcript::WireMessage,
 }
 
 pub struct RunShellCommand;
@@ -1944,14 +1980,15 @@ impl Command for RunShellCommand {
         SessionPath { id }: SessionPath,
         req: ShellCommandReq,
     ) -> std::result::Result<MessageReply, ApiError> {
+        let owners = cx.chat.owners;
         let state = cx;
-        state.app.reject_if_stopping()?;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::Server)?;
+        state.host.admit(Admit::DataDir)?;
         let command = req.command.trim().to_string();
         if command.is_empty() {
             return Err(bad_request("command is required"));
         }
-        if state.chat.turns.is_busy(&id).await {
+        if state.chat.turns.state().occupied(&id).await.is_some() {
             return Err(ApiError(StatusCode::CONFLICT, "session is busy".into()));
         }
         let session_id = id.clone();
@@ -1961,7 +1998,26 @@ impl Command for RunShellCommand {
                 .get_chat_session(&session_id)?
                 .ok_or_else(|| not_found("chat session"))?;
             let project = runs::resolve::resolve_project(&store, &session.project_id)?;
-            session_checkout_root(&store, &project, &session.id)
+            projects::checkout(
+                &store,
+                owners,
+                &project,
+                Some(&session.id),
+                projects::Create::Yes,
+            )
+            .map(|checkout| system::paths::canonicalize(&checkout.root).unwrap_or(checkout.root))
+            .or_else(|error| {
+                eprintln!("orx up: session worktree unavailable, using the clone: {error}");
+                projects::checkout(
+                    &store,
+                    owners,
+                    &project,
+                    Some(&session.id),
+                    projects::Create::No,
+                )
+                .map(|checkout| checkout.root)
+            })
+            .map_err(ApiError::from)
         })
         .await
         .map_err(|e| ApiError::from(anyhow!("shell task failed: {e}")))??;
@@ -1992,9 +2048,9 @@ impl Command for CompactChatSession {
         (): (),
     ) -> std::result::Result<MessageReply, ApiError> {
         let state = cx;
-        state.app.reject_if_stopping()?;
-        state.app.reject_if_moving()?;
-        if state.chat.turns.is_busy(&id).await {
+        state.host.admit(Admit::Server)?;
+        state.host.admit(Admit::DataDir)?;
+        if state.chat.turns.state().occupied(&id).await.is_some() {
             return Err(ApiError(StatusCode::CONFLICT, "session is busy".into()));
         }
         let probe = id.clone();
@@ -2008,9 +2064,10 @@ impl Command for CompactChatSession {
         let message = state
             .chat
             .turns
-            .compact_session(&id)
+            .compact(&id, turns::Compact::Chat)
             .await
-            .map_err(ApiError::from)?;
+            .map_err(ApiError::from)?
+            .ok_or_else(|| ApiError::from(anyhow!("compaction of chat {id} did not start")))?;
         Ok(MessageReply { message })
     }
 }
@@ -2074,10 +2131,10 @@ pub async fn submit_chat_message(
     state: Cx,
     id: String,
     req: SendChatReq,
-    agent: Option<store::StoredAgentSelection>,
+    agent: Option<account::StoredAgentSelection>,
 ) -> std::result::Result<Submitted, ApiError> {
-    state.app.reject_if_stopping()?;
-    state.app.reject_if_moving()?;
+    state.host.admit(Admit::Server)?;
+    state.host.admit(Admit::DataDir)?;
     if !req.images.is_empty() {
         return Err(bad_request(
             "This window is out of date for attachments. Reload the page and send again.",
@@ -2110,7 +2167,7 @@ pub async fn submit_chat_message(
             .map_err(|e| ApiError::from(anyhow!("attachment check failed: {e}")))?
             .map_err(bad_request)?;
     }
-    let overrides = turns::ctx::TurnOverrides {
+    let overrides = turns::TurnOverrides {
         clear_model: req.model == Some(None),
         model: req.model.flatten(),
         service_tier: req.service_tier,
@@ -2130,7 +2187,7 @@ pub async fn submit_chat_message(
     let (response, capture_message) = if let Some(mut agent) = takeover {
         check_agent(&agent)?;
         crate::switch::refuse_acp_switch(&store, &id, &agent.harness).map_err(bad_request)?;
-        let catalog = state.app.catalog().await;
+        let catalog = state.catalog.payload(&Default::default()).await;
         agent.model = agents::selected_model(
             &catalog,
             &agent.harness,
@@ -2240,9 +2297,15 @@ pub async fn submit_chat_message(
         )
     };
     if capture_message {
-        account::telemetry::capture_chat_message_sent(&harness);
+        account::telemetry::capture(account::telemetry::Event::ChatMessageSent {
+            harness: agents::telemetry_harness(&harness),
+        });
         for skill in slash_skills {
-            account::telemetry::capture_skill_invoked(skill, "slash", Some(&harness));
+            account::telemetry::capture(account::telemetry::Event::SkillInvoked {
+                skill,
+                source: "slash",
+                harness: Some(agents::telemetry_harness(&harness)),
+            });
         }
     }
     Ok(response)
@@ -2301,10 +2364,10 @@ impl Command for RecoverChatTurn {
         req: RecoverChatReq,
     ) -> std::result::Result<Submitted, ApiError> {
         let state = cx;
-        state.app.reject_if_stopping()?;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::Server)?;
+        state.host.admit(Admit::DataDir)?;
         let latest = Store::open()
-            .and_then(|store| store.latest_chat_turn(&id))
+            .and_then(|store| turns::Turns::latest_turn(&store, &id))
             .map_err(|error| ApiError(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
         if latest.is_some_and(|turn| turn.id != turn_id) {
             return Err(ApiError(
@@ -2360,8 +2423,8 @@ impl Command for ForkChatTurn {
         req: ForkChatReq,
     ) -> std::result::Result<OkReply, ApiError> {
         let state = cx;
-        state.app.reject_if_stopping()?;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::Server)?;
+        state.host.admit(Admit::DataDir)?;
         let edit_text = match req.text {
             Some(text) if !text.trim().is_empty() => Some(text),
             Some(_) => return Err(bad_request("text is required")),
@@ -2388,9 +2451,15 @@ impl Command for ForkChatTurn {
             .map_err(bad_request)?;
         if started {
             if let Some((harness, skills)) = invocation {
-                account::telemetry::capture_chat_message_sent(&harness);
+                account::telemetry::capture(account::telemetry::Event::ChatMessageSent {
+                    harness: agents::telemetry_harness(&harness),
+                });
                 for skill in skills {
-                    account::telemetry::capture_skill_invoked(skill, "slash", Some(&harness));
+                    account::telemetry::capture(account::telemetry::Event::SkillInvoked {
+                        skill,
+                        source: "slash",
+                        harness: Some(agents::telemetry_harness(&harness)),
+                    });
                 }
             }
         }
@@ -2422,7 +2491,7 @@ impl Command for SelectChatBranch {
         req: SelectBranchReq,
     ) -> std::result::Result<OkReply, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::DataDir)?;
         state
             .chat
             .select_branch(&id, &req.leaf_id)
@@ -2474,8 +2543,8 @@ impl Command for ResumeChat {
         req: ResumeChatReq,
     ) -> std::result::Result<Resumed, ApiError> {
         let state = cx;
-        state.app.reject_if_stopping()?;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::Server)?;
+        state.host.admit(Admit::DataDir)?;
         let result = state
             .chat
             .resume_chat(
@@ -2543,7 +2612,7 @@ impl Command for SetChatLimitTimer {
         req: LimitTimerReq,
     ) -> std::result::Result<OkReply, ApiError> {
         let state = cx;
-        state.app.reject_if_stopping()?;
+        state.host.admit(Admit::Server)?;
         Store::open()?
             .get_chat_session(&id)?
             .ok_or_else(|| not_found("chat session"))?;
@@ -2570,7 +2639,7 @@ impl Command for StopAndArchiveChat {
         (): (),
     ) -> std::result::Result<crate::ChatSessionView, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::DataDir)?;
         let chat = state.chat;
         let swarm_coordinator = state.swarm_coordinator;
         tokio::spawn(async move {
@@ -2584,8 +2653,10 @@ impl Command for StopAndArchiveChat {
                     "This chat has queued messages. Remove them, then mark it done.".into(),
                 ));
             }
-            chat.turns.interrupt(&id).await?;
-            let mut guard = turns::slot::TurnGuard::claim(&chat.turns, &id, None)
+            chat.turns.stop(&id, turns::Stop::Cancel).await?;
+            let guard = chat
+                .turns
+                .reserve(&id, turns::Reserve::Turn(None))
                 .await
                 .ok_or_else(|| {
                     ApiError(
@@ -2597,7 +2668,7 @@ impl Command for StopAndArchiveChat {
             chat.stop_delegates(&id).await?;
 
             let mut cancel_sessions = HashSet::from([id.clone()]);
-            if let Some(swarm) = store.get_swarm_by_session(&id)? {
+            if let Some(swarm) = ChatsDb(&store).get_swarm_by_session(&id)? {
                 if matches!(swarm.status.as_str(), "running" | "paused") {
                     crate::swarm::control_swarm(
                         &chat,
@@ -2610,44 +2681,47 @@ impl Command for StopAndArchiveChat {
                     .await
                     .map_err(|error| anyhow!("Could not stop swarm {}: {error}", swarm.id))?;
                 }
-                let fresh_swarm = store.get_swarm(&swarm.id)?.unwrap_or(swarm);
-                for member in store.list_swarm_members(&fresh_swarm.id)? {
+                let fresh_swarm = ChatsDb(&store).get_swarm(&swarm.id)?.unwrap_or(swarm);
+                for member in ChatsDb(&store).list_swarm_members(&fresh_swarm.id)? {
                     cancel_sessions.insert(member.session_id);
                 }
                 if let Some(companion_id) = fresh_swarm.companion_session_id.as_deref() {
                     cancel_sessions.insert(companion_id.to_string());
                     if companion_id != id {
-                        let _ = chat.turns.interrupt(companion_id).await;
+                        let _ = chat.turns.stop(companion_id, turns::Stop::Cancel).await;
                     }
                 }
             }
 
             let reason = format!("Cancel requested by marking chat {id} done in the dashboard.");
-            for (session, run) in store.chat_active_runs()? {
-                if cancel_sessions.contains(&session)
-                    && run.chat_session_id.as_deref() == Some(session.as_str())
-                {
-                    crate::hooks::hooks()
-                        .cancel_run(
-                            &run,
-                            &reason,
-                            Some(&store::StopContext::by(store::StopBy::User)),
-                        )
-                        .await
-                        .map_err(|error| {
-                            anyhow!("Could not stop experiment run {}: {error}", run.id)
-                        })?;
-                    store.dismiss_run_notices(&run.id, &session, now_ms())?;
-                }
+            let owned = runs::Runs::find(&store, runs::Find::StartedInChats)?
+                .into_iter()
+                .filter(|run| {
+                    run.chat_session_id
+                        .as_ref()
+                        .is_some_and(|chat| cancel_sessions.contains(chat))
+                })
+                .map(|run| (run.chat_session_id.clone(), run))
+                .collect();
+            let failures = chat
+                .runs
+                .cancel_all(
+                    owned,
+                    &reason,
+                    Some(&runs::StopContext::by(runs::StopBy::User)),
+                )
+                .await?;
+            if let Some(failure) = failures.first() {
+                return Err(anyhow!("Could not stop experiment run {failure}").into());
             }
-            store.set_chat_session_archived(&id, true)?;
+            ChatsDb(&store).set_chat_session_archived(&id, true)?;
             guard.release().await;
             let session = chat
                 .emit_session(store.get_chat_session(&id)?)
                 .await
                 .ok_or_else(|| not_found("chat session"))?;
             Ok(chat
-                .session_json(&session, chat.turns.is_busy(&id).await)
+                .session_json(&session, chat.turns.state().occupied(&id).await.is_some())
                 .await)
         })
         .await
@@ -2679,7 +2753,7 @@ impl Command for StopBackgroundTask {
         (): (),
     ) -> std::result::Result<OkReply, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::DataDir)?;
         if !state.chat.stop_background(&id, &task).await? {
             return Err(ApiError(
                 StatusCode::NOT_FOUND,
@@ -2750,8 +2824,8 @@ impl Command for RetryQueuedChat {
         (): (),
     ) -> std::result::Result<QueueRetried, ApiError> {
         let state = cx;
-        state.app.reject_if_stopping()?;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::Server)?;
+        state.host.admit(Admit::DataDir)?;
         let retried = state.chat.retry_queued(&id, &item_id)?;
         if !retried {
             return Err(ApiError(
@@ -2760,6 +2834,40 @@ impl Command for RetryQueuedChat {
             ));
         }
         Ok(QueueRetried { ok: true, retried })
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct EditQueuedReq {
+    text: String,
+}
+
+pub struct EditQueuedChat;
+
+impl Command for EditQueuedChat {
+    const NAME: &'static str = "chats.queue.edit";
+    const METHOD: Option<Method> = Some(Method::PATCH);
+    const PATH: &'static str = "/api/chat/sessions/{id}/queue/{itemId}";
+    type Path = QueueItemPath;
+    type Input = EditQueuedReq;
+    type Output = OkReply;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        cx: Cx,
+        QueueItemPath { id, item_id }: QueueItemPath,
+        EditQueuedReq { text }: EditQueuedReq,
+    ) -> std::result::Result<OkReply, ApiError> {
+        let state = cx;
+        state.host.admit(Admit::Server)?;
+        state.host.admit(Admit::DataDir)?;
+        match state.chat.edit_queued(&id, &item_id, &text).await? {
+            crate::queue::EditQueuedOutcome::Edited => Ok(OK),
+            crate::queue::EditQueuedOutcome::Conflict(reason) => {
+                Err(ApiError(StatusCode::CONFLICT, reason.into()))
+            }
+        }
     }
 }
 
@@ -2787,8 +2895,8 @@ impl Command for SteerQueuedChat {
         (): (),
     ) -> std::result::Result<QueueSteered, ApiError> {
         let state = cx;
-        state.app.reject_if_stopping()?;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::Server)?;
+        state.host.admit(Admit::DataDir)?;
         match state.chat.steer_queued(&id, &item_id).await? {
             crate::queue::SteerQueuedOutcome::Steered => Ok(QueueSteered {
                 ok: true,
@@ -2818,9 +2926,9 @@ pub struct RespondReq {
     #[serde(default)]
     note: Option<String>,
     #[serde(default)]
-    annotations: Vec<agents::api::TextAnnotation>,
+    annotations: Vec<agents::transcript::TextAnnotation>,
     #[serde(default)]
-    env: Vec<agents::api::EnvAnswer>,
+    env: Vec<agents::transcript::EnvAnswer>,
 }
 
 pub fn default_true() -> bool {
@@ -2845,10 +2953,10 @@ impl Command for RespondChat {
         req: RespondReq,
     ) -> std::result::Result<OkReply, ApiError> {
         let state = cx;
-        state.app.reject_if_stopping()?;
+        state.host.admit(Admit::Server)?;
         state
             .chat
-            .respond(agents::api::PromptAnswer {
+            .respond(agents::transcript::PromptAnswer {
                 session_id: id,
                 prompt_id: req.prompt_id,
                 approve: req.approve,
@@ -2897,7 +3005,7 @@ impl Command for GetChatLitSources {
             .get_chat_session(&id)?
             .ok_or_else(|| not_found("chat"))?;
         Ok(ChatLitSources {
-            disabled_lit_sources: store.chat_lit_sources(&id)?,
+            disabled_lit_sources: ChatsDb(&store).chat_lit_sources(&id)?,
         })
     }
 }
@@ -2921,14 +3029,135 @@ impl Command for SetChatLitSources {
     ) -> std::result::Result<ChatLitSources, ApiError> {
         let disabled = req
             .disabled_lit_sources
-            .map(|names| cx.app.lit_sources(names))
+            .map(cx.wiring.lit_sources)
             .transpose()
             .map_err(bad_request)?;
-        if !Store::open()?.set_chat_lit_sources(&id, disabled.as_deref())? {
+        if !ChatsDb(&Store::open()?).set_chat_lit_sources(&id, disabled.as_deref())? {
             return Err(not_found("chat"));
         }
         Ok(ChatLitSources {
             disabled_lit_sources: disabled,
         })
+    }
+}
+
+pub struct Milestone;
+
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+pub struct MilestoneRequest {
+    pub note: String,
+    #[serde(default)]
+    pub stop: bool,
+}
+
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub enum MilestoneNoted {
+    Skipped { noted: bool, why: String },
+    Noted { noted: bool },
+}
+
+impl Command for Milestone {
+    const NAME: &'static str = "chat.milestone";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/chat/sessions/{id}/milestone";
+    const AGENT: api::Agent = api::Agent::CLI;
+    type Path = SessionPath;
+    type Input = MilestoneRequest;
+    type Output = MilestoneNoted;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        cx: Cx,
+        SessionPath { id }: SessionPath,
+        request: MilestoneRequest,
+    ) -> std::result::Result<MilestoneNoted, ApiError> {
+        use crate::report;
+        let note = request
+            .note
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if note.is_empty() || note.chars().count() > report::MAX_NOTE {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "Say what changed in at most {} characters: `orx milestone \"<what changed>\"`.",
+                    report::MAX_NOTE
+                ),
+            ));
+        }
+        let stopped = {
+            let store = Store::open()?;
+            // Not 404, which `orx milestone` reads as an `orx up` older than this route.
+            let chat = store.get_chat_session(&id)?.ok_or_else(|| {
+                ApiError(
+                    StatusCode::GONE,
+                    format!("Chat {id} no longer exists, so it has no status report."),
+                )
+            })?;
+            if request.stop {
+                match crate::research::may_stop(&store, &id)? {
+                    crate::research::Stop::NotResearching => {
+                        return Err(ApiError(
+                            StatusCode::CONFLICT,
+                            "This chat isn't researching on its own, so there is nothing to stop and nothing was noted. Run `orx milestone \"<what changed>\"` without --stop.".into(),
+                        ));
+                    }
+                    crate::research::Stop::TooSoon { reviews } => {
+                        return Err(ApiError(
+                            StatusCode::CONFLICT,
+                            format!(
+                                "Not yet: this chat has had {reviews} of the {} direction reviews it needs before it may stop on its own, and nothing was noted. Pivot to an adjacent idea you haven't tried (`orx-experiment-tree` references/review.md) and keep going.",
+                                crate::research::REVIEWS_BEFORE_STOP
+                            ),
+                        ));
+                    }
+                    crate::research::Stop::Allowed => {}
+                }
+            }
+            let noted = report::milestone(&store, &chat, &note)?;
+            if !request.stop {
+                return Ok(match noted {
+                    report::Milestone::Noted => MilestoneNoted::Noted { noted: true },
+                    report::Milestone::Skipped(why) => {
+                        MilestoneNoted::Skipped { noted: false, why }
+                    }
+                });
+            }
+            ChatsDb(&store).stop_chat_research(&id, now_ms())?;
+            store.get_chat_session(&id)?
+        };
+        cx.chat.emit_session(stopped).await;
+        Ok(MilestoneNoted::Noted { noted: true })
+    }
+}
+
+pub struct Search;
+
+impl Command for Search {
+    const NAME: &'static str = "search";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/search";
+    type Path = ();
+    type Input = crate::db::SearchRequest;
+    type Output = crate::db::SearchPage;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        _: Cx,
+        (): (),
+        request: crate::db::SearchRequest,
+    ) -> std::result::Result<crate::db::SearchPage, ApiError> {
+        let query = request.prepare().map_err(bad_request)?;
+        tokio::task::spawn_blocking(move || {
+            ChatsDb(&Store::open()?)
+                .search_chat_messages(&query)
+                .map_err(ApiError::from)
+        })
+        .await
+        .map_err(|err| ApiError::from(anyhow!("Search task stopped: {err}")))?
     }
 }

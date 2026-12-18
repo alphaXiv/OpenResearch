@@ -1,4 +1,5 @@
 import {
+  type ComponentProps,
   useContext,
   useCallback,
   useEffect,
@@ -113,7 +114,7 @@ import { TabStrip } from "./components/TabStrip";
 import type { LogSeek } from "./logWindow";
 import { DetailDrawer, type ExperimentView } from "./components/DetailDrawer";
 import { FileViewer, type FileScrollPosition } from "./components/FileViewer";
-import { confirmFileDiscard, FileBufferSession } from "./fileSync";
+import { confirmFileDiscard, FileBufferSession, isDirtyFileBuffer } from "./fileSync";
 import { DirectorCheckinBar } from "./components/swarm/DirectorCheckinBar";
 import type { SwarmLaunchRequest } from "./components/swarm/SwarmProposalDock";
 import { SwarmBoardView } from "./components/swarm/SwarmBoardView";
@@ -333,13 +334,15 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     return typeof tab === "object" && "path" in tab && tab.line && consumedLine !== lineVisitValue
       ? { ...tab, lineScrollRequest: lineVisitValue } : tab;
   }, [pane, consumedLine, lineVisitValue]);
+  const activeTabKey = activeSwarmTab?.key ?? rightTabKey(rightTab);
   const sessions = useMemo(() => sessionsQuery.data?.map((session) => session.id) ?? null, [sessionsQuery.data]);
   const restoredFilesRef = useRef(new Set<string>());
   const intentionalFilesRef = useRef(new Set<string>());
   const sourceModesRef = useRef<Record<string, boolean>>({});
   const [metadataRevision, setMetadataRevision] = useState(0);
-  const navigationRef = useRef({ projectId, activeSessionId, pane, isTask: destination?.kind === "task" });
-  navigationRef.current = { projectId, activeSessionId, pane, isTask: destination?.kind === "task" };
+  const navigation = { projectId, activeSessionId, pane, activeSwarmTab, isTask: destination?.kind === "task" };
+  const navigationRef = useRef(navigation);
+  navigationRef.current = navigation;
   const navigatePane = useCallback((next: Pane | undefined, replace = false) => {
     const { current } = navigationRef;
     if (current.projectId) void router.navigate({ href: taskLocation(current.projectId, current.activeSessionId, next), replace });
@@ -465,6 +468,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const { windowWidth, railWidth, panelWidth, setPanelWidth } = shell;
   const mainFind = useState<number | null>(null);
   const mobile = windowWidth < 768;
+  const panelCoversChat = panelOpen && (mobile || panelMax);
   const railVisible = shell.railDocked;
   const stackPanel = !mobile && mainView === "chat" && panelOpen && windowWidth < PANEL_MIN_WIDTH * 2;
   const visiblePanelWidth = Math.min(panelWidth, panelMaxWidth(windowWidth, railVisible ? railWidth : 0));
@@ -472,7 +476,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const pendingTabFocus = useRef<string | null>(null);
   const pendingViewFocus = useRef<SettingsTab | null>(null);
   useLayoutEffect(() => {
-    if (pendingTabFocus.current && panelOpen && mainView === "chat" && pendingTabFocus.current === rightTabKey(rightTab)) {
+    if (pendingTabFocus.current && panelOpen && mainView === "chat" && pendingTabFocus.current === activeTabKey) {
       const content = bodyRef.current?.querySelector<HTMLElement>(".right-pane [data-workspace-content]");
       if (content) {
         if (!document.activeElement?.closest("[role=search]")) content.focus();
@@ -1035,7 +1039,12 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   );
 
   const openArtifactFileTab = useCallback(
-    (path: string) => openResolvedFileTab({ path, source: "artifacts" }, "keepOpen"),
+    (path: string, editing = false) => {
+      const tab: FileViewDef = { path, source: "artifacts" };
+      const project = projectIdRef.current;
+      if (editing && project) getFileBufferSession(fileScrollKey(project, activeSessionIdRef.current, tab)).setEditing(true);
+      openResolvedFileTab(tab, "keepOpen");
+    },
     [openResolvedFileTab],
   );
 
@@ -1285,23 +1294,30 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     return nonce;
   };
 
-  const openSwarmTab = useCallback((tab: SwarmTab) => {
+  const openSwarmTab = useCallback((swarmId: string, member: SwarmMember | null = null) => {
+    const key = member ? `swarm:member:${member.sessionId}` : SWARM_BOARD_TAB;
+    const tab = { key, swarmId, member };
+
     setSwarmTabs((prev) => {
-      const rest = prev.filter((item) => item.swarmId !== tab.swarmId || item.key !== tab.key);
-      return tab.member ? [...rest, tab] : [tab, ...rest];
+      const rest = prev.filter((item) => item.swarmId !== swarmId || item.key !== key);
+      return member ? [...rest, tab] : [tab, ...rest];
     });
-    setActiveSwarmTabKey(tab.key);
+    setActiveSwarmTabKey(key);
     setPanelWidth((width) => Math.max(width, sideChatPanelWidth()));
   }, [setPanelWidth]);
 
   const closeSwarmTab = useCallback((swarmId: string, key: string) => {
     setSwarmTabs((prev) => prev.filter((tab) => tab.swarmId !== swarmId || tab.key !== key));
-    setActiveSwarmTabKey((cur) => (cur === key ? null : cur));
+
+    const { activeSwarmTab, pane } = navigationRef.current;
+    if (activeSwarmTab?.swarmId !== swarmId || activeSwarmTab.key !== key) return;
+    setActiveSwarmTabKey(null);
+    if (!pane) setPanelMax(false);
   }, []);
 
   const jumpToSwarmBoardPost = useCallback((swarmId: string, postId: number) => {
     setPanelMax(false);
-    openSwarmTab({ key: SWARM_BOARD_TAB, swarmId, member: null });
+    openSwarmTab(swarmId);
     setFocusedSwarmPost({ postId, nonce: nextSwarmFocusNonce() });
   }, [openSwarmTab]);
 
@@ -1319,7 +1335,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   );
 
   const openSwarmMember = useCallback((member: SwarmMember, target?: SwarmPostJumpTarget) => {
-    openSwarmTab({ key: `swarm:member:${member.sessionId}`, swarmId: member.swarmId, member });
+    openSwarmTab(member.swarmId, member);
     if (target) void focusSwarmPostInSession(member.sessionId, target);
   }, [focusSwarmPostInSession, openSwarmTab]);
 
@@ -1376,7 +1392,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     queryClient.setQueryData(getSessionSwarmQuery(swarm.sessionId).queryKey, detail);
     queryClient.setQueryData(listProjectSwarmsQuery(swarm.projectId).queryKey, (prev) => [swarm, ...(prev ?? []).filter((item) => item.id !== swarm.id)]);
     void queryClient.invalidateQueries({ queryKey: listChatSessionsQuery(swarm.projectId).queryKey });
-    openSwarmTab({ key: SWARM_BOARD_TAB, swarmId: swarm.id, member: null });
+    openSwarmTab(swarm.id);
     if (!isCurrentScope(scope) || swarm.companionSessionId === activeSessionId) return;
     onActiveSessionChange(swarm.companionSessionId ?? swarm.sessionId);
   }, [activeSessionId, getSessionSwarmQuery, isCurrentScope, listChatSessionsQuery, listProjectSwarmsQuery, onActiveSessionChange, openSwarmTab, queryClient, workspaceScope]);
@@ -1385,7 +1401,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     const scope = workspaceScope();
     const pendingId = request.optimistic.swarm.id;
     setPendingSwarm({ detail: request.optimistic, sourceSessionId: request.sourceSessionId });
-    openSwarmTab({ key: SWARM_BOARD_TAB, swarmId: pendingId, member: null });
+    openSwarmTab(pendingId);
     void createSwarm(request.projectId, {
       ...(request.sourceSessionId ? { sourceSessionId: request.sourceSessionId } : {}),
       title: request.title,
@@ -1590,7 +1606,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const focusOpenedTab = (tab: RightTab, open: () => void) => {
     const key = rightTabKey(tab);
     pendingViewFocus.current = null;
-    const content = panelOpen && mainView === "chat" && key === rightTabKey(rightTab)
+    const content = panelOpen && mainView === "chat" && key === activeTabKey
       ? bodyRef.current?.querySelector<HTMLElement>(".right-pane [data-workspace-content]") : null;
     if (content) content.focus();
     pendingTabFocus.current = content ? null : key;
@@ -1625,7 +1641,8 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       return;
     }
     if (region !== "right" || mainView !== "chat" || !panelOpen) return;
-    if (typeof rightTab === "string") closeHomeTab(rightTab);
+    if (activeSwarmTab) closeSwarmTab(activeSwarmTab.swarmId, activeSwarmTab.key);
+    else if (typeof rightTab === "string") closeHomeTab(rightTab);
     else if ("code" in rightTab) closeCodeTab(rightTab);
     else if ("kind" in rightTab) {
       if (rightTab.kind === "plan") closePlanTab(rightTab);
@@ -1790,6 +1807,10 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     onFind: () => mainFind[1](Date.now()),
     onArtifacts: () => focusOpenedTab("artifacts", openArtifactsTab),
     onExperiments: () => focusOpenedTab("experiments", openExperimentsTab),
+    onBoard: shownSwarmId ? () => {
+      pendingTabFocus.current = SWARM_BOARD_TAB;
+      openSwarmTab(shownSwarmId);
+    } : undefined,
     onSideChat: activeSessionId ? () => void startSideChat(activeSessionId, "") : undefined,
     sessions: sessionsQuery.data ?? [],
     onSelectSideChat: focusSideTab,
@@ -1838,19 +1859,26 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     const index = visibleRightTabs.findIndex((item) => rightTabKey(item) === rightTabKey(tab));
     return tabJumpHotkeys[index]?.hotkey;
   };
-  const renderFileTab = (tab: FileViewDef) => (
-    <ClosableTab
-      shortcut={tabShortcut(tab)}
-      key={`file:${fileTabKey(tab)}`}
-      active={!activeSwarmTab && fileTab !== null && sameFileTab(fileTab, tab)}
-      label={tab.path.split("/").pop() || tab.path}
-      icon={<FileCode size={12} className="shrink-0" />}
-      preview={isPreviewTab(tab)}
-      onSelect={() => selectRightTab(tab)}
-      onPromote={() => promoteRightTab(tab)}
-      onClose={() => { void closeFileTab(tab); }}
-    />
-  );
+  const renderFileTab = (tab: FileViewDef) => {
+    const bufferSession = projectId
+      ? getFileBufferSession(fileScrollKey(projectId, activeSessionId, tab))
+      : null;
+    const common = {
+      shortcut: tabShortcut(tab),
+      active: !activeSwarmTab && fileTab !== null && sameFileTab(fileTab, tab),
+      label: tab.path.split("/").pop() || tab.path,
+      icon: <FileCode size={12} className="shrink-0" />,
+      preview: isPreviewTab(tab),
+      onSelect: () => selectRightTab(tab),
+      onPromote: () => promoteRightTab(tab),
+      onClose: () => { void closeFileTab(tab); },
+    };
+    return bufferSession ? (
+      <FileClosableTab key={`file:${fileTabKey(tab)}`} bufferSession={bufferSession} {...common} />
+    ) : (
+      <ClosableTab key={`file:${fileTabKey(tab)}`} {...common} />
+    );
+  };
   const tabExperiment = expTab ? (experiments.find((e) => e.id === expTab.id) ?? null) : null;
   const codeExperiment = codeTab
     ? (experiments.find((experiment) => experiment.id === codeTab.experimentId && experiment.branchName === codeTab.branch) ?? null)
@@ -1981,17 +2009,21 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     || (!sessionsQuery.data && sessionsQuery.error ? errorText(sessionsQuery.error) : null)
     || (destination.kind === "task" && activeSessionId && sessions && !sessions.includes(activeSessionId) ? m.model_picker_unavailable() : null);
   const conversationLoading = !conversationError && (!workspaceLoaded || sessions === null);
+  const showWorkspaceTools = mainView === "chat" && workspaceReady && !conversationError;
   const retryConversation = () => { retryWorkspace(); void sessionsQuery.refetch(); };
 
   return (
     <div className="app-pane relative flex flex-col h-full">
       {workspaceError && <div role="alert" className="flex items-center gap-2 px-4 mac-titlebar:ps-titlebar-sidebar-controls mac-titlebar:min-h-titlebar win-titlebar:pe-win-controls py-2 text-subtext"><span>{workspaceError}</span><Button onClick={retryWorkspace}>{m.app_retry()}</Button></div>}
-      <div ref={bodyRef} className={`workspace-body relative flex flex-1 min-h-0 ${stackPanel ? "flex-col [&>.chat-pane]:overflow-y-auto [&_.chat-empty]:min-h-0 [&_.chat-empty]:overflow-y-auto [&_.chat-empty]:justify-start [&_.chat-empty]:p-0" : ""} ${mainView === "chat" && workspaceReady && !conversationError ? "has-workspace-tools" : ""}`}>
+      <div ref={bodyRef} className={`workspace-body relative flex flex-1 min-h-0 ${stackPanel ? "flex-col [&>.chat-pane]:overflow-y-auto [&_.chat-empty]:min-h-0 [&_.chat-empty]:overflow-y-auto [&_.chat-empty]:justify-start [&_.chat-empty]:p-0" : ""} ${showWorkspaceTools ? "has-workspace-tools" : ""}`}>
         {projectId && (
           <SwarmBoardContext value={mainSwarmCtx}>
           <SwarmMentions members={mainSwarmCtx?.detail.members}>
           <ChatPanel
             find={mainFind}
+            headerTools={showWorkspaceTools && !panelCoversChat && (
+              <WorkspaceTools placement="corner" showAddMenu={!panelOpen && !mobile} {...workspaceToolProps} />
+            )}
             projectId={projectId}
             projectName={projectLabel(activeProject)}
             contentLoading={conversationLoading || swarmRouteLoading}
@@ -2028,7 +2060,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                 onToggleBoard={() => {
                   const swarmId = shownSwarm.detail.swarm.id;
                   if (activeSwarmTab?.key === SWARM_BOARD_TAB) closeSwarmTab(swarmId, SWARM_BOARD_TAB);
-                  else openSwarmTab({ key: SWARM_BOARD_TAB, swarmId, member: null });
+                  else openSwarmTab(swarmId);
                 }}
                 onToggleQuestions={() => {
                   const swarmId = shownSwarm.detail.swarm.id;
@@ -2083,8 +2115,8 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
           </SwarmMentions>
           </SwarmBoardContext>
         )}
-        {mainView === "chat" && workspaceReady && !conversationError && (
-          <WorkspaceTools placement="corner" panelOpen={panelOpen} {...workspaceToolProps} />
+        {showWorkspaceTools && mobile && (
+          <WorkspaceTools placement="mobile" {...workspaceToolProps} />
         )}
         {mainView === "chat" && panelOpen && (
           <aside
@@ -2098,7 +2130,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
               onPointerDown={resizePanel}
             />}
             <div className={`tabs relative flex items-end gap-0 pt-1.5 pe-1.5 pb-0 ps-2 h-9.5 mac-titlebar:pt-2 mac-titlebar:h-[calc(2.5rem/min(1,var(--desktop-page-zoom,1)))] bg-background shrink-0 after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-border ${panelMax ? "mac-titlebar:ps-titlebar-controls" : ""}`}>
-              <TabStrip activeKey={activeSwarmTab ? activeSwarmTab.key : rightTabKey(rightTab)}>
+              <TabStrip activeKey={activeTabKey}>
                 {shownSwarmTabs.map(({ key, swarmId, member }) => {
                   const session = member ? sessionsQuery.data?.find((item) => item.id === member.sessionId) : undefined;
                   return (
@@ -2125,7 +2157,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                     onSelect={() => selectRightTab(tab)} onClose={() => closeHomeTab(tab)} />;
                 })}
               </TabStrip>
-              {workspaceReady && !conversationError && <div className="flex h-8 shrink-0 items-center self-end ps-1"><WorkspaceTools placement="tabs" {...workspaceToolProps} /></div>}
+              {showWorkspaceTools && <div className="flex h-8 shrink-0 items-center self-end ps-1"><WorkspaceTools placement={panelCoversChat ? "max" : "tabs"} {...workspaceToolProps} /></div>}
               <div className="panel-controls ms-auto inline-flex items-center gap-0.5 self-center py-0 ps-1.5 pe-0.5 mac-titlebar:pe-1 shrink-0">
                 <Tooltip interactive content={panelMax ? m.app_restore_panel() : m.app_expand_panel()}>
                   <IconButton
@@ -2704,4 +2736,16 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       <EscapeScope enabled={scopeMenuOpen} onEscape={() => { setScopeMenuOpen(false); scopeTriggerRef.current?.focus(); }} />
     </div>
   );
+}
+
+function FileClosableTab({
+  bufferSession,
+  ...props
+}: Omit<ComponentProps<typeof ClosableTab>, "dirty"> & {
+  bufferSession: FileBufferSession;
+}) {
+  useSyncExternalStore(bufferSession.subscribe, bufferSession.getRevision);
+  const snapshot = bufferSession.getSnapshot();
+  const dirty = snapshot !== null && isDirtyFileBuffer(snapshot);
+  return <ClosableTab {...props} dirty={dirty} />;
 }

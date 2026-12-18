@@ -1,5 +1,7 @@
 use super::*;
-use store::Raise;
+use crate::db::NoticeTarget;
+use crate::db::Raise;
+use crate::db::RunsDb;
 
 const ERROR_WORDS: [&str; 8] = [
     "exception",
@@ -273,27 +275,38 @@ fn compare(seen: &mut Seen, run: &Now) {
     }
 }
 
-fn route(store: &Store, run: &StoredRun) -> Result<()> {
-    let flags = super::super::flags::read(store, run)?;
+fn route(host: &crate::Runs, store: &Store, run: &StoredRun) -> Result<()> {
+    let owners = host.owners;
+    let flags = super::super::flags::read(owners, store, run)?;
     let Some(flag) = super::super::flags::open(&flags) else {
         return Ok(());
     };
     let id = flag["id"].as_str().unwrap_or_default();
     let mut chats = Vec::new();
-    for (chat, body) in super::super::flags::wakes(store, run, flag)? {
+    for (chat, body) in super::super::flags::wakes(owners, store, run, flag)? {
         let at = system::now_ms();
-        if store.insert_flag_wake(&run.id, &chat, id, "initial", &body, at)? {
+        if RunsDb(store).insert_flag_wake(
+            owners,
+            NoticeTarget {
+                run: &run.id,
+                chat: &chat,
+            },
+            id,
+            "initial",
+            &body,
+            at,
+        )? {
             chats.push(chat);
         }
     }
-    crate::hooks().notices_queued(chats);
+    host.engine.notices_queued(chats);
     Ok(())
 }
 
-async fn tail(run: &str) -> Option<(String, Vec<digest::Line>)> {
-    let (ident, _, _, len) = bounded(read_lines(run, None, 0, 1)).await.ok()?;
+async fn tail(host: &crate::Runs, run: &str) -> Option<(String, Vec<digest::Line>)> {
+    let (ident, _, _, len) = bounded(read_lines(host, run, None, 0, 1)).await.ok()?;
     let from = len.unwrap_or(0).saturating_sub(TAIL);
-    let (ident, mut lines, ..) = bounded(read_lines(run, Some(&ident), from, TAIL))
+    let (ident, mut lines, ..) = bounded(read_lines(host, run, Some(&ident), from, TAIL))
         .await
         .ok()?;
     if from > 0 && !lines.is_empty() {
@@ -302,13 +315,20 @@ async fn tail(run: &str) -> Option<(String, Vec<digest::Line>)> {
     Some((ident, lines))
 }
 
-pub(super) async fn check(store: &std::sync::Mutex<Store>, seen: &mut Seen, run: &Now, now: i64) {
+pub(super) async fn check(
+    host: &crate::Runs,
+    store: &std::sync::Mutex<Store>,
+    seen: &mut Seen,
+    run: &Now,
+    now: i64,
+) {
+    let owners = host.owners;
     if !run.live() || run.body["availability"]["state"] != "live" {
         return;
     }
     compare(seen, run);
     if run.summary["flag"]["state"] == "raised" {
-        if let Err(error) = route(&super::lock(store), &run.run) {
+        if let Err(error) = route(host, &super::lock(store), &run.run) {
             eprintln!(
                 "orx up: waking run {}'s chats with its flag: {error:#}",
                 run.run.id
@@ -318,7 +338,7 @@ pub(super) async fn check(store: &std::sync::Mutex<Store>, seen: &mut Seen, run:
     if !run.summary["flag"].is_null() {
         return;
     }
-    let config = super::lock(store).run_monitor_config(&run.run.id);
+    let config = RunsDb(&super::lock(store)).run_monitor_config(&run.run.id);
     let covered: BTreeSet<(&str, String)> = config
         .and_then(|config| super::super::rules::frozen(&run.run.id, config.as_ref()))
         .unwrap_or_default()
@@ -369,9 +389,9 @@ pub(super) async fn check(store: &std::sync::Mutex<Store>, seen: &mut Seen, run:
                     continue;
                 }
                 let ident = seen.scan.as_ref().and_then(|scan| scan.ident.clone());
-                evidence_of(&run.run.id, ident.as_deref(), &[line]).await
+                evidence_of(host, &run.run.id, ident.as_deref(), &[line]).await
             }
-            wanted => match tail(&run.run.id).await {
+            wanted => match tail(host, &run.run.id).await {
                 Some((ident, lines)) => {
                     let human = |line: &&digest::Line| {
                         !line.text.trim_start().starts_with("::orx::")
@@ -386,7 +406,7 @@ pub(super) async fn check(store: &std::sync::Mutex<Store>, seen: &mut Seen, run:
                         _ => lines.iter().filter(human).collect(),
                     };
                     chosen.drain(..chosen.len().saturating_sub(TAIL_LINES));
-                    evidence_of(&run.run.id, Some(&ident), &chosen).await
+                    evidence_of(host, &run.run.id, Some(&ident), &chosen).await
                 }
                 None => Value::Null,
             },
@@ -404,12 +424,12 @@ pub(super) async fn check(store: &std::sync::Mutex<Store>, seen: &mut Seen, run:
         });
         let raised = (|| {
             let store = super::lock(store);
-            let flag = super::super::flags::new_flag(&store, &run.run, body, true)?;
+            let flag = super::super::flags::new_flag(owners, &store, &run.run, body, true)?;
             let chats = flag.wakes.iter().map(|(chat, _)| chat.clone()).collect();
-            let raised = store.append_flags(&[flag], now)?;
+            let raised = RunsDb(&store).append_flags(owners, &[flag], now)?;
             if raised.first() == Some(&Raise::Raised) {
-                super::super::monitor::advance(&store, &run.run, now)?;
-                crate::hooks().notices_queued(chats);
+                super::super::monitor::advance(&host.engine, &store, &run.run, now)?;
+                host.engine.notices_queued(chats);
             }
             Ok::<_, system::error::Error>(raised.first().copied())
         })();

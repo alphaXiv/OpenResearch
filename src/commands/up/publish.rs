@@ -29,13 +29,13 @@ fn share_counts(manifest: &local::share::Manifest) -> Value {
 }
 
 pub(super) async fn share_project(
-    State(state): State<AppState>,
+    State(state): State<Server>,
     caller: caller::Caller,
     Path(id): Path<String>,
     Json(mut req): Json<ShareProjectReq>,
 ) -> std::result::Result<axum::response::Response, ApiError> {
     let project = ::runs::resolve::resolve_project(&Store::open()?, &id)?;
-    let admission = state.admit_project(&project.id)?;
+    let admission = state.lifecycle.admit_project(&project.id)?;
     if req.save {
         let out = req
             .out
@@ -59,7 +59,7 @@ pub(super) async fn share_project(
     }
     let (name, scratch, out, skipped) = blocking_api(move || {
         let _admission = admission;
-        let scratch = projects::git::TemporaryDirectory::new("orx-share")?;
+        let scratch = system::paths::TemporaryDirectory::new("orx-share")?;
         let out = scratch.path().join("project.orx");
         let manifest = export_shared_project(&project, req, &out).map_err(refused)?;
         Ok((
@@ -124,7 +124,7 @@ async fn openresearch_credentials(
 }
 
 pub(super) async fn publish_project_link(
-    State(state): State<AppState>,
+    State(state): State<Server>,
     Path(id): Path<String>,
     Query(query): Query<BackgroundQuery>,
     Json(req): Json<ShareProjectReq>,
@@ -132,16 +132,17 @@ pub(super) async fn publish_project_link(
     let creds = openresearch_credentials().await?;
     let project = ::runs::resolve::resolve_project(&Store::open()?, &id)?;
     let id = project.id.clone();
-    let admission = state.admit_project(&id)?;
+    let admission = state.lifecycle.admit_project(&id)?;
     run_operation(
-        &state.operations,
+        &state.lifecycle.operations,
         query.background,
+        PendingSession::in_project(SessionKind::Share, &id),
         "preparing",
         move |progress| async move {
             let shared = project_json(&project);
             let (_scratch, out, manifest) = tokio::task::spawn_blocking(move || -> Result<_> {
                 let _admission = admission;
-                let scratch = projects::git::TemporaryDirectory::new("orx-share")?;
+                let scratch = system::paths::TemporaryDirectory::new("orx-share")?;
                 let out = scratch.path().join("project.orx");
                 let manifest = export_shared_project(&project, req, &out)?;
                 Ok((scratch, out, manifest))
@@ -150,14 +151,11 @@ pub(super) async fn publish_project_link(
             .map_err(|error| anyhow!("Preparing the project stopped unexpectedly: {error}"))??;
             progress.phase("uploading");
             let reporter = progress.clone();
-            let link = account::openresearch::publish_project(
-                &creds,
-                &id,
-                &manifest,
-                &out,
-                move |sent, total| reporter.bytes(sent, Some(total)),
-            )
-            .await?;
+            let link = account::openresearch::OpenResearch::new(&creds)
+                .publish_project(&id, &manifest, &out, move |sent, total| {
+                    reporter.bytes(sent, Some(total))
+                })
+                .await?;
             Ok(json!({
                 "sharedProject": link,
                 "skipped": manifest.skipped,
@@ -200,7 +198,10 @@ impl command::Command for GetProjectLink {
         let Some(creds) = account::credentials::load_credentials().await? else {
             return Ok(signed_out);
         };
-        match account::openresearch::find_published_project(&creds, &id).await {
+        match account::openresearch::OpenResearch::new(&creds)
+            .find_published_project(&id)
+            .await
+        {
             Err(error)
                 if error
                     .downcast_ref::<account::openresearch::Unauthorized>()
@@ -247,7 +248,7 @@ impl command::Command for GetPublishedProject {
         let slug = account::openresearch::published_project_slug(&slug)
             .ok_or_else(|| not_found("project link"))?;
         let shared_project = account::openresearch::get_public_project(
-            &account::credentials::openresearch_api_url().await,
+            &account::credentials::openresearch_api_url().await?,
             slug,
         )
         .await
@@ -318,6 +319,7 @@ impl Progress {
 async fn run_operation<F>(
     operations: &Operations,
     background: bool,
+    session: PendingSession,
     phase: &'static str,
     work: impl FnOnce(Progress) -> F,
 ) -> std::result::Result<Response, ApiError>
@@ -344,9 +346,9 @@ where
         (operations.clone(), id.clone())
     }));
     let work = tokio::spawn(work(progress.clone()));
-    let active = Active::new();
+    let held = Hold::session(session);
     let task = tokio::spawn(async move {
-        let _active = active;
+        let _held = held;
         let result = work
             .await
             .map_err(|error| anyhow!("The work stopped unexpectedly: {error}"))
@@ -387,7 +389,14 @@ impl command::Command for GetOperation {
         ProjectIdPath { id }: ProjectIdPath,
         (): (),
     ) -> std::result::Result<Operation, ApiError> {
-        let operation = cx.state.operations.lock().unwrap().get(&id).cloned();
+        let operation = cx
+            .state
+            .lifecycle
+            .operations
+            .lock()
+            .unwrap()
+            .get(&id)
+            .cloned();
         operation.ok_or_else(|| {
             ApiError(
                 StatusCode::NOT_FOUND,
@@ -398,16 +407,16 @@ impl command::Command for GetOperation {
 }
 
 pub(super) async fn import_shared_project(
-    State(state): State<AppState>,
+    State(state): State<Server>,
     Query(query): Query<ImportSharedProjectQuery>,
     Query(BackgroundQuery { background }): Query<BackgroundQuery>,
     body: axum::body::Body,
 ) -> std::result::Result<Response, ApiError> {
     use futures::StreamExt;
-    let admission = state.admit_project("__project_create__")?;
+    let admission = state.lifecycle.admit_project("__project_create__")?;
     let (file, slug, staged) = match (query.file, query.shared) {
         (Some(file), _) => (
-            projects::expand_path(&file).map_err(bad_request)?,
+            system::paths::expand_path(&file).map_err(bad_request)?,
             None,
             None,
         ),
@@ -415,7 +424,7 @@ pub(super) async fn import_shared_project(
             let slug = account::openresearch::published_project_slug(&shared)
                 .ok_or_else(|| bad_request("That is not an OpenResearch project link."))?
                 .to_owned();
-            let download = projects::git::TemporaryDirectory::new("orx-import")?;
+            let download = system::paths::TemporaryDirectory::new("orx-import")?;
             (
                 download.path().join("download.orx"),
                 Some(slug),
@@ -423,7 +432,7 @@ pub(super) async fn import_shared_project(
             )
         }
         (None, None) => {
-            let upload = projects::git::TemporaryDirectory::new("orx-import")?;
+            let upload = system::paths::TemporaryDirectory::new("orx-import")?;
             let path = upload.path().join("upload.orx");
             let mut out = tokio::fs::File::create(&path)
                 .await
@@ -451,7 +460,8 @@ pub(super) async fn import_shared_project(
             (path, None, Some(upload))
         }
     };
-    let creation_lock = state.project_creation_lock.clone();
+    let creation_lock = state.lifecycle.project_creation_lock.clone();
+    let leases = state.lifecycle.leases.clone();
     let target = query.path;
     let phase = if slug.is_some() {
         "downloading"
@@ -459,13 +469,14 @@ pub(super) async fn import_shared_project(
         "unpacking"
     };
     run_operation(
-        &state.operations,
+        &state.lifecycle.operations,
         background,
+        PendingSession::new(SessionKind::Import, None),
         phase,
         move |progress| async move {
             if let Some(slug) = &slug {
                 account::openresearch::download_public_project(
-                    &account::credentials::openresearch_api_url().await,
+                    &account::credentials::openresearch_api_url().await?,
                     slug,
                     &file,
                     |received, total| progress.bytes(received, total),
@@ -476,15 +487,20 @@ pub(super) async fn import_shared_project(
             let creation_guard = creation_lock.lock_owned().await;
             tokio::task::spawn_blocking(move || -> Result<Value> {
                 let (_creation_guard, _admission, _staged) = (creation_guard, admission, staged);
-                let target = projects::expand_path(&target)?;
+                let target = system::paths::expand_path(&target)?;
                 let mut on_progress = |step| match step {
                     local::share::ImportProgress::Unpacking { done, total } => {
                         progress.bytes(done, Some(total))
                     }
                     local::share::ImportProgress::Opening => progress.phase("opening"),
                 };
-                let imported =
-                    local::share::import(&Store::open()?, &file, &target, &mut on_progress)?;
+                let imported = local::share::import(
+                    &Store::open()?,
+                    &leases,
+                    &file,
+                    &target,
+                    &mut on_progress,
+                )?;
                 Ok(json!({
                     "project": project_json(&imported.project),
                     "missingBranches": imported.missing_branches,

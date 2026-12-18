@@ -828,6 +828,7 @@ function SessionMenu({ at, label, archiveLabel, onClose, onRename, onSetArchived
 }) {
   const { portalContainer } = useContext(WorkspaceDomContext);
   const item = <MenuItem size="compact" className="data-highlighted:bg-surface" />;
+  const renaming = useRef(false);
   return (
     <DirectionProvider direction={typeof document !== "undefined" && document.documentElement.dir === "rtl" ? "rtl" : "ltr"}>
       <Menu.Root open modal={false} onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -842,11 +843,12 @@ function SessionMenu({ at, label, archiveLabel, onClose, onRename, onSetArchived
           >
             <Menu.Popup
               aria-label={label}
+              finalFocus={() => !renaming.current}
               className="option-menu min-w-44 max-h-(--available-height) overflow-y-auto rounded-md border border-border bg-background p-1 shadow-menu outline-none"
               onClick={(event) => event.stopPropagation()}
               onContextMenu={(event) => event.preventDefault()}
             >
-              <Menu.Item nativeButton render={item} onClick={onRename}>{m.chat_panel_rename()}</Menu.Item>
+              <Menu.Item nativeButton render={item} onClick={() => { renaming.current = true; onRename(); }}>{m.chat_panel_rename()}</Menu.Item>
               {onMarkBelowDone && <Menu.Item nativeButton render={item} onClick={onMarkBelowDone}>{m.chat_inbox_mark_below_done()}</Menu.Item>}
               {onMoveToProject && <Menu.Item nativeButton render={item} onClick={onMoveToProject.run}>{onMoveToProject.label}</Menu.Item>}
               {onProjectSettings && <Menu.Item nativeButton render={item} onClick={onProjectSettings}>{m.sidebar_project_settings()}</Menu.Item>}

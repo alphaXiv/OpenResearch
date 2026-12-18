@@ -139,8 +139,12 @@ impl BackendDescriptor {
         }
     }
 
+    pub fn is_slurm(&self) -> bool {
+        self.kind == "slurm_job"
+    }
+
     pub fn slurm_ref(&self) -> Result<(&str, &str)> {
-        if self.kind != "slurm_job" {
+        if !self.is_slurm() {
             return Err(anyhow!("Unsupported backend kind: {}", self.kind));
         }
         match (self.namespace.as_deref(), self.job_id.as_deref()) {
