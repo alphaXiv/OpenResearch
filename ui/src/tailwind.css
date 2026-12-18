@@ -15,3 +15,4 @@
 @source "../index.html";
 @source "../public/update-overlay.js";
 @source ".";
+@source not inline("table");
