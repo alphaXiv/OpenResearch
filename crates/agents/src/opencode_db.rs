@@ -371,6 +371,26 @@ pub(super) fn stale_root_sessions(
     settle: std::time::Duration,
 ) -> Result<BTreeSet<String>> {
     let mut ids = BTreeSet::new();
+    if !std::fs::exists(path)? {
+        return Ok(ids);
+    }
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(sidecar(&normalize_path(path)?, ".orx-lock"))?;
+    match lock.try_lock_shared() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => return Ok(ids),
+        Err(std::fs::TryLockError::Error(error)) => {
+            return Err(anyhow!(
+                "Could not lock OpenCode database {}: {error}",
+                path.display()
+            ))
+        }
+    }
+    let _lock = system::file_lock::FileLock::new(lock);
     if inspect(path)? == DatabaseState::Empty {
         return Ok(ids);
     }
