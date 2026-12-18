@@ -2009,6 +2009,7 @@ pub fn list_worktree_files(repo: &Path) -> Result<Vec<String>> {
         repo,
         &[
             "ls-files",
+            "-t",
             "--cached",
             "--others",
             "--exclude-standard",
@@ -2016,8 +2017,37 @@ pub fn list_worktree_files(repo: &Path) -> Result<Vec<String>> {
         ],
         &[],
     )?;
-    let mut entries = split_nul(&bytes);
-    entries.retain(|e| !e.ends_with('/'));
+    let mut entries = Vec::new();
+    for raw in bytes.split(|&b| b == 0).filter(|s| !s.is_empty()) {
+        let [tag, b' ', path @ ..] = raw else {
+            return Err(anyhow!(
+                "git ls-files -t returned unexpected entry: {:?}",
+                String::from_utf8_lossy(raw)
+            ));
+        };
+        if path.is_empty() || path.ends_with(b"/") {
+            continue;
+        }
+        if *tag != b'?' {
+            let full = repo.join(path_from_git_bytes(path)?);
+            match std::fs::symlink_metadata(&full) {
+                Ok(meta) if !meta.is_dir() => {}
+                Ok(_) => continue,
+                Err(err)
+                    if matches!(
+                        err.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    ) =>
+                {
+                    continue;
+                }
+                Err(err) => {
+                    return Err(anyhow!("Could not inspect {}: {err}", full.display()));
+                }
+            }
+        }
+        entries.push(String::from_utf8_lossy(path).into_owned());
+    }
     Ok(entries)
 }
 
