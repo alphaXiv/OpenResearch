@@ -1729,6 +1729,7 @@
   "chat_limit_waits": "Đặt lại {time}. Cuộc trò chuyện này sẽ chờ bạn.",
   "chat_limit_new_chat": "Đặt lại {time}. Khi đó tin nhắn sẽ được gửi.",
   "chat_limit_back_waits": "Các tin nhắn đã xếp hàng đang chờ bạn.",
+  "chat_limit_unknown_reset": "Chưa biết khi nào đặt lại. Cuộc trò chuyện này sẽ chờ đến khi bạn thử lại.",
   "chat_limit_stop_timer": "Dừng hẹn giờ",
   "chat_limit_start_timer": "Bắt đầu hẹn giờ",
   "chat_limit_send_now": "Gửi ngay",

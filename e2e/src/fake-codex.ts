@@ -100,7 +100,11 @@ async function play(turn: Turn, text: string) {
         const resetsAt = Math.ceil(Date.now() / 1000) + delay
         if (step.usageLimit === 'weekly') weeklyReset = resetsAt
         const primary = { usedPercent: 100, windowDurationMins: weeklyReset ? 10080 : 300, resetsAt }
-        notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', primary } })
+        if (step.usageLimit === 'model') {
+          const other = { ...primary, resetsAt: resetsAt + 3600 }
+          notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex_other', normalModelSlug: 'gpt-other', primary: other } })
+          notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex_gpt_e2e', limitName: 'GPT E2E', normalModelSlug: model.id, primary } })
+        } else if (step.usageLimit !== 'unknown') notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', primary } })
         const error = { message: 'You hit your usage limit.', codexErrorInfo: 'usageLimitExceeded' }
         active = undefined
         notify('turn/completed', { threadId: turn.threadId, turn: { id: turn.id, status: 'failed', error, items: [] } })

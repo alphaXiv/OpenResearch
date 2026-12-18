@@ -1729,6 +1729,7 @@
   "chat_limit_waits": "రీసెట్: {time}. ఈ చాట్ మీ కోసం వేచి ఉంటుంది.",
   "chat_limit_new_chat": "రీసెట్: {time}. అప్పుడు సందేశాలు పంపబడతాయి.",
   "chat_limit_back_waits": "క్యూలోని సందేశాలు మీ కోసం వేచి ఉన్నాయి.",
+  "chat_limit_unknown_reset": "రీసెట్ సమయం తెలియదు. మీరు మళ్లీ ప్రయత్నించే వరకు ఈ చాట్ వేచి ఉంటుంది.",
   "chat_limit_stop_timer": "టైమర్ ఆపండి",
   "chat_limit_start_timer": "టైమర్ ప్రారంభించండి",
   "chat_limit_send_now": "ఇప్పుడే పంపండి",

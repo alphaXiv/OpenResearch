@@ -2591,7 +2591,8 @@ export function ChatPanel({
     activeHarness && entry.harness === activeHarness.id && (entry.profile ?? null) === (activeHarness.profile?.id ?? null);
   const usageLimit = composerSelection && limitFor(composerSelection);
   const limitName = usageLimit?.model && selectedModel ? harnessModelLabel(selectedModel) : usageLimit?.model ?? agentName;
-  const limitRetry = usageLimit && activeHarness && limitTurn?.turnId && limitTurn.recoveryAction
+  const unknownReset = limitTurn?.resetAt == null && limitTurn?.cause === "usage_limit";
+  const limitRetry = activeHarness && limitTurn?.turnId && limitTurn.recoveryAction && (usageLimit || unknownReset)
     && (!limitTurn.harness
       || (limitTurn.harness === activeHarness.id && (limitTurn.profile ?? null) === (activeHarness.profile?.id ?? null)))
     ? { turnId: limitTurn.turnId, action: limitTurn.recoveryAction }

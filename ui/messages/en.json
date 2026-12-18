@@ -1729,6 +1729,7 @@
   "chat_limit_waits": "Resets {time}. This chat waits for you.",
   "chat_limit_new_chat": "Resets {time}. Messages send then.",
   "chat_limit_back_waits": "Queued messages wait for you.",
+  "chat_limit_unknown_reset": "No reset time is known. This chat waits until you try again.",
   "chat_limit_stop_timer": "Stop timer",
   "chat_limit_start_timer": "Start timer",
   "chat_limit_send_now": "Send now",

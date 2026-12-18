@@ -1728,6 +1728,7 @@
   "chat_limit_waits": "يُعاد الضبط {time}. تنتظرك هذه المحادثة.",
   "chat_limit_new_chat": "يُعاد الضبط {time}. تُرسل الرسائل حينها.",
   "chat_limit_back_waits": "تنتظرك الرسائل في قائمة الانتظار.",
+  "chat_limit_unknown_reset": "وقت إعادة الضبط غير معروف. تنتظر هذه المحادثة حتى تحاول مجددًا.",
   "chat_limit_stop_timer": "إيقاف المؤقت",
   "chat_limit_start_timer": "تشغيل المؤقت",
   "chat_limit_send_now": "إرسال الآن",

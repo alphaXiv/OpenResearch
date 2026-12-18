@@ -1760,6 +1760,7 @@
   "chat_limit_waits": "{time} sıfırlanır. Bu sohbet sizi bekler.",
   "chat_limit_new_chat": "{time} sıfırlanır. Mesajlar o zaman gönderilir.",
   "chat_limit_back_waits": "Sıradaki mesajlar sizi bekliyor.",
+  "chat_limit_unknown_reset": "Sıfırlanma zamanı bilinmiyor. Bu sohbet siz tekrar deneyene kadar bekler.",
   "chat_limit_stop_timer": "Zamanlayıcıyı durdur",
   "chat_limit_start_timer": "Zamanlayıcıyı başlat",
   "chat_limit_send_now": "Şimdi gönder",

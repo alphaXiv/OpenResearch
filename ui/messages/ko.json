@@ -1729,6 +1729,7 @@
   "chat_limit_waits": "{time}에 초기화됩니다. 이 채팅은 사용자를 기다립니다.",
   "chat_limit_new_chat": "{time}에 초기화됩니다. 그때 메시지를 보냅니다.",
   "chat_limit_back_waits": "대기 중인 메시지가 사용자를 기다립니다.",
+  "chat_limit_unknown_reset": "초기화 시각을 알 수 없습니다. 다시 시도할 때까지 이 채팅은 기다립니다.",
   "chat_limit_stop_timer": "타이머 중지",
   "chat_limit_start_timer": "타이머 시작",
   "chat_limit_send_now": "지금 보내기",

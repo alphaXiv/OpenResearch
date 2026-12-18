@@ -1729,6 +1729,7 @@
   "chat_limit_waits": "{time} にリセット。このチャットはあなたの操作を待ちます。",
   "chat_limit_new_chat": "{time} にリセット。そのときメッセージを送信します。",
   "chat_limit_back_waits": "送信待ちのメッセージがあなたの操作を待っています。",
+  "chat_limit_unknown_reset": "リセット時刻が分かりません。再試行するまで、このチャットは待機します。",
   "chat_limit_stop_timer": "タイマーを止める",
   "chat_limit_start_timer": "タイマーを開始",
   "chat_limit_send_now": "今すぐ送信",
