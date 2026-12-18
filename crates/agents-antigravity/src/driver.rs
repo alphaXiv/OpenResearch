@@ -9,7 +9,8 @@ use serde_json::{json, Value};
 
 use crate::process::{approvals_path, copies, find_agy, launch, log_path, stop_error_path};
 use agents_acp::driver::{
-    open_session, orx_mcp_servers, prompt_session, resumed_session, Flavor, NativeTools, Turn,
+    open_session, orx_mcp_servers, prompt_session, resumed_session, Flavor, NativeTools,
+    SessionMeta, Turn,
 };
 use agents_acp::process::host::{host, Client, Event};
 use agents_acp::Definition;
@@ -108,12 +109,28 @@ fn write_hooks(repo: &Path) -> Result<()> {
     Ok(())
 }
 
+fn system_prompt(playbook: &Path) -> Result<SessionMeta> {
+    let append = std::fs::read_to_string(playbook).with_context(|| {
+        format!(
+            "could not read this chat's playbook at {}",
+            playbook.display()
+        )
+    })?;
+    Ok(SessionMeta {
+        capability: "/agentCapabilities/_meta/antigravity/systemPrompt/append",
+        meta: serde_json::Map::from_iter([(
+            "antigravity".to_string(),
+            json!({"systemPrompt": {"append": append}}),
+        )]),
+    })
+}
+
 async fn prepare(
     events: &dyn SessionHost,
     session_id: &str,
     permission_mode: Option<PermissionMode>,
     plan_mode: bool,
-) -> Result<(Definition, PathBuf)> {
+) -> Result<(Definition, PathBuf, PathBuf)> {
     let bin = find_agy().ok_or_else(|| {
         anyhow!("agy not found on PATH — install Antigravity CLI and sign in first")
     })?;
@@ -135,11 +152,11 @@ async fn prepare(
         )
     })?;
     let definition = launch(&bin, session_id, skip_permissions);
-    let (repo, _playbook) = events
+    let (repo, playbook) = events
         .playbook(Some(crate::process::SPEC.session_skills_dir))
         .await?;
     write_hooks(&repo)?;
-    Ok((definition, repo))
+    Ok((definition, repo, playbook))
 }
 
 pub(super) async fn run(input: TurnInput, sink: &mut dyn TurnHost) -> TurnResult {
@@ -218,14 +235,15 @@ async fn turn(ctx: &mut Turn<'_>, log: &Path, logged: u64, prompted: &mut bool) 
     let session = if resuming {
         resumed_session(ctx).await?
     } else {
-        let (definition, repo) = prepare(
+        let (definition, repo, playbook) = prepare(
             ctx.events.as_ref(),
             &ctx.session_id,
             ctx.permission_mode,
             ctx.plan_mode,
         )
         .await?;
-        open_session(ctx, &definition, &repo, false, Some(log)).await?
+        let meta = system_prompt(&playbook)?;
+        open_session(ctx, &definition, &repo, false, Some(log), Some(meta)).await?
     };
     let native_id = session.native_id.clone();
     if let Some(model) = ctx
@@ -380,7 +398,7 @@ async fn compact_native(
     events: Arc<dyn SessionHost>,
     native_id: &str,
 ) -> Result<()> {
-    let (definition, repo) = prepare(
+    let (definition, repo, _) = prepare(
         events.as_ref(),
         &ctx.session_id,
         ctx.permission_mode,

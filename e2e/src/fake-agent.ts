@@ -135,7 +135,7 @@ function handle(message: Message) {
     case 'initialize':
       return send({
         id: message.id,
-        result: { protocolVersion: 1, agentInfo: { name: 'orx e2e agent', version: '1.0.0' }, agentCapabilities: { loadSession: true } },
+        result: { protocolVersion: 1, agentInfo: { name: 'orx e2e agent', version: '1.0.0' }, agentCapabilities: { loadSession: true, _meta: { antigravity: { systemPrompt: { append: true } } } } },
       })
     case 'session/new':
       return void start(message)
