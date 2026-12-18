@@ -404,6 +404,21 @@ impl ChatsDb<'_> {
                 if role == "user" && part.get("type").is_some_and(|kind| kind == "image") {
                     names.extend(json_text(part, "text"));
                 }
+                if role == "user"
+                    && part
+                        .get("tool")
+                        .is_some_and(|tool| tool == crate::shell::USER_SHELL_TOOL)
+                {
+                    let files = part.pointer("/state/input/outputFiles");
+                    names.extend(
+                        files
+                            .map(json_each)
+                            .into_iter()
+                            .flatten()
+                            .filter_map(serde_json::Value::as_str)
+                            .map(str::to_owned),
+                    );
+                }
                 if part.get("type").is_some_and(|kind| kind == "steer") {
                     for child in part.get("children").map(json_each).into_iter().flatten() {
                         if child.get("type").is_some_and(|kind| kind == "image") {
