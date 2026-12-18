@@ -798,7 +798,8 @@ async fn events(
                             }
                             _ => unreachable!(),
                         };
-                        ::runs::resolve::resolve_run(&api.store(), run_id).and_then(|run| {
+                        let run = ::runs::resolve::resolve_run(&api.store(), run_id);
+                        run.and_then(|run| {
                             if !filter.matches(&run) || filter.wait && completed.contains(run_id) {
                                 return Ok(None);
                             }
