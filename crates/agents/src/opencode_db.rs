@@ -366,6 +366,23 @@ fn delete_session_rows(
     Ok(())
 }
 
+fn lock_shared(path: &Path) -> Result<Option<system::file_lock::FileLock>> {
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(sidecar(&normalize_path(path)?, ".orx-lock"))?;
+    match lock.try_lock_shared() {
+        Ok(()) => Ok(Some(system::file_lock::FileLock::new(lock))),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(error)) => Err(anyhow!(
+            "Could not lock OpenCode database {}: {error}",
+            path.display()
+        )),
+    }
+}
+
 pub(super) fn stale_root_sessions(
     path: &Path,
     settle: std::time::Duration,
@@ -374,23 +391,9 @@ pub(super) fn stale_root_sessions(
     if !std::fs::exists(path)? {
         return Ok(ids);
     }
-    let lock = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(sidecar(&normalize_path(path)?, ".orx-lock"))?;
-    match lock.try_lock_shared() {
-        Ok(()) => {}
-        Err(std::fs::TryLockError::WouldBlock) => return Ok(ids),
-        Err(std::fs::TryLockError::Error(error)) => {
-            return Err(anyhow!(
-                "Could not lock OpenCode database {}: {error}",
-                path.display()
-            ))
-        }
-    }
-    let _lock = system::file_lock::FileLock::new(lock);
+    let Some(_lock) = lock_shared(path)? else {
+        return Ok(ids);
+    };
     if inspect(path)? == DatabaseState::Empty {
         return Ok(ids);
     }
@@ -411,6 +414,12 @@ pub(super) fn stale_root_sessions(
 }
 
 pub(super) fn compact(path: &Path) -> Result<()> {
+    if !std::fs::exists(path)? {
+        return Ok(());
+    }
+    let Some(lock) = lock_shared(path)? else {
+        return Ok(());
+    };
     if inspect(path)? == DatabaseState::Empty {
         return Ok(());
     }
@@ -426,18 +435,12 @@ pub(super) fn compact(path: &Path) -> Result<()> {
     if free == 0 || free * 10 < pages {
         return Ok(());
     }
-    let lock = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(sidecar(&path, ".orx-lock"))?;
     // Windows' exclusive-open check would see this process's own connection as another user.
     drop(connection);
+    lock.unlock()?;
     if lock.try_lock().is_err() {
         return Ok(());
     }
-    let _lock = system::file_lock::FileLock::new(lock);
     if ensure_no_external_users(&path).is_err() {
         return Ok(());
     }
