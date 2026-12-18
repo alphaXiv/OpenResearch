@@ -87,6 +87,7 @@ export async function startOrx({ agent, outside, claude, codex, cursor, env: ext
   let builds = 0
   let child: ChildProcess | undefined
   let port = 0
+  let serves = 0
   const start = async () => {
     if (appWindow && port === 0) port = await freePort()
     const args = appWindow ? ['up', '--app-window', '--port', String(port)] : ['up', '--no-browser', '--port', String(port)]
@@ -102,7 +103,9 @@ export async function startOrx({ agent, outside, claude, codex, cursor, env: ext
       lines.on('line', (line) => {
         output.write(`${line}\n`)
         const match = /^orx up: dashboard on http:\/\/127\.0\.0\.1:(\d+)$/.exec(line)
-        if (match) resolve(Number(match[1]))
+        if (!match) return
+        serves += 1
+        resolve(Number(match[1]))
       }),
     )
     port = await Promise.race([serving, exited])
@@ -136,6 +139,7 @@ export async function startOrx({ agent, outside, claude, codex, cursor, env: ext
     root,
     log,
     pid: () => child?.pid,
+    serves: () => serves,
     config: path.join(env.XDG_CONFIG_HOME, 'openresearch'),
     data: path.join(env.XDG_DATA_HOME, 'openresearch'),
     agentLog: env.ORX_E2E_AGENT_LOG,
