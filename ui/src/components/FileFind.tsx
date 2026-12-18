@@ -40,7 +40,7 @@ function findRanges(container: HTMLElement, query: string): Range[] {
     const editorLine = parent.closest("[data-file-find-line]");
     const shown = editorLine ?? parent.closest(".katex-html");
     if (!shown && parent.closest('[aria-hidden=true], button:not(.file-chip, .run-chip, .file-link), script, style, .sr-only, .katex-mathml')) continue;
-    const nextBlock = editorLine ?? parent.closest("p, li, th, td, pre, h1, h2, h3, h4, h5, h6, .file-view-line");
+    const nextBlock = editorLine ?? parent.closest("p, li, th, td, pre, h1, h2, h3, h4, h5, h6, .file-view-line, .cm-line");
     if (block !== nextBlock) flush();
     block = nextBlock;
     nodes.push({ node, start: text.length });

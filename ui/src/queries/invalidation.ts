@@ -181,6 +181,7 @@ export function createInvalidation(client: WorkspaceClient) {
     "artifacts.delete": projectFiles,
     "artifacts.manage": projectFiles,
     "artifacts.reveal": none,
+    "artifacts.write": projectFiles,
     "chat.milestone": chat(),
     "chats.cancelProjectMove": chat(),
     "chats.compact": chat(),

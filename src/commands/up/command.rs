@@ -783,6 +783,7 @@ commands![
     projects::routes::skills::UploadUserSkill,
     super::data_dir::ValidateDataDir,
     runs::commands::engine::Wake,
+    projects::routes::files::WriteArtifactFile,
     projects::routes::files::WriteProjectFile,
     ;
     tools:

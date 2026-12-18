@@ -971,6 +971,7 @@ pub struct ListArtifacts;
 pub struct ManageArtifactFile;
 pub struct RevealArtifactFile;
 pub struct DeleteArtifact;
+pub struct WriteArtifactFile;
 
 impl Command for ListArtifacts {
     const NAME: &'static str = "artifacts.list";
@@ -1087,5 +1088,96 @@ impl Command for DeleteArtifact {
             Ok(Done { ok: true })
         })
         .await
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WriteArtifactFileReq {
+    path: String,
+    content: String,
+    expected_version: Option<String>,
+}
+
+impl Command for WriteArtifactFile {
+    const NAME: &'static str = "artifacts.write";
+    const METHOD: Option<Method> = Some(Method::PUT);
+    const PATH: &'static str = "/api/projects/{id}/files";
+    type Path = ProjectIdPath;
+    type Input = WriteArtifactFileReq;
+    type Output = SavedProjectFile;
+    type Error = SaveFileError;
+    type Cx = Cx;
+
+    async fn handle(
+        cx: Cx,
+        ProjectIdPath { id }: ProjectIdPath,
+        req: WriteArtifactFileReq,
+    ) -> std::result::Result<SavedProjectFile, SaveFileError> {
+        cx.host.admit(Admit::DataDir)?;
+        tokio::task::spawn_blocking(move || {
+            let _admission = cx.host.admit(Admit::Project(&id))?;
+            if !crate::artifacts::is_safe_rel_path(&req.path) {
+                return Err(bad_request("invalid path").into());
+            }
+            if req.content.len() as u64 > FILE_WRITE_LIMIT {
+                return Err(bad_request("file too large to save").into());
+            }
+            if !matches!(
+                api::mime::presentation_for_path(&req.path),
+                api::mime::FilePresentation::Text | api::mime::FilePresentation::Unknown
+            ) {
+                return Err(bad_request("not an editable text file").into());
+            }
+            let store = Store::open().map_err(ApiError::from)?;
+            let project = crate::get(&store, &id).map_err(ApiError::from)?;
+            let full = match crate::artifacts::resolve(&crate::artifacts::dir(&project), &req.path)
+            {
+                Ok(path) => path,
+                Err(error) => {
+                    let io_kind = error
+                        .chain()
+                        .find_map(|cause| cause.downcast_ref::<std::io::Error>())
+                        .map(std::io::Error::kind);
+                    return Err(match io_kind {
+                        Some(std::io::ErrorKind::PermissionDenied) => {
+                            bad_request("path escapes the artifacts directory").into()
+                        }
+                        Some(std::io::ErrorKind::NotFound) if req.expected_version.is_some() => {
+                            SaveFileError::Changed {
+                                error: "file changed on disk",
+                                current_version: None,
+                                exists: false,
+                            }
+                        }
+                        Some(std::io::ErrorKind::NotFound) => not_found("file").into(),
+                        _ => ApiError::from(anyhow!("save failed: {error:#}")).into(),
+                    });
+                }
+            };
+            if full.is_dir() {
+                return Err(bad_request("path is a directory").into());
+            }
+            if let Some(expected) = req.expected_version.as_deref() {
+                let current = file_version_on_disk(&full)?;
+                if current != expected {
+                    return Err(SaveFileError::Changed {
+                        error: "file changed on disk",
+                        current_version: Some(current),
+                        exists: true,
+                    });
+                }
+            }
+            std::fs::write(&full, req.content.as_bytes())
+                .map_err(|e| ApiError::from(anyhow!("save failed: {e}")))?;
+            Ok(SavedProjectFile {
+                ok: true,
+                root: "artifacts",
+                bytes_written: req.content.len(),
+                version: file_version(req.content.as_bytes()),
+            })
+        })
+        .await
+        .map_err(|e| ApiError::from(anyhow!("file task failed: {e}")))?
     }
 }

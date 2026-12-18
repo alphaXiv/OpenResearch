@@ -3124,5 +3124,9 @@
   "settings_env_scope_note": "Các biến được truyền vào lượt chạy và lệnh shell của agent. Thêm nhà cung cấp AI trong mục Agent.",
   "settings_env_add_as_agent": "Thêm làm agent nghiên cứu",
   "settings_env_add_as_agent_for": "Thêm {name} làm agent nghiên cứu",
-  "settings_env_added_agent": "Đã thêm {name} vào Agent."
+  "settings_env_added_agent": "Đã thêm {name} vào Agent.",
+  "file_viewer_edit": "Chỉnh sửa",
+  "file_viewer_stop_editing": "Dừng chỉnh sửa",
+  "artifacts_tab_edit_in_tab": "Chỉnh sửa trong thẻ",
+  "tab_unsaved_aria": "{label} (thay đổi chưa lưu)"
 }

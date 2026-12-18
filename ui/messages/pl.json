@@ -3124,5 +3124,9 @@
   "settings_env_scope_note": "Zmienne przekazywane do uruchomień i poleceń powłoki agenta. Dostawców AI dodaj w zakładce Agenci.",
   "settings_env_add_as_agent": "Dodaj jako agenta badawczego",
   "settings_env_add_as_agent_for": "Dodaj {name} jako agenta badawczego",
-  "settings_env_added_agent": "Dodano {name} do zakładki Agenci."
+  "settings_env_added_agent": "Dodano {name} do zakładki Agenci.",
+  "file_viewer_edit": "Edytuj",
+  "file_viewer_stop_editing": "Zakończ edycję",
+  "artifacts_tab_edit_in_tab": "Edytuj w karcie",
+  "tab_unsaved_aria": "{label} (niezapisane zmiany)"
 }
