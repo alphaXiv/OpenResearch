@@ -228,30 +228,24 @@ fn scan(
         .into_iter()
         .find(|path| path.exists());
     if let Some(database) = database {
-        let connection = rusqlite::Connection::open_with_flags(
-            &database,
-            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )
-        .with_context(|| {
-            format!(
-                "Could not open {} to find project folders",
-                database.display()
-            )
-        })?;
-        let mut projects = connection
-            .prepare("SELECT repo_path FROM local_projects")
-            .map_err(|error| {
-                crate::store_import::not_a_database(&database, &error.to_string()).unwrap_or_else(
-                    || {
-                        anyhow!(error).context(format!(
-                            "Could not read project folders from {}",
-                            database.display()
-                        ))
-                    },
+        let mut connection = store::establish(&store::read_only_uri(&database)?, &database)
+            .with_context(|| {
+                format!(
+                    "Could not open {} to find project folders",
+                    database.display()
                 )
             })?;
-        for path in projects.query_map([], |row| row.get::<_, String>(0))? {
-            let path = path?;
+        let projects = store_sql::layout::project_folders(&mut connection).map_err(|error| {
+            crate::store_import::not_a_database(&database, &error.to_string()).unwrap_or_else(
+                || {
+                    anyhow!(error).context(format!(
+                        "Could not read project folders from {}",
+                        database.display()
+                    ))
+                },
+            )
+        })?;
+        for path in projects {
             let old = PathBuf::from(&path);
             let new = mapped(&old, mappings);
             if new != old {
@@ -266,14 +260,14 @@ fn scan(
             let changes =
                 agents::native_chats::plan_relocation(&legacy, |path| mapped(path, mappings));
             if !matches!(changes, Ok(None)) {
-                let mut sessions = connection.prepare(
-                    "SELECT native_session_id FROM chat_sessions WHERE harness = ?1 AND native_session_id IS NOT NULL",
-                )?;
-                for id in sessions.query_map(
-                    [agents::native_chats::RELOCATED_HARNESS.to_string()],
-                    |row| row.get::<_, String>(0),
-                )? {
-                    let id = id?;
+                let sessions = store_sql::layout::native_session_ids(
+                    &mut connection,
+                    &agents::native_chats::RELOCATED_HARNESS.to_string(),
+                )
+                .with_context(|| {
+                    format!("Could not read OpenCode chats from {}", database.display())
+                })?;
+                for id in sessions {
                     if !agents::native_chats::has_session(&native, &id)?
                         && agents::native_chats::has_session(&legacy, &id).unwrap_or(false)
                     {

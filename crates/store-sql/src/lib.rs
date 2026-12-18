@@ -2,6 +2,7 @@ mod admin;
 mod ancestors;
 mod fragment;
 mod functions;
+pub mod layout;
 pub mod legacy_import;
 mod nodes;
 
