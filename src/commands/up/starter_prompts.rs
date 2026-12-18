@@ -40,7 +40,7 @@ impl command::Command for PrewarmStarterPrompts {
             .path
             .map(|p| p.trim().to_string())
             .filter(|p| !p.is_empty());
-        chats::starter::prewarm(
+        chats::text::prewarm_starter(
             name,
             paper_id,
             path,
@@ -54,7 +54,8 @@ impl command::Command for PrewarmStarterPrompts {
 #[derive(Deserialize, schemars::JsonSchema)]
 pub(super) struct StarterPromptsQuery {
     profile: Option<String>,
-    harness: Option<String>,
+    #[schemars(with = "Option<String>")]
+    harness: Option<agents::Harness>,
     model: Option<String>,
     locale: Option<String>,
 }
@@ -63,7 +64,7 @@ pub(super) struct ProjectStarterPrompts;
 
 #[derive(Serialize, schemars::JsonSchema)]
 pub(super) struct StarterPrompts {
-    prompts: Option<Vec<chats::starter::StarterPrompt>>,
+    prompts: Option<Vec<chats::text::StarterPrompt>>,
     blank: bool,
 }
 
@@ -86,16 +87,12 @@ impl command::Command for ProjectStarterPrompts {
         let (project, experiment_count) = tokio::task::spawn_blocking(move || {
             let store = Store::open()?;
             let project = ::runs::resolve::resolve_project(&store, &id)?;
-            let experiment_count = store.list_experiments_by_project(&project.id)?.len();
+            let experiment_count = ::runs::experiments(&store, &project.id)?.len();
             Ok::<_, ApiError>((project, experiment_count))
         })
         .await
         .map_err(|e| ApiError::from(anyhow!("starter task failed: {e}")))??;
-        let harness = q
-            .harness
-            .as_deref()
-            .map(str::trim)
-            .filter(|h| agents::is_chat_harness(h));
+        let harness = q.harness.as_ref().filter(|h| agents::agent(h).is_some());
         let Some(harness) = harness.filter(|_| experiment_count == 0) else {
             return Ok(StarterPrompts {
                 prompts: Some(Vec::new()),
@@ -108,12 +105,12 @@ impl command::Command for ProjectStarterPrompts {
             .map_err(bad_request)?;
         let agent = agents::StarterAgent {
             profile: q.profile,
-            harness: harness.to_string(),
+            harness: harness.clone(),
             model,
         };
-        let (prompts, blank) = match chats::starter::prompts(&project, &agent, locale).await {
-            chats::starter::Starter::Blank => (Some(Vec::new()), true),
-            chats::starter::Starter::Generated(prompts) => (prompts, false),
+        let (prompts, blank) = match chats::text::starter_prompts(&project, &agent, locale).await {
+            chats::text::Starter::Blank => (Some(Vec::new()), true),
+            chats::text::Starter::Generated(prompts) => (prompts, false),
         };
         Ok(StarterPrompts { prompts, blank })
     }

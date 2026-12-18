@@ -1303,6 +1303,7 @@
   "chat_new_chat_placeholder": "Describe qué probar a continuación, añade artículos y archivos con @ o escribe / para comandos y skills.",
   "chat_followup_placeholder": "Haz una pregunta de seguimiento, da indicaciones o añade artículos y archivos con @.",
   "chat_harness_unavailable": "{harness} no está disponible — abre el selector de modelos",
+  "chat_harness_needs_update": "Actualiza OpenResearch para continuar con {harness}",
   "chat_selected_harness_unavailable": "El agente seleccionado no está disponible",
   "chat_session_not_created": "No se creó la sesión de chat",
   "new_project_location_required": "La ubicación del proyecto es obligatoria.",

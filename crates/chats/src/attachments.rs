@@ -42,10 +42,10 @@ pub struct StagedUpload {
     pub display_name: String,
 }
 
-pub use store::CHAT_ATTACHMENTS_DIR as ATTACHMENTS_DIR;
+pub use crate::db::CHAT_ATTACHMENTS_DIR as ATTACHMENTS_DIR;
 
 pub fn attachments_dir() -> Result<std::path::PathBuf> {
-    let dir = system::data_dir::data_dir().join(ATTACHMENTS_DIR);
+    let dir = system::paths::data_dir().join(ATTACHMENTS_DIR);
     std::fs::create_dir_all(&dir)
         .map_err(|e| anyhow!("Could not create {}: {}", dir.display(), e))?;
     Ok(dir)
@@ -174,11 +174,15 @@ pub fn attachment_path(dir: &std::path::Path, file_name: &str) -> std::path::Pat
         .fold(dir.to_path_buf(), |path, part| path.join(part))
 }
 
+pub fn new_attachment_id() -> String {
+    uuid::Uuid::new_v4().simple().to_string()[..ATTACHMENT_ID_LEN].to_string()
+}
+
 pub fn prepare_upload(media_type: &str, original: Option<&str>) -> Result<StagedUpload> {
     let dir = attachments_dir()?;
     let ext = attachment_ext(media_type, original);
     let safe = safe_attachment_name(original, &ext);
-    let id = uuid::Uuid::new_v4().simple().to_string()[..ATTACHMENT_ID_LEN].to_string();
+    let id = new_attachment_id();
     let folder = dir.join(&id);
     let staging_path = dir.join(format!(".upload-{id}.tmp"));
     let final_path = folder.join(&safe);

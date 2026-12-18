@@ -19,14 +19,15 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::watch;
 
 use crate::{RemoteHostArgs, RemoteHostCommand};
-use chats::ChatHost;
+use chats::Chats;
 use remote::host::{
     ControlRequest, ControlResponse, HostDescriptor, StopPreview, StopRequest, ATTACHED_MARKER,
     HOST_MARKER, HOST_NOT_RESPONDING,
 };
 use store::Store;
-pub(crate) use system::data_dir::canonical_data_dir;
 use system::error::{anyhow, Context, Result};
+pub(crate) use system::paths::canonical_data_dir;
+use turns::Turns;
 
 static RESTART_BINARY: Mutex<Option<PathBuf>> = Mutex::new(None);
 pub(crate) static RESTART: tokio::sync::Notify = tokio::sync::Notify::const_new();
@@ -162,9 +163,9 @@ impl ControlServer {
         task.abort();
         let _ = task.await;
         let _ = std::fs::remove_file(socket_path);
-        if read_descriptor(&descriptor_path).is_some_and(|descriptor| {
-            descriptor.instance_id == instance_id && !remote::keep::handing_off()
-        }) {
+        if read_descriptor(&descriptor_path)
+            .is_some_and(|descriptor| descriptor.instance_id == instance_id && !keep::handing_off())
+        {
             let _ = std::fs::remove_file(descriptor_path);
         }
     }
@@ -174,7 +175,8 @@ impl ControlServer {
 pub(crate) async fn start_control_server(
     _descriptor: HostDescriptor,
     _auth: RemoteAuth,
-    _chat: Arc<ChatHost>,
+    _chat: Arc<Chats>,
+    _turns: Arc<Turns>,
     _stopping: Arc<AtomicBool>,
     _stop: watch::Sender<bool>,
 ) -> Result<ControlServer> {
@@ -188,7 +190,8 @@ pub(crate) async fn start_control_server(
 pub(crate) async fn start_control_server(
     descriptor: HostDescriptor,
     auth: RemoteAuth,
-    chat: Arc<ChatHost>,
+    chat: Arc<Chats>,
+    turns: Arc<Turns>,
     stopping: Arc<AtomicBool>,
     stop: watch::Sender<bool>,
 ) -> Result<ControlServer> {
@@ -227,13 +230,13 @@ pub(crate) async fn start_control_server(
             }
             let descriptor = task_descriptor.clone();
             let auth = auth.clone();
-            let chat = chat.clone();
+            let work = (chat.clone(), turns.clone());
             let stopping = stopping.clone();
             let stop = stop.clone();
             let control_gate = control_gate.clone();
             tokio::spawn(async move {
                 let _ =
-                    handle_control(stream, descriptor, auth, chat, stopping, stop, control_gate)
+                    handle_control(stream, descriptor, auth, work, stopping, stop, control_gate)
                         .await;
             });
         }
@@ -251,7 +254,7 @@ async fn handle_control(
     stream: UnixStream,
     descriptor: HostDescriptor,
     auth: RemoteAuth,
-    chat: Arc<ChatHost>,
+    (chat, turns): (Arc<Chats>, Arc<Turns>),
     stopping: Arc<AtomicBool>,
     stop: watch::Sender<bool>,
     control_gate: Arc<tokio::sync::Mutex<()>>,
@@ -304,7 +307,7 @@ async fn handle_control(
                 write_response(reader.get_mut(), &ControlResponse::Stopping { descriptor }).await?;
                 return Ok(());
             }
-            let preview = stop_preview(&chat, &auth).await;
+            let preview = stop_preview(&chat, &turns, &auth).await;
             write_response(
                 reader.get_mut(),
                 &ControlResponse::Status {
@@ -378,7 +381,7 @@ async fn handle_control(
                 .await?;
                 return Ok(());
             }
-            let preview = stop_preview(&chat, &auth).await;
+            let preview = stop_preview(&chat, &turns, &auth).await;
             if expected_instance_id != descriptor.instance_id || expected_preview != preview {
                 write_response(
                     reader.get_mut(),
@@ -438,14 +441,16 @@ async fn handle_control(
 }
 
 #[cfg(unix)]
-async fn stop_preview(chat: &ChatHost, auth: &RemoteAuth) -> StopPreview {
+async fn stop_preview(chat: &Chats, turns: &Arc<Turns>, auth: &RemoteAuth) -> StopPreview {
     StopPreview {
-        active_turn_count: chat.turns.busy_sessions().await.len(),
+        active_turn_count: turns.busy().await.len(),
         queued_message_count: chat.queued_count(),
-        pending_permission_count: chat.turns.pending_permission_count(),
+        pending_permission_count: turns.permissions().pending_permission_count(),
         // Read-only: opening for writing queues behind every chat writer, past the control timeout.
-        active_run_count: Store::open_read_only(system::data_dir::data_dir())
-            .and_then(|store| store.count_active_runs())
+        active_run_count: Store::open_read_only(system::paths::data_dir())
+            .and_then(|store| {
+                runs::count_active_runs(&store, compute::jobs::localbox::orphaned_job_is_running)
+            })
             .unwrap_or(0),
         attachment_count: auth.attachment_count(),
     }
@@ -489,7 +494,7 @@ async fn ensure(expected_instance: Option<String>) -> Result<()> {
                 "Timed out waiting for the OpenResearch host to restart."
             ));
         }
-        tokio::time::sleep(system::config::paced(Duration::from_millis(100))).await;
+        tokio::time::sleep(system::clock::paced(Duration::from_millis(100))).await;
     }
     match live_descriptor(&data_dir).await? {
         LiveHost::Running(descriptor) => {
@@ -1429,7 +1434,7 @@ fn ensure_private_dir(path: &Path) -> Result<()> {
 
 #[cfg(unix)]
 fn write_descriptor(path: &Path, descriptor: &HostDescriptor) -> Result<()> {
-    system::atomic_write_with_mode(
+    system::paths::atomic_write_with_mode(
         path,
         serde_json::to_string(descriptor)?.as_bytes(),
         Some(0o600),
@@ -1514,7 +1519,7 @@ impl ServerDescriptor {
     }
 
     pub fn publish(&self, data_dir: &Path) -> Result<()> {
-        system::atomic_write_with_mode(
+        system::paths::atomic_write_with_mode(
             &runtime_path(data_dir, "server.json")?,
             &serde_json::to_vec(self)?,
             Some(0o600),
@@ -1545,7 +1550,7 @@ impl ServerDescriptor {
         if let Some(pid) = successor {
             announcement["pid"] = pid.into();
         }
-        system::atomic_write_with_mode(
+        system::paths::atomic_write_with_mode(
             &runtime_path(data_dir, "relaunch.json")?,
             &serde_json::to_vec(&announcement)?,
             Some(0o600),

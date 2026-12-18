@@ -7,8 +7,9 @@ use std::path::Path;
 use std::process::Stdio;
 
 use super::hosts::config_quote;
-use super::{control_dir, control_dir_for, resolved_control_path, sh_quote, SshTarget};
+use super::{control_dir, control_dir_for, resolved_control_path, SshTarget};
 use system::error::{anyhow, Result};
+use system::process::sh_quote;
 
 fn supports_sharing(version: &str) -> bool {
     let Some(version) = version.trim().strip_prefix("OpenSSH_") else {
@@ -142,7 +143,7 @@ fn update(
         (&registry, registry_contents.as_slice()),
     ] {
         if !std::fs::read(path).is_ok_and(|bytes| bytes == contents) {
-            system::atomic_write_with_mode(path, contents, Some(0o600))?;
+            system::paths::atomic_write_with_mode(path, contents, Some(0o600))?;
         }
     }
     Ok(())
@@ -207,7 +208,7 @@ pub fn retire_legacy(home: &Path) -> Result<()> {
     })
 }
 
-pub async fn publish_engine(
+pub(crate) async fn publish_engine(
     home: &Path,
     alias: &str,
     config: Option<&Path>,
@@ -269,7 +270,7 @@ pub async fn publish_engine(
     Ok(())
 }
 
-pub async fn withdraw_engine(home: &Path, path: &Path) -> Result<()> {
+pub(crate) async fn withdraw_engine(home: &Path, path: &Path) -> Result<()> {
     let key = format!("engine:{}", path.display());
     let path = path.to_path_buf();
     let home = home.to_path_buf();
@@ -303,8 +304,8 @@ pub async fn withdraw_engine(home: &Path, path: &Path) -> Result<()> {
 }
 
 pub async fn setup(target: &SshTarget) -> Result<()> {
-    let home = system::config::home_dir()
-        .ok_or_else(|| anyhow!("could not locate your home directory"))?;
+    let home =
+        system::paths::home_dir().ok_or_else(|| anyhow!("could not locate your home directory"))?;
     let ssh_dir = home.join(".ssh");
     if !included(&ssh_dir)? {
         return Ok(());

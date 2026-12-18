@@ -19,7 +19,8 @@ impl command::Command for GetUpdateStatus {
     ) -> std::result::Result<updates::UpdateStatus, ApiError> {
         tokio::task::spawn_blocking(updates::status)
             .await
-            .map_err(|e| ApiError::from(anyhow!("update status task failed: {e}")))
+            .context("update status task failed")
+            .map_err(ApiError::from)
     }
 }
 
@@ -47,13 +48,14 @@ impl command::Command for SetAutoUpdate {
     ) -> std::result::Result<updates::UpdateStatus, ApiError> {
         let enabled = req.enabled;
         tokio::task::spawn_blocking(move || {
-            crate::config::set_auto_update_enabled(enabled).map_err(|e| {
-                ApiError::from(anyhow!("could not save the auto-update setting: {e}"))
-            })?;
+            system::settings::update(|settings| settings.auto_update = Some(enabled))
+                .context("could not save the auto-update setting")
+                .map_err(ApiError::from)?;
             Ok(updates::status())
         })
         .await
-        .map_err(|e| ApiError::from(anyhow!("auto-update task failed: {e}")))?
+        .context("auto-update task failed")
+        .map_err(ApiError::from)?
     }
 }
 
@@ -114,11 +116,13 @@ impl command::Command for SetUpdateChannel {
                 }
                 updates::clear_deferred_update();
             }
-            system::settings::set_update_channel(req.channel)
-                .map_err(|e| ApiError::from(anyhow!("could not save update channel: {e}")))
+            system::settings::update(|settings| settings.set_update_channel(req.channel))
+                .context("could not save update channel")
+                .map_err(ApiError::from)
         })
         .await
-        .map_err(|e| ApiError::from(anyhow!("update channel task failed: {e}")))??;
+        .context("update channel task failed")
+        .map_err(ApiError::from)??;
         updates::periodic_update_pass().await;
         Ok(updates::status())
     }
@@ -184,7 +188,8 @@ impl command::Command for RestartAfterUpdate {
             req.map_or((false, false), |req| (req.stop_agents, req.stop_sessions));
         let status = tokio::task::spawn_blocking(updates::status)
             .await
-            .map_err(|e| ApiError::from(anyhow!("update status task failed: {e}")))?;
+            .context("update status task failed")
+            .map_err(ApiError::from)?;
         let Some(version) = status.installed_version else {
             return Err(ApiError(
                 StatusCode::CONFLICT,
@@ -195,12 +200,13 @@ impl command::Command for RestartAfterUpdate {
             begin_restart(&state, stop_agents, stop_sessions, RESTART_WAIT).await?;
             tokio::spawn(async move {
                 tokio::time::sleep(Duration::from_millis(250)).await;
-                state.restart.notify_one();
+                state.lifecycle.restart.notify_one();
             });
             Ok(())
         })
         .await
-        .map_err(|e| ApiError::from(anyhow!("restart task failed: {e}")))?
+        .context("restart task failed")
+        .map_err(ApiError::from)?
         .map_err(|blocked| ApiError(StatusCode::CONFLICT, blocked))?;
         Ok(Restarting {
             restarting: true,

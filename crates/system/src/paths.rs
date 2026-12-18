@@ -179,3 +179,192 @@ impl Drop for TemporaryDirectory {
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
+
+pub fn slugify(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars().flat_map(char::to_lowercase) {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let out: String = out.trim_matches('-').chars().take(48).collect();
+    let out = out.trim_matches('-').to_string();
+    if out.is_empty() {
+        "experiment".to_string()
+    } else {
+        out
+    }
+}
+
+pub fn expand_path(path: &str) -> crate::error::Result<PathBuf> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err(crate::error::anyhow!("project path is required"));
+    }
+    if let Some(rest) = under_home(trimmed) {
+        let home = crate::config::home_dir()
+            .ok_or_else(|| crate::error::anyhow!("Could not resolve the home directory"))?;
+        return Ok(if rest.is_empty() {
+            home
+        } else {
+            home.join(rest)
+        });
+    }
+    let path = PathBuf::from(trimmed);
+    if path.is_absolute() {
+        Ok(path)
+    } else {
+        Ok(relative_base()?.join(path))
+    }
+}
+
+pub fn under_home(path: &str) -> Option<&str> {
+    if path == "~" {
+        return Some("");
+    }
+    path.strip_prefix("~/")
+        .or_else(|| path.strip_prefix("~\\").filter(|_| cfg!(windows)))
+}
+
+/// Where a relative path is anchored: the working directory, except in the Linux
+/// AppImage, whose working directory is its read-only mount (see linux/AppRun).
+pub fn relative_base() -> crate::error::Result<PathBuf> {
+    let cwd = std::env::current_dir()?;
+    let in_image = in_appimage_mount(&cwd, std::env::var_os("APPDIR").as_deref());
+    Ok(match crate::config::home_dir() {
+        Some(home) if in_image => home,
+        _ => cwd,
+    })
+}
+
+/// Keep sockets out of config paths, which can exceed macOS's 104-byte limit.
+#[cfg(unix)]
+pub fn ssh_control_dir() -> PathBuf {
+    ssh_control_dir_for(&crate::config::config_dir())
+}
+
+#[cfg(unix)]
+pub fn ssh_control_dir_for(config_dir: &std::path::Path) -> PathBuf {
+    use std::hash::{Hash as _, Hasher as _};
+
+    // SAFETY: geteuid takes no arguments, cannot fail and touches no memory.
+    let uid = unsafe { libc::geteuid() };
+    let mut namespace = std::collections::hash_map::DefaultHasher::new();
+    config_dir.hash(&mut namespace);
+    PathBuf::from("/tmp").join(format!("orx-ssh-{uid}-{:08x}", namespace.finish() as u32))
+}
+
+#[cfg(windows)]
+pub use crate::config::roaming_config_dir;
+pub use crate::config::{
+    cache_dir, cache_root, config_dir, data_local_dir, env_path, home_dir, test_contained,
+};
+#[cfg(feature = "test-hooks")]
+pub use crate::config::{
+    contained, home_vars, in_test_child, test_home, test_root, PARENT_TEST_ROOT, PROVIDER_VARS,
+    REDIRECT_VARS, TEST_CHILD,
+};
+pub use crate::data_dir::{
+    canonical_data_dir, data_dir, data_dir_source, default_data_dir, DataDirSource,
+};
+
+pub fn atomic_write_with_mode(
+    path: &Path,
+    contents: &[u8],
+    mode: Option<u32>,
+) -> crate::error::Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| crate::error::anyhow!("{} has no parent directory", path.display()))?;
+    let temporary = parent.join(format!(".openresearch-{}.tmp", uuid::Uuid::new_v4()));
+    let result = (|| -> crate::error::Result<()> {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        if let Some(mode) = mode {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(mode);
+        }
+        #[cfg(not(unix))]
+        let _ = mode;
+        let mut file = options.open(&temporary)?;
+        std::io::Write::write_all(&mut file, contents)?;
+        file.sync_all()?;
+        if mode.is_none() {
+            if let Ok(metadata) = std::fs::metadata(path) {
+                std::fs::set_permissions(&temporary, metadata.permissions())?;
+            }
+        }
+        if std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_symlink()) {
+            return Err(crate::error::anyhow!(
+                "Refusing to replace the symlink at {}.",
+                path.display()
+            ));
+        }
+        std::fs::rename(&temporary, path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(temporary);
+    }
+    result
+}
+
+pub fn digest_file(path: &Path) -> std::io::Result<(String, u64)> {
+    use sha2::{Digest as _, Sha256};
+    use std::io::Read as _;
+
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut size = 0u64;
+    let mut buf = [0u8; 128 * 1024];
+    loop {
+        let read = file.read(&mut buf)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buf[..read]);
+        size += read as u64;
+    }
+    Ok((format!("{:x}", hasher.finalize()), size))
+}
+
+pub enum AppInstall {
+    Bundle(PathBuf),
+    Portable(PathBuf),
+}
+
+pub fn app_install(exe: &Path) -> Option<AppInstall> {
+    let macos = exe.parent().filter(|dir| dir.ends_with("Contents/MacOS"));
+    if let Some(root) = macos.and_then(Path::parent).and_then(Path::parent) {
+        return Some(AppInstall::Bundle(root.to_path_buf()));
+    }
+    #[cfg(windows)]
+    if let Some(dir) = portable_dir(exe).filter(|dir| dir.join("OpenResearch.exe").is_file()) {
+        return Some(AppInstall::Portable(dir));
+    }
+    None
+}
+
+pub fn portable_dir(exe: &Path) -> Option<PathBuf> {
+    if exe.file_name().is_none_or(|name| name != "orx.exe") {
+        return None;
+    }
+    let dir = exe.parent()?;
+    (!package_manager_owns(dir)).then(|| dir.to_path_buf())
+}
+
+fn package_manager_owns(dir: &Path) -> bool {
+    let lower = dir.to_string_lossy().to_ascii_lowercase();
+    [
+        "\\scoop\\",
+        "\\chocolatey\\",
+        "\\winget\\",
+        "\\program files",
+        "\\target\\",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+}

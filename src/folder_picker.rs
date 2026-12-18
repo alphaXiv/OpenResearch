@@ -121,7 +121,7 @@ pub fn pick_folder() -> Result<Option<PathBuf>> {
         picker.args(args);
         system::shell_env::restore_host_gui_env(&mut picker);
         // `.` is kdialog's start folder; the app's own is inside the read-only image.
-        if let Ok(base) = projects::relative_base() {
+        if let Ok(base) = system::paths::relative_base() {
             picker.current_dir(base);
         }
         let output = match picker.output() {

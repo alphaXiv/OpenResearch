@@ -82,8 +82,9 @@ test('reading the logs of several runs folds them into one card that opens each 
   await expect(page.getByRole('button', { name: /^Read the log of / })).toHaveCount(0)
 
   await reads.click()
-  for (const seed of seeds) await expect(page.getByRole('button', { name: seed })).toBeVisible()
-  await page.getByRole('button', { name: 'Seed 2' }).click()
+  const messages = page.getByRole('feed', { name: 'Messages' })
+  for (const seed of seeds) await expect(messages.getByRole('button', { name: seed })).toBeVisible()
+  await messages.getByRole('button', { name: 'Seed 2' }).click()
   await expect(page.getByText('loss=0.125')).toBeVisible()
 })
 

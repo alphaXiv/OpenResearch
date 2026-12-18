@@ -9,16 +9,16 @@ use orx_host_proto::{self as proto, *};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
-use super::api::interrupted;
-use crate::api::Contact;
-use crate::api::{
-    Backend, CancelOutcome, Fence, Handle, LaunchError, Observation, Recovery, RunIntent,
-    WatchedRun,
+use super::hosted::interrupted;
+use crate::backend::Contact;
+use crate::backend::{
+    Backend, Fence, Fold, Folded, Handle, LaunchError, Observation, Recovery, Release, RunIntent,
+    Stop, StopProof, WatchedRun,
 };
 use crate::jobs::BackendDescriptor;
-use remote::ssh::sh_quote;
 use remote::transport::{HostConn, Status, Unavailable, Unsupported};
 use system::error::{anyhow, bail, Result};
+use system::process::sh_quote;
 
 pub const DEFAULT_ROOT: &str = "~/.orx/engine";
 
@@ -331,7 +331,7 @@ impl Ssh {
         }
         let options: LaunchOptions =
             serde_json::from_value(intent.launch.options.clone()).map_err(rejected)?;
-        let mut env = crate::launch_env(&intent.run).map_err(rejected)?;
+        let mut env = crate::launch_env(intent).map_err(rejected)?;
         let metadata = BackendDescriptor::from_value(&intent.run.backend_json).map_err(rejected)?;
         if let Some(sha) = &metadata.source_digest {
             let path = metadata
@@ -617,98 +617,10 @@ pub(super) fn observations(run: String, summary: &Summary) -> Vec<(String, Obser
     result
 }
 
-#[async_trait]
-impl Backend for Ssh {
-    async fn launch(&self, intent: &RunIntent, fence: &dyn Fence) -> Result<Handle, LaunchError> {
-        let payload = self.payload(intent, &|| fence.cancelled()).await?;
-        if fence.cancelled() {
-            return Err(interrupted(CANCELLED));
-        }
-        match self.launch_request(Request::Launch(payload)).await? {
-            Response::Launch { .. } => Ok(self.handle()),
-            _ => Err(interrupted(UNEXPECTED)),
-        }
-    }
-
-    async fn recover(&self, intent: &RunIntent) -> Recovery {
-        self.recover_with_cancel(intent, &|| intent.run.cancel_requested)
-            .await
-    }
-
-    async fn recover_with_cancel(
-        &self,
-        intent: &RunIntent,
-        cancelled: &(dyn Fn() -> bool + Sync),
-    ) -> Recovery {
-        match self
-            .request(Request::Inspect {
-                run: intent.run.id.clone(),
-            })
-            .await
-        {
-            Ok(Response::Inspect { summary, .. }) => match summary.state {
-                RunState::Missing => Recovery::Absent,
-                RunState::Staging if !cancelled() => {
-                    let launched = match self.payload(intent, cancelled).await {
-                        Err(_) if cancelled() => return Recovery::Found(self.handle()),
-                        Ok(_) if cancelled() => return Recovery::Found(self.handle()),
-                        Ok(payload) => self.launch_request(Request::Launch(payload)).await,
-                        Err(error) => Err(error),
-                    };
-                    match launched {
-                        Ok(Response::Launch { .. }) => Recovery::Found(self.handle()),
-                        Ok(_) => Recovery::Unknown {
-                            detail: UNEXPECTED.into(),
-                        },
-                        Err(LaunchError::Rejected { .. }) => Recovery::Absent,
-                        Err(LaunchError::Blocked { contact }) => Recovery::Blocked { contact },
-                        Err(LaunchError::Interrupted { detail }) => Recovery::Unknown { detail },
-                    }
-                }
-                _ => Recovery::Found(self.handle()),
-            },
-            Ok(response) => Recovery::Unknown {
-                detail: format!("Unexpected inspection reply: {response:?}"),
-            },
-            Err(error) => self.unanswered(error),
-        }
-    }
-
-    async fn observe(&self, runs: &[WatchedRun], budget: Duration) -> Vec<(String, Observation)> {
-        let mut result = Vec::new();
-        let mut native = Vec::new();
-        for run in runs {
-            if let Err(error) = self.validate(run) {
-                result.push((
-                    run.id.clone(),
-                    Observation::Unreconciled {
-                        detail: error.to_string(),
-                    },
-                ));
-                continue;
-            }
-            native.push(run.id.clone());
-        }
-        if !native.is_empty() {
-            match self.changes(&native, budget).await {
-                Ok(changed) => result.extend(
-                    changed
-                        .into_iter()
-                        .flat_map(|(run, summary)| observations(run, &summary)),
-                ),
-                Err(error) => result.extend(
-                    native
-                        .into_iter()
-                        .map(|run| (run, self.disconnected(error.to_string()))),
-                ),
-            }
-        }
-        result
-    }
-
-    async fn cancel(&self, run: &WatchedRun) -> CancelOutcome {
+impl Ssh {
+    async fn cancel(&self, run: &WatchedRun) -> StopProof {
         if let Err(error) = self.validate(run) {
-            return CancelOutcome::Undelivered {
+            return StopProof::Undelivered {
                 detail: error.to_string(),
             };
         }
@@ -718,37 +630,11 @@ impl Backend for Ssh {
             })
             .await
         {
-            Ok(Response::Cancel { .. }) => CancelOutcome::Pending,
-            result => CancelOutcome::Undelivered {
+            Ok(Response::Cancel { .. }) => StopProof::Pending,
+            result => StopProof::Undelivered {
                 detail: format!("Cancel was not acknowledged: {result:?}"),
             },
         }
-    }
-
-    async fn cleanup(&self, run: &WatchedRun) -> CancelOutcome {
-        let outcome = self.cancel(run).await;
-        if matches!(
-            outcome,
-            CancelOutcome::Verified | CancelOutcome::Undelivered { .. }
-        ) {
-            return outcome;
-        }
-        match Ssh::cleanup(self, run).await {
-            Ok(_) => outcome,
-            Err(error) if error.to_string() == "orx-host InvalidRequest: run has not finished" => {
-                CancelOutcome::Pending
-            }
-            Err(error) => CancelOutcome::Undelivered {
-                detail: error.to_string(),
-            },
-        }
-    }
-
-    async fn unwatch(&self, run: &WatchedRun) {
-        let mut feed = self.feed.lock().await;
-        feed.summaries.remove(&run.id);
-        feed.clocks.remove(&run.id);
-        feed.signal_pages.remove(&run.id);
     }
 
     async fn configure_signals(
@@ -772,12 +658,12 @@ impl Backend for Ssh {
         }
     }
 
-    async fn signals(
+    async fn read_signals(
         &self,
         run: &WatchedRun,
         terminal: bool,
         previous: Option<&orx_signals::Snapshot>,
-    ) -> Result<Option<(orx_signals::Snapshot, Option<(i64, i64)>)>> {
+    ) -> Result<Option<Folded>> {
         if matches!(run.handle, Handle::Legacy { .. }) {
             return Ok(None);
         }
@@ -911,6 +797,123 @@ impl Backend for Ssh {
                 response => bail!("Unexpected signals reply: {response:?}"),
             }
         }
+    }
+}
+
+#[async_trait]
+impl Backend for Ssh {
+    async fn launch(&self, intent: &RunIntent, fence: &dyn Fence) -> Result<Handle, LaunchError> {
+        let payload = self.payload(intent, &|| fence.cancelled()).await?;
+        if fence.cancelled() {
+            return Err(interrupted(CANCELLED));
+        }
+        match self.launch_request(Request::Launch(payload)).await? {
+            Response::Launch { .. } => Ok(self.handle()),
+            _ => Err(interrupted(UNEXPECTED)),
+        }
+    }
+
+    async fn recover(&self, intent: &RunIntent, fence: &dyn Fence) -> Recovery {
+        let cancelled: &(dyn Fn() -> bool + Sync) = &|| fence.cancelled();
+        match self
+            .request(Request::Inspect {
+                run: intent.run.id.clone(),
+            })
+            .await
+        {
+            Ok(Response::Inspect { summary, .. }) => match summary.state {
+                RunState::Missing => Recovery::Absent,
+                RunState::Staging if !cancelled() => {
+                    let launched = match self.payload(intent, cancelled).await {
+                        Err(_) if cancelled() => return Recovery::Found(self.handle()),
+                        Ok(_) if cancelled() => return Recovery::Found(self.handle()),
+                        Ok(payload) => self.launch_request(Request::Launch(payload)).await,
+                        Err(error) => Err(error),
+                    };
+                    match launched {
+                        Ok(Response::Launch { .. }) => Recovery::Found(self.handle()),
+                        Ok(_) => Recovery::Unknown {
+                            detail: UNEXPECTED.into(),
+                        },
+                        Err(LaunchError::Rejected { .. }) => Recovery::Absent,
+                        Err(LaunchError::Blocked { contact }) => Recovery::Blocked { contact },
+                        Err(LaunchError::Interrupted { detail }) => Recovery::Unknown { detail },
+                    }
+                }
+                _ => Recovery::Found(self.handle()),
+            },
+            Ok(response) => Recovery::Unknown {
+                detail: format!("Unexpected inspection reply: {response:?}"),
+            },
+            Err(error) => self.unanswered(error),
+        }
+    }
+
+    async fn observe(&self, runs: &[WatchedRun], budget: Duration) -> Vec<(String, Observation)> {
+        let mut result = Vec::new();
+        let mut native = Vec::new();
+        for run in runs {
+            if let Err(error) = self.validate(run) {
+                result.push((
+                    run.id.clone(),
+                    Observation::Unreconciled {
+                        detail: error.to_string(),
+                    },
+                ));
+                continue;
+            }
+            native.push(run.id.clone());
+        }
+        if !native.is_empty() {
+            match self.changes(&native, budget).await {
+                Ok(changed) => result.extend(
+                    changed
+                        .into_iter()
+                        .flat_map(|(run, summary)| observations(run, &summary)),
+                ),
+                Err(error) => result.extend(
+                    native
+                        .into_iter()
+                        .map(|run| (run, self.disconnected(error.to_string()))),
+                ),
+            }
+        }
+        result
+    }
+
+    async fn stop(&self, run: &WatchedRun, what: Stop) -> StopProof {
+        let outcome = self.cancel(run).await;
+        if matches!(what, Stop::Run)
+            || matches!(outcome, StopProof::Verified | StopProof::Undelivered { .. })
+        {
+            return outcome;
+        }
+        match Ssh::cleanup(self, run).await {
+            Ok(_) => outcome,
+            Err(error) if error.to_string() == "orx-host InvalidRequest: run has not finished" => {
+                StopProof::Pending
+            }
+            Err(error) => StopProof::Undelivered {
+                detail: error.to_string(),
+            },
+        }
+    }
+
+    async fn signals(&self, run: &WatchedRun, fold: Fold<'_>) -> Result<Option<Folded>> {
+        match fold {
+            Fold::Configure(config) => self.configure_signals(run, config).await.map(|()| None),
+            Fold::Read { terminal, previous } => self.read_signals(run, terminal, previous).await,
+        }
+    }
+
+    async fn release(&self, why: Release<'_>) -> Result<()> {
+        if let Release::Unwatched(run) = why {
+            let mut feed = self.feed.lock().await;
+            feed.summaries.remove(&run.id);
+            feed.clocks.remove(&run.id);
+            feed.signal_pages.remove(&run.id);
+        }
+        Ok(())
     }
 
     async fn read_log(

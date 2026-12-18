@@ -23,7 +23,7 @@ pub struct PublicFeed {
 
 impl PublicFeed {
     pub fn cache_path(&self) -> PathBuf {
-        system::config::cache_root().join(self.file)
+        system::paths::cache_root().join(self.file)
     }
 
     pub fn read<T: DeserializeOwned + Default>(&self) -> Result<T> {
@@ -38,7 +38,7 @@ impl PublicFeed {
     }
 
     pub async fn refresh<T: DeserializeOwned>(&self) -> Result<()> {
-        let api = crate::credentials::openresearch_api_url().await;
+        let api = crate::credentials::openresearch_api_url().await?;
         let body = match crate::openresearch::public_feed(&api, self.path).await? {
             Some(body) => body,
             None => self
@@ -49,11 +49,11 @@ impl PublicFeed {
         serde_json::from_str::<T>(&body)
             .with_context(|| format!("{api}{} did not answer with {}", self.path, self.what))?;
 
-        let cache = system::config::cache_root();
+        let cache = system::paths::cache_root();
         std::fs::create_dir_all(&cache)
             .with_context(|| format!("Could not create {}", cache.display()))?;
         let path = self.cache_path();
-        system::atomic_write_with_mode(&path, body.as_bytes(), None)
+        system::paths::atomic_write_with_mode(&path, body.as_bytes(), None)
             .with_context(|| format!("Could not write {}", path.display()))
     }
 
@@ -82,7 +82,7 @@ impl PublicFeed {
                         wait
                     }
                 };
-                tokio::time::sleep(system::config::paced(wait)).await;
+                tokio::time::sleep(system::clock::paced(wait)).await;
             }
         });
     }

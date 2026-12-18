@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::convert::Infallible;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::{Path, Query, State};
@@ -12,35 +12,31 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use futures::{Stream, StreamExt};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
 
-use super::command::{Agent, Command, Cx};
+use super::command::{Command, Cx};
 use super::ApiError;
-use super::SessionPath;
-use ::runs::bus::RunEvent;
 use ::runs::commands::engine::{read_log, Filter, Unavailable};
-use ::runs::commands::RunHost;
-use ::runs::logs::{kept_log, kept_page};
-pub(crate) use ::runs::runtime::{Commands, ComputeAction, ComputeArgs, PromptEndpoint};
+use ::runs::RunEvent;
+use ::runs::Runs;
+pub(crate) use ::runs::{ComputeAction, ComputeArgs, PromptEndpoint};
 use axum::http::Method;
-use compute::api::{ByteRange, LogPage};
-use runs::Engine;
-use schemars::JsonSchema;
-use store::{Store, StoredRun};
+use compute::StoredRun;
+use store::Store;
 use system::error::{anyhow, Context, Result};
-
-static SERVER: OnceLock<Arc<Api>> = OnceLock::new();
 
 pub(crate) type Admit = Box<dyn Fn(&str) -> Result<Box<dyn Send>> + Send + Sync>;
 
 pub(crate) struct Api {
     instance: String,
     token: String,
-    pub(crate) runs: Arc<RunHost>,
+    pub(crate) runs: Arc<Runs>,
+    store: std::sync::Mutex<Store>,
+    data_dir: PathBuf,
     admit: Admit,
-    chat: Arc<chats::ChatHost>,
+    turns: Arc<turns::Turns>,
     clients: AtomicUsize,
 }
 
@@ -48,18 +44,19 @@ impl Api {
     pub fn new(
         instance: String,
         token: String,
-        engine: Arc<Engine>,
-        commands: Arc<dyn Commands>,
+        runs: Arc<Runs>,
         admit: Admit,
-        chat: Arc<chats::ChatHost>,
+        turns: Arc<turns::Turns>,
         data_dir: PathBuf,
     ) -> Result<Self> {
         Ok(Self {
             instance,
             token,
-            runs: Arc::new(RunHost::new(engine, commands, data_dir)?),
+            runs,
+            store: std::sync::Mutex::new(Store::open_at(data_dir.clone())?),
+            data_dir,
             admit,
-            chat,
+            turns,
             clients: AtomicUsize::new(0),
         })
     }
@@ -73,7 +70,7 @@ impl Api {
         let admission = (self.admit)(&project)?;
         let defaulted = args.backend.is_none();
         crate::local::apply_compute_default(
-            &self.runs.store(),
+            &self.store(),
             &project,
             &mut args.backend,
             &mut args.flavor,
@@ -99,11 +96,13 @@ impl Api {
         }
         compute::validate_run_args(&args.run_spec())?;
         let warnings = {
-            let store = self.runs.store();
+            let store = self.store();
             let mut warnings = crate::local::trackio::launch_warnings(&store, &project, &backend)?;
-            warnings.extend(store.get_local_project(&project)?.and_then(|project| {
-                ::runs::experiments::legacy_root_warning(&project, experiment)
-            }));
+            warnings.extend(
+                ::projects::get_local_project(&store, &project)?.and_then(|project| {
+                    ::runs::experiments::legacy_root_warning(&project, experiment)
+                }),
+            );
             warnings
         };
         let warned = |error: system::error::Error| {
@@ -117,22 +116,33 @@ impl Api {
             .await
             .map_err(warned)?;
         let chat = args.chat_session_id.clone();
+        let swarm_slot = match &chat {
+            Some(chat) => chats::wire::admit_swarm_run(chat).await.map_err(warned)?,
+            None => None,
+        };
         let id = self
             .runs
-            .commands
-            .run(args, admission)
+            .launch(args, Box::new((admission, swarm_slot)))
             .await
             .map_err(warned)?;
         if let Some(chat) = chat {
-            if let Err(error) = chats::report::after_turn(&self.runs.store(), &chat) {
+            if let Err(error) = chats::wire::report_after_launch(&self.store(), &chat) {
                 eprintln!("orx up: report: marking chat {chat}'s launch of run {id}: {error:#}");
             }
         }
         Ok((id, backend, warnings))
     }
 
+    pub(crate) fn store(&self) -> std::sync::MutexGuard<'_, Store> {
+        self.store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn view(&self, run: &StoredRun) -> Result<Value> {
-        Ok(serde_json::to_value(self.runs.api_run(run)?)?)
+        Ok(serde_json::to_value(
+            self.runs.api_run(&self.store(), run)?,
+        )?)
     }
 
     pub(crate) async fn force_stop_runs(&self, wait: Duration) {
@@ -151,10 +161,10 @@ impl Api {
                 };
                 let mut unsettled = false;
                 for run in runs {
-                    if run.after_quit != store::AfterQuit::NeedsApp {
+                    if run.after_quit != runs::AfterQuit::NeedsApp {
                         continue;
                     }
-                    let stored = match self.runs.run(&run.run_id) {
+                    let stored = match ::runs::resolve::resolve_run(&self.store(), &run.run_id) {
                         Ok(stored) => stored,
                         Err(error) => {
                             eprintln!("orx up: could not stop run {}: {error:#}", run.run_id);
@@ -162,14 +172,13 @@ impl Api {
                         }
                     };
                     let launched = compute::handle::handle_of(&stored).is_some();
-                    unsettled |= !launched || self.runs.engine.delivering_cancel(&stored.id);
+                    unsettled |= !launched || self.runs.stopping(&stored.id);
                     if !asked.insert((run.run_id, launched)) {
                         continue;
                     }
                     stops.push(async move {
                         if let Err(error) = self
                             .runs
-                            .commands
                             .cancel(&stored, "Stopped when OpenResearch was force quit.", None)
                             .await
                         {
@@ -181,7 +190,7 @@ impl Api {
                     return;
                 }
 
-                let poll = tokio::time::sleep(system::config::paced(Duration::from_millis(250)));
+                let poll = tokio::time::sleep(system::clock::paced(Duration::from_millis(250)));
                 tokio::select! {
                     Some(()) = stops.next() => {}
                     () = poll => {}
@@ -193,34 +202,23 @@ impl Api {
         }
     }
 
-    pub(crate) async fn pending_work(&self) -> Result<store::PendingWork> {
-        let working = self.chat.turns.busy_sessions().await;
-        let stopped = self.chat.turns.stopped_by_restart().await;
-        let mut work = self
-            .runs
-            .store()
-            .pending_work(&working, system::holds::sessions())?;
-        for agent in &mut work.agents {
-            agent.resumes_after_restart = !stopped.contains(&agent.session_id);
-        }
-        Ok(work)
+    pub(crate) async fn pending_work(&self) -> Result<runs::PendingWork> {
+        let working = self.turns.busy().await;
+        let stopped = self.turns.state().stopped_by_restart().await;
+        ::runs::Runs::pending_work(crate::OWNERS, &self.store(), &working, &stopped)
     }
 
     pub(super) async fn busy(&self) -> Result<bool> {
-        Ok(!self.pending_work().await?.is_empty()
-            || self.runs.store().has_unsent_run_notices()?
-            || self.sse_clients() != 0)
+        let working = self.turns.busy().await;
+        Ok(
+            ::runs::Runs::has_pending_work(crate::OWNERS, &self.store(), &working)?
+                || self.sse_clients() != 0,
+        )
     }
 
     pub fn sse_clients(&self) -> usize {
         self.clients.load(Ordering::SeqCst)
     }
-}
-
-pub(crate) fn install(api: Arc<Api>) -> Result<()> {
-    SERVER
-        .set(api)
-        .map_err(|_| anyhow!("The run engine is already installed"))
 }
 
 pub(crate) fn routes(api: Arc<Api>) -> Router {
@@ -249,7 +247,7 @@ async fn run_image(
 ) -> std::result::Result<Response, ApiError> {
     let preview = tokio::task::spawn_blocking(move || {
         let store = Store::open()?;
-        let Some(run) = store.get_run(&id)? else {
+        let Some(run) = ::runs::Runs::find(&store, ::runs::Find::Id(&id))?.pop() else {
             return Ok(None);
         };
         ::runs::media::open_preview(&store, &run, &query.path, &query.v)
@@ -270,110 +268,18 @@ async fn run_image(
 
 type ApiResult<T> = std::result::Result<T, ApiError>;
 
-pub(crate) async fn run_log(
-    id: &str,
-    range: ByteRange,
-    expected: Option<compute::api::FileIdent>,
-) -> Result<LogPage> {
-    let Ok(api) = installed() else {
-        let data_dir = system::data_dir::data_dir();
-        return kept_page(&kept_log(&data_dir, id)?, &range, expected.as_ref())?
-            .ok_or_else(|| anyhow!("This computer keeps none of run {id}'s log"));
-    };
-    match read_log(&api.runs, id, range, expected).await {
-        Ok(Ok(page)) => Ok(page),
-        Ok(Err(Unavailable { host, .. })) => Err(anyhow!(
-            "The log is on {}, which is out of contact",
-            host.as_deref().unwrap_or("the run's machine")
-        )),
-        Err(ApiError(_, message)) => Err(anyhow!("{message}")),
+impl Api {
+    pub(crate) fn event_client(self: &Arc<Self>) -> Result<impl Send> {
+        self.clients.fetch_add(1, Ordering::SeqCst);
+        let subscription = Subscription {
+            api: self.clone(),
+            _log: None,
+        };
+        if super::IDLE_EXIT.load(Ordering::SeqCst) {
+            return Err(anyhow!("Run engine is shutting down"));
+        }
+        Ok(subscription)
     }
-}
-
-pub(crate) fn notices_queued(chats: Vec<String>) {
-    if let (Ok(api), false) = (installed(), chats.is_empty()) {
-        api.runs.engine.bus.publish(RunEvent::Notices { chats });
-    }
-}
-
-pub(crate) fn flag_turn_changed(store: &Store, turn_id: &str) {
-    match store.flag_wake_runs_for_turn(turn_id) {
-        Ok(runs) => runs.into_iter().for_each(flag_changed),
-        Err(error) => eprintln!("orx up: could not refresh flags for turn {turn_id}: {error:#}"),
-    }
-}
-
-pub(crate) fn flag_changed(run_id: String) {
-    if let Ok(api) = installed() {
-        api.runs.engine.bus.publish(RunEvent::FlagReview { run_id });
-    }
-}
-
-pub(crate) fn cancel_error(run_id: &str) -> Option<String> {
-    installed().ok()?.runs.engine.cancel_error(run_id)
-}
-
-pub(super) fn installed() -> Result<&'static Arc<Api>> {
-    SERVER
-        .get()
-        .ok_or_else(|| anyhow!("Run engine is not initialized"))
-}
-
-pub(crate) async fn busy() -> Result<bool> {
-    installed()?.busy().await
-}
-
-pub(crate) async fn force_stop_runs() {
-    match installed() {
-        Ok(api) => api.force_stop_runs(Duration::from_secs(10)).await,
-        Err(error) => eprintln!("orx up: could not stop runs before quitting: {error:#}"),
-    }
-}
-
-pub(crate) async fn cancel_run(
-    run: &StoredRun,
-    reason: &str,
-    stop: Option<&store::StopContext>,
-) -> Result<()> {
-    installed()?.runs.commands.cancel(run, reason, stop).await
-}
-
-pub(crate) fn host_target(host: &str, slurm: bool) -> Result<remote::ssh::SshTarget> {
-    installed()?.runs.commands.host_target(host, slurm)
-}
-
-pub(crate) fn host_states(host: &str) -> Result<Vec<(String, remote::transport::HostState)>> {
-    Ok(installed()?.runs.commands.host_states(host))
-}
-
-pub(crate) async fn check_compute(
-    action: ComputeAction,
-    args: ComputeArgs,
-    prompt: Option<remote::transport::Prompt>,
-) -> Result<Value> {
-    installed()?
-        .runs
-        .commands
-        .compute(action, args, prompt)
-        .await
-}
-
-pub(crate) fn follow_log(run: &str) -> Result<Box<dyn Send>> {
-    installed()?.runs.commands.follow_log(run)
-}
-
-pub(crate) fn run_events() -> Result<broadcast::Receiver<RunEvent>> {
-    Ok(installed()?.runs.engine.bus.subscribe())
-}
-
-pub(crate) fn event_client() -> Result<impl Send> {
-    let api = installed()?.clone();
-    api.clients.fetch_add(1, Ordering::SeqCst);
-    let subscription = Subscription { api, _log: None };
-    if super::IDLE_EXIT.load(Ordering::SeqCst) {
-        return Err(anyhow!("Run engine is shutting down"));
-    }
-    Ok(subscription)
 }
 
 pub(super) async fn older_cli() -> ApiError {
@@ -403,67 +309,6 @@ async fn hello(
     ))
 }
 
-pub(crate) struct Milestone;
-
-#[derive(Serialize, Deserialize, JsonSchema)]
-pub(crate) struct MilestoneRequest {
-    pub(crate) note: String,
-}
-
-#[derive(Serialize, Deserialize, JsonSchema)]
-#[serde(untagged)]
-pub(crate) enum MilestoneNoted {
-    Skipped { noted: bool, why: String },
-    Noted { noted: bool },
-}
-
-impl Command for Milestone {
-    const NAME: &'static str = "chat.milestone";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/milestone";
-    const AGENT: Agent = Agent::CLI;
-    type Path = SessionPath;
-    type Input = MilestoneRequest;
-    type Output = MilestoneNoted;
-    type Error = ApiError;
-    type Cx = super::command::Cx;
-
-    async fn handle(
-        _: Cx,
-        SessionPath { id }: SessionPath,
-        request: MilestoneRequest,
-    ) -> ApiResult<MilestoneNoted> {
-        use chats::report;
-        let api = installed()?;
-        let note = request
-            .note
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        if note.is_empty() || note.chars().count() > report::MAX_NOTE {
-            return Err(ApiError(
-                StatusCode::BAD_REQUEST,
-                format!(
-                    "Say what changed in at most {} characters: `orx milestone \"<what changed>\"`.",
-                    report::MAX_NOTE
-                ),
-            ));
-        }
-        let store = api.runs.store();
-        // Not 404, which `orx milestone` reads as an `orx up` older than this route.
-        let chat = store.get_chat_session(&id)?.ok_or_else(|| {
-            ApiError(
-                StatusCode::GONE,
-                format!("Chat {id} no longer exists, so it has no status report."),
-            )
-        })?;
-        Ok(match report::milestone(&store, &chat, &note)? {
-            report::Milestone::Noted => MilestoneNoted::Noted { noted: true },
-            report::Milestone::Skipped(why) => MilestoneNoted::Skipped { noted: false, why },
-        })
-    }
-}
-
 pub(crate) struct PendingWork;
 
 impl Command for PendingWork {
@@ -472,12 +317,12 @@ impl Command for PendingWork {
     const PATH: &'static str = "/api/pending-work";
     type Path = ();
     type Input = ();
-    type Output = store::PendingWork;
+    type Output = runs::PendingWork;
     type Error = ApiError;
     type Cx = super::command::Cx;
 
-    async fn handle(_: Cx, (): (), (): ()) -> ApiResult<store::PendingWork> {
-        Ok(installed()?.pending_work().await?)
+    async fn handle(cx: Cx, (): (), (): ()) -> ApiResult<runs::PendingWork> {
+        Ok(cx.state.runs.pending_work().await?)
     }
 }
 
@@ -513,7 +358,7 @@ async fn blocking_view(
 }
 
 async fn view(State(api): State<Arc<Api>>, Path(id): Path<String>) -> Response {
-    blocking_view(move || ::runs::view::described(&Store::open_at(api.runs.data_dir.clone())?, &id))
+    blocking_view(move || ::runs::view::described(&Store::open_at(api.data_dir.clone())?, &id))
         .await
 }
 
@@ -543,8 +388,8 @@ fn save_view(
     expected: Option<&str>,
     body: ViewBody,
 ) -> std::result::Result<Value, ::runs::view::Refusal> {
-    let store = api.runs.store();
-    let current = ::runs::view::etag(store.experiment_monitor_settings(id)?.as_ref());
+    let store = api.store();
+    let current = ::runs::view::saved(&store, id)?.etag();
     let source = ::runs::view::Source {
         file: body.file.as_deref(),
         patterns: body.pattern_file.as_deref(),
@@ -560,13 +405,13 @@ fn save_view(
         &source,
     )?;
     if body.patterns.is_some() {
-        api.runs.commands.collect_signals_now();
+        api.runs.collect_signals_now();
     }
-    match store.list_runs_by_experiment(id) {
+    match ::runs::Runs::find(&store, ::runs::Find::Experiment(id)) {
         Ok(runs) => {
             let now = system::now_ms();
             for run in runs {
-                if let Err(error) = ::runs::monitor::advance(&store, &run, now) {
+                if let Err(error) = api.runs.advance_monitor(&store, &run, now) {
                     eprintln!("orx up: run {} after its view changed: {error:#}", run.id);
                 }
             }
@@ -590,7 +435,7 @@ async fn edit_chart(
     Path(id): Path<String>,
     Json(body): Json<ChartEditBody>,
 ) -> Response {
-    use runs::{monitor, view};
+    use runs::view;
     use view::Refusal;
 
     blocking_view(move || {
@@ -600,15 +445,15 @@ async fn edit_chart(
             )
         };
         let (experiment, expected) = {
-            let store = api.runs.store();
-            let run = store
-                .get_run(&id)?
+            let store = api.store();
+            let run = ::runs::Runs::find(&store, ::runs::Find::Id(&id))?
+                .pop()
                 .ok_or_else(|| Refusal::Missing(format!("Run {id} not found.")))?;
-            let raw = store.experiment_monitor_settings(&run.experiment_id)?;
-            let matches = match view::stored(raw.as_ref()) {
+            let saved = view::saved(&store, &run.experiment_id)?;
+            let matches = match saved.markup() {
                 Some(markup) => !body.is_default && markup == body.markup,
                 None if body.is_default => {
-                    let (_, monitor) = monitor::monitor(&store, &run)?;
+                    let (_, monitor) = api.runs.monitor(&store, &run)?;
                     monitor["viewFrom"]["isDefault"] == true
                         && monitor["viewFrom"]["markup"] == body.markup
                 }
@@ -617,7 +462,7 @@ async fn edit_chart(
             if !matches {
                 return Err(changed());
             }
-            (run.experiment_id, view::etag(raw.as_ref()))
+            (run.experiment_id, saved.etag())
         };
         let markup = view::edit_chart(&body.markup, body.block, body.edit)?;
         save_view(
@@ -671,24 +516,7 @@ async fn show_view(
                     .into(),
             )
         })?;
-        let runs: Vec<String> = reading
-            .runs
-            .store()
-            .chat_shown_runs()?
-            .into_iter()
-            .filter(|shown| shown.session_id == chat)
-            .map(|shown| shown.run.id)
-            .collect();
-        match runs.as_slice() {
-            [shown] => Ok(shown.clone()),
-            [] => Err(Refusal::Missing(
-                "No run is shown in this chat. Pass its id with `orx exp view show RUN`.".into(),
-            )),
-            _ => Err(Refusal::Invalid(format!(
-                "This chat shows several runs: {}. Choose one with `orx exp view show RUN`.",
-                runs.join(", ")
-            ))),
-        }
+        ::runs::resolve::shown_run(crate::OWNERS, &reading.store(), chat)
     };
     let id = if id == crate::local::resolve::SHOWN_RUN {
         match tokio::task::spawn_blocking(shown).await {
@@ -710,9 +538,9 @@ async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) ->
     let (given, run) = (body.clone(), id.clone());
     let reading = api.clone();
     let patterns = tokio::task::spawn_blocking(move || {
-        let store = reading.runs.store();
-        let row = store
-            .get_run(&run)?
+        let store = reading.store();
+        let row = ::runs::Runs::find(&store, ::runs::Find::Id(&run))?
+            .pop()
             .ok_or_else(|| Refusal::Missing(format!("Run {run} not found.")))?;
         let source = ::runs::view::Source {
             file: given.file.as_deref(),
@@ -726,8 +554,11 @@ async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) ->
         let list = match &given.patterns {
             Some(list) => list.clone(),
             None => {
-                let raw = store.experiment_monitor_settings(&row.experiment_id)?;
-                json!(::runs::view::stored_patterns(&row.experiment_id, raw.as_ref())?.patterns)
+                json!(
+                    ::runs::view::saved(&store, &row.experiment_id)?
+                        .patterns()?
+                        .patterns
+                )
             }
         };
         let patterns = ::runs::view::patterns(&list, &source, &fix)?.1;
@@ -778,20 +609,21 @@ async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) ->
         None => None,
     };
     blocking_view(move || {
-        let store = api.runs.store();
+        let store = api.store();
         if show {
-            let run = store.get_run(&id)?
+            let run = ::runs::Runs::find(&store, ::runs::Find::Id(&id))?
+                .pop()
                 .ok_or_else(|| Refusal::Missing(format!("Run {id} not found.")))?;
-            let raw = store.experiment_monitor_settings(&run.experiment_id)?;
-            let (projection, monitor) = ::runs::monitor::monitor(&store, &run)?;
+            let saved = ::runs::view::saved(&store, &run.experiment_id)?;
+            let (projection, monitor) = api.runs.monitor(&store, &run)?;
 
             let kept = if projection.snapshot().is_none() {
                 ::runs::monitor::checkpoint(&store, &id)?
             } else { None };
             let snapshot = projection.snapshot().or(kept.as_deref());
-            let configured = ::runs::view::stored_plan(&run.experiment_id, raw.as_ref())?;
+            let configured = saved.plan()?;
             let plan = snapshot.and_then(|snapshot| snapshot.plan.as_deref()).unwrap_or(&configured);
-            let pattern_hash = ::runs::view::stored_patterns(&run.experiment_id, raw.as_ref())?.hash();
+            let pattern_hash = saved.patterns()?.hash();
             let folded = folded.as_ref().filter(|folded| {
                 let log_changed = generation.as_deref() != snapshot.map(|snapshot| snapshot.generation.as_str());
                 if log_changed {
@@ -801,7 +633,7 @@ async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) ->
                 } else { return true; }
                 false
             });
-            if store.experiment_monitor_settings(&run.experiment_id)? != raw {
+            if ::runs::view::saved(&store, &run.experiment_id)? != saved {
                 return Err(Refusal::Changed(format!("The view changed while reading it. Run `orx exp view show {id}` again.")));
             }
             let text = ::runs::view::shown(
@@ -816,6 +648,7 @@ async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) ->
         };
         ::runs::view::check(
             &store,
+            &api.runs,
             &id,
             body.markup.as_deref(),
             folded.as_ref(),
@@ -839,11 +672,11 @@ async fn monitor(
     headers: axum::http::HeaderMap,
 ) -> Response {
     let read = tokio::task::spawn_blocking(move || -> Result<Option<_>> {
-        let store = Store::open_at(api.runs.data_dir.clone())?;
-        let Some(run) = store.get_run(&id)? else {
+        let store = Store::open_at(api.data_dir.clone())?;
+        let Some(run) = ::runs::Runs::find(&store, ::runs::Find::Id(&id))?.pop() else {
             return Ok(None);
         };
-        ::runs::monitor::monitor(&store, &run).map(Some)
+        api.runs.monitor(&store, &run).map(Some)
     })
     .await;
     let (projection, monitor) = match read {
@@ -896,7 +729,7 @@ async fn events(
     Query(filter): Query<Filter>,
 ) -> ApiResult<Sse<impl Stream<Item = std::result::Result<Event, Infallible>>>> {
     // Subscribe before taking the snapshot so a concurrent commit cannot be lost.
-    let receiver = api.runs.engine.bus.subscribe();
+    let receiver = api.runs.events();
     let rows = filter.rows(&api.runs)?;
     let snapshot = if filter.wait {
         let values: Result<Vec<_>> = rows.iter().map(|run| api.view(run)).collect();
@@ -908,16 +741,16 @@ async fn events(
     };
     let completed: HashSet<_> = rows
         .iter()
-        .filter(|run| store::is_terminal_status(&run.status))
+        .filter(|run| runs::is_terminal_status(&run.status))
         .map(|run| run.id.clone())
         .collect();
     let initial = if filter.wait && filter.project.is_some() && filter.experiment.is_none() {
         rows.iter()
-            .all(|run| store::is_terminal_status(&run.status))
+            .all(|run| runs::is_terminal_status(&run.status))
             .then(|| json!({"drained":true}))
     } else if filter.wait {
         rows.first()
-            .filter(|run| store::is_terminal_status(&run.status))
+            .filter(|run| runs::is_terminal_status(&run.status))
             .map(|run| api.view(run))
             .transpose()?
     } else if filter.run.is_some() {
@@ -927,7 +760,7 @@ async fn events(
     };
     let log = if filter.follow {
         Some(
-            api.runs.commands.follow_log(
+            api.runs.follow_log(
                 filter
                     .run
                     .as_deref()
@@ -965,7 +798,8 @@ async fn events(
                             }
                             _ => unreachable!(),
                         };
-                        api.runs.run(run_id).and_then(|run| {
+                        let run = ::runs::resolve::resolve_run(&api.store(), run_id);
+                        run.and_then(|run| {
                             if !filter.matches(&run) || filter.wait && completed.contains(run_id) {
                                 return Ok(None);
                             }
@@ -1013,7 +847,7 @@ async fn events(
                             filter.rows(&api.runs).and_then(|rows| {
                                 rows.iter()
                                     .find(|run| {
-                                        store::is_terminal_status(&run.status)
+                                        runs::is_terminal_status(&run.status)
                                             && !completed.contains(&run.id)
                                     })
                                     .map(|run| api.view(run))
@@ -1027,7 +861,7 @@ async fn events(
                 match result {
                     Ok(Some(value)) => {
                         let done = filter.wait
-                            && store::is_terminal_status(
+                            && runs::is_terminal_status(
                                 value["status"].as_str().unwrap_or_default(),
                             );
                         return Some((

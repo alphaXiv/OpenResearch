@@ -78,7 +78,7 @@ fn app_link(arg: &str) -> Option<String> {
 fn install_desktop_entry() {
     let (Some(appimage), Some(data)) = (
         crate::updates::running_appimage(),
-        system::config::data_local_dir(),
+        system::paths::data_local_dir(),
     ) else {
         return;
     };
@@ -184,8 +184,8 @@ enum CloseAnswer {
 }
 
 #[cfg_attr(not(desktop_app), allow(dead_code))]
-fn close_alert_description(work: &store::PendingWork) -> String {
-    use store::AfterQuit;
+fn close_alert_description(work: &runs::PendingWork) -> String {
+    use runs::AfterQuit;
     use system::holds::SessionKind;
 
     let mut lines = Vec::new();
@@ -305,7 +305,7 @@ pub async fn run() {
     hydrate_shell_env().await;
     #[cfg(target_os = "linux")]
     install_desktop_entry();
-    let _telemetry = account::telemetry::TelemetrySession::start_app();
+    let _telemetry = account::telemetry::TelemetrySession::start_app(crate::OWNERS);
     #[cfg(target_os = "linux")]
     let media_available = media::available().await;
     let discovered = match crate::commands::remote_host::canonical_data_dir() {
@@ -661,7 +661,7 @@ mod instance {
     unsafe impl Send for FocusRequests {}
 
     pub(super) fn claim(link: Option<&str>) -> Option<FocusRequests> {
-        let link_dir = system::config::data_local_dir().map(|dir| dir.join("OpenResearch"));
+        let link_dir = system::paths::data_local_dir().map(|dir| dir.join("OpenResearch"));
         // Bound before the calls, so no drop runs between CreateMutexW and GetLastError.
         let (event_name, mutex_name) = (super::wide(FOCUS_EVENT), super::wide(MUTEX));
         // SAFETY: both names are NUL-terminated and outlive the calls; null security
@@ -726,7 +726,7 @@ mod instance {
             return Some((dir, "openresearch-app".to_string()));
         }
         let host = std::fs::read_to_string("/proc/sys/kernel/hostname").ok()?;
-        let dir = system::config::cache_dir()?.join("openresearch");
+        let dir = system::paths::cache_dir()?.join("openresearch");
         Some((dir, format!("openresearch-app-{}", host.trim())))
     }
 
@@ -802,11 +802,11 @@ mod instance {
         socket: &Path,
         wait: Duration,
         link: Option<&str>,
-    ) -> std::io::Result<Option<system::file_lock::FileLock>> {
+    ) -> std::io::Result<Option<system::lock::FileLock>> {
         let deadline = Instant::now() + wait;
         loop {
             match file.try_lock() {
-                Ok(()) => return Ok(Some(system::file_lock::FileLock::new(file))),
+                Ok(()) => return Ok(Some(system::lock::FileLock::new(file))),
                 Err(TryLockError::Error(error)) => return Err(error),
                 Err(TryLockError::WouldBlock) => {}
             }
@@ -1372,7 +1372,16 @@ mod imp {
         #[cfg(target_os = "macos")]
         add_window_material(&webview);
 
-        let mut zoom_percent = crate::config::desktop_zoom_percent();
+        let mut zoom_percent = match system::settings::read() {
+            Ok(settings) => settings
+                .desktop_zoom_percent
+                .filter(|percent| (50..=200).contains(percent))
+                .unwrap_or(100),
+            Err(error) => {
+                eprintln!("openresearch app: could not read the saved page zoom: {error:#}");
+                100
+            }
+        };
         if let Err(error) = sync_page_zoom(&webview, zoom_percent, false) {
             eprintln!("openresearch app: could not restore page zoom: {error}");
         }
@@ -1668,7 +1677,9 @@ mod imp {
                             zoom_percent = next;
                             #[cfg(target_os = "macos")]
                             align_traffic_lights(&window, zoom_percent);
-                            if let Err(error) = crate::config::set_desktop_zoom_percent(next) {
+                            if let Err(error) = system::settings::update(|settings| {
+                                settings.desktop_zoom_percent = Some(next)
+                            }) {
                                 eprintln!("openresearch app: could not save page zoom: {error}");
                             }
                         }
@@ -2350,7 +2361,7 @@ mod imp {
 
     fn ask_natively(window: &Window, pending: &serde_json::Value) {
         let title = "Work is still running";
-        let pending = serde_json::from_value::<store::PendingWork>(pending.clone());
+        let pending = serde_json::from_value::<runs::PendingWork>(pending.clone());
         let description = pending.as_ref().map_or_else(
             |_| "Agents or experiments are still running.".to_string(),
             super::close_alert_description,

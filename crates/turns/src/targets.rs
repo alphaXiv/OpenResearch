@@ -4,10 +4,12 @@ use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
+use crate::db::StoredChatMessage;
 use crate::env::shell_hook_dir;
 use crate::stored_to_wire;
-use agents::api::{WireMessage, WirePart, WireToolState};
-use store::{Store, StoredChatMessage};
+use crate::Turns;
+use agents::transcript::{WireMessage, WirePart, WireToolState};
+use store::Store;
 
 pub const TOOL_TEXT_CAP: usize = 16_000;
 pub const TOOL_TEXT_TRUNCATION_MARKER: &str = "\n… [output truncated]";
@@ -287,13 +289,13 @@ pub fn safe_session_name(session_id: &str) -> String {
 pub fn target_event_path(session_id: &str, message_id: &str) -> PathBuf {
     let safe = safe_session_name(session_id);
     let message = safe_session_name(message_id);
-    system::data_dir::data_dir()
+    system::paths::data_dir()
         .join("chat-targets")
         .join(format!("{safe}-{message}.events"))
 }
 
 pub fn target_event_pointer(session_id: &str) -> PathBuf {
-    system::data_dir::data_dir()
+    system::paths::data_dir()
         .join("chat-targets")
         .join(format!("{}.current", safe_session_name(session_id)))
 }
@@ -486,7 +488,11 @@ pub fn attach_target_event(
     ids.into_iter().collect()
 }
 
-pub fn reconcile_target_file(session_id: &str, message_id: &str) -> Option<WireMessage> {
+pub fn reconcile_target_file(
+    owners: store::Owners,
+    session_id: &str,
+    message_id: &str,
+) -> Option<WireMessage> {
     let path = target_event_path(session_id, message_id);
     let mut contents = String::new();
     if let Ok(file) = std::fs::File::open(&path) {
@@ -497,7 +503,7 @@ pub fn reconcile_target_file(session_id: &str, message_id: &str) -> Option<WireM
     let Ok(store) = Store::open() else {
         return None;
     };
-    let Ok(messages) = store.list_chat_messages(session_id) else {
+    let Ok(messages) = Turns::messages(&store, session_id) else {
         return None;
     };
     let stored = messages.iter().find(|message| message.id == message_id)?;
@@ -536,15 +542,18 @@ pub fn reconcile_target_file(session_id: &str, message_id: &str) -> Option<WireM
         claimed.extend(part_ids);
     }
     settle_interrupted_tool_parts(&mut message.parts);
-    if store
-        .upsert_chat_message(&StoredChatMessage {
+    if Turns::upsert_message(
+        &store,
+        owners,
+        &StoredChatMessage {
             id: message.id.clone(),
             session_id: session_id.to_string(),
             role: message.role.clone(),
             parts_json: serde_json::to_value(&message.parts).ok()?,
             ..stored.clone()
-        })
-        .is_err()
+        },
+    )
+    .is_err()
     {
         return None;
     }
@@ -576,7 +585,7 @@ pub fn remove_target_pointer_if_matches(session_id: &str, message_id: &str) {
 }
 
 pub fn cleanup_session_transcript_artifacts(session_id: &str) {
-    let directory = system::data_dir::data_dir().join("chat-targets");
+    let directory = system::paths::data_dir().join("chat-targets");
     let prefix = format!("{}-", safe_session_name(session_id));
     if let Ok(entries) = std::fs::read_dir(&directory) {
         for entry in entries.flatten() {

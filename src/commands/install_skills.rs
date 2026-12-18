@@ -2,25 +2,35 @@ use std::path::{Path, PathBuf};
 
 use tokio::fs;
 
-use agents::{registry, Harness};
+use agents::all;
+use agents::contract::Driver;
 use system::error::{anyhow, Result};
 
-fn installable() -> Vec<Box<dyn Harness>> {
-    registry()
+fn installable() -> Vec<agents::AgentRef> {
+    all()
         .into_iter()
-        .filter(|h| h.skill_target().is_some())
+        .filter(|h| h.skills().target.is_some())
         .collect()
 }
 
-async fn write_shim(harness: &dyn Harness) -> Result<Vec<PathBuf>> {
-    let primary = harness
-        .skill_target()
-        .ok_or_else(|| anyhow!("{} has no installable skill", harness.name()))?;
+fn present(all: &[agents::AgentRef]) -> Vec<&dyn Driver> {
+    all.iter()
+        .map(agents::AgentRef::as_ref)
+        .filter(|h| h.skills().config_home.is_some_and(|home| home.exists()))
+        .collect()
+}
+
+async fn write_shim(harness: &dyn Driver) -> Result<Vec<PathBuf>> {
+    let skills = harness.skills();
+    let primary = skills
+        .target
+        .ok_or_else(|| anyhow!("{} has no installable skill", harness.spec().name))?;
     let shim = harness
-        .skill_shim()
-        .ok_or_else(|| anyhow!("{} has no skill shim", harness.name()))?;
+        .spec()
+        .skill_shim
+        .ok_or_else(|| anyhow!("{} has no skill shim", harness.spec().name))?;
     let mut written = Vec::new();
-    for (path, contents) in std::iter::once((primary, shim)).chain(harness.extra_skill_targets()) {
+    for (path, contents) in std::iter::once((primary, shim)).chain(skills.extra_targets) {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).await?;
         }
@@ -32,12 +42,12 @@ async fn write_shim(harness: &dyn Harness) -> Result<Vec<PathBuf>> {
 
 pub async fn run(args: crate::InstallSkillsArgs) -> Result<()> {
     let all = installable();
-    let targets: Vec<&dyn Harness> = match args.agent.as_deref() {
-        Some("all") | Some("both") => all.iter().map(Box::as_ref).collect(),
+    let targets: Vec<&dyn Driver> = match args.agent.as_deref() {
+        Some("all") | Some("both") => all.iter().map(agents::AgentRef::as_ref).collect(),
         Some(name) => {
-            let selected: Vec<&dyn Harness> = all
+            let selected: Vec<&dyn Driver> = all
                 .iter()
-                .map(Box::as_ref)
+                .map(agents::AgentRef::as_ref)
                 .filter(|h| matches_agent(*h, name))
                 .collect();
             if selected.is_empty() {
@@ -48,13 +58,9 @@ pub async fn run(args: crate::InstallSkillsArgs) -> Result<()> {
             selected
         }
         None => {
-            let present: Vec<&dyn Harness> = all
-                .iter()
-                .map(Box::as_ref)
-                .filter(|h| h.is_installed_locally())
-                .collect();
+            let present = present(&all);
             if present.is_empty() {
-                all.iter().map(Box::as_ref).collect()
+                all.iter().map(agents::AgentRef::as_ref).collect()
             } else {
                 present
             }
@@ -65,7 +71,7 @@ pub async fn run(args: crate::InstallSkillsArgs) -> Result<()> {
         for path in write_shim(harness).await? {
             println!(
                 "\u{2713} Installed {} skill \u{2192} {}",
-                harness.name(),
+                harness.spec().name,
                 path.display()
             );
         }
@@ -73,7 +79,7 @@ pub async fn run(args: crate::InstallSkillsArgs) -> Result<()> {
             for path in write_full_skills(harness).await? {
                 println!(
                     "\u{2713} Installed {} skill \u{2192} {}",
-                    harness.name(),
+                    harness.spec().name,
                     path.display()
                 );
             }
@@ -83,23 +89,20 @@ pub async fn run(args: crate::InstallSkillsArgs) -> Result<()> {
     Ok(())
 }
 
-fn global_skills_dir(harness: &dyn Harness) -> Option<PathBuf> {
-    Some(harness.skill_target()?.parent()?.parent()?.to_path_buf())
+fn global_skills_dir(harness: &dyn Driver) -> Option<PathBuf> {
+    Some(harness.skills().target?.parent()?.parent()?.to_path_buf())
 }
 
-async fn write_full_skills(harness: &dyn Harness) -> Result<Vec<PathBuf>> {
-    use projects::agent_skills::SkillSet;
+async fn write_full_skills(harness: &dyn Driver) -> Result<Vec<PathBuf>> {
+    use projects::skills::SkillSet;
 
     let base = global_skills_dir(harness)
-        .ok_or_else(|| anyhow!("{} has no global skills dir", harness.name()))?;
+        .ok_or_else(|| anyhow!("{} has no global skills dir", harness.spec().name))?;
     write_skill_set(&base, SkillSet::Full).await
 }
 
-async fn write_skill_set(
-    base: &Path,
-    set: projects::agent_skills::SkillSet,
-) -> Result<Vec<PathBuf>> {
-    use projects::agent_skills::{skills, RETIRED_SKILL_NAMES};
+async fn write_skill_set(base: &Path, set: projects::skills::SkillSet) -> Result<Vec<PathBuf>> {
+    use projects::skills::{bundled as skills, RETIRED_SKILL_NAMES};
 
     for name in RETIRED_SKILL_NAMES {
         match fs::remove_dir_all(base.join(name)).await {
@@ -132,17 +135,14 @@ async fn write_skill_set(
     Ok(written)
 }
 
-fn matches_agent(harness: &dyn Harness, name: &str) -> bool {
-    match harness.id() {
-        "claude-code" => name == "claude" || name == "claude-code",
-        "antigravity" => name == "antigravity" || name == "agy",
-        id => id == name,
-    }
+fn matches_agent(harness: &dyn Driver, name: &str) -> bool {
+    let spec = harness.spec();
+    name.parse().is_ok_and(|id: agents::Harness| id == spec.id) || spec.aliases.contains(&name)
 }
 
 fn tilde(path: &Path) -> String {
     let s = path.to_string_lossy();
-    match system::config::home_dir() {
+    match system::paths::home_dir() {
         Some(home) => match path.strip_prefix(&home) {
             Ok(rel) => format!("~/{}", rel.display()),
             Err(_) => s.into_owned(),
@@ -151,17 +151,23 @@ fn tilde(path: &Path) -> String {
     }
 }
 
-fn describe_targets(harnesses: &[&dyn Harness]) -> String {
-    let width = harnesses.iter().map(|h| h.name().len()).max().unwrap_or(0);
+fn describe_targets(harnesses: &[&dyn Driver]) -> String {
+    let width = harnesses
+        .iter()
+        .map(|h| h.spec().name.len())
+        .max()
+        .unwrap_or(0);
     harnesses
         .iter()
         .flat_map(|h| {
-            let primary = h.skill_target();
-            let extras = h.extra_skill_targets();
-            primary
+            let skills = h.skills();
+            skills
+                .target
                 .into_iter()
-                .chain(extras.into_iter().map(|(p, _)| p))
-                .map(move |target| format!("  {:<width$} \u{2192} {}", h.name(), tilde(&target)))
+                .chain(skills.extra_targets.into_iter().map(|(p, _)| p))
+                .map(move |target| {
+                    format!("  {:<width$} \u{2192} {}", h.spec().name, tilde(&target))
+                })
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -171,11 +177,7 @@ pub async fn offer_install_after_login() {
     use std::io::IsTerminal;
 
     let all = installable();
-    let present: Vec<&dyn Harness> = all
-        .iter()
-        .map(Box::as_ref)
-        .filter(|h| h.is_installed_locally())
-        .collect();
+    let present = present(&all);
     if present.is_empty() || !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
         return;
     }
@@ -202,7 +204,7 @@ pub async fn offer_install_after_login() {
                 for path in paths {
                     println!(
                         "\u{2713} Installed {} skill \u{2192} {}",
-                        harness.name(),
+                        harness.spec().name,
                         tilde(&path)
                     );
                 }

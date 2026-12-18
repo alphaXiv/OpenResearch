@@ -4,81 +4,341 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use crate::db::is_terminal_status;
 use api::ProjectIdPath;
-use api::{bad_request, blocking_api, not_found, Agent, ApiError, Command, Method, StatusCode};
-use async_trait::async_trait;
+use api::{
+    bad_request, blocking_api, not_found, Admit, Agent, ApiError, Command, Host, Method, StatusCode,
+};
 use base64::Engine as _;
-use compute::handle::Handle;
-use compute::jobs::BackendDescriptor;
-use projects::commands::double_option;
-use projects::view::{diff_view, DiffView, ProjectView};
+use compute::{LaunchSpec, StoredRun};
+use futures::future::BoxFuture;
+use projects::git::{Diff, Repo};
+use projects::routes::double_option;
+use projects::routes::{diff_view, DiffView, ProjectView};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use store::{is_terminal_status, LaunchSpec, LocalExperiment, Store, StoredChatSession, StoredRun};
+use store::{LocalExperiment, Store, StoredChatSession};
 use system::error::Result;
 
+use crate::db::RunsDb;
 use crate::run::ApiRun;
-use crate::runtime::Commands;
-use crate::submit::ExpRunArgs;
+use crate::runtime::Runtime;
 use crate::Engine;
+use compute::backend::ExpRunArgs;
+use compute::backend::{ByteRange, FileIdent, LogPage};
 
-#[async_trait]
-pub trait App: Send + Sync {
-    fn runs(&self) -> Result<Arc<RunHost>>;
-    fn admit_project(&self, project_id: &str) -> std::result::Result<Box<dyn Send>, ApiError>;
-    fn reject_if_moving(&self) -> std::result::Result<(), ApiError>;
-    async fn emit_session(&self, session: Option<StoredChatSession>);
-    async fn launch(
-        &self,
-        experiment: &LocalExperiment,
-        args: ExpRunArgs,
-    ) -> Result<(String, String, Vec<String>)>;
-    fn demo_run_label(&self, experiment: &LocalExperiment) -> Option<&'static str>;
-    fn estimate(&self, args: ExpRunArgs) -> Result<String>;
-    fn resume_chats(&self, chats: &[String]);
+type Launched = Result<(String, String, Vec<String>)>;
+type Launch = dyn Fn(LocalExperiment, ExpRunArgs) -> BoxFuture<'static, Launched> + Send + Sync;
+
+type EmitSession = dyn Fn(Option<StoredChatSession>) -> BoxFuture<'static, ()> + Send + Sync;
+type ResumeChats = dyn Fn(Vec<String>) -> BoxFuture<'static, ()> + Send + Sync;
+
+pub struct Wiring {
+    launch: Box<Launch>,
+    emit_session: Box<EmitSession>,
+    resume_chats: Box<ResumeChats>,
+    demo_run_label: fn(&LocalExperiment) -> Option<&'static str>,
+    estimate: fn(ExpRunArgs) -> Result<String>,
+}
+
+impl Wiring {
+    pub fn new(
+        launch: Box<Launch>,
+        emit_session: Box<EmitSession>,
+        resume_chats: Box<ResumeChats>,
+        demo_run_label: fn(&LocalExperiment) -> Option<&'static str>,
+        estimate: fn(ExpRunArgs) -> Result<String>,
+    ) -> Self {
+        Self {
+            launch,
+            emit_session,
+            resume_chats,
+            demo_run_label,
+            estimate,
+        }
+    }
 }
 
 pub struct Cx {
-    pub app: Arc<dyn App>,
-    pub chat: std::result::Result<Option<String>, ApiError>,
+    runs: Arc<Runs>,
+    host: Arc<dyn Host>,
+    wiring: Arc<Wiring>,
+    chat: std::result::Result<Option<String>, ApiError>,
 }
 
-pub struct RunHost {
-    pub engine: Arc<Engine>,
-    pub commands: Arc<dyn Commands>,
-    pub data_dir: PathBuf,
-    store: Mutex<Store>,
-}
-
-impl RunHost {
+impl Cx {
     pub fn new(
-        engine: Arc<Engine>,
-        commands: Arc<dyn Commands>,
+        runs: Arc<Runs>,
+        host: Arc<dyn Host>,
+        wiring: Arc<Wiring>,
+        chat: std::result::Result<Option<String>, ApiError>,
+    ) -> Self {
+        Self {
+            runs,
+            host,
+            wiring,
+            chat,
+        }
+    }
+}
+
+pub struct Runs {
+    pub(crate) engine: Arc<Engine>,
+    pub(crate) runtime: Arc<Runtime>,
+    pub(crate) data_dir: PathBuf,
+    store: Mutex<Store>,
+    leases: system::lease::Leases,
+    pub(crate) owners: store::Owners,
+}
+
+impl Runs {
+    pub fn new(
+        clock: Arc<dyn system::clock::Clock>,
         data_dir: PathBuf,
-    ) -> Result<Self> {
+        ssh_config: Option<PathBuf>,
+        compute: Arc<compute::commands::Wiring>,
+        leases: system::lease::Leases,
+        owners: store::Owners,
+    ) -> Result<Arc<Self>> {
+        let engine = Arc::new(Engine::new(
+            Store::open_at(data_dir.clone())?,
+            clock.clone(),
+            owners,
+        ));
+        let runtime = Runtime::new(engine.clone(), clock, data_dir.clone(), ssh_config, compute);
         let store = Mutex::new(Store::open_at(data_dir.clone())?);
-        Ok(Self {
+        Ok(Arc::new(Self {
             engine,
-            commands,
+            runtime,
             data_dir,
             store,
-        })
+            leases,
+            owners,
+        }))
     }
 
-    pub fn store(&self) -> MutexGuard<'_, Store> {
+    pub fn events(&self) -> tokio::sync::broadcast::Receiver<crate::RunEvent> {
+        self.engine.bus.subscribe()
+    }
+
+    pub fn flag_changed(&self, run_id: String) {
+        self.engine
+            .bus
+            .publish(crate::RunEvent::FlagReview { run_id });
+    }
+
+    pub fn stopping(&self, run_id: &str) -> bool {
+        self.engine.delivering_cancel(run_id)
+    }
+
+    pub async fn log(
+        &self,
+        id: &str,
+        range: ByteRange,
+        expected: Option<FileIdent>,
+    ) -> Result<LogPage> {
+        match engine::read_log(self, id, range, expected).await {
+            Ok(Ok(page)) => Ok(page),
+            Ok(Err(engine::Unavailable { host, .. })) => Err(system::error::anyhow!(
+                "The log is on {}, which is out of contact",
+                host.as_deref().unwrap_or("the run's machine")
+            )),
+            Err(ApiError(_, message)) => Err(system::error::anyhow!("{message}")),
+        }
+    }
+
+    pub(crate) fn store(&self) -> MutexGuard<'_, Store> {
         self.store
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    pub fn run(&self, id: &str) -> Result<StoredRun> {
+    pub(crate) fn run(&self, id: &str) -> Result<StoredRun> {
         crate::resolve::resolve_run(&self.store(), id)
     }
 
-    pub fn api_run(&self, run: &StoredRun) -> Result<ApiRun> {
-        ApiRun::new(&self.store(), run)
+    pub fn api_run(&self, store: &Store, run: &StoredRun) -> Result<ApiRun> {
+        ApiRun::new(&self.engine, store, run)
     }
+
+    pub fn monitor(
+        &self,
+        store: &Store,
+        run: &StoredRun,
+    ) -> Result<(Arc<crate::monitor::Projection>, Value)> {
+        crate::monitor::monitor(&self.engine, store, run)
+    }
+
+    pub fn advance_monitor(
+        &self,
+        store: &Store,
+        run: &StoredRun,
+        now: i64,
+    ) -> Result<Arc<crate::monitor::Projection>> {
+        crate::monitor::advance(&self.engine, store, run, now)
+    }
+
+    pub fn monitor_summary(
+        &self,
+        store: &Store,
+        run: &StoredRun,
+    ) -> Result<Option<Arc<crate::monitor::Projection>>> {
+        crate::monitor::current(&self.engine, store, run)
+    }
+
+    pub(crate) fn cancel_error(&self, run_id: &str) -> Option<String> {
+        self.engine.cancel_error(run_id)
+    }
+
+    pub fn find(store: &Store, find: Find) -> Result<Vec<StoredRun>> {
+        let db = RunsDb(store);
+        match find {
+            Find::Id(id) => Ok(db.get_run(id)?.into_iter().collect()),
+            Find::Project(id) => db.list_runs_by_project(id),
+            Find::Experiment(id) => db.list_runs_by_experiment(id),
+            Find::Latest(limit) => db.list_runs(limit),
+            Find::StartedInChats => Ok(db
+                .chat_active_runs()?
+                .into_iter()
+                .filter(|(chat, run)| run.chat_session_id.as_ref() == Some(chat))
+                .map(|(_, run)| run)
+                .collect()),
+            Find::Metered { chat, since } => {
+                let mut active = Vec::new();
+                for run in db.billed_runs::<compute::backend::Quote>(
+                    &compute::handle::BILLED,
+                    since,
+                    Some(chat),
+                )? {
+                    if run.finished || run.created_at < since {
+                        continue;
+                    }
+                    if let Some(run) = db.get_run(&run.id)? {
+                        active.push(run);
+                    }
+                }
+                Ok(active)
+            }
+        }
+    }
+
+    pub fn followers<'a>(
+        store: &Store,
+        runs: impl IntoIterator<Item = &'a String>,
+    ) -> Result<Vec<String>> {
+        let mut chats = Vec::new();
+        for run in runs {
+            chats.extend(RunsDb(store).run_followers(run)?);
+        }
+        Ok(chats)
+    }
+
+    pub fn launch_spec(store: &Store, run_id: &str) -> Result<Option<LaunchSpec>> {
+        Ok(RunsDb(store)
+            .engine_run_state(run_id)?
+            .and_then(|state| state.launch))
+    }
+
+    pub fn live_runs(
+        store: &Store,
+        backend: &str,
+    ) -> Result<Vec<compute::commands::gpus::LiveRun>> {
+        let mut runs = Vec::new();
+        for run in RunsDb(store).list_active_runs()? {
+            let launch = Self::launch_spec(store, &run.id)?.filter(|launch| launch.kind == backend);
+            let Some(launch) = launch else {
+                continue;
+            };
+            runs.push(compute::commands::gpus::LiveRun {
+                handle: compute::handle::handle_of(&run),
+                id: run.id,
+                flavor: launch.options["flavor"].as_str().map(str::to_owned),
+            });
+        }
+        Ok(runs)
+    }
+
+    pub fn pending_work(
+        owners: store::Owners,
+        store: &Store,
+        working: &[String],
+        stopped: &HashSet<String>,
+    ) -> Result<crate::PendingWork> {
+        let mut work = RunsDb(store).pending_work(owners, working, system::holds::sessions())?;
+        for agent in &mut work.agents {
+            agent.resumes_after_restart = !stopped.contains(&agent.session_id);
+        }
+        Ok(work)
+    }
+
+    pub fn has_pending_work(
+        owners: store::Owners,
+        store: &Store,
+        working: &[String],
+    ) -> Result<bool> {
+        Ok(!RunsDb(store)
+            .pending_work(owners, working, system::holds::sessions())?
+            .is_empty()
+            || RunsDb(store).has_unsent_run_notices()?)
+    }
+
+    pub fn with_run_artifacts<T>(
+        store: &Store,
+        run_id: &str,
+        f: impl FnOnce(StoredRun) -> Result<T>,
+    ) -> Result<Option<T>> {
+        RunsDb(store).with_run_artifacts_shared(|| match RunsDb(store).get_run(run_id)? {
+            Some(run) => f(run).map(Some),
+            None => Ok(None),
+        })
+    }
+
+    pub fn delete_project<T>(
+        store: &Store,
+        leases: &system::lease::Leases,
+        id: &str,
+        purge: impl FnOnce() -> Result<()>,
+        rows: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        RunsDb(store).while_deleting(leases, "project", || {
+            RunsDb(store).cleanup_deleted_run_artifacts(
+                &RunsDb(store).list_runs_by_project(id)?,
+                "project",
+            )?;
+            purge()?;
+            // A deferred read-to-write upgrade can skip SQLite's busy timeout.
+            let tx = store.begin_immediate()?;
+            let deleted = rows()?;
+            RunsDb(store).delete_project_runs(id)?;
+            projects::delete_row(store, id)?;
+            tx.commit()?;
+            Ok(deleted)
+        })
+    }
+
+    pub fn copy_project(
+        store: &Store,
+        experiments: &[LocalExperiment],
+        runs: &[StoredRun],
+    ) -> Result<()> {
+        for experiment in experiments {
+            RunsDb(store).create_local_experiment(experiment)?;
+        }
+        for run in runs {
+            RunsDb(store).insert_run(run)?;
+        }
+        Ok(())
+    }
+}
+
+pub enum Find<'a> {
+    Id(&'a str),
+    Project(&'a str),
+    Experiment(&'a str),
+    Latest(usize),
+    StartedInChats,
+    Metered { chat: &'a str, since: i64 },
 }
 
 type Answer<T> = std::result::Result<T, ApiError>;
@@ -95,7 +355,7 @@ pub const MAX_REASON: usize = 2048;
 pub fn exp_cancel_stop(
     chat_session_id: Option<&str>,
     reason: Option<&str>,
-) -> std::result::Result<(String, store::StopContext), String> {
+) -> std::result::Result<(String, crate::db::StopContext), String> {
     let reason = reason.map(str::trim);
     if let Some(reason) = reason.filter(|r| r.is_empty() || r.len() > MAX_REASON) {
         return Err(format!(
@@ -112,12 +372,12 @@ pub fn exp_cancel_stop(
         None => format!("{asked}."),
     };
     let by = match chat_session_id {
-        Some(_) => store::StopBy::Agent,
-        None => store::StopBy::User,
+        Some(_) => crate::db::StopBy::Agent,
+        None => crate::db::StopBy::User,
     };
-    let stop = store::StopContext {
+    let stop = crate::db::StopContext {
         reason: reason.map(str::to_owned),
-        ..store::StopContext::by(by)
+        ..crate::db::StopContext::by(by)
     };
     Ok((words, stop))
 }
@@ -130,49 +390,7 @@ pub struct RunDir {
 
 pub fn run_dir(run: &StoredRun, launch: Option<&LaunchSpec>) -> Result<Option<RunDir>> {
     let containerized = launch.is_some_and(|launch| !launch.options["container"].is_null());
-    let engine_dir = |root: &str| {
-        let root = root.strip_prefix("~/").unwrap_or(root);
-        format!("{root}/runs/{}", run.id)
-    };
-    Ok(match compute::handle::handle_of(run) {
-        Some(Handle::Local { dir } | Handle::Tinker { dir }) => Some(RunDir { host: None, dir }),
-        Some(Handle::Ssh { host, root }) if !containerized => Some(RunDir {
-            host: Some(host),
-            dir: engine_dir(&root),
-        }),
-        Some(Handle::Slurm { host, root, .. }) => Some(RunDir {
-            host: Some(host),
-            dir: engine_dir(&root),
-        }),
-        Some(Handle::Legacy { descriptor }) => legacy_run_dir(&run.id, &descriptor)?,
-        None if !compute::handle::is_engine_row(run) => {
-            legacy_run_dir(&run.id, &BackendDescriptor::from_value(&run.backend_json)?)?
-        }
-        _ => None,
-    })
-}
-
-fn legacy_run_dir(run_id: &str, backend: &BackendDescriptor) -> Result<Option<RunDir>> {
-    Ok(Some(match backend.kind.as_str() {
-        "local_job" | "tinker_job" => RunDir {
-            host: None,
-            dir: compute::jobs::localbox::run_dir(run_id)
-                .to_string_lossy()
-                .into_owned(),
-        },
-        "ssh_job" if backend.ssh_container.is_none() => {
-            let (host, dir) = backend.ssh_ref()?;
-            RunDir {
-                host: Some(host.into()),
-                dir: dir.into(),
-            }
-        }
-        "slurm_job" => RunDir {
-            host: Some(backend.slurm_ref()?.0.into()),
-            dir: compute::jobs::slurm::run_dir(backend.remote_root.as_deref(), run_id),
-        },
-        _ => return Ok(None),
-    }))
+    Ok(compute::handle::run_dir(run, containerized)?.map(|(host, dir)| RunDir { host, dir }))
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -213,7 +431,7 @@ impl Command for ListExperiments {
     async fn handle(_: Cx, ProjectIdPath { id }: ProjectIdPath, (): ()) -> Answer<ExperimentList> {
         let store = Store::open()?;
         let project = crate::resolve::resolve_project(&store, &id)?;
-        let experiments = store.list_experiments_by_project(&project.id)?;
+        let experiments = crate::db::experiments(&store, &project.id)?;
         Ok(ExperimentList {
             experiments,
             project: ProjectView::of(project),
@@ -260,13 +478,13 @@ impl Command for CreateExperiment {
         req: CreateExperimentReq,
     ) -> Answer<CreatedExperiment> {
         let chat = cx.chat?;
-        let state = cx.app;
+        let host = cx.host;
         blocking_api(move || {
             let store = Store::open()?;
             let project = crate::resolve::resolve_project(&store, &id)?;
-            let _admission = state.admit_project(&project.id)?;
+            let _admission = host.admit(Admit::Project(&project.id))?;
             let parent = match &req.parent {
-                Some(parent_id) => Some(store.get_local_experiment(parent_id)?.ok_or_else(|| {
+                Some(parent_id) => Some(RunsDb(&store).get_local_experiment(parent_id)?.ok_or_else(|| {
                     crate::resolve::not_found(format!(
                         "Parent experiment {parent_id} was not found. Choose an existing experiment from `orx project view {}`, or omit --parent to branch off the project root.",
                         project.id
@@ -287,8 +505,7 @@ impl Command for CreateExperiment {
             .map_err(refused)?;
             let mut warnings = Vec::new();
             if project.github_enabled() {
-                if let Err(error) = projects::git::spawn_branch_publication(
-                    std::path::Path::new(&project.repo_path),
+                if let Err(error) = Repo::open(&project.repo_path).publish(
                     &experiment.branch_name,
                     &project.github_owner,
                     &project.github_repo,
@@ -388,11 +605,11 @@ impl Command for UpdateExperiment {
         if req.description.is_none() && req.parent.is_none() {
             return Err(bad_request("nothing to update: pass description or parent"));
         }
-        let state = cx.app;
+        let host = cx.host;
         blocking_api(move || {
             let store = Store::open()?;
             let mut experiment = crate::resolve::resolve_experiment(&store, &id)?;
-            let _admission = state.admit_project(&experiment.project_id)?;
+            let _admission = host.admit(Admit::Project(&experiment.project_id))?;
             let previous_parent = match &req.parent {
                 Some(parent) => {
                     crate::experiments::move_experiment(&store, &experiment.id, parent.as_deref())
@@ -403,7 +620,7 @@ impl Command for UpdateExperiment {
             };
             if let Some(description) = req.description {
                 experiment.description = Some(description);
-                store.update_local_experiment(&experiment)?;
+                RunsDb(&store).update_local_experiment(&experiment)?;
             }
             Ok(UpdatedExperiment {
                 experiment: crate::resolve::resolve_experiment(&store, &experiment.id)?,
@@ -458,7 +675,7 @@ impl Command for ArchiveExperiment {
         };
         let mut store = Store::open()?;
         let project_id = crate::resolve::resolve_experiment(&store, &id)?.project_id;
-        let _admission = cx.app.admit_project(&project_id)?;
+        let _admission = cx.host.admit(Admit::Project(&project_id))?;
         let ids = crate::experiments::set_archived(&mut store, &id, direction, request.archived)?;
         Ok(ArchivedExperiments { ids })
     }
@@ -491,18 +708,20 @@ impl Command for DeleteExperiment {
         ExperimentPath { id }: ExperimentPath,
         (): (),
     ) -> Answer<DeletedExperiment> {
-        let state = cx.app;
-        let chat = state.clone();
+        let owners = cx.runs.owners;
+        let host = cx.host;
+        let runs = cx.runs.clone();
         let (response, chats) = blocking_api(move || {
             let store = Store::open()?;
             let experiment = crate::resolve::resolve_experiment(&store, &id)?;
-            let _admission = state.admit_project(&experiment.project_id)?;
+            let _admission = host.admit(Admit::Project(&experiment.project_id))?;
             let mut chats = HashSet::new();
-            for run in store.list_runs_by_experiment(&experiment.id)? {
-                chats.extend(store.run_followers(&run.id)?);
+            for run in RunsDb(&store).list_runs_by_experiment(&experiment.id)? {
+                chats.extend(RunsDb(&store).run_followers(&run.id)?);
             }
             let deleted =
-                crate::experiments::delete_experiment(&store, &experiment.id).map_err(refused)?;
+                crate::experiments::delete_experiment(&store, &runs.leases, &experiment.id)
+                    .map_err(refused)?;
             Ok((
                 DeletedExperiment {
                     ok: true,
@@ -515,9 +734,9 @@ impl Command for DeleteExperiment {
         })
         .await?;
         for id in chats {
-            match Store::open().and_then(|store| store.get_chat_session(&id)) {
+            match Store::open().and_then(|store| owners.chats.get_chat_session(&store, &id)) {
                 Ok(session) => {
-                    chat.emit_session(session).await;
+                    (cx.wiring.emit_session)(session).await;
                 }
                 Err(error) => eprintln!(
                     "orx up: could not refresh chat {id}'s sidebar card after deleting its runs: {error:#}"
@@ -558,21 +777,22 @@ impl Command for ListProjectRuns {
     type Cx = Cx;
 
     async fn handle(
-        _: Cx,
+        cx: Cx,
         ProjectIdPath { id }: ProjectIdPath,
         query: ProjectRunsQuery,
     ) -> Answer<ProjectRunList> {
+        let api = cx.runs;
         blocking_api(move || {
             let store = Store::open()?;
             let project = crate::resolve::resolve_project(&store, &id)?;
-            let titles: serde_json::Map<String, Value> = store
-                .list_experiments_by_project(&project.id)?
-                .into_iter()
-                .map(|exp| (exp.id.clone(), json!(exp.display_name())))
-                .collect();
+            let titles: serde_json::Map<String, Value> =
+                crate::db::experiments(&store, &project.id)?
+                    .into_iter()
+                    .map(|exp| (exp.id.clone(), json!(exp.display_name())))
+                    .collect();
             let mut runs = Vec::new();
             let mut stages = serde_json::Map::new();
-            for run in store.list_runs_by_project(&project.id)? {
+            for run in RunsDb(&store).list_runs_by_project(&project.id)? {
                 if query
                     .experiment
                     .as_deref()
@@ -585,7 +805,7 @@ impl Command for ListProjectRuns {
                         stages.insert(run.id.clone(), json!(snapshot.phases));
                     }
                 }
-                runs.push(ApiRun::new(&store, &run)?);
+                runs.push(api.api_run(&store, &run)?);
             }
             Ok(ProjectRunList {
                 runs,
@@ -614,7 +834,7 @@ impl Command for RunTensorboard {
         blocking_api(move || {
             let store = Store::open()?;
             let run = crate::resolve::resolve_run(&store, &id)?;
-            let launch = store
+            let launch = RunsDb(&store)
                 .engine_run_state(&run.id)?
                 .and_then(|state| state.launch);
             run_dir(&run, launch.as_ref())?.ok_or_else(|| {
@@ -644,7 +864,7 @@ impl Command for GetRun {
     type Error = ApiError;
     type Cx = Cx;
 
-    async fn handle(_: Cx, RunPath { id }: RunPath, (): ()) -> Answer<RunView> {
+    async fn handle(cx: Cx, RunPath { id }: RunPath, (): ()) -> Answer<RunView> {
         let store = Store::open()?;
         let run = crate::resolve::resolve_run(&store, &id)?;
         if is_terminal_status(&run.status) {
@@ -655,7 +875,7 @@ impl Command for GetRun {
             }
         }
         Ok(RunView {
-            run: ApiRun::new(&store, &run)?,
+            run: cx.runs.api_run(&store, &run)?,
         })
     }
 }
@@ -688,19 +908,18 @@ impl Command for ListInstances {
     type Error = ApiError;
     type Cx = Cx;
 
-    async fn handle(_: Cx, (): (), (): ()) -> Answer<InstanceList> {
+    async fn handle(cx: Cx, (): (), (): ()) -> Answer<InstanceList> {
         let store = Store::open()?;
-        let names: HashMap<String, String> = store
-            .list_local_projects()?
+        let names: HashMap<String, String> = projects::list(&store)?
             .into_iter()
             .map(|p| (p.id, p.name))
             .collect();
-        let instances = store
+        let instances = RunsDb(&store)
             .list_runs(INSTANCES_LIMIT)?
             .into_iter()
             .map(|run| {
                 Ok(Instance {
-                    run: ApiRun::new(&store, &run)?,
+                    run: cx.runs.api_run(&store, &run)?,
                     project_name: names.get(&run.project_id).cloned(),
                 })
             })
@@ -723,7 +942,13 @@ impl Command for SshServiceActiveRuns {
     type Cx = Cx;
 
     async fn handle(_: Cx, (): (), (): ()) -> Answer<remote::ssh::service::ActiveRuns> {
-        blocking_api(|| Ok(remote::ssh::service::active_runs(&Store::open()?)?)).await
+        blocking_api(|| {
+            Ok(remote::ssh::service::active_runs(crate::count_active_runs(
+                &Store::open()?,
+                compute::jobs::localbox::orphaned_job_is_running,
+            )?))
+        })
+        .await
     }
 }
 
@@ -759,7 +984,7 @@ impl Command for CancelRun {
         req: Option<CancelRunReq>,
     ) -> Answer<CancelledRun> {
         let chat = cx.chat?;
-        cx.app.reject_if_moving()?;
+        cx.host.admit(Admit::DataDir)?;
         let store = Store::open()?;
         let run = crate::resolve::resolve_run(&store, &id)?;
         if is_terminal_status(&run.status) {
@@ -774,18 +999,14 @@ impl Command for CancelRun {
             }
             None => (
                 "Cancel requested through orx up (dashboard or an older orx CLI).".into(),
-                store::StopContext::by(store::StopBy::User),
+                crate::db::StopContext::by(crate::db::StopBy::User),
             ),
         };
-        cx.app
-            .runs()?
-            .commands
-            .cancel(&run, &reason, Some(&stop))
-            .await?;
+        cx.runs.cancel(&run, &reason, Some(&stop)).await?;
         let run = crate::resolve::resolve_run(&store, &id)?;
         Ok(CancelledRun::Cancelled {
             ok: true,
-            run: Box::new(ApiRun::new(&store, &run)?),
+            run: Box::new(cx.runs.api_run(&store, &run)?),
         })
     }
 }
@@ -820,9 +1041,11 @@ impl Command for RunLogs {
 
     async fn handle(_: Cx, RunPath { id }: RunPath, q: LogsQuery) -> Answer<LogChunk> {
         let store = Store::open()?;
-        let run = store.get_run(&id)?.ok_or_else(|| not_found("run"))?;
+        let run = RunsDb(&store)
+            .get_run(&id)?
+            .ok_or_else(|| not_found("run"))?;
         let complete = is_terminal_status(&run.status)
-            && !store.collection_pending(&id, store::CollectionKind::Log)?;
+            && !RunsDb(&store).collection_pending(&id, crate::db::CollectionKind::Log)?;
         let snapshot = remote::ssh::service::logs::read(
             &run.id,
             q.cursor.unwrap_or(0),
@@ -868,8 +1091,11 @@ impl Command for RunDiff {
                 }
                 None => project.baseline_branch.clone(),
             };
-            let repo = std::path::Path::new(&project.repo_path);
-            Ok(diff_view(projects::git::diff_range(repo, &base, &sha)?))
+            let repo = Repo::open(&project.repo_path);
+            Ok(diff_view(repo.diff(Diff::Range {
+                base: &base,
+                head: &sha,
+            })?))
         })
         .await
     }
@@ -898,12 +1124,11 @@ impl Command for ExperimentDiff {
                 }
                 None => project.baseline_branch.clone(),
             };
-            let repo = std::path::Path::new(&project.repo_path);
-            Ok(diff_view(projects::git::diff_range(
-                repo,
-                &base,
-                &exp.branch_name,
-            )?))
+            let repo = Repo::open(&project.repo_path);
+            Ok(diff_view(repo.diff(Diff::Range {
+                base: &base,
+                head: &exp.branch_name,
+            })?))
         })
         .await
     }
@@ -939,26 +1164,16 @@ impl Command for ExperimentCommits {
             let store = Store::open()?;
             let exp = crate::resolve::resolve_experiment(&store, &id)?;
             let project = crate::resolve::resolve_project(&store, &exp.project_id)?;
-            let repo = std::path::Path::new(&project.repo_path);
+            let repo = Repo::open(&project.repo_path);
             let commits = match &exp.parent_experiment_id {
                 Some(pid) => {
                     let parent = crate::resolve::resolve_experiment(&store, pid)?;
-                    projects::git::list_commits_between(
-                        repo,
-                        &parent.branch_name,
-                        &exp.branch_name,
-                        100,
-                    )?
+                    repo.commits(Some(&parent.branch_name), &exp.branch_name, 100)?
                 }
                 None if exp.branch_name != project.baseline_branch => {
-                    projects::git::list_commits_between(
-                        repo,
-                        &project.baseline_branch,
-                        &exp.branch_name,
-                        100,
-                    )?
+                    repo.commits(Some(&project.baseline_branch), &exp.branch_name, 100)?
                 }
-                None => projects::git::list_commits(repo, &exp.branch_name, 25)?,
+                None => repo.commits(None, &exp.branch_name, 25)?,
             };
             Ok(CommitList {
                 commits: commits
@@ -995,8 +1210,9 @@ impl Command for ExperimentCommitDiff {
             let store = Store::open()?;
             let exp = crate::resolve::resolve_experiment(&store, &id)?;
             let project = crate::resolve::resolve_project(&store, &exp.project_id)?;
-            let repo = std::path::Path::new(&project.repo_path);
-            Ok(diff_view(projects::git::commit_diff(repo, &sha)?))
+            Ok(diff_view(
+                Repo::open(&project.repo_path).diff(Diff::Commit(&sha))?,
+            ))
         })
         .await
     }

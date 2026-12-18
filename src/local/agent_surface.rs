@@ -2,8 +2,8 @@ use anyhow::Context;
 use clap::CommandFactory;
 use serde_json::{json, Value};
 
-use chats::playbook::{playbook_md, ProjectState};
-use projects::agent_skills::{self, SkillSet};
+use chats::text::{playbook_md, ProjectState};
+use projects::skills::{self, SkillSet};
 use store::LocalProject;
 
 fn sample_project() -> LocalProject {
@@ -27,7 +27,6 @@ fn sample_project() -> LocalProject {
 
 fn fixed_prompts() -> Vec<(String, String)> {
     [
-        ("chat-format.md", chats::playbook::CHAT_FORMAT),
         ("orx skill", crate::commands::skill::SKILL_MD),
         ("global orx skill", agents::CLAUDE_SKILL),
         ("Codex /orx prompt", agents::CODEX_PROMPT),
@@ -37,13 +36,13 @@ fn fixed_prompts() -> Vec<(String, String)> {
         ),
         (
             "compaction system prompt",
-            turns::compaction::COMPACT_SYSTEM_PROMPT,
+            turns::transcript::COMPACT_SYSTEM_PROMPT,
         ),
         (
             "director compaction system prompt",
-            turns::compaction::DIRECTOR_COMPACT_SYSTEM_PROMPT,
+            turns::transcript::DIRECTOR_COMPACT_SYSTEM_PROMPT,
         ),
-        ("starter system prompt", chats::starter::SYSTEM_PROMPT),
+        ("starter system prompt", chats::text::STARTER_SYSTEM_PROMPT),
     ]
     .map(|(label, text)| (label.into(), text.into()))
     .into()
@@ -144,7 +143,7 @@ pub(crate) fn write(path: &std::path::Path) -> anyhow::Result<()> {
     use crate::commands::alphaxiv_mcp::{LIBRARY_READ_TOOLS, RESEARCH_TOOLS, WRITE_TOOLS};
     use crate::commands::up::agent_tools;
 
-    let tools = agent_tools::tools("claude");
+    let tools = agent_tools::tools(&agents::Harness::ClaudeCode);
     let alphaxiv: Vec<Value> = [
         ("research", RESEARCH_TOOLS),
         ("library", LIBRARY_READ_TOOLS),
@@ -158,18 +157,28 @@ pub(crate) fn write(path: &std::path::Path) -> anyhow::Result<()> {
     })
     .collect();
 
-    let full = agent_skills::skills(SkillSet::Full);
+    let full = skills::bundled(SkillSet::Full);
     let playbook = playbook_md(&sample_project(), &ProjectState::default());
     let mut prompts = vec![json!({ "label": "playbook", "content": playbook })];
     let mut texts = vec![("playbook".to_owned(), playbook)];
-    for slash in projects::skills::CATALOG {
+    for slash in skills::CATALOG {
         let label = format!("/{}", slash.name);
         if let Some(skill) = full.iter().find(|skill| skill.content == slash.template) {
             prompts.push(json!({ "label": label, "expands": skill.name }));
             continue;
         }
-        let text = projects::skills::instructions(slash.name, true, true)
-            .with_context(|| format!("/{} has no instructions", slash.name))?;
+        let cx = skills::Context {
+            has_request: true,
+            github_enabled: true,
+            harness: None,
+            worktree: None,
+            project_repo: None,
+        };
+        let Some(skills::Instructions::Builtin { text, .. }) =
+            skills::instructions(slash.name, &cx)
+        else {
+            return Err(anyhow::anyhow!("/{} has no instructions", slash.name));
+        };
         prompts.push(json!({ "label": label, "content": text }));
         texts.push((label, text));
     }
@@ -179,7 +188,7 @@ pub(crate) fn write(path: &std::path::Path) -> anyhow::Result<()> {
     }
     texts.push(("orx MCP tools".to_owned(), tools.to_string()));
 
-    let local: Vec<&str> = agent_skills::skills(SkillSet::Local)
+    let local: Vec<&str> = skills::bundled(SkillSet::Local)
         .iter()
         .map(|skill| skill.name)
         .collect();
@@ -239,7 +248,7 @@ pub(crate) fn write(path: &std::path::Path) -> anyhow::Result<()> {
         "mcp": {
             "approve": crate::commands::mcp::approve_tool(),
             "tools": tools,
-            "antigravityTools": agent_tools::tools("antigravity"),
+            "antigravityTools": agent_tools::tools(&agents::Harness::Antigravity),
             "alphaxiv": alphaxiv,
         },
         "cli": command_json(&root, ""),

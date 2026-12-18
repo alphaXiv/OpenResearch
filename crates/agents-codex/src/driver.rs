@@ -1,0 +1,1199 @@
+pub(super) mod compact;
+
+mod cards;
+mod events;
+mod parts;
+mod state;
+mod subagents;
+mod usage;
+
+use agents_contract::Report;
+use agents_contract::{commit_due, PendingSteer, Record, SteerFate, Write};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+use tokio::process::Command;
+
+use super::account::has_chatgpt_oauth;
+use super::process::host::{
+    app_server_supported, host, CodexClient, JsonRpcError, ServerReqKind, TurnEvent,
+};
+use super::process::{event_turn_id, record_unowned};
+use crate::process::native::SPEC;
+use agents_contract::options::{PermissionMode, REASONING_DEFAULT_ID};
+use agents_contract::transcript::{SteerMessage, WirePart};
+use agents_contract::TurnResult;
+use agents_contract::{
+    next_steer, DeliveryState, InterruptOutcome, OrxTools, Reconcile, SessionHost, TurnHost,
+    TurnInput,
+};
+use agents_shared::native_store::{self, NativeStore};
+use agents_shared::{within_budget, Turn};
+use agents_shared::{Waited, TURN_WATCHDOG};
+pub(super) use cards::answer;
+use cards::{approval_card, plan_card, request_part_id, resolve_card, user_input_card};
+use events::{
+    apply_notification, event_turn_mismatch, has_error_part, json_key, reconcile_items,
+    reconcile_turn_items, settle_interrupted_parts,
+};
+use state::TurnEnd;
+use subagents::{
+    classify_event_thread, register_sub_threads_from, route_sub_event, settle_running_subagents,
+    EventScope, SubThread,
+};
+use system::error::{anyhow, Result};
+use usage::capture_token_notification;
+
+fn codex_policies(
+    mode: Option<PermissionMode>,
+    auto_review_supported: bool,
+) -> (&'static str, &'static str, &'static str) {
+    match mode.unwrap_or(PermissionMode::Auto) {
+        PermissionMode::Bypass => ("danger-full-access", "never", "user"),
+        PermissionMode::Plan => ("workspace-write", "on-request", "user"),
+        PermissionMode::Auto if auto_review_supported => {
+            ("workspace-write", "on-request", "auto_review")
+        }
+        _ => ("workspace-write", "on-request", "user"),
+    }
+}
+
+fn config_supports_auto_review(response: &Value) -> bool {
+    let Some(config) = response.get("config").and_then(Value::as_object) else {
+        return false;
+    };
+    let first_party_provider = match config.get("model_provider") {
+        Some(Value::Null) => true,
+        Some(Value::String(provider)) => provider == "openai",
+        _ => false,
+    };
+    let first_party_url = match config.get("openai_base_url") {
+        Some(Value::Null) => true,
+        Some(Value::String(url)) => url.trim().is_empty(),
+        _ => false,
+    };
+    first_party_provider && first_party_url
+}
+
+async fn codex_turn_config(client: &CodexClient, workspace: &Path) -> Result<Value> {
+    client
+        .request(
+            "config/read",
+            serde_json::json!({
+                "cwd": workspace.to_string_lossy(),
+                "includeLayers": false,
+            }),
+        )
+        .await
+        .map_err(|error| anyhow!("Could not read Codex sandbox configuration: {error}"))
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct CodexWorkspaceWrite {
+    writable_roots: Vec<String>,
+    exclude_tmpdir_env_var: bool,
+    exclude_slash_tmp: bool,
+}
+
+fn workspace_write_policy(config: &Value, managed_roots: Vec<String>) -> Result<Value> {
+    let config = config
+        .get("config")
+        .and_then(Value::as_object)
+        .ok_or_else(|| anyhow!("Codex config/read returned no configuration object"))?;
+    let mut settings = match config.get("sandbox_workspace_write") {
+        None | Some(Value::Null) => CodexWorkspaceWrite::default(),
+        Some(settings) => serde_json::from_value::<CodexWorkspaceWrite>(settings.clone())
+            .map_err(|error| anyhow!("Invalid Codex workspace-write configuration: {error}"))?,
+    };
+    settings.writable_roots.extend(managed_roots);
+    Ok(serde_json::json!({
+        "type": "workspaceWrite",
+        "writableRoots": settings.writable_roots,
+        "networkAccess": true,
+        "excludeTmpdirEnvVar": settings.exclude_tmpdir_env_var,
+        "excludeSlashTmp": settings.exclude_slash_tmp,
+    }))
+}
+
+async fn sandbox_policy_json(
+    mode: Option<PermissionMode>,
+    workspace: &Path,
+    config: &Value,
+) -> Result<Value> {
+    Ok(match mode.unwrap_or(PermissionMode::Auto) {
+        PermissionMode::Bypass => serde_json::json!({ "type": "dangerFullAccess" }),
+        _ => {
+            let mut roots: Vec<String> = Vec::new();
+            roots.extend(ensure_orx_data_dir().map(|p| p.to_string_lossy().into_owned()));
+            roots.push(
+                ensure_orx_lifecycle_lock_dir()?
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+            roots.extend(
+                shared_git_dir(workspace)
+                    .await
+                    .map(|p| p.to_string_lossy().into_owned()),
+            );
+            workspace_write_policy(config, roots)?
+        }
+    })
+}
+
+fn collaboration_mode_json(mode: &str, model: &str, effort: Option<&str>) -> Value {
+    let mut settings = serde_json::Map::new();
+    settings.insert("model".to_string(), Value::String(model.to_string()));
+    if let Some(effort) = effort {
+        settings.insert(
+            "reasoning_effort".to_string(),
+            Value::String(effort.to_string()),
+        );
+    }
+    settings.insert("developer_instructions".to_string(), Value::Null);
+    serde_json::json!({ "mode": mode, "settings": Value::Object(settings) })
+}
+
+fn collaboration_mask_mode(
+    plan_mode: bool,
+    reset_pending: bool,
+    last_mode: Option<&str>,
+) -> Option<&'static str> {
+    if plan_mode {
+        Some("plan")
+    } else if reset_pending || last_mode == Some("plan") {
+        Some("default")
+    } else {
+        None
+    }
+}
+
+fn forget_native_session(ctx: &mut Turn<'_>) {
+    ctx.input.native_session_id = None;
+    ctx.sink.report(Report::NativeSessionDropped);
+}
+
+fn release_steers(ctx: &mut Turn<'_>) {
+    ctx.steering = None;
+    ctx.sink.steer(SteerFate::ReleasedAll);
+}
+
+async fn finish_completed_turn(
+    ctx: &mut Turn<'_>,
+    client: &CodexClient,
+    thread_id: &str,
+    plan_card_wanted: bool,
+    state: &mut AppTurnState,
+    offset: u64,
+) -> Result<()> {
+    sweep_open_requests(ctx, client, &mut state.open_requests).await;
+    reconcile_turn_items(ctx, client, thread_id, state.turn_id.as_deref()).await;
+    settle_running_subagents(ctx.sink.parts());
+    if plan_card_wanted {
+        let message_id = ctx.sink.view().message_id.to_string();
+        if let Some(part) = plan_card(ctx.sink.parts(), &message_id) {
+            ctx.sink.upsert(part);
+        }
+    }
+    state.finished = true;
+    ctx.save(client.keeper(), offset, state)?;
+    client.saved_through(offset)
+}
+
+const DRAIN_QUIET_SETTLE: Duration = Duration::from_secs(180);
+
+fn turn_phase_quiet(parent_done: bool) -> Duration {
+    if parent_done {
+        DRAIN_QUIET_SETTLE
+    } else {
+        TURN_WATCHDOG
+    }
+}
+
+fn append_native_recovery_context(ctx: &mut Turn<'_>, setup: &mut Value) -> Result<()> {
+    let Some(recovery) = ctx.sink.replay("Codex thread")? else {
+        return Ok(());
+    };
+    let instructions = setup
+        .get("developerInstructions")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    setup["developerInstructions"] = Value::String(format!("{instructions}\n\n{recovery}"));
+    Ok(())
+}
+
+async fn ensure_codex_pre_accept(
+    ctx: &mut Turn<'_>,
+    native_store: NativeStore,
+) -> Result<Arc<CodexClient>> {
+    loop {
+        let remaining = ctx.sink.view().retry_remaining;
+        let ensure = host().ensure(
+            &ctx.session_id,
+            native_store,
+            ctx.profile.as_deref(),
+            ctx.events.clone(),
+            ctx.skills_fingerprint,
+        );
+        let result = within_budget(remaining, "Codex setup", ensure).await?;
+        match result {
+            Ok(client) => {
+                ctx.sink.report(Report::RetryCleared);
+                return Ok(client);
+            }
+            Err(error) => {
+                host().kill_session(&ctx.session_id).await;
+                let detail = error.to_string();
+                let retryable = !["JSON-RPC -32600", "JSON-RPC -32601", "JSON-RPC -32602"]
+                    .iter()
+                    .any(|code| detail.contains(code));
+                if !(retryable && ctx.back_off("Restarting Codex app-server", None).await) {
+                    ctx.sink.report(Report::SetupFailed {
+                        kind: "codex_setup",
+                        error: &error,
+                    });
+                    return Err(error);
+                }
+                eprintln!(
+                    "orx up: Codex setup for turn {} failed, retrying: {error:#}",
+                    ctx.turn_id
+                );
+            }
+        }
+    }
+}
+
+async fn codex_playbook(events: &dyn SessionHost) -> Result<(PathBuf, String)> {
+    let (repo, playbook) = events.playbook(Some(SPEC.session_skills_dir)).await?;
+    let playbook_md = std::fs::read_to_string(&playbook).unwrap_or_default();
+    Ok((repo, playbook_md))
+}
+
+fn add_orx_servers(
+    setup: &mut Value,
+    codex_config: &Value,
+    tools: &OrxTools,
+    chatgpt_auth: bool,
+) -> Result<()> {
+    setup["config"] = json!({"mcp_servers": super::process::host::alphaxiv_config(
+        &codex_config["config"]["mcp_servers"],
+        &tools.alphaxiv_write_tools,
+    )?});
+    let config = &mut setup["config"];
+    let mut features = serde_json::Map::new();
+    if let Some(server) = &tools.mcp {
+        let env: serde_json::Map<String, Value> = server
+            .env
+            .iter()
+            .map(|(name, value)| (name.clone(), Value::String(value.clone())))
+            .collect();
+        config["mcp_servers"]["orx"] = serde_json::json!({
+            "command": server.command,
+            "args": server.args,
+            "env": env,
+            "default_tools_approval_mode": "approve",
+            "tool_timeout_sec": server.tool_timeout_secs as f64,
+        });
+        features.insert("multi_agent".into(), Value::Bool(false));
+        features.insert("multi_agent_v2".into(), Value::Bool(false));
+    }
+    if chatgpt_auth {
+        let apps_enabled = codex_config
+            .pointer("/config/features/apps")
+            .and_then(Value::as_bool)
+            == Some(true);
+        let video_disabled = codex_config
+            .pointer("/config/apps/connector_openai_video_tool/enabled")
+            .and_then(Value::as_bool)
+            == Some(false);
+        if !video_disabled {
+            let mut apps = serde_json::Map::new();
+            if !apps_enabled {
+                features.insert("apps".into(), Value::Bool(true));
+                apps.insert("_default".into(), serde_json::json!({ "enabled": false }));
+            }
+            apps.insert(
+                "connector_openai_video_tool".into(),
+                serde_json::json!({ "enabled": true }),
+            );
+            config["apps"] = Value::Object(apps);
+        }
+    }
+    if !features.is_empty() {
+        config["features"] = Value::Object(features);
+    }
+    Ok(())
+}
+
+fn codex_thread_setup(
+    repo: &Path,
+    playbook_md: &str,
+    permission_mode: Option<PermissionMode>,
+    auto_review_supported: bool,
+    model: Option<&str>,
+    service_tier: Option<&str>,
+) -> Result<Value> {
+    let (sandbox_mode, approval_policy, approvals_reviewer) =
+        codex_policies(permission_mode, auto_review_supported);
+    let mut setup = serde_json::json!({
+        "cwd": repo.to_string_lossy(),
+        "sandbox": sandbox_mode,
+        "approvalPolicy": approval_policy,
+        "approvalsReviewer": approvals_reviewer,
+        "developerInstructions": playbook_md,
+    });
+    if let Some(service_tier) = service_tier {
+        setup["serviceTier"] = Value::String(service_tier.to_string());
+    }
+    if let Some(model) = model {
+        setup["model"] = Value::String(model.to_string());
+    }
+    Ok(setup)
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+struct AppTurnState {
+    turn_id: Option<String>,
+    open_requests: HashMap<String, (Value, ServerReqKind)>,
+    sub_threads: HashMap<String, SubThread>,
+    parent_done: bool,
+    finished: bool,
+}
+
+async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
+    let (client, thread_id, mut turn_id, mut rx, _route, mut state, mut offset) =
+        if let Some(resume) = ctx.resume.clone() {
+            let client = host()
+                .resume_client(&ctx.session_id, &resume.keep_id)
+                .await
+                .ok_or_else(|| anyhow!("Codex resumed session has no adopted client"))?;
+            let state: AppTurnState = serde_json::from_value(resume.state.clone())?;
+            let thread_id = client
+                .resumed_thread()
+                .ok_or_else(|| anyhow!("Codex resumed session has no thread"))?;
+            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+            let route = client.register_turn(tx);
+            let turn_id = state.turn_id.clone().or_else(|| client.active_turn());
+            if turn_id.is_none() && !client.awaiting_turn_start() {
+                ctx.mark_delivery(DeliveryState::NotSent);
+                return Err(anyhow!(
+                    "Codex turn was not sent before the server restarted. Retry the message."
+                ));
+            }
+            (client, thread_id, turn_id, rx, route, state, resume.offset)
+        } else {
+            ctx.sink.record(Record::StalePrompts)?;
+            let (repo, playbook_md) = codex_playbook(ctx.events.as_ref()).await?;
+
+            let native_session = match ctx.native_session_id.as_deref() {
+                Some(id) => codex_native_session(id, ctx.profile.is_some()).await?,
+                None => None,
+            };
+            let preferred_store = native_session
+                .as_ref()
+                .map(|session| session.store)
+                .unwrap_or(NativeStore::Isolated);
+            let mut client = ensure_codex_pre_accept(ctx, preferred_store).await?;
+            let config_client = client.clone();
+            let mut config = match codex_turn_config(&client, &repo).await {
+                Err(_) if ctx.permission_mode == Some(PermissionMode::Bypass) => Value::Null,
+                config => config?,
+            };
+            let auto_review_supported = config_supports_auto_review(&config)
+                && agents_shared::detect::api_key("OPENAI_BASE_URL").is_none();
+            let chatgpt_auth = auto_review_supported
+                && has_chatgpt_oauth(client.native_store(), ctx.profile.as_deref());
+            let (_, approval_policy, approvals_reviewer) =
+                codex_policies(ctx.permission_mode, auto_review_supported);
+
+            let mut thread_setup = codex_thread_setup(
+                &repo,
+                &playbook_md,
+                ctx.permission_mode,
+                auto_review_supported,
+                ctx.model.as_deref(),
+                ctx.service_tier.as_deref(),
+            )?;
+            add_orx_servers(&mut thread_setup, &config, &ctx.tools, chatgpt_auth)?;
+            if ctx.reset_native_model {
+                append_native_recovery_context(ctx, &mut thread_setup)?;
+                forget_native_session(ctx);
+            }
+            let thread_id = match (ctx.native_session_id.clone(), native_session.as_ref()) {
+                (Some(id), _) if client.resumed_thread().as_deref() == Some(id.as_str()) => id,
+                (Some(_), None) => {
+                    append_native_recovery_context(ctx, &mut thread_setup)?;
+                    start_thread(ctx, &client, thread_setup).await?
+                }
+                (Some(id), Some(session)) => {
+                    let mut params = thread_setup.clone();
+                    params["threadId"] = Value::String(id.clone());
+                    params["path"] = Value::String(session.path.to_string_lossy().into_owned());
+                    let (resume_client, resumed) =
+                        codex_resume_thread(ctx, client.clone(), params).await?;
+                    client = resume_client;
+                    match resumed {
+                        Ok(resumed) => {
+                            client.set_thread_model(resumed.get("model").and_then(Value::as_str));
+                            client.set_resumed_thread(&id);
+                            id
+                        }
+                        Err(err) => {
+                            if codex_native_session(&id, ctx.profile.is_some())
+                                .await?
+                                .is_some()
+                            {
+                                ctx.sink.report(Report::Failed {
+                                    kind: "json_rpc",
+                                    message: err.to_string(),
+                                });
+                                return Err(anyhow!("codex thread/resume failed: {err}"));
+                            }
+                            if client.native_store() != NativeStore::Isolated {
+                                host().kill_session(&ctx.session_id).await;
+                                client =
+                                    ensure_codex_pre_accept(ctx, NativeStore::Isolated).await?;
+                            }
+                            append_native_recovery_context(ctx, &mut thread_setup)?;
+                            start_thread(ctx, &client, thread_setup).await?
+                        }
+                    }
+                }
+                (None, _) => start_thread(ctx, &client, thread_setup).await?,
+            };
+
+            if ctx.permission_mode != Some(PermissionMode::Bypass)
+                && !Arc::ptr_eq(&client, &config_client)
+            {
+                config = codex_turn_config(&client, &repo).await?;
+            }
+
+            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+            let _route = client.register_turn(tx);
+
+            let mut turn_params = serde_json::json!({
+                "threadId": thread_id,
+                "input": [{ "type": "text", "text": ctx.text }],
+                "approvalPolicy": approval_policy,
+                "approvalsReviewer": approvals_reviewer,
+                "sandboxPolicy": sandbox_policy_json(ctx.permission_mode, &repo, &config).await?,
+            });
+            if let Some(service_tier) = &ctx.service_tier {
+                turn_params["serviceTier"] = Value::String(service_tier.clone());
+            }
+            if let Some(model) = &ctx.model {
+                turn_params["model"] = Value::String(model.clone());
+            }
+            let effort = codex_reasoning(ctx.reasoning_level.as_deref());
+            if let Some(effort) = effort {
+                turn_params["effort"] = Value::String(effort.to_string());
+            }
+
+            let plan_turn = ctx.plan_mode;
+            let mask_mode = collaboration_mask_mode(
+                plan_turn,
+                ctx.plan_reset_pending,
+                client.last_collab_mode(),
+            );
+            let mut applied_mask_mode = None;
+            if let Some(mode) = mask_mode {
+                let collab_model = ctx.model.clone().or_else(|| client.thread_model());
+                match collab_model {
+                    Some(model) => {
+                        turn_params["collaborationMode"] =
+                            collaboration_mode_json(mode, &model, effort);
+                        client.set_last_collab_mode(mode);
+                        applied_mask_mode = Some(mode);
+                    }
+                    None if plan_turn => {
+                        return Err(anyhow!(
+                            "codex did not report a model — cannot enter plan mode"
+                        ));
+                    }
+                    None => {
+                        eprintln!(
+                        "orx up: codex reported no model — skipping the plan-mode un-stick mask"
+                    );
+                    }
+                }
+            }
+
+            client.preparing_turn()?;
+            ctx.save(
+                client.keeper(),
+                client.checkpoint_offset(),
+                &AppTurnState::default(),
+            )?;
+            let started =
+                codex_pre_accept_request(ctx, &client, "turn/start", turn_params, true).await?;
+            if applied_mask_mode == Some("default") && ctx.plan_reset_pending {
+                ctx.sink.record(Record::PlanResetApplied)?;
+                ctx.plan_reset_pending = false;
+            }
+            let turn_id = started
+                .get("turn")
+                .and_then(|t| t.get("id"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            if turn_id.is_some() {
+                ctx.mark_delivery(DeliveryState::Accepted);
+            } else {
+                ctx.mark_delivery(DeliveryState::Unknown);
+                return Err(anyhow!("codex turn/start returned no turn id"));
+            }
+            // Arm the native interrupt now rather than on `turn/started` — an
+            // interrupt landing before that notification would otherwise no-op.
+            if let Some(turn_id) = turn_id.as_deref() {
+                client.set_active_turn(turn_id);
+            }
+
+            let state = AppTurnState {
+                turn_id: turn_id.clone(),
+                ..Default::default()
+            };
+            let offset = client.checkpoint_offset();
+            (client, thread_id, turn_id, rx, _route, state, offset)
+        };
+    let plan_turn = ctx.plan_mode;
+    ctx.save(client.keeper(), offset, &state)?;
+    client.saved_through(offset)?;
+    if state.finished {
+        return Ok(());
+    }
+    if state.parent_done {
+        release_steers(ctx);
+    }
+    let mut deadline = tokio::time::Instant::now() + TURN_WATCHDOG;
+    loop {
+        let waited = {
+            let flush_due = commit_due(ctx.sink.view().commit_due);
+            let steering = &mut ctx.steering;
+            let event = async {
+                if state.open_requests.is_empty() {
+                    tokio::time::timeout_at(deadline, rx.recv()).await
+                } else {
+                    Ok(rx.recv().await)
+                }
+            };
+            let can_steer = turn_id.is_some() && !state.parent_done;
+            tokio::select! {
+                event = event => Waited::Event(event),
+                steer = async {
+                    if can_steer {
+                        next_steer(steering).await
+                    } else {
+                        std::future::pending().await
+                    }
+                } => Waited::Steer(Box::new(steer)),
+                _ = flush_due => Waited::Flush,
+            }
+        };
+        let event = match waited {
+            Waited::Flush => {
+                ctx.save(client.keeper(), offset, &state)?;
+                client.saved_through(offset)?;
+                continue;
+            }
+            Waited::Steer(steer) => {
+                steer_turn(
+                    ctx,
+                    &client,
+                    &thread_id,
+                    turn_id.as_deref(),
+                    *steer,
+                    &state,
+                    offset,
+                )
+                .await?;
+                continue;
+            }
+            Waited::Event(Ok(event)) => {
+                deadline = tokio::time::Instant::now() + turn_phase_quiet(state.parent_done);
+                event
+            }
+            Waited::Event(Err(_)) if state.parent_done => {
+                let stuck: Vec<&str> = state
+                    .sub_threads
+                    .iter()
+                    .filter(|(_, s)| s.live)
+                    .map(|(tid, _)| tid.as_str())
+                    .collect();
+                eprintln!(
+                    "orx up: codex sub-agent drain settled after {}s of silence \
+                     (threads without a terminal event: {stuck:?})",
+                    DRAIN_QUIET_SETTLE.as_secs()
+                );
+                finish_completed_turn(ctx, &client, &thread_id, plan_turn, &mut state, offset)
+                    .await?;
+                return Ok(());
+            }
+            Waited::Event(Err(_)) => {
+                client.interrupt_active_turn().await;
+                let message = format!(
+                    "codex produced no output for {} minutes — turn interrupted",
+                    TURN_WATCHDOG.as_secs() / 60
+                );
+                ctx.sink.report(Report::Failed {
+                    kind: "codex_watchdog",
+                    message: message.clone(),
+                });
+                ctx.sink.write(Write::Error(message));
+                settle_running_subagents(ctx.sink.parts());
+                state.finished = true;
+                ctx.save(client.keeper(), offset, &state)?;
+                client.saved_through(offset)?;
+                return Ok(());
+            }
+        };
+        let Some(event) = event else {
+            settle_running_subagents(ctx.sink.parts());
+            ctx.save(client.keeper(), offset, &state)?;
+            client.saved_through(offset)?;
+            return Err(anyhow!("codex app-server event stream ended mid-turn"));
+        };
+        let event = match event {
+            TurnEvent::At { offset: end, event } => {
+                offset = end;
+                *event
+            }
+            event => event,
+        };
+        let server_request = matches!(&event, TurnEvent::Request { .. });
+        match event {
+            TurnEvent::At { .. } => unreachable!("nested Codex event offset"),
+            TurnEvent::StartResult(result) => {
+                let started = result
+                    .map_err(|error| anyhow!("Codex turn/start failed after restart: {error}"))?;
+                if turn_id.is_none() {
+                    turn_id = started
+                        .pointer("/turn/id")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                    state.turn_id = turn_id.clone();
+                    ctx.mark_delivery(DeliveryState::Accepted);
+                }
+            }
+
+            TurnEvent::Notification { method, params } => {
+                if turn_id.is_none()
+                    && params.get("threadId").and_then(Value::as_str) == Some(&thread_id)
+                    && method == "turn/started"
+                {
+                    turn_id = event_turn_id(&params).map(str::to_string);
+                    state.turn_id = turn_id.clone();
+                }
+                let scope = classify_event_thread(turn_id.as_deref(), &state.sub_threads, &params);
+                if matches!(scope, EventScope::Stale) || method == "turn/completed" {
+                    record_unowned(ctx.events.as_ref(), client.turn_models(), &method, &params);
+                }
+                match scope {
+                    EventScope::Stale => continue,
+                    EventScope::SubAgent(tid) => {
+                        capture_token_notification(ctx, client.turn_models(), &method, &params);
+                        route_sub_event(
+                            ctx,
+                            &mut state.sub_threads,
+                            &thread_id,
+                            &tid,
+                            &method,
+                            &params,
+                        );
+                        ctx.maybe_save(client.keeper(), offset, &state);
+                        if state.parent_done && !state.sub_threads.values().any(|s| s.live) {
+                            finish_completed_turn(
+                                ctx, &client, &thread_id, plan_turn, &mut state, offset,
+                            )
+                            .await?;
+                            return Ok(());
+                        }
+                        continue;
+                    }
+                    EventScope::Parent => {}
+                }
+                capture_token_notification(ctx, client.turn_models(), &method, &params);
+                if method == "serverRequest/resolved" {
+                    if let Some(request_id) = params.get("requestId") {
+                        let part_id = request_part_id(turn_id.as_deref(), request_id);
+                        if state.open_requests.remove(&part_id).is_some() {
+                            resolve_card(ctx, &part_id);
+                            ctx.save(client.keeper(), offset, &state)?;
+                            client.saved_through(offset)?;
+                        }
+                    }
+                }
+                register_sub_threads_from(&thread_id, &method, &params, &mut state.sub_threads);
+                match apply_notification(ctx, &method, &params) {
+                    Some(TurnEnd::Done { interrupted }) => {
+                        if !interrupted && state.sub_threads.values().any(|s| s.live) {
+                            state.parent_done = true;
+                            release_steers(ctx);
+                            deadline =
+                                tokio::time::Instant::now() + turn_phase_quiet(state.parent_done);
+                            ctx.save(client.keeper(), offset, &state)?;
+                            client.saved_through(offset)?;
+                            continue;
+                        }
+                        finish_completed_turn(
+                            ctx,
+                            &client,
+                            &thread_id,
+                            plan_turn && !interrupted,
+                            &mut state,
+                            offset,
+                        )
+                        .await?;
+                        return Ok(());
+                    }
+                    Some(TurnEnd::Failed(message)) => {
+                        sweep_open_requests(ctx, &client, &mut state.open_requests).await;
+                        settle_running_subagents(ctx.sink.parts());
+                        if !has_error_part(ctx, &message) {
+                            ctx.sink.write(Write::Error(message));
+                        }
+                        state.finished = true;
+                        ctx.save(client.keeper(), offset, &state)?;
+                        client.saved_through(offset)?;
+                        return Ok(());
+                    }
+                    None => {}
+                }
+            }
+            TurnEvent::Request { id, method, params } => {
+                let kind = super::process::host::server_req_kind(&method);
+                if event_turn_mismatch(turn_id.as_deref(), &params) {
+                    settle_request(&client, &id, kind).await;
+                } else {
+                    match kind {
+                        ServerReqKind::Approval | ServerReqKind::McpApproval => {
+                            let card = approval_card(turn_id.as_deref(), &method, &id, &params);
+                            if let Some((part_id, part)) = card {
+                                if matches!(ctx.permission_mode, Some(PermissionMode::Bypass)) {
+                                    let _ =
+                                        client.respond(&id, client.approval_reply(&id, true)).await;
+                                } else {
+                                    state.open_requests.insert(part_id, (id, kind));
+                                    ctx.sink.upsert(part);
+                                    ctx.save(client.keeper(), offset, &state)?;
+                                    client.saved_through(offset)?;
+                                }
+                            } else {
+                                let _ = client.respond_decline(&id).await;
+                            }
+                        }
+                        ServerReqKind::UserInput => {
+                            if let Some(swarm_answer) = ctx.swarm_answer.clone() {
+                                let mut answers = serde_json::Map::new();
+                                if let Some(questions) =
+                                    params.get("questions").and_then(Value::as_array)
+                                {
+                                    for q in questions {
+                                        if let Some(qid) = q.get("id") {
+                                            answers.insert(
+                                                json_key(qid),
+                                                serde_json::json!({
+                                                    "answers": [swarm_answer]
+                                                }),
+                                            );
+                                        }
+                                    }
+                                }
+                                client
+                                    .respond(&id, serde_json::json!({ "answers": answers }))
+                                    .await?;
+                            } else {
+                                match user_input_card(turn_id.as_deref(), &id, &params) {
+                                    Some((part_id, part)) => {
+                                        state.open_requests.insert(part_id, (id, kind));
+                                        ctx.sink.upsert(part);
+                                        ctx.save(client.keeper(), offset, &state)?;
+                                        client.saved_through(offset)?;
+                                    }
+                                    None => {
+                                        let _ = client
+                                            .respond(&id, serde_json::json!({ "answers": {} }))
+                                            .await;
+                                    }
+                                }
+                            }
+                        }
+                        ServerReqKind::Other => {
+                            let _ = client.respond_method_unsupported(&id).await;
+                        }
+                    }
+                }
+            }
+            TurnEvent::Closed => {
+                for part_id in std::mem::take(&mut state.open_requests).into_keys() {
+                    resolve_card(ctx, &part_id);
+                }
+                settle_running_subagents(ctx.sink.parts());
+                ctx.save(client.keeper(), offset, &state)?;
+                client.saved_through(offset)?;
+                return Err(anyhow!(
+                    "codex app-server exited mid-turn; see {}",
+                    system::paths::data_dir().join("agent-codex.log").display()
+                ));
+            }
+        }
+        if server_request {
+            ctx.save(client.keeper(), offset, &state)?;
+            client.saved_through(offset)?;
+        } else {
+            ctx.maybe_save(client.keeper(), offset, &state);
+        }
+    }
+}
+
+async fn sweep_open_requests(
+    ctx: &mut Turn<'_>,
+    client: &CodexClient,
+    open: &mut HashMap<String, (Value, ServerReqKind)>,
+) {
+    for (part_id, (rpc_id, kind)) in open.drain() {
+        resolve_card(ctx, &part_id);
+        settle_request(client, &rpc_id, kind).await;
+    }
+}
+
+async fn settle_request(client: &CodexClient, id: &Value, kind: ServerReqKind) {
+    match kind {
+        ServerReqKind::Approval | ServerReqKind::McpApproval => {
+            let _ = client.respond_decline(id).await;
+        }
+        ServerReqKind::UserInput => {
+            let _ = client
+                .respond(id, serde_json::json!({ "answers": {} }))
+                .await;
+        }
+        ServerReqKind::Other => {
+            let _ = client.respond_method_unsupported(id).await;
+        }
+    }
+}
+
+fn retry_after(error: &JsonRpcError) -> Option<Duration> {
+    let data = error.data.as_ref()?;
+    data.get("retryAfterMs")
+        .and_then(Value::as_u64)
+        .map(Duration::from_millis)
+        .or_else(|| {
+            data.get("retryAfter")
+                .and_then(Value::as_u64)
+                .map(Duration::from_secs)
+        })
+}
+
+async fn codex_pre_accept_request(
+    ctx: &mut Turn<'_>,
+    client: &CodexClient,
+    method: &str,
+    params: Value,
+    ambiguous_transport: bool,
+) -> Result<Value> {
+    loop {
+        if ambiguous_transport {
+            ctx.sink.record(Record::Delivery(DeliveryState::Unknown))?;
+        }
+        let request = client.try_request(method, params.clone());
+        let result = within_budget(
+            ctx.sink.view().retry_remaining,
+            &format!("codex {method}"),
+            request,
+        )
+        .await?;
+        match result {
+            Ok(Ok(value)) => {
+                ctx.sink.report(Report::RetryCleared);
+                return Ok(value);
+            }
+            Ok(Err(error)) if error.code == -32001 => {
+                ctx.mark_delivery(DeliveryState::Rejected);
+                if !ctx
+                    .back_off("Codex app-server is overloaded", retry_after(&error))
+                    .await
+                {
+                    ctx.sink.report(Report::Failed {
+                        kind: "server_overloaded",
+                        message: error.to_string(),
+                    });
+                    return Err(anyhow!("codex {method} failed: {error}"));
+                }
+            }
+            Ok(Err(error)) => {
+                ctx.mark_delivery(DeliveryState::Rejected);
+                ctx.sink.report(Report::Failed {
+                    kind: "json_rpc",
+                    message: error.to_string(),
+                });
+                return Err(anyhow!("codex {method} failed: {error}"));
+            }
+            Err(error) => {
+                ctx.mark_delivery(if ambiguous_transport {
+                    DeliveryState::Unknown
+                } else {
+                    DeliveryState::NotSent
+                });
+                return Err(error);
+            }
+        }
+    }
+}
+
+async fn codex_resume_thread(
+    ctx: &mut Turn<'_>,
+    mut client: Arc<CodexClient>,
+    params: Value,
+) -> Result<(Arc<CodexClient>, std::result::Result<Value, JsonRpcError>)> {
+    loop {
+        let request = client.try_request("thread/resume", params.clone());
+        let result = within_budget(
+            ctx.sink.view().retry_remaining,
+            "codex thread/resume",
+            request,
+        )
+        .await?;
+        match result {
+            Ok(Ok(value)) => {
+                ctx.sink.report(Report::RetryCleared);
+                return Ok((client, Ok(value)));
+            }
+            Ok(Err(error)) if error.code == -32001 => {
+                ctx.mark_delivery(DeliveryState::Rejected);
+                if !ctx
+                    .back_off("Codex app-server is overloaded", retry_after(&error))
+                    .await
+                {
+                    ctx.sink.report(Report::Failed {
+                        kind: "server_overloaded",
+                        message: error.to_string(),
+                    });
+                    return Err(anyhow!("codex thread/resume failed: {error}"));
+                }
+            }
+            Ok(Err(error)) => {
+                ctx.mark_delivery(DeliveryState::Rejected);
+                return Ok((client, Err(error)));
+            }
+            Err(error) => {
+                let Some(delay) = ctx.sink.back_off("Reconnecting to Codex", None) else {
+                    ctx.mark_delivery(DeliveryState::NotSent);
+                    ctx.sink.report(Report::Failed {
+                        kind: "codex_resume",
+                        message: error.to_string(),
+                    });
+                    return Err(error);
+                };
+                eprintln!(
+                    "orx up: resuming the Codex thread for turn {} failed, retrying: {error:#}",
+                    ctx.turn_id
+                );
+                host().kill_session(&ctx.session_id).await;
+                tokio::time::sleep(delay).await;
+                let native_store = client.native_store();
+                client = ensure_codex_pre_accept(ctx, native_store).await?;
+            }
+        }
+    }
+}
+
+const STEER_TIMEOUT: Duration = Duration::from_secs(5);
+
+async fn steer_turn(
+    ctx: &mut Turn<'_>,
+    client: &CodexClient,
+    thread_id: &str,
+    turn_id: Option<&str>,
+    steer: SteerMessage,
+    state: &AppTurnState,
+    offset: u64,
+) -> Result<()> {
+    let Some(turn_id) = turn_id else {
+        ctx.sink.steer(SteerFate::Released(&steer.id));
+        return Ok(());
+    };
+    if ctx
+        .sink
+        .pending_steer(PendingSteer::Id(&steer.id))
+        .is_none()
+    {
+        return Ok(());
+    }
+    let answered = client
+        .try_request_with_timeout(
+            "turn/steer",
+            serde_json::json!({
+                "threadId": thread_id,
+                "input": [{ "type": "text", "text": steer.text }],
+                "expectedTurnId": turn_id,
+            }),
+            STEER_TIMEOUT,
+        )
+        .await;
+    match answered {
+        Ok(Ok(_)) => {
+            ctx.sink.steer(SteerFate::Delivered(&steer));
+        }
+        Ok(Err(_)) => {
+            ctx.sink.steer(SteerFate::Released(&steer.id));
+            return Ok(());
+        }
+        Err(error) => {
+            ctx.sink.steer(SteerFate::Delivered(&steer));
+            ctx.sink.write(Write::Error(format!(
+                "codex did not confirm the steering message ({error})"
+            )));
+        }
+    }
+    ctx.save(client.keeper(), offset, state)?;
+    client.saved_through(offset)?;
+    Ok(())
+}
+
+async fn start_thread(ctx: &mut Turn<'_>, client: &CodexClient, params: Value) -> Result<String> {
+    let result = codex_pre_accept_request(ctx, client, "thread/start", params, false).await?;
+    let thread_id = result
+        .get("thread")
+        .and_then(|t| t.get("id"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow!("thread/start returned no thread id"))?
+        .to_string();
+    client.set_thread_model(result.get("model").and_then(Value::as_str));
+    ctx.set_native_session_id(&thread_id);
+    client.set_resumed_thread(&thread_id);
+    Ok(thread_id)
+}
+
+/// The workspace's git dir (`git rev-parse --git-common-dir`), canonicalized.
+/// Codex's `workspace-write` sandbox denies every git metadata write: it marks
+/// each writable root's `.git` read-only, and a *worktree's* real metadata
+/// (refs, objects, `FETCH_HEAD` under `.git/worktrees/<id>/`) lives in the
+/// parent clone, outside the workspace entirely — orx session repos are always
+/// worktrees of the hub clone. Interactively both denials escalate to approval
+/// prompts; `codex exec` has none, so `git fetch`/`commit` just dies with
+/// "Operation not permitted". Declaring the common dir as an explicit writable
+/// root fixes both shapes — an explicit root beats the built-in `.git`
+/// protection (verified against codex-cli 0.144 via `codex sandbox`, plain
+/// clone and worktree). Canonicalized because codex requires absolute roots
+/// and seatbelt matches real paths (`/var` vs `/private/var`).
+async fn shared_git_dir(workspace: &Path) -> Option<PathBuf> {
+    let out = Command::from(system::git::command())
+        .args(["rev-parse", "--git-common-dir"])
+        .current_dir(workspace)
+        .stdin(Stdio::null())
+        .output()
+        .await
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let line = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if line.is_empty() {
+        return None;
+    }
+    absolute_git_dir(workspace, Path::new(&line))
+}
+
+fn absolute_git_dir(workspace: &Path, dir: &Path) -> Option<PathBuf> {
+    system::paths::canonicalize(workspace.join(dir)).ok()
+}
+
+pub fn ensure_orx_data_dir() -> Option<PathBuf> {
+    let dir = system::paths::data_dir();
+    std::fs::create_dir_all(&dir).ok()?;
+    system::paths::canonicalize(&dir).ok()
+}
+
+fn ensure_orx_lifecycle_lock_dir() -> Result<PathBuf> {
+    ensure_orx_lifecycle_lock_dir_in(&system::paths::config_dir())
+}
+
+fn ensure_orx_lifecycle_lock_dir_in(config_dir: &Path) -> Result<PathBuf> {
+    let lock = system::lock::open_lifecycle_lock_in(config_dir)?;
+    drop(lock);
+    let path = system::lock::lifecycle_lock_path_in(config_dir);
+    let unavailable = || {
+        anyhow!(
+            "Codex sandbox cannot access the lifecycle lock: its dedicated directory at {} is unavailable; check config filesystem hard-link support and directory permissions",
+            path.display()
+        )
+    };
+    let root = system::paths::canonicalize(path.parent().ok_or_else(unavailable)?)
+        .map_err(|_| unavailable())?;
+    let file = system::paths::canonicalize(&path).map_err(|_| unavailable())?;
+    if file.parent() != Some(root.as_path()) {
+        return Err(unavailable());
+    }
+    Ok(root)
+}
+
+fn codex_reasoning(level: Option<&str>) -> Option<&str> {
+    level.filter(|l| *l != REASONING_DEFAULT_ID)
+}
+
+async fn codex_native_session(
+    native_id: &str,
+    profile: bool,
+) -> Result<Option<native_store::NativeSessionLocation>> {
+    let native_id = native_id.to_string();
+    tokio::task::spawn_blocking(move || {
+        super::process::home::codex_session(&native_id).map(|session| {
+            session.filter(|location| !profile || location.store == NativeStore::Isolated)
+        })
+    })
+    .await
+    .map_err(|error| anyhow!("codex rollout lookup failed: {error}"))?
+}
+
+const COMPACT_TURN_TIMEOUT: Duration = Duration::from_secs(300);
+
+async fn resume_for_compaction(
+    client: &CodexClient,
+    thread_id: &str,
+    path: &Path,
+    mut setup: Value,
+) -> Result<()> {
+    if client.resumed_thread().as_deref() == Some(thread_id) {
+        return Ok(());
+    }
+    setup["threadId"] = Value::String(thread_id.to_string());
+    setup["path"] = Value::String(path.to_string_lossy().into_owned());
+    let resumed = client.request("thread/resume", setup).await?;
+    if resumed.pointer("/thread/id").and_then(Value::as_str) != Some(thread_id) {
+        return Err(anyhow!(
+            "Codex resumed a different thread — cannot compact this chat"
+        ));
+    }
+    client.set_thread_model(resumed.get("model").and_then(Value::as_str));
+    client.set_resumed_thread(thread_id);
+    Ok(())
+}
+
+pub(super) async fn run_turn(input: TurnInput, sink: &mut dyn TurnHost) -> TurnResult {
+    let mut ctx = Turn::begin(&crate::process::native::SPEC, input, sink, ());
+    if ctx.resume.is_none() && !app_server_supported().await {
+        ctx.mark_delivery(DeliveryState::NotSent);
+        return ctx.finish(Err(anyhow!(
+            "OpenResearch needs Codex 0.144 or newer. Update Codex, then send the message again."
+        )));
+    }
+    let result = run_turn_app_server(&mut ctx).await;
+    ctx.finish(result)
+}
+
+pub(super) async fn interrupt(session_id: &str) -> InterruptOutcome {
+    let items = host().interrupt_session(session_id).await;
+    InterruptOutcome {
+        reconcile: items.map(|items| -> Reconcile {
+            Box::new(move |parts: &mut Vec<WirePart>| {
+                reconcile_items(parts, &items);
+                settle_interrupted_parts(parts);
+            })
+        }),
+        ..Default::default()
+    }
+}

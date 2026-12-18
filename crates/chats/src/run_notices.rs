@@ -1,3 +1,4 @@
+use crate::db::ChatStore;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -5,15 +6,15 @@ use std::time::Duration;
 use tokio::sync::broadcast;
 
 use crate::{
-    is_client_turn_conflict, turn_request_hash, AnnotatedText, ChatHost, RecoveryOverrides,
+    is_client_turn_conflict, turn_request_hash, AnnotatedText, Chats, RecoveryOverrides,
     SendTurnRequest, TranscriptDisplay, TurnAdmission, TurnAttachments, TurnSubmission,
 };
 use store::Store;
 use system::error::{anyhow, Result};
 use system::now_ms;
-use turns::ctx::TurnOverrides;
-use turns::slot::{TurnGuard, TurnState};
 use turns::TurnEvent;
+use turns::TurnOverrides;
+use turns::{Reservation, Reserve};
 
 #[derive(Debug)]
 pub struct PermanentRunNoticeError(String);
@@ -27,23 +28,28 @@ impl std::fmt::Display for PermanentRunNoticeError {
 impl std::error::Error for PermanentRunNoticeError {}
 
 pub async fn send_run_notice_batch(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Chats>,
     session_id: &str,
-    notices: &[store::RunNotice],
-    mut guard: TurnGuard,
+    notices: &[runs::RunNotice],
+    guard: Reservation,
 ) -> Result<TurnSubmission> {
+    let owners = chat.owners;
     let store = Store::open()?;
-    let existing = store.get_chat_turn_by_client_id(session_id, &notices[0].client_turn_id)?;
+    let existing = turns::Turns::turn_by_client_id(&store, session_id, &notices[0].client_turn_id)?;
     if let Some(turn) = existing.as_ref().filter(|turn| {
         turn.state == "failed" && matches!(turn.delivery_state.as_str(), "not_sent" | "rejected")
     }) {
-        store.record_run_notice_failure(
+        runs::Runs::settle_notices(
+            &store,
             session_id,
             &notices[0].client_turn_id,
-            turn.error_message
-                .as_deref()
-                .unwrap_or("Notice was not accepted"),
-            false,
+            runs::NoticeOutcome::Failed {
+                reason: turn
+                    .error_message
+                    .as_deref()
+                    .unwrap_or("Notice was not accepted"),
+                permanent: false,
+            },
             now_ms(),
         )?;
         guard.release().await;
@@ -56,20 +62,20 @@ pub async fn send_run_notice_batch(
         let session = store
             .get_chat_session(session_id)?
             .ok_or_else(|| PermanentRunNoticeError("Chat was deleted".into()))?;
-        let launch = if session.harness.starts_with("acp:") {
+        let launch = if session.harness.is_acp() {
             Some(
-                match store.acp_session_state(session_id)? {
+                match turns::Turns::native_state(&store, session_id)? {
                     Some(state) => Some(state),
                     None if session.native_session_id.is_some()
-                        || !agents::acp::runtime::registered_definitions()
-                            .iter()
-                            .any(|definition| definition.id == session.harness) =>
+                        || agents::acp_definition(&session.harness).is_none() =>
                     {
                         None
                     }
-                    None => store.ensure_acp_session_state(session_id)?,
+                    None => turns::Turns::ensure_native_state(&store, owners.chats, session_id)?,
                 }
-                .filter(|state| state.launch.id == session.harness)
+                .map(agents::AcpSessionState::parse)
+                .transpose()?
+                .filter(|state| state.launched_as(&session.harness))
                 .ok_or_else(|| {
                     PermanentRunNoticeError("Chat harness is no longer configured".into())
                 })?
@@ -78,12 +84,19 @@ pub async fn send_run_notice_batch(
         } else {
             None
         };
-        let harness = agents::resolve(&session.harness, launch).ok_or_else(|| {
-            PermanentRunNoticeError("Chat harness is no longer configured".into())
-        })?;
-        let info = agents::detect_one(harness.as_ref(), true)
-            .await
-            .ok_or_else(|| anyhow!("Could not determine chat harness availability"))?;
+        let info = match launch {
+            Some(launch) => agents::detect_launched(launch, agents::Depth::Snapshot).await?,
+            None => {
+                if agents::agent(&session.harness).is_none() {
+                    return Err(PermanentRunNoticeError(
+                        "Chat harness is no longer configured".into(),
+                    )
+                    .into());
+                }
+                agents::detect(&session.harness, agents::Depth::Snapshot).await
+            }
+        }
+        .ok_or_else(|| anyhow!("Could not determine chat harness availability"))?;
         if !info.installed {
             return Err(
                 PermanentRunNoticeError("Chat harness is no longer installed".into()).into(),
@@ -101,8 +114,8 @@ pub async fn send_run_notice_batch(
 
 pub fn run_notice_request(
     store: &Store,
-    notices: &[store::RunNotice],
-    guard: TurnGuard,
+    notices: &[runs::RunNotice],
+    guard: Reservation,
 ) -> Result<SendTurnRequest> {
     let flag_wake = notices[0].is_flag_wake();
     let text = if flag_wake {
@@ -145,9 +158,9 @@ pub fn run_notice_request(
         .iter()
         .map(|notice| {
             let mut body = std::borrow::Cow::Borrowed(notice.body.as_str());
-            if notice.kind == store::TERMINAL
+            if notice.kind == runs::TERMINAL
                 && !notices.iter().any(|other| {
-                    other.run_id == notice.run_id && other.dedupe == store::INCOMPLETE_SIGNAL_NOTICE
+                    other.run_id == notice.run_id && other.dedupe == runs::INCOMPLETE_SIGNAL_NOTICE
                 })
             {
                 let availability = runs::monitor::terminal_signal_note(store, &notice.run_id)
@@ -158,7 +171,7 @@ pub fn run_notice_request(
                     });
                 if let Some(reason) = availability {
                     let body = body.to_mut();
-                    body.push_str(store::SIGNAL_AVAILABILITY_PREFIX);
+                    body.push_str(runs::SIGNAL_AVAILABILITY_PREFIX);
                     body.push_str(&reason);
                 }
             }
@@ -185,10 +198,10 @@ pub fn run_notice_request(
 }
 
 pub async fn deliver_run_notice_batch(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Chats>,
     session_id: &str,
-    notices: &[store::RunNotice],
-    guard: TurnGuard,
+    notices: &[runs::RunNotice],
+    guard: Reservation,
 ) -> Result<bool> {
     let flagged = notices[0].is_flag_wake();
     let result = send_run_notice_batch(chat, session_id, notices, guard).await;
@@ -199,12 +212,14 @@ pub async fn deliver_run_notice_batch(
                 eprintln!("orx up: report: marking chat {session_id}'s results: {error:#}");
             }
             if let Some(turn) =
-                store.get_chat_turn_by_client_id(session_id, &notices[0].client_turn_id)?
+                turns::Turns::turn_by_client_id(&store, session_id, &notices[0].client_turn_id)?
             {
                 if !flagged && turn.delivery_state == "accepted" {
-                    store.mark_run_notice_batch_delivered(
+                    runs::Runs::settle_notices(
+                        &store,
                         session_id,
                         &notices[0].client_turn_id,
+                        runs::NoticeOutcome::Delivered,
                         now_ms(),
                     )?;
                 } else if (flagged && turn.delivery_state == "accepted")
@@ -212,7 +227,7 @@ pub async fn deliver_run_notice_batch(
                     || (turn.state == "failed" && turn.delivery_state == "unknown")
                 {
                     let reason = if flagged && turn.delivery_state == "accepted" {
-                        store::FLAG_DELIVERY_UNCONFIRMED
+                        runs::FLAG_DELIVERY_UNCONFIRMED
                     } else if turn.state == "interrupted" {
                         "Notice delivery was interrupted before confirmation"
                     } else {
@@ -220,11 +235,14 @@ pub async fn deliver_run_notice_batch(
                             .as_deref()
                             .unwrap_or("Notice delivery could not be confirmed")
                     };
-                    store.record_run_notice_failure(
+                    runs::Runs::settle_notices(
+                        &store,
                         session_id,
                         &notices[0].client_turn_id,
-                        reason,
-                        true,
+                        runs::NoticeOutcome::Failed {
+                            reason,
+                            permanent: true,
+                        },
                         now_ms(),
                     )?;
                 } else {
@@ -241,11 +259,14 @@ pub async fn deliver_run_notice_batch(
         Err(err) => {
             let permanent = is_client_turn_conflict(&err)
                 || err.downcast_ref::<PermanentRunNoticeError>().is_some();
-            if let Some(failures) = store.record_run_notice_failure(
+            if let Some(failures) = runs::Runs::settle_notices(
+                &store,
                 session_id,
                 &notices[0].client_turn_id,
-                &err.to_string(),
-                permanent,
+                runs::NoticeOutcome::Failed {
+                    reason: &err.to_string(),
+                    permanent,
+                },
                 now_ms(),
             )? {
                 if failures == 1 {
@@ -262,72 +283,61 @@ pub async fn deliver_run_notice_batch(
 }
 
 pub async fn process_run_notices(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Chats>,
     store: Store,
-    data_dir_move_in_progress: &Arc<std::sync::atomic::AtomicBool>,
+    gate: &turns::LeaseGate,
 ) -> Result<Vec<String>> {
+    let owners = chat.owners;
     let mut held = Vec::new();
-    if data_dir_move_in_progress.load(std::sync::atomic::Ordering::SeqCst) {
+    if gate.moving() {
         return Ok(held);
     }
-    store.expire_run_notice_batches(now_ms())?;
-    store.retire_unadmitted_flag_wakes(now_ms())?;
-    for run in store.retire_unconfirmed_flag_wakes(None, now_ms())? {
-        crate::hooks::hooks().flag_changed(run);
-    }
-    if let Err(error) = runs::flags::follow_up_flags(&store, now_ms()) {
-        eprintln!("orx up: run notices: following up flags: {error:#}");
-    }
-    for session_id in store.pending_run_notice_sessions()? {
-        if data_dir_move_in_progress.load(std::sync::atomic::Ordering::SeqCst) {
+    for session_id in chat.runs.notice_chats(&store, now_ms())? {
+        if gate.moving() {
             return Ok(held);
         }
-        let Some(mut guard) = TurnGuard::claim_idle(
-            &chat.turns,
-            &session_id,
-            TurnState::Reserved { turn_id: None },
-            false,
-        )
-        .await
+        let Some(mut guard) = chat
+            .turns
+            .reserve(
+                &session_id,
+                Reserve::Idle {
+                    allow_queued: false,
+                },
+            )
+            .await
         else {
             held.push(session_id);
             continue;
         };
-        if data_dir_move_in_progress.load(std::sync::atomic::Ordering::SeqCst) {
+        if gate.moving() {
             guard.release().await;
             return Ok(held);
         }
-        let notices = store.run_notice_batch(&session_id)?;
-        if notices.is_empty() {
+        let Some(notices) = runs::Runs::notice_batch(owners, &store, &session_id)? else {
             held.push(session_id);
             guard.release().await;
             continue;
-        }
+        };
         let flagged = notices[0].is_flag_wake();
-        if store
-            .get_chat_turn_by_client_id(&session_id, &notices[0].client_turn_id)?
+        if turns::Turns::turn_by_client_id(&store, &session_id, &notices[0].client_turn_id)?
             .is_none()
         {
-            if let Some(plan) = chat
-                .turns
-                .plan_resume_compaction(&store, &session_id, flagged)
-            {
+            if let Some(plan) = guard.plan_compaction(&store, flagged) {
                 let session = session_id.clone();
-                let moving = data_dir_move_in_progress.clone();
+                let moving = gate.clone();
                 let owner = chat.clone();
-                match chat
-                    .turns
-                    .spawn_resume_compaction(plan, guard, move |mut guard| async move {
+                match guard
+                    .compact_then(plan, move |guard| async move {
                         let chat = owner;
-                        if moving.load(std::sync::atomic::Ordering::SeqCst) {
+                        if moving.moving() {
                             guard.release().await;
                             return;
                         }
                         let notices = match Store::open()
-                            .and_then(|store| store.run_notice_batch(&session))
+                            .and_then(|store| runs::Runs::notice_batch(owners, &store, &session))
                         {
-                            Ok(notices) if !notices.is_empty() => notices,
-                            Ok(_) => {
+                            Ok(Some(notices)) => notices,
+                            Ok(None) => {
                                 guard.release().await;
                                 return;
                             }
@@ -361,18 +371,17 @@ pub async fn process_run_notices(
 }
 
 pub async fn watch_run_notices(
-    chat: Arc<ChatHost>,
-    mut runs: broadcast::Receiver<runs::bus::RunEvent>,
-    data_dir_move_in_progress: Arc<std::sync::atomic::AtomicBool>,
-    data_dir_gate: Arc<tokio::sync::Mutex<()>>,
+    chat: Arc<Chats>,
+    mut runs: broadcast::Receiver<runs::RunEvent>,
+    gate: turns::LeaseGate,
 ) {
     let mut chats = chat.turns.subscribe();
-    let mut busy: HashSet<String> = chat.turns.busy_sessions().await.into_iter().collect();
+    let mut busy: HashSet<String> = chat.turns.busy().await.into_iter().collect();
     let mut sweep = tokio::time::interval(Duration::from_secs(60));
     loop {
         tokio::select! {
             event = runs.recv() => match event {
-                Ok(runs::bus::RunEvent::Notices { .. })
+                Ok(runs::RunEvent::Notices { .. })
                 | Err(broadcast::error::RecvError::Lagged(_)) => {},
                 Err(broadcast::error::RecvError::Closed) => return,
                 _ => continue,
@@ -392,12 +401,12 @@ pub async fn watch_run_notices(
             },
             _ = sweep.tick() => {},
         }
-        if data_dir_move_in_progress.load(std::sync::atomic::Ordering::SeqCst) {
+        if gate.moving() {
             continue;
         }
-        let _data_dir_guard = data_dir_gate.lock().await;
+        let _data_dir_guard = gate.lock().await;
         let Ok(store) = Store::open() else { continue };
-        match process_run_notices(&chat, store, &data_dir_move_in_progress).await {
+        match process_run_notices(&chat, store, &gate).await {
             Ok(held) => busy.extend(held),
             Err(err) => eprintln!("orx up: run notices: {err}"),
         }

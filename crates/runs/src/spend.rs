@@ -1,11 +1,14 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
-use compute::api::Quote;
+use crate::db::BilledRun;
+use crate::db::RunsDb;
+use compute::backend::Quote;
 use compute::jobs::modal;
-use store::{BilledRun, Cost, Store};
+use store::Store;
 use system::error::Result;
+use system::usage::Cost;
 
 #[derive(Debug, Clone, serde::Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -26,22 +29,33 @@ pub struct ChatCompute {
     pub unpriced: u32,
 }
 
-pub const BILLED: [&str; 3] = ["openresearch_job", "hf_job", "modal_job"];
+#[derive(Debug, Clone, serde::Serialize, PartialEq, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentSpend {
+    pub harness: agents::Harness,
+    pub currency: String,
+    pub day_micros: Vec<u64>,
+    pub unpriced: u32,
+}
 
-pub const LIST_PRICED: [&str; 2] = ["hf_job", "modal_job"];
+pub struct Week {
+    pub days: Vec<String>,
+    pub agents: Vec<AgentSpend>,
+    pub compute: Vec<BackendSpend>,
+}
 
 const HOUR: i64 = 3_600_000;
 const BILL_SETTLE: i64 = HOUR;
 const REPORT_SPAN: i64 = 7 * 24 * HOUR;
 const BILL_WINDOW: i64 = REPORT_SPAN - 24 * HOUR;
 
-pub const UNPRICED_CURRENCY: &str = "USD";
+const UNPRICED_CURRENCY: &str = "USD";
 
-pub fn compute_days(store: &Store, now: i64, midnights: &[i64]) -> Result<Vec<BackendSpend>> {
+fn compute_days(store: &Store, now: i64, midnights: &[i64]) -> Result<Vec<BackendSpend>> {
     let (from, to) = (midnights[0], midnights[7]);
     let mut backends: BTreeMap<(String, String), [u64; 7]> = BTreeMap::new();
     let mut unpriced: BTreeMap<String, u32> = BTreeMap::new();
-    for run in store.billed_runs::<Quote>(&BILLED, from, None)? {
+    for run in RunsDb(store).billed_runs::<Quote>(&compute::handle::BILLED, from, None)? {
         let running = running_time(&run, now);
         let Some((start, end)) = running.or(run.ended_at.map(|end| (end, end))) else {
             continue;
@@ -88,7 +102,8 @@ pub fn compute_days(store: &Store, now: i64, midnights: &[i64]) -> Result<Vec<Ba
 }
 
 pub fn chat_compute(store: &Store, chat_id: &str, now: i64) -> Result<Option<ChatCompute>> {
-    let runs = store.billed_runs::<Quote>(&BILLED, i64::MIN, Some(chat_id))?;
+    let runs =
+        RunsDb(store).billed_runs::<Quote>(&compute::handle::BILLED, i64::MIN, Some(chat_id))?;
     if runs.is_empty() {
         return Ok(None);
     }
@@ -112,8 +127,8 @@ pub fn chat_compute(store: &Store, chat_id: &str, now: i64) -> Result<Option<Cha
 }
 
 pub fn compute_cost_usd(store: &Store, chat_id: &str, since: i64, now: i64) -> Result<u64> {
-    Ok(store
-        .billed_runs::<Quote>(&BILLED, since, Some(chat_id))?
+    Ok(RunsDb(store)
+        .billed_runs::<Quote>(&compute::handle::BILLED, since, Some(chat_id))?
         .iter()
         .filter(|run| run.created_at >= since)
         .filter_map(|run| run_cost(run, now))
@@ -157,8 +172,8 @@ fn share(micros: u64, (start, end): (i64, i64), (from, to): (i64, i64)) -> u64 {
 
 pub async fn read_modal_bills(data_dir: &Path, now: i64) -> Result<()> {
     let settled = (now - BILL_SETTLE).div_euclid(HOUR) * HOUR;
-    let runs: Vec<_> = Store::open_at(data_dir.to_path_buf())?
-        .unbilled_runs("modal_job", now - BILL_WINDOW)?
+    let runs: Vec<_> = RunsDb(&Store::open_at(data_dir.to_path_buf())?)
+        .unbilled_runs(modal::KIND, now - BILL_WINDOW)?
         .into_iter()
         .filter(|run| run.ended_at < settled && run.app == Some(modal::run_app(&run.id)))
         .collect();
@@ -175,7 +190,7 @@ pub async fn read_modal_bills(data_dir: &Path, now: i64) -> Result<()> {
             micros,
             currency: "USD".into(),
         };
-        store.record_run_bill(&run.id, &cost)?;
+        RunsDb(&store).record_run_bill(&run.id, &cost)?;
     }
     Ok(())
 }
@@ -189,7 +204,7 @@ pub async fn keep_modal_bills(data_dir: std::path::PathBuf) {
                 Duration::from_secs(6 * 60 * 60)
             }
         };
-        tokio::time::sleep(system::config::paced(wait)).await;
+        tokio::time::sleep(system::clock::paced(wait)).await;
     }
 }
 
@@ -197,4 +212,76 @@ pub fn cost(quote: &Quote, millis: i64) -> u64 {
     let micros = u128::from(quote.amount_micros) * millis.max(0) as u128;
     let per = u128::from(quote.per.millis());
     ((micros + per / 2) / per) as u64
+}
+
+pub fn seven_days(
+    owners: store::Owners,
+    store: &Store,
+    now: i64,
+    plans: Option<&[agents::usage::PlanUsage]>,
+) -> Result<Week> {
+    let mut days = Vec::new();
+    let mut midnights = Vec::new();
+    for offset in -6..=1 {
+        let (day, midnight) = RunsDb(store).local_day(now, offset)?;
+        days.push(day);
+        midnights.push(midnight);
+    }
+    days.pop();
+    let (from, to) = (midnights[0], midnights[7]);
+
+    let mut agent_days: BTreeMap<(agents::Harness, String), [u64; 7]> = BTreeMap::new();
+    let mut unpriced_days: BTreeSet<(agents::Harness, usize)> = BTreeSet::new();
+    let billed = RunsDb(store)
+        .spent_samples(owners, from, to)?
+        .into_iter()
+        .filter(|sample| {
+            plans.is_some_and(|plans| {
+                !plans
+                    .iter()
+                    .any(|plan| plan.harness == sample.harness && plan.profile == sample.profile)
+            })
+        });
+    for sample in billed {
+        let Some(day) = days.iter().position(|day| *day == sample.day) else {
+            continue;
+        };
+        match sample.cost {
+            Some(cost) => {
+                agent_days
+                    .entry((sample.harness, cost.currency))
+                    .or_default()[day] += cost.micros;
+            }
+            None if sample.usage.total().is_some_and(|total| total > 0) => {
+                unpriced_days.insert((sample.harness, day));
+            }
+            None => {}
+        }
+    }
+    for (harness, _) in &unpriced_days {
+        if !agent_days.keys().any(|(priced, _)| priced == harness) {
+            agent_days.insert((harness.clone(), UNPRICED_CURRENCY.into()), [0; 7]);
+        }
+    }
+    let mut agents: Vec<AgentSpend> = agent_days
+        .into_iter()
+        .map(|((harness, currency), micros)| AgentSpend {
+            unpriced: unpriced_days
+                .iter()
+                .filter(|(unpriced, _)| *unpriced == harness)
+                .count() as u32,
+            day_micros: micros.to_vec(),
+            harness,
+            currency,
+        })
+        .collect();
+    agents.sort_by_key(|agent| std::cmp::Reverse(agent.day_micros.iter().sum::<u64>()));
+
+    let compute = compute_days(store, now, &midnights)?;
+
+    Ok(Week {
+        days,
+        agents,
+        compute,
+    })
 }

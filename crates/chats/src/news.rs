@@ -1,18 +1,21 @@
+use crate::db::ChatStore;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use system::lease::Leases;
 
 use super::delegation::{
     answer, asks_agents, inline, message_ref, message_text, pending_prompt, question_body,
     question_text, PendingPrompt,
 };
 use super::ORX_MESSAGE_PREFIX;
-use crate::{ChatHost, TurnSubmission};
-use agents::api::{OrxDisplay, OrxKind, OrxSource};
-use store::{ReadyChatSubscription, Store, ToldEvent};
+use crate::db::ChatsDb;
+use crate::db::{ReadyChatSubscription, ToldEvent};
+use crate::{Chats, TurnSubmission};
+use agents::transcript::{OrxDisplay, OrxKind, OrxSource};
+use store::Store;
 use system::error::Result;
-use turns::slot::{TurnGuard, TurnState};
-use turns::stored_to_wire;
+use turns::transcript::stored_to_wire;
+use turns::{Reservation, Reserve};
 
 const USER_PREVIEW_CHARS: usize = 300;
 
@@ -40,14 +43,16 @@ impl News {
         }
     }
 
-    pub fn claim(&self, store: &Store) -> Result<Option<String>> {
+    pub fn claim(&self, store: &Store, leases: &Leases) -> Result<Option<String>> {
         match self {
-            News::Answer(ready) => store.claim_chat_subscription(
+            News::Answer(ready) => ChatsDb(store).claim_chat_subscription(
+                leases,
                 self.subscriber(),
                 self.target(),
                 ToldEvent::Turn(&ready.turn_id),
             ),
-            News::Question { prompt, .. } => store.claim_chat_subscription(
+            News::Question { prompt, .. } => ChatsDb(store).claim_chat_subscription(
+                leases,
                 self.subscriber(),
                 self.target(),
                 ToldEvent::Prompt(&prompt.id),
@@ -55,24 +60,36 @@ impl News {
         }
     }
 
-    pub fn settle(&self, store: &Store, token: &str, told: bool) -> Result<()> {
+    pub fn settle(&self, store: &Store, leases: &Leases, token: &str, told: bool) -> Result<()> {
         match self {
             News::Answer(ready) => {
                 let event = ToldEvent::Turn(&ready.turn_id);
                 let told = told.then_some(event);
-                store.settle_chat_subscription(self.subscriber(), self.target(), token, told)?;
+                ChatsDb(store).settle_chat_subscription(
+                    leases,
+                    self.subscriber(),
+                    self.target(),
+                    token,
+                    told,
+                )?;
             }
             News::Question { prompt, .. } => {
                 let event = ToldEvent::Prompt(&prompt.id);
                 let told = told.then_some(event);
-                store.settle_chat_subscription(self.subscriber(), self.target(), token, told)?;
+                ChatsDb(store).settle_chat_subscription(
+                    leases,
+                    self.subscriber(),
+                    self.target(),
+                    token,
+                    told,
+                )?;
             }
         }
         Ok(())
     }
 }
 
-pub fn chat_news(store: &Store, subscriber: Option<&str>) -> Result<Vec<News>> {
+pub fn chat_news(store: &Store, leases: &Leases, subscriber: Option<&str>) -> Result<Vec<News>> {
     let mut prompts: BTreeMap<String, Option<PendingPrompt>> = BTreeMap::new();
     let mut pending = |target: &str| -> Result<Option<PendingPrompt>> {
         if !prompts.contains_key(target) {
@@ -81,7 +98,7 @@ pub fn chat_news(store: &Store, subscriber: Option<&str>) -> Result<Vec<News>> {
         Ok(prompts[target].clone())
     };
     let mut news = Vec::new();
-    for sub in store.list_chat_subscriptions(subscriber)? {
+    for sub in ChatsDb(store).list_chat_subscriptions(subscriber)? {
         if sub.paused || !sub.outstanding {
             continue;
         }
@@ -99,13 +116,14 @@ pub fn chat_news(store: &Store, subscriber: Option<&str>) -> Result<Vec<News>> {
             });
         }
     }
-    for ready in store.list_ready_chat_subscriptions()? {
+    for ready in ChatsDb(store).list_ready_chat_subscriptions(leases)? {
         if subscriber.is_some_and(|id| id != ready.subscriber_session_id) {
             continue;
         }
         if echoes_its_subscriber(store, &ready)? {
             mark_told(
                 store,
+                leases,
                 &ready.subscriber_session_id,
                 &ready.target_session_id,
             )?;
@@ -123,12 +141,13 @@ pub fn chat_news(store: &Store, subscriber: Option<&str>) -> Result<Vec<News>> {
 }
 
 fn echoes_its_subscriber(store: &Store, ready: &ReadyChatSubscription) -> Result<bool> {
-    let Some(turn) = store.get_chat_turn(&ready.target_session_id, &ready.turn_id)? else {
+    let Some(turn) = turns::db::get_chat_turn(store, &ready.target_session_id, &ready.turn_id)?
+    else {
         return Ok(false);
     };
     let Some(message) = turn
         .user_message_id
-        .map(|id| store.get_chat_message(&id))
+        .map(|id| turns::Turns::message(store, &id))
         .transpose()?
         .flatten()
     else {
@@ -185,7 +204,7 @@ fn answer_text(
     model: &str,
 ) -> Result<(String, OrxDisplay)> {
     let id = &ready.target_session_id;
-    let turn = store.get_chat_turn(id, &ready.turn_id)?;
+    let turn = turns::db::get_chat_turn(store, id, &ready.turn_id)?;
     let answer = answer(store, &ready.assistant_message_id)?;
     let mut text = format!(
         "{ORX_MESSAGE_PREFIX}Chat `{id}` ({model}) finished its turn: **{}**.",
@@ -207,7 +226,7 @@ fn answer_text(
     }
     let user_message = turn
         .and_then(|turn| turn.user_message_id)
-        .map(|id| store.get_chat_message(&id))
+        .map(|id| turns::Turns::message(store, &id))
         .transpose()?
         .flatten();
     if let Some(message) = user_message {
@@ -224,7 +243,7 @@ fn answer_text(
             ));
         }
     }
-    let untold = store.untold_chat_answers(ready)?;
+    let untold = ChatsDb(store).untold_chat_answers(ready)?;
     if !untold.is_empty() {
         let turns = if untold.len() == 1 { "turn" } else { "turns" };
         text.push_str(&format!(
@@ -260,42 +279,44 @@ fn answer_text(
     Ok((text.trim_end().to_string(), shown))
 }
 
-pub fn tell(store: &Store, items: Vec<News>) -> Result<Vec<String>> {
+pub fn tell(store: &Store, leases: &Leases, items: Vec<News>) -> Result<Vec<String>> {
     let mut claimed = Vec::new();
     for item in items {
-        if let Some(token) = item.claim(store)? {
+        if let Some(token) = item.claim(store, leases)? {
             claimed.push((item, token));
         }
     }
     let rendered = messages(store, claimed.iter().map(|(item, _)| item));
     for (item, token) in &claimed {
-        item.settle(store, token, rendered.is_ok())?;
+        item.settle(store, leases, token, rendered.is_ok())?;
     }
     Ok(rendered?.into_iter().map(|(text, _)| text).collect())
 }
 
-pub fn mark_told(store: &Store, subscriber: &str, target: &str) -> Result<()> {
-    let Some(turn) = store.latest_chat_turn(target)? else {
+pub fn mark_told(store: &Store, leases: &Leases, subscriber: &str, target: &str) -> Result<()> {
+    let Some(turn) = turns::Turns::latest_turn(store, target)? else {
         return Ok(());
     };
     let event = ToldEvent::Turn(&turn.id);
-    if let Some(token) = store.claim_chat_subscription(subscriber, target, event)? {
-        store.settle_chat_subscription(subscriber, target, &token, Some(event))?;
+    if let Some(token) =
+        ChatsDb(store).claim_chat_subscription(leases, subscriber, target, event)?
+    {
+        ChatsDb(store).settle_chat_subscription(leases, subscriber, target, &token, Some(event))?;
     }
     Ok(())
 }
 
 async fn deliver_claimed_news(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Chats>,
     session_id: &str,
     items: Vec<News>,
-    mut guard: TurnGuard,
+    guard: Reservation,
 ) -> Result<()> {
     let prepared: Result<_> = (|| {
         let store = Store::open()?;
         let mut claimed = Vec::new();
         for item in items {
-            if let Some(token) = item.claim(&store)? {
+            if let Some(token) = item.claim(&store, chat.leases())? {
                 claimed.push((item, token));
             }
         }
@@ -306,7 +327,7 @@ async fn deliver_claimed_news(
             Ok(pieces) => Ok(Some((claimed, pieces))),
             Err(error) => {
                 for (item, token) in &claimed {
-                    item.settle(&store, token, false)?;
+                    item.settle(&store, chat.leases(), token, false)?;
                 }
                 Err(error)
             }
@@ -328,11 +349,11 @@ async fn deliver_claimed_news(
     {
         let store = Store::open()?;
         for (item, token) in &claimed {
-            item.settle(&store, token, told)?;
+            item.settle(&store, chat.leases(), token, told)?;
         }
     }
     if let Err(error) = submitted {
-        if !chat.turns.is_busy(session_id).await {
+        if !chat.turns.state().occupied(session_id).await.is_some() {
             eprintln!("orx up: news for {session_id}: {error}");
         }
     }
@@ -340,17 +361,19 @@ async fn deliver_claimed_news(
 }
 
 async fn deliver_session_news(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Chats>,
     session_id: &str,
-    guard: TurnGuard,
+    guard: Reservation,
 ) -> Result<()> {
     let pending = {
         let store = Store::open()?;
-        chat_news(&store, Some(session_id))?
+        chat_news(&store, chat.leases(), Some(session_id))?
     };
     let mut items = Vec::new();
     for item in pending {
-        if matches!(item, News::Answer(_)) && chat.turns.is_busy(item.target()).await {
+        if matches!(item, News::Answer(_))
+            && chat.turns.state().occupied(item.target()).await.is_some()
+        {
             continue;
         }
         items.push(item);
@@ -358,16 +381,12 @@ async fn deliver_session_news(
     deliver_claimed_news(chat, session_id, items, guard).await
 }
 
-async fn steer_claimed_news(
-    chat: &Arc<ChatHost>,
-    session_id: &str,
-    items: Vec<News>,
-) -> Result<()> {
+async fn steer_claimed_news(chat: &Arc<Chats>, session_id: &str, items: Vec<News>) -> Result<()> {
     let prepared: Result<_> = (|| {
         let store = Store::open()?;
         let mut claimed = Vec::new();
         for item in items {
-            if let Some(token) = item.claim(&store)? {
+            if let Some(token) = item.claim(&store, chat.leases())? {
                 claimed.push((item, token));
             }
         }
@@ -378,7 +397,7 @@ async fn steer_claimed_news(
             Ok(pieces) => Ok(Some((claimed, pieces))),
             Err(error) => {
                 for (item, token) in &claimed {
-                    item.settle(&store, token, false)?;
+                    item.settle(&store, chat.leases(), token, false)?;
                 }
                 Err(error)
             }
@@ -410,23 +429,21 @@ async fn steer_claimed_news(
     }
     let store = Store::open()?;
     for (item, token, told) in settled {
-        item.settle(&store, &token, told)?;
+        item.settle(&store, chat.leases(), &token, told)?;
     }
     Ok(())
 }
 
-pub async fn deliver_news(
-    chat: &Arc<ChatHost>,
-    store: Store,
-    data_dir_move_in_progress: Option<&Arc<AtomicBool>>,
-) -> Result<()> {
-    let moving = || data_dir_move_in_progress.is_some_and(|flag| flag.load(Ordering::SeqCst));
+pub async fn deliver_news(chat: &Arc<Chats>, store: Store, gate: &turns::LeaseGate) -> Result<()> {
+    let moving = || gate.moving();
     if moving() {
         return Ok(());
     }
     let mut by_chat: BTreeMap<String, Vec<News>> = BTreeMap::new();
-    for item in chat_news(&store, None)? {
-        if matches!(item, News::Answer(_)) && chat.turns.is_busy(item.target()).await {
+    for item in chat_news(&store, chat.leases(), None)? {
+        if matches!(item, News::Answer(_))
+            && chat.turns.state().occupied(item.target()).await.is_some()
+        {
             continue;
         }
         by_chat
@@ -435,21 +452,17 @@ pub async fn deliver_news(
             .push(item);
     }
     for (session_id, items) in by_chat {
-        let Some(mut guard) = TurnGuard::claim_idle(
-            &chat.turns,
-            &session_id,
-            TurnState::Reserved { turn_id: None },
-            false,
-        )
-        .await
+        let Some(mut guard) = chat
+            .turns
+            .reserve(
+                &session_id,
+                Reserve::Idle {
+                    allow_queued: false,
+                },
+            )
+            .await
         else {
-            if chat
-                .turns
-                .steering
-                .lock()
-                .unwrap()
-                .contains_key(&session_id)
-            {
+            if chat.turns.steering().live(&session_id).is_some() {
                 let steerable: Vec<News> = items
                     .into_iter()
                     .filter(|item| !chat.is_waiting_on_news(&session_id, item.target()))
@@ -464,21 +477,14 @@ pub async fn deliver_news(
             guard.release().await;
             return Ok(());
         }
-        if let Some(plan) = chat
-            .turns
-            .plan_resume_compaction(&store, &session_id, false)
-        {
+        if let Some(plan) = guard.plan_compaction(&store, false) {
             let session = session_id.clone();
-            let moving_flag = data_dir_move_in_progress.cloned();
+            let moving_flag = gate.clone();
             let owner = chat.clone();
-            match chat
-                .turns
-                .spawn_resume_compaction(plan, guard, move |mut guard| async move {
+            match guard
+                .compact_then(plan, move |guard| async move {
                     let chat = owner;
-                    if moving_flag
-                        .as_ref()
-                        .is_some_and(|flag| flag.load(Ordering::SeqCst))
-                    {
+                    if moving_flag.moving() {
                         guard.release().await;
                         return;
                     }

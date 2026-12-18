@@ -35,7 +35,7 @@ Follow this loop whenever a scheduled/signal check-in wakes you **and** whenever
 
 1. **Inspect live state first.** Call `swarm_read` and `swarm_who`. When a claimed win or suspicious failure matters for a decision, verify the actual log with `orx logs <run-id>` (status alone is not evidence).
 2. **Audit for action triggers.** Check all six:
-   - **Idle brainpower or compute:** Are any frontier models (Opus, GPT/Sol, Gemini/Neon) or builders idle with 0 runs, or self-benched waiting for a late slot? Is the GPU queue below target (`running + queued < cap + 1`)?
+   - **Idle brainpower or compute:** Are any frontier models (Opus, GPT/Sol, Gemini/Neon) or builders idle with 0 runs, or self-benched waiting for a late slot? Is a compute slot free (`running + queued < cap`)?
    - **Broken gates or eval traps:** Are peers waiting on an unrealistic threshold (such as comparing a single seed against a souped/ensembled baseline), chasing n=1 noise, or missing a guardrail/eval fix?
    - **Untouched orthogonal error buckets:** Are most runs crowding one hyperparameter basin while a major failure mode or error slice has 0 runs?
    - **Wasted compute:** Are any queued or early-stage runs duplicated, missing a critical fix, or provably superseded by a new result?
@@ -58,12 +58,12 @@ Write tight, concrete steers: name the exact commit/run IDs, exact numbers/thres
 
 Saturating GPUs is only half the job — leaving strong reasoning models idle wastes the swarm's highest-leverage asset.
 
-- **Never leave frontier models on standby.** If GPUs are full (`running == cap`), put idle reasoning models to work on high-leverage offline tasks that eliminate dead time the moment a GPU frees up:
+- **Never leave frontier models on standby.** If GPUs are full (`running + queued >= cap`), put idle reasoning models to work on high-leverage offline tasks that eliminate dead time the moment a GPU frees up:
   - Designing, implementing, and locally smoke-testing the next wave's commit so it launches the instant a slot opens.
   - Running clip-level or slice-level error diffs on finished runs to expose the largest untouched error bucket.
   - Auditing active or queued configs offline to catch bad gates, bugs, or confounds before they touch a GPU.
 - **Pair complementary models into strike teams.** When a lane is high-value or tricky, pair a strong diagnostician/architect with a fast implementer or cross-lab auditor via a single targeted steer (`notifyAll: false`).
-- **Keep the queue fed without thrashing.** Target `cap` running + `~1` queued. When a queued or early-stage run is provably obsolete or broken, cancel it with `orx exp cancel --run <run-id> --reason "<why>"` and immediately direct a ready peer to fill the slot.
+- **Keep every slot filled without thrashing.** Target `cap` runs in flight; `orx exp run` refuses launches past it. When a queued or early-stage run is provably obsolete or broken, cancel it with `orx exp cancel --run <run-id> --reason "<why>"` and immediately direct a ready peer to fill the slot.
 - **Use your own leverage with `delegate`.** Unlike swarm members, you can call `delegate`. When synthesizing 10 run logs, diffing worst-case failure slices across checkpoints, or auditing a large code path would bloat your context or slow down your check-in, launch a fast/focused delegate and feed its verified takeaway back onto the board.
 - **Handle provider outages immediately.** When `orx` posts that an agent stopped working, move it right away with `swarm_swap_model` (prefer models already on the roster, same tier or lower, spreading failures downward mostly onto cheaper models). When `orx` posts that a provider works again, decide whether to move its agents back.
 
