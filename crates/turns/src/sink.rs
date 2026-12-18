@@ -251,9 +251,11 @@ pub fn record_native_invocation(
         TurnsDb(store).record_usage_sample(
             execution,
             sample_id,
-            &identity.harness,
-            Some(&identity.model),
-            None,
+            crate::db::UsageSource {
+                harness: &identity.harness,
+                model: Some(&identity.model),
+                provider: None,
+            },
             &Default::default(),
             crate::db::SampleCost::Unreported { one_request: false },
         )?;
@@ -289,10 +291,13 @@ pub fn record_unowned(
             TurnsDb(store).begin_usage_execution(&execution, &execution, harness)?;
             TurnsDb(store).record_cumulative_usage(
                 &execution,
-                harness,
+                crate::db::UsageSource {
+                    harness,
+                    model: model.as_deref(),
+                    provider: None,
+                },
                 scope,
                 turn,
-                model.as_deref(),
                 &total,
                 &token_usage(last),
             )

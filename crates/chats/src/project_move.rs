@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::ORX_MESSAGE_PREFIX;
 use crate::ChatEvent;
-use crate::{session_json, Chats};
+use crate::{session_json, Chats, QueueMessageRequest};
 use agents::transcript::{OrxDisplay, OrxKind, OrxSource};
 use store::{LocalProject, Store};
 use system::error::{anyhow, Result};
@@ -168,12 +168,14 @@ impl Chats {
             if let Err(error) = self
                 .steer_message(
                     &session_id,
-                    format!("{ORX_MESSAGE_PREFIX}{note}"),
-                    TurnOverrides::default(),
-                    Vec::new(),
-                    Vec::new(),
-                    None,
-                    Some(shown),
+                    QueueMessageRequest {
+                        text: format!("{ORX_MESSAGE_PREFIX}{note}"),
+                        overrides: TurnOverrides::default(),
+                        attachments: Vec::new(),
+                        annotations: Vec::new(),
+                        client_turn_id: None,
+                        orx: Some(shown),
+                    },
                 )
                 .await
             {

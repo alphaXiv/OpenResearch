@@ -15,7 +15,7 @@ use turns::TurnOverrides;
 
 use super::Cx;
 use crate::db::ChatsDb;
-use crate::{delegation, env_request, news};
+use crate::{delegation, env_request, news, QueueMessageRequest};
 
 pub fn access(caller: &StoredChatSession) -> Result<SwarmToolAccess> {
     let store = Store::open()?;
@@ -1301,12 +1301,14 @@ async fn send(state: &Cx, caller: &StoredChatSession, args: &SendArgs) -> Result
         .chat
         .steer_message(
             &target.id,
-            message,
-            TurnOverrides::default(),
-            Vec::new(),
-            Vec::new(),
-            client_turn_id,
-            Some(shown),
+            QueueMessageRequest {
+                text: message,
+                overrides: TurnOverrides::default(),
+                attachments: Vec::new(),
+                annotations: Vec::new(),
+                client_turn_id,
+                orx: Some(shown),
+            },
         )
         .await?;
     Ok(match sent {
@@ -1802,20 +1804,22 @@ async fn delegate(state: &Cx, caller: &StoredChatSession, args: DelegateArgs) ->
         .chat
         .send_message(
             &child.id,
-            task,
-            TurnOverrides::default(),
-            Vec::new(),
-            Vec::new(),
-            request.map(|_| format!("ct_{}", child.id)),
-            Some(OrxDisplay {
-                text: written.to_string(),
-                source: OrxSource {
-                    kind: OrxKind::Task,
-                    from: Some(caller.id.clone()),
-                    status: None,
-                    post_ids: Vec::new(),
-                },
-            }),
+            QueueMessageRequest {
+                text: task,
+                overrides: TurnOverrides::default(),
+                attachments: Vec::new(),
+                annotations: Vec::new(),
+                client_turn_id: request.map(|_| format!("ct_{}", child.id)),
+                orx: Some(OrxDisplay {
+                    text: written.to_string(),
+                    source: OrxSource {
+                        kind: OrxKind::Task,
+                        from: Some(caller.id.clone()),
+                        status: None,
+                        post_ids: Vec::new(),
+                    },
+                }),
+            },
         )
         .await;
     if let Err(error) = sent {

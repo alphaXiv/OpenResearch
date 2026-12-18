@@ -112,6 +112,8 @@ jobs:
           shellcheck_bin="$(command -v shellcheck)"
           "$actionlint_bin" -color -shellcheck "$shellcheck_bin"
           "$zizmor_bin" --offline --format github .github
+      - name: No lint silencing
+        run: node scripts/check-lint-silencing.mjs
 
   frontend:
     name: Frontend

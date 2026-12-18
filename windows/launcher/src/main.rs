@@ -35,8 +35,8 @@ fn main() {
     }
 }
 
+#[cfg(windows)]
 /// The first argument, if it is an `openresearch:` link or a `.orx` file: the only ones orx's app takes.
-#[cfg_attr(not(windows), allow(dead_code))]
 fn link_arg(mut args: impl Iterator<Item = std::ffi::OsString>) -> Option<std::ffi::OsString> {
     // LINK_SCHEME in src/commands/app.rs and EXTENSION in src/local/share.rs.
     const SCHEME: &str = "openresearch:";

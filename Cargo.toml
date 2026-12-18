@@ -58,6 +58,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 
 # Unfinished work belongs in a Linear issue, not in a panic waiting to ship.
 [workspace.lints.clippy]
+allow_attributes = "deny"
 todo = "deny"
 unimplemented = "deny"
 await_holding_lock = "deny"

@@ -2,7 +2,6 @@ mod browser;
 mod commands;
 mod config;
 mod folder_picker;
-#[allow(dead_code)]
 mod local;
 mod plane;
 mod store_import;

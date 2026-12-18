@@ -13,7 +13,7 @@ use crate::db::{
     StoredSwarmPost, StoredSwarmQuestion, SwarmPostMeta, SwarmProvider, SwarmQuestionOption,
     DIRECTOR_SUBSCRIBER_ID,
 };
-use crate::{ChatEvent, Chats};
+use crate::{ChatEvent, Chats, QueueMessageRequest};
 use account::StoredAgentSelection;
 use agents::transcript::ORX_MESSAGE_PREFIX;
 use agents::transcript::{OrxDisplay, OrxKind, OrxSource, WirePrompt};
@@ -678,12 +678,14 @@ pub async fn start_swarm(
                 if let Err(err) = chat_bg
                     .send_message(
                         &member.session_id,
-                        prompt,
-                        TurnOverrides::default(),
-                        Vec::new(),
-                        Vec::new(),
-                        Some(format!("ct_swarm_kickoff_{}", member.id)),
-                        Some(display),
+                        QueueMessageRequest {
+                            text: prompt,
+                            overrides: TurnOverrides::default(),
+                            attachments: Vec::new(),
+                            annotations: Vec::new(),
+                            client_turn_id: Some(format!("ct_swarm_kickoff_{}", member.id)),
+                            orx: Some(display),
+                        },
                     )
                     .await
                 {
@@ -2055,14 +2057,16 @@ pub async fn switch_member_agent(
         chat.take_over(
             &member.session_id,
             agent,
-            format!(
-                "{ORX_MESSAGE_PREFIX}{told} Catch up with `swarm_read` and continue your lane."
-            ),
-            TurnOverrides::default(),
-            Vec::new(),
-            Vec::new(),
-            Some(format!("{SWITCH_TURN_PREFIX}{}", uuid::Uuid::new_v4())),
-            Some(display),
+            QueueMessageRequest {
+                text: format!(
+                    "{ORX_MESSAGE_PREFIX}{told} Catch up with `swarm_read` and continue your lane."
+                ),
+                overrides: TurnOverrides::default(),
+                attachments: Vec::new(),
+                annotations: Vec::new(),
+                client_turn_id: Some(format!("{SWITCH_TURN_PREFIX}{}", uuid::Uuid::new_v4())),
+                orx: Some(display),
+            },
             false,
         )
         .await?;
@@ -2975,12 +2979,14 @@ async fn trigger_companion_checkin(
     };
     chat.steer_message(
         &companion_id,
-        prompt,
-        TurnOverrides::default(),
-        Vec::new(),
-        Vec::new(),
-        Some(format!("ct_swarm_checkin_{swarm_id}_{now}")),
-        Some(display),
+        QueueMessageRequest {
+            text: prompt,
+            overrides: TurnOverrides::default(),
+            attachments: Vec::new(),
+            annotations: Vec::new(),
+            client_turn_id: Some(format!("ct_swarm_checkin_{swarm_id}_{now}")),
+            orx: Some(display),
+        },
     )
     .await?;
     Ok(updated)
@@ -3305,12 +3311,14 @@ pub async fn coordinator_sweep(
             match chat
                 .steer_message(
                     &member.session_id,
-                    wake_text,
-                    TurnOverrides::default(),
-                    Vec::new(),
-                    Vec::new(),
-                    Some(format!("ct_swarm_wake_{}_{highest_id}", member.id)),
-                    Some(display),
+                    QueueMessageRequest {
+                        text: wake_text,
+                        overrides: TurnOverrides::default(),
+                        attachments: Vec::new(),
+                        annotations: Vec::new(),
+                        client_turn_id: Some(format!("ct_swarm_wake_{}_{highest_id}", member.id)),
+                        orx: Some(display),
+                    },
                 )
                 .await
             {
@@ -3433,12 +3441,17 @@ pub async fn coordinator_sweep(
                         if let Err(err) = chat
                             .steer_message(
                                 &member.session_id,
-                                wake_text,
-                                TurnOverrides::default(),
-                                Vec::new(),
-                                Vec::new(),
-                                Some(format!("ct_swarm_headroom_{}_{now}", member.id)),
-                                Some(display),
+                                QueueMessageRequest {
+                                    text: wake_text,
+                                    overrides: TurnOverrides::default(),
+                                    attachments: Vec::new(),
+                                    annotations: Vec::new(),
+                                    client_turn_id: Some(format!(
+                                        "ct_swarm_headroom_{}_{now}",
+                                        member.id
+                                    )),
+                                    orx: Some(display),
+                                },
                             )
                             .await
                         {
@@ -3507,12 +3520,14 @@ pub async fn coordinator_sweep(
                     if let Err(err) = chat
                         .steer_message(
                             &member.session_id,
-                            wake_text,
-                            TurnOverrides::default(),
-                            Vec::new(),
-                            Vec::new(),
-                            Some(format!("ct_swarm_idle_{}_{now}", member.id)),
-                            Some(display),
+                            QueueMessageRequest {
+                                text: wake_text,
+                                overrides: TurnOverrides::default(),
+                                attachments: Vec::new(),
+                                annotations: Vec::new(),
+                                client_turn_id: Some(format!("ct_swarm_idle_{}_{now}", member.id)),
+                                orx: Some(display),
+                            },
                         )
                         .await
                     {
@@ -4615,12 +4630,14 @@ async fn deliver_director_question_answer(
     };
     chat.steer_message(
         &companion_id,
-        prompt,
-        TurnOverrides::default(),
-        Vec::new(),
-        Vec::new(),
-        Some(turn_id),
-        Some(display),
+        QueueMessageRequest {
+            text: prompt,
+            overrides: TurnOverrides::default(),
+            attachments: Vec::new(),
+            annotations: Vec::new(),
+            client_turn_id: Some(turn_id),
+            orx: Some(display),
+        },
     )
     .await?;
     let store = Store::open()?;
@@ -4696,12 +4713,14 @@ async fn deliver_answered_questions(
                     match chat
                         .steer_message(
                             &member.session_id,
-                            wake_text,
-                            TurnOverrides::default(),
-                            Vec::new(),
-                            Vec::new(),
-                            Some(format!("ct_swarm_q_ans_{}", q.id)),
-                            Some(display),
+                            QueueMessageRequest {
+                                text: wake_text,
+                                overrides: TurnOverrides::default(),
+                                attachments: Vec::new(),
+                                annotations: Vec::new(),
+                                client_turn_id: Some(format!("ct_swarm_q_ans_{}", q.id)),
+                                orx: Some(display),
+                            },
                         )
                         .await
                     {
@@ -4774,12 +4793,14 @@ async fn deliver_answered_questions(
             match chat
                 .steer_message(
                     &member.session_id,
-                    wake_text,
-                    TurnOverrides::default(),
-                    Vec::new(),
-                    Vec::new(),
-                    Some(format!("ct_swarm_q_sub_{}_{}", q.id, member.id)),
-                    Some(display),
+                    QueueMessageRequest {
+                        text: wake_text,
+                        overrides: TurnOverrides::default(),
+                        attachments: Vec::new(),
+                        annotations: Vec::new(),
+                        client_turn_id: Some(format!("ct_swarm_q_sub_{}_{}", q.id, member.id)),
+                        orx: Some(display),
+                    },
                 )
                 .await
             {

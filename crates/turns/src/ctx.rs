@@ -223,10 +223,13 @@ impl TurnCtx {
         if let Err(error) = Store::open().and_then(|store| {
             TurnsDb(&store).record_cumulative_usage(
                 &self.usage_execution_id,
-                &self.harness,
+                crate::db::UsageSource {
+                    harness: &self.harness,
+                    model,
+                    provider: None,
+                },
                 native_scope,
                 native_turn,
-                model,
                 &total,
                 &last,
             )
@@ -289,9 +292,11 @@ impl TurnCtx {
             TurnsDb(&store).record_usage_sample(
                 &self.usage_execution_id,
                 sample_id,
-                &self.harness,
-                model,
-                provider,
+                crate::db::UsageSource {
+                    harness: &self.harness,
+                    model,
+                    provider,
+                },
                 &usage,
                 cost,
             )

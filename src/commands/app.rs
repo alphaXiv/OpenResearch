@@ -1,7 +1,7 @@
 #[cfg(all(desktop_app, target_os = "linux"))]
 pub mod media;
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(target_os = "macos")]
 pub(crate) fn is_bundle_exe_launch(exe: &std::path::Path, argv0: Option<&std::ffi::OsStr>) -> bool {
     let in_bundle = exe
         .parent()
@@ -23,9 +23,10 @@ pub fn launched_as_app_bundle() -> bool {
     is_bundle_exe_launch(&exe, std::env::args_os().next().as_deref())
 }
 
-#[cfg_attr(not(all(desktop_app, not(target_os = "macos"))), allow(dead_code))]
+#[cfg(all(desktop_app, not(target_os = "macos")))]
 pub const APP_ARG: &str = "app";
 
+#[cfg(all(desktop_app, not(target_os = "macos")))]
 const LINK_SCHEME: &str = "openresearch:";
 
 #[cfg(all(desktop_app, not(target_os = "macos")))]
@@ -41,7 +42,7 @@ fn launch_link() -> Option<String> {
     app_launch(std::env::args_os().skip(1)).flatten()
 }
 
-#[cfg_attr(not(all(desktop_app, not(target_os = "macos"))), allow(dead_code))]
+#[cfg(all(desktop_app, not(target_os = "macos")))]
 fn app_launch(mut args: impl Iterator<Item = std::ffi::OsString>) -> Option<Option<String>> {
     if args.next()? != APP_ARG {
         return None;
@@ -57,7 +58,7 @@ fn app_launch(mut args: impl Iterator<Item = std::ffi::OsString>) -> Option<Opti
     args.next().is_none().then_some(link)
 }
 
-#[cfg_attr(not(all(desktop_app, not(target_os = "macos"))), allow(dead_code))]
+#[cfg(all(desktop_app, not(target_os = "macos")))]
 fn app_link(arg: &str) -> Option<String> {
     let starts_with = |prefix: &str| {
         arg.get(..prefix.len())
@@ -148,7 +149,7 @@ fn write_if_changed(path: &std::path::Path, contents: &[u8]) -> std::io::Result<
     Ok(true)
 }
 
-#[cfg_attr(not(all(desktop_app, target_os = "linux")), allow(dead_code))]
+#[cfg(all(desktop_app, target_os = "linux"))]
 fn desktop_entry(appimage: &str, icon: &str) -> String {
     let string = |value: &str| value.replace('\\', "\\\\");
     let mut arg = String::new();
@@ -175,7 +176,7 @@ fn desktop_entry(appimage: &str, icon: &str) -> String {
         .collect()
 }
 
-#[cfg_attr(not(desktop_app), allow(dead_code))]
+#[cfg(desktop_app)]
 #[derive(Clone, Copy)]
 enum CloseAnswer {
     Background,
@@ -183,7 +184,7 @@ enum CloseAnswer {
     Cancel,
 }
 
-#[cfg_attr(not(desktop_app), allow(dead_code))]
+#[cfg(desktop_app)]
 fn close_alert_description(work: &runs::PendingWork) -> String {
     use runs::AfterQuit;
     use system::holds::SessionKind;
@@ -269,7 +270,7 @@ fn windowless() -> bool {
     *WINDOWLESS.borrow()
 }
 
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(target_os = "macos")]
 fn native_quit_goes_through_window(system_reason: Option<u32>) -> bool {
     system_reason.is_none()
 }
@@ -506,13 +507,13 @@ fn adopt_probe(
     }
 }
 
-#[cfg_attr(not(desktop_app), allow(dead_code))]
+#[cfg(desktop_app)]
 fn is_dashboard_url(url: &str, origin: &str) -> bool {
     url.strip_prefix(origin)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
-#[cfg_attr(not(desktop_app), allow(dead_code))]
+#[cfg(desktop_app)]
 fn opens_in_browser(url: &str) -> bool {
     [
         "http:",
@@ -524,7 +525,7 @@ fn opens_in_browser(url: &str) -> bool {
     .any(|scheme| url.starts_with(scheme))
 }
 
-#[cfg_attr(not(desktop_app), allow(dead_code))]
+#[cfg(desktop_app)]
 fn deep_link_path(url: &url::Url) -> Option<String> {
     if url.scheme() == "file" {
         let file = url.to_file_path().ok()?;
@@ -549,7 +550,7 @@ fn deep_link_path(url: &url::Url) -> Option<String> {
     Some(format!("/reproduce{path}"))
 }
 
-#[cfg_attr(not(desktop_app), allow(dead_code))]
+#[cfg(desktop_app)]
 fn link_path(link: &str) -> Option<String> {
     deep_link_path(&url::Url::parse(link).ok()?)
 }
@@ -2756,10 +2757,7 @@ mod imp {
         true
     }
 
-    fn open_outside(
-        #[cfg_attr(not(target_os = "linux"), allow(unused))] window: &Window,
-        url: &str,
-    ) {
+    fn open_outside(window: &Window, url: &str) {
         if !super::opens_in_browser(url) {
             return;
         }
@@ -2783,7 +2781,10 @@ mod imp {
             })
         };
         #[cfg(not(target_os = "linux"))]
-        let activation_token: Option<String> = None;
+        let activation_token: Option<String> = {
+            let _ = window;
+            None
+        };
 
         crate::browser::open_browser(url, activation_token.as_deref());
     }

@@ -4,7 +4,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Instant;
 
 pub use super::client::{Client, Stop};
-use super::launch::{connect, spawn, stderr_path, StderrLog};
+use super::launch::{connect, spawn, stderr_path, Attached, StderrLog};
 use super::one_shot::stop_one_shots;
 pub use super::session::Event;
 use crate::process::native::Definition;
@@ -106,10 +106,12 @@ impl Host {
             &cwd,
             &adoption.session_id,
             Some(events),
-            kept,
-            owner,
-            Some(offset),
-            StderrLog::at(stderr_path(&adoption.session_id, log), false),
+            Attached {
+                kept,
+                owner,
+                resume_at: Some(offset),
+                stderr: StderrLog::at(stderr_path(&adoption.session_id, log), false),
+            },
             copies,
         )
         .await?;

@@ -464,7 +464,7 @@ impl Actor {
     async fn login(
         &mut self,
         prompt: Option<Prompt>,
-        #[cfg_attr(windows, allow(unused_variables))] saved: &Arc<askpass::Saved>,
+        saved: &Arc<askpass::Saved>,
         approve_route: bool,
     ) -> Result<ssh::Session> {
         let auth = self.auth.clone();
@@ -535,6 +535,8 @@ impl Actor {
             }
             prompt => prompt,
         };
+        #[cfg(windows)]
+        let _ = saved;
         #[cfg(unix)]
         let mut attach = false;
         #[cfg(windows)]
