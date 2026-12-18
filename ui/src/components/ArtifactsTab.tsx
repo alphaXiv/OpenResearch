@@ -212,7 +212,7 @@ function PreviewPane({
   const { artifactUrl } = useWorkspace().api;
 
   const kind = previewKind(entry);
-  const version = useFileVersion(projectId, artifactUrl(projectId, entry.path));
+  const { version } = useFileVersion(projectId, artifactUrl(projectId, entry.path));
   const { text, binary, truncated, error, wantsText } = useTextBody(projectId, entry, kind, version);
   const [showSource, setShowSource] = useState(false);
   const [mediaToolbarSlot, setMediaToolbarSlot] = useState<HTMLDivElement | null>(null);

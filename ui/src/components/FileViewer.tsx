@@ -493,7 +493,8 @@ export function FileViewer({
     reload();
   };
 
-  const diskVersion = useFileVersion(isAbsolute ? null : projectId, rawFileUrl(filePath), !gitRef && !saving);
+  const { version: diskVersion, known: diskVersionKnown } = useFileVersion(isAbsolute ? null : projectId, rawFileUrl(filePath), !gitRef && !saving);
+  const previewReady = diskVersionKnown || !!gitRef || saving;
 
   useEffect(() => {
     if (!error || gitRef) return;
@@ -872,13 +873,15 @@ export function FileViewer({
             {loaded ? notFoundCopy(loaded) : m.file_viewer_not_found()}
           </div>
         ) : mediaKind ? (
-          <MediaToolbarSlot.Provider value={mediaToolbarSlot}>
-            <MediaPreview
-              kind={mediaKind}
-              url={rawUrl}
-              name={path.split("/").pop() ?? path}
-            />
-          </MediaToolbarSlot.Provider>
+          previewReady && (
+            <MediaToolbarSlot.Provider value={mediaToolbarSlot}>
+              <MediaPreview
+                kind={mediaKind}
+                url={rawUrl}
+                name={path.split("/").pop() ?? path}
+              />
+            </MediaToolbarSlot.Provider>
+          )
         ) : data.binary ? (
           <div className="file-view-note py-2.5 px-4 text-sm text-muted">
             {m.file_viewer_binary_file_no_inline_preview()} <a href={rawUrl} download={path.split("/").pop() ?? path}>{m.file_viewer_download()}</a>
@@ -915,12 +918,14 @@ export function FileViewer({
             )}
           </div>
         ) : isHtml && !showSource ? (
-          <HtmlPreview
-            url={`${viewFileUrl(filePath)}?${versionQuery}`}
-            name={filePath}
-            onOpenLink={onOpenFile && openHtmlLink}
-            onFind={openFind}
-          />
+          previewReady && (
+            <HtmlPreview
+              url={`${viewFileUrl(filePath)}?${versionQuery}`}
+              name={filePath}
+              onOpenLink={onOpenFile && openHtmlLink}
+              onFind={openFind}
+            />
+          )
         ) : isCsv && !showSource ? (
           <CsvTable
             text={data.content}
