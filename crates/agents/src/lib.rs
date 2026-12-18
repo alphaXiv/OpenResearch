@@ -1,5 +1,6 @@
 pub mod catalog;
 pub mod commands;
+mod failure;
 mod isolated_sessions;
 pub mod managed;
 pub mod models;
@@ -9,6 +10,7 @@ pub mod profiles;
 mod registry;
 pub mod setup;
 pub mod subagents;
+pub mod title;
 pub mod usage;
 
 pub mod contract {
@@ -21,7 +23,7 @@ pub mod contract {
     };
 }
 pub use agents_contract::transcript;
-pub use agents_shared::{native_store, title};
+pub use agents_shared::native_store;
 
 pub use agents_acp::{
     definition as acp_definition, presets as custom_agent_presets, start as start_native_state,
@@ -53,9 +55,9 @@ pub use isolated_sessions::{delete_isolated_sessions, sweep_isolated_sessions};
 pub use one_shots::{generate_name, one_shot, ONE_SHOTS};
 pub use registry::{
     agent, all, builtin_agents, detect, detect_all, detect_launched, end_session, failure_cause,
-    harness_options, known_origin, launched, require, require_requested, resolve_model, shutdown,
-    sign_in_revision, skips_saved_env, start, start_hosts, telemetry_harness, unknown_agent, Depth,
-    StarterAgent, ORIGIN_MARKERS,
+    harness_options, known_origin, launched, origin_markers, require, require_requested,
+    resolve_model, shutdown, sign_in_revision, skips_saved_env, spec, start, telemetry_harness,
+    unknown_agent, AgentRef, Depth, StarterAgent,
 };
 
 pub fn gate_asks_before_tools(session_id: &str) -> bool {

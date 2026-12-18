@@ -2,18 +2,16 @@ pub mod accounts;
 mod cards;
 pub mod detect;
 mod env;
-pub mod failure;
 pub mod lifecycle;
 pub mod models;
 pub mod native_chats;
 pub mod native_store;
 mod one_shot;
 pub mod plan_gate;
-pub mod title;
 mod turn;
 
 pub use cards::{
-    plan_answer, plan_rejected_without_note, should_synthesize_plan, synthesize_resume,
+    last_text, plan_answer, plan_card, plan_rejected_without_note, synthesize_resume,
     SKIPPED_QUESTION_MESSAGE,
 };
 pub use env::{prepare_env, xdg_config_home};

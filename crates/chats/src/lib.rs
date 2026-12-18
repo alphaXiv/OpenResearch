@@ -323,7 +323,7 @@ pub(crate) fn session_json_with(
 fn native_harness(
     store: &Store,
     session: &StoredChatSession,
-) -> Result<Option<(Box<dyn agents::contract::Driver>, Value)>> {
+) -> Result<Option<(agents::AgentRef, Value)>> {
     let Some(state) = turns::Turns::native_state(store, &session.id)?
         .map(agents::AcpSessionState::parse)
         .transpose()?

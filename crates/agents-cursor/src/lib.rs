@@ -1,5 +1,6 @@
 mod account;
 mod driver;
+mod install;
 mod process;
 
 use std::path::PathBuf;

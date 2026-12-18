@@ -552,28 +552,9 @@ fn plan_card(parts: &[WirePart], assistant_id: &str) -> Option<WirePart> {
     });
     let plan = match artifact {
         Some(plan) => plan,
-        None => {
-            let last_text = parts.iter().rev().find_map(|part| {
-                (part.kind == "text")
-                    .then_some(part.text.as_deref())
-                    .flatten()
-                    .filter(|text| !text.trim().is_empty())
-            })?;
-            if !agents_shared::should_synthesize_plan(true, false, false, last_text) {
-                return None;
-            }
-            last_text
-        }
+        None => agents_shared::last_text(parts)?,
     };
-    Some(WirePart::prompt(
-        format!("plan-synth-{assistant_id}"),
-        WirePrompt {
-            kind: "plan".into(),
-            plan: Some(plan.to_string()),
-            synthesized: true,
-            ..Default::default()
-        },
-    ))
+    Some(agents_shared::plan_card(assistant_id, plan, true))
 }
 
 fn drop_question_fallback(ctx: &mut Turn<'_>) {

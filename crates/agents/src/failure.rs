@@ -1,6 +1,6 @@
 use agents_contract::FailureCause;
 
-pub fn from_message(message: &str, signs_in: bool) -> Option<FailureCause> {
+pub(crate) fn from_message(message: &str, signs_in: bool) -> Option<FailureCause> {
     let text = message.to_lowercase();
     let says = |phrases: &[&str]| phrases.iter().any(|phrase| text.contains(phrase));
     let api_key = says(&[

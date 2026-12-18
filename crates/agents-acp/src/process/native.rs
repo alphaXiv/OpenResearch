@@ -5,10 +5,12 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 
-use agents_contract::{AgentSpec, Harness};
+use agents_contract::options::{HarnessOptions, OptionChoice};
+use agents_contract::{AgentCaps, AgentSpec, Harness};
 use agents_shared::accounts::installs::{
     installed, key_of, node, preferred, root, version_of, Copies, ManagedCopy, NODE,
 };
+use agents_shared::accounts::releases::Install;
 
 use system::error::{anyhow, bail, Result};
 pub use system::settings::AcpDefinition as Definition;
@@ -192,11 +194,19 @@ pub fn executable_path(executable: &str, copies: Copies) -> Option<std::path::Pa
 pub static COPIES: [ManagedCopy; 10] = [
     npm("dsh", "@deepseek-ai/dsh"),
     npm("mcode", "@minimax-ai/code"),
-    npm("pi-acp", "pi-acp"),
+    ManagedCopy {
+        runtime: Some("pi"),
+        ..npm("pi-acp", "pi-acp")
+    },
     npm("pi", "@earendil-works/pi-coding-agent"),
     npm("zcode-acp-server", "zcode-acp-server"),
-    binary("kimi", "code.kimi.com", None),
-    binary("grok", "storage.googleapis.com", None),
+    binary("kimi", "code.kimi.com", None, &crate::install::Kimi),
+    binary(
+        "grok",
+        "storage.googleapis.com",
+        None,
+        &crate::install::Grok,
+    ),
     binary(
         "devin",
         "static.devin.ai",
@@ -205,9 +215,10 @@ pub static COPIES: [ManagedCopy; 10] = [
                 .join("bin")
                 .join(format!("devin{}", std::env::consts::EXE_SUFFIX))
         }),
+        &crate::install::Devin,
     ),
-    binary("omp", "build.stencil.so", None),
-    binary("fx", "releases.fx.sh", None),
+    binary("omp", "build.stencil.so", None, &crate::install::Omp),
+    binary("fx", "releases.fx.sh", None, &crate::install::Fx),
 ];
 
 const fn npm(key: &'static str, package: &'static str) -> ManagedCopy {
@@ -217,6 +228,8 @@ const fn npm(key: &'static str, package: &'static str) -> ManagedCopy {
         package: Some(package),
         executable: None,
         major: None,
+        runtime: None,
+        install: None,
     }
 }
 
@@ -224,6 +237,7 @@ const fn binary(
     key: &'static str,
     source: &'static str,
     executable: Option<fn(&Path) -> PathBuf>,
+    install: &'static dyn Install,
 ) -> ManagedCopy {
     ManagedCopy {
         key,
@@ -231,6 +245,8 @@ const fn binary(
         package: None,
         executable,
         major: None,
+        runtime: None,
+        install: Some(install),
     }
 }
 
@@ -406,11 +422,73 @@ pub fn harness(definition: &Definition) -> Result<Harness> {
     }
 }
 
+const ACP_SKILLS_DIR: &str = ".agents/skills";
+
+pub static SPEC: AgentSpec = AgentSpec {
+    id: Harness::Acp(String::new()),
+    name: Cow::Borrowed("ACP"),
+    caps: AgentCaps {
+        steering: false,
+        resume: true,
+        compaction: false,
+        one_shot_without_tools: false,
+        one_shot_honours_model: true,
+        requires_model: false,
+        forks_at_message: false,
+        fresh_branches: true,
+        service_tiers: false,
+        plan_reset: false,
+        native_permissions: false,
+        spells_variants: false,
+        context_suffix: false,
+        model_in_thread: false,
+        watcher_catalog: false,
+        skill_name_from_dir: false,
+        skills_ignore_config_dir: false,
+        reports_own_cost: true,
+        flagship: None,
+    },
+    options: acp_options,
+    session_skills_dir: ACP_SKILLS_DIR,
+    skill_shim: None,
+    login: None,
+    update: None,
+    plan_provider: None,
+    profile_prefix: None,
+    model_maker: None,
+    aliases: &[],
+    sign_in_hosts: &[],
+    wait_limit_secs: None,
+    origin_env: None,
+    placeholder_model: None,
+    routing_model: None,
+    first_party: None,
+    own_watcher: None,
+    sign_in_env: &[],
+    failure_kind_prefix: None,
+    failure_kinds: &[],
+};
+
+fn acp_options() -> HarnessOptions {
+    HarnessOptions {
+        permission_modes: vec![
+            OptionChoice::described("ask", "Ask", "Ask before actions that need approval"),
+            OptionChoice::described(
+                "auto-approve",
+                "Full access",
+                "Approve each request without asking, except ones that can only be allowed permanently",
+            ),
+        ],
+        default_permission_mode: Some("ask".into()),
+        ..HarnessOptions::none()
+    }
+}
+
 pub(crate) fn agent_spec(launch: &Definition) -> Result<AgentSpec> {
     Ok(AgentSpec {
         id: harness(launch)?,
         name: Cow::Owned(launch.name.clone()),
-        ..agents_contract::specs::ACP
+        ..SPEC
     })
 }
 

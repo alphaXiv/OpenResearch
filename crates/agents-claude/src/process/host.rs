@@ -317,7 +317,7 @@ struct Record {
 impl Record {
     fn owner(&self, session_id: &str) -> Value {
         keep::Owner::Agent {
-            harness: "claude-code".into(),
+            harness: crate::process::native::SPEC.id.to_string(),
             session_id: session_id.to_string(),
             state: serde_json::to_value(self).expect("Claude records serialize"),
         }

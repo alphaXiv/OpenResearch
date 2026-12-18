@@ -23,7 +23,7 @@ use crate::process::native::{
     claude_effort, find_claude, uses_permission_bridge, RootBypassUnconfirmed, SPEC,
 };
 use agents_contract::options::PermissionMode;
-use agents_contract::transcript::{SteerMessage, WirePart, WirePrompt};
+use agents_contract::transcript::SteerMessage;
 use agents_contract::HarnessAuthState;
 use agents_contract::{next_steer, CompactInput, DeliveryState, SessionHost, TurnHost, TurnInput};
 use agents_contract::{CompactOutcome, SkillsFingerprint, TurnResult};
@@ -583,21 +583,10 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     }
 
     let saw_prompt = state.saw_prompt || ctx.sink.take_prompted();
-    if agents_shared::should_synthesize_plan(
-        plan_mode,
-        saw_prompt,
-        state.turn_errored,
-        &state.last_text,
-    ) {
-        ctx.sink.upsert(WirePart::prompt(
-            format!("plan-synth-{}", ctx.sink.view().message_id),
-            WirePrompt {
-                kind: "plan".into(),
-                plan: Some(std::mem::take(&mut state.last_text)),
-                synthesized: true,
-                ..Default::default()
-            },
-        ));
+    if plan_mode && !saw_prompt && !state.turn_errored && !state.last_text.trim().is_empty() {
+        let plan = std::mem::take(&mut state.last_text);
+        let card = agents_shared::plan_card(ctx.sink.view().message_id, &plan, true);
+        ctx.sink.upsert(card);
     }
     if state.turn_errored && !state.usage_limited {
         let message = ctx

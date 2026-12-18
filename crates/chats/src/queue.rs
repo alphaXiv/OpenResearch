@@ -727,7 +727,7 @@ impl Chats {
             .ok()
             .flatten()
             .map(|session| agents::telemetry_harness(&session.harness))
-            .unwrap_or_else(|| account::telemetry::Harness::wire("unknown"));
+            .unwrap_or_else(|| account::telemetry::Harness::unknown());
         let exhausted_attempts = {
             let mut map = self.queued.lock().unwrap();
             let Some(queue) = map.get_mut(session_id) else {
@@ -1198,7 +1198,7 @@ impl Chats {
                     .ok()
                     .and_then(|store| store.get_chat_session(session_id).ok().flatten())
                     .map(|session| agents::telemetry_harness(&session.harness))
-                    .unwrap_or_else(|| account::telemetry::Harness::wire("unknown"));
+                    .unwrap_or_else(|| account::telemetry::Harness::unknown());
                 if item.dispatch_attempts == 1 {
                     account::telemetry::capture(account::telemetry::Event::ChatRetryStarted(
                         account::telemetry::Retry {

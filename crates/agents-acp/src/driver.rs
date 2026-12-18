@@ -61,7 +61,7 @@ pub(super) async fn configure(
                 .as_deref()
                 .ok_or_else(|| anyhow!("Start the conversation before changing agent options"))?;
             let (cwd, _) = events
-                .playbook(Some(agents_contract::specs::ACP.session_skills_dir))
+                .playbook(Some(crate::SPEC.session_skills_dir))
                 .await?;
             let client = host().get(session, launch, &cwd, None, copies).await?;
             match client
@@ -147,7 +147,7 @@ async fn run_turn(ctx: &mut Turn<'_>, definition: &Definition) -> Result<()> {
 
     let (cwd, _) = ctx
         .events
-        .playbook(Some(agents_contract::specs::ACP.session_skills_dir))
+        .playbook(Some(crate::SPEC.session_skills_dir))
         .await?;
     let session = open_session(ctx, definition, &cwd, true, None).await?;
     if let Some(model) = ctx

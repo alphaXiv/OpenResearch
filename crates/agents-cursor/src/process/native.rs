@@ -1,13 +1,77 @@
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use agents_contract::options::{HarnessOptions, OptionChoice, PlanActivation};
+use agents_contract::{AgentCaps, AgentSpec, Harness};
 use agents_shared::accounts::installs::ManagedCopy;
 use agents_shared::detect::resolve_symlinks;
 use agents_shared::native_store::{home_dir, user_env_path, NativeStore};
 use system::shell_env::installs;
 
-pub(crate) use agents_contract::specs::CURSOR as SPEC;
+const CURSOR_SKILLS_DIR: &str = ".cursor/skills";
+
+pub(crate) static SPEC: AgentSpec = AgentSpec {
+    id: Harness::Cursor,
+    name: Cow::Borrowed("Cursor"),
+    caps: AgentCaps {
+        steering: false,
+        resume: true,
+        compaction: true,
+        one_shot_without_tools: false,
+        one_shot_honours_model: true,
+        forks_at_message: false,
+        fresh_branches: false,
+        requires_model: false,
+        service_tiers: false,
+        plan_reset: false,
+        native_permissions: false,
+        spells_variants: true,
+        context_suffix: false,
+        model_in_thread: false,
+        watcher_catalog: false,
+        skill_name_from_dir: false,
+        skills_ignore_config_dir: true,
+        reports_own_cost: false,
+        flagship: None,
+    },
+    options: cursor_options,
+    session_skills_dir: CURSOR_SKILLS_DIR,
+    skill_shim: Some(agents_contract::playbook::CLAUDE_SKILL),
+    login: Some(("agent login", &["login"])),
+    update: Some(("agent update", &["update"])),
+    plan_provider: None,
+    profile_prefix: None,
+    model_maker: None,
+    aliases: &[],
+    sign_in_hosts: &["cursor.com"],
+    wait_limit_secs: None,
+    origin_env: Some("CURSOR_AGENT"),
+    placeholder_model: None,
+    routing_model: Some("auto"),
+    first_party: None,
+    own_watcher: None,
+    sign_in_env: &[],
+    failure_kind_prefix: Some("cursor_"),
+    failure_kinds: &[],
+};
+
+fn cursor_options() -> HarnessOptions {
+    HarnessOptions::none().with_permission_choices(
+        vec![
+            OptionChoice::described("ask", "Ask", "Answer questions without changing files"),
+            OptionChoice::described("auto", "Auto", "Allow commands unless explicitly denied"),
+            OptionChoice::described(
+                "full-access",
+                "Full access",
+                "Allow commands and disable the sandbox",
+            ),
+        ],
+        "auto",
+        PlanActivation::Command,
+    )
+}
 
 pub static COPY: ManagedCopy = ManagedCopy {
     key: "cursor",
@@ -21,6 +85,8 @@ pub static COPY: ManagedCopy = ManagedCopy {
         })
     }),
     major: None,
+    runtime: None,
+    install: Some(&crate::install::Installer),
 };
 
 pub fn cursor_candidates() -> Vec<PathBuf> {

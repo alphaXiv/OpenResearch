@@ -18,8 +18,6 @@ use agents_contract::{InterruptOutcome, OrxTools, SessionHost, SkillsFingerprint
 use agents_shared::native_store::NativeStore;
 use system::error::{anyhow, Context, Result};
 
-const HARNESS: &str = "opencode";
-
 const COMPACTION_TIMEOUT: Duration = Duration::from_secs(300);
 const ADOPT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -170,7 +168,7 @@ impl Resident {
 
     fn owner(&self, session_id: &str) -> Result<Value> {
         Ok(keep::Owner::Agent {
-            harness: HARNESS.into(),
+            harness: SPEC.id.to_string(),
             session_id: session_id.into(),
             state: serde_json::to_value(self)?,
         }
@@ -268,7 +266,7 @@ async fn spawn_agent(
             .env("OPENCODE_CONFIG_PROJECT_DISABLE", "1");
     }
     let owner = keep::Owner::Agent {
-        harness: HARNESS.into(),
+        harness: SPEC.id.to_string(),
         session_id: session_id.into(),
         state: Value::Null,
     };

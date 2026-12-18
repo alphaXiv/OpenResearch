@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use crate::registry::lookup as agent;
+use crate::registry::agent;
 use agents_contract::usage::{PlanError, Read};
 pub use agents_contract::usage::{PlanUsage, Reader};
 use agents_contract::Harness;

@@ -21,10 +21,7 @@ pub(crate) enum SampleCost<'a> {
 }
 
 fn reports_own_cost(harness: &agents::Harness) -> bool {
-    matches!(
-        harness,
-        agents::Harness::ClaudeCode | agents::Harness::OpenCode | agents::Harness::Acp(_)
-    )
+    agents::spec(harness).is_some_and(|spec| spec.caps.reports_own_cost)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -54,12 +51,15 @@ fn chat_attribution(
     sampled: bool,
     delivery: Option<&str>,
 ) -> (&'static str, Option<&'static str>) {
+    let spec = agents::spec(harness);
     match model {
-        Some("<synthetic>") if *harness == agents::Harness::ClaudeCode => {
+        Some(model) if spec.and_then(|spec| spec.placeholder_model) == Some(model) => {
             ("unresolved", Some("synthetic_model"))
         }
         Some(model)
-            if *harness == agents::Harness::Cursor && model.eq_ignore_ascii_case("auto") =>
+            if spec
+                .and_then(|spec| spec.routing_model)
+                .is_some_and(|routing| model.eq_ignore_ascii_case(routing)) =>
         {
             ("auto_routing", None)
         }

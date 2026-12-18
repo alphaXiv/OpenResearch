@@ -1,5 +1,6 @@
 mod account;
 mod driver;
+mod install;
 mod process;
 
 use std::path::PathBuf;
@@ -34,6 +35,10 @@ impl Account for Antigravity {
             input.snapshot,
         )
         .await
+    }
+
+    fn login_completed(&self) -> Option<fn(&str) -> bool> {
+        Some(|output| output.contains("Antigravity CLI") && output.contains("for shortcuts"))
     }
 }
 

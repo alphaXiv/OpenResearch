@@ -1,5 +1,6 @@
 mod account;
 mod driver;
+mod install;
 mod process;
 
 use std::path::PathBuf;
@@ -78,6 +79,14 @@ impl Account for Codex {
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
         detect(input.snapshot).await
     }
+
+    fn login_args(&self, browser_elsewhere: bool) -> Vec<String> {
+        if browser_elsewhere {
+            vec!["--device-auth".into()]
+        } else {
+            Vec::new()
+        }
+    }
 }
 
 #[async_trait]
@@ -130,6 +139,10 @@ impl Driver for Codex {
 
     async fn shutdown(&self) {
         host().shutdown().await;
+    }
+
+    fn start(&self, _start: &agents_contract::HostStart) {
+        host().start_reaper();
     }
 
     fn skills(&self) -> SkillPaths {

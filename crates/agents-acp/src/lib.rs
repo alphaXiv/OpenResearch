@@ -16,6 +16,7 @@ use system::error::{anyhow, Result};
 
 mod account;
 pub mod driver;
+mod install;
 pub mod process;
 mod state;
 
@@ -25,7 +26,7 @@ pub use process::native::Definition;
 
 pub use process::native::{
     catalog_definitions, definitions, executable_path, harness, presets, registered_definitions,
-    remove, same_launch, save, save_key, telemetry_id, user_executable_path, Preset, COPIES,
+    remove, same_launch, save, save_key, telemetry_id, user_executable_path, Preset, COPIES, SPEC,
 };
 pub use process::{stop_one_shots, test_connection, TestResult};
 pub use state::{definition, start, SessionState};
