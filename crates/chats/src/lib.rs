@@ -31,6 +31,7 @@ pub mod wire {
     };
     pub use crate::queue::legacy_opening_message;
     pub use crate::report::{after_turn as report_after_launch, ReportView};
+    pub use crate::swarm::admit_swarm_run;
     pub use crate::view::{Background, ChatSessionView, DelegateLink, PendingProject, QueuedItem};
     pub use crate::SendMessageResult;
 

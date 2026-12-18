@@ -921,8 +921,7 @@ fn build_kickoff_prompt(
     }
     if let Some(cap) = swarm.config.max_concurrent_runs {
         constraints.push(format!(
-            "Max concurrent runs across swarm: {cap} (queue target: keep {cap} running + ~1 queued; builders may keep up to 2 independent jobs in flight when `running + queued < {}`, and hold new launches when `queued >= 2`)",
-            cap + 1
+            "Max concurrent runs across swarm: {cap}, counting runs still waiting on the backend. `orx exp run` refuses launches past it: when the swarm is full, commit your next experiment, post it on the board, and launch it when a slot frees."
         ));
     }
     if let Some(limit) = swarm.config.spend_limit_usd {
@@ -1398,6 +1397,54 @@ fn swarm_run_counts(
     Ok((running, queued, done, active_by_session))
 }
 
+pub async fn admit_swarm_run(session_id: &str) -> Result<Option<tokio::sync::OwnedMutexGuard<()>>> {
+    let (swarm, cap) = {
+        let store = Store::open()?;
+        let Some(member) = ChatsDb(&store).get_swarm_member_by_session(session_id)? else {
+            return Ok(None);
+        };
+        let swarm = ChatsDb(&store)
+            .get_swarm(&member.swarm_id)?
+            .ok_or_else(|| anyhow!("Swarm {} not found.", member.swarm_id))?;
+        let Some(cap) = swarm.config.max_concurrent_runs.filter(|&cap| cap > 0) else {
+            return Ok(None);
+        };
+        (swarm, cap as usize)
+    };
+
+    static GATES: OnceLock<std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+    let gate = GATES
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .entry(swarm.id.clone())
+        .or_default()
+        .clone();
+    let guard = gate.lock_owned().await;
+
+    let store = Store::open()?;
+    let members = ChatsDb(&store).list_swarm_members(&swarm.id)?;
+    let (running, queued, _, active_by_session) = swarm_run_counts(&store, &swarm, &members)?;
+    if running + queued < cap {
+        return Ok(Some(guard));
+    }
+
+    let holders = members
+        .iter()
+        .filter_map(|member| {
+            let active = active_by_session.get(&member.session_id)?;
+            Some(format!("@{} has {active}", member.name))
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    bail!(
+        "Swarm \"{}\" is at its limit of {cap} concurrent run(s) ({holders}), so this run was not started. \
+         Commit your next experiment, post it with `swarm_post` so peers know it is ready, \
+         and run `orx exp run` again when `swarm_read` shows a free slot.",
+        swarm.title
+    )
+}
+
 pub async fn mcp_swarm_who(chat: &Chats, caller_session_id: &str, args: &Value) -> Result<String> {
     let store = Store::open()?;
     let (swarm, role) = resolve_swarm_for_reader(&store, caller_session_id, args)?;
@@ -1411,13 +1458,10 @@ pub async fn mcp_swarm_who(chat: &Chats, caller_session_id: &str, args: &Value) 
     lines.push(format!("Swarm: {} (status: {})", swarm.title, swarm.status));
     if let Some(cap) = swarm.config.max_concurrent_runs {
         let cap_u = cap as usize;
-        let target = cap_u + 1;
-        let guidance = if queued >= 2 {
-            "queue full — hold new launches and audit/review"
-        } else if running + queued < target {
-            "headroom open — builders may launch (up to 2 in flight)"
+        let guidance = if running + queued < cap_u {
+            "slot free — builders may launch"
         } else {
-            "on target"
+            "full — commit and post your next experiment, launch when a slot frees"
         };
         lines.push(format!(
             "Runs: {running}/{cap_u} running · {queued} queued · {done} completed ({guidance})"
@@ -3322,7 +3366,6 @@ pub async fn coordinator_sweep(
             if let Some(cap) = swarm.config.max_concurrent_runs.filter(|&c| c > 0) {
                 if past_grace && enough_time_left {
                     let cap_u = cap as usize;
-                    let target = cap_u + 1;
                     let to_wake: Vec<StoredSwarmMember> = {
                         let mut state = headroom_state()
                             .lock()
@@ -3334,7 +3377,7 @@ pub async fn coordinator_sweep(
                             &state.in_flight_launchers,
                             now,
                         );
-                        let open = target.saturating_sub(running + queued + busy_builders);
+                        let open = cap_u.saturating_sub(running + queued + busy_builders);
                         let last_wave = state.swarm_last_wave.get(&swarm.id).copied().unwrap_or(0);
                         if open == 0
                             || (last_wave > 0
@@ -3374,7 +3417,7 @@ pub async fn coordinator_sweep(
                             .copied()
                             .unwrap_or(0);
                         let wake_text = format!(
-                            "{ORX_MESSAGE_PREFIX}[COMPUTE HEADROOM] {running}/{cap_u} compute slots are running ({queued} queued; target {cap_u} running + 1 queued) and you currently have {active_runs} active run(s).\n\n\
+                            "{ORX_MESSAGE_PREFIX}[COMPUTE HEADROOM] {running}/{cap_u} compute slots are running ({queued} waiting on the backend) and you currently have {active_runs} active run(s).\n\n\
                              Call `swarm_read` and `swarm_who` to inspect the current frontier and active lanes, claim ONE unclaimed high-leverage experiment that advances the goal, launch it, post a concise update with `swarm_post`, and end your turn.\n\
                              If compute is genuinely blocked (quota/infra/disk/OOM), post once with `signal: \"blocker\"` instead of launching."
                         );
