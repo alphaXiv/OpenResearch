@@ -183,9 +183,7 @@ pub struct StoredAgentSelectionReq {
 }
 
 pub fn stored_agent_selection(selection: StoredAgentSelectionReq) -> Result<StoredAgentSelection> {
-    if agents::agent(&selection.harness).is_none() {
-        return Err(anyhow!("unknown agent: {}", selection.harness));
-    }
+    agents::require(&selection.harness)?;
     let nonempty = |value: Option<String>| value.filter(|item| !item.trim().is_empty());
     let permission_mode = nonempty(selection.permission_mode);
     let service_tier = nonempty(selection.service_tier);

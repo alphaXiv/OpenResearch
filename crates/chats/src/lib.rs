@@ -2899,7 +2899,7 @@ impl Chats {
             }
         }
         let harness = session_harness(&session.harness, &session.id)
-            .ok_or_else(|| anyhow!("unknown agent: {}", session.harness))?;
+            .ok_or_else(|| agents::unknown_agent(&session.harness))?;
 
         let action = self
             .turns

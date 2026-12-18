@@ -194,8 +194,7 @@ fn own_route(
     chat: &StoredChatSession,
     routes: Option<&[WatchRoute]>,
 ) -> std::result::Result<WatchRoute, String> {
-    let agent = agents::agent(&chat.harness)
-        .ok_or_else(|| format!("{} is not an agent this orx knows", chat.harness))?;
+    let agent = agents::require(&chat.harness).map_err(|error| error.to_string())?;
     let model = chat
         .model
         .as_deref()

@@ -112,7 +112,7 @@ impl Turns {
                     Some(harness) => sink::run_turn(harness.as_ref(), &mut ctx).await,
                     None => Err(agents::TurnFailure {
                         kind: "unknown_harness",
-                        message: format!("unknown agent: {}", ctx.harness),
+                        message: agents::unknown_agent(&ctx.harness).to_string(),
                         delivery: DeliveryState::Rejected,
                     }),
                 },

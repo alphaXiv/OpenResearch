@@ -114,8 +114,7 @@ impl Chats {
         });
         let store = Store::open()?;
         refuse_acp_switch(&store, session_id, &agent.harness)?;
-        let target = agents::agent(&agent.harness)
-            .ok_or_else(|| anyhow!("unknown harness `{}`", agent.harness))?;
+        let target = agents::require(&agent.harness)?;
         let plan_mode = if agents::agent(&session.harness).is_some_and(|agent| {
             (agent.spec().options)().plan_activation == Some(agents::PlanActivation::Command)
         }) {

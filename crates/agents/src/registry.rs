@@ -120,6 +120,17 @@ pub fn agent(id: &Harness) -> Option<Box<dyn Driver>> {
     lookup(id).map(|harness| harness as Box<dyn Driver>)
 }
 
+pub fn require(id: &Harness) -> Result<Box<dyn Driver>> {
+    agent(id).ok_or_else(|| unknown_agent(id))
+}
+
+pub fn unknown_agent(id: &Harness) -> system::error::Error {
+    match id.known() {
+        Err(unknown) => unknown.into(),
+        Ok(_) => anyhow!("unknown agent `{id}`"),
+    }
+}
+
 pub(crate) fn lookup(id: &Harness) -> Option<Box<dyn Agent>> {
     let definitions = if id.is_acp() {
         agents_acp::registered_definitions()

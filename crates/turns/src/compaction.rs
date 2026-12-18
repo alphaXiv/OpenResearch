@@ -83,7 +83,7 @@ impl Turns {
                 .ok_or_else(|| anyhow!("chat session is gone"))?
         };
         let harness = sink::session_harness(&session.harness, session_id)
-            .ok_or_else(|| anyhow!("unknown agent `{}`", session.harness))?;
+            .ok_or_else(|| agents::unknown_agent(&session.harness))?;
         if !harness.spec().caps.compaction {
             return Err(anyhow!(
                 "Compaction is not supported by {}",
@@ -468,7 +468,7 @@ impl Turns {
         snapshot: &str,
     ) -> Result<Option<String>> {
         let harness = sink::session_harness(&session.harness, session_id)
-            .ok_or_else(|| anyhow!("unknown agent `{}`", session.harness))?;
+            .ok_or_else(|| agents::unknown_agent(&session.harness))?;
         if let Some(profile) = &session.profile_id {
             agents::profiles::home(profile, &session.harness)?;
         }

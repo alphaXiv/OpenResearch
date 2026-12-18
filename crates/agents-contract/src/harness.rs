@@ -21,6 +21,7 @@ pub enum Harness {
     Cursor,
     Antigravity,
     Acp(String),
+    Unknown(String),
 }
 
 #[derive(Debug, Clone, Copy, Serialize, schemars::JsonSchema)]
@@ -44,8 +45,8 @@ impl fmt::Display for UnknownHarness {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "This version of orx does not know the agent `{}`. A newer orx may have saved it: \
-             update orx, then try again.",
+            "This version of OpenResearch doesn't know the agent `{}`, which a newer version \
+             saved. Update OpenResearch to use it.",
             self.0
         )
     }
@@ -70,6 +71,18 @@ impl Harness {
         matches!(self, Self::Acp(_))
     }
 
+    pub fn stored(id: &str) -> Self {
+        id.parse()
+            .unwrap_or_else(|UnknownHarness(id)| Self::Unknown(id))
+    }
+
+    pub fn known(&self) -> Result<&Self, UnknownHarness> {
+        match self {
+            Self::Unknown(id) => Err(UnknownHarness(id.clone())),
+            known => Ok(known),
+        }
+    }
+
     fn builtin(&self) -> Option<BuiltinHarness> {
         Some(match self {
             Self::ClaudeCode => BuiltinHarness::ClaudeCode,
@@ -77,7 +90,7 @@ impl Harness {
             Self::OpenCode => BuiltinHarness::OpenCode,
             Self::Cursor => BuiltinHarness::Cursor,
             Self::Antigravity => BuiltinHarness::Antigravity,
-            Self::Acp(_) => return None,
+            Self::Acp(_) | Self::Unknown(_) => return None,
         })
     }
 
@@ -89,6 +102,7 @@ impl Harness {
             Self::Cursor => "cursor",
             Self::Antigravity => "antigravity",
             Self::Acp(id) => return Cow::Owned(format!("{ACP_PREFIX}{id}")),
+            Self::Unknown(id) => id,
         })
     }
 }
@@ -136,8 +150,7 @@ impl Serialize for Harness {
 
 impl<'de> Deserialize<'de> for Harness {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let id = Cow::<'de, str>::deserialize(deserializer)?;
-        id.parse().map_err(serde::de::Error::custom)
+        Ok(Self::stored(&Cow::<'de, str>::deserialize(deserializer)?))
     }
 }
 
@@ -163,7 +176,8 @@ impl ToSql<Text, Sqlite> for Harness {
 
 impl FromSql<Text, Sqlite> for Harness {
     fn from_sql(value: SqliteValue<'_, '_, '_>) -> deserialize::Result<Self> {
-        let id = <String as FromSql<Text, Sqlite>>::from_sql(value)?;
-        Ok(id.parse()?)
+        Ok(Self::stored(&<String as FromSql<Text, Sqlite>>::from_sql(
+            value,
+        )?))
     }
 }
