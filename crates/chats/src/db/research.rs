@@ -44,6 +44,7 @@ fn research_chats<'a>() -> c::BoxedQuery<'a, Sqlite> {
 impl ChatsDb<'_> {
     pub fn is_research_chat(self, session_id: &str) -> Result<bool> {
         Ok(research_chats()
+            .filter(c::paused_at.is_null())
             .filter(c::id.eq(session_id))
             .select(c::id)
             .first::<String>(&mut *self.conn())
@@ -60,16 +61,10 @@ impl ChatsDb<'_> {
     }
 
     pub fn arm_chat_research(self, session_id: &str, now: i64) -> Result<()> {
-        diesel::update(
-            c::table
-                .filter(c::id.eq(session_id))
-                .filter(c::research_reviewed_at.is_null()),
-        )
-        .set(c::research_reviewed_at.eq(now))
-        .execute(&mut *self.conn())?;
         diesel::update(c::table.filter(c::id.eq(session_id)))
             .set((
                 c::research_from.eq(now),
+                c::research_reviewed_at.eq(now),
                 c::research_quiet_wakes.eq(0),
                 c::research_reviews.eq(0),
                 c::research_stopped_at.eq(None::<i64>),
@@ -83,21 +78,15 @@ impl ChatsDb<'_> {
         session_id: &str,
         now: i64,
         review: bool,
-        quiet: bool,
+        quiet_wakes: i64,
     ) -> Result<()> {
         let chat = || c::table.filter(c::id.eq(session_id));
-        if quiet {
-            diesel::update(chat())
-                .set((
-                    c::research_woke_at.eq(now),
-                    c::research_quiet_wakes.eq(c::research_quiet_wakes + 1),
-                ))
-                .execute(&mut *self.conn())?;
-        } else {
-            diesel::update(chat())
-                .set((c::research_woke_at.eq(now), c::research_quiet_wakes.eq(0)))
-                .execute(&mut *self.conn())?;
-        }
+        diesel::update(chat())
+            .set((
+                c::research_woke_at.eq(now),
+                c::research_quiet_wakes.eq(quiet_wakes),
+            ))
+            .execute(&mut *self.conn())?;
         if review {
             diesel::update(chat())
                 .set((
@@ -107,16 +96,6 @@ impl ChatsDb<'_> {
                 .execute(&mut *self.conn())?;
         }
         Ok(())
-    }
-
-    pub fn chat_runs_in_flight(self, session_id: &str) -> Result<bool> {
-        Ok(c::table
-            .filter(c::id.eq(session_id))
-            .filter(::runs::chat_has_active_run(store_sql::fragment(c::id)))
-            .select(c::id)
-            .first::<String>(&mut *self.conn())
-            .optional()?
-            .is_some())
     }
 
     pub fn chat_research_reviews(self, session_id: &str) -> Result<i64> {

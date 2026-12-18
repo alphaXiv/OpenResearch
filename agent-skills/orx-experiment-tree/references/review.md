@@ -32,8 +32,9 @@ looks worth launching.
      Write up what was tried (`orx-reports`), then run
      `orx milestone --stop "<roadblock: what was tried>"` and end the turn
      with each direction tried, why it stalled, and what would unblock it.
-     orx refuses until the chat has had 3 direction reviews since the user
-     last wrote; when it does, pivot instead. Never stop because a round
+     orx refuses until it has asked this chat for 3 direction reviews since
+     the user last wrote or resumed it (reviews you hold yourself don't
+     count); when it does, pivot instead. Never stop because a round
      failed, an idea is exhausted, or you'd rather ask.
 4. Unless you stopped, record the move and why in one line with `orx milestone "<move: why>"`,
    and close the dead idea in the description of the node it ended on.
@@ -42,5 +43,5 @@ looks worth launching.
    go on.
 
 When a choice is the user's alone (a new goal, a dataset or hardware the
-project doesn't have, spending beyond what they set), ask it with the
+project doesn't have, spending beyond a budget they gave you), ask it with the
 question tool and name the move you're taking meanwhile, then take it.

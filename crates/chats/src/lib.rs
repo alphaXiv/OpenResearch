@@ -15,7 +15,7 @@ mod playbook;
 mod project_move;
 mod queue;
 mod report;
-pub mod research;
+mod research;
 mod run_notices;
 mod settings;
 mod shell;
@@ -280,10 +280,11 @@ pub(crate) fn session_json_with(
             .map_err(|error| eprintln!("orx up: limit timer of {}: {error}", s.id))
             .ok()
     });
-    let researching = store.is_some_and(|store| {
-        research::researching(store, &s.id)
+    let researching = store.and_then(|store| {
+        ChatsDb(store)
+            .is_research_chat(&s.id)
             .map_err(|error| eprintln!("orx up: research of {}: {error:#}", s.id))
-            .unwrap_or(false)
+            .ok()
     });
     let paused = store.is_some_and(|store| {
         let paused_at = ChatsDb(store)

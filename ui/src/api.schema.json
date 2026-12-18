@@ -7941,8 +7941,11 @@
           ]
         },
         "researching": {
-          "type": "boolean",
-          "default": false
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
         }
       },
       "required": [
@@ -18347,8 +18350,11 @@
           ]
         },
         "researching": {
-          "type": "boolean",
-          "default": false
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
         },
         "background": {
           "anyOf": [

@@ -3088,7 +3088,7 @@ impl Command for Milestone {
                 ),
             ));
         }
-        let stopped = {
+        let (noted, stopped) = {
             let store = Store::open()?;
             // Not 404, which `orx milestone` reads as an `orx up` older than this route.
             let chat = store.get_chat_session(&id)?.ok_or_else(|| {
@@ -3109,7 +3109,7 @@ impl Command for Milestone {
                         return Err(ApiError(
                             StatusCode::CONFLICT,
                             format!(
-                                "Not yet: this chat has had {reviews} of the {} direction reviews it needs before it may stop on its own, and nothing was noted. Pivot to an adjacent idea you haven't tried (`orx-experiment-tree` references/review.md) and keep going.",
+                                "Not yet: orx has asked this chat for {reviews} of the {} direction reviews it needs since the user last wrote, before it may stop on its own, and nothing was noted. Pivot to an adjacent idea you haven't tried (`orx-experiment-tree` references/review.md) and keep going.",
                                 crate::research::REVIEWS_BEFORE_STOP
                             ),
                         ));
@@ -3117,20 +3117,18 @@ impl Command for Milestone {
                     crate::research::Stop::Allowed => {}
                 }
             }
-            let noted = report::milestone(&store, &chat, &note)?;
+            let noted = match report::milestone(&store, &chat, &note)? {
+                report::Milestone::Noted => MilestoneNoted::Noted { noted: true },
+                report::Milestone::Skipped(why) => MilestoneNoted::Skipped { noted: false, why },
+            };
             if !request.stop {
-                return Ok(match noted {
-                    report::Milestone::Noted => MilestoneNoted::Noted { noted: true },
-                    report::Milestone::Skipped(why) => {
-                        MilestoneNoted::Skipped { noted: false, why }
-                    }
-                });
+                return Ok(noted);
             }
             ChatsDb(&store).stop_chat_research(&id, now_ms())?;
-            store.get_chat_session(&id)?
+            (noted, store.get_chat_session(&id)?)
         };
         cx.chat.emit_session(stopped).await;
-        Ok(MilestoneNoted::Noted { noted: true })
+        Ok(noted)
     }
 }
 

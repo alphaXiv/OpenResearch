@@ -16,26 +16,21 @@ use crate::swarm::with_delegates;
 use crate::Chats;
 
 const REVIEW_AFTER_RESULTS: i64 = 3;
-pub const REVIEWS_BEFORE_STOP: i64 = 3;
+pub(crate) const REVIEWS_BEFORE_STOP: i64 = 3;
 const REVIEW_EVERY: Duration = Duration::from_secs(3 * 60 * 60);
 const IDLE_WAIT: Duration = Duration::from_secs(2 * 60);
 const MAX_IDLE_WAIT: Duration = Duration::from_secs(4 * 60 * 60);
 
-pub fn researching(store: &Store, session_id: &str) -> Result<bool> {
-    Ok(
-        account::ui_state(store)?.keep_researching
-            && ChatsDb(store).is_research_chat(session_id)?,
-    )
-}
-
-pub enum Stop {
+pub(crate) enum Stop {
     NotResearching,
     TooSoon { reviews: i64 },
     Allowed,
 }
 
-pub fn may_stop(store: &Store, session_id: &str) -> Result<Stop> {
-    if !researching(store, session_id)? {
+pub(crate) fn may_stop(store: &Store, session_id: &str) -> Result<Stop> {
+    if !account::ui_state(store)?.keep_researching
+        || !ChatsDb(store).is_research_chat(session_id)?
+    {
         return Ok(Stop::NotResearching);
     }
     let reviews = ChatsDb(store).chat_research_reviews(session_id)?;
@@ -47,7 +42,7 @@ pub fn may_stop(store: &Store, session_id: &str) -> Result<Stop> {
 }
 
 fn millis(duration: Duration) -> i64 {
-    i64::try_from(paced(duration).as_millis()).unwrap_or(i64::MAX)
+    i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
 }
 
 pub(crate) async fn run_research(
@@ -61,8 +56,10 @@ pub(crate) async fn run_research(
     loop {
         tokio::select! {
             event = runs.recv() => match event {
-                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {},
+                Ok(runs::RunEvent::Changed { .. } | runs::RunEvent::Notices { .. })
+                | Err(broadcast::error::RecvError::Lagged(_)) => {},
                 Err(broadcast::error::RecvError::Closed) => return,
+                _ => continue,
             },
             event = chats.recv() => match event {
                 Ok(turns::TurnEvent::ChatBusy { busy: false, .. })
@@ -87,7 +84,7 @@ pub(crate) async fn run_research(
 
 async fn sweep(chat: &Arc<Chats>) -> Result<()> {
     let busy: HashSet<String> = chat.turns.busy().await.into_iter().collect();
-    let (chats, pending, news) = {
+    let (chats, waiting) = {
         let store = Store::open()?;
         if !account::ui_state(&store)?.keep_researching {
             return Ok(());
@@ -100,52 +97,59 @@ async fn sweep(chat: &Arc<Chats>) -> Result<()> {
             .into_iter()
             .map(|ready| ready.subscriber_session_id)
             .collect();
-        (ChatsDb(&store).researching_chats()?, pending, news)
+        let waiting = Waiting {
+            busy,
+            pending,
+            news,
+            running: runs::Runs::chats_with_active_runs(&store)?,
+        };
+        (ChatsDb(&store).researching_chats()?, waiting)
     };
     for research in chats {
-        if busy.contains(&research.session_id) {
+        if waiting.busy.contains(&research.session_id) {
             continue;
         }
-        if let Err(error) = consider(chat, &research, &busy, &pending, &news).await {
+        if let Err(error) = consider(chat, &research, &waiting).await {
             eprintln!("orx up: research: chat {}: {error:#}", research.session_id);
         }
     }
     Ok(())
 }
 
+struct Waiting {
+    busy: HashSet<String>,
+    pending: HashSet<String>,
+    news: HashSet<String>,
+    running: HashSet<String>,
+}
+
 struct Wake {
     review: bool,
-    quiet: bool,
+    quiet_wakes: i64,
     results: i64,
 }
 
-enum Step {
-    Wait,
-    Wake { wake: Wake, delegates: Vec<String> },
-}
-
-fn plan(
-    research: &ChatResearch,
-    pending: &HashSet<String>,
-    news: &HashSet<String>,
-    now: i64,
-) -> Result<Step> {
+fn plan(research: &ChatResearch, waiting: &Waiting, now: i64) -> Result<Option<Wake>> {
     let store = Store::open()?;
     let id = research.session_id.as_str();
     let Some(from) = research.from else {
-        return Ok(Step::Wait);
+        return Ok(None);
     };
-    if pending.contains(id) || news.contains(id) {
-        return Ok(Step::Wait);
+    let family = with_delegates(&store, [id.to_string()])?;
+    if family
+        .iter()
+        .any(|chat| waiting.pending.contains(chat) || waiting.news.contains(chat))
+    {
+        return Ok(None);
     }
     let Some(ended_at) = turns::Turns::latest_turn(&store, id)?
         .filter(|turn| turn.state == "completed")
         .map(|turn| turn.updated_at)
     else {
-        return Ok(Step::Wait);
+        return Ok(None);
     };
     let Some(session) = store.get_chat_session(id)? else {
-        return Ok(Step::Wait);
+        return Ok(None);
     };
     if ChatsDb(&store).chat_limit_timer_stopped(id)?
         || ChatsDb(&store)
@@ -156,55 +160,50 @@ fn plan(
             )?
             .is_some()
     {
-        return Ok(Step::Wait);
+        return Ok(None);
     }
     let reviewed_at = research.reviewed_at.unwrap_or(from);
-    let results = runs::chat_results_since(&store, id, reviewed_at)?;
-    let review = results >= REVIEW_AFTER_RESULTS || now - reviewed_at >= millis(REVIEW_EVERY);
-    if !review && ChatsDb(&store).chat_runs_in_flight(id)? {
-        return Ok(Step::Wait);
+    let results = runs::chats_results_since(&store, &family, reviewed_at)?;
+    let review =
+        results >= REVIEW_AFTER_RESULTS || now - reviewed_at >= millis(paced(REVIEW_EVERY));
+    if !review
+        && family
+            .iter()
+            .any(|chat| waiting.running.contains(chat) || waiting.busy.contains(chat))
+    {
+        return Ok(None);
     }
     let quiet = match research.woke_at.filter(|woke_at| *woke_at >= from) {
-        Some(woke_at) if !review => !runs::chat_launched_run_since(&store, id, woke_at)?,
-        _ => false,
+        Some(woke_at) => !runs::chats_launched_run_since(&store, &family, woke_at)?,
+        None => false,
     };
-    let wait = match u32::try_from(research.quiet_wakes).unwrap_or(u32::MAX) {
+    let quiet_wakes = if quiet {
+        research.quiet_wakes.saturating_add(1)
+    } else {
+        0
+    };
+    let wait = match u32::try_from(quiet_wakes).unwrap_or(u32::MAX) {
         0 => Duration::ZERO,
-        quiet => paced(IDLE_WAIT)
-            .saturating_mul(1u32 << (quiet - 1).min(16))
+        wakes => paced(IDLE_WAIT)
+            .saturating_mul(1u32 << (wakes - 1).min(16))
             .min(paced(MAX_IDLE_WAIT)),
     };
-    if now < ended_at.saturating_add(i64::try_from(wait.as_millis()).unwrap_or(i64::MAX)) {
-        return Ok(Step::Wait);
+    if now < ended_at.saturating_add(millis(wait)) {
+        return Ok(None);
     }
-    Ok(Step::Wake {
-        wake: Wake {
-            review,
-            quiet,
-            results,
-        },
-        delegates: with_delegates(&store, [id.to_string()])?
-            .into_iter()
-            .skip(1)
-            .collect(),
-    })
+    Ok(Some(Wake {
+        review,
+        quiet_wakes,
+        results,
+    }))
 }
 
-async fn consider(
-    chat: &Arc<Chats>,
-    research: &ChatResearch,
-    busy: &HashSet<String>,
-    pending: &HashSet<String>,
-    news: &HashSet<String>,
-) -> Result<()> {
+async fn consider(chat: &Arc<Chats>, research: &ChatResearch, waiting: &Waiting) -> Result<()> {
     let id = research.session_id.as_str();
     let now = now_ms();
-    let Step::Wake { wake, delegates } = plan(research, pending, news, now)? else {
+    let Some(wake) = plan(research, waiting, now)? else {
         return Ok(());
     };
-    if !wake.review && delegates.iter().any(|delegate| busy.contains(delegate)) {
-        return Ok(());
-    }
     let Some(guard) = chat
         .turns
         .reserve(
@@ -217,14 +216,10 @@ async fn consider(
     else {
         return Ok(());
     };
-    if let Err(error) =
-        ChatsDb(&Store::open()?).record_chat_research_wake(id, now, wake.review, wake.quiet)
-    {
-        guard.release().await;
-        return Err(error);
-    }
     let Wake {
-        review, results, ..
+        review,
+        quiet_wakes,
+        results,
     } = wake;
     let (text, display) = if review {
         (
@@ -254,7 +249,7 @@ async fn consider(
             text,
             OrxDisplay {
                 text: if review {
-                    "Reviewing the direction"
+                    "Reviewed its direction"
                 } else {
                     "Kept going on its own"
                 }
@@ -270,5 +265,5 @@ async fn consider(
         guard,
     )
     .await?;
-    Ok(())
+    ChatsDb(&Store::open()?).record_chat_research_wake(id, now, review, quiet_wakes)
 }

@@ -1122,6 +1122,7 @@ export function ChatPanel({
     && !acpModel;
   const billedPerToken = activeHarness?.authMethod === "apiKey" || activeHarness?.authMethod === "thirdParty"
     || (!activeHarness?.authMethod && selectedModel?.free === false);
+  const researching = openSession?.researching === true && uiState?.keepResearching !== false && !paused;
   const hasSelectedModel = !!selectedModel || (keepsUnlistedModel(activeHarness) && !!composerSelection?.model);
   const canRun = !!activeHarness?.agentReady && !confirmedEmpty && (!!activeId || !!sideParentSessionId || hasSelectedModel);
   // OpenCode reports a text-only model's image Read as both success and error, so refuse up front.
@@ -4152,7 +4153,7 @@ export function ChatPanel({
                         {m.swarm_question_ask_director()}
                       </Button>
                     </>
-                  ) : busy ? (
+                  ) : busy || (researching && !bashMode && !draft.trim() && attachments.length === 0 && annotations.length === 0) ? (
                     <Tooltip interactive content={m.chat_panel_stop()}>
                       <IconButton
                         className="send-btn"
@@ -4318,7 +4319,7 @@ export function ChatPanel({
                   </IconButton>
                 </Tooltip>
               )}
-              {openSession?.researching && uiState?.keepResearching !== false && billedPerToken && (
+              {researching && billedPerToken && (
                 <PerTokenWarning />
               )}
               {(sessionGoal || goalArmed) && (
