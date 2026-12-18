@@ -6,9 +6,6 @@ use projects::git::Repo;
 use store::LocalProject;
 use system::error::{anyhow, Result};
 
-const CHAT_FORMAT_REL: &str = ".openresearch/agent/chat-format.md";
-pub const CHAT_FORMAT: &str = include_str!("../../../agent-playbook/chat-format.md");
-
 const SYSTEM_PROMPT: &str = include_str!("../../../SYSTEM_PROMPT.md");
 const SWARM_DIRECTOR_SKILL: &str =
     include_str!("../../../agent-skills/orx-swarm-director/SKILL.md");
@@ -149,8 +146,7 @@ pub fn playbook_md(project: &LocalProject, state: &ProjectState) -> String {
         .replace("{paper_line}", &paper_line)
         .replace("{compute_bullet}", &compute_bullet)
         .replace("{artifacts}", &artifacts)
-        .replace("{project_state}", &project_state)
-        .replace("{chat_format}", CHAT_FORMAT_REL);
+        .replace("{project_state}", &project_state);
     let instructions = state.instructions.trim();
     if instructions.is_empty() {
         return playbook;
@@ -261,9 +257,6 @@ pub fn ensure_playbook(
     }
     std::fs::write(&playbook, rendered)
         .map_err(|e| anyhow!("Could not write {}: {}", playbook.display(), e))?;
-    let chat_format = workdir.join(CHAT_FORMAT_REL);
-    std::fs::write(&chat_format, CHAT_FORMAT)
-        .map_err(|e| anyhow!("Could not write {}: {}", chat_format.display(), e))?;
     projects::skills::install_into(&workdir, session_skills_dir)?;
     exclude_agent_files(Path::new(&project.repo_path));
     let _ = system::paths::create_dir_all(&projects::artifacts::dir(project));
