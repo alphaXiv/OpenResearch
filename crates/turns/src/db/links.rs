@@ -150,19 +150,6 @@ pub fn turn_exists(
     ))
 }
 
-pub fn turn_delivery_state(
-    session: Fragment<Text>,
-    client_turn: Fragment<Nullable<Text>>,
-) -> Fragment<Nullable<Text>> {
-    fragment(
-        chat_turns::table
-            .filter(chat_turns::session_id.eq(session))
-            .filter(chat_turns::client_turn_id.nullable().eq(client_turn))
-            .select(chat_turns::delivery_state)
-            .single_value(),
-    )
-}
-
 pub fn accepted_turn_mentions(
     session: Fragment<Text>,
     client_turn: Fragment<Nullable<Text>>,

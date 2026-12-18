@@ -144,9 +144,7 @@ pub fn usage_samples(store: &Store, from: i64, to: i64) -> Result<Vec<UsageSampl
         .into_iter()
         .map(|(harness, day, usage, micros, currency, session, turn)| {
             let late = turn.as_deref().and_then(|turn| {
-                turn.get(..11)
-                    .filter(|prefix| prefix.eq_ignore_ascii_case("codex-late:"))?;
-                let rest = &turn[11..];
+                let (_, rest) = turn.split_once("-late:")?;
                 Some(rest[..rest.find(':')?].to_string())
             });
             (harness, day, usage, micros, currency, session.or(late))
@@ -969,8 +967,6 @@ impl Turns {
     }
 
     pub fn chat_cost(store: &Store, session_id: &str) -> Result<Vec<Cost>> {
-        let late = format!("codex-late:{session_id}:");
-        let after_late = format!("codex-late:{session_id};");
         use chat_usage_executions as u;
         use chat_usage_samples as s;
         let arms = store.conn().transaction(|conn| {
@@ -982,15 +978,20 @@ impl Turns {
                 .group_by(s::cost_currency)
                 .select((s::cost_currency, store_sql::sum_bigint(s::cost_micros)))
                 .load(conn)?;
-            let outlived: Vec<(Option<String>, Option<i64>)> = u::table
-                .inner_join(s::table.on(s::execution_id.eq(u::execution_id)))
-                .filter(u::turn_id.ge(&late))
-                .filter(u::turn_id.lt(&after_late))
-                .filter(s::cost_micros.is_not_null())
-                .group_by(s::cost_currency)
-                .select((s::cost_currency, store_sql::sum_bigint(s::cost_micros)))
-                .load(conn)?;
-            diesel::QueryResult::Ok([turns, outlived])
+            let mut arms = vec![turns];
+            for (late, after_late) in late_turns(session_id) {
+                arms.push(
+                    u::table
+                        .inner_join(s::table.on(s::execution_id.eq(u::execution_id)))
+                        .filter(u::turn_id.ge(&late))
+                        .filter(u::turn_id.lt(&after_late))
+                        .filter(s::cost_micros.is_not_null())
+                        .group_by(s::cost_currency)
+                        .select((s::cost_currency, store_sql::sum_bigint(s::cost_micros)))
+                        .load(conn)?,
+                );
+            }
+            diesel::QueryResult::Ok(arms)
         })?;
         let mut totals = std::collections::BTreeMap::<String, i64>::new();
         for (currency, micros) in arms.into_iter().flatten() {
@@ -1035,4 +1036,16 @@ impl Turns {
             (attribution == "exact").then_some(latest.model)
         }))
     }
+}
+
+pub(crate) fn late_turns(session_id: &str) -> Vec<(String, String)> {
+    agents::Harness::BUILTIN
+        .iter()
+        .map(|harness| {
+            (
+                format!("{harness}-late:{session_id}:"),
+                format!("{harness}-late:{session_id};"),
+            )
+        })
+        .collect()
 }

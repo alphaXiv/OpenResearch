@@ -6,6 +6,7 @@ use crate::compaction::fail_running_compaction;
 use crate::db::StoredChatMessage;
 use crate::db::TurnsDb;
 use crate::slot::TurnState;
+use crate::steer::StoppedSteers;
 use crate::targets::{reconcile_target_file, remove_target_pointer_if_matches, target_event_path};
 use crate::{sink, stored_to_wire, QueueQuery, Release, TurnEvent, Turns};
 use agents::transcript::{SteerMessage, WireMessage, WirePart};
@@ -161,10 +162,7 @@ impl Turns {
         let session_id = session_id.to_string();
         let settlement = tokio::spawn(async move {
             host.cancel_pending_permissions(&session_id);
-            let mut read_steers = Vec::new();
-            let mut retained_steers = Vec::new();
-            let mut unknown_steers = Vec::new();
-            let mut unknown_reason = None;
+            let mut stopped = StoppedSteers::default();
             let native_shutdown = async {
                 if let Ok(store) = Store::open() {
                     if let Ok(Some(session)) = store.get_chat_session(&session_id) {
@@ -176,6 +174,7 @@ impl Turns {
                                 .into_iter()
                                 .map(|steer| steer.id)
                                 .collect();
+                            stopped.agent = harness.spec().name.to_string();
                             let outcome = harness
                                 .interrupt(
                                     &session_id,
@@ -185,21 +184,21 @@ impl Turns {
                                 .await;
                             let pending: Vec<SteerMessage> =
                                 host.observer().pending_steers(&session_id);
-                            read_steers = pending
+                            stopped.read = pending
                                 .iter()
                                 .filter(|steer| outcome.read.contains(&steer.id))
                                 .cloned()
                                 .collect();
-                            retained_steers = pending
+                            stopped.retained = pending
                                 .iter()
                                 .filter(|steer| outcome.retained.contains(&steer.id))
                                 .cloned()
                                 .collect();
-                            unknown_steers = pending
+                            stopped.unknown = pending
                                 .into_iter()
                                 .filter(|steer| outcome.unknown.contains(&steer.id))
                                 .collect();
-                            unknown_reason = outcome.unknown_reason;
+                            stopped.unknown_reason = outcome.unknown_reason;
                             return outcome.reconcile;
                         }
                     }
@@ -243,42 +242,33 @@ impl Turns {
                 if let Some(message) = message {
                     host.emit(TurnEvent::message(&message, &session_id));
                 }
-                let recorded_notices = if !read_steers.is_empty()
-                    || !retained_steers.is_empty()
-                    || !unknown_steers.is_empty()
+                let recorded_notices = if !stopped.read.is_empty()
+                    || !stopped.retained.is_empty()
+                    || !stopped.unknown.is_empty()
                 {
-                    host.record_stop_steers(
-                        &session_id,
-                        &active.message_id,
-                        &read_steers,
-                        &retained_steers,
-                        &unknown_steers,
-                        unknown_reason.as_deref(),
-                    )
+                    host.record_stop_steers(&session_id, &active.message_id, &stopped)
                 } else {
                     true
                 };
-                for steer in &read_steers {
+                for steer in &stopped.read {
                     host.observer().forget_steer(&session_id, &steer.id);
                 }
                 if recorded_notices {
-                    for steer in retained_steers.iter().chain(&unknown_steers) {
+                    for steer in stopped.retained.iter().chain(&stopped.unknown) {
                         host.observer().forget_steer(&session_id, &steer.id);
                     }
                     host.observer().release_steers(&session_id, Release::All);
                 } else {
                     let mut still_held = HashSet::new();
-                    for steer in &retained_steers {
-                        let reason = format!(
-                            "OpenCode kept this steered message in its inbox after stop; do not resend unless you confirm it did not run: \"{}\"",
-                            steer.display
-                        );
+                    for steer in &stopped.retained {
+                        let reason = retained_reason(&stopped.agent, &steer.display);
                         if !host.observer().block_steer(&session_id, &steer.id, &reason) {
                             still_held.insert(steer.id.clone());
                         }
                     }
-                    for steer in &unknown_steers {
-                        let detail = unknown_reason
+                    for steer in &stopped.unknown {
+                        let detail = stopped
+                            .unknown_reason
                             .as_deref()
                             .map(|reason| format!(" ({reason})"))
                             .unwrap_or_default();
@@ -296,18 +286,16 @@ impl Turns {
                 let _ = std::fs::remove_file(target_event_path(&session_id, &active.message_id));
                 remove_target_pointer_if_matches(&session_id, &active.message_id);
             } else {
-                for steer in &read_steers {
+                for steer in &stopped.read {
                     host.observer().forget_steer(&session_id, &steer.id);
                 }
-                for steer in &retained_steers {
-                    let reason = format!(
-                        "OpenCode kept this steered message in its inbox after stop; do not resend unless you confirm it did not run: \"{}\"",
-                        steer.display
-                    );
+                for steer in &stopped.retained {
+                    let reason = retained_reason(&stopped.agent, &steer.display);
                     let _ = host.observer().block_steer(&session_id, &steer.id, &reason);
                 }
-                for steer in &unknown_steers {
-                    let detail = unknown_reason
+                for steer in &stopped.unknown {
+                    let detail = stopped
+                        .unknown_reason
                         .as_deref()
                         .map(|reason| format!(" ({reason})"))
                         .unwrap_or_default();
@@ -385,4 +373,10 @@ pub(crate) enum StopMode {
     LeaseLost(String),
     Shutdown,
     TakeOver(String),
+}
+
+fn retained_reason(agent: &str, display: &str) -> String {
+    format!(
+        "{agent} kept this steered message in its inbox after stop; do not resend unless you confirm it did not run: \"{display}\""
+    )
 }

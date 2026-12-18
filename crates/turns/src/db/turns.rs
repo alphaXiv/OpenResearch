@@ -349,7 +349,9 @@ impl TurnsDb<'_> {
         self,
         leases: &Leases,
     ) -> Result<Vec<StoredChatTurn>> {
-        Turns::finalize_usage_turns(self.0, "codex-late:", "cancelled")?;
+        for harness in agents::Harness::BUILTIN {
+            Turns::finalize_usage_turns(self.0, &format!("{harness}-late:"), "cancelled")?;
+        }
         self.reconcile_unfinished_chat_turns_inner(leases, true, &[])
     }
 

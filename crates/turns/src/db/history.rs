@@ -162,8 +162,6 @@ pub type CostSample = (agents::Harness, Option<String>, Option<i64>);
 
 pub fn chat_cost_samples(store: &Store, session_id: &str, since: i64) -> Result<Vec<CostSample>> {
     use super::schema::{chat_turns as t, chat_usage_executions as u, chat_usage_samples as s};
-    let late = format!("codex-late:{session_id}:");
-    let after_late = format!("codex-late:{session_id};");
     let mut samples: Vec<CostSample> = t::table
         .inner_join(u::table.on(u::turn_id.eq(t::id)))
         .inner_join(s::table.on(s::execution_id.eq(u::execution_id)))
@@ -172,16 +170,18 @@ pub fn chat_cost_samples(store: &Store, session_id: &str, since: i64) -> Result<
         .filter(s::cost_micros.is_not_null())
         .select((s::harness, s::cost_currency, s::cost_micros))
         .load(&mut *store.conn())?;
-    samples.extend(
-        u::table
-            .inner_join(s::table.on(s::execution_id.eq(u::execution_id)))
-            .filter(u::turn_id.ge(&late))
-            .filter(u::turn_id.lt(&after_late))
-            .filter(s::recorded_at.ge(since))
-            .filter(s::cost_micros.is_not_null())
-            .select((s::harness, s::cost_currency, s::cost_micros))
-            .load::<CostSample>(&mut *store.conn())?,
-    );
+    for (late, after_late) in super::telemetry::late_turns(session_id) {
+        samples.extend(
+            u::table
+                .inner_join(s::table.on(s::execution_id.eq(u::execution_id)))
+                .filter(u::turn_id.ge(&late))
+                .filter(u::turn_id.lt(&after_late))
+                .filter(s::recorded_at.ge(since))
+                .filter(s::cost_micros.is_not_null())
+                .select((s::harness, s::cost_currency, s::cost_micros))
+                .load::<CostSample>(&mut *store.conn())?,
+        );
+    }
     Ok(samples)
 }
 
