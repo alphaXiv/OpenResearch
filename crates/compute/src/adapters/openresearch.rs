@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use orx_host_proto::{LogTarget, Request, Response};
 
 use super::ssh::Ssh;
-use crate::api::*;
+use crate::backend::*;
 use crate::handle::{self, handle_of};
 use crate::jobs::{ssh, BackendDescriptor};
 use remote::ssh::Exec as _;
@@ -82,7 +82,10 @@ async fn lookup(descriptor: &BackendDescriptor) -> Result<Option<account::openre
         .await?
         .ok_or_else(|| anyhow!("Missing OpenResearch credentials"))?;
     let lookup = async {
-        match account::openresearch::get_sandbox(&creds, id).await {
+        match account::openresearch::OpenResearch::new(&creds)
+            .sandbox(id)
+            .await
+        {
             Ok(envelope) => Ok(Some(envelope.sandbox)),
             Err(error) if crate::jobs::openresearch::is_not_found_error(&error.to_string()) => {
                 crate::jobs::openresearch::confirm_gone(&creds, org, id)
@@ -142,6 +145,7 @@ fn box_failure(sandbox: &account::openresearch::Sandbox) -> Option<String> {
 pub struct OpenResearch {
     ledger: Arc<dyn Ledger>,
     transport: TransportFactory,
+    env: RunEnv,
     bootstrap: tokio::sync::Mutex<Option<account::rental::Heartbeat>>,
 }
 
@@ -188,15 +192,16 @@ fn unreached(run: &StoredRun, host: &remote::transport::HostState) -> bool {
 }
 
 impl OpenResearch {
-    pub fn new(ledger: Arc<dyn Ledger>, transport: TransportFactory) -> Self {
+    pub fn new(ledger: Arc<dyn Ledger>, transport: TransportFactory, env: RunEnv) -> Self {
         Self {
             ledger,
             transport,
+            env,
             bootstrap: tokio::sync::Mutex::new(None),
         }
     }
 
-    async fn release(&self, descriptor: &BackendDescriptor) -> Result<()> {
+    async fn release_rental(&self, descriptor: &BackendDescriptor) -> Result<()> {
         if let Some(rental) = &descriptor.rental_lease {
             match rental.operation("release").await {
                 Ok(()) => return Ok(()),
@@ -263,7 +268,7 @@ impl OpenResearch {
         if matches!(watched.handle, Handle::OpenResearch { .. })
             && descriptor.rental_lease.is_none()
         {
-            self.release(&descriptor).await?;
+            self.release_rental(&descriptor).await?;
             return Ok(vec![(
                 watched.id.clone(),
                 Observation::Failed {
@@ -300,7 +305,7 @@ impl OpenResearch {
                 || sandbox.ssh_username.is_none()
             {
                 if age >= PREPARATION_BUDGET {
-                    self.release(&descriptor).await?;
+                    self.release_rental(&descriptor).await?;
                     return failed(format!(
                         "box {id} was still {} after {} minutes, so orx released it.",
                         sandbox.status,
@@ -346,7 +351,7 @@ impl OpenResearch {
             if current_state.cancel_accepted_at.is_some() || phase_of(&current)?.is_terminal() {
                 return Ok(Vec::new());
             }
-            let mut intent = RunIntent::new(stored, &state)?;
+            let mut intent = RunIntent::new(stored, &state, self.env)?;
             intent.launch.target = Some(transport.ssh.host.clone());
             let command = crate::staged_script(&intent.run.command);
             let script = format!("export PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:$PATH\"; if ! command -v uv >/dev/null 2>&1; then curl --proto '=https' --tlsv1.2 -LsSf https://astral.sh/uv/0.8.22/install.sh | env UV_NO_MODIFY_PATH=1 sh || exit; fi; {command}");
@@ -375,7 +380,7 @@ impl OpenResearch {
             } else {
                 directory
             };
-            let path = remote::ssh::sh_quote(&directory);
+            let path = system::process::sh_quote(&directory);
             let setup = format!("umask 077; mkdir -p {path}; cat > {path}/rental.json.tmp && mv {path}/rental.json.tmp {path}/rental.json");
             let config = account::rental::RemoteConfig {
                 rental: rental.clone(),
@@ -447,7 +452,7 @@ impl OpenResearch {
         match refusal {
             Refusal::Unreached => {
                 if sandbox.is_some() {
-                    self.release(descriptor).await?;
+                    self.release_rental(descriptor).await?;
                 }
                 let failure = sandbox.as_ref().and_then(box_failure);
                 let reason = self.unreached_reason(descriptor, &host, failure).await?;
@@ -463,7 +468,7 @@ impl OpenResearch {
             Refusal::Expired if sandbox.is_none() => self.ledger.observe(
                 &run.id,
                 Observation::Gone {
-                    reason: crate::hooks::hooks()?.label("run_notice_rental_outcome_unavailable"),
+                    reason: crate::label("run_notice_rental_outcome_unavailable").into(),
                 },
             )?,
             Refusal::Expired => {
@@ -471,7 +476,7 @@ impl OpenResearch {
                     .cancel(
                         self,
                         &run.id,
-                        &crate::hooks::hooks()?.label("run_notice_rental_key_cancelled"),
+                        crate::label("run_notice_rental_key_cancelled"),
                     )
                     .await?;
             }
@@ -525,7 +530,7 @@ impl OpenResearch {
             Some(_) => return Ok(None),
         };
         if failure.is_some() {
-            self.release(descriptor).await?;
+            self.release_rental(descriptor).await?;
         }
 
         let gone = match &failure {
@@ -543,7 +548,7 @@ impl OpenResearch {
         }
         let reason = match failure {
             Some(failure) => format!("Outcome unavailable: {failure}"),
-            None => crate::hooks::hooks()?.label("run_notice_rental_outcome_unavailable"),
+            None => crate::label("run_notice_rental_outcome_unavailable").into(),
         };
         Ok(Some((Observation::Gone { reason }, gone)))
     }
@@ -553,16 +558,16 @@ impl OpenResearch {
 impl Backend for OpenResearch {
     async fn launch(&self, intent: &RunIntent, _fence: &dyn Fence) -> Result<Handle, LaunchError> {
         let mut descriptor = BackendDescriptor::from_value(&intent.run.backend_json)
-            .map_err(super::api::rejected)?;
+            .map_err(super::hosted::rejected)?;
         descriptor.kind = "openresearch_job".into();
         let org = intent
             .launch
             .target
             .clone()
-            .ok_or_else(|| super::api::rejected("Missing organization"))?;
+            .ok_or_else(|| super::hosted::rejected("Missing organization"))?;
         let flavor = intent.launch.options["flavor"]
             .as_str()
-            .ok_or_else(|| super::api::rejected("Missing flavor"))?;
+            .ok_or_else(|| super::hosted::rejected("Missing flavor"))?;
         let target = crate::jobs::openresearch::parse_flavor(
             flavor,
             intent.launch.options["disk_gb"].as_i64().unwrap_or(100),
@@ -570,7 +575,7 @@ impl Backend for OpenResearch {
                 .as_str()
                 .map(str::to_owned),
         )
-        .map_err(super::api::rejected)?;
+        .map_err(super::hosted::rejected)?;
         let timeout = intent.launch.options["timeout_seconds"]
             .as_u64()
             .unwrap_or(4 * 3600);
@@ -579,30 +584,28 @@ impl Backend for OpenResearch {
             .min(MAX_ACTIVE_SECONDS.saturating_sub(timeout));
         let creds = account::credentials::load_credentials()
             .await
-            .map_err(super::api::rejected)?
-            .ok_or_else(|| super::api::rejected("Missing OpenResearch credentials"))?;
-        let created = account::openresearch::create_sandbox(
-            &creds,
-            &account::openresearch::CreateSandboxBody {
+            .map_err(super::hosted::rejected)?
+            .ok_or_else(|| super::hosted::rejected("Missing OpenResearch credentials"))?;
+        let created = account::openresearch::OpenResearch::new(&creds)
+            .create_sandbox(&account::openresearch::CreateSandboxBody {
                 organization_id: org.clone(),
                 target,
                 rental_lease: Some(account::openresearch::CreateRentalLease {
                     version: 1,
                     max_active_seconds: timeout + collection_grace,
                 }),
-            },
-        )
-        .await
-        .map_err(|error| {
-            let refused = error
-                .downcast_ref::<account::openresearch::ApiResponseError>()
-                .is_some_and(|response| super::api::refuses(response.0));
-            if refused {
-                super::api::rejected(crate::prepare::openresearch::billing_friendly(error))
-            } else {
-                super::api::interrupted(error)
-            }
-        })?;
+            })
+            .await
+            .map_err(|error| {
+                let refused = error
+                    .downcast_ref::<account::openresearch::ApiResponseError>()
+                    .is_some_and(|response| super::hosted::refuses(response.0));
+                if refused {
+                    super::hosted::rejected(crate::prepare::openresearch::billing_friendly(error))
+                } else {
+                    super::hosted::interrupted(error)
+                }
+            })?;
         if let Ok(quote) = box_quote(&created.sandbox) {
             if let Err(error) = self.ledger.record_run_price(&intent.run.id, &quote) {
                 eprintln!(
@@ -624,7 +627,7 @@ impl Backend for OpenResearch {
             .await
             {
                 Ok(()) => {
-                    return Err(super::api::rejected(
+                    return Err(super::hosted::rejected(
                         "OpenResearch returned no supported rental lease; the box was deleted",
                     ))
                 }
@@ -649,8 +652,8 @@ impl Backend for OpenResearch {
             descriptor: Box::new(descriptor),
         })
     }
-    async fn recover(&self, _intent: &RunIntent) -> Recovery {
-        super::api::unknown("OpenResearch provisioning outcome has no recorded sandbox id")
+    async fn recover(&self, _intent: &RunIntent, _fence: &dyn Fence) -> Recovery {
+        super::hosted::unknown("OpenResearch provisioning outcome has no recorded sandbox id")
     }
     async fn quote(&self, run: &WatchedRun, _launch: &LaunchSpec) -> Result<Option<Quote>> {
         let descriptor = descriptor(&run.handle)?;
@@ -678,7 +681,7 @@ impl Backend for OpenResearch {
                                 .and_then(BackendDescriptor::openresearch_ssh_target)
                                 .and_then(|target| (self.transport)(&target).ok())
                                 .and_then(|t| t.log_dir.parent().map(Path::to_path_buf))
-                                .unwrap_or_else(system::data_dir::data_dir);
+                                .unwrap_or_else(system::paths::data_dir);
                             if let Err(error) = self.ledger.host_gone(&data, &watched.id, &gone) {
                                 eprintln!("run {} signals: {error}", watched.id);
                             }
@@ -720,10 +723,10 @@ impl Backend for OpenResearch {
         }
         observations
     }
-    async fn cancel(&self, run: &WatchedRun) -> CancelOutcome {
+    async fn stop(&self, run: &WatchedRun, _what: Stop) -> StopProof {
         self.bootstrap.lock().await.take();
         let Ok(descriptor) = descriptor(&run.handle) else {
-            return CancelOutcome::Pending;
+            return StopProof::Pending;
         };
         if let Some(target) = descriptor.openresearch_ssh_target() {
             if let Ok(transport) = (self.transport)(&target) {
@@ -762,16 +765,19 @@ impl Backend for OpenResearch {
                 let _ = tokio::time::timeout(Duration::from_secs(3), collected).await;
             }
         }
-        let released = self.release(descriptor).await;
+        let released = self.release_rental(descriptor).await;
         match released {
-            Ok(()) => CancelOutcome::Verified,
-            Err(error) => CancelOutcome::Undelivered {
+            Ok(()) => StopProof::Verified,
+            Err(error) => StopProof::Undelivered {
                 detail: error.to_string(),
             },
         }
     }
 
-    async fn finish(&self, run: &WatchedRun) -> Result<()> {
+    async fn release(&self, why: Release<'_>) -> Result<()> {
+        let Release::OutputKept(run) = why else {
+            return Ok(());
+        };
         self.bootstrap.lock().await.take();
         let descriptor = descriptor(&run.handle)?;
         let (_, state) = self.ledger.load(&run.id)?;
@@ -793,7 +799,7 @@ impl Backend for OpenResearch {
             let _ = tokio::time::timeout(Duration::from_secs(3), transport.execute(&command, &[]))
                 .await;
         }
-        self.release(descriptor).await?;
+        self.release_rental(descriptor).await?;
         if let Some(transport) = transport {
             let data_dir = transport
                 .log_dir
@@ -804,31 +810,7 @@ impl Backend for OpenResearch {
         Ok(())
     }
 
-    async fn configure_signals(
-        &self,
-        run: &WatchedRun,
-        config: &orx_signals::Config,
-    ) -> Result<()> {
-        if !matches!(run.handle, Handle::OpenResearch { .. }) {
-            return Ok(());
-        }
-        let Some(target) = descriptor(&run.handle)?.openresearch_ssh_target() else {
-            return Ok(());
-        };
-        let transport = (self.transport)(&target)?;
-        let native = WatchedRun {
-            id: run.id.clone(),
-            handle: transport.ssh.handle(),
-        };
-        transport.ssh.configure_signals(&native, config).await
-    }
-
-    async fn signals(
-        &self,
-        run: &WatchedRun,
-        terminal: bool,
-        previous: Option<&orx_signals::Snapshot>,
-    ) -> Result<Option<(orx_signals::Snapshot, Option<(i64, i64)>)>> {
+    async fn signals(&self, run: &WatchedRun, fold: Fold<'_>) -> Result<Option<Folded>> {
         if !matches!(run.handle, Handle::OpenResearch { .. }) {
             return Ok(None);
         }
@@ -836,6 +818,14 @@ impl Backend for OpenResearch {
         let Some(target) = descriptor.openresearch_ssh_target() else {
             return Ok(None);
         };
+        if let Fold::Configure(_) = fold {
+            let transport = (self.transport)(&target)?;
+            let native = WatchedRun {
+                id: run.id.clone(),
+                handle: transport.ssh.handle(),
+            };
+            return transport.ssh.signals(&native, fold).await;
+        }
         let (stored, state) = self.ledger.load(&run.id)?;
         let released = phase_of(&stored)?.is_terminal()
             && state.cancel_accepted_at.is_some()
@@ -849,7 +839,7 @@ impl Backend for OpenResearch {
             id: run.id.clone(),
             handle: transport.ssh.handle(),
         };
-        match transport.ssh.signals(&native, terminal, previous).await {
+        match transport.ssh.signals(&native, fold).await {
             Ok(snapshot) => Ok(snapshot),
             Err(error) => {
                 if rental_deleted(descriptor).await {

@@ -219,9 +219,9 @@ flowchart LR
 Where it differs from the plan:
 
 - **A twelfth crate, `api`,** holds the `Command` trait and the shared error types, so handlers live in the crate that owns them. Each crate's commands declare their own context type (`chats::commands::Cx` and so on); `orx` builds it from its state with a `From` impl, and needs only orx can answer go through a small `App` trait in that crate. The registry, schema, MCP tools and CLI `invoke` stay generic in `orx`.
-- **Calls up the stack** go through a `Hooks` trait per crate, implemented in `src/*_hooks.rs` and installed in `main`. Crate events (`TurnEvent`, `ChatEvent`, Overleaf's `LiveEvent`) convert into `UiEvent` in `src/ui_event.rs`, on one channel, so SSE order and bytes are unchanged.
+- **Calls up the stack** take what they need as values when a crate starts (`chats::Deps`, the commands' `Wiring` structs, compute's `RunEnv`). Crate events (`TurnEvent`, `ChatEvent`, Overleaf's `LiveEvent`) convert into `UiEvent` in `src/ui_event.rs`, on one channel, so SSE order and bytes are unchanged.
 - **Some run types stay in `store`:** run rows, `Phase`, `LaunchSpec`, `Contact` and the Slurm defaults, because the store's own queries read them. Prices moved to `compute` and are stored through the generic accessor.
-- **`chats` still reads about a dozen `Turns` fields** directly; narrowing that means rewriting lock logic, not moving it.
 - **Raw routes that stayed raw:** share, publish and import (bytes and JSON on one route), and the run monitor and view routes (ETag and 304).
 - **The frozen guard** finds routes by reading `.route(…)` calls in the source, so it works only in a checkout; building every router would need the whole server state.
 - **E2E fakes** now cover Claude and Cursor as well as Codex.
+- **The driver boundary is `TurnHost` and `SessionHost`,** not `TurnSink` and `SessionEvents`: a driver reports what the agent did and names each steer's fate, and `turns` keeps the retry budget, commits, the steer queue and permission cards. Both live in `agents::contract`, not `agents::api`; the plan's rules and sketch above keep the planned names.

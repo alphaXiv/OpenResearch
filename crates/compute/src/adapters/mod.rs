@@ -1,4 +1,4 @@
-pub mod api;
+pub mod hosted;
 pub mod local;
 pub mod openresearch;
 pub mod slurm;
@@ -7,11 +7,11 @@ pub mod ssh;
 macro_rules! providers {
     ($($module:ident => ($kind:literal, |$account:ident, $ledger:ident| $build:expr)),* $(,)?) => {
         $(pub mod $module;)*
-        pub const PROVIDERS: &[api::Provider] = &[
-            $(api::Provider {
+        pub const PROVIDERS: &[hosted::Provider] = &[
+            $(hosted::Provider {
                 kind: $kind,
                 build: |$account, clock, spools, $ledger| {
-                    Ok(std::sync::Arc::new(api::Adapter::new($build, clock, spools)))
+                    Ok(std::sync::Arc::new(hosted::Adapter::new($build, clock, spools)))
                 },
             }),*
         ];

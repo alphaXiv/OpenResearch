@@ -21,7 +21,7 @@ Agents are taught that a run's command and environment are a fixed contract inhe
 
 ## Backends
 
-Every backend implements one lifecycle: launch, recover a launch whose outcome is unknown, observe, cancel and serve logs (`Backend` in `crates/compute/src/api.rs`, adapters in `crates/compute/src/adapters/`, provider clients in `crates/compute/src/jobs/`). `ComputeBackend` in `crates/compute/src/api.rs` is the half before a run exists: preflight, staging and the launch spec.
+Every backend implements one lifecycle: launch, recover a launch whose outcome is unknown, observe, cancel and serve logs (`Backend` in `crates/compute/src/backend.rs`, adapters in `crates/compute/src/adapters/`, provider clients in `crates/compute/src/jobs/`). `ComputeBackend` in `crates/compute/src/backend.rs` is the half before a run exists: preflight, staging and the launch spec.
 
 Launching returns a **handle**, stored on the run with everything a later process needs to find the job again. Handles only ever grow; unknown stored data is preserved on rewrite or rejected, never dropped.
 
@@ -91,7 +91,7 @@ The run's wrapper performs the stop, delivered whenever the machine is reachable
 
 A run's log is written on the machine that ran it ([storage](storage.md)). The engine pages it from the host by byte range and file identity, so a replaced log is never spliced onto the old one. API backends offer no random access, so a running job's log streams into a local spool that survives restarts and resumes where the provider's replay allows.
 
-**A run's end records its log debt in the same transaction as its terminal phase** (`crates/runs/src/runtime.rs`). Collection keeps the log, or its head and tail when it is large, resumes from its last offset, and never gives up: it backs off, says so once, and retries when the host returns. A backend releases provider resources only after the output is kept, and a page neither kept nor reachable is an error, never an empty page. Remote run directories are cleaned up only after their log and signals are collected (`src/local/remote_cleanup.rs`).
+**A run's end records its log debt in the same transaction as its terminal phase** (`crates/runs/src/runtime.rs`). Collection keeps the log, or its head and tail when it is large, resumes from its last offset, and never gives up: it backs off, says so once, and retries when the host returns. A backend releases provider resources only after the output is kept, and a page neither kept nor reachable is an error, never an empty page. Remote run directories are cleaned up only after their log and signals are collected (`crates/runs/src/remote_cleanup.rs`).
 
 ### Notices
 

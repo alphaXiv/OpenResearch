@@ -3,7 +3,7 @@ use system::error::Result;
 
 pub async fn run(args: crate::ProjectsArgs) -> Result<()> {
     let mut projects: Vec<LocalProject> =
-        crate::plane::local_plane::invoke::<projects::commands::ListProjects>(&(), &())
+        crate::plane::local_plane::invoke::<projects::routes::ListProjects>(&(), &())
             .await?
             .projects
             .into_iter()

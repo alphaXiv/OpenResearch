@@ -1,7 +1,7 @@
 # Agent and provider logos
 
 - ZCode: https://github.com/zai-org/ZCode/blob/main/public/logo/icons/1024x1024.png
-- Pi, Devin, Grok, Qwen and Z.ai: https://github.com/agentclientprotocol/registry (each agent’s `icon.svg`; Qwen from `qwen-code`, Z.ai from `glm-acp-agent`), Qwen filled with the blue of qwen.ai’s icon
+- Pi, Devin, Grok, Kiro, Qwen and Z.ai: https://github.com/agentclientprotocol/registry (each agent’s `icon.svg`; Qwen from `qwen-code`, Z.ai from `glm-acp-agent`), Qwen filled with the blue of qwen.ai’s icon
 - DeepSeek, MiniMax, Gemini and OpenRouter, and Kimi (inline in `HarnessLogo.tsx`): `@lobehub/icons-static-svg` 1.95.1, checked against each vendor’s own icon
 - GitHub Copilot, Hugging Face, Amazon Bedrock, Cerebras, Together AI, Fireworks AI, Mistral, NVIDIA, Vercel, Ollama, DeepInfra and Baseten: `@lobehub/icons-static-svg` 1.95.1, checked against each vendor’s own icon; Bedrock, Cerebras, Fireworks and DeepInfra in their monochrome variants, since their colour ones fade on a dark background
 - oh-my-pi (inline in `HarnessLogo.tsx`): https://github.com/can1357/oh-my-pi/blob/main/assets/icon.svg, the π redrawn as one shape in the text colour

@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use account::credentials::Credentials;
-use account::openresearch::{current_user, delete_sandbox, list_orgs, SandboxTarget};
+use account::openresearch::{OpenResearch, SandboxTarget};
 use system::error::{anyhow, Result};
 
 pub fn run_dir(run_id: &str) -> String {
@@ -49,7 +49,7 @@ pub fn wrap_with_timeout(script: &str, timeout_secs: u64) -> String {
          rc=$?\n\
          if [ \"$rc\" = 124 ]; then echo \"orx: run timed out after {timeout_secs}s\" >&2; fi\n\
          exit $rc",
-        q = remote::ssh::sh_quote(script),
+        q = system::process::sh_quote(script),
     )
 }
 
@@ -71,7 +71,8 @@ impl std::fmt::Display for OtherAccount {
 impl std::error::Error for OtherAccount {}
 
 pub(crate) async fn confirm_gone(creds: &Credentials, org: &str, sandbox_id: &str) -> Result<()> {
-    if list_orgs(creds)
+    if OpenResearch::new(creds)
+        .orgs()
         .await?
         .orgs
         .iter()
@@ -79,7 +80,8 @@ pub(crate) async fn confirm_gone(creds: &Credentials, org: &str, sandbox_id: &st
     {
         return Ok(());
     }
-    let account = current_user(creds)
+    let account = OpenResearch::new(creds)
+        .current_user()
         .await
         .map_or_else(|_| "signed in now".into(), |me| me.user.email);
     Err(OtherAccount(format!(
@@ -92,9 +94,9 @@ pub async fn teardown(creds: &Credentials, org: &str, sandbox_id: &str) -> Resul
     let mut last = None;
     for backoff_secs in [0u64, 2, 5, 10] {
         if backoff_secs > 0 {
-            tokio::time::sleep(system::config::paced(Duration::from_secs(backoff_secs))).await;
+            tokio::time::sleep(system::clock::paced(Duration::from_secs(backoff_secs))).await;
         }
-        match delete_sandbox(creds, sandbox_id).await {
+        match OpenResearch::new(creds).delete_sandbox(sandbox_id).await {
             Ok(()) => return Ok(()),
             Err(err) if is_not_found_error(&err.to_string()) => {
                 return confirm_gone(creds, org, sandbox_id).await

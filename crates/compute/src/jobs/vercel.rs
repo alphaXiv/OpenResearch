@@ -707,7 +707,7 @@ pub fn credential(key: &str) -> Option<(String, &'static str)> {
     resolve_credential(
         key,
         |k| std::env::var(k).ok(),
-        system::synced_env::synced_env_var,
+        system::shell_env::synced_env_var,
     )
 }
 
@@ -740,10 +740,7 @@ pub fn token_source() -> Option<&'static str> {
 }
 
 fn auth_env() -> Vec<(String, String)> {
-    auth_overrides(
-        |k| std::env::var(k).ok(),
-        system::synced_env::synced_env_var,
-    )
+    auth_overrides(|k| std::env::var(k).ok(), system::shell_env::synced_env_var)
 }
 
 pub fn strip_credentials(env: &mut HashMap<String, String>) {
@@ -815,7 +812,7 @@ fn plan_limit_hint(stderr: &str) -> Option<&'static str> {
 async fn launcher_capture(
     args: &[&str],
     stdin: Option<&str>,
-    fence: Option<&dyn crate::api::Fence>,
+    fence: Option<&dyn crate::backend::Fence>,
 ) -> Result<Vec<u8>> {
     let mut cmd = system::process::tokio_command(VERCEL_ENV.interpreter());
     cmd.arg("-c")
@@ -913,7 +910,7 @@ pub struct Submitted {
 
 pub async fn run_job(
     spec: &VercelJobSpec,
-    fence: Option<&dyn crate::api::Fence>,
+    fence: Option<&dyn crate::backend::Fence>,
 ) -> Result<Submitted> {
     let env = super::default_python_env(&spec.env);
     let body = json!({

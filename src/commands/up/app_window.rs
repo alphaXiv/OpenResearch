@@ -29,7 +29,7 @@ impl command::Command for FileManager {
         input: FileManagerInput,
     ) -> std::result::Result<FileManagerOutput, ApiError> {
         let locale = input.locale.unwrap_or_default();
-        let name = tokio::task::spawn_blocking(move || system::editors::file_manager_name(&locale))
+        let name = tokio::task::spawn_blocking(move || system::process::file_manager_name(&locale))
             .await
             .ok()
             .flatten();
@@ -69,11 +69,11 @@ impl command::Command for AppWindowState {
         (): (),
         (): (),
     ) -> std::result::Result<AppWindowBusy, ApiError> {
-        if !cx.state.app_window {
+        if !cx.state.mode.app_window {
             return Err(not_found("route"));
         }
         Ok(AppWindowBusy {
-            busy: api_v2::busy().await?,
+            busy: cx.state.runs.busy().await?,
         })
     }
 }
@@ -93,11 +93,12 @@ impl command::Command for QuitAppWindow {
     }
 
     async fn handle(cx: command::Cx, (): (), (): ()) -> std::result::Result<(), ApiError> {
-        if !cx.state.app_window {
+        if !cx.state.mode.app_window {
             return Err(not_found("route"));
         }
-        tokio::spawn(async {
-            api_v2::force_stop_runs().await;
+        let runs = cx.state.runs;
+        tokio::spawn(async move {
+            runs.force_stop_runs(Duration::from_secs(10)).await;
             SHUTDOWN_REQUESTED.notify_one();
         });
         Ok(())
@@ -119,10 +120,10 @@ impl command::Command for StopHeadlessIfIdle {
         (): (),
         (): (),
     ) -> std::result::Result<HeadlessStopping, ApiError> {
-        if !cx.state.headless {
+        if !cx.state.mode.headless {
             return Err(not_found("route"));
         }
-        let stopping = stop_admitting_if_idle(api_v2::installed()?).await?;
+        let stopping = stop_admitting_if_idle(&cx.state.runs).await?;
         if stopping {
             eprintln!("orx up: stopping for `orx delete`");
             SHUTDOWN_REQUESTED.notify_one();

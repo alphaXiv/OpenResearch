@@ -4,14 +4,43 @@ use std::sync::Arc;
 use serde_json::json;
 
 use crate::adoption::{self, Survivors};
+use crate::db::TurnsDb;
+use crate::db::{StoredChatMessage, StoredChatTurn};
 use crate::interrupt::StopMode;
 use crate::slot::TurnState;
 use crate::{stored_to_wire, Turns};
-use agents::api::{upsert_preserving_children, WireMessage, WirePart};
-use store::{Store, StoredChatMessage, StoredChatTurn};
+use agents::transcript::{upsert_preserving_children, WireMessage, WirePart};
+use store::Store;
 use system::error::Result;
 
+pub enum Adopt {
+    Kept { reachable: bool },
+    Expired,
+}
+
 impl Turns {
+    pub async fn stop_kept(&self) {
+        adoption::stop_kept(|_| true, "orx up stopped").await;
+    }
+
+    pub async fn stop_kept_for_data_dir_move(&self) {
+        adoption::stop_kept(
+            |owner| !matches!(owner, Some(keep::Owner::Terminal { .. })),
+            "the data directory moved",
+        )
+        .await;
+    }
+
+    pub async fn adopt(self: &Arc<Self>, how: Adopt) -> Result<Vec<StoredChatTurn>> {
+        match how {
+            Adopt::Kept { reachable } => {
+                adoption::adopt_kept_work(self, reachable).await?;
+                Ok(Vec::new())
+            }
+            Adopt::Expired => adoption::resume_turns(self, false).await,
+        }
+    }
+
     pub async fn stop_admitting_unless_restart_stops(&self) -> bool {
         let turns = self.slots.lock().await;
         let idle = self.restart_stops(&turns).is_empty();
@@ -21,12 +50,12 @@ impl Turns {
         idle
     }
 
-    pub async fn stopped_by_restart(&self) -> HashSet<String> {
+    pub(crate) async fn stopped_by_restart(&self) -> HashSet<String> {
         let turns = self.slots.lock().await;
         self.restart_stops(&turns)
     }
 
-    pub fn restart_stops(&self, turns: &HashMap<String, TurnState>) -> HashSet<String> {
+    fn restart_stops(&self, turns: &HashMap<String, TurnState>) -> HashSet<String> {
         let mut sessions: HashSet<String> = turns.keys().cloned().collect();
         sessions.extend(self.observer().queued_sessions());
         sessions.extend(
@@ -36,7 +65,7 @@ impl Turns {
                 .values()
                 .map(|pending| pending.session_id.clone()),
         );
-        let survivors = Survivors::now();
+        let survivors = Survivors::now(self.owners.chats);
         sessions.retain(|session_id| !survivors.resume(session_id, turns.get(session_id)));
         sessions
     }
@@ -49,14 +78,14 @@ impl Turns {
             if let Err(error) = self.stop_turn(session_id, StopMode::Shutdown).await {
                 eprintln!("orx up: failed to stop turn {session_id} for a restart: {error}");
             }
-            self.end_agents(session_id).await;
+            agents::end_session(session_id, agents::contract::EndReason::Ended).await;
         });
         futures::future::join_all(stops).await;
         adoption::stop_kept(
             |owner| match owner {
                 Some(
-                    remote::keep::Owner::Agent { session_id, .. }
-                    | remote::keep::Owner::AgentCommand { session_id, .. },
+                    keep::Owner::Agent { session_id, .. }
+                    | keep::Owner::AgentCommand { session_id, .. },
                 ) => stopped.contains(session_id),
                 _ => false,
             },
@@ -64,7 +93,7 @@ impl Turns {
         )
         .await;
 
-        remote::keep::hand_off();
+        keep::hand_off();
         for state in self.slots.lock().await.drain().map(|(_, state)| state) {
             if let TurnState::Active(active) = state {
                 active.handle.abort();
@@ -78,8 +107,9 @@ impl Turns {
     }
 }
 
-pub fn materialize_unfinished_turns(
+pub(crate) fn materialize_unfinished_turns(
     store: &Store,
+    owners: store::Owners,
     turns: Vec<StoredChatTurn>,
 ) -> Result<Vec<(String, WireMessage)>> {
     let mut messages = Vec::new();
@@ -91,13 +121,14 @@ pub fn materialize_unfinished_turns(
                 "continue"
             }
         });
-        let mut message = match store.get_chat_message(&turn.assistant_message_id)? {
+        let mut message = match Turns::message(store, &turn.assistant_message_id)? {
             Some(stored) => stored_to_wire(&stored),
             None => {
                 let parent_id = match &turn.user_message_id {
                     Some(id) => Some(id.clone()),
-                    None => store
-                        .get_chat_session(&turn.session_id)?
+                    None => owners
+                        .chats
+                        .get_chat_session(store, &turn.session_id)?
                         .and_then(|session| session.active_leaf_id),
                 };
                 WireMessage {
@@ -138,7 +169,7 @@ pub fn materialize_unfinished_turns(
             result_native_message_id: None,
             native_harness: None,
         };
-        if store.upsert_chat_recovery_message_if_actionable(&turn.id, &stored)? {
+        if TurnsDb(store).upsert_chat_recovery_message_if_actionable(owners, &turn.id, &stored)? {
             messages.push((turn.session_id, message));
         }
     }

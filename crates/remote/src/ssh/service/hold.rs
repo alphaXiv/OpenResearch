@@ -68,7 +68,7 @@ pub(super) async fn serve(registry: &Registry, operation: &Value, mut stream: Tc
 
 pub(super) async fn sweep(registry: &Registry) {
     loop {
-        tokio::time::sleep(system::config::paced(Duration::from_secs(60))).await;
+        tokio::time::sleep(system::clock::paced(Duration::from_secs(60))).await;
         let mut held = registry.lock().await;
         let mut expired = Vec::new();
         for (key, session) in held.iter() {
@@ -76,7 +76,7 @@ pub(super) async fn sweep(registry: &Registry) {
                 .detached
                 .lock()
                 .unwrap()
-                .is_some_and(|since| since.elapsed() >= system::config::paced(IDLE));
+                .is_some_and(|since| since.elapsed() >= system::clock::paced(IDLE));
             if idle
                 || session
                     .child

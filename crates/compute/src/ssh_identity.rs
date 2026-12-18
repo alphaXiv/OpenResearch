@@ -4,7 +4,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use account::credentials::Credentials;
-use account::openresearch::{list_ssh_keys, SshKey};
+use account::openresearch::{OpenResearch, SshKey};
 
 pub fn fingerprint(line: &str) -> Option<String> {
     let mut parts = line.split_whitespace();
@@ -83,7 +83,7 @@ pub async fn local_keys() -> Vec<LocalKey> {
         }
     };
 
-    if let Some(dir) = system::config::home_dir().map(|h| h.join(".ssh")) {
+    if let Some(dir) = system::paths::home_dir().map(|h| h.join(".ssh")) {
         if let Ok(mut entries) = tokio::fs::read_dir(&dir).await {
             while let Ok(Some(entry)) = entries.next_entry().await {
                 let path = entry.path();
@@ -109,7 +109,7 @@ pub async fn local_keys() -> Vec<LocalKey> {
 
     // A wedged SSH_AUTH_SOCK makes `ssh-add -L` hang.
     let listed = tokio::time::timeout(
-        system::config::paced(Duration::from_secs(5)),
+        system::clock::paced(Duration::from_secs(5)),
         system::process::tokio_command("ssh-add")
             .arg("-L")
             .stdin(Stdio::null())
@@ -162,7 +162,7 @@ pub async fn local_keys() -> Vec<LocalKey> {
 const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub async fn check(creds: &Credentials) -> KeyStatus {
-    match tokio::time::timeout(CHECK_TIMEOUT, list_ssh_keys(creds)).await {
+    match tokio::time::timeout(CHECK_TIMEOUT, OpenResearch::new(creds).ssh_keys()).await {
         Ok(Ok(k)) => compare(&k.ssh_keys, local_keys().await),
         Ok(Err(err)) => KeyStatus::Unknown {
             reason: err.to_string(),
@@ -254,14 +254,14 @@ pub fn remediation(registered: &[String], local: &[LocalKey]) -> String {
 }
 
 pub fn tilde(path: &std::path::Path) -> String {
-    system::config::home_dir()
+    system::paths::home_dir()
         .and_then(|home| path.strip_prefix(&home).ok())
         .map(|rel| format!("~/{}", rel.display()))
         .unwrap_or_else(|| path.display().to_string())
 }
 
 pub async fn offered_identities() -> (Vec<PathBuf>, bool) {
-    let Some(home) = system::config::home_dir() else {
+    let Some(home) = system::paths::home_dir() else {
         return (Vec::new(), false);
     };
     let config = home.join(".ssh").join("config");

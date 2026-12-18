@@ -346,7 +346,7 @@ export type Harness = { id: HarnessId; profile?: AgentProfile; label?: AgentLabe
 
 export type HarnessAuthState = "ready" | "needsLogin" | "unknown" | "unsupported";
 
-export type HarnessId = BuiltinHarness | `acp:${string}`;
+export type HarnessId = BuiltinHarness | `acp:${string}` | string;
 
 export type HarnessList = { harnesses: Harness[] };
 
@@ -1120,6 +1120,8 @@ export type WorkspaceState = { version: number; lastTaskId?: string | null; last
 
 export type WorktreeChanges = { exists: true; branch?: string | null; baselineBranch: string; baseSha: string; files: ChangedFile[]; diff: DiffView };
 
+export type WriteArtifactFileReq = { path: string; content: string; expectedVersion?: string | null };
+
 export type WriteProjectFileReq = { path: string; content: string; sessionId?: string | null; expectedVersion?: string | null };
 
 export interface Commands {
@@ -1236,6 +1238,12 @@ export interface Commands {
     input: ArtifactRevealReq;
     output: Done;
     error: ApiError;
+  };
+  "artifacts.write": {
+    params: ProjectIdPath;
+    input: WriteArtifactFileReq;
+    output: SavedProjectFile;
+    error: SaveFileError;
   };
   "chat.milestone": {
     params: SessionPath;
@@ -2935,6 +2943,7 @@ export const commands = {
   "artifacts.list": { method: "GET", path: "/api/projects/{id}/files" },
   "artifacts.manage": { method: "PATCH", path: "/api/projects/{id}/files" },
   "artifacts.reveal": { method: "POST", path: "/api/projects/{id}/files/reveal" },
+  "artifacts.write": { method: "PUT", path: "/api/projects/{id}/files" },
   "chat.milestone": { method: "POST", path: "/api/chat/sessions/{id}/milestone" },
   "chats.activeRuns": { method: "GET", path: "/api/chat/active-runs" },
   "chats.cancelProjectMove": { method: "DELETE", path: "/api/chat/sessions/{id}/project" },

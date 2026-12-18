@@ -31,7 +31,7 @@ import { ImageMenu } from "./ImageMenu";
 import { fileNameOf } from "../download";
 import { CITED_ID } from "../agentMessages";
 import { CitedRef } from "./ChatLinks";
-import { chatImageTarget, chatImageTargets, citedFilePath, documentAssetTarget, encodeMarkdownPath, firstCitedLine, nativeMarkdownPath, rehypeNetworkImages, rehypeSafeUrls, splitLineSuffix, type ImageCandidate } from "../markdownTarget";
+import { chatImageTarget, chatImageTargets, citedFilePath, documentAssetTarget, encodeMarkdownPath, firstCitedLine, isFileHref, rehypeNetworkImages, rehypeSafeUrls, splitLineSuffix, type ImageCandidate } from "../markdownTarget";
 import { writeClipboard } from "../clipboard";
 
 const ImageResolverContext = createContext<((src: string) => ImageCandidate[]) | undefined>(undefined);
@@ -64,7 +64,7 @@ export function ChatImageScope({ projectId, sessionId, children }: {
   return <ImageResolverContext value={resolver}><FileScopeContext value={files}>{children}</FileScopeContext></ImageResolverContext>;
 }
 
-function MarkdownImage({ sources, downloadName, alt = "", ...props }: ImgHTMLAttributes<HTMLImageElement> & { sources: string[]; downloadName: string }) {
+export function MarkdownImage({ sources, downloadName, alt = "", ...props }: ImgHTMLAttributes<HTMLImageElement> & { sources: string[]; downloadName: string }) {
   const [attempt, setAttempt] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const carousel = useContext(ImageCarouselContext);
@@ -85,7 +85,7 @@ function MarkdownImage({ sources, downloadName, alt = "", ...props }: ImgHTMLAtt
 
 const HIGHLIGHT_MAX_BYTES = 100_000;
 
-function CopyCodeButton({ code }: { code: string }) {
+export function CopyCodeButton({ code, className = "md-code-copy absolute top-1.5 end-1.5 opacity-0 focus-within:opacity-100" }: { code: string; className?: string }) {
   const [copied, setCopied] = useState(false);
   const copy = () => {
     void writeClipboard(code).then((copied) => {
@@ -96,7 +96,7 @@ function CopyCodeButton({ code }: { code: string }) {
   };
 
   return (
-    <Tooltip interactive content={m.md_copy()} className="md-code-copy absolute top-1.5 end-1.5 opacity-0 focus-within:opacity-100">
+    <Tooltip interactive content={m.md_copy()} className={className}>
       <IconButton size="small" className="bg-background" aria-description={m.md_copy()} aria-label={m.md_copy_code()} onClick={copy}>
         {copied ? <Check size={14} /> : <Copy size={14} />}
       </IconButton>
@@ -117,7 +117,7 @@ function CodeBlock({ code, lang }: { code: string; lang: string | null }) {
 
 const MERMAID_THEME = "[--pele-bg:var(--color-background)] [--pele-fg:var(--color-text)] [--pele-muted:var(--color-subtext)] [--pele-line:var(--color-subtext)] [--pele-surface:var(--color-surface)] [--pele-surface-alt:var(--color-panel)] [--pele-border:var(--color-border)] [--pele-accent:var(--color-accent-blue)] [--pele-font:var(--font-sans)] [--pele-font-mono:var(--font-mono)] [--pele-series-1:var(--color-accent-blue)] [--pele-series-2:var(--color-accent-green)] [--pele-series-3:var(--color-accent-amber)] [--pele-series-4:var(--color-accent-purple)] [--pele-series-5:var(--color-accent-teal)] [--pele-series-6:var(--color-accent-orange)] [--pele-series-7:var(--color-accent-pink)] [--pele-series-8:var(--color-accent-red)] [&_.pele-slice-labels[fill]]:fill-black";
 
-function MermaidDiagram({ code }: { code: string }) {
+export function MermaidDiagram({ code }: { code: string }) {
   const streaming = useContext(StreamingContext);
   const host = useRef<HTMLDivElement>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -407,13 +407,6 @@ function KatexMath({ code = "", displayMode }: { code?: string; displayMode?: st
   return display
     ? <div dangerouslySetInnerHTML={{ __html: html }} />
     : <span dangerouslySetInnerHTML={{ __html: html }} />;
-}
-
-function isFileHref(href: string): boolean {
-  if (nativeMarkdownPath(href)) return true;
-  if (/^[a-z][a-z0-9+.-]*:/i.test(href)) return false; // has a scheme
-  if (href.startsWith("#") || href.startsWith("//")) return false;
-  return true;
 }
 
 function childrenText(children: ReactNode): string {

@@ -56,7 +56,7 @@ jobs:
           name: release-host
           path: target/host-binaries
       - name: Verify embedded host lookup
-        run: cargo test --locked -p remote embedded_hosts_keep_their_digest_and_allow_directory_overrides
+        run: cargo test --locked -p host-binary embedded_hosts_keep_their_digest_and_allow_directory_overrides
       - name: Optimized source builds disable production telemetry
         run: |
           set -euo pipefail

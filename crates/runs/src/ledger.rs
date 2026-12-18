@@ -5,9 +5,10 @@ use tokio::sync::OwnedMutexGuard;
 
 use super::runtime::Runtime;
 use super::{locks, signals, view, Engine};
-use compute::api::Quote;
-use compute::api::{Backend, ByteRange, FileIdent, Ledger, LogPage, Observation, WatchedRun};
-use store::{EngineRunState, LaunchSpec, StoredRun};
+use crate::db::RunsDb;
+use compute::backend::Quote;
+use compute::backend::{Backend, ByteRange, FileIdent, Ledger, LogPage, Observation, WatchedRun};
+use compute::{EngineRunState, LaunchSpec, StoredRun};
 use system::error::{anyhow, Result};
 
 #[async_trait]
@@ -29,16 +30,15 @@ impl Ledger for Engine {
     }
 
     fn set_backend_json(&self, run_id: &str, backend_json: &serde_json::Value) -> Result<()> {
-        self.store().set_backend_json(run_id, backend_json)
+        RunsDb(&self.store()).set_backend_json(run_id, backend_json)
     }
 
     fn record_run_price(&self, run_id: &str, quote: &Quote) -> Result<bool> {
-        self.store().record_run_price(run_id, quote)
+        RunsDb(&self.store()).record_run_price(run_id, quote)
     }
 
     fn launch_spec(&self, run_id: &str) -> Result<Option<LaunchSpec>> {
-        Ok(self
-            .store()
+        Ok(RunsDb(&self.store())
             .engine_run_state(run_id)?
             .and_then(|state| state.launch))
     }
@@ -128,7 +128,7 @@ fn kept_page(
     if kept.is_empty() {
         std::fs::create_dir_all(directory)?;
         let path = directory.join(format!("{run}.log"));
-        system::atomic_write_with_mode(&path, &[], Some(0o600))?;
+        system::paths::atomic_write_with_mode(&path, &[], Some(0o600))?;
         kept.push(super::logs::KeptRange {
             offset: 0,
             len: 0,

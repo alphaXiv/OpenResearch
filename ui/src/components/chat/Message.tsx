@@ -7,9 +7,8 @@ import { copyToClipboard } from "../../clipboard";
 import { fmtBytes } from "../../i18n";
 import { useLocale } from "../../locale";
 import { ArrowRightLeft, ChevronLeft, ChevronRight, Copy, Link, Pencil, SquareTerminal } from "lucide-react";
-import { fmtNumber, modelLabel, type ChatMessage, type ChatPart, type HarnessId, type SkillInfo } from "../../api";
+import { fmtNumber, modelLabel, type ChatMessage, type ChatPart, type SkillInfo } from "../../api";
 import type { OrxSource, RespondReq } from "../../api.gen";
-import { getLocale } from "../../paraglide/runtime.js";
 import {
   splitResponseParts,
   splitResponseTurn,
@@ -31,6 +30,7 @@ import type { TabOpenIntent } from "../../tabPreview";
 import type { DelegateRow } from "../../delegates";
 import { Button, IconButton, Tooltip } from "../ui";
 import { AnnotationsPopover } from "./Annotations";
+import { hoverStamp, useTodayMs } from "../../chatDates";
 import {
   TOOL_OUTPUT_CLASS_NAME,
   cleanToolError,
@@ -97,7 +97,7 @@ function SwitchNotice({ part }: { part: ChatPart }) {
   const harness = inputString(input, "harness") ?? "";
   const name = inputString(input, "name") ?? harness;
   const model = inputString(input, "model");
-  const label = model && (modelName({ harness: harness as HarnessId, profile: inputString(input, "profile"), model }) ?? modelLabel(model));
+  const label = model && (modelName({ harness, profile: inputString(input, "profile"), model }) ?? modelLabel(model));
   return (
     <div role="status" data-provider-switch className="flex items-center gap-2 py-2 text-sm text-subtext">
       <ArrowRightLeft size={16} className="shrink-0" aria-hidden="true" />
@@ -133,6 +133,7 @@ function ForkControls({
 }) {
   const many = count > 1;
   const sentAt = new Date(createdAt);
+  const now = useTodayMs();
   const copy = () => { void copyToClipboard(text); };
   return (
     <div
@@ -166,8 +167,8 @@ function ForkControls({
         </>
       )}
       <div className="flex items-center gap-0.5 opacity-0 group-hover/turn:opacity-100 group-focus-within/turn:opacity-100 transition-opacity duration-80 ease-standard">
-        <time dateTime={sentAt.toISOString()} className="text-xs text-subtext tabular-nums me-2">
-          {sentAt.toLocaleTimeString(getLocale(), { hour: "numeric", minute: "2-digit" })}
+        <time dateTime={sentAt.toISOString()} className="text-xs text-subtext tabular-nums me-2 first-letter:uppercase">
+          {hoverStamp(sentAt.getTime(), now)}
         </time>
         <IconButton size="small" aria-label={m.md_copy()} disabled={!text} onClick={copy}>
           <Copy size={14} />

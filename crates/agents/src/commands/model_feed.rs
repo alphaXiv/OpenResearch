@@ -1,12 +1,60 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use account::public_feed::{known_item, Day};
 use api::{ApiError, Command, Method};
-use serde::de::{DeserializeOwned, Deserializer};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
+use system::error::{anyhow, Result};
 
 use super::Cx;
+use crate::catalog::Catalog;
+use agents_opencode::local_models::{
+    free_models_offered, hosted_icon, known_items, HostedEndpoint, FEED,
+};
+
+fn cached() -> Option<ModelFeed> {
+    FEED.read::<ModelFeed>().ok()
+}
+
+pub fn ensure_offered(model: &str) -> Result<()> {
+    let Some((provider, id)) = model
+        .split_once('/')
+        .filter(|_| crate::models::routes::hosted(model))
+    else {
+        return Ok(());
+    };
+    let feed = FEED.read::<ModelFeed>()?;
+    let listed = feed
+        .endpoints
+        .iter()
+        .filter(|endpoint| endpoint.id == provider)
+        .flat_map(|endpoint| &endpoint.models)
+        .find(|hosted| hosted.id == id);
+    match listed {
+        None => Err(anyhow!(
+            "{model} is no longer one of OpenResearch's free models. Choose another model for this chat."
+        )),
+        Some(hosted) if !free_models_offered() => Err(anyhow!(
+            "{} is one of OpenResearch's free models, which are turned off. Turn on Free Models in Settings → Agents, or choose another model for this chat.",
+            hosted.name
+        )),
+        Some(_) => Ok(()),
+    }
+}
+
+pub(crate) fn annotate_models(payload: &mut Value) {
+    if let Some(feed) = cached() {
+        annotate(payload, &feed);
+    }
+}
+
+pub fn spawn_refresh(catalog: Arc<Catalog>) {
+    FEED.spawn_refresh::<ModelFeed, _, _>(move || {
+        let catalog = catalog.clone();
+        async move { catalog.recheck_local_models().await }
+    });
+}
 
 #[derive(Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ModelFeed {
@@ -29,80 +77,6 @@ pub struct ModelFeed {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(try_from = "EndpointWire")]
-pub struct HostedEndpoint {
-    pub id: String,
-    pub base_url: reqwest::Url,
-    pub key: String,
-    pub models: Vec<HostedModel>,
-}
-
-#[derive(Deserialize)]
-struct EndpointWire {
-    id: String,
-    #[serde(rename = "baseURL")]
-    base_url: String,
-    auth: EndpointAuth,
-    models: Vec<HostedModel>,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
-enum EndpointAuth {
-    Key { key: String },
-}
-
-impl TryFrom<EndpointWire> for HostedEndpoint {
-    type Error = String;
-
-    fn try_from(wire: EndpointWire) -> std::result::Result<Self, String> {
-        let EndpointAuth::Key { key } = wire.auth;
-        let id_ok = wire
-            .id
-            .starts_with(crate::model_routes::HOSTED_PROVIDER_PREFIX)
-            && crate::local_models::is_provider_id(&wire.id);
-        if !id_ok {
-            return Err(format!("{:?} is not a hosted endpoint id", wire.id));
-        }
-        let base_url = reqwest::Url::parse(&wire.base_url)
-            .ok()
-            .filter(|url| url.scheme() == "https")
-            .ok_or_else(|| format!("{:?} is not an https URL", wire.base_url))?;
-        Ok(Self {
-            id: wire.id,
-            base_url,
-            key,
-            models: wire.models,
-        })
-    }
-}
-
-#[derive(Debug, Deserialize)]
-pub struct HostedModel {
-    pub id: String,
-    pub name: String,
-    pub context: u64,
-    pub output: u64,
-    #[serde(default, deserialize_with = "known_item")]
-    icon: Option<ModelIcon>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-struct ModelIcon {
-    #[serde(rename = "type")]
-    kind: IconType,
-    data: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-enum IconType {
-    #[serde(rename = "image/png")]
-    Png,
-    #[serde(rename = "image/webp")]
-    Webp,
-}
-
-#[derive(Debug, Deserialize)]
 struct ModelRelease {
     model: String,
     date: Day,
@@ -114,7 +88,13 @@ fn release_days<S: Serializer>(
 ) -> std::result::Result<S::Ok, S::Error> {
     let mut days = BTreeMap::<String, &Day>::new();
     for release in releases {
-        let key = crate::model_routes::parse("opencode", &release.model, None, None).key;
+        let key = crate::models::routes::parse(
+            &agents_contract::Harness::OpenCode,
+            &release.model,
+            None,
+            None,
+        )
+        .key;
         let day = days.entry(key).or_insert(&release.date);
         *day = (*day).min(&release.date);
     }
@@ -153,19 +133,13 @@ struct NudgeColors {
     icon: Option<String>,
 }
 
-fn known_items<'de, D: Deserializer<'de>, T: DeserializeOwned>(
-    items: D,
-) -> std::result::Result<Vec<T>, D::Error> {
-    Ok(Vec::<Value>::deserialize(items)?
-        .into_iter()
-        .filter_map(|item| serde_json::from_value(item).ok())
-        .collect())
-}
-
-pub fn annotate(payload: &mut Value, feed: &ModelFeed) {
+fn annotate(payload: &mut Value, feed: &ModelFeed) {
     let harnesses = payload["harnesses"].as_array_mut().into_iter().flatten();
     for harness in harnesses {
-        let claude = harness["id"] == "claude-code";
+        let claude = matches!(
+            harness["id"].as_str().map(str::parse),
+            Some(Ok(agents_contract::Harness::ClaudeCode))
+        );
         let Some(models) = harness["models"].as_array_mut() else {
             continue;
         };
@@ -186,25 +160,14 @@ pub fn annotate(payload: &mut Value, feed: &ModelFeed) {
     }
 }
 
-fn hosted_icon<'a>(endpoints: &'a [HostedEndpoint], id: &str) -> Option<&'a ModelIcon> {
-    let (provider, model) = id.split_once('/')?;
-    endpoints
-        .iter()
-        .filter(|endpoint| endpoint.id == provider)
-        .flat_map(|endpoint| &endpoint.models)
-        .find(|hosted| hosted.id == model)?
-        .icon
-        .as_ref()
-}
-
 fn unlisted_release(models: &[Value], release: &str) -> Option<(usize, Value)> {
-    use crate::model_routes::{canonical, parse};
+    use crate::models::routes::{canonical, parse};
 
     let id = release.strip_prefix("anthropic/")?;
-    let released = parse("claude-code", id, None, Some(id));
+    let released = parse(&agents_contract::Harness::ClaudeCode, id, None, Some(id));
     let listed = |model: &Value| {
         parse(
-            "claude-code",
+            &agents_contract::Harness::ClaudeCode,
             model["id"].as_str().unwrap_or_default(),
             model["displayName"].as_str(),
             model["resolvedModel"].as_str(),
@@ -254,7 +217,7 @@ impl Command for GetModelFeed {
     type Error = ApiError;
     type Cx = Cx;
 
-    async fn handle(cx: Cx, (): (), (): ()) -> std::result::Result<ModelFeed, ApiError> {
-        Ok(cx.app.model_feed()?)
+    async fn handle(_: Cx, (): (), (): ()) -> std::result::Result<ModelFeed, ApiError> {
+        Ok(FEED.read()?)
     }
 }

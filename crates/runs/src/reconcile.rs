@@ -1,12 +1,12 @@
+use crate::db::NoticeTarget;
 use std::mem::discriminant;
 use std::time::Duration;
 
-use diesel::prelude::*;
-
 use super::bus::RunEvent;
-use super::{load, phase_of, CancelOutcome, Engine, Handle, Observation, Phase};
-use store::schema::runs;
-use store::{Contact, EngineRunState, StoredRun, ATTENTION, RECOVERED, TERMINAL};
+use super::{load, phase_of, Engine, Handle, Observation, Phase, StopProof};
+use crate::db::RunsDb;
+use crate::db::{ATTENTION, RECOVERED, TERMINAL};
+use compute::{Contact, EngineRunState, StoredRun};
 use system::error::{anyhow, Result};
 
 const OUTAGE_ATTENTION: Duration = Duration::from_secs(10 * 60);
@@ -78,14 +78,14 @@ fn observed(phase: Phase, contact: &Contact, observation: Observation, now: i64)
             exit_code: code.map(i64::from),
             reason: note.as_ref().map(|unreadable| {
                 if unreadable.is_empty() {
-                    crate::LABELS["run_notice_cancel_uncovered"].clone()
+                    compute::label("run_notice_cancel_uncovered").to_owned()
                 } else {
                     let pids = unreadable
                         .iter()
                         .map(u32::to_string)
                         .collect::<Vec<_>>()
                         .join(", ");
-                    crate::LABELS["run_notice_cancel_unreadable"].replace("{pids}", &pids)
+                    compute::label("run_notice_cancel_unreadable").replace("{pids}", &pids)
                 }
             }),
             cancel_unconfirmed: Some(note),
@@ -286,7 +286,7 @@ impl Engine {
         {
             return Ok(());
         }
-        let hosted = matches!(super::handle_of(&row), Some(Handle::Api { .. }));
+        let hosted = super::handle_of(&row).is_some_and(|handle| handle.is_hosted());
         let now = self.clock.wall_ms();
         self.commit(run_id, |phase, state| {
             let verifying = self
@@ -360,14 +360,18 @@ impl Engine {
     }
 
     pub fn attention(&self, run_id: &str, dedupe: &str, body: &str) -> Result<()> {
+        let owners = self.owners;
         let chats = {
             let store = self.store();
             let tx = store.begin_immediate()?;
             let mut chats = Vec::new();
-            for chat in store.run_followers(run_id)? {
-                if store.insert_run_notice(
-                    run_id,
-                    &chat,
+            for chat in RunsDb(&store).run_followers(run_id)? {
+                if RunsDb(&store).insert_run_notice(
+                    owners,
+                    NoticeTarget {
+                        run: run_id,
+                        chat: &chat,
+                    },
                     ATTENTION,
                     dedupe,
                     body,
@@ -385,11 +389,11 @@ impl Engine {
         Ok(())
     }
 
-    pub(super) fn apply_cancel(&self, run: &StoredRun, outcome: CancelOutcome) -> Result<()> {
+    pub(super) fn apply_cancel(&self, run: &StoredRun, outcome: StopProof) -> Result<()> {
         self.commit(&run.id, |phase, _| match &outcome {
-            CancelOutcome::Verified if phase.is_terminal() => Change::contact(Contact::Live),
-            CancelOutcome::Verified => Change::terminal(Phase::Cancelled, None),
-            CancelOutcome::Undelivered { .. } | CancelOutcome::Pending => Change::default(),
+            StopProof::Verified if phase.is_terminal() => Change::contact(Contact::Live),
+            StopProof::Verified => Change::terminal(Phase::Cancelled, None),
+            StopProof::Undelivered { .. } | StopProof::Pending => Change::default(),
         })
     }
 
@@ -416,6 +420,7 @@ impl Engine {
         run_id: &str,
         decide: impl Fn(Phase, &EngineRunState) -> Change,
     ) -> Result<()> {
+        let owners = self.owners;
         let now = self.clock.wall_ms();
         let (phase, contact, cancelling, chats, changed, lost_contact) = {
             let store = self.store();
@@ -434,7 +439,11 @@ impl Engine {
                         status: phase.as_str().into(),
                         ..run.clone()
                     };
-                    Some(super::notify::terminal_evidence(&store, &prospective)?)
+                    Some(super::notify::terminal_evidence(
+                        owners,
+                        &store,
+                        &prospective,
+                    )?)
                 } else {
                     None
                 };
@@ -451,10 +460,13 @@ impl Engine {
             };
 
             let recorded = match &change.handle {
-                Some((attempt, handle)) => store.record_run_handle(run_id, *attempt, |run| {
-                    let metadata = compute::jobs::BackendDescriptor::from_value(&run.backend_json)?;
-                    compute::handle::backend_json(run_id, Some(handle), &metadata)
-                })?,
+                Some((attempt, handle)) => {
+                    RunsDb(&store).record_run_handle(run_id, *attempt, |run| {
+                        let metadata =
+                            compute::jobs::BackendDescriptor::from_value(&run.backend_json)?;
+                        compute::handle::backend_json(run_id, Some(handle), &metadata)
+                    })?
+                }
                 None => false,
             };
             let phase = if recorded && old_phase == Phase::Submitting {
@@ -473,12 +485,10 @@ impl Engine {
                         .and_then(Option::as_ref)
                         .map(serde_json::to_value)
                         .transpose()?;
-                    diesel::update(runs::table.find(run_id))
-                        .set(runs::cancel_unconfirmed.eq(unconfirmed))
-                        .execute(&mut *store.conn())?;
+                    RunsDb(&store).set_cancel_unconfirmed(run_id, unconfirmed)?;
                 }
                 if let Some(reason) = &change.reason {
-                    store.set_result_markdown(run_id, reason)?;
+                    RunsDb(&store).set_result_markdown(run_id, reason)?;
                 }
             }
             let ended_at = phase.is_terminal().then(|| {
@@ -491,9 +501,9 @@ impl Engine {
             if moved && !recorded {
                 let started_at = change.started_at.filter(|_| super::is_engine_row(&run));
                 if phase.is_terminal() && super::handle_of(&run).is_some() {
-                    store.queue_collections(run_id)?;
+                    RunsDb(&store).queue_collections(run_id)?;
                 }
-                store.set_engine_phase(
+                RunsDb(&store).set_engine_phase(
                     run_id,
                     old_phase.as_str(),
                     phase.as_str(),
@@ -502,12 +512,7 @@ impl Engine {
                     started_at,
                 )?;
             } else if is_tombstone(old_phase, &state.contact) && change.finished_at.is_some() {
-                diesel::update(runs::table.find(run_id))
-                    .set((
-                        runs::ended_at.eq(ended_at),
-                        change.exit_code.map(|code| runs::exit_code.eq(code)),
-                    ))
-                    .execute(&mut *store.conn())?;
+                RunsDb(&store).set_ended(run_id, ended_at, change.exit_code)?;
             }
 
             let waiting = match phase {
@@ -519,9 +524,7 @@ impl Engine {
             };
             let waiting_changed = waiting != state.waiting_reason;
             if waiting_changed {
-                diesel::update(runs::table.find(run_id))
-                    .set(runs::waiting_reason.eq(&waiting))
-                    .execute(&mut *store.conn())?;
+                RunsDb(&store).set_waiting_reason(run_id, &waiting)?;
             }
 
             let settled = phase.is_terminal() && !moved && state.contact == Contact::Live;
@@ -538,7 +541,7 @@ impl Engine {
                         | Contact::Unreconciled { .. }
                 );
             if contact_changed {
-                store.set_run_contact(run_id, &contact)?;
+                RunsDb(&store).set_run_contact(run_id, &contact)?;
             }
 
             let terminal_body = evidence
@@ -552,24 +555,27 @@ impl Engine {
                 })
                 .transpose()?;
             let mut chats = Vec::new();
-            for chat in store.run_followers(run_id)? {
+            for chat in RunsDb(&store).run_followers(run_id)? {
                 let notice = if let Some(body) = &terminal_body {
-                    store.settle_outage_notice(run_id, &chat)?;
+                    RunsDb(&store).settle_outage_notice(run_id, &chat)?;
                     Some((TERMINAL, body.clone()))
                 } else if phase == Phase::Cancelled && contact_changed && contact == Contact::Live {
-                    if store.queue_cancel_settled_notice(run_id, &chat, now)? {
+                    if RunsDb(&store).queue_cancel_settled_notice(owners, run_id, &chat, now)? {
                         chats.push(chat);
                     }
                     continue;
                 } else if phase.is_terminal() {
                     None
                 } else if contact == Contact::Live {
-                    (contact_changed && store.settle_outage_notice(run_id, &chat)?).then(|| {
-                        let status = phase.as_str();
-                        let body =
-                            format!("[orx] Run `{run_id}` is reachable again; status {status}.");
-                        (RECOVERED, body)
-                    })
+                    (contact_changed && RunsDb(&store).settle_outage_notice(run_id, &chat)?).then(
+                        || {
+                            let status = phase.as_str();
+                            let body = format!(
+                                "[orx] Run `{run_id}` is reachable again; status {status}."
+                            );
+                            (RECOVERED, body)
+                        },
+                    )
                 } else {
                     let raise = change.attention
                         || (discriminant(&contact) != discriminant(&state.contact)
@@ -579,10 +585,10 @@ impl Engine {
                         if matches!(
                             contact,
                             Contact::NeedsAuth { .. } | Contact::Unreachable { .. }
-                        ) && matches!(super::handle_of(&run), Some(Handle::OpenResearch { .. }))
+                        ) && super::handle_of(&run).is_some_and(|handle| handle.is_rental())
                         {
                             body.push(' ');
-                            body.push_str(&crate::LABELS["run_notice_rental_billing"]);
+                            body.push_str(compute::label("run_notice_rental_billing"));
                         }
                         (ATTENTION, body)
                     })
@@ -593,9 +599,19 @@ impl Engine {
                 let dedupe = if kind == TERMINAL {
                     TERMINAL.to_string()
                 } else {
-                    store.outage_dedupe(run_id, &chat, kind)?
+                    RunsDb(&store).outage_dedupe(run_id, &chat, kind)?
                 };
-                if store.insert_run_notice(run_id, &chat, kind, &dedupe, &body, now)? {
+                if RunsDb(&store).insert_run_notice(
+                    owners,
+                    NoticeTarget {
+                        run: run_id,
+                        chat: &chat,
+                    },
+                    kind,
+                    &dedupe,
+                    &body,
+                    now,
+                )? {
                     chats.push(chat);
                 }
             }

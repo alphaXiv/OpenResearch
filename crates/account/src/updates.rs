@@ -12,7 +12,7 @@ pub const REPO_URL: &str = "https://github.com/alphaXiv/OpenResearch";
 
 pub const APP_NAME: &str = "openresearch-cli";
 
-pub fn current_release_channel() -> ReleaseChannel {
+pub(crate) fn current_release_channel() -> ReleaseChannel {
     if option_env!("ORX_DESKTOP_CANARY_TAG").is_some() {
         ReleaseChannel::Canary
     } else {
@@ -21,7 +21,15 @@ pub fn current_release_channel() -> ReleaseChannel {
 }
 
 pub fn update_channel() -> ReleaseChannel {
-    system::settings::stored_update_channel().unwrap_or_else(current_release_channel)
+    match system::settings::read() {
+        Ok(settings) => settings
+            .update_channel()
+            .unwrap_or_else(current_release_channel),
+        Err(error) => {
+            eprintln!("orx: using this build's release channel: {error:#}");
+            current_release_channel()
+        }
+    }
 }
 
 pub fn current_build_id() -> &'static str {
@@ -329,7 +337,7 @@ struct ManifestCommit {
     title: String,
 }
 
-pub async fn fetch_build_notes() -> Result<Option<BuildNotes>> {
+pub(crate) async fn fetch_build_notes() -> Result<Option<BuildNotes>> {
     let Some(head) = option_env!("ORX_DESKTOP_CANARY_SHA") else {
         return Ok(None);
     };

@@ -1,5 +1,5 @@
-use super::api::{self, Api};
-use crate::api::*;
+use super::hosted::{self, Account};
+use crate::backend::*;
 use system::error::{anyhow, Result};
 use crate::jobs::huggingface as hf;
 use crate::trackio;
@@ -30,21 +30,20 @@ impl HfAccount {
         Ok(hf::unseen(&cache[&key], &self.namespace, id))
     }
     fn id<'a>(&self, run: &'a WatchedRun) -> Result<&'a str> {
-        api::id(run, "hf_job", Some(&self.namespace), None)
+        hosted::id(run, "hf_job", Some(&self.namespace), None)
     }
 }
 
 #[async_trait]
-impl Api for HfAccount {
+impl Account for HfAccount {
     type Cursor = hf::LogResume;
 
     async fn launch(&self, intent: &RunIntent, fence: &dyn Fence) -> Result<Handle, LaunchError> {
         let mut spec: hf::JobSubmission =
-            serde_json::from_value(intent.launch.options.clone()).map_err(api::rejected)?;
-        let token = hf::resolve_token().map_err(api::rejected)?;
+            serde_json::from_value(intent.launch.options.clone()).map_err(hosted::rejected)?;
+        let token = hf::resolve_token().map_err(hosted::rejected)?;
         spec.labels.insert("or_run".into(), intent.run.id.clone());
-        let hooks = crate::hooks::hooks().map_err(api::rejected)?;
-        let mut saved = hooks.saved_run_env(&intent.run).map_err(api::rejected)?;
+        let mut saved = (intent.env.saved)(&intent.run).map_err(hosted::rejected)?;
         spec.secrets.insert("HF_TOKEN".into(), token.clone());
         for key in [trackio::SERVER_URL, trackio::WRITE_TOKEN] {
             if let Some(value) = saved.remove(key) {
@@ -52,14 +51,14 @@ impl Api for HfAccount {
             }
         }
         spec.environment
-            .extend(hooks.run_context_env(&intent.run, &saved));
+            .extend((intent.env.context)(&intent.run, &saved));
         if let Some(space) = saved.remove(trackio::SPACE_ID) {
             spec.environment.insert(trackio::SPACE_ID.into(), space);
         }
         let descriptor = crate::jobs::BackendDescriptor::from_value(&intent.run.backend_json)
-            .map_err(api::rejected)?;
+            .map_err(hosted::rejected)?;
         let source = crate::SourceSnapshot::from_run(&intent.run, &descriptor)
-            .map_err(api::rejected)?;
+            .map_err(hosted::rejected)?;
         let job = hf::run_job_with_source(
             &token,
             &self.namespace,
@@ -69,8 +68,8 @@ impl Api for HfAccount {
             Some(fence),
         )
         .await
-        .map_err(api::launch_error)?;
-        Ok(api::handle(intent, vec![job.id]))
+        .map_err(hosted::launch_error)?;
+        Ok(hosted::handle(intent, vec![job.id]))
     }
     async fn quote(&self, _run: &WatchedRun, launch: &LaunchSpec) -> Result<Option<Quote>> {
         let flavor = launch.options["flavor"]
@@ -81,15 +80,15 @@ impl Api for HfAccount {
     async fn recover(&self, intent: &RunIntent) -> Recovery {
         let token = match hf::resolve_token() {
             Ok(token) => token,
-            Err(error) => return api::unknown(error),
+            Err(error) => return hosted::unknown(error),
         };
         match hf::find_run(&token, &self.namespace, &intent.run.id).await {
             Ok(jobs) if jobs.is_empty() => Recovery::Absent,
             Ok(jobs) if jobs.len() == 1 => {
-                Recovery::Found(api::handle(intent, vec![jobs[0].id.clone()]))
+                Recovery::Found(hosted::handle(intent, vec![jobs[0].id.clone()]))
             }
-            Ok(_) => api::unknown("Multiple HF jobs carry this run label"),
-            Err(error) => api::unknown(error),
+            Ok(_) => hosted::unknown("Multiple HF jobs carry this run label"),
+            Err(error) => hosted::unknown(error),
         }
     }
     async fn inspect(&self, run: &WatchedRun) -> Result<Observation> {
@@ -98,7 +97,7 @@ impl Api for HfAccount {
         let Some(job) = hf::inspect_job(&token, &self.namespace, id).await? else {
             return Ok(match self.unseen(&token, id).await? {
                 Some(cause) => Observation::NeedsAuth { cause },
-                None => api::stage("DELETED", None, None, None, None),
+                None => hosted::stage("DELETED", None, None, None, None),
             });
         };
         let exit_code = job.status.message.as_deref()
@@ -108,7 +107,7 @@ impl Api for HfAccount {
         let time = |stamp: Option<String>| {
             stamp.as_deref().and_then(system::parse_iso_ms)
         };
-        Ok(api::stage(
+        Ok(hosted::stage(
             &job.status.stage,
             job.status.message,
             exit_code,
@@ -136,7 +135,7 @@ impl Api for HfAccount {
     ) -> Result<bool> {
         let token = hf::resolve_token()?;
         let id = self.id(run)?;
-        let idle = system::config::paced(api::STREAM_IDLE);
+        let idle = system::clock::paced(hosted::STREAM_IDLE);
         let mut received = 0;
         let outcome = {
             let mut counted = |bytes: &[u8], resume: &hf::LogResume| {
@@ -151,7 +150,7 @@ impl Api for HfAccount {
             };
             tokio::time::timeout(window, follow).await
         };
-        Ok(api::closed(outcome, received)?.is_some())
+        Ok(hosted::closed(outcome, received)?.is_some())
     }
 }
 
