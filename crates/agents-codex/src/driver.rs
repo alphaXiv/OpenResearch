@@ -24,7 +24,7 @@ use super::process::host::{
     app_server_supported, host, CodexClient, JsonRpcError, ServerReqKind, TurnEvent,
 };
 use super::process::{event_turn_id, record_unowned};
-use crate::process::native::SPEC;
+use crate::process::native::{SPEC, UNRENDERED_SKILLS};
 use agents_contract::options::{PermissionMode, REASONING_DEFAULT_ID};
 use agents_contract::transcript::{SteerMessage, WirePart};
 use agents_contract::TurnResult;
@@ -280,10 +280,16 @@ fn add_orx_servers(
     tools: &OrxTools,
     chatgpt_auth: bool,
 ) -> Result<()> {
-    setup["config"] = json!({"mcp_servers": super::process::host::alphaxiv_config(
-        &codex_config["config"]["mcp_servers"],
-        &tools.alphaxiv_write_tools,
-    )?});
+    setup["config"] = json!({
+        "mcp_servers": super::process::host::alphaxiv_config(
+            &codex_config["config"]["mcp_servers"],
+            &tools.alphaxiv_write_tools,
+        )?,
+        "skills": {"config": UNRENDERED_SKILLS
+            .iter()
+            .map(|name| json!({"name": name, "enabled": false}))
+            .collect::<Vec<_>>()},
+    });
     let config = &mut setup["config"];
     let mut features = serde_json::Map::new();
     if let Some(server) = &tools.mcp {

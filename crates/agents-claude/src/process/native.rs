@@ -231,6 +231,13 @@ pub fn uses_permission_bridge(mode: Option<PermissionMode>) -> bool {
 
 const MCP_CONFIG_DIR_REL: &str = ".openresearch/agent";
 
+const UNRENDERED_SKILLS: &[&str] = &[
+    "artifact-design",
+    "artifact-diagramming",
+    "artifact-capabilities",
+    "anthropic-skills:morning",
+];
+
 pub(crate) fn chat_settings(plan: bool, tools: &OrxTools, profile: bool) -> Result<String> {
     let orx = system::paths::spawnable_exe()
         .map_err(|e| anyhow!("cannot resolve orx binary path for native hooks: {e}"))?;
@@ -259,6 +266,11 @@ pub(crate) fn chat_settings(plan: bool, tools: &OrxTools, profile: bool) -> Resu
     let mut settings = launch_settings(profile);
     settings["hooks"] = json!({"PreToolUse": hooks});
     settings["permissions"] = json!({"allow": allow, "ask": ask});
+    settings["skillOverrides"] = UNRENDERED_SKILLS
+        .iter()
+        .map(|name| ((*name).to_owned(), json!("off")))
+        .collect::<serde_json::Map<_, _>>()
+        .into();
     if cfg!(debug_assertions) {
         if let Ok(checkout) =
             system::paths::canonicalize(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
