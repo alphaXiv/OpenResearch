@@ -1301,6 +1301,7 @@
   "chat_new_chat_placeholder": "बताएँ कि आगे क्या आज़माना है, @ से पेपर और फ़ाइलें जोड़ें, या कमांड और स्किल के लिए / लिखें।",
   "chat_followup_placeholder": "फ़ॉलो-अप पूछें, फ़ीडबैक दें, या @ से पेपर और फ़ाइलें जोड़ें।",
   "chat_harness_unavailable": "{harness} उपलब्ध नहीं है — मॉडल पिकर खोलें",
+  "chat_harness_needs_update": "{harness} के साथ जारी रखने के लिए OpenResearch अपडेट करें",
   "chat_selected_harness_unavailable": "चुना गया एजेंट उपलब्ध नहीं है",
   "chat_session_not_created": "चैट सेशन नहीं बनाया गया",
   "new_project_location_required": "प्रोजेक्ट स्थान ज़रूरी है।",

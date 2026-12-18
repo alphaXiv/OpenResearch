@@ -1327,6 +1327,7 @@
   "chat_new_chat_placeholder": "Sırada neyi denemek istediğini anlat, @ ile makale ve dosya ekle ya da komutlar ve skill'ler için / yaz.",
   "chat_followup_placeholder": "Bir takip sorusu sor, geri bildirim ver ya da @ ile makale ve dosya ekle.",
   "chat_harness_unavailable": "{harness} kullanılamıyor — model seçiciyi açın",
+  "chat_harness_needs_update": "{harness} ile devam etmek için OpenResearch'ü güncelleyin",
   "chat_selected_harness_unavailable": "Seçili ajan kullanılamıyor",
   "chat_session_not_created": "Sohbet oturumu oluşturulamadı",
   "new_project_location_required": "Proje konumu gerekli.",

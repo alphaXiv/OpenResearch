@@ -124,6 +124,5 @@ test('a chat saved by a newer version stays listed and asks for an update when u
   const sidebar = page.getByRole('complementary')
   await expect(sidebar.getByRole('button', { name: /^Sweep the warmup schedule\./ })).toBeVisible()
   await sidebar.getByRole('button', { name: /^Plan the ablation/ }).click()
-  await send(page, 'Start the ablation.')
-  await expect(page.getByText(/doesn't know the agent `gemini`.*Update OpenResearch to use it\./)).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Update OpenResearch to continue with ⁦gemini⁩' })).toBeVisible()
 })
