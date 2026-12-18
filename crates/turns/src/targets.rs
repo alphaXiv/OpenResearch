@@ -488,7 +488,11 @@ pub fn attach_target_event(
     ids.into_iter().collect()
 }
 
-pub fn reconcile_target_file(session_id: &str, message_id: &str) -> Option<WireMessage> {
+pub fn reconcile_target_file(
+    owners: store::Owners,
+    session_id: &str,
+    message_id: &str,
+) -> Option<WireMessage> {
     let path = target_event_path(session_id, message_id);
     let mut contents = String::new();
     if let Ok(file) = std::fs::File::open(&path) {
@@ -540,6 +544,7 @@ pub fn reconcile_target_file(session_id: &str, message_id: &str) -> Option<WireM
     settle_interrupted_tool_parts(&mut message.parts);
     if Turns::upsert_message(
         &store,
+        owners,
         &StoredChatMessage {
             id: message.id.clone(),
             session_id: session_id.to_string(),

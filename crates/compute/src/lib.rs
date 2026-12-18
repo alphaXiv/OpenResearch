@@ -4,8 +4,14 @@ pub mod commands;
 pub mod handle;
 pub mod jobs;
 pub mod prepare;
+mod run;
 pub mod ssh_identity;
 pub mod trackio;
+
+pub use run::{
+    public_backend, Contact, EngineRunState, LaunchSpec, NotifyCursor, Phase, StoredRun,
+    SubmissionFence, SubmitterIdentity,
+};
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -18,10 +24,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use async_trait::async_trait;
 
 use crate::jobs::BackendDescriptor;
-use backend::{
-    Capabilities, ComputeBackend, LaunchSpec, LocalExperiment, LocalProject, Preflight, RunSpec,
-    StoredRun,
-};
+use backend::{Capabilities, ComputeBackend, LocalExperiment, LocalProject, Preflight, RunSpec};
 use system::error::{anyhow, Result};
 
 pub const BACKENDS: &[&str] = &[

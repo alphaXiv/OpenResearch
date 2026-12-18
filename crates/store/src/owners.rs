@@ -1,10 +1,55 @@
-use super::{ChatProjectMove, Delegation, LocalExperiment, Store, StoredChatSession};
+use super::{LocalExperiment, Store};
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
-use std::sync::OnceLock;
 use store_sql::Fragment;
-use system::error::{anyhow, Result};
+use system::error::Result;
+
+#[derive(Debug, Clone)]
+pub struct StoredChatSession {
+    pub profile_id: Option<String>,
+    pub id: String,
+    pub project_id: String,
+    pub harness: agents_contract::Harness,
+    pub native_session_id: Option<String>,
+    pub native_fork_at: Option<String>,
+    pub title: Option<String>,
+    pub title_source: Option<String>,
+    pub model: Option<String>,
+    pub service_tier: Option<String>,
+    pub permission_mode: Option<String>,
+    pub plan_mode: bool,
+    /// Codex must send one `collaborationMode: default` after leaving Plan;
+    /// persisted so a restart cannot strand the native thread in Plan.
+    pub plan_reset_pending: bool,
+    pub reasoning_level: Option<String>,
+    pub archived: bool,
+    pub context_usage_json: Option<serde_json::Value>,
+    pub bootstrap_context: Option<String>,
+    pub goal: Option<String>,
+    pub active_leaf_id: Option<String>,
+    pub side_parent_session_id: Option<String>,
+    pub side_parent_leaf_id: Option<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatProjectMove {
+    pub name: String,
+    pub path: String,
+    pub proposal: Option<String>,
+    pub requested_at: i64,
+    pub scratch: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Delegation {
+    pub depth: u32,
+    pub parent: Option<String>,
+    pub may_delegate: bool,
+}
 
 pub type WorkingChat = (
     String,
@@ -78,11 +123,6 @@ pub trait ChatTables: Send + Sync {
 }
 
 pub trait RunTables: Send + Sync {
-    fn count_active_runs(
-        &self,
-        store: &Store,
-        processes_alive: &dyn Fn(&Path) -> Result<bool>,
-    ) -> Result<usize>;
     fn confirm_flag_wake_delivery(
         &self,
         store: &Store,
@@ -102,62 +142,9 @@ pub trait TurnTables: Send + Sync {
     fn suppress_unreported_usage(&self, store: &Store) -> Result<()>;
 }
 
+#[derive(Clone, Copy)]
 pub struct Owners {
     pub chats: &'static dyn ChatTables,
     pub runs: &'static dyn RunTables,
     pub turns: &'static dyn TurnTables,
-}
-
-static OWNERS: OnceLock<Owners> = OnceLock::new();
-
-pub fn register(owners: Owners) {
-    OWNERS.get_or_init(|| owners);
-}
-
-pub fn owners() -> Result<&'static Owners> {
-    OWNERS.get().ok_or_else(|| {
-        anyhow!("internal: this orx build opened its store before registering the crates that own its tables")
-    })
-}
-
-impl Store {
-    pub fn get_chat_session(&self, id: &str) -> Result<Option<StoredChatSession>> {
-        owners()?.chats.get_chat_session(self, id)
-    }
-
-    pub fn list_chat_sessions_by_project(
-        &self,
-        project_id: &str,
-    ) -> Result<Vec<StoredChatSession>> {
-        owners()?
-            .chats
-            .list_chat_sessions_by_project(self, project_id)
-    }
-
-    pub fn list_chat_session_project_ids(&self) -> Result<Vec<(String, String)>> {
-        owners()?.chats.list_chat_session_project_ids(self)
-    }
-
-    pub fn chat_worktree_owner(&self, id: &str) -> Result<String> {
-        owners()?.chats.chat_worktree_owner(self, id)
-    }
-
-    pub fn chat_project_move(&self, session_id: &str) -> Result<Option<ChatProjectMove>> {
-        owners()?.chats.chat_project_move(self, session_id)
-    }
-
-    pub fn delegation(&self, id: &str) -> Result<Delegation> {
-        owners()?.chats.delegation(self, id)
-    }
-
-    pub fn native_session_ids(&self, harness: &agents_contract::Harness) -> Result<Vec<String>> {
-        owners()?.chats.native_session_ids(self, harness)
-    }
-
-    pub fn count_active_runs(
-        &self,
-        processes_alive: impl Fn(&Path) -> Result<bool>,
-    ) -> Result<usize> {
-        owners()?.runs.count_active_runs(self, &processes_alive)
-    }
 }

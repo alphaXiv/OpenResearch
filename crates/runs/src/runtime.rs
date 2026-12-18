@@ -22,10 +22,11 @@ use compute::adapters::ssh::{engine_root, DEFAULT_ROOT};
 use compute::adapters::{local::Local, ssh::Ssh};
 use compute::backend::{Release, Stop, PREPARATION_BUDGET};
 use compute::handle::Key;
+use compute::StoredRun;
 use orx_host_proto::LogInfo;
 use remote::ssh::SshTarget;
 use remote::transport::{Auth, Config, HostConn, Prompt, Status};
-use store::{Store, StoredRun};
+use store::Store;
 use system::clock::Clock;
 use system::error::{anyhow, bail, Result};
 
@@ -828,7 +829,7 @@ impl Runtime {
                     return Ok(());
                 }
                 let (_, state) = self.engine.load(run_id)?;
-                if state.contact != store::Contact::Live {
+                if state.contact != compute::Contact::Live {
                     return Ok(());
                 }
                 if !self.engine.deliver_notify(backend.as_ref(), run_id).await? {
@@ -1426,7 +1427,7 @@ impl super::Runs {
     ) -> Result<String> {
         let chat_session = args.chat_session_id.clone();
         let (durable, inserted) = tokio::sync::oneshot::channel::<()>();
-        let submitted = super::submit::submit(&args, |mut submission| async move {
+        let submitted = super::submit::submit(self.owners, &args, |mut submission| async move {
             let key = Key::of_launch(&submission.launch)?;
             if matches!(key, Key::Ssh { .. }) {
                 let mut options: compute::adapters::ssh::LaunchOptions =

@@ -9,8 +9,7 @@ use diesel::sql_types::{BigInt, Bool, Jsonb, Nullable, Text};
 use diesel::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use store::valid_model_label;
-use store::{InvocationIdentity, Store};
+use store::Store;
 use system::error::{anyhow, Result};
 use system::now_ms;
 pub use system::usage::{Cost, TokenUsage};
@@ -172,6 +171,7 @@ pub fn usage_samples(store: &Store, from: i64, to: i64) -> Result<Vec<UsageSampl
 impl TurnsDb<'_> {
     pub(crate) fn record_native_invocation(
         self,
+        owners: store::Owners,
         call_id: &str,
         identity: &InvocationIdentity,
         session_id: Option<&str>,
@@ -179,11 +179,11 @@ impl TurnsDb<'_> {
         identity.validate()?;
         let tx = self.begin_immediate()?;
         let owner: Option<String> = match session_id {
-            Some(session_id) => store::owners()?.chats.chat_session_for_invocation(
-                self.0,
-                &identity.harness,
-                session_id,
-            )?,
+            Some(session_id) => {
+                owners
+                    .chats
+                    .chat_session_for_invocation(self.0, &identity.harness, session_id)?
+            }
             None => None,
         };
         self.prune_unowned_invocations()?;
@@ -1034,5 +1034,49 @@ impl Turns {
                 chat_attribution(&latest.harness, Some(&latest.model), true, None);
             (attribution == "exact").then_some(latest.model)
         }))
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InvocationIdentity {
+    pub harness: agents::Harness,
+    pub model: String,
+    pub provider: Option<String>,
+}
+
+pub fn valid_model_label(label: &str) -> bool {
+    let trimmed = label.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    !trimmed.is_empty()
+        && trimmed.encode_utf16().count() <= 256
+        && !label.chars().any(|c| c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'))
+        && !trimmed.contains('\\')
+        && !lower.starts_with("arn:")
+        && !lower.contains("//")
+        && !lower.starts_with("file:")
+        && ![":file:", "=file:", "@file:"]
+            .iter()
+            .any(|prefix| lower.contains(prefix))
+        && !trimmed.split(|c: char| c.is_whitespace() || [':', '=', '@', '('].contains(&c)).any(|part| {
+            part.starts_with(['/', '\\', '~'])
+                || part.starts_with("./")
+                || part.starts_with("../")
+                || part.starts_with(".\\")
+                || part.starts_with("..\\")
+        })
+}
+
+impl InvocationIdentity {
+    pub fn validate(&self) -> Result<()> {
+        if self.harness.is_acp() {
+            return Err(anyhow!("Invalid invoking harness"));
+        }
+        for label in std::iter::once(self.model.as_str()).chain(self.provider.as_deref()) {
+            if !valid_model_label(label) {
+                return Err(anyhow!("Invalid invoking model/provider"));
+            }
+        }
+        Ok(())
     }
 }

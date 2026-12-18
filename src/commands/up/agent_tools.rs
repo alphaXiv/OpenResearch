@@ -29,8 +29,9 @@ pub(super) async fn agent_tools(
             "unknown agent token".into(),
         ));
     }
-    let caller = Store::open()?
-        .get_chat_session(&request.session_id)?
+    let caller = crate::OWNERS
+        .chats
+        .get_chat_session(&Store::open()?, &request.session_id)?
         .ok_or_else(|| ApiError(StatusCode::UNAUTHORIZED, "unknown agent token".into()))?;
     match request.method.as_str() {
         "tools/list" => {

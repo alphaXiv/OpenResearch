@@ -21,7 +21,7 @@ pub use flags::*;
 pub use notices::*;
 pub use reports::*;
 pub use runs::*;
-pub use tables::{chat_has_active_run, RunTables};
+pub use tables::{chat_has_active_run, count_active_runs, RunTables};
 pub use watch::*;
 
 #[derive(Clone, Copy)]

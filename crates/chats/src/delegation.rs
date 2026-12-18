@@ -1,3 +1,4 @@
+use crate::db::ChatStore;
 use sha2::{Digest as _, Sha256};
 
 use super::ORX_MESSAGE_PREFIX;

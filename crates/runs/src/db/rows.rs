@@ -1,6 +1,7 @@
 use super::schema;
+use compute::StoredRun;
 use diesel::prelude::*;
-use store::{LocalExperiment, StoredRun};
+use store::LocalExperiment;
 
 #[derive(Queryable, Selectable, Insertable)]
 #[diesel(table_name = schema::runs, check_for_backend(diesel::sqlite::Sqlite))]

@@ -214,6 +214,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         actual_port,
         token.clone(),
         lineage.agent_key,
+        crate::OWNERS.chats,
     ));
     let remote_auth = persistent_host.then(|| RemoteAuth::new(&token));
     let clock: Arc<dyn system::clock::Clock> = Arc::new(system::clock::SystemClock::new());
@@ -226,6 +227,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         Some(remote::ssh::hosts::ssh_config()),
         compute.clone(),
         leases.clone(),
+        crate::OWNERS,
     )?;
     if bound_runs.set(Arc::downgrade(&runs)).is_err() {
         eprintln!("orx up: the run engine was already bound to its compute settings");
@@ -237,7 +239,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let terminals: Arc<terminals::Terminals> = Arc::default();
     let stopping = Arc::new(AtomicBool::new(false));
 
-    agents::start_hosts(args.model.clone());
+    agents::start_hosts(args.model.clone(), crate::OWNERS.chats);
     let events = UiEvents::default();
     let published_harnesses = Arc::new(std::sync::Mutex::new(None));
     let harnesses = {
@@ -283,7 +285,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         tokio::spawn(async move { remote_sessions.update_saved_remotes().await });
     }
     let recovered = tokio::task::spawn_blocking(|| match Store::open() {
-        Ok(store) => projects::recover_moves(&store, &|chat, request| {
+        Ok(store) => projects::recover_moves(&store, crate::OWNERS, &|chat, request| {
             chats::Chats::restore_project_move(&store, chat, request)
         }),
         Err(error) => {
@@ -300,6 +302,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         let moving = data_dir_move_in_progress.clone();
         let closing = terminals.clone();
         Chats::start(chats::Deps {
+            owners: crate::OWNERS,
             events: Box::new(move |event| {
                 if let chats::ChatEvent::HarnessAuth {
                     ref harness,
@@ -789,7 +792,7 @@ fn spawn_background_tasks(check_updates: bool) {
     tokio::spawn(async {
         loop {
             tokio::time::sleep(Duration::from_secs(60)).await;
-            account::telemetry::retry_outbox();
+            account::telemetry::retry_outbox(crate::OWNERS);
         }
     });
 }

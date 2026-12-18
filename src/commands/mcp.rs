@@ -439,7 +439,7 @@ fn invocation_overwrite(input: &str) -> Option<Value> {
         return None;
     }
     let command = payload.pointer("/toolCall/args/CommandLine")?.as_str()?;
-    let identity = store::InvocationIdentity {
+    let identity = turns::db::InvocationIdentity {
         harness: agents::Harness::Antigravity,
         model: payload.get("modelName")?.as_str()?.to_string(),
         provider: None,
@@ -470,7 +470,7 @@ pub(crate) fn record_post_invocation(
         .get("modelName")
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow!("Missing native invocation model"))?;
-    let identity = store::InvocationIdentity {
+    let identity = turns::db::InvocationIdentity {
         harness: agents::Harness::Antigravity,
         model: model.to_string(),
         provider: None,
@@ -481,6 +481,7 @@ pub(crate) fn record_post_invocation(
         .unwrap_or_else(|| format!("antigravity:{conversation}:invocation:{step}"));
     turns::record_native_invocation(
         store,
+        crate::OWNERS,
         &key,
         &identity,
         conversation,

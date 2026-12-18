@@ -1,3 +1,4 @@
+use crate::db::ChatStore;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use system::lease::Leases;

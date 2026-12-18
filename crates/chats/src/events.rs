@@ -1,3 +1,4 @@
+use crate::db::ChatStore;
 use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 
@@ -13,8 +14,9 @@ use agents::contract::{
 };
 use agents::transcript::{OrxDisplay, WirePart};
 use agents::PermissionMode;
-use store::{InvocationIdentity, LocalProject, Store};
+use store::{LocalProject, Store};
 use system::error::{anyhow, Result};
+use turns::db::InvocationIdentity;
 use turns::record_unowned;
 
 struct ChatEvents {
@@ -23,6 +25,7 @@ struct ChatEvents {
     harness: agents::Harness,
     project: Option<LocalProject>,
     env: Arc<turns::AgentEnv>,
+    owners: store::Owners,
 }
 
 pub(crate) fn session_events(
@@ -37,6 +40,7 @@ pub(crate) fn session_events(
         harness: harness.clone(),
         project,
         env: host.env.clone(),
+        owners: host.owners,
     })
 }
 
@@ -168,10 +172,11 @@ impl SessionHost for ChatEvents {
     }
 
     async fn playbook(&self, skills_dir: Option<&'static str>) -> Result<(PathBuf, PathBuf)> {
+        let owners = self.owners;
         let project = self.project()?;
         let session_id = self.session_id.clone();
         tokio::task::spawn_blocking(move || {
-            crate::playbook::ensure_playbook(&project, &session_id, skills_dir)
+            crate::playbook::ensure_playbook(owners, &project, &session_id, skills_dir)
         })
         .await
         .map_err(|e| anyhow!("playbook task failed: {e}"))?
@@ -290,7 +295,12 @@ impl SessionHost for ChatEvents {
 
     fn workdir(&self) -> Result<PathBuf> {
         let project = self.project()?;
-        projects::git::existing_session_worktree_path(&Store::open()?, &project, &self.session_id)
+        projects::git::existing_session_worktree_path(
+            &Store::open()?,
+            self.owners,
+            &project,
+            &self.session_id,
+        )
     }
 
     fn saved_parts(&self) -> Result<Vec<WirePart>> {

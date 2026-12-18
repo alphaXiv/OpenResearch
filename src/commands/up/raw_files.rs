@@ -5,7 +5,7 @@ pub(super) async fn overleaf_upload(
     Path(id): Path<String>,
     Query(q): Query<OverleafFileQ>,
 ) -> Response {
-    match tokio::task::spawn_blocking(move || overleaf_upload_page(&q, &id)).await {
+    match tokio::task::spawn_blocking(move || overleaf_upload_page(crate::OWNERS, &q, &id)).await {
         Ok(Ok(html)) => Html(html).into_response(),
         Ok(Err(page)) => (StatusCode::BAD_REQUEST, Html(page)).into_response(),
         Err(e) => (
@@ -69,7 +69,9 @@ async fn project_file(
         let project = ::runs::resolve::resolve_project(&store, &id)?;
         let ref_name = q.r#ref.as_deref().map(str::trim).filter(|s| !s.is_empty());
         if let Some(name) = ref_name {
-            let root = projects::checkout(&store, &project, None, projects::Create::No)?.root;
+            let root =
+                projects::checkout(&store, crate::OWNERS, &project, None, projects::Create::No)?
+                    .root;
             let repo = projects::git::Repo::open(&root);
             let sha = repo
                 .branch_commit(name)?
@@ -89,6 +91,7 @@ async fn project_file(
 
         let root = projects::checkout(
             &store,
+            crate::OWNERS,
             &project,
             q.session_id.as_deref(),
             projects::Create::No,

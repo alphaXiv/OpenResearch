@@ -32,7 +32,7 @@ fn status() -> Result<()> {
 
 async fn set_enabled(enabled: bool) -> Result<()> {
     telemetry::record_consent(enabled).await;
-    telemetry::set_persisted_disabled(!enabled)
+    telemetry::set_persisted_disabled(crate::OWNERS, !enabled)
         .map_err(|e| anyhow!("Could not save telemetry setting: {e}"))?;
     if enabled {
         match telemetry::effective_disabled_reason() {

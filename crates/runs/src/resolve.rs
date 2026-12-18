@@ -1,7 +1,8 @@
 use crate::db::RunsDb;
 use api::NotFound;
+use compute::StoredRun;
 pub use projects::get as resolve_project;
-use store::{LocalExperiment, Store, StoredRun};
+use store::{LocalExperiment, Store};
 use system::error::Result;
 
 pub fn not_found(message: String) -> system::error::Error {
@@ -33,10 +34,14 @@ pub fn resolve_run(store: &Store, run_id: &str) -> Result<StoredRun> {
     })
 }
 
-pub fn shown_run(store: &Store, chat: &str) -> std::result::Result<String, crate::view::Refusal> {
+pub fn shown_run(
+    owners: store::Owners,
+    store: &Store,
+    chat: &str,
+) -> std::result::Result<String, crate::view::Refusal> {
     use crate::view::Refusal;
     let runs: Vec<String> = RunsDb(store)
-        .chat_shown_runs()?
+        .chat_shown_runs(owners)?
         .into_iter()
         .filter(|shown| shown.session_id == chat)
         .map(|shown| shown.run.id)

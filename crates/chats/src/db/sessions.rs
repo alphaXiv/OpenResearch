@@ -1,5 +1,6 @@
 use super::schema;
 use super::{load_session, load_sessions, top_level_chat, ChatRow, ChatsDb};
+use crate::db::ChatStore;
 use account::StoredAgentSelection;
 use diesel::prelude::*;
 use diesel::sql_types::{Nullable, Text};
@@ -519,7 +520,7 @@ impl ChatsDb<'_> {
 
     pub fn switch_chat_agent(
         self,
-        id: &str,
+        owners: store::Owners,
         agent: &StoredAgentSelection,
         native_id: Option<&str>,
         fork_at: Option<&str>,
@@ -527,8 +528,9 @@ impl ChatsDb<'_> {
         plan_mode: bool,
     ) -> Result<()> {
         use schema::chat_sessions as c;
+        let id = marker.session_id.as_str();
         let tx = self.begin_immediate()?;
-        turns::Turns::switch_agent(self.0, id, marker, native_id, fork_at)?;
+        turns::Turns::switch_agent(self.0, owners, id, marker, native_id, fork_at)?;
         self.update_chat_session(
             id,
             (

@@ -150,8 +150,9 @@ pub fn launched(id: &Harness, launch: agents_acp::Definition) -> Result<Option<B
     Ok(Some(Box::new(acp) as Box<dyn Driver>))
 }
 
-pub fn start_hosts(model_override: Option<String>) {
+pub fn start_hosts(model_override: Option<String>, chats: &'static dyn store::ChatTables) {
     let host = agents_opencode::host();
+    host.set_chats(chats);
     host.set_model_override(model_override);
     host.start_reaper();
 }

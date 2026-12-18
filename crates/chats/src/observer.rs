@@ -183,16 +183,17 @@ impl TurnObserver for Chats {
     }
 
     fn transcript(&self, which: Transcript<'_>) -> Result<String> {
+        let owners = self.owners;
         match which {
             Transcript::Turn {
                 store,
                 session,
                 turn,
-            } => handoff::turn_text(store, session, turn),
+            } => handoff::turn_text(owners, store, session, turn),
             Transcript::Recovery {
                 session_id,
                 current_turn_id,
-            } => handoff::recovery_snapshot(session_id, current_turn_id),
+            } => handoff::recovery_snapshot(owners, session_id, current_turn_id),
         }
     }
 

@@ -1173,6 +1173,12 @@ pub struct PaperArgs {
     pub full: bool,
 }
 
+const OWNERS: store::Owners = store::Owners {
+    chats: &chats::ChatTables,
+    runs: &runs::RunTables,
+    turns: &turns::db::TurnTables,
+};
+
 fn main() {
     // Before any thread starts: a keeper forks to leave this process tree.
     let mut args = std::env::args_os().skip(1);
@@ -1186,11 +1192,6 @@ fn main() {
         };
         std::process::exit(status);
     }
-    store::register(store::Owners {
-        chats: &chats::ChatTables,
-        runs: &runs::RunTables,
-        turns: &turns::db::TurnTables,
-    });
     if let Err(error) = commands::remote_host::prepare_readiness_pipe() {
         eprintln!("Could not prepare server readiness: {error}");
         std::process::exit(1);
@@ -1380,6 +1381,7 @@ async fn run_cli() {
 
     account::telemetry::set_flag(cli.no_telemetry);
     let session = account::telemetry::TelemetrySession::start(
+        OWNERS,
         should_capture_command(&command).then(|| command_name(&command)),
         match &command {
             Command::Up(args) => Some(telemetry::launch_mode(args)),

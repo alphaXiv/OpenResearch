@@ -351,11 +351,12 @@ pub fn paper_dir(full: &std::path::Path) -> std::result::Result<&std::path::Path
 }
 
 pub fn overleaf_live_target(
+    owners: store::Owners,
     id: &str,
     path: &str,
     session_id: Option<&str>,
 ) -> std::result::Result<LiveTarget, ApiError> {
-    let (rel, _, full) = resolve_project_tex(id, path, session_id)?;
+    let (rel, _, full) = resolve_project_tex(owners, id, path, session_id)?;
     let link = ProjectsDb(&Store::open()?)
         .overleaf_link(id, &rel)?
         .ok_or_else(|| bad_request("This paper is not linked to an Overleaf project yet."))?;
@@ -386,9 +387,10 @@ impl Command for StartOverleafLive {
         ProjectIdPath { id }: ProjectIdPath,
         req: OverleafFileReq,
     ) -> std::result::Result<OverleafLive, ApiError> {
+        let owners = cx.wiring.owners;
         let events = cx.wiring.live_events.clone();
         blocking_api(move || {
-        let target = overleaf_live_target(&id, &req.path, req.session_id.as_deref())?;
+        let target = overleaf_live_target(owners, &id, &req.path, req.session_id.as_deref())?;
         let (host, cookie) = crate::paper::credentials::session()
             .ok_or_else(|| bad_request("Add an Overleaf session cookie in Settings first."))?;
         if host != target.project.live_host() {
@@ -425,12 +427,13 @@ impl Command for StopOverleafLive {
     type Cx = Cx;
 
     async fn handle(
-        _: Cx,
+        cx: Cx,
         ProjectIdPath { id }: ProjectIdPath,
         q: OverleafFileQ,
     ) -> std::result::Result<OverleafLive, ApiError> {
+        let owners = cx.wiring.owners;
         blocking_api(move || {
-            let key = overleaf_live_target(&id, &q.path, q.session_id.as_deref())?.key();
+            let key = overleaf_live_target(owners, &id, &q.path, q.session_id.as_deref())?.key();
             crate::paper::live::stop(&key);
             Ok(OverleafLive { key, status: None })
         })
@@ -449,12 +452,13 @@ impl Command for GetOverleafLink {
     type Cx = Cx;
 
     async fn handle(
-        _: Cx,
+        cx: Cx,
         ProjectIdPath { id }: ProjectIdPath,
         q: OverleafFileQ,
     ) -> std::result::Result<OverleafState, ApiError> {
+        let owners = cx.wiring.owners;
         blocking_api(move || {
-            let (rel, ..) = resolve_project_tex(&id, &q.path, q.session_id.as_deref())?;
+            let (rel, ..) = resolve_project_tex(owners, &id, &q.path, q.session_id.as_deref())?;
             let store = Store::open()?;
             let link = ProjectsDb(&store).overleaf_link(&id, &rel)?;
             Ok(overleaf_state(link.as_ref()))
@@ -474,12 +478,14 @@ impl Command for LinkOverleaf {
     type Cx = Cx;
 
     async fn handle(
-        _: Cx,
+        cx: Cx,
         ProjectIdPath { id }: ProjectIdPath,
         req: OverleafFileReq,
     ) -> std::result::Result<OverleafState, ApiError> {
+        let owners = cx.wiring.owners;
         blocking_api(move || {
-            let (rel, _, full) = resolve_project_tex(&id, &req.path, req.session_id.as_deref())?;
+            let (rel, _, full) =
+                resolve_project_tex(owners, &id, &req.path, req.session_id.as_deref())?;
             let token = crate::paper::credentials::token()
                 .ok_or_else(|| bad_request("Add an Overleaf Git authentication token first."))?;
             let raw = req.project.unwrap_or_default();
@@ -513,13 +519,14 @@ impl Command for UnlinkOverleaf {
     type Cx = Cx;
 
     async fn handle(
-        _: Cx,
+        cx: Cx,
         ProjectIdPath { id }: ProjectIdPath,
         q: OverleafFileQ,
     ) -> std::result::Result<OverleafState, ApiError> {
+        let owners = cx.wiring.owners;
         blocking_api(move || {
             let (rel, _) = validated_project_file_path(&q.path)?;
-            if let Ok(target) = overleaf_live_target(&id, &rel, q.session_id.as_deref()) {
+            if let Ok(target) = overleaf_live_target(owners, &id, &rel, q.session_id.as_deref()) {
                 crate::paper::live::stop_dir(&target.dir);
             }
             let store = Store::open()?;
@@ -541,12 +548,14 @@ impl Command for SyncOverleaf {
     type Cx = Cx;
 
     async fn handle(
-        _: Cx,
+        cx: Cx,
         ProjectIdPath { id }: ProjectIdPath,
         req: OverleafFileReq,
     ) -> std::result::Result<OverleafSynced, ApiError> {
+        let owners = cx.wiring.owners;
         blocking_api(move || {
-            let (rel, root, full) = resolve_project_tex(&id, &req.path, req.session_id.as_deref())?;
+            let (rel, root, full) =
+                resolve_project_tex(owners, &id, &req.path, req.session_id.as_deref())?;
             let (token, link) = linked(&id, &rel)?;
             let root = root.to_string_lossy().to_string();
             let baseline = if link.root == root {
@@ -613,12 +622,13 @@ impl Command for OverleafRemoteStatus {
     type Cx = Cx;
 
     async fn handle(
-        _: Cx,
+        cx: Cx,
         ProjectIdPath { id }: ProjectIdPath,
         q: OverleafFileQ,
     ) -> std::result::Result<OverleafRemote, ApiError> {
+        let owners = cx.wiring.owners;
         blocking_api(move || {
-            let (rel, ..) = resolve_project_tex(&id, &q.path, q.session_id.as_deref())?;
+            let (rel, ..) = resolve_project_tex(owners, &id, &q.path, q.session_id.as_deref())?;
             let (token, link) = linked(&id, &rel)?;
             let head = crate::paper::overleaf::remote_head(&link.project(), &token)
                 .map_err(|e| bad_request(e.to_string()))?;
@@ -643,6 +653,7 @@ pub fn linked(
 }
 
 fn resolve_project_tex(
+    owners: store::Owners,
     id: &str,
     path: &str,
     session_id: Option<&str>,
@@ -657,7 +668,7 @@ fn resolve_project_tex(
     let store = Store::open()?;
     let project = crate::get(&store, id)?;
     let crate::Checkout { root, kind } =
-        crate::checkout(&store, &project, session_id, crate::Create::No)?;
+        crate::checkout(&store, owners, &project, session_id, crate::Create::No)?;
     if session_id.is_some() && kind == crate::CheckoutKind::Clone {
         return Err(bad_request(
             "this session's worktree is no longer available — reload the file",
@@ -708,12 +719,14 @@ impl Command for CompileProjectLatex {
     type Cx = Cx;
 
     async fn handle(
-        _: Cx,
+        cx: Cx,
         ProjectIdPath { id }: ProjectIdPath,
         req: CompileLatexReq,
     ) -> std::result::Result<LatexCompiled, ApiError> {
+        let owners = cx.wiring.owners;
         blocking_api(move || {
-            let (_, root, full) = resolve_project_tex(&id, &req.path, req.session_id.as_deref())?;
+            let (_, root, full) =
+                resolve_project_tex(owners, &id, &req.path, req.session_id.as_deref())?;
             if let Some(hint) = crate::paper::latex::missing_toolchain(&full) {
                 return Err(bad_request(hint));
             }
@@ -739,9 +752,13 @@ impl Command for CompileProjectLatex {
     }
 }
 
-pub fn overleaf_upload_page(q: &OverleafFileQ, id: &str) -> std::result::Result<String, String> {
+pub fn overleaf_upload_page(
+    owners: store::Owners,
+    q: &OverleafFileQ,
+    id: &str,
+) -> std::result::Result<String, String> {
     let built = (|| -> Result<String> {
-        let (_, _, full) = resolve_project_tex(id, &q.path, q.session_id.as_deref())
+        let (_, _, full) = resolve_project_tex(owners, id, &q.path, q.session_id.as_deref())
             .map_err(|e| anyhow!("{}", e.1))?;
         let payload = crate::paper::overleaf::collect(&full)?;
         crate::paper::overleaf::upload_form_html(&payload)

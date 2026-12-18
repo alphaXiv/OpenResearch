@@ -1,14 +1,16 @@
 use super::schema;
 use super::ChatsDb;
+use compute::StoredRun;
 use diesel::prelude::*;
+use store::StoredChatSession;
 use store::{LocalExperiment, LocalProject};
-use store::{StoredChatSession, StoredRun};
 use system::error::Result;
 use turns::db::StoredChatMessage;
 
 impl ChatsDb<'_> {
     pub fn create_demo_snapshot(
         self,
+        owners: store::Owners,
         project: &LocalProject,
         experiments: &[LocalExperiment],
         run: &StoredRun,
@@ -32,6 +34,7 @@ impl ChatsDb<'_> {
                 .collect();
             turns::Turns::set_branch(
                 self.0,
+                owners,
                 &session.id,
                 &messages,
                 session.active_leaf_id.as_deref(),

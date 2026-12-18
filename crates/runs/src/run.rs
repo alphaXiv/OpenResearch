@@ -1,5 +1,6 @@
 use crate::db::RunsDb;
-use store::{Store, StoredRun};
+use compute::StoredRun;
+use store::Store;
 use system::error::Result;
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
@@ -7,7 +8,7 @@ use system::error::Result;
 pub struct Run {
     pub id: String,
     pub experiment_id: String,
-    pub status: store::RunStatus,
+    pub status: RunStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub commit_sha: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -17,7 +18,7 @@ pub struct Run {
     pub started_at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i64>,
-    pub contact: Option<store::Contact>,
+    pub contact: Option<compute::Contact>,
     pub cancelling: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cancel_error: Option<String>,
@@ -48,7 +49,7 @@ impl Run {
             .is_some_and(|state| state.cancel_accepted_at.is_some());
         let (contact, cancel_unconfirmed, waiting_reason) = match state {
             Some(state) => (
-                Some(state.contact).filter(|contact| *contact != store::Contact::Live),
+                Some(state.contact).filter(|contact| *contact != compute::Contact::Live),
                 state.cancel_unconfirmed,
                 state.waiting_reason,
             ),
@@ -103,7 +104,7 @@ impl Run {
     }
 
     pub fn contact_detail(&self) -> Option<String> {
-        use store::Contact;
+        use compute::Contact;
         let (contact, since, cause) = match self.contact.as_ref()? {
             Contact::Live | Contact::Stopping { .. } => return None,
             Contact::Unreachable { since, cause } => ("unreachable", since, cause),
@@ -136,7 +137,7 @@ impl Run {
 
     pub fn display_status(&self) -> std::borrow::Cow<'_, str> {
         if self.status == "cancelled" {
-            if let Some(store::Contact::Stopping { count, .. }) = self.contact {
+            if let Some(compute::Contact::Stopping { count, .. }) = self.contact {
                 let host = self.host.as_deref().unwrap_or("localhost");
                 let key = if count == 1 {
                     "status_stopping_one"
@@ -159,9 +160,9 @@ impl Run {
                 || matches!(
                     self.contact,
                     Some(
-                        store::Contact::Unreachable { .. }
-                            | store::Contact::NeedsAuth { .. }
-                            | store::Contact::Unreconciled { .. }
+                        compute::Contact::Unreachable { .. }
+                            | compute::Contact::NeedsAuth { .. }
+                            | compute::Contact::Unreconciled { .. }
                     )
                 );
             let key = if pending {
@@ -175,7 +176,7 @@ impl Run {
     }
 
     pub fn next_step(&self) -> Option<String> {
-        use store::Contact;
+        use compute::Contact;
         if crate::db::is_terminal_status(self.status.as_str()) {
             return None;
         }
@@ -391,7 +392,7 @@ impl ApiRun {
         Ok(Self {
             run: Run::new(store, run, cancel_error)?,
             project_id: run.project_id.clone(),
-            backend: store::public_backend(&run.backend_json, launch.as_ref()),
+            backend: compute::public_backend(&run.backend_json, launch.as_ref()),
             command: Some(run.command.clone()).filter(|c| !c.is_empty()),
             lost_reason: run
                 .result_markdown
@@ -449,5 +450,53 @@ fn run_monitor_summary(
             eprintln!("orx up: run {} monitor: {error:#}", run.id);
             None
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum RunStatus {
+    Phase(compute::Phase),
+    Other(String),
+}
+
+impl RunStatus {
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Phase(phase) => phase.as_str(),
+            Self::Other(status) => status,
+        }
+    }
+}
+
+impl From<&str> for RunStatus {
+    fn from(status: &str) -> Self {
+        compute::Phase::parse(status).map_or_else(|| Self::Other(status.to_owned()), Self::Phase)
+    }
+}
+
+impl PartialEq<&str> for RunStatus {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl std::fmt::Display for RunStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl schemars::JsonSchema for RunStatus {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "RunStatusOrOther".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        generator.subschema_for::<compute::Phase>()
     }
 }

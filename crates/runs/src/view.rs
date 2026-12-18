@@ -1814,7 +1814,7 @@ pub fn check(
 }
 
 pub fn shown(
-    run: &store::StoredRun,
+    run: &compute::StoredRun,
     monitor: &Value,
     summary: &Value,
     declared: &[orx_signals::Stage],

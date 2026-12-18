@@ -55,7 +55,11 @@ pub(super) async fn delete_project_inner(
     let store = Store::open()?;
     let project = ::runs::resolve::resolve_project(&store, &id)?;
     if query.only_unused_scratch
-        && (!project.is_unnamed_scratch() || !store.list_chat_sessions_by_project(&id)?.is_empty())
+        && (!project.is_unnamed_scratch()
+            || !crate::OWNERS
+                .chats
+                .list_chat_sessions_by_project(&store, &id)?
+                .is_empty())
     {
         return Ok(ProjectDeleted {
             ok: false,

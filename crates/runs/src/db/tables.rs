@@ -10,39 +10,38 @@ use system::error::Result;
 
 pub struct RunTables;
 
-impl store::RunTables for RunTables {
-    fn count_active_runs(
-        &self,
-        store: &Store,
-        processes_alive: &dyn Fn(&Path) -> Result<bool>,
-    ) -> Result<usize> {
-        let active = runs::table
-            .filter(runs::status.eq_any(["submitting", "starting", "running"]))
-            .select(runs::id)
-            .load::<String>(&mut *store.conn())?
-            .into_iter()
-            .collect::<std::collections::HashSet<_>>();
-        let mut count = active.len();
-        let entries = match std::fs::read_dir(store.data_dir().join("local-runs")) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(count),
+pub fn count_active_runs(
+    store: &Store,
+    processes_alive: impl Fn(&Path) -> Result<bool>,
+) -> Result<usize> {
+    let active = runs::table
+        .filter(runs::status.eq_any(["submitting", "starting", "running"]))
+        .select(runs::id)
+        .load::<String>(&mut *store.conn())?
+        .into_iter()
+        .collect::<std::collections::HashSet<_>>();
+    let mut count = active.len();
+    let entries = match std::fs::read_dir(store.data_dir().join("local-runs")) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(count),
+        Err(_) => return Ok(count + 1),
+    };
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
             Err(_) => return Ok(count + 1),
         };
-        for entry in entries {
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(_) => return Ok(count + 1),
-            };
-            if active.contains(entry.file_name().to_string_lossy().as_ref()) {
-                continue;
-            }
-            if processes_alive(&entry.path()).unwrap_or(true) {
-                count += 1;
-            }
+        if active.contains(entry.file_name().to_string_lossy().as_ref()) {
+            continue;
         }
-        Ok(count)
+        if processes_alive(&entry.path()).unwrap_or(true) {
+            count += 1;
+        }
     }
+    Ok(count)
+}
 
+impl store::RunTables for RunTables {
     fn confirm_flag_wake_delivery(
         &self,
         store: &Store,

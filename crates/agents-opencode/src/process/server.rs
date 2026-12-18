@@ -461,6 +461,7 @@ pub fn host() -> &'static Arc<AgentHost> {
 
 pub struct AgentHost {
     model_override: std::sync::OnceLock<String>,
+    chats: std::sync::OnceLock<&'static dyn store::ChatTables>,
     spawn_lock: Mutex<()>,
     inner: Mutex<HashMap<String, AgentChild>>,
     starting: std::sync::Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
@@ -490,6 +491,7 @@ impl AgentHost {
     fn new() -> Self {
         Self {
             model_override: std::sync::OnceLock::new(),
+            chats: std::sync::OnceLock::new(),
             spawn_lock: Mutex::new(()),
             inner: Mutex::new(HashMap::new()),
             starting: std::sync::Mutex::new(HashMap::new()),
@@ -499,6 +501,16 @@ impl AgentHost {
 
     pub fn model_override(&self) -> Option<&str> {
         self.model_override.get().map(String::as_str)
+    }
+
+    pub fn set_chats(&self, chats: &'static dyn store::ChatTables) {
+        let _ = self.chats.set(chats);
+    }
+
+    pub(crate) fn chats(&self) -> Result<&'static dyn store::ChatTables> {
+        self.chats.get().copied().ok_or_else(|| {
+            anyhow!("internal: OpenCode's database was opened before `orx up` started its host")
+        })
     }
 
     pub fn set_model_override(&self, model: Option<String>) {

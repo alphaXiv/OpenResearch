@@ -4,7 +4,8 @@ use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use store::{Store, StoredChatSession, StoredRun};
+use compute::StoredRun;
+use store::{Store, StoredChatSession};
 use system::error::{anyhow, Context, Result};
 use system::now_ms;
 use turns::db::StoredChatMessage;
@@ -336,7 +337,7 @@ fn seed_at(
         if !account::ui_state(store)?.onboarding_completed {
             seed_monitor(store, data_root, &probe_config()?)?;
         }
-        let stored = store.get_chat_session(SESSION_ID)?;
+        let stored = crate::OWNERS.chats.get_chat_session(store, SESSION_ID)?;
         return Ok(DemoCompletion {
             project,
             newly_created: false,
@@ -671,6 +672,7 @@ fn seed_at(
         .join(LITERATURE_SESSION_ID);
     projects::git::Repo::open(repo).ensure_worktree_at(&literature_worktree, &commit_sha)?;
     let newly_created = chats::Chats::create_demo_snapshot(
+        crate::OWNERS,
         store,
         &project,
         &[experiment, lr_probe, vocab_probe],
@@ -831,7 +833,9 @@ fn validate_snapshot(store: &Store, repo: &Path, newly_created: bool) -> Result<
     }
     let experiments = ::runs::experiments(store, PROJECT_ID)?;
     let runs = ::runs::Runs::find(store, ::runs::Find::Project(PROJECT_ID))?;
-    let sessions = store.list_chat_sessions_by_project(PROJECT_ID)?;
+    let sessions = crate::OWNERS
+        .chats
+        .list_chat_sessions_by_project(store, PROJECT_ID)?;
     let expected_experiments = [
         (EXPERIMENT_ID, BRANCH),
         (LR_PROBE_EXPERIMENT_ID, LR_PROBE_BRANCH),

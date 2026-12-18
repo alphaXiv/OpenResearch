@@ -42,6 +42,7 @@ pub struct Wiring {
     pub pick_folder: fn() -> Result<Option<PathBuf>>,
     pub lit_sources: fn(Vec<String>) -> Result<Vec<String>>,
     pub live_events: crate::paper::Events,
+    pub owners: store::Owners,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
@@ -180,21 +181,23 @@ impl Command for ListProjectActivity {
 
     async fn handle(cx: Cx, (): (), (): ()) -> std::result::Result<ProjectActivityList, ApiError> {
         let busy: HashSet<String> = (cx.wiring.busy_sessions)().await.into_iter().collect();
+        let owners = cx.wiring.owners;
         tokio::task::spawn_blocking(move || -> Result<ProjectActivityList> {
             let store = Store::open()?;
+            let chats = owners.chats;
             let mut active_agents = HashMap::<String, usize>::new();
-            for (session_id, project_id) in store.list_chat_session_project_ids()? {
+            for (session_id, project_id) in chats.list_chat_session_project_ids(&store)? {
                 if busy.contains(&session_id)
-                    && store
-                        .get_chat_session(&session_id)?
+                    && chats
+                        .get_chat_session(&store, &session_id)?
                         .is_some_and(|session| session.side_parent_session_id.is_none())
-                    && store.delegation(&session_id)?.parent.is_none()
+                    && chats.delegation(&store, &session_id)?.parent.is_none()
                 {
                     *active_agents.entry(project_id).or_default() += 1;
                 }
             }
             let activity = ProjectsDb(&store)
-                .list_project_activity_summaries()?
+                .list_project_activity_summaries(owners)?
                 .into_iter()
                 .map(|summary| ProjectActivity {
                     active_agents: active_agents.get(&summary.project_id).copied().unwrap_or(0),
@@ -532,9 +535,10 @@ impl Command for CreateScratchProject {
         let state = cx;
         let _admission = state.host.admit(Admit::Project("__project_create__"))?;
         let creation_guard = state.creation.clone().lock_owned().await;
+        let owners = state.wiring.owners;
         let project = tokio::task::spawn_blocking(move || {
             let _creation_guard = creation_guard;
-            crate::scratch(&Store::open()?)
+            crate::scratch(&Store::open()?, owners)
         })
         .await
         .map_err(|error| anyhow!("project task failed: {error}"))??;

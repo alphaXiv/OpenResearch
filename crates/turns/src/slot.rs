@@ -254,7 +254,7 @@ impl Reservation {
         let held = held_reply(&self.session_id).await;
         let delegator = Store::open()
             .ok()
-            .and_then(|store| Turns::delegator(&store, &self.session_id));
+            .and_then(|store| self.host.delegator(&store, &self.session_id));
         let next = {
             let mut turns = self.host.slots.lock().await;
             if !matches!(

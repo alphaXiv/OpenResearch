@@ -134,6 +134,7 @@ pub enum Create {
 
 pub fn checkout(
     store: &Store,
+    owners: store::Owners,
     project: &LocalProject,
     chat: Option<&str>,
     create: Create,
@@ -143,15 +144,16 @@ pub fn checkout(
     };
     if create == Create::Yes {
         return Ok(Checkout {
-            root: git::ensure_session_worktree(store, project, chat)?,
+            root: git::ensure_session_worktree(store, owners, project, chat)?,
             kind: CheckoutKind::Worktree,
         });
     }
-    let session = store
-        .get_chat_session(chat)?
+    let session = owners
+        .chats
+        .get_chat_session(store, chat)?
         .filter(|session| session.project_id == project.id)
         .ok_or_else(|| api::not_found("chat session"))?;
-    let dir = git::existing_session_worktree_path(store, project, &session.id)?;
+    let dir = git::existing_session_worktree_path(store, owners, project, &session.id)?;
     match system::paths::canonicalize(&dir) {
         Ok(root) => Ok(Checkout {
             root,
@@ -347,10 +349,13 @@ pub fn create(
     Ok(project)
 }
 
-pub fn scratch(store: &Store) -> Result<LocalProject> {
+pub fn scratch(store: &Store, owners: store::Owners) -> Result<LocalProject> {
     for project in ProjectsDb(store).list_local_projects()? {
         if project.is_unnamed_scratch()
-            && store.list_chat_sessions_by_project(&project.id)?.is_empty()
+            && owners
+                .chats
+                .list_chat_sessions_by_project(store, &project.id)?
+                .is_empty()
         {
             return Ok(project);
         }
@@ -451,12 +456,17 @@ pub struct Move<'a> {
     pub adopt: &'a dyn Fn(&str) -> Result<()>,
 }
 
-pub fn relocate(store: &Store, project: &LocalProject, change: Move) -> Result<LocalProject> {
+pub fn relocate(
+    store: &Store,
+    owners: store::Owners,
+    project: &LocalProject,
+    change: Move,
+) -> Result<LocalProject> {
     if project.is_scratch() {
-        let worktree = git::existing_session_worktree_path(store, project, change.owner)?;
+        let worktree = git::existing_session_worktree_path(store, owners, project, change.owner)?;
         promote(store, project, &worktree, change)
     } else {
-        split(store, project, change)
+        split(store, owners, project, change)
     }
 }
 
@@ -625,7 +635,12 @@ pub fn new_project_place(name: &str, path: &str) -> Result<(String, PathBuf)> {
     Ok((name.to_string(), target))
 }
 
-fn split(store: &Store, project: &LocalProject, change: Move) -> Result<LocalProject> {
+fn split(
+    store: &Store,
+    owners: store::Owners,
+    project: &LocalProject,
+    change: Move,
+) -> Result<LocalProject> {
     let Move {
         requester,
         owner,
@@ -634,7 +649,7 @@ fn split(store: &Store, project: &LocalProject, change: Move) -> Result<LocalPro
         adopt,
     } = change;
     let (name, target) = new_project_place(&request.name, &request.path)?;
-    let worktree = git::existing_session_worktree_path(store, project, owner)?;
+    let worktree = git::existing_session_worktree_path(store, owners, project, owner)?;
     let has_worktree = worktree.join(".git").exists();
     if has_worktree
         && !system::git::run(Some(&worktree), &["diff", "--cached", "--name-only"])?.is_empty()
@@ -781,7 +796,11 @@ fn split(store: &Store, project: &LocalProject, change: Move) -> Result<LocalPro
     created
 }
 
-pub fn recover_moves(store: &Store, restore: &dyn Fn(&str, &ChatProjectMove) -> Result<()>) {
+pub fn recover_moves(
+    store: &Store,
+    owners: store::Owners,
+    restore: &dyn Fn(&str, &ChatProjectMove) -> Result<()>,
+) {
     let moves = match ProjectsDb(store).project_moves_in_flight() {
         Ok(moves) => moves,
         Err(error) => {
@@ -792,7 +811,7 @@ pub fn recover_moves(store: &Store, restore: &dyn Fn(&str, &ChatProjectMove) -> 
     for (project_id, state) in moves {
         let recovered = serde_json::from_value::<MoveInFlight>(state)
             .map_err(system::error::Error::from)
-            .and_then(|state| recover_move(store, &project_id, state, restore));
+            .and_then(|state| recover_move(store, owners, &project_id, state, restore));
         match recovered {
             Ok(()) => end_move(store, &project_id),
             Err(error) => eprintln!(
@@ -804,6 +823,7 @@ pub fn recover_moves(store: &Store, restore: &dyn Fn(&str, &ChatProjectMove) -> 
 
 fn recover_move(
     store: &Store,
+    owners: store::Owners,
     project_id: &str,
     state: MoveInFlight,
     restore: &dyn Fn(&str, &ChatProjectMove) -> Result<()>,
@@ -885,7 +905,7 @@ fn recover_move(
             (requester, request)
         }
     };
-    if store.chat_project_move(&requester)?.is_some() {
+    if owners.chats.chat_project_move(store, &requester)?.is_some() {
         return Ok(());
     }
     restore(&requester, &request)

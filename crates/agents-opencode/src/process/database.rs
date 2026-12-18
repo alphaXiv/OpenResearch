@@ -851,7 +851,9 @@ fn referenced_sessions(database: &Path) -> Result<BTreeSet<String>> {
     if inspect(database)? == DatabaseState::Empty {
         return Ok(ids);
     }
-    let sessions = store::Store::open()?.native_session_ids(&crate::process::native::SPEC.id)?;
+    let sessions = super::server::host()
+        .chats()?
+        .native_session_ids(&store::Store::open()?, &crate::process::native::SPEC.id)?;
     let connection = open_readonly(database)?;
     for id in sessions {
         if table_has_session(&connection, "session", &id)?

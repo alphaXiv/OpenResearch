@@ -1,6 +1,7 @@
 pub mod swarm;
 pub mod tools;
 
+use crate::db::ChatStore;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -76,14 +77,15 @@ impl Chats {
     }
 
     pub fn create_demo_snapshot(
+        owners: store::Owners,
         store: &Store,
         project: &LocalProject,
         experiments: &[store::LocalExperiment],
-        run: &store::StoredRun,
+        run: &compute::StoredRun,
         sessions: &[StoredChatSession],
         messages: &[turns::db::StoredChatMessage],
     ) -> Result<bool> {
-        ChatsDb(store).create_demo_snapshot(project, experiments, run, sessions, messages)
+        ChatsDb(store).create_demo_snapshot(owners, project, experiments, run, sessions, messages)
     }
 }
 
@@ -263,17 +265,19 @@ impl Command for ChatWorktree {
     type Cx = Cx;
 
     async fn handle(
-        _: Cx,
+        cx: Cx,
         SessionPath { id }: SessionPath,
         (): (),
     ) -> std::result::Result<SessionWorktree, ApiError> {
+        let owners = cx.chat.owners;
         blocking_api(move || {
             let store = Store::open()?;
             let session = store
                 .get_chat_session(&id)?
                 .ok_or_else(|| not_found("chat session"))?;
             let project = runs::resolve::resolve_project(&store, &session.project_id)?;
-            let checkout = projects::checkout(&store, &project, Some(&id), projects::Create::No)?;
+            let checkout =
+                projects::checkout(&store, owners, &project, Some(&id), projects::Create::No)?;
             if checkout.kind != projects::CheckoutKind::Worktree {
                 return Ok(SessionWorktree::Missing { exists: false });
             }
@@ -512,15 +516,16 @@ impl Command for DismissShownRun {
     type Cx = Cx;
 
     async fn handle(
-        _: Cx,
+        cx: Cx,
         ShownRunPath {
             id: session_id,
             run_id,
         }: ShownRunPath,
         (): (),
     ) -> std::result::Result<Dismissed, ApiError> {
+        let owners = cx.chat.owners;
         blocking_api(move || {
-            runs::Runs::dismiss_shown(&Store::open()?, &session_id, &run_id)?;
+            runs::Runs::dismiss_shown(owners, &Store::open()?, &session_id, &run_id)?;
             Ok(Dismissed { dismissed: true })
         })
         .await
@@ -845,16 +850,17 @@ impl Command for ChatReport {
     type Cx = Cx;
 
     async fn handle(
-        _: Cx,
+        cx: Cx,
         SessionPath { id }: SessionPath,
         (): (),
     ) -> std::result::Result<Option<crate::report::ReportView>, ApiError> {
+        let owners = cx.chat.owners;
         blocking_api(move || {
             let store = Store::open()?;
             store
                 .get_chat_session(&id)?
                 .ok_or_else(|| not_found("chat session"))?;
-            Ok(crate::report::report_json(&store, &id)?)
+            Ok(crate::report::report_json(owners, &store, &id)?)
         })
         .await
     }
@@ -1116,6 +1122,7 @@ impl Command for CreateChatSession {
         (): (),
         mut req: CreateChatSessionReq,
     ) -> std::result::Result<SessionReply, ApiError> {
+        let owners = cx.chat.owners;
         let state = cx;
         let _admission = state.host.admit(Admit::Project(&req.project_id))?;
         let store = Store::open()?;
@@ -1123,7 +1130,7 @@ impl Command for CreateChatSession {
         let _scratch_guard = if project.is_unnamed_scratch() {
             let guard = state.wiring.scratch.clone().lock_owned().await;
             if !store.list_chat_sessions_by_project(&project.id)?.is_empty() {
-                req.project_id = projects::scratch(&store)?.id;
+                req.project_id = projects::scratch(&store, owners)?.id;
             }
             Some(guard)
         } else {
@@ -1315,6 +1322,7 @@ impl Command for ImportNativeChat {
         (): (),
         req: ImportNativeChatReq,
     ) -> std::result::Result<SessionReply, ApiError> {
+        let owners = cx.chat.owners;
         let state = cx;
         state.host.admit(Admit::DataDir)?;
         if !agents::native_chats::is_importable(&req.harness) {
@@ -1328,6 +1336,7 @@ impl Command for ImportNativeChat {
         let _admission = state.host.admit(Admit::Project(&req.project_id))?;
         let session = tokio::task::spawn_blocking(move || {
             crate::import_native_chat(
+                owners,
                 &Store::open()?,
                 &req.project_id,
                 &req.harness,
@@ -1971,6 +1980,7 @@ impl Command for RunShellCommand {
         SessionPath { id }: SessionPath,
         req: ShellCommandReq,
     ) -> std::result::Result<MessageReply, ApiError> {
+        let owners = cx.chat.owners;
         let state = cx;
         state.host.admit(Admit::Server)?;
         state.host.admit(Admit::DataDir)?;
@@ -1988,16 +1998,26 @@ impl Command for RunShellCommand {
                 .get_chat_session(&session_id)?
                 .ok_or_else(|| not_found("chat session"))?;
             let project = runs::resolve::resolve_project(&store, &session.project_id)?;
-            projects::checkout(&store, &project, Some(&session.id), projects::Create::Yes)
-                .map(|checkout| {
-                    system::paths::canonicalize(&checkout.root).unwrap_or(checkout.root)
-                })
-                .or_else(|error| {
-                    eprintln!("orx up: session worktree unavailable, using the clone: {error}");
-                    projects::checkout(&store, &project, Some(&session.id), projects::Create::No)
-                        .map(|checkout| checkout.root)
-                })
-                .map_err(ApiError::from)
+            projects::checkout(
+                &store,
+                owners,
+                &project,
+                Some(&session.id),
+                projects::Create::Yes,
+            )
+            .map(|checkout| system::paths::canonicalize(&checkout.root).unwrap_or(checkout.root))
+            .or_else(|error| {
+                eprintln!("orx up: session worktree unavailable, using the clone: {error}");
+                projects::checkout(
+                    &store,
+                    owners,
+                    &project,
+                    Some(&session.id),
+                    projects::Create::No,
+                )
+                .map(|checkout| checkout.root)
+            })
+            .map_err(ApiError::from)
         })
         .await
         .map_err(|e| ApiError::from(anyhow!("shell task failed: {e}")))??;

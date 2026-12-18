@@ -35,7 +35,7 @@ pub fn active_chat_turn(store: &store::Store, chat: &str) -> system::error::Resu
     use schema::chat_turns as t;
     Ok(t::table
         .filter(t::session_id.eq(chat))
-        .filter(t::state.eq_any(store::UNFINISHED_TURN_STATES))
+        .filter(t::state.eq_any(crate::db::UNFINISHED_TURN_STATES))
         .order(t::created_at.desc())
         .select(t::id)
         .first(&mut *store.conn())

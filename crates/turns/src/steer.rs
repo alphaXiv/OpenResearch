@@ -278,9 +278,9 @@ impl Turns {
                 ..stored
             };
             if existed {
-                Turns::upsert_message(&store, &updated)?;
+                Turns::upsert_message(&store, self.owners, &updated)?;
             } else {
-                message.parent_id = Turns::upsert_message_on_branch(&store, &updated)?;
+                message.parent_id = Turns::upsert_message_on_branch(&store, self.owners, &updated)?;
             }
             Ok(message)
         });

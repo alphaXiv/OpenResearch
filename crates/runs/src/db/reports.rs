@@ -1,8 +1,9 @@
 use super::rows::RunRow;
 use super::schema::{chat_runs, run_notices, runs};
+use compute::StoredRun;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
-use store::{Store, StoredRun};
+use store::Store;
 use store_sql::{fragment, Fragment};
 use system::error::Result;
 

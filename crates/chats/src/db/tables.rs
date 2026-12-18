@@ -135,10 +135,7 @@ pub struct ChatTables;
 
 impl store::ChatTables for ChatTables {
     fn get_chat_session(&self, store: &Store, id: &str) -> Result<Option<StoredChatSession>> {
-        load_session(
-            store,
-            chat_sessions::table.find(id).select(ChatRow::as_select()),
-        )
+        store.get_chat_session(id)
     }
 
     fn list_chat_sessions_by_project(
@@ -146,33 +143,15 @@ impl store::ChatTables for ChatTables {
         store: &Store,
         project_id: &str,
     ) -> Result<Vec<StoredChatSession>> {
-        load_sessions(
-            store,
-            chat_sessions::table
-                .filter(chat_sessions::project_id.eq(project_id))
-                .order(chat_sessions::updated_at.desc())
-                .select(ChatRow::as_select()),
-        )
+        store.list_chat_sessions_by_project(project_id)
     }
 
     fn list_chat_session_project_ids(&self, store: &Store) -> Result<Vec<(String, String)>> {
-        Ok(chat_sessions::table
-            .select((chat_sessions::id, chat_sessions::project_id))
-            .load(&mut *store.conn())?)
+        store.list_chat_session_project_ids()
     }
 
     fn chat_worktree_owner(&self, store: &Store, id: &str) -> Result<String> {
-        store_sql::ancestors(
-            chat_sessions::id,
-            chat_sessions::side_parent_session_id,
-            id,
-            true,
-        )
-        .load::<(String, i64)>(&mut *store.conn())?
-        .into_iter()
-        .max_by_key(|(_, depth)| *depth)
-        .map(|(id, _)| id)
-        .ok_or_else(|| diesel::result::Error::NotFound.into())
+        store.chat_worktree_owner(id)
     }
 
     fn chat_project_move(
@@ -180,72 +159,15 @@ impl store::ChatTables for ChatTables {
         store: &Store,
         session_id: &str,
     ) -> Result<Option<ChatProjectMove>> {
-        chat_sessions::table
-            .find(session_id)
-            .select(chat_sessions::project_move)
-            .first::<Option<serde_json::Value>>(&mut *store.conn())
-            .optional()?
-            .flatten()
-            .map(serde_json::from_value)
-            .transpose()
-            .context("internal: a chat's pending project move in the store is malformed")
+        store.chat_project_move(session_id)
     }
 
     fn delegation(&self, store: &Store, id: &str) -> Result<Delegation> {
-        let mut conn = store.conn();
-        let (depth, row) = conn.transaction(|conn| {
-            let depth = store_sql::ancestors(
-                chat_sessions::id,
-                chat_sessions::delegate_parent_id,
-                id,
-                false,
-            )
-            .load::<(String, i64)>(conn)?
-            .into_iter()
-            .map(|(_, depth)| depth)
-            .max();
-            let row = chat_sessions::table
-                .find(id)
-                .select((
-                    chat_sessions::delegate_parent_id,
-                    chat_sessions::may_delegate,
-                ))
-                .first::<(Option<String>, Option<bool>)>(conn)
-                .optional()?;
-            diesel::QueryResult::Ok((depth, row))
-        })?;
-        let parent = row.as_ref().and_then(|(parent, _)| parent.clone());
-        let may_delegate = match &row {
-            Some((Some(_), may_delegate)) => may_delegate.unwrap_or(true),
-            _ => true,
-        };
-        Ok(Delegation {
-            depth: u32::try_from(depth.unwrap_or(0))?,
-            parent,
-            may_delegate,
-        })
+        store.delegation(id)
     }
 
     fn native_session_ids(&self, store: &Store, harness: &agents::Harness) -> Result<Vec<String>> {
-        let sessions = || {
-            chat_sessions::table
-                .filter(chat_sessions::harness.eq(harness.clone()))
-                .select(chat_sessions::id)
-        };
-        let mut ids: Vec<String> = chat_sessions::table
-            .filter(chat_sessions::harness.eq(harness))
-            .select(turns::db::native_session_id_of(fragment(chat_sessions::id)))
-            .load::<Option<String>>(&mut *store.conn())?
-            .into_iter()
-            .flatten()
-            .collect();
-        for (base, result) in
-            turns::db::message_native_ids(store, |session| fragment(session.eq_any(sessions())))?
-        {
-            ids.extend(base);
-            ids.extend(result);
-        }
-        Ok(ids)
+        store.native_session_ids(harness)
     }
 
     fn chat_session_exists(&self, store: &Store, id: &str) -> Result<bool> {
@@ -428,5 +350,129 @@ impl store::ChatTables for ChatTables {
                 )))
                 .single_value(),
         )
+    }
+}
+
+pub(crate) trait ChatStore {
+    fn get_chat_session(&self, id: &str) -> Result<Option<StoredChatSession>>;
+
+    fn list_chat_sessions_by_project(&self, project_id: &str) -> Result<Vec<StoredChatSession>>;
+
+    fn list_chat_session_project_ids(&self) -> Result<Vec<(String, String)>>;
+
+    fn chat_worktree_owner(&self, id: &str) -> Result<String>;
+
+    fn chat_project_move(&self, session_id: &str) -> Result<Option<ChatProjectMove>>;
+
+    fn delegation(&self, id: &str) -> Result<Delegation>;
+
+    fn native_session_ids(&self, harness: &agents::Harness) -> Result<Vec<String>>;
+}
+
+impl ChatStore for Store {
+    fn get_chat_session(&self, id: &str) -> Result<Option<StoredChatSession>> {
+        load_session(
+            self,
+            chat_sessions::table.find(id).select(ChatRow::as_select()),
+        )
+    }
+
+    fn list_chat_sessions_by_project(&self, project_id: &str) -> Result<Vec<StoredChatSession>> {
+        load_sessions(
+            self,
+            chat_sessions::table
+                .filter(chat_sessions::project_id.eq(project_id))
+                .order(chat_sessions::updated_at.desc())
+                .select(ChatRow::as_select()),
+        )
+    }
+
+    fn list_chat_session_project_ids(&self) -> Result<Vec<(String, String)>> {
+        Ok(chat_sessions::table
+            .select((chat_sessions::id, chat_sessions::project_id))
+            .load(&mut *self.conn())?)
+    }
+
+    fn chat_worktree_owner(&self, id: &str) -> Result<String> {
+        store_sql::ancestors(
+            chat_sessions::id,
+            chat_sessions::side_parent_session_id,
+            id,
+            true,
+        )
+        .load::<(String, i64)>(&mut *self.conn())?
+        .into_iter()
+        .max_by_key(|(_, depth)| *depth)
+        .map(|(id, _)| id)
+        .ok_or_else(|| diesel::result::Error::NotFound.into())
+    }
+
+    fn chat_project_move(&self, session_id: &str) -> Result<Option<ChatProjectMove>> {
+        chat_sessions::table
+            .find(session_id)
+            .select(chat_sessions::project_move)
+            .first::<Option<serde_json::Value>>(&mut *self.conn())
+            .optional()?
+            .flatten()
+            .map(serde_json::from_value)
+            .transpose()
+            .context("internal: a chat's pending project move in the store is malformed")
+    }
+
+    fn delegation(&self, id: &str) -> Result<Delegation> {
+        let mut conn = self.conn();
+        let (depth, row) = conn.transaction(|conn| {
+            let depth = store_sql::ancestors(
+                chat_sessions::id,
+                chat_sessions::delegate_parent_id,
+                id,
+                false,
+            )
+            .load::<(String, i64)>(conn)?
+            .into_iter()
+            .map(|(_, depth)| depth)
+            .max();
+            let row = chat_sessions::table
+                .find(id)
+                .select((
+                    chat_sessions::delegate_parent_id,
+                    chat_sessions::may_delegate,
+                ))
+                .first::<(Option<String>, Option<bool>)>(conn)
+                .optional()?;
+            diesel::QueryResult::Ok((depth, row))
+        })?;
+        let parent = row.as_ref().and_then(|(parent, _)| parent.clone());
+        let may_delegate = match &row {
+            Some((Some(_), may_delegate)) => may_delegate.unwrap_or(true),
+            _ => true,
+        };
+        Ok(Delegation {
+            depth: u32::try_from(depth.unwrap_or(0))?,
+            parent,
+            may_delegate,
+        })
+    }
+
+    fn native_session_ids(&self, harness: &agents::Harness) -> Result<Vec<String>> {
+        let sessions = || {
+            chat_sessions::table
+                .filter(chat_sessions::harness.eq(harness.clone()))
+                .select(chat_sessions::id)
+        };
+        let mut ids: Vec<String> = chat_sessions::table
+            .filter(chat_sessions::harness.eq(harness))
+            .select(turns::db::native_session_id_of(fragment(chat_sessions::id)))
+            .load::<Option<String>>(&mut *self.conn())?
+            .into_iter()
+            .flatten()
+            .collect();
+        for (base, result) in
+            turns::db::message_native_ids(self, |session| fragment(session.eq_any(sessions())))?
+        {
+            ids.extend(base);
+            ids.extend(result);
+        }
+        Ok(ids)
     }
 }

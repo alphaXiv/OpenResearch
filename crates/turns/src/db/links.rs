@@ -51,7 +51,7 @@ pub fn turn_is_unfinished(turn_id: &str) -> Fragment<Bool> {
     fragment(diesel::dsl::exists(
         chat_turns::table
             .find(turn_id.to_owned())
-            .filter(chat_turns::state.eq_any(store::UNFINISHED_TURN_STATES)),
+            .filter(chat_turns::state.eq_any(crate::db::UNFINISHED_TURN_STATES)),
     ))
 }
 
