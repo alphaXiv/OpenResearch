@@ -34,8 +34,10 @@ pub enum RunEvent {
         run_id: String,
         event: std::sync::Arc<serde_json::Value>,
     },
+    Spend,
 }
 
+#[derive(Clone)]
 pub struct Bus(broadcast::Sender<RunEvent>);
 
 impl Bus {
