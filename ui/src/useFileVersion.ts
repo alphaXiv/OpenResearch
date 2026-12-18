@@ -19,5 +19,5 @@ export const fileVersionQuery = (client: WorkspaceClient, projectId: string | nu
 export function useFileVersion(projectId: string | null, url: string, enabled = true) {
   const client = useWorkspace();
   const query = useQuery({ ...fileVersionQuery(client, projectId, url), enabled, subscribed: enabled });
-  return { version: query.data ?? null, known: query.status !== "pending" };
+  return { version: query.data ?? null, known: query.isFetchedAfterMount };
 }
