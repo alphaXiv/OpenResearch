@@ -1,5 +1,6 @@
 mod account;
 mod driver;
+mod install;
 mod process;
 
 use std::path::PathBuf;
@@ -76,6 +77,20 @@ impl Account for ClaudeCode {
             input.snapshot,
         )
         .await
+    }
+
+    fn login_refused(&self, profile: Option<&str>, info: &HarnessInfo) -> bool {
+        profile.is_none() && (!info.login_eligible || host().auth_snapshot().runtime_rejected)
+    }
+
+    fn profile_login_args(&self) -> Vec<String> {
+        profile_args().into()
+    }
+
+    fn sign_in_finished(&self, profile: Option<&str>) {
+        if profile.is_none() {
+            host().clear_runtime_rejection();
+        }
     }
 }
 

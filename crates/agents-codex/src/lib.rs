@@ -1,5 +1,6 @@
 mod account;
 mod driver;
+mod install;
 mod process;
 
 use std::path::PathBuf;
@@ -77,6 +78,14 @@ impl Account for Codex {
 
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
         detect(input.snapshot).await
+    }
+
+    fn login_args(&self, browser_elsewhere: bool) -> Vec<String> {
+        if browser_elsewhere {
+            vec!["--device-auth".into()]
+        } else {
+            Vec::new()
+        }
     }
 }
 

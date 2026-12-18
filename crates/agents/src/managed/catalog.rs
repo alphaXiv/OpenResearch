@@ -1,9 +1,11 @@
 use std::path::Path;
 use std::time::Duration;
 
-use serde_json::Value;
+use agents_shared::accounts::releases::{
+    archive, field, get_json, platform, text, version, Format, Release,
+};
 
-use super::{catalog, get_json, node, package, Format, Release};
+use super::{catalog, node, package, product, NODE};
 use system::error::{anyhow, bail, Context, Result};
 
 pub fn key(harness: &str) -> String {
@@ -21,90 +23,9 @@ pub fn supported(harness: &str) -> bool {
 fn supported_on(harness: &str, os: &str, arch: &str) -> bool {
     matches!(os, "macos" | "linux" | "windows")
         && matches!(arch, "aarch64" | "x86_64")
-        && !(os == "windows" && harness == "fx")
-}
-
-fn platform<'a>(os: &'a str, arch: &'a str) -> (&'a str, &'a str) {
-    (
-        match os {
-            "macos" => "darwin",
-            "windows" => "win32",
-            other => other,
-        },
-        match arch {
-            "aarch64" => "arm64",
-            _ => "x64",
-        },
-    )
-}
-
-fn target(harness: &str, os: &str, arch: &str) -> String {
-    let (os, arch) = platform(os, arch);
-    match harness {
-        "devin" => format!(
-            "{}-{}",
-            if arch == "arm64" { "aarch64" } else { "x86_64" },
-            match os {
-                "darwin" => "apple-darwin",
-                "win32" => "pc-windows",
-                _ => "unknown-linux",
-            }
-        ),
-        "antigravity" => format!(
-            "{}_{}",
-            if os == "win32" { "windows" } else { os },
-            if arch == "x64" { "amd64" } else { arch }
-        ),
-        "omp" | "fx" | "grok" => format!(
-            "{}-{}",
-            match os {
-                "darwin" => "macos",
-                "win32" => "windows",
-                other => other,
-            },
-            match (harness, arch) {
-                ("omp" | "fx" | "grok", "x64") => "x86_64",
-                ("fx" | "grok", "arm64") => "aarch64",
-                (_, other) => other,
-            }
-        ),
-        _ => format!("{os}-{arch}"),
-    }
-}
-
-async fn text(client: &reqwest::Client, url: &str) -> Result<String> {
-    Ok(client
-        .get(url)
-        .send()
-        .await?
-        .error_for_status()?
-        .text()
-        .await?
-        .trim()
-        .to_string())
-}
-
-fn version(text: &str) -> Result<semver::Version> {
-    let (numbers, suffix) = text
-        .trim_start_matches('v')
-        .split_once('-')
-        .unwrap_or((text.trim_start_matches('v'), ""));
-    let numbers = numbers
-        .split('.')
-        .map(|n| n.parse::<u64>().map(|n| n.to_string()))
-        .collect::<std::result::Result<Vec<_>, _>>()?
-        .join(".");
-    Ok(semver::Version::parse(&format!(
-        "{numbers}{}{suffix}",
-        if suffix.is_empty() { "" } else { "-" }
-    ))?)
-}
-
-fn field<'a>(value: &'a Value, name: &str) -> Result<&'a str> {
-    value[name]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| anyhow!("Release manifest has no {name}."))
+        && product(harness)
+            .and_then(|copy| copy.install)
+            .is_none_or(|install| install.supported(os))
 }
 
 fn matches_engine(version: &semver::Version, range: &str) -> bool {
@@ -130,9 +51,7 @@ pub(super) async fn latest(client: &reqwest::Client, harness: &str) -> Result<Re
     if !supported(harness) {
         bail!("{harness} has no release for this platform.");
     }
-    let (os, arch) = platform(std::env::consts::OS, std::env::consts::ARCH);
-    let mut format = Format::Raw;
-    let (v, url, hash) = if let Some(package) = package(harness) {
+    if let Some(package) = package(harness) {
         let metadata = get_json(
             client,
             &format!("https://registry.npmjs.org/{package}/latest"),
@@ -144,173 +63,53 @@ pub(super) async fn latest(client: &reqwest::Client, harness: &str) -> Result<Re
             sha256: String::new(),
             format: Format::Npm,
         });
-    } else {
-        match harness {
-            "node" => {
-                let releases = get_json(client, "https://nodejs.org/dist/index.json").await?;
-                let mut requirements = Vec::new();
-                for package in catalog().filter_map(|copy| copy.package) {
-                    let metadata = get_json(
-                        client,
-                        &format!("https://registry.npmjs.org/{package}/latest"),
-                    )
-                    .await?;
-                    if let Some(engine) = metadata["engines"]["node"].as_str() {
-                        requirements.push(engine.to_string());
-                    }
-                }
-                let v = releases
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter(|r| r["lts"].is_string())
-                    .filter_map(|r| version(r["version"].as_str()?).ok())
-                    .filter(|v| requirements.iter().all(|range| matches_engine(v, range)))
-                    .max()
-                    .ok_or_else(|| {
-                        anyhow!(
-                            "No Node.js LTS release satisfies the agent runtimes: {}",
-                            requirements.join(", ")
-                        )
-                    })?;
-                let node_os = if os == "win32" { "win" } else { os };
-                let ext = if cfg!(windows) { "zip" } else { "tar.gz" };
-                let file = format!("node-v{v}-{node_os}-{arch}.{ext}");
-                let base = format!("https://nodejs.org/dist/v{v}");
-                let hash = checksum(
-                    &text(client, &format!("{base}/SHASUMS256.txt")).await?,
-                    &file,
-                )?;
-                format = if cfg!(windows) {
-                    Format::Zip
-                } else {
-                    Format::TarGz
-                };
-                (v, format!("{base}/{file}"), hash)
-            }
-            "kimi" => {
-                let base = "https://code.kimi.com/kimi-code";
-                let tag = text(client, &format!("{base}/latest")).await?;
-                let manifest =
-                    get_json(client, &format!("{base}/binaries/{tag}/manifest.json")).await?;
-                let entry = &manifest["platforms"]
-                    [target(harness, std::env::consts::OS, std::env::consts::ARCH)];
-                (
-                    version(&tag)?,
-                    format!("{base}/binaries/{tag}/{}", field(entry, "filename")?),
-                    field(entry, "checksum")?.into(),
-                )
-            }
-            "devin" => {
-                let manifest =
-                    get_json(client, "https://static.devin.ai/cli/current/manifest.json").await?;
-                let target = target(harness, std::env::consts::OS, std::env::consts::ARCH);
-                let entry = &manifest["platforms"][target];
-                format = if cfg!(windows) {
-                    Format::Zip
-                } else {
-                    Format::TarGz
-                };
-                (
-                    version(field(&manifest, "version")?)?,
-                    field(entry, "url")?.into(),
-                    field(entry, "sha256")?.into(),
-                )
-            }
-            "antigravity" => {
-                let target = target(harness, std::env::consts::OS, std::env::consts::ARCH);
-                let manifest = get_json(client, &format!("https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/{target}.json")).await?;
-                let url = field(&manifest, "url")?.to_string();
-                format = if url.contains(".tar.gz") {
-                    Format::TarGz
-                } else if url.contains(".zip") {
-                    Format::Zip
-                } else {
-                    Format::Raw
-                };
-                (
-                    version(field(&manifest, "version")?)?,
-                    url,
-                    format!("sha512:{}", field(&manifest, "sha512")?),
-                )
-            }
-            "omp" => {
-                let target = target(harness, std::env::consts::OS, std::env::consts::ARCH);
-                let manifest = get_json(
-                    client,
-                    &format!(
-                        "https://build.stencil.so/api/products/omp/latest/{target}?channel=stable"
-                    ),
-                )
-                .await?;
-                let entry = &manifest["file"];
-                (
-                    version(field(&manifest["build"], "version")?)?,
-                    field(&manifest, "download")?.into(),
-                    field(entry, "sha256")?.into(),
-                )
-            }
-            "grok" => {
-                let base = "https://storage.googleapis.com/grok-build-public-artifacts/cli";
-                let tag = text(client, &format!("{base}/stable")).await?;
-                let target = target(harness, std::env::consts::OS, std::env::consts::ARCH);
-                (
-                    version(&tag)?,
-                    format!(
-                        "{base}/grok-{tag}-{target}{}",
-                        if cfg!(windows) { ".exe" } else { "" }
-                    ),
-                    String::new(),
-                )
-            }
-            "fx" => {
-                let tag = text(client, "https://releases.fx.sh/latest.txt").await?;
-                let target = target(harness, std::env::consts::OS, std::env::consts::ARCH);
-                format = Format::TarGz;
-                (
-                    version(&tag)?,
-                    format!("https://releases.fx.sh/{tag}/fx-{target}.tar.gz"),
-                    String::new(),
-                )
-            }
-            "cursor" => {
-                let script = text(
-                    client,
-                    if cfg!(windows) {
-                        "https://cursor.com/install?win32=true"
-                    } else {
-                        "https://cursor.com/install"
-                    },
-                )
-                .await?;
-                let tag = script
-                    .split("https://downloads.cursor.com/lab/")
-                    .nth(1)
-                    .and_then(|s| s.split('/').next())
-                    .ok_or_else(|| anyhow!("Cursor installer has no release URL."))?;
-                format = if cfg!(windows) {
-                    Format::Zip
-                } else {
-                    Format::TarGz
-                };
-                (
-                    version(tag)?,
-                    format!(
-                        "https://downloads.cursor.com/lab/{tag}/{}/{arch}/agent-cli-package.{}",
-                        if os == "win32" { "windows" } else { os },
-                        if cfg!(windows) { "zip" } else { "tar.gz" }
-                    ),
-                    String::new(),
-                )
-            }
-            _ => bail!("Unknown managed agent {harness}."),
+    }
+    if let Some(install) = product(harness).and_then(|copy| copy.install) {
+        return install.latest(client).await;
+    }
+    if harness != NODE.key {
+        bail!("Unknown managed agent {harness}.");
+    }
+    let (os, arch) = platform();
+    let releases = get_json(client, "https://nodejs.org/dist/index.json").await?;
+    let mut requirements = Vec::new();
+    for package in catalog().filter_map(|copy| copy.package) {
+        let metadata = get_json(
+            client,
+            &format!("https://registry.npmjs.org/{package}/latest"),
+        )
+        .await?;
+        if let Some(engine) = metadata["engines"]["node"].as_str() {
+            requirements.push(engine.to_string());
         }
-    };
+    }
+    let v = releases
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| r["lts"].is_string())
+        .filter_map(|r| version(r["version"].as_str()?).ok())
+        .filter(|v| requirements.iter().all(|range| matches_engine(v, range)))
+        .max()
+        .ok_or_else(|| {
+            anyhow!(
+                "No Node.js LTS release satisfies the agent runtimes: {}",
+                requirements.join(", ")
+            )
+        })?;
+    let node_os = if os == "win32" { "win" } else { os };
+    let ext = if cfg!(windows) { "zip" } else { "tar.gz" };
+    let file = format!("node-v{v}-{node_os}-{arch}.{ext}");
+    let base = format!("https://nodejs.org/dist/v{v}");
+    let hash = checksum(
+        &text(client, &format!("{base}/SHASUMS256.txt")).await?,
+        &file,
+    )?;
     Ok(Release {
         version: v,
-        url,
+        url: format!("{base}/{file}"),
         sha256: hash,
-        format,
+        format: archive(),
     })
 }
 

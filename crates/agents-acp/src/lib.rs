@@ -16,6 +16,7 @@ use system::error::{anyhow, Result};
 
 mod account;
 pub mod driver;
+mod install;
 pub mod process;
 
 use driver::configure;

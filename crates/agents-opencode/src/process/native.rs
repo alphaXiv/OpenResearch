@@ -80,6 +80,8 @@ pub static COPY: ManagedCopy = ManagedCopy {
     package: None,
     executable: None,
     major: Some(2),
+    runtime: None,
+    install: Some(&crate::install::Installer),
 };
 
 pub(crate) fn opencode_auto_approve(mode: Option<PermissionMode>) -> bool {

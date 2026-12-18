@@ -1,5 +1,6 @@
 mod account;
 mod driver;
+mod install;
 mod process;
 
 use std::path::PathBuf;
@@ -37,6 +38,18 @@ impl Account for OpenCode {
 
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
         account::detect_at(input).await
+    }
+
+    fn accepts_provider(&self, provider: &str) -> bool {
+        local_models::is_provider_id(provider)
+    }
+
+    async fn sign_in_lease(&self) -> Result<Option<agents_contract::SignInLease>> {
+        let binary = resolve_binary().await?;
+        let db = prepare_opencode(agents_shared::native_store::NativeStore::Isolated)?;
+        let lease = prepare_database(&binary, &db).await?;
+        let env = ("OPENCODE_DB", lease.path().as_os_str().to_owned());
+        Ok(Some(agents_contract::SignInLease::new(env, lease)))
     }
 }
 

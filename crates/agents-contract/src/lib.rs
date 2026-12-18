@@ -734,6 +734,50 @@ pub trait Account: Send + Sync {
     ) -> HarnessInfo {
         base.profile_base(identity)
     }
+
+    fn accepts_provider(&self, _provider: &str) -> bool {
+        false
+    }
+
+    fn login_refused(&self, _profile: Option<&str>, _info: &HarnessInfo) -> bool {
+        false
+    }
+
+    fn login_args(&self, _browser_elsewhere: bool) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn profile_login_args(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn login_completed(&self) -> Option<fn(&str) -> bool> {
+        None
+    }
+
+    async fn sign_in_lease(&self) -> Result<Option<SignInLease>> {
+        Ok(None)
+    }
+
+    fn sign_in_finished(&self, _profile: Option<&str>) {}
+}
+
+pub struct SignInLease {
+    env: (&'static str, OsString),
+    _held: Box<dyn Send + Sync>,
+}
+
+impl SignInLease {
+    pub fn new(env: (&'static str, OsString), held: impl Send + Sync + 'static) -> Self {
+        Self {
+            env,
+            _held: Box::new(held),
+        }
+    }
+
+    pub fn env(&self) -> (&'static str, OsString) {
+        self.env.clone()
+    }
 }
 
 pub trait Agent: Driver + Account {}

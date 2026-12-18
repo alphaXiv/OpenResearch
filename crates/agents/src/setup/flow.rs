@@ -225,7 +225,7 @@ async fn attempt(
         command_failure = observe_command(log, command).await?;
     }
     if run_command {
-        let (program, mut args) = match request.action {
+        let (program, mut args, name) = match request.action {
             Action::Install => return Err("Agent installation requires a managed release".into()),
             Action::Login | Action::Update => {
                 let harness =
@@ -236,7 +236,7 @@ async fn attempt(
                     && super::login_refused(&request.harness, request.profile.as_deref(), &harness)
                 {
                     log.record("interrupted", "detect", Some("not_eligible"), None, None);
-                    return Err("Claude Code account login is not applicable to the reported provider or auth state. Check its provider configuration and re-check the harness.".into());
+                    return Err(format!("{} account login is not applicable to the reported provider or auth state. Check its provider configuration and re-check the harness.", harness.name));
                 }
                 let bin = setup_program(&harness).map_err(|error| error.record(log, "detect"))?;
                 let args = if matches!(request.action, Action::Login) {
@@ -245,11 +245,11 @@ async fn attempt(
                     super::update_args(&request.harness)
                 }
                 .unwrap();
-                (bin.to_owned(), args)
+                (bin.to_owned(), args, harness.name)
             }
         };
         let lease = if matches!(request.action, Action::Login) {
-            match super::sign_in_database(&request.harness).await {
+            match super::sign_in_lease(&request.harness).await {
                 Ok(lease) => lease,
                 Err(error) => {
                     log.record(
@@ -260,7 +260,7 @@ async fn attempt(
                         Some(&error.to_string()),
                     );
                     return Err(format!(
-                        "{error}\nOpenCode could not be prepared for sign-in. \
+                        "{error}\n{name} could not be prepared for sign-in. \
                          Re-check the agent to see whether its program file is installed and runnable."
                     ));
                 }

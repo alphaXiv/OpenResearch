@@ -11,6 +11,8 @@ dist = false
 workspace = true
 
 [dependencies]
+semver.workspace = true
+reqwest.workspace = true
 account = { path = "../account" }
 agents-contract = { path = "../agents-contract" }
 agents-shared = { path = "../agents-shared" }

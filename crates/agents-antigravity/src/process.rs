@@ -73,6 +73,8 @@ pub static COPY: ManagedCopy = ManagedCopy {
     package: None,
     executable: Some(|release| release.join(format!("agy{}", std::env::consts::EXE_SUFFIX))),
     major: None,
+    runtime: None,
+    install: Some(&crate::install::Installer),
 };
 
 pub fn agy_candidates() -> Vec<PathBuf> {

@@ -80,6 +80,8 @@ pub static COPY: ManagedCopy = ManagedCopy {
         })
     }),
     major: None,
+    runtime: None,
+    install: Some(&crate::install::Installer),
 };
 
 pub fn cursor_candidates() -> Vec<PathBuf> {

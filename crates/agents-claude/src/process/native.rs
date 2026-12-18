@@ -92,6 +92,8 @@ pub static COPY: ManagedCopy = ManagedCopy {
     package: None,
     executable: Some(|release| release.join(format!("claude{}", std::env::consts::EXE_SUFFIX))),
     major: None,
+    runtime: None,
+    install: Some(&crate::install::Installer),
 };
 
 pub(crate) const CLAUDE_ULTRACODE: &str = "ultracode";

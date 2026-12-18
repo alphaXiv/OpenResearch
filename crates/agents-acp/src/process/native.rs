@@ -10,6 +10,7 @@ use agents_contract::{AgentCaps, AgentSpec, Harness};
 use agents_shared::accounts::installs::{
     installed, key_of, node, preferred, root, version_of, Copies, ManagedCopy, NODE,
 };
+use agents_shared::accounts::releases::Install;
 
 use system::error::{anyhow, bail, Result};
 pub use system::settings::AcpDefinition as Definition;
@@ -193,11 +194,19 @@ pub fn executable_path(executable: &str, copies: Copies) -> Option<std::path::Pa
 pub static COPIES: [ManagedCopy; 10] = [
     npm("dsh", "@deepseek-ai/dsh"),
     npm("mcode", "@minimax-ai/code"),
-    npm("pi-acp", "pi-acp"),
+    ManagedCopy {
+        runtime: Some("pi"),
+        ..npm("pi-acp", "pi-acp")
+    },
     npm("pi", "@earendil-works/pi-coding-agent"),
     npm("zcode-acp-server", "zcode-acp-server"),
-    binary("kimi", "code.kimi.com", None),
-    binary("grok", "storage.googleapis.com", None),
+    binary("kimi", "code.kimi.com", None, &crate::install::Kimi),
+    binary(
+        "grok",
+        "storage.googleapis.com",
+        None,
+        &crate::install::Grok,
+    ),
     binary(
         "devin",
         "static.devin.ai",
@@ -206,9 +215,10 @@ pub static COPIES: [ManagedCopy; 10] = [
                 .join("bin")
                 .join(format!("devin{}", std::env::consts::EXE_SUFFIX))
         }),
+        &crate::install::Devin,
     ),
-    binary("omp", "build.stencil.so", None),
-    binary("fx", "releases.fx.sh", None),
+    binary("omp", "build.stencil.so", None, &crate::install::Omp),
+    binary("fx", "releases.fx.sh", None, &crate::install::Fx),
 ];
 
 const fn npm(key: &'static str, package: &'static str) -> ManagedCopy {
@@ -218,6 +228,8 @@ const fn npm(key: &'static str, package: &'static str) -> ManagedCopy {
         package: Some(package),
         executable: None,
         major: None,
+        runtime: None,
+        install: None,
     }
 }
 
@@ -225,6 +237,7 @@ const fn binary(
     key: &'static str,
     source: &'static str,
     executable: Option<fn(&Path) -> PathBuf>,
+    install: &'static dyn Install,
 ) -> ManagedCopy {
     ManagedCopy {
         key,
@@ -232,6 +245,8 @@ const fn binary(
         package: None,
         executable,
         major: None,
+        runtime: None,
+        install: Some(install),
     }
 }
 

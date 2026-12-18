@@ -92,6 +92,8 @@ pub static COPY: ManagedCopy = ManagedCopy {
             .join(format!("codex{}", std::env::consts::EXE_SUFFIX))
     }),
     major: None,
+    runtime: None,
+    install: Some(&crate::install::Installer),
 };
 
 #[derive(Deserialize)]

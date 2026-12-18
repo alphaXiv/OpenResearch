@@ -11,6 +11,7 @@ dist = false
 workspace = true
 
 [dependencies]
+reqwest.workspace = true
 account = { path = "../account" }
 agent-client-protocol.workspace = true
 agents-contract = { path = "../agents-contract" }
