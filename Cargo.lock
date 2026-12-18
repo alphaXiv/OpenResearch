@@ -6,6 +6,7 @@ version = 4
 name = "account"
 version = "0.2.32"
 dependencies = [
+ "agents-contract",
  "anyhow",
  "api",
  "base64 0.22.1",
@@ -272,6 +273,7 @@ dependencies = [
 name = "agents-shared"
 version = "0.2.32"
 dependencies = [
+ "account",
  "agents-contract",
  "base64 0.22.1",
  "fd-lock",
@@ -4075,6 +4077,7 @@ dependencies = [
  "store-sql",
  "system",
  "tokio",
+ "turns",
  "unicode-segmentation",
  "uuid",
  "windows-sys 0.61.2",
@@ -5261,6 +5264,7 @@ dependencies = [
  "fd-lock",
  "futures",
  "keep",
+ "projects",
  "schemars 1.2.2",
  "serde",
  "serde_json",

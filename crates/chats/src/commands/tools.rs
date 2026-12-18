@@ -1500,7 +1500,7 @@ async fn swarm_swap_model(
     };
     let (swarm, member) =
         crate::swarm::check_director_swap(&caller.id, member_name, &target, &route.model)?;
-    let agent = store::StoredAgentSelection {
+    let agent = account::StoredAgentSelection {
         profile: route.profile.clone(),
         harness: route.harness.clone(),
         model: Some(route.model.clone()),
@@ -1732,7 +1732,7 @@ async fn delegate(state: &Cx, caller: &StoredChatSession, args: DelegateArgs) ->
     let notify = args.notify.unwrap_or(true);
     let may_delegate = match args.can_delegate {
         Some(allowed) => allowed,
-        None => store.ui_state()?.nested_delegation,
+        None => account::ui_state(&store)?.nested_delegation,
     };
     let own_worktree = match trimmed(&args.worktree) {
         None | Some("shared") => false,
@@ -2268,7 +2268,7 @@ fn children(store: &Store, id: &str) -> Result<Vec<(String, &'static str)>> {
 }
 
 async fn models(state: &Cx, requested: Option<&str>) -> Result<Vec<model_routes::Model>> {
-    let preferences = Store::open()?.ui_state()?;
+    let preferences = account::ui_state(&Store::open()?)?;
     let mut catalog = state.catalog.payload(&Default::default()).await;
     model_routes::filter_agents(&mut catalog, &preferences.hidden_agents, requested)
         .map_err(|error| anyhow!(error))?;

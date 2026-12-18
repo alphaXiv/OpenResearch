@@ -223,8 +223,7 @@ pub fn prewarm(
         let Ok(store) = Store::open() else {
             return;
         };
-        !store
-            .ui_state()
+        !account::ui_state(&store)
             .map(|state| state.onboarding_completed)
             .unwrap_or(true)
     };
@@ -275,7 +274,7 @@ pub fn repair_installed_origin(data_root: &Path) -> Result<()> {
 
 fn repair_installed_origin_at(data_root: &Path, repo: &Path) -> Result<()> {
     let store = Store::open_at(data_root.to_path_buf())?;
-    let Some(project) = store.get_local_project(PROJECT_ID)? else {
+    let Some(project) = ::projects::get_local_project(&store, PROJECT_ID)? else {
         return Ok(());
     };
     if !same_path(&project.repo_path, repo) {
@@ -324,7 +323,7 @@ fn seed_at(
         serde_json::from_str(VOCAB_PROBE_CONFIG)
             .map_err(|error| anyhow!("Could not read the bundled vocabulary probe plan: {error}"))
     };
-    if let Some(project) = store.get_local_project(PROJECT_ID)? {
+    if let Some(project) = ::projects::get_local_project(store, PROJECT_ID)? {
         if !same_path(&project.repo_path, repo)
             || project.github_owner != OWNER
             || project.github_repo != REPO
@@ -334,7 +333,7 @@ fn seed_at(
                 "The existing demo repository could not be located; its files have been preserved."
             ));
         }
-        if !store.ui_state()?.onboarding_completed {
+        if !account::ui_state(store)?.onboarding_completed {
             seed_monitor(store, data_root, &probe_config()?)?;
         }
         let stored = store.get_chat_session(SESSION_ID)?;
@@ -803,7 +802,7 @@ fn ago(seeded_at: i64, minutes: i64, seconds: i64) -> i64 {
 }
 
 fn demo_project_slug(store: &Store) -> Result<String> {
-    if let Some(project) = store.get_local_project(PROJECT_ID)? {
+    if let Some(project) = ::projects::get_local_project(store, PROJECT_ID)? {
         return Ok(project.slug);
     }
     if projects::by_slug(store, PROJECT_SLUG)?.is_none() {
@@ -819,8 +818,7 @@ fn demo_project_slug(store: &Store) -> Result<String> {
 }
 
 fn validate_snapshot(store: &Store, repo: &Path, newly_created: bool) -> Result<DemoCompletion> {
-    let project = store
-        .get_local_project(PROJECT_ID)?
+    let project = ::projects::get_local_project(store, PROJECT_ID)?
         .ok_or_else(|| anyhow!("demo project seed did not persist"))?;
     if !same_path(&project.repo_path, repo)
         || project.github_owner != OWNER
@@ -831,7 +829,7 @@ fn validate_snapshot(store: &Store, repo: &Path, newly_created: bool) -> Result<
             "the reserved demo project already exists with unexpected repository metadata; delete it and retry onboarding"
         ));
     }
-    let experiments = ::projects::experiments(store, PROJECT_ID)?;
+    let experiments = ::runs::experiments(store, PROJECT_ID)?;
     let runs = ::runs::Runs::find(store, ::runs::Find::Project(PROJECT_ID))?;
     let sessions = store.list_chat_sessions_by_project(PROJECT_ID)?;
     let expected_experiments = [

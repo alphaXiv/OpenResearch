@@ -38,3 +38,21 @@ impl From<Lossy<Value>> for Value {
         json.0
     }
 }
+
+impl<T> From<Lossy<Self>> for Option<T> {
+    fn from(json: Lossy<Self>) -> Self {
+        json.0
+    }
+}
+
+impl<T> From<Lossy<Self>> for Vec<T> {
+    fn from(json: Lossy<Self>) -> Self {
+        json.0
+    }
+}
+
+impl<K, V> From<Lossy<Self>> for std::collections::BTreeMap<K, V> {
+    fn from(json: Lossy<Self>) -> Self {
+        json.0
+    }
+}

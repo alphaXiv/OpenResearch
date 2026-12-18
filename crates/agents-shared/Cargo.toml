@@ -11,6 +11,7 @@ dist = false
 workspace = true
 
 [dependencies]
+account = { path = "../account" }
 agents-contract = { path = "../agents-contract" }
 base64.workspace = true
 fd-lock.workspace = true

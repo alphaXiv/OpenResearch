@@ -1,7 +1,6 @@
 mod browser;
 mod commands;
 mod config;
-mod db;
 mod folder_picker;
 #[allow(dead_code)]
 mod local;
@@ -1187,6 +1186,11 @@ fn main() {
         };
         std::process::exit(status);
     }
+    store::register(store::Owners {
+        chats: &chats::ChatTables,
+        runs: &runs::RunTables,
+        turns: &turns::db::TurnTables,
+    });
     if let Err(error) = commands::remote_host::prepare_readiness_pipe() {
         eprintln!("Could not prepare server readiness: {error}");
         std::process::exit(1);

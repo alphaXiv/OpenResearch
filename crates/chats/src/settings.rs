@@ -291,8 +291,7 @@ pub fn project_name_input(
     if session.side_parent_session_id.is_some() {
         return None;
     }
-    let project = store
-        .get_local_project(&session.project_id)
+    let project = ::projects::get_local_project(&store, &session.project_id)
         .ok()
         .flatten()?;
     if !project.is_unnamed_scratch()

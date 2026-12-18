@@ -1,8 +1,8 @@
+use super::schema;
 use super::TurnsDb;
 use crate::Turns;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Text};
-use store::schema;
 use store::{Store, UNFINISHED_TURN_STATES};
 use system::error::{anyhow, Result};
 use system::lease::Leases;
@@ -266,6 +266,21 @@ impl TurnsDb<'_> {
         Ok(accepted)
     }
 
+    fn confirm_flag_wake_delivery(self, turn_id: &str, now: i64) -> Result<()> {
+        use schema::chat_turns;
+        let Some((session_id, client_turn_id)) = chat_turns::table
+            .find(turn_id)
+            .select((chat_turns::session_id, chat_turns::client_turn_id))
+            .first::<(String, String)>(&mut *self.conn())
+            .optional()?
+        else {
+            return Ok(());
+        };
+        store::owners()?
+            .runs
+            .confirm_flag_wake_delivery(self.0, &session_id, &client_turn_id, now)
+    }
+
     pub(crate) fn complete_chat_turn(self, id: &str) -> Result<bool> {
         use schema::chat_turns;
         let tx = self.begin_immediate()?;
@@ -404,15 +419,12 @@ impl TurnsDb<'_> {
 }
 
 fn message_row(store: &Store, m: &StoredChatMessage) -> Result<StoredChatMessage> {
-    use schema::chat_sessions;
     let native_harness = match &m.native_harness {
         Some(harness) => Some(harness.clone()),
         None if m.base_native_session_id.is_some() || m.result_native_session_id.is_some() => {
-            chat_sessions::table
-                .find(&m.session_id)
-                .select(chat_sessions::harness)
-                .first::<agents::Harness>(&mut *store.conn())
-                .optional()?
+            store::owners()?
+                .chats
+                .chat_session_harness(store, &m.session_id)?
         }
         None => None,
     };
@@ -527,13 +539,12 @@ impl Turns {
 
     pub fn upsert_message(store: &Store, m: &StoredChatMessage) -> Result<()> {
         use diesel::upsert::excluded;
-        use schema::{chat_messages as c, chat_sessions};
+        use schema::chat_messages as c;
         let tx = store.begin_immediate()?;
-        let session = diesel::select(diesel::dsl::exists(
-            chat_sessions::table.find(&m.session_id),
-        ))
-        .get_result::<bool>(&mut *store.conn())?;
-        if !session {
+        if !store::owners()?
+            .chats
+            .chat_session_exists(store, &m.session_id)?
+        {
             return tx.commit();
         }
         diesel::insert_into(c::table)
@@ -567,7 +578,7 @@ impl Turns {
         store: &Store,
         m: &StoredChatMessage,
     ) -> Result<Option<String>> {
-        use schema::{chat_messages, chat_sessions};
+        use schema::{chat_messages, turn_sessions};
         let tx = store.begin_immediate()?;
         let known: Option<Option<String>> = chat_messages::table
             .find(&m.id)
@@ -576,9 +587,9 @@ impl Turns {
             .optional()?;
         let parent = match &known {
             Some(parent) => parent.clone(),
-            None => chat_sessions::table
+            None => turn_sessions::table
                 .find(&m.session_id)
-                .select(chat_sessions::active_leaf_id)
+                .select(turn_sessions::active_leaf_id)
                 .first::<Option<String>>(&mut *store.conn())
                 .optional()?
                 .flatten(),
@@ -604,21 +615,24 @@ impl Turns {
         leaf: Option<&str>,
         native: Option<(Option<&str>, Option<&str>)>,
     ) -> Result<()> {
-        use schema::chat_sessions as c;
+        use schema::turn_sessions as t;
         for message in messages {
             Self::upsert_message(store, message)?;
         }
         match native {
-            Some((native_id, fork_at)) => store.update_chat_session(
-                session_id,
-                (
-                    c::active_leaf_id.eq(leaf),
-                    c::native_session_id.eq(native_id),
-                    c::native_fork_at.eq(fork_at),
-                    c::updated_at.eq(now_ms()),
-                ),
-            ),
-            None => store.update_chat_session(session_id, c::active_leaf_id.eq(leaf)),
+            Some((native_id, fork_at)) => {
+                let tx = store.begin_immediate()?;
+                super::sessions::update!(
+                    store,
+                    session_id,
+                    t::active_leaf_id.eq(leaf),
+                    t::native_session_id.eq(native_id),
+                    t::native_fork_at.eq(fork_at),
+                )?;
+                TurnsDb(store).touch_chat_session(session_id)?;
+                tx.commit()
+            }
+            None => super::sessions::update!(store, session_id, t::active_leaf_id.eq(leaf)),
         }
     }
 
@@ -629,13 +643,11 @@ impl Turns {
         native_id: Option<&str>,
         fork_at: Option<&str>,
     ) -> Result<()> {
-        use schema::chat_sessions as c;
+        use schema::turn_sessions as t;
         let tx = store.begin_immediate()?;
-        let harness = c::table
-            .find(session_id)
-            .select(c::harness)
-            .first::<String>(&mut *store.conn())
-            .optional()?;
+        let harness = store::owners()?
+            .chats
+            .chat_session_harness(store, session_id)?;
         diesel::update(
             schema::chat_messages::table
                 .filter(schema::chat_messages::session_id.eq(session_id))
@@ -650,14 +662,13 @@ impl Turns {
         .set(schema::chat_messages::native_harness.eq(harness))
         .execute(&mut *store.conn())?;
         Self::upsert_message(store, marker)?;
-        store.update_chat_session(
+        super::sessions::update!(
+            store,
             session_id,
-            (
-                c::native_session_id.eq(native_id),
-                c::context_usage_json.eq(None::<serde_json::Value>),
-                c::active_leaf_id.eq(&marker.id),
-                c::native_fork_at.eq(fork_at),
-            ),
+            t::native_session_id.eq(native_id),
+            t::context_usage_json.eq(None::<serde_json::Value>),
+            t::active_leaf_id.eq(&marker.id),
+            t::native_fork_at.eq(fork_at),
         )?;
         tx.commit()
     }
@@ -667,12 +678,9 @@ impl Turns {
         user_message: Option<&StoredChatMessage>,
         turn: &StoredChatTurn,
     ) -> Result<ChatTurnAdmission> {
-        use schema::{chat_sessions, chat_steer_receipts, chat_turns};
-        let session_exists: bool = diesel::select(diesel::dsl::exists(
-            chat_sessions::table.find(&turn.session_id),
-        ))
-        .get_result(&mut *store.conn())?;
-        if !session_exists {
+        use schema::chat_turns;
+        let chats = store::owners()?.chats;
+        if !chats.chat_session_exists(store, &turn.session_id)? {
             return Err(anyhow!("chat session not found"));
         }
         if let Some(existing) =
@@ -684,11 +692,7 @@ impl Turns {
                 ChatTurnAdmission::Conflict
             });
         }
-        let steer_exists: bool = diesel::select(diesel::dsl::exists(
-            chat_steer_receipts::table.find((&turn.session_id, &turn.client_turn_id)),
-        ))
-        .get_result(&mut *store.conn())?;
-        if steer_exists {
+        if chats.steer_receipt_exists(store, &turn.session_id, &turn.client_turn_id)? {
             return Ok(ChatTurnAdmission::Conflict);
         }
         if let Some(message) = user_message {

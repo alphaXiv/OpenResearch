@@ -11,6 +11,7 @@ dist = false
 workspace = true
 
 [dependencies]
+agents-contract = { path = "../agents-contract" }
 anyhow.workspace = true
 api = { path = "../api" }
 base64 = "0.22"

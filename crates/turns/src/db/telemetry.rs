@@ -1,3 +1,7 @@
+use super::schema::{
+    chat_turns, chat_usage_executions, chat_usage_samples, native_invocation_identities,
+    native_usage_baselines, native_usage_totals,
+};
 use super::TurnsDb;
 use crate::Turns;
 use diesel::prelude::*;
@@ -5,10 +9,6 @@ use diesel::sql_types::{BigInt, Bool, Jsonb, Nullable, Text};
 use diesel::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use store::schema::{
-    chat_sessions, chat_turns, chat_usage_executions, chat_usage_samples,
-    native_invocation_identities, native_usage_baselines, native_usage_totals,
-};
 use store::valid_model_label;
 use store::{InvocationIdentity, Store};
 use system::error::{anyhow, Result};
@@ -85,6 +85,90 @@ struct ReportedModel {
     model: String,
 }
 
+pub fn native_invocation_identity(
+    store: &Store,
+    harness: &agents::Harness,
+    call_id: &str,
+) -> Result<Option<InvocationIdentity>> {
+    let json: Option<Value> = native_invocation_identities::table
+        .find((harness, call_id))
+        .select(native_invocation_identities::identity_json)
+        .first(&mut *store.conn())
+        .optional()?;
+    Ok(json.map(serde_json::from_value).transpose()?)
+}
+
+pub fn suppress_unreported_usage(store: &Store) -> Result<()> {
+    diesel::update(chat_usage_executions::table.filter(chat_usage_executions::outcome.is_null()))
+        .set(chat_usage_executions::suppressed.eq(true))
+        .execute(&mut *store.conn())?;
+    Ok(())
+}
+
+pub type UsageSampleRow = (
+    agents::Harness,
+    Option<String>,
+    Value,
+    Option<i64>,
+    Option<String>,
+    Option<String>,
+);
+
+pub fn usage_samples(store: &Store, from: i64, to: i64) -> Result<Vec<UsageSampleRow>> {
+    use chat_usage_executions as executions;
+    use chat_usage_samples as samples;
+    let mut conn = store.conn();
+    let recorded = samples::table
+        .left_join(executions::table.on(executions::execution_id.eq(samples::execution_id)))
+        .left_join(chat_turns::table.on(chat_turns::id.eq(executions::turn_id)))
+        .filter(samples::recorded_at.ge(from))
+        .filter(samples::recorded_at.lt(to))
+        .select((
+            samples::harness,
+            store_sql::date_with(samples::recorded_at / 1000_i64, "unixepoch", "localtime"),
+            samples::usage_json,
+            samples::cost_micros,
+            samples::cost_currency,
+            chat_turns::session_id.nullable(),
+            executions::turn_id.nullable(),
+        ))
+        .load::<(
+            agents::Harness,
+            Option<String>,
+            Value,
+            Option<i64>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        )>(&mut *conn)?
+        .into_iter()
+        .map(|(harness, day, usage, micros, currency, session, turn)| {
+            let late = turn.as_deref().and_then(|turn| {
+                turn.get(..11)
+                    .filter(|prefix| prefix.eq_ignore_ascii_case("codex-late:"))?;
+                let rest = &turn[11..];
+                Some(rest[..rest.find(':')?].to_string())
+            });
+            (harness, day, usage, micros, currency, session.or(late))
+        });
+    let unrecorded = samples::table
+        .inner_join(executions::table.on(executions::execution_id.eq(samples::execution_id)))
+        .inner_join(chat_turns::table.on(chat_turns::id.eq(executions::turn_id)))
+        .filter(samples::recorded_at.is_null())
+        .filter(chat_turns::created_at.ge(from))
+        .filter(chat_turns::created_at.lt(to))
+        .select((
+            samples::harness,
+            store_sql::date_with(chat_turns::created_at / 1000_i64, "unixepoch", "localtime"),
+            samples::usage_json,
+            samples::cost_micros,
+            samples::cost_currency,
+            chat_turns::session_id.nullable(),
+        ))
+        .load::<UsageSampleRow>(&mut *conn)?;
+    Ok(recorded.chain(unrecorded).collect())
+}
+
 impl TurnsDb<'_> {
     pub(crate) fn record_native_invocation(
         self,
@@ -95,16 +179,11 @@ impl TurnsDb<'_> {
         identity.validate()?;
         let tx = self.begin_immediate()?;
         let owner: Option<String> = match session_id {
-            Some(session_id) => chat_sessions::table
-                .filter(chat_sessions::harness.eq(&identity.harness))
-                .filter(
-                    chat_sessions::id
-                        .eq(session_id)
-                        .or(chat_sessions::native_session_id.eq(session_id)),
-                )
-                .select(chat_sessions::id)
-                .first(&mut *self.conn())
-                .optional()?,
+            Some(session_id) => store::owners()?.chats.chat_session_for_invocation(
+                self.0,
+                &identity.harness,
+                session_id,
+            )?,
             None => None,
         };
         self.prune_unowned_invocations()?;
@@ -118,9 +197,7 @@ impl TurnsDb<'_> {
             ))
             .on_conflict_do_nothing()
             .execute(&mut *self.conn())?;
-        if self
-            .native_invocation_identity(&identity.harness, call_id)?
-            .as_ref()
+        if native_invocation_identity(self.0, &identity.harness, call_id)?.as_ref()
             != Some(identity)
         {
             return Err(anyhow!("Native tool identity changed after capture"));

@@ -67,7 +67,7 @@ fn stored_run_context(
         env.push((COMMIT_ENV.to_string(), commit.clone()));
     }
     if needs_trackio_project {
-        if let Some(project) = store.get_local_project(&run.project_id)? {
+        if let Some(project) = ::projects::get_local_project(&store, &run.project_id)? {
             env.push((compute::trackio::PROJECT.to_string(), project.slug));
         }
     }

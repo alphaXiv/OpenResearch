@@ -125,32 +125,35 @@ INSERT INTO overleaf_links (project_id, tex_path, overleaf_project_id, host, hea
 SELECT project_id, tex_path, overleaf_project_id, host, head, @json(baseline, '{}'), root
 FROM legacy.overleaf_links WHERE project_id IN (SELECT id FROM local_projects);
 
-INSERT INTO chat_sessions (id, project_id, harness, native_session_id, native_fork_at, title,
-    title_source, model, service_tier, permission_mode, plan_mode, plan_reset_pending,
-    reasoning_level, profile_id, archived, context_usage_json, bootstrap_context,
-    lit_sources_json, active_leaf_id, side_parent_session_id, side_parent_leaf_id, goal,
-    delegate_parent_id, may_delegate, delegated_at, project_move, acp_launch,
-    acp_configuration, watch_model, limit_timer_stopped_at, created_at, updated_at)
-SELECT s.id, s.project_id, s.harness, s.native_session_id, s.native_fork_at, s.title,
-    s.title_source, s.model, s.service_tier, s.permission_mode, s.plan_mode,
-    s.plan_reset_pending, s.reasoning_level, s.profile_id, s.archived,
-    @json(s.context_usage_json), s.bootstrap_context, @json(s.lit_sources_json),
-    s.active_leaf_id, s.side_parent_session_id, s.side_parent_leaf_id, s.goal,
+INSERT INTO chat_sessions (id, project_id, harness, title, title_source, model, service_tier,
+    permission_mode, plan_mode, reasoning_level, profile_id, archived, lit_sources_json,
+    side_parent_session_id, side_parent_leaf_id, goal, delegate_parent_id, may_delegate,
+    delegated_at, project_move, watch_model, limit_timer_stopped_at, created_at, updated_at)
+SELECT s.id, s.project_id, s.harness, s.title, s.title_source, s.model, s.service_tier,
+    s.permission_mode, s.plan_mode, s.reasoning_level, s.profile_id, s.archived,
+    @json(s.lit_sources_json), s.side_parent_session_id, s.side_parent_leaf_id, s.goal,
     d.parent_session_id, d.may_delegate, d.created_at,
     CASE WHEN m.session_id IS NOT NULL THEN jsonb_object('name', m.name, 'path', m.path,
         'requestedAt', m.requested_at, 'proposal', m.proposal_id,
         'scratch', CASE WHEN m.scratch IS NULL THEN NULL WHEN m.scratch THEN json('true')
             ELSE json('false') END) END,
-    @json(a.launch_json), @json(a.configuration_json),
     CASE WHEN w.chat_session_id IS NOT NULL THEN jsonb_object('route', w.route) END,
     t.stopped_at, s.created_at, s.updated_at
 FROM legacy.chat_sessions s
 LEFT JOIN legacy.chat_delegates d ON d.session_id = s.id
     AND d.parent_session_id IN (SELECT id FROM legacy.chat_sessions)
 LEFT JOIN legacy.chat_project_moves m ON m.session_id = s.id
-LEFT JOIN legacy.acp_sessions a ON a.session_id = s.id
 LEFT JOIN legacy.chat_watch_models w ON w.chat_session_id = s.id
 LEFT JOIN legacy.chat_limit_timer_stops t ON t.session_id = s.id;
+
+INSERT INTO turn_sessions (session_id, native_session_id, native_fork_at, plan_reset_pending,
+    context_usage_json, bootstrap_context, active_leaf_id, acp_launch, acp_configuration,
+    updated_at)
+SELECT s.id, s.native_session_id, s.native_fork_at, s.plan_reset_pending,
+    @json(s.context_usage_json), s.bootstrap_context, s.active_leaf_id, @json(a.launch_json),
+    @json(a.configuration_json), s.updated_at
+FROM legacy.chat_sessions s
+LEFT JOIN legacy.acp_sessions a ON a.session_id = s.id;
 
 INSERT INTO chat_messages (rowid, id, session_id, role, parts_json, parent_id,
     base_native_session_id, result_native_session_id, native_harness, result_native_message_id,

@@ -151,7 +151,7 @@ async fn readers(state: &Server) -> Vec<Reader> {
         }
         payload = state.harnesses.payload(&query).await;
     }
-    let hidden = match Store::open().and_then(|store| store.ui_state()) {
+    let hidden = match Store::open().and_then(|store| account::ui_state(&store)) {
         Ok(ui) => ui.hidden_agents,
         Err(error) => {
             eprintln!(

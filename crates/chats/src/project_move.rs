@@ -22,8 +22,7 @@ fn scope(store: &Store, session_id: &str) -> Result<(LocalProject, String, Vec<S
     let session = store
         .get_chat_session(session_id)?
         .ok_or_else(|| anyhow!("Chat {session_id} was not found."))?;
-    let project = store
-        .get_local_project(&session.project_id)?
+    let project = ::projects::get_local_project(store, &session.project_id)?
         .ok_or_else(|| anyhow!("Project {} was not found.", session.project_id))?;
     let owner = store.chat_worktree_owner(session_id)?;
     let mut sessions = Vec::new();

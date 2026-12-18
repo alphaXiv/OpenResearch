@@ -1,7 +1,4 @@
-use diesel::prelude::*;
 use serde::{Deserialize, Serialize};
-
-use crate::schema::{local_experiments, local_projects};
 
 pub fn scratch_root() -> std::path::PathBuf {
     system::paths::data_dir().join("scratch")
@@ -9,10 +6,7 @@ pub fn scratch_root() -> std::path::PathBuf {
 
 pub const UNNAMED_SCRATCH: &str = "No project";
 
-#[derive(
-    Debug, Clone, Serialize, Deserialize, Queryable, Selectable, Insertable, schemars::JsonSchema,
-)]
-#[diesel(table_name = local_projects, check_for_backend(diesel::sqlite::Sqlite))]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalProject {
     pub id: String,
@@ -26,10 +20,8 @@ pub struct LocalProject {
     pub run_command: Option<String>,
     pub paper_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[diesel(column_name = icon_json)]
     pub icon: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[diesel(column_name = proposal_id)]
     pub proposal: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -62,10 +54,7 @@ impl LocalProject {
     }
 }
 
-#[derive(
-    Debug, Clone, Serialize, Deserialize, Queryable, Selectable, Insertable, schemars::JsonSchema,
-)]
-#[diesel(table_name = local_experiments, check_for_backend(diesel::sqlite::Sqlite))]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalExperiment {
     pub id: String,
@@ -76,12 +65,6 @@ pub struct LocalExperiment {
     pub title: Option<String>,
     pub description: Option<String>,
     pub run_command: String,
-    #[diesel(
-        select_expression = diesel::IntoSql::into_sql::<diesel::sql_types::Text>("idle"),
-        select_expression_type = diesel::dsl::AsExprOf<&'static str, diesel::sql_types::Text>,
-        skip_insertion,
-        sql_type = diesel::sql_types::Text
-    )]
     pub agent_status: String,
     pub created_at: i64,
     pub updated_at: i64,

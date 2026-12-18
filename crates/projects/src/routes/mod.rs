@@ -467,9 +467,8 @@ impl Command for CreateProject {
             match push_project_for_sync(project.clone(), &state.wiring, None).await {
                 Ok((project, _)) => (project, None),
                 Err(error) => {
-                    let project = Store::open()?
-                        .get_local_project(&project.id)?
-                        .unwrap_or(project);
+                    let project =
+                        crate::get_local_project(&Store::open()?, &project.id)?.unwrap_or(project);
                     (project, Some(error.to_string()))
                 }
             }

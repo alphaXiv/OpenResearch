@@ -13,11 +13,12 @@ use crate::db::{
     DIRECTOR_SUBSCRIBER_ID,
 };
 use crate::{ChatEvent, Chats};
+use account::StoredAgentSelection;
 use agents::transcript::ORX_MESSAGE_PREFIX;
 use agents::transcript::{OrxDisplay, OrxKind, OrxSource, WirePrompt};
 use agents::{FailureCause, PermissionMode};
 use runs::is_terminal_status;
-use store::{Store, StoredAgentSelection, StoredChatSession, StoredRun};
+use store::{Store, StoredChatSession, StoredRun};
 use system::error::{anyhow, bail, Result};
 use system::now_ms;
 use turns::Stop;
@@ -417,8 +418,7 @@ pub async fn start_swarm(
     }
 
     let store = Store::open()?;
-    let project = store
-        .get_local_project(&req.project_id)?
+    let project = ::projects::get_local_project(&store, &req.project_id)?
         .ok_or_else(|| anyhow!("Project `{}` was not found.", req.project_id))?;
     if !projects::git::Repo::open(&project.repo_path).is_repository() {
         bail!("Initialize Git in this project before starting a swarm so each agent gets an isolated worktree.");
@@ -3553,7 +3553,7 @@ fn sync_swarm_run_cards(
     let member_by_session: HashMap<&str, &StoredSwarmMember> =
         members.iter().map(|m| (m.session_id.as_str(), m)).collect();
     let runs = runs::Runs::find(store, runs::Find::Project(&swarm.project_id))?;
-    let experiments: HashMap<String, String> = ::projects::experiments(store, &swarm.project_id)?
+    let experiments: HashMap<String, String> = ::runs::experiments(store, &swarm.project_id)?
         .into_iter()
         .map(|exp| (exp.id, exp.slug))
         .collect();

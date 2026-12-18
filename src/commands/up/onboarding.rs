@@ -1,5 +1,4 @@
 use super::*;
-use crate::db::AppDb;
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -137,21 +136,24 @@ impl command::Command for CompleteOnboarding {
             }
             let completion = local::demo::complete_onboarding(selection)?;
             let store = Store::open()?;
-            AppDb(&store).update_ui_state(&UiStateChanges {
-                preferred_agent: Some(serde_json::to_value(StoredAgentSelection {
-                    profile: completion.selection.profile.clone(),
-                    harness: completion.selection.harness.clone(),
-                    model: completion.selection.model.clone(),
-                    service_tier: None,
-                    permission_mode: preferred_permission_mode(
-                        &completion.selection.harness,
-                        completion.selection.permission_mode.clone(),
-                    ),
-                    reasoning_level: completion.selection.reasoning_level.clone(),
-                })?),
-                onboarding_completed: Some(true),
-                ..Default::default()
-            })?;
+            account::update_ui_state(
+                &store,
+                &UiStateChanges {
+                    preferred_agent: Some(serde_json::to_value(StoredAgentSelection {
+                        profile: completion.selection.profile.clone(),
+                        harness: completion.selection.harness.clone(),
+                        model: completion.selection.model.clone(),
+                        service_tier: None,
+                        permission_mode: preferred_permission_mode(
+                            &completion.selection.harness,
+                            completion.selection.permission_mode.clone(),
+                        ),
+                        reasoning_level: completion.selection.reasoning_level.clone(),
+                    })?),
+                    onboarding_completed: Some(true),
+                    ..Default::default()
+                },
+            )?;
             Ok(completion)
         })
         .await

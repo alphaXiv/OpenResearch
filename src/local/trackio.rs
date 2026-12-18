@@ -20,7 +20,7 @@ pub fn project_for(
     store: &store::Store,
     project: store::LocalProject,
 ) -> system::error::Result<ProjectTracker> {
-    let variables = store.project_env(&project.id)?;
+    let variables = ::projects::project_env(store, &project.id)?;
     let hf_token = variables
         .iter()
         .find(|var| var.key == "HF_TOKEN")

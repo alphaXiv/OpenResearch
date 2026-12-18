@@ -481,8 +481,7 @@ impl Turns {
                 .clone()
                 .filter(|_| session.native_fork_at.is_none()),
             model: session.model.clone(),
-            project: Store::open()?
-                .get_local_project(&session.project_id)?
+            project: ::projects::get_local_project(&Store::open()?, &session.project_id)?
                 .ok_or_else(|| anyhow!("project is gone"))?,
             permission_mode: session.permission_mode.as_deref().and_then(|mode| {
                 agents::harness_options(&session.harness)

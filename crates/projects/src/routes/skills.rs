@@ -63,10 +63,11 @@ impl Command for ListSkills {
 
     async fn handle(_: Cx, (): (), q: SkillsQ) -> std::result::Result<SkillList, ApiError> {
         tokio::task::spawn_blocking(move || {
-            let project = q
-                .project
-                .as_deref()
-                .and_then(|id| Store::open().ok()?.get_local_project(id).ok().flatten());
+            let project = q.project.as_deref().and_then(|id| {
+                crate::get_local_project(&Store::open().ok()?, id)
+                    .ok()
+                    .flatten()
+            });
             let project_skills = project
                 .as_ref()
                 .map(|project| {
@@ -142,7 +143,7 @@ impl Command for GetSkill {
         let github_enabled = if let Some(project_id) = q.project.as_deref() {
             Store::open()
                 .ok()
-                .and_then(|store| store.get_local_project(project_id).ok().flatten())
+                .and_then(|store| crate::get_local_project(&store, project_id).ok().flatten())
                 .is_some_and(|project| project.github_enabled())
         } else {
             false
@@ -165,7 +166,11 @@ impl Command for GetSkill {
         let project_repo = q
             .project
             .as_deref()
-            .and_then(|id| Store::open().ok()?.get_local_project(id).ok().flatten())
+            .and_then(|id| {
+                crate::get_local_project(&Store::open().ok()?, id)
+                    .ok()
+                    .flatten()
+            })
             .map(|project| project.repo_path);
         let content = tokio::task::spawn_blocking(move || {
             crate::skills::uploaded::content(

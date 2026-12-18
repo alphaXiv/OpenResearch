@@ -269,8 +269,7 @@ fn resumed_turn(
         .get_chat_session(&turn.session_id)
         .map_err(|error| Refusal::unread("its chat", error))?
         .ok_or_else(|| Refusal::Stop(format!("chat {} is gone", turn.session_id)))?;
-    let project = store
-        .get_local_project(&session.project_id)
+    let project = ::projects::get_local_project(store, &session.project_id)
         .map_err(|error| Refusal::unread("its project", error))?
         .ok_or_else(|| Refusal::Stop(format!("project {} is gone", session.project_id)))?;
     let message = Turns::message(store, &turn.assistant_message_id)

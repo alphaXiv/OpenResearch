@@ -319,8 +319,7 @@ impl Command for ExperimentStatus {
                     .map(|parent| parent.branch_name),
                 None => None,
             };
-            let project_command = store
-                .get_local_project(&experiment.project_id)?
+            let project_command = ::projects::get_local_project(&store, &experiment.project_id)?
                 .and_then(|project| project.run_command);
             let rows = RunsDb(&store).list_runs_by_experiment(&experiment.id)?;
             let selected = match &query.run {
@@ -595,7 +594,7 @@ impl Command for Revise {
                 ),
             ));
         }
-        let Some(turn) = store.active_chat_turn(chat)? else {
+        let Some(turn) = turns::db::active_chat_turn(&store, chat)? else {
             return Err(ApiError(
                 StatusCode::CONFLICT,
                 format!("Chat {chat} has no turn going, so nothing would be revising run {id}."),

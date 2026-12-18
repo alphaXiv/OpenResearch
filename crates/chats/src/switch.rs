@@ -40,7 +40,7 @@ pub fn refuse_acp_switch(store: &Store, session_id: &str, harness: &agents::Harn
 }
 
 impl QueuedMessage {
-    fn same_takeover(&self, target: Option<&store::StoredAgentSelection>) -> bool {
+    fn same_takeover(&self, target: Option<&account::StoredAgentSelection>) -> bool {
         self.agent.as_ref().zip(target).is_some_and(|(a, b)| {
             a.harness == b.harness && a.profile == b.profile && a.model == b.model
         })
@@ -51,7 +51,7 @@ impl Chats {
     pub(crate) async fn set_agent(
         self: &Arc<Self>,
         session_id: &str,
-        agent: store::StoredAgentSelection,
+        agent: account::StoredAgentSelection,
     ) -> Result<StoredChatSession> {
         let guard = self
             .turns
@@ -102,7 +102,7 @@ impl Chats {
     pub(crate) async fn switch_agent(
         self: &Arc<Self>,
         session: StoredChatSession,
-        mut agent: store::StoredAgentSelection,
+        mut agent: account::StoredAgentSelection,
     ) -> Result<StoredChatSession> {
         let session_id = session.id.as_str();
         let context_window = self.harnesses.lock().unwrap().as_ref().and_then(|catalog| {
@@ -205,7 +205,7 @@ impl Chats {
     pub(crate) async fn take_over(
         self: &Arc<Self>,
         session_id: &str,
-        agent: store::StoredAgentSelection,
+        agent: account::StoredAgentSelection,
         text: String,
         overrides: TurnOverrides,
         attachments: Vec<AttachmentRef>,
@@ -307,7 +307,7 @@ impl Chats {
     pub(crate) async fn take_over_agent(
         self: &Arc<Self>,
         session_id: &str,
-        agent: store::StoredAgentSelection,
+        agent: account::StoredAgentSelection,
     ) -> Result<()> {
         let session = Store::open()?
             .get_chat_session(session_id)?
@@ -327,7 +327,7 @@ impl Chats {
     fn reset_queued_settings(
         &self,
         session_id: &str,
-        retarget: Option<&store::StoredAgentSelection>,
+        retarget: Option<&account::StoredAgentSelection>,
     ) -> Result<()> {
         let store = Store::open()?;
         let _mutation = self.queue_persistence.lock().unwrap();

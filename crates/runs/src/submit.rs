@@ -461,12 +461,11 @@ pub struct ExpRunArgs {
 
 fn codex_running_turn_identity(thread: &str) -> Option<store::InvocationIdentity> {
     let (harness, key, model) = agents::running_turn_attribution(thread)?;
-    let rerouted = store::Store::open()
-        .ok()?
-        .native_invocation_identity(&harness, &key)
-        .ok()
-        .flatten()
-        .map(|identity| identity.model);
+    let rerouted =
+        turns::db::native_invocation_identity(&store::Store::open().ok()?, &harness, &key)
+            .ok()
+            .flatten()
+            .map(|identity| identity.model);
     Some(store::InvocationIdentity {
         harness,
         model: rerouted.or(model)?,
@@ -569,8 +568,7 @@ where
     let experiment = RunsDb(&store)
         .get_local_experiment(&args.exp_id)?
         .ok_or_else(|| anyhow!("Local experiment {} not found.", args.exp_id))?;
-    let project = store
-        .get_local_project(&experiment.project_id)?
+    let project = ::projects::get_local_project(&store, &experiment.project_id)?
         .ok_or_else(|| anyhow!("Local project {} not found.", experiment.project_id))?;
     spec.project.id = project.id.clone();
     spec.project.repo_path = project.repo_path.clone();

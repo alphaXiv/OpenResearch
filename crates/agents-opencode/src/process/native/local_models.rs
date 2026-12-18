@@ -700,7 +700,7 @@ pub fn hosted_endpoints() -> Vec<HostedEndpoint> {
 }
 
 pub fn free_models_offered() -> bool {
-    match store::Store::open().and_then(|store| store.ui_state()) {
+    match store::Store::open().and_then(|store| account::ui_state(&store)) {
         Ok(state) => state.opencode_free_models,
         Err(error) => {
             eprintln!("orx up: could not read whether free models are offered: {error:#}");

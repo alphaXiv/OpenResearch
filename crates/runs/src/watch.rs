@@ -11,9 +11,10 @@ use serde_json::{json, Map, Value};
 use super::{lock, ByteRange, LogPage, Phase};
 use crate::db::RunsDb;
 use crate::db::{LookResult, WatchCount, WatchLook, WatchLookRun};
+use account::StoredUiState;
 use agents::models::routes::{OwnWatcher, WatchPick};
 use agents::{sign_in_revision, OneShot, OneShotAuthError, OneShotQuality, OneShotUsage};
-use store::{Store, StoredChatSession, StoredRun, StoredUiState};
+use store::{Store, StoredChatSession, StoredRun};
 use system::error::{anyhow, Result};
 
 const LADDER_S: [u64; 5] = [60, 60, 180, 300, 600];
@@ -176,7 +177,7 @@ fn known_routes() -> &'static Mutex<Option<Vec<WatchRoute>>> {
 
 pub fn remember_routes(catalog: &Value) {
     let routes = Store::open()
-        .and_then(|store| store.ui_state())
+        .and_then(|store| account::ui_state(&store))
         .and_then(|ui| watch_routes(catalog, &ui));
     match routes {
         Ok(Some(routes)) => {
@@ -275,7 +276,7 @@ fn unpicked(chat: &StoredChatSession, routes: Option<&[WatchRoute]>) -> Watching
 }
 
 pub fn watching_model(store: &Store, chat: &StoredChatSession) -> Result<Watching> {
-    if !store.ui_state()?.run_watching {
+    if !account::ui_state(store)?.run_watching {
         return Ok(Watching::Off);
     }
     let pick = RunsDb(store).chat_watch_route(&chat.id)?;
@@ -2596,7 +2597,7 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
             let allowed = if sent.is_empty() {
                 RunsDb(&store).watch_look_sent(id)?
             } else {
-                store.ui_state()?.run_watching
+                account::ui_state(&store)?.run_watching
             };
             tx.commit()?;
             allowed

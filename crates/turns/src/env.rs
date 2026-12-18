@@ -183,7 +183,7 @@ fn set_chat_session_env(
     })?;
     let project_vars = Store::open_read_only(data_dir.clone())
         .and_then(|store| match store.get_chat_session(session_id)? {
-            Some(session) => store.project_env(&session.project_id),
+            Some(session) => ::projects::project_env(&store, &session.project_id),
             None => Ok(Vec::new()),
         })
         .map_err(|error| {

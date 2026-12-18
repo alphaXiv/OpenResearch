@@ -1,11 +1,8 @@
+use super::schema::{chat_report_notes, chat_report_versions, chat_reports, chat_sessions};
 use super::ChatsDb;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 use diesel::{OptionalExtension, SqliteExpressionMethods};
-use store::schema::{
-    chat_report_notes, chat_report_versions, chat_reports, chat_sessions, run_notices,
-};
-use store::StoredRun;
 use system::error::Result;
 
 pub const NOTES_KEPT: usize = 20;
@@ -144,7 +141,7 @@ impl ChatsDb<'_> {
                 )
                 .into_columns((n::chat_session_id, n::note))
                 .execute(&mut *self.conn())?;
-            let recent = diesel::alias!(store::schema::chat_report_notes as recent);
+            let recent = diesel::alias!(super::schema::chat_report_notes as recent);
             let kept = recent
                 .filter(recent.field(n::chat_session_id).eq(chat))
                 .order(recent.field(n::id).desc())
@@ -227,63 +224,22 @@ impl ChatsDb<'_> {
     }
 
     pub fn chats_opening_reports(self, now: i64, after: i64, recent: i64) -> Result<Vec<String>> {
-        use diesel::dsl::{case_when, exists, not};
-        use store::schema::{chat_runs as cr, chat_turns as t, runs as r};
-        const ACTIVE: [&str; 3] = ["preparing", "retrying", "running"];
-        let later = diesel::alias!(store::schema::runs as later);
-        let mut opening: std::collections::BTreeSet<String> = t::table
-            .inner_join(
-                r::table.on(r::chat_session_id
-                    .eq(t::session_id.nullable())
-                    .or(r::id.eq_any(
-                        cr::table
-                            .filter(cr::chat_session_id.eq(t::session_id))
-                            .filter(cr::subscribed_at.is_not_null())
-                            .select(cr::run_id),
-                    ))),
-            )
-            .filter(r::ended_at.is_not_null())
-            .filter(not(exists(
-                chat_reports::table
-                    .filter(chat_reports::chat_session_id.eq(t::session_id))
-                    .filter(chat_reports::enabled.is_not_null()),
-            )))
-            .filter(t::state.eq_any(ACTIVE).or(t::updated_at.gt(now - recent)))
-            .filter(
-                case_when(t::state.eq_any(ACTIVE), now.into_sql::<BigInt>())
-                    .otherwise(t::updated_at)
-                    .ge(store_sql::greatest(r::ended_at.assume_not_null(), t::created_at) + after),
-            )
-            .select(t::session_id)
-            .distinct()
-            .load::<String>(&mut *self.conn())?
-            .into_iter()
-            .collect();
-        let later_chat = later.field(r::chat_session_id);
-        opening.extend(
-            later
-                .inner_join(
-                    r::table.on(r::chat_session_id.eq(later_chat).or(r::id.eq_any(
-                        cr::table
-                            .filter(cr::chat_session_id.nullable().eq(later_chat))
-                            .filter(cr::subscribed_at.is_not_null())
-                            .select(cr::run_id),
-                    ))),
-                )
-                .filter(later_chat.is_not_null())
-                .filter(later.field(r::created_at).gt(now - recent))
-                .filter(r::ended_at.is_not_null())
-                .filter(later.field(r::created_at).nullable().gt(r::ended_at))
-                .filter(later.field(r::id).ne(r::id))
-                .filter(not(exists(
-                    chat_reports::table
-                        .filter(chat_reports::chat_session_id.nullable().eq(later_chat))
-                        .filter(chat_reports::enabled.is_not_null()),
-                )))
-                .select(later_chat.assume_not_null())
-                .distinct()
-                .load::<String>(&mut *self.conn())?,
-        );
+        let mut opening: std::collections::BTreeSet<String> = turns::db::sessions_working_past(
+            self.0,
+            now,
+            recent,
+            after,
+            ::runs::first_run_end,
+            without_report,
+        )?
+        .into_iter()
+        .collect();
+        opening.extend(::runs::chats_with_run_after_ended(
+            self.0,
+            now,
+            recent,
+            without_report,
+        )?);
         Ok(opening.into_iter().collect())
     }
 
@@ -382,42 +338,12 @@ impl ChatsDb<'_> {
             .execute(&mut *self.conn())?;
         Ok(())
     }
+}
 
-    pub fn chat_report_runs(self, chat: &str, since: i64, limit: usize) -> Result<Vec<StoredRun>> {
-        use store::schema::{chat_runs as cr, runs as r};
-        Ok(r::table
-            .filter(
-                r::chat_session_id.eq(chat).or(r::id.eq_any(
-                    cr::table
-                        .filter(cr::chat_session_id.eq(chat))
-                        .filter(cr::subscribed_at.is_not_null())
-                        .select(cr::run_id),
-                )),
-            )
-            .filter(r::updated_at.gt(since).or(r::status.eq_any([
-                "submitting",
-                "starting",
-                "running",
-            ])))
-            .order(r::created_at.desc())
-            .limit(i64::try_from(limit)?)
-            .select(StoredRun::as_select())
-            .load(&mut *self.conn())?)
-    }
-
-    pub fn chat_report_notices(
-        self,
-        chat: &str,
-        since: i64,
-        limit: usize,
-    ) -> Result<Vec<(String, String)>> {
-        Ok(run_notices::table
-            .filter(run_notices::chat_session_id.eq(chat))
-            .filter(run_notices::kind.ne(runs::WATCH_FLAG))
-            .filter(run_notices::delivered_at.gt(since))
-            .order((run_notices::delivered_at.desc(), run_notices::id.desc()))
-            .limit(i64::try_from(limit)?)
-            .select((run_notices::run_id, run_notices::body))
-            .load(&mut *self.conn())?)
-    }
+fn without_report(chat: store_sql::Fragment<Text>) -> store_sql::Fragment<Bool> {
+    store_sql::fragment(diesel::dsl::not(diesel::dsl::exists(
+        chat_reports::table
+            .filter(chat_reports::chat_session_id.eq(chat))
+            .filter(chat_reports::enabled.is_not_null()),
+    )))
 }

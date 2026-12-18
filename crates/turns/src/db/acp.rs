@@ -1,9 +1,9 @@
+use super::schema::turn_sessions;
 use crate::Turns;
 use agents::contract::NativeConfiguration;
 use diesel::prelude::*;
 use diesel::OptionalExtension;
 use serde_json::Value;
-use store::schema::chat_sessions;
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::settings::AcpDefinition as Definition;
@@ -45,13 +45,14 @@ impl Turns {
             }
         };
         diesel::update(
-            chat_sessions::table
-                .filter(chat_sessions::id.eq(&session.id))
-                .filter(chat_sessions::acp_launch.is_null()),
+            turn_sessions::table
+                .filter(turn_sessions::session_id.eq(&session.id))
+                .filter(turn_sessions::acp_launch.is_null()),
         )
         .set((
-            chat_sessions::acp_launch.eq(serde_json::to_value(&state.launch)?),
-            chat_sessions::acp_configuration.eq(&state.configuration),
+            turn_sessions::acp_launch.eq(serde_json::to_value(&state.launch)?),
+            turn_sessions::acp_configuration.eq(&state.configuration),
+            turn_sessions::updated_at.eq(system::now_ms()),
         ))
         .execute(&mut *store.conn())?;
         Ok(())
@@ -74,12 +75,12 @@ impl Turns {
     }
 
     pub fn acp_state(store: &Store, session_id: &str) -> Result<Option<AcpSessionState>> {
-        let saved: Option<(Value, Option<Value>)> = chat_sessions::table
-            .filter(chat_sessions::id.eq(session_id))
-            .filter(chat_sessions::acp_launch.is_not_null())
+        let saved: Option<(Value, Option<Value>)> = turn_sessions::table
+            .filter(turn_sessions::session_id.eq(session_id))
+            .filter(turn_sessions::acp_launch.is_not_null())
             .select((
-                chat_sessions::acp_launch.assume_not_null(),
-                chat_sessions::acp_configuration,
+                turn_sessions::acp_launch.assume_not_null(),
+                turn_sessions::acp_configuration,
             ))
             .first(&mut *store.conn())
             .optional()?;
@@ -100,11 +101,14 @@ impl Turns {
         let (path, value) = match change {
             NativeConfiguration::Replace(configuration) => {
                 let changed = diesel::update(
-                    chat_sessions::table
-                        .filter(chat_sessions::id.eq(session_id))
-                        .filter(chat_sessions::acp_launch.is_not_null()),
+                    turn_sessions::table
+                        .filter(turn_sessions::session_id.eq(session_id))
+                        .filter(turn_sessions::acp_launch.is_not_null()),
                 )
-                .set(chat_sessions::acp_configuration.eq(configuration))
+                .set((
+                    turn_sessions::acp_configuration.eq(configuration),
+                    turn_sessions::updated_at.eq(system::now_ms()),
+                ))
                 .execute(&mut *store.conn())?;
                 if changed != 1 {
                     return Err(anyhow!("ACP session no longer exists"));
@@ -123,24 +127,25 @@ impl Turns {
             NativeConfiguration::Set { path, value } => (path, value),
         };
         let changed = diesel::update(
-            chat_sessions::table
-                .filter(chat_sessions::id.eq(session_id))
-                .filter(chat_sessions::acp_launch.is_not_null()),
+            turn_sessions::table
+                .filter(turn_sessions::session_id.eq(session_id))
+                .filter(turn_sessions::acp_launch.is_not_null()),
         )
-        .set(
-            chat_sessions::acp_configuration.eq(diesel::dsl::jsonb_set_1::<
+        .set((
+            turn_sessions::acp_configuration.eq(diesel::dsl::jsonb_set_1::<
                 diesel::sql_types::Jsonb,
                 diesel::sql_types::Json,
                 _,
                 _,
                 _,
             >(
-                store_sql::coalesce(chat_sessions::acp_configuration, serde_json::json!([])),
+                store_sql::coalesce(turn_sessions::acp_configuration, serde_json::json!([])),
                 path,
                 diesel::dsl::json::<diesel::sql_types::Text, _>(value.to_string()),
             )
             .nullable()),
-        )
+            turn_sessions::updated_at.eq(system::now_ms()),
+        ))
         .execute(&mut *store.conn())?;
         if changed != 1 {
             return Err(anyhow!("ACP session no longer exists"));

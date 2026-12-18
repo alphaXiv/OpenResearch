@@ -190,7 +190,7 @@ impl Chats {
             system::shell_env::list_synced_env().into_iter().collect();
         let store = Store::open()?;
         if let Some(session) = store.get_chat_session(session_id)? {
-            for var in store.project_env(&session.project_id)? {
+            for var in ::projects::project_env(&store, &session.project_id)? {
                 saved_env.insert(var.key, var.value);
             }
         }

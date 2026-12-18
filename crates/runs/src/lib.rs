@@ -42,9 +42,11 @@ use compute::backend::{
 };
 use compute::handle::{handle_of, is_engine_row, Handle};
 pub use db::{
-    cleanup_orphaned_run_artifacts, is_terminal_status, AfterQuit, OrphanPass, PendingWork,
-    RunNotice, StopBy, StopContext, FLAG_DELIVERY_UNCONFIRMED, INCOMPLETE_SIGNAL_NOTICE,
-    ORPHAN_PASS_BUDGET, SIGNAL_AVAILABILITY_PREFIX, WATCH_FLAG,
+    chat_has_active_run, chat_report_notices, chat_report_runs, chats_with_run_after_ended,
+    cleanup_orphaned_run_artifacts, experiments, first_run_end, is_terminal_status,
+    retire_legacy_runs, AfterQuit, OrphanPass, PendingWork, RunNotice, RunTables, StopBy,
+    StopContext, FLAG_DELIVERY_UNCONFIRMED, INCOMPLETE_SIGNAL_NOTICE, ORPHAN_PASS_BUDGET,
+    SIGNAL_AVAILABILITY_PREFIX, WATCH_FLAG,
 };
 pub use runtime::{ComputeAction, ComputeArgs, PromptEndpoint};
 pub use store::Phase;

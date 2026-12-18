@@ -87,7 +87,7 @@ impl command::Command for ProjectStarterPrompts {
         let (project, experiment_count) = tokio::task::spawn_blocking(move || {
             let store = Store::open()?;
             let project = ::runs::resolve::resolve_project(&store, &id)?;
-            let experiment_count = ::projects::experiments(&store, &project.id)?.len();
+            let experiment_count = ::runs::experiments(&store, &project.id)?.len();
             Ok::<_, ApiError>((project, experiment_count))
         })
         .await

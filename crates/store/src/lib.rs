@@ -1,22 +1,18 @@
 mod artifacts;
 mod chats;
-mod env;
-mod flags;
 mod hosts;
 mod model;
 mod notices;
 mod open;
 mod owner;
+mod owners;
 mod projects;
 pub mod rows;
 mod runs;
-pub mod schema;
 mod telemetry;
 mod turns;
-mod ui_state;
 pub use artifacts::log_path;
-pub use chats::{top_level_chat, ChatProjectMove, Delegation, StoredChatSession};
-pub use env::ProjectEnvVar;
+pub use chats::{ChatProjectMove, Delegation, StoredChatSession};
 pub use hosts::{SshHostTest, SOURCE_IDLE_MINUTES};
 pub use model::{scratch_root, LocalExperiment, LocalProject, UNNAMED_SCRATCH};
 pub use notices::{ATTENTION, RECOVERED, TERMINAL};
@@ -25,6 +21,7 @@ pub use open::{
     IMPORTING_STORE_FILE, LEGACY_STORE_FILE, STORE_FILE,
 };
 pub use owner::{claim_owner, is_owner};
+pub use owners::{owners, register, ChatTables, Owners, RunTables, TurnTables, WorkingChat};
 pub use projects::{ComputeDefault, ComputeTargetId, SlurmDefaults};
 pub use runs::{
     public_backend, Contact, EngineRunState, LaunchSpec, NotifyCursor, Phase, RunStatus, StoredRun,
@@ -32,4 +29,3 @@ pub use runs::{
 };
 pub use telemetry::{valid_model_label, InvocationIdentity};
 pub use turns::UNFINISHED_TURN_STATES;
-pub use ui_state::{RunBannerLevel, StoredAgentSelection, StoredUiState};

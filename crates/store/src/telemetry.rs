@@ -1,9 +1,4 @@
-use super::schema::native_invocation_identities;
-use super::Store;
-use diesel::prelude::*;
-use diesel::OptionalExtension;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use system::error::{anyhow, Result};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -47,20 +42,5 @@ impl InvocationIdentity {
             }
         }
         Ok(())
-    }
-}
-
-impl Store {
-    pub fn native_invocation_identity(
-        &self,
-        harness: &agents_contract::Harness,
-        call_id: &str,
-    ) -> Result<Option<InvocationIdentity>> {
-        let json: Option<Value> = native_invocation_identities::table
-            .find((harness, call_id))
-            .select(native_invocation_identities::identity_json)
-            .first(&mut *self.conn())
-            .optional()?;
-        Ok(json.map(serde_json::from_value).transpose()?)
     }
 }

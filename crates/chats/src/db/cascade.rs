@@ -1,7 +1,8 @@
+use super::schema;
 use super::ChatsDb;
 use diesel::prelude::*;
-use store::{schema, StoredChatSession, StoredRun};
 use store::{LocalExperiment, LocalProject};
+use store::{StoredChatSession, StoredRun};
 use system::error::Result;
 use turns::db::StoredChatMessage;
 

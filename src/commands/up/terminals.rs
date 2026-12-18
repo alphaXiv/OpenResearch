@@ -301,7 +301,7 @@ impl Terminals {
 
 fn owner_exists(project_id: &str, session_id: Option<String>) -> Result<bool> {
     let store = Store::open()?;
-    if store.get_local_project(project_id)?.is_none() {
+    if ::projects::get_local_project(&store, project_id)?.is_none() {
         return Ok(false);
     }
     Ok(match session_id {

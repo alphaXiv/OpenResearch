@@ -1,21 +1,6 @@
-use super::{schema, Store};
-use diesel::prelude::*;
 use serde::{Deserialize, Serialize};
-use system::error::Result;
 
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    Queryable,
-    Selectable,
-    Insertable,
-    schemars::JsonSchema,
-)]
-#[diesel(table_name = schema::runs, check_for_backend(diesel::sqlite::Sqlite))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredRun {
     pub id: String,
@@ -88,40 +73,6 @@ pub struct EngineRunState {
     pub cancel_accepted_at: Option<i64>,
     pub launch: Option<LaunchSpec>,
     pub notify_cursor: Option<NotifyCursor>,
-}
-
-impl Store {
-    pub fn count_active_runs(
-        &self,
-        processes_alive: impl Fn(&std::path::Path) -> Result<bool>,
-    ) -> Result<usize> {
-        use schema::runs;
-        let active = runs::table
-            .filter(runs::status.eq_any(["submitting", "starting", "running"]))
-            .select(runs::id)
-            .load::<String>(&mut *self.conn())?
-            .into_iter()
-            .collect::<std::collections::HashSet<_>>();
-        let mut count = active.len();
-        let entries = match std::fs::read_dir(self.data_dir.join("local-runs")) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(count),
-            Err(_) => return Ok(count + 1),
-        };
-        for entry in entries {
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(_) => return Ok(count + 1),
-            };
-            if active.contains(entry.file_name().to_string_lossy().as_ref()) {
-                continue;
-            }
-            if processes_alive(&entry.path()).unwrap_or(true) {
-                count += 1;
-            }
-        }
-        Ok(count)
-    }
 }
 
 pub fn public_backend(value: &serde_json::Value, launch: Option<&LaunchSpec>) -> serde_json::Value {

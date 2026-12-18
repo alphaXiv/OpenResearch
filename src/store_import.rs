@@ -2,13 +2,9 @@ mod legacy_upgrade;
 
 use std::path::{Path, PathBuf};
 
-use diesel::prelude::*;
-use diesel::sql_types::BigInt;
-
-use store::schema::runs;
 use store::{
-    connect, establish, is_db_locked, migrate, read_only_uri, Store, StoredRun,
-    IMPORTING_STORE_FILE, LEGACY_STORE_FILE, STORE_FILE,
+    connect, establish, is_db_locked, migrate, read_only_uri, Store, IMPORTING_STORE_FILE,
+    LEGACY_STORE_FILE, STORE_FILE,
 };
 use system::error::{anyhow, bail, Context, Result};
 use system::now_ms;
@@ -262,7 +258,6 @@ fn transfer(
     source: &str,
     importing: &Path,
 ) -> Result<Vec<store_sql::legacy_import::Note>> {
-    use diesel::sqlite::expression::dsl::json_extract_string;
     let mut conn = connect(importing)?;
     migrate(&mut conn, importing)?;
     store_sql::legacy_import::attach(&mut conn, source)?;
@@ -272,28 +267,7 @@ fn transfer(
     let tx = store.begin_immediate()?;
     store_sql::legacy_import::copy_rows(&mut store.conn())?;
     report.extend(store_sql::legacy_import::orphans(&mut store.conn())?);
-    let legacy_run = || {
-        json_extract_string(runs::backend_json, "$.kind")
-            .is_not("engine")
-            .or(json_extract_string(runs::backend_json, "$.handle.type").is("Legacy"))
-    };
-    diesel::update(runs::table.filter(legacy_run()))
-        .set(runs::contact.eq(None::<serde_json::Value>))
-        .execute(&mut *store.conn())?;
-    let lost: Vec<StoredRun> = diesel::update(
-        runs::table
-            .filter(runs::status.eq_any(["submitting", "starting", "running"]))
-            .filter(legacy_run()),
-    )
-    .set((
-        runs::status.eq("lost"),
-        runs::result_markdown.eq(LEGACY_RUN_LOST),
-        runs::updated_at.eq(now),
-        runs::ended_at
-            .eq(store_sql::greatest(runs::created_at, now.into_sql::<BigInt>()).nullable()),
-    ))
-    .returning(StoredRun::as_returning())
-    .get_results(&mut *store.conn())?;
+    let lost = ::runs::retire_legacy_runs(&store, LEGACY_RUN_LOST, now)?;
     ::runs::notify::adopt_legacy_notices(&store, &lost, LEGACY_RUN_LOST, now)?;
     tx.commit()?;
     let mut conn = store.into_conn();

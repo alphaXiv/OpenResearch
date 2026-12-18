@@ -9,10 +9,10 @@ pub fn saved(
     store: &store::Store,
     project_id: &str,
 ) -> Result<std::collections::HashMap<String, String>> {
-    Ok(merge(store.project_env(project_id)?))
+    Ok(merge(crate::project_env(store, project_id)?))
 }
 
-pub fn merge(project_vars: Vec<store::ProjectEnvVar>) -> std::collections::HashMap<String, String> {
+pub fn merge(project_vars: Vec<crate::ProjectEnvVar>) -> std::collections::HashMap<String, String> {
     let mut env: std::collections::HashMap<_, _> =
         system::shell_env::list_synced_env().into_iter().collect();
     env.extend(project_vars.into_iter().map(|var| (var.key, var.value)));

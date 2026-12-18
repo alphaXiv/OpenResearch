@@ -4,6 +4,7 @@ pub mod tools;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use account::StoredAgentSelection;
 use api::{
     bad_request, blocking_api, not_found, Admit, ApiError, Command, Host, Method, OkReply,
     StatusCode, OK,
@@ -13,7 +14,7 @@ use projects::routes::ProjectView;
 use runs::run::ApiRun;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use store::{LocalProject, Store, StoredAgentSelection, StoredChatSession};
+use store::{LocalProject, Store, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
 
@@ -675,7 +676,7 @@ pub struct CreateChatSessionReq {
 
 pub fn new_chat_settings(
     project_id: String,
-    preferences: store::StoredUiState,
+    preferences: account::StoredUiState,
     catalog: &Value,
 ) -> Result<CreateChatSessionReq> {
     let harnesses = catalog
@@ -1012,7 +1013,7 @@ pub fn report_routes(
     store: &Store,
     catalog: &Value,
 ) -> std::result::Result<Vec<runs::watch::WatchRoute>, ApiError> {
-    runs::watch::watch_routes(catalog, &store.ui_state()?)?.ok_or_else(|| {
+    runs::watch::watch_routes(catalog, &account::ui_state(store)?)?.ok_or_else(|| {
         ApiError(
             StatusCode::SERVICE_UNAVAILABLE,
             "orx is still reading which models your agents offer. Try again in a moment.".into(),
@@ -1138,7 +1139,7 @@ impl Command for CreateChatSession {
             }
         }
         if req.harness.is_none() {
-            let mut preferences = store.ui_state()?;
+            let mut preferences = account::ui_state(&store)?;
             let project = projects::settings(&store, &req.project_id)?;
             let pinned = project.agent;
             let from_project = pinned.is_some();
@@ -1352,7 +1353,7 @@ impl Command for ImportNativeChat {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct OpenSideChatReq {
-    agent: Option<store::StoredAgentSelection>,
+    agent: Option<account::StoredAgentSelection>,
 }
 
 pub struct OpenSideChat;
@@ -1425,7 +1426,7 @@ impl Command for DeleteChatSession {
         let store = Store::open()?;
         let scratch = store
             .get_chat_session(&id)?
-            .map(|session| store.get_local_project(&session.project_id))
+            .map(|session| ::projects::get_local_project(&store, &session.project_id))
             .transpose()?
             .flatten()
             .filter(store::LocalProject::is_unnamed_scratch);
@@ -1447,7 +1448,7 @@ impl Command for DeleteChatSession {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateChatSessionReq {
-    agent: Option<store::StoredAgentSelection>,
+    agent: Option<account::StoredAgentSelection>,
     #[schemars(with = "Option<String>")]
     harness: Option<agents::Harness>,
     #[serde(default, deserialize_with = "present_nullable_string")]
@@ -1523,7 +1524,7 @@ impl Command for SetChatConfiguration {
     }
 }
 
-pub fn check_agent(agent: &store::StoredAgentSelection) -> Result<(), ApiError> {
+pub fn check_agent(agent: &account::StoredAgentSelection) -> Result<(), ApiError> {
     if agents::agent(&agent.harness).is_none() {
         return Err(bad_request("Choose an available agent"));
     }
@@ -1933,7 +1934,7 @@ pub struct SendChatReq {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct TakeOverChatReq {
-    agent: store::StoredAgentSelection,
+    agent: account::StoredAgentSelection,
     #[serde(flatten)]
     message: SendChatReq,
 }
@@ -2112,7 +2113,7 @@ pub async fn submit_chat_message(
     state: Cx,
     id: String,
     req: SendChatReq,
-    agent: Option<store::StoredAgentSelection>,
+    agent: Option<account::StoredAgentSelection>,
 ) -> std::result::Result<Submitted, ApiError> {
     state.host.admit(Admit::Server)?;
     state.host.admit(Admit::DataDir)?;

@@ -75,8 +75,7 @@ impl Chats {
         };
         let orx_input = match kind {
             ForkKind::Retry if anchor_parts.iter().any(|part| part.orx.is_some()) => {
-                ChatsDb(&store)
-                    .chat_turn_for_user_message(session_id, &anchor.id)?
+                turns::db::chat_turn_for_user_message(&store, session_id, &anchor.id)?
                     .map(|turn| turn.prepared_input)
             }
             _ => None,
@@ -249,7 +248,7 @@ impl Chats {
     pub(crate) async fn open_side_chat(
         &self,
         parent: &StoredChatSession,
-        agent: Option<store::StoredAgentSelection>,
+        agent: Option<account::StoredAgentSelection>,
     ) -> Result<StoredChatSession> {
         let catalog = self.harnesses.lock().unwrap().clone();
         let store = Store::open()?;

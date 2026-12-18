@@ -1,7 +1,7 @@
+use super::schema::telemetry_pending_events;
 use super::AccountDb;
 use diesel::prelude::*;
 use serde_json::Value;
-use store::schema::{chat_usage_executions, telemetry_pending_events};
 use system::error::Result;
 
 pub fn stage(store: &store::Store, event_id: &str, payload: &Value) -> Result<()> {
@@ -34,17 +34,11 @@ impl AccountDb<'_> {
     }
 
     pub fn purge_pending_telemetry(self) -> Result<()> {
-        use store::schema::runs;
+        let owners = store::owners()?;
         let tx = self.begin_immediate()?;
         diesel::delete(telemetry_pending_events::table).execute(&mut *self.conn())?;
-        diesel::update(runs::table.filter(runs::telemetry_report.is_not_null()))
-            .set(runs::telemetry_report.eq(None::<Value>))
-            .execute(&mut *self.conn())?;
-        diesel::update(
-            chat_usage_executions::table.filter(chat_usage_executions::outcome.is_null()),
-        )
-        .set(chat_usage_executions::suppressed.eq(true))
-        .execute(&mut *self.conn())?;
+        owners.runs.drop_telemetry_reports(self.0)?;
+        owners.turns.suppress_unreported_usage(self.0)?;
         tx.commit()?;
         Ok(())
     }

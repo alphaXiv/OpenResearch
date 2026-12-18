@@ -97,9 +97,11 @@ impl Api {
         let warnings = {
             let store = self.store();
             let mut warnings = crate::local::trackio::launch_warnings(&store, &project, &backend)?;
-            warnings.extend(store.get_local_project(&project)?.and_then(|project| {
-                ::runs::experiments::legacy_root_warning(&project, experiment)
-            }));
+            warnings.extend(
+                ::projects::get_local_project(&store, &project)?.and_then(|project| {
+                    ::runs::experiments::legacy_root_warning(&project, experiment)
+                }),
+            );
             warnings
         };
         let warned = |error: system::error::Error| {

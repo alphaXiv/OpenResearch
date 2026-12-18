@@ -217,7 +217,7 @@ pub fn cited_message(store: &Store, cited: &str) -> Result<Option<StoredChatMess
     if let Some(message) = turns::Turns::message(store, cited)? {
         return Ok(Some(message));
     }
-    let ids = ChatsDb(store).chat_message_ids_with_prefix(hex)?;
+    let ids = turns::db::chat_message_ids_with_prefix(store, hex)?;
     let [id] = ids.as_slice() else {
         return Ok(None);
     };

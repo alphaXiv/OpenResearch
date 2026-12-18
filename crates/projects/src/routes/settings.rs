@@ -1,8 +1,9 @@
 use super::*;
 use crate::db::ProjectSettings;
 use crate::db::ProjectsDb;
+use account::StoredAgentSelection;
 use agents::profiles::present;
-use store::{ComputeDefault, SlurmDefaults, StoredAgentSelection};
+use store::{ComputeDefault, SlurmDefaults};
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -42,9 +43,7 @@ impl Command for GetProjectSettings {
         (): (),
     ) -> std::result::Result<ProjectSettings, ApiError> {
         let store = Store::open()?;
-        store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        crate::get_local_project(&store, &id)?.ok_or_else(|| not_found("project"))?;
         Ok(ProjectsDb(&store).project_settings(&id)?)
     }
 }
@@ -105,9 +104,7 @@ impl Command for UpdateProjectSettings {
             .map_err(bad_request)?;
 
         let store = Store::open()?;
-        store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        crate::get_local_project(&store, &id)?.ok_or_else(|| not_found("project"))?;
         let saved = ProjectsDb(&store).update_project_settings(&id, |settings| {
             if let Some(slurm) = slurm {
                 settings.slurm = slurm;

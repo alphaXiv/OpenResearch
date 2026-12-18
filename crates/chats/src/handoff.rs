@@ -283,7 +283,7 @@ pub fn position_for(store: &Store, session: &StoredChatSession) -> Result<Positi
     Ok(position(
         session,
         &path,
-        &ChatsDb(store).unconfirmed_chat_replies(&session.id)?,
+        &turns::db::unconfirmed_chat_replies(store, &session.id)?,
     ))
 }
 
@@ -322,7 +322,7 @@ pub fn context(
         return Ok(String::new());
     }
     let mut state = format!("Chat: `{}`\n", session.id);
-    if let Some(project) = store.get_local_project(&session.project_id)? {
+    if let Some(project) = ::projects::get_local_project(store, &session.project_id)? {
         let checkout =
             projects::checkout(store, &project, Some(&session.id), projects::Create::No)?;
         if checkout.kind == projects::CheckoutKind::Worktree {
@@ -491,8 +491,7 @@ pub fn recovery_snapshot(session_id: &str, current_turn_id: &str) -> Result<Stri
     let session = store
         .get_chat_session(session_id)?
         .ok_or_else(|| system::error::anyhow!("chat session not found"))?;
-    let current_user_id = ChatsDb(&store)
-        .get_chat_turn(session_id, current_turn_id)?
+    let current_user_id = turns::db::get_chat_turn(&store, session_id, current_turn_id)?
         .and_then(|turn| turn.user_message_id);
     let window = session
         .context_usage_json

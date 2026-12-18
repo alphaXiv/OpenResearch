@@ -421,7 +421,7 @@ impl Command for ListExperiments {
     async fn handle(_: Cx, ProjectIdPath { id }: ProjectIdPath, (): ()) -> Answer<ExperimentList> {
         let store = Store::open()?;
         let project = crate::resolve::resolve_project(&store, &id)?;
-        let experiments = ::projects::experiments(&store, &project.id)?;
+        let experiments = crate::db::experiments(&store, &project.id)?;
         Ok(ExperimentList {
             experiments,
             project: ProjectView::of(project),
@@ -775,7 +775,7 @@ impl Command for ListProjectRuns {
             let store = Store::open()?;
             let project = crate::resolve::resolve_project(&store, &id)?;
             let titles: serde_json::Map<String, Value> =
-                ::projects::experiments(&store, &project.id)?
+                crate::db::experiments(&store, &project.id)?
                     .into_iter()
                     .map(|exp| (exp.id.clone(), json!(exp.display_name())))
                     .collect();

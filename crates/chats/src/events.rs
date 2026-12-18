@@ -58,8 +58,7 @@ impl ChatEvents {
         let session = store
             .get_chat_session(&self.session_id)?
             .ok_or_else(|| anyhow!("chat {} is gone", self.session_id))?;
-        store
-            .get_local_project(&session.project_id)?
+        ::projects::get_local_project(&store, &session.project_id)?
             .ok_or_else(|| anyhow!("the project of chat {} is gone", self.session_id))
     }
 }
@@ -335,9 +334,8 @@ impl SessionModels for ChatEvents {
     }
 
     fn rerouted(&self, key: &str) -> Option<String> {
-        let identity = Store::open()
-            .ok()?
-            .native_invocation_identity(&self.harness, key);
+        let identity =
+            turns::db::native_invocation_identity(&Store::open().ok()?, &self.harness, key);
         Some(identity.ok()??.model)
     }
 
@@ -346,7 +344,7 @@ impl SessionModels for ChatEvents {
     }
 
     fn review(&self) -> Result<Option<String>> {
-        Ok(Store::open()?.ui_state()?.opencode_review_model)
+        Ok(account::ui_state(&Store::open()?)?.opencode_review_model)
     }
 }
 

@@ -1,3 +1,4 @@
+use super::schema::{runs, watch_auth_refusals, watch_counts, watch_look_runs, watch_looks};
 use super::RunsDb;
 use super::{NewFlag, Raise};
 use diesel::prelude::*;
@@ -8,9 +9,6 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use store::rows::Lossy;
-use store::schema::{
-    chat_sessions, runs, ui_state, watch_auth_refusals, watch_counts, watch_look_runs, watch_looks,
-};
 use system::error::{anyhow, Result};
 
 #[derive(Debug, Clone, PartialEq, Queryable, Selectable)]
@@ -77,11 +75,10 @@ impl RunsDb<'_> {
         now: i64,
     ) -> Result<i64> {
         let tx = self.begin_immediate()?;
-        let chat_exists = diesel::select(diesel::dsl::exists(
-            chat_sessions::table.find(chat_session_id),
-        ))
-        .get_result::<bool>(&mut *self.conn())?;
-        if !chat_exists {
+        if !store::owners()?
+            .chats
+            .chat_session_exists(self.0, chat_session_id)?
+        {
             return Err(anyhow!(
                 "Cannot record a watcher look for deleted chat {chat_session_id}"
             ));
@@ -126,11 +123,7 @@ impl RunsDb<'_> {
             watch_looks::table
                 .filter(watch_looks::id.eq(id))
                 .filter(watch_looks::state.eq("prepared"))
-                .filter(diesel::dsl::exists(
-                    ui_state::table
-                        .filter(ui_state::id.eq(1))
-                        .filter(ui_state::run_watching),
-                )),
+                .filter(account::run_watching()),
         )
         .set(watch_looks::state.eq("sent"))
         .execute(&mut *self.conn())?
@@ -292,7 +285,7 @@ impl RunsDb<'_> {
     }
 
     pub fn watch_look_company(self, run_id: &str) -> Result<Vec<(i64, Option<String>)>> {
-        use store::schema::local_experiments;
+        use super::schema::local_experiments;
         let subject_looks = watch_look_runs::table
             .filter(watch_look_runs::run_id.eq(run_id))
             .select(watch_look_runs::look_id)
@@ -410,12 +403,7 @@ impl RunsDb<'_> {
     }
 
     pub fn chat_watch_route(self, chat: &str) -> Result<Option<Option<String>>> {
-        let model = chat_sessions::table
-            .find(chat)
-            .select(chat_sessions::watch_model)
-            .first::<Option<Value>>(&mut *self.conn())
-            .optional()?
-            .flatten();
+        let model = store::owners()?.chats.chat_watch_model(self.0, chat)?;
         Ok(model.map(|model| model["route"].as_str().map(str::to_owned)))
     }
 

@@ -231,7 +231,7 @@ async fn generate_uncached(
 
 pub fn preferred_agent() -> Option<StarterAgent> {
     store::Store::open()
-        .and_then(|store| store.ui_state())
+        .and_then(|store| account::ui_state(&store))
         .ok()
         .and_then(|state| state.preferred_agent)
         .map(|agent| StarterAgent {

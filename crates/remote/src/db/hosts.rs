@@ -1,8 +1,8 @@
+use super::schema;
 use super::HostsDb;
 use diesel::prelude::*;
 use diesel::upsert::excluded;
 use serde::{Deserialize, Serialize};
-use store::schema;
 use store::SshHostTest;
 use store::SOURCE_IDLE_MINUTES;
 use system::error::{Context, Result};

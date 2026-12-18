@@ -254,7 +254,7 @@ fn stage(
             .filter(|id| chats.iter().any(|chat| &chat.id == id))
     };
 
-    let experiments = ::projects::experiments(store, &project.id)?;
+    let experiments = ::runs::experiments(store, &project.id)?;
     let runs = ::runs::Runs::find(store, ::runs::Find::Project(&project.id))?
         .into_iter()
         .filter(|run| runs::is_terminal_status(&run.status))
@@ -740,8 +740,7 @@ fn import_staged(
                 .iter()
                 .any(|definition| agents::acp_harness(definition).is_ok_and(|id| id == *harness))
     };
-    let fallback_harness = store
-        .ui_state()?
+    let fallback_harness = account::ui_state(store)?
         .preferred_agent
         .map(|agent| agent.harness)
         .filter(|harness| known(harness))

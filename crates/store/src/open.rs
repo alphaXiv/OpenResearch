@@ -255,6 +255,14 @@ impl Store {
         })
     }
 
+    pub fn begin_read(&self) -> Result<Transaction<'_>> {
+        AnsiTransactionManager::begin_transaction(&mut *self.conn())?;
+        Ok(Transaction {
+            store: self,
+            open: true,
+        })
+    }
+
     pub fn checkpoint(&self) -> Result<()> {
         store_sql::checkpoint(&mut self.conn())?;
         Ok(())

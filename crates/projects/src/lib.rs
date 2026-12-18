@@ -16,7 +16,7 @@ use system::error::Result;
 use system::now_ms;
 
 use crate::db::ProjectsDb;
-pub use crate::db::{experiments, ProjectSettings};
+pub use crate::db::{get_local_project, project_env, project_name, ProjectEnvVar, ProjectSettings};
 use git::Repo;
 
 pub fn create_if_absent(store: &Store, project: &LocalProject) -> Result<bool> {
@@ -81,7 +81,7 @@ pub struct ComputeTarget {
 }
 
 pub fn get(store: &Store, project_id: &str) -> Result<LocalProject> {
-    store.get_local_project(project_id)?.ok_or_else(|| {
+    crate::get_local_project(store, project_id)?.ok_or_else(|| {
         api::NotFound(format!(
             "Project {project_id} was not found. `orx projects` lists their ids."
         ))
@@ -816,8 +816,7 @@ fn recover_move(
             target,
             tip,
         } => {
-            let project = store
-                .get_local_project(project_id)?
+            let project = crate::get_local_project(store, project_id)?
                 .ok_or_else(|| system::error::anyhow!("project {project_id} was not found"))?;
             if !project.is_scratch() {
                 unmark(&target, project_id);
@@ -848,7 +847,7 @@ fn recover_move(
             moved,
             old_link,
         } => {
-            if store.get_local_project(project_id)?.is_some() {
+            if crate::get_local_project(store, project_id)?.is_some() {
                 agents::native_chats::relocate_sessions(&worktree, &moved);
                 system::git::run(Some(&source_repo), &["worktree", "prune"])?;
                 unmark(&target, project_id);

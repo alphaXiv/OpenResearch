@@ -1,8 +1,8 @@
+use super::schema;
 use super::RunsDb;
 use super::WATCH_FLAG;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Nullable, Text};
-use store::schema;
 use store::ATTENTION;
 use store::RECOVERED;
 use store::TERMINAL;
@@ -80,11 +80,10 @@ pub(super) type NoticeFilter = Box<
 >;
 
 pub(super) fn notice_has_turn() -> NoticeFilter {
-    use schema::{chat_turns, run_notices as n};
-    Box::new(diesel::dsl::exists(
-        chat_turns::table
-            .filter(chat_turns::session_id.eq(n::chat_session_id))
-            .filter(chat_turns::client_turn_id.nullable().eq(n::client_turn_id)),
+    use schema::run_notices as n;
+    Box::new(turns::db::turn_exists(
+        store_sql::fragment(n::chat_session_id),
+        store_sql::fragment(n::client_turn_id),
     ))
 }
 
@@ -158,15 +157,14 @@ impl RunsDb<'_> {
         body: &str,
         created_at: i64,
     ) -> Result<bool> {
-        use schema::{chat_sessions, run_notices as n, runs};
+        use schema::{run_notices as n, runs};
+        let chats = store::owners()?.chats;
         let done = diesel::alias!(schema::run_notices as done);
         Ok(diesel::insert_into(n::table)
             .values(
                 runs::table
                     .filter(runs::id.eq(run_id))
-                    .filter(diesel::dsl::exists(
-                        chat_sessions::table.find(chat_session_id),
-                    ))
+                    .filter(chats.chat_exists(store_sql::bound_text(chat_session_id)))
                     .filter(diesel::dsl::not(diesel::dsl::exists(
                         done.filter(done.field(n::run_id).eq(run_id))
                             .filter(done.field(n::chat_session_id).eq(chat_session_id))
@@ -196,7 +194,8 @@ impl RunsDb<'_> {
     }
 
     pub fn dismiss_run_notices(self, run_id: &str, chat: &str, now: i64) -> Result<()> {
-        use schema::{chat_sessions, run_notices as n, runs};
+        use schema::{run_notices as n, runs};
+        let chats = store::owners()?.chats;
         let undelivered = n::table
             .filter(n::run_id.eq(run_id))
             .filter(n::chat_session_id.eq(chat))
@@ -207,7 +206,7 @@ impl RunsDb<'_> {
             .values(
                 runs::table
                     .filter(runs::id.eq(run_id))
-                    .filter(diesel::dsl::exists(chat_sessions::table.find(chat)))
+                    .filter(chats.chat_exists(store_sql::bound_text(chat)))
                     .select((
                         runs::id,
                         chat.into_sql::<Text>(),
@@ -533,22 +532,20 @@ impl RunsDb<'_> {
     }
 
     fn acknowledge_covered_signal_notice(self, notice: &RunNotice, cause: &str) -> Result<bool> {
-        use schema::{chat_turns, run_notices as n};
+        use schema::run_notices as n;
         let details = RunNotice::terminal_signal_details(&notice.run_id, cause);
         let needle = format!("{SIGNAL_AVAILABILITY_PREFIX}{details}");
         let tx = self.begin_immediate()?;
         let covered = diesel::select(diesel::dsl::exists(
             n::table
-                .inner_join(
-                    chat_turns::table.on(chat_turns::session_id
-                        .eq(n::chat_session_id)
-                        .and(chat_turns::client_turn_id.nullable().eq(n::client_turn_id))),
-                )
                 .filter(n::run_id.eq(&notice.run_id))
                 .filter(n::chat_session_id.eq(&notice.chat_session_id))
                 .filter(n::dedupe.eq(TERMINAL))
-                .filter(chat_turns::delivery_state.eq("accepted"))
-                .filter(store_sql::instr(chat_turns::prepared_input, needle).gt(0)),
+                .filter(turns::db::accepted_turn_mentions(
+                    store_sql::fragment(n::chat_session_id),
+                    store_sql::fragment(n::client_turn_id),
+                    needle,
+                )),
         ))
         .get_result::<bool>(&mut *self.conn())?;
         if !covered {
@@ -662,12 +659,10 @@ pub fn adopt_legacy_notices(
         .load::<String>(&mut *store.conn())?
         .into_iter()
         .collect::<std::collections::HashSet<_>>();
-    let kept_chats = schema::chat_sessions::table
-        .filter(schema::chat_sessions::id.eq_any(wakeups.iter().map(|wakeup| &wakeup.1)))
-        .select(schema::chat_sessions::id)
-        .load::<String>(&mut *store.conn())?
-        .into_iter()
-        .collect::<std::collections::HashSet<_>>();
+    let kept_chats = store::owners()?.chats.existing_chats(
+        store,
+        wakeups.iter().map(|wakeup| wakeup.1.clone()).collect(),
+    )?;
     let wakeups = wakeups
         .into_iter()
         .filter(|wakeup| kept_runs.contains(&wakeup.0) && kept_chats.contains(&wakeup.1))

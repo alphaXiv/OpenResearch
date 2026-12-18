@@ -1,0 +1,33 @@
+--- a/src/db/schema.rs
++++ b/src/db/schema.rs
+@@ -19,9 +19,9 @@
+         repo_path -> Text,
+         run_command -> Nullable<Text>,
+         paper_id -> Nullable<Text>,
+-        workspace_state_json -> Nullable<Binary>,
+-        icon_json -> Nullable<Binary>,
+-        settings_json -> Nullable<Binary>,
++        workspace_state_json -> Nullable<Jsonb>,
++        icon_json -> Nullable<Jsonb>,
++        settings_json -> Nullable<Jsonb>,
+         proposal_id -> Nullable<Text>,
+         created_at -> BigInt,
+         updated_at -> BigInt,
+@@ -35,7 +35,7 @@
+         overleaf_project_id -> Text,
+         host -> Text,
+         head -> Text,
+-        baseline -> Binary,
++        baseline -> Jsonb,
+         root -> Text,
+     }
+ }
+@@ -53,7 +53,7 @@
+ diesel::table! {
+     project_moves (project_id) {
+         project_id -> Text,
+-        state -> Binary,
++        state -> Jsonb,
+     }
+ }
+ 

@@ -1,9 +1,9 @@
+use super::schema::{chat_sessions, usage_limits};
 use super::ChatsDb;
 use diesel::prelude::*;
 use diesel::sql_types::Text;
 use diesel::OptionalExtension;
 use serde::Serialize;
-use store::schema::{chat_sessions, usage_limits};
 use system::error::Result;
 use system::now_ms;
 

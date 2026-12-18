@@ -261,7 +261,7 @@ impl Command for ListHarnesses {
 
     async fn handle(cx: Cx, (): (), q: HarnessQuery) -> std::result::Result<HarnessList, ApiError> {
         let mut payload = cx.catalog.payload(&q).await;
-        let hidden = store::Store::open()?.ui_state()?.hidden_agents;
+        let hidden = account::ui_state(&store::Store::open()?)?.hidden_agents;
         let used = (cx.wiring.chat_agents_used)()?;
         for entry in payload["harnesses"].as_array_mut().into_iter().flatten() {
             entry["off"] = json!(crate::models::routes::turned_off(entry, &hidden));

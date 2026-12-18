@@ -56,7 +56,8 @@ pub mod text {
 }
 
 pub use db::{
-    SearchPage, SearchRequest, SwarmQuestionStatus, SwarmStatus, UsageLimit, CHAT_ATTACHMENTS_DIR,
+    ChatTables, SearchPage, SearchRequest, SwarmQuestionStatus, SwarmStatus, UsageLimit,
+    CHAT_ATTACHMENTS_DIR,
 };
 pub use usage_hold::LimitChange;
 use view::{Background, ChatSessionView, DelegateLink, PendingProject, QueuedItem};
@@ -161,8 +162,7 @@ pub(crate) fn import_native_chat(
     if let Some(existing) = ChatsDb(store).chat_session_for_native_id(native_id)? {
         return Ok(existing);
     }
-    let project = store
-        .get_local_project(project_id)?
+    let project = ::projects::get_local_project(store, project_id)?
         .ok_or_else(|| anyhow!("project is gone"))?;
     let messages = agents::native_chats::transcript(harness, native_id)?;
     let title = title
@@ -655,7 +655,7 @@ pub(crate) async fn build_steer_message(
     };
     let (project, mut worktree) = {
         let store = Store::open()?;
-        let project = store.get_local_project(&session.project_id)?;
+        let project = ::projects::get_local_project(&store, &session.project_id)?;
         let worktree = match &project {
             Some(project) => existing_worktree(&store, project, &session.id)?,
             None => None,
@@ -1653,8 +1653,7 @@ impl Chats {
         let mut session = store
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
-        let mut turn = ChatsDb(&store)
-            .get_chat_turn(session_id, turn_id)?
+        let mut turn = turns::db::get_chat_turn(&store, session_id, turn_id)?
             .ok_or_else(|| anyhow!("chat turn not found"))?;
         if let Some(recovered_by) = turn.recovered_by_turn_id.clone() {
             return Ok(SendMessageResult {
@@ -1754,8 +1753,7 @@ impl Chats {
         }
         match action {
             "retry" if !agent_switched && !interrupted => {
-                let project = store
-                    .get_local_project(&session.project_id)?
+                let project = ::projects::get_local_project(&store, &session.project_id)?
                     .ok_or_else(|| anyhow!("project not found"))?;
                 let settings_json = serde_json::to_value(&settings)?;
                 let mut assistant = turns::Turns::message(&store, &turn.assistant_message_id)?
@@ -1789,7 +1787,9 @@ impl Chats {
                 }
                 let persist_retry = self
                     .persist_recovery_settings(&store, &mut session, &settings, None)
-                    .and_then(|()| ChatsDb(&store).set_chat_turn_settings(turn_id, &settings_json))
+                    .and_then(|()| {
+                        turns::db::set_chat_turn_settings(&store, turn_id, &settings_json)
+                    })
                     .and_then(|()| {
                         turns::Turns::upsert_message(
                             &store,
@@ -1956,7 +1956,7 @@ impl Chats {
                     )? {
                         self.emit(TurnEvent::message(&failed_assistant, session_id));
                     }
-                } else if !ChatsDb(&store).mark_chat_turn_recovered(turn_id, &recovered_by)? {
+                } else if !turns::db::mark_chat_turn_recovered(&store, turn_id, &recovered_by)? {
                     return Ok(SendMessageResult {
                         turn_id: recovered_by,
                         queued: false,
@@ -2373,8 +2373,9 @@ impl Chats {
             match session.native_session_id.as_deref() {
                 Some(native_id) => {
                     session.model.is_some()
-                        || ChatsDb(&store)
-                            .chat_native_thread_has_named_model(session_id, native_id)?
+                        || turns::db::chat_native_thread_has_named_model(
+                            &store, session_id, native_id,
+                        )?
                 }
                 None => false,
             }
@@ -2487,11 +2488,10 @@ impl Chats {
             session.plan_reset_pending = reset_pending;
             changes.insert(session_id.to_string(), (revision, plan_mode));
         }
-        let has_messages = ChatsDb(&store).has_chat_messages(session_id)?;
+        let has_messages = turns::db::has_chat_messages(&store, session_id)?;
         let starts_session = is_initial_chat_message(transcript_text.as_deref(), has_messages)
             || (has_annotations && !has_messages);
-        let project = store
-            .get_local_project(&session.project_id)?
+        let project = ::projects::get_local_project(&store, &session.project_id)?
             .ok_or_else(|| anyhow!("project not found"))?;
         if let Some(level) = overrides.reasoning_level.filter(|l| !l.is_empty()) {
             if session.reasoning_level.as_deref() != Some(level.as_str()) {
@@ -3131,7 +3131,9 @@ impl Chats {
         if let Some(session) = session {
             cleanup_session_transcript_artifacts(&session.id);
             if worktree_owner == session_id {
-                if let Ok(Some(project)) = store.get_local_project(&session.project_id) {
+                if let Ok(Some(project)) =
+                    ::projects::get_local_project(&store, &session.project_id)
+                {
                     cleanup_session_worktree(&project, session_id);
                 }
             }

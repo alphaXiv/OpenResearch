@@ -140,7 +140,8 @@ pub fn chat_news(store: &Store, leases: &Leases, subscriber: Option<&str>) -> Re
 }
 
 fn echoes_its_subscriber(store: &Store, ready: &ReadyChatSubscription) -> Result<bool> {
-    let Some(turn) = ChatsDb(store).get_chat_turn(&ready.target_session_id, &ready.turn_id)? else {
+    let Some(turn) = turns::db::get_chat_turn(store, &ready.target_session_id, &ready.turn_id)?
+    else {
         return Ok(false);
     };
     let Some(message) = turn
@@ -202,7 +203,7 @@ fn answer_text(
     model: &str,
 ) -> Result<(String, OrxDisplay)> {
     let id = &ready.target_session_id;
-    let turn = ChatsDb(store).get_chat_turn(id, &ready.turn_id)?;
+    let turn = turns::db::get_chat_turn(store, id, &ready.turn_id)?;
     let answer = answer(store, &ready.assistant_message_id)?;
     let mut text = format!(
         "{ORX_MESSAGE_PREFIX}Chat `{id}` ({model}) finished its turn: **{}**.",

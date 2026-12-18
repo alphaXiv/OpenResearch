@@ -1,7 +1,7 @@
+use super::schema;
 use super::ChatsDb;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Nullable, Text};
-use store::schema;
 use system::error::Result;
 use system::lease::Leases;
 use system::now_ms;
@@ -32,15 +32,8 @@ pub struct ReadyChatSubscription {
     told_turn_id: Option<String>,
 }
 
-#[derive(Queryable)]
-struct LatestTurn {
-    id: String,
-    state: String,
-    assistant_message_id: String,
-    updated_at: i64,
-}
+type SubscriptionRow = (String, String, bool, Option<String>, Option<String>, i64);
 
-#[derive(Queryable)]
 struct Subscribed {
     subscriber_session_id: String,
     target_session_id: String,
@@ -48,7 +41,7 @@ struct Subscribed {
     told_turn_id: Option<String>,
     told_prompt_id: Option<String>,
     created_at: i64,
-    turn: Option<LatestTurn>,
+    turn: Option<turns::db::LatestTurn>,
 }
 
 struct Latest {
@@ -59,20 +52,9 @@ struct Latest {
 
 impl ChatsDb<'_> {
     fn latest_subscribed_turns(self, subscriber: Option<&str>) -> Result<Vec<Latest>> {
-        use schema::{chat_queued_messages as q, chat_subscriptions as s, chat_turns as t};
-        let newest = diesel::alias!(schema::chat_turns as newest);
+        use schema::{chat_queued_messages as q, chat_subscriptions as s};
+        let tx = self.begin_read()?;
         let mut query = s::table
-            .left_join(
-                t::table.on(t::id.nullable().eq(newest
-                    .filter(newest.field(t::session_id).eq(s::target_session_id))
-                    .order((
-                        newest.field(t::created_at).desc(),
-                        store_sql::alias_rowid(newest).desc(),
-                    ))
-                    .select(newest.field(t::id))
-                    .limit(1)
-                    .single_value())),
-            )
             .select((
                 s::subscriber_session_id,
                 s::target_session_id,
@@ -80,13 +62,40 @@ impl ChatsDb<'_> {
                 s::told_turn_id,
                 s::told_prompt_id,
                 s::created_at,
-                (t::id, t::state, t::assistant_message_id, t::updated_at).nullable(),
             ))
             .into_boxed();
         if let Some(subscriber) = subscriber {
             query = query.filter(s::subscriber_session_id.eq(subscriber));
         }
-        let rows: Vec<Subscribed> = query.load(&mut *self.conn())?;
+        let subscriptions: Vec<SubscriptionRow> = query.load(&mut *self.conn())?;
+        let latest = turns::db::latest_turns(
+            self.0,
+            &subscriptions
+                .iter()
+                .map(|row| row.1.as_str())
+                .collect::<Vec<_>>(),
+        )?;
+        let rows: Vec<Subscribed> = subscriptions
+            .into_iter()
+            .map(
+                |(
+                    subscriber_session_id,
+                    target_session_id,
+                    paused,
+                    told_turn_id,
+                    told_prompt_id,
+                    created_at,
+                )| Subscribed {
+                    turn: latest.get(&target_session_id).cloned(),
+                    subscriber_session_id,
+                    target_session_id,
+                    paused,
+                    told_turn_id,
+                    told_prompt_id,
+                    created_at,
+                },
+            )
+            .collect();
         let targets: Vec<&str> = rows
             .iter()
             .map(|row| row.target_session_id.as_str())
@@ -98,6 +107,7 @@ impl ChatsDb<'_> {
             .load::<String>(&mut *self.conn())?
             .into_iter()
             .collect();
+        tx.commit()?;
         Ok(rows
             .into_iter()
             .map(|row| {
@@ -252,32 +262,13 @@ impl ChatsDb<'_> {
     }
 
     pub fn untold_chat_answers(self, ready: &ReadyChatSubscription) -> Result<Vec<String>> {
-        use diesel::dsl::{exists, not};
-        use schema::chat_turns as e;
-        let (now, told) = diesel::alias!(schema::chat_turns as now, schema::chat_turns as told);
-        let mut query = e::table
-            .inner_join(now.on(now.field(e::id).eq(&ready.turn_id)))
-            .filter(e::session_id.eq(&ready.target_session_id))
-            .filter(e::id.ne(now.field(e::id)))
-            .filter(e::state.eq_any(["completed", "failed", "interrupted"]))
-            .filter(e::updated_at.ge(ready.subscribed_at))
-            .filter(store_sql::row_lt(
-                (e::created_at, store_sql::rowid(e::table)),
-                (now.field(e::created_at), store_sql::alias_rowid(now)),
-            ))
-            .select(e::assistant_message_id)
-            .order((e::created_at, store_sql::rowid(e::table)))
-            .into_boxed();
-        if let Some(told_turn_id) = ready.told_turn_id.as_deref() {
-            query = query.filter(not(exists(
-                told.filter(told.field(e::id).eq(told_turn_id))
-                    .filter(store_sql::row_le(
-                        (e::created_at, store_sql::rowid(e::table)),
-                        (told.field(e::created_at), store_sql::alias_rowid(told)),
-                    )),
-            )));
-        }
-        Ok(query.load(&mut *self.conn())?)
+        turns::db::untold_answers(
+            self.0,
+            &ready.target_session_id,
+            &ready.turn_id,
+            ready.subscribed_at,
+            ready.told_turn_id.as_deref(),
+        )
     }
 
     pub fn claim_chat_subscription(
@@ -287,7 +278,7 @@ impl ChatsDb<'_> {
         target: &str,
         event: ToldEvent,
     ) -> Result<Option<String>> {
-        use schema::{chat_subscriptions as s, chat_turns as t};
+        use schema::chat_subscriptions as s;
         let tx = self.begin_immediate()?;
         let Some((told_turn, told_prompt)) = s::table
             .find((subscriber, target))
@@ -304,13 +295,7 @@ impl ChatsDb<'_> {
                     && match told_turn {
                         None => true,
                         Some(told_turn) => {
-                            let position = |turn: &str| {
-                                t::table
-                                    .find(turn)
-                                    .select((t::created_at, store_sql::rowid(t::table)))
-                                    .first::<(i64, i64)>(&mut *self.conn())
-                                    .optional()
-                            };
+                            let position = |turn: &str| turns::db::turn_position(self.0, turn);
                             match (position(id)?, position(&told_turn)?) {
                                 (Some(event), Some(told)) => event > told,
                                 _ => true,

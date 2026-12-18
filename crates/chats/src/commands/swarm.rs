@@ -10,9 +10,10 @@ use crate::db::ChatsDb;
 use crate::db::{StoredSwarm, StoredSwarmMember, SwarmConfig};
 use crate::db::{StoredSwarmPost, StoredSwarmQuestion};
 use crate::swarm::{self, StartSwarmRequest, SwapBy};
+use account::StoredAgentSelection;
 use agents::FailureCause;
 use runs::is_terminal_status;
-use store::{Store, StoredAgentSelection};
+use store::Store;
 use system::now_ms;
 
 #[derive(Deserialize, JsonSchema)]

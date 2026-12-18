@@ -1,5 +1,4 @@
 use super::*;
-use crate::db::AppDb;
 
 #[derive(Serialize, Deserialize, schemars::JsonSchema)]
 pub(super) struct DashboardLocale {
@@ -67,7 +66,7 @@ impl command::Command for GetUiState {
         (): (),
     ) -> std::result::Result<crate::workspace_state::UiState, ApiError> {
         let state = cx.state;
-        let mut preferences = Store::open()?.ui_state()?;
+        let mut preferences = account::ui_state(&Store::open()?)?;
         if let Some(selection) = preferences.preferred_agent.as_mut() {
             if selection
                 .model
@@ -200,7 +199,7 @@ impl command::Command for SetUiState {
             .run_banner
             .as_deref()
             .map(|level| {
-                store::RunBannerLevel::parse(level)
+                account::RunBannerLevel::parse(level)
                     .ok_or_else(|| bad_request("Choose line or strip for the run banner."))
             })
             .transpose()?;
@@ -276,36 +275,39 @@ impl command::Command for SetUiState {
                 "Model sightings must be a JSON object of up to 512 KiB",
             ));
         }
-        let saved = tokio::task::spawn_blocking(move || -> Result<store::StoredUiState> {
+        let saved = tokio::task::spawn_blocking(move || -> Result<account::StoredUiState> {
             let store = Store::open()?;
             let selection = req
                 .preferred_agent
                 .map(stored_agent_selection)
                 .transpose()?;
             let list = |list: Option<Vec<String>>| list.map(serde_json::to_value).transpose();
-            AppDb(&store).update_ui_state(&UiStateChanges {
-                onboarding_completed: None,
-                tour_completed: req.tour_completed,
-                preferred_agent: selection.map(serde_json::to_value).transpose()?,
-                workspace: req.workspace.map(serde_json::to_value).transpose()?,
-                nested_delegation: req.nested_delegation,
-                opencode_free_models: req.opencode_free_models,
-                opencode_review_model: review_model
-                    .map(|model| Some(model).filter(|model| !model.is_empty())),
-                favorite_models: list(req.favorite_models)?,
-                hidden_models: list(req.hidden_models)?,
-                hidden_agents: list(req.hidden_agents)?,
-                model_section_order: list(req.model_section_order)?,
-                collapsed_model_sections: list(req.collapsed_model_sections)?,
-                model_sightings: req.model_sightings,
-                run_banner: run_banner.map(store::RunBannerLevel::as_str),
-                run_watching: req.run_watching,
-                seen_nudges: list(req.seen_nudges)?,
-                status_for_new_chats: req.status_for_new_chats,
-                machine_icon: req.machine_icon,
-                machine_names: req.machine_names.map(serde_json::to_value).transpose()?,
-            })?;
-            store.ui_state()
+            account::update_ui_state(
+                &store,
+                &UiStateChanges {
+                    onboarding_completed: None,
+                    tour_completed: req.tour_completed,
+                    preferred_agent: selection.map(serde_json::to_value).transpose()?,
+                    workspace: req.workspace.map(serde_json::to_value).transpose()?,
+                    nested_delegation: req.nested_delegation,
+                    opencode_free_models: req.opencode_free_models,
+                    opencode_review_model: review_model
+                        .map(|model| Some(model).filter(|model| !model.is_empty())),
+                    favorite_models: list(req.favorite_models)?,
+                    hidden_models: list(req.hidden_models)?,
+                    hidden_agents: list(req.hidden_agents)?,
+                    model_section_order: list(req.model_section_order)?,
+                    collapsed_model_sections: list(req.collapsed_model_sections)?,
+                    model_sightings: req.model_sightings,
+                    run_banner: run_banner.map(account::RunBannerLevel::as_str),
+                    run_watching: req.run_watching,
+                    seen_nudges: list(req.seen_nudges)?,
+                    status_for_new_chats: req.status_for_new_chats,
+                    machine_icon: req.machine_icon,
+                    machine_names: req.machine_names.map(serde_json::to_value).transpose()?,
+                },
+            )?;
+            account::ui_state(&store)
         })
         .await
         .map_err(|error| ApiError::from(anyhow!("UI state task failed: {error}")))?

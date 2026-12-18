@@ -1,9 +1,10 @@
+use super::rows::RunRow;
+use super::schema;
 use super::NewFlag;
 use super::RunsDb;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Nullable, Text};
 use serde::{Deserialize, Serialize};
-use store::schema;
 use store::Contact;
 use store::EngineRunState;
 use store::LaunchSpec;
@@ -119,7 +120,7 @@ impl PendingWork {
 impl RunsDb<'_> {
     pub fn insert_run(self, run: &StoredRun) -> Result<()> {
         diesel::insert_into(schema::runs::table)
-            .values(run)
+            .values(RunRow::from(run))
             .execute(&mut *self.conn())?;
         Ok(())
     }
@@ -127,9 +128,10 @@ impl RunsDb<'_> {
     pub fn get_run(self, run_id: &str) -> Result<Option<StoredRun>> {
         let run = schema::runs::table
             .find(run_id)
-            .select(StoredRun::as_select())
-            .first(&mut *self.conn())
-            .optional()?;
+            .select(RunRow::as_select())
+            .first::<RunRow>(&mut *self.conn())
+            .optional()?
+            .map(StoredRun::from);
         Ok(run)
     }
 
@@ -138,8 +140,11 @@ impl RunsDb<'_> {
         let rows = runs::table
             .order(runs::created_at.desc())
             .limit(limit as i64)
-            .select(StoredRun::as_select())
-            .load(&mut *self.conn())?;
+            .select(RunRow::as_select())
+            .load::<RunRow>(&mut *self.conn())?
+            .into_iter()
+            .map(StoredRun::from)
+            .collect();
         Ok(rows)
     }
 
@@ -149,28 +154,10 @@ impl RunsDb<'_> {
         mut sessions: Vec<system::holds::PendingSession>,
     ) -> Result<PendingWork> {
         use diesel::sqlite::expression::dsl::json_extract_string;
-        use schema::{chat_sessions, local_experiments, local_projects, runs};
-        let mut conn = self.conn();
-        let agents = chat_sessions::table
-            .left_join(local_projects::table.on(local_projects::id.eq(chat_sessions::project_id)))
-            .filter(chat_sessions::id.eq_any(working))
-            .order(chat_sessions::updated_at.desc())
-            .select((
-                chat_sessions::project_id,
-                local_projects::name.nullable(),
-                chat_sessions::id,
-                chat_sessions::side_parent_session_id,
-                chat_sessions::harness,
-                chat_sessions::title,
-            ))
-            .load::<(
-                String,
-                Option<String>,
-                String,
-                Option<String>,
-                agents::Harness,
-                Option<String>,
-            )>(&mut *conn)?
+        use schema::{local_experiments, runs};
+        let agents = store::owners()?
+            .chats
+            .working_chats(self.0, working)?
             .into_iter()
             .map(
                 |(project_id, project, session_id, side_parent_id, harness, title)| PendingAgent {
@@ -186,15 +173,14 @@ impl RunsDb<'_> {
                 },
             )
             .collect();
-
+        let mut conn = self.conn();
         let rows = runs::table
             .left_join(local_experiments::table.on(local_experiments::id.eq(runs::experiment_id)))
-            .left_join(local_projects::table.on(local_projects::id.eq(runs::project_id)))
             .order(runs::created_at)
             .select((
                 runs::status,
                 runs::project_id,
-                local_projects::name.nullable(),
+                ::projects::project_name(store_sql::fragment(runs::project_id)),
                 runs::experiment_id,
                 runs::id,
                 runs::chat_session_id,
@@ -262,11 +248,9 @@ impl RunsDb<'_> {
         }
         for session in &mut sessions {
             if let Some(id) = &session.project_id {
-                session.project = local_projects::table
-                    .find(id)
-                    .select(local_projects::name)
-                    .first::<String>(&mut *conn)
-                    .optional()?;
+                session.project =
+                    diesel::select(::projects::project_name(store_sql::bound_text(id)))
+                        .get_result::<Option<String>>(&mut *conn)?;
             }
         }
         Ok(PendingWork {
@@ -284,8 +268,11 @@ impl RunsDb<'_> {
                     .eq_any(["submitting", "starting", "running"])
                     .or(runs::contact.is_not_null()),
             )
-            .select(StoredRun::as_select())
-            .load(&mut *self.conn())?;
+            .select(RunRow::as_select())
+            .load::<RunRow>(&mut *self.conn())?
+            .into_iter()
+            .map(StoredRun::from)
+            .collect();
         Ok(rows)
     }
 
@@ -294,8 +281,11 @@ impl RunsDb<'_> {
         let rows = runs::table
             .filter(runs::status.eq_any(["starting", "running"]))
             .order(runs::created_at.desc())
-            .select(StoredRun::as_select())
-            .load(&mut *self.conn())?;
+            .select(RunRow::as_select())
+            .load::<RunRow>(&mut *self.conn())?
+            .into_iter()
+            .map(StoredRun::from)
+            .collect();
         Ok(rows)
     }
 
@@ -304,8 +294,11 @@ impl RunsDb<'_> {
         let rows = runs::table
             .filter(runs::project_id.eq(project_id))
             .order(runs::created_at.desc())
-            .select(StoredRun::as_select())
-            .load(&mut *self.conn())?;
+            .select(RunRow::as_select())
+            .load::<RunRow>(&mut *self.conn())?
+            .into_iter()
+            .map(StoredRun::from)
+            .collect();
         Ok(rows)
     }
 
@@ -314,8 +307,11 @@ impl RunsDb<'_> {
         let rows = runs::table
             .filter(runs::experiment_id.eq(experiment_id))
             .order(runs::created_at.desc())
-            .select(StoredRun::as_select())
-            .load(&mut *self.conn())?;
+            .select(RunRow::as_select())
+            .load::<RunRow>(&mut *self.conn())?
+            .into_iter()
+            .map(StoredRun::from)
+            .collect();
         Ok(rows)
     }
 
@@ -324,9 +320,10 @@ impl RunsDb<'_> {
         let run = runs::table
             .filter(runs::experiment_id.eq(experiment_id))
             .order(runs::created_at.desc())
-            .select(StoredRun::as_select())
-            .first(&mut *self.conn())
-            .optional()?;
+            .select(RunRow::as_select())
+            .first::<RunRow>(&mut *self.conn())
+            .optional()?
+            .map(StoredRun::from);
         Ok(run)
     }
 
@@ -834,8 +831,11 @@ impl RunsDb<'_> {
             .filter(runs::ended_at.ge(since))
             .order(runs::ended_at.desc())
             .limit(256)
-            .select(StoredRun::as_select())
-            .load(&mut *self.conn())?;
+            .select(RunRow::as_select())
+            .load::<RunRow>(&mut *self.conn())?
+            .into_iter()
+            .map(StoredRun::from)
+            .collect();
         Ok(rows)
     }
 }
@@ -864,4 +864,38 @@ impl RunsDb<'_> {
             .execute(&mut *self.conn())?;
         Ok(())
     }
+}
+
+pub fn retire_legacy_runs(
+    store: &store::Store,
+    result_markdown: &str,
+    now: i64,
+) -> Result<Vec<StoredRun>> {
+    use diesel::sqlite::expression::dsl::json_extract_string;
+    use schema::runs;
+    let legacy_run = || {
+        json_extract_string(runs::backend_json, "$.kind")
+            .is_not("engine")
+            .or(json_extract_string(runs::backend_json, "$.handle.type").is("Legacy"))
+    };
+    diesel::update(runs::table.filter(legacy_run()))
+        .set(runs::contact.eq(None::<serde_json::Value>))
+        .execute(&mut *store.conn())?;
+    Ok(diesel::update(
+        runs::table
+            .filter(runs::status.eq_any(["submitting", "starting", "running"]))
+            .filter(legacy_run()),
+    )
+    .set((
+        runs::status.eq("lost"),
+        runs::result_markdown.eq(result_markdown),
+        runs::updated_at.eq(now),
+        runs::ended_at
+            .eq(store_sql::greatest(runs::created_at, now.into_sql::<BigInt>()).nullable()),
+    ))
+    .returning(RunRow::as_returning())
+    .get_results::<RunRow>(&mut *store.conn())?
+    .into_iter()
+    .map(StoredRun::from)
+    .collect())
 }

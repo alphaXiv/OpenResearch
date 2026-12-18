@@ -352,7 +352,7 @@ pub fn forget(key: &str) -> Result<()> {
             save_labels(&labels)?;
         }
     }
-    store::Store::open()?.unhide_agent(key)
+    account::unhide_agent(&store::Store::open()?, key)
 }
 
 #[derive(Debug)]

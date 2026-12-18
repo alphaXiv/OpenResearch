@@ -207,7 +207,7 @@ pub fn on_swarm_activity(host: &Chats, store: &Store, root_session_id: &str) -> 
     }
     let now = system::now_ms();
     match ChatsDb(store).chat_report(root_session_id)? {
-        None if store.ui_state()?.status_for_new_chats => {
+        None if account::ui_state(store)?.status_for_new_chats => {
             ChatsDb(store).open_chat_report(root_session_id, now)?;
             emit(host, root_session_id);
             wake().notify_one();
@@ -248,7 +248,7 @@ fn refusal(store: &Store, chat: &StoredChatSession) -> Result<Option<String>> {
     if let Some(why) = unreported(store, chat)? {
         return Ok(Some(why));
     }
-    Ok((!store.ui_state()?.run_watching).then(|| WATCHING_OFF.into()))
+    Ok((!account::ui_state(store)?.run_watching).then(|| WATCHING_OFF.into()))
 }
 
 pub fn retry(
@@ -313,7 +313,7 @@ fn next_at(report: &ChatReport) -> i64 {
 
 fn turn_ready(store: &Store, chat: &str, report: &ChatReport) -> Result<Option<i64>> {
     Ok(match report.turn_due_at {
-        Some(at) if !ChatsDb(store).chat_turn_running_from(chat, at)? => Some(at),
+        Some(at) if !turns::db::chat_turn_running_from(store, chat, at)? => Some(at),
         _ => None,
     })
 }
@@ -339,7 +339,7 @@ async fn pass(host: &Arc<Chats>) -> Result<()> {
     let mut ready = Vec::new();
     {
         let store = Store::open()?;
-        let opening = if store.ui_state()?.status_for_new_chats {
+        let opening = if account::ui_state(&store)?.status_for_new_chats {
             ChatsDb(&store).chats_opening_reports(now, paced_ms(OPEN_AFTER_S), paced_ms(3600))?
         } else {
             Vec::new()
@@ -353,7 +353,7 @@ async fn pass(host: &Arc<Chats>) -> Result<()> {
                 emit(host, &id);
             }
         }
-        if store.ui_state()?.status_for_new_chats {
+        if account::ui_state(&store)?.status_for_new_chats {
             for swarm in ChatsDb(&store).list_active_swarms()? {
                 if ChatsDb(&store).chat_report(&swarm.session_id)?.is_some() {
                     continue;
@@ -557,7 +557,7 @@ async fn update(
     let prompt = format!("{PREAMBLE}{given}");
     let mut correction = String::new();
     for last in [false, true] {
-        if !Store::open()?.ui_state()?.run_watching {
+        if !account::ui_state(&Store::open()?)?.run_watching {
             return Ok(Ended::Blocked(WATCHING_OFF.into()));
         }
         let revision = sign_in_revision(harness, profile)?;
@@ -858,13 +858,12 @@ fn inputs(
             })
             .collect();
         let conversation = crate::handoff::snapshot(&fresh, CONVERSATION_BYTES);
-        let mut notices: Vec<Value> = ChatsDb(store)
-            .chat_report_notices(&chat.id, since, NOTICES)?
+        let mut notices: Vec<Value> = ::runs::chat_report_notices(store, &chat.id, since, NOTICES)?
             .iter()
             .map(|(run, body)| json!({"run": run, "text": field(body, NOTICE_BYTES)}))
             .collect();
         notices.reverse();
-        let listed = ChatsDb(store).chat_report_runs(&chat.id, since, RUNS)?;
+        let listed = ::runs::chat_report_runs(store, &chat.id, since, RUNS)?;
         (
             chat.goal.as_deref().map(|goal| field(goal, GOAL_BYTES)),
             conversation,

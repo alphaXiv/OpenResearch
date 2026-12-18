@@ -25,7 +25,7 @@ pub struct ProjectState {
 impl ProjectState {
     fn load(project_id: &str) -> Result<Self> {
         let store = store::Store::open()?;
-        let experiments = ::projects::experiments(&store, project_id)?.len();
+        let experiments = ::runs::experiments(&store, project_id)?.len();
         let runs = runs::Runs::find(&store, runs::Find::Project(project_id))?;
         let active_runs = runs
             .iter()

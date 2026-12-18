@@ -1,3 +1,4 @@
+use super::schema::{chat_sessions, swarm_members, swarm_questions, swarms};
 use super::ChatsDb;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Text};
@@ -5,7 +6,6 @@ use diesel::sqlite::Sqlite;
 use diesel::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use store::rows::Lossy;
-use store::schema::{chat_sessions, swarm_members, swarm_questions, swarms};
 use system::error::Result;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, schemars::JsonSchema)]

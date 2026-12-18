@@ -52,7 +52,7 @@ pub(crate) fn capture_initial(harnesses: &Value) {
         return;
     }
     if !store::Store::open()
-        .and_then(|store| store.ui_state())
+        .and_then(|store| account::ui_state(&store))
         .is_ok_and(|ui| !ui.onboarding_completed)
     {
         return;

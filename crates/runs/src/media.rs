@@ -160,8 +160,7 @@ pub(super) fn project(store: &Store, run: &StoredRun, backend: &str, view: &Valu
         return json!({});
     }
     let root = compute::handle::runs_here(backend).then(|| {
-        let project = store
-            .get_local_project(&run.project_id)?
+        let project = ::projects::get_local_project(store, &run.project_id)?
             .ok_or_else(|| anyhow!("Project {} was not found", run.project_id))?;
         open_run(&artifacts::dir(&project), &run.id)
     });
@@ -201,7 +200,7 @@ pub fn open_preview(
     if !compute::handle::runs_here(&backend(store, run)?) {
         return Ok(None);
     }
-    let Some(project) = store.get_local_project(&run.project_id)? else {
+    let Some(project) = ::projects::get_local_project(store, &run.project_id)? else {
         return Ok(None);
     };
     let base = artifacts::dir(&project);

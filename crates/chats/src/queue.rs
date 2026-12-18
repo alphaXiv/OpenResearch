@@ -149,7 +149,7 @@ pub struct QueuedMessage {
     #[serde(default)]
     pub next_retry_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent: Option<store::StoredAgentSelection>,
+    pub agent: Option<account::StoredAgentSelection>,
 }
 
 pub fn legacy_opening_message(
@@ -332,7 +332,7 @@ impl Chats {
     pub(crate) fn queued_agent_switch(
         &self,
         session_id: &str,
-    ) -> Option<store::StoredAgentSelection> {
+    ) -> Option<account::StoredAgentSelection> {
         self.queued
             .lock()
             .unwrap()
