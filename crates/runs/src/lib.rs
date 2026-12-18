@@ -1,3 +1,5 @@
+#![forbid(clippy::disallowed_methods, clippy::disallowed_macros)]
+
 mod bus;
 mod chat;
 pub mod commands;

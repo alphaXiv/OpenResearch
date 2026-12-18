@@ -1,3 +1,5 @@
+#![forbid(clippy::disallowed_methods, clippy::disallowed_macros)]
+
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ffi::OsString;

@@ -1,3 +1,5 @@
+#![forbid(clippy::disallowed_methods, clippy::disallowed_macros)]
+
 pub mod artifacts;
 mod db;
 pub mod demo;

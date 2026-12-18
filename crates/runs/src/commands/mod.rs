@@ -23,8 +23,8 @@ use system::error::Result;
 use crate::db::RunsDb;
 use crate::run::ApiRun;
 use crate::runtime::Runtime;
-use crate::submit::ExpRunArgs;
 use crate::Engine;
+use compute::backend::ExpRunArgs;
 use compute::backend::{ByteRange, FileIdent, LogPage};
 
 type Launched = Result<(String, String, Vec<String>)>;

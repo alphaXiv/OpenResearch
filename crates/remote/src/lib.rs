@@ -1,3 +1,5 @@
+#![forbid(clippy::disallowed_methods, clippy::disallowed_macros)]
+
 mod db;
 pub mod gateway;
 pub mod host;

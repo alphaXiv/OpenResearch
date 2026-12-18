@@ -68,6 +68,20 @@ pub fn is_db_locked(error: &system::error::Error) -> bool {
     })
 }
 
+pub fn is_transient(error: &system::error::Error) -> bool {
+    is_db_locked(error)
+        || error.chain().any(|cause| {
+            cause.downcast_ref::<diesel::ConnectionError>().is_some()
+                || matches!(
+                    cause.downcast_ref::<DieselError>(),
+                    Some(DieselError::DatabaseError(_, info))
+                        if ["disk is full", "disk I/O error", "unable to open database file"]
+                            .iter()
+                            .any(|transient| info.message().contains(transient))
+                )
+        })
+}
+
 fn path_text(path: &Path) -> Result<&str> {
     path.to_str()
         .ok_or_else(|| anyhow!("The data directory {} is not valid UTF-8.", path.display()))

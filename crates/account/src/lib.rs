@@ -1,3 +1,5 @@
+#![forbid(clippy::disallowed_methods, clippy::disallowed_macros)]
+
 pub mod alphaxiv;
 pub mod commands;
 pub mod credentials;

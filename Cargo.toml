@@ -136,7 +136,6 @@ anyhow.workspace = true
 dirs.workspace = true
 glob = "0.3"
 rusqlite.workspace = true
-diesel.workspace = true
 urlencoding = "2"
 # Parses openresearch: links (src/commands/app.rs); already in the tree via reqwest.
 url = "2"

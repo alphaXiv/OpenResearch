@@ -1,3 +1,5 @@
+#![forbid(clippy::disallowed_methods, clippy::disallowed_macros)]
+
 mod artifacts;
 mod chats;
 mod hosts;
@@ -17,8 +19,8 @@ pub use hosts::{SshHostTest, SOURCE_IDLE_MINUTES};
 pub use model::{scratch_root, LocalExperiment, LocalProject, UNNAMED_SCRATCH};
 pub use notices::{ATTENTION, RECOVERED, TERMINAL};
 pub use open::{
-    connect, establish, is_db_locked, migrate, read_only_uri, Store, Transaction, BUSY_TIMEOUT,
-    IMPORTING_STORE_FILE, LEGACY_STORE_FILE, STORE_FILE,
+    connect, establish, is_db_locked, is_transient, migrate, read_only_uri, Store, Transaction,
+    BUSY_TIMEOUT, IMPORTING_STORE_FILE, LEGACY_STORE_FILE, STORE_FILE,
 };
 pub use owner::{claim_owner, is_owner};
 pub use owners::{owners, register, ChatTables, Owners, RunTables, TurnTables, WorkingChat};

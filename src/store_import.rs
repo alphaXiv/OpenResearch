@@ -3,7 +3,7 @@ mod legacy_upgrade;
 use std::path::{Path, PathBuf};
 
 use store::{
-    connect, establish, is_db_locked, migrate, read_only_uri, Store, IMPORTING_STORE_FILE,
+    connect, establish, is_transient, migrate, read_only_uri, Store, IMPORTING_STORE_FILE,
     LEGACY_STORE_FILE, STORE_FILE,
 };
 use system::error::{anyhow, bail, Context, Result};
@@ -158,17 +158,9 @@ pub(crate) fn not_a_database(path: &Path, cause: &str) -> Option<system::error::
 }
 
 fn retryable(error: &system::error::Error) -> bool {
-    is_db_locked(error)
+    is_transient(error)
         || error.chain().any(|cause| {
             cause.downcast_ref::<std::io::Error>().is_some()
-                || cause.downcast_ref::<diesel::ConnectionError>().is_some()
-                || matches!(
-                    cause.downcast_ref::<diesel::result::Error>(),
-                    Some(diesel::result::Error::DatabaseError(_, info))
-                        if ["disk is full", "disk I/O error", "unable to open database file"]
-                            .iter()
-                            .any(|transient| info.message().contains(transient))
-                )
                 || matches!(
                     cause
                         .downcast_ref::<rusqlite::Error>()
@@ -217,8 +209,7 @@ fn upgrade(legacy: &Path, source: &str, upgrading: &Path) -> Result<String> {
 }
 
 fn require_known_schema(legacy: &Path, source: &str) -> Result<bool> {
-    let unread = |error: diesel::result::Error| {
-        let text = error.to_string();
+    let unread = |text: String| {
         not_a_database(legacy, &text).unwrap_or_else(|| {
             anyhow!(
                 "Could not read {}, so it was not imported: {text}",
@@ -232,7 +223,8 @@ fn require_known_schema(legacy: &Path, source: &str) -> Result<bool> {
         complete,
         min_reader: reader,
         orx,
-    } = store_sql::legacy_import::read_schema(&mut conn).map_err(unread)?;
+    } = store_sql::legacy_import::read_schema(&mut conn)
+        .map_err(|error| unread(error.to_string()))?;
     let path = legacy.display();
     if !orx {
         bail!(

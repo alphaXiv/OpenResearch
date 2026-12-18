@@ -16,6 +16,7 @@ pub fn config_dir() -> PathBuf {
 
 pub use user_dirs::*;
 
+#[allow(clippy::disallowed_methods)]
 mod user_dirs {
     use std::path::PathBuf;
 

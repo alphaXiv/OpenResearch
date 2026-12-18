@@ -12,7 +12,7 @@ mod updates;
 mod workspace_state;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-pub use runs::submit::ExpRunArgs;
+pub use compute::backend::ExpRunArgs;
 
 #[derive(Parser, Debug)]
 #[command(
