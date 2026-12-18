@@ -3124,5 +3124,9 @@
   "settings_env_scope_note": "传递给运行任务和智能体 shell 命令的变量。请在“智能体”中添加 AI 提供商。",
   "settings_env_add_as_agent": "添加为研究智能体",
   "settings_env_add_as_agent_for": "将 {name} 添加为研究智能体",
-  "settings_env_added_agent": "已将 {name} 添加到智能体。"
+  "settings_env_added_agent": "已将 {name} 添加到智能体。",
+  "file_viewer_edit": "编辑",
+  "file_viewer_stop_editing": "停止编辑",
+  "artifacts_tab_edit_in_tab": "在标签页中编辑",
+  "tab_unsaved_aria": "{label}（未保存的更改）"
 }

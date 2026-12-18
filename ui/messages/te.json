@@ -3124,5 +3124,9 @@
   "settings_env_scope_note": "రన్‌లకు, ఏజెంట్ షెల్ కమాండ్‌లకు పంపే వేరియబుల్‌లు. AI ప్రొవైడర్‌లను ఏజెంట్‌లలో జోడించండి.",
   "settings_env_add_as_agent": "పరిశోధన ఏజెంట్‌గా జోడించండి",
   "settings_env_add_as_agent_for": "{name}ని పరిశోధన ఏజెంట్‌గా జోడించండి",
-  "settings_env_added_agent": "{name} ఏజెంట్‌లలో జోడించబడింది."
+  "settings_env_added_agent": "{name} ఏజెంట్‌లలో జోడించబడింది.",
+  "file_viewer_edit": "సవరించండి",
+  "file_viewer_stop_editing": "సవరణ ఆపండి",
+  "artifacts_tab_edit_in_tab": "ట్యాబ్‌లో సవరించండి",
+  "tab_unsaved_aria": "{label} (సేవ్ చేయని మార్పులు)"
 }
