@@ -174,6 +174,7 @@
   "file_viewer_dismiss_overleaf_message": "关闭 Overleaf 消息",
   "file_viewer_download": "下载",
   "file_viewer_failed_to_load_file": "加载文件失败：",
+  "file_viewer_read_interrupted": "读取被中断。",
   "file_viewer_file_truncated": "文件已截断——仅显示前 {size}。",
   "csv_table_filter_placeholder": "筛选行",
   "csv_table_summary": "{rows} 行 × {columns} 列",

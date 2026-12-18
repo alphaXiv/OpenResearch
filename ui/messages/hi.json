@@ -174,6 +174,7 @@
   "file_viewer_dismiss_overleaf_message": "Overleaf संदेश खारिज करें",
   "file_viewer_download": "डाउनलोड करें",
   "file_viewer_failed_to_load_file": "फ़ाइल लोड नहीं हो सकी:",
+  "file_viewer_read_interrupted": "पढ़ना बाधित हो गया।",
   "file_viewer_file_truncated": "फ़ाइल छोटी की गई — पहले {size} दिखाए जा रहे हैं।",
   "csv_table_filter_placeholder": "पंक्तियाँ फ़िल्टर करें",
   "csv_table_summary": "{rows} पंक्तियाँ × {columns} कॉलम",
