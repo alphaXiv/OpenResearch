@@ -1,4 +1,5 @@
 import type { Api } from "../api";
+import { m } from "../paraglide/messages.js";
 import type { WorkspaceClient } from "./client";
 import type { Workspace } from "../workspace";
 import { isCommit } from "./invalidation";
@@ -129,7 +130,11 @@ export function createFileQueries(client: WorkspaceClient, api: Api) {
               return data;
             } catch (error) {
               if (!(error instanceof CancelledError) || signal.aborted) throw error;
-              if (attempt === 3) throw new Error(`Reading ${path} was cancelled ${attempt} times`, { cause: error });
+              if (attempt === 3) throw new Error(m.file_viewer_read_interrupted(), { cause: error });
+              await new Promise<void>((resolve) => {
+                const timer = setTimeout(resolve, 100 * attempt);
+                signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+              });
             }
           }
         };

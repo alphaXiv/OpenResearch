@@ -174,6 +174,7 @@
   "file_viewer_dismiss_overleaf_message": "Overleaf のメッセージを閉じる",
   "file_viewer_download": "ダウンロード",
   "file_viewer_failed_to_load_file": "ファイルの読み込みに失敗:",
+  "file_viewer_read_interrupted": "読み込みが中断されました。",
   "file_viewer_file_truncated": "ファイルが省略されています。先頭の {size} を表示しています。",
   "csv_table_filter_placeholder": "行を絞り込む",
   "csv_table_summary": "{rows} 行 × {columns} 列",

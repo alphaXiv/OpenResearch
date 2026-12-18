@@ -174,6 +174,7 @@
   "file_viewer_dismiss_overleaf_message": "تجاهل رسالة Overleaf",
   "file_viewer_download": "تنزيل",
   "file_viewer_failed_to_load_file": "تعذّر تحميل الملف:",
+  "file_viewer_read_interrupted": "تمت مقاطعة القراءة.",
   "file_viewer_file_truncated": "تم اقتطاع الملف — عرض أول {size}.",
   "csv_table_filter_placeholder": "تصفية الصفوف",
   "csv_table_summary": "{rows} صفًا × {columns} عمودًا",
