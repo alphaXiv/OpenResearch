@@ -121,6 +121,7 @@ import { SwarmDock } from "./components/swarm/SwarmDock";
 import { SwarmIcon } from "./components/swarm/SwarmIcon";
 import { NewProjectDialog } from "./components/ProjectsHome";
 import { ExperimentsTable } from "./components/ExperimentsTable";
+import { ExperimentsClimb, measureClimb } from "./components/ExperimentsClimb";
 import { archiveActionsByExperiment } from "./components/ArchiveMenu";
 import type { HistoryOrder } from "./components/ExperimentLineage";
 import { ChatImageScope, Md } from "./components/Md";
@@ -420,6 +421,8 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     const mine = new Set(scopedExperiments.map((experiment) => experiment.id));
     return runs.filter((r) => mine.has(r.experimentId));
   }, [runs, scopedExperiments, effectiveScope]);
+  const climb = useMemo(() => measureClimb(visibleScopedExperiments, scopedRuns), [visibleScopedExperiments, scopedRuns]);
+  const climbing = climb.points.length > 0;
 
   const [tabHistory, setTabHistory] = useState<RightTab[]>([]);
   const [logSeek, setLogSeek] = useState<(LogSeek & { runId: string; visit: number }) | null>(null);
@@ -1826,7 +1829,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     { id: "files" as const, open: filesTabOpen, label: m.app_files(), icon: FolderOpen },
     { id: "terminal" as const, open: terminalTabOpen, label: m.workspace_terminal(), icon: Terminal },
     { id: "artifacts" as const, open: artifactsTabOpen, label: m.app_artifacts(), icon: Package },
-    { id: "experiments" as const, open: experimentsTabOpen, label: m.app_experiments(), icon: FlaskConical },
+    { id: "experiments" as const, open: experimentsTabOpen, label: m.app_progress(), icon: FlaskConical },
   ].filter((tab) => tab.open);
   const visibleRightTabs: RightTab[] = [...leadingFileTabs, ...homeTabs.map((tab) => tab.id), ...orderedContentTabs];
   const canSwitchTabs = panelOpen && mainView === "chat" && visibleRightTabs.length > 0;
@@ -2270,6 +2273,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
               <TabBody>
                 <div className="pane-toolbar flex shrink-0 flex-wrap items-center gap-2 bg-background px-3 pt-2.5 pb-2">
                   <div className="experiments-toolbar-controls flex w-full items-center gap-1">
+                    {!climbing && (<>
                     <Tooltip interactive content={m.history_order()}>
                       <OptionPicker
                         triggerIcon={<ArrowDownWideNarrow size={16} />}
@@ -2302,6 +2306,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                         <GitBranch size={16} />
                       </IconButton>
                     </Tooltip>
+                    </>)}
                     <div className="option-picker relative inline-flex" ref={scopeMenuRef}>
                       <Tooltip interactive content={m.app_experiment_filter({ scope: effectiveScope === "agent" ? m.app_current_task() : m.app_entire_project() })}>
                         <IconButton size="small"
@@ -2361,6 +2366,17 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                   </div>
                 </div>
                 <div className="pane-content flex-1 min-h-0 relative bg-background">
+                  {climbing ? (
+                  <ExperimentsClimb
+                    measured={climb}
+                    onOpen={(experiment, intent) => {
+                      openExperimentTab(experiment.id, "overview", intent);
+                    }}
+                    onOpenLogs={(experiment, runId, intent) => {
+                      openExperimentTab(experiment.id, "terminal", intent, runId);
+                    }}
+                  />
+                  ) : (
                   <ExperimentsTable
                     showLineage={showTableLineage && tableOrder === "lineage"}
                     order={tableOrder}
@@ -2394,6 +2410,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                     onDelete={deleteExperimentNode}
                     onCancel={cancelRun}
                   />
+                  )}
                 </div>
               </TabBody>
             ) : rightTab === "files" ? (

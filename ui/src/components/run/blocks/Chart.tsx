@@ -66,7 +66,7 @@ function clip(points: Point[], lo: number, hi: number): Point[] {
   return out;
 }
 
-function ticks(lo: number, hi: number, count: number): number[] {
+export function ticks(lo: number, hi: number, count: number): number[] {
   const rough = (hi - lo || 1) / count;
   const magnitude = 10 ** Math.floor(Math.log10(rough));
   const q = rough / magnitude;
