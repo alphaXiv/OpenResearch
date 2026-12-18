@@ -64,6 +64,17 @@ test('Antigravity gets its playbook as a system prompt when its session starts, 
   expect(prompts(orx).map(promptText).filter((text) => text.includes('Read and follow'))).toEqual([])
 })
 
+test('an Antigravity build without the system-prompt append is told to read its playbook instead', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ antigravity: true, env: { ORX_E2E_AGENT_NO_SYSTEM_PROMPT: '1' } })
+  await openAntigravity(orx, page, 'agy-playbook-prefix')
+  agent.script('Plan the ablation.', [{ say: 'The ablation plan is ready.' }])
+  await send(page, 'Plan the ablation.')
+  await expect(page.getByText('The ablation plan is ready.')).toBeVisible()
+  const created = agentLog(orx).find(({ direction, message }) => direction === '←' && message.method === 'session/new')!
+  expect(created.message.params._meta).toBeUndefined()
+  expect(prompts(orx).map(promptText)).toEqual([expect.stringMatching(/^Read and follow \.openresearch\/agent\/autoresearch-local\.md\.\n\n[\s\S]*Plan the ablation\./)])
+})
+
 test('an Antigravity steer reaches the running turn once', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ antigravity: true })
   await openAntigravity(orx, page, 'agy-steer')
