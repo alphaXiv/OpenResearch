@@ -183,7 +183,7 @@ pub struct StoredAgentSelectionReq {
 }
 
 pub fn stored_agent_selection(selection: StoredAgentSelectionReq) -> Result<StoredAgentSelection> {
-    agents::require(&selection.harness)?;
+    agents::require_requested(&selection.harness)?;
     let nonempty = |value: Option<String>| value.filter(|item| !item.trim().is_empty());
     let permission_mode = nonempty(selection.permission_mode);
     let service_tier = nonempty(selection.service_tier);

@@ -45,6 +45,22 @@ impl fmt::Display for UnknownHarness {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
+            "unknown agent `{}`: use claude-code, codex, opencode, cursor, antigravity, or an ACP \
+             agent's acp: id",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for UnknownHarness {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewerHarness(String);
+
+impl fmt::Display for NewerHarness {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
             "This version of OpenResearch doesn't know the agent `{}`, which a newer version \
              saved. Update OpenResearch to use it.",
             self.0
@@ -52,7 +68,7 @@ impl fmt::Display for UnknownHarness {
     }
 }
 
-impl std::error::Error for UnknownHarness {}
+impl std::error::Error for NewerHarness {}
 
 impl Harness {
     pub const BUILTIN: [Harness; 5] = [
@@ -76,7 +92,14 @@ impl Harness {
             .unwrap_or_else(|UnknownHarness(id)| Self::Unknown(id))
     }
 
-    pub fn known(&self) -> Result<&Self, UnknownHarness> {
+    pub fn known(&self) -> Result<&Self, NewerHarness> {
+        match self {
+            Self::Unknown(id) => Err(NewerHarness(id.clone())),
+            known => Ok(known),
+        }
+    }
+
+    pub fn requested(&self) -> Result<&Self, UnknownHarness> {
         match self {
             Self::Unknown(id) => Err(UnknownHarness(id.clone())),
             known => Ok(known),
@@ -162,7 +185,11 @@ impl schemars::JsonSchema for Harness {
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
         let builtin = generator.subschema_for::<BuiltinHarness>();
         schemars::json_schema!({
-            "anyOf": [builtin, { "type": "string", "pattern": "^acp:" }]
+            "anyOf": [
+                builtin,
+                { "type": "string", "pattern": "^acp:" },
+                { "type": "string", "description": "An agent saved by a newer version of OpenResearch" }
+            ]
         })
     }
 }

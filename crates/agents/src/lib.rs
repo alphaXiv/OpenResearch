@@ -38,7 +38,7 @@ pub use agents_contract::{
     OneShotAuthError, OneShotQuality, OneShotUsage, ResumeAction, SetupFailure, TurnFailure,
     TurnOutcome, TurnResult,
 };
-pub use agents_contract::{Harness, UnknownHarness};
+pub use agents_contract::{Harness, NewerHarness, UnknownHarness};
 pub use agents_opencode::local_models::is_loopback_url;
 pub use agents_shared::detect::ModelView;
 pub use agents_shared::models::selection::{
@@ -54,9 +54,9 @@ pub use isolated_sessions::{delete_isolated_sessions, sweep_isolated_sessions};
 pub use one_shots::{generate_name, one_shot, ONE_SHOTS};
 pub use registry::{
     agent, all, builtin_agents, detect, detect_all, detect_launched, end_session, failure_cause,
-    harness_options, known_origin, launched, require, resolve_model, shutdown, sign_in_revision,
-    skips_saved_env, start, start_hosts, telemetry_harness, unknown_agent, Depth, StarterAgent,
-    ORIGIN_MARKERS,
+    harness_options, known_origin, launched, require, require_requested, resolve_model, shutdown,
+    sign_in_revision, skips_saved_env, start, start_hosts, telemetry_harness, unknown_agent, Depth,
+    StarterAgent, ORIGIN_MARKERS,
 };
 
 pub fn gate_asks_before_tools(session_id: &str) -> bool {

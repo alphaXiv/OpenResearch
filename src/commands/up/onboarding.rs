@@ -83,9 +83,7 @@ impl command::Command for CompleteOnboarding {
     ) -> std::result::Result<OnboardingCompletion, ApiError> {
         let state = cx.state;
         state.lifecycle.reject_if_moving()?;
-        if agents::agent(&req.harness).is_none() {
-            return Err(bad_request(format!("unknown agent: {}", req.harness)));
-        }
+        agents::require_requested(&req.harness).map_err(|error| bad_request(error.to_string()))?;
         let nonempty = |value: Option<String>| value.filter(|item| !item.trim().is_empty());
         let permission_mode = nonempty(req.permission_mode);
         if permission_mode.as_deref().is_some_and(|mode| {

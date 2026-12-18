@@ -309,10 +309,9 @@ pub fn watching_model(store: &Store, chat: &StoredChatSession) -> Result<Watchin
     else {
         return Ok(watching);
     };
-    let Some(agent) = agents::agent(harness) else {
-        return Ok(Watching::Unavailable(format!(
-            "{harness} is not an agent this orx knows"
-        )));
+    let agent = match agents::require(harness) {
+        Ok(agent) => agent,
+        Err(error) => return Ok(Watching::Unavailable(error.to_string())),
     };
     if !agent.spec().caps.one_shot_without_tools {
         return Ok(Watching::Unavailable(format!(
@@ -2486,8 +2485,7 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
         notes: kept_notes.as_deref(),
         summary: summary_wanted.then_some(&summary_previous[..]),
     };
-    let agent = agents::agent(harness)
-        .ok_or_else(|| anyhow!("{harness} is not an agent this orx knows"))?;
+    let agent = agents::require(harness)?;
     let versus: BTreeMap<&str, BTreeSet<String>> = keyed
         .iter()
         .map(|(key, run)| {

@@ -44,7 +44,7 @@ pub fn delegate_permission(
     harness_id: &agents::Harness,
 ) -> Result<Option<String>> {
     let ceiling = permission_rank(parent).unwrap_or(0);
-    let child = agents::require(harness_id)?;
+    let child = agents::require_requested(harness_id)?;
     let choices = (child.spec().options)().permission_modes;
     if choices.is_empty() {
         return if ceiling == mode_rank(PermissionMode::Bypass) {

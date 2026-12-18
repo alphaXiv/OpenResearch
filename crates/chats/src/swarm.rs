@@ -842,6 +842,7 @@ fn expand_agents(agents: &[SwarmAgentConfig]) -> Result<Vec<ExpandedAgent>> {
             continue;
         }
         let harness = &entry.harness;
+        agents::require_requested(harness)?;
         let model = entry.model.trim();
         if model.is_empty() {
             bail!("Every swarm agent must specify both a harness and a model.");

@@ -346,7 +346,7 @@ export type Harness = { id: HarnessId; profile?: AgentProfile; label?: AgentLabe
 
 export type HarnessAuthState = "ready" | "needsLogin" | "unknown" | "unsupported";
 
-export type HarnessId = BuiltinHarness | `acp:${string}`;
+export type HarnessId = BuiltinHarness | `acp:${string}` | string;
 
 export type HarnessList = { harnesses: Harness[] };
 

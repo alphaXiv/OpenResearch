@@ -1159,7 +1159,7 @@ impl Command for CreateChatSession {
         let harness = req
             .harness
             .ok_or_else(|| bad_request("no agent selected"))?;
-        agents::require(&harness).map_err(|error| bad_request(error.to_string()))?;
+        agents::require_requested(&harness).map_err(|error| bad_request(error.to_string()))?;
         let nonempty = |s: Option<String>| s.filter(|v| !v.trim().is_empty());
         let permission_mode = nonempty(req.permission_mode);
         let service_tier = nonempty(req.service_tier);

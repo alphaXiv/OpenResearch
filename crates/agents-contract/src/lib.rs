@@ -28,7 +28,7 @@ pub mod specs;
 pub mod transcript;
 pub mod usage;
 
-pub use harness::{Harness, UnknownHarness};
+pub use harness::{Harness, NewerHarness, UnknownHarness};
 pub use info::{
     free, hosted, FoundProvider, HarnessAuthState, HarnessInfo, ModelInfo, ProfileIdentity,
     HOSTED_PROVIDER_PREFIX,

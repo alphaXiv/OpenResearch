@@ -124,6 +124,10 @@ pub fn require(id: &Harness) -> Result<Box<dyn Driver>> {
     agent(id).ok_or_else(|| unknown_agent(id))
 }
 
+pub fn require_requested(id: &Harness) -> Result<Box<dyn Driver>> {
+    agent(id.requested()?).ok_or_else(|| anyhow!("unknown agent `{id}`"))
+}
+
 pub fn unknown_agent(id: &Harness) -> system::error::Error {
     match id.known() {
         Err(unknown) => unknown.into(),

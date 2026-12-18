@@ -12,7 +12,7 @@ use agents::{sign_in_revision, OneShot, OneShotAuthError, OneShotQuality};
 use runs::watch::{digest, paced_ms, refresh_catalogs, watching_model, Watching, MIN_GAP_S};
 use store::LocalExperiment;
 use store::{Store, StoredChatSession};
-use system::error::{anyhow, Result};
+use system::error::Result;
 
 const CARD_PX: usize = 430;
 const ROW_PX: usize = 24;
@@ -551,8 +551,7 @@ async fn update(
     previous: Option<&str>,
     (harness, profile, model, label): (&agents::Harness, Option<&str>, Option<&str>, &str),
 ) -> Result<Ended> {
-    let agent = agents::agent(harness)
-        .ok_or_else(|| anyhow!("{harness} is not an agent this orx knows"))?;
+    let agent = agents::require(harness)?;
     let known = Known::of(&given);
     let prompt = format!("{PREAMBLE}{given}");
     let mut correction = String::new();
