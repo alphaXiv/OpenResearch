@@ -103,6 +103,12 @@ diesel::table! {
         created_at -> BigInt,
         updated_at -> BigInt,
         paused_at -> Nullable<BigInt>,
+        research_from -> Nullable<BigInt>,
+        research_reviewed_at -> Nullable<BigInt>,
+        research_woke_at -> Nullable<BigInt>,
+        research_quiet_wakes -> BigInt,
+        research_reviews -> BigInt,
+        research_stopped_at -> Nullable<BigInt>,
     }
 }
 
@@ -539,6 +545,7 @@ diesel::table! {
         machine_icon -> Nullable<Jsonb>,
         machine_names -> Nullable<Jsonb>,
         created_at -> Nullable<BigInt>,
+        keep_researching -> Bool,
     }
 }
 

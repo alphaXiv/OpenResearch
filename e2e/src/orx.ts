@@ -154,7 +154,7 @@ export async function startOrx({ agent, outside, claude, codex, cursor, env: ext
         )
         .toBeTruthy()
       await api(`${prefix}/api/onboarding/complete`, { harness, model })
-      await api(`${prefix}/api/settings/ui-state`, { tourCompleted: true })
+      await api(`${prefix}/api/settings/ui-state`, { tourCompleted: true, keepResearching: false })
     },
     async createProject(name: string): Promise<Project> {
       const path = `${home}/projects/${name}`

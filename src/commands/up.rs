@@ -384,6 +384,12 @@ pub async fn run(args: UpArgs) -> Result<()> {
         state.data_dir_move_in_progress.clone(),
         state.data_dir_gate.clone(),
     ));
+    tokio::spawn(chats::research::run_research(
+        state.chat.clone(),
+        engine.bus.subscribe(),
+        state.data_dir_move_in_progress.clone(),
+        state.data_dir_gate.clone(),
+    ));
     tokio::spawn(chats::swarm::run_coordinator(
         state.chat.clone(),
         state.swarm_coordinator.clone(),

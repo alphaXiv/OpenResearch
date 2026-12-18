@@ -7897,6 +7897,10 @@
             "boolean",
             "null"
           ]
+        },
+        "researching": {
+          "type": "boolean",
+          "default": false
         }
       },
       "required": [
@@ -12664,6 +12668,10 @@
       "properties": {
         "note": {
           "type": "string"
+        },
+        "stop": {
+          "type": "boolean",
+          "default": false
         }
       },
       "required": [
@@ -17875,6 +17883,12 @@
             "null"
           ]
         },
+        "keepResearching": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "seenNudges": {
           "type": [
             "array",
@@ -18218,6 +18232,10 @@
             "boolean",
             "null"
           ]
+        },
+        "researching": {
+          "type": "boolean",
+          "default": false
         },
         "background": {
           "anyOf": [
@@ -21807,6 +21825,9 @@
         "statusForNewChats": {
           "type": "boolean"
         },
+        "keepResearching": {
+          "type": "boolean"
+        },
         "machineIcon": {
           "anyOf": [
             {
@@ -21840,6 +21861,7 @@
         "runWatching",
         "seenNudges",
         "statusForNewChats",
+        "keepResearching",
         "machineNames"
       ]
     },

@@ -405,6 +405,8 @@ pub(crate) struct Milestone;
 #[derive(Serialize, Deserialize, JsonSchema)]
 pub(crate) struct MilestoneRequest {
     pub(crate) note: String,
+    #[serde(default)]
+    pub(crate) stop: bool,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -446,18 +448,49 @@ impl Command for Milestone {
                 ),
             ));
         }
-        let store = api.runs.store();
-        // Not 404, which `orx milestone` reads as an `orx up` older than this route.
-        let chat = store.get_chat_session(&id)?.ok_or_else(|| {
-            ApiError(
-                StatusCode::GONE,
-                format!("Chat {id} no longer exists, so it has no status report."),
-            )
-        })?;
-        Ok(match report::milestone(&store, &chat, &note)? {
-            report::Milestone::Noted => MilestoneNoted::Noted { noted: true },
-            report::Milestone::Skipped(why) => MilestoneNoted::Skipped { noted: false, why },
-        })
+        let stopped = {
+            let store = api.runs.store();
+            // Not 404, which `orx milestone` reads as an `orx up` older than this route.
+            let chat = store.get_chat_session(&id)?.ok_or_else(|| {
+                ApiError(
+                    StatusCode::GONE,
+                    format!("Chat {id} no longer exists, so it has no status report."),
+                )
+            })?;
+            if request.stop {
+                match chats::research::may_stop(&store, &id)? {
+                chats::research::Stop::NotResearching => {
+                    return Err(ApiError(
+                        StatusCode::CONFLICT,
+                        "This chat isn't researching on its own, so there is nothing to stop and nothing was noted. Run `orx milestone \"<what changed>\"` without --stop.".into(),
+                    ))
+                }
+                chats::research::Stop::TooSoon { reviews } => {
+                    return Err(ApiError(
+                        StatusCode::CONFLICT,
+                        format!(
+                            "Not yet: this chat has had {reviews} of the {} direction reviews it needs before it may stop on its own, and nothing was noted. Pivot to an adjacent idea you haven't tried (`orx-experiment-tree` references/review.md) and keep going.",
+                            chats::research::REVIEWS_BEFORE_STOP
+                        ),
+                    ))
+                }
+                chats::research::Stop::Allowed => {}
+            }
+            }
+            let noted = report::milestone(&store, &chat, &note)?;
+            if !request.stop {
+                return Ok(match noted {
+                    report::Milestone::Noted => MilestoneNoted::Noted { noted: true },
+                    report::Milestone::Skipped(why) => {
+                        MilestoneNoted::Skipped { noted: false, why }
+                    }
+                });
+            }
+            store.stop_chat_research(&id, system::now_ms())?;
+            store.get_chat_session(&id)?
+        };
+        api.chat.emit_session(stopped).await;
+        Ok(MilestoneNoted::Noted { noted: true })
     }
 }
 

@@ -1807,14 +1807,23 @@ pub async fn subscription_accounts(chat: &ChatHost) -> Option<HashSet<SwarmProvi
 }
 
 fn swarm_sessions(store: &Store, swarm: &StoredSwarm) -> Result<Vec<String>> {
+    with_delegates(
+        store,
+        store
+            .list_swarm_members(&swarm.id)?
+            .into_iter()
+            .map(|member| member.session_id)
+            .chain(swarm.companion_session_id.clone()),
+    )
+}
+
+pub fn with_delegates(
+    store: &Store,
+    roots: impl IntoIterator<Item = String>,
+) -> Result<Vec<String>> {
     let mut sessions = Vec::new();
     let mut seen = HashSet::new();
-    let mut queue: std::collections::VecDeque<String> = store
-        .list_swarm_members(&swarm.id)?
-        .into_iter()
-        .map(|member| member.session_id)
-        .chain(swarm.companion_session_id.clone())
-        .collect();
+    let mut queue: std::collections::VecDeque<String> = roots.into_iter().collect();
     while let Some(session) = queue.pop_front() {
         if !seen.insert(session.clone()) {
             continue;

@@ -168,6 +168,7 @@ import { BackgroundTaskBanner } from "./BackgroundTaskBanner";
 import { StatusReport } from "./StatusReport";
 import { LimitBanner } from "./LimitBanner";
 import type { ShownRun } from "../runMonitor/types";
+import { PerTokenWarning } from "./PerTokenWarning";
 import { SettingsHeader, harnessSetupPath, type SettingsTab } from "./SettingsPage";
 import { SkillMenu } from "./SkillMenu";
 import { MentionMenu, type MentionMatch } from "./MentionMenu";
@@ -1072,6 +1073,8 @@ export function ChatPanel({
     && activeHarness.models.length === 0
     && Boolean(activeHarness.catalogEmpty)
     && !acpModel;
+  const billedPerToken = activeHarness?.authMethod === "apiKey" || activeHarness?.authMethod === "thirdParty"
+    || (!activeHarness?.authMethod && selectedModel?.free === false);
   const hasSelectedModel = !!selectedModel || (keepsUnlistedModel(activeHarness) && !!composerSelection?.model);
   const canRun = !!activeHarness?.agentReady && !confirmedEmpty && (!!activeId || !!sideParentSessionId || hasSelectedModel);
   // OpenCode reports a text-only model's image Read as both success and error, so refuse up front.
@@ -4220,6 +4223,9 @@ export function ChatPanel({
                     <Bell size={16} />
                   </IconButton>
                 </Tooltip>
+              )}
+              {openSession?.researching && uiState?.keepResearching !== false && billedPerToken && (
+                <PerTokenWarning />
               )}
               {(sessionGoal || goalArmed) && (
                 <Tooltip interactive content={goalArmed ? m.goal_command_description() : m.chat_panel_clear_goal({ goal: autoDir(sessionGoal) })}>

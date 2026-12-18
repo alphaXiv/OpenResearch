@@ -17,6 +17,7 @@ mod open;
 mod owner;
 mod projects;
 mod report;
+mod research;
 mod rows;
 mod runs;
 pub mod schema;
@@ -53,6 +54,7 @@ pub use open::{
 pub use owner::{claim_owner, is_owner};
 pub use projects::{ComputeDefault, ComputeTargetId, OverleafLink, ProjectSettings, SlurmDefaults};
 pub use report::{ChatReport, ReportOutcome, ReportTaken};
+pub use research::ChatResearch;
 pub use runs::{
     is_terminal_status, public_backend, Contact, EngineRunState, LaunchSpec, NotifyCursor, Phase,
     RunStatus, StopBy, StopContext, StoredRun, SubmissionFence, SubmitterIdentity, SubmittingRun,

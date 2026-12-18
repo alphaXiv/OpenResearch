@@ -13,6 +13,7 @@ pub mod playbook;
 pub mod project_move;
 pub mod queue;
 pub mod report;
+pub mod research;
 pub mod run_notices;
 pub mod settings;
 pub mod shell;
@@ -240,6 +241,11 @@ pub fn session_json_with(
             .map_err(|error| eprintln!("orx up: limit timer of {}: {error}", s.id))
             .ok()
     });
+    let researching = store.is_some_and(|store| {
+        research::researching(store, &s.id)
+            .map_err(|error| eprintln!("orx up: research of {}: {error:#}", s.id))
+            .unwrap_or(false)
+    });
     let paused = store.is_some_and(|store| {
         let paused_at = store
             .chat_paused_at(&s.id)
@@ -279,6 +285,7 @@ pub fn session_json_with(
         swarm_id,
         goal: s.goal.clone(),
         limit_timer_stopped,
+        researching,
     }
 }
 
@@ -1232,6 +1239,9 @@ impl ChatHost {
             }
         }
         if !text.trim().is_empty() || !attachments.is_empty() || !annotations.is_empty() {
+            if orx.is_none() {
+                store.arm_chat_research(session_id, now_ms())?;
+            }
             let sink = {
                 let steering = self.turns.steering.lock().unwrap();
                 steering
@@ -1522,6 +1532,7 @@ impl ChatHost {
             }
             None => None,
         };
+        store.arm_chat_research(session_id, now_ms())?;
         if self.unpause(session_id, Some(paused_at)).await? {
             self.kick_queue(session_id.to_string(), Duration::ZERO);
         }
@@ -1877,7 +1888,7 @@ impl ChatHost {
         }
     }
 
-    async fn send_orx_messages(
+    pub(crate) async fn send_orx_messages(
         self: &Arc<Self>,
         session_id: &str,
         messages: Vec<(String, OrxDisplay)>,
@@ -2412,6 +2423,9 @@ impl ChatHost {
             })
         };
 
+        if user_msg.is_some() && orx.is_empty() {
+            store.arm_chat_research(&session.id, now_ms())?;
+        }
         let shell_context = shell_context(&pending_shell_exchanges(
             &store,
             session.active_leaf_id.as_deref(),

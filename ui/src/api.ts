@@ -1203,6 +1203,7 @@ export function createApi(
     runBanner?: RunBannerLevel;
     runWatching?: boolean;
     statusForNewChats?: boolean;
+    keepResearching?: boolean;
     seenNudges?: string[];
     machineIcon?: AgentIcon | null;
     machineNames?: Record<string, string>;
