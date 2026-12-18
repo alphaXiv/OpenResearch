@@ -7,8 +7,9 @@ use crate::catalog::Catalog;
 use crate::commands::setup::{login_command, update_command};
 use crate::commands::HarnessQuery;
 use crate::managed;
-use crate::registry::lookup;
+use crate::registry::agent as lookup_agent;
 use agents_contract::{Harness, HarnessInfo, SignInLease};
+use agents_shared::accounts::releases::Install;
 use system::error::{anyhow, Result};
 
 pub use agents_opencode::signin::SignIns;
@@ -125,7 +126,7 @@ fn zcode_provider_env(
 }
 
 pub fn accepts_provider(harness: &Harness, provider: &str) -> bool {
-    lookup(harness).is_some_and(|agent| agent.accepts_provider(provider))
+    lookup_agent(harness).is_some_and(|agent| agent.accepts_provider(provider))
 }
 
 pub fn installs_only(harness: &Harness) -> bool {
@@ -139,22 +140,22 @@ pub fn installs_automatically(harness: &Harness) -> bool {
 fn automatic(key: &str) -> bool {
     managed::product(key)
         .and_then(|copy| copy.install)
-        .is_some_and(|install| install.automatic())
+        .is_some_and(Install::automatic)
 }
 
 pub fn finished(harness: &Harness, profile: Option<&str>) {
-    if let Some(agent) = lookup(harness) {
+    if let Some(agent) = lookup_agent(harness) {
         agent.sign_in_finished(profile);
     }
 }
 
 pub fn login_refused(harness: &Harness, profile: Option<&str>, info: &HarnessInfo) -> bool {
-    lookup(harness).is_some_and(|agent| agent.login_refused(profile, info))
+    lookup_agent(harness).is_some_and(|agent| agent.login_refused(profile, info))
 }
 
 pub fn login_args(harness: &Harness, browser_elsewhere: bool) -> Option<Vec<String>> {
     let (_, mut args) = login_command(harness)?;
-    if let Some(agent) = lookup(harness) {
+    if let Some(agent) = lookup_agent(harness) {
         args.extend(agent.login_args(browser_elsewhere));
     }
     Some(args)
@@ -165,17 +166,17 @@ pub fn update_args(harness: &Harness) -> Option<Vec<String>> {
 }
 
 pub fn profile_login_args(harness: &Harness) -> Vec<String> {
-    lookup(harness)
+    lookup_agent(harness)
         .map(|agent| agent.profile_login_args())
         .unwrap_or_default()
 }
 
 pub fn login_completed(harness: &Harness) -> Option<fn(&str) -> bool> {
-    lookup(harness)?.login_completed()
+    lookup_agent(harness)?.login_completed()
 }
 
 pub async fn sign_in_lease(harness: &Harness) -> Result<Option<SignInLease>> {
-    match lookup(harness) {
+    match lookup_agent(harness) {
         Some(agent) => agent.sign_in_lease().await,
         None => Ok(None),
     }
@@ -235,8 +236,7 @@ const UPDATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10 * 
 pub async fn keep_current(harness: &'static str) -> Result<bool> {
     let _setup = managed::lock_installations()?;
     let hooks = managed::product(harness).and_then(|copy| copy.install);
-    if !hooks.is_some_and(|install| install.kept_current()) && managed::installed(harness).is_none()
-    {
+    if !hooks.is_some_and(Install::kept_current) && managed::installed(harness).is_none() {
         return Ok(false);
     }
     let user = managed::user_install(harness).await;
@@ -248,7 +248,7 @@ pub async fn keep_current(harness: &'static str) -> Result<bool> {
     {
         return Ok(false);
     }
-    let swap = match hooks.map(|install| install.claim()).transpose() {
+    let swap = match hooks.map(Install::claim).transpose() {
         Ok(guard) => guard.flatten(),
         Err(_) => return Ok(false),
     };

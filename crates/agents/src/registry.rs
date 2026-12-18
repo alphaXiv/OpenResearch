@@ -49,7 +49,7 @@ pub fn spec(harness: &Harness) -> Option<&'static AgentSpec> {
     if harness.is_acp() {
         Some(&agents_acp::SPEC)
     } else {
-        builtin(harness).map(|agent| agent.spec())
+        builtin(harness).map(Driver::spec)
     }
 }
 
@@ -115,7 +115,7 @@ pub(crate) fn builtin(id: &Harness) -> Option<&'static dyn Agent> {
 pub fn sign_in_revision(harness: &Harness, profile: Option<&str>) -> Result<String> {
     use sha2::{Digest, Sha256};
 
-    let (files, vars) = match lookup(harness) {
+    let (files, vars) = match agent(harness) {
         Some(agent) => agent.sign_in_sources(profile)?,
         None => Default::default(),
     };
@@ -135,10 +135,6 @@ pub fn sign_in_revision(harness: &Harness, profile: Option<&str>) -> Result<Stri
     Ok(format!("{:x}", Sha256::digest(revision)))
 }
 
-pub fn agent(id: &Harness) -> Option<AgentRef> {
-    lookup(id)
-}
-
 pub fn require(id: &Harness) -> Result<AgentRef> {
     agent(id).ok_or_else(|| unknown_agent(id))
 }
@@ -150,7 +146,7 @@ pub fn unknown_agent(id: &Harness) -> system::error::Error {
     }
 }
 
-pub(crate) fn lookup(id: &Harness) -> Option<AgentRef> {
+pub fn agent(id: &Harness) -> Option<AgentRef> {
     if !id.is_acp() {
         return builtin(id).map(AgentRef::Builtin);
     }
@@ -194,7 +190,7 @@ pub enum Depth {
 }
 
 pub async fn detect(id: &Harness, depth: Depth) -> Option<HarnessInfo> {
-    detect_with(&*lookup(id)?, depth).await
+    detect_with(&*agent(id)?, depth).await
 }
 
 pub async fn detect_launched(

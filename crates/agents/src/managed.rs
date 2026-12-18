@@ -8,7 +8,7 @@ use tokio::io::AsyncWriteExt;
 
 use system::error::{anyhow, bail, Context, Result};
 
-use crate::registry::lookup as agent;
+use crate::registry::agent;
 use agents_shared::accounts::installs::{self, node, parse, root, ManagedCopy, NODE};
 pub use agents_shared::accounts::releases::Release;
 use agents_shared::accounts::releases::{self, Format, Install};
@@ -116,7 +116,7 @@ pub async fn user_install(harness: &str) -> Option<(PathBuf, semver::Version)> {
 
 pub async fn user_install_broken(harness: &str) -> bool {
     let harness = key(harness);
-    !install_hooks(&harness).is_some_and(|install| install.own_user_install())
+    !install_hooks(&harness).is_some_and(Install::own_user_install)
         && matches!(
             user_probe(&harness).await,
             Some((_, agents_shared::detect::BinProbe::Broken(_)))
@@ -199,7 +199,7 @@ pub async fn install(
             .map_err(|error| anyhow!("Unpacking failed: {error}"))??;
         verify(harness, &executable(harness, &unpacked), &release.version).await?;
         let hooks = install_hooks(harness);
-        let _activation = hooks.map(|install| install.claim()).transpose()?.flatten();
+        let _activation = hooks.map(Install::claim).transpose()?.flatten();
         if target.exists() {
             tokio::fs::remove_dir_all(&target).await.with_context(|| {
                 format!("Could not replace the broken copy at {}", target.display())
@@ -233,7 +233,7 @@ pub async fn remove_all(harness: &str) {
 
 pub fn removable_key(harness: &str) -> Result<String> {
     let key = key(harness);
-    if install_hooks(&key).is_some_and(|install| install.kept_current()) {
+    if install_hooks(&key).is_some_and(Install::kept_current) {
         bail!("This agent supports other accounts and providers. Turn it off in Settings → Agents instead.");
     }
     let runtime_only =

@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use crate::commands::HarnessQuery;
 use crate::registry::{builtin, BUILTIN};
-use agents_contract::{Agent, Harness, HarnessAuthState, HarnessInfo, HostEvents};
+use agents_contract::{Account, Agent, Harness, HarnessAuthState, HarnessInfo, HostEvents};
 
 const HARNESS_CACHE_TTL: Duration = Duration::from_secs(60);
 const FILL_RETRY_FLOOR: Duration = Duration::from_secs(5);
@@ -259,7 +259,7 @@ impl CatalogState {
             }
         }
         let base = key.1.is_none().then(|| builtin(&key.0)).flatten();
-        if let Some(model) = base.and_then(|agent| agent.model_override()) {
+        if let Some(model) = base.and_then(Account::model_override) {
             crate::registry::resolve_model(&mut merged, Some(&model));
         }
         self.entries.insert(key, merged);

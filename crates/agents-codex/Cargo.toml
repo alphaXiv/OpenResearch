@@ -11,16 +11,16 @@ dist = false
 workspace = true
 
 [dependencies]
-semver.workspace = true
-reqwest.workspace = true
 account = { path = "../account" }
 agents-contract = { path = "../agents-contract" }
 agents-shared = { path = "../agents-shared" }
 async-trait.workspace = true
 futures.workspace = true
 keep = { path = "../keep" }
+reqwest.workspace = true
 rusqlite.workspace = true
 schemars.workspace = true
+semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 system = { path = "../system" }

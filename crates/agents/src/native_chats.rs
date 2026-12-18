@@ -14,7 +14,7 @@ pub use system::parse_iso_ms;
 const BACKFILL_MESSAGES: usize = 500;
 
 fn chats(harness: &Harness) -> Option<&'static dyn NativeChats> {
-    crate::registry::lookup(harness).and_then(|agent| agent.native_chats())
+    crate::registry::agent(harness).and_then(|agent| agent.native_chats())
 }
 
 pub fn is_importable(harness: &Harness) -> bool {

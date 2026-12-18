@@ -11,7 +11,6 @@ dist = false
 workspace = true
 
 [dependencies]
-reqwest.workspace = true
 account = { path = "../account" }
 agent-client-protocol.workspace = true
 agents-contract = { path = "../agents-contract" }
@@ -20,6 +19,7 @@ async-trait.workspace = true
 base64.workspace = true
 futures.workspace = true
 keep = { path = "../keep" }
+reqwest.workspace = true
 schemars.workspace = true
 semver.workspace = true
 serde.workspace = true

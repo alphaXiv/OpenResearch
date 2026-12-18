@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
-use crate::registry::{builtin_agents, lookup as agent};
+use crate::registry::{agent, builtin_agents};
 use agents_contract::{Harness, ProfileIdentity};
 use agents_contract::{HarnessAuthState, HarnessInfo};
 use agents_shared::accounts::profiles::{
