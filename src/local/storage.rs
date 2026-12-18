@@ -428,6 +428,9 @@ pub(crate) fn repair_paths(data: &Path, mappings: &[(PathBuf, PathBuf)]) -> Resu
     for (repo, remote, target) in refs.remotes {
         system::git::run(Some(&repo), &["remote", "set-url", &remote, &target])?;
     }
+    if mappings.iter().any(|(_, target)| target.as_path() == data) {
+        runs::logs::repair_kept_log_paths(data)?;
+    }
     if !references(data, mappings)?.is_empty() {
         return Err(anyhow!(
             "Repository paths could not be fully updated; files have been preserved."
