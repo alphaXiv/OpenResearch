@@ -739,6 +739,13 @@ async fn instrumentation(
     {
         return Ok(None);
     }
+    if ended
+        && snapshot
+            .as_ref()
+            .is_some_and(|snapshot| !snapshot.source_complete())
+    {
+        return Ok(None);
+    }
     let at = run.body["asOf"].as_i64().unwrap_or(now);
     let key = (
         hash,
