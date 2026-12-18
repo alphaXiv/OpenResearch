@@ -202,7 +202,11 @@ jobs:
       ORX_E2E_WORKERS: '12'
       NODE_OPTIONS: --max-old-space-size=6144
     steps:
-      - *source-checkout
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.source-sha || github.sha }}
+          fetch-depth: 2
       - *actions-checkout
       - *actions-sync
       - name: Use workflow revision fake-ssh for older sources
@@ -278,10 +282,9 @@ jobs:
         run: node e2e/run.ts
       - name: Generated API client is current
         run: |
-          git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
           "$CARGO_TARGET_DIR/debug/orx" --no-telemetry schema | diff -u ui/src/api.schema.json -
           "$CARGO_TARGET_DIR/debug/orx" --no-telemetry schema --check-frozen
-          node ui/scripts/api-gen.mjs --check
+          node ui/scripts/api-gen.mjs --check --baseline=HEAD^
       - name: Source builds disable production telemetry
         run: test "$("$CARGO_TARGET_DIR/debug/orx" --no-telemetry version --build-channel)" = "development"
       - name: Upload the report
