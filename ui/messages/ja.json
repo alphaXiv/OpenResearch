@@ -3123,5 +3123,9 @@
   "settings_env_scope_note": "実行やエージェントのシェルコマンドに渡される変数です。AI プロバイダーは「エージェント」で追加してください。",
   "settings_env_add_as_agent": "研究エージェントとして追加",
   "settings_env_add_as_agent_for": "{name} を研究エージェントとして追加",
-  "settings_env_added_agent": "{name} をエージェントに追加しました。"
+  "settings_env_added_agent": "{name} をエージェントに追加しました。",
+  "file_viewer_edit": "編集",
+  "file_viewer_stop_editing": "編集を終了",
+  "artifacts_tab_edit_in_tab": "タブで編集",
+  "tab_unsaved_aria": "{label}（未保存の変更）"
 }

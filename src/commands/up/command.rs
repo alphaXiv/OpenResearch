@@ -896,6 +896,7 @@ commands![
     projects::commands::skills::UploadUserSkill,
     super::data_dir::ValidateDataDir,
     runs::commands::engine::Wake,
+    projects::commands::files::WriteArtifactFile,
     projects::commands::files::WriteProjectFile,
     ;
     tools:

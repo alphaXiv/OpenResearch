@@ -3123,5 +3123,9 @@
   "settings_env_scope_note": "متغیرهایی که به اجراها و دستورهای پوسته عامل منتقل می‌شوند. ارائه‌دهندگان هوش مصنوعی را در عامل‌ها اضافه کنید.",
   "settings_env_add_as_agent": "افزودن به عنوان عامل پژوهشی",
   "settings_env_add_as_agent_for": "افزودن {name} به عنوان عامل پژوهشی",
-  "settings_env_added_agent": "{name} به عامل‌ها اضافه شد."
+  "settings_env_added_agent": "{name} به عامل‌ها اضافه شد.",
+  "file_viewer_edit": "ویرایش",
+  "file_viewer_stop_editing": "توقف ویرایش",
+  "artifacts_tab_edit_in_tab": "ویرایش در زبانه",
+  "tab_unsaved_aria": "{label} (تغییرات ذخیره‌نشده)"
 }

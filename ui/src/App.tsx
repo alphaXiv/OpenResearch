@@ -1,4 +1,5 @@
 import {
+  type ComponentProps,
   useContext,
   useCallback,
   useEffect,
@@ -113,7 +114,7 @@ import { TabStrip } from "./components/TabStrip";
 import type { LogSeek } from "./logWindow";
 import { DetailDrawer, type ExperimentView } from "./components/DetailDrawer";
 import { FileViewer, type FileScrollPosition } from "./components/FileViewer";
-import { confirmFileDiscard, FileBufferSession } from "./fileSync";
+import { confirmFileDiscard, FileBufferSession, isDirtyFileBuffer } from "./fileSync";
 import { DirectorCheckinBar } from "./components/swarm/DirectorCheckinBar";
 import type { SwarmLaunchRequest } from "./components/swarm/SwarmProposalDock";
 import { SwarmBoardView } from "./components/swarm/SwarmBoardView";
@@ -1038,7 +1039,12 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   );
 
   const openArtifactFileTab = useCallback(
-    (path: string) => openResolvedFileTab({ path, source: "artifacts" }, "keepOpen"),
+    (path: string, editing = false) => {
+      const tab: FileViewDef = { path, source: "artifacts" };
+      const project = projectIdRef.current;
+      if (editing && project) getFileBufferSession(fileScrollKey(project, activeSessionIdRef.current, tab)).setEditing(true);
+      openResolvedFileTab(tab, "keepOpen");
+    },
     [openResolvedFileTab],
   );
 
@@ -1853,19 +1859,26 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     const index = visibleRightTabs.findIndex((item) => rightTabKey(item) === rightTabKey(tab));
     return tabJumpHotkeys[index]?.hotkey;
   };
-  const renderFileTab = (tab: FileViewDef) => (
-    <ClosableTab
-      shortcut={tabShortcut(tab)}
-      key={`file:${fileTabKey(tab)}`}
-      active={!activeSwarmTab && fileTab !== null && sameFileTab(fileTab, tab)}
-      label={tab.path.split("/").pop() || tab.path}
-      icon={<FileCode size={12} className="shrink-0" />}
-      preview={isPreviewTab(tab)}
-      onSelect={() => selectRightTab(tab)}
-      onPromote={() => promoteRightTab(tab)}
-      onClose={() => { void closeFileTab(tab); }}
-    />
-  );
+  const renderFileTab = (tab: FileViewDef) => {
+    const bufferSession = projectId
+      ? getFileBufferSession(fileScrollKey(projectId, activeSessionId, tab))
+      : null;
+    const common = {
+      shortcut: tabShortcut(tab),
+      active: !activeSwarmTab && fileTab !== null && sameFileTab(fileTab, tab),
+      label: tab.path.split("/").pop() || tab.path,
+      icon: <FileCode size={12} className="shrink-0" />,
+      preview: isPreviewTab(tab),
+      onSelect: () => selectRightTab(tab),
+      onPromote: () => promoteRightTab(tab),
+      onClose: () => { void closeFileTab(tab); },
+    };
+    return bufferSession ? (
+      <FileClosableTab key={`file:${fileTabKey(tab)}`} bufferSession={bufferSession} {...common} />
+    ) : (
+      <ClosableTab key={`file:${fileTabKey(tab)}`} {...common} />
+    );
+  };
   const tabExperiment = expTab ? (experiments.find((e) => e.id === expTab.id) ?? null) : null;
   const codeExperiment = codeTab
     ? (experiments.find((experiment) => experiment.id === codeTab.experimentId && experiment.branchName === codeTab.branch) ?? null)
@@ -2723,4 +2736,16 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       <EscapeScope enabled={scopeMenuOpen} onEscape={() => { setScopeMenuOpen(false); scopeTriggerRef.current?.focus(); }} />
     </div>
   );
+}
+
+function FileClosableTab({
+  bufferSession,
+  ...props
+}: Omit<ComponentProps<typeof ClosableTab>, "dirty"> & {
+  bufferSession: FileBufferSession;
+}) {
+  useSyncExternalStore(bufferSession.subscribe, bufferSession.getRevision);
+  const snapshot = bufferSession.getSnapshot();
+  const dirty = snapshot !== null && isDirtyFileBuffer(snapshot);
+  return <ClosableTab {...props} dirty={dirty} />;
 }

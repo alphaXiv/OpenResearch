@@ -401,6 +401,27 @@
       }
     },
     {
+      "name": "artifacts.write",
+      "method": "PUT",
+      "path": "/api/projects/{id}/files",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "$ref": "#/$defs/WriteArtifactFileReq"
+      },
+      "output": {
+        "$ref": "#/$defs/SavedProjectFile"
+      },
+      "error": {
+        "$ref": "#/$defs/SaveFileError"
+      }
+    },
+    {
       "name": "chat.milestone",
       "method": "POST",
       "path": "/api/chat/sessions/{id}/milestone",
@@ -22884,6 +22905,27 @@
         "baseSha",
         "files",
         "diff"
+      ]
+    },
+    "WriteArtifactFileReq": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "expectedVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "content"
       ]
     },
     "WriteProjectFileReq": {

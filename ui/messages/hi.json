@@ -3123,5 +3123,9 @@
   "settings_env_scope_note": "रन और एजेंट शेल कमांड को भेजे जाने वाले वेरिएबल। AI प्रदाताओं को एजेंट में जोड़ें।",
   "settings_env_add_as_agent": "शोध एजेंट के रूप में जोड़ें",
   "settings_env_add_as_agent_for": "{name} को शोध एजेंट के रूप में जोड़ें",
-  "settings_env_added_agent": "{name} को एजेंट में जोड़ा गया।"
+  "settings_env_added_agent": "{name} को एजेंट में जोड़ा गया।",
+  "file_viewer_edit": "संपादित करें",
+  "file_viewer_stop_editing": "संपादन बंद करें",
+  "artifacts_tab_edit_in_tab": "टैब में संपादित करें",
+  "tab_unsaved_aria": "{label} (असहेजे गए परिवर्तन)"
 }
