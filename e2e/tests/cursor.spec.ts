@@ -1,0 +1,159 @@
+import { readFileSync } from 'node:fs'
+import type { Page } from '@playwright/test'
+import type { Orx } from '../src/orx.ts'
+import { expect, send, test } from '../src/test.ts'
+
+function turns(orx: Orx) {
+  const lines = readFileSync(orx.agentLog, 'utf8').split('\n')
+  return lines.flatMap((line) => {
+    const match = /^cursor (\d+) argv (.*)$/.exec(line)
+    const argv = match ? (JSON.parse(match[2]!) as string[]) : []
+    if (!argv.includes('stream-json')) return []
+    const pid = Number(match![1])
+    const emitted = lines.flatMap((other) => {
+      const event = new RegExp(`^cursor ${pid} → (.*)$`).exec(other)
+      return event ? [JSON.parse(event[1]!)] : []
+    })
+    return [{ pid, argv, session: emitted[0]?.session_id as string | undefined }]
+  })
+}
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function openCursor(orx: Orx, page: Page, name: string) {
+  await orx.onboard('', { harness: 'cursor' })
+  const project = await orx.createProject(name)
+  await project.open(page)
+  return project
+}
+
+test('a Cursor turn streams thinking, a command and text, and the next turn resumes its session', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ cursor: true })
+  await openCursor(orx, page, 'cursor-turn')
+  agent.script('Plan the ablation.', [{ think: 'Weighing which layers to ablate.' }, { run: 'echo ablation-ready' }, { say: 'The ablation plan is ready.' }])
+  agent.script('Start with the decoder.', [{ say: 'Starting with the decoder heads.' }])
+  await send(page, 'Plan the ablation.')
+  await expect(page.getByText('The ablation plan is ready.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  await page.getByRole('button', { name: /^Worked for/ }).click()
+  await expect(page.getByText('echo ablation-ready')).toBeVisible()
+
+  const sessionId = /\/tasks\/([^/?#]+)/.exec(page.url())?.[1]
+  const stored = JSON.stringify(await (await page.request.get(`${orx.url}/api/chat/sessions/${sessionId}/messages`)).json())
+  expect(stored).toContain('"type":"reasoning"')
+  expect(stored).toContain('Weighing which layers to ablate.')
+  expect(stored).toContain('ablation-ready')
+
+  await send(page, 'Start with the decoder.')
+  await expect(page.getByText('Starting with the decoder heads.')).toBeVisible()
+  const [first, second] = turns(orx)
+  expect(turns(orx)).toHaveLength(2)
+  expect(first!.argv).toEqual(expect.arrayContaining(['--force', '--trust', '--model', 'cursor-e2e']))
+  expect(first!.argv).not.toContain('--resume')
+  expect(second!.argv).toEqual(expect.arrayContaining(['--resume', first!.session!]))
+
+  await page.reload()
+  await expect(page.getByText('The ablation plan is ready.')).toHaveCount(1)
+  await expect(page.getByText('Starting with the decoder heads.')).toHaveCount(1)
+})
+
+test('a message sent during a Cursor turn waits in the queue and runs next', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ cursor: true })
+  await openCursor(orx, page, 'cursor-queue')
+  agent.script('Tune the learning rate.', [{ say: 'Sweeping the learning rate. ' }, { hold: 'sweeping' }, { say: 'The sweep finished.' }])
+  agent.script('Skip rates above 1e-3.', [{ say: 'Skipping the high rates.' }])
+  await send(page, 'Tune the learning rate.')
+  await agent.reached('sweeping')
+  await send(page, 'Skip rates above 1e-3.')
+  await expect(page.getByText('Queued', { exact: true })).toBeVisible()
+  agent.release('sweeping')
+  await expect(page.getByText('The sweep finished.')).toBeVisible()
+  await expect(page.getByText('Skipping the high rates.')).toBeVisible()
+  await expect(page.getByText('Queued', { exact: true })).toBeHidden()
+  expect(agent.steers()).toHaveLength(0)
+  expect(turns(orx)).toHaveLength(2)
+})
+
+test('Stop ends a Cursor turn and its process', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ cursor: true })
+  await openCursor(orx, page, 'cursor-interrupt')
+  agent.script('Train for ten epochs.', [{ say: 'Epoch 1 of 10. ' }, { hold: 'training' }, { say: 'Epoch 2 of 10.' }])
+  await send(page, 'Train for ten epochs.')
+  await agent.reached('training')
+  await expect(page.getByText('Epoch 1 of 10.')).toBeVisible()
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  await expect(page.getByText('Epoch 1 of 10.')).toBeVisible()
+  await expect(page.getByText('Epoch 2 of 10.')).toBeHidden()
+  const [turn] = turns(orx)
+  await expect.poll(() => alive(turn!.pid), { message: 'orx stops the Cursor process' }).toBe(false)
+})
+
+test('a Cursor process that dies mid-turn leaves a failure, and Continue resumes its session', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ cursor: true })
+  await openCursor(orx, page, 'cursor-crash')
+  agent.script('Load the checkpoint.', [{ say: 'Loading the checkpoint. ' }, { exit: 1 }])
+  await send(page, 'Load the checkpoint.')
+  const feed = page.getByRole('feed', { name: 'Messages' })
+  await expect(feed.getByText(/Cursor ended without a result/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+
+  agent.script('Load the checkpoint.', [{ say: 'The checkpoint loaded.' }])
+  await feed.getByRole('button', { name: 'Continue', exact: true }).click()
+  await expect(page.getByText('The checkpoint loaded.')).toBeVisible()
+  const [crashed, resumed] = turns(orx)
+  expect(turns(orx)).toHaveLength(2)
+  expect(resumed!.argv).toEqual(expect.arrayContaining(['--resume', crashed!.session!]))
+})
+
+test('a Cursor turn survives orx up crashing and finishes without a second prompt', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ cursor: true })
+  await openCursor(orx, page, 'cursor-restart')
+  agent.script('Profile the data loader.', [{ say: 'Profiling the loader. ' }, { hold: 'profiling' }, { say: 'Decoding dominates.' }])
+  await send(page, 'Profile the data loader.')
+  await agent.reached('profiling')
+  await expect(page.getByText('Profiling the loader.')).toBeVisible()
+
+  await orx.restart('SIGKILL')
+  await page.reload()
+  agent.release('profiling')
+  await expect(page.getByText('Decoding dominates.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  await expect(page.getByText(/before this turn finished/)).toBeHidden()
+  await page.reload()
+  await expect(page.getByText('Decoding dominates.')).toHaveCount(1)
+  expect(turns(orx)).toHaveLength(1)
+})
+
+test('marking a chat done stops its running Cursor turn', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ cursor: true })
+  const project = await openCursor(orx, page, 'cursor-done')
+  agent.script('Sweep the batch sizes.', [{ say: 'Sweeping batch sizes. ' }, { hold: 'sweeping' }, { say: 'Never sent.' }])
+  await send(page, 'Sweep the batch sizes.')
+  await agent.reached('sweeping')
+  await expect(page.getByText('Sweeping batch sizes.')).toBeVisible()
+
+  const sidebar = page.getByRole('complementary')
+  await sidebar.getByRole('button', { name: 'Customize view' }).click()
+  await sidebar.getByRole('button', { name: 'In one list', exact: true }).click()
+  const chat = sidebar.getByRole('button', { name: /Sweep the batch sizes.*Cursor/i })
+  await chat.hover()
+  await chat.getByRole('button', { name: 'Mark as done' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Stop and mark as done?' })
+  await dialog.getByRole('button', { name: 'Stop and mark done' }).click()
+  await expect(dialog).toBeHidden()
+
+  const [turn] = turns(orx)
+  await expect.poll(() => alive(turn!.pid), { message: 'marking the chat done stops Cursor' }).toBe(false)
+  await expect
+    .poll(async () => (await (await page.request.get(`${orx.url}/api/chat/sessions?projectId=${project.id}`)).json()).sessions, { message: 'the chat is done' })
+    .toMatchObject([{ archived: true }])
+  await expect(page.getByText('Never sent.')).toBeHidden()
+})

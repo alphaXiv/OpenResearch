@@ -23,7 +23,8 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { formatForDisplay, useHotkey } from "@tanstack/react-hotkeys";
-import { FILE_PREVIEW_BYTES, FileChangedError, type ArtifactEntry } from "../api";
+import { FILE_PREVIEW_BYTES, FileChangedError } from "../api";
+import type { ArtifactEntry } from "../api.gen";
 import { useFileVersion } from "../useFileVersion";
 import {
   conflictAfterRefresh,
@@ -45,6 +46,9 @@ import {
 } from "../markdownTarget";
 import { CodeView } from "./CodeView";
 import { CodeEditor } from "./CodeEditor";
+import { FileFind } from "./FileFind";
+import { appHotkeys } from "../hotkeys";
+import { commandRegion, subscribeCommandRegion } from "../keyboardRegion";
 import { MarkdownEditor } from "./MarkdownEditor";
 import { findArtifactEntry } from "./ArtifactsTab";
 import type { TabOpenIntent } from "../tabPreview";
@@ -183,8 +187,11 @@ export function FileViewer({
   const { queryClient } = workspace;
   const {
     absoluteFileUrl,
+    absoluteFileViewUrl,
     artifactUrl,
+    artifactViewUrl,
     projectFileUrl,
+    projectFileViewUrl,
     openFileInEditor,
     revealFileInManager,
   } = useWorkspace().api;
@@ -244,14 +251,14 @@ export function FileViewer({
           : projectFileUrl(projectId, target, { sessionId, ref: gitRef }),
     [artifactsMode, gitRef, isAbsolute, projectId, sessionId, absoluteFileUrl, artifactUrl, projectFileUrl],
   );
-  const resolveAssetSrc = useCallback(
-    (src: string) => {
-      if (isExternalMarkdownTarget(src)) return src;
-      const target = resolveMarkdownTarget(parentFolder, src, isAbsolute);
-      if (!target) return null;
-      return markdownTargetUrl(rawFileUrl(target.path), target);
-    },
-    [isAbsolute, parentFolder, rawFileUrl],
+  const viewFileUrl = useCallback(
+    (target: string) =>
+      isAbsolute
+        ? absoluteFileViewUrl(target)
+        : artifactsMode
+          ? artifactViewUrl(projectId, target)
+          : projectFileViewUrl(projectId, target, { sessionId, ref: gitRef }),
+    [artifactsMode, gitRef, isAbsolute, projectId, sessionId, absoluteFileViewUrl, artifactViewUrl, projectFileViewUrl],
   );
   const resolveMarkdownImageSrc = useCallback(
     (src: string) => {
@@ -366,12 +373,14 @@ export function FileViewer({
   };
 
   const liveTex = isLatex && onDiskCheckout && !viaPrunedWorktree;
+  const [findOpen, setFindOpen] = useState(false);
   const latex = useLatexCompile({
     projectId,
     filePath,
     sessionId,
     enabled: liveTex,
     autoRun,
+    revealOnCompile: !findOpen,
     onManualAction: activate,
     ready: data != null && !data.notFound,
     source: editable ? draft : (data?.content ?? ""),
@@ -403,6 +412,21 @@ export function FileViewer({
     data !== null && (!data.notFound || hasDraft) && !data.binary && !mediaKind;
   const canCopyContents = data !== null && !data.notFound && !data.binary && !mediaKind && !showingPdf;
   const canSelectContents = canCopyContents && !showingEditor && !showingMarkdownPreview && (!(isHtml || isCsv) || showSource);
+  const findInput = useRef<HTMLInputElement>(null);
+  const returnFocus = useRef<HTMLElement | null>(null);
+  const region = useSyncExternalStore(subscribeCommandRegion, commandRegion);
+  const openFind = () => {
+    latex.setShowPdf(false);
+    if ((isHtml || isCsv) && !showSource) onShowSourceChange?.(true);
+    if (findOpen) {
+      findInput.current?.focus();
+      findInput.current?.select();
+      return;
+    }
+    returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setFindOpen(true);
+  };
+  useHotkey(appHotkeys["chat.find"], openFind, { enabled: canCopyContents && region === "right", capture: true, ignoreInputs: false, requireReset: true, conflictBehavior: "allow" });
 
   const onDraftChange = (next: string) => {
     const current = bufferSession.getSnapshot() ?? (
@@ -496,7 +520,7 @@ export function FileViewer({
     reload();
   };
 
-  const diskVersion = useFileVersion(rawFileUrl(filePath), !gitRef && !saving);
+  const diskVersion = useFileVersion(isAbsolute ? null : projectId, rawFileUrl(filePath), !gitRef && !saving);
 
   useEffect(() => {
     if (!error || gitRef) return;
@@ -506,7 +530,8 @@ export function FileViewer({
     return () => window.clearInterval(timer);
   }, [error, gitRef, reload]);
 
-  const rawUrl = `${rawFileUrl(filePath)}&v=${encodeURIComponent(diskVersion ?? artifactVersion ?? "")}&reload=${nonce}`;
+  const versionQuery = `v=${encodeURIComponent(diskVersion ?? artifactVersion ?? "")}&reload=${nonce}`;
+  const rawUrl = `${rawFileUrl(filePath)}&${versionQuery}`;
 
   useEffect(() => {
     if (!loaded || bufferSession.saving) return;
@@ -617,7 +642,7 @@ export function FileViewer({
             }
             data-tip-align="end"
             aria-label={latex.showPdf ? m.common_view_source() : m.file_viewer_show_compiled_pdf()}
-            onClick={() => latex.setShowPdf(!latex.showPdf)}
+            onClick={() => { setFindOpen(false); latex.setShowPdf(!latex.showPdf); }}
           >
             {latex.showPdf ? (
               <Code size={14} />
@@ -679,7 +704,10 @@ export function FileViewer({
             aria-label={showSource ? m.common_rendered_view() : m.common_view_source()}
             onPointerDown={(event) => event.preventDefault()}
             onMouseDown={(event) => event.preventDefault()}
-            onClick={() => onShowSourceChange?.(!showSource)}
+            onClick={() => {
+              if (showSource && (isHtml || isCsv)) setFindOpen(false);
+              onShowSourceChange?.(!showSource);
+            }}
           >
             <Code size={14} />
           </IconButton>
@@ -832,6 +860,21 @@ export function FileViewer({
           {m.file_viewer_artifact_fallback({ root: loaded.checkoutRoot === "worktree" ? m.file_viewer_session_worktree() : m.file_viewer_project_clone() })}
         </div>
       )}
+      {showingMarkdownPreview && data.truncated && (
+        <div className="file-view-note shrink-0 border-b border-b-border-variant py-2.5 px-4 text-sm text-muted">
+          {m.file_viewer_file_truncated({ size: fmtBytes(FILE_PREVIEW_BYTES) })}
+        </div>
+      )}
+      {findOpen && (
+        <FileFind bodyRef={bodyRef} inputRef={findInput} active={region === "right"} onClose={() => {
+          setFindOpen(false);
+          const target = returnFocus.current;
+          target?.focus({ preventScroll: true });
+          if (!target || target === document.body || document.activeElement !== target) {
+            (bodyRef.current?.querySelector("textarea") ?? bodyRef.current)?.focus({ preventScroll: true });
+          }
+        }} />
+      )}
       <div
         ref={bodyRef}
         className="file-view-body flex-1 min-h-0 overflow-auto bg-background"
@@ -913,12 +956,10 @@ export function FileViewer({
           </MediaToolbarSlot.Provider>
         ) : isHtml && !showSource ? (
           <HtmlPreview
-            html={data.content}
-            truncated={data.truncated}
-            url={rawUrl}
+            url={`${viewFileUrl(filePath)}?${versionQuery}`}
             name={filePath}
-            resolveSrc={resolveAssetSrc}
             onOpenLink={onOpenFile && openHtmlLink}
+            onFind={openFind}
           />
         ) : isCsv && !showSource ? (
           <CsvTable
@@ -933,7 +974,7 @@ export function FileViewer({
           />
         ) : (
           <>
-            <div ref={selectableContentRef}>
+            <div ref={selectableContentRef} data-file-find-content>
               <CodeView
                 text={data.content}
                 path={path}

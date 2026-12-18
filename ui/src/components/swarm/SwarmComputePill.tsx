@@ -268,7 +268,7 @@ export function SwarmComputePill({
             type="button"
             size="small"
             variant="ghost"
-            aria-label={m.swarm_compute_aria({ backend: name })}
+            aria-label={m.swarm_compute_agents_aria({ backend: name })}
             className="h-7 gap-1.5 px-2 font-mono text-xs text-subtext tabular-nums [&:hover:not(:disabled)]:bg-hover-muted"
           />
         }
@@ -288,8 +288,8 @@ export function SwarmComputePill({
                 </span>
                 <span className="shrink-0 tabular-nums text-subtext">
                   {limit
-                    ? m.swarm_compute_running_of({ running: total.running, limit })
-                    : m.run_summary_running({ count: total.running })}
+                    ? m.swarm_compute_agents_running_of({ running: total.running, limit })
+                    : m.swarm_compute_agents_running({ count: total.running })}
                 </span>
               </div>
 

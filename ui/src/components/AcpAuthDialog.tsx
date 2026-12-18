@@ -1,15 +1,13 @@
 import { useWorkspace } from "../workspace";
 import type { DialogContentProps } from "../dialog";
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Terminal } from "lucide-react";
 import type { Harness } from "../api";
 
 import { m } from "../paraglide/messages.js";
-import { mutSetEnvVar } from "../queries/settings";
 import { HarnessLogo } from "./HarnessLogo";
 import { CommandTerminal } from "./SshConnectTerminal";
-import { Button, DialogContent, DialogTitle, Input, Spinner } from "./ui";
+import { Button, DialogActions, DialogContent, DialogTitle, Input, Spinner } from "./ui";
 
 type AuthProps = {
   harness: Harness;
@@ -29,7 +27,7 @@ export function AcpAuthDialog({ cancel, isDisabled, ...props }: DialogContentPro
 
 export function AcpAuth({ harness, remote = false, onReady, close, disabled = false, formId }: AuthProps & { close?: () => void; disabled?: boolean; formId?: string }) {
   const workspace = useWorkspace();
-  const { getEnvVarsQuery, refreshHarnesses } = workspace.queries;
+  const { refreshHarnesses } = workspace.queries;
 
   const cancelled = useRef(false);
   if (disabled) cancelled.current = true;
@@ -38,13 +36,12 @@ export function AcpAuth({ harness, remote = false, onReady, close, disabled = fa
   const [error, setError] = useState<string | null>(null);
   const [command, setCommand] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const environment = useQuery({ ...getEnvVarsQuery(), enabled: Boolean(harness.authEnvKey) });
-  const entry = environment.data?.vars.find((entry) => entry.key === harness.authEnvKey);
   const commands = remote ? [] : harness.logo === "zcode-acp-server" ? ["zcode login zai", "zcode login bigmodel"]
     : harness.logo === "kimi" ? ["kimi login"]
     : harness.logo === "mcode" ? ["mcode login --region global"]
     : harness.logo === "devin" ? ["devin auth login"]
     : harness.logo === "grok" ? ["grok login"]
+    : harness.logo === "kiro-cli" ? ["kiro-cli login"]
     : harness.logo === "fx" ? ["fx login"]
     : harness.logo === "pi-acp" ? ["pi-acp --terminal-login"] : [];
 
@@ -59,12 +56,12 @@ export function AcpAuth({ harness, remote = false, onReady, close, disabled = fa
   const isCancelled = () => cancelled.current;
 
   async function verify(save = false) {
-    if (isCancelled() || busy || save && (!value.trim() || entry?.inProcessEnv)) return;
+    if (isCancelled() || busy || save && !value.trim()) return;
     setBusy(true);
     setError(null);
     try {
       if (save && harness.authEnvKey) {
-        await mutSetEnvVar.runAsHeadlessPromise(workspace, { key: harness.authEnvKey, value: value.trim() }, {});
+        await workspace.api.saveAcpKey(harness.id, value.trim());
         setValue("");
       }
       const current = (await refreshHarnesses(true, true)).find((item) => item.id === harness.id);
@@ -82,16 +79,16 @@ export function AcpAuth({ harness, remote = false, onReady, close, disabled = fa
         <label className="grid gap-1.5 text-sm text-subtext">
           {m.onboarding_api_key()}
           <Input type="password" autoFocus autoComplete="new-password" value={value}
-            onChange={(event) => setValue(event.target.value)} disabled={busy || entry?.inProcessEnv}
-            placeholder={entry?.maskedValue ?? harness.authEnvKey} />
+            onChange={(event) => setValue(event.target.value)} disabled={busy}
+            placeholder={harness.authEnvKey} />
         </label>
-        <p className="m-0 text-sm text-subtext">{entry?.inProcessEnv ? m.settings_page_overridden_by_env() : m.acp_key_environment_help()}</p>
+        <p className="m-0 text-sm text-subtext">{m.acp_key_help()}</p>
         {harness.logo === "dsh" && <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noreferrer" className="self-start text-sm text-accent-blue-strong underline">{m.acp_get_api_key()}</a>}
       </div>
       {formId ? busy && <p role="status" className="m-0 flex items-center gap-2 text-sm text-subtext"><Spinner />{m.harness_setup_checking({ agent: harness.name })}</p> : (
         <div className="flex justify-end gap-2">
           {close && <Button type="button" onClick={() => { cancelled.current = true; close(); }}>{m.settings_page_cancel()}</Button>}
-          <Button type="submit" variant="primary" disabled={busy || !value.trim() || entry?.inProcessEnv}>{busy && <Spinner />}{m.acp_save_recheck()}</Button>
+          <Button type="submit" variant="primary" disabled={busy || !value.trim()}>{busy && <Spinner />}{m.acp_save_recheck()}</Button>
         </div>
       )}
     </form> : <>
@@ -106,10 +103,10 @@ export function AcpAuth({ harness, remote = false, onReady, close, disabled = fa
       {command && <CommandTerminal key={`${command}:${attempt}`} path={`/api/settings/commands/run?${new URLSearchParams({ command })}`} label={command} command={command} shellAfter heightClass="h-64"
         onComplete={(message) => { if (typeof message === "object" && message !== null && "type" in message && message.type === "complete") { void verify(); return true; } return false; }}
         onError={(message) => setError(message)} />}
-      <div className="flex justify-end gap-2 mt-4">
+      <DialogActions className="flex justify-end gap-2 mt-4">
         {close && <Button onClick={() => { cancelled.current = true; close(); }}>{m.window_close()}</Button>}
         <Button onClick={() => void verify()} disabled={busy}>{busy && <Spinner />}{m.onboarding_re_check()}</Button>
-      </div>
+      </DialogActions>
     </>}
     {error && <p className="mt-3 mb-0 text-sm text-accent-red" role="alert">{error}</p>}
   </>;

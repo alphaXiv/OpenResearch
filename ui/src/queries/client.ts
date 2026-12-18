@@ -85,6 +85,7 @@ export function createWorkspaceClient(queryClient: QueryClient, identity: string
 
   return {
     identity,
+    storageScope: url("/api/"),
     queryClient,
     workspaceScope,
     workspaceKey,

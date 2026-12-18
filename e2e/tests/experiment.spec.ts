@@ -41,13 +41,50 @@ test('an agent runs its baseline on this machine, the run shows in Experiments, 
   })
 
   await test.step('Experiments lists the baseline as done, with its log', async () => {
-    await page.getByRole('button', { name: 'Experiments' }).click()
+    await page.getByRole('button', { name: 'New tab' }).click()
+    await page.getByRole('menuitem', { name: 'Experiments' }).click()
     const baseline = page.getByRole('list', { name: 'Experiments' }).getByRole('listitem').filter({ hasText: 'Baseline' })
     await expect(baseline).toContainText('Done')
     await expect(baseline).toContainText('1 run')
     await baseline.getByRole('button', { name: 'Logs' }).click()
     await expect(page.getByText('loss=0.125')).toBeVisible()
   })
+})
+
+test('reading the logs of several runs folds them into one card that opens each run', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true })
+  await orx.onboard('', { harness: 'codex' })
+  const project = await orx.createProject('folded-reads')
+  const seeds = ['Seed 1', 'Seed 2', 'Seed 3']
+  agent.script('Run three seeds and read their logs.', [
+    {
+      run: [
+        'set -e',
+        ...seeds.flatMap((seed) => [
+          `id=$(orx create-experiment ${project.id} --title '${seed}' --run-command 'echo loss=0.125' | sed -n 's/^ *id: *//p')`,
+          'orx exp run "$id" --backend local',
+          'ids="$ids $id"',
+        ]),
+        'for id in $ids; do orx exp wait "$id"; done',
+        `for run in $(orx runs | awk '/Seed/ { print $1 }'); do orx logs "$run"; done`,
+      ].join('\n'),
+    },
+    { say: 'All three seeds reached loss 0.125.' },
+  ])
+  await project.open(page)
+  await send(page, 'Run three seeds and read their logs.')
+  await expect(page.getByText('All three seeds reached loss 0.125.', { exact: true })).toBeVisible({ timeout: 30_000 })
+  await page.locator('[data-work-toggle]').last().click()
+
+  const reads = page.getByRole('button', { name: 'Read the logs of 3 experiments', exact: true })
+  await expect(reads).toBeVisible()
+  await expect(reads.locator('..')).toContainText('3 done')
+  await expect(page.getByRole('button', { name: /^Read the log of / })).toHaveCount(0)
+
+  await reads.click()
+  for (const seed of seeds) await expect(page.getByRole('button', { name: seed })).toBeVisible()
+  await page.getByRole('button', { name: 'Seed 2' }).click()
+  await expect(page.getByText('loss=0.125')).toBeVisible()
 })
 
 test('Done offers to stop a chat’s experiment and its cancellation leaves the chat in Done', async ({ page, project, agent }) => {
@@ -85,7 +122,8 @@ test('Done offers to stop a chat’s experiment and its cancellation leaves the 
   await dialog.getByRole('button', { name: 'Stop and mark done' }).click()
   await expect(dialog).toBeHidden()
 
-  await page.getByRole('button', { name: 'Experiments' }).click()
+  await page.getByRole('button', { name: 'New tab' }).click()
+  await page.getByRole('menuitem', { name: 'Experiments' }).click()
   const baseline = page.getByRole('list', { name: 'Experiments' }).getByRole('listitem').filter({ hasText: 'Long baseline' })
   await expect(baseline).toContainText('Cancelled', { timeout: 30_000 })
   const saved = await page.request.get(`/api/chat/sessions?projectId=${project.id}`)

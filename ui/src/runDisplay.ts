@@ -160,7 +160,7 @@ export function runApiProvider(run: Pick<Run, "backend">): string | null {
 }
 
 export function runConnectHost(run: Pick<Run, "host"> & Partial<Pick<Run, "contact" | "backend">>): string | null {
-  return run.contact?.type === "needs_auth" && !runApiProvider(run) ? run.host : null;
+  return run.contact?.type === "needs_auth" && !runApiProvider(run) ? run.host ?? null : null;
 }
 
 export function runStoppable(run: RunState): boolean {

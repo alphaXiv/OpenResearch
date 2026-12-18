@@ -223,5 +223,5 @@ export function MarkdownEditor({
     parkCaret.current();
   }, [path, scrollRequest]);
 
-  return <div ref={hostRef} className="file-view-md-editor h-full min-h-0" />;
+  return <div ref={hostRef} data-file-find-content className="file-view-md-editor h-full min-h-0" />;
 }

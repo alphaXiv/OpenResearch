@@ -66,7 +66,7 @@ export function documentAssetTarget(documentPath: string, src: string, preserveL
 
 export interface ImageCandidate {
   url: string;
-  resolveAsset: (src: string) => string | null;
+  viewUrl: string;
   resolveLink: (href: string) => string | null;
 }
 

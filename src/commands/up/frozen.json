@@ -1,0 +1,1164 @@
+{
+  "refusal": {
+    "header": "x-orx-version",
+    "status": 409,
+    "body": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "error"
+      ]
+    }
+  },
+  "routes": [
+    {
+      "method": "DELETE",
+      "path": "/_orx/alphaxiv",
+      "router": "server",
+      "request": {
+        "type": "null"
+      },
+      "response": {
+        "type": "null"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/_orx/alphaxiv",
+      "router": "server",
+      "request": {
+        "type": "object",
+        "properties": {
+          "apiUrl": {
+            "type": "string"
+          },
+          "accessToken": {
+            "type": "string"
+          },
+          "expiresAtMs": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "apiUrl",
+          "accessToken",
+          "expiresAtMs"
+        ]
+      },
+      "response": {
+        "type": "null"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/_orx/disconnect",
+      "router": "workspace gateway",
+      "request": {
+        "type": "null"
+      },
+      "response": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/RemoteSessionInfo"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "error": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "error"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/_orx/install",
+      "router": "workspace gateway",
+      "request": {
+        "$ref": "#/$defs/RemoteInstallPathsInfo"
+      },
+      "response": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/RemoteSessionInfo"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "error": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "error"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/_orx/reconnect",
+      "router": "workspace gateway",
+      "request": {
+        "type": "null"
+      },
+      "response": {
+        "$ref": "#/$defs/RemoteSessionInfo"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/_orx/runtime",
+      "router": "server",
+      "request": {
+        "type": "null"
+      },
+      "response": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "buildChannel": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "version",
+          "buildChannel"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/_orx/runtime",
+      "router": "workspace gateway",
+      "request": {
+        "type": "null"
+      },
+      "response": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "const": "ssh"
+          },
+          "version": {
+            "type": "string"
+          },
+          "buildChannel": {
+            "type": "string"
+          },
+          "session": {
+            "$ref": "#/$defs/RemoteSessionInfo"
+          }
+        },
+        "required": [
+          "kind",
+          "version",
+          "buildChannel",
+          "session"
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/_orx/ssh/connect",
+      "router": "workspace gateway",
+      "request": {
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "backend": {
+            "enum": [
+              "ssh",
+              "slurm"
+            ]
+          }
+        },
+        "required": [
+          "host",
+          "backend"
+        ]
+      },
+      "response": {
+        "description": "WebSocket"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/_orx/ssh/repair",
+      "router": "workspace gateway",
+      "request": {
+        "type": "null"
+      },
+      "response": {
+        "description": "WebSocket"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/_orx/start-host",
+      "router": "workspace gateway",
+      "request": {
+        "type": "null"
+      },
+      "response": {
+        "$ref": "#/$defs/RemoteSessionInfo"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/_orx/stop-host",
+      "router": "workspace gateway",
+      "request": {
+        "type": "null"
+      },
+      "response": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "instanceId": {
+                "type": "string"
+              },
+              "activeTurnCount": {
+                "type": "integer"
+              },
+              "queuedMessageCount": {
+                "type": "integer"
+              },
+              "pendingPermissionCount": {
+                "type": "integer"
+              },
+              "activeRunCount": {
+                "type": "integer"
+              },
+              "attachmentCount": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "instanceId",
+              "activeTurnCount",
+              "queuedMessageCount",
+              "pendingPermissionCount",
+              "activeRunCount",
+              "attachmentCount"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "error": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "error"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/_orx/stop-host",
+      "router": "workspace gateway",
+      "request": {
+        "type": "object",
+        "properties": {
+          "expectedInstanceId": {
+            "type": "string"
+          },
+          "expectedPreview": {
+            "type": "object",
+            "properties": {
+              "activeTurnCount": {
+                "type": "integer"
+              },
+              "queuedMessageCount": {
+                "type": "integer"
+              },
+              "pendingPermissionCount": {
+                "type": "integer"
+              },
+              "activeRunCount": {
+                "type": "integer"
+              },
+              "attachmentCount": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "activeTurnCount",
+              "queuedMessageCount",
+              "pendingPermissionCount",
+              "activeRunCount",
+              "attachmentCount"
+            ]
+          }
+        },
+        "required": [
+          "expectedInstanceId",
+          "expectedPreview"
+        ]
+      },
+      "response": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "accepted": {
+                "const": true
+              }
+            },
+            "required": [
+              "accepted"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "error": {
+                "type": "string"
+              },
+              "instanceId": {
+                "type": "string"
+              },
+              "activeTurnCount": {
+                "type": "integer"
+              },
+              "queuedMessageCount": {
+                "type": "integer"
+              },
+              "pendingPermissionCount": {
+                "type": "integer"
+              },
+              "activeRunCount": {
+                "type": "integer"
+              },
+              "attachmentCount": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "error",
+              "instanceId",
+              "activeTurnCount",
+              "queuedMessageCount",
+              "pendingPermissionCount",
+              "activeRunCount",
+              "attachmentCount"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "error": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "error"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/_orx/update",
+      "router": "workspace gateway",
+      "request": {
+        "type": "null"
+      },
+      "response": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/RemoteSessionInfo"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "error": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "error"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "method": "ANY",
+      "path": "/_orx/workspaces/{id}/{*path}",
+      "router": "server",
+      "request": true,
+      "response": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/account/openresearch",
+      "router": "workspace gateway"
+    },
+    {
+      "method": "GET",
+      "path": "/api/alphaxiv/folders",
+      "router": "workspace gateway"
+    },
+    {
+      "method": "GET",
+      "path": "/api/alphaxiv/papers",
+      "router": "workspace gateway"
+    },
+    {
+      "method": "GET",
+      "path": "/api/app-window",
+      "router": "server",
+      "command": "appWindow.get",
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/AppWindowBusy"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/app-window/quit",
+      "router": "server",
+      "command": "appWindow.quit",
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "type": "null"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/chat/attachments",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/chat/attachments/{*name}",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/events",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/experiments/{id}/view",
+      "router": "server"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/experiments/{id}/view",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/files/abs/raw",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/files/abs/view/{*path}",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/harnesses/setup",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/health",
+      "router": "server",
+      "command": "health",
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/HealthOutput"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/internal/mcp",
+      "router": "server",
+      "request": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          },
+          "method": {
+            "enum": [
+              "tools/list",
+              "tools/call"
+            ]
+          },
+          "params": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "arguments": true
+            },
+            "required": []
+          }
+        },
+        "required": [
+          "sessionId",
+          "token",
+          "method"
+        ]
+      },
+      "response": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "tools": {
+                "type": "array"
+              }
+            },
+            "required": [
+              "tools"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "content": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "const": "text"
+                    },
+                    "text": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "text"
+                  ]
+                }
+              },
+              "isError": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "content",
+              "isError"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/internal/permissions",
+      "router": "server",
+      "request": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          },
+          "toolName": {
+            "type": "string"
+          },
+          "toolInput": true,
+          "toolUseId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "sessionId",
+          "token",
+          "toolName"
+        ]
+      },
+      "response": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "behavior": {
+                "const": "allow"
+              },
+              "updatedInput": true
+            },
+            "required": [
+              "behavior"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "behavior": {
+                "const": "deny"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "behavior",
+              "message"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/pending-work",
+      "router": "server",
+      "command": "pendingWork.get",
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/PendingWork"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/projects/import",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/projects/{id}/file/overleaf/upload",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/projects/{id}/file/raw",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/projects/{id}/files/file",
+      "router": "server"
+    },
+    {
+      "method": "POST",
+      "path": "/api/projects/{id}/publish",
+      "router": "server"
+    },
+    {
+      "method": "POST",
+      "path": "/api/projects/{id}/share",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/projects/{id}/terminal",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/projects/{id}/view/{root}/{*path}",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/run-events",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/runs/{id}/media",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/runs/{id}/monitor",
+      "router": "server"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/runs/{id}/view/chart",
+      "router": "server"
+    },
+    {
+      "method": "POST",
+      "path": "/api/runs/{id}/view/check",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/runs/{id}/view/show",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/settings/alphaxiv/login",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/settings/alphaxiv/login",
+      "router": "workspace gateway"
+    },
+    {
+      "method": "GET",
+      "path": "/api/settings/commands/run",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/settings/openresearch/login",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/settings/openresearch/login",
+      "router": "workspace gateway"
+    },
+    {
+      "method": "POST",
+      "path": "/api/settings/openresearch/logout",
+      "router": "workspace gateway"
+    },
+    {
+      "method": "GET",
+      "path": "/api/settings/ssh/connect",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/hello",
+      "router": "server",
+      "request": {
+        "type": "object",
+        "properties": {
+          "nonce": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "nonce"
+        ]
+      },
+      "response": {
+        "type": "object",
+        "properties": {
+          "instance": {
+            "type": "string"
+          },
+          "proto": {
+            "type": "integer"
+          },
+          "version": {
+            "type": "string"
+          },
+          "proof": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "instance",
+          "proto",
+          "version",
+          "proof"
+        ]
+      }
+    },
+    {
+      "method": "ANY",
+      "path": "/api/v2/{*rest}",
+      "router": "server",
+      "request": true,
+      "response": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "error"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "AfterQuit": {
+      "type": "string",
+      "enum": [
+        "reports",
+        "continues",
+        "needsApp"
+      ]
+    },
+    "ApiError": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "error"
+      ]
+    },
+    "AppWindowBusy": {
+      "type": "object",
+      "properties": {
+        "busy": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "busy"
+      ]
+    },
+    "BuiltinHarness": {
+      "type": "string",
+      "enum": [
+        "claude-code",
+        "codex",
+        "opencode",
+        "cursor",
+        "antigravity"
+      ]
+    },
+    "HarnessId": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BuiltinHarness"
+        },
+        {
+          "type": "string",
+          "pattern": "^acp:"
+        }
+      ]
+    },
+    "HealthOutput": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "version": {
+          "type": "string"
+        },
+        "dashboardProtocol": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "instanceId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "ok",
+        "version",
+        "dashboardProtocol"
+      ]
+    },
+    "PendingAgent": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "sideParentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "$ref": "#/$defs/HarnessId"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resumesAfterRestart": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "projectId",
+        "sessionId",
+        "harness",
+        "resumesAfterRestart"
+      ]
+    },
+    "PendingRun": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "experimentId": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "backend": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "afterQuit": {
+          "$ref": "#/$defs/AfterQuit"
+        }
+      },
+      "required": [
+        "projectId",
+        "experimentId",
+        "runId",
+        "name",
+        "afterQuit"
+      ]
+    },
+    "PendingWork": {
+      "type": "object",
+      "properties": {
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PendingAgent"
+          }
+        },
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PendingRun"
+          }
+        }
+      },
+      "required": [
+        "agents",
+        "runs"
+      ]
+    },
+    "RemoteInstallPathsInfo": {
+      "type": "object",
+      "properties": {
+        "binary": {
+          "type": "string"
+        },
+        "database": {
+          "type": "string"
+        },
+        "cache": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "binary",
+        "database",
+        "cache"
+      ]
+    },
+    "RemoteSessionInfo": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "user": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/RemoteSessionStatus"
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "buildId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gatewayUrl": {
+          "type": "string"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repairCommand": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "installPaths": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RemoteInstallPathsInfo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "uiPreferences": {
+          "$ref": "#/$defs/RemoteUiPreferences"
+        },
+        "canStartNewHost": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "host",
+        "user",
+        "status",
+        "version",
+        "buildId",
+        "gatewayUrl",
+        "error",
+        "repairCommand",
+        "installPaths",
+        "uiPreferences",
+        "canStartNewHost"
+      ]
+    },
+    "RemoteSessionStatus": {
+      "type": "string",
+      "enum": [
+        "connecting",
+        "needsInstall",
+        "needsUpdate",
+        "needsLocalUpdate",
+        "applying",
+        "connected",
+        "reconnecting",
+        "restarting",
+        "disconnected"
+      ]
+    },
+    "RemoteUiPreferences": {
+      "type": "object",
+      "properties": {
+        "theme": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locale": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

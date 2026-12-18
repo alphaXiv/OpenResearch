@@ -25,8 +25,8 @@
 
 use std::time::Duration;
 
-use crate::error::{anyhow, Result};
 use crate::updates::{self, Outcome, UpdateTarget};
+use system::error::{anyhow, Result};
 
 pub async fn run(args: crate::UpdateArgs) -> Result<()> {
     if std::env::var("OPENRESEARCH_CLI_DISABLE_UPDATE").as_deref() == Ok("1") {
@@ -51,7 +51,7 @@ pub async fn run(args: crate::UpdateArgs) -> Result<()> {
 }
 
 async fn apply(args: crate::UpdateArgs) -> Result<Outcome> {
-    let current = updates::current_version();
+    let current = account::updates::current_version();
     let target = updates::preflight(args.force)?;
 
     if let UpdateTarget::AppBundle(root) = &target {
@@ -107,7 +107,7 @@ async fn apply(args: crate::UpdateArgs) -> Result<Outcome> {
         };
         latest
     } else {
-        updates::fetch_latest(Duration::from_secs(10)).await?
+        account::updates::fetch_latest(Duration::from_secs(10)).await?
     };
     updates::record_checked_release(&latest);
     if !updates::release_available(&current, &latest.version, &latest.tag) {
@@ -119,7 +119,10 @@ async fn apply(args: crate::UpdateArgs) -> Result<Outcome> {
 
     if !latest.compatible {
         if !args.background {
-            println!("{}", updates::compatibility_wait_message(&latest.tag));
+            println!(
+                "{}",
+                account::updates::compatibility_wait_message(&latest.tag)
+            );
         }
         return Ok(Outcome::Done);
     }
@@ -152,9 +155,9 @@ async fn apply(args: crate::UpdateArgs) -> Result<Outcome> {
     #[cfg(windows)]
     let archive = fetch_windows_archive(&latest.tag).await?;
     #[cfg(not(windows))]
-    let installer = updates::fetch_release_asset(
+    let installer = account::updates::fetch_release_asset(
         &latest.tag,
-        &format!("{}-installer.sh", updates::APP_NAME),
+        &format!("{}-installer.sh", account::updates::APP_NAME),
         Duration::from_secs(60),
     )
     .await?;
@@ -243,7 +246,10 @@ async fn defer(current: &semver::Version, background: bool) -> Result<Outcome> {
         updates::record_checked_release(latest);
         if !latest.compatible {
             if !background {
-                println!("{}", updates::compatibility_wait_message(&latest.tag));
+                println!(
+                    "{}",
+                    account::updates::compatibility_wait_message(&latest.tag)
+                );
             }
             return Ok(Outcome::Done);
         }
@@ -270,7 +276,7 @@ fn run_installer(target: &UpdateTarget, installer: &[u8], quiet: bool) -> Result
     };
     let script = std::env::temp_dir().join(format!("orx-installer-{}.sh", uuid::Uuid::new_v4()));
     std::fs::write(&script, installer)?;
-    let mut cmd = crate::process::command("sh");
+    let mut cmd = system::process::command("sh");
     cmd.arg(&script)
         .env("CARGO_DIST_FORCE_INSTALL_DIR", &receipt.install_prefix);
     if !receipt.modify_path {
@@ -307,16 +313,19 @@ fn installed_exe(target: &UpdateTarget) -> Result<std::path::PathBuf> {
 #[cfg(windows)]
 async fn stage_windows(
     installed: &std::path::Path,
-    latest: &updates::LatestRelease,
+    latest: &account::updates::LatestRelease,
 ) -> Result<std::path::PathBuf> {
-    if crate::telemetry::update_channel() == updates::ReleaseChannel::Canary {
+    if account::updates::update_channel() == system::settings::ReleaseChannel::Canary {
         let asset = latest
             .canary_asset
             .as_ref()
             .ok_or_else(|| anyhow!("No desktop update is available yet."))?;
-        let bytes =
-            updates::fetch_release_asset(&latest.tag, &asset.asset, Duration::from_secs(600))
-                .await?;
+        let bytes = account::updates::fetch_release_asset(
+            &latest.tag,
+            &asset.asset,
+            Duration::from_secs(600),
+        )
+        .await?;
         if !matches_sha256(&bytes, &asset.sha256) {
             return Err(anyhow!(
                 "The downloaded app does not match its published checksum."
@@ -331,11 +340,15 @@ async fn stage_windows(
 
 #[cfg(windows)]
 async fn fetch_windows_archive(tag: &str) -> Result<Vec<u8>> {
-    let name = format!("{}-x86_64-pc-windows-msvc.zip", updates::APP_NAME);
-    let archive = updates::fetch_release_asset(tag, &name, Duration::from_secs(600)).await?;
-    let checksum =
-        updates::fetch_release_asset(tag, &format!("{name}.sha256"), Duration::from_secs(60))
-            .await?;
+    let name = format!("{}-x86_64-pc-windows-msvc.zip", account::updates::APP_NAME);
+    let archive =
+        account::updates::fetch_release_asset(tag, &name, Duration::from_secs(600)).await?;
+    let checksum = account::updates::fetch_release_asset(
+        tag,
+        &format!("{name}.sha256"),
+        Duration::from_secs(60),
+    )
+    .await?;
     let checksum = String::from_utf8_lossy(&checksum);
     let expected = checksum.split_whitespace().next().unwrap_or_default();
     if !matches_sha256(&archive, expected) {
