@@ -190,7 +190,7 @@ export function QuestionDock({
     observer.observe(composer);
     observer.observe(dock);
     return () => observer.disconnect();
-  }, []);
+  }, [footnote]);
 
   const shortest = Math.min(MIN_PANEL_HEIGHT, defaultHeight);
   const panelHeight = Math.min(Math.max(height ?? defaultHeight, shortest), room);
