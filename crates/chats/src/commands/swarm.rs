@@ -1,17 +1,19 @@
 use std::collections::{HashMap, HashSet};
 
-use api::{bad_request, not_found, ApiError, Command, Method, OkReply, StatusCode, OK};
+use api::{bad_request, not_found, Admit, ApiError, Command, Method, OkReply, StatusCode, OK};
 use runs::run::ApiRun;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::{check_agent, Cx, SessionPath};
+use crate::db::ChatsDb;
+use crate::db::{StoredSwarm, StoredSwarmMember, SwarmConfig};
+use crate::db::{StoredSwarmPost, StoredSwarmQuestion};
 use crate::swarm::{self, StartSwarmRequest, SwapBy};
+use account::StoredAgentSelection;
 use agents::FailureCause;
-use store::{
-    is_terminal_status, Store, StoredAgentSelection, StoredSwarm, StoredSwarmMember,
-    StoredSwarmPost, StoredSwarmQuestion, SwarmConfig,
-};
+use runs::is_terminal_status;
+use store::Store;
 use system::now_ms;
 
 #[derive(Deserialize, JsonSchema)]
@@ -103,7 +105,7 @@ impl Command for ListProjectSwarms {
         (): (),
     ) -> Result<SwarmList, ApiError> {
         let store = Store::open()?;
-        let swarms = store.list_project_swarms(&project_id)?;
+        let swarms = ChatsDb(&store).list_project_swarms(&project_id)?;
         Ok(SwarmList { swarms })
     }
 }
@@ -126,7 +128,7 @@ impl Command for CreateSwarm {
         body: CreateSwarmBody,
     ) -> Result<SwarmDetail, ApiError> {
         let state = cx;
-        let _admission = state.app.admit_project(&project_id)?;
+        let _admission = state.host.admit(Admit::Project(&project_id))?;
         let (swarm, _members) = swarm::start_swarm(
             &state.chat,
             &state.swarm_coordinator,
@@ -164,7 +166,7 @@ impl Command for GetSwarm {
         (): (),
     ) -> Result<SwarmDetail, ApiError> {
         let store = Store::open()?;
-        let Some(swarm) = store.get_swarm(&swarm_id)? else {
+        let Some(swarm) = ChatsDb(&store).get_swarm(&swarm_id)? else {
             return Err(not_found("swarm"));
         };
         Ok(build_swarm_detail(&cx, &swarm).await?)
@@ -196,7 +198,7 @@ impl Command for GetSessionSwarm {
         (): (),
     ) -> Result<SessionSwarm, ApiError> {
         let store = Store::open()?;
-        let Some(swarm) = store.get_swarm_by_session(&session_id)? else {
+        let Some(swarm) = ChatsDb(&store).get_swarm_by_session(&session_id)? else {
             return Ok(SessionSwarm::Missing { swarm: () });
         };
         Ok(SessionSwarm::Found(Box::new(
@@ -228,7 +230,7 @@ impl Command for PostSwarmMessage {
         body: CreatePostBody,
     ) -> Result<PostReply, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::DataDir)?;
         let post = swarm::post_as_user(
             &state.chat,
             &state.swarm_coordinator,
@@ -260,10 +262,10 @@ impl Command for MarkSwarmRead {
         body: MarkReadBody,
     ) -> Result<OkReply, ApiError> {
         let store = Store::open()?;
-        let Some(swarm) = store.get_swarm(&swarm_id)? else {
+        let Some(swarm) = ChatsDb(&store).get_swarm(&swarm_id)? else {
             return Err(not_found("swarm"));
         };
-        store.mark_swarm_user_read(&swarm_id, body.post_id)?;
+        ChatsDb(&store).mark_swarm_user_read(&swarm_id, body.post_id)?;
         swarm::emit_swarm_updated(&cx.chat, &swarm);
         Ok(OK)
     }
@@ -287,7 +289,7 @@ impl Command for ControlSwarm {
         body: ControlSwarmBody,
     ) -> Result<SwarmDetail, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::DataDir)?;
         let updated = swarm::control_swarm(
             &state.chat,
             &state.swarm_coordinator,
@@ -298,7 +300,7 @@ impl Command for ControlSwarm {
         )
         .await
         .map_err(|err| ApiError(StatusCode::BAD_REQUEST, err.to_string()))?;
-        account::telemetry::capture_swarm_control(&body.action);
+        account::telemetry::capture(account::telemetry::Event::SwarmControl(&body.action));
         Ok(build_swarm_detail(&state, &updated).await?)
     }
 }
@@ -321,7 +323,7 @@ impl Command for ControlSwarmCheckin {
         body: CheckinControlBody,
     ) -> Result<SwarmDetail, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::DataDir)?;
         let updated = swarm::control_swarm_checkin(
             &state.chat,
             &state.swarm_coordinator,
@@ -338,7 +340,7 @@ impl Command for ControlSwarmCheckin {
             "set_interval" => Some("checkin_interval"),
             _ => None,
         } {
-            account::telemetry::capture_swarm_control(action);
+            account::telemetry::capture(account::telemetry::Event::SwarmControl(action));
         }
         Ok(build_swarm_detail(&state, &updated).await?)
     }
@@ -376,10 +378,10 @@ impl Command for SwitchMemberAgent {
         body: SwitchMemberAgentBody,
     ) -> Result<SwarmDetail, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::DataDir)?;
         let mut agent = body.agent;
         check_agent(&agent)?;
-        let catalog = state.app.catalog().await;
+        let catalog = state.catalog.payload(&Default::default()).await;
         agent.model = agents::selected_model(
             &catalog,
             &agent.harness,
@@ -397,7 +399,7 @@ impl Command for SwitchMemberAgent {
         )
         .await
         .map_err(bad_request)?;
-        let updated = Store::open()?
+        let updated = ChatsDb(&Store::open()?)
             .get_swarm(&swarm_id)?
             .ok_or_else(|| not_found("swarm"))?;
         Ok(build_swarm_detail(&state, &updated).await?)
@@ -436,7 +438,7 @@ impl Command for AnswerSwarmQuestion {
         body: AnswerQuestionBody,
     ) -> Result<AnsweredQuestion, ApiError> {
         let state = cx;
-        state.app.reject_if_moving()?;
+        state.host.admit(Admit::DataDir)?;
         let question = swarm::answer_question_as_operator(
             &state.chat,
             &state.swarm_coordinator,
@@ -520,12 +522,12 @@ pub async fn build_swarm_detail(
     swarm: &StoredSwarm,
 ) -> system::error::Result<SwarmDetail> {
     let store = Store::open()?;
-    let members = store.list_swarm_members(&swarm.id)?;
-    let posts = store.list_recent_swarm_posts(&swarm.id, 5_000)?;
-    let questions = store.list_swarm_questions(&swarm.id)?;
+    let members = ChatsDb(&store).list_swarm_members(&swarm.id)?;
+    let posts = ChatsDb(&store).list_recent_swarm_posts(&swarm.id, 5_000)?;
+    let questions = ChatsDb(&store).list_swarm_questions(&swarm.id)?;
     let member_session_ids = swarm::swarm_member_session_ids(&members);
 
-    let project_runs = store.list_runs_by_project(&swarm.project_id)?;
+    let project_runs = runs::Runs::find(&store, runs::Find::Project(&swarm.project_id))?;
     let mut active_runs_by_session: HashMap<&str, usize> = HashMap::new();
     for run in &project_runs {
         if !is_terminal_status(&run.status) {
@@ -554,17 +556,22 @@ pub async fn build_swarm_detail(
             } else {
                 format!("{backend}_job")
             };
-            runs::spend::BILLED.contains(&kind.as_str())
+            compute::handle::BILLED.contains(&kind.as_str())
         });
     let mut member_rows = Vec::with_capacity(members.len());
     for member in &members {
-        let busy = state.chat.turns.is_busy(&member.session_id).await;
+        let busy = state
+            .chat
+            .turns
+            .state()
+            .occupied(&member.session_id)
+            .await
+            .is_some();
         let active_runs = active_runs_by_session
             .get(member.session_id.as_str())
             .copied()
             .unwrap_or(0);
-        let listed_usd: u64 = store
-            .chat_cost(&member.session_id)?
+        let listed_usd: u64 = turns::Turns::chat_cost(&store, &member.session_id)?
             .into_iter()
             .filter(|cost| cost.currency == "USD")
             .map(|cost| cost.micros)
@@ -585,22 +592,22 @@ pub async fn build_swarm_detail(
     }
 
     let mut listed = HashSet::new();
-    let shown_runs: Vec<SwarmShownRun> = store
-        .chat_shown_runs()?
+    let shown_runs: Vec<SwarmShownRun> = state
+        .chat
+        .runs
+        .shown_runs(&store)?
+        .runs
         .into_iter()
         .filter_map(|item| {
             let owner = item
-                .run
-                .chat_session_id
-                .clone()
+                .owner
                 .filter(|owner| member_session_ids.contains(owner))?;
-            if !listed.insert(item.run.id.clone()) {
+            if !listed.insert(item.run.run.id.clone()) {
                 return None;
             }
-            let run = ApiRun::new(&store, &item.run).ok()?;
             Some(SwarmShownRun {
                 session_id: owner,
-                run,
+                run: item.run,
                 experiment_name: item.experiment_name,
                 experiment_slug: item.experiment_slug,
                 run_no: item.run_no,

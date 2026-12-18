@@ -140,7 +140,7 @@ pub(super) async fn connect(resolved: &state::Resolved) -> Result<Arc<Session>> 
         .args(["--", &resolved.target.dest])
         .arg(format!(
             "python3 -u -c {}",
-            super::super::sh_quote(&bootstrap)
+            system::process::sh_quote(&bootstrap)
         ))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

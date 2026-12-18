@@ -8,7 +8,8 @@ pub(crate) async fn openresearch_login(headers: HeaderMap, ws: WebSocketUpgrade)
     if signs_in_with_code(&headers) {
         args.push("--device".into());
     }
-    command_terminal(&headers, ws, program, args, Vec::new(), false).await
+    let session = PendingSession::new(SessionKind::SignIn, "OpenResearch".to_string());
+    command_terminal(&headers, ws, program, args, Vec::new(), false, session).await
 }
 
 fn signs_in_with_code(headers: &HeaderMap) -> bool {
@@ -17,7 +18,7 @@ fn signs_in_with_code(headers: &HeaderMap) -> bool {
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
     !up_remote::host_allowed(host, up_remote::Reach::Loopback)
-        || system::ssh_session::detect_ssh_session().is_some()
+        || system::shell_env::detect_ssh_session().is_some()
 }
 
 pub(crate) async fn alphaxiv_login(headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
@@ -25,9 +26,13 @@ pub(crate) async fn alphaxiv_login(headers: HeaderMap, ws: WebSocketUpgrade) -> 
         return rejected;
     }
     let device = signs_in_with_code(&headers);
-    let active = Active::new();
+    let session = PendingSession::new(SessionKind::SignIn, "alphaXiv".to_string());
+    let held = match admit_session(session).await {
+        Ok(held) => held,
+        Err(unavailable) => return unavailable.into_response(),
+    };
     ws.on_upgrade(move |mut socket| async move {
-        let _active = active;
+        let _held = held;
         let (prompts, mut prompted) = tokio::sync::mpsc::unbounded_channel();
         let login = crate::commands::login::connect_alphaxiv(device, move |prompt| {
             let (url, code) = match prompt {

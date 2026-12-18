@@ -1,14 +1,17 @@
+use crate::db::ChatStore;
 use std::collections::HashSet;
 use std::fmt::Write;
 
 use crate::attachments::{attachment_path, attachments_dir, stays_in_attachments_dir};
+use crate::db::ChatsDb;
 use crate::delegation;
 use crate::forks::active_path;
-use agents::api::WirePart;
-use store::StoredChatTurn;
-use store::{Store, StoredChatMessage, StoredChatSession};
+use agents::transcript::WirePart;
+use store::{Store, StoredChatSession};
 use system::error::Result;
-use turns::stored_to_wire;
+use turns::db::StoredChatMessage;
+use turns::db::StoredChatTurn;
+use turns::transcript::stored_to_wire;
 
 pub const SWITCH_TOOL: &str = "provider_switch";
 const MAX_TOKENS: usize = 24_000;
@@ -47,6 +50,23 @@ fn tool_counts(parts: &[WirePart]) -> usize {
         .sum()
 }
 
+fn write_inputs(text: &mut String, parts: &[WirePart]) {
+    for part in parts {
+        let Some(value) = &part.text else {
+            continue;
+        };
+        match part.kind.as_str() {
+            "image" => {
+                let _ = write!(text, "\nAttachment: {value} (read this ref for its path)");
+            }
+            "annotation" => {
+                let _ = write!(text, "\nSelected text: {value}");
+            }
+            _ => {}
+        }
+    }
+}
+
 pub fn snapshot<'a>(
     messages: impl IntoIterator<Item = &'a StoredChatMessage>,
     bytes: usize,
@@ -55,45 +75,35 @@ pub fn snapshot<'a>(
     let users: Vec<_> = messages
         .iter()
         .enumerate()
-        .filter(|(_, message)| {
-            message.role == "user"
-                || stored_to_wire(message)
-                    .parts
-                    .iter()
-                    .any(|part| part.kind == "steer")
-        })
-        .map(|(index, message)| {
+        .flat_map(|(index, message)| {
             let wire = stored_to_wire(message);
-            let mut text = if message.role == "user" {
-                delegation::message_text(message)
-            } else {
-                String::new()
-            };
-            for part in &wire.parts {
-                if part.kind == "steer" {
-                    if let Some(steer) = &part.text {
-                        let _ = write!(text, "\n{steer}");
-                    }
-                }
-                if part.kind == "image" {
-                    if let Some(name) = &part.text {
-                        let _ = write!(text, "\nAttachment: {name} (read this ref for its path)");
-                    }
-                }
+            let reference = delegation::message_ref(&message.id);
+            if message.role == "user" {
+                let mut text = delegation::message_text(message);
+                write_inputs(&mut text, &wire.parts);
+                return vec![(
+                    index,
+                    format!("{reference} {}:\n", delegation::author(message)),
+                    text,
+                )];
             }
-            (
-                index,
-                format!(
-                    "{} {}:\n",
-                    delegation::message_ref(&message.id),
-                    if message.role == "user" {
-                        delegation::author(message)
-                    } else {
-                        "the user, during this turn".into()
-                    }
-                ),
-                text,
-            )
+            wire.parts
+                .iter()
+                .filter(|part| part.kind == "steer")
+                .map(|steer| {
+                    let author = steer
+                        .orx
+                        .as_ref()
+                        .map_or_else(|| "the user".into(), delegation::orx_author);
+                    let mut text = steer.text.clone().unwrap_or_default();
+                    write_inputs(&mut text, &steer.children);
+                    (
+                        index,
+                        format!("{reference} {author}, during this turn:\n"),
+                        text,
+                    )
+                })
+                .collect()
         })
         .collect();
     let latest = messages.iter().enumerate().rev().find(|(_, message)| {
@@ -170,8 +180,9 @@ pub fn snapshot<'a>(
                 "Agent switched: {} → {}.",
                 change["fromHarness"]
                     .as_str()
-                    .or(message.native_harness.as_deref())
-                    .unwrap_or("unknown"),
+                    .map(str::to_string)
+                    .or(message.native_harness.as_ref().map(ToString::to_string))
+                    .unwrap_or_else(|| "unknown".into()),
                 change["harness"].as_str().unwrap_or("unknown"),
             );
         } else if text.is_empty() {
@@ -228,11 +239,7 @@ pub fn position(
 ) -> Position {
     let seen = path.iter().rposition(|message| {
         message.role == "assistant"
-            && message
-                .native_harness
-                .as_deref()
-                .unwrap_or(&session.harness)
-                == session.harness
+            && message.native_harness.as_ref().unwrap_or(&session.harness) == &session.harness
             && session.native_session_id.is_some()
             && message.result_native_session_id == session.native_session_id
             && (session.native_fork_at.is_none()
@@ -243,8 +250,8 @@ pub fn position(
     let switched = tail.iter().any(|message| {
         message
             .native_harness
-            .as_deref()
-            .is_some_and(|harness| harness != session.harness)
+            .as_ref()
+            .is_some_and(|harness| *harness != session.harness)
             || stored_to_wire(message)
                 .parts
                 .iter()
@@ -257,7 +264,7 @@ pub fn position(
             .find(|part| part.tool.as_deref() == Some(SWITCH_TOOL))
             .and_then(|part| part.state)
             .and_then(|state| state.input)
-            .filter(|input| input["harness"].as_str() == Some(&session.harness))
+            .filter(|input| input["harness"].as_str() == Some(session.harness.to_string().as_str()))
             .and_then(|input| input["contextWindow"].as_u64())
     });
     Position {
@@ -271,24 +278,25 @@ pub fn position_for(store: &Store, session: &StoredChatSession) -> Result<Positi
     let Some(leaf) = session.active_leaf_id.as_deref() else {
         return Ok(Position::default());
     };
-    let messages = store.list_chat_messages(&session.id)?;
+    let messages = turns::Turns::messages(store, &session.id)?;
     let path = active_path(&messages, Some(leaf));
 
     Ok(position(
         session,
         &path,
-        &store.unconfirmed_chat_replies(&session.id)?,
+        &turns::db::unconfirmed_chat_replies(store, &session.id)?,
     ))
 }
 
 pub fn context(
+    owners: store::Owners,
     store: &Store,
     session: &StoredChatSession,
     prompt: Option<&str>,
     since: Option<&str>,
     context_window: Option<u64>,
 ) -> Result<String> {
-    let messages = store.list_chat_messages(&session.id)?;
+    let messages = turns::Turns::messages(store, &session.id)?;
     let path = session
         .active_leaf_id
         .as_deref()
@@ -302,7 +310,7 @@ pub fn context(
     };
     let compacted_after = if seen.is_none() && prior.is_some() {
         path.iter()
-            .rposition(|message| turns::compaction::is_reseeded_compaction(message))
+            .rposition(|message| turns::transcript::is_reseeded_compaction(message))
     } else {
         None
     };
@@ -316,13 +324,20 @@ pub fn context(
         return Ok(String::new());
     }
     let mut state = format!("Chat: `{}`\n", session.id);
-    if let Some(project) = store.get_local_project(&session.project_id)? {
-        let cwd = projects::git::existing_session_worktree_path(store, &project, &session.id)?;
-        let _ = writeln!(state, "Worktree: {}", cwd.display());
-        if cwd.exists() {
-            let branch = projects::git::current_branch(&cwd);
+    if let Some(project) = ::projects::get_local_project(store, &session.project_id)? {
+        let checkout = projects::checkout(
+            store,
+            owners,
+            &project,
+            Some(&session.id),
+            projects::Create::No,
+        )?;
+        if checkout.kind == projects::CheckoutKind::Worktree {
+            let cwd = projects::git::Repo::open(checkout.root);
+            let _ = writeln!(state, "Worktree: {}", cwd.path().display());
+            let branch = cwd.current_branch();
             let _ = writeln!(state, "Branch: {}", branch.as_deref().unwrap_or("detached"));
-            if let Ok(files) = projects::git::changed_files(&cwd, "HEAD") {
+            if let Ok(files) = cwd.changed_files("HEAD") {
                 let _ = writeln!(
                     state,
                     "Uncommitted files: {}",
@@ -334,7 +349,7 @@ pub fn context(
                         .join(", ")
                 );
             }
-            if let Ok(commits) = projects::git::list_commits(&cwd, "HEAD", 15) {
+            if let Ok(commits) = cwd.commits(None, "HEAD", 15) {
                 for commit in commits
                     .iter()
                     .filter(|commit| commit.committed_at * 1000 >= session.created_at)
@@ -344,18 +359,17 @@ pub fn context(
             }
         }
     }
-    for run in store
-        .list_runs_by_project(&session.project_id)?
+    for run in runs::Runs::find(store, runs::Find::Project(&session.project_id))?
         .iter()
         .filter(|run| run.chat_session_id.as_deref() == Some(&session.id))
         .take(15)
     {
         let _ = writeln!(state, "Run: {} {}", run.id, run.status);
     }
-    for child in store.chat_delegates_of(&session.id)? {
+    for child in ChatsDb(store).chat_delegates_of(&session.id)? {
         let _ = writeln!(state, "Delegate: {child}");
     }
-    for queued in store.list_queued_chat_messages_for_session(&session.id)? {
+    for queued in ChatsDb(store).list_queued_chat_messages_for_session(&session.id)? {
         let _ = writeln!(state, "Queued message: {}", queued.id);
     }
     if let Some(prompt) = delegation::pending_prompt(store, &session.id)? {
@@ -421,6 +435,7 @@ pub fn context(
 }
 
 pub fn turn_text(
+    owners: store::Owners,
     store: &Store,
     session: &StoredChatSession,
     turn: &StoredChatTurn,
@@ -439,6 +454,7 @@ pub fn turn_text(
             .as_deref()
             .or(session.active_leaf_id.as_deref());
         let context = context(
+            owners,
             store,
             session,
             prompt,
@@ -479,17 +495,27 @@ pub fn rebase_prepared_attachment_paths(input: &str) -> String {
         .join("\n")
 }
 
-pub fn recovery_snapshot(session_id: &str, current_turn_id: &str) -> Result<String> {
+pub fn recovery_snapshot(
+    owners: store::Owners,
+    session_id: &str,
+    current_turn_id: &str,
+) -> Result<String> {
     let store = Store::open()?;
     let session = store
         .get_chat_session(session_id)?
         .ok_or_else(|| system::error::anyhow!("chat session not found"))?;
-    let current_user_id = store
-        .get_chat_turn(session_id, current_turn_id)?
+    let current_user_id = turns::db::get_chat_turn(&store, session_id, current_turn_id)?
         .and_then(|turn| turn.user_message_id);
     let window = session
         .context_usage_json
         .as_ref()
         .and_then(|usage| usage["contextWindow"].as_u64());
-    context(&store, &session, current_user_id.as_deref(), None, window)
+    context(
+        owners,
+        &store,
+        &session,
+        current_user_id.as_deref(),
+        None,
+        window,
+    )
 }

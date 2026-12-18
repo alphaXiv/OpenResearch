@@ -90,6 +90,8 @@ pub struct Tokens {
     access_token: String,
     refresh_token: String,
     expires_at_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    me: Option<Me>,
 }
 
 #[derive(Deserialize)]
@@ -125,6 +127,7 @@ impl Tokens {
             access_token: response.access_token,
             refresh_token: response.refresh_token,
             expires_at_ms: system::now_ms() + response.expires_in * 1000,
+            me: None,
         }
     }
 }
@@ -286,10 +289,10 @@ impl DeviceAuthorization {
         let expired = || {
             anyhow!("The sign-in code expired before it was approved. Try again for a new code.")
         };
-        let deadline = tokio::time::Instant::now() + system::config::paced(self.expires_in);
+        let deadline = tokio::time::Instant::now() + system::clock::paced(self.expires_in);
         let mut interval = self.interval;
         loop {
-            tokio::time::sleep(system::config::paced(interval)).await;
+            tokio::time::sleep(system::clock::paced(interval)).await;
             let grant = [
                 ("grant_type", DEVICE_GRANT),
                 ("device_code", self.device_code.as_str()),
@@ -365,18 +368,18 @@ async fn token_request(api_url: &str, grant: &[(&str, &str)]) -> Result<TokenRes
 }
 
 fn tokens_path() -> PathBuf {
-    system::config::config_dir().join("alphaxiv.json")
+    system::paths::config_dir().join("alphaxiv.json")
 }
 
 fn forwarded_path() -> PathBuf {
-    system::config::config_dir().join("alphaxiv-forwarded.json")
+    system::paths::config_dir().join("alphaxiv-forwarded.json")
 }
 
 pub fn signed_in() -> bool {
     signed_in_checked().unwrap_or(false)
 }
 
-pub fn signed_in_checked() -> std::io::Result<bool> {
+pub(crate) fn signed_in_checked() -> std::io::Result<bool> {
     Ok(tokens_path().try_exists()? || forwarded_path().try_exists()?)
 }
 
@@ -385,9 +388,9 @@ fn load() -> Option<Tokens> {
 }
 
 fn save(tokens: &Tokens) -> Result<()> {
-    std::fs::create_dir_all(system::config::config_dir())?;
+    std::fs::create_dir_all(system::paths::config_dir())?;
     let body = format!("{}\n", serde_json::to_string_pretty(tokens)?);
-    system::atomic_write_with_mode(&tokens_path(), body.as_bytes(), Some(0o600))
+    system::paths::atomic_write_with_mode(&tokens_path(), body.as_bytes(), Some(0o600))
 }
 
 fn remove(path: PathBuf) -> Result<()> {
@@ -399,17 +402,19 @@ fn remove(path: PathBuf) -> Result<()> {
 
 /// Held until dropped, across threads and processes: reusing a rotated refresh
 /// token makes alphaXiv revoke this user's desktop sign-ins everywhere.
-async fn lock() -> Result<system::file_lock::FileLock> {
-    std::fs::create_dir_all(system::config::config_dir())?;
+async fn lock() -> Result<system::lock::FileLock> {
+    std::fs::create_dir_all(system::paths::config_dir())?;
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(system::config::config_dir().join("alphaxiv.lock"))?;
-    Ok(tokio::task::spawn_blocking(move || {
-        file.lock().map(|()| system::file_lock::FileLock::new(file))
-    })
-    .await??)
+        .open(system::paths::config_dir().join("alphaxiv.lock"))?;
+    Ok(
+        tokio::task::spawn_blocking(move || {
+            file.lock().map(|()| system::lock::FileLock::new(file))
+        })
+        .await??,
+    )
 }
 
 pub async fn store(
@@ -479,8 +484,8 @@ pub fn keep_forwarded(body: &[u8]) -> Result<()> {
         ))
         .into());
     }
-    std::fs::create_dir_all(system::config::config_dir())?;
-    system::atomic_write_with_mode(&forwarded_path(), body, Some(0o600))
+    std::fs::create_dir_all(system::paths::config_dir())?;
+    system::paths::atomic_write_with_mode(&forwarded_path(), body, Some(0o600))
 }
 
 pub fn forget_forwarded() -> Result<()> {
@@ -488,7 +493,7 @@ pub fn forget_forwarded() -> Result<()> {
 }
 
 pub async fn forwardable() -> Result<Option<Access>> {
-    let min_life_ms = system::config::paced(FORWARDED_MIN_LIFE).as_millis() as i64;
+    let min_life_ms = system::clock::paced(FORWARDED_MIN_LIFE).as_millis() as i64;
     match fresh_tokens(None, min_life_ms).await {
         Ok(tokens) => Ok(Some(tokens.into())),
         Err(error) if error.is::<NotConnected>() => Ok(None),
@@ -545,7 +550,10 @@ async fn fresh_tokens(rejected: Option<String>, min_life_ms: i64) -> Result<Toke
             ("refresh_token", tokens.refresh_token.as_str()),
         ];
         let refreshed = match token_request(&tokens.api_url, &grant).await {
-            Ok(response) => Tokens::issued(&tokens.api_url, response),
+            Ok(response) => Tokens {
+                me: tokens.me,
+                ..Tokens::issued(&tokens.api_url, response)
+            },
             Err(error) if refusal(&error) == Some("invalid_grant") => {
                 remove(tokens_path())?;
                 return Err(NotConnected::SignedOut.into());
@@ -729,15 +737,43 @@ async fn profile(id: &str) -> Result<Profile> {
     Ok(profile)
 }
 
-#[derive(serde::Serialize, schemars::JsonSchema)]
+#[derive(Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Me {
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
+    name: Option<String>,
     #[schemars(schema_with = "system::schema::nullable::<String>")]
     avatar_url: Option<String>,
 }
 
+fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+}
+
 pub async fn me() -> Result<Me> {
-    let Profile { user, card } = profile(&user_id().await?).await?;
+    let Some(kept) = load().and_then(|tokens| tokens.me) else {
+        return fetch_me().await;
+    };
+    tokio::spawn(async {
+        if let Err(error) = fetch_me().await {
+            eprintln!("orx up: could not refresh the alphaXiv profile: {error:#}");
+        }
+    });
+    Ok(kept)
+}
+
+async fn fetch_me() -> Result<Me> {
+    let id = user_id().await?;
+    let Profile { user, card } = profile(&id).await?;
+
+    let name = card
+        .as_ref()
+        .and_then(|card| text(card, "name"))
+        .or_else(|| text(&user, "realName"));
 
     let photo = card
         .as_ref()
@@ -756,9 +792,29 @@ pub async fn me() -> Result<Me> {
     let avatar_url = photo
         .or_else(|| url("thumbnail"))
         .or_else(|| url("full_size"));
-    Ok(Me {
+    let me = Me {
+        name: name.map(str::to_owned),
         avatar_url: avatar_url.map(str::to_owned),
-    })
+    };
+    if researcher_slug(&user).is_some() && card.is_none() {
+        return Ok(me);
+    }
+
+    let kept = async {
+        let _lock = lock().await?;
+        let signed_in = load().filter(|tokens| {
+            jwt_claim(&tokens.access_token, "sub").as_deref() == Some(id.as_str())
+        });
+        if let Some(mut tokens) = signed_in.filter(|tokens| tokens.me.as_ref() != Some(&me)) {
+            tokens.me = Some(me.clone());
+            save(&tokens)?;
+        }
+        Ok::<(), system::error::Error>(())
+    };
+    if let Err(error) = kept.await {
+        eprintln!("orx up: could not keep the alphaXiv profile: {error:#}");
+    }
+    Ok(me)
 }
 
 pub async fn research_profile() -> Result<system::settings::ResearchProfile> {
@@ -781,14 +837,6 @@ pub async fn research_profile() -> Result<system::settings::ResearchProfile> {
     let topics_path = format!("/users/v3/{id}/following/topics");
     let (profile, topics) = tokio::join!(profile(&id), get(&topics_path, &[]));
     let Profile { user, card } = profile?;
-    let text = |value: &Value, key: &str| {
-        value
-            .get(key)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-            .map(str::to_owned)
-    };
     let complete = topics.is_ok() && (researcher_slug(&user).is_none() || card.is_some());
     let areas = card
         .as_ref()

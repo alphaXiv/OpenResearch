@@ -2,13 +2,13 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, 
 import { useWorkspace } from "../../workspace";
 import { chatSearchRanges } from "../../chatSearch";
 import { DelegateCard } from "../DelegateCard";
-import type { DelegateStatus } from "../../delegates";
+import type { DelegateRow } from "../../delegates";
 import { useVirtualizer, defaultRangeExtractor, elementScroll, measureElement as measureVirtualElement, type Range as VirtualRange } from "@tanstack/react-virtual";
 import { LOCAL_PREFIX } from "../../queries/chatState";
 import { m } from "../../paraglide/messages.js";
 import { autoDir } from "../../i18n";
 import { useLocale } from "../../locale";
-import { fmtNumber, type ChatMessage, type ChatPart, type ChatSession, type SkillInfo } from "../../api";
+import { fmtNumber, type ChatMessage, type ChatPart, type SkillInfo } from "../../api";
 import type { RespondReq } from "../../api.gen";
 import { forkPositions } from "../../transcriptTree";
 import {
@@ -26,8 +26,7 @@ import type { TabOpenIntent } from "../../tabPreview";
 import { DisclosureState } from "./Disclosure";
 import { findPartById, type OpenSubagent, type FailureActions } from "./ToolRows";
 import { messageHasVisibleContent, Message, startsTurn } from "./Message";
-
-export type DelegateRow = { session: ChatSession; status: DelegateStatus };
+import { dayKey, dayLabel, useTodayMs } from "../../chatDates";
 
 interface AnnouncedToolState {
   status: string;
@@ -166,6 +165,17 @@ export type FocusedMessage = { sessionId: string; messageId: string; nonce: numb
 
 let handledFocusNonce: number | undefined;
 
+/** A rule that starts a new calendar day, so a conversation read later keeps its dates. */
+function DayDivider({ label }: { label: string }) {
+  return (
+    <div role="separator" aria-label={label} className="flex select-none items-center gap-3 pb-5 pt-1 text-xs text-muted">
+      <span aria-hidden="true" className="h-px flex-1 bg-border" />
+      <span className="first-letter:uppercase">{label}</span>
+      <span aria-hidden="true" className="h-px flex-1 bg-border" />
+    </div>
+  );
+}
+
 export const Transcript = memo(({
   messages: branch,
   scrollRef,
@@ -239,6 +249,7 @@ export const Transcript = memo(({
 }) => {
   const { transcriptRowSizes, transcriptDisclosures: disclosures } = useWorkspace();
   useLocale();
+  const now = useTodayMs();
   const messages = useMemo(() => questionsInPlace(branch), [branch]);
   const focusedRowId = useMemo(() => {
     if (messages.some((message) => message.id === focusedMessageId)) return focusedMessageId;
@@ -274,14 +285,30 @@ export const Transcript = memo(({
     [messages, activePermissionId, checkinFrom],
   );
   const delegatesByRow = useMemo(() => {
-    const rows = new Map<number, DelegateRow[]>();
+    const rows = new Map<number, { atEnd: DelegateRow[]; inline: Map<string, DelegateRow[]> }>();
+    const rowOf = (index: number) => {
+      const row = rows.get(index) ?? { atEnd: [], inline: new Map<string, DelegateRow[]>() };
+      rows.set(index, row);
+      return row;
+    };
     for (const delegate of delegates) {
-      const { session } = delegate;
+      const { session, status } = delegate;
+      const settled = status === "finished" || status === "failed" || status === "stopped";
+      const launchedBy = (part: ChatPart) => part.type === "tool" && Boolean(part.state?.output?.includes(session.id))
+        && Boolean(toolActivity(part).spawnedSessionIds?.includes(session.id));
+      const launchRow = settled ? visibleMessages.findIndex((group) => group.some((message) => message.parts.some(launchedBy))) : -1;
+      const launch = visibleMessages[launchRow]?.flatMap((message) => message.parts).find(launchedBy);
+      if (launch) {
+        const { inline } = rowOf(launchRow);
+        inline.set(launch.id, [...(inline.get(launch.id) ?? []), delegate]);
+        continue;
+      }
+
       let index = -1;
       visibleMessages.forEach((group, row) => {
         if (group[0].createdAt <= session.createdAt) index = row;
       });
-      if (index >= 0) rows.set(index, [...(rows.get(index) ?? []), delegate]);
+      if (index >= 0) rowOf(index).atEnd.push(delegate);
     }
     return rows;
   }, [visibleMessages, delegates]);
@@ -545,6 +572,12 @@ export const Transcript = memo(({
 
         const recoveryDisabled = busy || recoveringTurnId !== null;
         const latest = item.index === latestTurnRow;
+        const previous = item.index > 0 ? visibleMessages[item.index - 1] : undefined;
+        // The divider is labelled from the row's first message, so the row before
+        // is compared the same way: a turn that runs past midnight must not hide
+        // the next row's label.
+        const startsDay = !previous || dayKey(previous[0].createdAt) !== dayKey(group[0].createdAt);
+        const rowDelegates = onOpenDelegate ? delegatesByRow.get(item.index) : undefined;
         return (
           <div
             key={rowId}
@@ -571,6 +604,7 @@ export const Transcript = memo(({
           >
           {/* Bleeds to the pane edges: WebKit anchors a press beside an absolutely positioned row at the feed's first character. */}
           <div className="-mx-[100vw] px-[100vw] pb-4">
+          {startsDay && <DayDivider label={dayLabel(group[0].createdAt, now)} />}
           {/* NVDA leaves article names unspoken by default, so a hidden heading names the author. A reply nests under its prompt. */}
           {group[0].role === "user"
             ? <h5 id={headingId} className="sr-only select-none">{userLabel}</h5>
@@ -604,6 +638,8 @@ export const Transcript = memo(({
             onRespond={onRespond}
             onOpenPlan={onOpenPlan}
             onOpenSubagent={onOpenSubagent}
+            delegatesAt={rowDelegates?.inline}
+            onOpenDelegate={onOpenDelegate}
             busy={recoveryDisabled}
             recoveringTurnId={recoveringTurnId}
             onRecover={latest ? onRecover : undefined}
@@ -612,13 +648,13 @@ export const Transcript = memo(({
             predictTextTail={busy && m === activeMessage && m.role === "assistant"}
           />
           </DisclosureState>
-          {onOpenDelegate && delegatesByRow.has(item.index) && (
+          {rowDelegates?.atEnd.length && onOpenDelegate ? (
             <div className="mt-3 flex flex-col gap-2">
-              {delegatesByRow.get(item.index)?.map(({ session, status }) => (
+              {rowDelegates.atEnd.map(({ session, status }) => (
                 <DelegateCard key={session.id} session={session} status={status} onOpen={onOpenDelegate} />
               ))}
             </div>
-          )}
+          ) : null}
           </div>
           </div>
         );

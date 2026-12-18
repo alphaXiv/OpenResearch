@@ -228,6 +228,49 @@ test('a declared run shows its step, bar, NaN flag wake, restart catch-up, and c
   })
 })
 
+test('a result waiting to be sent after a stopped flag wake never holds a quit', async ({ page, agent, runs, launchOrx }) => {
+  test.slow()
+  const orx = await launchOrx()
+  await orx.onboard()
+  const project = await orx.createProject('flag-quit')
+  const [nanGate, cut, resumed] = [`nan-${project.id}`, `cut-${project.id}`, `resumed-${project.id}`]
+  const command = runs.script([
+    { orx: { step: 0, of: 2, unit: 'steps', t: 0 } },
+    { log: '::orx:: {"step":1,"t":0.1,"m":{"loss":NaN}}' },
+    { hold: nanGate },
+    { orx: { step: 2, t: 0.2, m: { loss: 0.5 } } },
+  ])
+  agent.script('was flagged for review', [{ hold: cut }])
+  agent.script('was flagged for review', [{ hold: resumed }])
+  agent.script('finished with status **done**', [{ say: 'Flagged run finished.' }])
+  const banner = await launch(page, agent, project, 'Flagged', command)
+  await agent.reached(cut)
+
+  await orx.restart('SIGTERM')
+  await page.reload()
+  await agent.reached(resumed)
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+
+  runs.release(nanGate)
+  await expect(banner).toContainText('Done in')
+  await expect.poll(async () => (await page.request.get(`${orx.url}/api/pending-work`)).json()).toEqual({ agents: [], runs: [], sessions: [] })
+  await expect(page.getByText('Flagged run finished.', { exact: true })).toBeHidden()
+
+  await orx.restart('SIGTERM')
+  await page.reload()
+  const resume = page.getByRole('button', { name: 'Resume', exact: true })
+  await expect(resume).toBeVisible()
+  await expect(page.getByText('Flagged run finished.', { exact: true })).toBeHidden()
+
+  agent.script('The user paused this turn', [{ say: 'Back on the flagged run.' }])
+  agent.script('ended without settling flag', [{ say: 'Kept the flagged run.' }])
+  await resume.click()
+  await expect(page.getByText('Back on the flagged run.', { exact: true })).toBeVisible()
+  await expect(page.getByText('Flagged run finished.', { exact: true })).toBeVisible()
+  await expect(page.getByText('Kept the flagged run.', { exact: true })).toBeVisible()
+})
+
 test('a run with a metric and virtualized rows follows live updates and holds scroll under the reader', async ({ page, project, agent, runs, orx }) => {
   const note = 'a free-text note long enough to wrap across its column in a narrow pane '.repeat(2)
   const makeRow = (i: number) => `::orx:: ${JSON.stringify({ step: i, t: i / 100, row: 'items', m: { item: i, name: `item ${i}`, note: i % 7 ? 'ok' : note, score: (i % 13) / 13 } })}\n`

@@ -63,7 +63,7 @@ pub async fn run(args: crate::VersionArgs) -> Result<()> {
             "A new release is available: {} → {}. Run `{} update` to upgrade. Release notes: {}/releases/tag/{}",
             current_display,
             if latest.tag.starts_with("canary-") { latest.tag.clone() } else { latest.version.to_string() },
-            system::invocation::orx(),
+            system::shell_env::orx(),
             account::updates::REPO_URL,
             if latest.tag.starts_with("canary-") { "canary" } else { &latest.tag },
         ),

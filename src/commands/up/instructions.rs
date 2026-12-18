@@ -8,7 +8,7 @@ pub(super) struct Instructions {
 }
 
 impl Instructions {
-    fn of(path: std::path::PathBuf, snapshot: chats::instructions::Snapshot) -> Self {
+    fn of(path: std::path::PathBuf, snapshot: chats::text::InstructionsSnapshot) -> Self {
         Self {
             content: snapshot.content,
             version: snapshot.version,
@@ -30,11 +30,10 @@ impl command::Command for GetInstructions {
     type Cx = command::Cx;
 
     async fn handle(_: command::Cx, (): (), (): ()) -> std::result::Result<Instructions, ApiError> {
-        use chats::instructions;
-        let path = instructions::path();
+        let path = chats::text::instructions_path();
         let snapshot = tokio::task::spawn_blocking({
             let path = path.clone();
-            move || instructions::read(&path)
+            move || chats::text::read_instructions(&path)
         })
         .await
         .map_err(|e| ApiError::from(anyhow!(e)))?
@@ -67,11 +66,10 @@ impl command::Command for SaveInstructions {
         (): (),
         req: SaveInstructionsReq,
     ) -> std::result::Result<Instructions, SaveFileError> {
-        use chats::instructions;
-        let path = instructions::path();
+        let path = chats::text::instructions_path();
         let written = tokio::task::spawn_blocking({
             let path = path.clone();
-            move || instructions::write(&path, &req.content, &req.base_version)
+            move || chats::text::write_instructions(&path, &req.content, &req.base_version)
         })
         .await
         .map_err(|e| ApiError::from(anyhow!(e)))?

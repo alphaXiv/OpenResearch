@@ -9,12 +9,13 @@ use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt as _;
 use tokio::sync::mpsc;
 
-use super::{apply_resize, close_socket, send_terminal_error, AppState, DEFAULT_PTY_SIZE};
-use remote::keep::{
+use super::{apply_resize, close_socket, send_terminal_error, Server, DEFAULT_PTY_SIZE};
+use keep::{
     self, Exit, Io, Keep, Kept, KeptHandle, KeptStdin, KeptStdout, Liveness, Owner, Record, Retain,
 };
 use store::Store;
 use system::error::{anyhow, Result};
+use system::holds::{Hold, PendingSession, SessionKind};
 
 const SCROLLBACK: usize = 2 << 20;
 const CURSOR_QUERY: &[u8] = b"\x1b[6n";
@@ -81,7 +82,7 @@ struct Subscription {
 impl Terminals {
     pub(super) async fn serve(
         &self,
-        state: &AppState,
+        state: &Server,
         mut socket: WebSocket,
         project_id: String,
         session_id: Option<String>,
@@ -103,18 +104,24 @@ impl Terminals {
 
     async fn open_unless_moving(
         &self,
-        state: &AppState,
+        state: &Server,
         project_id: &str,
         session_id: Option<String>,
         id: &str,
         shell: (String, Vec<String>),
     ) -> Result<Opened> {
-        let moving = |state| super::reject_if_moving(state).map_err(|error| anyhow!(error.1));
+        let moving = |state: &Server| {
+            state
+                .lifecycle
+                .reject_if_moving()
+                .map_err(|error| anyhow!(error.1))
+        };
         moving(state)?;
-        let _data = state.data_dir_gate.lock().await;
+        let _data = state.lifecycle.data_dir_gate.lock().await;
         moving(state)?;
         let admit = || {
             let admission = state
+                .lifecycle
                 .admit_project(project_id)
                 .map_err(|error| anyhow!(error.1))?;
             if session_id
@@ -294,12 +301,13 @@ impl Terminals {
 
 fn owner_exists(project_id: &str, session_id: Option<String>) -> Result<bool> {
     let store = Store::open()?;
-    if store.get_local_project(project_id)?.is_none() {
+    if ::projects::get_local_project(&store, project_id)?.is_none() {
         return Ok(false);
     }
     Ok(match session_id {
-        Some(id) => store
-            .get_chat_session(&id)?
+        Some(id) => crate::OWNERS
+            .chats
+            .get_chat_session(&store, &id)?
             .is_some_and(|session| session.project_id == project_id),
         None => true,
     })
@@ -546,6 +554,12 @@ fn scan_queries(held: &mut Vec<u8>, offset: u64, bytes: &[u8], answered_until: u
 }
 
 async fn pump(terminal: Weak<Terminal>, mut output: KeptStdout) {
+    let _held = terminal.upgrade().map(|terminal| {
+        Hold::session(PendingSession::in_project(
+            SessionKind::Terminal,
+            &terminal.project_id,
+        ))
+    });
     let exit = loop {
         let Some(handle) = terminal.upgrade().map(|terminal| terminal.handle.clone()) else {
             return;

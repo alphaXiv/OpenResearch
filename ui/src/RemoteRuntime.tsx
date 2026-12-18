@@ -1,7 +1,7 @@
 import { WorkspaceDomContext } from "./WorkspaceDom";
 import { useMachines } from "./machineSelection";
 import { WorkspaceConnection } from "./components/WorkspaceConnection";
-import { useWorkspace } from "./workspace";
+import { useWorkspace, WorkspaceContext } from "./workspace";
 import { useQuery } from "@tanstack/react-query";
 
 import {
@@ -19,12 +19,14 @@ import type { RemoteInstallPathsInfo, RemoteSessionInfo, RemoteSessionStatus } f
 import { autoDir, ltr } from "./i18n";
 import { setLocale, useLocale } from "./locale";
 import { m } from "./paraglide/messages.js";
-import { mutDisconnectRemote, mutInstallRemote, mutReconnectRemote, mutStartRemoteHost, mutStopRemoteHost } from "./queries/settings";
+import { mutCreateScratchProject } from "./queries/projects";
+import { mutApplyUpdate, mutDisconnectRemote, mutInstallRemote, mutReconnectRemote, mutStartRemoteHost, mutUpdateRemote } from "./queries/settings";
 import { isLocale } from "./paraglide/runtime.js";
 import { setThemePreference } from "./theme";
-import { Button, Input, showAlert, Spinner } from "./components/ui";
+import { taskLocation } from "./workspaceState";
+import { Button, DialogActions, Input, showAlert, Spinner } from "./components/ui";
 
-import { RemoteStopDialog } from "./components/RemoteStopDialog";
+import { useRestartApp, useUpdateStatus } from "./components/UpdateBanner";
 import { ProgressBar } from "./components/ProgressBar";
 import { CommandTerminal, SshConnectTerminal, isComplete } from "./components/SshConnectTerminal";
 
@@ -139,20 +141,50 @@ function connectionPhase(session: RemoteSessionInfo, gatewayError: string | null
   return session.status === "disconnected" && !needsUser ? "lost" : null;
 }
 
-function GatewayUnavailable({ host, secondaryAction }: { host: string; secondaryAction?: ReactNode }) {
+function GatewayUnavailable({ host, retry }: { host: string; retry: () => void }) {
   const { id: elementId } = useContext(WorkspaceDomContext);
 
   return (
-    <div className="app flex h-full items-center justify-center bg-background p-6">
+    <div className="flex h-full items-center justify-center bg-background p-6">
       <section className="w-full max-w-2xl rounded-xl border border-border bg-background p-7 shadow-modal">
         <h1 id={elementId("remote-setup-title")} className="m-0 text-2xl font-semibold text-text">
           {m.remote_disconnected_title({ host: autoDir(host) })}
         </h1>
         <p className="mt-2 mb-0 text-base text-text">{m.offline_banner_disconnected()}</p>
         <p className="mt-2 mb-0 text-sm text-subtext">{m.remote_gateway_unavailable()}</p>
-        {secondaryAction && <div className="mt-6 flex justify-end border-t border-border-variant pt-5">{secondaryAction}</div>}
+        <div className="mt-6 flex justify-end border-t border-border-variant pt-5">
+          <Button variant="primary" onClick={retry}>{m.remote_reconnect()}</Button>
+        </div>
       </section>
     </div>
+  );
+}
+
+export function DebugWithAgent({ host, error, onStarted }: { host: string; error: string; onStarted?: () => void }) {
+  const machines = useMachines();
+  const [busy, setBusy] = useState(false);
+
+  async function debug() {
+    const { owner } = machines;
+    setBusy(true);
+    try {
+      const project = await mutCreateScratchProject.runAsHeadlessPromise(owner, {});
+      owner.composers.seedComposer(project.id, m.remote_debug_prompt({ host, error }));
+      owner.events.requestNewChat(project.id, true);
+      await machines.open("local", taskLocation(project.id, null));
+      onStarted?.();
+    } catch (failure) {
+      showAlert(failure instanceof Error ? failure.message : String(failure), "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Button variant="primary" disabled={busy} onClick={() => void debug()}>
+      {busy && <Spinner />}
+      {m.remote_debug_with_agent()}
+    </Button>
   );
 }
 
@@ -161,20 +193,19 @@ export function RemoteSetupBody({
   embedded = false,
   retriedInteractiveError,
   setRetriedInteractiveError,
-  secondaryAction,
+  onDebugStarted,
 }: {
   session: RemoteSessionInfo;
   embedded?: boolean;
   retriedInteractiveError: string | null;
   setRetriedInteractiveError: (error: string | null) => void;
-  secondaryAction?: ReactNode;
+  onDebugStarted?: () => void;
 }) {
   const { id: elementId } = useContext(WorkspaceDomContext);
 
   const workspace = useWorkspace();
-  const { showCustomDialog } = workspace.dialogs;
-  const { getRemoteStopPreview } = workspace.api;
-  const name = autoDir(useMachines().machineName(session.host));
+  const machines = useMachines();
+  const name = autoDir(machines.machineName(session.host));
 
   const [paths, setPaths] = useState<RemoteInstallPathsInfo | null>(session.installPaths);
   const [busy, setBusy] = useState(false);
@@ -217,23 +248,6 @@ export function RemoteSetupBody({
   function disconnect() {
     setBusy(true);
     mutDisconnectRemote.runWithOptions(workspace, settle);
-  }
-
-  async function prepareStopHost() {
-    setBusy(true);
-    try {
-      const preview = await getRemoteStopPreview();
-      showCustomDialog({
-        component: RemoteStopDialog,
-        props: { host: name, preview, currentClientAttached: false },
-        onConfirm: () => mutStopRemoteHost.runAsHeadlessPromise(workspace, preview, {}),
-        onCancel: "close",
-      });
-    } catch (error) {
-      showAlert(error instanceof Error ? error.message : String(error), "error");
-    } finally {
-      setBusy(false);
-    }
   }
 
   function startNewHost() {
@@ -280,7 +294,7 @@ export function RemoteSetupBody({
         host: ltr(session.host),
       })
       : needsUpdate
-        ? m.remote_update_description({ host: name })
+        ? m.remote_update_protocol_description({ host: name })
         : session.status === "applying"
           ? m.remote_applying_description()
           : session.status === "restarting"
@@ -290,6 +304,50 @@ export function RemoteSetupBody({
               : session.status === "disconnected"
                 ? m.remote_disconnected_description()
                 : m.remote_connecting_description());
+
+  const debug = session.error !== null && !machines.oneMachine && (session.status === "disconnected" || needsInstall)
+    ? <DebugWithAgent host={session.host} error={session.error} onStarted={onDebugStarted} />
+    : null;
+  const reconnectVariant = debug ? "default" : "primary";
+  const actions = session.status === "disconnected" ? (
+    <>
+      {showRepair && (
+        <Button onClick={() => setRepairTerminalOpen(true)}>
+          {m.remote_repair_run()}
+        </Button>
+      )}
+      {session.canStartNewHost ? (
+        <Button variant={reconnectVariant} disabled={busy} onClick={startNewHost}>
+          {busy && <Spinner />}
+          {session.error ? m.remote_reconnect() : m.remote_start_new_host()}
+        </Button>
+      ) : (
+        <Button variant={reconnectVariant} disabled={busy} onClick={() => reconnect()}>
+          {busy && <Spinner />}
+          {m.remote_reconnect()}
+        </Button>
+      )}
+      {debug}
+    </>
+  ) : needsInstall && session.error ? (
+    <>
+      <Button variant={reconnectVariant} disabled={busy} onClick={() => reconnect()}>
+        {busy && <Spinner />}
+        {m.remote_check_again()}
+      </Button>
+      {debug}
+    </>
+  ) : showInstallPaths ? (
+    <Button variant="primary" disabled={installing} onClick={install}>
+      {installing ? <><Spinner /> {m.remote_installing()}</> : m.settings_page_install()}
+    </Button>
+  ) : session.status === "connecting" || session.status === "reconnecting" || session.status === "restarting" ? (
+    <Button disabled={busy} onClick={disconnect}>
+      {m.remote_disconnect()}
+    </Button>
+  ) : needsUpdate || needsLocalUpdate ? (
+    <RemoteUpdateAction session={session} />
+  ) : null;
 
   return (
     <>
@@ -308,43 +366,34 @@ export function RemoteSetupBody({
 
           {showRepair && (
             <div className="mt-4">
-              <code className="block break-all rounded-md border border-border bg-surface px-3 py-2 font-mono text-xs text-text" dir="ltr">
-                {session.repairCommand}
-              </code>
-              <div className="mt-2 flex items-center gap-2">
-                <Button
-                  variant="primary"
-                  size="small"
-                  onClick={() => setRepairTerminalOpen(true)}
-                >
-                  {m.remote_repair_run()}
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="small"
-                  onClick={() => { void copyRepairCommand(); }}
-                >
+              <div className="flex items-start gap-2">
+                <code className="block min-w-0 flex-1 break-all rounded-md border border-border bg-surface px-3 py-2 font-mono text-xs text-text" dir="ltr">
+                  {session.repairCommand}
+                </code>
+                <Button onClick={() => { void copyRepairCommand(); }}>
                   {copied ? m.remote_repair_copied() : m.remote_repair_copy()}
                 </Button>
               </div>
               {repairTerminalOpen && (
-                <CommandTerminal
-                  path="/_orx/ssh/repair"
-                  label={m.remote_repair_terminal()}
-                  command={session.repairCommand ?? undefined}
-                  frame="bare"
-                  palette="app"
-                  onComplete={(value) => {
-                    if (!isComplete(value)) return false;
-                    setRepairTerminalOpen(false);
-                    reconnect(true);
-                    return true;
-                  }}
-                  onError={(error) => {
-                    setRepairTerminalOpen(false);
-                    showAlert(error, "error");
-                  }}
-                />
+                <div className="mt-2">
+                  <CommandTerminal
+                    path="/_orx/ssh/repair"
+                    label={m.remote_repair_terminal()}
+                    command={session.repairCommand ?? undefined}
+                    frame="bare"
+                    palette="app"
+                    onComplete={(value) => {
+                      if (!isComplete(value)) return false;
+                      setRepairTerminalOpen(false);
+                      reconnect(true);
+                      return true;
+                    }}
+                    onError={(error) => {
+                      setRepairTerminalOpen(false);
+                      showAlert(error, "error");
+                    }}
+                  />
+                </div>
               )}
             </div>
           )}
@@ -377,93 +426,93 @@ export function RemoteSetupBody({
               />
             </label>
           ))}
-          {!session.error && (
-            <div className="flex justify-end gap-2 pt-1">
-              {secondaryAction}
-              <Button variant="primary" disabled={installing} onClick={install}>
-                {installing ? <><Spinner /> {m.remote_installing()}</> : needsUpdate ? m.remote_update() : m.settings_page_install()}
-              </Button>
-            </div>
-          )}
         </div>
       )}
 
-      {needsUpdate && paths && !session.error && (
-        <div className="mt-5 flex justify-end gap-2">
-          {secondaryAction}
-          <Button variant="primary" disabled={installing} onClick={install}>
-            {installing ? <><Spinner /> {m.remote_updating()}</> : m.remote_update()}
-          </Button>
-        </div>
-      )}
-
-      {session.status === "disconnected" && (
-        <div className="mt-5 flex justify-end gap-2 border-t border-border-variant pt-5">
-          {secondaryAction}
-          {session.canStartNewHost ? (
-            <Button variant="primary" disabled={busy} onClick={startNewHost}>
-              {busy ? <Spinner /> : null}
-              {session.error ? m.remote_reconnect() : m.remote_start_new_host()}
-            </Button>
-          ) : (
-            <Button variant="primary" disabled={busy} onClick={() => reconnect()}>
-              {busy ? <Spinner /> : null}
-              {m.remote_reconnect()}
-            </Button>
-          )}
-        </div>
-      )}
-      {(session.status === "connecting" || session.status === "reconnecting" || session.status === "restarting") && (
-        <div className="mt-5 flex justify-end gap-2 border-t border-border-variant pt-5">
-          {secondaryAction}
-          <Button disabled={busy} onClick={disconnect}>
-            {m.remote_disconnect()}
-          </Button>
-        </div>
-      )}
-      {needsUpdate && session.error && (
-        <div className="mt-5 flex justify-end gap-2 border-t border-border-variant pt-5">
-          {secondaryAction}
-          <Button disabled={busy} onClick={disconnect}>
-            {m.remote_disconnect()}
-          </Button>
-          {session.installPaths !== null && (
-            <Button variant="primary" disabled={busy} onClick={() => reconnect()}>
-              {busy ? <Spinner /> : null}
-              {m.remote_check_again()}
-            </Button>
-          )}
-
-          {session.installPaths === null && (
-            <Button variant="danger" disabled={busy} onClick={() => void prepareStopHost()}>
-              {busy ? <Spinner /> : null}
-              {m.remote_stop_host()}
-            </Button>
-          )}
-        </div>
-      )}
-      {needsLocalUpdate && (
-        <div className="mt-5 flex justify-end gap-2 border-t border-border-variant pt-5">
-          {secondaryAction}
-          <Button disabled={busy} onClick={disconnect}>
-            {m.remote_disconnect()}
-          </Button>
-          <Button variant="primary" disabled={busy} onClick={() => reconnect()}>
-            {busy ? <Spinner /> : null}
-            {m.remote_check_again()}
-          </Button>
-        </div>
-      )}
-      {needsInstall && session.error && (
-        <div className="mt-5 flex justify-end gap-2">
-          {secondaryAction}
-          <Button variant="primary" disabled={busy} onClick={() => reconnect()}>
-            {busy ? <Spinner /> : null}
-            {m.remote_check_again()}
-          </Button>
-        </div>
+      {actions && (
+        <DialogActions className="mt-5 flex flex-wrap justify-end gap-2 border-t border-border-variant pt-5">
+          {actions}
+        </DialogActions>
       )}
     </>
+  );
+}
+
+function RemoteUpdateAction({ session }: { session: RemoteSessionInfo }) {
+  const workspace = useWorkspace();
+  const machines = useMachines();
+  const [busy, setBusy] = useState(false);
+  const settle = { onSettled: () => setBusy(false) };
+
+  if (session.status === "needsUpdate") {
+    const update = () => {
+      setBusy(true);
+      mutUpdateRemote.runWithOptions(workspace, null, settle);
+    };
+    return (
+      <Button variant="primary" disabled={busy} onClick={update}>
+        {busy ? <><Spinner /> {m.remote_updating()}</> : m.remote_update_host({ host: autoDir(machines.machineName(session.host)) })}
+      </Button>
+    );
+  }
+
+  const checkAgain = (
+    <Button variant="primary" disabled={busy} onClick={() => {
+      setBusy(true);
+      mutReconnectRemote.runWithOptions(workspace, settle);
+    }}>
+      {busy && <Spinner />}
+      {m.remote_check_again()}
+    </Button>
+  );
+  if (machines.oneMachine) return checkAgain;
+  return <WorkspaceContext value={machines.owner}><UpdateThisComputer host={session.host} checkAgain={checkAgain} /></WorkspaceContext>;
+}
+
+const RESUME_CONNECT = "orx:resume-connect";
+
+export function takeResumedConnect(): string | null {
+  const host = sessionStorage.getItem(RESUME_CONNECT);
+  sessionStorage.removeItem(RESUME_CONNECT);
+  return host;
+}
+
+function UpdateThisComputer({ host, checkAgain }: { host: string; checkAgain: ReactNode }) {
+  const workspace = useWorkspace();
+  const { status } = useUpdateStatus();
+  const restart = useRestartApp(status);
+  const [downloading, setDownloading] = useState(false);
+
+  const download = status !== null && status.selfUpdates && !status.envDisabled && !status.restartRequired;
+  useEffect(() => {
+    if (!download) return;
+    setDownloading(true);
+    mutApplyUpdate.runWithOptions(workspace, { onSettled: () => setDownloading(false) });
+  }, [download, workspace]);
+
+  useEffect(() => {
+    sessionStorage.setItem(RESUME_CONNECT, host);
+    return () => sessionStorage.removeItem(RESUME_CONNECT);
+  }, [host]);
+  useEffect(() => {
+    if (restart.error) showAlert(m.update_banner_restart_failed({ error: restart.error }), "error");
+  }, [restart.error]);
+
+  if (downloading) {
+    return (
+      <Button variant="primary" disabled>
+        <Spinner />
+        {status?.updateAvailable ? m.remote_update_downloading() : m.remote_update_checking()}
+      </Button>
+    );
+  }
+  if (!status?.restartRequired || !status.canRestart) return checkAgain;
+
+  return (
+    <Button variant="primary" disabled={restart.restarting} onClick={restart.restart}>
+      {restart.restarting && <Spinner />}
+      {restart.restarting ? m.update_banner_restarting() : m.remote_update_apply()}
+    </Button>
   );
 }
 
@@ -472,22 +521,19 @@ function RemoteSetup({
   overlay = false,
   retriedInteractiveError,
   setRetriedInteractiveError,
-  secondaryAction,
 }: {
   runtime: Extract<RuntimeInfo, { kind: "ssh" }>;
   overlay?: boolean;
   retriedInteractiveError: string | null;
   setRetriedInteractiveError: (error: string | null) => void;
-  secondaryAction?: ReactNode;
 }) {
   return (
-    <main className={overlay ? "w-full max-w-2xl" : "app flex h-full items-center justify-center bg-background p-6"}>
+    <main className={overlay ? "w-full max-w-2xl" : "flex h-full items-center justify-center bg-background p-6"}>
       <section className="w-full max-w-2xl rounded-xl border border-border bg-background p-7 shadow-modal">
         <RemoteSetupBody
           session={runtime.session}
           retriedInteractiveError={retriedInteractiveError}
           setRetriedInteractiveError={setRetriedInteractiveError}
-          secondaryAction={secondaryAction}
         />
       </section>
     </main>
@@ -574,9 +620,9 @@ export function RuntimeRoot() {
   if (launchPlaceholder) return <Outlet />;
   if (!runtime) {
     return (
-      <main className="app flex h-full items-center justify-center gap-3 bg-background text-base text-text">
+      <main className="flex h-full items-center justify-center gap-3 bg-background text-base text-text">
         {error
-          ? <><span>{error}</span><Button onClick={() => void runtimeQuery.refetch()}>{m.app_retry()}</Button>{machines.activeId !== "local" && <Button onClick={machines.selectLocal}>{machines.machineName("local")}</Button>}</>
+          ? <><span>{error}</span><Button onClick={() => void runtimeQuery.refetch()}>{m.app_retry()}</Button></>
           : <Spinner />}
       </main>
     );
@@ -586,17 +632,13 @@ export function RuntimeRoot() {
     workspace.queryClient.getQueryData(workspace.queries.listProjectsQuery().queryKey) !== undefined &&
     workspace.queryClient.getQueryData(workspace.queries.getUiStateQuery().queryKey) !== undefined;
   if (!keepWorkspace && (!usable(runtime.session.status) || error !== null)) {
-    const returnLocal = machines.canSwitch ? (
-      <Button onClick={machines.selectLocal}>{m.remote_back_to_local()}</Button>
-    ) : undefined;
     return error
-      ? <><GatewayUnavailable host={machines.machineName(runtime.session.host)} secondaryAction={returnLocal} />{!machines.canSwitch && <WorkspaceConnection runtime={runtime} corner />}</>
+      ? <><GatewayUnavailable host={machines.machineName(runtime.session.host)} retry={() => void runtimeQuery.refetch()} />{machines.oneMachine && <WorkspaceConnection runtime={runtime} />}</>
       : <><RemoteSetup
         runtime={runtime}
         retriedInteractiveError={retriedInteractiveError}
         setRetriedInteractiveError={setRetriedInteractiveError}
-        secondaryAction={returnLocal}
-      />{!machines.canSwitch && <WorkspaceConnection runtime={runtime} corner />}</>;
+      />{machines.oneMachine && <WorkspaceConnection runtime={runtime} />}</>;
   }
   const { session } = runtime;
   const phase = connectionPhase(session, error);
@@ -627,9 +669,8 @@ export function RuntimeRoot() {
             overlay
             retriedInteractiveError={retriedInteractiveError}
             setRetriedInteractiveError={setRetriedInteractiveError}
-            secondaryAction={machines.canSwitch ? <Button onClick={machines.selectLocal}>{m.remote_back_to_local()}</Button> : undefined}
           />
-          {!machines.canSwitch && <WorkspaceConnection runtime={runtime} corner />}
+          {machines.oneMachine && <WorkspaceConnection runtime={runtime} />}
         </RemoteOverlay>
       )}
     </div>

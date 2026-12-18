@@ -83,7 +83,7 @@ pub async fn prompts(project: &LocalProject, agent: &StarterAgent, locale: &str)
             let prompts = generate(brief, kind, project.paper_id.as_deref(), agent, locale).await;
             match (kind, prompts) {
                 (Kind::Blank, None) => Starter::Blank,
-                (_, None) if agent.missing_opencode_model() => Starter::Blank,
+                (_, None) if agent.missing_model() => Starter::Blank,
                 (_, prompts) => Starter::Generated(prompts),
             }
         }
@@ -118,7 +118,7 @@ pub fn prewarm(
             let paper_id = paper_id.clone();
             move || match path {
                 Some(path) => {
-                    let repo = projects::git::repository_root(Path::new(&path)).ok()?;
+                    let repo = projects::git::Repo::open(&path).root().ok()?;
                     let files = list_files(&repo);
                     if is_blank(paper_id.as_deref(), &files) {
                         return None;
@@ -169,7 +169,7 @@ async fn generate(
         }
         _ => {}
     }
-    if agent.missing_opencode_model() {
+    if agent.missing_model() {
         return None;
     }
     let prompts = generate_uncached(brief, kind, paper_id, agent, locale).await;
@@ -197,7 +197,7 @@ async fn generate_uncached(
     agent: &StarterAgent,
     locale: &str,
 ) -> Option<Vec<StarterPrompt>> {
-    let harness = agents::chat_harness(&agent.harness)?;
+    let harness = agents::agent(&agent.harness)?;
     if let Some(paper_id) = paper_id {
         if let Some(text) = paper_text(paper_id).await {
             push(&mut brief, "Paper overview", &head(&text, PAPER_CHARS));
@@ -213,23 +213,25 @@ async fn generate_uncached(
         .acquire()
         .await
         .ok()?;
-    let raw = harness
-        .one_shot(OneShot {
+    let raw = agents::one_shot(
+        harness.as_ref(),
+        OneShot {
             profile: agent.profile.as_deref(),
             system: SYSTEM_PROMPT,
             prompt: &prompt,
             quality: OneShotQuality::Standard,
             model: agent.effective_model(),
             timeout: GENERATION_TIMEOUT,
-        })
-        .await
-        .ok()?;
+        },
+    )
+    .await
+    .ok()?;
     parse_prompts(&raw)
 }
 
 pub fn preferred_agent() -> Option<StarterAgent> {
     store::Store::open()
-        .and_then(|store| store.ui_state())
+        .and_then(|store| account::ui_state(&store))
         .ok()
         .and_then(|state| state.preferred_agent)
         .map(|agent| StarterAgent {
@@ -237,12 +239,12 @@ pub fn preferred_agent() -> Option<StarterAgent> {
             harness: agent.harness,
             model: agent.model,
         })
-        .filter(|agent| agents::is_chat_harness(&agent.harness))
+        .filter(|agent| agents::agent(&agent.harness).is_some())
 }
 
 pub async fn resolve_agent(selection: Option<StarterAgent>) -> Option<StarterAgent> {
     if let Some(agent) = selection {
-        return (agents::is_chat_harness(&agent.harness)
+        return (agents::agent(&agent.harness).is_some()
             && agent.model.as_deref().is_some_and(agents::concrete_model))
         .then_some(agent);
     }
@@ -251,13 +253,11 @@ pub async fn resolve_agent(selection: Option<StarterAgent>) -> Option<StarterAge
         .ok()
         .flatten();
     if let Some(mut agent) = agent {
-        if !agents::is_chat_harness(&agent.harness) {
-            return None;
-        }
+        agents::agent(&agent.harness)?;
         if agent.model.as_deref().is_some_and(agents::concrete_model) {
             return Some(agent);
         }
-        let info = agents::detect_harness(&agent.harness).await?;
+        let info = agents::detect(&agent.harness, agents::Depth::Full).await?;
         let resolved = match agent.profile.as_deref() {
             Some(profile_id) => {
                 let profile = agents::profiles::list().ok()?.into_iter().find(|profile| {
@@ -273,9 +273,12 @@ pub async fn resolve_agent(selection: Option<StarterAgent>) -> Option<StarterAge
             .filter(|model| agents::concrete_model(model));
         return agent.model.is_some().then_some(agent);
     }
-    agents::detect_harnesses()
-        .await
+    let mut detected: Vec<_> =
+        futures::StreamExt::collect(agents::detect_all(agents::Depth::Full)).await;
+    detected.sort_by_key(|(position, _)| *position);
+    detected
         .into_iter()
+        .map(|(_, info)| info)
         .find(|info| info.default_model.is_some())
         .map(|info| StarterAgent {
             profile: None,
@@ -298,7 +301,7 @@ enum Cached {
     Prompts(Vec<StarterPrompt>),
     Failed {
         at: Instant,
-        harness: String,
+        harness: agents::Harness,
         profile: Option<String>,
         model: Option<String>,
     },
@@ -509,9 +512,17 @@ async fn researcher_profile() -> system::settings::ResearchProfile {
             }
         }
     }
-    tokio::task::spawn_blocking(system::settings::load_profile)
-        .await
-        .unwrap_or_default()
+    match tokio::task::spawn_blocking(|| system::settings::read().map(|s| s.profile())).await {
+        Ok(Ok(profile)) => profile,
+        Ok(Err(error)) => {
+            eprintln!("orx up: starting without the research profile: {error:#}");
+            Default::default()
+        }
+        Err(error) => {
+            eprintln!("orx up: starting without the research profile: {error}");
+            Default::default()
+        }
+    }
 }
 
 fn blank_brief(name: &str, profile: &system::settings::ResearchProfile) -> Option<String> {
@@ -589,7 +600,7 @@ async fn paper_text(paper_id: &str) -> Option<String> {
 }
 
 fn list_files(repo: &Path) -> Vec<String> {
-    let mut files = match projects::git::list_worktree_files(repo) {
+    let mut files = match projects::git::Repo::open(repo).files() {
         Ok(files) if !files.is_empty() => files,
         _ => walk(repo),
     };

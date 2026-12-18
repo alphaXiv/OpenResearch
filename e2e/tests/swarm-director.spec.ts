@@ -18,6 +18,13 @@ test('starting a swarm compacts the planning chat into a fresh Director session 
   await send(page, 'Plan a swarm on baseline commit abc123.')
   await expect(page.getByText('Baseline abc123 verified, ready to launch the swarm.')).toBeVisible()
 
+  const newTab = page.getByRole('button', { name: 'New tab' })
+  const board = page.getByRole('menuitem', { name: 'Board', exact: true })
+  await newTab.click()
+  await expect(page.getByRole('menuitem', { name: 'Files' })).toBeVisible()
+  await expect(board).toBeHidden()
+  await page.keyboard.press('Escape')
+
   const { sessions } = await api<{ sessions: { id: string }[] }>(`/api/chat/sessions?projectId=${encodeURIComponent(project.id)}`)
   const planningSessionId = sessions[0]?.id
   expect(planningSessionId).toBeTruthy()
@@ -89,6 +96,7 @@ test('starting a swarm compacts the planning chat into a fresh Director session 
   await expect(page.locator('.turn-work-content').getByText('DIRECTOR_SECOND_CHECKIN_OK')).toBeVisible({ timeout: 30_000 })
   await expect(page.getByText('DIRECTOR_CHECKIN_OK', { exact: true })).toBeHidden()
 
+
   const { messages } = await api<{
     messages: { parts: { type?: string; state?: { status?: string; output?: string } }[] }[]
   }>(`/api/chat/sessions/${planningSessionId}/messages`)
@@ -96,6 +104,30 @@ test('starting a swarm compacts the planning chat into a fresh Director session 
     m.parts.some((p) => p.type === 'tool' && p.state?.status === 'completed' && p.state?.output?.includes('DIRECTOR_PLAYBOOK_AND_TOOLS_OK')),
   )
   expect(verified).toBe(true)
+
+  await test.step('New tab opens the current swarm board and returns to it from Files', async () => {
+    const feed = page.getByRole('feed', { name: 'Swarm message board' })
+    await newTab.click()
+    await board.click()
+    await expect(feed).toContainText('Cut Own WER below 120')
+    const expand = page.getByRole('button', { name: 'Expand panel' })
+    await expand.click()
+    await page.keyboard.press('ControlOrMeta+w')
+    await expect(feed).toBeHidden()
+
+    await newTab.click()
+    await page.getByRole('menuitem', { name: 'Files' }).click()
+    const files = page.getByRole('region', { name: 'Files' })
+    await expect(files).toBeFocused()
+    await expect(expand).toBeVisible()
+
+    await page.keyboard.press('ControlOrMeta+t')
+    await page.getByRole('menu', { name: 'New tab' }).press('b')
+    await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeFocused()
+    await expect(page.getByRole('complementary').getByRole('button', { name: 'Board', exact: true })).toHaveCount(1)
+    await page.keyboard.press('ControlOrMeta+w')
+    await expect(files).toBeVisible()
+  })
 })
 
 test('starting a swarm while the planning reply is still running defers the Director handoff until idle', async ({ page, project, agent, orx }) => {
@@ -173,4 +205,55 @@ test('starting a swarm while the planning reply is still running defers the Dire
     )
     .toBe(true)
   await expect(page.locator('.turn-work-content').getByText('DEFERRED_DIRECTOR_OK')).toBeVisible()
+})
+
+test('a Director check-in answer shows when another chat\'s message is the only work before it', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true })
+  const api = async <T = unknown>(route: string, body?: object): Promise<T> => {
+    const response = await fetch(`${orx.url}${route}`, {
+      method: body ? 'POST' : 'GET',
+      headers: { 'content-type': 'application/json', origin: orx.url },
+      body: body && JSON.stringify(body),
+    })
+    if (!response.ok) throw new Error(`${route}: ${response.status} ${await response.text()}`)
+    return (await response.json()) as T
+  }
+  await orx.onboard('', { harness: 'codex' })
+  const project = await orx.createProject('director-steer')
+
+  agent.script('Plan a swarm on baseline abc123.', [{ say: 'Ready to launch the swarm.' }])
+  await project.open(page)
+  await send(page, 'Plan a swarm on baseline abc123.')
+  await expect(page.getByText('Ready to launch the swarm.')).toBeVisible()
+  const planningSessionId = /\/tasks\/([^/?#]+)/.exec(page.url())?.[1]
+  expect(planningSessionId).toBeTruthy()
+
+  const { harnesses } = await api<{ harnesses: { id: string; defaultModel?: string }[] }>('/api/harnesses')
+  const codex = harnesses.find((h) => h.id === 'codex')
+  agent.script('You are **@blip** in an OpenResearch Swarm', [{ say: 'Joined swarm lane.' }])
+  const { swarm } = await api<{ swarm: { id: string } }>(`/api/projects/${project.id}/swarms`, {
+    sourceSessionId: planningSessionId,
+    title: 'WER Push',
+    goal: 'Cut Own WER below 120.',
+    config: { agents: [{ harness: 'codex', model: codex!.defaultModel!, count: 1 }] },
+    launchTurns: true,
+  })
+  await expect(page.getByText('Context compacted')).toBeVisible({ timeout: 30_000 })
+
+  agent.script(/<orx-compacted-context>[\s\S]*Ready to launch the swarm\./, [{ hold: 'checkin' }, { say: 'DIRECTOR_CHECKIN_OK' }])
+  await api(`/api/swarms/${swarm.id}/checkin`, { action: 'now' })
+  await agent.reached('checkin')
+  const body = `{"sessionId":"$ORX_SESSION_ID","token":"$ORX_AGENT_TOKEN","method":"tools/call","params":{"name":"send","arguments":{"chatId":"${planningSessionId}","message":"Lane two finished its sweep."}}}`
+  agent.script('Tell the Director lane two finished.', [
+    { run: `curl -sf --noproxy '*' -H 'content-type: application/json' -d "${body.replaceAll('"', '\\"')}" "http://127.0.0.1:$ORX_UP_PORT/api/internal/mcp" | grep -q 'running turn'` },
+    { say: 'Told the Director.' },
+  ])
+  const { session: reporter } = await api<{ session: { id: string } }>('/api/chat/sessions', { projectId: project.id })
+  await api(`/api/chat/sessions/${reporter.id}/message`, { text: 'Tell the Director lane two finished.' })
+  await expect.poll(() => agent.steers().some((steer) => steer.includes('Lane two finished its sweep.'))).toBe(true)
+  agent.release('checkin')
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  await page.reload()
+  await expect(page.getByText('Lane two finished its sweep.', { exact: true })).toBeVisible()
+  await expect(page.getByText('DIRECTOR_CHECKIN_OK')).toBeVisible()
 })

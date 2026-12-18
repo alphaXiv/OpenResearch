@@ -5,8 +5,10 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use projects::files::{self, artifact_version};
-use store::{Store, StoredRun};
+use crate::db::RunsDb;
+use compute::StoredRun;
+use projects::artifacts;
+use store::Store;
 use system::error::{anyhow, Context as _, Error, Result};
 
 pub(super) const LAST: usize = 6;
@@ -18,7 +20,7 @@ const MAX_SIDE: u32 = 4096;
 
 fn safe_path(path: &str) -> bool {
     path.len() <= MAX_PATH
-        && files::is_safe_rel_path(path)
+        && artifacts::is_safe_rel_path(path)
         && !path.contains(':')
         && !path.chars().any(char::is_control)
 }
@@ -48,11 +50,11 @@ fn open_run(project: &Path, run: &str) -> Result<PathBuf> {
             return Err(anyhow!("Expected a directory: {}", dir.display()));
         }
     }
-    files::resolve_contained(project, &format!("runs/{run}"))
+    artifacts::resolve(project, &format!("runs/{run}"))
 }
 
 fn image_mime(path: &str) -> Option<&'static str> {
-    let mime = files::content_type_for_path(path);
+    let mime = api::mime::content_type_for_path(path);
     matches!(mime, "image/png" | "image/jpeg" | "image/webp").then_some(mime)
 }
 
@@ -75,7 +77,7 @@ fn scan(run: &Path, glob: &str, last: usize) -> Result<Gallery> {
     let dir = if parent.is_empty() {
         run.to_path_buf()
     } else {
-        files::resolve_contained(run, parent)?
+        artifacts::resolve(run, parent)?
     };
     let mut gallery = Gallery::default();
     let mut newest = Vec::new();
@@ -131,18 +133,18 @@ fn scan(run: &Path, glob: &str, last: usize) -> Result<Gallery> {
         .into_iter()
         .map(|(modified, path, size)| Image {
             path,
-            version: artifact_version(size, modified),
+            version: artifacts::version(size, modified),
         })
         .collect();
     Ok(gallery)
 }
 
 pub(super) fn backend(store: &Store, run: &StoredRun) -> Result<String> {
-    let state = store
+    let state = RunsDb(store)
         .engine_run_state(&run.id)?
         .filter(|_| super::is_engine_row(run));
     let launch = state.as_ref().and_then(|state| state.launch.as_ref());
-    let descriptor = store::public_backend(&run.backend_json, launch);
+    let descriptor = compute::public_backend(&run.backend_json, launch);
     Ok(descriptor["kind"].as_str().unwrap_or_default().to_owned())
 }
 
@@ -158,11 +160,10 @@ pub(super) fn project(store: &Store, run: &StoredRun, backend: &str, view: &Valu
     if requested.is_empty() {
         return json!({});
     }
-    let root = (backend == "local_job").then(|| {
-        let project = store
-            .get_local_project(&run.project_id)?
+    let root = compute::handle::runs_here(backend).then(|| {
+        let project = ::projects::get_local_project(store, &run.project_id)?
             .ok_or_else(|| anyhow!("Project {} was not found", run.project_id))?;
-        open_run(&files::files_dir(&project), &run.id)
+        open_run(&artifacts::dir(&project), &run.id)
     });
     let unreadable =
         |detail: &str| json!({"items": [], "error": {"kind": "unreadable", "detail": detail}});
@@ -197,13 +198,13 @@ pub fn open_preview(
     path: &str,
     expected: &str,
 ) -> Result<Option<(&'static str, Vec<u8>)>> {
-    if backend(store, run)? != "local_job" {
+    if !compute::handle::runs_here(&backend(store, run)?) {
         return Ok(None);
     }
-    let Some(project) = store.get_local_project(&run.project_id)? else {
+    let Some(project) = ::projects::get_local_project(store, &run.project_id)? else {
         return Ok(None);
     };
-    let base = files::files_dir(&project);
+    let base = artifacts::dir(&project);
     match open_run(&base, &run.id).and_then(|root| read_preview(&root, path, expected)) {
         Err(error)
             if error.downcast_ref::<io::Error>().is_some_and(|e| {
@@ -230,7 +231,7 @@ fn read_preview(
     if !root.join(path).symlink_metadata()?.is_file() {
         return Ok(None);
     }
-    let resolved = files::resolve_contained(root, path)?;
+    let resolved = artifacts::resolve(root, path)?;
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -243,7 +244,7 @@ fn read_preview(
     let (size, modified) = (metadata.len(), metadata.modified()?);
     if !metadata.is_file()
         || !(1..=MAX_BYTES).contains(&size)
-        || artifact_version(size, modified) != expected
+        || artifacts::version(size, modified) != expected
     {
         return Ok(None);
     }

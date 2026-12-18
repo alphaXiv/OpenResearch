@@ -5,7 +5,7 @@ use serde_json::Value;
 use tokio::sync::broadcast;
 
 use crate::local::datadir::{MoveOutcome, MoveProgress};
-use agents::api::{ContextUsage, WireMessage};
+use agents::transcript::{ContextUsage, WireMessage};
 use agents::HarnessAuthState;
 use chats::ChatEvent;
 use turns::TurnEvent;
@@ -31,7 +31,7 @@ pub enum UiEvent {
     ExperimentUpdated { experiment: store::LocalExperiment },
     #[serde(rename = "project.updated")]
     ProjectUpdated {
-        project: Box<projects::view::ProjectView>,
+        project: Box<projects::routes::ProjectView>,
     },
     #[serde(rename = "files.updated", rename_all = "camelCase")]
     FilesUpdated { project_id: String },
@@ -40,7 +40,9 @@ pub enum UiEvent {
     #[serde(rename = "chat.runs")]
     ChatRuns {},
     #[serde(rename = "chat.session")]
-    ChatSession { session: chats::ChatSessionView },
+    ChatSession {
+        session: chats::wire::ChatSessionView,
+    },
     #[serde(rename = "chat.session.deleted", rename_all = "camelCase")]
     ChatSessionDeleted { session_id: String },
     #[serde(rename = "chat.message", rename_all = "camelCase")]
@@ -60,7 +62,7 @@ pub enum UiEvent {
     #[serde(rename = "chat.queued", rename_all = "camelCase")]
     ChatQueued {
         session_id: String,
-        #[schemars(with = "Vec<chats::QueuedItem>")]
+        #[schemars(with = "Vec<chats::wire::QueuedItem>")]
         items: Vec<Value>,
     },
     #[serde(rename = "chat.branch", rename_all = "camelCase")]
@@ -71,11 +73,11 @@ pub enum UiEvent {
     #[serde(rename = "chat.report", rename_all = "camelCase")]
     ChatReport {
         session_id: String,
-        report: Option<chats::report::ReportView>,
+        report: Option<chats::wire::ReportView>,
     },
     #[serde(rename = "chat.sidebar")]
     ChatSidebar {
-        cards: Vec<SidebarCard>,
+        cards: Vec<chats::commands::SidebarCard>,
         totals: chats::commands::SidebarTotals,
     },
     #[serde(rename = "swarm.updated", rename_all = "camelCase")]
@@ -87,7 +89,8 @@ pub enum UiEvent {
     },
     #[serde(rename = "harness.auth", rename_all = "camelCase")]
     HarnessAuth {
-        harness: String,
+        #[schemars(with = "String")]
+        harness: agents::Harness,
         auth_state: HarnessAuthState,
     },
     #[serde(rename = "harness.catalog")]
@@ -105,7 +108,7 @@ pub enum UiEvent {
     #[serde(rename = "overleaf.live")]
     OverleafLive {
         key: String,
-        status: projects::overleaf_live::Status,
+        status: projects::paper::Status,
     },
     #[serde(rename = "overleaf.pulled", rename_all = "camelCase")]
     OverleafPulled {
@@ -119,7 +122,6 @@ pub enum UiEvent {
 impl From<TurnEvent> for UiEvent {
     fn from(event: TurnEvent) -> Self {
         match event {
-            TurnEvent::ChatSession { session } => UiEvent::ChatSession { session: *session },
             TurnEvent::ChatMessage {
                 session_id,
                 message,
@@ -196,12 +198,4 @@ impl UiEvents {
     pub fn emit(&self, event: impl Into<UiEvent>) {
         let _ = self.0.send(event.into());
     }
-}
-
-#[derive(Clone, Debug, Serialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct SidebarCard {
-    pub session_id: String,
-    pub session: Option<chats::commands::SidebarSession>,
-    pub at_work: bool,
 }

@@ -10,7 +10,7 @@ sits in the live checkout, and the PDF is written beside it.
 ## Create the file on the first request
 
 Create `paper.tex` at the repo root (`<topic>.tex` when several papers coexist),
-write real content into it, then link it in chat with the playbook's file tag so the user can open the
+write real content into it, then link it in chat with a Markdown link so the user can open the
 rendered document.
 
 ## Check for a template before writing a preamble

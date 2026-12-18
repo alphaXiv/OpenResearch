@@ -13,7 +13,7 @@ export function classifyChanges(paths) {
     if (path.startsWith('.github/workflows/') || path.startsWith('.github/actions/') || path === '.github/build-setup.yml' || path.startsWith('.cargo/') || /^scripts\/ci-/.test(path)) return all()
     if (/^ui\/(README\.md|project\.inlang\/README\.md)$/.test(path)) continue
     if (path.startsWith('ui/')) checks.frontend = true
-    else if (/^(src\/|crates\/|tests\/|agent-skills\/|agent-playbook\/|demo\/|Cargo\.(toml|lock)$|build\.rs$|SKILL\.md$|SYSTEM_PROMPT\.md$)/.test(path)) {
+    else if (/^(src\/|crates\/|tests\/|agent-skills\/|demo\/|Cargo\.(toml|lock)$|build\.rs$|SKILL\.md$|SYSTEM_PROMPT\.md$)/.test(path)) {
       Object.assign(checks, { rust: true, windows: true, linux: true })
     } else if (path.startsWith('.github/readme-assets/') || path.startsWith('.github/ISSUE_TEMPLATE/') || path.startsWith('docs/') || /\.(md|txt)$/.test(path) || /^(LICENSE|NOTICE|\.gitignore)$/.test(path)) continue
     else if (path.startsWith('e2e/')) checks.harness = true

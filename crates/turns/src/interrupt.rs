@@ -3,23 +3,51 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::compaction::fail_running_compaction;
+use crate::db::StoredChatMessage;
+use crate::db::TurnsDb;
 use crate::slot::TurnState;
+use crate::steer::StoppedSteers;
 use crate::targets::{reconcile_target_file, remove_target_pointer_if_matches, target_event_path};
-use crate::{message_event, sink, stored_to_wire, Turns};
-use agents::api::{EndReason, SteerMessage, WireMessage, WirePart};
-use store::{Store, StoredChatMessage};
+use crate::{sink, stored_to_wire, QueueQuery, Release, TurnEvent, Turns};
+use agents::transcript::{SteerMessage, WireMessage, WirePart};
+use store::Store;
 use system::error::Result;
 use system::now_ms;
 
+pub enum Stop {
+    Cancel,
+    Hold,
+    User,
+    TakeOver(String),
+}
+
 impl Turns {
+    pub async fn stop(self: &Arc<Self>, session_id: &str, how: Stop) -> Result<bool> {
+        let mode = match how {
+            Stop::Cancel => StopMode::Cancel,
+            Stop::Hold => StopMode::Hold,
+            Stop::User => StopMode::User,
+            Stop::TakeOver(turn_id) => StopMode::TakeOver(turn_id),
+        };
+        self.stop_turn(session_id, mode).await
+    }
+
+    pub fn lift_hold(&self, session_id: &str) -> bool {
+        self.stopped.lock().unwrap().remove(session_id)
+    }
+
     pub async fn interrupt_all(self: &Arc<Self>) {
-        let sessions = self.busy_sessions().await;
-        futures::future::join_all(sessions.iter().map(|session_id| self.interrupt(session_id)))
-            .await;
+        let sessions = self.busy().await;
+        futures::future::join_all(
+            sessions
+                .iter()
+                .map(|session_id| self.stop_turn(session_id, StopMode::Cancel)),
+        )
+        .await;
     }
 
     pub async fn stop_for_shutdown(self: &Arc<Self>) {
-        let sessions = self.busy_sessions().await;
+        let sessions = self.busy().await;
         let stops = sessions.iter().map(|session_id| async move {
             if let Err(error) = self.stop_turn(session_id, StopMode::Shutdown).await {
                 eprintln!("orx up: failed to stop turn {session_id} for shutdown: {error}");
@@ -29,13 +57,14 @@ impl Turns {
     }
 
     pub async fn interrupt_agent(&self, session_id: &str) -> Result<()> {
-        let Some(session) = Store::open()?.get_chat_session(session_id)? else {
+        let Some(session) = self
+            .owners
+            .chats
+            .get_chat_session(&Store::open()?, session_id)?
+        else {
             return Ok(());
         };
-        if let Some(agent) = agents::chat_harness(&session.harness)
-            .as_deref()
-            .and_then(|harness| harness.agent())
-        {
+        if let Some(agent) = agents::agent(&session.harness) {
             agent
                 .interrupt(session_id, session.native_session_id.as_deref(), &[])
                 .await;
@@ -43,20 +72,13 @@ impl Turns {
         Ok(())
     }
 
-    pub async fn end_agents(&self, session_id: &str) {
-        agents::end_session(session_id, EndReason::Ended).await;
-    }
-
-    pub async fn interrupt(self: &Arc<Self>, session_id: &str) -> Result<bool> {
-        self.stop_turn(session_id, StopMode::Cancel).await
-    }
-
-    pub async fn interrupt_and_hold(self: &Arc<Self>, session_id: &str) -> Result<bool> {
-        self.stop_turn(session_id, StopMode::Hold).await
-    }
-
-    pub async fn stop_turn(self: &Arc<Self>, session_id: &str, mode: StopMode) -> Result<bool> {
-        let user = matches!(mode, StopMode::User | StopMode::TakeOver(_));
+    pub(crate) async fn stop_turn(
+        self: &Arc<Self>,
+        session_id: &str,
+        mode: StopMode,
+    ) -> Result<bool> {
+        let takeover = matches!(mode, StopMode::TakeOver(_));
+        let user = mode == StopMode::User || takeover;
         let cancel = user || matches!(mode, StopMode::Cancel | StopMode::Hold);
         let active = {
             let mut turns = self.slots.lock().await;
@@ -70,7 +92,7 @@ impl Turns {
                     return Ok(false);
                 }
             }
-            if user || mode == StopMode::Hold {
+            if matches!(mode, StopMode::User | StopMode::Hold) {
                 self.stopped.lock().unwrap().insert(session_id.to_string());
             }
             if let StopMode::LeaseLost(token) = &mode {
@@ -83,7 +105,9 @@ impl Turns {
             };
             if mode == StopMode::User
                 && matches!(state, TurnState::Reserved { .. })
-                && self.observer().dispatching(session_id)
+                && self
+                    .observer()
+                    .queue_state(session_id, QueueQuery::Dispatching)
             {
                 return Ok(false);
             }
@@ -92,7 +116,7 @@ impl Turns {
                 TurnState::Reserved { turn_id } => {
                     if let Some(turn_id) = turn_id.filter(|_| cancel) {
                         if let Ok(store) = Store::open() {
-                            let _ = store.interrupt_chat_turn(&turn_id);
+                            let _ = TurnsDb(&store).interrupt_chat_turn(&turn_id);
                         }
                     }
                     None
@@ -108,29 +132,33 @@ impl Turns {
         if let Some(active) = active.as_ref() {
             if let Ok(store) = Store::open() {
                 if cancel {
-                    let _ = store.interrupt_chat_turn(&active.turn_id);
+                    let _ = TurnsDb(&store).interrupt_chat_turn(&active.turn_id);
                 }
-                if let Ok(Some(stored)) = store.get_chat_message(&active.message_id) {
+                if let Ok(Some(stored)) = Turns::message(&store, &active.message_id) {
                     let mut assistant = stored_to_wire(&stored);
                     assistant.completed_at = Some(now_ms());
                     assistant.parts.retain(|part| part.id != "turn-retry");
                     fail_running_compaction(&mut assistant.parts);
                     if let Ok(parts_json) = serde_json::to_value(&assistant.parts) {
-                        let _ = store.upsert_chat_message(&StoredChatMessage {
-                            id: assistant.id.clone(),
-                            session_id: session_id.to_string(),
-                            role: assistant.role.clone(),
-                            parts_json,
-                            created_at: assistant.created_at,
-                            completed_at: assistant.completed_at,
-                            parent_id: assistant.parent_id.clone(),
-                            base_native_session_id: None,
-                            result_native_session_id: None,
-                            result_native_message_id: None,
-                            native_harness: None,
-                        });
+                        let _ = Turns::upsert_message(
+                            &store,
+                            self.owners,
+                            &StoredChatMessage {
+                                id: assistant.id.clone(),
+                                session_id: session_id.to_string(),
+                                role: assistant.role.clone(),
+                                parts_json,
+                                created_at: assistant.created_at,
+                                completed_at: assistant.completed_at,
+                                parent_id: assistant.parent_id.clone(),
+                                base_native_session_id: None,
+                                result_native_session_id: None,
+                                result_native_message_id: None,
+                                native_harness: None,
+                            },
+                        );
                     }
-                    self.emit(message_event(&assistant, session_id));
+                    self.emit(TurnEvent::message(&assistant, session_id));
                 }
             }
             active.handle.abort();
@@ -139,15 +167,14 @@ impl Turns {
         let session_id = session_id.to_string();
         let settlement = tokio::spawn(async move {
             host.cancel_pending_permissions(&session_id);
-            let mut read_steers = Vec::new();
-            let mut retained_steers = Vec::new();
-            let mut unknown_steers = Vec::new();
-            let mut unknown_reason = None;
+            let mut stopped = StoppedSteers::default();
             let native_shutdown = async {
                 if let Ok(store) = Store::open() {
-                    if let Ok(Some(session)) = store.get_chat_session(&session_id) {
-                        if let Some(harness) = sink::session_harness(&session.harness, &session_id)
-                            .filter(|harness| harness.agent().is_some())
+                    if let Ok(Some(session)) =
+                        host.owners.chats.get_chat_session(&store, &session_id)
+                    {
+                        if let Some(harness) =
+                            sink::session_harness(host.owners.chats, &session.harness, &session_id)
                         {
                             let steers: Vec<String> = host
                                 .observer()
@@ -155,31 +182,31 @@ impl Turns {
                                 .into_iter()
                                 .map(|steer| steer.id)
                                 .collect();
-                            let outcome = sink::interrupt(
-                                harness.as_ref(),
-                                &session_id,
-                                session.native_session_id.as_deref(),
-                                &steers,
-                            )
-                            .await
-                            .unwrap_or_default();
+                            stopped.agent = harness.spec().name.to_string();
+                            let outcome = harness
+                                .interrupt(
+                                    &session_id,
+                                    session.native_session_id.as_deref(),
+                                    &steers,
+                                )
+                                .await;
                             let pending: Vec<SteerMessage> =
                                 host.observer().pending_steers(&session_id);
-                            read_steers = pending
+                            stopped.read = pending
                                 .iter()
                                 .filter(|steer| outcome.read.contains(&steer.id))
                                 .cloned()
                                 .collect();
-                            retained_steers = pending
+                            stopped.retained = pending
                                 .iter()
                                 .filter(|steer| outcome.retained.contains(&steer.id))
                                 .cloned()
                                 .collect();
-                            unknown_steers = pending
+                            stopped.unknown = pending
                                 .into_iter()
                                 .filter(|steer| outcome.unknown.contains(&steer.id))
                                 .collect();
-                            unknown_reason = outcome.unknown_reason;
+                            stopped.unknown_reason = outcome.unknown_reason;
                             return outcome.reconcile;
                         }
                     }
@@ -199,7 +226,7 @@ impl Turns {
                 let _ = active.handle.await;
                 if mode == StopMode::Shutdown {
                     if let Err(error) = Store::open()
-                        .and_then(|store| store.fail_chat_turn_for_quit(&active.turn_id))
+                        .and_then(|store| TurnsDb(&store).fail_chat_turn_for_quit(&active.turn_id))
                     {
                         eprintln!(
                             "orx up: the next start will not resume turn {}: {error:#}",
@@ -208,60 +235,53 @@ impl Turns {
                     }
                 }
                 let _ = Store::open().and_then(|store| {
-                    store.finalize_turn_usage(
+                    TurnsDb(&store).finalize_turn_usage(
                         &active.turn_id,
                         if cancel { "cancelled" } else { "failed" },
                     )
                 });
-                account::telemetry::retry_outbox();
-                let mut message = reconcile_target_file(&session_id, &active.message_id);
+                account::telemetry::retry_outbox(host.owners);
+                let mut message =
+                    reconcile_target_file(host.owners, &session_id, &active.message_id);
                 if let Some(reconcile) = interrupted_items {
-                    message =
-                        sink::reconcile_interrupted(&session_id, &active.message_id, reconcile)
-                            .or(message);
-                }
-                if let Some(message) = message {
-                    host.emit(message_event(&message, &session_id));
-                }
-                let recorded_notices = if !read_steers.is_empty()
-                    || !retained_steers.is_empty()
-                    || !unknown_steers.is_empty()
-                {
-                    host.record_stop_steers(
+                    message = sink::reconcile_interrupted(
+                        host.owners,
                         &session_id,
                         &active.message_id,
-                        &read_steers,
-                        &retained_steers,
-                        &unknown_steers,
-                        unknown_reason.as_deref(),
+                        reconcile,
                     )
+                    .or(message);
+                }
+                if let Some(message) = message {
+                    host.emit(TurnEvent::message(&message, &session_id));
+                }
+                let recorded_notices = if !stopped.read.is_empty()
+                    || !stopped.retained.is_empty()
+                    || !stopped.unknown.is_empty()
+                {
+                    host.record_stop_steers(&session_id, &active.message_id, &stopped)
                 } else {
                     true
                 };
-                for steer in &read_steers {
+                for steer in &stopped.read {
                     host.observer().forget_steer(&session_id, &steer.id);
                 }
                 if recorded_notices {
-                    for steer in retained_steers.iter().chain(&unknown_steers) {
+                    for steer in stopped.retained.iter().chain(&stopped.unknown) {
                         host.observer().forget_steer(&session_id, &steer.id);
                     }
-                    host.observer().release_steers(&session_id);
+                    host.observer().release_steers(&session_id, Release::All);
                 } else {
                     let mut still_held = HashSet::new();
-                    for steer in &retained_steers {
-                        let reason = format!(
-                            "OpenCode kept this steered message in its inbox after stop; do not resend unless you confirm it did not run: \"{}\"",
-                            steer.display
-                        );
-                        if !host
-                            .observer()
-                            .block_stop_steer(&session_id, &steer.id, &reason)
-                        {
+                    for steer in &stopped.retained {
+                        let reason = retained_reason(&stopped.agent, &steer.display);
+                        if !host.observer().block_steer(&session_id, &steer.id, &reason) {
                             still_held.insert(steer.id.clone());
                         }
                     }
-                    for steer in &unknown_steers {
-                        let detail = unknown_reason
+                    for steer in &stopped.unknown {
+                        let detail = stopped
+                            .unknown_reason
                             .as_deref()
                             .map(|reason| format!(" ({reason})"))
                             .unwrap_or_default();
@@ -269,33 +289,26 @@ impl Turns {
                             "Could not confirm whether the agent received or cancelled this steered message after stop{detail}: \"{}\"",
                             steer.display
                         );
-                        if !host
-                            .observer()
-                            .block_stop_steer(&session_id, &steer.id, &reason)
-                        {
+                        if !host.observer().block_steer(&session_id, &steer.id, &reason) {
                             still_held.insert(steer.id.clone());
                         }
                     }
                     host.observer()
-                        .release_steers_except(&session_id, &still_held);
+                        .release_steers(&session_id, Release::AllExcept(&still_held));
                 }
                 let _ = std::fs::remove_file(target_event_path(&session_id, &active.message_id));
                 remove_target_pointer_if_matches(&session_id, &active.message_id);
             } else {
-                for steer in &read_steers {
+                for steer in &stopped.read {
                     host.observer().forget_steer(&session_id, &steer.id);
                 }
-                for steer in &retained_steers {
-                    let reason = format!(
-                        "OpenCode kept this steered message in its inbox after stop; do not resend unless you confirm it did not run: \"{}\"",
-                        steer.display
-                    );
-                    let _ = host
-                        .observer()
-                        .block_stop_steer(&session_id, &steer.id, &reason);
+                for steer in &stopped.retained {
+                    let reason = retained_reason(&stopped.agent, &steer.display);
+                    let _ = host.observer().block_steer(&session_id, &steer.id, &reason);
                 }
-                for steer in &unknown_steers {
-                    let detail = unknown_reason
+                for steer in &stopped.unknown {
+                    let detail = stopped
+                        .unknown_reason
                         .as_deref()
                         .map(|reason| format!(" ({reason})"))
                         .unwrap_or_default();
@@ -303,23 +316,23 @@ impl Turns {
                         "Could not confirm whether the agent received or cancelled this steered message after stop{detail}: \"{}\"",
                         steer.display
                     );
-                    let _ = host
-                        .observer()
-                        .block_stop_steer(&session_id, &steer.id, &reason);
+                    let _ = host.observer().block_steer(&session_id, &steer.id, &reason);
                 }
             }
-            let _ = host.resolve_stale_prompts(&session_id, true);
+            let _ = host.permissions().resolve_stale_prompts(&session_id, true);
             if user {
                 host.record_interruption(&session_id);
-                host.observer().stopped_by_user(&session_id).await;
+                host.observer()
+                    .notify(crate::Notice::StoppedByUser(&session_id))
+                    .await;
             }
-            host.finish_turn(&session_id, None, user).await;
+            host.finish_turn(&session_id, None, takeover).await;
         });
         let _ = settlement.await;
         Ok(true)
     }
 
-    pub fn record_interruption(&self, session_id: &str) {
+    fn record_interruption(&self, session_id: &str) {
         let mut msg = WireMessage {
             id: format!("msg_{}", uuid::Uuid::new_v4()),
             role: "assistant".into(),
@@ -339,8 +352,10 @@ impl Turns {
         // parent a live client reads it as a new branch root and blanks the
         // transcript down to the marker.
         let persisted = match (Store::open(), serde_json::to_value(&msg.parts)) {
-            (Ok(store), Ok(json)) => store
-                .upsert_chat_message_on_branch(&StoredChatMessage {
+            (Ok(store), Ok(json)) => Turns::upsert_message_on_branch(
+                &store,
+                self.owners,
+                &StoredChatMessage {
                     id: msg.id.clone(),
                     session_id: session_id.to_string(),
                     role: "assistant".into(),
@@ -352,23 +367,30 @@ impl Turns {
                     result_native_session_id: None,
                     result_native_message_id: None,
                     native_harness: None,
-                })
-                .ok(),
+                },
+            )
+            .ok(),
             _ => None,
         };
         if let Some(parent) = persisted {
             msg.parent_id = parent;
-            self.emit(message_event(&msg, session_id));
+            self.emit(TurnEvent::message(&msg, session_id));
         }
     }
 }
 
 #[derive(PartialEq, Eq)]
-pub enum StopMode {
+pub(crate) enum StopMode {
     Cancel,
     Hold,
     User,
     LeaseLost(String),
     Shutdown,
     TakeOver(String),
+}
+
+fn retained_reason(agent: &str, display: &str) -> String {
+    format!(
+        "{agent} kept this steered message in its inbox after stop; do not resend unless you confirm it did not run: \"{display}\""
+    )
 }

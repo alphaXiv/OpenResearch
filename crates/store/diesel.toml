@@ -1,8 +1,38 @@
-[print_schema]
-file = "src/schema.rs"
+[print_schema.account]
+file = "../account/src/db/schema.rs"
 sqlite_integer_primary_key_is_bigint = true
-patch_file = "src/schema.patch"
-filter = { except_tables = ["^chat_search"] }
+patch_file = "../account/src/db/schema.patch"
+filter = { only_tables = ["^dismissed_announcements$", "^telemetry_pending_events$", "^ui_state$"] }
+
+[print_schema.remote]
+file = "../remote/src/db/schema.rs"
+sqlite_integer_primary_key_is_bigint = true
+patch_file = "../remote/src/db/schema.patch"
+filter = { only_tables = ["^hosts$", "^host_roots$"] }
+
+[print_schema.projects]
+file = "../projects/src/db/schema.rs"
+sqlite_integer_primary_key_is_bigint = true
+patch_file = "../projects/src/db/schema.patch"
+filter = { only_tables = ["^local_projects$", "^project_env_vars$", "^env_var_descriptions$", "^project_moves$", "^overleaf_links$"] }
+
+[print_schema.runs]
+file = "../runs/src/db/schema.rs"
+sqlite_integer_primary_key_is_bigint = true
+patch_file = "../runs/src/db/schema.patch"
+filter = { only_tables = ["^runs$", "^local_experiments$", "^chat_runs$", "^run_notices$", "^run_monitor_events$", "^run_collections$", "^remote_cleanups$", "^watch_auth_refusals$", "^watch_counts$", "^watch_look_runs$", "^watch_looks$"] }
+
+[print_schema.turns]
+file = "../turns/src/db/schema.rs"
+sqlite_integer_primary_key_is_bigint = true
+patch_file = "../turns/src/db/schema.patch"
+filter = { only_tables = ["^chat_turns$", "^chat_messages$", "^chat_usage_executions$", "^chat_usage_samples$", "^native_invocation_identities$", "^native_usage_baselines$", "^native_usage_totals$", "^turn_sessions$"] }
+
+[print_schema.chats]
+file = "../chats/src/db/schema.rs"
+sqlite_integer_primary_key_is_bigint = true
+patch_file = "../chats/src/db/schema.patch"
+filter = { only_tables = ["^chat_sessions$", "^chat_queued_messages$", "^chat_report_notes$", "^chat_report_versions$", "^chat_reports$", "^chat_steer_receipts$", "^chat_subscriptions$", "^swarm_members$", "^swarm_mentions$", "^swarm_posts$", "^swarm_question_subscribers$", "^swarm_questions$", "^swarm_run_posts$", "^swarms$", "^usage_limits$"] }
 
 [migrations_directory]
 dir = "migrations"

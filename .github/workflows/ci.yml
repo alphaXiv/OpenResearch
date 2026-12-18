@@ -378,7 +378,7 @@ jobs:
 
   check:
     name: CI passed
-    if: always()
+    if: ${{ always() && !(github.event_name == 'push' && cancelled()) }}
     needs: [changes, workflow-lint, frontend, harness, rust-lint, e2e, linux-app, windows]
     runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:

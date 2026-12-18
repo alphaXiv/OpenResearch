@@ -15,6 +15,24 @@ export async function send(page: Page, text: string) {
   await composer(page).press('Enter')
 }
 
+export type ChatState = {
+  messages: { role: string; parts: { id: string; type: string; text?: string; state?: { status?: string; error?: string } }[] }[]
+  queued: { text: string; dispatchState: string; error?: string }[]
+}
+
+export async function chatState(page: Page): Promise<ChatState> {
+  const id = /\/tasks\/([^/?#]+)/.exec(page.url())?.[1]
+  if (!id) throw new Error(`No chat is open at ${page.url()}`)
+  const response = await page.request.get(new URL(`/api/chat/sessions/${id}/messages`, page.url()).toString())
+  if (!response.ok()) throw new Error(`Reading chat ${id} failed: ${response.status()}`)
+  return (await response.json()) as ChatState
+}
+
+export const told = (state: ChatState, text: string) => ({
+  sent: state.messages.filter(({ role, parts }) => role === 'user' && parts.some((part) => part.text?.includes(text))).length,
+  steered: state.messages.flatMap(({ parts }) => parts).filter((part) => part.type === 'steer' && part.text?.includes(text)).length,
+})
+
 const size = (file: string) => statSync(file, { throwIfNoEntry: false })?.size ?? 0
 const since = (file: string, offset: number) => (size(file) ? readFileSync(file).subarray(offset).toString() : '')
 

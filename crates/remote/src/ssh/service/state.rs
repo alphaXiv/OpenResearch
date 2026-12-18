@@ -15,8 +15,8 @@ pub(super) struct Resolved {
 }
 
 pub(super) fn root() -> PathBuf {
-    let namespace = Sha256::digest(system::config::config_dir().to_string_lossy().as_bytes());
-    system::data_dir::data_dir().join(format!("ssh-service-{namespace:x}"))
+    let namespace = Sha256::digest(system::paths::config_dir().to_string_lossy().as_bytes());
+    system::paths::data_dir().join(format!("ssh-service-{namespace:x}"))
 }
 
 pub(super) fn database() -> Result<Connection> {

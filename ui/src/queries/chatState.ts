@@ -83,6 +83,16 @@ function upsertMessage(list: ChatMessage[], message: ChatMessage): ChatMessage[]
   ];
 }
 
+function descendsFrom(list: ChatMessage[], leaf: string | null, ancestorId: string): boolean {
+  const parents = new Map(list.map((m) => [m.id, m.parentId ?? null]));
+  const seen = new Set<string>();
+  for (let id = leaf; id !== null && !seen.has(id); id = parents.get(id) ?? null) {
+    if (id === ancestorId) return true;
+    seen.add(id);
+  }
+  return false;
+}
+
 export function reducer(state: ChatState, action: Exclude<Action, { type: "busy" }>): ChatState {
   switch (action.type) {
     case "upsertMessage": {
@@ -93,6 +103,7 @@ export function reducer(state: ChatState, action: Exclude<Action, { type: "busy"
       const replacesOptimistic =
         action.message.role === "user" && leaf !== null && leaf.startsWith(LOCAL_PREFIX);
       const extendsBranch = action.message.parentId != null && action.message.parentId === leaf;
+      const leafBelow = !known && descendsFrom(list, leaf, action.message.id);
       return {
         ...state,
         messagesBySession: {
@@ -100,7 +111,7 @@ export function reducer(state: ChatState, action: Exclude<Action, { type: "busy"
           [action.sessionId]: upsertMessage(list, action.message),
         },
         activeLeafBySession:
-          known && !replacesOptimistic && !extendsBranch
+          (known && !replacesOptimistic && !extendsBranch) || leafBelow
             ? state.activeLeafBySession
             : { ...state.activeLeafBySession, [action.sessionId]: action.message.id },
       };

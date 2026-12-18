@@ -1,6 +1,7 @@
 use api::{bad_request, ApiError, Command, Method, OkReply, OK};
 
 use super::{Cx, EntryPath};
+use agents_contract::Harness;
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -12,8 +13,8 @@ pub struct AcpHarnessInput {
 }
 
 impl AcpHarnessInput {
-    fn definition(self, id: String) -> crate::acp::runtime::Definition {
-        crate::acp::runtime::Definition {
+    fn definition(self, id: String) -> agents_acp::Definition {
+        agents_acp::Definition {
             id,
             name: self.name,
             executable: self.executable,
@@ -31,7 +32,7 @@ impl Command for ListAcpHarnesses {
     const PATH: &'static str = "/api/harnesses/acp";
     type Path = ();
     type Input = ();
-    type Output = Vec<crate::acp::runtime::Definition>;
+    type Output = Vec<agents_acp::Definition>;
     type Error = ApiError;
     type Cx = Cx;
 
@@ -39,8 +40,8 @@ impl Command for ListAcpHarnesses {
         _: Cx,
         (): (),
         (): (),
-    ) -> std::result::Result<Vec<crate::acp::runtime::Definition>, ApiError> {
-        Ok(crate::acp::runtime::definitions())
+    ) -> std::result::Result<Vec<agents_acp::Definition>, ApiError> {
+        Ok(agents_acp::definitions())
     }
 }
 
@@ -52,7 +53,7 @@ impl Command for ListAcpPresets {
     const PATH: &'static str = "/api/harnesses/acp/presets";
     type Path = ();
     type Input = ();
-    type Output = Vec<crate::acp::runtime::Preset>;
+    type Output = Vec<agents_acp::Preset>;
     type Error = ApiError;
     type Cx = Cx;
 
@@ -60,8 +61,8 @@ impl Command for ListAcpPresets {
         _: Cx,
         (): (),
         (): (),
-    ) -> std::result::Result<Vec<crate::acp::runtime::Preset>, ApiError> {
-        Ok(crate::acp::runtime::presets())
+    ) -> std::result::Result<Vec<agents_acp::Preset>, ApiError> {
+        Ok(agents_acp::presets())
     }
 }
 
@@ -73,7 +74,7 @@ impl Command for CreateAcpHarness {
     const PATH: &'static str = "/api/harnesses/acp";
     type Path = ();
     type Input = AcpHarnessInput;
-    type Output = crate::acp::runtime::Definition;
+    type Output = agents_acp::Definition;
     type Error = ApiError;
     type Cx = Cx;
 
@@ -81,10 +82,12 @@ impl Command for CreateAcpHarness {
         cx: Cx,
         (): (),
         input: AcpHarnessInput,
-    ) -> std::result::Result<crate::acp::runtime::Definition, ApiError> {
-        let definition = input.definition(format!("acp:{}", uuid::Uuid::new_v4()));
-        crate::acp::runtime::save(definition.clone(), true).map_err(bad_request)?;
-        cx.app.refresh_harness(&definition.id, true).await;
+    ) -> std::result::Result<agents_acp::Definition, ApiError> {
+        let definition =
+            input.definition(Harness::acp(uuid::Uuid::new_v4().to_string()).to_string());
+        agents_acp::save(definition.clone(), true).map_err(bad_request)?;
+        let harness = agents_acp::harness(&definition).map_err(bad_request)?;
+        cx.catalog.refresh(&harness, true).await;
         Ok(definition)
     }
 }
@@ -97,7 +100,7 @@ impl Command for UpdateAcpHarness {
     const PATH: &'static str = "/api/harnesses/acp/{id}";
     type Path = EntryPath;
     type Input = AcpHarnessInput;
-    type Output = crate::acp::runtime::Definition;
+    type Output = agents_acp::Definition;
     type Error = ApiError;
     type Cx = Cx;
 
@@ -105,10 +108,11 @@ impl Command for UpdateAcpHarness {
         cx: Cx,
         EntryPath { id }: EntryPath,
         input: AcpHarnessInput,
-    ) -> std::result::Result<crate::acp::runtime::Definition, ApiError> {
+    ) -> std::result::Result<agents_acp::Definition, ApiError> {
         let definition = input.definition(id);
-        crate::acp::runtime::save(definition.clone(), false).map_err(bad_request)?;
-        cx.app.refresh_harness(&definition.id, true).await;
+        agents_acp::save(definition.clone(), false).map_err(bad_request)?;
+        let harness = agents_acp::harness(&definition).map_err(bad_request)?;
+        cx.catalog.refresh(&harness, true).await;
         Ok(definition)
     }
 }
@@ -130,8 +134,39 @@ impl Command for DeleteAcpHarness {
         EntryPath { id }: EntryPath,
         (): (),
     ) -> std::result::Result<OkReply, ApiError> {
-        crate::acp::runtime::remove(&id).map_err(bad_request)?;
-        cx.app.refresh_harness(&id, true).await;
+        let harness: Harness = id.parse().map_err(bad_request)?;
+        agents_acp::remove(&id).map_err(bad_request)?;
+        cx.catalog.refresh(&harness, true).await;
+        Ok(OK)
+    }
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveAcpKeyReq {
+    api_key: String,
+}
+
+pub struct SaveAcpKey;
+
+impl Command for SaveAcpKey {
+    const NAME: &'static str = "harnesses.acp.saveKey";
+    const METHOD: Option<Method> = Some(Method::PUT);
+    const PATH: &'static str = "/api/harnesses/acp/{id}/key";
+    type Path = EntryPath;
+    type Input = SaveAcpKeyReq;
+    type Output = OkReply;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        cx: Cx,
+        EntryPath { id }: EntryPath,
+        input: SaveAcpKeyReq,
+    ) -> std::result::Result<OkReply, ApiError> {
+        let harness: Harness = id.parse().map_err(bad_request)?;
+        agents_acp::save_key(&id, &input.api_key).map_err(bad_request)?;
+        cx.catalog.refresh(&harness, false).await;
         Ok(OK)
     }
 }
@@ -144,7 +179,7 @@ impl Command for TestAcpHarness {
     const PATH: &'static str = "/api/harnesses/acp/test";
     type Path = ();
     type Input = AcpHarnessInput;
-    type Output = crate::acp::runtime::TestResult;
+    type Output = agents_acp::TestResult;
     type Error = ApiError;
     type Cx = Cx;
 
@@ -152,14 +187,17 @@ impl Command for TestAcpHarness {
         _: Cx,
         (): (),
         input: AcpHarnessInput,
-    ) -> std::result::Result<crate::acp::runtime::TestResult, ApiError> {
-        let definition = input.definition(format!("acp:{}", uuid::Uuid::new_v4()));
-        let mut result = crate::acp::runtime::test_connection(&definition)
+    ) -> std::result::Result<agents_acp::TestResult, ApiError> {
+        let definition =
+            input.definition(Harness::acp(uuid::Uuid::new_v4().to_string()).to_string());
+        let mut result = agents_acp::test_connection(&definition, crate::managed::product)
             .await
             .map_err(bad_request)?;
-        result.harness_id = crate::acp::runtime::registered_definitions()
+        result.harness_id = agents_acp::registered_definitions()
             .into_iter()
-            .find(|registered| crate::acp::runtime::same_launch(registered, &definition))
+            .find(|registered| {
+                agents_acp::same_launch(registered, &definition, crate::managed::product)
+            })
             .map(|registered| registered.id);
         Ok(result)
     }

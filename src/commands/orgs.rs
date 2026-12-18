@@ -1,11 +1,11 @@
 use account::credentials::require_credentials;
-use account::openresearch::list_orgs;
+use account::openresearch::OpenResearch;
 use system::error::Result;
 use system::output::print_table;
 
 pub async fn run(args: crate::OrgsArgs) -> Result<()> {
-    let creds = require_credentials().await;
-    let orgs = list_orgs(&creds).await?.orgs;
+    let creds = require_credentials().await?;
+    let orgs = OpenResearch::new(&creds).orgs().await?.orgs;
 
     if args.json {
         println!("{}", serde_json::to_string_pretty(&orgs)?);

@@ -1,19 +1,14 @@
 pub(crate) mod agent_surface;
 pub mod datadir;
 pub mod demo;
-pub mod remote_cleanup;
 pub mod resolve;
 pub mod share;
-pub mod spend;
 pub mod storage;
 pub mod trackio;
 
-pub use compute::validate_compute_default;
 use store::Store;
 use system::error::Result;
 use system::now_ms;
-
-pub const FLAVOR_REQUIRED_BACKENDS: &[&str] = &["hf", "modal", "openresearch"];
 
 pub fn apply_compute_default(
     store: &Store,
@@ -29,25 +24,6 @@ pub fn apply_compute_default(
     *backend = b;
     *flavor = f;
     Ok(())
-}
-
-pub fn disabled_lit_sources(
-    store: &Store,
-    chat: Option<&str>,
-    project_id: Option<&str>,
-) -> Result<Vec<String>> {
-    if let Some(own) = chat
-        .map(|chat| store.chat_lit_sources(chat))
-        .transpose()?
-        .flatten()
-    {
-        return Ok(own);
-    }
-    let project = match project_id {
-        Some(id) => store.project_settings(id)?.disabled_lit_sources,
-        None => None,
-    };
-    Ok(project.unwrap_or_else(crate::config::disabled_lit_sources))
 }
 
 pub async fn disabled_lit_sources_here() -> Result<Vec<String>> {

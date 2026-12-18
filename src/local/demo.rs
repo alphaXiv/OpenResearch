@@ -4,30 +4,29 @@ use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use store::{Store, StoredChatMessage, StoredChatSession, StoredRun};
+use compute::StoredRun;
+use store::{Store, StoredChatSession};
 use system::error::{anyhow, Context, Result};
 use system::now_ms;
+use turns::db::StoredChatMessage;
 
-use agents::api::{WirePart, WireToolState};
+use agents::transcript::{WirePart, WireToolState};
 use store::{LocalExperiment, LocalProject};
 
+use projects::demo::{
+    BRANCH, FIGURE_SESSION_ID, LITERATURE_SESSION_ID, OWNER, PROJECT_SLUG, REPO, SESSION_ID,
+};
+
 pub const PROJECT_ID: &str = "demo_nanochat_v1";
-pub const PROJECT_SLUG: &str = "nanochat";
 const FALLBACK_PROJECT_SLUG: &str = "demo_nanochat_v1";
 const EXPERIMENT_ID: &str = "demo_nanochat_cpu_v1";
 const RUN_ID: &str = "demo_nanochat_run_v1";
-const SESSION_ID: &str = "chat_demo_nanochat_v1";
 const USER_MESSAGE_ID: &str = "msg_demo_nanochat_user_v1";
 const ASSISTANT_MESSAGE_ID: &str = "msg_demo_nanochat_assistant_v1";
-const FIGURE_SESSION_ID: &str = "chat_demo_nanochat_figures_v1";
 const FIGURE_USER_MESSAGE_ID: &str = "msg_demo_nanochat_figures_user_v1";
 const FIGURE_ASSISTANT_MESSAGE_ID: &str = "msg_demo_nanochat_figures_assistant_v1";
-const LITERATURE_SESSION_ID: &str = "chat_demo_nanochat_literature_v1";
 const LITERATURE_USER_MESSAGE_ID: &str = "msg_demo_nanochat_literature_user_v1";
 const LITERATURE_ASSISTANT_MESSAGE_ID: &str = "msg_demo_nanochat_literature_assistant_v1";
-const OWNER: &str = "openresearch-demo";
-const REPO: &str = "nanochat";
-const BRANCH: &str = "orx/cpu-apple-silicon-end-to-end-baseline";
 const LR_PROBE_EXPERIMENT_ID: &str = "demo_nanochat_lr_probe_v1";
 const LR_PROBE_BRANCH: &str = "orx/tiny-learning-rate-probe-interactive";
 const VOCAB_PROBE_EXPERIMENT_ID: &str = "demo_nanochat_vocab_probe_v1";
@@ -180,7 +179,8 @@ const BOTTLENECK_REPORT: &str =
 #[serde(rename_all = "camelCase")]
 pub struct DemoSelection {
     pub profile: Option<String>,
-    pub harness: String,
+    #[schemars(with = "String")]
+    pub harness: agents::Harness,
     pub model: Option<String>,
     pub permission_mode: Option<String>,
     pub reasoning_level: Option<String>,
@@ -195,7 +195,7 @@ pub struct DemoCompletion {
 
 pub fn complete_onboarding(selection: DemoSelection) -> Result<DemoCompletion> {
     let store = Store::open()?;
-    let data_root = system::data_dir::data_dir();
+    let data_root = system::paths::data_dir();
     let repo = projects::git::clone_path(OWNER, REPO);
     seed_at(&store, &data_root, &repo, selection)
 }
@@ -224,8 +224,7 @@ pub fn prewarm(
         let Ok(store) = Store::open() else {
             return;
         };
-        !store
-            .ui_state()
+        !account::ui_state(&store)
             .map(|state| state.onboarding_completed)
             .unwrap_or(true)
     };
@@ -244,26 +243,17 @@ fn prewarm_repository(repo: &Path, bare: &Path) -> Result<()> {
         install_repository(repo, bare)?;
         return Ok(());
     }
-    let staging = projects::git::TemporaryDirectory::new("orx-demo-prewarm")?;
+    let staging = system::paths::TemporaryDirectory::new("orx-demo-prewarm")?;
     install_repository(&staging.path().join(REPO), bare)?;
     Ok(())
 }
 
 fn demo_bare_path() -> PathBuf {
-    demo_bare_path_in(&system::data_dir::data_dir())
+    demo_bare_path_in(&system::paths::data_dir())
 }
 
 fn demo_bare_path_in(data_root: &std::path::Path) -> PathBuf {
     data_root.join("demo-repos").join("nanochat.git")
-}
-
-pub(crate) fn installed_origin(owner: &str, repo: &str) -> Option<PathBuf> {
-    if owner != OWNER || repo != REPO {
-        return None;
-    }
-    Store::open().ok()?.get_local_project(PROJECT_ID).ok()??;
-    let origin = demo_bare_path();
-    origin.exists().then_some(origin)
 }
 
 pub(crate) fn run_label(experiment: &LocalExperiment) -> Option<&'static str> {
@@ -279,23 +269,13 @@ pub(crate) fn turn_context(project_id: &str) -> Option<&'static str> {
     (project_id == PROJECT_ID).then_some(TURN_CONTEXT)
 }
 
-pub(crate) fn session_start_ref(owner: &str, repo: &str, session_id: &str) -> Option<&'static str> {
-    (owner == OWNER
-        && repo == REPO
-        && matches!(
-            session_id,
-            SESSION_ID | FIGURE_SESSION_ID | LITERATURE_SESSION_ID
-        ))
-    .then_some(BRANCH)
-}
-
 pub fn repair_installed_origin(data_root: &Path) -> Result<()> {
     repair_installed_origin_at(data_root, &data_root.join("repos").join(OWNER).join(REPO))
 }
 
 fn repair_installed_origin_at(data_root: &Path, repo: &Path) -> Result<()> {
     let store = Store::open_at(data_root.to_path_buf())?;
-    let Some(project) = store.get_local_project(PROJECT_ID)? else {
+    let Some(project) = ::projects::get_local_project(&store, PROJECT_ID)? else {
         return Ok(());
     };
     if !same_path(&project.repo_path, repo) {
@@ -344,20 +324,20 @@ fn seed_at(
         serde_json::from_str(VOCAB_PROBE_CONFIG)
             .map_err(|error| anyhow!("Could not read the bundled vocabulary probe plan: {error}"))
     };
-    if let Some(project) = store.get_local_project(PROJECT_ID)? {
+    if let Some(project) = ::projects::get_local_project(store, PROJECT_ID)? {
         if !same_path(&project.repo_path, repo)
             || project.github_owner != OWNER
             || project.github_repo != REPO
-            || !projects::git::is_repository(repo)
+            || !projects::git::Repo::open(repo).is_repository()
         {
             return Err(anyhow!(
                 "The existing demo repository could not be located; its files have been preserved."
             ));
         }
-        if !store.ui_state()?.onboarding_completed {
+        if !account::ui_state(store)?.onboarding_completed {
             seed_monitor(store, data_root, &probe_config()?)?;
         }
-        let stored = store.get_chat_session(SESSION_ID)?;
+        let stored = crate::OWNERS.chats.get_chat_session(store, SESSION_ID)?;
         return Ok(DemoCompletion {
             project,
             newly_created: false,
@@ -373,8 +353,7 @@ fn seed_at(
         });
     }
     if repo.exists() {
-        if let Some(project) = store
-            .list_local_projects()?
+        if let Some(project) = projects::list(store)?
             .into_iter()
             .find(|project| same_path(&project.repo_path, repo))
         {
@@ -384,16 +363,16 @@ fn seed_at(
                 newly_created: false,
             });
         }
-        if !projects::git::is_repository_root(repo)
+        if !projects::git::Repo::open(repo).is_root()
             || git(repo, &["merge-base", "--is-ancestor", BASELINE_SHA, "HEAD"]).is_err()
         {
             return Err(anyhow!("The reserved demo path at {} contains an unrecognized repository; its files have been preserved.", repo.display()));
         }
-        let project = projects::create_project(
+        let project = projects::create(
             store,
             "nanochat (demo)",
             &repo.to_string_lossy(),
-            projects::CreateProjectOptions::default(),
+            projects::CreateOptions::default(),
         )?;
         return Ok(DemoCompletion {
             project,
@@ -681,18 +660,20 @@ fn seed_at(
         .join("worktrees")
         .join(PROJECT_ID)
         .join(SESSION_ID);
-    projects::git::ensure_worktree_at(repo, &worktree, &commit_sha)?;
+    projects::git::Repo::open(repo).ensure_worktree_at(&worktree, &commit_sha)?;
     let figure_worktree = data_root
         .join("worktrees")
         .join(PROJECT_ID)
         .join(FIGURE_SESSION_ID);
-    projects::git::ensure_worktree_at(repo, &figure_worktree, &commit_sha)?;
+    projects::git::Repo::open(repo).ensure_worktree_at(&figure_worktree, &commit_sha)?;
     let literature_worktree = data_root
         .join("worktrees")
         .join(PROJECT_ID)
         .join(LITERATURE_SESSION_ID);
-    projects::git::ensure_worktree_at(repo, &literature_worktree, &commit_sha)?;
-    let newly_created = store.create_demo_snapshot(
+    projects::git::Repo::open(repo).ensure_worktree_at(&literature_worktree, &commit_sha)?;
+    let newly_created = chats::Chats::create_demo_snapshot(
+        crate::OWNERS,
+        store,
         &project,
         &[experiment, lr_probe, vocab_probe],
         &run,
@@ -763,10 +744,7 @@ fn seed_monitor(store: &Store, data_root: &Path, vocab_probe_config: &Value) -> 
     let signals = data_root.join("run-signals");
     let checkpoint = signals.join(format!("{RUN_ID}.json"));
     if compute::adapters::local::signals::load(&checkpoint)?.is_none() {
-        store.with_run_artifacts_shared(|| {
-            let run = store
-                .get_run(RUN_ID)?
-                .context("The demo's recorded run is missing")?;
+        ::runs::Runs::with_run_artifacts(store, RUN_ID, |run| {
             let ended_at = run
                 .ended_at
                 .context("The demo's recorded run has no finish time")?;
@@ -777,7 +755,8 @@ fn seed_monitor(store: &Store, data_root: &Path, vocab_probe_config: &Value) -> 
                 )
             })?;
             draw_run(&checkpoint, ended_at)
-        })?;
+        })?
+        .context("The demo's recorded run is missing")?;
     }
 
     for (experiment, file, markup, config) in [
@@ -790,7 +769,8 @@ fn seed_monitor(store: &Store, data_root: &Path, vocab_probe_config: &Value) -> 
             Some(vocab_probe_config),
         ),
     ] {
-        if store.experiment_monitor_settings(experiment)?.is_some() {
+        let saved = view::saved(store, experiment)?;
+        if saved.is_set() {
             continue;
         }
         let source = Source {
@@ -801,7 +781,7 @@ fn seed_monitor(store: &Store, data_root: &Path, vocab_probe_config: &Value) -> 
         view::set(
             store,
             experiment,
-            &view::etag(None),
+            &saved.etag(),
             Some(markup),
             None,
             config,
@@ -824,15 +804,15 @@ fn ago(seeded_at: i64, minutes: i64, seconds: i64) -> i64 {
 }
 
 fn demo_project_slug(store: &Store) -> Result<String> {
-    if let Some(project) = store.get_local_project(PROJECT_ID)? {
+    if let Some(project) = ::projects::get_local_project(store, PROJECT_ID)? {
         return Ok(project.slug);
     }
-    if store.get_local_project_by_slug(PROJECT_SLUG)?.is_none() {
+    if projects::by_slug(store, PROJECT_SLUG)?.is_none() {
         return Ok(PROJECT_SLUG.into());
     }
     let mut candidate = FALLBACK_PROJECT_SLUG.to_string();
     let mut suffix = 2;
-    while store.get_local_project_by_slug(&candidate)?.is_some() {
+    while projects::by_slug(store, &candidate)?.is_some() {
         candidate = format!("{FALLBACK_PROJECT_SLUG}_{suffix}");
         suffix += 1;
     }
@@ -840,8 +820,7 @@ fn demo_project_slug(store: &Store) -> Result<String> {
 }
 
 fn validate_snapshot(store: &Store, repo: &Path, newly_created: bool) -> Result<DemoCompletion> {
-    let project = store
-        .get_local_project(PROJECT_ID)?
+    let project = ::projects::get_local_project(store, PROJECT_ID)?
         .ok_or_else(|| anyhow!("demo project seed did not persist"))?;
     if !same_path(&project.repo_path, repo)
         || project.github_owner != OWNER
@@ -852,9 +831,11 @@ fn validate_snapshot(store: &Store, repo: &Path, newly_created: bool) -> Result<
             "the reserved demo project already exists with unexpected repository metadata; delete it and retry onboarding"
         ));
     }
-    let experiments = store.list_experiments_by_project(PROJECT_ID)?;
-    let runs = store.list_runs_by_project(PROJECT_ID)?;
-    let sessions = store.list_chat_sessions_by_project(PROJECT_ID)?;
+    let experiments = ::runs::experiments(store, PROJECT_ID)?;
+    let runs = ::runs::Runs::find(store, ::runs::Find::Project(PROJECT_ID))?;
+    let sessions = crate::OWNERS
+        .chats
+        .list_chat_sessions_by_project(store, PROJECT_ID)?;
     let expected_experiments = [
         (EXPERIMENT_ID, BRANCH),
         (LR_PROBE_EXPERIMENT_ID, LR_PROBE_BRANCH),
@@ -879,7 +860,7 @@ fn validate_snapshot(store: &Store, repo: &Path, newly_created: bool) -> Result<
             "the reserved demo project is incomplete or modified; delete it and retry onboarding"
         ));
     }
-    let messages = store.list_chat_messages(SESSION_ID)?;
+    let messages = chats::Chats::messages(store, SESSION_ID)?;
     if messages.len() != 2
         || messages[0].id != USER_MESSAGE_ID
         || messages[0].role != "user"
@@ -890,7 +871,7 @@ fn validate_snapshot(store: &Store, repo: &Path, newly_created: bool) -> Result<
             "the reserved demo conversation is incomplete or modified; delete it and retry onboarding"
         ));
     }
-    let figure_messages = store.list_chat_messages(FIGURE_SESSION_ID)?;
+    let figure_messages = chats::Chats::messages(store, FIGURE_SESSION_ID)?;
     if figure_messages.len() != 2
         || figure_messages[0].id != FIGURE_USER_MESSAGE_ID
         || figure_messages[0].role != "user"
@@ -901,7 +882,7 @@ fn validate_snapshot(store: &Store, repo: &Path, newly_created: bool) -> Result<
             "the reserved demo figure conversation is incomplete or modified; delete it and retry onboarding"
         ));
     }
-    let literature_messages = store.list_chat_messages(LITERATURE_SESSION_ID)?;
+    let literature_messages = chats::Chats::messages(store, LITERATURE_SESSION_ID)?;
     if literature_messages.len() != 2
         || literature_messages[0].id != LITERATURE_USER_MESSAGE_ID
         || literature_messages[0].role != "user"
@@ -940,12 +921,12 @@ const SFT_PROGRESS: &[&str] = &[
     "SFT is converging cleanly. Validation BPB after an early step-200 bump has fallen monotonically: 1.0174 → 1.0580 → 0.9914 → 0.9513 → 0.9141 → 0.8483 → 0.7950 → **0.7486** at step 1,400, with about 100 steps plus the final save and chat check remaining.",
 ];
 
-fn assistant_parts(harness: &str) -> Vec<WirePart> {
+fn assistant_parts(harness: &agents::Harness) -> Vec<WirePart> {
     let mut parts = vec![WirePart::text(
         "intro",
         "I’ll keep this attached to one local baseline, inspect the exact local pipeline, make stage reporting and the portability and SFT safeguards part of the experiment before launch, then stay on the streamed output through tokenizer training, base training and evaluation, SFT, and the final chat check.",
     )];
-    if harness == "opencode" {
+    if *harness == agents::Harness::OpenCode {
         parts.push(tool_part(
             "todo",
             "todowrite",
@@ -959,7 +940,7 @@ fn assistant_parts(harness: &str) -> Vec<WirePart> {
         ));
     }
     let (read_name, read_input, edit_name, edit_input, shell_name) = match harness {
-        "claude-code" | "cursor" | "antigravity" => (
+        agents::Harness::ClaudeCode | agents::Harness::Cursor | agents::Harness::Antigravity => (
             "Read",
             json!({ "file_path": "runs/runcpu.sh", "filePath": "runs/runcpu.sh" }),
             "Edit",
@@ -971,7 +952,7 @@ fn assistant_parts(harness: &str) -> Vec<WirePart> {
             }),
             "Bash",
         ),
-        "opencode" => (
+        agents::Harness::OpenCode => (
             "read",
             json!({ "filePath": "runs/runcpu.sh" }),
             "bash",
@@ -1124,11 +1105,11 @@ fn assistant_parts(harness: &str) -> Vec<WirePart> {
         "The CLI loaded SFT checkpoint 1499 on MPS and answered correctly: **“Paris … The capital of France is Paris.”** Its later continuation became repetitive, reflecting the tiny local model, but inference worked and the requested answer was correct. I’m preserving the complete tokenizer, base, evaluation, SFT, and chat record in the artifact now.",
     ));
     let (report_tool, report_input) = match harness {
-        "claude-code" | "cursor" | "antigravity" => (
+        agents::Harness::ClaudeCode | agents::Harness::Cursor | agents::Harness::Antigravity => (
             "Bash",
             json!({ "command": "printf '%s\\n' '# nanochat local pipeline results' 'Base validation BPB: 1.165758' 'SFT validation BPB: 0.7389' 'Chat confirmation: Paris' > cpu-apple-silicon-pipeline-results.md" }),
         ),
-        "opencode" => (
+        agents::Harness::OpenCode => (
             "bash",
             json!({ "command": "printf '%s\\n' '# nanochat local pipeline results' 'Base validation BPB: 1.165758' 'SFT validation BPB: 0.7389' 'Chat confirmation: Paris' > cpu-apple-silicon-pipeline-results.md" }),
         ),
@@ -1151,9 +1132,9 @@ fn assistant_parts(harness: &str) -> Vec<WirePart> {
     parts
 }
 
-fn figure_assistant_parts(harness: &str) -> Vec<WirePart> {
+fn figure_assistant_parts(harness: &agents::Harness) -> Vec<WirePart> {
     let (read_tool, shell_tool, edit_tool, read_input, edit_input) = match harness {
-        "claude-code" | "cursor" | "antigravity" => (
+        agents::Harness::ClaudeCode | agents::Harness::Cursor | agents::Harness::Antigravity => (
             "Read",
             "Bash",
             "Edit",
@@ -1168,7 +1149,7 @@ fn figure_assistant_parts(harness: &str) -> Vec<WirePart> {
                 "new_string": "Parse recorded base and SFT metrics and render four SVG figures."
             }),
         ),
-        "opencode" => (
+        agents::Harness::OpenCode => (
             "read",
             "bash",
             "bash",
@@ -1190,7 +1171,7 @@ fn figure_assistant_parts(harness: &str) -> Vec<WirePart> {
         "figure-intro",
         "I’ll treat the recorded logs as the source of truth, keep base and SFT validation separate, and produce only the four quantitative SVGs requested. I’m first checking the report, complete per-step logs, and exact benchmark labels, then I’ll build the plots with one consistent Helvetica Neue academic style and visually inspect the rendered output.",
     )];
-    if harness == "opencode" {
+    if *harness == agents::Harness::OpenCode {
         parts.push(tool_part(
             "figure-todos",
             "todowrite",
@@ -1267,22 +1248,26 @@ fn figure_assistant_parts(harness: &str) -> Vec<WirePart> {
     parts
 }
 
-fn literature_assistant_parts(harness: &str) -> Vec<WirePart> {
+fn literature_assistant_parts(harness: &agents::Harness) -> Vec<WirePart> {
     let (read_tool, shell_tool, write_tool) = match harness {
-        "claude-code" | "cursor" | "antigravity" => ("Read", "Bash", "Edit"),
-        "opencode" => ("read", "bash", "bash"),
+        agents::Harness::ClaudeCode | agents::Harness::Cursor | agents::Harness::Antigravity => {
+            ("Read", "Bash", "Edit")
+        }
+        agents::Harness::OpenCode => ("read", "bash", "bash"),
         _ => ("bash", "bash", "edit"),
     };
     let read_input = |path: &str| match harness {
-        "claude-code" | "cursor" | "antigravity" => json!({ "file_path": path, "filePath": path }),
-        "opencode" => json!({ "filePath": path }),
+        agents::Harness::ClaudeCode | agents::Harness::Cursor | agents::Harness::Antigravity => {
+            json!({ "file_path": path, "filePath": path })
+        }
+        agents::Harness::OpenCode => json!({ "filePath": path }),
         _ => json!({ "command": format!("sed -n '1,280p' {path}") }),
     };
     let mut parts = vec![WirePart::text(
         "literature-intro",
         "I’m using the literature-search workflow first, then I’ll inspect the nanochat experiment history so the recommendation is grounded in both scaling literature and the actual recorded runs.",
     )];
-    if harness == "opencode" {
+    if *harness == agents::Harness::OpenCode {
         parts.push(tool_part(
             "literature-todos",
             "todowrite",
@@ -1438,13 +1423,15 @@ fn literature_assistant_parts(harness: &str) -> Vec<WirePart> {
     ));
     let report_path = "artifacts/nanochat-bottleneck-diagnosis.md";
     let write_input = match harness {
-        "claude-code" | "cursor" | "antigravity" => json!({
-            "file_path": report_path,
-            "filePath": report_path,
-            "old_string": "",
-            "new_string": BOTTLENECK_REPORT,
-        }),
-        "opencode" => json!({
+        agents::Harness::ClaudeCode | agents::Harness::Cursor | agents::Harness::Antigravity => {
+            json!({
+                "file_path": report_path,
+                "filePath": report_path,
+                "old_string": "",
+                "new_string": BOTTLENECK_REPORT,
+            })
+        }
+        agents::Harness::OpenCode => json!({
             "command": "mkdir -p artifacts && cp $TMPDIR/nanochat-bottleneck-diagnosis.md artifacts/nanochat-bottleneck-diagnosis.md",
         }),
         _ => json!({
@@ -1497,6 +1484,7 @@ fn tool_part(
         phase: None,
         children: Vec::new(),
         orx: None,
+        sent_at: None,
     }
 }
 
@@ -1509,7 +1497,7 @@ fn install_repository(repo: &Path, bare: &Path) -> Result<String> {
         validate_worktree(repo)?;
     } else if bare.join("HEAD").is_file() {
         validate_bare_origin(bare)?;
-        projects::git::restore_local_repository(repo, bare, "main")?;
+        projects::git::Repo::open(repo).restore_from(bare, "main")?;
         validate_worktree(repo)?;
     } else {
         let parent = repo
@@ -1750,7 +1738,7 @@ fn commit(repo: &Path, message: &str) -> Result<()> {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let mut command = projects::git::git_command();
+    let mut command = system::git::command();
     #[cfg(windows)]
     if BACKGROUND_BUILD.get() && !FOREGROUND_WANTED.load(std::sync::atomic::Ordering::Relaxed) {
         use std::os::windows::process::CommandExt;

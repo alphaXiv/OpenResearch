@@ -1,0 +1,21 @@
+[package]
+name = "agents-contract"
+version.workspace = true
+edition = "2021"
+publish = false
+
+[package.metadata.dist]
+dist = false
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+diesel.workspace = true
+keep = { path = "../keep" }
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+system = { path = "../system" }
+tokio.workspace = true

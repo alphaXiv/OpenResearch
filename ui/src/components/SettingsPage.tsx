@@ -33,7 +33,7 @@ import { OpenResearchSshKey } from "./OpenResearchSshKey";
 import { HarnessSetupDialog, useAgentSignIn } from "./HarnessSetupDialog";
 import { RefreshAgents, useAgentRefresh } from "./RefreshAgents";
 import { AcpHarnessDialog } from "./AcpHarnessDialog";
-import { AddAgentDialog, canConfigureHarness, ChoiceGrid, CODEX_KEY, keyKind, OpenCodeSignInDialog, opencodeVersion, profileTile, providerRank, providerTile, RECOMMENDED_TILES, sortHarnesses, TileMark, type AddedAgent } from "./AddAgentDialog";
+import { AddAgentDialog, canConfigureHarness, ChoiceGrid, CODEX_KEY, envVarProvider, keyKind, OpenCodeSignInDialog, opencodeVersion, profileTile, providerRank, providerTile, RECOMMENDED_TILES, sortHarnesses, TileMark, type AddedAgent } from "./AddAgentDialog";
 import { AgentIconButton, AgentIconTile, BRAND_ICON, type Logo } from "./AgentIcon";
 import type { SetupAction } from "./harnessSetupState";
 import { KeyDialog } from "./KeyDialog";
@@ -78,6 +78,7 @@ import { runActive, runDisplay } from "../runDisplay";
 
 import {
   ArrowLeft,
+  Bot,
   Check,
   ChevronDown,
   ChevronRight,
@@ -170,6 +171,8 @@ import {
   Badge,
   Button,
   ButtonLink,
+  DialogActions,
+  DialogActionsSlot,
   IconButton,
   IconButtonLink,
   Input,
@@ -405,10 +408,10 @@ export function harnessSetupPath(h: Harness, setup: HarnessSetupCommands | undef
   return `/api/harnesses/setup?${new URLSearchParams({ harness: h.id, action, shell: "true" })}`;
 }
 
-function AgentsTab({ remote, onOpenEnvVar }: { remote: boolean; onOpenEnvVar: (name: string) => void }) {
+function AgentsTab({ remote }: { remote: boolean }) {
   return (
     <>
-      <AgentList remote={remote} onOpenEnvVar={onOpenEnvVar} />
+      <AgentList remote={remote} />
       <NestedDelegationRow />
       <RunWatchingRow />
       <AutoReviewerRow />
@@ -417,10 +420,9 @@ function AgentsTab({ remote, onOpenEnvVar }: { remote: boolean; onOpenEnvVar: (n
   );
 }
 
-export function AgentList({ remote, host, onboarding, onOpenEnvVar }: {
+export function AgentList({ remote, host, onboarding }: {
   remote: boolean;
   host?: string;
-  onOpenEnvVar?: (name: string) => void;
   onboarding?: {
     host?: string;
     onAdded: (added: AddedAgent) => void;
@@ -441,7 +443,6 @@ export function AgentList({ remote, host, onboarding, onOpenEnvVar }: {
   const providers = useQuery(providersOptions);
   const endpointsOptions = getLocalModelsQuery();
   const endpoints = useQuery(endpointsOptions);
-  const envVars = useQuery({ ...workspace.queries.getEnvVarsQuery(), enabled: Boolean(onOpenEnvVar) });
   const [active, setActive] = useState<string | null>(null);
   const [adding, setAdding] = useState<string | null>(null);
   const setupRun = useCommandRun();
@@ -824,12 +825,9 @@ export function AgentList({ remote, host, onboarding, onOpenEnvVar }: {
     const models = opencode?.models.filter((model) => model.id.startsWith(`${provider.id}/`)) ?? [];
     const lineCount = agentModelLines("opencode", models).length;
     const has = (source: FoundProvider["sources"][number]) => provider.sources.includes(source);
-    const envVar = provider.env?.[0];
-    const savedHere = has("env") && envVar && onOpenEnvVar && envVars.data?.vars.some((v) => v.key === envVar && !v.inProcessEnv);
     const where = has("config") ? m.settings_found_config()
       : has("auth") ? m.settings_found_signed_in()
-        : has("env") && envVar ? m.settings_found_env({ name: ltr(envVar) })
-          : m.settings_found_opencode();
+        : m.settings_found_opencode();
     const count = opencode?.catalogPending ? m.common_checking()
       : lineCount > 0 ? modelsAvailable(lineCount) : m.settings_no_models();
     const file = provider.configPath && <code className="wrap-anywhere">{provider.configPath}</code>;
@@ -856,22 +854,13 @@ export function AgentList({ remote, host, onboarding, onOpenEnvVar }: {
           {provider.env?.length ? (
             <>
               <span className="k">{m.onboarding_api_key()}</span>
-              <span className="v">
-                {savedHere ? (
-                  <>
-                    <button type="button" className="text-accent-blue-strong underline-offset-2 hover:underline" onClick={() => onOpenEnvVar(envVar)}>{envVar}</button>
-                    {provider.env.slice(1).map((name) => `, ${name}`)}
-                  </>
-                ) : provider.env.join(", ")}
-              </span>
+              <span className="v">{provider.env.join(", ")}</span>
             </>
           ) : null}
           {file && <><span className="k">{m.settings_found_config_file()}</span><span className="v">{file}</span></>}
           {models.length > 0 && <><span className="k">{m.settings_page_agent_models()}</span><span className="v"><ModelCount harness="opencode" models={models} /></span></>}
         </div>
-        {!provider.removable && (has("env") && envVar
-          ? <p className={cn(SETTINGS_NOTE_CLASS_NAME, "text-sm")}>{(savedHere ? m.settings_found_env_saved_note : m.settings_found_env_note)({ name: ltr(envVar) })}</p>
-          : provider.configPath && <p className={cn(SETTINGS_NOTE_CLASS_NAME, "text-sm")}>{m.settings_found_config_note({ path: ltr(provider.configPath) })}</p>)}
+        {!provider.removable && provider.configPath && <p className={cn(SETTINGS_NOTE_CLASS_NAME, "text-sm")}>{m.settings_found_config_note({ path: ltr(provider.configPath) })}</p>}
         {remove && (
           <div className="mt-3 flex items-center gap-2">
             <Button size="small" onClick={remove} aria-haspopup="dialog">{m.chat_panel_remove()}</Button>
@@ -1311,6 +1300,7 @@ function K8sSection({
   const workspace = useWorkspace();
   const { getK8sSettingsQuery } = workspace.queries;
   const { queryClient } = workspace;
+  const formId = useId();
 
   const settingsQuery = useQuery(getK8sSettingsQuery());
   const settings = settingsQuery.data ?? null;
@@ -1396,7 +1386,7 @@ function K8sSection({
           {unchanged && !checking && !saving && settings.preflight.error && (
             <p className={`${COMPUTE_DIAGNOSTIC_CLASS_NAME} break-words`}>{settings.preflight.error}</p>
           )}
-          <form className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
+          <form id={formId} className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
             <label className="flex flex-col gap-2 text-sm font-medium text-subtext">
               {m.settings_page_context()}
               <OptionPicker
@@ -1430,14 +1420,14 @@ function K8sSection({
               />
             </label>
             {error && <p className="m-0 text-sm text-accent-red whitespace-pre-wrap break-words">{error}</p>}
-            <div className="flex justify-end gap-2">
+            <DialogActions className="flex justify-end gap-2">
               <Button type="button" onClick={() => void checkAgain()} disabled={saving || checking || !unchanged}>
                 <RefreshCw size={14} /> {checking ? m.common_checking() : m.settings_check_again()}
               </Button>
-              <Button variant="primary" type="submit" disabled={saving || checking || unchanged}>
+              <Button variant="primary" type="submit" form={formId} disabled={saving || checking || unchanged}>
                 {saving ? m.common_saving() : m.common_save()}
               </Button>
-            </div>
+            </DialogActions>
           </form>
         </>
       )}
@@ -1449,6 +1439,7 @@ function ModalSection() {
   const workspace = useWorkspace();
   const { getModalSettingsQuery } = workspace.queries;
   const { queryClient } = workspace;
+  const formId = useId();
 
   const sQuery = useQuery(getModalSettingsQuery());
   const s = sQuery.data ?? null;
@@ -1506,7 +1497,7 @@ function ModalSection() {
         </dl>
       )}
       {s?.processEnv && <p className="mt-2 mb-0 text-sm text-subtext">{m.settings_modal_env_override()}</p>}
-      <form className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
+      <form id={formId} className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
         <label className="flex flex-col gap-2 text-sm font-medium text-subtext">
           {s?.tokenConfigured ? m.settings_modal_replace_id() : m.settings_modal_token_id()}
           <Input type="password" value={tokenId} onChange={(event) => setTokenId(event.target.value)}
@@ -1521,14 +1512,14 @@ function ModalSection() {
           {m.settings_modal_setup_help()}
         </a>
         {error && <p className="m-0 text-sm text-accent-red">{error}</p>}
-        <div className="flex justify-end gap-2">
+        <DialogActions className="flex justify-end gap-2">
           <Button type="button" disabled={loading || saving} onClick={() => void refresh()}>
             <RefreshCw size={14} /> {m.settings_page_refresh()}
           </Button>
-          <Button variant="primary" type="submit" disabled={!tokenId.trim() || !tokenSecret.trim() || loading || saving || s?.processEnv}>
+          <Button variant="primary" type="submit" form={formId} disabled={!tokenId.trim() || !tokenSecret.trim() || loading || saving || s?.processEnv}>
             {saving ? m.common_saving() : m.common_save()}
           </Button>
-        </div>
+        </DialogActions>
       </form>
     </>
   );
@@ -1546,6 +1537,7 @@ function VercelSection() {
   const workspace = useWorkspace();
   const { getVercelScopes } = workspace.api;
   const { getVercelSettingsQuery } = workspace.queries;
+  const formId = useId();
 
   const sQuery = useQuery(getVercelSettingsQuery());
   const s = sQuery.data ?? null;
@@ -1635,7 +1627,7 @@ function VercelSection() {
       </dl>
       {locked && <p className={SETTINGS_NOTE_CLASS_NAME}>{m.settings_vercel_env_override()}</p>}
       {!locked && s.oidc && <p className={SETTINGS_NOTE_CLASS_NAME}>{m.settings_vercel_replaces_oidc()}</p>}
-      <form className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
+      <form id={formId} className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
         <label className="flex flex-col gap-2 text-sm font-medium text-subtext">
           {s.maskedToken ? m.settings_replace_token() : m.settings_vercel_access_token()}
           <Input
@@ -1691,11 +1683,11 @@ function VercelSection() {
           </>
         )}
         {saveError && <p className="m-0 text-sm text-accent-red break-words">{saveError}</p>}
-        <div className="flex justify-end gap-2">
-          <Button variant="primary" type="submit" disabled={!canSave}>
+        <DialogActions className="flex justify-end gap-2">
+          <Button variant="primary" type="submit" form={formId} disabled={!canSave}>
             {saving ? m.common_saving() : m.common_save()}
           </Button>
-        </div>
+        </DialogActions>
       </form>
     </>
   );
@@ -2055,6 +2047,7 @@ const SLURM_FIELDS_WITH_ERRORS = ["qos", "timeLimit", "mem", "sbatchArgs"];
 const SBATCH_OPTION_EXAMPLE = "--rsc p=1:g=1";
 
 function SlurmSection() {
+  const formId = useId();
   const { id: elementId } = useContext(WorkspaceDomContext);
 
   const workspace = useWorkspace();
@@ -2175,7 +2168,7 @@ function SlurmSection() {
       ) : (
         <>
           {!connecting && test?.error && <p className={COMPUTE_DIAGNOSTIC_CLASS_NAME}>{test.error}</p>}
-          <form className={FORM_CLASS_NAME} onSubmit={(e) => void submit(e)}>
+          <form id={formId} className={FORM_CLASS_NAME} onSubmit={(e) => void submit(e)}>
             <div className="max-w-xl">
               <label>
                 {m.settings_page_login_node()}
@@ -2357,11 +2350,11 @@ function SlurmSection() {
               )}
             </div>
             {error && <div className="error">{error}</div>}
-            <div className="actions">
-              <Button variant="primary" type="submit" disabled={saving || unchanged || connecting}>
+            <DialogActions className="actions">
+              <Button variant="primary" type="submit" form={formId} disabled={saving || unchanged || connecting}>
                 {saving ? m.common_saving() : m.common_save()}
               </Button>
-            </div>
+            </DialogActions>
           </form>
           {connecting && (
             <SshConnectTerminal
@@ -2394,6 +2387,7 @@ function SlurmSection() {
 }
 
 function RaySection() {
+  const formId = useId();
   const workspace = useWorkspace();
   const { rayPreflight } = workspace.api;
 
@@ -2457,7 +2451,7 @@ function RaySection() {
       ) : (
         <>
           {preflight?.error && <p className={COMPUTE_DIAGNOSTIC_CLASS_NAME}>{preflight.error}</p>}
-          <form className={FORM_CLASS_NAME} onSubmit={(e) => void submit(e)}>
+          <form id={formId} className={FORM_CLASS_NAME} onSubmit={(e) => void submit(e)}>
             <label>
               {m.settings_page_jobs_dashboard_url()}
               <Input
@@ -2476,20 +2470,15 @@ function RaySection() {
               {m.settings_page_effective_url()}: {ltr(settings.resolvedAddress)} · {m.settings_page_source()}: {settings.source}
             </p>
             {error && <div className="error">{error}</div>}
-            <div className="actions">
-              <Button variant="primary" type="submit" disabled={saving || unchanged}>
-                {saving ? m.common_saving() : m.common_save()}
-              </Button>
-              <Button
-                type="button"
-
-                onClick={() => void runPreflight()}
-                disabled={test === "testing"}
-              >
+            <DialogActions className="actions items-center">
+              <PreflightBadge test={test} />
+              <Button type="button" onClick={() => void runPreflight()} disabled={test === "testing"}>
                 {m.settings_page_test_connection()}
               </Button>
-              <PreflightBadge test={test} />
-            </div>
+              <Button variant="primary" type="submit" form={formId} disabled={saving || unchanged}>
+                {saving ? m.common_saving() : m.common_save()}
+              </Button>
+            </DialogActions>
             {preflight?.reachable && preflight.rayVersion && (
               <p className="m-0 text-sm text-subtext">
                 {m.settings_page_ray_version()}: {preflight.rayVersion}
@@ -2620,7 +2609,7 @@ function OpenResearchSection({ remote }: { remote: boolean }) {
           {!busy && (expired || accountError || loadError || s?.error) && <p role="status" dir="auto" className="mt-4 mb-0 text-sm text-accent-red whitespace-pre-wrap break-words">{expired ? m.account_sign_in_expired() : accountError || loadError || s?.error}</p>}
         </>
       )}
-      <div className="mt-4 flex flex-wrap justify-end gap-2">
+      <DialogActions className="mt-4 flex flex-wrap justify-end gap-2">
         {(account?.apiUrl || s?.apiUrl) && <ButtonLink href={`${(account?.apiUrl || s?.apiUrl || "").replace(/\/$/, "")}/auth/login`} target="_blank" rel="noreferrer">{m.settings_openresearch_dashboard()} <ExternalLink size={14} /></ButtonLink>}
         {!remote && !signedOut && (account?.loggedIn || s?.loggedIn) && <Button disabled={busy} onClick={() => confirmOpenResearchSignOut(dialogs, () => mutSignOutOpenResearch.runAsHeadlessPromise(owner, {}))}>{m.settings_openresearch_sign_out()}</Button>}
         <Button onClick={() => void refresh()} disabled={busy}>
@@ -2631,7 +2620,7 @@ function OpenResearchSection({ remote }: { remote: boolean }) {
             {m.account_sign_in_alphaxiv()}
           </Button>
         )}
-      </div>
+      </DialogActions>
     </>
   );
 }
@@ -2708,7 +2697,7 @@ function useTargetHost() {
   const { identity } = useWorkspace();
   const runtime = useContext(RuntimeContext);
   const session = machines.machines.find((entry) => entry.workspace.identity === identity)?.session;
-  const standaloneHost = !machines.canSwitch && runtime?.kind === "ssh" ? runtime.session.host : null;
+  const standaloneHost = machines.oneMachine && runtime?.kind === "ssh" ? runtime.session.host : null;
   return session?.host ?? standaloneHost;
 }
 
@@ -3129,6 +3118,7 @@ function ComputeSetupDialog({ targetId: openedTarget, projectId, remote, cancel,
   const settings = settingsQuery.data ?? null;
   const [targetId, setTargetId] = useState(openedTarget);
   const [editState, setEditState] = useState<EditState>({ dirty: false, saving: false });
+  const [actions, setActions] = useState<HTMLDivElement | null>(null);
   const target = settings?.targets.find((item) => item.id === targetId);
 
   const updateEditState = useCallback((state: EditState) => {
@@ -3186,9 +3176,12 @@ function ComputeSetupDialog({ targetId: openedTarget, projectId, remote, cancel,
   });
 
   return (
-    <DialogContent className={cn("flex max-h-[calc(100vh_-_40px)] max-w-full flex-col p-0 text-text", openedTarget ? "w-140" : "w-180")}>
+    <DialogContent className={cn("relative flex max-h-[calc(100vh_-_40px)] max-w-full flex-col p-0 text-text", openedTarget ? "w-140" : "w-180")}>
       <div className="shrink-0 border-b border-border px-5 pt-5 pb-4">
-        <DialogTitle className="m-0 flex items-center gap-2.5 text-xl font-medium">
+        <IconButton className="absolute end-3.5 top-3.5" aria-label={m.window_close()} onClick={cancel} disabled={isDisabled || editState.saving}>
+          <X size={16} />
+        </IconButton>
+        <DialogTitle className="m-0 flex items-center gap-2.5 pe-8 text-xl font-medium">
           {targetId && <TargetLogo id={targetId} size={24} />}
           {targetId ? TARGET_LABELS[targetId]() : m.compute_add()}
         </DialogTitle>
@@ -3199,7 +3192,7 @@ function ComputeSetupDialog({ targetId: openedTarget, projectId, remote, cancel,
         ) : !settings ? (
           <LoadingRow><Spinner /> {m.settings_page_checking_compute_targets()}</LoadingRow>
         ) : targetId === null ? catalog : (
-          <>
+          <DialogActionsSlot value={actions}>
             {targetId === "tinker" && target && <TinkerSection target={target} />}
             {targetId === "hf" && <HfSection remote={remote} />}
             {targetId === "modal" && <ModalSection />}
@@ -3208,18 +3201,19 @@ function ComputeSetupDialog({ targetId: openedTarget, projectId, remote, cancel,
             {targetId === "vercel" && <VercelSection />}
             {targetId === "slurm" && <div className={BACKEND_SECTION_CLASS_NAME}><SlurmSection /></div>}
             {targetId === "openresearch" && <div className={BACKEND_SECTION_CLASS_NAME}><OpenResearchSection remote={remote} /></div>}
-          </>
+          </DialogActionsSlot>
         )}
       </div>
-      <div className="flex shrink-0 items-center gap-2 border-t border-border px-5 py-3">
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border px-5 py-3">
         {targetId && !openedTarget && (
           <Button variant="ghost" onClick={back} disabled={isDisabled || editState.saving}>
             <ArrowLeft size={14} />{m.onboarding_back()}
           </Button>
         )}
-        <div className="ms-auto flex gap-2">
+        <div className="ms-auto flex flex-wrap items-center justify-end gap-2">
+          <div ref={setActions} className="peer contents" />
           {targetId ? (
-            <Button variant="primary" onClick={cancel} disabled={isDisabled || editState.saving}>{m.status_done()}</Button>
+            <Button variant="primary" className="peer-[:not(:empty)]:hidden" onClick={cancel} disabled={isDisabled || editState.saving}>{m.status_done()}</Button>
           ) : (
             <Button onClick={cancel} disabled={isDisabled}>{m.settings_page_cancel()}</Button>
           )}
@@ -3360,6 +3354,7 @@ function ComputeTab({
 }
 
 function TinkerSection({ target }: { target: ComputeTargetSummary }) {
+  const formId = useId();
   const workspace = useWorkspace();
   const { getTinkerSettingsQuery } = workspace.queries;
   const { queryClient } = workspace;
@@ -3421,7 +3416,7 @@ function TinkerSection({ target }: { target: ComputeTargetSummary }) {
         </p>
       )}
       {settings?.processEnv && <p className="mt-2 mb-0 text-sm text-subtext">{m.settings_tinker_env_override()}</p>}
-      <form className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
+      <form id={formId} className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
         <label className="flex flex-col gap-2 text-sm font-medium text-subtext">
           {target.configured || (settings !== null && settings.validationStatus !== "missing") ? m.settings_replace_key() : m.onboarding_api_key()}
           <Input
@@ -3433,14 +3428,14 @@ function TinkerSection({ target }: { target: ComputeTargetSummary }) {
           />
         </label>
         {error && <p className="m-0 text-sm text-accent-red">{error}</p>}
-        <div className="flex justify-end gap-2">
+        <DialogActions className="flex justify-end gap-2">
           <Button type="button" disabled={saving || checking} onClick={() => void refresh()}>
             <RefreshCw size={14} /> {checking ? m.common_checking() : m.settings_check_again()}
           </Button>
-          <Button variant="primary" type="submit" disabled={!apiKey.trim() || saving || checking}>
+          <Button variant="primary" type="submit" form={formId} disabled={!apiKey.trim() || saving || checking}>
             {saving ? m.settings_validating() : m.common_save()}
           </Button>
-        </div>
+        </DialogActions>
       </form>
     </>
   );
@@ -3474,6 +3469,7 @@ function HfStatusBadge({ settings }: { settings: HfSettings }) {
 }
 
 export function HfSection({ remote }: { remote: boolean }) {
+  const formId = useId();
   const workspace = useWorkspace();
   const { getHfSettingsQuery } = workspace.queries;
   const { queryClient } = workspace;
@@ -3618,7 +3614,7 @@ export function HfSection({ remote }: { remote: boolean }) {
           <CommandRunTerminal run={login.run} onComplete={() => void settingsQuery.refetch()} onClose={login.clear} />
         </>
       )}
-      <form className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
+      <form id={formId} className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
         <label className="flex flex-col gap-2 text-sm font-medium text-subtext">
           {settings?.configured ? m.settings_replace_token() : m.settings_new_token()}
           <Input
@@ -3630,14 +3626,14 @@ export function HfSection({ remote }: { remote: boolean }) {
           />
         </label>
         {error && <div className="error">{error}</div>}
-        <div className="flex justify-end gap-2">
+        <DialogActions className="flex justify-end gap-2">
           <Button type="button" disabled={busy || (!settings && !loadError)} onClick={() => void refresh()}>
             <RefreshCw size={14} /> {refreshing ? m.common_checking() : m.settings_check_again()}
           </Button>
-          <Button variant="primary" type="submit" disabled={!token.trim() || busy || (!settings && !loadError)}>
+          <Button variant="primary" type="submit" form={formId} disabled={!token.trim() || busy || (!settings && !loadError)}>
             {saving ? m.settings_validating() : m.common_save()}
           </Button>
-        </div>
+        </DialogActions>
       </form>
     </>
   );
@@ -3705,13 +3701,16 @@ function EnvRow({
   name,
   entry,
   projectId,
+  remote,
 }: {
   name: string;
   entry: EnvVarView | undefined;
   projectId?: string;
+  remote: boolean;
 }) {
   const workspace = useWorkspace();
-  const { id: elementId } = useContext(WorkspaceDomContext);
+  const { showCustomDialog } = workspace.dialogs;
+  const agentProvider = envVarProvider(name);
 
   const plain = entry?.value != null;
   const stored = entry?.value ?? "";
@@ -3745,9 +3744,26 @@ function EnvRow({
     mutDeleteEnvVar.runWithOptions(workspace, name, projectId, { onError: (err) => showEnvError(name, err) });
   }
 
+  function addAsAgent() {
+    if (!agentProvider) return;
+    showCustomDialog({
+      component: AddAgentDialog,
+      props: {
+        remote,
+        fromEnv: { provider: agentProvider, envKey: name, projectId },
+        onCustomAcp: () => {},
+        onEditAcp: () => {},
+      },
+      onConfirm: (added) => {
+        if (added.name) showAlert(m.settings_env_added_agent({ name: autoDir(added.name) }), "info");
+      },
+      onCancel: "disable",
+    });
+  }
+
   return (
     <>
-      <tr id={projectId ? undefined : elementId(`env-${name}`)} tabIndex={-1} className="outline-none focus:bg-highlight">
+      <tr>
         <td>
           <div className="font-mono text-sm">{name}</div>
           {entry && <EnvDescription name={name} description={entry.description ?? ""} projectId={projectId} />}
@@ -3782,16 +3798,30 @@ function EnvRow({
         </td>
         <td>
           {entry && !(plain && dirty && value.trim()) ? (
-            <Tooltip interactive content={m.a11y_delete_item({ name: ltr(name) })}>
-              <IconButton
-                className="[&:hover:not(:disabled)]:text-accent-red"
-                aria-label={m.a11y_delete_item({ name: ltr(name) })}
-                onClick={remove}
-                disabled={saving}
-              >
-                <Trash2 size={14} />
-              </IconButton>
-            </Tooltip>
+            <>
+              {agentProvider && (
+                <Tooltip interactive content={m.settings_env_add_as_agent()}>
+                  <IconButton
+                    aria-label={m.settings_env_add_as_agent_for({ name: ltr(name) })}
+                    aria-haspopup="dialog"
+                    onClick={addAsAgent}
+                    disabled={saving}
+                  >
+                    <Bot size={14} />
+                  </IconButton>
+                </Tooltip>
+              )}
+              <Tooltip interactive content={m.a11y_delete_item({ name: ltr(name) })}>
+                <IconButton
+                  className="[&:hover:not(:disabled)]:text-accent-red"
+                  aria-label={m.a11y_delete_item({ name: ltr(name) })}
+                  onClick={remove}
+                  disabled={saving}
+                >
+                  <Trash2 size={14} />
+                </IconButton>
+              </Tooltip>
+            </>
           ) : (
             value.trim() && (
               <Button size="small" onClick={() => void save()} disabled={saving}>
@@ -3893,22 +3923,10 @@ function AddVarRow({ projectId, onDone }: { projectId?: string; onDone: () => vo
 
 const ENV_TABLE_CLASS_NAME = "env-table w-full table-fixed border-collapse text-base [&_td:first-child]:w-[32%] [&_td:first-child]:wrap-anywhere [&_.badge]:ms-2 [&_td]:h-12 [&_td]:pt-0 [&_td]:pe-2.5 [&_td]:pb-0 [&_td]:ps-0 [&_td]:align-middle [&_td]:border-b [&_td]:border-b-border-variant [&_tr:last-child_td]:border-b-0 [&_td:last-child]:w-29 [&_td:last-child]:whitespace-nowrap [&_td:last-child]:text-end [&_td[colspan]]:whitespace-normal [&_td[colspan]]:text-start [&_.icon-btn]:ms-2 [&_.icon-btn]:align-middle";
 
-let pendingEnvFocus: string | null = null;
-
-function EnvVarsSection({ project }: { project: Project | null }) {
-  const { id: elementId } = useContext(WorkspaceDomContext);
+function EnvVarsSection({ project, remote }: { project: Project | null; remote: boolean }) {
   const varsQuery = useQuery(useWorkspace().queries.getEnvVarsQuery(project?.id));
   const settings = varsQuery.data ?? null;
   const vars = settings?.vars ?? null;
-  const loaded = vars !== null;
-
-  useEffect(() => {
-    if (!pendingEnvFocus || !loaded) return;
-    const row = document.getElementById(elementId(`env-${pendingEnvFocus}`));
-    pendingEnvFocus = null;
-    row?.focus({ preventScroll: true });
-    row?.scrollIntoView({ block: "center" });
-  }, [loaded, elementId]);
   const projectVars = settings?.projectVars ?? [];
   const loadError = settings ? null : varsQuery.error?.message ?? null;
   const [adding, setAdding] = useState(false);
@@ -3921,7 +3939,7 @@ function EnvVarsSection({ project }: { project: Project | null }) {
     <>
       <div className="mb-4.5 flex items-center justify-between gap-4">
         <p className="m-0 text-base leading-relaxed text-text">
-          {project ? m.settings_env_project_scope_note() : m.settings_page_variables_available_to_runs_and_the_research_agent()}
+          {project ? m.settings_env_project_scope_note() : m.settings_env_scope_note()}
         </p>
         <Button size="small" className="shrink-0"
           onClick={() => setAdding(true)}
@@ -3943,8 +3961,8 @@ function EnvVarsSection({ project }: { project: Project | null }) {
           <table className={ENV_TABLE_CLASS_NAME}>
             <tbody>
               {project
-                ? projectVars.map((entry) => <EnvRow key={entry.key} name={entry.key} entry={entry} projectId={project.id} />)
-                : names.map((name) => <EnvRow key={name} name={name} entry={vars.find((v) => v.key === name)} />)}
+                ? projectVars.map((entry) => <EnvRow key={entry.key} name={entry.key} entry={entry} projectId={project.id} remote={remote} />)
+                : names.map((name) => <EnvRow key={name} name={name} entry={vars.find((v) => v.key === name)} remote={remote} />)}
               {adding && (
                 <AddVarRow projectId={project?.id} onDone={() => setAdding(false)} />
               )}
@@ -5589,7 +5607,7 @@ function SettingsScopeBanner({ scope, projects }: {
   const machines = useMachines();
   const { dialogs } = useWorkspace();
   const { portalContainer } = useContext(WorkspaceDomContext);
-  if (!machines.canSwitch && scope !== "environment") return null;
+  if (machines.oneMachine && scope !== "environment") return null;
 
   const options = [
     { key: "local", host: null, workspace: machines.owner, connected: true },
@@ -5685,7 +5703,7 @@ function SettingsScopeBanner({ scope, projects }: {
     </Menu.Root>
   );
 
-  const sentence = !machines.canSwitch
+  const sentence = machines.oneMachine
     ? m.settings_scope_environment_projects({ projects: PROJECTS_SLOT })
     : scope === "environment"
       ? m.settings_scope_environment({ machine: MACHINE_SLOT, projects: PROJECTS_SLOT })
@@ -5812,16 +5830,16 @@ export function SettingsView({
     };
   }, [tab, project?.id]);
 
-  const ownerIsRemote = !machines.canSwitch && remote;
+  const ownerIsRemote = machines.oneMachine && remote;
 
-  const targetHost = machines.canSwitch ? machines.settingsMachine : null;
+  const targetHost = !machines.oneMachine ? machines.settingsMachine : null;
   const targetSession = targetHost ? machines.sessions.find((entry) => entry.host === targetHost) ?? null : null;
   const targetMachine = targetHost
     ? machines.machines.find((entry) => entry.id === targetSession?.id) ?? null
     : machines.machines.find((entry) => entry.id === "local") ?? null;
   const targetConnected = targetHost === null || Boolean(targetSession && targetMachine && usable(targetSession.status));
   const targetWorkspace = targetHost === null
-    ? (machines.canSwitch ? machines.owner : activeWorkspace)
+    ? (!machines.oneMachine ? machines.owner : activeWorkspace)
     : targetMachine?.workspace ?? null;
   const targetRemote = targetHost !== null || ownerIsRemote;
   const targetProject = targetWorkspace === activeWorkspace ? project : null;
@@ -5840,7 +5858,7 @@ export function SettingsView({
   return (
     <div className="settings-view max-w-readable my-0 mx-auto pt-4 px-8 pb-15 [&_h1]:mt-0 [&_h1]:mx-0 [&_h1]:mb-1.5 [&_h1]:text-3xl [&_>_.error]:text-accent-red [&_>_.error]:text-base [&_>_.error]:whitespace-pre-wrap [&_>_.error]:mt-0 [&_>_.error]:mx-0 [&_>_.error]:mb-3">
       {showsGeneral && (
-        <ScopedSettingsWorkspace workspace={machines.canSwitch ? machines.owner : activeWorkspace}>
+        <ScopedSettingsWorkspace workspace={!machines.oneMachine ? machines.owner : activeWorkspace}>
           <div className="settings-stack">
             {!ownerIsRemote && (
               <section ref={tab === "storage" ? sectionRef : undefined} className={SETTINGS_STACK_SECTION_CLASS_NAME}>
@@ -5875,7 +5893,7 @@ export function SettingsView({
                   <p className="mt-0 mx-0 mb-5 text-base leading-relaxed text-text">{m.settings_agents_intro()}</p>
                   <div className="settings-stack mt-4.5">
                     <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
-                      <AgentsTab remote={targetRemote} onOpenEnvVar={(name) => { pendingEnvFocus = name; setEnvProjectId(null); onSelectTab("environment"); }} />
+                      <AgentsTab remote={targetRemote} />
                     </section>
                     <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
                       <h2>{m.skills_tab_customize()}</h2>
@@ -5916,7 +5934,7 @@ export function SettingsView({
               {tab === "instances" && (
                 <InstanceHistory projectId={targetProject?.id} onBack={() => onSelectTab("compute")} />
               )}
-              {tab === "environment" && <EnvVarsSection key={envProject?.id} project={envProject} />}
+              {tab === "environment" && <EnvVarsSection key={envProject?.id} project={envProject} remote={targetRemote} />}
             </ScopedSettingsWorkspace>
           )}
         </>

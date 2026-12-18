@@ -468,3 +468,7 @@ fn account() -> Result<(String, PathBuf)> {
     let home = unsafe { CStr::from_ptr(record.pw_dir) }.to_str()?.into();
     Ok((name, home))
 }
+
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    Command::new(program)
+}

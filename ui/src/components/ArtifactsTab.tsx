@@ -9,36 +9,25 @@ import { m } from "../paraglide/messages.js";
 import { fmtBytes, ltr } from "../i18n";
 import { getLocale } from "../paraglide/runtime.js";
 import {
-  ArrowDownWideNarrow,
   ChevronRight,
   ExternalLink,
   Code,
-  Filter,
   MousePointerClick,
   Package,
+  Pencil,
   Trash2,
-  X,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
-import rehypeKatex from "rehype-katex";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { FILE_PREVIEW_BYTES, type FileAction, type Project } from "../api";
 import type { ArtifactEntry, ArtifactsListing } from "../api.gen";
 import { mutDeleteArtifact, mutManageArtifactFile } from "../queries/files";
 import { CodeView } from "./CodeView";
 import { FileTypeIcon, isMarkdownFile } from "./FileTypeIcon";
+import { MarkdownEditor } from "./MarkdownEditor";
 import { MediaPreview, mediaPreviewKind, type MediaPreviewKind } from "./MediaPreview";
 import { MediaToolbarSlot } from "./mediaToolbar";
-import { normalizeMarkdownForRendering } from "../markdownNormalization";
-import { isExternalMarkdownTarget, rehypeNetworkImages, resolveMarkdownTarget } from "../markdownTarget";
+import { documentAssetTarget, isExternalMarkdownTarget, resolveMarkdownTarget, splitLineSuffix, type ImageCandidate } from "../markdownTarget";
 import { useFileVersion } from "../useFileVersion";
-import { mdCodeComponents, remarkMathOptions } from "./Md";
-import { ImageMenu } from "./ImageMenu";
-import { fileNameOf } from "../download";
-import { filterArtifactEntries, sortArtifactEntries, type ArtifactOrder } from "./artifactTreeModel";
-import { OptionPicker } from "./ModelPicker";
 import {
   FileContextMenu,
   FileRenameInput,
@@ -47,13 +36,7 @@ import {
   type FileContextMenuEvent,
   type FileContextMenuTarget,
 } from "./FileTreeActions";
-import { IconButton, IconButtonLink, LoadingRow, showAlert, Spinner, Tooltip } from "./ui";
-
-function stripFrontmatter(md: string): string {
-  if (!md.startsWith("---")) return md;
-  const end = md.indexOf("\n---", 3);
-  return end === -1 ? md : md.slice(end + 4).replace(/^\r?\n/, "");
-}
+import { IconButton, IconButtonLink, LoadingRow, showAlert, Spinner } from "./ui";
 
 const TREE_WIDTH_KEY = "orx:files-tree-width";
 const COLLAPSED_DIRS_KEY_PREFIX = "orx:artifacts-collapsed:";
@@ -61,7 +44,6 @@ const TREE_MIN_WIDTH = 180;
 const TREE_MAX_WIDTH = 320;
 const TREE_MAX_INDENT_DEPTH = 8;
 const TREE_DEFAULT_WIDTH = 280;
-const NO_COLLAPSED_DIRS = new Set<string>();
 
 function initialTreeWidth(): number {
   try {
@@ -94,76 +76,6 @@ export function findArtifactEntry(entries: ArtifactEntry[], path: string): Artif
     }
   }
   return null;
-}
-
-export function ArtifactMarkdown({
-  projectId,
-  folder,
-  markdown,
-  entries,
-}: {
-  projectId: string;
-  folder: string;
-  markdown: string;
-  entries: ArtifactEntry[];
-}) {
-  const { artifactUrl } = useWorkspace().api;
-  const entriesRef = useRef(entries);
-  entriesRef.current = entries;
-  const components = useMemo((): Components => {
-    const resolve = (src: string) => {
-      if (isExternalMarkdownTarget(src)) return src;
-      const target = resolveMarkdownTarget(folder, src);
-      if (!target) return null;
-      const query = new URLSearchParams(target.query);
-      query.delete("path");
-      const querySuffix = query.toString();
-      const entry = findArtifactEntry(entriesRef.current, target.path);
-      const version = entry ? `&v=${entry.modifiedAt}:${entry.size}` : "";
-      return `${artifactUrl(projectId, target.path)}${querySuffix ? `&${querySuffix}` : ""}${version}${target.hash}`;
-    };
-    return {
-      a: ({ href, children, ...rest }) => {
-        const isHash = !href || href.startsWith("#");
-        const resolved = isHash ? href : resolve(href);
-        if (!resolved) return <span>{children}</span>;
-        return (
-          <a
-            {...rest}
-            href={resolved}
-            {...(isHash ? {} : { target: "_blank", rel: "noopener noreferrer" })}
-          >
-            {children}
-          </a>
-        );
-      },
-      img: ({ src, alt }) => {
-        if (!src || typeof src !== "string") return null;
-        const url = resolve(src);
-        if (!url) return null;
-        return (
-          <ImageMenu src={url} name={fileNameOf(src)}>
-            <a href={url} target="_blank" rel="noopener noreferrer" className="artifact-img">
-              <img src={url} alt={alt ?? ""} loading="lazy" />
-              {alt && <span className="artifact-img-caption">{alt}</span>}
-            </a>
-          </ImageMenu>
-        );
-      },
-      ...mdCodeComponents,
-    };
-  }, [projectId, folder, artifactUrl]);
-  return (
-    <div className="md min-w-0 wrap-anywhere text-text leading-relaxed [&_>_*:first-child]:mt-0 [&_>_*:last-child]:mb-0 [&_p]:my-2.5 [&_p]:mx-0 [&_strong]:text-text [&_strong]:font-semibold [&_pre]:bg-surface [&_pre]:border [&_pre]:border-border-muted [&_pre]:rounded-md [&_pre]:py-2 [&_pre]:px-3 [&_pre]:overflow-x-auto [&_pre]:text-sm [&_pre]:text-text [&_code]:font-mono [&_code]:text-sm [&_code]:font-normal [&_code]:text-text [&_code]:bg-surface [&_code]:border [&_code]:border-border-variant [&_code]:rounded-xs [&_code]:py-px [&_code]:px-1 [&_.katex]:text-prose-emphasis [&_.katex-display]:my-3 [&_.katex-display]:mx-0 [&_.katex-display]:overflow-x-auto [&_.katex-display]:overflow-y-hidden [&_.katex-display]:py-0.5 [&_.katex-display]:px-0 [&_.file-chip]:inline-flex [&_.file-chip]:items-center [&_.file-chip]:gap-1 [&_.file-chip]:max-w-full [&_.file-chip]:my-0 [&_.file-chip]:mx-px [&_.file-chip]:py-0 [&_.file-chip]:px-1.5 [&_.file-chip]:align-baseline [&_.file-chip]:font-mono [&_.file-chip]:text-sm [&_.file-chip]:font-medium [&_.file-chip]:text-text [&_.file-chip]:bg-panel [&_.file-chip]:border [&_.file-chip]:border-border-variant [&_.file-chip]:rounded-xs [&_.file-chip]:cursor-pointer [&_.file-chip:hover:not(:disabled)]:bg-surface [&_.file-chip_svg]:flex-none [&_.file-chip_svg]:opacity-60 [&_.file-chip-label]:max-w-65 [&_.file-chip-label]:overflow-hidden [&_.file-chip-label]:text-ellipsis [&_.file-chip-label]:whitespace-nowrap [&_.run-chip_svg]:opacity-100 [&_.run-chip_svg]:text-subtext [&_pre_code]:bg-none [&_pre_code]:bg-transparent [&_pre_code]:border-0 [&_pre_code]:text-inherit [&_pre_code]:p-0 [&_pre_code]:font-normal [&_h1]:text-text [&_h1]:font-semibold [&_h2]:text-text [&_h2]:font-semibold [&_h3]:text-text [&_h3]:font-semibold [&_h4]:text-text [&_h4]:font-semibold [&_ul]:my-1.5 [&_ul]:mx-0 [&_ul]:ps-5.5 [&_ol]:my-1.5 [&_ol]:mx-0 [&_ol]:ps-5.5 [&_li::marker]:text-subtext [&_table]:border-collapse [&_table]:text-sm [&_table]:my-2.5 [&_table]:mx-0 [&_table]:border [&_table]:border-border [&_table]:rounded-md [&_th]:border-b [&_th]:border-b-border-variant [&_th]:py-2 [&_th]:px-3.5 [&_th]:text-start [&_th]:text-text [&_th]:break-normal [&_th]:break-words [&_td]:border-b [&_td]:border-b-border-variant [&_td]:py-2 [&_td]:px-3.5 [&_td]:text-start [&_td]:text-text [&_td]:break-normal [&_td]:break-words [&_tr:last-child_td]:border-b-0 [&_thead_th]:bg-surface [&_thead_th]:font-medium [&_thead_th]:text-text [&_thead_th]:border-b [&_thead_th]:border-b-border [&_tbody_tr:hover_td]:bg-surface [&_blockquote]:my-1.5 [&_blockquote]:mx-0 [&_blockquote]:pt-0.5 [&_blockquote]:pe-0 [&_blockquote]:pb-0.5 [&_blockquote]:ps-2.5 [&_blockquote]:border-s-[3px] [&_blockquote]:border-s-border [&_blockquote]:text-subtext [:is(&,_.openresearch-diff,_.file-view)_.token.comment]:italic [:is(&,_.openresearch-diff,_.file-view)_.token.prolog]:italic [:is(&,_.openresearch-diff,_.file-view)_.token.cdata]:italic [:is(&,_.openresearch-diff,_.file-view)_.token.operator]:text-syntax-cyan [:is(&,_.openresearch-diff,_.file-view)_.token.entity]:text-syntax-cyan [:is(&,_.openresearch-diff,_.file-view)_.token.url]:text-syntax-cyan [:is(&,_.openresearch-diff,_.file-view)_.token.comment]:text-syntax-comment [:is(&,_.openresearch-diff,_.file-view)_.token.prolog]:text-syntax-comment [:is(&,_.openresearch-diff,_.file-view)_.token.cdata]:text-syntax-comment [:is(&,_.openresearch-diff,_.file-view)_.token.punctuation]:text-syntax-text [:is(&,_.openresearch-diff,_.file-view)_.token.property]:text-syntax-red [:is(&,_.openresearch-diff,_.file-view)_.token.tag]:text-syntax-red [:is(&,_.openresearch-diff,_.file-view)_.token.deleted]:text-syntax-red [:is(&,_.openresearch-diff,_.file-view)_.token.constant]:text-syntax-orange [:is(&,_.openresearch-diff,_.file-view)_.token.symbol]:text-syntax-orange [:is(&,_.openresearch-diff,_.file-view)_.token.boolean]:text-syntax-orange [:is(&,_.openresearch-diff,_.file-view)_.token.number]:text-syntax-orange [:is(&,_.openresearch-diff,_.file-view)_.token.selector]:text-syntax-green [:is(&,_.openresearch-diff,_.file-view)_.token.attr-name]:text-syntax-green [:is(&,_.openresearch-diff,_.file-view)_.token.char]:text-syntax-green [:is(&,_.openresearch-diff,_.file-view)_.token.inserted]:text-syntax-green [:is(&,_.openresearch-diff,_.file-view)_.token.string]:text-syntax-green [:is(&,_.openresearch-diff,_.file-view)_.token.builtin]:text-syntax-yellow [:is(&,_.openresearch-diff,_.file-view)_.token.atrule]:text-syntax-orange [:is(&,_.openresearch-diff,_.file-view)_.token.attr-value]:text-syntax-orange [:is(&,_.openresearch-diff,_.file-view)_.token.keyword]:text-syntax-purple [:is(&,_.openresearch-diff,_.file-view)_.token.function]:text-syntax-blue [:is(&,_.openresearch-diff,_.file-view)_.token.decorator]:text-syntax-blue [:is(&,_.openresearch-diff,_.file-view)_.token.def]:text-syntax-blue [:is(&,_.openresearch-diff,_.file-view)_.token.class-name]:text-syntax-yellow [:is(&,_.openresearch-diff,_.file-view)_.token.namespace]:text-syntax-yellow [:is(&,_.openresearch-diff,_.file-view)_.token.regex]:text-syntax-green [:is(&,_.openresearch-diff,_.file-view)_.token.important]:text-syntax-red [:is(&,_.openresearch-diff,_.file-view)_.token.variable]:text-syntax-red [:is(&,_.openresearch-diff,_.file-view)_.token.parameter]:text-syntax-text artifact-md text-lg [&_h1]:text-4xl [&_h1]:leading-tight [&_h1]:mt-7 [&_h1]:mx-0 [&_h1]:mb-3.5 [&_h2]:text-3xl [&_h2]:leading-tight [&_h2]:mt-7 [&_h2]:mx-0 [&_h2]:mb-2.5 [&_h3]:text-xl [&_h3]:leading-snug [&_h3]:mt-5.5 [&_h3]:mx-0 [&_h3]:mb-2 [&_h4]:text-lg [&_h4]:leading-snug [&_h4]:mt-4.5 [&_h4]:mx-0 [&_h4]:mb-1.5 [&_table]:block [&_table]:w-max [&_table]:max-w-full [&_table]:overflow-x-auto [&_.artifact-img]:block [&_.artifact-img]:my-3 [&_.artifact-img]:mx-0 [&_.artifact-img_img]:max-w-full [&_.artifact-img_img]:h-auto [&_.artifact-img_img]:border [&_.artifact-img_img]:border-border [&_.artifact-img_img]:rounded-sm [&_.artifact-img-caption]:block [&_.artifact-img-caption]:mt-1 [&_.artifact-img-caption]:text-center [&_.artifact-img-caption]:text-sm [&_.artifact-img-caption]:text-subtext">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm, [remarkMath, remarkMathOptions]]}
-        rehypePlugins={[rehypeNetworkImages, rehypeKatex]}
-        components={components}
-      >
-        {normalizeMarkdownForRendering(stripFrontmatter(markdown))}
-      </ReactMarkdown>
-    </div>
-  );
 }
 
 type PreviewKind = "markdown" | MediaPreviewKind | "text" | "download";
@@ -205,26 +117,63 @@ function useTextBody(projectId: string, entry: ArtifactEntry, kind: PreviewKind,
 function PreviewPane({
   projectId,
   entry,
+  onOpenFile,
   onDelete,
   artifactEntries,
 }: {
   projectId: string;
   entry: ArtifactEntry;
+  onOpenFile: (path: string, editing?: boolean) => void;
   onDelete: (path: string) => Promise<void>;
   artifactEntries: ArtifactEntry[];
 }) {
   const { showConfirmDialog } = useWorkspace().dialogs;
 
-  const { artifactUrl } = useWorkspace().api;
+  const { artifactUrl, artifactViewUrl } = useWorkspace().api;
 
   const kind = previewKind(entry);
-  const version = useFileVersion(projectId, artifactUrl(projectId, entry.path));
+  const { version } = useFileVersion(projectId, artifactUrl(projectId, entry.path));
   const { text, binary, truncated, error, wantsText } = useTextBody(projectId, entry, kind, version);
   const [showSource, setShowSource] = useState(false);
   const [mediaToolbarSlot, setMediaToolbarSlot] = useState<HTMLDivElement | null>(null);
   const isDoc = kind === "markdown";
   const mdFolder = entry.path.split("/").slice(0, -1).join("/");
   const rawUrl = `${artifactUrl(projectId, entry.path)}&v=${encodeURIComponent(version ?? `${entry.modifiedAt}:${entry.size}`)}`;
+  const entriesRef = useRef(artifactEntries);
+  entriesRef.current = artifactEntries;
+  const resolveImage = useCallback(
+    (src: string): ImageCandidate | null => {
+      if (isExternalMarkdownTarget(src)) return { url: src, viewUrl: src, resolveLink: () => null };
+      const target = resolveMarkdownTarget(mdFolder, src);
+      if (!target) return null;
+
+      const query = new URLSearchParams(target.query);
+      query.delete("path");
+      const querySuffix = query.toString();
+      const targetEntry = findArtifactEntry(entriesRef.current, target.path);
+      const entryVersion = targetEntry ? `&v=${targetEntry.modifiedAt}:${targetEntry.size}` : "";
+      const viewQuery = target.query ? `?${target.query}` : "";
+      return {
+        url: `${artifactUrl(projectId, target.path)}${querySuffix ? `&${querySuffix}` : ""}${entryVersion}${target.hash}`,
+        viewUrl: `${artifactViewUrl(projectId, target.path)}${viewQuery}${target.hash}`,
+        resolveLink: (href) => documentAssetTarget(target.path, href)?.path ?? null,
+      };
+    },
+    [artifactUrl, artifactViewUrl, mdFolder, projectId],
+  );
+  const handleOpenLink = useCallback(
+    (href: string) => {
+      if (href.startsWith("#")) return;
+      const { path } = splitLineSuffix(href);
+      if (isExternalMarkdownTarget(path)) {
+        if (/^(?:https?|mailto):/i.test(href)) window.open(href, "_blank", "noopener,noreferrer");
+        return;
+      }
+      const target = resolveMarkdownTarget(mdFolder, path);
+      if (target) onOpenFile(target.path);
+    },
+    [mdFolder, onOpenFile],
+  );
 
   let body: ReactNode;
   if (kind === "image" || kind === "audio" || kind === "video" || kind === "pdf") {
@@ -258,7 +207,18 @@ function PreviewPane({
       </LoadingRow>
     );
   } else if (isDoc && !showSource) {
-    body = <ArtifactMarkdown projectId={projectId} folder={mdFolder} markdown={text} entries={artifactEntries} />;
+    body = (
+      <div className="flex-1 min-h-0">
+        <MarkdownEditor
+          value={text}
+          readOnly
+          path={entry.path}
+          resolveImage={resolveImage}
+          onOpenLink={handleOpenLink}
+          onOpenFile={onOpenFile}
+        />
+      </div>
+    );
   } else {
     body = <CodeView text={text} path={entry.path} />;
   }
@@ -282,16 +242,27 @@ function PreviewPane({
           <span className="fpreview-size text-xs text-muted whitespace-nowrap shrink-0">{fmtBytes(entry.size)}</span>
         )}
         {isDoc && (
-          <IconButton
-            size="small"
-            active={showSource}
-            data-tip={showSource ? m.common_rendered_view() : m.common_view_source()}
-            data-tip-align="end"
-            aria-label={showSource ? m.common_rendered_view() : m.common_view_source()}
-            onClick={() => setShowSource((s) => !s)}
-          >
-            <Code size={14} />
-          </IconButton>
+          <>
+            <IconButton
+              size="small"
+              data-tip={m.artifacts_tab_edit_in_tab()}
+              data-tip-align="end"
+              aria-label={m.artifacts_tab_edit_in_tab()}
+              onClick={() => onOpenFile(entry.path, true)}
+            >
+              <Pencil size={14} />
+            </IconButton>
+            <IconButton
+              size="small"
+              active={showSource}
+              data-tip={showSource ? m.common_rendered_view() : m.common_view_source()}
+              data-tip-align="end"
+              aria-label={showSource ? m.common_rendered_view() : m.common_view_source()}
+              onClick={() => setShowSource((s) => !s)}
+            >
+              <Code size={14} />
+            </IconButton>
+          </>
         )}
         <IconButtonLink
           size="small"
@@ -323,10 +294,10 @@ function PreviewPane({
           <Trash2 size={14} />
         </IconButton>
       </div>
-      <div className={`fpreview-body flex-1 min-h-0 overflow-auto [&.doc]:pt-4.5 [&.doc]:px-7 [&.doc]:pb-12 [&.doc_.artifact-md]:max-w-readable [&.doc_.artifact-md]:my-0 [&.doc_.artifact-md]:mx-auto ${isDoc && !showSource ? "doc" : ""}`}>
+      <div className={`fpreview-body flex-1 min-h-0 ${isDoc && !showSource ? "flex flex-col overflow-hidden" : "overflow-auto"}`}>
         {body}
         {truncated && (
-          <div className="file-view-note py-2.5 px-4 text-sm text-muted">
+          <div className="file-view-note shrink-0 py-2.5 px-4 text-sm text-muted">
             {m.artifacts_tab_file_truncated({ size: fmtBytes(FILE_PREVIEW_BYTES) })}
           </div>
         )}
@@ -372,7 +343,7 @@ function TreeRows({
           const open = !collapsed.has(e.path);
           return (
             <div key={e.path} className="min-w-0 max-w-full">
-              <div className="file-tree-row flex w-full min-w-0 items-center gap-1.5 py-1 px-2.5 border-0 bg-transparent text-text text-start cursor-pointer font-[inherit] [&:hover]:bg-panel [&_>_svg]:shrink-0 [&_>_svg]:text-subtext [&_>_svg.file-tree-chevron]:text-muted artifact-tree-row [&.selected]:bg-panel [&.selected:hover]:bg-panel [&:hover_.ft-row-delete]:opacity-100" style={indent} onClick={() => onToggle(e.path)}>
+              <div className="file-tree-row flex w-full min-w-0 items-center gap-1.5 py-1 ps-2.5 pe-1.75 mac-titlebar:pe-2.25 border-0 bg-transparent text-text text-start cursor-pointer font-[inherit] [&:hover]:bg-panel [&_>_svg]:shrink-0 [&_>_svg]:text-subtext [&_>_svg.file-tree-chevron]:text-muted artifact-tree-row [&.selected]:bg-panel [&.selected:hover]:bg-panel [&:hover_.ft-row-delete]:opacity-100" style={indent} onClick={() => onToggle(e.path)}>
                 <button
                   data-keyboard-item
                   data-keyboard-path={e.path}
@@ -388,7 +359,7 @@ function TreeRows({
                 </button>
                 <span className="file-tree-name flex-1 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">{e.name}</span>
                 <IconButton size="small"
-                  className="ft-row-delete opacity-35 focus-visible:opacity-100"
+                  className="ft-row-delete -my-1 opacity-35 focus-visible:opacity-100"
                   data-tip={m.artifacts_tab_delete_folder()}
                   data-tip-align="end"
                   aria-label={m.artifact_delete_folder_label({ name: ltr(e.name) })}
@@ -404,7 +375,7 @@ function TreeRows({
                     });
                   }}
                 >
-                  <Trash2 size={12} />
+                  <Trash2 size={14} />
                 </IconButton>
               </div>
               {open && (e.children?.length ?? 0) > 0 && (
@@ -431,7 +402,7 @@ function TreeRows({
           return (
             <div
               key={e.path}
-              className="file-tree-row flex w-full min-w-0 items-center gap-1.5 py-1 px-2.5 border-0 bg-transparent text-text text-start font-[inherit] artifact-tree-row"
+              className="file-tree-row flex w-full min-w-0 items-center gap-1.5 py-1 ps-2.5 pe-1.75 mac-titlebar:pe-2.25 border-0 bg-transparent text-text text-start font-[inherit] artifact-tree-row"
               style={indent}
             >
               <FileTypeIcon name={e.name} />
@@ -449,7 +420,7 @@ function TreeRows({
             type="button"
             data-keyboard-item
             data-keyboard-path={e.path}
-            className={`file-tree-row flex w-full min-w-0 items-center gap-1.5 py-1 px-2.5 border-0 bg-transparent text-text text-start cursor-pointer font-[inherit] [&:hover]:bg-panel [&_>_svg]:shrink-0 [&_>_svg]:text-subtext [&_>_svg.file-tree-chevron]:text-muted artifact-tree-row [&.selected]:bg-panel [&.selected:hover]:bg-panel [&:hover_.ft-row-delete]:opacity-100 ${selected === e.path ? "selected" : ""}`}
+            className={`file-tree-row flex w-full min-w-0 items-center gap-1.5 py-1 ps-2.5 pe-1.75 mac-titlebar:pe-2.25 border-0 bg-transparent text-text text-start cursor-pointer font-[inherit] [&:hover]:bg-panel [&_>_svg]:shrink-0 [&_>_svg]:text-subtext [&_>_svg.file-tree-chevron]:text-muted artifact-tree-row [&.selected]:bg-panel [&.selected:hover]:bg-panel [&:hover_.ft-row-delete]:opacity-100 ${selected === e.path ? "selected" : ""}`}
             style={indent}
             title={m.a11y_artifact_preview({ path: ltr(e.path) })}
             aria-keyshortcuts="Space Enter"
@@ -505,7 +476,7 @@ export function ArtifactsTab({
 }: {
   project: Project;
   artifacts: ArtifactsListing | null;
-  onOpenFile: (path: string) => void;
+  onOpenFile: (path: string, editing?: boolean) => void;
   canRenameFile: (path: string) => boolean;
   remote?: boolean;
 }) {
@@ -521,11 +492,6 @@ export function ArtifactsTab({
   const [treeWidth, setTreeWidth] = useState(initialTreeWidth);
   const [contextMenu, setContextMenu] = useState<FileContextMenuTarget | null>(null);
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
-  const [order, setOrder] = useState<ArtifactOrder>("name");
-  const [filter, setFilter] = useState("");
-  const [filterCollapsed, setFilterCollapsed] = useState(NO_COLLAPSED_DIRS);
-  const [filterOpen, setFilterOpen] = useState(false);
-  const filterInputRef = useRef<HTMLInputElement>(null);
   const treeRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     try {
@@ -569,30 +535,13 @@ export function ArtifactsTab({
     if (!entry || entry.isDir) setSelected(null);
   }, [selected, artifacts]);
 
-  const sortedEntries = useMemo(
-    () => (artifacts ? sortArtifactEntries(artifacts.entries, order) : []),
-    [artifacts, order],
-  );
-  const visibleEntries = useMemo(
-    () => (filter.trim() ? filterArtifactEntries(sortedEntries, filter) : sortedEntries),
-    [sortedEntries, filter],
-  );
-  const filterActive = filter.trim() !== "";
-  const treeCollapsed = filterActive ? filterCollapsed : collapsed;
-  const changeFilter = (next: string) => {
-    setFilter(next);
-    setFilterCollapsed(NO_COLLAPSED_DIRS);
-  };
   const toggle = (path: string) =>
-    (filterActive ? setFilterCollapsed : setCollapsed)((prev) => {
+    setCollapsed((prev) => {
       const next = new Set(prev);
       if (next.has(path)) next.delete(path);
       else next.add(path);
       return next;
     });
-  useEffect(() => {
-    if (filterOpen) filterInputRef.current?.focus();
-  }, [filterOpen]);
 
   const remove = async (path: string) => {
     await mutDeleteArtifact.runAsHeadlessPromise(workspace, project.id, path, {});
@@ -626,7 +575,7 @@ export function ArtifactsTab({
     <TreeRows
       entries={entries}
       depth={0}
-      collapsed={treeCollapsed}
+      collapsed={collapsed}
       selected={selected}
       onToggle={toggle}
       onSelect={setSelected}
@@ -659,80 +608,10 @@ export function ArtifactsTab({
     <div className="files-tab h-full min-h-0 flex bg-background @container">
       <div className="ftree-pane relative shrink-0 flex flex-col min-h-0 border-s border-s-border-variant border-e border-e-border-variant bg-background [@container((max-width:_720px))]:!w-full" ref={treeRef} style={{ width: treeWidth }}>
         <div className="ftree-resizer absolute -end-[3px] top-0 bottom-0 w-1.5 cursor-col-resize z-30 [&:hover]:bg-resizer-hover [&:active]:bg-resizer-hover [@container((max-width:_720px))]:hidden" onPointerDown={resizeTree} />
-        <div className="pane-toolbar flex shrink-0 flex-col gap-2 bg-background px-3 pt-2.5 pb-2">
-          <div className="artifacts-toolbar-controls flex w-full items-center gap-1">
-            <Tooltip interactive content={m.history_order()}>
-              <OptionPicker
-                triggerIcon={<ArrowDownWideNarrow size={16} />}
-                choices={[
-                  { id: "name", label: m.artifacts_order_name() },
-                  { id: "oldest", label: m.history_order_oldest() },
-                  { id: "newest", label: m.history_order_newest() },
-                ]}
-                value={order}
-                header={m.history_order()}
-                title={m.history_order()}
-                variant="bare"
-                dropDown
-                align="left"
-                onSelect={(id) => {
-                  if (id === "newest" || id === "oldest" || id === "name") setOrder(id);
-                }}
-              />
-            </Tooltip>
-            <span className="flex-1" />
-            <Tooltip interactive content={m.artifacts_filter()}>
-              <IconButton
-                size="small"
-                active={filterActive}
-                className="artifacts-filter-trigger [&.active]:text-text"
-                aria-label={m.artifacts_filter()}
-                aria-pressed={filterOpen}
-                onClick={() => {
-                  setFilterOpen((open) => !open);
-                  if (filterOpen) changeFilter("");
-                }}
-              >
-                <Filter size={16} strokeWidth={2.5} />
-              </IconButton>
-            </Tooltip>
-          </div>
-          {filterOpen && (
-            <div className="relative flex w-full items-center">
-              <input
-                ref={filterInputRef}
-                className="artifacts-filter-input h-7 w-full rounded-md border border-border bg-background ps-2 pe-7 text-sm text-text outline-none [&:focus]:border-focus-border"
-                placeholder={m.artifacts_filter_placeholder()}
-                aria-label={m.artifacts_filter()}
-                value={filter}
-                onChange={(event) => changeFilter(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") {
-                    changeFilter("");
-                    setFilterOpen(false);
-                  }
-                }}
-              />
-              {filterActive && (
-                <IconButton
-                  size="small"
-                  className="absolute end-0.5"
-                  aria-label={m.artifacts_filter_clear()}
-                  onClick={() => changeFilter("")}
-                >
-                  <X size={13} />
-                </IconButton>
-              )}
-            </div>
-          )}
-        </div>
         <div data-keyboard-list className="ftree-scroll flex-1 min-h-0 overflow-y-auto file-tree py-1.5 px-0 text-sm">
-          {tree(visibleEntries)}
+          {tree(artifacts.entries)}
           {artifacts.truncated && (
             <p className="files-truncated m-0 py-2 px-3.5 text-sm text-muted">{m.artifacts_tab_listing_truncated_the_folder_has_more_artifacts()}</p>
-          )}
-          {visibleEntries.length === 0 && artifacts.entries.length > 0 && (
-            <p className="m-0 py-2 px-3.5 text-sm text-muted">{m.artifacts_filter_no_match()}</p>
           )}
         </div>
       </div>
@@ -741,6 +620,7 @@ export function ArtifactsTab({
           key={selectedEntry.path}
           projectId={project.id}
           entry={selectedEntry}
+          onOpenFile={onOpenFile}
           onDelete={remove}
           artifactEntries={artifacts.entries}
         />

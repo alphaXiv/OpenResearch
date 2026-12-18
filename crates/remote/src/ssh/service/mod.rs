@@ -68,11 +68,11 @@ pub struct ActiveRuns {
     runs: Vec<Value>,
 }
 
-pub fn active_runs(store: &store::Store) -> Result<ActiveRuns> {
-    Ok(ActiveRuns {
-        count: store.count_active_runs()?,
+pub fn active_runs(count: usize) -> ActiveRuns {
+    ActiveRuns {
+        count,
         runs: Vec::new(),
-    })
+    }
 }
 
 struct Broker {
@@ -254,7 +254,7 @@ async fn open(
 }
 
 async fn ensure() -> Result<Endpoint> {
-    let _storage_guard = system::data_dir::acquire_data_dir_read_lock()?;
+    let _storage_guard = system::lock::acquire_data_dir_read_lock()?;
     private_directory(&state::root())?;
     if let Ok(endpoint) = endpoint() {
         if tokio::time::timeout(
@@ -288,7 +288,7 @@ async fn ensure() -> Result<Endpoint> {
     if !locked {
         return Err(anyhow!("SSH service startup is busy; retry shortly."));
     }
-    let _lock = system::file_lock::FileLock::new(lock);
+    let _lock = system::lock::FileLock::new(lock);
     if let Ok(endpoint) = endpoint() {
         if exchange(&endpoint, None, json!({"op":"hello"}))
             .await
@@ -304,7 +304,7 @@ async fn ensure() -> Result<Endpoint> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    command.env("ORX_DATA_DIR", system::data_dir::data_dir());
+    command.env("ORX_DATA_DIR", system::paths::data_dir());
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -470,7 +470,7 @@ pub async fn run<F>(ask_active_runs: fn() -> F) -> Result<()>
 where
     F: std::future::Future<Output = Result<ActiveRuns>> + Send + 'static,
 {
-    let _storage_guard = system::data_dir::acquire_data_dir_read_lock()?;
+    let _storage_guard = system::lock::acquire_data_dir_read_lock()?;
     private_directory(&state::root())?;
     let lock = std::fs::OpenOptions::new()
         .create(true)
@@ -480,7 +480,7 @@ where
     if lock.try_lock().is_err() {
         return Ok(());
     }
-    let _lock = system::file_lock::FileLock::new(lock);
+    let _lock = system::lock::FileLock::new(lock);
     state::database()?;
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
     let endpoint = Endpoint {
@@ -488,7 +488,7 @@ where
         token: format!("{}{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4()),
         version: VERSION,
     };
-    system::atomic_write_with_mode(
+    system::paths::atomic_write_with_mode(
         &state::root().join("endpoint.json"),
         &serde_json::to_vec(&endpoint)?,
         Some(0o600),

@@ -1,4 +1,5 @@
 {
+  "protocol": 10,
   "commands": [
     {
       "name": "account.openresearch",
@@ -118,6 +119,27 @@
       },
       "input": {
         "$ref": "#/$defs/SetAgentProfileKeyReq"
+      },
+      "output": {
+        "$ref": "#/$defs/OkReply"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "agentProfiles.setKeyFromEnv",
+      "method": "PUT",
+      "path": "/api/agent-profiles/{id}/key/from-env",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/EntryPath"
+      },
+      "input": {
+        "$ref": "#/$defs/SavedEnvVar"
       },
       "output": {
         "$ref": "#/$defs/OkReply"
@@ -376,6 +398,27 @@
       },
       "error": {
         "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "artifacts.write",
+      "method": "PUT",
+      "path": "/api/projects/{id}/files",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "$ref": "#/$defs/WriteArtifactFileReq"
+      },
+      "output": {
+        "$ref": "#/$defs/SavedProjectFile"
+      },
+      "error": {
+        "$ref": "#/$defs/SaveFileError"
       }
     },
     {
@@ -844,6 +887,27 @@
       }
     },
     {
+      "name": "chats.queue.edit",
+      "method": "PATCH",
+      "path": "/api/chat/sessions/{id}/queue/{itemId}",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/QueueItemPath"
+      },
+      "input": {
+        "$ref": "#/$defs/EditQueuedReq"
+      },
+      "output": {
+        "$ref": "#/$defs/OkReply"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "chats.queue.retry",
       "method": "POST",
       "path": "/api/chat/sessions/{id}/queue/{itemId}",
@@ -1083,6 +1147,27 @@
       },
       "output": {
         "$ref": "#/$defs/OkReply"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "chats.resume",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/resume",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/SessionPath"
+      },
+      "input": {
+        "$ref": "#/$defs/ResumeChatReq"
+      },
+      "output": {
+        "$ref": "#/$defs/Resumed"
       },
       "error": {
         "$ref": "#/$defs/ApiError"
@@ -2090,6 +2175,27 @@
       }
     },
     {
+      "name": "harnesses.acp.saveKey",
+      "method": "PUT",
+      "path": "/api/harnesses/acp/{id}/key",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/EntryPath"
+      },
+      "input": {
+        "$ref": "#/$defs/SaveAcpKeyReq"
+      },
+      "output": {
+        "$ref": "#/$defs/OkReply"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "harnesses.acp.test",
       "method": "POST",
       "path": "/api/harnesses/acp/test",
@@ -2615,6 +2721,27 @@
       },
       "input": {
         "$ref": "#/$defs/AddProvider"
+      },
+      "output": {
+        "$ref": "#/$defs/CreatedId"
+      },
+      "error": {
+        "$ref": "#/$defs/OpenCodeError"
+      }
+    },
+    {
+      "name": "opencode.providers.addFromEnv",
+      "method": "POST",
+      "path": "/api/opencode/providers/from-env",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/AddProviderFromEnvReq"
       },
       "output": {
         "$ref": "#/$defs/CreatedId"
@@ -6412,6 +6539,32 @@
         "name"
       ]
     },
+    "AddProviderFromEnvReq": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string"
+        },
+        "envKey": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "icon": true
+      },
+      "required": [
+        "provider",
+        "envKey",
+        "name"
+      ]
+    },
     "AddRemoteHostReq": {
       "type": "object",
       "properties": {
@@ -6441,7 +6594,6 @@
     "AfterQuit": {
       "type": "string",
       "enum": [
-        "reports",
         "continues",
         "needsApp"
       ]
@@ -7733,6 +7885,10 @@
         },
         "busy": {
           "type": "boolean"
+        },
+        "paused": {
+          "type": "boolean",
+          "default": false
         },
         "contextUsage": {
           "anyOf": [
@@ -9627,6 +9783,17 @@
         "icon": true
       }
     },
+    "EditQueuedReq": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
     "Empty": {
       "type": "object"
     },
@@ -10952,6 +11119,10 @@
         {
           "type": "string",
           "pattern": "^acp:"
+        },
+        {
+          "type": "string",
+          "description": "An agent saved by a newer version of OpenResearch"
         }
       ]
     },
@@ -12328,6 +12499,12 @@
     "Me": {
       "type": "object",
       "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "avatarUrl": {
           "type": [
             "string",
@@ -12336,6 +12513,7 @@
         }
       },
       "required": [
+        "name",
         "avatarUrl"
       ]
     },
@@ -13213,6 +13391,9 @@
         },
         "canStartNewHost": {
           "type": "boolean"
+        },
+        "canUpdate": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -13227,7 +13408,8 @@
         "repairCommand",
         "installPaths",
         "uiPreferences",
-        "canStartNewHost"
+        "canStartNewHost",
+        "canUpdate"
       ]
     },
     "Operation": {
@@ -14018,6 +14200,35 @@
         "afterQuit"
       ]
     },
+    "PendingSession": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/SessionKind"
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
     "PendingWork": {
       "type": "object",
       "properties": {
@@ -14032,6 +14243,13 @@
           "items": {
             "$ref": "#/$defs/PendingRun"
           }
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PendingSession"
+          },
+          "default": []
         }
       },
       "required": [
@@ -15356,6 +15574,18 @@
             }
           ]
         },
+        "images": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "annotations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "target": {
           "type": [
             "object",
@@ -15391,6 +15621,9 @@
           ]
         },
         "canSteer": {
+          "type": "boolean"
+        },
+        "canEdit": {
           "type": "boolean"
         },
         "dispatchState": {
@@ -15642,6 +15875,9 @@
         },
         "canStartNewHost": {
           "type": "boolean"
+        },
+        "canUpdate": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -15656,7 +15892,8 @@
         "repairCommand",
         "installPaths",
         "uiPreferences",
-        "canStartNewHost"
+        "canStartNewHost",
+        "canUpdate"
       ]
     },
     "RemoteSessionPath": {
@@ -16124,6 +16361,10 @@
       "properties": {
         "stopAgents": {
           "type": "boolean"
+        },
+        "stopSessions": {
+          "type": "boolean",
+          "default": false
         }
       },
       "required": [
@@ -16143,6 +16384,66 @@
       "required": [
         "restarting",
         "version"
+      ]
+    },
+    "ResumeChatReq": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "serviceTier": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "permissionMode": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "planMode": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "reasoningLevel": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      }
+    },
+    "Resumed": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "turn": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SendMessageResult"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "ok"
       ]
     },
     "ReviseRequest": {
@@ -16456,6 +16757,17 @@
         "run"
       ]
     },
+    "SaveAcpKeyReq": {
+      "type": "object",
+      "properties": {
+        "apiKey": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "apiKey"
+      ]
+    },
     "SaveFileError": {
       "$ref": "#/$defs/ErrorDetail"
     },
@@ -16539,6 +16851,23 @@
       },
       "required": [
         "host"
+      ]
+    },
+    "SavedEnvVar": {
+      "type": "object",
+      "properties": {
+        "envKey": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "envKey"
       ]
     },
     "SavedLatexTemplate": {
@@ -16883,7 +17212,8 @@
     "SendMode": {
       "type": "string",
       "enum": [
-        "steer"
+        "steer",
+        "queue"
       ]
     },
     "SessionCurrentRun": {
@@ -17103,6 +17433,19 @@
       },
       "required": [
         "experiments"
+      ]
+    },
+    "SessionKind": {
+      "type": "string",
+      "enum": [
+        "terminal",
+        "command",
+        "signIn",
+        "agentSetup",
+        "ssh",
+        "share",
+        "import",
+        "dataDirectoryMove"
       ]
     },
     "SessionPath": {
@@ -17934,6 +18277,10 @@
         },
         "busy": {
           "type": "boolean"
+        },
+        "paused": {
+          "type": "boolean",
+          "default": false
         },
         "contextUsage": {
           "anyOf": [
@@ -21847,6 +22194,11 @@
         },
         "build": {
           "type": "string"
+        },
+        "dashboardProtocol": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
         }
       },
       "required": [
@@ -21863,7 +22215,8 @@
         "restartRequired",
         "canRestart",
         "instance",
-        "build"
+        "build",
+        "dashboardProtocol"
       ]
     },
     "UpdatedExperiment": {
@@ -22261,6 +22614,13 @@
               "type": "null"
             }
           ]
+        },
+        "sentAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
         }
       },
       "required": [
@@ -22549,6 +22909,27 @@
         "baseSha",
         "files",
         "diff"
+      ]
+    },
+    "WriteArtifactFileReq": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "expectedVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "content"
       ]
     },
     "WriteProjectFileReq": {

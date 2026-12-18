@@ -5,8 +5,8 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::plane::local_plane::ApiClient;
+use runs::is_terminal_status;
 use serde::Deserialize as _;
-use store::is_terminal_status;
 use system::error::{anyhow, Result};
 
 pub async fn run(args: crate::ServeArgs) -> Result<()> {

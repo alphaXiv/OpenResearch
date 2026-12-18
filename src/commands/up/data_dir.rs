@@ -6,14 +6,14 @@ pub(super) struct DataDirSettings {
     current: String,
     default_path: String,
     is_default: bool,
-    source: system::data_dir::DataDirSource,
+    source: system::paths::DataDirSource,
 }
 
 fn data_dir_json() -> DataDirSettings {
-    use system::data_dir::DataDirSource;
-    let current = system::data_dir::data_dir();
-    let default = system::data_dir::default_data_dir();
-    let source = system::data_dir::data_dir_source();
+    use system::paths::DataDirSource;
+    let current = system::paths::data_dir();
+    let default = system::paths::default_data_dir();
+    let source = system::paths::data_dir_source();
     DataDirSettings {
         current: current.to_string_lossy().into_owned(),
         default_path: default.to_string_lossy().into_owned(),
@@ -51,7 +51,7 @@ pub(super) struct DataDirReq {
 }
 
 fn ensure_not_env_forced() -> std::result::Result<(), ApiError> {
-    if system::data_dir::data_dir_source() == system::data_dir::DataDirSource::Env {
+    if system::paths::data_dir_source() == system::paths::DataDirSource::Env {
         return Err(ApiError(
             StatusCode::CONFLICT,
             "The data directory is pinned by the ORX_DATA_DIR environment \
@@ -140,7 +140,7 @@ impl command::Command for SetDataDir {
     ) -> std::result::Result<DataDirSettings, ApiError> {
         let state = cx.state;
         use crate::local::datadir::TargetIntent;
-        reject_if_moving(&state)?;
+        state.lifecycle.reject_if_moving()?;
         ensure_not_env_forced()?;
         let path = req.path.trim().to_string();
         if path.is_empty() {
@@ -163,14 +163,21 @@ impl command::Command for SetDataDir {
             .map_err(|e| ApiError::from(anyhow!("dashboard lock task failed: {e}")))?
             .map_err(|error| ApiError(StatusCode::CONFLICT, error.to_string()))?;
 
-        state.chat.shutdown_harnesses().await;
-        tokio::task::spawn_blocking(move || crate::config::set_settings_data_dir(Some(path)))
-            .await
-            .map_err(|e| ApiError::from(anyhow!("settings task failed: {e}")))??;
-        state.dashboard_locks.lock().unwrap().push(next_lock);
-        state.chat.shutdown_harnesses().await;
-        state.reopen.store(true, Ordering::SeqCst);
-        state.restart.notify_one();
+        agents::shutdown().await;
+        tokio::task::spawn_blocking(move || {
+            system::settings::update(|settings| settings.set_data_dir(Some(path)))
+        })
+        .await
+        .map_err(|e| ApiError::from(anyhow!("settings task failed: {e}")))??;
+        state
+            .lifecycle
+            .dashboard_locks
+            .lock()
+            .unwrap()
+            .push(next_lock);
+        agents::shutdown().await;
+        state.lifecycle.reopen.store(true, Ordering::SeqCst);
+        state.lifecycle.restart.notify_one();
         Ok(data_dir_json())
     }
 }
@@ -206,7 +213,7 @@ impl command::Command for MoveDataDir {
 }
 
 async fn move_data_dir(
-    state: AppState,
+    state: Server,
     req: DataDirReq,
 ) -> std::result::Result<MoveStarted, ApiError> {
     use crate::local::datadir::TargetIntent;
@@ -219,6 +226,7 @@ async fn move_data_dir(
     }
 
     if state
+        .lifecycle
         .data_dir_move_in_progress
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
@@ -228,23 +236,25 @@ async fn move_data_dir(
             "A data-directory move is already in progress.".into(),
         ));
     }
+    let held = Hold::session(PendingSession::new(SessionKind::DataDirectoryMove, None));
 
-    let release = |state: &AppState| {
+    let release = |state: &Server| {
         state
+            .lifecycle
             .data_dir_move_in_progress
             .store(false, Ordering::SeqCst);
         state.harnesses.flush_disk_cache();
     };
 
-    let data_dir_guard = state.data_dir_gate.clone().lock_owned().await;
-    let source_data_dir = system::data_dir::data_dir();
+    let data_dir_guard = state.lifecycle.data_dir_gate.clone().lock_owned().await;
+    let source_data_dir = system::paths::data_dir();
     let move_token = uuid::Uuid::new_v4().to_string();
     if let Err(error) = remote::ssh::service::shutdown_idle().await {
         release(&state);
         return Err(ApiError(StatusCode::CONFLICT, error.to_string()));
     }
     let (move_store, move_lock) = match Store::open().and_then(|store| {
-        let lock = system::data_dir::acquire_data_dir_move_lock()?;
+        let lock = system::lock::acquire_data_dir_move_lock()?;
         Ok((store, lock))
     }) {
         Ok(claim) => claim,
@@ -257,8 +267,10 @@ async fn move_data_dir(
             ));
         }
     };
-    let move_claimed = move_store
-        .claim_data_dir_move(&move_token, &state.chat.turns.held_turn_leases())
+    let leases = state.lifecycle.leases.clone();
+    let move_claimed = leases
+        .at(move_store.data_dir())
+        .claim_data_dir_move(&move_token, &state.turns.state().held_leases())
         .unwrap_or(false);
     if !move_claimed {
         release(&state);
@@ -269,16 +281,16 @@ async fn move_data_dir(
     }
 
     let release_move_claim = |token: &str| {
-        if let Ok(store) = Store::open() {
-            let _ = store.release_data_dir_move(token);
-        }
+        let _ = leases
+            .at(&system::paths::data_dir())
+            .release_data_dir_move(token);
     };
 
-    let busy = state.chat.turns.busy_sessions().await;
+    let busy = state.turns.busy().await;
     let active_runs = tokio::task::spawn_blocking(active_run_count)
         .await
         .unwrap_or(0);
-    let active_operations = state.project_lifecycle.operation_count();
+    let active_operations = state.lifecycle.projects.operation_count();
     if !busy.is_empty() || active_runs > 0 || active_operations > 0 {
         release_move_claim(&move_token);
         release(&state);
@@ -293,7 +305,7 @@ async fn move_data_dir(
         ));
     }
 
-    let entries = match remote::keep::entries() {
+    let entries = match keep::entries() {
         Ok(entries) => entries,
         Err(error) => {
             release_move_claim(&move_token);
@@ -304,7 +316,7 @@ async fn move_data_dir(
     let terminals = entries
         .into_iter()
         .filter(|entry| {
-            use remote::keep::{Liveness, Owner, Record};
+            use keep::{Liveness, Owner, Record};
             entry.liveness != Liveness::Dead
                 && matches!(
                     entry.owner,
@@ -361,22 +373,21 @@ async fn move_data_dir(
             }
         };
 
-    let chat = state.chat.clone();
     let events = state.events.clone();
-    chat.shutdown_harnesses().await;
-    turns::adoption::stop_kept(
-        |owner| !matches!(owner, Some(remote::keep::Owner::Terminal { .. })),
-        "the data directory moved",
-    )
-    .await;
+    agents::shutdown().await;
+    state.turns.stop_kept_for_data_dir_move().await;
 
     state.harnesses.wait_persist_idle();
     let harnesses = state.harnesses.clone();
-    let flag = state.data_dir_move_in_progress.clone();
-    let dashboard_locks = state.dashboard_locks.clone();
-    let (restart, reopen) = (state.restart.clone(), state.reopen.clone());
+    let flag = state.lifecycle.data_dir_move_in_progress.clone();
+    let dashboard_locks = state.lifecycle.dashboard_locks.clone();
+    let (restart, reopen) = (
+        state.lifecycle.restart.clone(),
+        state.lifecycle.reopen.clone(),
+    );
     let target = std::path::PathBuf::from(path);
     tokio::spawn(async move {
+        let _held = held;
         let _data_dir_guard = data_dir_guard;
         let _move_lock = move_lock;
         use crate::local::datadir::MoveProgress;
@@ -400,7 +411,7 @@ async fn move_data_dir(
         match result {
             Ok(Ok(outcome)) => {
                 dashboard_locks.lock().unwrap().push(next_lock);
-                chat.shutdown_harnesses().await;
+                agents::shutdown().await;
                 events.emit(UiEvent::DataDirMoveDone(outcome));
                 reopen.store(true, Ordering::SeqCst);
             }
@@ -411,14 +422,12 @@ async fn move_data_dir(
                 error: format!("move task panicked: {e}"),
             }),
         }
-        if source_data_dir.exists() {
-            if let Ok(store) = Store::open_at(source_data_dir) {
-                let _ = store.release_data_dir_move(&move_token);
-            }
-        }
-        if let Ok(store) = Store::open() {
-            let _ = store.release_data_dir_move(&move_token);
-        }
+        let _ = leases
+            .at(&source_data_dir)
+            .release_data_dir_move(&move_token);
+        let _ = leases
+            .at(&system::paths::data_dir())
+            .release_data_dir_move(&move_token);
         flag.store(false, Ordering::SeqCst);
         harnesses.flush_disk_cache();
         if reopen.load(Ordering::SeqCst) {
@@ -431,6 +440,6 @@ async fn move_data_dir(
 
 fn active_run_count() -> usize {
     Store::open()
-        .and_then(|s| s.count_active_runs())
+        .and_then(|s| runs::count_active_runs(&s, compute::jobs::localbox::orphaned_job_is_running))
         .unwrap_or(0)
 }

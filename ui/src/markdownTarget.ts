@@ -66,7 +66,7 @@ export function documentAssetTarget(documentPath: string, src: string, preserveL
 
 export interface ImageCandidate {
   url: string;
-  resolveAsset: (src: string) => string | null;
+  viewUrl: string;
   resolveLink: (href: string) => string | null;
 }
 
@@ -100,6 +100,13 @@ export function firstCitedLine(lines: string): number | undefined {
 
 export function isWindowsDrivePath(src: string): boolean {
   return /^[a-z]:[\\/]/i.test(src);
+}
+
+export function isFileHref(href: string): boolean {
+  if (nativeMarkdownPath(href)) return true;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(href)) return false; // has a scheme
+  if (href.startsWith("#") || href.startsWith("//")) return false;
+  return true;
 }
 
 export function nativeMarkdownPath(target: string): string | null {

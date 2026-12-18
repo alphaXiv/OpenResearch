@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
-import type { Step } from './agent.ts'
+import type { SteerFault, Step } from './agent.ts'
 
 type Event = Record<string, unknown>
 type Rpc = { id?: number; method?: string; params?: any; result?: any; error?: any }
@@ -112,17 +112,16 @@ function startBridge() {
   })
 }
 
-async function permission(command: string) {
+async function permission(name: string, input: object) {
   const id = `toolu_${nextId++}`
-  const input = { command }
-  assistant([{ type: 'tool_use', id, name: 'Bash', input }])
+  assistant([{ type: 'tool_use', id, name, input }])
   if (option('--permission-prompt-tool') !== 'mcp__orx__approve') return toolResult(id, 'approved', false)
   bridge ??= startBridge()
   const call = await bridge
-  const answer = await call('tools/call', { name: 'approve', arguments: { tool_name: 'Bash', input, tool_use_id: id } })
-  const decision = JSON.parse(answer.result.content[0].text) as { behavior: string; message?: string }
-  if (decision.behavior === 'allow') toolResult(id, 'approved', false)
-  else toolResult(id, decision.message ?? 'denied', true)
+  const answer = await call('tools/call', { name: 'approve', arguments: { tool_name: name, input, tool_use_id: id } })
+  const decision = JSON.parse(answer.result.content[0].text) as { behavior: string; message?: string; updatedInput?: { answers?: object } }
+  if (decision.behavior !== 'allow') toolResult(id, decision.message ?? 'denied', true)
+  else toolResult(id, decision.updatedInput?.answers ? JSON.stringify(decision.updatedInput.answers) : 'approved', false)
 }
 
 async function turn(uuid: string, text: string) {
@@ -160,7 +159,8 @@ async function turn(uuid: string, text: string) {
       last = step.say
     } else if ('think' in step) stream('thinking', step.think)
     else if ('run' in step) await bash(step.run)
-    else if ('permission' in step) await permission(step.permission)
+    else if ('permission' in step) await permission('Bash', { command: step.permission })
+    else if ('question' in step) await permission('AskUserQuestion', { questions: [{ question: step.question, header: 'Question', options: step.options.map((label) => ({ label })), multiSelect: false }] })
     else if ('hold' in step) await fetch(`${control}/hold/${encodeURIComponent(step.hold)}`, { method: 'POST' })
     else if ('exit' in step) process.exit(step.exit)
   }
@@ -180,8 +180,10 @@ async function turn(uuid: string, text: string) {
 }
 
 async function steer(uuid: string, text: string) {
+  const fault: SteerFault = control ? await (await fetch(`${control}/steer`, { method: 'POST', body: JSON.stringify({ text }) })).json() : {}
+  if (fault.hold) await fetch(`${control}/hold/${encodeURIComponent(fault.hold)}`, { method: 'POST' })
+  if (!busy) return turn(uuid, text)
   emit({ type: 'command_lifecycle', state: 'started', command_uuid: uuid })
-  if (control) await fetch(`${control}/steer`, { method: 'POST', body: JSON.stringify({ text }) })
   stream('text', `Steer received: ${text.split('\n').at(-1)}`)
 }
 

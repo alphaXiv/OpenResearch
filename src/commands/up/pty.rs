@@ -79,7 +79,7 @@ async fn send_ssh_connect_error(
     error: String,
 ) {
     if matches!(backend, SshConnectBackend::Ssh) {
-        record_ssh_host_test(&ssh_connect_failure(host, error.clone())).await;
+        remote::ssh::record_host_test(&ssh_connect_failure(host, error.clone())).await;
     }
     let _ = socket
         .send(Message::Text(
@@ -91,16 +91,18 @@ async fn send_ssh_connect_error(
     close_socket(socket).await;
 }
 
-pub(crate) async fn ssh_connect(
+pub(super) async fn ssh_connect(
+    State(state): State<Server>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
     Query(req): Query<SshConnectReq>,
 ) -> Response {
     let target = remote::ssh::SshTarget::alias(req.host.trim());
-    ssh_connect_to_target(headers, ws, req, target).await
+    ssh_connect_to_target(Some(state.runs.runs.clone()), headers, ws, req, target).await
 }
 
 pub(crate) async fn ssh_connect_to_target(
+    runs: Option<Arc<::runs::Runs>>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
     req: SshConnectReq,
@@ -114,10 +116,13 @@ pub(crate) async fn ssh_connect_to_target(
     if host.is_empty() {
         return bad_request("host is required").into_response();
     }
-    let active = Active::new();
+    let held = match admit_session(PendingSession::new(SessionKind::Ssh, host.clone())).await {
+        Ok(held) => held,
+        Err(unavailable) => return unavailable.into_response(),
+    };
     ws.on_upgrade(move |socket| async move {
-        let _active = active;
-        ssh_connect_socket(socket, host, req.backend, target).await
+        let _held = held;
+        ssh_connect_socket(runs, socket, host, req.backend, target).await
     })
 }
 
@@ -132,9 +137,12 @@ pub(crate) async fn ssh_run_to_target(
         return ApiError(StatusCode::FORBIDDEN, "SSH terminal origin rejected".into())
             .into_response();
     }
-    let active = Active::new();
+    let held = match admit_session(PendingSession::new(SessionKind::Ssh, host.clone())).await {
+        Ok(held) => held,
+        Err(unavailable) => return unavailable.into_response(),
+    };
     ws.on_upgrade(move |socket| async move {
-        let _active = active;
+        let _held = held;
         ssh_run_socket(socket, host, target, command).await
     })
 }
@@ -273,6 +281,7 @@ pub(super) fn terminal_env() -> Vec<(&'static str, Option<std::ffi::OsString>)> 
 }
 
 async fn ssh_connect_socket(
+    runs: Option<Arc<::runs::Runs>>,
     mut socket: WebSocket,
     host: String,
     backend: SshConnectBackend,
@@ -295,15 +304,20 @@ async fn ssh_connect_socket(
         SshConnectBackend::Ssh => "ssh",
         SshConnectBackend::Slurm => "slurm",
     };
-    let connect = api_v2::check_compute(
-        api_v2::ComputeAction::Connect,
-        api_v2::ComputeArgs {
-            backend: Some(backend_name.to_owned()),
-            host: Some(host.clone()),
-            ..Default::default()
-        },
-        Some(prompt),
-    );
+    let target_host = host.clone();
+    let connect = async move {
+        runs.ok_or_else(|| anyhow!("Run engine is not initialized"))?
+            .compute(
+                api_v2::ComputeAction::Connect,
+                api_v2::ComputeArgs {
+                    backend: Some(backend_name.to_owned()),
+                    host: Some(target_host),
+                    ..Default::default()
+                },
+                Some(prompt),
+            )
+            .await
+    };
     tokio::pin!(connect);
     let mut pending: Option<tokio::sync::oneshot::Sender<String>> = None;
     let mut answer = String::new();
@@ -460,7 +474,7 @@ pub(super) async fn relay_pty(
     session: PtySession,
     mut output: Option<&mut String>,
     size: &mut PtySize,
-    mut screen: Option<&mut harness_setup::TerminalScreen>,
+    mut screen: Option<&mut agents::setup::TerminalScreen>,
 ) -> Option<std::result::Result<portable_pty::ExitStatus, String>> {
     let PtySession {
         master,

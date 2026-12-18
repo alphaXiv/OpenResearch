@@ -1,14 +1,14 @@
-use std::path::Path;
-
 use super::reconcile::{is_tombstone, Change, ABANDONED};
 use super::{
-    handle_of, phase_of, process, Backend, Engine, Fence, Handle, LaunchError, Phase, Recovery,
-    RunIntent, StoreFence,
+    handle_of, phase_of, process, Backend, Engine, Handle, LaunchError, Phase, Recovery, RunIntent,
+    StoreFence,
 };
+use crate::db::RunsDb;
+use crate::db::SubmittingRun;
+use compute::backend::ExpRunArgs;
 use compute::SourceSnapshot;
-use store::{
-    Contact, EngineRunState, LaunchSpec, LocalExperiment, Store, SubmissionFence, SubmittingRun,
-};
+use compute::{Contact, EngineRunState, LaunchSpec, SubmissionFence};
+use store::{LocalExperiment, Store};
 use system::clock::backoff;
 use system::error::{anyhow, Result};
 
@@ -36,7 +36,7 @@ fn end_attempt(
 
 impl Engine {
     pub fn insert(&self, run: SubmittingRun<'_>) -> Result<()> {
-        self.store().insert_submitting_run(run)?;
+        RunsDb(&self.store()).insert_submitting_run(run)?;
         Ok(())
     }
 
@@ -61,7 +61,7 @@ impl Engine {
             taken_at,
             submitter: None,
         };
-        if !self.store().set_submission_fence(run_id, attempt, &fence)? {
+        if !RunsDb(&self.store()).set_submission_fence(run_id, attempt, &fence)? {
             self.commit(run_id, |phase, state| {
                 if state.submission_fence.is_some() {
                     return Change::default();
@@ -71,7 +71,7 @@ impl Engine {
             return Ok(None);
         }
         let (run, state) = self.load(run_id)?;
-        let intent = RunIntent::new(run, &state)?;
+        let intent = RunIntent::new(run, &state, crate::env::RUN_ENV)?;
         let fence = StoreFence {
             store: &self.store,
             run_id,
@@ -88,7 +88,7 @@ impl Engine {
                 })?;
             }
             Err(LaunchError::Blocked { contact }) => {
-                let cleared = self.store().clear_submission_fence(run_id, attempt)?;
+                let cleared = RunsDb(&self.store()).clear_submission_fence(run_id, attempt)?;
                 self.commit(run_id, |phase, state| {
                     if cleared
                         && phase == Phase::Submitting
@@ -168,17 +168,14 @@ impl Engine {
                     return self.unknown(run_id, "The previous submitter could not be stopped.");
                 }
             }
-            let intent = RunIntent::new(run, &state)?;
+            let intent = RunIntent::new(run, &state, crate::env::RUN_ENV)?;
             let recovery_fence = StoreFence {
                 store: &self.store,
                 run_id,
                 attempt,
                 taken_at: fence.taken_at,
             };
-            match backend
-                .recover_with_cancel(&intent, &|| recovery_fence.cancelled())
-                .await
-            {
+            match backend.recover(&intent, &recovery_fence).await {
                 Recovery::Found(handle) => {
                     return self.found(backend, run_id, attempt, handle).await
                 }
@@ -186,7 +183,7 @@ impl Engine {
                     return self.commit(run_id, |_, _| Change::contact(Contact::Live))
                 }
                 Recovery::Absent => {
-                    if !self.store().advance_submission_attempt(run_id, attempt)? {
+                    if !RunsDb(&self.store()).advance_submission_attempt(run_id, attempt)? {
                         return self.commit(run_id, |phase, state| {
                             end_attempt(attempt, phase, state, None)
                         });
@@ -247,10 +244,10 @@ impl Engine {
         backend: &dyn Backend,
         run_id: &str,
         reason: &str,
-        stop: Option<&store::StopContext>,
+        stop: Option<&crate::db::StopContext>,
     ) -> Result<bool> {
         if !self.accept_stop(run_id, |store| {
-            store.accept_run_stop(run_id, Some(reason), stop)
+            RunsDb(store).accept_run_stop(run_id, Some(reason), stop)
         })? {
             return Ok(false);
         }
@@ -291,8 +288,7 @@ impl Engine {
     }
 
     pub fn abandon(&self, run_id: &str) -> Result<bool> {
-        if self
-            .store()
+        if RunsDb(&self.store())
             .accept_run_stop(run_id, Some("Abandoned."), None)?
             .is_none()
         {
@@ -312,216 +308,34 @@ impl Engine {
     }
 }
 
-#[derive(clap::Args, Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ExpRunArgs {
-    #[serde(rename = "experimentId")]
-    pub exp_id: String,
-    /// Estimate stage and total duration from the parent, and their cost on the chosen compute,
-    /// without launching a run.
-    #[arg(long)]
-    #[serde(skip)]
-    pub estimate: bool,
-    /// Disk in GB for a `--backend openresearch` instance (default 100).
-    #[arg(long)]
-    pub disk: Option<i64>,
-    /// Provider for a `--backend openresearch` GPU flavor. When omitted, the
-    /// cheapest qualified offer is selected.
-    #[arg(long)]
-    pub provider: Option<String>,
-    /// orx-supervised executor: `hf` (Hugging Face Jobs,
-    /// billed to your HF account), `modal` (a Modal Sandbox on your own Modal
-    /// account, billed per second), `k8s` (a Job on your own Kubernetes
-    /// cluster), `ssh` (a detached process on one of your own boxes), `slurm`
-    /// (a batch job on your Slurm cluster, submitted via its login node),
-    /// `ray` (a job on your Ray cluster, via the Ray Jobs API), `vercel` (a
-    /// CPU-only Vercel Sandbox microVM on your own Vercel project), `openresearch`
-    /// (an ephemeral OpenResearch GPU/CPU box billed to your org; needs
-    /// `orx login`), `tinker` (a local controller using remote Tinker model
-    /// compute), or `local` (a detached process on this machine). k8s,
-    /// ssh, slurm, ray, openresearch, tinker, and local are local
-    /// experiments only. The run engine in the OpenResearch server submits
-    /// the job and records its status and logs locally. Omitted on a local experiment: launches on
-    /// the configured default compute target, if set.
-    #[arg(long)]
-    pub backend: Option<String>,
-    /// Hardware flavor. With `--backend hf`: t4-small, a10g-small, a100-large,
-    /// h200, … With `--backend modal`: a Modal GPU (t4, l4, a10g, a100,
-    /// a100-80gb, l40s, h100, h200, or e.g. h100:2) or cpu/cpu-large. With
-    /// `--backend slurm`: a GPU request as a GRES spec (h100:2 → --gres=gpu:h100:2;
-    /// plain `gpu` → one GPU; `cpu` → none; omitted uses the default flavor, if
-    /// the default backend is slurm, else none). With `--backend ray`: optional
-    /// entrypoint resources (`cpu:2`, `gpu:1`, `gpu:1,mem:8GiB`; omit to reserve
-    /// nothing). With `--backend vercel`: optional vCPUs (cpu = 2, cpu-<n> or
-    /// <n>: 1 or an even number up to 32; 2 GB memory each; plans cap this at
-    /// 4 on Hobby, 8 on Pro, and 32 on Enterprise). With `--backend openresearch`: a GPU id from `orx compute`
-    /// (h100_sxm, or h100_sxm:2 for two) or a CPU flavor (cpu5c/cpu5g/cpu5m, or
-    /// cpu5c:32 for the vCPU tier). Not used by k8s (see --manifest) or ssh
-    /// (see --host).
-    #[arg(long)]
-    pub flavor: Option<String>,
-    /// The org to bill the box to (with `--backend openresearch`). Omit when
-    /// you belong to exactly one org.
-    #[arg(long)]
-    pub org: Option<String>,
-    /// The ~/.ssh/config host alias (SSH defaults to its saved default host), or the
-    /// cluster login node (with `--backend slurm`; defaults to the slurm
-    /// settings' host).
-    #[arg(long)]
-    pub host: Option<String>,
-    /// Existing running Docker container on the SSH host (name or ID).
-    #[arg(long, conflicts_with = "no_container")]
-    pub container: Option<String>,
-    /// Run directly on the SSH host, overriding its saved container.
-    #[arg(long)]
-    #[serde(default)]
-    pub no_container: bool,
-    /// Repo-relative path to the k8s manifest on the experiment branch (with
-    /// `--backend k8s`; default .orx/k8s.yaml). The manifest declares the run's
-    /// resources — image, GPUs, topology — and orx injects the run script, env
-    /// Secret, labels, and a default timeout. See `orx skill` for the contract.
-    #[arg(long)]
-    pub manifest: Option<String>,
-    /// Docker image for the job (with `--backend hf/modal`). Defaults to
-    /// python:3.12 on CPU flavors, a CUDA pytorch image otherwise. With
-    /// `--backend vercel`, a Vercel Container Registry image (default
-    /// vercel/sandbox/python:3.14). With
-    /// `--backend k8s`, set the image in the manifest instead.
-    #[arg(long)]
-    pub image: Option<String>,
-    /// Job timeout (with `--backend hf/modal/vercel/k8s/slurm/openresearch`): 90s,
-    /// 30m, 4h, 1d. Default 4h (HF's own default is only 30 minutes; Vercel
-    /// defaults to 40m on Hobby so a 45-minute session still includes 5 minutes
-    /// to read logs and the exit status, and caps a session at 24h otherwise). With
-    /// `--backend k8s` it counts from the run's start, excluding the wait for a
-    /// node or image, unless the manifest sets activeDeadlineSeconds. With `--backend slurm` it becomes `#SBATCH --time=` and
-    /// has no 4h default — unset falls back to the slurm settings, then the
-    /// cluster's own limit. With `--backend openresearch` it bounds the run's
-    /// wall clock on the box (the box itself is deleted when the run ends).
-    /// Not supported with `--backend ray` (Ray Jobs have no time limit).
-    #[arg(long)]
-    pub timeout: Option<String>,
-    /// Cores for the job (with `--backend slurm`): `#SBATCH --cpus-per-task=`.
-    /// Omitted falls back to the slurm settings, then the partition default —
-    /// which on many clusters is a single core, whatever the GPU request.
-    #[arg(long)]
-    pub cpus: Option<u32>,
-    /// Host memory for the job (with `--backend slurm`): `#SBATCH --mem=`, in
-    /// Slurm's own syntax (64G, 4000M, or a bare number for megabytes).
-    /// Omitted falls back to the slurm settings, then the partition default,
-    /// which is usually `DefMemPerCPU` × the core count — so raising `--cpus`
-    /// raises memory with it.
-    #[arg(long)]
-    pub mem: Option<String>,
-    /// Slurm partition for this run; overrides the saved default. Accepts comma-separated names.
-    #[arg(long)]
-    pub partition: Option<String>,
-    /// Slurm quality of service for this run (`#SBATCH --qos=`); overrides the saved default.
-    #[arg(long)]
-    pub qos: Option<String>,
-    /// Slurm nodes to run on (`#SBATCH --nodelist=`), e.g. node[01-04].
-    #[arg(long)]
-    pub nodelist: Option<String>,
-    /// Slurm node features to require (`#SBATCH --constraint=`), e.g. a100&ib.
-    #[arg(long)]
-    pub constraint: Option<String>,
-    /// Slurm nodes to avoid (`#SBATCH --exclude=`), e.g. node07.
-    #[arg(long)]
-    pub exclude: Option<String>,
-    /// An extra `#SBATCH` line for this run, such as --sbatch-arg='--rsc g=1'; repeatable,
-    /// written after the saved ones. Options orx writes itself are refused.
-    #[arg(long = "sbatch-arg", value_name = "ARG", allow_hyphen_values = true)]
-    #[serde(default)]
-    pub sbatch_args: Vec<String>,
-    /// Launch even when another run is already in flight for this experiment.
-    #[arg(long)]
-    #[serde(default)]
-    pub force: bool,
-    /// The chat that ran `orx exp run`, which `orx up` takes from the request's caller.
-    #[arg(skip)]
-    #[serde(skip)]
-    pub chat_session_id: Option<String>,
-    #[arg(long, hide = true)]
-    pub invocation_context: Option<String>,
-    /// The native agent CLI whose shell ran `orx exp run`, read once in that process.
-    #[arg(skip)]
-    pub agent_origin: Option<String>,
-    /// The Codex thread whose turn ran `orx exp run`, read once in that process.
-    #[arg(skip)]
-    #[serde(default)]
-    pub codex_thread_id: Option<String>,
-    /// The caller's compute settings, which must be the server's.
-    #[arg(skip)]
-    #[serde(default)]
-    pub caller_config_dir: Option<std::path::PathBuf>,
-    /// The caller's interpreter overrides (`ORX_MODAL_PYTHON`, …), which must be the server's.
-    #[arg(skip)]
-    #[serde(default)]
-    pub caller_python_overrides: std::collections::BTreeMap<String, String>,
-    /// What the caller's config dir sets for this backend; absent from an orx that sends only
-    /// the dir.
-    #[arg(skip)]
-    #[serde(default)]
-    pub caller_compute_settings: Option<std::collections::BTreeMap<String, Option<String>>>,
-}
-
-fn codex_running_turn_identity(thread: &str) -> Option<store::InvocationIdentity> {
-    let (turn, model) = agents::codex::running_turn_model(thread)?;
-    let key = agents::codex::reroute_key(thread, &turn);
-    let rerouted = store::Store::open()
-        .ok()?
-        .native_invocation_identity("codex", &key)
-        .ok()
-        .flatten()
-        .map(|identity| identity.model);
-    Some(store::InvocationIdentity {
-        harness: "codex".into(),
+fn codex_running_turn_identity(thread: &str) -> Option<turns::db::InvocationIdentity> {
+    let (harness, key, model) = agents::running_turn_attribution(thread)?;
+    let rerouted =
+        turns::db::native_invocation_identity(&store::Store::open().ok()?, &harness, &key)
+            .ok()
+            .flatten()
+            .map(|identity| identity.model);
+    Some(turns::db::InvocationIdentity {
+        harness,
         model: rerouted.or(model)?,
         provider: None,
     })
 }
 
-impl ExpRunArgs {
-    pub fn run_spec(&self) -> compute::api::RunSpec {
-        compute::api::RunSpec {
-            exp_id: self.exp_id.clone(),
-            backend: self.backend.clone(),
-            flavor: self.flavor.clone(),
-            image: self.image.clone(),
-            timeout: self.timeout.clone(),
-            host: self.host.clone(),
-            container: self.container.clone(),
-            no_container: self.no_container,
-            manifest: self.manifest.clone(),
-            org: self.org.clone(),
-            disk: self.disk,
-            provider: self.provider.clone(),
-            cpus: self.cpus,
-            mem: self.mem.clone(),
-            partition: self.partition.clone(),
-            qos: self.qos.clone(),
-            nodelist: self.nodelist.clone(),
-            constraint: self.constraint.clone(),
-            exclude: self.exclude.clone(),
-            sbatch_args: self.sbatch_args.clone(),
-            caller_python_overrides: self.caller_python_overrides.clone(),
-            project: Default::default(),
-        }
+fn invocation_identity(
+    args: &ExpRunArgs,
+) -> system::error::Result<Option<turns::db::InvocationIdentity>> {
+    let identity: Option<turns::db::InvocationIdentity> = match &args.invocation_context {
+        Some(json) => Some(serde_json::from_str(json)?),
+        None => args
+            .codex_thread_id
+            .as_deref()
+            .and_then(codex_running_turn_identity),
+    };
+    if let Some(identity) = &identity {
+        identity.validate()?;
     }
-
-    pub fn invocation_identity(&self) -> system::error::Result<Option<store::InvocationIdentity>> {
-        let identity: Option<store::InvocationIdentity> = match &self.invocation_context {
-            Some(json) => Some(serde_json::from_str(json)?),
-            None => self
-                .codex_thread_id
-                .as_deref()
-                .and_then(codex_running_turn_identity),
-        };
-        if let Some(identity) = &identity {
-            identity.validate()?;
-        }
-        Ok(identity)
-    }
+    Ok(identity)
 }
 
 pub struct Submission {
@@ -534,7 +348,7 @@ pub struct Submission {
     pub telemetry_report: Option<serde_json::Value>,
 }
 
-pub async fn submit<F, Fut>(args: &ExpRunArgs, insert: F) -> Result<String>
+pub async fn submit<F, Fut>(owners: store::Owners, args: &ExpRunArgs, insert: F) -> Result<String>
 where
     F: FnOnce(Submission) -> Fut,
     Fut: std::future::Future<Output = Result<()>>,
@@ -542,12 +356,11 @@ where
     let mut spec = args.run_spec();
     compute::validate_run_args(&spec)?;
     let backend_id = spec.backend.as_deref().unwrap_or("local");
-    let backend = compute::backend(backend_id)?;
     let store = Store::open()?;
     let own = super::experiments::experiment_project_settings(&args.exp_id)?;
     spec.project.k8s_namespace = own.k8s_namespace;
     spec.project.slurm = own.slurm;
-    let preflight = backend.preflight(&spec).await?;
+    let preflight = compute::check(&spec).await?;
     if !preflight.ready {
         return Err(anyhow!(
             "{}",
@@ -557,8 +370,8 @@ where
                 .unwrap_or_else(|| "Compute backend is not ready.".to_string())
         ));
     }
-    let artifacts_lock = store.run_artifacts_lock()?;
-    let deadline = std::time::Instant::now() + store::RUN_ARTIFACTS_WAIT;
+    let artifacts_lock = RunsDb(&store).run_artifacts_lock()?;
+    let deadline = std::time::Instant::now() + crate::db::RUN_ARTIFACTS_WAIT;
     let _artifacts_guard = loop {
         match artifacts_lock.try_read() {
             Ok(guard) => break guard,
@@ -566,7 +379,7 @@ where
                 if error.kind() == std::io::ErrorKind::WouldBlock
                     && std::time::Instant::now() < deadline =>
             {
-                tokio::time::sleep(store::RUN_ARTIFACTS_POLL).await;
+                tokio::time::sleep(crate::db::RUN_ARTIFACTS_POLL).await;
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 return Err(anyhow!("Run artifacts are busy; retry the run submission."))
@@ -574,43 +387,45 @@ where
             Err(error) => return Err(error.into()),
         }
     };
-    let experiment = store
+    let experiment = RunsDb(&store)
         .get_local_experiment(&args.exp_id)?
         .ok_or_else(|| anyhow!("Local experiment {} not found.", args.exp_id))?;
-    let project = store
-        .get_local_project(&experiment.project_id)?
+    let project = ::projects::get_local_project(&store, &experiment.project_id)?
         .ok_or_else(|| anyhow!("Local project {} not found.", experiment.project_id))?;
     spec.project.id = project.id.clone();
     spec.project.repo_path = project.repo_path.clone();
     let command =
         crate::experiments::effective_run_command(&experiment, project.run_command.as_deref())
-            .ok_or_else(|| anyhow!("{}", system::invocation::no_run_command(&project.id)))?
+            .ok_or_else(|| anyhow!("{}", system::shell_env::no_run_command(&project.id)))?
             .to_string();
-    let source = backend.stage_source(&project, &experiment).await?.0;
     let run_id = uuid::Uuid::new_v4().to_string();
-    let launch = backend.prepare(&spec, &source, &run_id, &command).await?;
+    let (source, launch) = compute::plan(&spec, &project, &experiment, &run_id, &command).await?;
 
     let chat_session = args.chat_session_id.clone();
     let chat_harness = match &chat_session {
-        Some(session) => store.get_chat_session(session)?.map(|chat| chat.harness),
+        Some(session) => owners
+            .chats
+            .get_chat_session(&store, session)?
+            .map(|chat| chat.harness),
         None => None,
     };
-    let identity = args.invocation_identity()?;
+    let identity = invocation_identity(args)?;
     let report = (backend_id != "openresearch")
         .then(|| {
-            account::telemetry::pending_event_payload(
-                "experiment_finished",
-                run_attribution(
-                    identity.as_ref(),
-                    chat_harness,
-                    args.agent_origin.as_deref(),
-                ),
-            )
+            let (harness, properties) = run_attribution(
+                identity.as_ref(),
+                chat_harness,
+                args.agent_origin.as_deref(),
+            );
+            account::telemetry::staged(account::telemetry::Event::ExperimentFinished {
+                harness: harness.as_ref().map(agents::telemetry_harness),
+                properties,
+            })
         })
         .flatten()
         .map(|(_, payload)| payload);
 
-    let dir = system::data_dir::data_dir().join("submission-locks");
+    let dir = system::paths::data_dir().join("submission-locks");
     std::fs::create_dir_all(&dir)?;
     let file = std::fs::OpenOptions::new()
         .create(true)
@@ -621,10 +436,10 @@ where
     let mut lock = fd_lock::RwLock::new(file);
     let _guard = lock.write()?;
     if !args.force {
-        if let Some(run) = store
+        if let Some(run) = RunsDb(&store)
             .list_runs_by_experiment(&experiment.id)?
             .into_iter()
-            .find(|run| !store::is_terminal_status(&run.status))
+            .find(|run| !crate::db::is_terminal_status(&run.status))
         {
             return Err(anyhow!(
                 "Run {} is already in flight for this experiment ({}). Wait for it with \
@@ -636,7 +451,7 @@ where
             ));
         }
     }
-    let settings = store.experiment_monitor_settings(&experiment.id)?;
+    let settings = RunsDb(&store).experiment_monitor_settings(&experiment.id)?;
     let has_time_limit = launch.options["timeout_seconds"]
         .as_i64()
         .is_some_and(|seconds| seconds > 0);
@@ -653,8 +468,7 @@ where
     })
     .await?;
     if project.github_enabled() {
-        if let Err(error) = projects::git::spawn_branch_publication(
-            Path::new(&project.repo_path),
+        if let Err(error) = projects::git::Repo::open(&project.repo_path).publish(
             &branch,
             &project.github_owner,
             &project.github_repo,
@@ -668,10 +482,10 @@ where
 }
 
 fn run_attribution(
-    identity: Option<&store::InvocationIdentity>,
-    chat_harness: Option<String>,
+    identity: Option<&turns::db::InvocationIdentity>,
+    chat_harness: Option<agents::Harness>,
     agent_origin: Option<&str>,
-) -> serde_json::Value {
+) -> (Option<agents::Harness>, serde_json::Value) {
     let identity = identity.filter(|identity| {
         chat_harness
             .as_ref()
@@ -693,11 +507,9 @@ fn run_attribution(
             Some("invoker_not_linked"),
         ),
         // The origin can arrive over HTTP: only the known marker labels reach telemetry.
-        (None, None) => match agent_origin.filter(|origin| {
-            ["claude-code", "codex", "opencode", "cursor", "unknown"].contains(origin)
-        }) {
+        (None, None) => match agent_origin.filter(|origin| agents::known_origin(origin)) {
             Some(origin) => (
-                Some(origin.to_string()).filter(|origin| origin != "unknown"),
+                origin.parse().ok(),
                 None,
                 None,
                 "unresolved",
@@ -706,12 +518,13 @@ fn run_attribution(
             None => (None, None, None, "manual", None),
         },
     };
-    serde_json::json!({
-        "harness": harness,
+    let properties = serde_json::json!({
+        "harness": null,
         "model": model,
         "provider": provider,
         "attribution": attribution,
         "attributionReason": reason,
         "status": "failed",
-    })
+    });
+    (harness, properties)
 }

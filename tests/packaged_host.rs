@@ -1,5 +1,4 @@
 // Separate test crate; commands inherit the terminal environment.
-#![allow(clippy::disallowed_methods)]
 #![cfg(unix)]
 
 #[path = "common/home.rs"]
@@ -8,7 +7,6 @@ mod home;
 use orx_test_support::{Process, Sshd};
 use sha2::{Digest, Sha256};
 use std::fs;
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 #[test]
@@ -21,7 +19,7 @@ fn packaged_orx_bootstraps_host_without_binary_directory() {
     fs::create_dir_all(&local).unwrap();
     let data = local.join("data");
     let command = || {
-        let mut command = Command::new(&binary);
+        let mut command = orx_test_support::command(&binary);
         home::isolate_home(&mut command, &local)
             .env("XDG_CONFIG_HOME", local.join("config"))
             .env("ORX_DATA_DIR", &data)
@@ -51,7 +49,7 @@ fn packaged_orx_bootstraps_host_without_binary_directory() {
         app
     };
     let stop = |mut app: Process| {
-        let signalled = Command::new("kill")
+        let signalled = orx_test_support::command("kill")
             .args(["-TERM", &app.pid().to_string()])
             .status()
             .unwrap();
@@ -80,7 +78,9 @@ fn packaged_orx_bootstraps_host_without_binary_directory() {
         .and_then(|rest| rest.split_whitespace().next())
         .unwrap();
     let created: serde_json::Value = tokio::runtime::Runtime::new().unwrap().block_on(async {
-        let response = reqwest::Client::new()
+        let response = system::net::loopback_client()
+            .build()
+            .unwrap()
             .post(format!("{url}/api/projects"))
             .header("origin", url)
             .json(&serde_json::json!({

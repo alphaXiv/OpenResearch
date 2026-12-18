@@ -61,7 +61,7 @@ fn print_compact_summary(path: &std::path::Path, total_bytes: u64, preview: &str
 }
 
 pub async fn run(args: crate::LogsArgs) -> Result<()> {
-    turns::targets::record_chat_target("runs", &args.run_id);
+    turns::transcript::record_chat_target("runs", &args.run_id);
     let client = ApiClient::discover().await?;
     if args.follow {
         return client.logs(&args.run_id).await;
@@ -83,14 +83,14 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
     })?;
     let acknowledge = || async {
         std::io::stdout().flush()?;
-        if system::session::launching_chat_session().is_some() {
+        if system::shell_env::launching_chat_session().is_some() {
             client
                 .relay::<ReadLog>(&RunPath { id: run.id.clone() }, &())
                 .await?;
         }
         Ok::<_, system::error::Error>(())
     };
-    let ranges = runs::logs::kept_ranges(&system::data_dir::data_dir(), &run.id)?;
+    let ranges = runs::logs::kept_ranges(&system::paths::data_dir(), &run.id)?;
     if let Some(tail) = ranges.iter().max_by_key(|range| range.offset) {
         let total = ranges
             .iter()
@@ -117,7 +117,7 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
         return acknowledge().await;
     }
 
-    let log_path = store::log_path(&system::data_dir::data_dir(), &run.id);
+    let log_path = store::log_path(&system::paths::data_dir(), &run.id);
     let (mut file, path, total) = match remote::ssh::service::logs::open_current(log_path) {
         Ok(current) => current,
         Err(error)
@@ -125,7 +125,7 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
         {
-            if !store::is_terminal_status(&run.status) {
+            if !runs::is_terminal_status(&run.status) {
                 return host_preview(&client, &run.id).await;
             }
             eprintln!("[local file] no log captured yet for this run.");
@@ -155,12 +155,12 @@ async fn host_preview(client: &ApiClient, run_id: &str) -> Result<()> {
         Ok::<_, system::error::Error>(page.page)
     };
     let total = match page(u64::MAX - 1, u64::MAX).await? {
-        compute::api::LogPage::Reset { info: Some(info) } => info.len,
+        compute::backend::LogPage::Reset { info: Some(info) } => info.len,
         _ => 0,
     };
     let bytes = match page(total.saturating_sub(PREVIEW_SUFFIX_BYTES as u64), total).await? {
-        compute::api::LogPage::Data { bytes, .. } => bytes,
-        compute::api::LogPage::Reset { .. } => Vec::new(),
+        compute::backend::LogPage::Data { bytes, .. } => bytes,
+        compute::backend::LogPage::Reset { .. } => Vec::new(),
     };
     let preview = trailing_char_preview(&bytes);
     println!(
@@ -175,7 +175,7 @@ async fn host_preview(client: &ApiClient, run_id: &str) -> Result<()> {
     }
     println!(
         "Follow it with `{} logs -f {run_id}`. This preview is not proof of absence.",
-        system::invocation::orx()
+        system::shell_env::orx()
     );
     Ok(())
 }
