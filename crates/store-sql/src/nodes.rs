@@ -105,7 +105,6 @@ macro_rules! row_operator {
 row_operator!(RowLt, " < ", row_lt);
 row_operator!(RowGt, " > ", row_gt);
 row_operator!(RowLe, " <= ", row_le);
-row_operator!(RowEq, " = ", row_eq);
 
 #[derive(Debug, Clone, Copy, QueryId)]
 pub struct RowCompare<L, R, Op> {
@@ -240,51 +239,35 @@ impl<E: QueryFragment<Sqlite>> QueryFragment<Sqlite> for AfterPrefix<E> {
 }
 
 #[derive(Debug, Clone, Copy, QueryId)]
-pub struct Literal<ST> {
-    sql: &'static str,
-    quoted: bool,
-    kind: PhantomData<ST>,
+pub struct ContainsText<E> {
+    text: E,
+    needle: &'static str,
 }
 
-pub fn text_literal(text: &'static str) -> Literal<Text> {
-    assert!(!text.contains('\''), "a text literal cannot hold a quote");
-    Literal {
-        sql: text,
-        quoted: true,
-        kind: PhantomData,
-    }
+pub fn contains_text<E>(text: E, needle: &'static str) -> ContainsText<E> {
+    assert!(!needle.contains('\''), "a text literal cannot hold a quote");
+    ContainsText { text, needle }
 }
 
-pub fn integer_literal(value: u8) -> Literal<diesel::sql_types::Integer> {
-    const DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
-    Literal {
-        sql: DIGITS[usize::from(value)],
-        quoted: false,
-        kind: PhantomData,
-    }
+impl<E> Expression for ContainsText<E> {
+    type SqlType = Bool;
 }
 
-impl<ST: diesel::sql_types::SingleValue> Expression for Literal<ST> {
-    type SqlType = ST;
+impl<E: AppearsOnTable<QS>, QS> AppearsOnTable<QS> for ContainsText<E> {}
+
+impl<E: SelectableExpression<QS>, QS> SelectableExpression<QS> for ContainsText<E> {}
+
+impl<E: ValidGrouping<GB>, GB> ValidGrouping<GB> for ContainsText<E> {
+    type IsAggregate = E::IsAggregate;
 }
 
-impl<ST, QS> AppearsOnTable<QS> for Literal<ST> where Literal<ST>: Expression {}
-
-impl<ST, QS> SelectableExpression<QS> for Literal<ST> where Literal<ST>: Expression {}
-
-impl<ST, GB> ValidGrouping<GB> for Literal<ST> {
-    type IsAggregate = is_aggregate::Never;
-}
-
-impl<ST> QueryFragment<Sqlite> for Literal<ST> {
+impl<E: QueryFragment<Sqlite>> QueryFragment<Sqlite> for ContainsText<E> {
     fn walk_ast<'b>(&'b self, mut out: AstPass<'_, 'b, Sqlite>) -> QueryResult<()> {
-        if self.quoted {
-            out.push_sql("'");
-            out.push_sql(self.sql);
-            out.push_sql("'");
-        } else {
-            out.push_sql(self.sql);
-        }
+        out.push_sql("(instr(");
+        self.text.walk_ast(out.reborrow())?;
+        out.push_sql(", '");
+        out.push_sql(self.needle);
+        out.push_sql("') > 0)");
         Ok(())
     }
 }

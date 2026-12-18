@@ -1,6 +1,5 @@
 pub mod local_models;
 
-use std::borrow::Cow;
 use std::path::PathBuf;
 
 use serde_json::{json, Value};
@@ -14,49 +13,28 @@ use system::error::{anyhow, Result};
 
 const OPENCODE_SKILLS_DIR: &str = ".opencode/skills";
 
-pub(crate) static SPEC: AgentSpec = AgentSpec {
-    id: Harness::OpenCode,
-    name: Cow::Borrowed("OpenCode"),
-    caps: AgentCaps {
+pub(crate) static SPEC: AgentSpec = {
+    let mut spec = AgentSpec::base(
+        Harness::OpenCode,
+        "OpenCode",
+        opencode_options,
+        OPENCODE_SKILLS_DIR,
+    );
+    spec.caps = AgentCaps {
         steering: true,
         resume: true,
         compaction: true,
         one_shot_without_tools: true,
         one_shot_honours_model: true,
-        forks_at_message: false,
         requires_model: true,
-        fresh_branches: false,
-        service_tiers: false,
-        plan_reset: false,
-        native_permissions: false,
-        spells_variants: false,
-        context_suffix: false,
-        model_in_thread: false,
-        watcher_catalog: false,
-        skill_name_from_dir: false,
-        skills_ignore_config_dir: false,
         reports_own_cost: true,
-        flagship: None,
-    },
-    options: opencode_options,
-    session_skills_dir: OPENCODE_SKILLS_DIR,
-    skill_shim: Some(agents_contract::playbook::CLAUDE_SKILL),
-    login: Some(("opencode auth login", &["auth", "login"])),
-    update: Some(("opencode upgrade", &["upgrade"])),
-    plan_provider: None,
-    profile_prefix: None,
-    model_maker: None,
-    aliases: &[],
-    sign_in_hosts: &[],
-    wait_limit_secs: None,
-    origin_env: Some("OPENCODE"),
-    placeholder_model: None,
-    routing_model: None,
-    first_party: None,
-    own_watcher: None,
-    sign_in_env: &[],
-    failure_kind_prefix: None,
-    failure_kinds: &[],
+        ..AgentCaps::NONE
+    };
+    spec.skill_shim = Some(agents_contract::playbook::CLAUDE_SKILL);
+    spec.login = Some(("opencode auth login", &["auth", "login"]));
+    spec.update = Some(("opencode upgrade", &["upgrade"]));
+    spec.origin_env = Some("OPENCODE");
+    spec
 };
 
 fn opencode_options() -> HarnessOptions {

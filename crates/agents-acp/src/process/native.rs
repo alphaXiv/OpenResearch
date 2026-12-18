@@ -424,49 +424,21 @@ pub fn harness(definition: &Definition) -> Result<Harness> {
 
 const ACP_SKILLS_DIR: &str = ".agents/skills";
 
-pub static SPEC: AgentSpec = AgentSpec {
-    id: Harness::Acp(String::new()),
-    name: Cow::Borrowed("ACP"),
-    caps: AgentCaps {
-        steering: false,
+pub static SPEC: AgentSpec = {
+    let mut spec = AgentSpec::base(
+        Harness::Acp(String::new()),
+        "ACP",
+        acp_options,
+        ACP_SKILLS_DIR,
+    );
+    spec.caps = AgentCaps {
         resume: true,
-        compaction: false,
-        one_shot_without_tools: false,
         one_shot_honours_model: true,
-        requires_model: false,
-        forks_at_message: false,
         fresh_branches: true,
-        service_tiers: false,
-        plan_reset: false,
-        native_permissions: false,
-        spells_variants: false,
-        context_suffix: false,
-        model_in_thread: false,
-        watcher_catalog: false,
-        skill_name_from_dir: false,
-        skills_ignore_config_dir: false,
         reports_own_cost: true,
-        flagship: None,
-    },
-    options: acp_options,
-    session_skills_dir: ACP_SKILLS_DIR,
-    skill_shim: None,
-    login: None,
-    update: None,
-    plan_provider: None,
-    profile_prefix: None,
-    model_maker: None,
-    aliases: &[],
-    sign_in_hosts: &[],
-    wait_limit_secs: None,
-    origin_env: None,
-    placeholder_model: None,
-    routing_model: None,
-    first_party: None,
-    own_watcher: None,
-    sign_in_env: &[],
-    failure_kind_prefix: None,
-    failure_kinds: &[],
+        ..AgentCaps::NONE
+    };
+    spec
 };
 
 fn acp_options() -> HarnessOptions {

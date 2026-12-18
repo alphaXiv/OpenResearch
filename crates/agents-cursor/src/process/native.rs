@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -12,49 +11,24 @@ use system::shell_env::installs;
 
 const CURSOR_SKILLS_DIR: &str = ".cursor/skills";
 
-pub(crate) static SPEC: AgentSpec = AgentSpec {
-    id: Harness::Cursor,
-    name: Cow::Borrowed("Cursor"),
-    caps: AgentCaps {
-        steering: false,
+pub(crate) static SPEC: AgentSpec = {
+    let mut spec = AgentSpec::base(Harness::Cursor, "Cursor", cursor_options, CURSOR_SKILLS_DIR);
+    spec.caps = AgentCaps {
         resume: true,
         compaction: true,
-        one_shot_without_tools: false,
         one_shot_honours_model: true,
-        forks_at_message: false,
-        fresh_branches: false,
-        requires_model: false,
-        service_tiers: false,
-        plan_reset: false,
-        native_permissions: false,
         spells_variants: true,
-        context_suffix: false,
-        model_in_thread: false,
-        watcher_catalog: false,
-        skill_name_from_dir: false,
         skills_ignore_config_dir: true,
-        reports_own_cost: false,
-        flagship: None,
-    },
-    options: cursor_options,
-    session_skills_dir: CURSOR_SKILLS_DIR,
-    skill_shim: Some(agents_contract::playbook::CLAUDE_SKILL),
-    login: Some(("agent login", &["login"])),
-    update: Some(("agent update", &["update"])),
-    plan_provider: None,
-    profile_prefix: None,
-    model_maker: None,
-    aliases: &[],
-    sign_in_hosts: &["cursor.com"],
-    wait_limit_secs: None,
-    origin_env: Some("CURSOR_AGENT"),
-    placeholder_model: None,
-    routing_model: Some("auto"),
-    first_party: None,
-    own_watcher: None,
-    sign_in_env: &[],
-    failure_kind_prefix: Some("cursor_"),
-    failure_kinds: &[],
+        ..AgentCaps::NONE
+    };
+    spec.skill_shim = Some(agents_contract::playbook::CLAUDE_SKILL);
+    spec.login = Some(("agent login", &["login"]));
+    spec.update = Some(("agent update", &["update"]));
+    spec.sign_in_hosts = &["cursor.com"];
+    spec.origin_env = Some("CURSOR_AGENT");
+    spec.routing_model = Some("auto");
+    spec.failure_kind_prefix = Some("cursor_");
+    spec
 };
 
 fn cursor_options() -> HarnessOptions {

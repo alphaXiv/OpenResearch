@@ -183,10 +183,10 @@ pub fn prompt_messages(
 ) -> Result<Vec<(String, serde_json::Value)>> {
     Ok(chat_messages::table
         .filter(chat_messages::session_id.eq(session_id))
-        .filter(
-            store_sql::instr(chat_messages::parts_json, store_sql::text_literal("prompt"))
-                .gt(store_sql::integer_literal(0)),
-        )
+        .filter(store_sql::contains_text(
+            chat_messages::parts_json,
+            "prompt",
+        ))
         .select((chat_messages::id, chat_messages::parts_json))
         .load(&mut *store.conn())?)
 }

@@ -112,6 +112,38 @@ pub struct AgentSpec {
 }
 
 impl AgentSpec {
+    pub const fn base(
+        id: Harness,
+        name: &'static str,
+        options: fn() -> HarnessOptions,
+        session_skills_dir: &'static str,
+    ) -> Self {
+        Self {
+            id,
+            name: Cow::Borrowed(name),
+            caps: AgentCaps::NONE,
+            options,
+            session_skills_dir,
+            skill_shim: None,
+            login: None,
+            update: None,
+            plan_provider: None,
+            profile_prefix: None,
+            model_maker: None,
+            aliases: &[],
+            sign_in_hosts: &[],
+            wait_limit_secs: None,
+            origin_env: None,
+            placeholder_model: None,
+            routing_model: None,
+            first_party: None,
+            own_watcher: None,
+            sign_in_env: &[],
+            failure_kind_prefix: None,
+            failure_kinds: &[],
+        }
+    }
+
     pub fn owns_profile(&self, id: &str) -> bool {
         let Some((prefix, suffix)) = id.split_once('-') else {
             return false;
@@ -186,6 +218,28 @@ pub enum Family {
 }
 
 impl AgentCaps {
+    pub const NONE: Self = Self {
+        steering: false,
+        resume: false,
+        compaction: false,
+        one_shot_without_tools: false,
+        one_shot_honours_model: false,
+        forks_at_message: false,
+        requires_model: false,
+        fresh_branches: false,
+        service_tiers: false,
+        plan_reset: false,
+        native_permissions: false,
+        spells_variants: false,
+        context_suffix: false,
+        model_in_thread: false,
+        watcher_catalog: false,
+        skill_name_from_dir: false,
+        skills_ignore_config_dir: false,
+        reports_own_cost: false,
+        flagship: None,
+    };
+
     pub fn service_tier<'a>(&self, id: &'a str) -> Option<&'a str> {
         (self.service_tiers && matches!(id, "default" | "priority")).then_some(id)
     }
