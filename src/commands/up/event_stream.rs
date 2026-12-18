@@ -1,15 +1,16 @@
 use super::*;
 
-pub(super) async fn events(State(state): State<AppState>) -> Response {
-    let Ok(client) = api_v2::event_client() else {
+pub(super) async fn events(State(state): State<Server>) -> Response {
+    let Ok(client) = state.runs.event_client() else {
         return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     let (tx, rx) = mpsc::channel::<UiEvent>(16);
     // Subscribed before the snapshot, so no run change between them is lost.
-    let runs = api_v2::run_events().ok();
+    let engine = state.runs.runs.clone();
+    let runs = Some(engine.events());
     let chat = tx.clone();
     tokio::spawn(async move {
-        event_loop(tx, runs).await;
+        event_loop(tx, engine, runs).await;
         drop(client);
     });
     tokio::spawn(forward_chat_events(state.events.subscribe(), chat));
@@ -71,9 +72,10 @@ pub(super) const UPDATE_SAMPLE_INTERVAL: Duration = Duration::from_secs(10);
 
 async fn event_loop(
     tx: mpsc::Sender<UiEvent>,
-    mut runs: Option<tokio::sync::broadcast::Receiver<::runs::bus::RunEvent>>,
+    engine: Arc<::runs::Runs>,
+    mut runs: Option<tokio::sync::broadcast::Receiver<::runs::RunEvent>>,
 ) {
-    use ::runs::bus::RunEvent;
+    use ::runs::RunEvent;
     use tokio::sync::broadcast::error::RecvError;
     let period = Duration::from_millis(500);
     let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
@@ -131,6 +133,7 @@ async fn event_loop(
         if tx.is_closed() {
             return;
         }
+        let engine = engine.clone();
         let collected = tokio::task::spawn_blocking(move || {
             let opening = store.is_none();
             let connection = match store.map_or_else(Store::open, Ok) {
@@ -141,13 +144,15 @@ async fn event_loop(
                 }
             };
             let mut batch = if opening || event.is_none() {
-                collect_events(&connection, &mut cursor).unwrap_or_default()
+                collect_events(&connection, &engine, &mut cursor).unwrap_or_default()
             } else {
                 Vec::new()
             };
             if opening || event.is_some() {
                 let event = event.filter(|_| !opening).and_then(std::result::Result::ok);
-                batch.extend(run_events(&connection, &mut cursor, event).unwrap_or_default());
+                batch.extend(
+                    run_events(&connection, &engine, &mut cursor, event).unwrap_or_default(),
+                );
             }
             (cursor, Some(connection), batch)
         })
@@ -188,7 +193,11 @@ fn sse_event(event: &UiEvent) -> Option<Event> {
     }
 }
 
-fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<UiEvent>> {
+fn collect_events(
+    store: &Store,
+    engine: &::runs::Runs,
+    cursor: &mut EventCursor,
+) -> Result<Vec<UiEvent>> {
     let mut out = Vec::new();
 
     let sampled_update = cursor
@@ -203,7 +212,7 @@ fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<UiEvent
         out.push(UiEvent::UpdateStatus(update.clone()));
     }
 
-    for project in store.list_local_projects()? {
+    for project in projects::list(store)? {
         if cursor.projects.get(&project.id) != Some(&project.updated_at) {
             cursor
                 .projects
@@ -213,7 +222,7 @@ fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<UiEvent
             });
         }
         push_experiment_events(store, &project.id, cursor, &mut out)?;
-        let fp = projects::files::fingerprint(&project);
+        let fp = projects::artifacts::fingerprint(&project);
         if cursor.files.get(&project.id) != Some(&fp) {
             cursor.files.insert(project.id.clone(), fp);
             out.push(UiEvent::FilesUpdated {
@@ -234,7 +243,7 @@ fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<UiEvent
             cursor.tailed.remove(&run_id);
         }
     }
-    push_chat_run_events(store, cursor, &mut out)?;
+    push_chat_run_events(store, engine, cursor, &mut out)?;
     if let Some(update) = sampled_update {
         cursor.update = Some(update);
     }
@@ -243,10 +252,11 @@ fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<UiEvent
 
 fn push_chat_run_events(
     store: &Store,
+    engine: &::runs::Runs,
     cursor: &mut EventCursor,
     out: &mut Vec<UiEvent>,
 ) -> Result<()> {
-    let shown_runs = serde_json::to_value(chat_shown_runs_json(store)?)?;
+    let shown_runs = serde_json::to_value(engine.shown_runs(store)?)?;
     if cursor.chat_shown_runs.as_ref() != Some(&shown_runs) {
         out.push(UiEvent::ChatRuns {});
         cursor.chat_shown_runs = Some(shown_runs);
@@ -256,15 +266,16 @@ fn push_chat_run_events(
 
 fn run_events(
     store: &Store,
+    engine: &::runs::Runs,
     cursor: &mut EventCursor,
-    event: Option<::runs::bus::RunEvent>,
+    event: Option<::runs::RunEvent>,
 ) -> Result<Vec<UiEvent>> {
-    use ::runs::bus::RunEvent;
+    use ::runs::RunEvent;
     let first = event.is_none() && cursor.runs.is_empty();
     let runs = match &event {
-        None => store.list_runs(200)?,
+        None => ::runs::Runs::find(store, ::runs::Find::Latest(200))?,
         Some(RunEvent::Changed { run_id, .. } | RunEvent::LogCollection { run_id }) => {
-            store.get_run(run_id)?.into_iter().collect()
+            ::runs::Runs::find(store, ::runs::Find::Id(run_id))?
         }
         Some(RunEvent::Host { alias, root, state }) => {
             return Ok(vec![UiEvent::HostUpdated(
@@ -272,11 +283,11 @@ fn run_events(
             )])
         }
         Some(RunEvent::Monitor { run_id, .. }) => {
-            let Some(run) = store.get_run(run_id)? else {
+            let Some(run) = ::runs::Runs::find(store, ::runs::Find::Id(run_id))?.pop() else {
                 return Ok(Vec::new());
             };
             return Ok(vec![UiEvent::RunUpdated {
-                run: ApiRun::new(store, &run)?,
+                run: engine.api_run(store, &run)?,
             }]);
         }
         Some(RunEvent::Grew { .. } | RunEvent::Notices { .. } | RunEvent::FlagReview { .. }) => {
@@ -285,7 +296,7 @@ fn run_events(
     };
     let mut out = Vec::new();
     if event.is_none() {
-        for (alias, root, state) in store.host_roots()? {
+        for (alias, root, state) in remote::transport::host_roots(store)? {
             out.push(UiEvent::HostUpdated(::runs::commands::engine::host_view(
                 store, &alias, &root, &state,
             )?));
@@ -304,7 +315,7 @@ fn run_events(
         cursor.tailed.insert(run.id.clone());
         if compute::handle::is_engine_row(&run) && !is_terminal_status(&run.status) {
             if !cursor.followed.contains_key(&run.id) {
-                if let Ok(follow) = api_v2::follow_log(&run.id) {
+                if let Ok(follow) = engine.follow_log(&run.id) {
                     cursor.followed.insert(run.id.clone(), follow);
                 }
             }
@@ -312,10 +323,10 @@ fn run_events(
             cursor.followed.remove(&run.id);
         }
         out.push(UiEvent::RunUpdated {
-            run: ApiRun::new(store, &run)?,
+            run: engine.api_run(store, &run)?,
         });
     }
-    push_chat_run_events(store, cursor, &mut out)?;
+    push_chat_run_events(store, engine, cursor, &mut out)?;
     Ok(out)
 }
 
@@ -325,7 +336,7 @@ fn push_experiment_events(
     cursor: &mut EventCursor,
     out: &mut Vec<UiEvent>,
 ) -> Result<()> {
-    for exp in store.list_experiments_by_project(project_id)? {
+    for exp in ::runs::experiments(store, project_id)? {
         if cursor.experiments.get(&exp.id) != Some(&exp.updated_at) {
             cursor.experiments.insert(exp.id.clone(), exp.updated_at);
             out.push(UiEvent::ExperimentUpdated { experiment: exp });

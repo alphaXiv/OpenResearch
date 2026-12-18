@@ -11119,6 +11119,10 @@
         {
           "type": "string",
           "pattern": "^acp:"
+        },
+        {
+          "type": "string",
+          "description": "An agent saved by a newer version of OpenResearch"
         }
       ]
     },

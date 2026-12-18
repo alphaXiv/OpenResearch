@@ -1295,6 +1295,7 @@
   "chat_new_chat_placeholder": "توضیح دهید بعد چه چیزی را امتحان کنیم، با @ مقاله و فایل اضافه کنید یا برای فرمان‌ها و مهارت‌ها / را بنویسید.",
   "chat_followup_placeholder": "پرسشی پیگیرانه بپرسید، بازخورد بدهید یا با @ مقاله و فایل اضافه کنید.",
   "chat_harness_unavailable": "در حال حاضر {harness} در دسترس نیست — انتخاب‌گر مدل را باز کنید",
+  "chat_harness_needs_update": "برای ادامه با {harness}، OpenResearch را به‌روزرسانی کنید",
   "chat_selected_harness_unavailable": "عامل انتخاب‌شده در دسترس نیست",
   "chat_session_not_created": "نشست گفت‌وگو ایجاد نشد",
   "new_project_location_required": "محل پروژه الزامی است.",

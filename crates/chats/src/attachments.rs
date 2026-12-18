@@ -42,10 +42,10 @@ pub struct StagedUpload {
     pub display_name: String,
 }
 
-pub use store::CHAT_ATTACHMENTS_DIR as ATTACHMENTS_DIR;
+pub use crate::db::CHAT_ATTACHMENTS_DIR as ATTACHMENTS_DIR;
 
 pub fn attachments_dir() -> Result<std::path::PathBuf> {
-    let dir = system::data_dir::data_dir().join(ATTACHMENTS_DIR);
+    let dir = system::paths::data_dir().join(ATTACHMENTS_DIR);
     std::fs::create_dir_all(&dir)
         .map_err(|e| anyhow!("Could not create {}: {}", dir.display(), e))?;
     Ok(dir)

@@ -1301,6 +1301,7 @@
   "chat_new_chat_placeholder": "Mô tả việc nên thử tiếp theo, thêm bài nghiên cứu và tệp bằng @, hoặc gõ / để dùng lệnh và kỹ năng.",
   "chat_followup_placeholder": "Hỏi tiếp, đưa phản hồi, hoặc thêm bài nghiên cứu và tệp bằng @.",
   "chat_harness_unavailable": "{harness} không khả dụng — hãy mở bộ chọn mô hình",
+  "chat_harness_needs_update": "Cập nhật OpenResearch để tiếp tục với {harness}",
   "chat_selected_harness_unavailable": "Agent đã chọn không có sẵn",
   "chat_session_not_created": "Phiên trò chuyện chưa được tạo",
   "new_project_location_required": "Vị trí dự án là bắt buộc.",

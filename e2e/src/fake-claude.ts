@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
-import type { Step } from './agent.ts'
+import type { SteerFault, Step } from './agent.ts'
 
 type Event = Record<string, unknown>
 type Rpc = { id?: number; method?: string; params?: any; result?: any; error?: any }
@@ -180,8 +180,10 @@ async function turn(uuid: string, text: string) {
 }
 
 async function steer(uuid: string, text: string) {
+  const fault: SteerFault = control ? await (await fetch(`${control}/steer`, { method: 'POST', body: JSON.stringify({ text }) })).json() : {}
+  if (fault.hold) await fetch(`${control}/hold/${encodeURIComponent(fault.hold)}`, { method: 'POST' })
+  if (!busy) return turn(uuid, text)
   emit({ type: 'command_lifecycle', state: 'started', command_uuid: uuid })
-  if (control) await fetch(`${control}/steer`, { method: 'POST', body: JSON.stringify({ text }) })
   stream('text', `Steer received: ${text.split('\n').at(-1)}`)
 }
 

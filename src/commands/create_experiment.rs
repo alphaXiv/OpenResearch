@@ -63,7 +63,14 @@ pub async fn run(mut args: crate::CreateExperimentArgs) -> Result<()> {
     } else {
         "project"
     };
-    account::telemetry::capture_experiment_started("create", true, None);
-    account::telemetry::capture_first_action(surface, "create_experiment");
+    account::telemetry::capture(account::telemetry::Event::ExperimentStarted {
+        kind: "create",
+        local: true,
+        target: None,
+    });
+    account::telemetry::capture(account::telemetry::Event::FirstAction {
+        surface,
+        action: "create_experiment",
+    });
     Ok(())
 }

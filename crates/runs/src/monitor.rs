@@ -1,13 +1,15 @@
 use super::estimate;
 use super::signals::{cached_status, REFOLD_FAILED};
 use super::Phase;
+use crate::db::RunsDb;
+use compute::{Contact, StoredRun};
 use orx_signals::Snapshot;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
-use store::{Contact, Store, StoredRun};
+use store::Store;
 use system::error::{anyhow, Context, Result};
 use system::secrets::find_secret;
 
@@ -22,7 +24,7 @@ const SENTINELS: [&str; 3] = ["NaN", "Infinity", "-Infinity"];
 const PACE_NOTED: f64 = 2.0;
 
 fn interval(seconds: u64) -> i64 {
-    system::config::paced(Duration::from_secs(seconds)).as_millis() as i64
+    system::clock::paced(Duration::from_secs(seconds)).as_millis() as i64
 }
 
 #[derive(Clone)]
@@ -139,22 +141,27 @@ struct Lifecycle {
     earlier: Option<StoredRun>,
     log_error: Option<String>,
     rules: std::result::Result<Vec<super::rules::Rule>, String>,
-    stop: std::result::Result<Option<store::StopContext>, String>,
+    stop: std::result::Result<Option<crate::db::StopContext>, String>,
     revising: bool,
     watch: Value,
     flags: Vec<Value>,
 }
 
 impl Lifecycle {
-    fn read(store: &Store, row: &StoredRun) -> Result<Self> {
-        let state = store
+    fn read(
+        owners: store::Owners,
+        store: &Store,
+        row: &StoredRun,
+        cancel_error: Option<String>,
+    ) -> Result<Self> {
+        let state = RunsDb(store)
             .engine_run_state(&row.id)?
             .filter(|_| super::is_engine_row(row));
         let launch = state.as_ref().and_then(|state| state.launch.as_ref());
-        let backend = store::public_backend(&row.backend_json, launch);
-        let run = crate::run::Run::from_store(store, row)?;
+        let backend = compute::public_backend(&row.backend_json, launch);
+        let run = crate::run::Run::from_store(store, row, cancel_error)?;
         let state_word = run.display_status().into_owned();
-        let experiment = store.get_local_experiment(&row.experiment_id)?;
+        let experiment = RunsDb(store).get_local_experiment(&row.experiment_id)?;
         let parent = match experiment
             .as_ref()
             .and_then(|exp| exp.parent_experiment_id.as_deref())
@@ -163,13 +170,13 @@ impl Lifecycle {
             None => None,
         };
         let slug = experiment.map_or_else(|| row.experiment_id.clone(), |exp| exp.slug);
-        let earlier = store
+        let earlier = RunsDb(store)
             .list_runs_by_experiment(&row.experiment_id)?
             .into_iter()
             .filter(|run| run.created_at < row.created_at)
             .take(32)
             .find(|run| Phase::parse(&run.status) == Some(Phase::Done));
-        let mut flags = super::flags::read(store, row)?;
+        let mut flags = super::flags::read(owners, store, row)?;
         if let Some(flag) = flags
             .iter_mut()
             .rev()
@@ -177,7 +184,7 @@ impl Lifecycle {
         {
             let look = flag["lookId"].as_str().and_then(|id| id.parse().ok());
             let rows = look
-                .map(|id| store.watch_look_runs(id))
+                .map(|id| RunsDb(store).watch_look_runs(id))
                 .transpose()?
                 .unwrap_or_default();
             if let Some(look) = rows.into_iter().find(|look| look.run_id == row.id) {
@@ -193,19 +200,19 @@ impl Lifecycle {
                 .map(|secs| secs.saturating_mul(1000)),
             kind: backend["kind"].as_str().unwrap_or_default().to_owned(),
             state: state_word,
-            retry_at: store.signal_collection_retry_at(&row.id)?,
+            retry_at: RunsDb(store).signal_collection_retry_at(&row.id)?,
             slug,
-            settings: store.experiment_monitor_settings(&row.experiment_id)?,
+            settings: RunsDb(store).experiment_monitor_settings(&row.experiment_id)?,
             parent,
             earlier,
             log_error: run.log_error,
-            rules: super::rules::frozen(&row.id, store.run_monitor_config(&row.id)?.as_ref())
+            rules: super::rules::frozen(&row.id, RunsDb(store).run_monitor_config(&row.id)?.as_ref())
                 .map_err(|error| format!("{error:#}")),
-            stop: store
+            stop: RunsDb(store)
                 .run_stop(&row.id)
                 .map_err(|error| format!("{error:#}")),
-            revising: store.run_revising(row)?,
-            watch: super::watch::run_facts(store, row).unwrap_or_else(|error| {
+            revising: RunsDb(store).run_revising(row)?,
+            watch: super::watch::run_facts(owners, store, row).unwrap_or_else(|error| {
                 json!({
                     "state": "unknown", "model": null, "looks": [], "spentUsd": null,
                     "error": {"code": "unread", "message": format!("Couldn't read what the watcher said: {error:#}")},
@@ -275,12 +282,12 @@ impl Lifecycle {
 
 fn parent_run(store: &Store, experiment: &str) -> Result<Option<StoredRun>> {
     let mut newest = None;
-    for run in store
+    for run in RunsDb(store)
         .list_runs_by_experiment(experiment)?
         .into_iter()
         .take(32)
     {
-        let published = store
+        let published = RunsDb(store)
             .run_monitor_state(&run.id)?
             .and_then(|state| Published::read(&state["published"]));
         let bound = match published {
@@ -343,10 +350,12 @@ fn availability(fold: &Fold, life: &Lifecycle, now: i64) -> (&'static str, Optio
 pub fn terminal_signal_note(store: &Store, run: &str) -> Result<Option<String>> {
     let status = super::signals::read_availability(store.data_dir(), run)?;
     if let Some(reason) = status.as_ref().and_then(|value| value["reason"].as_str()) {
-        return Ok(Some(store::RunNotice::terminal_signal_details(run, reason)));
+        return Ok(Some(crate::db::RunNotice::terminal_signal_details(
+            run, reason,
+        )));
     }
-    Ok(store
-        .collection_pending(run, store::CollectionKind::Signal)?
+    Ok(RunsDb(store)
+        .collection_pending(run, crate::db::CollectionKind::Signal)?
         .then(|| READING_FINAL_LOG.to_owned()))
 }
 
@@ -707,10 +716,7 @@ fn estimate_input(
         started_at: life.start() as f64,
         contact_lost: life.contact_lost(),
         ends_at: life.ends_at().map(|at| at as f64),
-        machine_cost_unknown: matches!(
-            life.kind.as_str(),
-            "openresearch_job" | "hf_job" | "modal_job" | "vercel_job"
-        ),
+        machine_cost_unknown: compute::handle::machine_cost_unknown(&life.kind),
     };
     let empty;
     let signals = match snapshot {
@@ -985,7 +991,7 @@ fn evaluate(
     let parent_ended = life
         .parent
         .as_ref()
-        .is_some_and(|p| store::is_terminal_status(&p.status));
+        .is_some_and(|p| crate::db::is_terminal_status(&p.status));
     let compared = parent.map(|parent| (parent, parent_ended));
     let at_step = versus(&view, snapshot, compared, Compare::Step);
     let at_end = if life.live() {
@@ -1832,14 +1838,11 @@ fn related_checkpoints(store: &Store, life: &Lifecycle) -> [Option<Arc<Snapshot>
     })
 }
 
-type Sink = Box<dyn Fn(String, Arc<Value>) + Send + Sync>;
-static SINK: OnceLock<Sink> = OnceLock::new();
-
-pub(crate) fn install_events(sink: impl Fn(String, Arc<Value>) + Send + Sync + 'static) {
-    let _ = SINK.set(Box::new(sink));
-}
-
-pub fn current(store: &Store, run: &StoredRun) -> Result<Option<Arc<Projection>>> {
+pub(crate) fn current(
+    engine: &crate::Engine,
+    store: &Store,
+    run: &StoredRun,
+) -> Result<Option<Arc<Projection>>> {
     let now = system::now_ms();
     let ended = Phase::parse(&run.status).filter(|phase| phase.is_terminal());
     let settled = |published: &Published| {
@@ -1850,8 +1853,10 @@ pub fn current(store: &Store, run: &StoredRun) -> Result<Option<Arc<Projection>>
             return false;
         }
         match published.summary["tone"].as_str() {
-            Some("revising") => store.run_revising(run).is_ok_and(|revising| revising),
-            Some("flag") => super::flags::read(store, run).is_ok_and(|flags| {
+            Some("revising") => RunsDb(store)
+                .run_revising(run)
+                .is_ok_and(|revising| revising),
+            Some("flag") => super::flags::read(engine.owners, store, run).is_ok_and(|flags| {
                 let saved = &published.summary["flag"];
                 super::flags::open(&flags).is_some_and(|flag| {
                     flag["id"] == saved["id"]
@@ -1873,12 +1878,12 @@ pub fn current(store: &Store, run: &StoredRun) -> Result<Option<Arc<Projection>>
         if reusable {
             return Ok(Some(held.projection.clone()));
         }
-        return reprojected(store, run, now).map(Some);
+        return reprojected(engine, store, run, now).map(Some);
     }
     if ended.is_none() {
-        return reprojected(store, run, now).map(Some);
+        return reprojected(engine, store, run, now).map(Some);
     }
-    let published = store
+    let published = RunsDb(store)
         .run_monitor_state(&run.id)?
         .and_then(|state| Published::read(&state["published"]))
         .filter(|published| published.summary.is_object());
@@ -1886,7 +1891,7 @@ pub fn current(store: &Store, run: &StoredRun) -> Result<Option<Arc<Projection>>
         return Ok(None);
     };
     if !settled(&published) {
-        return reprojected(store, run, now).map(Some);
+        return reprojected(engine, store, run, now).map(Some);
     }
     Ok(Some(Arc::new(Projection {
         summary: published.summary.clone(),
@@ -1897,20 +1902,24 @@ pub fn current(store: &Store, run: &StoredRun) -> Result<Option<Arc<Projection>>
     })))
 }
 
-fn reprojected(store: &Store, run: &StoredRun, now: i64) -> Result<Arc<Projection>> {
-    advance(store, run, now).or_else(|error| match slot(store, &run.id)?.held()? {
+fn reprojected(
+    engine: &crate::Engine,
+    store: &Store,
+    run: &StoredRun,
+    now: i64,
+) -> Result<Arc<Projection>> {
+    advance(engine, store, run, now).or_else(|error| match slot(store, &run.id)?.held()? {
         Some(held) if held.failed.is_some() => Ok(held.projection.clone()),
         _ => Err(error),
     })
 }
 
-pub async fn keep_current(engine: Arc<super::Engine>, mut stop: tokio::sync::watch::Receiver<()>) {
+pub async fn keep_current(runs: Arc<super::Runs>, mut stop: tokio::sync::watch::Receiver<()>) {
     use super::bus::RunEvent;
     use tokio::sync::broadcast::error::RecvError;
-    let sink = engine.clone();
-    install_events(move |run_id, event| sink.bus.publish(RunEvent::Monitor { run_id, event }));
+    let engine = runs.engine.clone();
     let mut events = engine.bus.subscribe();
-    let mut tick = tokio::time::interval(system::config::paced(Duration::from_secs(1)));
+    let mut tick = tokio::time::interval(system::clock::paced(Duration::from_secs(1)));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut watched = BTreeSet::new();
     let mut store = None;
@@ -1931,7 +1940,7 @@ pub async fn keep_current(engine: Arc<super::Engine>, mut stop: tokio::sync::wat
                 Some(store) => store,
                 None => Store::open()?,
             };
-            let next = watch(&store, changed, held, Some(&engine));
+            let next = watch(&store, changed, held, &engine);
             Ok::<_, system::error::Error>((store, next))
         })
         .await;
@@ -1959,27 +1968,36 @@ fn watch(
     store: &Store,
     changed: Option<String>,
     held: BTreeSet<String>,
-    engine: Option<&super::Engine>,
+    engine: &super::Engine,
 ) -> Result<BTreeSet<String>> {
     let ids = match changed {
         Some(id) => std::iter::once(id).collect(),
         None => {
             let mut ids = held.clone();
-            ids.extend(store.list_active_runs()?.into_iter().map(|run| run.id));
-            ids.extend(store.pending_collections(store::CollectionKind::Signal, false, 1024)?);
-            ids.extend(store.pending_flag_review_runs()?);
+            ids.extend(
+                RunsDb(store)
+                    .list_active_runs()?
+                    .into_iter()
+                    .map(|run| run.id),
+            );
+            ids.extend(RunsDb(store).pending_collections(
+                crate::db::CollectionKind::Signal,
+                false,
+                1024,
+            )?);
+            ids.extend(RunsDb(store).pending_flag_review_runs()?);
             ids
         }
     };
     let mut next = held;
     for id in ids {
-        let Some(run) = store.get_run(&id)? else {
+        let Some(run) = RunsDb(store).get_run(&id)? else {
             next.remove(&id);
             forget(store, &id)?;
             continue;
         };
         let now = system::now_ms();
-        let advanced = advance(store, &run, now);
+        let advanced = advance(engine, store, &run, now);
         if let Ok(projection) = &advanced {
             let checked = check_rules(store, engine, &run, projection, system::now_ms());
             let mut failing = rule_errors().lock().unwrap_or_else(PoisonError::into_inner);
@@ -1997,7 +2015,7 @@ fn watch(
             }
         }
         let failed = advanced.is_err();
-        let ended = store::is_terminal_status(&run.status);
+        let ended = crate::db::is_terminal_status(&run.status);
         let agent_work = advanced.as_ref().is_ok_and(|projection| {
             projection.summary["tone"] == "revising"
                 || matches!(
@@ -2005,7 +2023,11 @@ fn watch(
                     Some("raised" | "asking" | "waking" | "agent_looking")
                 )
         });
-        if ended && !failed && !agent_work && store.signal_collection_retry_at(&id)?.is_none() {
+        if ended
+            && !failed
+            && !agent_work
+            && RunsDb(store).signal_collection_retry_at(&id)?.is_none()
+        {
             next.remove(&id);
         } else {
             next.insert(id);
@@ -2021,7 +2043,7 @@ fn rule_errors() -> &'static Mutex<HashMap<String, String>> {
 
 fn check_rules(
     store: &Store,
-    engine: Option<&super::Engine>,
+    engine: &super::Engine,
     run: &StoredRun,
     projection: &Arc<Projection>,
     now: i64,
@@ -2037,7 +2059,7 @@ fn check_rules(
     {
         return Ok(());
     }
-    let rules = super::rules::frozen(&run.id, store.run_monitor_config(&run.id)?.as_ref())?;
+    let rules = super::rules::frozen(&run.id, RunsDb(store).run_monitor_config(&run.id)?.as_ref())?;
     if rules.is_empty() {
         return Ok(());
     }
@@ -2075,7 +2097,7 @@ fn check_rules(
     if !current() {
         return Ok(());
     }
-    let Some(state) = store
+    let Some(state) = RunsDb(store)
         .engine_run_state(&run.id)?
         .filter(|state| state.contact == Contact::Live && state.cancel_accepted_at.is_none())
     else {
@@ -2093,7 +2115,7 @@ fn check_rules(
         started_at: state.started_at.unwrap_or(run.created_at),
         now: sample_at,
     };
-    let counts = store
+    let counts = RunsDb(store)
         .run_monitor_state(&run.id)?
         .and_then(|state| state.get("ruleState").cloned());
     let Some(checked) = super::rules::check(&rules, counts.as_ref(), &facts) else {
@@ -2107,15 +2129,21 @@ fn check_rules(
     if stop.is_none() {
         for trip in &checked.trips {
             let flag = super::rules::flag(trip, projection.summary["whole"].clone(), now);
-            flags.push(super::flags::new_flag(store, run, flag, false)?);
+            flags.push(super::flags::new_flag(
+                engine.owners,
+                store,
+                run,
+                flag,
+                false,
+            )?);
         }
     }
     let stop = stop.map(|trip| {
         let stopped = super::rules::stopped(trip);
-        let context = store::StopContext {
+        let context = crate::db::StopContext {
             reason: Some(trip.evidence.clone()),
             rule: Some(trip.rule.json()),
-            ..store::StopContext::by(store::StopBy::Rule)
+            ..crate::db::StopContext::by(crate::db::StopBy::Rule)
         };
         (stopped, context)
     });
@@ -2124,7 +2152,8 @@ fn check_rules(
         .flat_map(|flag| flag.wakes.iter().map(|(chat, _)| chat.clone()))
         .collect();
     let record = |store: &Store| {
-        store.record_rules(
+        RunsDb(store).record_rules(
+            engine.owners,
             run,
             &checked.counts,
             &flags,
@@ -2136,27 +2165,45 @@ fn check_rules(
             },
         )
     };
-    match engine {
-        Some(engine) if stop.is_some() => {
-            engine.accept_stop(&run.id, record)?;
-        }
-        _ => {
-            record(store)?;
-        }
+    if stop.is_some() {
+        engine.accept_stop(&run.id, record)?;
+    } else {
+        record(store)?;
     }
-    crate::hooks().notices_queued(woken);
+    engine.notices_queued(woken);
     Ok(())
 }
 
-pub fn advance(store: &Store, run: &StoredRun, now: i64) -> Result<Arc<Projection>> {
-    publish(store, run, now, SINK.get(), false).map(|(projection, _)| projection)
-}
-
-fn publish(
+pub(crate) fn advance(
+    engine: &crate::Engine,
     store: &Store,
     run: &StoredRun,
     now: i64,
-    sink: Option<&Sink>,
+) -> Result<Arc<Projection>> {
+    let sink = |run_id, event| {
+        engine
+            .bus
+            .publish(super::bus::RunEvent::Monitor { run_id, event })
+    };
+    publish(
+        engine.owners,
+        store,
+        run,
+        now,
+        engine.cancel_error(&run.id),
+        Some(&sink),
+        false,
+    )
+    .map(|(projection, _)| projection)
+}
+
+fn publish(
+    owners: store::Owners,
+    store: &Store,
+    run: &StoredRun,
+    now: i64,
+    cancel_error: Option<String>,
+    sink: Option<&dyn Fn(String, Arc<Value>)>,
     wait: bool,
 ) -> Result<(Arc<Projection>, Option<Value>)> {
     let slot = slot(store, &run.id)?;
@@ -2170,7 +2217,7 @@ fn publish(
     };
     let held = slot.held()?;
     let projected = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        project(store, run, now, sink, &slot)
+        project(owners, store, run, now, cancel_error, sink, &slot)
     }));
     let was = held.as_ref().and_then(|held| held.failed.clone());
     let cause = match projected {
@@ -2196,7 +2243,7 @@ fn publish(
     }
     let published = match held.as_ref() {
         Some(held) => Some(held.projection.published.clone()),
-        None => store
+        None => RunsDb(store)
             .run_monitor_state(&run.id)
             .ok()
             .flatten()
@@ -2280,15 +2327,17 @@ fn publish(
 }
 
 fn project(
+    owners: store::Owners,
     store: &Store,
     run: &StoredRun,
     now: i64,
-    sink: Option<&Sink>,
+    cancel_error: Option<String>,
+    sink: Option<&dyn Fn(String, Arc<Value>)>,
     slot: &Slot,
 ) -> Result<Option<(Arc<Projection>, Option<Value>)>> {
     let poisoned = || anyhow!("Run {}'s monitor is poisoned", run.id);
     let held = slot.held()?;
-    let life = Lifecycle::read(store, run)?;
+    let life = Lifecycle::read(owners, store, run, cancel_error)?;
     let life_key = life.key();
     let [checkpoint, status] = signal_paths(store.data_dir(), &run.id);
     let stamps = [stamp_of(&checkpoint), stamp_of(&status)];
@@ -2332,7 +2381,7 @@ fn project(
     let hash = hash(&evaluated, snapshot);
     let previous = match held.as_ref() {
         Some(held) => Some(held.projection.published.clone()),
-        None => store
+        None => RunsDb(store)
             .run_monitor_state(&run.id)?
             .and_then(|state| Published::read(&state["published"])),
     };
@@ -2411,7 +2460,7 @@ fn project(
                 hash: hash.clone(),
                 summary: summary.clone(),
             };
-            if !store.set_run_monitor_published(&run.id, &published.json())? {
+            if !RunsDb(store).set_run_monitor_published(&run.id, &published.json())? {
                 *slot.held.lock().map_err(|_| poisoned())? = None;
                 log(format_args!(
                     "run {} monitor revision {} changed before publication",
@@ -2473,11 +2522,28 @@ fn project(
     Ok(Some((projection, event)))
 }
 
-pub fn monitor(store: &Store, run: &StoredRun) -> Result<(Arc<Projection>, Value)> {
+pub(crate) fn monitor(
+    engine: &crate::Engine,
+    store: &Store,
+    run: &StoredRun,
+) -> Result<(Arc<Projection>, Value)> {
+    let sink = |run_id, event| {
+        engine
+            .bus
+            .publish(super::bus::RunEvent::Monitor { run_id, event })
+    };
     for _ in 0..3 {
-        let projection = publish(store, run, system::now_ms(), SINK.get(), true)
-            .map(|(projection, _)| projection)
-            .context(MONITOR_UNREAD)?;
+        let projection = publish(
+            engine.owners,
+            store,
+            run,
+            system::now_ms(),
+            engine.cancel_error(&run.id),
+            Some(&sink),
+            true,
+        )
+        .map(|(projection, _)| projection)
+        .context(MONITOR_UNREAD)?;
         if projection.snapshot.is_some() || projection.published.generation.is_empty() {
             let monitor = projection.monitor();
             return Ok((projection, monitor));
@@ -2498,13 +2564,19 @@ pub fn monitor(store: &Store, run: &StoredRun) -> Result<(Arc<Projection>, Value
     Err(anyhow!(SERIES_MOVING))
 }
 
-pub fn offline(store: &Store, run: &StoredRun, now: i64) -> Result<Value> {
-    let life = Lifecycle::read(store, run)?;
+pub fn offline(
+    owners: store::Owners,
+    store: &Store,
+    run: &StoredRun,
+    now: i64,
+    cancel_error: Option<String>,
+) -> Result<Value> {
+    let life = Lifecycle::read(owners, store, run, cancel_error)?;
     let [checkpoint, _] = signal_paths(store.data_dir(), &run.id);
     let fold = fold_at(store.data_dir(), &run.id, stamp_of(&checkpoint), None);
     let [parent, earlier] = related_checkpoints(store, &life);
     let evaluated = evaluate(&fold, &life, parent.as_deref(), earlier.as_deref(), now);
-    let published = store
+    let published = RunsDb(store)
         .run_monitor_state(&run.id)?
         .and_then(|state| Published::read(&state["published"]));
     let mut monitor = evaluated.body;
@@ -2714,7 +2786,7 @@ fn status_text(life: &Lifecycle, fold: &Fold, watch: &Value, facts: &StatusFacts
 }
 
 fn stop_text(life: &Lifecycle) -> Option<String> {
-    use store::StopBy;
+    use crate::db::StopBy;
     let stop = match &life.stop {
         Ok(stop) => stop.as_ref()?,
         Err(error) => return Some(error.clone()),

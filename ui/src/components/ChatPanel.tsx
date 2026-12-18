@@ -178,6 +178,7 @@ import { SidebarToggle } from "./Header";
 import {
   defaultSelection,
   harnessLabel,
+  knownHarness,
   ModelPicker,
   usePopover,
   type ModelSelection,
@@ -3955,6 +3956,8 @@ export function ChatPanel({
                         ? m.swarm_question_composer_placeholder()
                       : dockedSwarmProposal
                         ? m.swarm_proposal_composer_placeholder()
+                      : composerSelection && !knownHarness(composerSelection.harness)
+                        ? m.chat_harness_needs_update({ harness: ltr(harnessLabel(composerSelection.harness, activeHarness?.name)) })
                       : composerSelection && !activeHarness?.agentReady && !activeHarness?.catalogPending
                         ? composerSignIn
                           ? m.add_agent_sign_in_title({ name: autoDir(agentName ?? activeHarness?.name ?? "") })

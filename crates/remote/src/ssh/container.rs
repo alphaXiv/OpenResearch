@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-use super::{sh_quote, ssh_run, SshTarget};
+use super::{ssh_run, SshTarget};
 use system::error::{anyhow, Result};
+use system::process::sh_quote;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -150,7 +151,7 @@ impl ContainerRun {
     }
 }
 
-pub const PROCESS_HELPERS: &str = r#"
+pub(crate) const PROCESS_HELPERS: &str = r#"
 start_time() {
     local stat
     IFS= read -r stat < "/proc/$1/stat" 2>/dev/null || return 1
@@ -171,7 +172,7 @@ group_alive() {
 }
 "#;
 
-pub fn inner_script(container: &ContainerRun, exports: &str, script: &str) -> String {
+pub(crate) fn inner_script(container: &ContainerRun, exports: &str, script: &str) -> String {
     let dir = sh_quote(&container.run_dir);
     format!(
         r#"#!/usr/bin/env bash

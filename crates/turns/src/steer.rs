@@ -4,22 +4,26 @@ use serde_json::json;
 use tokio::sync::mpsc;
 
 use crate::ctx::{TurnCtx, TurnOverrides};
-use crate::{message_event, stored_to_wire, Turns};
-use agents::api::{SteerMessage, WirePart};
-use store::{Store, StoredChatMessage, StoredChatSession};
+use crate::db::StoredChatMessage;
+use crate::{stored_to_wire, Release, TurnEvent, Turns};
+use agents::transcript::{SteerMessage, WirePart};
+use store::{Store, StoredChatSession};
 use system::now_ms;
 
-pub struct SteerReceiver {
-    pub rx: mpsc::UnboundedReceiver<SteerMessage>,
-    pub host: Arc<Turns>,
-    pub session_id: String,
-    pub _route: Option<SteerRoute>,
+#[derive(Default)]
+pub(crate) struct StoppedSteers {
+    pub agent: String,
+    pub read: Vec<SteerMessage>,
+    pub retained: Vec<SteerMessage>,
+    pub unknown: Vec<SteerMessage>,
+    pub unknown_reason: Option<String>,
 }
 
-impl SteerReceiver {
-    pub async fn recv(&mut self) -> Option<SteerMessage> {
-        self.rx.recv().await
-    }
+pub(crate) struct SteerReceiver {
+    pub(crate) rx: mpsc::UnboundedReceiver<SteerMessage>,
+    pub(crate) host: Arc<Turns>,
+    pub(crate) session_id: String,
+    pub(crate) _route: Option<SteerRoute>,
 }
 
 impl Drop for SteerReceiver {
@@ -28,14 +32,25 @@ impl Drop for SteerReceiver {
         while let Ok(message) = self.rx.try_recv() {
             self.host
                 .observer()
-                .release_steer(&self.session_id, &message.id);
+                .release_steers(&self.session_id, Release::One(&message.id));
         }
     }
 }
 
-pub struct SteerSink {
-    pub tx: mpsc::UnboundedSender<SteerMessage>,
-    pub settings: TurnSettings,
+#[derive(Clone)]
+pub struct LiveSteer {
+    tx: mpsc::UnboundedSender<SteerMessage>,
+    settings: TurnSettings,
+}
+
+impl LiveSteer {
+    pub fn sender(&self) -> &mpsc::UnboundedSender<SteerMessage> {
+        &self.tx
+    }
+
+    pub fn settings(&self) -> &TurnSettings {
+        &self.settings
+    }
 }
 
 #[derive(Clone, Default)]
@@ -48,13 +63,14 @@ pub struct TurnSettings {
 }
 
 impl TurnSettings {
-    pub fn of(ctx: &TurnCtx) -> Self {
+    pub(crate) fn of(ctx: &TurnCtx) -> Self {
         Self {
             model: ctx.model.clone(),
             service_tier: ctx.service_tier.clone(),
-            permission_mode: ctx
-                .permission_mode
-                .and_then(|mode| agents::permission_id_for_mode(&ctx.harness, mode)),
+            permission_mode: ctx.permission_mode.and_then(|mode| {
+                agents::harness_options(&ctx.harness)
+                    .and_then(|options| options.permission_id_for_mode(mode))
+            }),
             plan_mode: ctx.plan_mode,
             reasoning_level: ctx.reasoning_level.clone(),
         }
@@ -138,10 +154,10 @@ impl TurnSettings {
     }
 }
 
-pub struct SteerRoute {
-    pub host: Arc<Turns>,
-    pub session_id: String,
-    pub tx: mpsc::UnboundedSender<SteerMessage>,
+pub(crate) struct SteerRoute {
+    host: Arc<Turns>,
+    session_id: String,
+    tx: mpsc::UnboundedSender<SteerMessage>,
 }
 
 impl Drop for SteerRoute {
@@ -164,8 +180,29 @@ impl Drop for SteerRoute {
     }
 }
 
+pub struct Steering<'a>(&'a Arc<Turns>);
+
+impl Steering<'_> {
+    pub fn live(&self, session_id: &str) -> Option<LiveSteer> {
+        self.0.steering.lock().unwrap().get(session_id).cloned()
+    }
+
+    pub async fn configure(
+        &self,
+        session: &StoredChatSession,
+        option_id: &str,
+        value: &str,
+    ) -> system::error::Result<()> {
+        self.0.configure(session, option_id, value).await
+    }
+}
+
 impl Turns {
-    pub fn register_steering(
+    pub fn steering(self: &Arc<Self>) -> Steering<'_> {
+        Steering(self)
+    }
+
+    pub(crate) fn register_steering(
         self: &Arc<Self>,
         session_id: &str,
         tx: mpsc::UnboundedSender<SteerMessage>,
@@ -173,7 +210,7 @@ impl Turns {
     ) -> SteerRoute {
         self.steering.lock().unwrap().insert(
             session_id.to_string(),
-            SteerSink {
+            LiveSteer {
                 tx: tx.clone(),
                 settings,
             },
@@ -186,18 +223,22 @@ impl Turns {
         }
     }
 
-    pub fn record_stop_steers(
+    pub(crate) fn record_stop_steers(
         &self,
         session_id: &str,
         message_id: &str,
-        read: &[SteerMessage],
-        retained: &[SteerMessage],
-        unknown: &[SteerMessage],
-        unknown_reason: Option<&str>,
+        stopped: &StoppedSteers,
     ) -> bool {
+        let StoppedSteers {
+            agent,
+            read,
+            retained,
+            unknown,
+            unknown_reason,
+        } = stopped;
         let recorded = Store::open().and_then(|store| {
             let _write = self.msg_write.lock().unwrap();
-            let (stored, existed) = match store.get_chat_message(message_id)? {
+            let (stored, existed) = match Turns::message(&store, message_id)? {
                 Some(stored) => (stored, true),
                 None => (
                     StoredChatMessage {
@@ -226,13 +267,14 @@ impl Turns {
                     "error",
                     "error",
                     Some(format!(
-                        "OpenCode kept a steered message in its inbox after stop; it will run on the next turn: \"{}\"",
+                        "{agent} kept a steered message in its inbox after stop; it will run on the next turn: \"{}\"",
                         steer.display
                     )),
                 ));
             }
             for steer in unknown {
                 let detail = unknown_reason
+                    .as_deref()
                     .map(|reason| format!(" ({reason})"))
                     .unwrap_or_default();
                 message.parts.push(WirePart::tool(
@@ -250,15 +292,15 @@ impl Turns {
                 ..stored
             };
             if existed {
-                store.upsert_chat_message(&updated)?;
+                Turns::upsert_message(&store, self.owners, &updated)?;
             } else {
-                message.parent_id = store.upsert_chat_message_on_branch(&updated)?;
+                message.parent_id = Turns::upsert_message_on_branch(&store, self.owners, &updated)?;
             }
             Ok(message)
         });
         match recorded {
             Ok(message) => {
-                self.emit(message_event(&message, session_id));
+                self.emit(TurnEvent::message(&message, session_id));
                 true
             }
             Err(error) => {

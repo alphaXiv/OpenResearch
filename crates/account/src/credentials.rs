@@ -3,15 +3,15 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use tokio::fs;
 
-use system::config::config_dir;
-use system::error::Result;
+use system::error::{anyhow, Result};
+use system::paths::config_dir;
 
 pub fn default_api_url() -> String {
     std::env::var("OPENRESEARCH_API_URL")
         .unwrap_or_else(|_| "https://api.openresearch.sh".to_string())
 }
 
-pub fn alphaxiv_api_url() -> String {
+pub(crate) fn alphaxiv_api_url() -> String {
     std::env::var("ALPHAXIV_API_URL").unwrap_or_else(|_| "https://api.alphaxiv.org".to_string())
 }
 
@@ -38,22 +38,34 @@ pub async fn load_credentials() -> Result<Option<Credentials>> {
     let path = credentials_path();
     let raw = match fs::read_to_string(&path).await {
         Ok(raw) => raw,
-        Err(_) => return Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => {
+            return Err(api::bad_request(format!(
+                "Could not read your OpenResearch credentials at {}: {e}. Run `{} login` to sign in again.",
+                path.display(),
+                system::shell_env::orx()
+            ))
+            .into())
+        }
     };
-    match serde_json::from_str::<Credentials>(&raw) {
-        Ok(creds) if !creds.api_url.is_empty() && !creds.token.is_empty() => Ok(Some(creds)),
-        _ => Ok(None),
-    }
+    let creds = serde_json::from_str::<Credentials>(&raw).map_err(|e| {
+        api::bad_request(format!(
+            "Could not parse your OpenResearch credentials at {}: {e}. Run `{} login` to sign in again.",
+            path.display(),
+            system::shell_env::orx()
+        ))
+    })?;
+    Ok(Some(creds).filter(|creds| !creds.api_url.is_empty() && !creds.token.is_empty()))
 }
 
-pub async fn openresearch_api_url() -> String {
-    match load_credentials().await {
-        Ok(Some(creds)) => creds.api_url,
-        _ => default_api_url(),
-    }
+pub async fn openresearch_api_url() -> Result<String> {
+    Ok(match load_credentials().await? {
+        Some(creds) => creds.api_url,
+        None => default_api_url(),
+    })
 }
 
-pub async fn save_credentials(creds: &Credentials) -> Result<()> {
+pub(crate) async fn save_credentials(creds: &Credentials) -> Result<()> {
     let path = credentials_path();
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).await?;
@@ -79,15 +91,13 @@ pub async fn clear_credentials() -> Result<()> {
     }
 }
 
-pub async fn require_credentials() -> Credentials {
+pub async fn require_credentials() -> Result<Credentials> {
     match load_credentials().await {
-        Ok(Some(creds)) => creds,
-        _ => {
-            eprintln!(
-                "Not logged in. Run `{} login` first.",
-                system::invocation::orx()
-            );
-            std::process::exit(1);
-        }
+        Ok(Some(creds)) => Ok(creds),
+        Err(e) => Err(e),
+        Ok(None) => Err(anyhow!(
+            "Not logged in. Run `{} login` first.",
+            system::shell_env::orx()
+        )),
     }
 }

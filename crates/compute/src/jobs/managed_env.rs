@@ -15,7 +15,7 @@ pub struct ManagedEnv {
 
 impl ManagedEnv {
     pub fn dir(&self) -> PathBuf {
-        system::config::config_dir().join("envs").join(self.name)
+        system::paths::config_dir().join("envs").join(self.name)
     }
 
     pub fn python(&self) -> PathBuf {
@@ -27,7 +27,7 @@ impl ManagedEnv {
         std::env::var(var)
             .ok()
             .filter(|python| !python.trim().is_empty())
-            .or_else(|| system::synced_env::synced_env_var(var))
+            .or_else(|| system::shell_env::synced_env_var(var))
     }
 
     pub fn interpreter(&self) -> String {
@@ -247,7 +247,7 @@ pub async fn base_python(min_python: (u32, u32), label: &str) -> Result<&'static
     })
 }
 
-async fn lock_env(env_dir: &Path) -> Option<system::file_lock::FileLock> {
+async fn lock_env(env_dir: &Path) -> Option<system::lock::FileLock> {
     let lock_path = env_dir.with_extension("lock");
     std::fs::create_dir_all(lock_path.parent()?).ok()?;
     let lock_file = std::fs::OpenOptions::new()
@@ -259,7 +259,7 @@ async fn lock_env(env_dir: &Path) -> Option<system::file_lock::FileLock> {
     tokio::task::spawn_blocking(move || {
         lock_file
             .lock()
-            .map(|()| system::file_lock::FileLock::new(lock_file))
+            .map(|()| system::lock::FileLock::new(lock_file))
             .ok()
     })
     .await

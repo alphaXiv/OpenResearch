@@ -1,19 +1,14 @@
 use std::collections::BTreeMap;
 use std::future::Future;
 
-pub use axum::http::{Method, StatusCode};
+pub use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-pub mod compute {
-    pub use store::{
-        ComputeDefault, ComputeTargetId, Contact, EngineRunState, LaunchSpec, LocalExperiment,
-        LocalProject, Phase, SlurmDefaults, SshHostTest, StoredRun, SOURCE_IDLE_MINUTES,
-    };
-}
+pub mod mime;
 
 #[derive(Clone, Copy, Serialize)]
 pub struct Agent {
@@ -213,11 +208,26 @@ impl From<system::error::Error> for ApiError {
         if store::is_db_locked(&err) {
             return Self(StatusCode::SERVICE_UNAVAILABLE, DB_BUSY.into());
         }
+        if err.downcast_ref::<system::settings::Unreadable>().is_some() {
+            return Self(StatusCode::BAD_REQUEST, format!("{err:#}"));
+        }
         if err.is::<NotFound>() {
             return Self(StatusCode::NOT_FOUND, format!("{err:#}"));
         }
         Self(StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}"))
     }
+}
+
+pub enum Admit<'a> {
+    DataDir,
+    Server,
+    Project(&'a str),
+    Hold(&'a str),
+}
+
+pub trait Host: Send + Sync {
+    fn admit(&self, admit: Admit<'_>) -> Result<Box<dyn Send>, ApiError>;
+    fn usage_changed(&self);
 }
 
 #[derive(Debug)]

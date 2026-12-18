@@ -71,7 +71,8 @@ pub(super) struct UiEventReq {
     #[serde(default)]
     model: Option<String>,
     #[serde(default)]
-    harness: Option<String>,
+    #[schemars(with = "Option<String>")]
+    harness: Option<agents::Harness>,
     #[serde(default)]
     section: Option<String>,
     #[serde(default)]
@@ -104,55 +105,81 @@ impl command::Command for RecordUiEvent {
         match req.name.as_str() {
             "demo_welcome_choice" => {
                 if let Some(choice) = req.choice.as_deref() {
-                    account::telemetry::capture_demo_welcome_choice(choice);
+                    account::telemetry::capture(account::telemetry::Event::DemoWelcomeChoice(
+                        choice,
+                    ));
                 }
             }
             "onboarding_step_viewed" => {
                 if let Some(step) = req.step.as_deref() {
-                    account::telemetry::capture_onboarding_step_viewed(step);
+                    account::telemetry::capture(account::telemetry::Event::OnboardingStepViewed(
+                        step,
+                    ));
                 }
             }
             "demo_experiment_started" => {
                 if let (Some(kind), Some(experiment)) =
                     (req.kind.as_deref(), req.experiment.as_deref())
                 {
-                    account::telemetry::capture_demo_experiment_started(kind, experiment);
+                    account::telemetry::capture(account::telemetry::Event::DemoExperimentStarted {
+                        kind,
+                        experiment,
+                    });
                 }
             }
             "project_starter_clicked" => {
                 if let Some(slot) = req.slot {
-                    account::telemetry::capture_project_starter_clicked(slot);
+                    account::telemetry::capture(account::telemetry::Event::ProjectStarterClicked(
+                        slot,
+                    ));
                 }
             }
             "first_action" => {
                 if let (Some(surface), Some(action)) =
                     (req.surface.as_deref(), req.action.as_deref())
                 {
-                    account::telemetry::capture_first_action(surface, action);
+                    account::telemetry::capture(account::telemetry::Event::FirstAction {
+                        surface,
+                        action,
+                    });
                 }
             }
             "model_callout" => {
                 if let (Some(kind), Some(action), Some(model), Some(harness)) =
                     (&req.kind, &req.action, &req.model, &req.harness)
                 {
-                    account::telemetry::capture_model_callout(kind, action, model, harness);
+                    account::telemetry::capture(account::telemetry::Event::ModelCallout {
+                        kind,
+                        action,
+                        model,
+                        harness: agents::telemetry_harness(harness),
+                    });
                 }
             }
             "model_picked" => {
                 if let (Some(section), Some(model), Some(harness), Some(new), Some(free)) =
                     (&req.section, &req.model, &req.harness, req.new, req.free)
                 {
-                    account::telemetry::capture_model_picked(section, model, harness, new, free);
+                    account::telemetry::capture(account::telemetry::Event::ModelPicked {
+                        section,
+                        model,
+                        harness: agents::telemetry_harness(harness),
+                        new,
+                        free,
+                    });
                 }
             }
             "announcement" => {
                 if let (Some(id), Some(action)) = (&req.announcement, &req.action) {
-                    account::telemetry::capture_announcement(id, action);
+                    account::telemetry::capture(account::telemetry::Event::Announcement {
+                        id,
+                        action,
+                    });
                 }
             }
             "pane_opened" => {
                 if let Some(pane) = req.pane.as_deref() {
-                    account::telemetry::capture_pane_opened(pane);
+                    account::telemetry::capture(account::telemetry::Event::PaneOpened(pane));
                 }
             }
             _ => return Ok(Acknowledged { ok: false }),
@@ -186,7 +213,7 @@ impl command::Command for SetTelemetrySettings {
         let enabled = req.enabled;
         account::telemetry::record_consent(enabled).await;
         tokio::task::spawn_blocking(move || {
-            account::telemetry::set_persisted_disabled(!enabled)
+            account::telemetry::set_persisted_disabled(crate::OWNERS, !enabled)
                 .map_err(|e| ApiError::from(anyhow!("could not save telemetry setting: {e}")))?;
             Ok(telemetry_settings_json())
         })

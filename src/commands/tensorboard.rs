@@ -1,6 +1,6 @@
-use remote::ssh::sh_quote;
 use runs::commands::{RunDir, RunPath, RunTensorboard};
 use system::error::Result;
+use system::process::sh_quote;
 
 const PORT: u16 = 6006;
 

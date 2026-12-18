@@ -1301,6 +1301,7 @@
   "chat_new_chat_placeholder": "다음에 시도할 일을 설명하거나, @로 논문과 파일을 추가하거나, /로 명령과 스킬을 사용하세요.",
   "chat_followup_placeholder": "후속 질문을 하거나, 피드백을 주거나, @로 논문과 파일을 추가하세요.",
   "chat_harness_unavailable": "{harness} 사용 불가 — 모델 선택기 열기",
+  "chat_harness_needs_update": "{harness}(으)로 계속하려면 OpenResearch를 업데이트하세요",
   "chat_selected_harness_unavailable": "선택한 에이전트를 사용할 수 없습니다",
   "chat_session_not_created": "채팅 세션이 생성되지 않았습니다",
   "new_project_location_required": "프로젝트 위치가 필요합니다.",

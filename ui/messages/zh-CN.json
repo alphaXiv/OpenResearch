@@ -1295,6 +1295,7 @@
   "chat_new_chat_placeholder": "描述接下来要尝试什么，用 @ 添加论文和文件，或输入 / 使用命令和技能。",
   "chat_followup_placeholder": "继续提问、给出反馈，或用 @ 添加论文和文件。",
   "chat_harness_unavailable": "{harness} 不可用 — 请打开模型选择器",
+  "chat_harness_needs_update": "更新 OpenResearch 以继续使用 {harness}",
   "chat_selected_harness_unavailable": "所选智能体不可用",
   "chat_session_not_created": "未能创建聊天会话",
   "new_project_location_required": "必须填写项目位置。",

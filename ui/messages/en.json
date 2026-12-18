@@ -1301,6 +1301,7 @@
   "chat_new_chat_placeholder": "Describe what to try next, add papers and files with @, or type / for commands and skills.",
   "chat_followup_placeholder": "Ask a follow-up, give feedback, or add papers and files with @.",
   "chat_harness_unavailable": "{harness} is unavailable — open the model picker",
+  "chat_harness_needs_update": "Update OpenResearch to continue with {harness}",
   "chat_selected_harness_unavailable": "The selected agent is unavailable",
   "chat_session_not_created": "The chat session was not created",
   "new_project_location_required": "Project location is required.",

@@ -78,6 +78,10 @@ const HARNESS_LABELS: Record<HarnessId, string> = {
   antigravity: "Google Antigravity",
 };
 
+export function knownHarness(id: HarnessId): boolean {
+  return id in HARNESS_LABELS || id.startsWith("acp:");
+}
+
 export function harnessLabel(id: HarnessId, name?: string | null): string {
   return name || HARNESS_LABELS[id] || (id.startsWith("acp:") ? "ACP" : id);
 }

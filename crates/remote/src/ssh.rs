@@ -15,6 +15,23 @@ use std::time::Duration;
 
 use system::error::{anyhow, Result};
 
+pub fn host_tests(store: &store::Store) -> Result<Vec<store::SshHostTest>> {
+    crate::db::HostsDb(store).host_tests()
+}
+
+pub async fn record_host_test(test: &store::SshHostTest) {
+    let record = test.clone();
+    if let Err(e) = tokio::task::spawn_blocking(move || {
+        crate::db::HostsDb(&store::Store::open()?).save_host_test(&record)
+    })
+    .await
+    .map_err(|e| anyhow!("ssh task failed: {e}"))
+    .and_then(|r| r)
+    {
+        eprintln!("orx up: could not record ssh test for {}: {e}", test.host);
+    }
+}
+
 const ROUTE_FIELDS: &str = "hostname|user|port|controlpath|proxyjump|proxycommand|identityfile|certificatefile|identityagent|identitiesonly|pubkeyauthentication|passwordauthentication|kbdinteractiveauthentication|preferredauthentications|gssapiauthentication|hostbasedauthentication|hostkeyalias|stricthostkeychecking|userknownhostsfile|globalknownhostsfile|hostkeyalgorithms|pubkeyacceptedalgorithms|proxyusefdpass|bindaddress|bindinterface";
 
 fn route_configuration(output: &str) -> String {
@@ -28,22 +45,8 @@ fn route_configuration(output: &str) -> String {
         .join("\n")
 }
 
-/// Keep sockets out of config paths, which can exceed macOS's 104-byte limit.
 #[cfg(unix)]
-fn control_dir() -> PathBuf {
-    control_dir_for(&system::config::config_dir())
-}
-
-#[cfg(unix)]
-fn control_dir_for(config_dir: &std::path::Path) -> PathBuf {
-    use std::hash::{Hash as _, Hasher as _};
-
-    // SAFETY: geteuid takes no arguments, cannot fail and touches no memory.
-    let uid = unsafe { libc::geteuid() };
-    let mut namespace = std::collections::hash_map::DefaultHasher::new();
-    config_dir.hash(&mut namespace);
-    PathBuf::from("/tmp").join(format!("orx-ssh-{uid}-{:08x}", namespace.finish() as u32))
-}
+use system::paths::{ssh_control_dir as control_dir, ssh_control_dir_for as control_dir_for};
 
 #[cfg(unix)]
 fn prepare_control_dir() -> Result<()> {
@@ -152,7 +155,7 @@ fn discarded_known_hosts() -> PathBuf {
 /// Windows' OpenSSH has no `/dev/null`, and would create a `\dev\null` on the current drive.
 #[cfg(not(unix))]
 fn discarded_known_hosts() -> std::path::PathBuf {
-    system::config::config_dir().join("ephemeral-known-hosts")
+    system::paths::config_dir().join("ephemeral-known-hosts")
 }
 
 #[cfg(unix)]
@@ -252,7 +255,11 @@ fn multiplexing_opts(_target: &SshTarget) -> Vec<String> {
     ]
 }
 
-pub fn forward_args(target: &SshTarget, forward: &str, remote_cmd: &str) -> Result<Vec<String>> {
+pub(crate) fn forward_args(
+    target: &SshTarget,
+    forward: &str,
+    remote_cmd: &str,
+) -> Result<Vec<String>> {
     prepare_control_dir()?;
     let mut args = ssh_opts(target, true);
     args.extend(["-o".into(), "ExitOnForwardFailure=yes".into()]);
@@ -272,7 +279,7 @@ pub fn forward_args(target: &SshTarget, forward: &str, remote_cmd: &str) -> Resu
 pub struct InteractiveConnection {
     pub args: Vec<String>,
     #[cfg(unix)]
-    _lock: system::file_lock::FileLock,
+    _lock: system::lock::FileLock,
 }
 
 pub async fn prepare_interactive_connection(
@@ -333,7 +340,7 @@ pub async fn prepare_interactive_connection(
 }
 
 #[cfg(unix)]
-async fn lock_master(path: &std::path::Path) -> Result<system::file_lock::FileLock> {
+async fn lock_master(path: &std::path::Path) -> Result<system::lock::FileLock> {
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -348,7 +355,7 @@ async fn lock_master(path: &std::path::Path) -> Result<system::file_lock::FileLo
             Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
         }
     }
-    Ok(system::file_lock::FileLock::new(file))
+    Ok(system::lock::FileLock::new(file))
 }
 
 #[cfg(unix)]
@@ -418,14 +425,6 @@ async fn resolved_control_path(target: &SshTarget) -> Result<PathBuf> {
     Ok(prepared::prepare(target, false).await?.path)
 }
 
-pub fn prepare_sharing_env(cmd: &mut tokio::process::Command) {
-    cmd.env_remove("ORX_SSH_PROBE");
-    #[cfg(unix)]
-    cmd.env("ORX_SSH_CONTROL_DIR", control_dir());
-    #[cfg(not(unix))]
-    cmd.env_remove("ORX_SSH_CONTROL_DIR");
-}
-
 pub async fn setup_connection_sharing(target: &SshTarget) -> Option<String> {
     #[cfg(unix)]
     if target.extra_opts.is_empty() && target.transport.is_none() {
@@ -447,11 +446,15 @@ pub async fn ssh_run(target: &SshTarget, remote_cmd: &str, stdin: Option<&str>) 
     service::execute(target, remote_cmd, stdin.map(str::as_bytes)).await
 }
 
-pub async fn direct_run(target: &SshTarget, command: &str, input: Option<&str>) -> Result<String> {
+pub(crate) async fn direct_run(
+    target: &SshTarget,
+    command: &str,
+    input: Option<&str>,
+) -> Result<String> {
     direct_run_bytes(target, command, input.map(str::as_bytes)).await
 }
 
-pub async fn direct_run_bytes(
+pub(crate) async fn direct_run_bytes(
     target: &SshTarget,
     remote_cmd: &str,
     stdin: Option<&[u8]>,
@@ -507,10 +510,6 @@ pub async fn direct_run_bytes(
         ));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
-pub fn sh_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
 }
 
 pub struct SshPreflight {

@@ -41,114 +41,76 @@ impl command::Command for DeleteProject {
 }
 
 pub(super) async fn delete_project_inner(
-    state: AppState,
+    state: Server,
     id: String,
     query: DeleteProjectQuery,
 ) -> std::result::Result<ProjectDeleted, ApiError> {
-    reject_if_moving(&state)?;
+    state.lifecycle.reject_if_moving()?;
     let _deleting_project = state
-        .project_lifecycle
+        .lifecycle
+        .projects
         .begin_delete(&id)
         .ok_or_else(|| bad_request("project has an operation or deletion in progress"))?;
-    reject_if_moving(&state)?;
+    state.lifecycle.reject_if_moving()?;
     let store = Store::open()?;
     let project = ::runs::resolve::resolve_project(&store, &id)?;
     if query.only_unused_scratch
-        && (!project.is_unnamed_scratch() || !store.list_chat_sessions_by_project(&id)?.is_empty())
+        && (!project.is_unnamed_scratch()
+            || !crate::OWNERS
+                .chats
+                .list_chat_sessions_by_project(&store, &id)?
+                .is_empty())
     {
         return Ok(ProjectDeleted {
             ok: false,
             artifacts_error: None,
         });
     }
-    let in_flight: Vec<_> = store
-        .list_runs_by_project(&id)?
+    let in_flight: Vec<_> = ::runs::Runs::find(&store, ::runs::Find::Project(&id))?
         .into_iter()
         .filter(|r| !is_terminal_status(&r.status))
+        .map(|run| (None, run))
         .collect();
     if !in_flight.is_empty() {
-        let mut failures = Vec::new();
-        for run in &in_flight {
-            if let Err(err) = api_v2::cancel_run(
-                run,
+        let count = in_flight.len();
+        let failures = state
+            .runs
+            .runs
+            .cancel_all(
+                in_flight,
                 "Cancel requested because the project is being deleted.",
                 None,
             )
-            .await
-            {
-                failures.push(format!("{}: {err}", run.id));
-            }
-        }
+            .await?;
         if !failures.is_empty() {
-            let requested = in_flight.len() - failures.len();
+            let requested = count - failures.len();
             return Err(bad_request(format!(
                 "{requested} run(s) cancellation requested; cancellation failed for {}",
                 failures.join(", ")
             )));
         }
         return Err(bad_request(format!(
-            "{} run(s) still in flight — cancellation requested; retry once they stop",
-            in_flight.len()
+            "{count} run(s) still in flight — cancellation requested; retry once they stop"
         )));
     }
-    let sessions = store.list_chat_sessions_by_project(&id)?;
-    let mut _session_deletions = Vec::with_capacity(sessions.len());
-    for session in &sessions {
-        _session_deletions.push(
-            state
-                .chat
-                .begin_session_delete(&session.id)
-                .ok_or_else(|| bad_request("a chat session deletion is already in progress"))?,
-        );
-    }
+    let projects = projects::list(&store)?;
+    let artifacts = projects::artifacts::plan_cleanup(&project, query.delete_artifacts, &projects)?;
+    let terminals = state.terminals.clone();
+    let closing = id.clone();
+    let leases = state.lifecycle.leases.clone();
     state
-        .terminals
-        .close_where(|project, _| project == id)
-        .await;
-    for session in &sessions {
-        state.chat.clear_queue(&session.id)?;
-        let _ = state.chat.turns.interrupt(&session.id).await;
-        agents::end_session(&session.id, agents::api::EndReason::Deleted).await;
-    }
-    let projects = store.list_local_projects()?;
-    let artifacts = projects::files::plan_project_artifact_cleanup(
-        &project,
-        query.delete_artifacts,
-        &projects,
-    )?;
-    let session_ids = sessions
-        .iter()
-        .map(|session| session.id.clone())
-        .collect::<Vec<_>>();
-    let swarm_dispatch = chats::swarm::lock_swarm_dispatch().await;
-    let mut ending_swarms = Vec::new();
-    for swarm in store.list_project_swarms(&id)? {
-        if matches!(swarm.status.as_str(), "running" | "paused") {
-            let members = store.list_swarm_members(&swarm.id)?.len();
-            ending_swarms.push((swarm.started_at, members));
-        }
-    }
-    let project_id = id.clone();
-    tokio::task::spawn_blocking(move || {
-        let native_purge = (!session_ids.is_empty())
-            .then_some(|| chats::ChatHost::purge_native_history_blocking(&store, &session_ids));
-        store.delete_local_project_with(&project_id, native_purge)
-    })
-    .await
-    .map_err(|error| anyhow!("project row deletion task failed: {error}"))??;
-    drop(swarm_dispatch);
-    for (started_at, members) in ending_swarms {
-        account::telemetry::capture_swarm_ended(
-            "deleted",
-            system::now_ms().saturating_sub(started_at),
-            members,
-        );
-    }
-    for session in &sessions {
-        agents::end_session(&session.id, agents::api::EndReason::Deleted).await;
-        turns::targets::cleanup_session_transcript_artifacts(&session.id);
-        chats::cleanup_session_worktree(&project, &session.id);
-    }
+        .chat
+        .delete_project_chats(
+            store,
+            &project,
+            async move {
+                terminals.close_where(|project, _| project == closing).await;
+            },
+            move |store, project_id, native_purge| {
+                chats::Chats::delete_project_rows(store, &leases, project_id, native_purge)
+            },
+        )
+        .await?;
     let _ = std::fs::remove_dir(projects::git::worktrees_root(&id));
     let artifacts_error = match tokio::task::spawn_blocking(move || artifacts.apply()).await {
         Ok(Ok(())) => None,

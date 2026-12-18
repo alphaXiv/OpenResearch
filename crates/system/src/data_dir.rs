@@ -211,6 +211,8 @@ pub fn human_bytes(n: u64) -> String {
 /// atomic temp-and-rename RMW. We delegate rather than add a second writer — a
 /// naive whole-object write here would clobber `installId`/`telemetryDisabled`
 /// (and vice-versa). Sync because `store::data_dir()` calls it on every open.
-pub fn settings_data_dir() -> Option<PathBuf> {
-    crate::settings::persisted_data_dir().map(PathBuf::from)
+fn settings_data_dir() -> Option<PathBuf> {
+    crate::settings::read_for_paths()?
+        .data_dir()
+        .map(PathBuf::from)
 }

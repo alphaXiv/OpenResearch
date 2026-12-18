@@ -8,15 +8,15 @@ pub(super) struct LitSourcesSettings {
     pubmed: bool,
 }
 
-fn lit_sources_json() -> LitSourcesSettings {
-    let disabled = crate::config::disabled_lit_sources();
+fn lit_sources_json() -> Result<LitSourcesSettings> {
+    let disabled = system::settings::read()?.disabled_lit_sources;
     let enabled = |name: &str| !disabled.iter().any(|d| d == name);
-    LitSourcesSettings {
+    Ok(LitSourcesSettings {
         alphaxiv: enabled(crate::LitSource::Alphaxiv.as_str()),
         openalex: enabled(crate::LitSource::Openalex.as_str()),
         biorxiv: enabled(crate::LitSource::Biorxiv.as_str()),
         pubmed: enabled(crate::LitSource::Pubmed.as_str()),
-    }
+    })
 }
 
 pub(super) struct GetLitSources;
@@ -36,9 +36,10 @@ impl command::Command for GetLitSources {
         (): (),
         (): (),
     ) -> std::result::Result<LitSourcesSettings, ApiError> {
-        tokio::task::spawn_blocking(lit_sources_json)
+        Ok(tokio::task::spawn_blocking(lit_sources_json)
             .await
-            .map_err(|e| ApiError::from(anyhow!("lit-sources task failed: {e}")))
+            .context("lit-sources task failed")
+            .map_err(ApiError::from)??)
     }
 }
 
@@ -70,7 +71,7 @@ impl command::Command for EffectiveLitSources {
         blocking_api(move || {
             let store = Store::open()?;
             let project = local::resolve::current_project(&store, &caller)?;
-            let disabled_lit_sources = local::disabled_lit_sources(
+            let disabled_lit_sources = chats::disabled_lit_sources(
                 &store,
                 caller.chat_session_id.as_deref(),
                 project.as_ref().map(|project| project.id.as_str()),
@@ -112,11 +113,13 @@ impl command::Command for SetLitSources {
                     disabled.push(source.as_str().to_string());
                 }
             }
-            system::settings::set_disabled_lit_sources(disabled)
-                .map_err(|e| ApiError::from(anyhow!("could not save literature sources: {e}")))?;
-            Ok(lit_sources_json())
+            system::settings::update(|settings| settings.disabled_lit_sources = disabled)
+                .context("could not save literature sources")
+                .map_err(ApiError::from)?;
+            Ok(lit_sources_json()?)
         })
         .await
-        .map_err(|e| ApiError::from(anyhow!("lit-sources task failed: {e}")))?
+        .context("lit-sources task failed")
+        .map_err(ApiError::from)?
     }
 }
