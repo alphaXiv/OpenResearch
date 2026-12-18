@@ -41,6 +41,7 @@ import {
   mutForkChatTurn,
   mutImportNativeChat,
   mutInterruptChat,
+  mutStopResearch,
   mutOpenSideChat,
   mutPatchChatSession,
   mutRecoverChatTurn,
@@ -1122,7 +1123,8 @@ export function ChatPanel({
     && !acpModel;
   const billedPerToken = activeHarness?.authMethod === "apiKey" || activeHarness?.authMethod === "thirdParty"
     || (!activeHarness?.authMethod && selectedModel?.free === false);
-  const researching = openSession?.researching === true && uiState?.keepResearching !== false && !paused;
+  const researching = openSession?.researching === true && uiState?.keepResearching !== false;
+  const composerEmpty = !bashMode && !draft.trim() && attachments.length === 0 && annotations.length === 0;
   const hasSelectedModel = !!selectedModel || (keepsUnlistedModel(activeHarness) && !!composerSelection?.model);
   const canRun = !!activeHarness?.agentReady && !confirmedEmpty && (!!activeId || !!sideParentSessionId || hasSelectedModel);
   // OpenCode reports a text-only model's image Read as both success and error, so refuse up front.
@@ -4153,13 +4155,17 @@ export function ChatPanel({
                         {m.swarm_question_ask_director()}
                       </Button>
                     </>
-                  ) : busy || (researching && !bashMode && !draft.trim() && attachments.length === 0 && annotations.length === 0) ? (
+                  ) : busy || (researching && composerEmpty) ? (
                     <Tooltip interactive content={m.chat_panel_stop()}>
                       <IconButton
                         className="send-btn"
                         variant="filled"
                         aria-label={m.chat_panel_stop()}
                         onClick={() => {
+                          if (!busy) {
+                            if (activeId) mutStopResearch.run(workspace, activeId);
+                            return;
+                          }
                           if (!confirmStop) {
                             stop();
                             return;
@@ -4178,7 +4184,7 @@ export function ChatPanel({
                         <X size={16} />
                       </IconButton>
                     </Tooltip>
-                  ) : paused && !bashMode && !draft.trim() && attachments.length === 0 && annotations.length === 0 ? (
+                  ) : paused && composerEmpty ? (
                     <Tooltip interactive content={m.chat_panel_resume()}>
                       <IconButton
                         className="send-btn"

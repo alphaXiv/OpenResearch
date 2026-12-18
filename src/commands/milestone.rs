@@ -18,16 +18,18 @@ pub(crate) async fn noted(note: &str, stop: bool) -> Result<String> {
         },
     )
     .await?;
-    if stop {
-        return Ok("Research stopped: orx won't wake this chat again until the user writes. End this turn with what you tried, why each direction stalled, and what would unblock it.".into());
-    }
+    let next = if stop {
+        "Research stopped: orx won't wake this chat again until the user writes or resumes it. End this turn with what you tried, why each direction stalled, and what would unblock it."
+    } else {
+        "Carry on."
+    };
     Ok(match answer {
         MilestoneNoted::Skipped { noted: true, .. } | MilestoneNoted::Noted { noted: true } => {
-            "Noted. The status report updates in the background; carry on.".into()
+            format!("Noted. The status report updates in the background. {next}")
         }
-        MilestoneNoted::Skipped { why, .. } => format!("{why} Nothing was noted; carry on."),
+        MilestoneNoted::Skipped { why, .. } => format!("{why} Nothing was noted. {next}"),
         MilestoneNoted::Noted { .. } => {
-            "This chat keeps no status report. Nothing was noted; carry on.".into()
+            format!("This chat keeps no status report. Nothing was noted. {next}")
         }
     })
 }

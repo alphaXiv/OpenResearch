@@ -1321,6 +1321,27 @@
       }
     },
     {
+      "name": "chats.stopResearch",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/stop-research",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/SessionPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/OkReply"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "chats.subagent",
       "method": "GET",
       "path": "/api/chat/sessions/{id}/subagent",

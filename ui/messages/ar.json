@@ -1531,7 +1531,7 @@
   "chat_research_wake_continue": "واصل بمفرده",
   "chat_research_wake_review": "راجع اتجاهه",
   "chat_research_per_token": "يُحتسب لكل رمز",
-  "chat_research_per_token_about": "يُحاسَب لكل رمز أثناء بحثه بين رسائلك. اضغط إيقاف لإيقاف هذه المحادثة مؤقتًا، أو أوقف {setting} من الإعدادات.",
+  "chat_research_per_token_about": "يُحاسَب لكل رمز أثناء بحثه بين رسائلك. اضغط إيقاف لإنهاء بحثه، أو أوقف {setting} من الإعدادات.",
   "new_command_description": "بدء محادثة جديدة",
   "resume_command_description": "إعادة فتح محادثة سابقة",
   "model_command_description": "اختيار نموذج هذه المحادثة",

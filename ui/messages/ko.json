@@ -1532,7 +1532,7 @@
   "chat_research_wake_continue": "스스로 계속 진행함",
   "chat_research_wake_review": "방향을 검토함",
   "chat_research_per_token": "토큰당 과금",
-  "chat_research_per_token_about": "메시지 사이에 연구하는 동안 토큰당 요금이 청구됩니다. 중지를 눌러 이 채팅을 일시 중지하거나 설정에서 {setting}을(를) 끄세요.",
+  "chat_research_per_token_about": "메시지 사이에 연구하는 동안 토큰당 요금이 청구됩니다. 중지를 눌러 연구를 끝내거나 설정에서 {setting}을(를) 끄세요.",
   "new_command_description": "새 채팅 시작",
   "resume_command_description": "이전 채팅 다시 열기",
   "model_command_description": "이 채팅의 모델 선택",

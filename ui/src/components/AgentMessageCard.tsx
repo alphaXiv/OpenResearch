@@ -41,7 +41,7 @@ const CAPPED_SENDER_CLASS = `${SENDER_CLASS} max-w-[45%]`;
 export function AgentMessageCard(props: Props) {
   const { kind, status } = props.part.orx;
   if (kind === "other" && (status === "research_continue" || status === "research_review")) return <ResearchWake review={status === "research_review"} />;
-  return props.part.orx.kind === "run" ? <RunCard {...props} /> : <SentCard {...props} />;
+  return kind === "run" ? <RunCard {...props} /> : <SentCard {...props} />;
 }
 
 function ResearchWake({ review }: { review: boolean }) {

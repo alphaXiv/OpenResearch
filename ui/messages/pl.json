@@ -1532,7 +1532,7 @@
   "chat_research_wake_continue": "Kontynuował samodzielnie",
   "chat_research_wake_review": "Przejrzał swój kierunek",
   "chat_research_per_token": "Płatne za token",
-  "chat_research_per_token_about": "Opłaty za token naliczane są, gdy czat prowadzi badania między Twoimi wiadomościami. Naciśnij Zatrzymaj, aby wstrzymać ten czat, albo wyłącz {setting} w Ustawieniach.",
+  "chat_research_per_token_about": "Opłaty za token naliczane są, gdy czat prowadzi badania między Twoimi wiadomościami. Naciśnij Zatrzymaj, aby zakończyć jego badania, albo wyłącz {setting} w Ustawieniach.",
   "new_command_description": "Rozpocznij nowy czat",
   "resume_command_description": "Wznów poprzedni czat",
   "model_command_description": "Wybierz model dla tego czatu",

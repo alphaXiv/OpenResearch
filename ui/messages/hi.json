@@ -1532,7 +1532,7 @@
   "chat_research_wake_continue": "खुद ही आगे बढ़ा",
   "chat_research_wake_review": "अपनी दिशा की समीक्षा की",
   "chat_research_per_token": "प्रति टोकन बिल",
-  "chat_research_per_token_about": "आपके संदेशों के बीच रिसर्च करते समय प्रति टोकन बिल होता है। इस चैट को रोकने के लिए रोकें दबाएँ, या सेटिंग्स में {setting} बंद करें।",
+  "chat_research_per_token_about": "आपके संदेशों के बीच रिसर्च करते समय प्रति टोकन बिल होता है। इसकी रिसर्च खत्म करने के लिए रोकें दबाएँ, या सेटिंग्स में {setting} बंद करें।",
   "new_command_description": "नई चैट शुरू करें",
   "resume_command_description": "पिछली चैट फिर से खोलें",
   "model_command_description": "इस चैट के लिए मॉडल चुनें",

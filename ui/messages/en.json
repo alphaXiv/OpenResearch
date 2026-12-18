@@ -1532,7 +1532,7 @@
   "chat_research_wake_continue": "Kept going on its own",
   "chat_research_wake_review": "Reviewed its direction",
   "chat_research_per_token": "Billed per token",
-  "chat_research_per_token_about": "Billed per token while it researches between your messages. Press Stop to pause this chat, or turn off {setting} in Settings.",
+  "chat_research_per_token_about": "Billed per token while it researches between your messages. Press Stop to end its research, or turn off {setting} in Settings.",
   "new_command_description": "Start a new chat",
   "resume_command_description": "Reopen a previous chat",
   "model_command_description": "Choose the model for this chat",

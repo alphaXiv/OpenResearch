@@ -1491,6 +1491,12 @@ export interface Commands {
     output: OkReply;
     error: ApiError;
   };
+  "chats.stopResearch": {
+    params: SessionPath;
+    input: null;
+    output: OkReply;
+    error: ApiError;
+  };
   "chats.subagent": {
     params: SessionPath;
     input: SubagentQuery;
@@ -2985,6 +2991,7 @@ export const commands = {
   "chats.shownRuns": { method: "GET", path: "/api/chat/shown-runs" },
   "chats.stopAndArchive": { method: "POST", path: "/api/chat/sessions/{id}/stop-and-archive" },
   "chats.stopBackground": { method: "POST", path: "/api/chat/sessions/{id}/background/{task}/stop" },
+  "chats.stopResearch": { method: "POST", path: "/api/chat/sessions/{id}/stop-research" },
   "chats.subagent": { method: "GET", path: "/api/chat/sessions/{id}/subagent" },
   "chats.submission": { method: "GET", path: "/api/chat/sessions/{id}/submissions/{client_id}" },
   "chats.swarm": { method: "GET", path: "/api/chat/sessions/{id}/swarm" },

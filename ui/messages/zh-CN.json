@@ -1526,7 +1526,7 @@
   "chat_research_wake_continue": "自行继续",
   "chat_research_wake_review": "复盘了方向",
   "chat_research_per_token": "按 token 计费",
-  "chat_research_per_token_about": "在你两条消息之间研究时按 token 计费。点击停止可暂停此对话，或在设置中关闭“{setting}”。",
+  "chat_research_per_token_about": "在你两条消息之间研究时按 token 计费。点击停止可结束它的研究，或在设置中关闭“{setting}”。",
   "new_command_description": "开始新聊天",
   "resume_command_description": "重新打开之前的聊天",
   "model_command_description": "选择此聊天的模型",

@@ -2589,6 +2589,33 @@ impl Command for InterruptChat {
     }
 }
 
+pub struct StopResearch;
+
+impl Command for StopResearch {
+    const NAME: &'static str = "chats.stopResearch";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/chat/sessions/{id}/stop-research";
+    type Path = SessionPath;
+    type Input = ();
+    type Output = OkReply;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        cx: Cx,
+        SessionPath { id }: SessionPath,
+        (): (),
+    ) -> std::result::Result<OkReply, ApiError> {
+        let session = {
+            let store = Store::open()?;
+            ChatsDb(&store).stop_chat_research(&id, now_ms())?;
+            store.get_chat_session(&id)?
+        };
+        cx.chat.emit_session(session).await;
+        Ok(OK)
+    }
+}
+
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct LimitTimerReq {
     stopped: bool,
@@ -3109,7 +3136,7 @@ impl Command for Milestone {
                         return Err(ApiError(
                             StatusCode::CONFLICT,
                             format!(
-                                "Not yet: orx has asked this chat for {reviews} of the {} direction reviews it needs since the user last wrote, before it may stop on its own, and nothing was noted. Pivot to an adjacent idea you haven't tried (`orx-experiment-tree` references/review.md) and keep going.",
+                                "Not yet, and nothing was noted: orx has asked this chat for {reviews} of the {} direction reviews needed since the user last wrote or resumed it. Pivot to an adjacent idea you haven't tried (`orx-experiment-tree` references/review.md) and record it with `orx milestone \"<move: why>\"`, or, if only the user can unblock it, ask with the question tool and take your fallback.",
                                 crate::research::REVIEWS_BEFORE_STOP
                             ),
                         ));

@@ -1532,7 +1532,7 @@
   "chat_research_wake_continue": "Siguió por su cuenta",
   "chat_research_wake_review": "Revisó su rumbo",
   "chat_research_per_token": "Se cobra por token",
-  "chat_research_per_token_about": "Se cobra por token mientras investiga entre tus mensajes. Pulsa Detener para pausar este chat o desactiva {setting} en Ajustes.",
+  "chat_research_per_token_about": "Se cobra por token mientras investiga entre tus mensajes. Pulsa Detener para terminar su investigación o desactiva {setting} en Ajustes.",
   "new_command_description": "Inicia un chat nuevo",
   "resume_command_description": "Vuelve a abrir un chat anterior",
   "model_command_description": "Elige el modelo de este chat",

@@ -1563,7 +1563,7 @@
   "chat_research_wake_continue": "Kendi başına devam etti",
   "chat_research_wake_review": "Yönünü gözden geçirdi",
   "chat_research_per_token": "Token başına ücretli",
-  "chat_research_per_token_about": "Mesajlarınızın arasında araştırırken token başına ücretlendirilir. Bu sohbeti duraklatmak için Durdur'a basın veya Ayarlar'dan {setting} seçeneğini kapatın.",
+  "chat_research_per_token_about": "Mesajlarınızın arasında araştırırken token başına ücretlendirilir. Araştırmasını bitirmek için Durdur'a basın veya Ayarlar'dan {setting} seçeneğini kapatın.",
   "new_command_description": "Yeni sohbet başlat",
   "resume_command_description": "Önceki bir sohbeti yeniden aç",
   "model_command_description": "Bu sohbet için modeli seç",

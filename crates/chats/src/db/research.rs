@@ -24,6 +24,7 @@ fn research_chats<'a>() -> c::BoxedQuery<'a, Sqlite> {
     c::table
         .filter(c::research_from.is_not_null())
         .filter(c::research_stopped_at.is_null())
+        .filter(c::paused_at.is_null())
         .filter(c::archived.eq(false))
         .filter(c::side_parent_session_id.is_null())
         .filter(c::delegate_parent_id.is_null())
@@ -44,7 +45,6 @@ fn research_chats<'a>() -> c::BoxedQuery<'a, Sqlite> {
 impl ChatsDb<'_> {
     pub fn is_research_chat(self, session_id: &str) -> Result<bool> {
         Ok(research_chats()
-            .filter(c::paused_at.is_null())
             .filter(c::id.eq(session_id))
             .select(c::id)
             .first::<String>(&mut *self.conn())
@@ -54,7 +54,6 @@ impl ChatsDb<'_> {
 
     pub fn researching_chats(self) -> Result<Vec<ChatResearch>> {
         Ok(research_chats()
-            .filter(c::paused_at.is_null())
             .order(c::research_from)
             .select(ChatResearch::as_select())
             .load(&mut *self.conn())?)
@@ -80,7 +79,11 @@ impl ChatsDb<'_> {
         review: bool,
         quiet_wakes: i64,
     ) -> Result<()> {
-        let chat = || c::table.filter(c::id.eq(session_id));
+        let chat = || {
+            c::table
+                .filter(c::id.eq(session_id))
+                .filter(c::research_from.le(now))
+        };
         diesel::update(chat())
             .set((
                 c::research_woke_at.eq(now),

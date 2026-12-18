@@ -35,15 +35,16 @@ test('a chat keeps researching on its own until the user stops it', async ({ pag
   })
 
   await test.step('the agent cannot stop before orx has asked it to review its direction', () => {
-    expect(readFileSync(refusal, 'utf8')).toContain('Not yet: orx has asked this chat for 0 of the 3 direction reviews')
+    expect(readFileSync(refusal, 'utf8')).toContain('orx has asked this chat for 0 of the 3 direction reviews')
   })
 
-  await test.step('Stop pauses the chat between turns until Resume', async () => {
+  await test.step('Stop between turns ends research without pausing the chat', async () => {
     agent.release('continuing')
-    await expect.poll(async () => (await (await page.request.get(`${orx.url}/api/pending-work`)).json()).sessions).toEqual([])
+    await expect.poll(async () => (await (await page.request.get(`${orx.url}/api/pending-work`)).json()).agents).toEqual([])
     const stop = page.getByRole('button', { name: 'Stop', exact: true })
     await stop.click()
-    await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeVisible()
     await expect(stop).toBeHidden()
+    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeHidden()
   })
 })

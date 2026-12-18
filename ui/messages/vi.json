@@ -1532,7 +1532,7 @@
   "chat_research_wake_continue": "Tự tiếp tục",
   "chat_research_wake_review": "Đã xem lại hướng đi",
   "chat_research_per_token": "Tính phí theo token",
-  "chat_research_per_token_about": "Tính phí theo token trong lúc nó nghiên cứu giữa các tin nhắn của bạn. Nhấn Dừng để tạm dừng cuộc trò chuyện này, hoặc tắt {setting} trong Cài đặt.",
+  "chat_research_per_token_about": "Tính phí theo token trong lúc nó nghiên cứu giữa các tin nhắn của bạn. Nhấn Dừng để kết thúc việc nghiên cứu, hoặc tắt {setting} trong Cài đặt.",
   "new_command_description": "Bắt đầu cuộc trò chuyện mới",
   "resume_command_description": "Mở lại cuộc trò chuyện trước đó",
   "model_command_description": "Chọn mô hình cho cuộc trò chuyện này",

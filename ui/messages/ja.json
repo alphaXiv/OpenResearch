@@ -1532,7 +1532,7 @@
   "chat_research_wake_continue": "自分で続行しました",
   "chat_research_wake_review": "方向性を見直しました",
   "chat_research_per_token": "トークン課金",
-  "chat_research_per_token_about": "メッセージの合間に研究している間、トークンごとに課金されます。このチャットを一時停止するには停止を押すか、設定で「{setting}」をオフにしてください。",
+  "chat_research_per_token_about": "メッセージの合間に研究している間、トークンごとに課金されます。研究を終えるには停止を押すか、設定で「{setting}」をオフにしてください。",
   "new_command_description": "新しいチャットを開始",
   "resume_command_description": "以前のチャットを再度開く",
   "model_command_description": "このチャットのモデルを選択",

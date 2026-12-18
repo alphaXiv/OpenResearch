@@ -1526,7 +1526,7 @@
   "chat_research_wake_continue": "خودش ادامه داد",
   "chat_research_wake_review": "مسیرش را بازبینی کرد",
   "chat_research_per_token": "هزینه به‌ازای هر توکن",
-  "chat_research_per_token_about": "هنگام پژوهش بین پیام‌های شما به‌ازای هر توکن هزینه دارد. برای توقف موقت این گفتگو توقف را بزنید، یا {setting} را در تنظیمات خاموش کنید.",
+  "chat_research_per_token_about": "هنگام پژوهش بین پیام‌های شما به‌ازای هر توکن هزینه دارد. برای پایان دادن به پژوهشش توقف را بزنید، یا {setting} را در تنظیمات خاموش کنید.",
   "new_command_description": "شروع گفت‌وگوی جدید",
   "resume_command_description": "بازکردن دوبارهٔ گفت‌وگوی قبلی",
   "model_command_description": "انتخاب مدل این گفت‌وگو",

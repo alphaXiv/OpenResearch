@@ -802,7 +802,3 @@ pub const TERMINAL: &str = "terminal";
 pub const ATTENTION: &str = "attention";
 
 pub const RECOVERED: &str = "recovered";
-
-pub fn chats_with_pending_notices(store: &store::Store) -> Result<Vec<String>> {
-    RunsDb(store).pending_run_notice_sessions()
-}
