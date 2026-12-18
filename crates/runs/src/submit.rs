@@ -7,7 +7,8 @@ use crate::db::RunsDb;
 use crate::db::SubmittingRun;
 use compute::backend::ExpRunArgs;
 use compute::SourceSnapshot;
-use store::{Contact, EngineRunState, LaunchSpec, LocalExperiment, Store, SubmissionFence};
+use compute::{Contact, EngineRunState, LaunchSpec, SubmissionFence};
+use store::{LocalExperiment, Store};
 use system::clock::backoff;
 use system::error::{anyhow, Result};
 
@@ -307,14 +308,14 @@ impl Engine {
     }
 }
 
-fn codex_running_turn_identity(thread: &str) -> Option<store::InvocationIdentity> {
+fn codex_running_turn_identity(thread: &str) -> Option<turns::db::InvocationIdentity> {
     let (harness, key, model) = agents::running_turn_attribution(thread)?;
     let rerouted =
         turns::db::native_invocation_identity(&store::Store::open().ok()?, &harness, &key)
             .ok()
             .flatten()
             .map(|identity| identity.model);
-    Some(store::InvocationIdentity {
+    Some(turns::db::InvocationIdentity {
         harness,
         model: rerouted.or(model)?,
         provider: None,
@@ -323,8 +324,8 @@ fn codex_running_turn_identity(thread: &str) -> Option<store::InvocationIdentity
 
 fn invocation_identity(
     args: &ExpRunArgs,
-) -> system::error::Result<Option<store::InvocationIdentity>> {
-    let identity: Option<store::InvocationIdentity> = match &args.invocation_context {
+) -> system::error::Result<Option<turns::db::InvocationIdentity>> {
+    let identity: Option<turns::db::InvocationIdentity> = match &args.invocation_context {
         Some(json) => Some(serde_json::from_str(json)?),
         None => args
             .codex_thread_id
@@ -347,7 +348,7 @@ pub struct Submission {
     pub telemetry_report: Option<serde_json::Value>,
 }
 
-pub async fn submit<F, Fut>(args: &ExpRunArgs, insert: F) -> Result<String>
+pub async fn submit<F, Fut>(owners: store::Owners, args: &ExpRunArgs, insert: F) -> Result<String>
 where
     F: FnOnce(Submission) -> Fut,
     Fut: std::future::Future<Output = Result<()>>,
@@ -402,7 +403,10 @@ where
 
     let chat_session = args.chat_session_id.clone();
     let chat_harness = match &chat_session {
-        Some(session) => store.get_chat_session(session)?.map(|chat| chat.harness),
+        Some(session) => owners
+            .chats
+            .get_chat_session(&store, session)?
+            .map(|chat| chat.harness),
         None => None,
     };
     let identity = invocation_identity(args)?;
@@ -478,7 +482,7 @@ where
 }
 
 fn run_attribution(
-    identity: Option<&store::InvocationIdentity>,
+    identity: Option<&turns::db::InvocationIdentity>,
     chat_harness: Option<agents::Harness>,
     agent_origin: Option<&str>,
 ) -> (Option<agents::Harness>, serde_json::Value) {

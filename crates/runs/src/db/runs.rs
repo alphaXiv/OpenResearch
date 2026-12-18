@@ -2,16 +2,16 @@ use super::rows::RunRow;
 use super::schema;
 use super::NewFlag;
 use super::RunsDb;
+use compute::Contact;
+use compute::EngineRunState;
+use compute::LaunchSpec;
+use compute::NotifyCursor;
+use compute::Phase;
+use compute::StoredRun;
+use compute::SubmissionFence;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Nullable, Text};
 use serde::{Deserialize, Serialize};
-use store::Contact;
-use store::EngineRunState;
-use store::LaunchSpec;
-use store::NotifyCursor;
-use store::Phase;
-use store::StoredRun;
-use store::SubmissionFence;
 use system::error::{anyhow, Context, Result};
 use system::now_ms;
 
@@ -150,12 +150,13 @@ impl RunsDb<'_> {
 
     pub fn pending_work(
         self,
+        owners: store::Owners,
         working: &[String],
         mut sessions: Vec<system::holds::PendingSession>,
     ) -> Result<PendingWork> {
         use diesel::sqlite::expression::dsl::json_extract_string;
         use schema::{local_experiments, runs};
-        let agents = store::owners()?
+        let agents = owners
             .chats
             .working_chats(self.0, working)?
             .into_iter()
@@ -762,6 +763,7 @@ impl RunsDb<'_> {
 
     pub fn record_rules(
         self,
+        owners: store::Owners,
         run: &StoredRun,
         counts: &serde_json::Value,
         flags: &[NewFlag],
@@ -804,7 +806,7 @@ impl RunsDb<'_> {
             .select(schema::runs::monitor_state)
             .first::<Option<serde_json::Value>>(&mut *self.conn())?;
         self.set_monitor_state_field(run_id, state, "ruleState", counts)?;
-        self.append_flags(flags, now)?;
+        self.append_flags(owners, flags, now)?;
         tx.commit()?;
         Ok(accepted)
     }

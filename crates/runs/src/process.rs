@@ -1,7 +1,7 @@
 use std::io;
 use std::time::Duration;
 
-use store::SubmitterIdentity;
+use compute::SubmitterIdentity;
 
 pub fn identity(pid: u32) -> Option<SubmitterIdentity> {
     start_stamp(pid)

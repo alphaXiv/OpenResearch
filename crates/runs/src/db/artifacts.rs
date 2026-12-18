@@ -3,9 +3,9 @@ use super::RunsDb;
 use diesel::prelude::*;
 
 use super::schema;
+use compute::StoredRun;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use store::StoredRun;
 use system::error::{anyhow, Context, Result};
 use system::lock::open_lifecycle_lock_at;
 

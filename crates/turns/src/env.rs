@@ -124,14 +124,21 @@ pub struct AgentEnv {
     up_port: u16,
     auth_token: String,
     agent_key: String,
+    chats: &'static dyn store::ChatTables,
 }
 
 impl AgentEnv {
-    pub fn new(up_port: u16, auth_token: String, agent_key: String) -> Self {
+    pub fn new(
+        up_port: u16,
+        auth_token: String,
+        agent_key: String,
+        chats: &'static dyn store::ChatTables,
+    ) -> Self {
         Self {
             up_port,
             auth_token,
             agent_key,
+            chats,
         }
     }
 
@@ -182,10 +189,12 @@ fn set_chat_session_env(
         anyhow!("The agent could not be given this dashboard's data directory: {error:#}")
     })?;
     let project_vars = Store::open_read_only(data_dir.clone())
-        .and_then(|store| match store.get_chat_session(session_id)? {
-            Some(session) => ::projects::project_env(&store, &session.project_id),
-            None => Ok(Vec::new()),
-        })
+        .and_then(
+            |store| match env.chats.get_chat_session(&store, session_id)? {
+                Some(session) => ::projects::project_env(&store, &session.project_id),
+                None => Ok(Vec::new()),
+            },
+        )
         .map_err(|error| {
             anyhow!("The agent could not be given this project's variables: {error:#}")
         })?;

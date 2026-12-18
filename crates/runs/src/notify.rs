@@ -1,11 +1,13 @@
 pub use crate::db::adopt_legacy_notices;
+use crate::db::NoticeTarget;
 use std::time::Duration;
 
 use super::bus::RunEvent;
 use super::{handle_of, phase_of, Backend, ByteRange, Engine, LogFile, LogPage, WatchedRun};
 use crate::db::RunsDb;
 use crate::db::{StopBy, NOTIFY};
-use store::{NotifyCursor, Store, StoredRun};
+use compute::{NotifyCursor, StoredRun};
+use store::Store;
 use system::error::{anyhow, Result};
 use system::now_ms;
 
@@ -46,6 +48,7 @@ impl Engine {
         run_id: &str,
         exit_observed: bool,
     ) -> Result<bool> {
+        let owners = self.owners;
         let Some(_gate) = self.try_gate(run_id) else {
             return Ok(false);
         };
@@ -169,8 +172,17 @@ impl Engine {
             RunsDb(&store).set_notify_cursor(run_id, &cursor)?;
             for chat in RunsDb(&store).run_followers(run_id)? {
                 if !bytes.is_empty()
-                    && RunsDb(&store)
-                        .insert_run_notice(run_id, &chat, NOTIFY, &dedupe, &body, now)?
+                    && RunsDb(&store).insert_run_notice(
+                        owners,
+                        NoticeTarget {
+                            run: run_id,
+                            chat: &chat,
+                        },
+                        NOTIFY,
+                        &dedupe,
+                        &body,
+                        now,
+                    )?
                 {
                     chats.push(chat);
                 }
@@ -200,11 +212,19 @@ pub(crate) struct TerminalEvidence {
     signals: String,
 }
 
-pub fn terminal_notice_body(store: &Store, run: &StoredRun) -> Result<String> {
-    render_terminal_notice(store, run, terminal_evidence(store, run)?)
+pub fn terminal_notice_body(
+    owners: store::Owners,
+    store: &Store,
+    run: &StoredRun,
+) -> Result<String> {
+    render_terminal_notice(store, run, terminal_evidence(owners, store, run)?)
 }
 
-pub(crate) fn terminal_evidence(store: &Store, run: &StoredRun) -> Result<TerminalEvidence> {
+pub(crate) fn terminal_evidence(
+    owners: store::Owners,
+    store: &Store,
+    run: &StoredRun,
+) -> Result<TerminalEvidence> {
     let log = recent_log(store.data_dir(), &run.id, TERMINAL_LOG_SCAN)?;
     let records = log
         .lines()
@@ -230,7 +250,7 @@ pub(crate) fn terminal_evidence(store: &Store, run: &StoredRun) -> Result<Termin
         ));
     }
     let mut signals = String::new();
-    match crate::monitor::offline(store, run, now_ms(), None) {
+    match crate::monitor::offline(owners, store, run, now_ms(), None) {
         Ok(monitor) => {
             let view = &monitor["view"];
             let names: std::collections::BTreeSet<_> = view["headline"]

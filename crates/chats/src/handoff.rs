@@ -1,3 +1,4 @@
+use crate::db::ChatStore;
 use std::collections::HashSet;
 use std::fmt::Write;
 
@@ -288,6 +289,7 @@ pub fn position_for(store: &Store, session: &StoredChatSession) -> Result<Positi
 }
 
 pub fn context(
+    owners: store::Owners,
     store: &Store,
     session: &StoredChatSession,
     prompt: Option<&str>,
@@ -323,8 +325,13 @@ pub fn context(
     }
     let mut state = format!("Chat: `{}`\n", session.id);
     if let Some(project) = ::projects::get_local_project(store, &session.project_id)? {
-        let checkout =
-            projects::checkout(store, &project, Some(&session.id), projects::Create::No)?;
+        let checkout = projects::checkout(
+            store,
+            owners,
+            &project,
+            Some(&session.id),
+            projects::Create::No,
+        )?;
         if checkout.kind == projects::CheckoutKind::Worktree {
             let cwd = projects::git::Repo::open(checkout.root);
             let _ = writeln!(state, "Worktree: {}", cwd.path().display());
@@ -428,6 +435,7 @@ pub fn context(
 }
 
 pub fn turn_text(
+    owners: store::Owners,
     store: &Store,
     session: &StoredChatSession,
     turn: &StoredChatTurn,
@@ -446,6 +454,7 @@ pub fn turn_text(
             .as_deref()
             .or(session.active_leaf_id.as_deref());
         let context = context(
+            owners,
             store,
             session,
             prompt,
@@ -486,7 +495,11 @@ pub fn rebase_prepared_attachment_paths(input: &str) -> String {
         .join("\n")
 }
 
-pub fn recovery_snapshot(session_id: &str, current_turn_id: &str) -> Result<String> {
+pub fn recovery_snapshot(
+    owners: store::Owners,
+    session_id: &str,
+    current_turn_id: &str,
+) -> Result<String> {
     let store = Store::open()?;
     let session = store
         .get_chat_session(session_id)?
@@ -497,5 +510,12 @@ pub fn recovery_snapshot(session_id: &str, current_turn_id: &str) -> Result<Stri
         .context_usage_json
         .as_ref()
         .and_then(|usage| usage["contextWindow"].as_u64());
-    context(&store, &session, current_user_id.as_deref(), None, window)
+    context(
+        owners,
+        &store,
+        &session,
+        current_user_id.as_deref(),
+        None,
+        window,
+    )
 }

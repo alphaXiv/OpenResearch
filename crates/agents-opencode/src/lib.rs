@@ -121,6 +121,7 @@ impl Driver for OpenCode {
     fn start(&self, start: &agents_contract::HostStart) {
         let host = process::host();
         host.set_model_override(start.model_override.clone());
+        host.set_native_session_ids(start.native_session_ids.clone());
         host.start_reaper();
     }
 

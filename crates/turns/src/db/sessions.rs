@@ -85,6 +85,7 @@ pub(crate) use update;
 impl TurnsDb<'_> {
     pub(crate) fn set_chat_session_native_id(
         self,
+        owners: store::Owners,
         id: &str,
         native_id: Option<&str>,
     ) -> Result<()> {
@@ -95,7 +96,7 @@ impl TurnsDb<'_> {
             turn_sessions::native_session_id.eq(native_id),
             turn_sessions::native_fork_at.eq(None::<&str>),
         )?;
-        self.touch_chat_session(id)?;
+        self.touch_chat_session(owners, id)?;
         tx.commit()
     }
 
@@ -135,9 +136,7 @@ impl TurnsDb<'_> {
         set_plan_reset_pending(self.0, id, false)
     }
 
-    pub(crate) fn touch_chat_session(self, id: &str) -> Result<()> {
-        store::owners()?
-            .chats
-            .touch_chat_session(self.0, id, now_ms())
+    pub(crate) fn touch_chat_session(self, owners: store::Owners, id: &str) -> Result<()> {
+        owners.chats.touch_chat_session(self.0, id, now_ms())
     }
 }

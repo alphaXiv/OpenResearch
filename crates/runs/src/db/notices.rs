@@ -3,9 +3,6 @@ use super::RunsDb;
 use super::WATCH_FLAG;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Nullable, Text};
-use store::ATTENTION;
-use store::RECOVERED;
-use store::TERMINAL;
 use system::error::{anyhow, Result};
 use system::now_ms;
 
@@ -18,6 +15,12 @@ const SIGNAL_COLLECTION_FAILED: &str = "'s signal collection could not finish: "
 const READ_SAVED_OUTPUT: &str = ". Read any saved output with `orx logs ";
 
 pub const NOTIFY: &str = "notify";
+
+#[derive(Clone, Copy)]
+pub struct NoticeTarget<'a> {
+    pub run: &'a str,
+    pub chat: &'a str,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Queryable)]
 pub struct RunNotice {
@@ -150,15 +153,19 @@ impl RunsDb<'_> {
 
     pub fn insert_run_notice(
         self,
-        run_id: &str,
-        chat_session_id: &str,
+        owners: store::Owners,
+        target: NoticeTarget<'_>,
         kind: &str,
         dedupe: &str,
         body: &str,
         created_at: i64,
     ) -> Result<bool> {
         use schema::{run_notices as n, runs};
-        let chats = store::owners()?.chats;
+        let chats = owners.chats;
+        let NoticeTarget {
+            run: run_id,
+            chat: chat_session_id,
+        } = target;
         let done = diesel::alias!(schema::run_notices as done);
         Ok(diesel::insert_into(n::table)
             .values(
@@ -193,9 +200,15 @@ impl RunsDb<'_> {
             == 1)
     }
 
-    pub fn dismiss_run_notices(self, run_id: &str, chat: &str, now: i64) -> Result<()> {
+    pub fn dismiss_run_notices(
+        self,
+        owners: store::Owners,
+        run_id: &str,
+        chat: &str,
+        now: i64,
+    ) -> Result<()> {
         use schema::{run_notices as n, runs};
-        let chats = store::owners()?.chats;
+        let chats = owners.chats;
         let undelivered = n::table
             .filter(n::run_id.eq(run_id))
             .filter(n::chat_session_id.eq(chat))
@@ -268,7 +281,13 @@ impl RunsDb<'_> {
         Ok(read > 0)
     }
 
-    pub fn queue_cancel_settled_notice(self, run_id: &str, chat: &str, now: i64) -> Result<bool> {
+    pub fn queue_cancel_settled_notice(
+        self,
+        owners: store::Owners,
+        run_id: &str,
+        chat: &str,
+        now: i64,
+    ) -> Result<bool> {
         use schema::run_notices as n;
         let notified: bool = diesel::select(diesel::dsl::exists(
             n::table
@@ -294,8 +313,8 @@ impl RunsDb<'_> {
             "All remaining processes have stopped."
         };
         self.insert_run_notice(
-            run_id,
-            chat,
+            owners,
+            NoticeTarget { run: run_id, chat },
             ATTENTION,
             "cancel-stopped",
             &format!("[orx] Run `{run_id}`: {status}. {detail}"),
@@ -411,13 +430,17 @@ impl RunsDb<'_> {
         Ok(())
     }
 
-    pub fn run_notice_batch(self, chat_session_id: &str) -> Result<Vec<RunNotice>> {
+    pub fn run_notice_batch(
+        self,
+        owners: store::Owners,
+        chat_session_id: &str,
+    ) -> Result<Vec<RunNotice>> {
         use schema::run_notices as n;
 
         let now = now_ms();
         let tx = self.begin_immediate()?;
         self.expire_run_notice_batches(now)?;
-        self.retire_unadmitted_flag_wakes(now)?;
+        self.retire_unadmitted_flag_wakes(owners, now)?;
         let due = n::table
             .filter(n::chat_session_id.eq(chat_session_id))
             .filter(pending_notice())
@@ -613,26 +636,38 @@ struct LegacyWakeup {
 }
 
 pub fn adopt_legacy_notices(
+    owners: store::Owners,
     store: &store::Store,
-    lost: &[store::StoredRun],
+    lost: &[compute::StoredRun],
     lost_reason: &str,
     now: i64,
 ) -> Result<()> {
     for run in lost {
-        let body = crate::notify::terminal_notice_body(store, run).unwrap_or_else(|error| {
-            eprintln!(
-                "orx up: could not read the log and signals of run {}, so its chats are \
+        let body =
+            crate::notify::terminal_notice_body(owners, store, run).unwrap_or_else(|error| {
+                eprintln!(
+                    "orx up: could not read the log and signals of run {}, so its chats are \
                      told only that its outcome is unknown: {error:#}",
-                run.id
-            );
-            format!(
-                "[orx] Run `{}` finished with status **{}**.\nReason: {lost_reason}\n",
-                run.id,
-                compute::label("status_lost")
-            )
-        });
+                    run.id
+                );
+                format!(
+                    "[orx] Run `{}` finished with status **{}**.\nReason: {lost_reason}\n",
+                    run.id,
+                    compute::label("status_lost")
+                )
+            });
         for chat in RunsDb(store).run_followers(&run.id)? {
-            RunsDb(store).insert_run_notice(&run.id, &chat, TERMINAL, TERMINAL, &body, now)?;
+            RunsDb(store).insert_run_notice(
+                owners,
+                NoticeTarget {
+                    run: &run.id,
+                    chat: &chat,
+                },
+                TERMINAL,
+                TERMINAL,
+                &body,
+                now,
+            )?;
         }
     }
 
@@ -659,7 +694,7 @@ pub fn adopt_legacy_notices(
         .load::<String>(&mut *store.conn())?
         .into_iter()
         .collect::<std::collections::HashSet<_>>();
-    let kept_chats = store::owners()?.chats.existing_chats(
+    let kept_chats = owners.chats.existing_chats(
         store,
         wakeups.iter().map(|wakeup| wakeup.1.clone()).collect(),
     )?;
@@ -708,21 +743,22 @@ pub fn adopt_legacy_notices(
             let Some(run) = RunsDb(store).get_run(run_id)? else {
                 continue;
             };
-            let body = crate::notify::terminal_notice_body(store, &run).unwrap_or_else(|error| {
-                eprintln!(
-                    "orx up: could not read the log and signals of run {}, so its chats are \
+            let body =
+                crate::notify::terminal_notice_body(owners, store, &run).unwrap_or_else(|error| {
+                    eprintln!(
+                        "orx up: could not read the log and signals of run {}, so its chats are \
                          told only how it ended: {error:#}",
-                    run.id
-                );
-                format!(
-                    "[orx] Run `{}` finished with status **{}**.\n",
-                    run.id,
-                    compute::label(&format!("status_{}", run.status))
-                )
-            });
+                        run.id
+                    );
+                    format!(
+                        "[orx] Run `{}` finished with status **{}**.\n",
+                        run.id,
+                        compute::label(&format!("status_{}", run.status))
+                    )
+                });
             RunsDb(store).insert_run_notice(
-                run_id,
-                chat,
+                owners,
+                NoticeTarget { run: run_id, chat },
                 TERMINAL,
                 TERMINAL,
                 &body,
@@ -730,8 +766,8 @@ pub fn adopt_legacy_notices(
             )?;
         } else if wakeup.state == "delivered" {
             RunsDb(store).insert_run_notice(
-                run_id,
-                chat,
+                owners,
+                NoticeTarget { run: run_id, chat },
                 TERMINAL,
                 TERMINAL,
                 "",
@@ -748,8 +784,8 @@ pub fn adopt_legacy_notices(
                 .get_result(&mut *store.conn())?;
             let dedupe = format!("{ATTENTION}:{generation}");
             RunsDb(store).insert_run_notice(
-                run_id,
-                chat,
+                owners,
+                NoticeTarget { run: run_id, chat },
                 ATTENTION,
                 &dedupe,
                 "",
@@ -760,3 +796,9 @@ pub fn adopt_legacy_notices(
     }
     Ok(())
 }
+
+pub const TERMINAL: &str = "terminal";
+
+pub const ATTENTION: &str = "attention";
+
+pub const RECOVERED: &str = "recovered";

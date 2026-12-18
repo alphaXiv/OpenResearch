@@ -96,7 +96,7 @@ async fn report(
                 })
             })
             .transpose()?;
-        let week = ::runs::spend::seven_days(&store, now, plans.as_deref())?;
+        let week = ::runs::spend::seven_days(crate::OWNERS, &store, now, plans.as_deref())?;
         Ok(UsageReport {
             plans,
             days: week.days,

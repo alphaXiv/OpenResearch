@@ -593,9 +593,12 @@ pub trait SessionHost: Send + Sync {
     async fn reserve(&self) -> Result<Box<dyn Send>>;
 }
 
+pub type NativeSessionIds = Arc<dyn Fn(&Harness) -> Result<Vec<String>> + Send + Sync>;
+
 pub struct HostStart {
     pub model_override: Option<String>,
     pub events: Arc<dyn HostEvents>,
+    pub native_session_ids: NativeSessionIds,
 }
 
 pub trait HostEvents: Send + Sync {

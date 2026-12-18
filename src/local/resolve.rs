@@ -11,7 +11,7 @@ pub fn current_project(
     let chat = caller
         .chat_session_id
         .as_deref()
-        .map(|id| store.get_chat_session(id))
+        .map(|id| crate::OWNERS.chats.get_chat_session(store, id))
         .transpose()?
         .flatten();
     if let Some(chat) = chat {

@@ -57,6 +57,7 @@ pub mod text {
     };
 }
 
+use crate::db::ChatStore;
 pub use db::{
     ChatTables, SearchPage, SearchRequest, SwarmQuestionStatus, SwarmStatus, UsageLimit,
     CHAT_ATTACHMENTS_DIR,
@@ -154,6 +155,7 @@ fn imported_rows(
 }
 
 pub(crate) fn import_native_chat(
+    owners: store::Owners,
     store: &Store,
     project_id: &str,
     harness: &agents::Harness,
@@ -209,7 +211,7 @@ pub(crate) fn import_native_chat(
         return Ok(existing);
     }
     ChatsDb(store).create_chat_session(&session)?;
-    turns::Turns::set_branch(store, &session.id, &rows, Some(&leaf), None)?;
+    turns::Turns::set_branch(store, owners, &session.id, &rows, Some(&leaf), None)?;
     tx.commit()?;
     store
         .get_chat_session(&session.id)?
@@ -434,6 +436,7 @@ pub struct Deps {
     pub harnesses: Arc<std::sync::Mutex<Option<Value>>>,
     pub reachable: bool,
     pub readonly_orx: agents::contract::ReadonlyCommand,
+    pub owners: store::Owners,
 }
 
 type Reporter = (tokio::sync::watch::Sender<()>, tokio::task::JoinHandle<()>);
@@ -467,6 +470,7 @@ pub struct Chats {
     next_waiter_id: std::sync::atomic::AtomicU64,
     swarm_coordinator: swarm::SwarmCoordinatorHandle,
     reporter: std::sync::Mutex<Option<Reporter>>,
+    owners: store::Owners,
 }
 
 type NewsWaiters = HashMap<String, Vec<(u64, HashSet<String>)>>;
@@ -640,6 +644,7 @@ pub(crate) struct SteerInput {
 }
 
 pub(crate) async fn build_steer_message(
+    owners: store::Owners,
     session: &StoredChatSession,
     input: SteerInput,
 ) -> Result<SteerMessage> {
@@ -661,14 +666,15 @@ pub(crate) async fn build_steer_message(
         let store = Store::open()?;
         let project = ::projects::get_local_project(&store, &session.project_id)?;
         let worktree = match &project {
-            Some(project) => existing_worktree(&store, project, &session.id)?,
+            Some(project) => existing_worktree(owners, &store, project, &session.id)?,
             None => None,
         };
         (project, worktree)
     };
     if orx.is_none() {
         if let Some(project) = &project {
-            worktree = prepare_project_slash_worktree(project, &text, &session.id, worktree).await;
+            worktree =
+                prepare_project_slash_worktree(owners, project, &text, &session.id, worktree).await;
         }
     }
     let store = Store::open()?;
@@ -782,15 +788,23 @@ fn slash_skill_name(token: &str) -> Option<String> {
 }
 
 fn existing_worktree(
+    owners: store::Owners,
     store: &Store,
     project: &LocalProject,
     session_id: &str,
 ) -> Result<Option<std::path::PathBuf>> {
-    let checkout = projects::checkout(store, project, Some(session_id), projects::Create::No)?;
+    let checkout = projects::checkout(
+        store,
+        owners,
+        project,
+        Some(session_id),
+        projects::Create::No,
+    )?;
     Ok((checkout.kind == projects::CheckoutKind::Worktree).then_some(checkout.root))
 }
 
 async fn prepare_project_slash_worktree(
+    owners: store::Owners,
     project: &LocalProject,
     text: &str,
     session_id: &str,
@@ -808,6 +822,7 @@ async fn prepare_project_slash_worktree(
     tokio::task::spawn_blocking(move || {
         projects::checkout(
             &Store::open()?,
+            owners,
             &project,
             Some(&session_id),
             projects::Create::Yes,
@@ -966,6 +981,7 @@ impl Chats {
                     lease_gate: deps.lease_gate.clone(),
                     readonly_orx: deps.readonly_orx,
                     skills_fingerprint: projects::skills::fingerprint,
+                    owners: deps.owners,
                 },
                 chat.clone(),
             ),
@@ -996,6 +1012,7 @@ impl Chats {
             next_waiter_id: std::sync::atomic::AtomicU64::new(1),
             swarm_coordinator: swarm::SwarmCoordinatorHandle::new(),
             reporter: std::sync::Mutex::new(None),
+            owners: deps.owners,
         })
     }
 
@@ -1295,6 +1312,7 @@ impl Chats {
         client_turn_id: Option<String>,
         orx: Option<OrxDisplay>,
     ) -> Result<Option<SendMessageResult>> {
+        let owners = self.owners;
         let lock = self
             .submission_locks
             .lock()
@@ -1351,6 +1369,7 @@ impl Chats {
                     .get_chat_session(session_id)?
                     .ok_or_else(|| anyhow!("chat session not found"))?;
                 let message = build_steer_message(
+                    owners,
                     &session,
                     SteerInput {
                         id: new_queued_id(),
@@ -1645,6 +1664,7 @@ impl Chats {
         action: &str,
         explicit_overrides: RecoveryOverrides,
     ) -> Result<SendMessageResult> {
+        let owners = self.owners;
         let recovery_lock = self
             .recovery_locks
             .lock()
@@ -1797,6 +1817,7 @@ impl Chats {
                     .and_then(|()| {
                         turns::Turns::upsert_message(
                             &store,
+                            owners,
                             &StoredChatMessage {
                                 id: assistant.id.clone(),
                                 session_id: session_id.to_string(),
@@ -1954,6 +1975,7 @@ impl Chats {
                         native_harness: None,
                     };
                     if ChatsDb(&store).mark_chat_turn_recovered_with_message(
+                        owners,
                         turn_id,
                         &recovered_by,
                         &updated,
@@ -2027,6 +2049,7 @@ impl Chats {
         session_id: &str,
         request: SendTurnRequest,
     ) -> Result<TurnSubmission> {
+        let owners = self.owners;
         let SendTurnRequest {
             mut messages,
             prepared_input,
@@ -2564,12 +2587,17 @@ impl Chats {
             &store,
             session.active_leaf_id.as_deref(),
         )?);
-        let mut worktree = existing_worktree(&store, &project, &session.id)?;
+        let mut worktree = existing_worktree(owners, &store, &project, &session.id)?;
         if prepared_input.is_none() && orx.is_empty() {
             for message in &messages {
-                worktree =
-                    prepare_project_slash_worktree(&project, &message.text, &session.id, worktree)
-                        .await;
+                worktree = prepare_project_slash_worktree(
+                    owners,
+                    &project,
+                    &message.text,
+                    &session.id,
+                    worktree,
+                )
+                .await;
             }
         }
         let message_ref = user_msg
@@ -2686,6 +2714,7 @@ impl Chats {
             let submission = {
                 let tx = store.begin_immediate()?;
                 let flags = runs::flags::admit(
+                    owners,
                     &store,
                     session_id,
                     &turn.client_turn_id,
@@ -2713,7 +2742,8 @@ impl Chats {
                             },
                         )?
                         .delivering(delivery, continuation);
-                    let admitted = turns::Turns::append_turn(&store, stored_user.as_ref(), &turn)?;
+                    let admitted =
+                        turns::Turns::append_turn(&store, owners, stored_user.as_ref(), &turn)?;
                     if matches!(admitted, ChatTurnAdmission::Inserted) {
                         if let Some(previous) = previous_flag_turn {
                             runs::flags::reattach_flag_wakes(
@@ -2837,13 +2867,14 @@ impl Chats {
     }
 
     pub(crate) async fn respond(self: &Arc<Self>, mut req: PromptAnswer) -> Result<()> {
+        let owners = self.owners;
         let _gate = self.turns.permissions().lock_answers(&req.session_id).await;
 
         let session = Store::open()?
             .get_chat_session(&req.session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
         let Some(prompt) = unresolved_prompt(&req.session_id, &req.prompt_id)? else {
-            if let Some(native) = session_harness(&session.harness, &session.id)
+            if let Some(native) = session_harness(owners.chats, &session.harness, &session.id)
                 .as_deref()
                 .and_then(|agent| agent.native_config())
             {
@@ -2902,7 +2933,7 @@ impl Chats {
                 return Err(anyhow!("invalid resume mode for the selected agent"));
             }
         }
-        let harness = session_harness(&session.harness, &session.id)
+        let harness = session_harness(owners.chats, &session.harness, &session.id)
             .ok_or_else(|| agents::unknown_agent(&session.harness))?;
 
         let action = self
@@ -3397,6 +3428,7 @@ pub fn disabled_lit_sources(
 }
 
 pub fn import_session(
+    owners: store::Owners,
     store: &Store,
     session: &StoredChatSession,
     messages: &[StoredChatMessage],
@@ -3404,6 +3436,7 @@ pub fn import_session(
     ChatsDb(store).create_chat_session(session)?;
     turns::Turns::set_branch(
         store,
+        owners,
         &session.id,
         messages,
         session.active_leaf_id.as_deref(),

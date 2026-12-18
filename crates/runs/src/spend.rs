@@ -215,6 +215,7 @@ pub fn cost(quote: &Quote, millis: i64) -> u64 {
 }
 
 pub fn seven_days(
+    owners: store::Owners,
     store: &Store,
     now: i64,
     plans: Option<&[agents::usage::PlanUsage]>,
@@ -232,7 +233,7 @@ pub fn seven_days(
     let mut agent_days: BTreeMap<(agents::Harness, String), [u64; 7]> = BTreeMap::new();
     let mut unpriced_days: BTreeSet<(agents::Harness, usize)> = BTreeSet::new();
     let billed = RunsDb(store)
-        .spent_samples(from, to)?
+        .spent_samples(owners, from, to)?
         .into_iter()
         .filter(|sample| {
             plans.is_some_and(|plans| {

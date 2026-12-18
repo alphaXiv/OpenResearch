@@ -6,7 +6,8 @@ use std::sync::LazyLock;
 use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 
-use store::{log_path, Store, StoredChatSession, StoredRun};
+use compute::StoredRun;
+use store::{log_path, Store, StoredChatSession};
 use store::{LocalExperiment, LocalProject};
 use system::error::{anyhow, Context, Result};
 use system::now_ms;
@@ -211,7 +212,9 @@ fn stage(
 ) -> Result<Manifest> {
     std::fs::create_dir_all(out)?;
     let mut skipped = Vec::new();
-    let sessions = store.list_chat_sessions_by_project(&project.id)?;
+    let sessions = crate::OWNERS
+        .chats
+        .list_chat_sessions_by_project(store, &project.id)?;
     let chats = sessions
         .into_iter()
         .filter(|session| session.side_parent_session_id.is_none())
@@ -779,7 +782,7 @@ fn import_staged(
         else {
             continue;
         };
-        chats::import_session(store, &session, &messages)?;
+        chats::import_session(crate::OWNERS, store, &session, &messages)?;
     }
     let experiments: Vec<_> = manifest
         .experiments

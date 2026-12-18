@@ -1,3 +1,4 @@
+use crate::db::ChatStore;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -197,6 +198,7 @@ impl Chats {
         session_id: &str,
         requested_at: Option<i64>,
     ) -> Result<LocalProject> {
+        let owners = self.owners;
         let (guarded, _, checked) = scope(&Store::open()?, session_id)?;
         let _changing = (self.project_change)(&guarded.id).ok_or_else(|| anyhow!(BUSY))?;
         let mut reserved = Vec::new();
@@ -242,6 +244,7 @@ impl Chats {
                     }
                     let created = projects::relocate(
                         &store,
+                        owners,
                         &project,
                         projects::Move {
                             requester: &session_id,

@@ -92,7 +92,11 @@ pub fn repair_kept_log_paths(data_dir: &std::path::Path) -> Result<()> {
             }
         }
         if changed {
-            system::paths::atomic_write_with_mode(&path, &serde_json::to_vec(&ranges)?, Some(0o600))?;
+            system::paths::atomic_write_with_mode(
+                &path,
+                &serde_json::to_vec(&ranges)?,
+                Some(0o600),
+            )?;
         }
     }
     Ok(())

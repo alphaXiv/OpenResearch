@@ -65,7 +65,7 @@ impl Turns {
                 .values()
                 .map(|pending| pending.session_id.clone()),
         );
-        let survivors = Survivors::now();
+        let survivors = Survivors::now(self.owners.chats);
         sessions.retain(|session_id| !survivors.resume(session_id, turns.get(session_id)));
         sessions
     }
@@ -109,6 +109,7 @@ impl Turns {
 
 pub(crate) fn materialize_unfinished_turns(
     store: &Store,
+    owners: store::Owners,
     turns: Vec<StoredChatTurn>,
 ) -> Result<Vec<(String, WireMessage)>> {
     let mut messages = Vec::new();
@@ -125,8 +126,9 @@ pub(crate) fn materialize_unfinished_turns(
             None => {
                 let parent_id = match &turn.user_message_id {
                     Some(id) => Some(id.clone()),
-                    None => store
-                        .get_chat_session(&turn.session_id)?
+                    None => owners
+                        .chats
+                        .get_chat_session(store, &turn.session_id)?
                         .and_then(|session| session.active_leaf_id),
                 };
                 WireMessage {
@@ -167,7 +169,7 @@ pub(crate) fn materialize_unfinished_turns(
             result_native_message_id: None,
             native_harness: None,
         };
-        if TurnsDb(store).upsert_chat_recovery_message_if_actionable(&turn.id, &stored)? {
+        if TurnsDb(store).upsert_chat_recovery_message_if_actionable(owners, &turn.id, &stored)? {
             messages.push((turn.session_id, message));
         }
     }

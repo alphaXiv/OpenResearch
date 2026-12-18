@@ -1,9 +1,8 @@
 mod announcements;
 mod schema;
-mod telemetry;
+pub(crate) mod telemetry;
 mod ui_state;
 
-pub use telemetry::stage;
 pub use ui_state::{
     run_watching, ui_state, unhide_agent, update_ui_state, RunBannerLevel, StoredAgentSelection,
     StoredUiState, UiStateChanges,

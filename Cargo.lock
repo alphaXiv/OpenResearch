@@ -4651,7 +4651,6 @@ dependencies = [
  "agents-contract",
  "diesel",
  "diesel_migrations",
- "orx-host-proto",
  "schemars 1.2.2",
  "serde",
  "serde_json",

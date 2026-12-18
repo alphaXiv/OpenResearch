@@ -2,10 +2,10 @@ use super::is_terminal_status;
 use super::rows::RunRow;
 use super::schema;
 use super::RunsDb;
+use compute::{Contact, StoredRun};
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Nullable, Text};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use store::{Contact, StoredRun};
 use system::error::Result;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -82,10 +82,10 @@ impl RunsDb<'_> {
             .collect())
     }
 
-    pub fn chat_shown_runs(self) -> Result<Vec<StoredChatShownRun>> {
+    pub fn chat_shown_runs(self, owners: store::Owners) -> Result<Vec<StoredChatShownRun>> {
         use diesel::sqlite::expression::dsl::json_extract_string;
         use schema::{chat_runs, local_experiments, run_monitor_events, run_notices, runs};
-        let chats = store::owners()?.chats;
+        let chats = owners.chats;
         let mut conn = self.conn();
         let conn = &mut *conn;
         let unsettled_runs = runs::table
@@ -150,7 +150,7 @@ impl RunsDb<'_> {
                 .load::<(String, String)>(conn)?,
         );
         let mut notices = run_notices::table
-            .filter(run_notices::kind.eq(store::TERMINAL))
+            .filter(run_notices::kind.eq(crate::db::TERMINAL))
             .filter(run_notices::delivered_at.is_null())
             .select((
                 run_notices::chat_session_id,
@@ -161,7 +161,7 @@ impl RunsDb<'_> {
             .load::<(String, String, Option<i64>, Option<String>)>(conn)?;
         let latest_delivered = run_notices::table
             .filter(chats.chat_exists(store_sql::fragment(run_notices::chat_session_id)))
-            .filter(run_notices::kind.eq(store::TERMINAL))
+            .filter(run_notices::kind.eq(crate::db::TERMINAL))
             .group_by(run_notices::chat_session_id)
             .select((
                 run_notices::chat_session_id,
@@ -180,7 +180,7 @@ impl RunsDb<'_> {
             }
             notices.extend(
                 run_notices::table
-                    .filter(run_notices::kind.eq(store::TERMINAL))
+                    .filter(run_notices::kind.eq(crate::db::TERMINAL))
                     .filter(run_notices::chat_session_id.eq(chat))
                     .filter(run_notices::delivered_at.ge(since))
                     .select((
@@ -335,16 +335,17 @@ impl RunsDb<'_> {
         Ok(shown)
     }
 
-    pub fn dismiss_chat_run(self, session_id: &str, run_id: &str) -> Result<RunDismissal> {
+    pub fn dismiss_chat_run(
+        self,
+        owners: store::Owners,
+        session_id: &str,
+        run_id: &str,
+    ) -> Result<RunDismissal> {
         use schema::chat_runs;
         let tx = self.begin_immediate()?;
         let state = schema::runs::table
             .find(run_id)
-            .filter(
-                store::owners()?
-                    .chats
-                    .chat_exists(store_sql::bound_text(session_id)),
-            )
+            .filter(owners.chats.chat_exists(store_sql::bound_text(session_id)))
             .filter(
                 schema::runs::chat_session_id
                     .eq(session_id)
@@ -400,10 +401,16 @@ impl RunsDb<'_> {
         Ok(RunDismissal::Dismissed)
     }
 
-    pub fn subscribe_run(self, run_id: &str, chat_session_id: &str, created_at: i64) -> Result<()> {
+    pub fn subscribe_run(
+        self,
+        owners: store::Owners,
+        run_id: &str,
+        chat_session_id: &str,
+        created_at: i64,
+    ) -> Result<()> {
         use diesel::upsert::excluded;
         use schema::{chat_runs, runs};
-        let chats = store::owners()?.chats;
+        let chats = owners.chats;
         diesel::insert_into(chat_runs::table)
             .values(
                 runs::table

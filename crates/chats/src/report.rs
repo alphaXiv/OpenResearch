@@ -1,3 +1,4 @@
+use crate::db::ChatStore;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
@@ -150,7 +151,7 @@ pub struct ReportView {
     needs_model: Option<runs::watch::NeedsModel>,
 }
 
-pub fn report_json(store: &Store, chat: &str) -> Result<Option<ReportView>> {
+pub fn report_json(owners: store::Owners, store: &Store, chat: &str) -> Result<Option<ReportView>> {
     let Some(report) = ChatsDb(store).chat_report(chat)? else {
         return Ok(None);
     };
@@ -169,21 +170,23 @@ pub fn report_json(store: &Store, chat: &str) -> Result<Option<ReportView>> {
             at: report.failed_at,
         }),
         needs_model: match store.get_chat_session(chat)? {
-            Some(chat) => runs::watch::needs_model(store, &chat)?,
+            Some(chat) => runs::watch::needs_model(owners, store, &chat)?,
             None => None,
         },
     }))
 }
 
 pub fn picked_model(host: &Chats, store: &Store, chat: &str) -> Result<Option<ReportView>> {
+    let owners = host.owners;
     ChatsDb(store).chat_report_due(chat, None, system::now_ms())?;
     wake().notify_one();
     emit(host, chat);
-    report_json(store, chat)
+    report_json(owners, store, chat)
 }
 
 fn emit(host: &Chats, chat: &str) {
-    match Store::open().and_then(|store| report_json(&store, chat)) {
+    let owners = host.owners;
+    match Store::open().and_then(|store| report_json(owners, &store, chat)) {
         Ok(report) => host.emit(ChatEvent::ChatReport {
             session_id: chat.to_string(),
             report,
@@ -256,6 +259,7 @@ pub fn retry(
     store: &Store,
     chat: &StoredChatSession,
 ) -> Result<std::result::Result<Option<ReportView>, String>> {
+    let owners = host.owners;
     if let Some(why) = refusal(store, chat)? {
         return Ok(Err(why));
     }
@@ -271,7 +275,7 @@ pub fn retry(
     ChatsDb(store).chat_report_due(&chat.id, None, system::now_ms())?;
     wake().notify_one();
     emit(host, &chat.id);
-    report_json(store, &chat.id).map(Ok)
+    report_json(owners, store, &chat.id).map(Ok)
 }
 
 pub fn set_enabled(
@@ -280,6 +284,7 @@ pub fn set_enabled(
     chat: &StoredChatSession,
     enabled: bool,
 ) -> Result<std::result::Result<Option<ReportView>, String>> {
+    let owners = host.owners;
     if enabled {
         if let Some(why) = refusal(store, chat)? {
             return Ok(Err(why));
@@ -288,7 +293,7 @@ pub fn set_enabled(
     ChatsDb(store).set_chat_report_enabled(&chat.id, enabled, system::now_ms())?;
     wake().notify_one();
     emit(host, &chat.id);
-    report_json(store, &chat.id).map(Ok)
+    report_json(owners, store, &chat.id).map(Ok)
 }
 
 pub fn mark_read(
@@ -297,13 +302,14 @@ pub fn mark_read(
     chat: &str,
     version: i64,
 ) -> Result<std::result::Result<Option<ReportView>, String>> {
+    let owners = host.owners;
     if !ChatsDb(store).mark_chat_report_read(chat, version)? {
         return Ok(Err(
             "This chat's status has no such version. Reload the page and try again.".into(),
         ));
     }
     emit(host, chat);
-    report_json(store, chat).map(Ok)
+    report_json(owners, store, chat).map(Ok)
 }
 
 fn next_at(report: &ChatReport) -> i64 {
@@ -335,6 +341,7 @@ pub async fn keep_reporting(host: Arc<Chats>, mut stop: tokio::sync::watch::Rece
 }
 
 async fn pass(host: &Arc<Chats>) -> Result<()> {
+    let owners = host.owners;
     let now = system::now_ms();
     let mut ready = Vec::new();
     {
@@ -402,7 +409,7 @@ async fn pass(host: &Arc<Chats>) -> Result<()> {
     refresh_catalogs(codex).await;
     let store = Store::open()?;
     for chat in ready {
-        let watching = watching_model(&store, &chat)?;
+        let watching = watching_model(owners, &store, &chat)?;
         if let Watching::Selected { .. } = watching {
             start(host, &chat.id, watching);
         } else if let Some(why) = blocked(&watching) {

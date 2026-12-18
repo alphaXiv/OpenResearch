@@ -1,10 +1,12 @@
+use crate::db::NoticeTarget;
 use std::collections::BTreeSet;
 
 use serde_json::{json, Value};
 
 use crate::db::RunsDb;
 use crate::db::{flag_ask_dedupe, FlagEvent, FlagWake, NewFlag};
-use store::{Store, StoredChatSession, StoredRun};
+use compute::StoredRun;
+use store::{Store, StoredChatSession};
 use system::error::Result;
 
 pub use crate::db::reattach_flag_wakes;
@@ -25,9 +27,13 @@ pub(crate) fn new_id() -> String {
     format!("f{}", &uuid::Uuid::new_v4().simple().to_string()[..8])
 }
 
-fn home(store: &Store, run: &StoredRun) -> Result<Option<StoredChatSession>> {
+fn home(
+    owners: store::Owners,
+    store: &Store,
+    run: &StoredRun,
+) -> Result<Option<StoredChatSession>> {
     for id in RunsDb(store).run_followers(&run.id)? {
-        if let Some(chat) = store.get_chat_session(&id)? {
+        if let Some(chat) = owners.chats.get_chat_session(store, &id)? {
             return Ok(Some(chat));
         }
     }
@@ -81,13 +87,13 @@ fn needs_redelivery(notice: &FlagWake) -> bool {
     }
 }
 
-pub fn read(store: &Store, run: &StoredRun) -> Result<Vec<Value>> {
+pub fn read(owners: store::Owners, store: &Store, run: &StoredRun) -> Result<Vec<Value>> {
     let events = RunsDb(store).run_flag_events(&run.id)?;
     if events.is_empty() {
         return Ok(Vec::new());
     }
     let notices = RunsDb(store).run_flag_wakes(&run.id)?;
-    let home = home(store, run)?;
+    let home = home(owners, store, run)?;
     let live = !crate::db::is_terminal_status(&run.status);
     let accepted = RunsDb(store)
         .engine_run_state(&run.id)?
@@ -207,6 +213,7 @@ pub enum Admitted {
 }
 
 pub fn admit(
+    owners: store::Owners,
     store: &Store,
     chat: &str,
     client_turn_id: &str,
@@ -215,7 +222,7 @@ pub fn admit(
     now: i64,
 ) -> Result<Admitted> {
     let mut flags = if wake {
-        RunsDb(store).admit_flag_wakes(chat, client_turn_id, now)?
+        RunsDb(store).admit_flag_wakes(owners, chat, client_turn_id, now)?
     } else {
         Vec::new()
     };
@@ -223,8 +230,9 @@ pub fn admit(
         return Ok(Admitted::Abort);
     }
     if let Some(created_at) = carry_since {
-        if let Some(current) = store.get_chat_session(chat)? {
+        if let Some(current) = owners.chats.get_chat_session(store, chat)? {
             flags.extend(carry_cut_flags(
+                owners,
                 store,
                 &current,
                 client_turn_id,
@@ -238,6 +246,7 @@ pub fn admit(
 }
 
 fn carry_cut_flags(
+    owners: store::Owners,
     store: &Store,
     chat: &StoredChatSession,
     client_turn_id: &str,
@@ -276,7 +285,17 @@ fn carry_cut_flags(
                     wake(&run, flag, false)
                 };
                 let dedupe = format!("resume:{client_turn_id}");
-                RunsDb(store).insert_flag_wake(&run_id, &chat.id, id, &dedupe, &body, now)?;
+                RunsDb(store).insert_flag_wake(
+                    owners,
+                    NoticeTarget {
+                        run: &run_id,
+                        chat: &chat.id,
+                    },
+                    id,
+                    &dedupe,
+                    &body,
+                    now,
+                )?;
                 bodies.push(body);
             }
         }
@@ -295,6 +314,7 @@ fn unrouted(events: &[FlagEvent]) -> impl Iterator<Item = (&str, &Value)> {
 }
 
 pub fn follow_up_flags(
+    owners: store::Owners,
     store: &Store,
     now: i64,
     mut flag_changed: impl FnMut(String),
@@ -319,8 +339,9 @@ pub fn follow_up_flags(
                 else {
                     continue;
                 };
-                if !store
-                    .get_chat_session(chat)?
+                if !owners
+                    .chats
+                    .get_chat_session(store, chat)?
                     .is_some_and(|chat| active(&chat))
                 {
                     continue;
@@ -339,6 +360,7 @@ pub fn follow_up_flags(
                         wake(&run, flag, false)
                     };
                     changed |= RunsDb(store).queue_flag_follow_up(
+                        owners,
                         &run_id,
                         latest,
                         AFTER_RESULT,
@@ -362,11 +384,12 @@ pub fn follow_up_flags(
                         }),
                         wakes: Vec::new(),
                     };
-                    changed |= RunsDb(store).record_flag_choices(&[keep], None, now)?
+                    changed |= RunsDb(store).record_flag_choices(owners, &[keep], None, now)?
                         == crate::db::Chosen::Recorded;
                     break;
                 }
                 changed |= RunsDb(store).queue_flag_follow_up(
+                    owners,
                     &run_id,
                     latest,
                     REMIND,
@@ -402,11 +425,17 @@ pub(crate) fn open(flags: &[Value]) -> Option<&Value> {
     flags.iter().rev().find(|flag| !settled(flag))
 }
 
-pub(crate) fn wakes(store: &Store, run: &StoredRun, flag: &Value) -> Result<Vec<(String, String)>> {
+pub(crate) fn wakes(
+    owners: store::Owners,
+    store: &Store,
+    run: &StoredRun,
+    flag: &Value,
+) -> Result<Vec<(String, String)>> {
     let mut wakes = Vec::new();
     for id in RunsDb(store).run_followers(&run.id)? {
-        if store
-            .get_chat_session(&id)?
+        if owners
+            .chats
+            .get_chat_session(store, &id)?
             .is_some_and(|chat| active(&chat))
         {
             wakes.push((id, wake(run, flag, false)));
@@ -431,12 +460,13 @@ fn noted_wake(run: &StoredRun, flag: &Value) -> String {
 }
 
 pub(crate) fn new_flag(
+    owners: store::Owners,
     store: &Store,
     run: &StoredRun,
     body: Value,
     only_if_clear: bool,
 ) -> Result<NewFlag> {
-    let wakes = wakes(store, run, &body)?;
+    let wakes = wakes(owners, store, run, &body)?;
     let noted = if body["source"] == "look" {
         wakes
             .iter()

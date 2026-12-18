@@ -33,8 +33,7 @@ impl AccountDb<'_> {
         Ok(())
     }
 
-    pub fn purge_pending_telemetry(self) -> Result<()> {
-        let owners = store::owners()?;
+    pub fn purge_pending_telemetry(self, owners: store::Owners) -> Result<()> {
         let tx = self.begin_immediate()?;
         diesel::delete(telemetry_pending_events::table).execute(&mut *self.conn())?;
         owners.runs.drop_telemetry_reports(self.0)?;

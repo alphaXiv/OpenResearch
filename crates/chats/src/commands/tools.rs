@@ -1,3 +1,4 @@
+use crate::db::ChatStore;
 use std::collections::{HashMap, HashSet};
 
 use crate::db::SearchRequest;

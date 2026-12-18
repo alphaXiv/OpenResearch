@@ -90,6 +90,7 @@ impl ChatsDb<'_> {
 
     pub fn mark_chat_turn_recovered_with_message(
         self,
+        owners: store::Owners,
         id: &str,
         recovered_by: &str,
         message: &StoredChatMessage,
@@ -97,7 +98,7 @@ impl ChatsDb<'_> {
         let transaction = self.begin_immediate()?;
         let changed = turns::db::mark_chat_turn_recovered(self.0, id, recovered_by)?;
         if changed {
-            turns::Turns::upsert_message(self.0, message)?;
+            turns::Turns::upsert_message(self.0, owners, message)?;
         }
         transaction.commit()?;
         Ok(changed)

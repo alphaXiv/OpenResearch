@@ -1,12 +1,12 @@
 use super::schema::runs;
 use super::RunsDb;
+use compute::LaunchSpec;
 use diesel::prelude::*;
 use diesel::sqlite::expression::dsl::json_extract_string;
 use diesel::OptionalExtension;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
-use store::LaunchSpec;
 use system::error::{anyhow, Result};
 use system::usage::{Cost, TokenUsage};
 
@@ -167,13 +167,18 @@ impl RunsDb<'_> {
             .collect())
     }
 
-    pub fn spent_samples(self, from: i64, to: i64) -> Result<Vec<SpentSample>> {
+    pub fn spent_samples(
+        self,
+        owners: store::Owners,
+        from: i64,
+        to: i64,
+    ) -> Result<Vec<SpentSample>> {
         let rows = turns::db::usage_samples(self.0, from, to)?;
         let sessions = rows
             .iter()
             .filter_map(|row| row.5.clone())
             .collect::<Vec<_>>();
-        let chats = store::owners()?.chats.chat_agents(self.0, &sessions)?;
+        let chats = owners.chats.chat_agents(self.0, &sessions)?;
         rows.into_iter()
             .map(|(harness, day, usage, micros, currency, chat)| {
                 let profile = chat

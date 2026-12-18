@@ -1,4 +1,5 @@
 use super::*;
+use crate::db::NoticeTarget;
 use crate::db::Raise;
 use crate::db::RunsDb;
 
@@ -275,15 +276,26 @@ fn compare(seen: &mut Seen, run: &Now) {
 }
 
 fn route(host: &crate::Runs, store: &Store, run: &StoredRun) -> Result<()> {
-    let flags = super::super::flags::read(store, run)?;
+    let owners = host.owners;
+    let flags = super::super::flags::read(owners, store, run)?;
     let Some(flag) = super::super::flags::open(&flags) else {
         return Ok(());
     };
     let id = flag["id"].as_str().unwrap_or_default();
     let mut chats = Vec::new();
-    for (chat, body) in super::super::flags::wakes(store, run, flag)? {
+    for (chat, body) in super::super::flags::wakes(owners, store, run, flag)? {
         let at = system::now_ms();
-        if RunsDb(store).insert_flag_wake(&run.id, &chat, id, "initial", &body, at)? {
+        if RunsDb(store).insert_flag_wake(
+            owners,
+            NoticeTarget {
+                run: &run.id,
+                chat: &chat,
+            },
+            id,
+            "initial",
+            &body,
+            at,
+        )? {
             chats.push(chat);
         }
     }
@@ -310,6 +322,7 @@ pub(super) async fn check(
     run: &Now,
     now: i64,
 ) {
+    let owners = host.owners;
     if !run.live() || run.body["availability"]["state"] != "live" {
         return;
     }
@@ -411,9 +424,9 @@ pub(super) async fn check(
         });
         let raised = (|| {
             let store = super::lock(store);
-            let flag = super::super::flags::new_flag(&store, &run.run, body, true)?;
+            let flag = super::super::flags::new_flag(owners, &store, &run.run, body, true)?;
             let chats = flag.wakes.iter().map(|(chat, _)| chat.clone()).collect();
-            let raised = RunsDb(&store).append_flags(&[flag], now)?;
+            let raised = RunsDb(&store).append_flags(owners, &[flag], now)?;
             if raised.first() == Some(&Raise::Raised) {
                 super::super::monitor::advance(&host.engine, &store, &run.run, now)?;
                 host.engine.notices_queued(chats);

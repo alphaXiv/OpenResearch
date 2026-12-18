@@ -1,3 +1,4 @@
+use crate::db::ChatStore;
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
@@ -771,6 +772,7 @@ impl Chats {
         session_id: &str,
         item_id: &str,
     ) -> Result<SteerQueuedOutcome> {
+        let owners = self.owners;
         let lock = self
             .submission_locks
             .lock()
@@ -816,6 +818,7 @@ impl Chats {
             attachments.extend(save_legacy_images(&item.images)?);
         }
         let message = build_steer_message(
+            owners,
             &session,
             SteerInput {
                 id: item.id.clone(),

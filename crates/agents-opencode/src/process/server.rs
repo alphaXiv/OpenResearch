@@ -459,6 +459,7 @@ pub fn host() -> &'static Arc<AgentHost> {
 
 pub struct AgentHost {
     model_override: std::sync::OnceLock<String>,
+    native_session_ids: std::sync::OnceLock<agents_contract::NativeSessionIds>,
     spawn_lock: Mutex<()>,
     inner: Mutex<HashMap<String, AgentChild>>,
     starting: std::sync::Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
@@ -488,6 +489,7 @@ impl AgentHost {
     fn new() -> Self {
         Self {
             model_override: std::sync::OnceLock::new(),
+            native_session_ids: std::sync::OnceLock::new(),
             spawn_lock: Mutex::new(()),
             inner: Mutex::new(HashMap::new()),
             starting: std::sync::Mutex::new(HashMap::new()),
@@ -497,6 +499,17 @@ impl AgentHost {
 
     pub fn model_override(&self) -> Option<&str> {
         self.model_override.get().map(String::as_str)
+    }
+
+    pub fn set_native_session_ids(&self, native_session_ids: agents_contract::NativeSessionIds) {
+        let _ = self.native_session_ids.set(native_session_ids);
+    }
+
+    pub(crate) fn native_session_ids(&self) -> Result<Vec<String>> {
+        let native_session_ids = self.native_session_ids.get().ok_or_else(|| {
+            anyhow!("internal: OpenCode's database was opened before `orx up` started its host")
+        })?;
+        native_session_ids(&crate::process::native::SPEC.id)
     }
 
     pub fn set_model_override(&self, model: Option<String>) {

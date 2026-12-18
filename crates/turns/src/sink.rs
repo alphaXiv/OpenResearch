@@ -25,10 +25,13 @@ pub(crate) async fn run_turn(agent: &dyn Driver, ctx: &mut TurnCtx) -> TurnResul
             return Err(TurnFailure::adapter(error, ctx.delivery_state));
         }
     }
-    let swarm_answer = match crate::permissions::is_swarm_member_session(&ctx.session_id) {
-        Ok(member) => member.then(|| crate::permissions::SWARM_MEMBER_NO_BLOCKING_QUESTION.into()),
-        Err(error) => return Err(TurnFailure::adapter(error, ctx.delivery_state)),
-    };
+    let swarm_answer =
+        match crate::permissions::is_swarm_member_session(ctx.host.owners, &ctx.session_id) {
+            Ok(member) => {
+                member.then(|| crate::permissions::SWARM_MEMBER_NO_BLOCKING_QUESTION.into())
+            }
+            Err(error) => return Err(TurnFailure::adapter(error, ctx.delivery_state)),
+        };
     let input = TurnInput {
         session_id: ctx.session_id.clone(),
         project_id: ctx.project.id.clone(),
@@ -117,7 +120,7 @@ impl Turns {
         option_id: &str,
         value: &str,
     ) -> Result<()> {
-        let agent = session_harness(&session.harness, &session.id)
+        let agent = session_harness(self.owners.chats, &session.harness, &session.id)
             .ok_or_else(|| anyhow!("This chat's agent is no longer configured"))?;
         let reference = SessionRef {
             session_id: session.id.clone(),
@@ -138,11 +141,15 @@ impl Turns {
     }
 }
 
-pub fn session_harness(id: &agents::Harness, session_id: &str) -> Option<agents::AgentRef> {
+pub fn session_harness(
+    chats: &dyn store::ChatTables,
+    id: &agents::Harness,
+    session_id: &str,
+) -> Option<agents::AgentRef> {
     if !id.is_acp() {
         return agents::agent(id);
     }
-    let state = Turns::ensure_native_state(&Store::open().ok()?, session_id).ok()??;
+    let state = Turns::ensure_native_state(&Store::open().ok()?, chats, session_id).ok()??;
     agents::AcpSessionState::parse(state)
         .and_then(|state| agents::launched(id, state.launch))
         .inspect_err(|error| {
@@ -153,6 +160,7 @@ pub fn session_harness(id: &agents::Harness, session_id: &str) -> Option<agents:
 }
 
 pub(crate) fn reconcile_interrupted(
+    owners: store::Owners,
     session_id: &str,
     message_id: &str,
     reconcile: Reconcile,
@@ -166,6 +174,7 @@ pub(crate) fn reconcile_interrupted(
     reconcile(&mut message.parts);
     Turns::upsert_message(
         &store,
+        owners,
         &StoredChatMessage {
             parts_json: serde_json::to_value(&message.parts).ok()?,
             ..stored
@@ -231,12 +240,13 @@ fn late_execution(harness: &agents::Harness, session_id: &str, scope: &str, turn
 
 pub fn record_native_invocation(
     store: &Store,
+    owners: store::Owners,
     call_id: &str,
-    identity: &store::InvocationIdentity,
+    identity: &crate::db::InvocationIdentity,
     conversation: &str,
     sample: Option<(&str, &str)>,
 ) -> Result<()> {
-    TurnsDb(store).record_native_invocation(call_id, identity, Some(conversation))?;
+    TurnsDb(store).record_native_invocation(owners, call_id, identity, Some(conversation))?;
     if let Some((execution, sample_id)) = sample {
         TurnsDb(store).record_usage_sample(
             execution,
@@ -462,7 +472,11 @@ impl TurnHost for TurnCtx {
             Record::NativeSession(None) => {
                 self.native_session_id = None;
                 self.native_fork_at = None;
-                TurnsDb(&Store::open()?).set_chat_session_native_id(&self.session_id, None)
+                TurnsDb(&Store::open()?).set_chat_session_native_id(
+                    self.host.owners,
+                    &self.session_id,
+                    None,
+                )
             }
             Record::UsageAttempt(prefix) => {
                 let Some(execution) = self.usage_execution_id() else {

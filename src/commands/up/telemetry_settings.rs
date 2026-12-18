@@ -213,7 +213,7 @@ impl command::Command for SetTelemetrySettings {
         let enabled = req.enabled;
         account::telemetry::record_consent(enabled).await;
         tokio::task::spawn_blocking(move || {
-            account::telemetry::set_persisted_disabled(!enabled)
+            account::telemetry::set_persisted_disabled(crate::OWNERS, !enabled)
                 .map_err(|e| ApiError::from(anyhow!("could not save telemetry setting: {e}")))?;
             Ok(telemetry_settings_json())
         })

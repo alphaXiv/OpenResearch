@@ -305,8 +305,9 @@ fn owner_exists(project_id: &str, session_id: Option<String>) -> Result<bool> {
         return Ok(false);
     }
     Ok(match session_id {
-        Some(id) => store
-            .get_chat_session(&id)?
+        Some(id) => crate::OWNERS
+            .chats
+            .get_chat_session(&store, &id)?
             .is_some_and(|session| session.project_id == project_id),
         None => true,
     })

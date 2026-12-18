@@ -366,7 +366,7 @@ async fn status(exp_id: &str, scheduler: bool, run_id: Option<&str>, json: bool)
     }
     for row in rows.iter().skip(1) {
         let run = &row.run;
-        if matches!(run.contact, Some(store::Contact::Stopping { .. }))
+        if matches!(run.contact, Some(compute::Contact::Stopping { .. }))
             || run.cancel_unconfirmed.is_some()
         {
             println!("  run {}: {}", run.id, run.display_status());

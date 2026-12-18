@@ -202,8 +202,17 @@ pub async fn create_independent_project_repository(
 ) -> Result<store::LocalProject> {
     let store = Store::open()?;
     let mut legacy = Vec::new();
-    for session in store.list_chat_sessions_by_project(&project.id)? {
-        let worktree = crate::git::existing_session_worktree_path(&store, &project, &session.id)?;
+    for session in wiring
+        .owners
+        .chats
+        .list_chat_sessions_by_project(&store, &project.id)?
+    {
+        let worktree = crate::git::existing_session_worktree_path(
+            &store,
+            wiring.owners,
+            &project,
+            &session.id,
+        )?;
         if worktree != crate::git::session_worktree_path(&project.id, &session.id) {
             legacy.push(session.id);
         }

@@ -260,7 +260,7 @@ fn transfer(
     store_sql::legacy_import::copy_rows(&mut store.conn())?;
     report.extend(store_sql::legacy_import::orphans(&mut store.conn())?);
     let lost = ::runs::retire_legacy_runs(&store, LEGACY_RUN_LOST, now)?;
-    ::runs::notify::adopt_legacy_notices(&store, &lost, LEGACY_RUN_LOST, now)?;
+    ::runs::notify::adopt_legacy_notices(crate::OWNERS, &store, &lost, LEGACY_RUN_LOST, now)?;
     tx.commit()?;
     let mut conn = store.into_conn();
     store_sql::legacy_import::detach(&mut conn)?;

@@ -210,8 +210,10 @@ fn claim(
     keepers: &[&str],
 ) -> std::result::Result<(agents::AgentRef, Option<Resumable>), Refusal> {
     let store = Store::open().map_err(|error| Refusal::unread("the store", error))?;
-    let session = store
-        .get_chat_session(session_id)
+    let session = chat
+        .owners
+        .chats
+        .get_chat_session(&store, session_id)
         .map_err(|error| Refusal::unread("its chat", error))?
         .ok_or_else(|| Refusal::Stop("its chat was deleted".into()))?;
     let harness_id = harness_id
@@ -223,7 +225,7 @@ fn claim(
             session.harness
         )));
     }
-    let harness = session_harness(&harness_id, session_id)
+    let harness = session_harness(chat.owners.chats, &harness_id, session_id)
         .ok_or_else(|| Refusal::Stop(format!("no harness of this version runs {harness_id}")))?;
     let turn = Turns::latest_turn(&store, session_id)
         .map_err(|error| Refusal::unread("its turns", error))?
@@ -264,8 +266,10 @@ fn resumed_turn(
         .chat_turn_checkpoint(&turn.id)
         .map_err(|error| Refusal::unread("its checkpoint", error))?
         .ok_or_else(|| Refusal::Stop(format!("turn {} has no checkpoint", turn.id)))?;
-    let session = store
-        .get_chat_session(&turn.session_id)
+    let session = chat
+        .owners
+        .chats
+        .get_chat_session(store, &turn.session_id)
         .map_err(|error| Refusal::unread("its chat", error))?
         .ok_or_else(|| Refusal::Stop(format!("chat {} is gone", turn.session_id)))?;
     let project = ::projects::get_local_project(store, &session.project_id)
@@ -335,7 +339,7 @@ pub(crate) async fn resume_turns(chat: &Arc<Turns>, startup: bool) -> Result<Vec
         .filter(|turn| turn.error_kind.as_deref() == Some(crate::db::QUIT_ERROR_KIND))
         .cloned()
         .collect();
-    for (session_id, message) in materialize_unfinished_turns(&store, unfinished)? {
+    for (session_id, message) in materialize_unfinished_turns(&store, chat.owners, unfinished)? {
         chat.emit(TurnEvent::message(&message, &session_id));
     }
 
@@ -412,10 +416,11 @@ pub(crate) async fn stop_kept(which: impl Fn(Option<&Owner>) -> bool, because: &
 pub(crate) struct Survivors {
     keepers: HashMap<String, HashSet<String>>,
     store: Option<Store>,
+    chats: &'static dyn store::ChatTables,
 }
 
 impl Survivors {
-    pub fn now() -> Self {
+    pub fn now(chats: &'static dyn store::ChatTables) -> Self {
         let mut keepers: HashMap<String, HashSet<String>> = HashMap::new();
         let entries = keep::entries().unwrap_or_else(|error| {
             eprintln!("orx up: no kept child counts as surviving a restart: {error:#}");
@@ -431,6 +436,7 @@ impl Survivors {
         Self {
             keepers,
             store: Store::open().ok(),
+            chats,
         }
     }
 
@@ -438,11 +444,12 @@ impl Survivors {
         let (Some(keepers), Some(store)) = (self.keepers.get(session_id), &self.store) else {
             return false;
         };
-        let resumes = store
-            .get_chat_session(session_id)
+        let resumes = self
+            .chats
+            .get_chat_session(store, session_id)
             .ok()
             .flatten()
-            .and_then(|session| session_harness(&session.harness, session_id))
+            .and_then(|session| session_harness(self.chats, &session.harness, session_id))
             .is_some_and(|harness| harness.spec().caps.resume);
         resumes
             && match turn {

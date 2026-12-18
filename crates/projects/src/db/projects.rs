@@ -328,9 +328,11 @@ impl ProjectsDb<'_> {
         project_found(id, changed)
     }
 
-    pub fn list_project_activity_summaries(self) -> Result<Vec<ProjectActivitySummary>> {
+    pub fn list_project_activity_summaries(
+        self,
+        owners: store::Owners,
+    ) -> Result<Vec<ProjectActivitySummary>> {
         use schema::local_projects;
-        let owners = store::owners()?;
         let project = || store_sql::fragment(local_projects::id);
         let rows = local_projects::table
             .select((

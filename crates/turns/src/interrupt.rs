@@ -57,7 +57,11 @@ impl Turns {
     }
 
     pub async fn interrupt_agent(&self, session_id: &str) -> Result<()> {
-        let Some(session) = Store::open()?.get_chat_session(session_id)? else {
+        let Some(session) = self
+            .owners
+            .chats
+            .get_chat_session(&Store::open()?, session_id)?
+        else {
             return Ok(());
         };
         if let Some(agent) = agents::agent(&session.harness) {
@@ -138,6 +142,7 @@ impl Turns {
                     if let Ok(parts_json) = serde_json::to_value(&assistant.parts) {
                         let _ = Turns::upsert_message(
                             &store,
+                            self.owners,
                             &StoredChatMessage {
                                 id: assistant.id.clone(),
                                 session_id: session_id.to_string(),
@@ -165,8 +170,11 @@ impl Turns {
             let mut stopped = StoppedSteers::default();
             let native_shutdown = async {
                 if let Ok(store) = Store::open() {
-                    if let Ok(Some(session)) = store.get_chat_session(&session_id) {
-                        if let Some(harness) = sink::session_harness(&session.harness, &session_id)
+                    if let Ok(Some(session)) =
+                        host.owners.chats.get_chat_session(&store, &session_id)
+                    {
+                        if let Some(harness) =
+                            sink::session_harness(host.owners.chats, &session.harness, &session_id)
                         {
                             let steers: Vec<String> = host
                                 .observer()
@@ -232,12 +240,17 @@ impl Turns {
                         if cancel { "cancelled" } else { "failed" },
                     )
                 });
-                account::telemetry::retry_outbox();
-                let mut message = reconcile_target_file(&session_id, &active.message_id);
+                account::telemetry::retry_outbox(host.owners);
+                let mut message =
+                    reconcile_target_file(host.owners, &session_id, &active.message_id);
                 if let Some(reconcile) = interrupted_items {
-                    message =
-                        sink::reconcile_interrupted(&session_id, &active.message_id, reconcile)
-                            .or(message);
+                    message = sink::reconcile_interrupted(
+                        host.owners,
+                        &session_id,
+                        &active.message_id,
+                        reconcile,
+                    )
+                    .or(message);
                 }
                 if let Some(message) = message {
                     host.emit(TurnEvent::message(&message, &session_id));
@@ -341,6 +354,7 @@ impl Turns {
         let persisted = match (Store::open(), serde_json::to_value(&msg.parts)) {
             (Ok(store), Ok(json)) => Turns::upsert_message_on_branch(
                 &store,
+                self.owners,
                 &StoredChatMessage {
                     id: msg.id.clone(),
                     session_id: session_id.to_string(),

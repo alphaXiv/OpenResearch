@@ -1,3 +1,4 @@
+use crate::db::ChatStore;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -17,8 +18,9 @@ use account::StoredAgentSelection;
 use agents::transcript::ORX_MESSAGE_PREFIX;
 use agents::transcript::{OrxDisplay, OrxKind, OrxSource, WirePrompt};
 use agents::{FailureCause, PermissionMode};
+use compute::StoredRun;
 use runs::is_terminal_status;
-use store::{Store, StoredChatSession, StoredRun};
+use store::{Store, StoredChatSession};
 use system::error::{anyhow, bail, Result};
 use system::now_ms;
 use turns::Stop;
@@ -389,6 +391,7 @@ pub async fn start_swarm(
     req: StartSwarmRequest,
     launch_turns: bool,
 ) -> Result<(StoredSwarm, Vec<StoredSwarmMember>)> {
+    let owners = chat.owners;
     let goal = req.goal.trim().to_string();
     if goal.is_empty() {
         bail!("Describe a goal for the swarm before starting.");
@@ -490,9 +493,9 @@ pub async fn start_swarm(
     let next_checkin_at = checkin_interval_ms.map(|ms| now.saturating_add(ms));
 
     let companion_session = resolve_companion_session(
+        owners,
         &store,
-        &project.id,
-        &parent_session.id,
+        &parent_session,
         &req,
         &title,
         &expanded_agents,
@@ -639,6 +642,7 @@ pub async fn start_swarm(
                     Ok(wt_store) => {
                         if let Err(err) = projects::checkout(
                             &wt_store,
+                            owners,
                             &project_for_wt,
                             Some(&sid_for_wt),
                             projects::Create::Yes,
@@ -709,9 +713,9 @@ pub async fn start_swarm(
 }
 
 fn resolve_companion_session(
+    owners: store::Owners,
     store: &Store,
-    project_id: &str,
-    parent_session_id: &str,
+    parent: &StoredChatSession,
     req: &StartSwarmRequest,
     title: &str,
     expanded_agents: &[ExpandedAgent],
@@ -725,7 +729,7 @@ fn resolve_companion_session(
         .filter(|s| !s.is_empty())
     {
         if let Some(source) = store.get_chat_session(source_id)? {
-            if source.project_id == project_id && source.id != parent_session_id {
+            if source.project_id == parent.project_id && source.id != parent.id {
                 let already_attached = source.side_parent_session_id.is_some()
                     || ChatsDb(store).get_swarm_by_session(&source.id)?.is_some()
                     || ChatsDb(store)
@@ -752,7 +756,8 @@ fn resolve_companion_session(
                         return Ok(updated);
                     }
                 } else {
-                    let source_snapshot = crate::handoff::recovery_snapshot(&source.id, "")?;
+                    let source_snapshot =
+                        crate::handoff::recovery_snapshot(owners, &source.id, "")?;
                     let trimmed_snapshot = source_snapshot.trim();
                     let bootstrap_context = (!trimmed_snapshot.is_empty()).then(|| {
                         format!(
@@ -762,7 +767,7 @@ fn resolve_companion_session(
                     });
                     let cloned = StoredChatSession {
                         id: format!("chat_{}", uuid::Uuid::new_v4()),
-                        project_id: project_id.to_string(),
+                        project_id: parent.project_id.to_string(),
                         harness: source.harness.clone(),
                         profile_id: source.profile_id.clone(),
                         native_session_id: None,
@@ -783,7 +788,7 @@ fn resolve_companion_session(
                         bootstrap_context,
                         goal: Some(goal.to_string()),
                         active_leaf_id: None,
-                        side_parent_session_id: Some(parent_session_id.to_string()),
+                        side_parent_session_id: Some(parent.id.to_string()),
                         side_parent_leaf_id: None,
                         created_at: now,
                         updated_at: now,
@@ -798,7 +803,7 @@ fn resolve_companion_session(
     let director_spec = pick_companion_agent(expanded_agents);
     let companion = StoredChatSession {
         id: format!("chat_{}", uuid::Uuid::new_v4()),
-        project_id: project_id.to_string(),
+        project_id: parent.project_id.to_string(),
         harness: director_spec.harness.clone(),
         profile_id: director_spec.profile_id.clone(),
         native_session_id: None,
@@ -819,7 +824,7 @@ fn resolve_companion_session(
         bootstrap_context: None,
         goal: Some(goal.to_string()),
         active_leaf_id: None,
-        side_parent_session_id: Some(parent_session_id.to_string()),
+        side_parent_session_id: Some(parent.id.to_string()),
         side_parent_leaf_id: None,
         created_at: now,
         updated_at: now,

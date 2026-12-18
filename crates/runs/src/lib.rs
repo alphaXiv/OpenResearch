@@ -43,16 +43,17 @@ use compute::backend::{
     Recovery, RunIntent, Stop, StopProof, WatchedRun,
 };
 use compute::handle::{handle_of, is_engine_row, Handle};
+pub use compute::Phase;
+use compute::{Contact, EngineRunState, StoredRun, SubmissionFence};
 pub use db::{
     chat_has_active_run, chat_report_notices, chat_report_runs, chats_with_run_after_ended,
-    cleanup_orphaned_run_artifacts, experiments, first_run_end, is_terminal_status,
-    retire_legacy_runs, AfterQuit, OrphanPass, PendingWork, RunNotice, RunTables, StopBy,
-    StopContext, FLAG_DELIVERY_UNCONFIRMED, INCOMPLETE_SIGNAL_NOTICE, ORPHAN_PASS_BUDGET,
-    SIGNAL_AVAILABILITY_PREFIX, WATCH_FLAG,
+    cleanup_orphaned_run_artifacts, count_active_runs, experiments, first_run_end,
+    is_terminal_status, retire_legacy_runs, AfterQuit, OrphanPass, PendingWork, RunNotice,
+    RunTables, StopBy, StopContext, FLAG_DELIVERY_UNCONFIRMED, INCOMPLETE_SIGNAL_NOTICE,
+    ORPHAN_PASS_BUDGET, SIGNAL_AVAILABILITY_PREFIX, TERMINAL, WATCH_FLAG,
 };
 pub use runtime::{ComputeAction, ComputeArgs, PromptEndpoint};
-pub use store::Phase;
-use store::{Contact, EngineRunState, Store, StoredRun, SubmissionFence};
+use store::Store;
 use system::clock::Clock;
 use system::error::{anyhow, Result};
 
@@ -108,6 +109,7 @@ pub(crate) struct Engine {
     clock: Arc<dyn Clock>,
     pub bus: Bus,
     memory: Mutex<Memory>,
+    owners: store::Owners,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -117,12 +119,13 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Engine {
-    pub fn new(store: Store, clock: Arc<dyn Clock>) -> Self {
+    pub fn new(store: Store, clock: Arc<dyn Clock>, owners: store::Owners) -> Self {
         Self {
             store: Mutex::new(store),
             clock,
             bus: Bus::new(),
             memory: Mutex::default(),
+            owners,
         }
     }
 

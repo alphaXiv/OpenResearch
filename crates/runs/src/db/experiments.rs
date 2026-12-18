@@ -2,11 +2,11 @@ use super::rows::ExperimentRow;
 use super::schema;
 use super::validate_deleted_runs;
 use super::RunsDb;
+use compute::StoredRun;
 use diesel::prelude::*;
 use diesel::sql_types::BigInt;
 use serde::Serialize;
 use store::LocalExperiment;
-use store::StoredRun;
 use system::error::{anyhow, Result};
 use system::now_ms;
 

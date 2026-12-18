@@ -30,11 +30,15 @@ impl Turns {
         Ok(())
     }
 
-    pub fn ensure_native_state(store: &Store, session_id: &str) -> Result<Option<Value>> {
+    pub fn ensure_native_state(
+        store: &Store,
+        chats: &dyn store::ChatTables,
+        session_id: &str,
+    ) -> Result<Option<Value>> {
         if let Some(state) = Self::native_state(store, session_id)? {
             return Ok(Some(state));
         }
-        let Some(session) = store.get_chat_session(session_id)? else {
+        let Some(session) = chats.get_chat_session(store, session_id)? else {
             return Ok(None);
         };
         if session.native_session_id.is_some() {

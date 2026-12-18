@@ -68,6 +68,7 @@ pub struct TurnsConfig {
     pub lease_gate: LeaseGate,
     pub readonly_orx: agents::contract::ReadonlyCommand,
     pub skills_fingerprint: agents::contract::SkillsFingerprint,
+    pub owners: store::Owners,
 }
 
 #[derive(Clone)]
@@ -111,6 +112,7 @@ pub struct Turns {
     ensure_offered: EnsureOffered,
     readonly_orx: agents::contract::ReadonlyCommand,
     skills_fingerprint: agents::contract::SkillsFingerprint,
+    owners: store::Owners,
     events: broadcast::Sender<TurnEvent>,
     slots: Mutex<HashMap<String, TurnState>>,
     durable_turns: std::sync::Mutex<HashMap<String, String>>,
@@ -139,6 +141,7 @@ impl Turns {
             ensure_offered: cfg.ensure_offered,
             readonly_orx: cfg.readonly_orx,
             skills_fingerprint: cfg.skills_fingerprint,
+            owners: cfg.owners,
             events,
             slots: Mutex::new(HashMap::new()),
             durable_turns: std::sync::Mutex::new(HashMap::new()),
@@ -174,8 +177,8 @@ impl Turns {
         let _ = self.events.send(event);
     }
 
-    fn delegator(store: &Store, session_id: &str) -> Option<String> {
-        store.delegation(session_id).ok()?.parent
+    fn delegator(&self, store: &Store, session_id: &str) -> Option<String> {
+        self.owners.chats.delegation(store, session_id).ok()?.parent
     }
 
     fn emit_busy(&self, session_id: &str, busy: bool, delegator: Option<String>) {

@@ -21,7 +21,7 @@ pub(crate) use swarm::*;
 pub use swarm_rows::SwarmStatus;
 pub(crate) use swarm_rows::*;
 pub use tables::ChatTables;
-pub(crate) use tables::{load_session, load_sessions, top_level_chat, ChatRow};
+pub(crate) use tables::{load_session, load_sessions, top_level_chat, ChatRow, ChatStore};
 pub use usage_limits::UsageLimit;
 
 #[derive(Clone, Copy)]

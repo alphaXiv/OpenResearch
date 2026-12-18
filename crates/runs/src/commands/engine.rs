@@ -1,3 +1,4 @@
+use crate::db::NoticeTarget;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -7,10 +8,11 @@ use api::{
 };
 use compute::backend::{ByteRange, LogFile, LogPage, Release, WatchedRun};
 use compute::handle::handle_of;
+use compute::{Contact, StoredRun};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use store::{Contact, Store, StoredRun};
+use store::Store;
 use system::error::{anyhow, Context, Result};
 
 use super::{refused, Cx, ExperimentPath, RunPath, Runs, Wiring};
@@ -49,7 +51,7 @@ impl Command for Look {
             let run = RunsDb(&store)
                 .get_run(&id)?
                 .ok_or_else(|| not_found(&format!("Run {id}")))?;
-            match crate::watch::look_now(&store, &run) {
+            match crate::watch::look_now(api.owners, &store, &run) {
                 Ok(look) => Ok(look),
                 Err(LookNow::TooSoon(at)) => Err(RunError::TooSoon {
                     error: format!(
@@ -341,6 +343,7 @@ impl Command for ExperimentStatus {
                     Ok((_, monitor)) => (crate::monitor::bounded(monitor), None),
                     Err(cause) => (
                         crate::monitor::offline(
+                            api.owners,
                             &store,
                             run,
                             system::now_ms(),
@@ -433,6 +436,7 @@ impl Command for Wake {
     type Cx = Cx;
 
     async fn handle(cx: Cx, ExperimentPath { id }: ExperimentPath, (): ()) -> ApiResult<Woken> {
+        let owners = cx.runs.owners;
         let chat = cx.chat?;
         let api = cx.runs.clone();
         let session_id = chat.ok_or_else(|| {
@@ -444,7 +448,7 @@ impl Command for Wake {
         blocking_api(move || {
             let session_id = session_id.as_str();
             let store = Store::open_at(api.data_dir.clone())?;
-            if store.get_chat_session(session_id)?.is_none() {
+            if owners.chats.get_chat_session(&store, session_id)?.is_none() {
                 return Err(ApiError(
                     StatusCode::GONE,
                     format!("The current chat session {session_id} no longer exists."),
@@ -463,15 +467,23 @@ impl Command for Wake {
                 WakeOutcome::Cancelled
             } else {
                 let now = system::now_ms();
-                RunsDb(&store).subscribe_run(&run.id, session_id, now)?;
+                RunsDb(&store).subscribe_run(owners, &run.id, session_id, now)?;
                 if !crate::db::is_terminal_status(&run.status) {
                     WakeOutcome::Scheduled
                 } else {
-                    let body = crate::notify::terminal_notice_body(&store, &run)?;
-                    let terminal = store::TERMINAL;
-                    if RunsDb(&store)
-                        .insert_run_notice(&run.id, session_id, terminal, terminal, &body, now)?
-                    {
+                    let body = crate::notify::terminal_notice_body(owners, &store, &run)?;
+                    let terminal = crate::db::TERMINAL;
+                    if RunsDb(&store).insert_run_notice(
+                        owners,
+                        NoticeTarget {
+                            run: &run.id,
+                            chat: session_id,
+                        },
+                        terminal,
+                        terminal,
+                        &body,
+                        now,
+                    )? {
                         api.engine.notices_queued(vec![session_id.to_owned()]);
                         WakeOutcome::Queued
                     } else {
@@ -607,7 +619,7 @@ impl Command for Revise {
         api.engine.bus.publish(crate::bus::RunEvent::Changed {
             run_id: id.clone(),
             phase: Phase::Cancelled,
-            contact: state.map_or(store::Contact::Live, |state| state.contact),
+            contact: state.map_or(compute::Contact::Live, |state| state.contact),
             cancelling: false,
         });
         let run = api.run(&id)?;
@@ -633,6 +645,7 @@ async fn choose(
     chat: Option<&str>,
     request: FlagRequest,
 ) -> std::result::Result<(Value, StoredRun), ApiError> {
+    let owners = api.owners;
     use crate::flags;
     let run = api.run(id)?;
     let flag_id = request.flag_id.trim();
@@ -651,7 +664,7 @@ async fn choose(
         (None, None) => format!("Stopped by the user at flag {flag_id}."),
     };
     let reread = |store: &Store, run: &StoredRun| -> std::result::Result<Value, ApiError> {
-        flags::read(store, run)?
+        flags::read(owners, store, run)?
             .into_iter()
             .find(|flag| flag["id"] == flag_id)
             .ok_or_else(|| ApiError::from(anyhow!("Run {id}'s flag {flag_id} is gone")))
@@ -659,13 +672,13 @@ async fn choose(
     let now = system::now_ms();
     let planned = {
         let store = api.store();
-        plan_choice(&store, &run, flag_id, choice, chat, &request)?
+        plan_choice(owners, &store, &run, flag_id, choice, chat, &request)?
     };
     let Some((choices, touched)) = planned else {
         return Ok((reread(&api.store(), &run)?, run));
     };
     let stopping = (choice == "stop").then_some((stop_words.as_str(), &stop));
-    let chosen = RunsDb(&api.store()).record_flag_choices(&choices, stopping, now)?;
+    let chosen = RunsDb(&api.store()).record_flag_choices(owners, &choices, stopping, now)?;
     match chosen {
         crate::db::Chosen::Settled => {
             let run = api.run(id)?;
@@ -697,7 +710,7 @@ async fn choose(
         api.engine.bus.publish(crate::bus::RunEvent::Changed {
             run_id: touched.id.clone(),
             phase,
-            contact: state.map_or(store::Contact::Live, |state| state.contact),
+            contact: state.map_or(compute::Contact::Live, |state| state.contact),
             cancelling: choice == "stop" && touched.id == id,
         });
     }
@@ -722,6 +735,7 @@ fn settled(run: &StoredRun, flag: &Value) -> String {
 
 #[allow(clippy::type_complexity)]
 fn plan_choice(
+    owners: store::Owners,
     store: &Store,
     run: &StoredRun,
     flag_id: &str,
@@ -732,7 +746,7 @@ fn plan_choice(
     use crate::flags;
     let id = run.id.as_str();
     let exp = &run.experiment_id;
-    let all = flags::read(store, run)?;
+    let all = flags::read(owners, store, run)?;
     let Some(flag) = all.iter().find(|flag| flag["id"] == flag_id) else {
         return Err(ApiError(
             StatusCode::NOT_FOUND,
@@ -789,7 +803,7 @@ fn plan_choice(
                 let Some(other) = RunsDb(store).get_run(&row.run_id)? else {
                     continue;
                 };
-                let theirs = flags::read(store, &other)?;
+                let theirs = flags::read(owners, store, &other)?;
                 if let Some(open) = theirs
                     .iter()
                     .find(|f| f["lookId"] == flag["lookId"] && !flags::settled(f))
@@ -809,8 +823,9 @@ fn plan_choice(
                 .run_followers(&asked_run.id)?
                 .into_iter()
                 .find(|chat| {
-                    store
-                        .get_chat_session(chat)
+                    owners
+                        .chats
+                        .get_chat_session(store, chat)
                         .is_ok_and(|found| found.is_some())
                 });
             let Some(home) = home else {

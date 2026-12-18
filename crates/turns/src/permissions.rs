@@ -86,6 +86,7 @@ impl Drop for PendingGuard {
             return;
         }
         if let Ok(Some(msg)) = mark_prompt_resolved(
+            self.host.owners,
             &self.host.msg_write,
             &self.session_id,
             &self.prompt_id,
@@ -229,7 +230,7 @@ impl Turns {
         };
 
         let is_question = prompt.kind == "question";
-        if is_question && is_swarm_member_session(session_id)? {
+        if is_question && is_swarm_member_session(self.owners, session_id)? {
             return Ok(Posted::Refused(PermissionDecision::deny(
                 SWARM_MEMBER_NO_BLOCKING_QUESTION,
             )));
@@ -317,9 +318,9 @@ impl Turns {
 pub(crate) const SWARM_MEMBER_NO_BLOCKING_QUESTION: &str =
     "Swarm members must not block on interactive questions. Call `swarm_ask` instead and continue working on another lane while waiting for an answer.";
 
-pub(crate) fn is_swarm_member_session(session_id: &str) -> Result<bool> {
+pub(crate) fn is_swarm_member_session(owners: store::Owners, session_id: &str) -> Result<bool> {
     let store = Store::open()?;
-    TurnsDb(&store).swarm_member_is_running(session_id)
+    TurnsDb(&store).swarm_member_is_running(owners, session_id)
 }
 
 pub struct Permissions<'a>(pub(crate) &'a Arc<Turns>);
@@ -513,6 +514,7 @@ impl Permissions<'_> {
         let result = save();
         let decision = decide(&result);
         match mark_prompt_resolved(
+            self.0.owners,
             &self.0.msg_write,
             session_id,
             &answer.prompt_id,

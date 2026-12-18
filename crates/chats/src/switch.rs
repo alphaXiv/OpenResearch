@@ -1,3 +1,4 @@
+use crate::db::ChatStore;
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -22,8 +23,8 @@ use turns::TurnOverrides;
 use turns::{session_harness, transcript::stored_to_wire, TurnEvent};
 use turns::{Occupied, Reserve};
 
-pub fn fresh_branches(session: &StoredChatSession) -> bool {
-    session_harness(&session.harness, &session.id)
+pub fn fresh_branches(owners: store::Owners, session: &StoredChatSession) -> bool {
+    session_harness(owners.chats, &session.harness, &session.id)
         .is_some_and(|agent| agent.spec().caps.fresh_branches)
 }
 
@@ -106,6 +107,7 @@ impl Chats {
         session: StoredChatSession,
         mut agent: account::StoredAgentSelection,
     ) -> Result<StoredChatSession> {
+        let owners = self.owners;
         let session_id = session.id.as_str();
         let context_window = self.harnesses.lock().unwrap().as_ref().and_then(|catalog| {
             agents::catalog_entry(catalog, &agent.harness, agent.profile.as_deref())?["models"]
@@ -185,7 +187,7 @@ impl Chats {
                 (agent.spec().options)().plan_activation == Some(agents::PlanActivation::Command)
             });
         ChatsDb(&store).switch_chat_agent(
-            session_id,
+            owners,
             &agent,
             resume.as_deref(),
             fork_at.as_deref(),

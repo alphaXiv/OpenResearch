@@ -23,7 +23,8 @@ use ::runs::RunEvent;
 use ::runs::Runs;
 pub(crate) use ::runs::{ComputeAction, ComputeArgs, PromptEndpoint};
 use axum::http::Method;
-use store::{Store, StoredRun};
+use compute::StoredRun;
+use store::Store;
 use system::error::{anyhow, Context, Result};
 
 pub(crate) type Admit = Box<dyn Fn(&str) -> Result<Box<dyn Send>> + Send + Sync>;
@@ -196,12 +197,15 @@ impl Api {
     pub(crate) async fn pending_work(&self) -> Result<runs::PendingWork> {
         let working = self.turns.busy().await;
         let stopped = self.turns.state().stopped_by_restart().await;
-        ::runs::Runs::pending_work(&self.store(), &working, &stopped)
+        ::runs::Runs::pending_work(crate::OWNERS, &self.store(), &working, &stopped)
     }
 
     pub(super) async fn busy(&self) -> Result<bool> {
         let working = self.turns.busy().await;
-        Ok(::runs::Runs::has_pending_work(&self.store(), &working)? || self.sse_clients() != 0)
+        Ok(
+            ::runs::Runs::has_pending_work(crate::OWNERS, &self.store(), &working)?
+                || self.sse_clients() != 0,
+        )
     }
 
     pub fn sse_clients(&self) -> usize {
@@ -504,7 +508,7 @@ async fn show_view(
                     .into(),
             )
         })?;
-        ::runs::resolve::shown_run(&reading.store(), chat)
+        ::runs::resolve::shown_run(crate::OWNERS, &reading.store(), chat)
     };
     let id = if id == crate::local::resolve::SHOWN_RUN {
         match tokio::task::spawn_blocking(shown).await {

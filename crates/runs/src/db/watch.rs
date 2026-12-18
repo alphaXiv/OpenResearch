@@ -1,4 +1,5 @@
 use super::schema::{runs, watch_auth_refusals, watch_counts, watch_look_runs, watch_looks};
+use super::NoticeTarget;
 use super::RunsDb;
 use super::{NewFlag, Raise};
 use diesel::prelude::*;
@@ -68,6 +69,7 @@ impl WatchLook {
 impl RunsDb<'_> {
     pub fn prepare_watch_look(
         self,
+        owners: store::Owners,
         chat_session_id: &str,
         kind: &str,
         reason: &str,
@@ -75,10 +77,7 @@ impl RunsDb<'_> {
         now: i64,
     ) -> Result<i64> {
         let tx = self.begin_immediate()?;
-        if !store::owners()?
-            .chats
-            .chat_session_exists(self.0, chat_session_id)?
-        {
+        if !owners.chats.chat_session_exists(self.0, chat_session_id)? {
             return Err(anyhow!(
                 "Cannot record a watcher look for deleted chat {chat_session_id}"
             ));
@@ -133,6 +132,7 @@ impl RunsDb<'_> {
     #[allow(clippy::too_many_arguments)]
     pub fn finish_watch_look(
         self,
+        owners: store::Owners,
         id: i64,
         state: &str,
         now: i64,
@@ -162,7 +162,7 @@ impl RunsDb<'_> {
         let flags = flags
             .iter()
             .filter(|flag| runs.iter().any(|row| row.run_id == flag.run_id));
-        let raised = self.append_flags(flags.clone(), now)?;
+        let raised = self.append_flags(owners, flags.clone(), now)?;
         let mut noted = BTreeSet::new();
         for (flag, raise) in flags.zip(raised) {
             if raise == Raise::Stopped {
@@ -183,7 +183,17 @@ impl RunsDb<'_> {
             self.append_monitor_event(&flag.run_id, "noted", now, &body)?;
             for (chat, wake) in &flag.noted {
                 let dedupe = format!("noted:{id}");
-                self.insert_flag_wake(&flag.run_id, chat, open, &dedupe, wake, now)?;
+                self.insert_flag_wake(
+                    owners,
+                    NoticeTarget {
+                        run: &flag.run_id,
+                        chat,
+                    },
+                    open,
+                    &dedupe,
+                    wake,
+                    now,
+                )?;
             }
             noted.insert(flag.run_id.as_str());
         }
@@ -402,8 +412,12 @@ impl RunsDb<'_> {
         Ok(())
     }
 
-    pub fn chat_watch_route(self, chat: &str) -> Result<Option<Option<String>>> {
-        let model = store::owners()?.chats.chat_watch_model(self.0, chat)?;
+    pub fn chat_watch_route(
+        self,
+        owners: store::Owners,
+        chat: &str,
+    ) -> Result<Option<Option<String>>> {
+        let model = owners.chats.chat_watch_model(self.0, chat)?;
         Ok(model.map(|model| model["route"].as_str().map(str::to_owned)))
     }
 

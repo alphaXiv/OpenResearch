@@ -168,10 +168,17 @@ pub fn launched(id: &Harness, launch: agents_acp::Definition) -> Result<Option<A
     Ok(Some(AgentRef::Acp(Box::new(acp))))
 }
 
-pub fn start(model_override: Option<String>, events: Arc<dyn HostEvents>) {
+pub fn start(
+    model_override: Option<String>,
+    events: Arc<dyn HostEvents>,
+    chats: &'static dyn store::ChatTables,
+) {
     let start = agents_contract::HostStart {
         model_override,
         events,
+        native_session_ids: Arc::new(move |harness| {
+            chats.native_session_ids(&store::Store::open()?, harness)
+        }),
     };
     for agent in BUILTIN {
         agent.start(&start);
