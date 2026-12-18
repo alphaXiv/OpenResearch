@@ -1384,7 +1384,7 @@ pub async fn periodic_update_pass() {
 
 const WARNING_LABEL: &str = "Warning:";
 
-fn opted_out() -> bool {
+pub(crate) fn opted_out() -> bool {
     std::env::var_os("ORX_NO_UPDATE_CHECK").is_some()
         || std::env::var_os("NO_UPDATE_NOTIFIER").is_some()
         || std::env::var("OPENRESEARCH_CLI_DISABLE_UPDATE").as_deref() == Ok("1")

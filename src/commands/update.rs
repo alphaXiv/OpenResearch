@@ -28,6 +28,41 @@ use std::time::Duration;
 use crate::updates::{self, Outcome, UpdateTarget};
 use system::error::{anyhow, Result};
 
+#[cfg(desktop_app)]
+#[derive(Debug)]
+pub(crate) enum AppUpdateOutcome {
+    Updated,
+    UpToDate(String),
+}
+
+#[cfg(desktop_app)]
+pub(crate) async fn run_for_app() -> Result<AppUpdateOutcome> {
+    run(crate::UpdateArgs {
+        dry_run: false,
+        force: false,
+        background: true,
+    })
+    .await?;
+    if updates::updated_exe_on_disk().await {
+        return Ok(AppUpdateOutcome::Updated);
+    }
+    let status = updates::status();
+    if status.waiting_for_stable || status.waiting_for_canary {
+        let tag = status.latest_tag.as_deref().unwrap_or("");
+        return Ok(AppUpdateOutcome::UpToDate(
+            account::updates::compatibility_wait_message(tag).to_string(),
+        ));
+    }
+    let channel = match account::updates::update_channel() {
+        system::settings::ReleaseChannel::Canary => "canary",
+        system::settings::ReleaseChannel::Stable => "stable",
+    };
+    let current = account::updates::current_build_id();
+    Ok(AppUpdateOutcome::UpToDate(format!(
+        "OpenResearch {current} is already up to date on the {channel} channel."
+    )))
+}
+
 pub async fn run(args: crate::UpdateArgs) -> Result<()> {
     if std::env::var("OPENRESEARCH_CLI_DISABLE_UPDATE").as_deref() == Ok("1") {
         return Err(anyhow!(

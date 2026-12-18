@@ -121,23 +121,49 @@ pub async fn run(args: UpArgs) -> Result<()> {
             ))
         }
     };
-    if !args.app_window && !args.remote_host && !args.headless {
+    if !args.remote_host && !args.headless {
         let data_dir = crate::commands::remote_host::canonical_data_dir()?;
         if let Some(server) =
             crate::commands::remote_host::ServerDescriptor::live(&data_dir).await?
         {
-            if let up_remote::Reach::Lan = reach {
+            if server.remote_host
+                || crate::commands::remote_host::is_remote_auth_server(server.port).await
+            {
+                #[cfg(unix)]
+                match crate::commands::remote_host::hand_off_remote_host(&data_dir, &server).await?
+                {
+                    crate::commands::remote_host::TakeoverOutcome::HandedOff { instance_id } => {
+                        std::env::set_var("ORX_REMOTE_INSTANCE", instance_id);
+                    }
+                    crate::commands::remote_host::TakeoverOutcome::NewerHost { build } => {
+                        return Err(anyhow!(
+                            "A newer OpenResearch remote host ({build}) is running on this \
+                             computer. Update OpenResearch, then start it again."
+                        ));
+                    }
+                    crate::commands::remote_host::TakeoverOutcome::Refused(message) => {
+                        return Err(anyhow!(message));
+                    }
+                }
+                #[cfg(not(unix))]
                 return Err(anyhow!(
-                    "orx up: already running on port {}; stop it to restart with --host",
+                    "An OpenResearch remote host is already running on port {}.",
                     server.port
                 ));
+            } else if !args.app_window {
+                if let up_remote::Reach::Lan = reach {
+                    return Err(anyhow!(
+                        "orx up: already running on port {}; stop it to restart with --host",
+                        server.port
+                    ));
+                }
+                let url = format!("http://127.0.0.1:{}", server.port);
+                eprintln!("orx up: dashboard on {url}");
+                if !args.no_browser {
+                    browser::open_dashboard(&url, crate::telemetry::launch_mode(&args));
+                }
+                return Ok(());
             }
-            let url = format!("http://127.0.0.1:{}", server.port);
-            eprintln!("orx up: dashboard on {url}");
-            if !args.no_browser {
-                browser::open_dashboard(&url, crate::telemetry::launch_mode(&args));
-            }
-            return Ok(());
         }
     }
     updates::note_startup_image();
@@ -207,7 +233,8 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let token = lineage.token.clone();
     turns::env::set_up_auth_token(token.clone());
     turns::env::set_agent_key(lineage.agent_key);
-    let remote_auth = persistent_host.then(|| RemoteAuth::new(&token));
+    let dual_remote_host = cfg!(unix) && !persistent_host && !args.headless;
+    let remote_auth = (persistent_host || dual_remote_host).then(|| RemoteAuth::new(&token));
     let clock: Arc<dyn system::clock::Clock> = Arc::new(system::clock::SystemClock::new());
     let engine = Arc::new(::runs::Engine::new(Store::open()?, clock.clone()));
     let runtime = ::runs::runtime::Runtime::new(
@@ -276,7 +303,10 @@ pub async fn run(args: UpArgs) -> Result<()> {
     )?);
     api_v2::install(api.clone())?;
 
-    let remote_instance_id = persistent_host.then(crate::commands::remote_host::instance_id);
+    let host_instance_id =
+        (persistent_host || dual_remote_host).then(crate::commands::remote_host::instance_id);
+    let remote_instance_id =
+        persistent_host.then(|| host_instance_id.clone().expect("persistent instance id"));
     let state = AppState {
         agent: agent.clone(),
         chat: chat.clone(),
@@ -290,6 +320,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         data_dir_gate: Arc::new(tokio::sync::Mutex::new(())),
         remote_sessions: remote::gateway::RemoteSessionManager::new(),
         remote_instance_id: remote_instance_id.clone(),
+        remote_auth: remote_auth.clone(),
         stopping: stopping.clone(),
         dashboard_locks: Arc::new(std::sync::Mutex::new(vec![dashboard_lock])),
         restart: Arc::new(tokio::sync::Notify::new()),
@@ -401,7 +432,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         state.data_dir_move_in_progress.clone(),
         state.data_dir_gate.clone(),
     ));
-    spawn_background_tasks(remote_auth.is_none());
+    spawn_background_tasks(!persistent_host);
     if !persistent_host && !args.app_window {
         spawn_restart_when_idle(state.clone());
     }
@@ -425,8 +456,33 @@ pub async fn run(args: UpArgs) -> Result<()> {
         })
     }));
 
-    let app = router(state.clone(), api.clone(), remote_auth.clone(), reach)
+    let primary_remote_auth = persistent_host.then(|| {
+        remote_auth
+            .clone()
+            .expect("persistent host has remote auth")
+    });
+    let app = router(state.clone(), api.clone(), primary_remote_auth, reach)
         .into_make_service_with_connect_info::<SocketAddr>();
+    let (remote_endpoint, control_port) = if dual_remote_host {
+        let remote_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .map_err(|error| {
+                anyhow!("Could not bind the remote-host loopback listener: {error}")
+            })?;
+        let remote_port = remote_listener.local_addr()?.port();
+        let mut remote_state = state.clone();
+        remote_state.remote_instance_id = host_instance_id.clone();
+        let remote_app = router(
+            remote_state,
+            api.clone(),
+            remote_auth.clone(),
+            up_remote::Reach::Loopback,
+        )
+        .into_make_service_with_connect_info::<SocketAddr>();
+        (Some((remote_listener, remote_app)), remote_port)
+    } else {
+        (None, actual_port)
+    };
     let url = format!("http://127.0.0.1:{actual_port}");
     crate::commands::remote_host::ServerDescriptor {
         instance,
@@ -437,6 +493,8 @@ pub async fn run(args: UpArgs) -> Result<()> {
         version: env!("CARGO_PKG_VERSION").into(),
         proto: 2,
         token,
+        remote_host: persistent_host,
+        headless: args.headless,
     }
     .publish(&data_dir)?;
     if args.headless {
@@ -456,20 +514,20 @@ pub async fn run(args: UpArgs) -> Result<()> {
         });
     }
     let (stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
-    let control_server = if persistent_host {
+    let control_server = if persistent_host || dual_remote_host {
         Some(
             crate::commands::remote_host::start_control_server(
                 HostDescriptor {
-                    instance_id: remote_instance_id.clone().expect("persistent instance id"),
+                    instance_id: host_instance_id.clone().expect("host instance id"),
                     restarting_until: None,
                     hostname: crate::commands::remote_host::hostname(),
-                    port: actual_port,
+                    port: control_port,
                     version: env!("CARGO_PKG_VERSION").into(),
                     build_id: Some(account::updates::current_build_id().into()),
                     dashboard_protocol: remote::gateway::DASHBOARD_PROTOCOL,
                     control_protocol: remote::host::CONTROL_PROTOCOL,
                 },
-                remote_auth.clone().expect("persistent remote auth"),
+                remote_auth.clone().expect("remote auth"),
                 state.chat.clone(),
                 stopping.clone(),
                 stop_tx,
@@ -509,7 +567,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     // over SSH by `orx up --remote`, closing that tunnel (the launcher's Ctrl-C)
     // delivers SIGHUP here as the channel tears down — without handling it the
     // remote server would leak, staying bound to its port after the tunnel dies.
-    if persistent_host {
+    if control_server.is_some() {
         let state = state.clone();
         tokio::spawn(async move {
             crate::commands::remote_host::RESTART.notified().await;
@@ -550,15 +608,22 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let mut restarting = false;
     let mut handing_off = false;
     let mut explicit_stop = false;
+    let mut window_gone = false;
+    let has_control = control_server.is_some();
     let served = tokio::select! {
-        result = axum::serve(listener, app) => result,
-        changed = stop_rx.changed(), if persistent_host => {
+        result = serve_listeners(listener, app, remote_endpoint) => result,
+        changed = stop_rx.changed(), if has_control => {
             explicit_stop = changed.is_ok() && *stop_rx.borrow();
             Ok(())
         }
         _ = restart.notified() => { restarting = true; Ok(()) }
+        _ = remote_hand_off(), if persistent_host || args.headless => { handing_off = true; Ok(()) }
         _ = hand_off_signal(), if !persistent_host => { handing_off = true; Ok(()) }
-        _ = window_closed(), if args.app_window => { handing_off = true; Ok(()) }
+        _ = window_closed(), if args.app_window => {
+            handing_off = true;
+            window_gone = true;
+            Ok(())
+        }
         _ = async {
             if persistent_host {
                 persistent_shutdown_signal().await;
@@ -568,9 +633,24 @@ pub async fn run(args: UpArgs) -> Result<()> {
             }
         } => Ok(()),
     };
-    let hand_off = handing_off || restarting && !state.reopen.load(Ordering::SeqCst);
-    if persistent_host {
+    let hand_off_to_persistent = cfg!(unix)
+        && args.app_window
+        && !restarting
+        && !explicit_stop
+        && remote_auth
+            .as_ref()
+            .is_some_and(|auth| auth.attachment_count() > 0)
+        && (window_gone || !app_window::quit_had_work());
+    let hand_off =
+        handing_off || hand_off_to_persistent || restarting && !state.reopen.load(Ordering::SeqCst);
+    if has_control {
         stopping.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+    #[cfg(unix)]
+    if hand_off_to_persistent {
+        if let Err(error) = crate::commands::remote_host::mark_restarting(&data_dir) {
+            eprintln!("orx up: could not mark remote host hand-off: {error:#}");
+        }
     }
     state.chat.turns.stop_admitting();
     drop(stop_monitoring);
@@ -610,6 +690,26 @@ pub async fn run(args: UpArgs) -> Result<()> {
         {
             eprintln!("orx up: the CLI will not wait out this restart: {error:#}");
         }
+        if !restarting {
+            if let Err(error) = crate::commands::remote_host::ServerDescriptor::withdraw(&data_dir)
+            {
+                eprintln!(
+                    "orx up: could not withdraw the server descriptor before hand-off: {error:#}"
+                );
+            }
+            #[cfg(unix)]
+            if hand_off_to_persistent {
+                if let Some(instance) = host_instance_id.as_deref() {
+                    if let Err(error) =
+                        crate::commands::remote_host::spawn_persistent_hand_off(&data_dir, instance)
+                    {
+                        eprintln!(
+                            "orx up: could not hand off attached remotes to a persistent host: {error:#}"
+                        );
+                    }
+                }
+            }
+        }
     }
     if restarting {
         drop(backend_lock);
@@ -618,12 +718,10 @@ pub async fn run(args: UpArgs) -> Result<()> {
                 "orx up: could not withdraw the server descriptor before restarting: {error:#}"
             );
         }
-        #[cfg(unix)]
-        if let Some(instance) = remote_instance_id.as_deref() {
-            let error = crate::commands::remote_host::relaunch(instance, actual_port);
-            return Err(anyhow!("Could not restart the remote host: {error}"));
-        }
-        if !state.reopen.load(Ordering::SeqCst) && !updates::updated_exe_on_disk().await {
+        if !state.reopen.load(Ordering::SeqCst)
+            && !updates::updated_exe_on_disk().await
+            && (!persistent_host || updates::deferred_update_due())
+        {
             eprintln!("orx up: installing the update before restarting");
             let failures = updates::failure_count();
             if let Err(err) = updates::apply_now(false).await {
@@ -646,6 +744,15 @@ pub async fn run(args: UpArgs) -> Result<()> {
                 "orx up: could not lock the install to wait out an update in progress; \
                  restarting anyway"
             );
+        }
+        drop(swap_settled);
+        #[cfg(unix)]
+        if let Some(instance) = remote_instance_id.as_deref() {
+            let error = crate::commands::remote_host::relaunch(instance, actual_port);
+            return Err(anyhow!("Could not restart the remote host: {error}"));
+        }
+        if let Some(instance) = host_instance_id.as_deref() {
+            std::env::set_var("ORX_REMOTE_INSTANCE", instance);
         }
         eprintln!("orx up: restarting");
         let err = updates::relaunch();
@@ -973,6 +1080,34 @@ async fn persistent_shutdown_signal() {
     }
 }
 
+async fn serve_listeners(
+    listener: tokio::net::TcpListener,
+    app: axum::extract::connect_info::IntoMakeServiceWithConnectInfo<Router, SocketAddr>,
+    remote: Option<(
+        tokio::net::TcpListener,
+        axum::extract::connect_info::IntoMakeServiceWithConnectInfo<Router, SocketAddr>,
+    )>,
+) -> std::io::Result<()> {
+    match remote {
+        Some((remote_listener, remote_app)) => tokio::select! {
+            result = axum::serve(listener, app) => result,
+            result = axum::serve(remote_listener, remote_app) => result,
+        },
+        None => axum::serve(listener, app).await,
+    }
+}
+
+async fn remote_hand_off() {
+    #[cfg(unix)]
+    {
+        crate::commands::remote_host::HAND_OFF.notified().await;
+    }
+    #[cfg(not(unix))]
+    {
+        std::future::pending::<()>().await;
+    }
+}
+
 #[derive(Clone)]
 struct AppState {
     agent: Arc<AgentHost>,
@@ -987,6 +1122,7 @@ struct AppState {
     data_dir_gate: Arc<tokio::sync::Mutex<()>>,
     remote_sessions: remote::gateway::RemoteSessionManager,
     remote_instance_id: Option<String>,
+    remote_auth: Option<RemoteAuth>,
     stopping: Arc<AtomicBool>,
     dashboard_locks: Arc<std::sync::Mutex<Vec<DashboardLock>>>,
     restart: Arc<tokio::sync::Notify>,
@@ -1180,6 +1316,7 @@ fn router(
         .route("/api/harnesses/setup", get(harness_setup::connect))
         .route("/api/internal/permissions", post(bridge_permission))
         .route("/api/internal/mcp", post(agent_tools::agent_tools))
+        .route("/api/headless/hand-off", post(headless_hand_off))
         .route("/api/chat/attachments", post(upload_chat_attachment))
         .route("/api/chat/attachments/{*name}", get(chat_attachment));
     let app = command::mount(app)
@@ -1289,6 +1426,27 @@ fn laptop_mismatch(protocol: Option<&str>, build: Option<&str>) -> Option<String
     }
 }
 
+async fn headless_hand_off(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> std::result::Result<StatusCode, ApiError> {
+    if !state.headless {
+        return Err(not_found("route"));
+    }
+    let provided = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .ok_or_else(|| ApiError(StatusCode::UNAUTHORIZED, "Unauthorized".into()))?;
+    let expected = turns::env::up_auth_token().unwrap_or_default();
+    if expected.is_empty() || provided != expected {
+        return Err(ApiError(StatusCode::UNAUTHORIZED, "Unauthorized".into()));
+    }
+    #[cfg(unix)]
+    crate::commands::remote_host::HAND_OFF.notify_one();
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn keep_forwarded_alphaxiv(body: axum::body::Bytes) -> Result<StatusCode, ApiError> {
     account::alphaxiv::keep_forwarded(&body).map_err(|error| match error
         .downcast_ref::<account::alphaxiv::HttpFailure>(
@@ -1314,6 +1472,7 @@ fn remote_route_forbidden(path: &str) -> bool {
             | "/api/update/restart"
             | "/api/app-window"
             | "/api/app-window/quit"
+            | "/api/headless/hand-off"
             | "/api/update/auto"
             | "/api/update/channel"
             | "/api/update/install-cli"

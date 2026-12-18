@@ -57,6 +57,7 @@ pub enum ControlRequest {
         expected_instance_id: String,
         expected_preview: StopPreview,
     },
+    HandOff,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -67,6 +68,9 @@ pub enum ControlResponse {
         preview: StopPreview,
     },
     Stopping {
+        descriptor: HostDescriptor,
+    },
+    HandingOff {
         descriptor: HostDescriptor,
     },
     Attached {

@@ -54,6 +54,12 @@ pub(crate) struct HeadlessStopping {
     stopping: bool,
 }
 
+static QUIT_HAD_WORK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(super) fn quit_had_work() -> bool {
+    QUIT_HAD_WORK.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 impl command::Command for AppWindowState {
     const NAME: &'static str = "appWindow.get";
     const METHOD: Option<Method> = Some(Method::GET);
@@ -73,7 +79,12 @@ impl command::Command for AppWindowState {
             return Err(not_found("route"));
         }
         Ok(AppWindowBusy {
-            busy: api_v2::busy().await?,
+            busy: api_v2::busy().await?
+                || cx
+                    .state
+                    .remote_auth
+                    .as_ref()
+                    .is_some_and(|auth| auth.attachment_count() > 0),
         })
     }
 }
@@ -96,6 +107,16 @@ impl command::Command for QuitAppWindow {
         if !cx.state.app_window {
             return Err(not_found("route"));
         }
+        let had_work = match api_v2::installed() {
+            Ok(api) => match api.pending_work().await {
+                Ok(work) => {
+                    !work.agents.is_empty() || !work.runs.is_empty() || !work.sessions.is_empty()
+                }
+                Err(_) => true,
+            },
+            Err(_) => true,
+        };
+        QUIT_HAD_WORK.store(had_work, std::sync::atomic::Ordering::SeqCst);
         tokio::spawn(async {
             api_v2::force_stop_runs().await;
             SHUTDOWN_REQUESTED.notify_one();
