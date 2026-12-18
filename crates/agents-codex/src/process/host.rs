@@ -396,7 +396,7 @@ impl CodexClient {
             .collect();
         self.child.set_owner(
             &keep::Owner::Agent {
-                harness: "codex".into(),
+                harness: crate::process::native::SPEC.id.to_string(),
                 session_id: self.session_id.clone(),
                 state: serde_json::to_value(&state)?,
             }
@@ -906,7 +906,7 @@ async fn spawn_client(
         },
         retain: keep::LOSSLESS,
         owner: keep::Owner::Agent {
-            harness: "codex".into(),
+            harness: crate::process::native::SPEC.id.to_string(),
             session_id: session_id.into(),
             state: serde_json::to_value(&state)?,
         }

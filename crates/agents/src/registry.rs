@@ -3,7 +3,7 @@ use futures::StreamExt;
 use system::error::{anyhow, Result};
 
 use agents_contract::options::HarnessOptions;
-use agents_contract::{Agent, Driver, FailureCause, Harness};
+use agents_contract::{Agent, AgentSpec, Driver, FailureCause, Harness};
 use agents_contract::{HarnessAuthState, HarnessInfo, HostEvents};
 use std::sync::Arc;
 
@@ -42,10 +42,14 @@ pub fn failure_cause(kind: &str, message: &str) -> Option<FailureCause> {
 }
 
 pub fn harness_options(harness_id: &Harness) -> Option<HarnessOptions> {
-    if harness_id.is_acp() {
-        Some((agents_acp::SPEC.options)())
+    Some((spec(harness_id)?.options)())
+}
+
+pub fn spec(harness: &Harness) -> Option<&'static AgentSpec> {
+    if harness.is_acp() {
+        Some(&agents_acp::SPEC)
     } else {
-        Some((builtin(harness_id)?.spec().options)())
+        builtin(harness).map(|agent| agent.spec())
     }
 }
 

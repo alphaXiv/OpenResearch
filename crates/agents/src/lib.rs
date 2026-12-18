@@ -57,8 +57,8 @@ pub use one_shots::{generate_name, one_shot, ONE_SHOTS};
 pub use registry::{
     agent, all, builtin_agents, detect, detect_all, detect_launched, end_session, failure_cause,
     harness_options, known_origin, launched, origin_markers, require, resolve_model, shutdown,
-    sign_in_revision, skips_saved_env, start, telemetry_harness, unknown_agent, AgentRef, Depth,
-    StarterAgent,
+    sign_in_revision, skips_saved_env, spec, start, telemetry_harness, unknown_agent, AgentRef,
+    Depth, StarterAgent,
 };
 
 pub fn gate_asks_before_tools(session_id: &str) -> bool {

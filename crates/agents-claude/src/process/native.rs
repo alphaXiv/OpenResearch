@@ -38,6 +38,7 @@ pub(crate) static SPEC: AgentSpec = AgentSpec {
         watcher_catalog: false,
         skill_name_from_dir: false,
         skills_ignore_config_dir: false,
+        reports_own_cost: true,
         flagship: Some(agents_contract::Family::Opus),
     },
     options: claude_options,
@@ -52,6 +53,8 @@ pub(crate) static SPEC: AgentSpec = AgentSpec {
     sign_in_hosts: &["claude.ai", "claude.com", "anthropic.com"],
     wait_limit_secs: None,
     origin_env: Some("CLAUDECODE"),
+    placeholder_model: Some("<synthetic>"),
+    routing_model: None,
     sign_in_env: &SIGN_IN_VARS,
     failure_kind_prefix: Some("claude_"),
     failure_kinds: &[

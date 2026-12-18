@@ -100,6 +100,8 @@ pub struct AgentSpec {
     pub sign_in_hosts: &'static [&'static str],
     pub wait_limit_secs: Option<u64>,
     pub origin_env: Option<&'static str>,
+    pub placeholder_model: Option<&'static str>,
+    pub routing_model: Option<&'static str>,
     pub sign_in_env: &'static [&'static str],
     pub failure_kind_prefix: Option<&'static str>,
     pub failure_kinds: &'static [(&'static str, FailureCause)],
@@ -151,6 +153,7 @@ pub struct AgentCaps {
     pub watcher_catalog: bool,
     pub skill_name_from_dir: bool,
     pub skills_ignore_config_dir: bool,
+    pub reports_own_cost: bool,
     pub flagship: Option<Family>,
 }
 
