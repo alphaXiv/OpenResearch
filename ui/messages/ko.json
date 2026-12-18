@@ -3124,8 +3124,8 @@
   "settings_env_add_as_agent": "연구 에이전트로 추가",
   "settings_env_add_as_agent_for": "{name}을(를) 연구 에이전트로 추가",
   "settings_env_added_agent": "{name}을(를) 에이전트에 추가했습니다.",
-  "file_viewer_read_only_preview": "읽기 전용 미리보기",
-  "file_viewer_edit_preview": "미리보기 편집",
+  "file_viewer_edit": "편집",
+  "file_viewer_stop_editing": "편집 종료",
   "artifacts_tab_edit_in_tab": "탭에서 편집",
   "tab_unsaved_aria": "{label} (저장되지 않은 변경 사항)"
 }

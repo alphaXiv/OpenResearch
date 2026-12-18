@@ -47,7 +47,7 @@ test('find in an open file follows matches and returns focus to the file', async
   await file.getByRole('button', { name: 'View source' }).click()
   await expect(find).toHaveValue('**first**')
   await expect(count).toHaveText('1 / 1')
-  const source = file.locator('.file-view-body')
+  const source = file.getByRole('textbox', { name: /notes\.md/ })
   await source.focus()
   await page.keyboard.press('Escape')
   await expect(find).toHaveCount(0)

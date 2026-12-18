@@ -4,8 +4,17 @@ import { languages } from "@codemirror/language-data";
 import { Compartment, EditorState, Prec } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { fileNameOf } from "../download";
 import { confirmingFileDiscard } from "../fileSync";
-import { documentLivePreview } from "../markdownLivePreview";
+import { documentLivePreview, type LivePreviewSlot } from "../markdownLivePreview";
+import { citedFilePath, splitLineSuffix, type ImageCandidate } from "../markdownTarget";
+import { highlight } from "../syntaxHighlight";
+import type { TabOpenIntent } from "../tabPreview";
+import { resolveSyntaxLanguage } from "../syntaxLanguage";
+import { FileChip } from "./FileReference";
+import { InlineHtmlFigure } from "./InlineHtmlFigure";
+import { CopyCodeButton, MarkdownImage, MermaidDiagram } from "./Md";
 
 const markdownEditorTheme = EditorView.theme({
   "&": {
@@ -38,7 +47,9 @@ function readOnlyExtensions(readOnly: boolean) {
   return [
     EditorState.readOnly.of(readOnly),
     EditorView.editable.of(!readOnly),
-    ...(readOnly ? [EditorView.editorAttributes.of({ class: "cm-readonly" })] : []),
+    ...(readOnly
+      ? [EditorView.editorAttributes.of({ class: "cm-readonly" }), EditorView.contentAttributes.of({ tabindex: "0" })]
+      : []),
   ];
 }
 
@@ -54,8 +65,9 @@ export function MarkdownEditor({
   onScrollRequestHandled,
   scrollPosition,
   onScrollPositionChange,
-  resolveImageSrc,
+  resolveImage,
   onOpenLink,
+  onOpenFile,
 }: {
   value: string;
   onChange?: (next: string) => void;
@@ -68,8 +80,9 @@ export function MarkdownEditor({
   onScrollRequestHandled?: () => void;
   scrollPosition?: { top: number; left: number };
   onScrollPositionChange?: (position: { top: number; left: number }) => void;
-  resolveImageSrc?: (src: string) => string | null;
-  onOpenLink?: (href: string) => void;
+  resolveImage: (src: string) => ImageCandidate | null;
+  onOpenLink: (href: string, intent: TabOpenIntent) => void;
+  onOpenFile: (path: string) => void;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -83,7 +96,7 @@ export function MarkdownEditor({
     readOnly,
     path,
     onScrollPositionChange,
-    resolveImageSrc,
+    resolveImage,
     onOpenLink,
   });
   latest.current = {
@@ -93,9 +106,11 @@ export function MarkdownEditor({
     readOnly,
     path,
     onScrollPositionChange,
-    resolveImageSrc,
+    resolveImage,
     onOpenLink,
   };
+  const [slots, setSlots] = useState(() => new Map<HTMLElement, { key: number; slot: LivePreviewSlot }>());
+  const slotKey = useRef(0);
 
   const [compartments] = useState(() => ({
     readOnly: new Compartment(),
@@ -105,6 +120,7 @@ export function MarkdownEditor({
   useLayoutEffect(() => {
     const parent = hostRef.current;
     if (!parent) return;
+    const resizes = new ResizeObserver(() => viewRef.current?.requestMeasure());
     const state = EditorState.create({
       doc: initialValue.current,
       extensions: [
@@ -114,7 +130,6 @@ export function MarkdownEditor({
           {
             key: "Mod-s",
             run: () => {
-              if (latest.current.readOnly) return false;
               latest.current.onSave?.();
               return true;
             },
@@ -124,8 +139,23 @@ export function MarkdownEditor({
         EditorView.lineWrapping,
         EditorView.perLineTextDirection.of(true),
         documentLivePreview({
-          resolveImageSrc: (src) => latest.current.resolveImageSrc?.(src) ?? null,
-          onOpenLink: (href) => latest.current.onOpenLink?.(href),
+          resolveImage: (src) => latest.current.resolveImage(src),
+          onOpenLink: (href) => latest.current.onOpenLink(href, "preview"),
+          slots: {
+            mount: (host, slot) => {
+              const key = ++slotKey.current;
+              resizes.observe(host);
+              setSlots((current) => new Map(current).set(host, { key, slot }));
+            },
+            unmount: (host) => {
+              resizes.unobserve(host);
+              setSlots((current) => {
+                const next = new Map(current);
+                next.delete(host);
+                return next;
+              });
+            },
+          },
         }),
         compartments.readOnly.of(readOnlyExtensions(latest.current.readOnly)),
         compartments.aria.of(
@@ -170,6 +200,7 @@ export function MarkdownEditor({
     scroller.addEventListener("scroll", onScroll, { passive: true });
 
     return () => {
+      resizes.disconnect();
       scroller.removeEventListener("scroll", onScroll);
       viewRef.current = null;
       view.destroy();
@@ -223,5 +254,51 @@ export function MarkdownEditor({
     parkCaret.current();
   }, [path, scrollRequest]);
 
-  return <div ref={hostRef} data-file-find-content className="file-view-md-editor h-full min-h-0" />;
+  return (
+    <>
+      <div ref={hostRef} data-file-find-content className="file-view-md file-view-md-editor h-full min-h-0" />
+      {[...slots].map(([host, { key, slot }]) => {
+        if (slot.kind === "code" && slot.lang?.toLowerCase() === "mermaid") {
+          return createPortal(<MermaidDiagram code={slot.code} />, host, key);
+        }
+
+        if (slot.kind === "code") {
+          const code = (
+            <div className="cm-lp-code-box">
+              {slot.lang ? (
+                <div className="cm-lp-code-head">
+                  <span className="cm-lp-code-lang">{slot.lang}</span>
+                  <CopyCodeButton code={slot.code} className="shrink-0" />
+                </div>
+              ) : (
+                <CopyCodeButton code={slot.code} className="cm-lp-code-copy" />
+              )}
+              <pre><code>{highlight(slot.code, slot.lang && resolveSyntaxLanguage(slot.lang))}</code></pre>
+            </div>
+          );
+          return createPortal(code, host, key);
+        }
+
+        if (slot.kind === "file") {
+          const cited = splitLineSuffix(slot.href);
+          const path = citedFilePath(cited.path);
+          const chip = path
+            ? <FileChip path={path} line={cited.line} onOpenFile={(_path, _line, _exp, _ref, intent) => onOpenLink(slot.href, intent)} />
+            : slot.text;
+          return createPortal(chip, host, key);
+        }
+
+        const name = fileNameOf(slot.src);
+        const content = /\.html?$/i.test(name) ? (
+          <InlineHtmlFigure candidates={[slot.image]} name={slot.alt || name} onOpenFile={(target) => onOpenFile(target)} />
+        ) : (
+          <>
+            <MarkdownImage sources={[slot.image.url]} downloadName={name} alt={slot.alt} loading="lazy" className={readOnly ? "cm-lp-img cursor-zoom-in" : "cm-lp-img"} />
+            {slot.alt && <figcaption className="cm-lp-figcaption">{slot.alt}</figcaption>}
+          </>
+        );
+        return createPortal(content, host, key);
+      })}
+    </>
+  );
 }

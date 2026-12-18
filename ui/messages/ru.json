@@ -3124,8 +3124,8 @@
   "settings_env_add_as_agent": "Добавить как исследовательского агента",
   "settings_env_add_as_agent_for": "Добавить {name} как исследовательского агента",
   "settings_env_added_agent": "{name} добавлен в раздел «Агенты».",
-  "file_viewer_read_only_preview": "Предпросмотр только для чтения",
-  "file_viewer_edit_preview": "Редактировать в предпросмотре",
+  "file_viewer_edit": "Редактировать",
+  "file_viewer_stop_editing": "Завершить редактирование",
   "artifacts_tab_edit_in_tab": "Редактировать во вкладке",
   "tab_unsaved_aria": "{label} (несохранённые изменения)"
 }

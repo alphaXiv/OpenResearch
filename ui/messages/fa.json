@@ -3124,8 +3124,8 @@
   "settings_env_add_as_agent": "افزودن به عنوان عامل پژوهشی",
   "settings_env_add_as_agent_for": "افزودن {name} به عنوان عامل پژوهشی",
   "settings_env_added_agent": "{name} به عامل‌ها اضافه شد.",
-  "file_viewer_read_only_preview": "پیش‌نمایش فقط خواندنی",
-  "file_viewer_edit_preview": "ویرایش پیش‌نمایش",
+  "file_viewer_edit": "ویرایش",
+  "file_viewer_stop_editing": "توقف ویرایش",
   "artifacts_tab_edit_in_tab": "ویرایش در زبانه",
   "tab_unsaved_aria": "{label} (تغییرات ذخیره‌نشده)"
 }

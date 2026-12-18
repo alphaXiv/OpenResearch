@@ -3124,8 +3124,8 @@
   "settings_env_add_as_agent": "Añadir como agente de investigación",
   "settings_env_add_as_agent_for": "Añadir {name} como agente de investigación",
   "settings_env_added_agent": "Se añadió {name} a Agentes.",
-  "file_viewer_read_only_preview": "Vista previa de solo lectura",
-  "file_viewer_edit_preview": "Editar vista previa",
+  "file_viewer_edit": "Editar",
+  "file_viewer_stop_editing": "Dejar de editar",
   "artifacts_tab_edit_in_tab": "Editar en pestaña",
   "tab_unsaved_aria": "{label} (cambios sin guardar)"
 }

@@ -26,7 +26,7 @@ import { FileTypeIcon, isMarkdownFile } from "./FileTypeIcon";
 import { MarkdownEditor } from "./MarkdownEditor";
 import { MediaPreview, mediaPreviewKind, type MediaPreviewKind } from "./MediaPreview";
 import { MediaToolbarSlot } from "./mediaToolbar";
-import { isExternalMarkdownTarget, resolveMarkdownTarget } from "../markdownTarget";
+import { documentAssetTarget, isExternalMarkdownTarget, resolveMarkdownTarget, splitLineSuffix, type ImageCandidate } from "../markdownTarget";
 import { useFileVersion } from "../useFileVersion";
 import {
   FileContextMenu,
@@ -123,13 +123,13 @@ function PreviewPane({
 }: {
   projectId: string;
   entry: ArtifactEntry;
-  onOpenFile: (path: string) => void;
+  onOpenFile: (path: string, editing?: boolean) => void;
   onDelete: (path: string) => Promise<void>;
   artifactEntries: ArtifactEntry[];
 }) {
   const { showConfirmDialog } = useWorkspace().dialogs;
 
-  const { artifactUrl } = useWorkspace().api;
+  const { artifactUrl, artifactViewUrl } = useWorkspace().api;
 
   const kind = previewKind(entry);
   const version = useFileVersion(projectId, artifactUrl(projectId, entry.path));
@@ -141,28 +141,35 @@ function PreviewPane({
   const rawUrl = `${artifactUrl(projectId, entry.path)}&v=${encodeURIComponent(version ?? `${entry.modifiedAt}:${entry.size}`)}`;
   const entriesRef = useRef(artifactEntries);
   entriesRef.current = artifactEntries;
-  const resolveImageSrc = useCallback(
-    (src: string) => {
-      if (isExternalMarkdownTarget(src)) return src;
+  const resolveImage = useCallback(
+    (src: string): ImageCandidate | null => {
+      if (isExternalMarkdownTarget(src)) return { url: src, viewUrl: src, resolveLink: () => null };
       const target = resolveMarkdownTarget(mdFolder, src);
       if (!target) return null;
+
       const query = new URLSearchParams(target.query);
       query.delete("path");
       const querySuffix = query.toString();
       const targetEntry = findArtifactEntry(entriesRef.current, target.path);
       const entryVersion = targetEntry ? `&v=${targetEntry.modifiedAt}:${targetEntry.size}` : "";
-      return `${artifactUrl(projectId, target.path)}${querySuffix ? `&${querySuffix}` : ""}${entryVersion}${target.hash}`;
+      const viewQuery = target.query ? `?${target.query}` : "";
+      return {
+        url: `${artifactUrl(projectId, target.path)}${querySuffix ? `&${querySuffix}` : ""}${entryVersion}${target.hash}`,
+        viewUrl: `${artifactViewUrl(projectId, target.path)}${viewQuery}${target.hash}`,
+        resolveLink: (href) => documentAssetTarget(target.path, href)?.path ?? null,
+      };
     },
-    [artifactUrl, mdFolder, projectId],
+    [artifactUrl, artifactViewUrl, mdFolder, projectId],
   );
   const handleOpenLink = useCallback(
     (href: string) => {
       if (href.startsWith("#")) return;
-      if (isExternalMarkdownTarget(href)) {
+      const { path } = splitLineSuffix(href);
+      if (isExternalMarkdownTarget(path)) {
         if (/^(?:https?|mailto):/i.test(href)) window.open(href, "_blank", "noopener,noreferrer");
         return;
       }
-      const target = resolveMarkdownTarget(mdFolder, href);
+      const target = resolveMarkdownTarget(mdFolder, path);
       if (target) onOpenFile(target.path);
     },
     [mdFolder, onOpenFile],
@@ -206,8 +213,9 @@ function PreviewPane({
           value={text}
           readOnly
           path={entry.path}
-          resolveImageSrc={resolveImageSrc}
+          resolveImage={resolveImage}
           onOpenLink={handleOpenLink}
+          onOpenFile={onOpenFile}
         />
       </div>
     );
@@ -240,7 +248,7 @@ function PreviewPane({
               data-tip={m.artifacts_tab_edit_in_tab()}
               data-tip-align="end"
               aria-label={m.artifacts_tab_edit_in_tab()}
-              onClick={() => onOpenFile(entry.path)}
+              onClick={() => onOpenFile(entry.path, true)}
             >
               <Pencil size={14} />
             </IconButton>
@@ -468,7 +476,7 @@ export function ArtifactsTab({
 }: {
   project: Project;
   artifacts: ArtifactsListing | null;
-  onOpenFile: (path: string) => void;
+  onOpenFile: (path: string, editing?: boolean) => void;
   canRenameFile: (path: string) => boolean;
   remote?: boolean;
 }) {

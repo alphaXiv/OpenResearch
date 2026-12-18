@@ -1039,7 +1039,12 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   );
 
   const openArtifactFileTab = useCallback(
-    (path: string) => openResolvedFileTab({ path, source: "artifacts" }, "keepOpen"),
+    (path: string, editing = false) => {
+      const tab: FileViewDef = { path, source: "artifacts" };
+      const project = projectIdRef.current;
+      if (editing && project) getFileBufferSession(fileScrollKey(project, activeSessionIdRef.current, tab)).setEditing(true);
+      openResolvedFileTab(tab, "keepOpen");
+    },
     [openResolvedFileTab],
   );
 

@@ -3124,8 +3124,8 @@
   "settings_env_add_as_agent": "研究エージェントとして追加",
   "settings_env_add_as_agent_for": "{name} を研究エージェントとして追加",
   "settings_env_added_agent": "{name} をエージェントに追加しました。",
-  "file_viewer_read_only_preview": "読み取り専用プレビュー",
-  "file_viewer_edit_preview": "プレビューを編集",
+  "file_viewer_edit": "編集",
+  "file_viewer_stop_editing": "編集を終了",
   "artifacts_tab_edit_in_tab": "タブで編集",
   "tab_unsaved_aria": "{label}（未保存の変更）"
 }

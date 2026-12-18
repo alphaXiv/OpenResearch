@@ -3124,8 +3124,8 @@
   "settings_env_add_as_agent": "إضافة كوكيل بحث",
   "settings_env_add_as_agent_for": "إضافة {name} كوكيل بحث",
   "settings_env_added_agent": "تمت إضافة {name} إلى الوكلاء.",
-  "file_viewer_read_only_preview": "معاينة للقراءة فقط",
-  "file_viewer_edit_preview": "تحرير المعاينة",
+  "file_viewer_edit": "تحرير",
+  "file_viewer_stop_editing": "إيقاف التحرير",
   "artifacts_tab_edit_in_tab": "تحرير في علامة تبويب",
   "tab_unsaved_aria": "{label} (تغييرات غير محفوظة)"
 }

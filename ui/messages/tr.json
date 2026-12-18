@@ -3124,8 +3124,8 @@
   "settings_env_add_as_agent": "Araştırma ajanı olarak ekle",
   "settings_env_add_as_agent_for": "{name} değişkenini araştırma ajanı olarak ekle",
   "settings_env_added_agent": "{name}, Ajanlar bölümüne eklendi.",
-  "file_viewer_read_only_preview": "Salt okunur önizleme",
-  "file_viewer_edit_preview": "Önizlemeyi düzenle",
+  "file_viewer_edit": "Düzenle",
+  "file_viewer_stop_editing": "Düzenlemeyi bitir",
   "artifacts_tab_edit_in_tab": "Sekmede düzenle",
   "tab_unsaved_aria": "{label} (kaydedilmemiş değişiklikler)"
 }

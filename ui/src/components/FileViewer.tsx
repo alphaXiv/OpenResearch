@@ -13,7 +13,6 @@ import {
   Copy,
   Download,
   ExternalLink,
-  Eye,
   FileOutput,
   FileText,
   FolderOpen,
@@ -39,10 +38,13 @@ import {
 import { useLatexCompile } from "../useLatexCompile";
 import { useOverleafSync } from "../useOverleafSync";
 import {
+  documentAssetTarget,
   isExternalMarkdownTarget,
   markdownTargetUrl,
+  nativeMarkdownPath,
   resolveMarkdownTarget,
   splitLineSuffix,
+  type ImageCandidate,
 } from "../markdownTarget";
 import { CodeView } from "./CodeView";
 import { CodeEditor } from "./CodeEditor";
@@ -222,11 +224,11 @@ export function FileViewer({
   const { saveRevision } = bufferSession;
   const { saveError } = bufferSession;
   const { setSaveError } = bufferSession;
+  const { editing } = bufferSession;
   const bodyRef = useRef<HTMLDivElement>(null);
   const selectableContentRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const [copiedContents, setCopiedContents] = useState(false);
-  const [previewReadOnly, setPreviewReadOnly] = useState(false);
   const [mediaToolbarSlot, setMediaToolbarSlot] = useState<HTMLDivElement | null>(null);
   const scrollPositionRef = useRef(scrollPosition);
   const data = loaded?.file ?? null;
@@ -260,44 +262,62 @@ export function FileViewer({
           : projectFileViewUrl(projectId, target, { sessionId, ref: gitRef }),
     [artifactsMode, gitRef, isAbsolute, projectId, sessionId, absoluteFileViewUrl, artifactViewUrl, projectFileViewUrl],
   );
-  const resolveMarkdownImageSrc = useCallback(
-    (src: string) => {
-      if (isExternalMarkdownTarget(src)) return src;
+  const resolveMarkdownImage = useCallback(
+    (src: string): ImageCandidate | null => {
+      if (isExternalMarkdownTarget(src)) return { url: src, viewUrl: src, resolveLink: () => null };
       const target = resolveMarkdownTarget(parentFolder, src, isAbsolute);
       if (!target) return null;
+
+      let url = markdownTargetUrl(rawFileUrl(target.path), target);
       if (artifactsMode) {
         const query = new URLSearchParams(target.query);
         query.delete("path");
         const querySuffix = query.toString();
         const entry = findArtifactEntry(artifactEntriesRef.current, target.path);
         const version = entry ? `&v=${entry.modifiedAt}:${entry.size}` : "";
-        return `${artifactUrl(projectId, target.path)}${querySuffix ? `&${querySuffix}` : ""}${version}${target.hash}`;
+        url = `${artifactUrl(projectId, target.path)}${querySuffix ? `&${querySuffix}` : ""}${version}${target.hash}`;
       }
-      return markdownTargetUrl(rawFileUrl(target.path), target);
+
+      const viewQuery = target.query ? `?${target.query}` : "";
+      return {
+        url,
+        viewUrl: `${viewFileUrl(target.path)}${viewQuery}${target.hash}`,
+        resolveLink: (href) => documentAssetTarget(target.path, href, isAbsolute)?.path ?? null,
+      };
     },
-    [artifactsMode, artifactUrl, isAbsolute, parentFolder, projectId, rawFileUrl],
+    [artifactsMode, artifactUrl, isAbsolute, parentFolder, projectId, rawFileUrl, viewFileUrl],
   );
   const onOpenFileRef = useRef(onOpenFile);
   onOpenFileRef.current = onOpenFile;
+  const openResolvedFile = useCallback(
+    (target: string, intent: TabOpenIntent = "preview") =>
+      onOpenFileRef.current?.(artifactsMode ? `artifacts/${target}` : target, sessionId, gitRef, intent),
+    [artifactsMode, gitRef, sessionId],
+  );
   const openHtmlLink = useCallback(
     (href: string) => {
       const target = resolveMarkdownFilePath(href);
-      if (target) onOpenFileRef.current?.(artifactsMode ? `artifacts/${target}` : target, sessionId, gitRef, "preview");
+      if (target) openResolvedFile(target);
     },
-    [artifactsMode, gitRef, resolveMarkdownFilePath, sessionId],
+    [openResolvedFile, resolveMarkdownFilePath],
   );
   const openMarkdownLink = useCallback(
-    (href: string) => {
+    (href: string, intent: TabOpenIntent) => {
       if (href.startsWith("#")) return;
-      if (isExternalMarkdownTarget(href)) {
+      const { path } = splitLineSuffix(href);
+      const native = nativeMarkdownPath(path);
+      if (native) {
+        onOpenFileRef.current?.(native, sessionId, gitRef, intent);
+        return;
+      }
+      if (isExternalMarkdownTarget(path)) {
         if (/^(?:https?|mailto):/i.test(href)) window.open(href, "_blank", "noopener,noreferrer");
         return;
       }
-      const { path: targetPath } = splitLineSuffix(href);
-      const target = resolveMarkdownFilePath(targetPath);
-      if (target) onOpenFileRef.current?.(artifactsMode ? `artifacts/${target}` : target, sessionId, gitRef, "preview");
+      const target = resolveMarkdownFilePath(path);
+      if (target) openResolvedFile(target, intent);
     },
-    [artifactsMode, gitRef, resolveMarkdownFilePath, sessionId],
+    [gitRef, openResolvedFile, resolveMarkdownFilePath, sessionId],
   );
   const mediaKind = mediaPreviewKind(data?.presentation);
   const viaArtifacts = loaded?.source === "artifact" && !isArtifacts;
@@ -410,6 +430,7 @@ export function FileViewer({
     !showingPdf;
   const showingMarkdownPreview = isMarkdown && !showSource && !showingPdf &&
     data !== null && (!data.notFound || hasDraft) && !data.binary && !mediaKind;
+  const markdownReadOnly = !editable || !editing || showingUnsafeDraft;
   const canCopyContents = data !== null && !data.notFound && !data.binary && !mediaKind && !showingPdf;
   const canSelectContents = canCopyContents && !showingEditor && !showingMarkdownPreview && (!(isHtml || isCsv) || showSource);
   const findInput = useRef<HTMLInputElement>(null);
@@ -680,19 +701,19 @@ export function FileViewer({
             {latex.compiling ? <Spinner /> : <FileOutput size={14} />}
           </IconButton>
         )}
-        {isMarkdown && editable && !showSource && (
+        {isMarkdown && editable && (
           <IconButton
             size="small"
-            active={previewReadOnly}
-            data-tip={previewReadOnly ? m.file_viewer_edit_preview() : m.file_viewer_read_only_preview()}
+            active={editing}
+            data-tip={editing ? m.file_viewer_stop_editing() : m.file_viewer_edit()}
             data-tip-align="end"
-            aria-label={previewReadOnly ? m.file_viewer_edit_preview() : m.file_viewer_read_only_preview()}
+            aria-label={editing ? m.file_viewer_stop_editing() : m.file_viewer_edit()}
             onClick={() => {
-              if (!previewReadOnly && dirty && !editState.conflict) void save();
-              setPreviewReadOnly((value) => !value);
+              if (editing && dirty && !editState.conflict) void save();
+              bufferSession.setEditing(!editing);
             }}
           >
-            {previewReadOnly ? <Pencil size={14} /> : <Eye size={14} />}
+            <Pencil size={14} />
           </IconButton>
         )}
         {rendersByDefault && (
@@ -898,7 +919,7 @@ export function FileViewer({
             onChange={onDraftChange}
             onSave={() => void saveAndCompile()}
             onBlur={() => { if (!confirmingFileDiscard) void saveAndCompile(); }}
-            readOnly={showingUnsafeDraft}
+            readOnly={showingUnsafeDraft || (isMarkdown && !editing)}
             path={path}
             highlightLine={line}
             scrollRequest={settledLineScrollRequest}
@@ -915,7 +936,7 @@ export function FileViewer({
             onChange={editable ? onDraftChange : undefined}
             onSave={() => void save()}
             onBlur={() => { if (!confirmingFileDiscard) void save(); }}
-            readOnly={!editable || previewReadOnly || showingUnsafeDraft}
+            readOnly={markdownReadOnly}
             path={path}
             highlightLine={line}
             scrollRequest={settledLineScrollRequest}
@@ -925,8 +946,9 @@ export function FileViewer({
               scrollPositionRef.current = position;
               onScrollPositionChange?.(position);
             }}
-            resolveImageSrc={resolveMarkdownImageSrc}
+            resolveImage={resolveMarkdownImage}
             onOpenLink={openMarkdownLink}
+            onOpenFile={openResolvedFile}
           />
         ) : data.notFound ? (
           <div className="file-view-note py-2.5 px-4 text-sm text-muted">

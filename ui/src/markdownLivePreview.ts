@@ -9,6 +9,7 @@ import {
   StateField,
   type EditorState,
   type Extension,
+  type Line,
   type Range,
   type Transaction,
 } from "@codemirror/state";
@@ -17,17 +18,26 @@ import { tags as t } from "@lezer/highlight";
 import type { SyntaxNode, Tree } from "@lezer/common";
 import katex from "katex";
 import { healKatexSource } from "./katexHealing";
-import { isNetworkImage } from "./markdownTarget";
+import { isFileHref, isNetworkImage, splitLineSuffix, type ImageCandidate } from "./markdownTarget";
 
-export interface DocumentLivePreviewOptions {
-  resolveImageSrc?: (src: string) => string | null;
-  onOpenLink?: (href: string) => void;
+export type LivePreviewSlot =
+  | { kind: "image"; src: string; image: ImageCandidate; alt: string }
+  | { kind: "code"; code: string; lang: string | null }
+  | { kind: "file"; href: string; text: string };
+
+export interface LivePreviewSlots {
+  mount: (host: HTMLElement, slot: LivePreviewSlot) => void;
+  unmount: (host: HTMLElement) => void;
 }
 
-interface LivePreviewConfig {
+export interface DocumentLivePreviewOptions {
+  resolveImage: (src: string) => ImageCandidate | null;
+  onOpenLink: (href: string) => void;
+  slots: LivePreviewSlots;
+}
+
+interface LivePreviewConfig extends Partial<DocumentLivePreviewOptions> {
   documentMode: boolean;
-  resolveImageSrc?: (src: string) => string | null;
-  onOpenLink?: (href: string) => void;
 }
 
 const livePreviewConfig = Facet.define<LivePreviewConfig, LivePreviewConfig>({
@@ -320,6 +330,15 @@ interface TableData {
   rows: TableCellData[][];
 }
 
+function linkMark(state: EditorState, href: string, title: string): Decoration {
+  const anchor = state.readOnly && state.facet(livePreviewConfig).documentMode && /^(?:https?|mailto):/i.test(href.trim());
+  return Decoration.mark({
+    class: "cm-lp-link",
+    ...(anchor ? { tagName: "a" } : {}),
+    attributes: { "data-lp-href": href, title, ...(anchor ? { href } : {}) },
+  });
+}
+
 function isSafeLinkHref(href: string): boolean {
   const trimmed = href.trim();
   if (!trimmed) return false;
@@ -506,20 +525,25 @@ function parseTableData(state: EditorState, from: number, to: number): TableData
   const firstLine = doc.lineAt(from).number;
   const lastLine = doc.lineAt(to).number;
   if (lastLine - firstLine < 1) return null;
+
+  const unquoted = (line: Line) => {
+    const text = line.text.replace(/^(?:[ \t]*>)+/, "");
+    return { text, from: line.to - text.length };
+  };
   const headerLine = doc.line(firstLine);
-  const delimLine = doc.line(firstLine + 1);
-  const header = splitTableRow(headerLine.text, headerLine.from);
-  const alignments = parseTableAlignments(delimLine.text);
+  const header = unquoted(headerLine);
+  const delimiter = unquoted(doc.line(firstLine + 1));
   const rows: TableCellData[][] = [];
   for (let n = firstLine + 2; n <= lastLine; n++) {
-    const rowLine = doc.line(n);
-    rows.push(splitTableRow(rowLine.text, rowLine.from));
+    const row = unquoted(doc.line(n));
+    rows.push(splitTableRow(row.text, row.from));
   }
+
   return {
     from: headerLine.from,
     key: doc.sliceString(headerLine.from, doc.line(lastLine).to),
-    alignments,
-    header,
+    alignments: parseTableAlignments(delimiter.text),
+    header: splitTableRow(header.text, header.from),
     rows,
   };
 }
@@ -654,42 +678,33 @@ class TaskCheckboxWidget extends WidgetType {
 
 class ImageWidget extends WidgetType {
   readonly src: string;
+  readonly image: ImageCandidate;
   readonly alt: string;
   readonly block: boolean;
-  readonly readOnly: boolean;
+  readonly slots: LivePreviewSlots;
 
-  constructor(src: string, alt: string, block: boolean, readOnly: boolean) {
+  constructor(src: string, image: ImageCandidate, alt: string, block: boolean, slots: LivePreviewSlots) {
     super();
     this.src = src;
+    this.image = image;
     this.alt = alt;
     this.block = block;
-    this.readOnly = readOnly;
+    this.slots = slots;
   }
 
   override eq(other: ImageWidget) {
     return (
       other.src === this.src &&
+      other.image.url === this.image.url &&
       other.alt === this.alt &&
-      other.block === this.block &&
-      other.readOnly === this.readOnly
+      other.block === this.block
     );
   }
 
   override toDOM(view: EditorView) {
     const figure = document.createElement("figure");
     figure.className = this.block ? "cm-lp-figure cm-lp-figure-block" : "cm-lp-figure cm-lp-figure-inline";
-    const img = document.createElement("img");
-    img.src = this.src;
-    img.alt = this.alt;
-    img.loading = "lazy";
-    img.className = "cm-lp-img";
-    figure.append(img);
-    if (this.alt) {
-      const caption = document.createElement("figcaption");
-      caption.className = "cm-lp-figcaption";
-      caption.textContent = this.alt;
-      figure.append(caption);
-    }
+    this.slots.mount(figure, { kind: "image", src: this.src, image: this.image, alt: this.alt });
     figure.addEventListener("mousedown", (event) => {
       if (event.button !== 0 || view.state.readOnly) return;
       event.preventDefault();
@@ -700,10 +715,92 @@ class ImageWidget extends WidgetType {
     return figure;
   }
 
+  override destroy(dom: HTMLElement) {
+    this.slots.unmount(dom);
+  }
+
   override ignoreEvent() {
     return true;
   }
 }
+
+class CodeBlockWidget extends WidgetType {
+  readonly code: string;
+  readonly lang: string | null;
+  readonly slots: LivePreviewSlots;
+
+  constructor(code: string, lang: string | null, slots: LivePreviewSlots) {
+    super();
+    this.code = code;
+    this.lang = lang;
+    this.slots = slots;
+  }
+
+  override eq(other: CodeBlockWidget) {
+    return other.code === this.code && other.lang === this.lang;
+  }
+
+  override toDOM() {
+    const host = document.createElement("div");
+    host.className = "cm-lp-code-reader";
+    this.slots.mount(host, { kind: "code", code: this.code, lang: this.lang });
+    return host;
+  }
+
+  override destroy(dom: HTMLElement) {
+    this.slots.unmount(dom);
+  }
+
+  override ignoreEvent() {
+    return true;
+  }
+}
+
+class FileLinkWidget extends WidgetType {
+  readonly href: string;
+  readonly text: string;
+  readonly slots: LivePreviewSlots;
+
+  constructor(href: string, text: string, slots: LivePreviewSlots) {
+    super();
+    this.href = href;
+    this.text = text;
+    this.slots = slots;
+  }
+
+  override eq(other: FileLinkWidget) {
+    return other.href === this.href && other.text === this.text;
+  }
+
+  override toDOM() {
+    const host = document.createElement("span");
+    host.className = "cm-lp-file";
+    this.slots.mount(host, { kind: "file", href: this.href, text: this.text });
+    return host;
+  }
+
+  override destroy(dom: HTMLElement) {
+    this.slots.unmount(dom);
+  }
+
+  override ignoreEvent() {
+    return true;
+  }
+}
+
+class SoftBreakWidget extends WidgetType {
+  override eq() {
+    return true;
+  }
+
+  override toDOM() {
+    const space = document.createElement("span");
+    space.textContent = " ";
+    return space;
+  }
+}
+
+const softBreakWidget = new SoftBreakWidget();
 
 class NetworkImageLinkWidget extends WidgetType {
   readonly href: string;
@@ -785,6 +882,7 @@ function collectFormatting(
   const { doc } = state;
   const config = state.facet(livePreviewConfig);
   const quoteDepthByLine = new Map<number, number>();
+  const softBreaks: BlockRange[] = [];
 
   if (frontmatterEnd !== null) {
     const lastFmLine = doc.lineAt(frontmatterEnd).number;
@@ -824,6 +922,22 @@ function collectFormatting(
         }
         return;
       }
+      if (name === "Paragraph" && config.documentMode && state.readOnly) {
+        const last = doc.lineAt(nodeRef.to).number;
+        for (let n = doc.lineAt(nodeRef.from).number; n < last; n++) {
+          const line = doc.line(n);
+          if (tree.resolveInner(line.to, 1).name === "HardBreak") {
+            if (line.text.endsWith("\\")) ranges.push(Decoration.replace({}).range(line.to - 1, line.to));
+            continue;
+          }
+
+          const next = doc.line(n + 1);
+          const from = line.from + line.text.trimEnd().length;
+          const to = next.from + next.text.length - next.text.trimStart().length;
+          softBreaks.push({ from, to });
+        }
+        return;
+      }
       if (name === "Image" && config.documentMode) {
         const urlNode = nodeRef.node.getChild("URL");
         if (!urlNode) return;
@@ -851,13 +965,13 @@ function collectFormatting(
           replacedRanges.push({ from: nodeRef.from, to: nodeRef.to });
           return false;
         }
-        const resolved = config.resolveImageSrc?.(rawSrc) ?? null;
-        if (!resolved) return;
+        const image = config.resolveImage?.(rawSrc) ?? null;
+        if (!image || !config.slots) return;
         if (standalone) {
           const to = line.to < doc.length ? line.to + 1 : doc.length;
           ranges.push(
             Decoration.replace({
-              widget: new ImageWidget(resolved, alt, true, state.readOnly),
+              widget: new ImageWidget(rawSrc, image, alt, true, config.slots),
               block: true,
             }).range(line.from, to),
           );
@@ -867,7 +981,7 @@ function collectFormatting(
         }
         ranges.push(
           Decoration.replace({
-            widget: new ImageWidget(resolved, alt, false, state.readOnly),
+            widget: new ImageWidget(rawSrc, image, alt, false, config.slots),
           }).range(nodeRef.from, nodeRef.to),
         );
         replacedRanges.push({ from: nodeRef.from, to: nodeRef.to });
@@ -883,16 +997,15 @@ function collectFormatting(
         const textFrom = openBracket.to;
         const textTo = closeBracket.from;
         const href = doc.sliceString(urlNode.from, urlNode.to).replace(/^<|>$/g, "");
+        if (config.slots && state.readOnly && href && isFileHref(splitLineSuffix(href).path) && !nodeRef.node.getChild("Image")) {
+          const widget = new FileLinkWidget(href, doc.sliceString(textFrom, textTo), config.slots);
+          ranges.push(Decoration.replace({ widget }).range(nodeRef.from, nodeRef.to));
+          replacedRanges.push({ from: nodeRef.from, to: nodeRef.to });
+          return false;
+        }
         const titleNode = nodeRef.node.getChild("LinkTitle");
         const title = titleNode ? doc.sliceString(titleNode.from + 1, titleNode.to - 1) : href;
-        if (textTo > textFrom) {
-          ranges.push(
-            Decoration.mark({
-              class: "cm-lp-link",
-              attributes: { "data-lp-href": href, title },
-            }).range(textFrom, textTo),
-          );
-        }
+        if (textTo > textFrom) ranges.push(linkMark(state, href, title).range(textFrom, textTo));
         if (revealedSpan(state, nodeRef.from, nodeRef.to)) {
           for (const mark of linkMarks) {
             ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(mark.from, mark.to));
@@ -909,12 +1022,7 @@ function collectFormatting(
         const urlNode = nodeRef.node.getChild("URL");
         if (!urlNode) return;
         const href = doc.sliceString(urlNode.from, urlNode.to);
-        ranges.push(
-          Decoration.mark({
-            class: "cm-lp-link",
-            attributes: { "data-lp-href": href, title: href },
-          }).range(urlNode.from, urlNode.to),
-        );
+        ranges.push(linkMark(state, href, href).range(urlNode.from, urlNode.to));
         const marks = nodeRef.node.getChildren("LinkMark");
         const revealed = revealedSpan(state, nodeRef.from, nodeRef.to);
         for (const mark of marks) {
@@ -928,12 +1036,7 @@ function collectFormatting(
         const parentName = nodeRef.node.parent?.name;
         if (parentName === "Link" || parentName === "Image" || parentName === "Autolink") return;
         const href = doc.sliceString(nodeRef.from, nodeRef.to);
-        ranges.push(
-          Decoration.mark({
-            class: "cm-lp-link",
-            attributes: { "data-lp-href": href, title: href },
-          }).range(nodeRef.from, nodeRef.to),
-        );
+        ranges.push(linkMark(state, href, href).range(nodeRef.from, nodeRef.to));
         return;
       }
       if (name.startsWith("ATXHeading")) {
@@ -1064,6 +1167,20 @@ function collectFormatting(
         const first = doc.lineAt(nodeRef.from).number;
         const last = doc.lineAt(nodeRef.to).number;
         const fenced = name === "FencedCode";
+        if (config.slots && state.readOnly) {
+          const code = nodeRef.node.getChildren("CodeText").map((text) => doc.sliceString(text.from, text.to)).join("");
+          const info = nodeRef.node.getChild("CodeInfo");
+          const lang = info ? doc.sliceString(info.from, info.to).split(/\s/)[0] || null : null;
+          const { from } = doc.line(first);
+          const lastLine = doc.line(last);
+          const to = last < doc.lines ? lastLine.to + 1 : lastLine.to;
+          ranges.push(
+            Decoration.replace({ widget: new CodeBlockWidget(code, lang, config.slots), block: true }).range(from, to),
+          );
+          replacedRanges.push({ from, to });
+          blockRanges.push({ from, to: lastLine.to });
+          return false;
+        }
         const marks = fenced ? nodeRef.node.getChildren("CodeMark") : [];
         const closed = marks.length > 1;
         const codeLast = closed ? last - 1 : last;
@@ -1103,6 +1220,11 @@ function collectFormatting(
     const clamped = Math.min(depth, 4);
     const cls = clamped > 1 ? `cm-lp-quote cm-lp-quote-d${clamped}` : "cm-lp-quote";
     ranges.push(Decoration.line({ class: cls }).range(doc.line(lineNum).from));
+  }
+
+  for (const { from, to } of softBreaks) {
+    if (overlapsAny(from, to, replacedRanges) || overlapsAny(from, to, mathTokens)) continue;
+    ranges.push(Decoration.replace({ widget: softBreakWidget }).range(from, to));
   }
 }
 
@@ -1344,7 +1466,56 @@ const livePreviewTheme = EditorView.theme({
   ".cm-lp-h4, .cm-lp-h5, .cm-lp-h6": { fontWeight: "600" },
 });
 
+const CODE_BOX = {
+  border: BOX_BORDER,
+  borderRadius: "8px",
+  backgroundColor: "var(--surface)",
+  fontFamily: "var(--mono)",
+  fontSize: "13px",
+};
+
 const documentPreviewTheme = EditorView.theme({
+  ".cm-lp-code-reader": { padding: "0.375rem 0" },
+  ".cm-lp-code-box": { position: "relative", ...CODE_BOX },
+  ".cm-lp-code-reader .md-code pre": CODE_BOX,
+  ".cm-lp-code-copy": { position: "absolute", top: "0.25rem", insetInlineEnd: "0.25rem" },
+  ".cm-lp-code-head": {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    padding: "0.125rem 0.25rem 0.125rem 0.75rem",
+    borderBottom: BOX_BORDER,
+    color: "var(--subtext)",
+  },
+  ".cm-lp-code-reader pre": {
+    margin: "0",
+    padding: "0.25rem 0.75rem",
+    overflowX: "auto",
+    font: "inherit",
+    lineHeight: "inherit",
+  },
+  ".cm-lp-code-reader code": { font: "inherit" },
+  ".cm-lp-code-copy + pre": { minHeight: "2.25rem", paddingInlineEnd: "2.5rem" },
+  ".cm-lp-file .file-chip": {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: "0.25rem",
+    font: "inherit",
+    color: "var(--accent-blue-strong)",
+    background: "transparent",
+    border: "0",
+    padding: "0",
+    cursor: "pointer",
+  },
+  ".cm-lp-file .file-chip svg": { flex: "none" },
+  ".cm-lp-file .file-chip-label": {
+    textDecoration: "underline",
+    textDecorationColor: "var(--link-underline)",
+    textUnderlineOffset: "2px",
+  },
+  ".cm-lp-file .file-chip:hover .file-chip-label, .cm-lp-file .file-chip:focus-visible .file-chip-label": {
+    textDecorationColor: "currentColor",
+  },
   ".cm-lp-h1": { fontSize: "1.875em", lineHeight: "1.25", paddingTop: "0.5em", paddingBottom: "0.2em", fontWeight: "600" },
   ".cm-lp-h2": { fontSize: "1.5em", lineHeight: "1.3", paddingTop: "0.45em", paddingBottom: "0.15em", fontWeight: "600" },
   ".cm-lp-h3": { fontSize: "1.25em", lineHeight: "1.35", paddingTop: "0.35em", paddingBottom: "0.1em", fontWeight: "600" },
@@ -1500,13 +1671,9 @@ const documentLinkHandler = EditorView.domEventHandlers({
   },
 });
 
-export function documentLivePreview(options: DocumentLivePreviewOptions = {}): Extension {
+export function documentLivePreview(options: DocumentLivePreviewOptions): Extension {
   return [
-    livePreviewConfig.of({
-      documentMode: true,
-      resolveImageSrc: options.resolveImageSrc,
-      onOpenLink: options.onOpenLink,
-    }),
+    livePreviewConfig.of({ documentMode: true, ...options }),
     editorFocused,
     EditorView.focusChangeEffect.of((_state, focusing) => setEditorFocused.of(focusing)),
     pointerSelection,
