@@ -1,35 +1,23 @@
+#![forbid(clippy::disallowed_methods, clippy::disallowed_macros)]
+
 mod artifacts;
-mod chats;
-mod env;
-mod flags;
 mod hosts;
 mod model;
-mod notices;
 mod open;
 mod owner;
+mod owners;
 mod projects;
 pub mod rows;
-mod runs;
-pub mod schema;
-mod telemetry;
-mod turns;
-mod ui_state;
 pub use artifacts::log_path;
-pub use chats::{top_level_chat, ChatProjectMove, Delegation, StoredChatSession};
-pub use env::ProjectEnvVar;
 pub use hosts::{SshHostTest, SOURCE_IDLE_MINUTES};
 pub use model::{scratch_root, LocalExperiment, LocalProject, UNNAMED_SCRATCH};
-pub use notices::{ATTENTION, RECOVERED, TERMINAL};
 pub use open::{
-    connect, establish, is_db_locked, migrate, read_only_uri, Store, Transaction, BUSY_TIMEOUT,
-    IMPORTING_STORE_FILE, LEGACY_STORE_FILE, STORE_FILE,
+    connect, establish, is_db_locked, is_transient, migrate, read_only_uri, Store, Transaction,
+    BUSY_TIMEOUT, IMPORTING_STORE_FILE, LEGACY_STORE_FILE, STORE_FILE,
 };
 pub use owner::{claim_owner, is_owner};
-pub use projects::{ComputeDefault, ComputeTargetId, SlurmDefaults};
-pub use runs::{
-    public_backend, Contact, EngineRunState, LaunchSpec, NotifyCursor, Phase, RunStatus, StoredRun,
-    SubmissionFence, SubmitterIdentity,
+pub use owners::{
+    ChatProjectMove, ChatTables, Delegation, Owners, RunTables, StoredChatSession, TurnTables,
+    WorkingChat,
 };
-pub use telemetry::{valid_model_label, InvocationIdentity};
-pub use turns::UNFINISHED_TURN_STATES;
-pub use ui_state::{RunBannerLevel, StoredAgentSelection, StoredUiState};
+pub use projects::{ComputeDefault, ComputeTargetId, SlurmDefaults};

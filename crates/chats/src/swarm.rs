@@ -1,3 +1,4 @@
+use crate::db::ChatStore;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -13,11 +14,13 @@ use crate::db::{
     DIRECTOR_SUBSCRIBER_ID,
 };
 use crate::{ChatEvent, Chats};
+use account::StoredAgentSelection;
 use agents::transcript::ORX_MESSAGE_PREFIX;
 use agents::transcript::{OrxDisplay, OrxKind, OrxSource, WirePrompt};
 use agents::{FailureCause, PermissionMode};
+use compute::StoredRun;
 use runs::is_terminal_status;
-use store::{Store, StoredAgentSelection, StoredChatSession, StoredRun};
+use store::{Store, StoredChatSession};
 use system::error::{anyhow, bail, Result};
 use system::now_ms;
 use turns::Stop;
@@ -243,7 +246,7 @@ pub struct StartSwarmRequest {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct SwarmProposedAgent {
-    pub harness: String,
+    pub harness: agents::Harness,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile_id: Option<String>,
     pub model: String,
@@ -311,7 +314,7 @@ pub fn default_swarm_effort(model: &str) -> Option<String> {
     }
 }
 
-fn swarm_permission_mode(harness_id: &str) -> Option<String> {
+fn swarm_permission_mode(harness_id: &agents::Harness) -> Option<String> {
     let child = agents::agent(harness_id)?;
     let choices = (child.spec().options)().permission_modes;
     if choices.is_empty() {
@@ -388,6 +391,7 @@ pub async fn start_swarm(
     req: StartSwarmRequest,
     launch_turns: bool,
 ) -> Result<(StoredSwarm, Vec<StoredSwarmMember>)> {
+    let owners = chat.owners;
     let goal = req.goal.trim().to_string();
     if goal.is_empty() {
         bail!("Describe a goal for the swarm before starting.");
@@ -417,8 +421,7 @@ pub async fn start_swarm(
     }
 
     let store = Store::open()?;
-    let project = store
-        .get_local_project(&req.project_id)?
+    let project = ::projects::get_local_project(&store, &req.project_id)?
         .ok_or_else(|| anyhow!("Project `{}` was not found.", req.project_id))?;
     if !projects::git::Repo::open(&project.repo_path).is_repository() {
         bail!("Initialize Git in this project before starting a swarm so each agent gets an isolated worktree.");
@@ -490,9 +493,9 @@ pub async fn start_swarm(
     let next_checkin_at = checkin_interval_ms.map(|ms| now.saturating_add(ms));
 
     let companion_session = resolve_companion_session(
+        owners,
         &store,
-        &project.id,
-        &parent_session.id,
+        &parent_session,
         &req,
         &title,
         &expanded_agents,
@@ -639,6 +642,7 @@ pub async fn start_swarm(
                     Ok(wt_store) => {
                         if let Err(err) = projects::checkout(
                             &wt_store,
+                            owners,
                             &project_for_wt,
                             Some(&sid_for_wt),
                             projects::Create::Yes,
@@ -700,7 +704,7 @@ pub async fn start_swarm(
             members: members.len() as u64,
             harnesses: members
                 .iter()
-                .filter_map(|member| agents::known_telemetry_harness(&member.harness))
+                .map(|member| agents::telemetry_harness(&member.harness))
                 .collect(),
             compute_backend: swarm.config.compute_backend.as_deref(),
         },
@@ -709,9 +713,9 @@ pub async fn start_swarm(
 }
 
 fn resolve_companion_session(
+    owners: store::Owners,
     store: &Store,
-    project_id: &str,
-    parent_session_id: &str,
+    parent: &StoredChatSession,
     req: &StartSwarmRequest,
     title: &str,
     expanded_agents: &[ExpandedAgent],
@@ -725,7 +729,7 @@ fn resolve_companion_session(
         .filter(|s| !s.is_empty())
     {
         if let Some(source) = store.get_chat_session(source_id)? {
-            if source.project_id == project_id && source.id != parent_session_id {
+            if source.project_id == parent.project_id && source.id != parent.id {
                 let already_attached = source.side_parent_session_id.is_some()
                     || ChatsDb(store).get_swarm_by_session(&source.id)?.is_some()
                     || ChatsDb(store)
@@ -752,7 +756,8 @@ fn resolve_companion_session(
                         return Ok(updated);
                     }
                 } else {
-                    let source_snapshot = crate::handoff::recovery_snapshot(&source.id, "")?;
+                    let source_snapshot =
+                        crate::handoff::recovery_snapshot(owners, &source.id, "")?;
                     let trimmed_snapshot = source_snapshot.trim();
                     let bootstrap_context = (!trimmed_snapshot.is_empty()).then(|| {
                         format!(
@@ -762,7 +767,7 @@ fn resolve_companion_session(
                     });
                     let cloned = StoredChatSession {
                         id: format!("chat_{}", uuid::Uuid::new_v4()),
-                        project_id: project_id.to_string(),
+                        project_id: parent.project_id.to_string(),
                         harness: source.harness.clone(),
                         profile_id: source.profile_id.clone(),
                         native_session_id: None,
@@ -783,7 +788,7 @@ fn resolve_companion_session(
                         bootstrap_context,
                         goal: Some(goal.to_string()),
                         active_leaf_id: None,
-                        side_parent_session_id: Some(parent_session_id.to_string()),
+                        side_parent_session_id: Some(parent.id.to_string()),
                         side_parent_leaf_id: None,
                         created_at: now,
                         updated_at: now,
@@ -798,7 +803,7 @@ fn resolve_companion_session(
     let director_spec = pick_companion_agent(expanded_agents);
     let companion = StoredChatSession {
         id: format!("chat_{}", uuid::Uuid::new_v4()),
-        project_id: project_id.to_string(),
+        project_id: parent.project_id.to_string(),
         harness: director_spec.harness.clone(),
         profile_id: director_spec.profile_id.clone(),
         native_session_id: None,
@@ -819,7 +824,7 @@ fn resolve_companion_session(
         bootstrap_context: None,
         goal: Some(goal.to_string()),
         active_leaf_id: None,
-        side_parent_session_id: Some(parent_session_id.to_string()),
+        side_parent_session_id: Some(parent.id.to_string()),
         side_parent_leaf_id: None,
         created_at: now,
         updated_at: now,
@@ -829,7 +834,7 @@ fn resolve_companion_session(
 }
 
 struct ExpandedAgent {
-    harness: String,
+    harness: agents::Harness,
     profile_id: Option<String>,
     model: String,
     reasoning_level: Option<String>,
@@ -841,14 +846,15 @@ fn expand_agents(agents: &[SwarmAgentConfig]) -> Result<Vec<ExpandedAgent>> {
         if entry.count == 0 {
             continue;
         }
-        let harness = entry.harness.trim();
+        let harness = &entry.harness;
+        agents::require_requested(harness)?;
         let model = entry.model.trim();
-        if harness.is_empty() || model.is_empty() {
+        if model.is_empty() {
             bail!("Every swarm agent must specify both a harness and a model.");
         }
         for _ in 0..entry.count {
             out.push(ExpandedAgent {
-                harness: harness.to_string(),
+                harness: harness.clone(),
                 profile_id: entry.profile_id.clone(),
                 model: model.to_string(),
                 reasoning_level: entry.reasoning_level.clone(),
@@ -1037,7 +1043,7 @@ pub async fn propose_swarm_setup(
                     .agents
                     .iter()
                     .filter(|a| a.count > 0)
-                    .filter_map(|a| agents::known_telemetry_harness(&a.harness))
+                    .map(|a| agents::telemetry_harness(&a.harness))
                     .collect(),
                 compute_backend: normalized.compute_backend.as_deref(),
             },
@@ -1604,7 +1610,7 @@ pub fn provider_of(member: &StoredSwarmMember) -> SwarmProvider {
     }
 }
 
-fn provider_name(harness_id: &str) -> String {
+fn provider_name(harness_id: &agents::Harness) -> String {
     agents::agent(harness_id)
         .map(|agent| agent.spec().name.to_string())
         .unwrap_or_else(|| harness_id.to_string())
@@ -1805,7 +1811,7 @@ pub async fn subscription_accounts(chat: &Chats) -> Option<HashSet<SwarmProvider
             .filter(|entry| entry["authMethod"] == "oauth")
             .filter_map(|entry| {
                 Some(SwarmProvider {
-                    harness: entry["id"].as_str()?.to_string(),
+                    harness: entry["id"].as_str()?.parse().ok()?,
                     profile: entry["profile"]["id"].as_str().map(str::to_string),
                 })
             })
@@ -1942,7 +1948,7 @@ pub async fn switch_member_agent(
             .occupied(&member.session_id)
             .await
             .is_some();
-    let describe = |harness: &str, model: &str, effort: Option<&str>| {
+    let describe = |harness: &agents::Harness, model: &str, effort: Option<&str>| {
         let agent = provider_name(harness);
         match effort {
             Some(effort) => format!("{agent} `{model}` ({effort} effort)"),
@@ -3553,7 +3559,7 @@ fn sync_swarm_run_cards(
     let member_by_session: HashMap<&str, &StoredSwarmMember> =
         members.iter().map(|m| (m.session_id.as_str(), m)).collect();
     let runs = runs::Runs::find(store, runs::Find::Project(&swarm.project_id))?;
-    let experiments: HashMap<String, String> = ::projects::experiments(store, &swarm.project_id)?
+    let experiments: HashMap<String, String> = ::runs::experiments(store, &swarm.project_id)?
         .into_iter()
         .map(|exp| (exp.id, exp.slug))
         .collect();

@@ -1,3 +1,4 @@
+use crate::db::ChatStore;
 use sha2::{Digest as _, Sha256};
 
 use super::ORX_MESSAGE_PREFIX;
@@ -39,9 +40,12 @@ fn mode_rank(mode: PermissionMode) -> u8 {
     }
 }
 
-pub fn delegate_permission(parent: &StoredChatSession, harness_id: &str) -> Result<Option<String>> {
+pub fn delegate_permission(
+    parent: &StoredChatSession,
+    harness_id: &agents::Harness,
+) -> Result<Option<String>> {
     let ceiling = permission_rank(parent).unwrap_or(0);
-    let child = agents::agent(harness_id).ok_or_else(|| anyhow!("unknown agent {harness_id}"))?;
+    let child = agents::require_requested(harness_id)?;
     let choices = (child.spec().options)().permission_modes;
     if choices.is_empty() {
         return if ceiling == mode_rank(PermissionMode::Bypass) {
@@ -214,7 +218,7 @@ pub fn cited_message(store: &Store, cited: &str) -> Result<Option<StoredChatMess
     if let Some(message) = turns::Turns::message(store, cited)? {
         return Ok(Some(message));
     }
-    let ids = ChatsDb(store).chat_message_ids_with_prefix(hex)?;
+    let ids = turns::db::chat_message_ids_with_prefix(store, hex)?;
     let [id] = ids.as_slice() else {
         return Ok(None);
     };

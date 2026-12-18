@@ -1,3 +1,7 @@
+use super::schema::{
+    chat_turns, chat_usage_executions, chat_usage_samples, native_invocation_identities,
+    native_usage_baselines, native_usage_totals,
+};
 use super::TurnsDb;
 use crate::Turns;
 use diesel::prelude::*;
@@ -5,12 +9,7 @@ use diesel::sql_types::{BigInt, Bool, Jsonb, Nullable, Text};
 use diesel::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use store::schema::{
-    chat_sessions, chat_turns, chat_usage_executions, chat_usage_samples,
-    native_invocation_identities, native_usage_baselines, native_usage_totals,
-};
-use store::valid_model_label;
-use store::{InvocationIdentity, Store};
+use store::Store;
 use system::error::{anyhow, Result};
 use system::now_ms;
 pub use system::usage::{Cost, TokenUsage};
@@ -20,8 +19,8 @@ pub(crate) enum SampleCost<'a> {
     Unreported { one_request: bool },
 }
 
-fn reports_own_cost(harness: &str) -> bool {
-    matches!(harness, "claude-code" | "opencode") || harness.starts_with("acp:")
+fn reports_own_cost(harness: &agents::Harness) -> bool {
+    agents::spec(harness).is_some_and(|spec| spec.caps.reports_own_cost)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -46,14 +45,21 @@ struct CumulativeBaseline {
 }
 
 fn chat_attribution(
-    harness: &str,
+    harness: &agents::Harness,
     model: Option<&str>,
     sampled: bool,
     delivery: Option<&str>,
 ) -> (&'static str, Option<&'static str>) {
+    let spec = agents::spec(harness);
     match model {
-        Some("<synthetic>") if harness == "claude-code" => ("unresolved", Some("synthetic_model")),
-        Some(model) if harness == "cursor" && model.eq_ignore_ascii_case("auto") => {
+        Some(model) if spec.and_then(|spec| spec.placeholder_model) == Some(model) => {
+            ("unresolved", Some("synthetic_model"))
+        }
+        Some(model)
+            if spec
+                .and_then(|spec| spec.routing_model)
+                .is_some_and(|routing| model.eq_ignore_ascii_case(routing)) =>
+        {
             ("auto_routing", None)
         }
         Some(_) => ("exact", None),
@@ -74,13 +80,96 @@ struct ExecutionSample {
 
 #[derive(Queryable)]
 struct ReportedModel {
-    harness: String,
+    harness: agents::Harness,
     model: String,
+}
+
+pub fn native_invocation_identity(
+    store: &Store,
+    harness: &agents::Harness,
+    call_id: &str,
+) -> Result<Option<InvocationIdentity>> {
+    let json: Option<Value> = native_invocation_identities::table
+        .find((harness, call_id))
+        .select(native_invocation_identities::identity_json)
+        .first(&mut *store.conn())
+        .optional()?;
+    Ok(json.map(serde_json::from_value).transpose()?)
+}
+
+pub fn suppress_unreported_usage(store: &Store) -> Result<()> {
+    diesel::update(chat_usage_executions::table.filter(chat_usage_executions::outcome.is_null()))
+        .set(chat_usage_executions::suppressed.eq(true))
+        .execute(&mut *store.conn())?;
+    Ok(())
+}
+
+pub type UsageSampleRow = (
+    agents::Harness,
+    Option<String>,
+    Value,
+    Option<i64>,
+    Option<String>,
+    Option<String>,
+);
+
+pub fn usage_samples(store: &Store, from: i64, to: i64) -> Result<Vec<UsageSampleRow>> {
+    use chat_usage_executions as executions;
+    use chat_usage_samples as samples;
+    let mut conn = store.conn();
+    let recorded = samples::table
+        .left_join(executions::table.on(executions::execution_id.eq(samples::execution_id)))
+        .left_join(chat_turns::table.on(chat_turns::id.eq(executions::turn_id)))
+        .filter(samples::recorded_at.ge(from))
+        .filter(samples::recorded_at.lt(to))
+        .select((
+            samples::harness,
+            store_sql::date_with(samples::recorded_at / 1000_i64, "unixepoch", "localtime"),
+            samples::usage_json,
+            samples::cost_micros,
+            samples::cost_currency,
+            chat_turns::session_id.nullable(),
+            executions::turn_id.nullable(),
+        ))
+        .load::<(
+            agents::Harness,
+            Option<String>,
+            Value,
+            Option<i64>,
+            Option<String>,
+            Option<String>,
+            Option<String>,
+        )>(&mut *conn)?
+        .into_iter()
+        .map(|(harness, day, usage, micros, currency, session, turn)| {
+            let late = turn.as_deref().and_then(|turn| {
+                let (_, rest) = turn.split_once("-late:")?;
+                Some(rest[..rest.find(':')?].to_string())
+            });
+            (harness, day, usage, micros, currency, session.or(late))
+        });
+    let unrecorded = samples::table
+        .inner_join(executions::table.on(executions::execution_id.eq(samples::execution_id)))
+        .inner_join(chat_turns::table.on(chat_turns::id.eq(executions::turn_id)))
+        .filter(samples::recorded_at.is_null())
+        .filter(chat_turns::created_at.ge(from))
+        .filter(chat_turns::created_at.lt(to))
+        .select((
+            samples::harness,
+            store_sql::date_with(chat_turns::created_at / 1000_i64, "unixepoch", "localtime"),
+            samples::usage_json,
+            samples::cost_micros,
+            samples::cost_currency,
+            chat_turns::session_id.nullable(),
+        ))
+        .load::<UsageSampleRow>(&mut *conn)?;
+    Ok(recorded.chain(unrecorded).collect())
 }
 
 impl TurnsDb<'_> {
     pub(crate) fn record_native_invocation(
         self,
+        owners: store::Owners,
         call_id: &str,
         identity: &InvocationIdentity,
         session_id: Option<&str>,
@@ -88,16 +177,11 @@ impl TurnsDb<'_> {
         identity.validate()?;
         let tx = self.begin_immediate()?;
         let owner: Option<String> = match session_id {
-            Some(session_id) => chat_sessions::table
-                .filter(chat_sessions::harness.eq(&identity.harness))
-                .filter(
-                    chat_sessions::id
-                        .eq(session_id)
-                        .or(chat_sessions::native_session_id.eq(session_id)),
-                )
-                .select(chat_sessions::id)
-                .first(&mut *self.conn())
-                .optional()?,
+            Some(session_id) => {
+                owners
+                    .chats
+                    .chat_session_for_invocation(self.0, &identity.harness, session_id)?
+            }
             None => None,
         };
         self.prune_unowned_invocations()?;
@@ -111,9 +195,7 @@ impl TurnsDb<'_> {
             ))
             .on_conflict_do_nothing()
             .execute(&mut *self.conn())?;
-        if self
-            .native_invocation_identity(&identity.harness, call_id)?
-            .as_ref()
+        if native_invocation_identity(self.0, &identity.harness, call_id)?.as_ref()
             != Some(identity)
         {
             return Err(anyhow!("Native tool identity changed after capture"));
@@ -162,12 +244,14 @@ impl TurnsDb<'_> {
 
     fn cumulative_baseline(
         self,
-        harness: &str,
+        harness: &agents::Harness,
         native_scope: &str,
         native_turn: &str,
     ) -> Result<Option<CumulativeBaseline>> {
-        let shared =
-            self.native_baseline(harness, &format!("cumulative:{native_scope}:{native_turn}"))?;
+        let shared = self.native_baseline(
+            &harness.to_string(),
+            &format!("cumulative:{native_scope}:{native_turn}"),
+        )?;
         if let Some(json) = shared {
             return Ok(Some(serde_json::from_value(json)?));
         }
@@ -198,7 +282,7 @@ impl TurnsDb<'_> {
 
     pub(crate) fn cumulative_counted(
         self,
-        harness: &str,
+        harness: &agents::Harness,
         native_scope: &str,
         native_turn: &str,
         total: &TokenUsage,
@@ -233,7 +317,7 @@ impl TurnsDb<'_> {
     pub(crate) fn record_cumulative_usage(
         self,
         execution_id: &str,
-        harness: &str,
+        harness: &agents::Harness,
         native_scope: &str,
         native_turn: &str,
         model: Option<&str>,
@@ -279,7 +363,11 @@ impl TurnsDb<'_> {
             usage: total.clone(),
             generation,
         };
-        self.save_native_baseline(harness, &prefix, &serde_json::to_value(&baseline)?)?;
+        self.save_native_baseline(
+            &harness.to_string(),
+            &prefix,
+            &serde_json::to_value(&baseline)?,
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -288,7 +376,7 @@ impl TurnsDb<'_> {
         self,
         execution_id: &str,
         prefix: &str,
-        harness: &str,
+        harness: &agents::Harness,
         native_scope: Option<&str>,
     ) -> Result<()> {
         let baseline: Option<Value> = if let Some(scope) = native_scope {
@@ -315,7 +403,7 @@ impl TurnsDb<'_> {
         self,
         execution_id: &str,
         prefix: &str,
-        harness: &str,
+        harness: &agents::Harness,
         native_scope: &str,
         samples: &[(String, Option<String>, TokenUsage, Option<Cost>)],
     ) -> Result<()> {
@@ -442,7 +530,7 @@ impl TurnsDb<'_> {
         self,
         execution_id: &str,
         turn_id: &str,
-        harness: &str,
+        harness: &agents::Harness,
     ) -> Result<()> {
         diesel::insert_into(chat_usage_executions::table)
             .values((
@@ -487,7 +575,7 @@ impl TurnsDb<'_> {
 
     pub(crate) fn finalize_turn_usage(self, turn_id: &str, outcome: &str) -> Result<()> {
         let tx = self.begin_immediate()?;
-        let rows: Vec<(String, String, String, bool)> = diesel::update(
+        let rows: Vec<(String, agents::Harness, String, bool)> = diesel::update(
             chat_usage_executions::table
                 .filter(chat_usage_executions::turn_id.eq(turn_id))
                 .filter(chat_usage_executions::outcome.is_null()),
@@ -627,7 +715,7 @@ impl TurnsDb<'_> {
     pub(crate) fn record_acp_prompt_usage(
         self,
         execution_id: &str,
-        harness: &str,
+        harness: &agents::Harness,
         samples: &[(Option<String>, TokenUsage, bool)],
     ) -> Result<()> {
         let tx = self.begin_immediate()?;
@@ -655,7 +743,7 @@ impl TurnsDb<'_> {
         self,
         execution_id: &str,
         sample_id: &str,
-        harness: &str,
+        harness: &agents::Harness,
         model: Option<&str>,
         provider: Option<&str>,
         usage: &TokenUsage,
@@ -755,7 +843,7 @@ impl TurnsDb<'_> {
     pub(crate) fn record_acp_cost(
         self,
         execution_id: &str,
-        harness: &str,
+        harness: &agents::Harness,
         native_session: &str,
         total: &Cost,
         restored: bool,
@@ -766,7 +854,7 @@ impl TurnsDb<'_> {
         }
         let prefix = format!("acp-cost:{native_session}");
         let stored: Option<AcpCostBaseline> = self
-            .native_baseline(harness, &prefix)?
+            .native_baseline(&harness.to_string(), &prefix)?
             .map(serde_json::from_value)
             .transpose()?;
         let before = match stored {
@@ -786,7 +874,11 @@ impl TurnsDb<'_> {
             total: total.clone(),
             before,
         };
-        self.save_native_baseline(harness, &prefix, &serde_json::to_value(&baseline)?)?;
+        self.save_native_baseline(
+            &harness.to_string(),
+            &prefix,
+            &serde_json::to_value(&baseline)?,
+        )?;
         if let Some(spent) = spent {
             self.record_usage_sample(
                 execution_id,
@@ -816,7 +908,7 @@ impl TurnsDb<'_> {
 impl Turns {
     pub fn invocation_models(
         store: &Store,
-        harness: &str,
+        harness: &agents::Harness,
         session_id: &str,
         since: i64,
     ) -> Result<Vec<String>> {
@@ -875,8 +967,6 @@ impl Turns {
     }
 
     pub fn chat_cost(store: &Store, session_id: &str) -> Result<Vec<Cost>> {
-        let late = format!("codex-late:{session_id}:");
-        let after_late = format!("codex-late:{session_id};");
         use chat_usage_executions as u;
         use chat_usage_samples as s;
         let arms = store.conn().transaction(|conn| {
@@ -888,15 +978,20 @@ impl Turns {
                 .group_by(s::cost_currency)
                 .select((s::cost_currency, store_sql::sum_bigint(s::cost_micros)))
                 .load(conn)?;
-            let outlived: Vec<(Option<String>, Option<i64>)> = u::table
-                .inner_join(s::table.on(s::execution_id.eq(u::execution_id)))
-                .filter(u::turn_id.ge(&late))
-                .filter(u::turn_id.lt(&after_late))
-                .filter(s::cost_micros.is_not_null())
-                .group_by(s::cost_currency)
-                .select((s::cost_currency, store_sql::sum_bigint(s::cost_micros)))
-                .load(conn)?;
-            diesel::QueryResult::Ok([turns, outlived])
+            let mut arms = vec![turns];
+            for (late, after_late) in late_turns(session_id) {
+                arms.push(
+                    u::table
+                        .inner_join(s::table.on(s::execution_id.eq(u::execution_id)))
+                        .filter(u::turn_id.ge(&late))
+                        .filter(u::turn_id.lt(&after_late))
+                        .filter(s::cost_micros.is_not_null())
+                        .group_by(s::cost_currency)
+                        .select((s::cost_currency, store_sql::sum_bigint(s::cost_micros)))
+                        .load(conn)?,
+                );
+            }
+            diesel::QueryResult::Ok(arms)
         })?;
         let mut totals = std::collections::BTreeMap::<String, i64>::new();
         for (currency, micros) in arms.into_iter().flatten() {
@@ -940,5 +1035,61 @@ impl Turns {
                 chat_attribution(&latest.harness, Some(&latest.model), true, None);
             (attribution == "exact").then_some(latest.model)
         }))
+    }
+}
+
+pub(crate) fn late_turns(session_id: &str) -> Vec<(String, String)> {
+    agents::Harness::BUILTIN
+        .iter()
+        .map(|harness| {
+            (
+                format!("{harness}-late:{session_id}:"),
+                format!("{harness}-late:{session_id};"),
+            )
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InvocationIdentity {
+    pub harness: agents::Harness,
+    pub model: String,
+    pub provider: Option<String>,
+}
+
+pub fn valid_model_label(label: &str) -> bool {
+    let trimmed = label.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    !trimmed.is_empty()
+        && trimmed.encode_utf16().count() <= 256
+        && !label.chars().any(|c| c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'))
+        && !trimmed.contains('\\')
+        && !lower.starts_with("arn:")
+        && !lower.contains("//")
+        && !lower.starts_with("file:")
+        && ![":file:", "=file:", "@file:"]
+            .iter()
+            .any(|prefix| lower.contains(prefix))
+        && !trimmed.split(|c: char| c.is_whitespace() || [':', '=', '@', '('].contains(&c)).any(|part| {
+            part.starts_with(['/', '\\', '~'])
+                || part.starts_with("./")
+                || part.starts_with("../")
+                || part.starts_with(".\\")
+                || part.starts_with("..\\")
+        })
+}
+
+impl InvocationIdentity {
+    pub fn validate(&self) -> Result<()> {
+        if self.harness.is_acp() {
+            return Err(anyhow!("Invalid invoking harness"));
+        }
+        for label in std::iter::once(self.model.as_str()).chain(self.provider.as_deref()) {
+            if !valid_model_label(label) {
+                return Err(anyhow!("Invalid invoking model/provider"));
+            }
+        }
+        Ok(())
     }
 }

@@ -1,3 +1,5 @@
+#![forbid(clippy::disallowed_methods, clippy::disallowed_macros)]
+
 mod attachments;
 pub mod commands;
 mod db;
@@ -55,8 +57,10 @@ pub mod text {
     };
 }
 
+use crate::db::ChatStore;
 pub use db::{
-    SearchPage, SearchRequest, SwarmQuestionStatus, SwarmStatus, UsageLimit, CHAT_ATTACHMENTS_DIR,
+    ChatTables, SearchPage, SearchRequest, SwarmQuestionStatus, SwarmStatus, UsageLimit,
+    CHAT_ATTACHMENTS_DIR,
 };
 pub use usage_hold::LimitChange;
 use view::{Background, ChatSessionView, DelegateLink, PendingProject, QueuedItem};
@@ -151,9 +155,10 @@ fn imported_rows(
 }
 
 pub(crate) fn import_native_chat(
+    owners: store::Owners,
     store: &Store,
     project_id: &str,
-    harness: &str,
+    harness: &agents::Harness,
     native_id: &str,
     title: Option<String>,
     model: Option<String>,
@@ -161,8 +166,7 @@ pub(crate) fn import_native_chat(
     if let Some(existing) = ChatsDb(store).chat_session_for_native_id(native_id)? {
         return Ok(existing);
     }
-    let project = store
-        .get_local_project(project_id)?
+    let project = ::projects::get_local_project(store, project_id)?
         .ok_or_else(|| anyhow!("project is gone"))?;
     let messages = agents::native_chats::transcript(harness, native_id)?;
     let title = title
@@ -172,7 +176,7 @@ pub(crate) fn import_native_chat(
         profile_id: None,
         id: format!("chat_{}", uuid::Uuid::new_v4()),
         project_id: project.id,
-        harness: harness.to_string(),
+        harness: harness.clone(),
         native_session_id: Some(native_id.to_string()),
         native_fork_at: None,
         title_source: title.is_some().then(|| "user".to_string()),
@@ -207,7 +211,7 @@ pub(crate) fn import_native_chat(
         return Ok(existing);
     }
     ChatsDb(store).create_chat_session(&session)?;
-    turns::Turns::set_branch(store, &session.id, &rows, Some(&leaf), None)?;
+    turns::Turns::set_branch(store, owners, &session.id, &rows, Some(&leaf), None)?;
     tx.commit()?;
     store
         .get_chat_session(&session.id)?
@@ -285,7 +289,7 @@ pub(crate) fn session_json_with(
         id: s.id.clone(),
         project_id: s.project_id.clone(),
         pending_project,
-        harness: s.harness.as_str().into(),
+        harness: s.harness.clone(),
         profile: s.profile_id.clone(),
         harness_name: native.map(|(agent, _)| agent.spec().name.to_string()),
         harness_options: native.map(|(agent, _)| (agent.spec().options)()),
@@ -321,13 +325,15 @@ pub(crate) fn session_json_with(
 fn native_harness(
     store: &Store,
     session: &StoredChatSession,
-) -> Result<Option<(Box<dyn agents::contract::Driver>, Value)>> {
-    let Some(state) = turns::Turns::acp_state(store, &session.id)?
-        .filter(|state| state.launch.id == session.harness)
+) -> Result<Option<(agents::AgentRef, Value)>> {
+    let Some(state) = turns::Turns::native_state(store, &session.id)?
+        .map(agents::AcpSessionState::parse)
+        .transpose()?
+        .filter(|state| state.launched_as(&session.harness))
     else {
         return Ok(None);
     };
-    Ok(agents::launched(&session.harness, state.launch)
+    Ok(agents::launched(&session.harness, state.launch)?
         .map(|harness| (harness, state.configuration)))
 }
 
@@ -406,7 +412,7 @@ pub enum ChatEvent {
         status: String,
     },
     HarnessAuth {
-        harness: String,
+        harness: agents::Harness,
         profile: Option<String>,
         auth_state: agents::HarnessAuthState,
     },
@@ -430,6 +436,7 @@ pub struct Deps {
     pub harnesses: Arc<std::sync::Mutex<Option<Value>>>,
     pub reachable: bool,
     pub readonly_orx: agents::contract::ReadonlyCommand,
+    pub owners: store::Owners,
 }
 
 type Reporter = (tokio::sync::watch::Sender<()>, tokio::task::JoinHandle<()>);
@@ -463,6 +470,7 @@ pub struct Chats {
     next_waiter_id: std::sync::atomic::AtomicU64,
     swarm_coordinator: swarm::SwarmCoordinatorHandle,
     reporter: std::sync::Mutex<Option<Reporter>>,
+    owners: store::Owners,
 }
 
 type NewsWaiters = HashMap<String, Vec<(u64, HashSet<String>)>>;
@@ -636,6 +644,7 @@ pub(crate) struct SteerInput {
 }
 
 pub(crate) async fn build_steer_message(
+    owners: store::Owners,
     session: &StoredChatSession,
     input: SteerInput,
 ) -> Result<SteerMessage> {
@@ -655,16 +664,17 @@ pub(crate) async fn build_steer_message(
     };
     let (project, mut worktree) = {
         let store = Store::open()?;
-        let project = store.get_local_project(&session.project_id)?;
+        let project = ::projects::get_local_project(&store, &session.project_id)?;
         let worktree = match &project {
-            Some(project) => existing_worktree(&store, project, &session.id)?,
+            Some(project) => existing_worktree(owners, &store, project, &session.id)?,
             None => None,
         };
         (project, worktree)
     };
     if orx.is_none() {
         if let Some(project) = &project {
-            worktree = prepare_project_slash_worktree(project, &text, &session.id, worktree).await;
+            worktree =
+                prepare_project_slash_worktree(owners, project, &text, &session.id, worktree).await;
         }
     }
     let store = Store::open()?;
@@ -778,15 +788,23 @@ fn slash_skill_name(token: &str) -> Option<String> {
 }
 
 fn existing_worktree(
+    owners: store::Owners,
     store: &Store,
     project: &LocalProject,
     session_id: &str,
 ) -> Result<Option<std::path::PathBuf>> {
-    let checkout = projects::checkout(store, project, Some(session_id), projects::Create::No)?;
+    let checkout = projects::checkout(
+        store,
+        owners,
+        project,
+        Some(session_id),
+        projects::Create::No,
+    )?;
     Ok((checkout.kind == projects::CheckoutKind::Worktree).then_some(checkout.root))
 }
 
 async fn prepare_project_slash_worktree(
+    owners: store::Owners,
     project: &LocalProject,
     text: &str,
     session_id: &str,
@@ -804,6 +822,7 @@ async fn prepare_project_slash_worktree(
     tokio::task::spawn_blocking(move || {
         projects::checkout(
             &Store::open()?,
+            owners,
             &project,
             Some(&session_id),
             projects::Create::Yes,
@@ -818,7 +837,7 @@ async fn prepare_project_slash_worktree(
 fn selected_slash_skills(
     project: &LocalProject,
     text: &str,
-    harness: Option<&str>,
+    harness: Option<&agents::Harness>,
     worktree: Option<&std::path::Path>,
 ) -> (Vec<SelectedSlashSkill>, bool) {
     let has_request = text
@@ -873,7 +892,7 @@ pub(crate) fn builtin_slash_skill_names(project: &LocalProject, text: &str) -> V
 fn expand_slash_skills(
     project: &LocalProject,
     text: &str,
-    harness: Option<&str>,
+    harness: Option<&agents::Harness>,
     worktree: Option<&std::path::Path>,
 ) -> String {
     let (selected, has_request) = selected_slash_skills(project, text, harness, worktree);
@@ -962,6 +981,7 @@ impl Chats {
                     lease_gate: deps.lease_gate.clone(),
                     readonly_orx: deps.readonly_orx,
                     skills_fingerprint: projects::skills::fingerprint,
+                    owners: deps.owners,
                 },
                 chat.clone(),
             ),
@@ -992,6 +1012,7 @@ impl Chats {
             next_waiter_id: std::sync::atomic::AtomicU64::new(1),
             swarm_coordinator: swarm::SwarmCoordinatorHandle::new(),
             reporter: std::sync::Mutex::new(None),
+            owners: deps.owners,
         })
     }
 
@@ -1052,10 +1073,10 @@ impl Chats {
     pub async fn remove_harness_install(
         &self,
         store: Store,
-        harness: &str,
+        harness: &agents::Harness,
         removal: impl std::future::Future<Output = Result<()>>,
     ) -> Result<bool> {
-        let key = agents::managed::removable_key(harness)?;
+        let key = agents::managed::removable_key(&harness.to_string())?;
         let removed = self
             .turns
             .while_idle(
@@ -1291,6 +1312,7 @@ impl Chats {
         client_turn_id: Option<String>,
         orx: Option<OrxDisplay>,
     ) -> Result<Option<SendMessageResult>> {
+        let owners = self.owners;
         let lock = self
             .submission_locks
             .lock()
@@ -1347,6 +1369,7 @@ impl Chats {
                     .get_chat_session(session_id)?
                     .ok_or_else(|| anyhow!("chat session not found"))?;
                 let message = build_steer_message(
+                    owners,
                     &session,
                     SteerInput {
                         id: new_queued_id(),
@@ -1560,7 +1583,7 @@ impl Chats {
         if retarget {
             let previous = waiting.map_or(
                 (
-                    session.harness.as_str(),
+                    &session.harness,
                     session.profile_id.as_deref(),
                     session.model.as_deref(),
                 ),
@@ -1641,6 +1664,7 @@ impl Chats {
         action: &str,
         explicit_overrides: RecoveryOverrides,
     ) -> Result<SendMessageResult> {
+        let owners = self.owners;
         let recovery_lock = self
             .recovery_locks
             .lock()
@@ -1653,8 +1677,7 @@ impl Chats {
         let mut session = store
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
-        let mut turn = ChatsDb(&store)
-            .get_chat_turn(session_id, turn_id)?
+        let mut turn = turns::db::get_chat_turn(&store, session_id, turn_id)?
             .ok_or_else(|| anyhow!("chat turn not found"))?;
         if let Some(recovered_by) = turn.recovered_by_turn_id.clone() {
             return Ok(SendMessageResult {
@@ -1714,8 +1737,8 @@ impl Chats {
             })
             || original
                 .as_ref()
-                .and_then(|message| message.native_harness.as_deref())
-                .is_some_and(|harness| harness != session.harness);
+                .and_then(|message| message.native_harness.as_ref())
+                .is_some_and(|harness| *harness != session.harness);
         let mut settings: TurnOverrides = if agent_switched {
             TurnOverrides {
                 model: session.model.clone(),
@@ -1754,8 +1777,7 @@ impl Chats {
         }
         match action {
             "retry" if !agent_switched && !interrupted => {
-                let project = store
-                    .get_local_project(&session.project_id)?
+                let project = ::projects::get_local_project(&store, &session.project_id)?
                     .ok_or_else(|| anyhow!("project not found"))?;
                 let settings_json = serde_json::to_value(&settings)?;
                 let mut assistant = turns::Turns::message(&store, &turn.assistant_message_id)?
@@ -1789,10 +1811,13 @@ impl Chats {
                 }
                 let persist_retry = self
                     .persist_recovery_settings(&store, &mut session, &settings, None)
-                    .and_then(|()| ChatsDb(&store).set_chat_turn_settings(turn_id, &settings_json))
+                    .and_then(|()| {
+                        turns::db::set_chat_turn_settings(&store, turn_id, &settings_json)
+                    })
                     .and_then(|()| {
                         turns::Turns::upsert_message(
                             &store,
+                            owners,
                             &StoredChatMessage {
                                 id: assistant.id.clone(),
                                 session_id: session_id.to_string(),
@@ -1950,13 +1975,14 @@ impl Chats {
                         native_harness: None,
                     };
                     if ChatsDb(&store).mark_chat_turn_recovered_with_message(
+                        owners,
                         turn_id,
                         &recovered_by,
                         &updated,
                     )? {
                         self.emit(TurnEvent::message(&failed_assistant, session_id));
                     }
-                } else if !ChatsDb(&store).mark_chat_turn_recovered(turn_id, &recovered_by)? {
+                } else if !turns::db::mark_chat_turn_recovered(&store, turn_id, &recovered_by)? {
                     return Ok(SendMessageResult {
                         turn_id: recovered_by,
                         queued: false,
@@ -2023,6 +2049,7 @@ impl Chats {
         session_id: &str,
         request: SendTurnRequest,
     ) -> Result<TurnSubmission> {
+        let owners = self.owners;
         let SendTurnRequest {
             mut messages,
             prepared_input,
@@ -2373,8 +2400,9 @@ impl Chats {
             match session.native_session_id.as_deref() {
                 Some(native_id) => {
                     session.model.is_some()
-                        || ChatsDb(&store)
-                            .chat_native_thread_has_named_model(session_id, native_id)?
+                        || turns::db::chat_native_thread_has_named_model(
+                            &store, session_id, native_id,
+                        )?
                 }
                 None => false,
             }
@@ -2487,11 +2515,10 @@ impl Chats {
             session.plan_reset_pending = reset_pending;
             changes.insert(session_id.to_string(), (revision, plan_mode));
         }
-        let has_messages = ChatsDb(&store).has_chat_messages(session_id)?;
+        let has_messages = turns::db::has_chat_messages(&store, session_id)?;
         let starts_session = is_initial_chat_message(transcript_text.as_deref(), has_messages)
             || (has_annotations && !has_messages);
-        let project = store
-            .get_local_project(&session.project_id)?
+        let project = ::projects::get_local_project(&store, &session.project_id)?
             .ok_or_else(|| anyhow!("project not found"))?;
         if let Some(level) = overrides.reasoning_level.filter(|l| !l.is_empty()) {
             if session.reasoning_level.as_deref() != Some(level.as_str()) {
@@ -2560,12 +2587,17 @@ impl Chats {
             &store,
             session.active_leaf_id.as_deref(),
         )?);
-        let mut worktree = existing_worktree(&store, &project, &session.id)?;
+        let mut worktree = existing_worktree(owners, &store, &project, &session.id)?;
         if prepared_input.is_none() && orx.is_empty() {
             for message in &messages {
-                worktree =
-                    prepare_project_slash_worktree(&project, &message.text, &session.id, worktree)
-                        .await;
+                worktree = prepare_project_slash_worktree(
+                    owners,
+                    &project,
+                    &message.text,
+                    &session.id,
+                    worktree,
+                )
+                .await;
             }
         }
         let message_ref = user_msg
@@ -2682,6 +2714,7 @@ impl Chats {
             let submission = {
                 let tx = store.begin_immediate()?;
                 let flags = runs::flags::admit(
+                    owners,
                     &store,
                     session_id,
                     &turn.client_turn_id,
@@ -2709,7 +2742,8 @@ impl Chats {
                             },
                         )?
                         .delivering(delivery, continuation);
-                    let admitted = turns::Turns::append_turn(&store, stored_user.as_ref(), &turn)?;
+                    let admitted =
+                        turns::Turns::append_turn(&store, owners, stored_user.as_ref(), &turn)?;
                     if matches!(admitted, ChatTurnAdmission::Inserted) {
                         if let Some(previous) = previous_flag_turn {
                             runs::flags::reattach_flag_wakes(
@@ -2766,7 +2800,7 @@ impl Chats {
             let title = title_seed.map(|seed| {
                 (
                     start.session_id().to_string(),
-                    start.harness().to_string(),
+                    start.harness().clone(),
                     seed,
                     start.model().map(str::to_string),
                     start.profile().map(str::to_string),
@@ -2833,13 +2867,14 @@ impl Chats {
     }
 
     pub(crate) async fn respond(self: &Arc<Self>, mut req: PromptAnswer) -> Result<()> {
+        let owners = self.owners;
         let _gate = self.turns.permissions().lock_answers(&req.session_id).await;
 
         let session = Store::open()?
             .get_chat_session(&req.session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
         let Some(prompt) = unresolved_prompt(&req.session_id, &req.prompt_id)? else {
-            if let Some(native) = session_harness(&session.harness, &session.id)
+            if let Some(native) = session_harness(owners.chats, &session.harness, &session.id)
                 .as_deref()
                 .and_then(|agent| agent.native_config())
             {
@@ -2898,8 +2933,8 @@ impl Chats {
                 return Err(anyhow!("invalid resume mode for the selected agent"));
             }
         }
-        let harness = session_harness(&session.harness, &session.id)
-            .ok_or_else(|| anyhow!("unknown agent: {}", session.harness))?;
+        let harness = session_harness(owners.chats, &session.harness, &session.id)
+            .ok_or_else(|| agents::unknown_agent(&session.harness))?;
 
         let action = self
             .turns
@@ -3131,7 +3166,9 @@ impl Chats {
         if let Some(session) = session {
             cleanup_session_transcript_artifacts(&session.id);
             if worktree_owner == session_id {
-                if let Ok(Some(project)) = store.get_local_project(&session.project_id) {
+                if let Ok(Some(project)) =
+                    ::projects::get_local_project(&store, &session.project_id)
+                {
                     cleanup_session_worktree(&project, session_id);
                 }
             }
@@ -3156,7 +3193,7 @@ impl Chats {
             agents::native_chats::SHARED_DATABASE_HARNESSES,
         )?;
         agents::native_chats::delete_shared_sessions(&ids, &retained)?;
-        let harnesses = agents::builtin_agents().map(|agent| agent.spec().id.as_ref());
+        let harnesses = agents::builtin_agents().map(|agent| agent.spec().id.clone());
         let (ids, _) = ChatsDb(store).native_sessions_for_deletion(session_ids, &harnesses)?;
         agents::delete_isolated_sessions(&ids, &ChatsDb(store).native_ids_outside(session_ids)?)
     }
@@ -3391,6 +3428,7 @@ pub fn disabled_lit_sources(
 }
 
 pub fn import_session(
+    owners: store::Owners,
     store: &Store,
     session: &StoredChatSession,
     messages: &[StoredChatMessage],
@@ -3398,6 +3436,7 @@ pub fn import_session(
     ChatsDb(store).create_chat_session(session)?;
     turns::Turns::set_branch(
         store,
+        owners,
         &session.id,
         messages,
         session.active_leaf_id.as_deref(),

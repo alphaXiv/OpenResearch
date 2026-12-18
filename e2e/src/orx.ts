@@ -175,6 +175,7 @@ export async function startOrx({ agent, outside, claude, codex, cursor, antigrav
     async close() {
       await stop()
       spawnSync('pkill', ['-f', `${remotes}/`])
+      await expect.poll(() => spawnSync('pgrep', ['-f', `${remotes}/`]).status, { message: `remote hosts under ${remotes} exit` }).toBe(1)
     },
     async restart(signal: NodeJS.Signals = 'SIGTERM', { binary: next, meanwhile }: { binary?: string; meanwhile?: () => Promise<void> } = {}) {
       await stop(signal)

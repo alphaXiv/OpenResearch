@@ -1,3 +1,7 @@
+use super::schema::{
+    chat_sessions, swarm_members, swarm_mentions, swarm_posts, swarm_question_subscribers,
+    swarm_questions, swarm_run_posts, swarms,
+};
 use super::swarm_rows::{swarm_member_rows, StoredSwarm, StoredSwarmMember, SwarmConfig};
 use super::ChatsDb;
 use diesel::prelude::*;
@@ -6,10 +10,6 @@ use diesel::sqlite::Sqlite;
 use diesel::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use store::rows::Lossy;
-use store::schema::{
-    chat_sessions, chat_turns, swarm_members, swarm_mentions, swarm_posts,
-    swarm_question_subscribers, swarm_questions, swarm_run_posts, swarms,
-};
 use system::error::{Context, Result};
 use system::now_ms;
 use system::usage::Cost;
@@ -107,13 +107,10 @@ pub struct StoredSwarmQuestion {
     pub updated_at: i64,
 }
 
-#[derive(
-    Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, Hash, schemars::JsonSchema,
-)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SwarmProvider {
-    #[schemars(with = "system::settings::HarnessId")]
-    pub harness: String,
+    pub harness: agents::Harness,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
 }
@@ -653,15 +650,18 @@ impl ChatsDb<'_> {
     }
 
     pub fn provider_served_turn_since(self, provider: &SwarmProvider, since: i64) -> Result<bool> {
-        Ok(diesel::select(diesel::dsl::exists(
-            chat_turns::table
-                .inner_join(chat_sessions::table.on(chat_sessions::id.eq(chat_turns::session_id)))
-                .filter(chat_sessions::harness.eq(&provider.harness))
-                .filter(chat_sessions::profile_id.is(&provider.profile))
-                .filter(chat_turns::state.eq("completed"))
-                .filter(chat_turns::updated_at.gt(since)),
-        ))
-        .get_result(&mut *self.conn())?)
+        let harness = provider.harness.clone();
+        let profile = provider.profile.clone();
+        turns::db::turn_completed_since(self.0, since, |session| {
+            store_sql::fragment(
+                session.eq_any(
+                    chat_sessions::table
+                        .filter(chat_sessions::harness.eq(harness))
+                        .filter(chat_sessions::profile_id.is(profile))
+                        .select(chat_sessions::id),
+                ),
+            )
+        })
     }
 
     pub fn update_member_status(self, member_id: &str, status_line: &str) -> Result<()> {
@@ -742,37 +742,19 @@ impl ChatsDb<'_> {
         session_id: &str,
         since: i64,
     ) -> Result<Vec<(SwarmProvider, Cost)>> {
-        use store::schema::{chat_usage_executions as u, chat_usage_samples as s};
-        let late = format!("codex-late:{session_id}:");
-        let after_late = format!("codex-late:{session_id};");
         let Some((chat_harness, chat_profile)) = chat_sessions::table
             .find(session_id)
             .select((chat_sessions::harness, chat_sessions::profile_id))
-            .first::<(String, Option<String>)>(&mut *self.conn())
+            .first::<(agents::Harness, Option<String>)>(&mut *self.conn())
             .optional()?
         else {
             return Ok(Vec::new());
         };
-        let mut samples: Vec<(String, Option<String>, Option<i64>)> = chat_turns::table
-            .inner_join(u::table.on(u::turn_id.eq(chat_turns::id)))
-            .inner_join(s::table.on(s::execution_id.eq(u::execution_id)))
-            .filter(chat_turns::session_id.eq(session_id))
-            .filter(chat_turns::created_at.ge(since))
-            .filter(s::cost_micros.is_not_null())
-            .select((s::harness, s::cost_currency, s::cost_micros))
-            .load(&mut *self.conn())?;
-        samples.extend(
-            u::table
-                .inner_join(s::table.on(s::execution_id.eq(u::execution_id)))
-                .filter(u::turn_id.ge(&late))
-                .filter(u::turn_id.lt(&after_late))
-                .filter(s::recorded_at.ge(since))
-                .filter(s::cost_micros.is_not_null())
-                .select((s::harness, s::cost_currency, s::cost_micros))
-                .load::<(String, Option<String>, Option<i64>)>(&mut *self.conn())?,
-        );
-        let mut totals =
-            std::collections::BTreeMap::<(String, Option<String>, Option<String>), i64>::new();
+        let samples = turns::db::chat_cost_samples(self.0, session_id, since)?;
+        let mut totals = std::collections::BTreeMap::<
+            (agents::Harness, Option<String>, Option<String>),
+            i64,
+        >::new();
         for (harness, currency, micros) in samples {
             let profile = (harness == chat_harness)
                 .then(|| chat_profile.clone())

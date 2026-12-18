@@ -10,6 +10,15 @@ use agents::transcript::{SteerMessage, WirePart};
 use store::{Store, StoredChatSession};
 use system::now_ms;
 
+#[derive(Default)]
+pub(crate) struct StoppedSteers {
+    pub agent: String,
+    pub read: Vec<SteerMessage>,
+    pub retained: Vec<SteerMessage>,
+    pub unknown: Vec<SteerMessage>,
+    pub unknown_reason: Option<String>,
+}
+
 pub(crate) struct SteerReceiver {
     pub(crate) rx: mpsc::UnboundedReceiver<SteerMessage>,
     pub(crate) host: Arc<Turns>,
@@ -218,11 +227,15 @@ impl Turns {
         &self,
         session_id: &str,
         message_id: &str,
-        read: &[SteerMessage],
-        retained: &[SteerMessage],
-        unknown: &[SteerMessage],
-        unknown_reason: Option<&str>,
+        stopped: &StoppedSteers,
     ) -> bool {
+        let StoppedSteers {
+            agent,
+            read,
+            retained,
+            unknown,
+            unknown_reason,
+        } = stopped;
         let recorded = Store::open().and_then(|store| {
             let _write = self.msg_write.lock().unwrap();
             let (stored, existed) = match Turns::message(&store, message_id)? {
@@ -254,13 +267,14 @@ impl Turns {
                     "error",
                     "error",
                     Some(format!(
-                        "OpenCode kept a steered message in its inbox after stop; it will run on the next turn: \"{}\"",
+                        "{agent} kept a steered message in its inbox after stop; it will run on the next turn: \"{}\"",
                         steer.display
                     )),
                 ));
             }
             for steer in unknown {
                 let detail = unknown_reason
+                    .as_deref()
                     .map(|reason| format!(" ({reason})"))
                     .unwrap_or_default();
                 message.parts.push(WirePart::tool(
@@ -278,9 +292,9 @@ impl Turns {
                 ..stored
             };
             if existed {
-                Turns::upsert_message(&store, &updated)?;
+                Turns::upsert_message(&store, self.owners, &updated)?;
             } else {
-                message.parent_id = Turns::upsert_message_on_branch(&store, &updated)?;
+                message.parent_id = Turns::upsert_message_on_branch(&store, self.owners, &updated)?;
             }
             Ok(message)
         });

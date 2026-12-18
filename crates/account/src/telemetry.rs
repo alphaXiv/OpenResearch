@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-pub use crate::db::stage;
+pub use crate::db::telemetry::stage;
 use crate::db::AccountDb;
 use serde_json::json;
 use system::error::Result;
@@ -298,7 +298,7 @@ pub fn is_enabled(cli_flag: bool) -> bool {
     disabled_reason(cli_flag).is_none()
 }
 
-pub fn set_persisted_disabled(disabled: bool) -> Result<()> {
+pub fn set_persisted_disabled(owners: store::Owners, disabled: bool) -> Result<()> {
     if disabled {
         let dir = outbox_dir();
         std::fs::create_dir_all(&dir)?;
@@ -310,7 +310,7 @@ pub fn set_persisted_disabled(disabled: bool) -> Result<()> {
     if result.is_ok() && disabled {
         cancel_pending();
         remove_queued_product_events();
-        transfer_pending_events();
+        transfer_pending_events(owners);
     }
     result
 }
@@ -558,7 +558,7 @@ pub fn send_initial_state_snapshots() {
     }
 }
 
-fn transfer_pending_events() {
+fn transfer_pending_events(owners: store::Owners) {
     if !store::is_owner() {
         return;
     }
@@ -566,7 +566,7 @@ fn transfer_pending_events() {
     let requested = marker.try_exists().unwrap_or(true);
     if requested || !preference_enabled() {
         let purged = store::Store::open()
-            .and_then(|store| AccountDb(&store).purge_pending_telemetry())
+            .and_then(|store| AccountDb(&store).purge_pending_telemetry(owners))
             .map_err(|error| format!("could not drop queued analytics events after analytics were turned off: {error:#}"))
             .and_then(|()| {
                 if !requested {
@@ -629,11 +629,11 @@ fn sort_oldest_first(
     paths.sort_by_cached_key(mtime);
 }
 
-pub fn retry_outbox() {
+pub fn retry_outbox(owners: store::Owners) {
     if environment_disabled_reason().is_some() || system::shell_env::in_local_session() {
         return;
     }
-    transfer_pending_events();
+    transfer_pending_events(owners);
     let mut paths = queued_payload_paths();
     sort_oldest_first(&mut paths, |path| {
         std::fs::metadata(path)
@@ -704,26 +704,30 @@ fn emit(event: impl Into<String>, extra: serde_json::Value) {
     }
 }
 
-#[derive(Clone, Copy)]
-pub struct Harness<'a>(&'a str);
+#[derive(Clone)]
+pub struct Harness<'a>(std::borrow::Cow<'a, str>);
 
 impl Harness<'static> {
-    pub fn wire(id: &'static str) -> Self {
-        Self(id)
+    pub fn new(harness: &agents_contract::Harness) -> Self {
+        Self(std::borrow::Cow::Borrowed(match harness {
+            agents_contract::Harness::Acp(_) => "acp:custom",
+            agents_contract::Harness::Unknown(_) => "unknown",
+            builtin => builtin.builtin_id().unwrap_or("unknown"),
+        }))
+    }
+
+    pub fn unknown() -> Self {
+        Self(std::borrow::Cow::Borrowed("unknown"))
+    }
+
+    pub fn acp_preset(label: &'static str) -> Self {
+        Self(std::borrow::Cow::Borrowed(label))
     }
 }
 
-impl<'a> Harness<'a> {
-    pub fn unlisted(id: &'a str) -> Self {
-        Self(if id.starts_with("acp:") {
-            "acp:custom"
-        } else {
-            id
-        })
-    }
-
-    pub fn id(self) -> &'a str {
-        self.0
+impl Harness<'_> {
+    pub fn id(&self) -> &str {
+        &self.0
     }
 }
 
@@ -957,7 +961,7 @@ impl Event<'_> {
                 model,
                 harness,
             } => {
-                let (Some(model), Some(harness)) = (model_label(model), bounded_label(harness.0))
+                let (Some(model), Some(harness)) = (model_label(model), bounded_label(&harness.0))
                 else {
                     return None;
                 };
@@ -977,7 +981,7 @@ impl Event<'_> {
                 new,
                 free,
             } => {
-                let (Some(model), Some(harness)) = (model_label(model), bounded_label(harness.0))
+                let (Some(model), Some(harness)) = (model_label(model), bounded_label(&harness.0))
                 else {
                     return None;
                 };
@@ -1010,7 +1014,7 @@ impl Event<'_> {
                 "swarm_proposed",
                 swarm_roster(
                     roster.members,
-                    roster.harnesses.iter().map(|harness| harness.0),
+                    roster.harnesses.iter().map(Harness::id),
                     roster.compute_backend,
                 ),
             ),
@@ -1018,7 +1022,7 @@ impl Event<'_> {
                 "swarm_started",
                 swarm_roster(
                     roster.members,
-                    roster.harnesses.iter().map(|harness| harness.0),
+                    roster.harnesses.iter().map(Harness::id),
                     roster.compute_backend,
                 ),
             ),
@@ -1158,11 +1162,17 @@ pub async fn flush_pending() {
     let _ = tokio::time::timeout(flush_window(), futures::future::join_all(handles)).await;
 }
 
-pub struct TelemetrySession;
+pub struct TelemetrySession {
+    owners: store::Owners,
+}
 
 impl TelemetrySession {
-    pub fn start(command: Option<&str>, mode: Option<UpLaunchMode>) -> TelemetrySession {
-        retry_outbox();
+    pub fn start(
+        owners: store::Owners,
+        command: Option<&str>,
+        mode: Option<UpLaunchMode>,
+    ) -> TelemetrySession {
+        retry_outbox(owners);
         if let Some(command) = command {
             let mut properties = json!({ "command": command });
             if let Some(mode) = mode {
@@ -1170,17 +1180,17 @@ impl TelemetrySession {
             }
             emit("command", properties);
         }
-        TelemetrySession
+        TelemetrySession { owners }
     }
 
-    pub fn start_app() -> TelemetrySession {
-        retry_outbox();
+    pub fn start_app(owners: store::Owners) -> TelemetrySession {
+        retry_outbox(owners);
         emit("app_started", json!({}));
-        TelemetrySession
+        TelemetrySession { owners }
     }
 
     pub async fn finish(self, _success: bool) {
-        retry_outbox();
+        retry_outbox(self.owners);
         flush_pending().await;
     }
 }

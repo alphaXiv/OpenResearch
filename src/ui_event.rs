@@ -89,7 +89,8 @@ pub enum UiEvent {
     },
     #[serde(rename = "harness.auth", rename_all = "camelCase")]
     HarnessAuth {
-        harness: String,
+        #[schemars(with = "String")]
+        harness: agents::Harness,
         auth_state: HarnessAuthState,
     },
     #[serde(rename = "harness.catalog")]

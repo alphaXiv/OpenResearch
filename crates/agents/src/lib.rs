@@ -1,5 +1,6 @@
 pub mod catalog;
 pub mod commands;
+mod failure;
 mod isolated_sessions;
 pub mod managed;
 pub mod models;
@@ -9,23 +10,24 @@ pub mod profiles;
 mod registry;
 pub mod setup;
 pub mod subagents;
+pub mod title;
 pub mod usage;
 
 pub mod contract {
     pub use agents_contract::{
-        Commit, CompactInput, DeliveryState, Driver, EndReason, HeldReply, NativeConfiguration,
-        NativeState, NativeUsage, OrxMcp, OrxTools, PendingSteer, PermissionDecision,
-        PromptAnswers, Provisions, ReadonlyCommand, Reconcile, Record, Report, Resume, SessionHost,
-        SessionModels, SessionNote, SessionRef, SkillsFingerprint, SteerFate, SteerSource,
-        Steering, TokenCounts, TurnHost, TurnInput, TurnView, UsageEvent, UsageResets, UsageSample,
-        Write,
+        Commit, CompactInput, DeliveryState, Driver, EndReason, HeldReply, NativeUsage, OrxMcp,
+        OrxTools, PendingSteer, PermissionDecision, PromptAnswers, Provisions, ReadonlyCommand,
+        Reconcile, Record, Report, Resume, SessionHost, SessionNote, SessionRef, SkillsFingerprint,
+        SteerFate, SteerSource, Steering, TokenCounts, TurnHost, TurnInput, TurnView, UsageEvent,
+        UsageResets, UsageSample, Write,
     };
 }
 pub use agents_contract::transcript;
-pub use agents_shared::{native_store, title};
+pub use agents_shared::native_store;
 
 pub use agents_acp::{
-    presets as custom_agent_presets, registered_definitions as custom_agent_definitions,
+    definition as acp_definition, presets as custom_agent_presets, start as start_native_state,
+    SessionState as AcpSessionState,
 };
 pub use agents_antigravity::invocation_sample_id as gate_invocation_sample_id;
 pub use agents_contract::options::{
@@ -37,6 +39,7 @@ pub use agents_contract::{
     OneShotAuthError, OneShotQuality, OneShotUsage, ResumeAction, SetupFailure, TurnFailure,
     TurnOutcome, TurnResult,
 };
+pub use agents_contract::{Harness, NewerHarness, UnknownHarness};
 pub use agents_opencode::local_models::is_loopback_url;
 pub use agents_shared::detect::ModelView;
 pub use agents_shared::models::selection::{
@@ -52,11 +55,10 @@ pub use isolated_sessions::{delete_isolated_sessions, sweep_isolated_sessions};
 pub use one_shots::{generate_name, one_shot, ONE_SHOTS};
 pub use registry::{
     agent, all, builtin_agents, detect, detect_all, detect_launched, end_session, failure_cause,
-    harness_options, known_origin, known_telemetry_harness, launched, resolve_model, shutdown,
-    sign_in_revision, skips_saved_env, start, start_hosts, telemetry_harness, Depth, StarterAgent,
-    BUILTIN_HARNESSES,
+    harness_options, known_origin, launched, origin_markers, require, require_requested,
+    resolve_model, shutdown, sign_in_revision, skips_saved_env, spec, start, telemetry_harness,
+    unknown_agent, AgentRef, Depth, StarterAgent,
 };
-pub use system::settings::HarnessId;
 
 pub fn gate_asks_before_tools(session_id: &str) -> bool {
     let path = agents_antigravity::approvals_path(session_id);
@@ -90,6 +92,8 @@ pub async fn watcher_model(
     agents_codex::codex_luna(profile).await
 }
 
-pub fn running_turn_attribution(thread: &str) -> Option<(&'static str, String, Option<String>)> {
+pub fn running_turn_attribution(
+    thread: &str,
+) -> Option<(agents_contract::Harness, String, Option<String>)> {
     agents_codex::running_turn_attribution(thread)
 }

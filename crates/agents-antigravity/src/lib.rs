@@ -1,5 +1,6 @@
 mod account;
 mod driver;
+mod install;
 mod process;
 
 use std::path::PathBuf;
@@ -30,10 +31,14 @@ impl Account for Antigravity {
 
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
         account::detect_at(
-            HarnessInfo::new(SPEC.id.as_ref(), SPEC.name.as_ref()),
+            HarnessInfo::new(SPEC.id.clone(), SPEC.name.as_ref()),
             input.snapshot,
         )
         .await
+    }
+
+    fn login_completed(&self) -> Option<fn(&str) -> bool> {
+        Some(|output| output.contains("Antigravity CLI") && output.contains("for shortcuts"))
     }
 }
 

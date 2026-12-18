@@ -1,8 +1,24 @@
+use super::schema::{env_var_descriptions, project_env_vars};
 use super::ProjectsDb;
 use diesel::prelude::*;
-use store::schema::{env_var_descriptions, project_env_vars};
 use system::error::Result;
 use system::now_ms;
+
+#[derive(Debug, Clone, PartialEq, Eq, Queryable, Selectable)]
+#[diesel(table_name = project_env_vars, check_for_backend(diesel::sqlite::Sqlite))]
+pub struct ProjectEnvVar {
+    pub key: String,
+    pub value: String,
+    pub description: Option<String>,
+}
+
+pub fn project_env(store: &store::Store, project_id: &str) -> Result<Vec<ProjectEnvVar>> {
+    Ok(project_env_vars::table
+        .filter(project_env_vars::project_id.eq(project_id))
+        .order((project_env_vars::created_at, project_env_vars::key))
+        .select(ProjectEnvVar::as_select())
+        .load(&mut *store.conn())?)
+}
 
 impl ProjectsDb<'_> {
     pub fn set_project_env(self, project_id: &str, key: &str, value: &str) -> Result<()> {

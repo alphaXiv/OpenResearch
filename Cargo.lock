@@ -6,6 +6,7 @@ version = 4
 name = "account"
 version = "0.2.32"
 dependencies = [
+ "agents-contract",
  "anyhow",
  "api",
  "base64 0.22.1",
@@ -147,6 +148,7 @@ dependencies = [
  "base64 0.22.1",
  "futures",
  "keep",
+ "reqwest",
  "schemars 1.2.2",
  "semver",
  "serde",
@@ -170,6 +172,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "keep",
+ "reqwest",
  "serde_json",
  "system",
  "tokio",
@@ -186,6 +189,8 @@ dependencies = [
  "futures",
  "keep",
  "libc",
+ "reqwest",
+ "semver",
  "serde",
  "serde_json",
  "system",
@@ -203,8 +208,10 @@ dependencies = [
  "async-trait",
  "futures",
  "keep",
+ "reqwest",
  "rusqlite",
  "schemars 1.2.2",
+ "semver",
  "serde",
  "serde_json",
  "system",
@@ -217,6 +224,7 @@ name = "agents-contract"
 version = "0.2.32"
 dependencies = [
  "async-trait",
+ "diesel",
  "keep",
  "schemars 1.2.2",
  "serde",
@@ -233,6 +241,7 @@ dependencies = [
  "agents-shared",
  "async-trait",
  "keep",
+ "reqwest",
  "serde",
  "serde_json",
  "system",
@@ -271,12 +280,15 @@ dependencies = [
 name = "agents-shared"
 version = "0.2.32"
 dependencies = [
+ "account",
  "agents-contract",
+ "async-trait",
  "base64 0.22.1",
  "fd-lock",
  "futures",
  "keep",
  "libc",
+ "reqwest",
  "same-file",
  "schemars 1.2.2",
  "semver",
@@ -876,6 +888,7 @@ dependencies = [
  "api",
  "async-trait",
  "base64 0.22.1",
+ "clap",
  "fd-lock",
  "futures",
  "glob",
@@ -3187,7 +3200,6 @@ dependencies = [
  "chats",
  "clap",
  "compute",
- "diesel",
  "dirs 5.0.1",
  "embed-resource",
  "fd-lock",
@@ -4052,7 +4064,6 @@ dependencies = [
  "api",
  "async-trait",
  "base64 0.22.1",
- "clap",
  "compute",
  "diesel",
  "fd-lock",
@@ -4074,6 +4085,7 @@ dependencies = [
  "store-sql",
  "system",
  "tokio",
+ "turns",
  "unicode-segmentation",
  "uuid",
  "windows-sys 0.61.2",
@@ -4636,9 +4648,9 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 name = "store"
 version = "0.2.32"
 dependencies = [
+ "agents-contract",
  "diesel",
  "diesel_migrations",
- "orx-host-proto",
  "schemars 1.2.2",
  "serde",
  "serde_json",
@@ -5259,6 +5271,7 @@ dependencies = [
  "fd-lock",
  "futures",
  "keep",
+ "projects",
  "schemars 1.2.2",
  "serde",
  "serde_json",

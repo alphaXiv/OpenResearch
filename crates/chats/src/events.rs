@@ -1,3 +1,4 @@
+use crate::db::ChatStore;
 use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 
@@ -7,36 +8,36 @@ use serde_json::Value;
 use crate::db::ChatsDb;
 use crate::ChatEvent;
 use crate::Chats;
-use agents::contract::{
-    NativeConfiguration, NativeState, PermissionDecision, Provisions, SessionHost, SessionModels,
-    SessionNote, UsageEvent,
-};
+use agents::contract::{PermissionDecision, Provisions, SessionHost, SessionNote, UsageEvent};
 use agents::transcript::{OrxDisplay, WirePart};
 use agents::PermissionMode;
-use store::{InvocationIdentity, LocalProject, Store};
+use store::{LocalProject, Store};
 use system::error::{anyhow, Result};
+use turns::db::InvocationIdentity;
 use turns::record_unowned;
 
 struct ChatEvents {
     host: Weak<Chats>,
     session_id: String,
-    harness: String,
+    harness: agents::Harness,
     project: Option<LocalProject>,
     env: Arc<turns::AgentEnv>,
+    owners: store::Owners,
 }
 
 pub(crate) fn session_events(
     host: &Arc<Chats>,
     session_id: &str,
-    harness: &str,
+    harness: &agents::Harness,
     project: Option<LocalProject>,
 ) -> Arc<dyn SessionHost> {
     Arc::new(ChatEvents {
         host: Arc::downgrade(host),
         session_id: session_id.to_string(),
-        harness: harness.to_string(),
+        harness: harness.clone(),
         project,
         env: host.env.clone(),
+        owners: host.owners,
     })
 }
 
@@ -58,8 +59,7 @@ impl ChatEvents {
         let session = store
             .get_chat_session(&self.session_id)?
             .ok_or_else(|| anyhow!("chat {} is gone", self.session_id))?;
-        store
-            .get_local_project(&session.project_id)?
+        ::projects::get_local_project(&store, &session.project_id)?
             .ok_or_else(|| anyhow!("the project of chat {} is gone", self.session_id))
     }
 }
@@ -169,10 +169,11 @@ impl SessionHost for ChatEvents {
     }
 
     async fn playbook(&self, skills_dir: Option<&'static str>) -> Result<(PathBuf, PathBuf)> {
+        let owners = self.owners;
         let project = self.project()?;
         let session_id = self.session_id.clone();
         tokio::task::spawn_blocking(move || {
-            crate::playbook::ensure_playbook(&project, &session_id, skills_dir)
+            crate::playbook::ensure_playbook(owners, &project, &session_id, skills_dir)
         })
         .await
         .map_err(|e| anyhow!("playbook task failed: {e}"))?
@@ -250,10 +251,13 @@ impl SessionHost for ChatEvents {
     }
 
     fn permission_mode(&self) -> Result<Option<PermissionMode>> {
-        let session = Store::open()?.get_chat_session(&self.session_id)?;
+        let Some(session) = Store::open()?.get_chat_session(&self.session_id)? else {
+            return Ok(None);
+        };
         Ok(session
-            .and_then(|session| session.permission_mode)
-            .and_then(|id| PermissionMode::from_id(&id)))
+            .permission_mode
+            .filter(|_| session.harness == self.harness)
+            .and_then(|id| agents::harness_options(&self.harness)?.permission_mode(&id)))
     }
 
     async fn permission_mode_changed(
@@ -264,15 +268,6 @@ impl SessionHost for ChatEvents {
         self.host()?
             .sync_permission_mode(&self.session_id, &self.harness, previous, mode)
             .await
-    }
-
-    fn permission_id(&self) -> Result<Option<String>> {
-        let session = Store::open()?
-            .get_chat_session(&self.session_id)?
-            .ok_or_else(|| anyhow!("chat session not found"))?;
-        Ok(session
-            .permission_mode
-            .filter(|_| session.harness == self.harness))
     }
 
     fn resolve_stale_prompts(&self) -> Result<()> {
@@ -291,7 +286,12 @@ impl SessionHost for ChatEvents {
 
     fn workdir(&self) -> Result<PathBuf> {
         let project = self.project()?;
-        projects::git::existing_session_worktree_path(&Store::open()?, &project, &self.session_id)
+        projects::git::existing_session_worktree_path(
+            &Store::open()?,
+            self.owners,
+            &project,
+            &self.session_id,
+        )
     }
 
     fn saved_parts(&self) -> Result<Vec<WirePart>> {
@@ -302,17 +302,6 @@ impl SessionHost for ChatEvents {
         Ok(parts)
     }
 
-    fn models(&self) -> &dyn SessionModels {
-        self
-    }
-
-    fn native(&self) -> &dyn NativeState {
-        self
-    }
-}
-
-#[async_trait]
-impl SessionModels for ChatEvents {
     fn invocation_context(&self, model: &str) -> Result<String> {
         let identity = InvocationIdentity {
             harness: self.harness.clone(),
@@ -323,7 +312,7 @@ impl SessionModels for ChatEvents {
         Ok(serde_json::to_string(&identity)?)
     }
 
-    async fn resolved(&self, profile: Option<&str>, model: &str) -> Option<String> {
+    async fn resolved_model(&self, profile: Option<&str>, model: &str) -> Option<String> {
         let host = self.host.upgrade()?;
         let payload = host.harnesses.lock().unwrap().clone()?;
         agents::catalog_entry(&payload, &self.harness, profile)?["models"]
@@ -335,30 +324,25 @@ impl SessionModels for ChatEvents {
     }
 
     fn rerouted(&self, key: &str) -> Option<String> {
-        let identity = Store::open()
-            .ok()?
-            .native_invocation_identity(&self.harness, key);
+        let identity =
+            turns::db::native_invocation_identity(&Store::open().ok()?, &self.harness, key);
         Some(identity.ok()??.model)
     }
 
-    fn used_since(&self, since: i64) -> Result<Vec<String>> {
+    fn models_used_since(&self, since: i64) -> Result<Vec<String>> {
         turns::Turns::invocation_models(&Store::open()?, &self.harness, &self.session_id, since)
     }
 
-    fn review(&self) -> Result<Option<String>> {
-        Ok(Store::open()?.ui_state()?.opencode_review_model)
-    }
-}
-
-#[async_trait]
-impl NativeState for ChatEvents {
-    fn configuration(&self) -> Result<Option<Value>> {
-        Ok(turns::Turns::acp_state(&Store::open()?, &self.session_id)?
-            .map(|state| state.configuration))
+    fn review_model(&self) -> Result<Option<String>> {
+        Ok(account::ui_state(&Store::open()?)?.opencode_review_model)
     }
 
-    fn configure(&self, change: NativeConfiguration<'_>) -> Result<()> {
-        turns::Turns::configure_acp(&Store::open()?, &self.session_id, change)
+    fn native_state(&self) -> Result<Option<Value>> {
+        turns::Turns::native_state(&Store::open()?, &self.session_id)
+    }
+
+    fn set_native_state(&self, path: &str, value: &Value) -> Result<bool> {
+        turns::Turns::set_native_state(&Store::open()?, &self.session_id, path, value)
     }
 
     fn handed_off(&self) -> Result<bool> {

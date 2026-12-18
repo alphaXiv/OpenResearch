@@ -69,7 +69,7 @@ mod tests {
             ),
             (Some(InstallStep::ManagedCopy), json!("managed agent copy")),
         ] {
-            let attempt = SetupAttempt::new("opencode", "update", "manual");
+            let attempt = SetupAttempt::new(&agents::Harness::OpenCode, "update", "manual");
             if let Some(step) = step {
                 attempt.set_install_step(step);
             }

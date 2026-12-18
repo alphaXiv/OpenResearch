@@ -396,7 +396,7 @@ impl CodexClient {
             .collect();
         self.child.set_owner(
             &keep::Owner::Agent {
-                harness: "codex".into(),
+                harness: crate::process::native::SPEC.id.to_string(),
                 session_id: self.session_id.clone(),
                 state: serde_json::to_value(&state)?,
             }
@@ -906,7 +906,7 @@ async fn spawn_client(
         },
         retain: keep::LOSSLESS,
         owner: keep::Owner::Agent {
-            harness: "codex".into(),
+            harness: crate::process::native::SPEC.id.to_string(),
             session_id: session_id.into(),
             state: serde_json::to_value(&state)?,
         }
@@ -1095,7 +1095,7 @@ impl CodexHost {
         let profile = profile.map(str::to_string);
         let preparing_profile = profile.clone();
         let (codex_home, skills) = tokio::task::spawn_blocking(move || {
-            let skills = skills_fingerprint("codex");
+            let skills = skills_fingerprint(&agents_contract::Harness::Codex);
             match preparing_profile {
                 Some(id) => super::home::prepare_profile(&id),
                 None => super::home::prepare_codex(native_store),

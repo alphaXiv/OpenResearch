@@ -16,17 +16,20 @@ use system::error::{anyhow, Result};
 
 mod account;
 pub mod driver;
+mod install;
 pub mod process;
+mod state;
 
 use driver::configure;
 use process::host::host;
 pub use process::native::Definition;
 
 pub use process::native::{
-    catalog_definitions, definitions, executable_path, presets, registered_definitions, remove,
-    same_launch, save, save_key, telemetry_id, user_executable_path, Preset, COPIES,
+    catalog_definitions, definitions, executable_path, harness, presets, registered_definitions,
+    remove, same_launch, save, save_key, telemetry_id, user_executable_path, Preset, COPIES, SPEC,
 };
 pub use process::{stop_one_shots, test_connection, TestResult};
+pub use state::{definition, start, SessionState};
 pub struct Acp {
     launch: Definition,
     spec: AgentSpec,
@@ -34,19 +37,19 @@ pub struct Acp {
 }
 
 impl Acp {
-    pub fn new(launch: Definition, copies: Copies) -> Self {
-        Self {
-            spec: process::native::agent_spec(&launch),
+    pub fn new(launch: Definition, copies: Copies) -> Result<Self> {
+        Ok(Self {
+            spec: process::native::agent_spec(&launch)?,
             launch,
             copies,
-        }
+        })
     }
 }
 
 #[async_trait]
 impl Account for Acp {
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
-        account::detect(&self.launch, input.snapshot, self.copies).await
+        account::detect(&self.spec.id, &self.launch, input.snapshot, self.copies).await
     }
 }
 

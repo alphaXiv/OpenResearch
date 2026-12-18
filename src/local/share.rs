@@ -6,7 +6,8 @@ use std::sync::LazyLock;
 use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 
-use store::{log_path, Store, StoredChatSession, StoredRun};
+use compute::StoredRun;
+use store::{log_path, Store, StoredChatSession};
 use store::{LocalExperiment, LocalProject};
 use system::error::{anyhow, Context, Result};
 use system::now_ms;
@@ -211,7 +212,9 @@ fn stage(
 ) -> Result<Manifest> {
     std::fs::create_dir_all(out)?;
     let mut skipped = Vec::new();
-    let sessions = store.list_chat_sessions_by_project(&project.id)?;
+    let sessions = crate::OWNERS
+        .chats
+        .list_chat_sessions_by_project(store, &project.id)?;
     let chats = sessions
         .into_iter()
         .filter(|session| session.side_parent_session_id.is_none())
@@ -254,7 +257,7 @@ fn stage(
             .filter(|id| chats.iter().any(|chat| &chat.id == id))
     };
 
-    let experiments = ::projects::experiments(store, &project.id)?;
+    let experiments = ::runs::experiments(store, &project.id)?;
     let runs = ::runs::Runs::find(store, ::runs::Find::Project(&project.id))?
         .into_iter()
         .filter(|run| runs::is_terminal_status(&run.status))
@@ -348,7 +351,7 @@ fn stage(
             .map(|chat| SharedChat {
                 id: chat.id,
                 title: chat.title,
-                harness: chat.harness,
+                harness: chat.harness.to_string(),
                 model: chat.model,
                 active_leaf_id: chat.active_leaf_id,
                 created_at: chat.created_at,
@@ -733,16 +736,13 @@ fn import_staged(
         .map(|run| (run.id.as_str(), new_id()))
         .collect();
     let chat = |id: &Option<String>| id.as_deref().and_then(|id| chat_ids.get(id)).cloned();
-    let acp = agents::custom_agent_definitions();
-    let known = |harness: &str| {
-        !harness.starts_with("acp:") || acp.iter().any(|definition| definition.id == harness)
-    };
-    let fallback_harness = store
-        .ui_state()?
+    let known =
+        |harness: &agents::Harness| !harness.is_acp() || agents::acp_definition(harness).is_some();
+    let fallback_harness = account::ui_state(store)?
         .preferred_agent
         .map(|agent| agent.harness)
         .filter(|harness| known(harness))
-        .unwrap_or_else(|| "claude-code".to_string());
+        .unwrap_or(agents::Harness::ClaudeCode);
 
     let tx = store.begin_immediate()?;
     let project = projects::create(
@@ -763,11 +763,13 @@ fn import_staged(
         .map(|from| (json_text(from), json_text(&artifacts.to_string_lossy())));
 
     for shared_chat in &manifest.chats {
-        let harness = if known(&shared_chat.harness) {
-            &shared_chat.harness
-        } else {
-            &fallback_harness
-        };
+        let harness = shared_chat
+            .harness
+            .parse()
+            .ok()
+            .filter(|harness| known(harness))
+            .unwrap_or_else(|| fallback_harness.clone());
+        let harness = &harness;
         let Some((session, messages)) = shared_session(
             staging,
             shared_chat,
@@ -780,7 +782,7 @@ fn import_staged(
         else {
             continue;
         };
-        chats::import_session(store, &session, &messages)?;
+        chats::import_session(crate::OWNERS, store, &session, &messages)?;
     }
     let experiments: Vec<_> = manifest
         .experiments
@@ -878,7 +880,7 @@ fn shared_session(
     shared: &SharedChat,
     id: &str,
     project_id: &str,
-    harness: &str,
+    harness: &agents::Harness,
     artifact_links: Option<&(String, String)>,
     run_ids: &HashMap<&str, String>,
 ) -> Result<Option<(StoredChatSession, Vec<StoredChatMessage>)>> {
@@ -941,12 +943,15 @@ fn shared_session(
         .map(|(_, id)| id.clone())
         .or_else(|| messages.last().map(|message| message.id.clone()));
     let snapshot = chats::wire::shared_transcript(&messages, leaf.as_deref());
-    let same_harness = harness == shared.harness;
+    let same_harness = shared
+        .harness
+        .parse()
+        .is_ok_and(|shared: agents::Harness| shared == *harness);
     let session = StoredChatSession {
         profile_id: None,
         id: id.to_string(),
         project_id: project_id.to_string(),
-        harness: harness.to_string(),
+        harness: harness.clone(),
         native_session_id: None,
         native_fork_at: None,
         title: shared.title.clone(),

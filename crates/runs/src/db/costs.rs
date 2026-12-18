@@ -1,12 +1,12 @@
+use super::schema::runs;
 use super::RunsDb;
+use compute::LaunchSpec;
 use diesel::prelude::*;
 use diesel::sqlite::expression::dsl::json_extract_string;
 use diesel::OptionalExtension;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::Value;
-use store::schema::runs;
-use store::LaunchSpec;
 use system::error::{anyhow, Result};
 use system::usage::{Cost, TokenUsage};
 
@@ -29,7 +29,7 @@ pub struct UnbilledRun {
 }
 
 pub struct SpentSample {
-    pub harness: String,
+    pub harness: agents::Harness,
     pub profile: Option<String>,
     pub day: String,
     pub usage: TokenUsage,
@@ -167,80 +167,18 @@ impl RunsDb<'_> {
             .collect())
     }
 
-    pub fn spent_samples(self, from: i64, to: i64) -> Result<Vec<SpentSample>> {
-        use store::schema::{
-            chat_sessions, chat_turns, chat_usage_executions as executions,
-            chat_usage_samples as samples,
-        };
-        type Row = (
-            String,
-            Option<String>,
-            Value,
-            Option<i64>,
-            Option<String>,
-            Option<String>,
-        );
-        let mut conn = self.conn();
-        let recorded = samples::table
-            .left_join(executions::table.on(executions::execution_id.eq(samples::execution_id)))
-            .left_join(chat_turns::table.on(chat_turns::id.eq(executions::turn_id)))
-            .filter(samples::recorded_at.ge(from))
-            .filter(samples::recorded_at.lt(to))
-            .select((
-                samples::harness,
-                store_sql::date_with(samples::recorded_at / 1000_i64, "unixepoch", "localtime"),
-                samples::usage_json,
-                samples::cost_micros,
-                samples::cost_currency,
-                chat_turns::session_id.nullable(),
-                executions::turn_id.nullable(),
-            ))
-            .load::<(
-                String,
-                Option<String>,
-                Value,
-                Option<i64>,
-                Option<String>,
-                Option<String>,
-                Option<String>,
-            )>(&mut *conn)?
-            .into_iter()
-            .map(|(harness, day, usage, micros, currency, session, turn)| {
-                let late = turn.as_deref().and_then(|turn| {
-                    turn.get(..11)
-                        .filter(|prefix| prefix.eq_ignore_ascii_case("codex-late:"))?;
-                    let rest = &turn[11..];
-                    Some(rest[..rest.find(':')?].to_string())
-                });
-                (harness, day, usage, micros, currency, session.or(late))
-            });
-        let unrecorded = samples::table
-            .inner_join(executions::table.on(executions::execution_id.eq(samples::execution_id)))
-            .inner_join(chat_turns::table.on(chat_turns::id.eq(executions::turn_id)))
-            .filter(samples::recorded_at.is_null())
-            .filter(chat_turns::created_at.ge(from))
-            .filter(chat_turns::created_at.lt(to))
-            .select((
-                samples::harness,
-                store_sql::date_with(chat_turns::created_at / 1000_i64, "unixepoch", "localtime"),
-                samples::usage_json,
-                samples::cost_micros,
-                samples::cost_currency,
-                chat_turns::session_id.nullable(),
-            ))
-            .load::<Row>(&mut *conn)?;
-        let rows = recorded.chain(unrecorded).collect::<Vec<Row>>();
-        let chats = chat_sessions::table
-            .filter(chat_sessions::id.eq_any(rows.iter().filter_map(|row| row.5.as_ref())))
-            .select((
-                chat_sessions::id,
-                chat_sessions::harness,
-                chat_sessions::profile_id,
-            ))
-            .load::<(String, String, Option<String>)>(&mut *conn)?
-            .into_iter()
-            .map(|(id, harness, profile)| (id, (harness, profile)))
-            .collect::<std::collections::HashMap<_, _>>();
+    pub fn spent_samples(
+        self,
+        owners: store::Owners,
+        from: i64,
+        to: i64,
+    ) -> Result<Vec<SpentSample>> {
+        let rows = turns::db::usage_samples(self.0, from, to)?;
+        let sessions = rows
+            .iter()
+            .filter_map(|row| row.5.clone())
+            .collect::<Vec<_>>();
+        let chats = owners.chats.chat_agents(self.0, &sessions)?;
         rows.into_iter()
             .map(|(harness, day, usage, micros, currency, chat)| {
                 let profile = chat

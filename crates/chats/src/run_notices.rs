@@ -1,3 +1,4 @@
+use crate::db::ChatStore;
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -32,6 +33,7 @@ pub async fn send_run_notice_batch(
     notices: &[runs::RunNotice],
     guard: Reservation,
 ) -> Result<TurnSubmission> {
+    let owners = chat.owners;
     let store = Store::open()?;
     let existing = turns::Turns::turn_by_client_id(&store, session_id, &notices[0].client_turn_id)?;
     if let Some(turn) = existing.as_ref().filter(|turn| {
@@ -60,20 +62,20 @@ pub async fn send_run_notice_batch(
         let session = store
             .get_chat_session(session_id)?
             .ok_or_else(|| PermanentRunNoticeError("Chat was deleted".into()))?;
-        let launch = if session.harness.starts_with("acp:") {
+        let launch = if session.harness.is_acp() {
             Some(
-                match turns::Turns::acp_state(&store, session_id)? {
+                match turns::Turns::native_state(&store, session_id)? {
                     Some(state) => Some(state),
                     None if session.native_session_id.is_some()
-                        || !agents::custom_agent_definitions()
-                            .iter()
-                            .any(|definition| definition.id == session.harness) =>
+                        || agents::acp_definition(&session.harness).is_none() =>
                     {
                         None
                     }
-                    None => turns::Turns::ensure_acp_state(&store, session_id)?,
+                    None => turns::Turns::ensure_native_state(&store, owners.chats, session_id)?,
                 }
-                .filter(|state| state.launch.id == session.harness)
+                .map(agents::AcpSessionState::parse)
+                .transpose()?
+                .filter(|state| state.launched_as(&session.harness))
                 .ok_or_else(|| {
                     PermanentRunNoticeError("Chat harness is no longer configured".into())
                 })?
@@ -83,7 +85,7 @@ pub async fn send_run_notice_batch(
             None
         };
         let info = match launch {
-            Some(launch) => agents::detect_launched(launch, agents::Depth::Snapshot).await,
+            Some(launch) => agents::detect_launched(launch, agents::Depth::Snapshot).await?,
             None => {
                 if agents::agent(&session.harness).is_none() {
                     return Err(PermanentRunNoticeError(
@@ -156,7 +158,7 @@ pub fn run_notice_request(
         .iter()
         .map(|notice| {
             let mut body = std::borrow::Cow::Borrowed(notice.body.as_str());
-            if notice.kind == store::TERMINAL
+            if notice.kind == runs::TERMINAL
                 && !notices.iter().any(|other| {
                     other.run_id == notice.run_id && other.dedupe == runs::INCOMPLETE_SIGNAL_NOTICE
                 })
@@ -285,6 +287,7 @@ pub async fn process_run_notices(
     store: Store,
     gate: &turns::LeaseGate,
 ) -> Result<Vec<String>> {
+    let owners = chat.owners;
     let mut held = Vec::new();
     if gate.moving() {
         return Ok(held);
@@ -310,7 +313,7 @@ pub async fn process_run_notices(
             guard.release().await;
             return Ok(held);
         }
-        let Some(notices) = runs::Runs::notice_batch(&store, &session_id)? else {
+        let Some(notices) = runs::Runs::notice_batch(owners, &store, &session_id)? else {
             held.push(session_id);
             guard.release().await;
             continue;
@@ -331,7 +334,7 @@ pub async fn process_run_notices(
                             return;
                         }
                         let notices = match Store::open()
-                            .and_then(|store| runs::Runs::notice_batch(&store, &session))
+                            .and_then(|store| runs::Runs::notice_batch(owners, &store, &session))
                         {
                             Ok(Some(notices)) => notices,
                             Ok(None) => {

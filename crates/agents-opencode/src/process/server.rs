@@ -18,8 +18,6 @@ use agents_contract::{InterruptOutcome, OrxTools, SessionHost, SkillsFingerprint
 use agents_shared::native_store::NativeStore;
 use system::error::{anyhow, Context, Result};
 
-const HARNESS: &str = "opencode";
-
 const COMPACTION_TIMEOUT: Duration = Duration::from_secs(300);
 const ADOPT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -170,7 +168,7 @@ impl Resident {
 
     fn owner(&self, session_id: &str) -> Result<Value> {
         Ok(keep::Owner::Agent {
-            harness: HARNESS.into(),
+            harness: SPEC.id.to_string(),
             session_id: session_id.into(),
             state: serde_json::to_value(self)?,
         }
@@ -268,7 +266,7 @@ async fn spawn_agent(
             .env("OPENCODE_CONFIG_PROJECT_DISABLE", "1");
     }
     let owner = keep::Owner::Agent {
-        harness: HARNESS.into(),
+        harness: SPEC.id.to_string(),
         session_id: session_id.into(),
         state: Value::Null,
     };
@@ -461,6 +459,7 @@ pub fn host() -> &'static Arc<AgentHost> {
 
 pub struct AgentHost {
     model_override: std::sync::OnceLock<String>,
+    native_session_ids: std::sync::OnceLock<agents_contract::NativeSessionIds>,
     spawn_lock: Mutex<()>,
     inner: Mutex<HashMap<String, AgentChild>>,
     starting: std::sync::Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
@@ -490,6 +489,7 @@ impl AgentHost {
     fn new() -> Self {
         Self {
             model_override: std::sync::OnceLock::new(),
+            native_session_ids: std::sync::OnceLock::new(),
             spawn_lock: Mutex::new(()),
             inner: Mutex::new(HashMap::new()),
             starting: std::sync::Mutex::new(HashMap::new()),
@@ -499,6 +499,17 @@ impl AgentHost {
 
     pub fn model_override(&self) -> Option<&str> {
         self.model_override.get().map(String::as_str)
+    }
+
+    pub fn set_native_session_ids(&self, native_session_ids: agents_contract::NativeSessionIds) {
+        let _ = self.native_session_ids.set(native_session_ids);
+    }
+
+    pub(crate) fn native_session_ids(&self) -> Result<Vec<String>> {
+        let native_session_ids = self.native_session_ids.get().ok_or_else(|| {
+            anyhow!("internal: OpenCode's database was opened before `orx up` started its host")
+        })?;
+        native_session_ids(&crate::process::native::SPEC.id)
     }
 
     pub fn set_model_override(&self, model: Option<String>) {

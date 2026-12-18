@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
-use crate::registry::{builtin_agents, lookup as agent};
-use agents_contract::ProfileIdentity;
+use crate::registry::{agent, builtin_agents};
+use agents_contract::{Harness, ProfileIdentity};
 use agents_contract::{HarnessAuthState, HarnessInfo};
 use agents_shared::accounts::profiles::{
     forget, invalid_home, label, labels, removed, save, validate_name, Profile, WRITE_LOCK,
@@ -13,16 +13,16 @@ use agents_shared::accounts::profiles::{
 pub use agents_shared::accounts::profiles::{present, validate_icon, Edit, Icon};
 use system::error::{anyhow, bail, Context, Result};
 
-pub fn harness_of(id: &str) -> Option<&'static str> {
+pub fn harness_of(id: &str) -> Option<Harness> {
     builtin_agents()
         .into_iter()
         .map(agents_contract::Driver::spec)
         .find(|spec| spec.owns_profile(id))
-        .map(|spec| &*spec.id)
+        .map(|spec| spec.id.clone())
 }
 
 fn read() -> Result<BTreeMap<String, Profile>> {
-    agents_shared::accounts::profiles::read(|id, harness| harness_of(id) == Some(harness))
+    agents_shared::accounts::profiles::read(|id, harness| harness_of(id).as_ref() == Some(harness))
 }
 
 fn validate_logo(logo: &str) -> Result<()> {
@@ -63,7 +63,10 @@ pub fn edit(key: &str, edit: &Edit) -> Result<bool> {
             save(&profiles)?;
         }
         (true, false)
-    } else if agent(key).is_some() {
+    } else if key
+        .parse::<Harness>()
+        .is_ok_and(|harness| agent(&harness).is_some())
+    {
         (false, false)
     } else {
         bail!("Choose an existing agent");
@@ -79,7 +82,7 @@ pub fn edit(key: &str, edit: &Edit) -> Result<bool> {
     Ok(relabels)
 }
 
-pub fn create(harness: &str, name: &str, icon: Option<Value>) -> Result<String> {
+pub fn create(harness: &Harness, name: &str, icon: Option<Value>) -> Result<String> {
     let (agent, prefix) = agent(harness)
         .and_then(|agent| {
             let prefix = agent.spec().profile_prefix?;
@@ -107,7 +110,7 @@ pub fn create(harness: &str, name: &str, icon: Option<Value>) -> Result<String> 
     profiles.insert(
         id.clone(),
         Profile {
-            harness: harness.to_string(),
+            harness: harness.clone(),
             name: name.to_string(),
             icon,
             created_at: system::now_ms(),
@@ -120,7 +123,7 @@ pub fn create(harness: &str, name: &str, icon: Option<Value>) -> Result<String> 
     Ok(id)
 }
 
-pub fn home(id: &str, harness: &str) -> Result<PathBuf> {
+pub fn home(id: &str, harness: &Harness) -> Result<PathBuf> {
     match agent(harness).filter(|agent| agent.spec().profile_prefix.is_some()) {
         Some(agent) => {
             if !agent.spec().owns_profile(id) {
@@ -135,14 +138,14 @@ pub fn home(id: &str, harness: &str) -> Result<PathBuf> {
 
 pub fn login_env(id: &str) -> Result<Vec<(&'static str, OsString)>> {
     harness_of(id)
-        .and_then(agent)
+        .and_then(|harness| agent(&harness))
         .ok_or_else(|| anyhow!("Choose an existing agent account"))?
         .profile_login_env(id)
 }
 
 pub fn remove(id: &str) -> Result<()> {
     let agent = harness_of(id)
-        .and_then(agent)
+        .and_then(|harness| agent(&harness))
         .ok_or_else(|| anyhow!("Choose an existing agent account"))?;
     let _guard = WRITE_LOCK
         .lock()
@@ -182,7 +185,7 @@ pub fn remove(id: &str) -> Result<()> {
 }
 
 pub struct StoredProfile {
-    pub harness: String,
+    pub harness: Harness,
     pub identity: ProfileIdentity,
 }
 

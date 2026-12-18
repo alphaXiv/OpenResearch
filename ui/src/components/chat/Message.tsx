@@ -7,7 +7,7 @@ import { copyToClipboard } from "../../clipboard";
 import { fmtBytes } from "../../i18n";
 import { useLocale } from "../../locale";
 import { ArrowRightLeft, ChevronLeft, ChevronRight, Copy, Link, Pencil, SquareTerminal } from "lucide-react";
-import { fmtNumber, modelLabel, type ChatMessage, type ChatPart, type HarnessId, type SkillInfo } from "../../api";
+import { fmtNumber, modelLabel, type ChatMessage, type ChatPart, type SkillInfo } from "../../api";
 import type { OrxSource, RespondReq } from "../../api.gen";
 import {
   splitResponseParts,
@@ -97,7 +97,7 @@ function SwitchNotice({ part }: { part: ChatPart }) {
   const harness = inputString(input, "harness") ?? "";
   const name = inputString(input, "name") ?? harness;
   const model = inputString(input, "model");
-  const label = model && (modelName({ harness: harness as HarnessId, profile: inputString(input, "profile"), model }) ?? modelLabel(model));
+  const label = model && (modelName({ harness, profile: inputString(input, "profile"), model }) ?? modelLabel(model));
   return (
     <div role="status" data-provider-switch className="flex items-center gap-2 py-2 text-sm text-subtext">
       <ArrowRightLeft size={16} className="shrink-0" aria-hidden="true" />

@@ -1300,6 +1300,7 @@
   "chat_new_chat_placeholder": "صِف ما تريد تجربته تاليًا، أو أضف أوراقًا وملفات بـ @، أو اكتب / للأوامر والمهارات.",
   "chat_followup_placeholder": "اطرح سؤال متابعة، أو قدّم ملاحظاتك، أو أضف أوراقًا وملفات بـ @.",
   "chat_harness_unavailable": "{harness} غير متاح — افتح مُنتقي النماذج",
+  "chat_harness_needs_update": "حدّث OpenResearch لمتابعة العمل مع {harness}",
   "chat_selected_harness_unavailable": "الوكيل المحدد غير متاح",
   "chat_session_not_created": "لم تُنشأ جلسة المحادثة",
   "new_project_location_required": "موقع المشروع مطلوب.",

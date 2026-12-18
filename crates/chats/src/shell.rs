@@ -1,3 +1,4 @@
+use crate::db::ChatStore;
 use crate::db::ChatsDb;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -174,6 +175,7 @@ impl Chats {
         command: String,
         cwd: PathBuf,
     ) -> Result<WireMessage> {
+        let owners = self.owners;
         let mut spawn = system::process::tokio_command(system::process::bash_program());
         spawn
             .arg("-c")
@@ -190,7 +192,7 @@ impl Chats {
             system::shell_env::list_synced_env().into_iter().collect();
         let store = Store::open()?;
         if let Some(session) = store.get_chat_session(session_id)? {
-            for var in store.project_env(&session.project_id)? {
+            for var in ::projects::project_env(&store, &session.project_id)? {
                 saved_env.insert(var.key, var.value);
             }
         }
@@ -285,6 +287,7 @@ impl Chats {
         };
         message.parent_id = turns::Turns::upsert_message_on_branch(
             &store,
+            owners,
             &StoredChatMessage {
                 id: message.id.clone(),
                 session_id: session_id.to_string(),

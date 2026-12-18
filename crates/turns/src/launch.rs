@@ -88,6 +88,7 @@ impl Turns {
             }
             if let Ok(true) = Store::open().and_then(|store| {
                 TurnsDb(&store).update_chat_turn_progress(
+                    ctx.host.owners,
                     &ctx.turn_id,
                     "running",
                     ctx.delivery_state.as_str(),
@@ -108,11 +109,15 @@ impl Turns {
                     message: error.to_string(),
                     delivery: DeliveryState::NotSent,
                 }),
-                Ok(_) => match sink::session_harness(&ctx.harness, &ctx.session_id) {
+                Ok(_) => match sink::session_harness(
+                    ctx.host.owners.chats,
+                    &ctx.harness,
+                    &ctx.session_id,
+                ) {
                     Some(harness) => sink::run_turn(harness.as_ref(), &mut ctx).await,
                     None => Err(agents::TurnFailure {
                         kind: "unknown_harness",
-                        message: format!("unknown agent: {}", ctx.harness),
+                        message: agents::unknown_agent(&ctx.harness).to_string(),
                         delivery: DeliveryState::Rejected,
                     }),
                 },
@@ -180,7 +185,7 @@ impl Turns {
             } else if let Ok(store) = Store::open() {
                 ctx.clear_retry_status();
                 TurnsDb(&store)
-                    .complete_chat_turn(&ctx.turn_id)
+                    .complete_chat_turn(ctx.host.owners, &ctx.turn_id)
                     .unwrap_or(false)
             } else {
                 false
@@ -190,7 +195,7 @@ impl Turns {
                     TurnsDb(&store).finalize_turn_usage(&ctx.turn_id, usage_outcome)
                 });
             }
-            account::telemetry::retry_outbox();
+            account::telemetry::retry_outbox(ctx.host.owners);
             ctx.assistant.completed_at = Some(now_ms());
             let _ = ctx.flush();
             if let Some(path) = ctx.target_event_path.as_ref() {
@@ -202,7 +207,7 @@ impl Turns {
                     let _ = TurnsDb(&store).set_chat_session_context_usage(&ctx.session_id, &json);
                 }
             }
-            let account = (ctx.harness.as_str(), ctx.profile.as_deref());
+            let account = (&ctx.harness, ctx.profile.as_deref());
             let model = ctx.model.as_deref();
             if let Some(since) = limited_at {
                 if let Some(reset) = ctx.usage_resets.account.filter(|at| *at > now_ms()) {
@@ -274,13 +279,15 @@ impl Turns {
         }
         self.cancel_pending_permissions(session_id);
         let (session, delegator) = if let Ok(store) = Store::open() {
-            let _ = TurnsDb(&store).touch_chat_session(session_id);
-            let session = store
-                .get_chat_session(session_id)
+            let _ = TurnsDb(&store).touch_chat_session(self.owners, session_id);
+            let session = self
+                .owners
+                .chats
+                .get_chat_session(&store, session_id)
                 .ok()
                 .flatten()
                 .map(|session| self.observer().session_view(Some(&store), &session));
-            (session, Self::delegator(&store, session_id))
+            (session, self.delegator(&store, session_id))
         } else {
             (None, None)
         };

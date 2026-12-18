@@ -1,8 +1,9 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use api::{not_found, ApiError, StatusCode};
+use compute::StoredRun;
 use serde::Serialize;
-use store::{LocalExperiment, Store, StoredRun};
+use store::{LocalExperiment, Store};
 use system::error::Result;
 use system::now_ms;
 
@@ -99,10 +100,11 @@ impl Runs {
     }
 
     pub fn shown_runs(&self, store: &Store) -> Result<ChatShownRunList> {
+        let owners = self.owners;
         let mut failed_sessions = BTreeSet::new();
         let mut watched = HashMap::new();
         let mut runs = Vec::new();
-        for item in RunsDb(store).chat_shown_runs()? {
+        for item in RunsDb(store).chat_shown_runs(owners)? {
             let run = match self.api_run(store, &item.run) {
                 Ok(run) => run,
                 Err(error) => {
@@ -144,15 +146,16 @@ impl Runs {
     }
 
     pub fn dismiss_shown(
+        owners: store::Owners,
         store: &Store,
         session_id: &str,
         run_id: &str,
     ) -> std::result::Result<(), ApiError> {
-        if store.get_chat_session(session_id)?.is_none() {
+        if owners.chats.get_chat_session(store, session_id)?.is_none() {
             return Err(not_found("chat"));
         }
         crate::resolve::resolve_run(store, run_id)?;
-        match RunsDb(store).dismiss_chat_run(session_id, run_id)? {
+        match RunsDb(store).dismiss_chat_run(owners, session_id, run_id)? {
             RunDismissal::Dismissed => Ok(()),
             RunDismissal::NotAssociated => Err(not_found("run in this chat")),
             RunDismissal::Refused(reason) => Err(ApiError(StatusCode::CONFLICT, reason.into())),
@@ -164,8 +167,10 @@ impl Runs {
         store: &Store,
         session_id: &str,
     ) -> std::result::Result<SessionExperiments, ApiError> {
-        store
-            .get_chat_session(session_id)?
+        let owners = self.owners;
+        owners
+            .chats
+            .get_chat_session(store, session_id)?
             .ok_or_else(|| not_found("chat session"))?;
         let experiments = RunsDb(store)
             .list_experiments_by_chat_session(session_id)?
@@ -199,6 +204,7 @@ impl Runs {
         reason: &str,
         stop: Option<&StopContext>,
     ) -> Result<Vec<String>> {
+        let owners = self.owners;
         let mut cancelled = Vec::new();
         let mut failures = Vec::new();
         for (chat, run) in runs {
@@ -210,14 +216,18 @@ impl Runs {
         if !cancelled.is_empty() {
             let store = Store::open()?;
             for (chat, run_id) in &cancelled {
-                RunsDb(&store).dismiss_run_notices(run_id, chat, now_ms())?;
+                RunsDb(&store).dismiss_run_notices(owners, run_id, chat, now_ms())?;
             }
         }
         Ok(failures)
     }
 
-    pub fn notice_batch(store: &Store, chat: &str) -> Result<Option<Vec<RunNotice>>> {
-        let notices = RunsDb(store).run_notice_batch(chat)?;
+    pub fn notice_batch(
+        owners: store::Owners,
+        store: &Store,
+        chat: &str,
+    ) -> Result<Option<Vec<RunNotice>>> {
+        let notices = RunsDb(store).run_notice_batch(owners, chat)?;
         Ok((!notices.is_empty()).then_some(notices))
     }
 
@@ -244,12 +254,14 @@ impl Runs {
     }
 
     pub fn notice_chats(&self, store: &Store, now: i64) -> Result<Vec<String>> {
+        let owners = self.owners;
         RunsDb(store).expire_run_notice_batches(now)?;
-        RunsDb(store).retire_unadmitted_flag_wakes(now)?;
+        RunsDb(store).retire_unadmitted_flag_wakes(owners, now)?;
         for run in RunsDb(store).retire_unconfirmed_flag_wakes(None, now)? {
             self.flag_changed(run);
         }
-        if let Err(error) = crate::flags::follow_up_flags(store, now, |run| self.flag_changed(run))
+        if let Err(error) =
+            crate::flags::follow_up_flags(owners, store, now, |run| self.flag_changed(run))
         {
             eprintln!("orx up: run notices: following up flags: {error:#}");
         }

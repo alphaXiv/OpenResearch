@@ -18,10 +18,10 @@ pub async fn generate_name(
     let request = OneShot {
         profile,
         model,
-        ..agents_shared::title::title_request(prompt)
+        ..crate::title::title_request(prompt)
     };
     let raw = one_shot(agent, request).await.ok()?;
-    agents_shared::title::sanitize_title(&raw)
+    crate::title::sanitize_title(&raw)
 }
 
 pub async fn one_shot(agent: &dyn agents_contract::Driver, request: OneShot<'_>) -> Result<String> {

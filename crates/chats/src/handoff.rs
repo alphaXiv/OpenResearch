@@ -1,3 +1,4 @@
+use crate::db::ChatStore;
 use std::collections::HashSet;
 use std::fmt::Write;
 
@@ -179,8 +180,9 @@ pub fn snapshot<'a>(
                 "Agent switched: {} → {}.",
                 change["fromHarness"]
                     .as_str()
-                    .or(message.native_harness.as_deref())
-                    .unwrap_or("unknown"),
+                    .map(str::to_string)
+                    .or(message.native_harness.as_ref().map(ToString::to_string))
+                    .unwrap_or_else(|| "unknown".into()),
                 change["harness"].as_str().unwrap_or("unknown"),
             );
         } else if text.is_empty() {
@@ -237,11 +239,7 @@ pub fn position(
 ) -> Position {
     let seen = path.iter().rposition(|message| {
         message.role == "assistant"
-            && message
-                .native_harness
-                .as_deref()
-                .unwrap_or(&session.harness)
-                == session.harness
+            && message.native_harness.as_ref().unwrap_or(&session.harness) == &session.harness
             && session.native_session_id.is_some()
             && message.result_native_session_id == session.native_session_id
             && (session.native_fork_at.is_none()
@@ -252,8 +250,8 @@ pub fn position(
     let switched = tail.iter().any(|message| {
         message
             .native_harness
-            .as_deref()
-            .is_some_and(|harness| harness != session.harness)
+            .as_ref()
+            .is_some_and(|harness| *harness != session.harness)
             || stored_to_wire(message)
                 .parts
                 .iter()
@@ -266,7 +264,7 @@ pub fn position(
             .find(|part| part.tool.as_deref() == Some(SWITCH_TOOL))
             .and_then(|part| part.state)
             .and_then(|state| state.input)
-            .filter(|input| input["harness"].as_str() == Some(&session.harness))
+            .filter(|input| input["harness"].as_str() == Some(session.harness.to_string().as_str()))
             .and_then(|input| input["contextWindow"].as_u64())
     });
     Position {
@@ -286,11 +284,12 @@ pub fn position_for(store: &Store, session: &StoredChatSession) -> Result<Positi
     Ok(position(
         session,
         &path,
-        &ChatsDb(store).unconfirmed_chat_replies(&session.id)?,
+        &turns::db::unconfirmed_chat_replies(store, &session.id)?,
     ))
 }
 
 pub fn context(
+    owners: store::Owners,
     store: &Store,
     session: &StoredChatSession,
     prompt: Option<&str>,
@@ -325,9 +324,14 @@ pub fn context(
         return Ok(String::new());
     }
     let mut state = format!("Chat: `{}`\n", session.id);
-    if let Some(project) = store.get_local_project(&session.project_id)? {
-        let checkout =
-            projects::checkout(store, &project, Some(&session.id), projects::Create::No)?;
+    if let Some(project) = ::projects::get_local_project(store, &session.project_id)? {
+        let checkout = projects::checkout(
+            store,
+            owners,
+            &project,
+            Some(&session.id),
+            projects::Create::No,
+        )?;
         if checkout.kind == projects::CheckoutKind::Worktree {
             let cwd = projects::git::Repo::open(checkout.root);
             let _ = writeln!(state, "Worktree: {}", cwd.path().display());
@@ -431,6 +435,7 @@ pub fn context(
 }
 
 pub fn turn_text(
+    owners: store::Owners,
     store: &Store,
     session: &StoredChatSession,
     turn: &StoredChatTurn,
@@ -449,6 +454,7 @@ pub fn turn_text(
             .as_deref()
             .or(session.active_leaf_id.as_deref());
         let context = context(
+            owners,
             store,
             session,
             prompt,
@@ -489,17 +495,27 @@ pub fn rebase_prepared_attachment_paths(input: &str) -> String {
         .join("\n")
 }
 
-pub fn recovery_snapshot(session_id: &str, current_turn_id: &str) -> Result<String> {
+pub fn recovery_snapshot(
+    owners: store::Owners,
+    session_id: &str,
+    current_turn_id: &str,
+) -> Result<String> {
     let store = Store::open()?;
     let session = store
         .get_chat_session(session_id)?
         .ok_or_else(|| system::error::anyhow!("chat session not found"))?;
-    let current_user_id = ChatsDb(&store)
-        .get_chat_turn(session_id, current_turn_id)?
+    let current_user_id = turns::db::get_chat_turn(&store, session_id, current_turn_id)?
         .and_then(|turn| turn.user_message_id);
     let window = session
         .context_usage_json
         .as_ref()
         .and_then(|usage| usage["contextWindow"].as_u64());
-    context(&store, &session, current_user_id.as_deref(), None, window)
+    context(
+        owners,
+        &store,
+        &session,
+        current_user_id.as_deref(),
+        None,
+        window,
+    )
 }

@@ -2,7 +2,8 @@ use super::*;
 
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct SkillsQ {
-    harness: Option<String>,
+    #[schemars(with = "Option<String>")]
+    harness: Option<agents::Harness>,
     project: Option<String>,
 }
 
@@ -22,7 +23,8 @@ pub struct SkillEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     plugin: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    harness: Option<Option<String>>,
+    #[schemars(with = "Option<Option<String>>")]
+    harness: Option<Option<agents::Harness>>,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -61,16 +63,17 @@ impl Command for ListSkills {
 
     async fn handle(_: Cx, (): (), q: SkillsQ) -> std::result::Result<SkillList, ApiError> {
         tokio::task::spawn_blocking(move || {
-            let project = q
-                .project
-                .as_deref()
-                .and_then(|id| Store::open().ok()?.get_local_project(id).ok().flatten());
+            let project = q.project.as_deref().and_then(|id| {
+                crate::get_local_project(&Store::open().ok()?, id)
+                    .ok()
+                    .flatten()
+            });
             let project_skills = project
                 .as_ref()
                 .map(|project| {
                     crate::skills::uploaded::list_project_skills(
                         std::path::Path::new(&project.repo_path),
-                        q.harness.as_deref(),
+                        q.harness.as_ref(),
                     )
                 })
                 .unwrap_or_default();
@@ -90,7 +93,7 @@ impl Command for ListSkills {
             for s in crate::skills::bundled::skills(crate::skills::bundled::SkillSet::Local) {
                 skills.push(builtin(s.name, s.description()));
             }
-            for s in crate::skills::uploaded::list_for_harness(q.harness.as_deref()) {
+            for s in crate::skills::uploaded::list_for_harness(q.harness.as_ref()) {
                 skills.push(SkillEntry {
                     name: if project_names.contains(&s.name) {
                         format!("{}@u", s.name)
@@ -140,7 +143,7 @@ impl Command for GetSkill {
         let github_enabled = if let Some(project_id) = q.project.as_deref() {
             Store::open()
                 .ok()
-                .and_then(|store| store.get_local_project(project_id).ok().flatten())
+                .and_then(|store| crate::get_local_project(&store, project_id).ok().flatten())
                 .is_some_and(|project| project.github_enabled())
         } else {
             false
@@ -163,12 +166,16 @@ impl Command for GetSkill {
         let project_repo = q
             .project
             .as_deref()
-            .and_then(|id| Store::open().ok()?.get_local_project(id).ok().flatten())
+            .and_then(|id| {
+                crate::get_local_project(&Store::open().ok()?, id)
+                    .ok()
+                    .flatten()
+            })
             .map(|project| project.repo_path);
         let content = tokio::task::spawn_blocking(move || {
             crate::skills::uploaded::content(
                 &skill_name,
-                q.harness.as_deref(),
+                q.harness.as_ref(),
                 project_repo.as_deref().map(std::path::Path::new),
             )
         })

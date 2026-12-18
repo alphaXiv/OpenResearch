@@ -1,21 +1,6 @@
-use super::{schema, Store};
-use diesel::prelude::*;
 use serde::{Deserialize, Serialize};
-use system::error::Result;
 
-#[derive(
-    Debug,
-    Clone,
-    PartialEq,
-    Eq,
-    Serialize,
-    Deserialize,
-    Queryable,
-    Selectable,
-    Insertable,
-    schemars::JsonSchema,
-)]
-#[diesel(table_name = schema::runs, check_for_backend(diesel::sqlite::Sqlite))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredRun {
     pub id: String,
@@ -88,40 +73,6 @@ pub struct EngineRunState {
     pub cancel_accepted_at: Option<i64>,
     pub launch: Option<LaunchSpec>,
     pub notify_cursor: Option<NotifyCursor>,
-}
-
-impl Store {
-    pub fn count_active_runs(
-        &self,
-        processes_alive: impl Fn(&std::path::Path) -> Result<bool>,
-    ) -> Result<usize> {
-        use schema::runs;
-        let active = runs::table
-            .filter(runs::status.eq_any(["submitting", "starting", "running"]))
-            .select(runs::id)
-            .load::<String>(&mut *self.conn())?
-            .into_iter()
-            .collect::<std::collections::HashSet<_>>();
-        let mut count = active.len();
-        let entries = match std::fs::read_dir(self.data_dir.join("local-runs")) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(count),
-            Err(_) => return Ok(count + 1),
-        };
-        for entry in entries {
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(_) => return Ok(count + 1),
-            };
-            if active.contains(entry.file_name().to_string_lossy().as_ref()) {
-                continue;
-            }
-            if processes_alive(&entry.path()).unwrap_or(true) {
-                count += 1;
-            }
-        }
-        Ok(count)
-    }
 }
 
 pub fn public_backend(value: &serde_json::Value, launch: Option<&LaunchSpec>) -> serde_json::Value {
@@ -234,53 +185,5 @@ impl Phase {
 
     pub fn is_terminal(self) -> bool {
         self.rank() == 3
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum RunStatus {
-    Phase(Phase),
-    Other(String),
-}
-
-impl RunStatus {
-    pub fn as_str(&self) -> &str {
-        match self {
-            Self::Phase(phase) => phase.as_str(),
-            Self::Other(status) => status,
-        }
-    }
-}
-
-impl From<&str> for RunStatus {
-    fn from(status: &str) -> Self {
-        Phase::parse(status).map_or_else(|| Self::Other(status.to_owned()), Self::Phase)
-    }
-}
-
-impl PartialEq<&str> for RunStatus {
-    fn eq(&self, other: &&str) -> bool {
-        self.as_str() == *other
-    }
-}
-
-impl std::fmt::Display for RunStatus {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl schemars::JsonSchema for RunStatus {
-    fn inline_schema() -> bool {
-        true
-    }
-
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "RunStatusOrOther".into()
-    }
-
-    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        generator.subschema_for::<Phase>()
     }
 }

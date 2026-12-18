@@ -43,8 +43,7 @@ fn env_settings_json(project_id: Option<&str>) -> Result<EnvSettings> {
         .collect();
     let project_vars = match project_id {
         Some(project_id) => Some(
-            store
-                .project_env(project_id)?
+            ::projects::project_env(&store, project_id)?
                 .iter()
                 .map(|var| row(&var.key, &var.value, var.description.as_ref()))
                 .collect(),
@@ -123,7 +122,9 @@ impl command::Command for SetEnvVar {
                     ::runs::resolve::resolve_project(&store, project)?;
                 }
                 let saved = match project {
-                    Some(project) => store.project_env(project)?.iter().any(|var| var.key == key),
+                    Some(project) => ::projects::project_env(&store, project)?
+                        .iter()
+                        .any(|var| var.key == key),
                     None => system::shell_env::synced_env_var(&key).is_some(),
                 };
                 if value.is_none() && !saved {
@@ -199,8 +200,7 @@ async fn saved_value(var: SavedEnvVar) -> std::result::Result<String, ApiError> 
             Some(project) => {
                 let store = Store::open()?;
                 ::runs::resolve::resolve_project(&store, project)?;
-                store
-                    .project_env(project)?
+                ::projects::project_env(&store, project)?
                     .into_iter()
                     .find(|saved| saved.key == env_key)
                     .map(|saved| saved.value)

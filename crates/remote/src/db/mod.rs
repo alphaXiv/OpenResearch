@@ -1,4 +1,5 @@
 mod hosts;
+mod schema;
 
 pub use hosts::*;
 

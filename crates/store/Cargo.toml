@@ -11,9 +11,9 @@ dist = false
 workspace = true
 
 [dependencies]
+agents-contract = { path = "../agents-contract" }
 diesel.workspace = true
 diesel_migrations = { version = "2.4", default-features = false, features = ["sqlite"] }
-orx-host-proto = { path = "../orx-host-proto" }
 schemars.workspace = true
 store-sql = { path = "../store-sql" }
 serde.workspace = true

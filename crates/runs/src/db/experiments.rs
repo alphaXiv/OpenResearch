@@ -1,10 +1,12 @@
+use super::rows::ExperimentRow;
+use super::schema;
 use super::validate_deleted_runs;
 use super::RunsDb;
+use compute::StoredRun;
 use diesel::prelude::*;
 use diesel::sql_types::BigInt;
 use serde::Serialize;
 use store::LocalExperiment;
-use store::{schema, StoredRun};
 use system::error::{anyhow, Result};
 use system::now_ms;
 
@@ -14,6 +16,18 @@ pub struct SessionExperiment {
     pub experiment: LocalExperiment,
     pub project_name: String,
     pub current_run: Option<StoredRun>,
+}
+
+pub fn experiments(store: &store::Store, project_id: &str) -> Result<Vec<LocalExperiment>> {
+    use schema::local_experiments;
+    Ok(local_experiments::table
+        .filter(local_experiments::project_id.eq(project_id))
+        .order(local_experiments::created_at.asc())
+        .select(ExperimentRow::as_select())
+        .load::<ExperimentRow>(&mut *store.conn())?
+        .into_iter()
+        .map(LocalExperiment::from)
+        .collect())
 }
 
 impl RunsDb<'_> {
@@ -30,7 +44,10 @@ impl RunsDb<'_> {
             None => None,
         };
         diesel::insert_into(local_experiments::table)
-            .values((e, local_experiments::run_monitor_json.eq(monitor)))
+            .values((
+                ExperimentRow::from(e),
+                local_experiments::run_monitor_json.eq(monitor),
+            ))
             .execute(&mut *self.conn())?;
         tx.commit()
     }
@@ -39,16 +56,17 @@ impl RunsDb<'_> {
         use schema::local_experiments;
         Ok(local_experiments::table
             .find(id)
-            .select(LocalExperiment::as_select())
-            .first(&mut *self.conn())
-            .optional()?)
+            .select(ExperimentRow::as_select())
+            .first::<ExperimentRow>(&mut *self.conn())
+            .optional()?
+            .map(LocalExperiment::from))
     }
 
     pub fn list_experiments_by_chat_session(
         self,
         session_id: &str,
     ) -> Result<Vec<SessionExperiment>> {
-        use schema::{chat_runs, local_experiments, local_projects, runs};
+        use schema::{chat_runs, local_experiments, runs};
         const ACTIVE: [&str; 3] = ["submitting", "starting", "running"];
         let mut conn = self.conn();
         let mut related = local_experiments::table
@@ -97,10 +115,15 @@ impl RunsDb<'_> {
             }
         }
         let mut found = local_experiments::table
-            .inner_join(local_projects::table)
             .filter(local_experiments::id.eq_any(&related))
-            .select((LocalExperiment::as_select(), local_projects::name))
-            .load::<(LocalExperiment, String)>(&mut *conn)?;
+            .select((
+                ExperimentRow::as_select(),
+                ::projects::project_name(store_sql::fragment(local_experiments::project_id)),
+            ))
+            .load::<(ExperimentRow, Option<String>)>(&mut *conn)?
+            .into_iter()
+            .filter_map(|(experiment, name)| Some((LocalExperiment::from(experiment), name?)))
+            .collect::<Vec<_>>();
         drop(conn);
         let order = |experiment: &LocalExperiment| {
             let headline = headlines.get(&experiment.id);

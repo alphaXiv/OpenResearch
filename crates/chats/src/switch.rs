@@ -1,3 +1,4 @@
+use crate::db::ChatStore;
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -22,15 +23,17 @@ use turns::TurnOverrides;
 use turns::{session_harness, transcript::stored_to_wire, TurnEvent};
 use turns::{Occupied, Reserve};
 
-pub fn fresh_branches(session: &StoredChatSession) -> bool {
-    session_harness(&session.harness, &session.id)
+pub fn fresh_branches(owners: store::Owners, session: &StoredChatSession) -> bool {
+    session_harness(owners.chats, &session.harness, &session.id)
         .is_some_and(|agent| agent.spec().caps.fresh_branches)
 }
 
-pub fn refuse_acp_switch(store: &Store, session_id: &str, harness: &str) -> Result<()> {
-    if harness.starts_with("acp:")
-        && turns::Turns::acp_state(store, session_id)?
-            .is_some_and(|state| state.launch.id != harness)
+pub fn refuse_acp_switch(store: &Store, session_id: &str, harness: &agents::Harness) -> Result<()> {
+    if harness.is_acp()
+        && turns::Turns::native_state(store, session_id)?
+            .map(agents::AcpSessionState::parse)
+            .transpose()?
+            .is_some_and(|state| !state.launched_as(harness))
     {
         return Err(anyhow!(
             "This chat already uses another ACP agent. Start a new chat for this agent."
@@ -40,7 +43,7 @@ pub fn refuse_acp_switch(store: &Store, session_id: &str, harness: &str) -> Resu
 }
 
 impl QueuedMessage {
-    fn same_takeover(&self, target: Option<&store::StoredAgentSelection>) -> bool {
+    fn same_takeover(&self, target: Option<&account::StoredAgentSelection>) -> bool {
         self.agent.as_ref().zip(target).is_some_and(|(a, b)| {
             a.harness == b.harness && a.profile == b.profile && a.model == b.model
         })
@@ -51,7 +54,7 @@ impl Chats {
     pub(crate) async fn set_agent(
         self: &Arc<Self>,
         session_id: &str,
-        agent: store::StoredAgentSelection,
+        agent: account::StoredAgentSelection,
     ) -> Result<StoredChatSession> {
         let guard = self
             .turns
@@ -102,8 +105,9 @@ impl Chats {
     pub(crate) async fn switch_agent(
         self: &Arc<Self>,
         session: StoredChatSession,
-        mut agent: store::StoredAgentSelection,
+        mut agent: account::StoredAgentSelection,
     ) -> Result<StoredChatSession> {
+        let owners = self.owners;
         let session_id = session.id.as_str();
         let context_window = self.harnesses.lock().unwrap().as_ref().and_then(|catalog| {
             agents::catalog_entry(catalog, &agent.harness, agent.profile.as_deref())?["models"]
@@ -114,8 +118,7 @@ impl Chats {
         });
         let store = Store::open()?;
         refuse_acp_switch(&store, session_id, &agent.harness)?;
-        let target = agents::agent(&agent.harness)
-            .ok_or_else(|| anyhow!("unknown harness `{}`", agent.harness))?;
+        let target = agents::require_requested(&agent.harness)?;
         let plan_mode = if agents::agent(&session.harness).is_some_and(|agent| {
             (agent.spec().options)().plan_activation == Some(agents::PlanActivation::Command)
         }) {
@@ -145,7 +148,7 @@ impl Chats {
             } else {
                 path.iter()
                     .rev()
-                    .find(|message| message.native_harness.as_deref() == Some(&agent.harness))
+                    .find(|message| message.native_harness.as_ref() == Some(&agent.harness))
                     .and_then(|message| {
                         message
                             .result_native_session_id
@@ -184,7 +187,7 @@ impl Chats {
                 (agent.spec().options)().plan_activation == Some(agents::PlanActivation::Command)
             });
         ChatsDb(&store).switch_chat_agent(
-            session_id,
+            owners,
             &agent,
             resume.as_deref(),
             fork_at.as_deref(),
@@ -205,7 +208,7 @@ impl Chats {
     pub(crate) async fn take_over(
         self: &Arc<Self>,
         session_id: &str,
-        agent: store::StoredAgentSelection,
+        agent: account::StoredAgentSelection,
         text: String,
         overrides: TurnOverrides,
         attachments: Vec<AttachmentRef>,
@@ -307,7 +310,7 @@ impl Chats {
     pub(crate) async fn take_over_agent(
         self: &Arc<Self>,
         session_id: &str,
-        agent: store::StoredAgentSelection,
+        agent: account::StoredAgentSelection,
     ) -> Result<()> {
         let session = Store::open()?
             .get_chat_session(session_id)?
@@ -327,7 +330,7 @@ impl Chats {
     fn reset_queued_settings(
         &self,
         session_id: &str,
-        retarget: Option<&store::StoredAgentSelection>,
+        retarget: Option<&account::StoredAgentSelection>,
     ) -> Result<()> {
         let store = Store::open()?;
         let _mutation = self.queue_persistence.lock().unwrap();

@@ -144,7 +144,7 @@ pub(crate) fn write(path: &std::path::Path) -> anyhow::Result<()> {
     use crate::commands::alphaxiv_mcp::{LIBRARY_READ_TOOLS, RESEARCH_TOOLS, WRITE_TOOLS};
     use crate::commands::up::agent_tools;
 
-    let tools = agent_tools::tools("claude");
+    let tools = agent_tools::tools(&agents::Harness::ClaudeCode);
     let alphaxiv: Vec<Value> = [
         ("research", RESEARCH_TOOLS),
         ("library", LIBRARY_READ_TOOLS),
@@ -249,7 +249,7 @@ pub(crate) fn write(path: &std::path::Path) -> anyhow::Result<()> {
         "mcp": {
             "approve": crate::commands::mcp::approve_tool(),
             "tools": tools,
-            "antigravityTools": agent_tools::tools("antigravity"),
+            "antigravityTools": agent_tools::tools(&agents::Harness::Antigravity),
             "alphaxiv": alphaxiv,
         },
         "cli": command_json(&root, ""),

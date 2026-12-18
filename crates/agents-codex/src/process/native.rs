@@ -1,16 +1,97 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use serde_json::Value;
 
+use agents_contract::options::{HarnessOptions, OptionChoice, PlanActivation};
+use agents_contract::{AgentCaps, AgentSpec, FailureCause, Harness};
 use agents_shared::accounts::installs::ManagedCopy;
 use agents_shared::detect::resolve_symlinks;
 use agents_shared::native_store::{home_dir, user_env_path, NativeStore};
 use system::error::{anyhow, Result};
 use system::shell_env::installs;
 
-pub(crate) use agents_contract::specs::CODEX as SPEC;
+const CODEX_REASONING_LEVELS: [&str; 4] = ["low", "medium", "high", "xhigh"];
+const CODEX_SKILLS_DIR: &str = ".agents/skills";
+
+pub(crate) static SPEC: AgentSpec = AgentSpec {
+    id: Harness::Codex,
+    name: Cow::Borrowed("OpenAI Codex"),
+    caps: AgentCaps {
+        steering: true,
+        resume: true,
+        compaction: true,
+        one_shot_without_tools: true,
+        one_shot_honours_model: true,
+        forks_at_message: false,
+        requires_model: false,
+        fresh_branches: false,
+        service_tiers: true,
+        plan_reset: true,
+        native_permissions: false,
+        spells_variants: false,
+        context_suffix: false,
+        model_in_thread: true,
+        watcher_catalog: true,
+        skill_name_from_dir: false,
+        skills_ignore_config_dir: false,
+        reports_own_cost: false,
+        flagship: Some(agents_contract::Family::Sol),
+    },
+    options: codex_options,
+    session_skills_dir: CODEX_SKILLS_DIR,
+    skill_shim: Some(agents_contract::playbook::CLAUDE_SKILL),
+    login: Some(("codex login", &["login"])),
+    update: Some(("codex update", &["update"])),
+    plan_provider: Some("ChatGPT"),
+    profile_prefix: Some("codex"),
+    model_maker: Some("openai"),
+    aliases: &[],
+    sign_in_hosts: &["auth.openai.com"],
+    wait_limit_secs: None,
+    origin_env: Some("CODEX_THREAD_ID"),
+    placeholder_model: None,
+    routing_model: None,
+    first_party: Some(agents_contract::FirstParty {
+        prefix: "gpt-",
+        cheap: "luna",
+    }),
+    own_watcher: Some(agents_contract::OwnWatcher::Catalog {
+        agent: "Codex",
+        family: "GPT Luna",
+    }),
+    sign_in_env: &["CODEX_API_KEY", "OPENAI_BASE_URL"],
+    failure_kind_prefix: Some("codex_"),
+    failure_kinds: &[("server_overloaded", FailureCause::Overloaded)],
+};
+
+fn codex_options() -> HarnessOptions {
+    HarnessOptions::none()
+        .with_permission_choices(
+            vec![
+                OptionChoice::described(
+                    "ask",
+                    "Ask for approval",
+                    "Ask before commands that need elevated access",
+                ),
+                OptionChoice::described(
+                    "approve-for-me",
+                    "Approve for me",
+                    "Codex reviews approval requests automatically",
+                ),
+                OptionChoice::described(
+                    "full-access",
+                    "Full access",
+                    "Run without sandbox or approval prompts",
+                ),
+            ],
+            "approve-for-me",
+            PlanActivation::Command,
+        )
+        .with_reasoning_levels(&CODEX_REASONING_LEVELS)
+}
 
 pub static COPY: ManagedCopy = ManagedCopy {
     key: "codex",
@@ -22,6 +103,8 @@ pub static COPY: ManagedCopy = ManagedCopy {
             .join(format!("codex{}", std::env::consts::EXE_SUFFIX))
     }),
     major: None,
+    runtime: None,
+    install: Some(&crate::install::Installer),
 };
 
 pub(crate) const UNRENDERED_SKILLS: &[&str] = &["visualize:visualize"];

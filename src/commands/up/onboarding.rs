@@ -1,11 +1,11 @@
 use super::*;
-use crate::db::AppDb;
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct CompleteOnboardingReq {
     profile: Option<String>,
-    harness: String,
+    #[schemars(with = "String")]
+    harness: agents::Harness,
     model: Option<String>,
     permission_mode: Option<String>,
     reasoning_level: Option<String>,
@@ -83,9 +83,7 @@ impl command::Command for CompleteOnboarding {
     ) -> std::result::Result<OnboardingCompletion, ApiError> {
         let state = cx.state;
         state.lifecycle.reject_if_moving()?;
-        if agents::agent(&req.harness).is_none() {
-            return Err(bad_request(format!("unknown agent: {}", req.harness)));
-        }
+        agents::require_requested(&req.harness).map_err(|error| bad_request(error.to_string()))?;
         let nonempty = |value: Option<String>| value.filter(|item| !item.trim().is_empty());
         let permission_mode = nonempty(req.permission_mode);
         if permission_mode.as_deref().is_some_and(|mode| {
@@ -136,21 +134,24 @@ impl command::Command for CompleteOnboarding {
             }
             let completion = local::demo::complete_onboarding(selection)?;
             let store = Store::open()?;
-            AppDb(&store).update_ui_state(&UiStateChanges {
-                preferred_agent: Some(serde_json::to_value(StoredAgentSelection {
-                    profile: completion.selection.profile.clone(),
-                    harness: completion.selection.harness.clone(),
-                    model: completion.selection.model.clone(),
-                    service_tier: None,
-                    permission_mode: preferred_permission_mode(
-                        &completion.selection.harness,
-                        completion.selection.permission_mode.clone(),
-                    ),
-                    reasoning_level: completion.selection.reasoning_level.clone(),
-                })?),
-                onboarding_completed: Some(true),
-                ..Default::default()
-            })?;
+            account::update_ui_state(
+                &store,
+                &UiStateChanges {
+                    preferred_agent: Some(serde_json::to_value(StoredAgentSelection {
+                        profile: completion.selection.profile.clone(),
+                        harness: completion.selection.harness.clone(),
+                        model: completion.selection.model.clone(),
+                        service_tier: None,
+                        permission_mode: preferred_permission_mode(
+                            &completion.selection.harness,
+                            completion.selection.permission_mode.clone(),
+                        ),
+                        reasoning_level: completion.selection.reasoning_level.clone(),
+                    })?),
+                    onboarding_completed: Some(true),
+                    ..Default::default()
+                },
+            )?;
             Ok(completion)
         })
         .await

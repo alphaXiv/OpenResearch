@@ -440,6 +440,6 @@ async fn move_data_dir(
 
 fn active_run_count() -> usize {
     Store::open()
-        .and_then(|s| s.count_active_runs(compute::jobs::localbox::orphaned_job_is_running))
+        .and_then(|s| runs::count_active_runs(&s, compute::jobs::localbox::orphaned_job_is_running))
         .unwrap_or(0)
 }

@@ -1,28 +1,12 @@
+use super::schema;
 use super::ChatsDb;
 use super::StoredQueuedChatMessage;
 use diesel::prelude::*;
-use diesel::sql_types::{BigInt, Bool, Jsonb, Text};
-use store::schema;
+use diesel::sql_types::{BigInt, Bool, Jsonb, Nullable, Text};
 use system::error::{anyhow, Result};
 use turns::db::StoredChatMessage;
-use turns::db::StoredChatTurn;
 
 impl ChatsDb<'_> {
-    pub fn chat_turn_for_user_message(
-        self,
-        session_id: &str,
-        message_id: &str,
-    ) -> Result<Option<StoredChatTurn>> {
-        use schema::chat_turns as t;
-        Ok(t::table
-            .filter(t::session_id.eq(session_id))
-            .filter(t::user_message_id.eq(message_id))
-            .order((t::created_at, store_sql::rowid(t::table)))
-            .select(StoredChatTurn::as_select())
-            .first(&mut *self.conn())
-            .optional()?)
-    }
-
     pub fn insert_queued_chat_message(self, message: &StoredQueuedChatMessage) -> Result<()> {
         use diesel::dsl::{exists, not};
         use schema::{chat_queued_messages as q, chat_sessions as s, chat_steer_receipts as r};
@@ -106,37 +90,18 @@ impl ChatsDb<'_> {
 
     pub fn mark_chat_turn_recovered_with_message(
         self,
+        owners: store::Owners,
         id: &str,
         recovered_by: &str,
         message: &StoredChatMessage,
     ) -> Result<bool> {
         let transaction = self.begin_immediate()?;
-        let changed = self.mark_chat_turn_recovered(id, recovered_by)?;
+        let changed = turns::db::mark_chat_turn_recovered(self.0, id, recovered_by)?;
         if changed {
-            turns::Turns::upsert_message(self.0, message)?;
+            turns::Turns::upsert_message(self.0, owners, message)?;
         }
         transaction.commit()?;
         Ok(changed)
-    }
-
-    pub fn has_chat_messages(self, session_id: &str) -> Result<bool> {
-        use schema::chat_messages;
-        Ok(diesel::select(diesel::dsl::exists(
-            chat_messages::table.filter(chat_messages::session_id.eq(session_id)),
-        ))
-        .get_result(&mut *self.conn())?)
-    }
-
-    pub fn chat_message_ids_with_prefix(self, hex: &str) -> Result<Vec<String>> {
-        use schema::chat_messages;
-        if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Ok(Vec::new());
-        }
-        Ok(chat_messages::table
-            .filter(store_sql::glob(format!("msg_{hex}*"), chat_messages::id))
-            .select(chat_messages::id)
-            .limit(2)
-            .load(&mut *self.conn())?)
     }
 
     pub fn steer_receipt(
@@ -162,18 +127,16 @@ impl ChatsDb<'_> {
         request_hash: &str,
     ) -> Result<bool> {
         use diesel::dsl::{exists, not};
-        use schema::{
-            chat_queued_messages as q, chat_sessions as s, chat_steer_receipts as r,
-            chat_turns as t,
-        };
+        use schema::{chat_queued_messages as q, chat_sessions as s, chat_steer_receipts as r};
         Ok(diesel::insert_or_ignore_into(r::table)
             .values(
                 s::table
                     .find(session_id)
-                    .filter(not(exists(
-                        t::table
-                            .filter(t::session_id.eq(session_id))
-                            .filter(t::client_turn_id.eq(client_turn_id)),
+                    .filter(not(turns::db::turn_exists(
+                        store_sql::bound_text(session_id),
+                        store_sql::fragment(
+                            Some(client_turn_id.to_owned()).into_sql::<Nullable<Text>>(),
+                        ),
                     )))
                     .filter(not(exists(
                         q::table
@@ -234,17 +197,16 @@ impl ChatsDb<'_> {
 
     pub fn has_chat_submission(self, session_id: &str, client_turn_id: &str) -> Result<bool> {
         use diesel::dsl::exists;
-        use schema::{chat_queued_messages, chat_steer_receipts, chat_turns};
+        use schema::{chat_queued_messages, chat_steer_receipts};
         Ok(diesel::select(
             exists(
                 chat_queued_messages::table
                     .filter(chat_queued_messages::session_id.eq(session_id))
                     .filter(chat_queued_messages::client_turn_id.eq(client_turn_id)),
             )
-            .or(exists(
-                chat_turns::table
-                    .filter(chat_turns::session_id.eq(session_id))
-                    .filter(chat_turns::client_turn_id.eq(client_turn_id)),
+            .or(turns::db::turn_exists(
+                store_sql::bound_text(session_id),
+                store_sql::fragment(Some(client_turn_id.to_owned()).into_sql::<Nullable<Text>>()),
             ))
             .or(exists(
                 chat_steer_receipts::table

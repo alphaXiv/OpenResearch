@@ -78,12 +78,13 @@ impl Turns {
         };
         let session = {
             let store = Store::open()?;
-            store
-                .get_chat_session(session_id)?
+            self.owners
+                .chats
+                .get_chat_session(&store, session_id)?
                 .ok_or_else(|| anyhow!("chat session is gone"))?
         };
-        let harness = sink::session_harness(&session.harness, session_id)
-            .ok_or_else(|| anyhow!("unknown agent `{}`", session.harness))?;
+        let harness = sink::session_harness(self.owners.chats, &session.harness, session_id)
+            .ok_or_else(|| agents::unknown_agent(&session.harness))?;
         if !harness.spec().caps.compaction {
             return Err(anyhow!(
                 "Compaction is not supported by {}",
@@ -108,7 +109,7 @@ impl Turns {
             let store = Store::open()?;
             let marker =
                 self.publish_compaction_marker(&store, session_id, None, "running", None, false)?;
-            (marker, Self::delegator(&store, session_id))
+            (marker, self.delegator(&store, session_id))
         };
 
         let host = self.clone();
@@ -166,7 +167,7 @@ impl Turns {
             loop {
                 if !host.is_busy(&session_id).await {
                     let still_attached = match Store::open() {
-                        Ok(store) => match TurnsDb(&store).swarm_status(&swarm_id) {
+                        Ok(store) => match host.owners.chats.swarm_status(&store, &swarm_id) {
                             Ok(Some((status, companion_session_id))) => {
                                 status == "running"
                                     && companion_session_id.as_deref() == Some(session_id.as_str())
@@ -250,7 +251,7 @@ impl Turns {
     ) -> Result<bool> {
         let session = {
             let store = Store::open()?;
-            match store.get_chat_session(session_id)? {
+            match self.owners.chats.get_chat_session(&store, session_id)? {
                 Some(session) => session,
                 None => return Ok(false),
             }
@@ -267,7 +268,7 @@ impl Turns {
         agents::end_session(session_id, agents::contract::EndReason::Ended).await;
         {
             let store = Store::open()?;
-            TurnsDb(&store).set_chat_session_native_id(session_id, None)?;
+            TurnsDb(&store).set_chat_session_native_id(self.owners, session_id, None)?;
             TurnsDb(&store).clear_chat_session_context_usage(session_id)?;
         }
         self.emit(TurnEvent::ChatUsage {
@@ -283,7 +284,7 @@ impl Turns {
             let store = Store::open()?;
             let marker =
                 self.publish_compaction_marker(&store, session_id, None, "running", None, false)?;
-            (marker, Self::delegator(&store, session_id))
+            (marker, self.delegator(&store, session_id))
         };
 
         let host = self.clone();
@@ -381,7 +382,11 @@ impl Turns {
         swarm_title: &str,
         swarm_goal: &str,
     ) -> String {
-        let summarized = match sink::session_harness(&session.harness, &session.id) {
+        let summarized = match sink::session_harness(
+            self.owners.chats,
+            &session.harness,
+            &session.id,
+        ) {
             Some(harness)
                 if !(harness.spec().caps.requires_model
                     && session
@@ -467,8 +472,8 @@ impl Turns {
         session: &StoredChatSession,
         snapshot: &str,
     ) -> Result<Option<String>> {
-        let harness = sink::session_harness(&session.harness, session_id)
-            .ok_or_else(|| anyhow!("unknown agent `{}`", session.harness))?;
+        let harness = sink::session_harness(self.owners.chats, &session.harness, session_id)
+            .ok_or_else(|| agents::unknown_agent(&session.harness))?;
         if let Some(profile) = &session.profile_id {
             agents::profiles::home(profile, &session.harness)?;
         }
@@ -481,8 +486,7 @@ impl Turns {
                 .clone()
                 .filter(|_| session.native_fork_at.is_none()),
             model: session.model.clone(),
-            project: Store::open()?
-                .get_local_project(&session.project_id)?
+            project: ::projects::get_local_project(&Store::open()?, &session.project_id)?
                 .ok_or_else(|| anyhow!("project is gone"))?,
             permission_mode: session.permission_mode.as_deref().and_then(|mode| {
                 agents::harness_options(&session.harness)
@@ -509,7 +513,7 @@ impl Turns {
     ) -> Result<()> {
         if let Some(summary) = reseed {
             TurnsDb(store).set_chat_session_bootstrap_context(session_id, Some(&summary))?;
-            TurnsDb(store).set_chat_session_native_id(session_id, None)?;
+            TurnsDb(store).set_chat_session_native_id(self.owners, session_id, None)?;
         }
         TurnsDb(store).clear_chat_session_context_usage(session_id)?;
         self.emit(TurnEvent::ChatUsage {
@@ -525,7 +529,11 @@ impl Turns {
         session_id: &str,
         flag_wake: bool,
     ) -> Option<ResumeCompaction> {
-        let session = store.get_chat_session(session_id).ok()??;
+        let session = self
+            .owners
+            .chats
+            .get_chat_session(store, session_id)
+            .ok()??;
         if session.archived {
             return None;
         }
@@ -548,7 +556,7 @@ impl Turns {
         if !crowded && !cold {
             return None;
         }
-        let supported = sink::session_harness(&session.harness, session_id)
+        let supported = sink::session_harness(self.owners.chats, &session.harness, session_id)
             .is_some_and(|harness| harness.spec().caps.compaction);
         let snapshot = self
             .observer()
@@ -591,7 +599,7 @@ impl Turns {
             ) else {
                 return Err(guard);
             };
-            (marker, Self::delegator(&store, &plan.session_id))
+            (marker, self.delegator(&store, &plan.session_id))
         };
         let mut turns = self.slots.lock().await;
         if !matches!(
@@ -766,9 +774,9 @@ impl Turns {
             native_harness: None,
         };
         if previous.is_some() {
-            Turns::upsert_message(store, &stored)?;
+            Turns::upsert_message(store, self.owners, &stored)?;
         } else {
-            message.parent_id = Turns::upsert_message_on_branch(store, &stored)?;
+            message.parent_id = Turns::upsert_message_on_branch(store, self.owners, &stored)?;
         }
         self.emit(TurnEvent::message(&message, session_id));
         Ok(message)

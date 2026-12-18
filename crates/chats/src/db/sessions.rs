@@ -1,12 +1,14 @@
-use super::ChatsDb;
+use super::schema;
+use super::{load_session, load_sessions, top_level_chat, ChatRow, ChatsDb};
+use crate::db::ChatStore;
+use account::StoredAgentSelection;
 use diesel::prelude::*;
 use diesel::sql_types::{Nullable, Text};
 use runs::ORPHAN_PASS_BUDGET;
 use std::time::Duration;
-use store::top_level_chat;
 use store::ChatProjectMove;
 use store::StoredChatSession;
-use store::{schema, StoredAgentSelection, LEGACY_STORE_FILE};
+use store::LEGACY_STORE_FILE;
 use system::error::{anyhow, Context, Result};
 use system::lease::Leases;
 use system::now_ms;
@@ -100,18 +102,14 @@ impl ChatsDb<'_> {
                 c::id.eq(&s.id),
                 c::project_id.eq(&s.project_id),
                 c::harness.eq(&s.harness),
-                c::native_session_id.eq(&s.native_session_id),
                 c::title.eq(&s.title),
                 c::title_source.eq(&s.title_source),
                 c::model.eq(&s.model),
                 c::service_tier.eq(&s.service_tier),
                 c::permission_mode.eq(&s.permission_mode),
                 c::plan_mode.eq(s.plan_mode),
-                c::plan_reset_pending.eq(s.plan_reset_pending),
                 c::reasoning_level.eq(&s.reasoning_level),
                 c::archived.eq(s.archived),
-                c::bootstrap_context.eq(&s.bootstrap_context),
-                c::active_leaf_id.eq(&s.active_leaf_id),
                 c::created_at.eq(s.created_at),
                 c::updated_at.eq(s.updated_at),
                 c::side_parent_session_id.eq(&s.side_parent_session_id),
@@ -119,30 +117,35 @@ impl ChatsDb<'_> {
                 c::profile_id.eq(&s.profile_id),
             ))
             .execute(&mut *self.conn())?;
-        turns::Turns::start_acp(self.0, s)?;
+        turns::db::create_turn_session(
+            self.0,
+            &s.id,
+            &turns::db::TurnState {
+                native_session_id: s.native_session_id.clone(),
+                native_fork_at: None,
+                plan_reset_pending: s.plan_reset_pending,
+                context_usage_json: None,
+                bootstrap_context: s.bootstrap_context.clone(),
+                active_leaf_id: s.active_leaf_id.clone(),
+            },
+        )?;
+        turns::Turns::start_native(self.0, s)?;
         tx.commit()
     }
 
     pub fn get_sidebar_chat_session(self, id: &str) -> Result<Option<StoredChatSession>> {
         use schema::chat_sessions;
-        Ok(chat_sessions::table
-            .find(id)
-            .filter(top_level_chat())
-            .select(StoredChatSession::as_select())
-            .first(&mut *self.conn())
-            .optional()?)
+        load_session(
+            self.0,
+            chat_sessions::table
+                .find(id)
+                .filter(top_level_chat())
+                .select(ChatRow::as_select()),
+        )
     }
 
     pub fn chat_session_awaiting_input(self, session_id: &str, busy: bool) -> Result<bool> {
-        use schema::{chat_messages as m, chat_sessions as s};
-        let candidates: Vec<(String, serde_json::Value)> = m::table
-            .filter(m::session_id.eq(session_id))
-            .filter(
-                store_sql::instr(m::parts_json, store_sql::text_literal("prompt"))
-                    .gt(store_sql::integer_literal(0)),
-            )
-            .select((m::id, m::parts_json))
-            .load(&mut *self.conn())?;
+        let candidates = turns::db::prompt_messages(self.0, session_id)?;
         let open: std::collections::HashSet<String> = candidates
             .into_iter()
             .filter(|(_, parts)| has_open_card(parts, busy))
@@ -151,37 +154,32 @@ impl ChatsDb<'_> {
         if open.is_empty() {
             return Ok(false);
         }
-        let Some(leaf) = s::table
-            .find(session_id)
-            .select(s::active_leaf_id)
-            .first::<Option<String>>(&mut *self.conn())
-            .optional()?
-            .flatten()
+        let Some(leaf) =
+            diesel::select(turns::db::active_leaf_of(store_sql::bound_text(session_id)))
+                .get_result::<Option<String>>(&mut *self.conn())?
         else {
             return Ok(false);
         };
-        Ok(
-            store_sql::ancestors_within(m::id, m::parent_id, m::session_id, &leaf, session_id)
-                .load::<(String, i64)>(&mut *self.conn())?
-                .into_iter()
-                .any(|(id, _)| open.contains(&id)),
-        )
+        Ok(turns::db::branch_message_ids(self.0, &leaf, session_id)?
+            .into_iter()
+            .any(|id| open.contains(&id)))
     }
 
     pub fn chat_session_ids_for_agent(
         self,
-        harness: &str,
+        harness: &agents::Harness,
         executable: &str,
     ) -> Result<Vec<String>> {
         use schema::chat_sessions as c;
         Ok(c::table
             .filter(
                 c::harness
-                    .eq_any([harness, executable])
+                    .eq(harness)
+                    .or(c::harness.eq(executable))
                     .or(c::harness.like("acp:%").and(
-                        diesel::sqlite::expression::dsl::json_extract_string(
-                            c::acp_launch,
-                            "$.executable",
+                        turns::db::native_state_at(
+                            store_sql::fragment(c::id),
+                            agents::AcpSessionState::EXECUTABLE,
                         )
                         .eq(executable),
                     )),
@@ -192,12 +190,14 @@ impl ChatsDb<'_> {
 
     pub fn list_all_chat_sessions(self) -> Result<Vec<StoredChatSession>> {
         use schema::chat_sessions as c;
-        Ok(c::table
-            .filter(top_level_chat())
-            .order(c::updated_at.desc())
-            .limit(500)
-            .select(StoredChatSession::as_select())
-            .load(&mut *self.conn())?)
+        load_sessions(
+            self.0,
+            c::table
+                .filter(top_level_chat())
+                .order(c::updated_at.desc())
+                .limit(500)
+                .select(ChatRow::as_select()),
+        )
     }
 
     pub fn list_sidebar_chat_sessions(
@@ -208,7 +208,7 @@ impl ChatsDb<'_> {
         use schema::chat_sessions as c;
         let mut query = c::table
             .filter(top_level_chat())
-            .select(StoredChatSession::as_select())
+            .select(ChatRow::as_select())
             .into_boxed();
         if let Some(archived) = archived {
             query = query.filter(c::archived.eq(archived));
@@ -220,10 +220,10 @@ impl ChatsDb<'_> {
                     .or(c::updated_at.eq(updated_at).and(c::id.lt(id))),
             );
         }
-        Ok(query
-            .order((c::updated_at.desc(), c::id.desc()))
-            .limit(51)
-            .load(&mut *self.conn())?)
+        load_sessions(
+            self.0,
+            query.order((c::updated_at.desc(), c::id.desc())).limit(51),
+        )
     }
 
     pub fn count_sidebar_chat_sessions(self, archived: Option<bool>) -> Result<i64> {
@@ -240,25 +240,11 @@ impl ChatsDb<'_> {
         archived: Option<bool>,
         live: &[&str],
     ) -> Result<Vec<StoredChatSession>> {
-        use schema::{chat_runs, chat_sessions as c, runs, swarms};
-        const ACTIVE: [&str; 3] = ["submitting", "starting", "running"];
+        use schema::{chat_sessions as c, swarms};
         let mut query = c::table
             .filter(top_level_chat())
             .filter(
-                c::id
-                    .nullable()
-                    .eq_any(
-                        runs::table
-                            .filter(runs::status.eq_any(ACTIVE))
-                            .select(runs::chat_session_id),
-                    )
-                    .or(c::id.eq_any(
-                        chat_runs::table
-                            .inner_join(runs::table)
-                            .filter(chat_runs::subscribed_at.is_not_null())
-                            .filter(runs::status.eq_any(ACTIVE))
-                            .select(chat_runs::chat_session_id),
-                    ))
+                ::runs::chat_has_active_run(store_sql::fragment(c::id))
                     .or(c::id.eq_any(
                         swarms::table
                             .filter(swarms::status.eq("running"))
@@ -266,14 +252,12 @@ impl ChatsDb<'_> {
                     ))
                     .or(c::id.eq_any(live)),
             )
-            .select(StoredChatSession::as_select())
+            .select(ChatRow::as_select())
             .into_boxed();
         if let Some(archived) = archived {
             query = query.filter(c::archived.eq(archived));
         }
-        Ok(query
-            .order((c::updated_at.desc(), c::id.desc()))
-            .load(&mut *self.conn())?)
+        load_sessions(self.0, query.order((c::updated_at.desc(), c::id.desc())))
     }
 
     pub fn side_chats_of(self, parent_id: &str) -> Result<Vec<String>> {
@@ -284,25 +268,24 @@ impl ChatsDb<'_> {
             .load(&mut *self.conn())?)
     }
 
-    pub fn chat_agents_used(self) -> Result<Vec<(String, Option<String>)>> {
-        use diesel::dsl::exists;
-        use schema::{chat_messages as m, chat_sessions as s, chat_turns};
-        Ok(s::table
-            .filter(s::native_session_id.is_not_null().or(exists(
-                chat_turns::table.filter(chat_turns::session_id.eq(s::id)),
-            )))
-            .select((s::harness, s::profile_id))
-            .union(
-                m::table
-                    .inner_join(s::table)
-                    .filter(m::native_harness.is_not_null())
-                    .filter(m::native_harness.ne(s::harness.nullable()))
-                    .select((
-                        m::native_harness.assume_not_null(),
-                        None::<String>.into_sql::<Nullable<Text>>(),
-                    )),
+    pub fn chat_agents_used(self) -> Result<Vec<(agents::Harness, Option<String>)>> {
+        use schema::chat_sessions as s;
+        let session = || store_sql::fragment(s::id);
+        let mut used: Vec<(agents::Harness, Option<String>)> = s::table
+            .filter(
+                turns::db::native_session_id_of(session())
+                    .is_not_null()
+                    .or(turns::db::session_has_turn(session())),
             )
-            .load(&mut *self.conn())?)
+            .select((s::harness, s::profile_id))
+            .distinct()
+            .load(&mut *self.conn())?;
+        for harness in turns::db::foreign_message_harnesses(self.0, session_harness)? {
+            if !used.contains(&(harness.clone(), None)) {
+                used.push((harness, None));
+            }
+        }
+        Ok(used)
     }
 
     pub fn lock_native_deletion(self) -> Result<system::lock::FileLock> {
@@ -327,26 +310,20 @@ impl ChatsDb<'_> {
     pub fn native_sessions_for_deletion(
         self,
         chat_ids: &[String],
-        harnesses: &[&str],
+        harnesses: &[agents::Harness],
     ) -> Result<(
         std::collections::BTreeSet<String>,
         std::collections::BTreeSet<String>,
     )> {
-        use schema::{chat_messages as m, chat_sessions as s};
+        use schema::chat_sessions as s;
         let mut refs: Vec<(String, Option<String>)> = s::table
             .filter(s::harness.eq_any(harnesses))
-            .select((s::id, s::native_session_id))
-            .load(&mut *self.conn())?;
-        let in_harness = store_sql::coalesce(m::native_harness, s::harness).eq_any(harnesses);
-        let messages: Vec<(String, Option<String>, Option<String>)> = m::table
-            .inner_join(s::table)
-            .filter(in_harness)
             .select((
                 s::id,
-                m::base_native_session_id,
-                m::result_native_session_id,
+                turns::db::native_session_id_of(store_sql::fragment(s::id)),
             ))
             .load(&mut *self.conn())?;
+        let messages = turns::db::message_native_refs(self.0, harnesses, session_harness)?;
         for (chat, base, result) in messages {
             refs.push((chat.clone(), base));
             refs.push((chat, result));
@@ -399,25 +376,30 @@ impl ChatsDb<'_> {
         self,
         scope: AttachmentScope<'_>,
     ) -> Result<std::collections::HashSet<String>> {
-        use schema::{chat_messages as m, chat_queued_messages as q, chat_sessions as s};
-        let mut messages = m::table.select((m::role, m::parts_json)).into_boxed();
+        use schema::{chat_queued_messages as q, chat_sessions as s};
         let mut queued = q::table.select(q::payload_json).into_boxed();
         match scope {
-            AttachmentScope::Chat(id) => {
-                messages = messages.filter(m::session_id.eq(id));
-                queued = queued.filter(q::session_id.eq(id));
-            }
+            AttachmentScope::Chat(id) => queued = queued.filter(q::session_id.eq(id)),
             AttachmentScope::Project(id) => {
-                let chats = s::table.filter(s::project_id.eq(id)).select(s::id);
-                messages = messages.filter(m::session_id.eq_any(chats));
                 queued = queued.filter(
                     q::session_id.eq_any(s::table.filter(s::project_id.eq(id)).select(s::id)),
                 );
             }
             AttachmentScope::All => {}
         }
+        let messages = turns::db::message_parts(self.0, |session| match scope {
+            AttachmentScope::Chat(id) => Some(store_sql::fragment(session.eq(id.to_owned()))),
+            AttachmentScope::Project(id) => Some(store_sql::fragment(
+                session.eq_any(
+                    s::table
+                        .filter(s::project_id.eq(id.to_owned()))
+                        .select(s::id),
+                ),
+            )),
+            AttachmentScope::All => None,
+        })?;
         let mut names = std::collections::HashSet::new();
-        for (role, parts) in messages.load::<(String, serde_json::Value)>(&mut *self.conn())? {
+        for (role, parts) in messages {
             for part in json_each(&parts) {
                 if role == "user" && part.get("type").is_some_and(|kind| kind == "image") {
                     names.extend(json_text(part, "text"));
@@ -537,30 +519,12 @@ impl ChatsDb<'_> {
         self,
         chat_ids: &[String],
     ) -> Result<std::collections::HashSet<String>> {
-        use schema::{chat_messages as m, chat_sessions as s};
-        let ids: Vec<Option<String>> = s::table
-            .filter(s::native_session_id.is_not_null())
-            .filter(s::id.ne_all(chat_ids))
-            .select(s::native_session_id)
-            .union(
-                m::table
-                    .filter(m::base_native_session_id.is_not_null())
-                    .filter(m::session_id.ne_all(chat_ids))
-                    .select(m::base_native_session_id),
-            )
-            .union(
-                m::table
-                    .filter(m::result_native_session_id.is_not_null())
-                    .filter(m::session_id.ne_all(chat_ids))
-                    .select(m::result_native_session_id),
-            )
-            .load(&mut *self.conn())?;
-        Ok(ids.into_iter().flatten().collect())
+        turns::db::native_ids_outside(self.0, chat_ids)
     }
 
     pub fn switch_chat_agent(
         self,
-        id: &str,
+        owners: store::Owners,
         agent: &StoredAgentSelection,
         native_id: Option<&str>,
         fork_at: Option<&str>,
@@ -568,8 +532,9 @@ impl ChatsDb<'_> {
         plan_mode: bool,
     ) -> Result<()> {
         use schema::chat_sessions as c;
+        let id = marker.session_id.as_str();
         let tx = self.begin_immediate()?;
-        turns::Turns::switch_agent(self.0, id, marker, native_id, fork_at)?;
+        turns::Turns::switch_agent(self.0, owners, id, marker, native_id, fork_at)?;
         self.update_chat_session(
             id,
             (
@@ -579,13 +544,16 @@ impl ChatsDb<'_> {
                 c::permission_mode.eq(agent.permission_mode.as_deref()),
                 c::reasoning_level.eq(agent.reasoning_level.as_deref()),
                 c::plan_mode.eq(plan_mode),
-                c::plan_reset_pending.eq(agents::agent(&agent.harness)
-                    .is_some_and(|harness| harness.spec().caps.plan_reset)
-                    && native_id.is_some()
-                    && !plan_mode),
                 c::updated_at.eq(now_ms()),
                 c::profile_id.eq(agent.profile.as_deref()),
             ),
+        )?;
+        turns::db::set_plan_reset_pending(
+            self.0,
+            id,
+            agents::agent(&agent.harness).is_some_and(|harness| harness.spec().caps.plan_reset)
+                && native_id.is_some()
+                && !plan_mode,
         )?;
         tx.commit()
     }
@@ -609,23 +577,21 @@ impl ChatsDb<'_> {
     }
 
     pub fn chat_session_for_native_id(self, native_id: &str) -> Result<Option<StoredChatSession>> {
-        use schema::{chat_messages as m, chat_sessions as s};
-        Ok(s::table
-            .filter(
-                s::native_session_id.eq(native_id).or(s::id.eq_any(
-                    m::table
-                        .filter(
-                            m::base_native_session_id
-                                .eq(native_id)
-                                .or(m::result_native_session_id.eq(native_id)),
-                        )
-                        .select(m::session_id),
-                )),
-            )
-            .order(s::created_at)
-            .select(StoredChatSession::as_select())
-            .first(&mut *self.conn())
-            .optional()?)
+        use schema::chat_sessions as s;
+        load_session(
+            self.0,
+            s::table
+                .filter(
+                    turns::db::native_session_id_of(store_sql::fragment(s::id))
+                        .eq(native_id)
+                        .or(turns::db::session_mentions_native(
+                            store_sql::fragment(s::id),
+                            native_id,
+                        )),
+                )
+                .order(s::created_at)
+                .select(ChatRow::as_select()),
+        )
     }
 
     pub fn set_chat_session_goal(self, id: &str, goal: Option<&str>) -> Result<()> {
@@ -648,14 +614,10 @@ impl ChatsDb<'_> {
         reset_pending: bool,
     ) -> Result<()> {
         use schema::chat_sessions as c;
-        self.update_chat_session(
-            id,
-            (
-                c::plan_mode.eq(plan_mode),
-                c::plan_reset_pending.eq(reset_pending),
-                c::updated_at.eq(now_ms()),
-            ),
-        )
+        let tx = self.begin_immediate()?;
+        self.update_chat_session(id, (c::plan_mode.eq(plan_mode), c::updated_at.eq(now_ms())))?;
+        turns::db::set_plan_reset_pending(self.0, id, reset_pending)?;
+        tx.commit()
     }
 
     pub fn set_chat_session_reasoning_level(self, id: &str, level: &str) -> Result<()> {
@@ -729,18 +691,22 @@ impl ChatsDb<'_> {
         reasoning_level: Option<&str>,
     ) -> Result<()> {
         use schema::chat_sessions as c;
+        let tx = self.begin_immediate()?;
         self.update_chat_session(
             id,
             (
                 c::model.eq(model),
                 c::service_tier.eq(service_tier),
                 c::permission_mode.eq(permission_mode),
-                plan_state
-                    .map(|(mode, reset)| (c::plan_mode.eq(mode), c::plan_reset_pending.eq(reset))),
+                plan_state.map(|(mode, _)| c::plan_mode.eq(mode)),
                 c::reasoning_level.eq(reasoning_level),
                 c::updated_at.eq(now_ms()),
             ),
-        )
+        )?;
+        if let Some((_, reset)) = plan_state {
+            turns::db::set_plan_reset_pending(self.0, id, reset)?;
+        }
+        tx.commit()
     }
 
     pub fn chat_project_move_sessions(self) -> Result<Vec<String>> {
@@ -889,4 +855,29 @@ fn attachment_files(entry: std::fs::DirEntry) -> Vec<(String, std::path::PathBuf
             Some((format!("{name}/{file_name}"), file.path()))
         })
         .collect()
+}
+
+fn session_harness(session: store_sql::Fragment<Text>) -> store_sql::Fragment<Nullable<Text>> {
+    use schema::chat_sessions as s;
+    store_sql::fragment(
+        s::table
+            .filter(s::id.eq(session))
+            .select(s::harness)
+            .single_value(),
+    )
+}
+
+impl ChatsDb<'_> {
+    fn update_chat_session<'a, V>(self, id: &'a str, changes: V) -> Result<()>
+    where
+        V: AsChangeset<Target = schema::chat_sessions::table>,
+        diesel::dsl::Update<diesel::dsl::Find<schema::chat_sessions::table, &'a str>, V>:
+            diesel::query_builder::AsQuery
+                + diesel::query_dsl::methods::ExecuteDsl<diesel::SqliteConnection>,
+    {
+        diesel::update(schema::chat_sessions::table.find(id))
+            .set(changes)
+            .execute(&mut *self.conn())?;
+        Ok(())
+    }
 }

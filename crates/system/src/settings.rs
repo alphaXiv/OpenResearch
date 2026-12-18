@@ -319,40 +319,6 @@ pub struct SshSettings {
     pub unknown: serde_json::Map<String, serde_json::Value>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-pub enum BuiltinHarness {
-    #[serde(rename = "claude-code")]
-    ClaudeCode,
-    #[serde(rename = "codex")]
-    Codex,
-    #[serde(rename = "opencode")]
-    OpenCode,
-    #[serde(rename = "cursor")]
-    Cursor,
-    #[serde(rename = "antigravity")]
-    Antigravity,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(untagged)]
-pub enum HarnessId {
-    Builtin(BuiltinHarness),
-    Other(#[schemars(regex(pattern = "^acp:"))] String),
-}
-
-impl From<&str> for HarnessId {
-    fn from(id: &str) -> Self {
-        serde_json::from_value(serde_json::Value::from(id))
-            .unwrap_or_else(|_| Self::Other(id.into()))
-    }
-}
-
-impl From<String> for HarnessId {
-    fn from(id: String) -> Self {
-        Self::from(id.as_str())
-    }
-}
-
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AcpDefinition {

@@ -1,7 +1,6 @@
 mod browser;
 mod commands;
 mod config;
-mod db;
 mod folder_picker;
 #[allow(dead_code)]
 mod local;
@@ -13,7 +12,7 @@ mod updates;
 mod workspace_state;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-pub use runs::submit::ExpRunArgs;
+pub use compute::backend::ExpRunArgs;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -708,16 +707,10 @@ pub enum ViewCommand {
 }
 
 pub(crate) fn agent_origin() -> Option<String> {
-    let found: Vec<_> = [
-        ("CLAUDECODE", "claude-code"),
-        ("CODEX_THREAD_ID", "codex"),
-        ("OPENCODE", "opencode"),
-        ("CURSOR_AGENT", "cursor"),
-    ]
-    .into_iter()
-    .filter(|(key, _)| std::env::var(key).is_ok_and(|value| !value.is_empty()))
-    .map(|(_, harness)| harness.to_string())
-    .collect();
+    let found: Vec<_> = agents::origin_markers()
+        .filter(|(key, _)| std::env::var(key).is_ok_and(|value| !value.is_empty()))
+        .map(|(_, harness)| harness.to_string())
+        .collect();
     match found.len() {
         0 => None,
         1 => found.into_iter().next(),
@@ -1179,6 +1172,12 @@ pub struct PaperArgs {
     pub full: bool,
 }
 
+const OWNERS: store::Owners = store::Owners {
+    chats: &chats::ChatTables,
+    runs: &runs::RunTables,
+    turns: &turns::db::TurnTables,
+};
+
 fn main() {
     // Before any thread starts: a keeper forks to leave this process tree.
     let mut args = std::env::args_os().skip(1);
@@ -1381,6 +1380,7 @@ async fn run_cli() {
 
     account::telemetry::set_flag(cli.no_telemetry);
     let session = account::telemetry::TelemetrySession::start(
+        OWNERS,
         should_capture_command(&command).then(|| command_name(&command)),
         match &command {
             Command::Up(args) => Some(telemetry::launch_mode(args)),

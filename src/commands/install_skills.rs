@@ -6,16 +6,16 @@ use agents::all;
 use agents::contract::Driver;
 use system::error::{anyhow, Result};
 
-fn installable() -> Vec<Box<dyn Driver>> {
+fn installable() -> Vec<agents::AgentRef> {
     all()
         .into_iter()
         .filter(|h| h.skills().target.is_some())
         .collect()
 }
 
-fn present(all: &[Box<dyn Driver>]) -> Vec<&dyn Driver> {
+fn present(all: &[agents::AgentRef]) -> Vec<&dyn Driver> {
     all.iter()
-        .map(Box::as_ref)
+        .map(agents::AgentRef::as_ref)
         .filter(|h| h.skills().config_home.is_some_and(|home| home.exists()))
         .collect()
 }
@@ -43,11 +43,11 @@ async fn write_shim(harness: &dyn Driver) -> Result<Vec<PathBuf>> {
 pub async fn run(args: crate::InstallSkillsArgs) -> Result<()> {
     let all = installable();
     let targets: Vec<&dyn Driver> = match args.agent.as_deref() {
-        Some("all") | Some("both") => all.iter().map(Box::as_ref).collect(),
+        Some("all") | Some("both") => all.iter().map(agents::AgentRef::as_ref).collect(),
         Some(name) => {
             let selected: Vec<&dyn Driver> = all
                 .iter()
-                .map(Box::as_ref)
+                .map(agents::AgentRef::as_ref)
                 .filter(|h| matches_agent(*h, name))
                 .collect();
             if selected.is_empty() {
@@ -60,7 +60,7 @@ pub async fn run(args: crate::InstallSkillsArgs) -> Result<()> {
         None => {
             let present = present(&all);
             if present.is_empty() {
-                all.iter().map(Box::as_ref).collect()
+                all.iter().map(agents::AgentRef::as_ref).collect()
             } else {
                 present
             }
@@ -137,7 +137,7 @@ async fn write_skill_set(base: &Path, set: projects::skills::SkillSet) -> Result
 
 fn matches_agent(harness: &dyn Driver, name: &str) -> bool {
     let spec = harness.spec();
-    spec.id == name || spec.aliases.contains(&name)
+    name.parse().is_ok_and(|id: agents::Harness| id == spec.id) || spec.aliases.contains(&name)
 }
 
 fn tilde(path: &Path) -> String {

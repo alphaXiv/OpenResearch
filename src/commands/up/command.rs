@@ -142,6 +142,7 @@ fn projects_wiring(
     events: UiEvents,
 ) -> projects::routes::Wiring {
     projects::routes::Wiring {
+        owners: crate::OWNERS,
         busy_sessions: Box::new(move || {
             let turns = turns.clone();
             Box::pin(async move { turns.busy().await })

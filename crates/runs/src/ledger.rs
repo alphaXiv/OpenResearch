@@ -8,7 +8,7 @@ use super::{locks, signals, view, Engine};
 use crate::db::RunsDb;
 use compute::backend::Quote;
 use compute::backend::{Backend, ByteRange, FileIdent, Ledger, LogPage, Observation, WatchedRun};
-use store::{EngineRunState, LaunchSpec, StoredRun};
+use compute::{EngineRunState, LaunchSpec, StoredRun};
 use system::error::{anyhow, Result};
 
 #[async_trait]

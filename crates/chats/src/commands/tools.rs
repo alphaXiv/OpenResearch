@@ -1,3 +1,4 @@
+use crate::db::ChatStore;
 use std::collections::{HashMap, HashSet};
 
 use crate::db::SearchRequest;
@@ -1232,7 +1233,7 @@ pub const WAIT_DEFAULT_SECONDS: u64 = 600;
 
 /// The longest `wait` under `harness`. Antigravity ends every MCP call after three minutes and
 /// takes no longer timeout.
-pub fn longest_wait(harness: &str) -> u64 {
+pub fn longest_wait(harness: &agents::Harness) -> u64 {
     agents::agent(harness)
         .and_then(|agent| agent.spec().wait_limit_secs)
         .unwrap_or(turns::WAIT_MAX_SECONDS)
@@ -1500,7 +1501,7 @@ async fn swarm_swap_model(
     };
     let (swarm, member) =
         crate::swarm::check_director_swap(&caller.id, member_name, &target, &route.model)?;
-    let agent = store::StoredAgentSelection {
+    let agent = account::StoredAgentSelection {
         profile: route.profile.clone(),
         harness: route.harness.clone(),
         model: Some(route.model.clone()),
@@ -1732,7 +1733,7 @@ async fn delegate(state: &Cx, caller: &StoredChatSession, args: DelegateArgs) ->
     let notify = args.notify.unwrap_or(true);
     let may_delegate = match args.can_delegate {
         Some(allowed) => allowed,
-        None => store.ui_state()?.nested_delegation,
+        None => account::ui_state(&store)?.nested_delegation,
     };
     let own_worktree = match trimmed(&args.worktree) {
         None | Some("shared") => false,
@@ -2224,7 +2225,10 @@ impl Listing<'_> {
             .projects
             .get(&session.project_id)
             .map_or(session.project_id.as_str(), String::as_str);
-        let model = session.model.as_deref().unwrap_or(&session.harness);
+        let model = session
+            .model
+            .clone()
+            .unwrap_or_else(|| session.harness.to_string());
         let you = if session.id == self.caller {
             " (you)"
         } else {
@@ -2265,7 +2269,7 @@ fn children(store: &Store, id: &str) -> Result<Vec<(String, &'static str)>> {
 }
 
 async fn models(state: &Cx, requested: Option<&str>) -> Result<Vec<model_routes::Model>> {
-    let preferences = Store::open()?.ui_state()?;
+    let preferences = account::ui_state(&Store::open()?)?;
     let mut catalog = state.catalog.payload(&Default::default()).await;
     model_routes::filter_agents(&mut catalog, &preferences.hidden_agents, requested)
         .map_err(|error| anyhow!(error))?;

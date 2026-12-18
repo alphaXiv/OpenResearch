@@ -1,6 +1,7 @@
 use api::{bad_request, ApiError, Command, Method, OkReply, OK};
 
 use super::{Cx, EntryPath};
+use agents_contract::Harness;
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -82,9 +83,11 @@ impl Command for CreateAcpHarness {
         (): (),
         input: AcpHarnessInput,
     ) -> std::result::Result<agents_acp::Definition, ApiError> {
-        let definition = input.definition(format!("acp:{}", uuid::Uuid::new_v4()));
+        let definition =
+            input.definition(Harness::acp(uuid::Uuid::new_v4().to_string()).to_string());
         agents_acp::save(definition.clone(), true).map_err(bad_request)?;
-        cx.catalog.refresh(&definition.id, true).await;
+        let harness = agents_acp::harness(&definition).map_err(bad_request)?;
+        cx.catalog.refresh(&harness, true).await;
         Ok(definition)
     }
 }
@@ -108,7 +111,8 @@ impl Command for UpdateAcpHarness {
     ) -> std::result::Result<agents_acp::Definition, ApiError> {
         let definition = input.definition(id);
         agents_acp::save(definition.clone(), false).map_err(bad_request)?;
-        cx.catalog.refresh(&definition.id, true).await;
+        let harness = agents_acp::harness(&definition).map_err(bad_request)?;
+        cx.catalog.refresh(&harness, true).await;
         Ok(definition)
     }
 }
@@ -130,8 +134,9 @@ impl Command for DeleteAcpHarness {
         EntryPath { id }: EntryPath,
         (): (),
     ) -> std::result::Result<OkReply, ApiError> {
+        let harness: Harness = id.parse().map_err(bad_request)?;
         agents_acp::remove(&id).map_err(bad_request)?;
-        cx.catalog.refresh(&id, true).await;
+        cx.catalog.refresh(&harness, true).await;
         Ok(OK)
     }
 }
@@ -159,8 +164,9 @@ impl Command for SaveAcpKey {
         EntryPath { id }: EntryPath,
         input: SaveAcpKeyReq,
     ) -> std::result::Result<OkReply, ApiError> {
+        let harness: Harness = id.parse().map_err(bad_request)?;
         agents_acp::save_key(&id, &input.api_key).map_err(bad_request)?;
-        cx.catalog.refresh(&id, false).await;
+        cx.catalog.refresh(&harness, false).await;
         Ok(OK)
     }
 }
@@ -182,7 +188,8 @@ impl Command for TestAcpHarness {
         (): (),
         input: AcpHarnessInput,
     ) -> std::result::Result<agents_acp::TestResult, ApiError> {
-        let definition = input.definition(format!("acp:{}", uuid::Uuid::new_v4()));
+        let definition =
+            input.definition(Harness::acp(uuid::Uuid::new_v4().to_string()).to_string());
         let mut result = agents_acp::test_connection(&definition, crate::managed::product)
             .await
             .map_err(bad_request)?;

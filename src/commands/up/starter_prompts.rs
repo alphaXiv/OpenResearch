@@ -54,7 +54,8 @@ impl command::Command for PrewarmStarterPrompts {
 #[derive(Deserialize, schemars::JsonSchema)]
 pub(super) struct StarterPromptsQuery {
     profile: Option<String>,
-    harness: Option<String>,
+    #[schemars(with = "Option<String>")]
+    harness: Option<agents::Harness>,
     model: Option<String>,
     locale: Option<String>,
 }
@@ -86,16 +87,12 @@ impl command::Command for ProjectStarterPrompts {
         let (project, experiment_count) = tokio::task::spawn_blocking(move || {
             let store = Store::open()?;
             let project = ::runs::resolve::resolve_project(&store, &id)?;
-            let experiment_count = ::projects::experiments(&store, &project.id)?.len();
+            let experiment_count = ::runs::experiments(&store, &project.id)?.len();
             Ok::<_, ApiError>((project, experiment_count))
         })
         .await
         .map_err(|e| ApiError::from(anyhow!("starter task failed: {e}")))??;
-        let harness = q
-            .harness
-            .as_deref()
-            .map(str::trim)
-            .filter(|h| agents::agent(h).is_some());
+        let harness = q.harness.as_ref().filter(|h| agents::agent(h).is_some());
         let Some(harness) = harness.filter(|_| experiment_count == 0) else {
             return Ok(StarterPrompts {
                 prompts: Some(Vec::new()),
@@ -108,7 +105,7 @@ impl command::Command for ProjectStarterPrompts {
             .map_err(bad_request)?;
         let agent = agents::StarterAgent {
             profile: q.profile,
-            harness: harness.to_string(),
+            harness: harness.clone(),
             model,
         };
         let (prompts, blank) = match chats::text::starter_prompts(&project, &agent, locale).await {

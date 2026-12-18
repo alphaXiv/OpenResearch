@@ -142,7 +142,7 @@ impl TurnStart {
         &self.0.session_id
     }
 
-    pub fn harness(&self) -> &str {
+    pub fn harness(&self) -> &agents::Harness {
         &self.0.harness
     }
 
@@ -254,7 +254,7 @@ impl Reservation {
         let held = held_reply(&self.session_id).await;
         let delegator = Store::open()
             .ok()
-            .and_then(|store| Turns::delegator(&store, &self.session_id));
+            .and_then(|store| self.host.delegator(&store, &self.session_id));
         let next = {
             let mut turns = self.host.slots.lock().await;
             if !matches!(

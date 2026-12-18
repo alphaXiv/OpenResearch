@@ -8,6 +8,8 @@ pub struct ManagedCopy {
     pub package: Option<&'static str>,
     pub executable: Option<fn(&Path) -> PathBuf>,
     pub major: Option<u64>,
+    pub runtime: Option<&'static str>,
+    pub install: Option<&'static dyn super::releases::Install>,
 }
 
 pub type Copies = fn(&str) -> Option<&'static ManagedCopy>;
@@ -24,6 +26,8 @@ pub static NODE: ManagedCopy = ManagedCopy {
         }
     }),
     major: None,
+    runtime: None,
+    install: None,
 };
 
 pub fn root() -> PathBuf {

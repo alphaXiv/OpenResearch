@@ -9,12 +9,12 @@ OpenResearch turns the coding agents a researcher already has (Claude Code, Code
 | `crates/chats/` | Chats: messages, the queue, attachments, swarms, delegation, forks, run notices, status reports and the agent playbook. |
 | `crates/turns/` | The turn loop: launch, steering, permissions and the Claude permission bridge, checkpoints, compaction, interrupts, restart adoption. |
 | `crates/projects/` | Projects and Git, worktrees, artifacts, skills, LaTeX and Overleaf, GitHub. |
-| `crates/agents/`, `crates/agents-*/` | The agents. `agents-contract` holds the agent API and each agent's spec, `agents-shared` what several agents share, and `agents-codex`, `agents-claude`, `agents-opencode`, `agents-cursor`, `agents-acp` and `agents-antigravity` one agent each with its adapter and process host, home, detection, sign-in and installs. `agents` is the registry over them and the only one other crates import. |
+| `crates/agents/`, `crates/agents-*/` | The agents. `agents-contract` holds the agent API, `agents-shared` what several agents share, and `agents-codex`, `agents-claude`, `agents-opencode`, `agents-cursor`, `agents-acp` and `agents-antigravity` one agent each with its spec, adapter and process host, home, detection, sign-in and installs. `agents` is the registry over them and the only one other crates import. |
 | `crates/runs/`, `crates/orx-host*`, `crates/host-binary/` | The run engine in `orx up` with its monitor, watcher, run logs, views and spend, and the `orx-host` binary that runs jobs on hosts, embedded in release builds. |
 | `crates/compute/` | Backend clients (`jobs/`), the backend contract and its adapters. |
 | `crates/remote/` | SSH transport and the auth breaker, saved hosts, connection sharing, the SSH service, the remote workspace gateway. |
 | `crates/keep/` | Holding agent and terminal children across server restarts through `orx-keep` keepers. |
-| `crates/store/`, `crates/store-sql/` | The SQLite store, its migrations and the Diesel schema generated from them; each crate's queries live in its own `db/` module and use the Diesel DSL. `store-sql` holds the only raw SQL: pragmas, the legacy import and the query nodes Diesel lacks, and Clippy rejects raw SQL anywhere else. |
+| `crates/store/`, `crates/store-sql/` | The SQLite store and its migrations. Each crate owns its tables: their Diesel schema is generated into that crate's private `db/` module, beside its queries in the Diesel DSL. `store-sql` holds the only raw SQL: pragmas, the legacy import and the query nodes Diesel lacks, and Clippy rejects raw SQL anywhere else. |
 | `crates/api/` | The `Command` trait every typed route implements, and the shared error types. |
 | `crates/system/` | Paths, settings, processes, locks, keychain, shell environment and Git plumbing every crate shares. |
 | `crates/account/` | Everything sent to openresearch.sh, alphaXiv and paper APIs: credentials, the clients, telemetry, update checks and downloads. |

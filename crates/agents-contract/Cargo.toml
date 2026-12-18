@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 async-trait.workspace = true
+diesel.workspace = true
 keep = { path = "../keep" }
 schemars.workspace = true
 serde.workspace = true

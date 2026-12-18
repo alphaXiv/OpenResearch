@@ -1,3 +1,5 @@
+#![forbid(clippy::disallowed_methods, clippy::disallowed_macros)]
+
 mod adoption;
 mod answer;
 mod compaction;
@@ -66,6 +68,7 @@ pub struct TurnsConfig {
     pub lease_gate: LeaseGate,
     pub readonly_orx: agents::contract::ReadonlyCommand,
     pub skills_fingerprint: agents::contract::SkillsFingerprint,
+    pub owners: store::Owners,
 }
 
 #[derive(Clone)]
@@ -109,6 +112,7 @@ pub struct Turns {
     ensure_offered: EnsureOffered,
     readonly_orx: agents::contract::ReadonlyCommand,
     skills_fingerprint: agents::contract::SkillsFingerprint,
+    owners: store::Owners,
     events: broadcast::Sender<TurnEvent>,
     slots: Mutex<HashMap<String, TurnState>>,
     durable_turns: std::sync::Mutex<HashMap<String, String>>,
@@ -137,6 +141,7 @@ impl Turns {
             ensure_offered: cfg.ensure_offered,
             readonly_orx: cfg.readonly_orx,
             skills_fingerprint: cfg.skills_fingerprint,
+            owners: cfg.owners,
             events,
             slots: Mutex::new(HashMap::new()),
             durable_turns: std::sync::Mutex::new(HashMap::new()),
@@ -172,8 +177,8 @@ impl Turns {
         let _ = self.events.send(event);
     }
 
-    fn delegator(store: &Store, session_id: &str) -> Option<String> {
-        store.delegation(session_id).ok()?.parent
+    fn delegator(&self, store: &Store, session_id: &str) -> Option<String> {
+        self.owners.chats.delegation(store, session_id).ok()?.parent
     }
 
     fn emit_busy(&self, session_id: &str, busy: bool, delegator: Option<String>) {
@@ -262,7 +267,12 @@ pub enum Transcript<'a> {
 #[async_trait::async_trait]
 pub trait TurnObserver: Send + Sync {
     async fn notify(self: Arc<Self>, notice: Notice<'_>);
-    fn usage(self: Arc<Self>, account: (&str, Option<&str>), model: Option<&str>, usage: Usage);
+    fn usage(
+        self: Arc<Self>,
+        account: (&agents::Harness, Option<&str>),
+        model: Option<&str>,
+        usage: Usage,
+    );
     fn reserved(&self, session_id: &str, overrides: &mut TurnOverrides);
     fn turn_accepted(&self, turn_id: &str);
     fn queue_state(&self, session_id: &str, query: QueueQuery) -> bool;
@@ -278,7 +288,7 @@ pub trait TurnObserver: Send + Sync {
     fn session_events(
         self: Arc<Self>,
         session_id: &str,
-        harness: &str,
+        harness: &agents::Harness,
         project: Option<LocalProject>,
     ) -> Arc<dyn SessionHost>;
     fn session_view(&self, store: Option<&Store>, session: &StoredChatSession) -> SessionUpdate;

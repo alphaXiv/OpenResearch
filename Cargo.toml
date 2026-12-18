@@ -17,7 +17,7 @@ default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-ho
 [workspace.dependencies]
 agent-client-protocol = "2.2"
 anyhow = "1"
-# async fns in the Agent trait (object-safe `dyn Agent` in the registry).
+# async fns in the Harness trait (object-safe `dyn Harness` in the registry).
 async-trait = "0.1"
 axum = { version = "0.8", features = ["ws"] }
 base64 = "0.22"
@@ -136,7 +136,6 @@ anyhow.workspace = true
 dirs.workspace = true
 glob = "0.3"
 rusqlite.workspace = true
-diesel.workspace = true
 urlencoding = "2"
 # Parses openresearch: links (src/commands/app.rs); already in the tree via reqwest.
 url = "2"

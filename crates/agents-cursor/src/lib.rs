@@ -1,5 +1,6 @@
 mod account;
 mod driver;
+mod install;
 mod process;
 
 use std::path::PathBuf;
@@ -30,7 +31,11 @@ impl Account for Cursor {
     }
 
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
-        account::detect_at(HarnessInfo::new(&*SPEC.id, &*SPEC.name), input.snapshot).await
+        account::detect_at(
+            HarnessInfo::new(SPEC.id.clone(), &*SPEC.name),
+            input.snapshot,
+        )
+        .await
     }
 }
 

@@ -368,7 +368,7 @@ fn write_skill(root: &Path, name: &str, files: Vec<(String, Vec<u8>)>) -> Result
 
 struct Mirrored {
     origin: String,
-    harness: String,
+    harness: agents::Harness,
     plugin: bool,
     report: usize,
     dir: PathBuf,
@@ -376,11 +376,15 @@ struct Mirrored {
     description: String,
 }
 
-fn available_mirrored(root: &Path, skills: Vec<Mirrored>, harness: Option<&str>) -> Vec<Mirrored> {
+fn available_mirrored(
+    root: &Path,
+    skills: Vec<Mirrored>,
+    harness: Option<&agents::Harness>,
+) -> Vec<Mirrored> {
     skills
         .into_iter()
         .filter(|skill| !root.join("excluded").join(&skill.name).exists())
-        .filter(|skill| harness.is_none_or(|harness| skill.harness == harness))
+        .filter(|skill| harness.is_none_or(|harness| skill.harness == *harness))
         .collect()
 }
 
@@ -461,7 +465,7 @@ fn discover_mirrored() -> (Vec<Mirrored>, Vec<SkillDiscovery>) {
 fn collect_mirrored(
     dir: &Path,
     origin: &str,
-    harness: &str,
+    harness: &agents::Harness,
     plugin: bool,
     report_index: usize,
     out: &mut Vec<Mirrored>,
@@ -547,7 +551,7 @@ fn collect_mirrored(
         }
         out.push(Mirrored {
             origin: origin.to_string(),
-            harness: harness.to_string(),
+            harness: harness.clone(),
             plugin,
             report: report_index,
             dir: path,
@@ -598,22 +602,22 @@ fn list_uploaded_in(root: &Path) -> Vec<UserSkill> {
     out
 }
 
-pub fn list_for_harness(harness: Option<&str>) -> Vec<UserSkill> {
+pub fn list_for_harness(harness: Option<&agents::Harness>) -> Vec<UserSkill> {
     list_in(&root(), &native_skills(harness))
 }
 
-pub fn fingerprint(harness: &str) -> Option<u64> {
+pub fn fingerprint(harness: &agents::Harness) -> Option<u64> {
     let roots = agents::agent(harness)
         .map(|agent| agent.skills().roots)
         .unwrap_or_default();
     fingerprint_in(&root(), harness, &roots)
 }
 
-fn fingerprint_in(root: &Path, harness: &str, native_roots: &[PathBuf]) -> Option<u64> {
+fn fingerprint_in(root: &Path, harness: &agents::Harness, native_roots: &[PathBuf]) -> Option<u64> {
     use std::hash::{Hash, Hasher};
     let mut native = Vec::new();
     for dir in native_roots {
-        let report = collect_mirrored(dir, harness, harness, false, 0, &mut native);
+        let report = collect_mirrored(dir, &harness.to_string(), harness, false, 0, &mut native);
         if report.status == SkillRootStatus::Unreadable || report.partial {
             return None;
         }
@@ -634,7 +638,7 @@ fn fingerprint_in(root: &Path, harness: &str, native_roots: &[PathBuf]) -> Optio
     Some(hasher.finish())
 }
 
-pub fn list_project_skills(repo: &Path, harness: Option<&str>) -> Vec<UserSkill> {
+pub fn list_project_skills(repo: &Path, harness: Option<&agents::Harness>) -> Vec<UserSkill> {
     let Some(dir) = harness
         .and_then(agents::agent)
         .map(|agent| agent.spec().session_skills_dir)
@@ -673,7 +677,7 @@ fn read_project_at(dir: &Path) -> Result<UserSkill> {
     })
 }
 
-fn native_skills(harness: Option<&str>) -> Vec<Mirrored> {
+fn native_skills(harness: Option<&agents::Harness>) -> Vec<Mirrored> {
     let Some(harness) = harness else {
         return Vec::new();
     };
@@ -749,7 +753,11 @@ fn source_dirs(root: &Path, mirrored: &[Mirrored]) -> Vec<(String, PathBuf)> {
     out
 }
 
-pub fn content(name: &str, harness: Option<&str>, project_repo: Option<&Path>) -> Option<String> {
+pub fn content(
+    name: &str,
+    harness: Option<&agents::Harness>,
+    project_repo: Option<&Path>,
+) -> Option<String> {
     let (name, selection) = parse_selection(name)?;
     let project_file = harness
         .and_then(agents::agent)
@@ -976,7 +984,7 @@ fn within_budget(dir: &Path) -> Option<Tally> {
 
 pub fn instructions(
     name: &str,
-    harness: Option<&str>,
+    harness: Option<&agents::Harness>,
     worktree: Option<&Path>,
     project_repo: Option<&Path>,
 ) -> Option<String> {

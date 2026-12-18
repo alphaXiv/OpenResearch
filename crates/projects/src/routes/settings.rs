@@ -1,8 +1,9 @@
 use super::*;
 use crate::db::ProjectSettings;
 use crate::db::ProjectsDb;
+use account::StoredAgentSelection;
 use agents::profiles::present;
-use store::{ComputeDefault, SlurmDefaults, StoredAgentSelection};
+use store::{ComputeDefault, SlurmDefaults};
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -42,9 +43,7 @@ impl Command for GetProjectSettings {
         (): (),
     ) -> std::result::Result<ProjectSettings, ApiError> {
         let store = Store::open()?;
-        store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        crate::get_local_project(&store, &id)?.ok_or_else(|| not_found("project"))?;
         Ok(ProjectsDb(&store).project_settings(&id)?)
     }
 }
@@ -105,9 +104,7 @@ impl Command for UpdateProjectSettings {
             .map_err(bad_request)?;
 
         let store = Store::open()?;
-        store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        crate::get_local_project(&store, &id)?.ok_or_else(|| not_found("project"))?;
         let saved = ProjectsDb(&store).update_project_settings(&id, |settings| {
             if let Some(slurm) = slurm {
                 settings.slurm = slurm;
@@ -177,7 +174,8 @@ pub fn k8s_namespace(namespace: String) -> Result<String> {
 #[serde(rename_all = "camelCase")]
 pub struct StoredAgentSelectionReq {
     pub profile: Option<String>,
-    pub harness: String,
+    #[schemars(with = "String")]
+    pub harness: agents::Harness,
     pub model: Option<String>,
     pub service_tier: Option<String>,
     pub permission_mode: Option<String>,
@@ -185,9 +183,7 @@ pub struct StoredAgentSelectionReq {
 }
 
 pub fn stored_agent_selection(selection: StoredAgentSelectionReq) -> Result<StoredAgentSelection> {
-    if agents::agent(&selection.harness).is_none() {
-        return Err(anyhow!("unknown agent: {}", selection.harness));
-    }
+    agents::require_requested(&selection.harness)?;
     let nonempty = |value: Option<String>| value.filter(|item| !item.trim().is_empty());
     let permission_mode = nonempty(selection.permission_mode);
     let service_tier = nonempty(selection.service_tier);
@@ -218,7 +214,10 @@ pub fn stored_agent_selection(selection: StoredAgentSelectionReq) -> Result<Stor
     })
 }
 
-pub fn preferred_permission_mode(harness: &str, mode: Option<String>) -> Option<String> {
+pub fn preferred_permission_mode(
+    harness: &agents::Harness,
+    mode: Option<String>,
+) -> Option<String> {
     match mode.as_deref() {
         Some("plan") => agents::harness_options(harness)
             .and_then(|options| options.effective_permission_id(None)),

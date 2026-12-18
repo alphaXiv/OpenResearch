@@ -10,6 +10,7 @@ use api::{
     bad_request, blocking_api, not_found, Admit, Agent, ApiError, Command, Host, Method, StatusCode,
 };
 use base64::Engine as _;
+use compute::{LaunchSpec, StoredRun};
 use futures::future::BoxFuture;
 use projects::git::{Diff, Repo};
 use projects::routes::double_option;
@@ -17,14 +18,14 @@ use projects::routes::{diff_view, DiffView, ProjectView};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use store::{LaunchSpec, LocalExperiment, Store, StoredChatSession, StoredRun};
+use store::{LocalExperiment, Store, StoredChatSession};
 use system::error::Result;
 
 use crate::db::RunsDb;
 use crate::run::ApiRun;
 use crate::runtime::Runtime;
-use crate::submit::ExpRunArgs;
 use crate::Engine;
+use compute::backend::ExpRunArgs;
 use compute::backend::{ByteRange, FileIdent, LogPage};
 
 type Launched = Result<(String, String, Vec<String>)>;
@@ -88,6 +89,7 @@ pub struct Runs {
     pub(crate) data_dir: PathBuf,
     store: Mutex<Store>,
     leases: system::lease::Leases,
+    pub(crate) owners: store::Owners,
 }
 
 impl Runs {
@@ -97,10 +99,12 @@ impl Runs {
         ssh_config: Option<PathBuf>,
         compute: Arc<compute::commands::Wiring>,
         leases: system::lease::Leases,
+        owners: store::Owners,
     ) -> Result<Arc<Self>> {
         let engine = Arc::new(Engine::new(
             Store::open_at(data_dir.clone())?,
             clock.clone(),
+            owners,
         ));
         let runtime = Runtime::new(engine.clone(), clock, data_dir.clone(), ssh_config, compute);
         let store = Mutex::new(Store::open_at(data_dir.clone())?);
@@ -110,6 +114,7 @@ impl Runs {
             data_dir,
             store,
             leases,
+            owners,
         }))
     }
 
@@ -255,20 +260,25 @@ impl Runs {
     }
 
     pub fn pending_work(
+        owners: store::Owners,
         store: &Store,
         working: &[String],
         stopped: &HashSet<String>,
     ) -> Result<crate::PendingWork> {
-        let mut work = RunsDb(store).pending_work(working, system::holds::sessions())?;
+        let mut work = RunsDb(store).pending_work(owners, working, system::holds::sessions())?;
         for agent in &mut work.agents {
             agent.resumes_after_restart = !stopped.contains(&agent.session_id);
         }
         Ok(work)
     }
 
-    pub fn has_pending_work(store: &Store, working: &[String]) -> Result<bool> {
+    pub fn has_pending_work(
+        owners: store::Owners,
+        store: &Store,
+        working: &[String],
+    ) -> Result<bool> {
         Ok(!RunsDb(store)
-            .pending_work(working, system::holds::sessions())?
+            .pending_work(owners, working, system::holds::sessions())?
             .is_empty()
             || RunsDb(store).has_unsent_run_notices()?)
     }
@@ -421,7 +431,7 @@ impl Command for ListExperiments {
     async fn handle(_: Cx, ProjectIdPath { id }: ProjectIdPath, (): ()) -> Answer<ExperimentList> {
         let store = Store::open()?;
         let project = crate::resolve::resolve_project(&store, &id)?;
-        let experiments = ::projects::experiments(&store, &project.id)?;
+        let experiments = crate::db::experiments(&store, &project.id)?;
         Ok(ExperimentList {
             experiments,
             project: ProjectView::of(project),
@@ -698,6 +708,7 @@ impl Command for DeleteExperiment {
         ExperimentPath { id }: ExperimentPath,
         (): (),
     ) -> Answer<DeletedExperiment> {
+        let owners = cx.runs.owners;
         let host = cx.host;
         let runs = cx.runs.clone();
         let (response, chats) = blocking_api(move || {
@@ -723,7 +734,7 @@ impl Command for DeleteExperiment {
         })
         .await?;
         for id in chats {
-            match Store::open().and_then(|store| store.get_chat_session(&id)) {
+            match Store::open().and_then(|store| owners.chats.get_chat_session(&store, &id)) {
                 Ok(session) => {
                     (cx.wiring.emit_session)(session).await;
                 }
@@ -775,7 +786,7 @@ impl Command for ListProjectRuns {
             let store = Store::open()?;
             let project = crate::resolve::resolve_project(&store, &id)?;
             let titles: serde_json::Map<String, Value> =
-                ::projects::experiments(&store, &project.id)?
+                crate::db::experiments(&store, &project.id)?
                     .into_iter()
                     .map(|exp| (exp.id.clone(), json!(exp.display_name())))
                     .collect();
@@ -932,10 +943,10 @@ impl Command for SshServiceActiveRuns {
 
     async fn handle(_: Cx, (): (), (): ()) -> Answer<remote::ssh::service::ActiveRuns> {
         blocking_api(|| {
-            Ok(remote::ssh::service::active_runs(
+            Ok(remote::ssh::service::active_runs(crate::count_active_runs(
                 &Store::open()?,
                 compute::jobs::localbox::orphaned_job_is_running,
-            )?)
+            )?))
         })
         .await
     }

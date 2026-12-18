@@ -1,12 +1,14 @@
+use super::schema;
+use super::schema::{run_monitor_events, run_notices, runs};
+use super::NoticeTarget;
 use super::RunsDb;
 use super::StopContext;
 use super::{notice_has_turn, pending_notice, CHAT_DONE};
+use compute::StoredRun;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Jsonb, Nullable, Text};
 use serde_json::Value;
 use std::collections::BTreeSet;
-use store::schema::{run_monitor_events, run_notices, runs};
-use store::{schema, StoredRun};
 use system::error::{anyhow, Context, Result};
 use system::now_ms;
 
@@ -87,10 +89,25 @@ pub fn open_flag(events: &[FlagEvent]) -> Option<&str> {
         .find(|id| !settled.contains(id))
 }
 
+fn notice_turn_state() -> store_sql::Fragment<Nullable<Text>> {
+    turns::db::turn_state(
+        store_sql::fragment(run_notices::chat_session_id),
+        store_sql::fragment(run_notices::client_turn_id),
+    )
+}
+
+pub(super) fn notice_turn_in_states(states: &'static [&'static str]) -> store_sql::Fragment<Bool> {
+    turns::db::turn_in_states(
+        store_sql::fragment(run_notices::chat_session_id),
+        store_sql::fragment(run_notices::client_turn_id),
+        states,
+    )
+}
+
 impl RunsDb<'_> {
-    pub fn retire_unadmitted_flag_wakes(self, now: i64) -> Result<()> {
+    pub fn retire_unadmitted_flag_wakes(self, owners: store::Owners, now: i64) -> Result<()> {
         use diesel::sqlite::expression::dsl::json_extract_string;
-        use schema::chat_sessions;
+        let chats = owners.chats;
         let tx = self.begin_immediate()?;
         let mut conn = self.conn();
         let candidates = run_notices::table
@@ -105,8 +122,9 @@ impl RunsDb<'_> {
                 run_notices::dedupe,
                 run_notices::flag_id,
                 run_notices::created_at,
+                chats.chat_archived(store_sql::fragment(run_notices::chat_session_id)),
             ))
-            .load::<(i64, String, String, String, String, i64)>(&mut *conn)?;
+            .load::<(i64, String, String, String, String, i64, Option<bool>)>(&mut *conn)?;
         if candidates.is_empty() {
             drop(conn);
             return tx.commit();
@@ -129,12 +147,6 @@ impl RunsDb<'_> {
             .map(|(id, requested, accepted, status, ended)| {
                 (id, (requested, accepted, status, ended))
             })
-            .collect::<std::collections::HashMap<_, _>>();
-        let archived = chat_sessions::table
-            .filter(chat_sessions::id.eq_any(candidates.iter().map(|(_, _, chat, ..)| chat)))
-            .select((chat_sessions::id, chat_sessions::archived))
-            .load::<(String, bool)>(&mut *conn)?
-            .into_iter()
             .collect::<std::collections::HashMap<_, _>>();
         let done = run_notices::table
             .filter(run_notices::run_id.eq_any(&run_ids))
@@ -162,7 +174,7 @@ impl RunsDb<'_> {
                 Option<String>,
             )>(&mut *conn)?;
         let mut retired = Vec::new();
-        for (id, run, chat, dedupe, flag, created_at) in candidates {
+        for (id, run, chat, dedupe, flag, created_at, archived) in candidates {
             let flag_choices = || {
                 choices
                     .iter()
@@ -174,7 +186,7 @@ impl RunsDb<'_> {
                     !requested
                         && accepted.is_none()
                         && status != "cancelled"
-                        && archived.get(&chat) == Some(&false)
+                        && archived == Some(false)
                         && !done.contains(&(run.clone(), chat.clone()))
                         && if dedupe.starts_with("ask:") {
                             flag_choices()
@@ -210,8 +222,14 @@ impl RunsDb<'_> {
         tx.commit()
     }
 
-    pub fn admit_flag_wakes(self, chat: &str, turn: &str, now: i64) -> Result<Vec<String>> {
-        self.retire_unadmitted_flag_wakes(now)?;
+    pub fn admit_flag_wakes(
+        self,
+        owners: store::Owners,
+        chat: &str,
+        turn: &str,
+        now: i64,
+    ) -> Result<Vec<String>> {
+        self.retire_unadmitted_flag_wakes(owners, now)?;
         diesel::update(
             run_notices::table
                 .filter(run_notices::kind.eq(WATCH_FLAG))
@@ -316,7 +334,6 @@ impl RunsDb<'_> {
     }
 
     pub fn run_revising(self, run: &StoredRun) -> Result<bool> {
-        use schema::chat_turns;
         use schema::run_monitor_events as e;
         if run.status != "cancelled" {
             return Ok(false);
@@ -333,12 +350,7 @@ impl RunsDb<'_> {
         };
         let turn = revision["turnId"].as_str().unwrap_or_default();
         Ok(diesel::select(
-            diesel::dsl::exists(
-                chat_turns::table
-                    .find(turn)
-                    .filter(chat_turns::state.eq_any(["preparing", "retrying", "running"])),
-            )
-            .and(diesel::dsl::not(diesel::dsl::exists(
+            turns::db::turn_is_unfinished(turn).and(diesel::dsl::not(diesel::dsl::exists(
                 runs::table
                     .filter(runs::experiment_id.eq(&run.experiment_id))
                     .filter(runs::id.ne(&run.id))
@@ -349,15 +361,7 @@ impl RunsDb<'_> {
     }
 
     pub fn run_flag_wakes(self, run_id: &str) -> Result<Vec<FlagWake>> {
-        use schema::chat_turns;
         Ok(run_notices::table
-            .left_join(
-                chat_turns::table.on(chat_turns::session_id.eq(run_notices::chat_session_id).and(
-                    chat_turns::client_turn_id
-                        .nullable()
-                        .eq(run_notices::client_turn_id),
-                )),
-            )
             .filter(run_notices::run_id.eq(run_id))
             .filter(run_notices::kind.eq(WATCH_FLAG))
             .order(run_notices::id)
@@ -369,7 +373,7 @@ impl RunsDb<'_> {
                 run_notices::client_turn_id,
                 run_notices::delivered_at,
                 run_notices::retired_at,
-                chat_turns::state.nullable(),
+                notice_turn_state(),
             ))
             .load::<(
                 i64,
@@ -413,14 +417,12 @@ impl RunsDb<'_> {
     }
 
     pub fn flag_wake_runs_for_turn(self, turn_id: &str) -> Result<Vec<String>> {
-        use schema::chat_turns;
-        Ok(chat_turns::table
-            .inner_join(
-                run_notices::table.on(run_notices::chat_session_id
-                    .eq(chat_turns::session_id)
-                    .and(run_notices::client_turn_id.eq(chat_turns::client_turn_id.nullable()))),
-            )
-            .filter(chat_turns::id.eq(turn_id))
+        let Some((session_id, client_turn_id)) = turns::db::turn_key(self.0, turn_id)? else {
+            return Ok(Vec::new());
+        };
+        Ok(run_notices::table
+            .filter(run_notices::chat_session_id.eq(session_id))
+            .filter(run_notices::client_turn_id.eq(client_turn_id))
             .filter(run_notices::kind.eq(WATCH_FLAG))
             .filter(run_notices::retired_at.is_null())
             .select(run_notices::run_id)
@@ -433,7 +435,6 @@ impl RunsDb<'_> {
         chat: Option<&str>,
         now: i64,
     ) -> Result<BTreeSet<String>> {
-        use schema::chat_turns;
         let rows = diesel::update(
             run_notices::table
                 .filter(run_notices::kind.eq(WATCH_FLAG))
@@ -452,16 +453,7 @@ impl RunsDb<'_> {
                         .into_sql::<Bool>()
                         .or(run_notices::chat_session_id.eq(chat.unwrap_or_default())),
                 )
-                .filter(diesel::dsl::exists(
-                    chat_turns::table
-                        .filter(chat_turns::session_id.eq(run_notices::chat_session_id))
-                        .filter(
-                            chat_turns::client_turn_id
-                                .nullable()
-                                .eq(run_notices::client_turn_id),
-                        )
-                        .filter(chat_turns::state.eq("completed")),
-                )),
+                .filter(notice_turn_in_states(&["completed"])),
         )
         .set((
             run_notices::retired_at.eq(now),
@@ -474,18 +466,10 @@ impl RunsDb<'_> {
 
     pub fn flag_follow_up_runs(self, turn: Option<(&str, &str)>) -> Result<Vec<String>> {
         use diesel::sqlite::expression::dsl::json_extract_string;
-        use schema::chat_turns;
         let choice = diesel::alias!(schema::run_monitor_events as choice);
         let result = diesel::alias!(schema::run_notices as result);
         let query = run_notices::table
             .inner_join(runs::table)
-            .left_join(
-                chat_turns::table.on(chat_turns::session_id.eq(run_notices::chat_session_id).and(
-                    chat_turns::client_turn_id
-                        .nullable()
-                        .eq(run_notices::client_turn_id),
-                )),
-            )
             .filter(run_notices::kind.eq(WATCH_FLAG))
             .filter(runs::cancel_requested.eq(false))
             .filter(runs::cancel_accepted_at.is_null())
@@ -511,8 +495,7 @@ impl RunsDb<'_> {
         let rows = match turn {
             None => query
                 .filter(
-                    chat_turns::state
-                        .nullable()
+                    notice_turn_state()
                         .eq("completed")
                         .and(run_notices::delivered_at.is_not_null())
                         .or(run_notices::retired_at
@@ -532,9 +515,7 @@ impl RunsDb<'_> {
                     run_notices::retired_at
                         .is_not_null()
                         .nullable()
-                        .or(chat_turns::state
-                            .nullable()
-                            .eq_any(["interrupted", "failed"])),
+                        .or(notice_turn_state().eq_any(["interrupted", "failed"])),
                 )
                 .filter(diesel::dsl::not(diesel::dsl::exists(
                     result
@@ -550,7 +531,7 @@ impl RunsDb<'_> {
                                 .or(result
                                     .field(run_notices::run_id)
                                     .eq(run_notices::run_id)
-                                    .and(result.field(run_notices::kind).eq(store::TERMINAL))
+                                    .and(result.field(run_notices::kind).eq(crate::db::TERMINAL))
                                     .and(result.field(run_notices::delivered_at).is_null())
                                     .and(result.field(run_notices::retired_at).is_null())
                                     .nullable()),
@@ -563,6 +544,7 @@ impl RunsDb<'_> {
 
     pub fn queue_flag_follow_up(
         self,
+        owners: store::Owners,
         run: &str,
         latest: &FlagWake,
         dedupe: &str,
@@ -570,7 +552,7 @@ impl RunsDb<'_> {
         now: i64,
     ) -> Result<bool> {
         use diesel::sqlite::expression::dsl::json_extract_string;
-        use schema::chat_sessions;
+        let chats = owners.chats;
         let tx = self.begin_immediate()?;
         let chat = latest.chat_session_id.as_str();
         let live = diesel::select(
@@ -580,11 +562,7 @@ impl RunsDb<'_> {
                     .filter(runs::cancel_requested.eq(false))
                     .filter(runs::cancel_accepted_at.is_null()),
             )
-            .and(diesel::dsl::exists(
-                chat_sessions::table
-                    .find(chat)
-                    .filter(chat_sessions::archived.eq(false)),
-            ))
+            .and(chats.open_chat_exists(store_sql::bound_text(chat)))
             .and(diesel::dsl::not(diesel::dsl::exists(
                 run_notices::table
                     .filter(run_notices::run_id.eq(run))
@@ -617,27 +595,35 @@ impl RunsDb<'_> {
             .first::<i64>(&mut *self.conn())
             .optional()?;
         let available = live && newest == Some(latest.id);
-        let inserted =
-            available && self.insert_flag_wake(run, chat, &latest.flag_id, dedupe, body, now)?;
+        let inserted = available
+            && self.insert_flag_wake(
+                owners,
+                NoticeTarget { run, chat },
+                &latest.flag_id,
+                dedupe,
+                body,
+                now,
+            )?;
         tx.commit()?;
         Ok(inserted)
     }
 
     pub fn insert_flag_wake(
         self,
-        run: &str,
-        chat: &str,
+        owners: store::Owners,
+        target: NoticeTarget<'_>,
         flag: &str,
         dedupe: &str,
         body: &str,
         now: i64,
     ) -> Result<bool> {
-        use schema::chat_sessions;
+        let NoticeTarget { run, chat } = target;
+        let chats = owners.chats;
         Ok(diesel::insert_into(run_notices::table)
             .values(
                 runs::table
                     .filter(runs::id.eq(run))
-                    .filter(diesel::dsl::exists(chat_sessions::table.find(chat)))
+                    .filter(chats.chat_exists(store_sql::bound_text(chat)))
                     .select((
                         runs::id,
                         chat.into_sql::<Text>(),
@@ -671,7 +657,6 @@ impl RunsDb<'_> {
     }
 
     pub fn pending_flag_review_runs(self) -> Result<Vec<String>> {
-        use schema::chat_turns;
         Ok(run_notices::table
             .filter(run_notices::kind.eq(WATCH_FLAG))
             .filter(run_notices::retired_at.is_null())
@@ -686,16 +671,7 @@ impl RunsDb<'_> {
                         "flag-wake:*",
                         run_notices::client_turn_id.assume_not_null(),
                     )))
-                    .or(diesel::dsl::exists(
-                        chat_turns::table
-                            .filter(chat_turns::session_id.eq(run_notices::chat_session_id))
-                            .filter(
-                                chat_turns::client_turn_id
-                                    .nullable()
-                                    .eq(run_notices::client_turn_id),
-                            )
-                            .filter(chat_turns::state.eq_any(["preparing", "retrying", "running"])),
-                    )),
+                    .or(notice_turn_in_states(&turns::db::UNFINISHED_TURN_STATES)),
             )
             .select(run_notices::run_id)
             .distinct()
@@ -704,6 +680,7 @@ impl RunsDb<'_> {
 
     pub fn append_flags<'a>(
         self,
+        owners: store::Owners,
         flags: impl IntoIterator<Item = &'a NewFlag>,
         now: i64,
     ) -> Result<Vec<Raise>> {
@@ -743,7 +720,17 @@ impl RunsDb<'_> {
             self.append_monitor_event(&flag.run_id, "flag", now, &flag.body)?;
             let id = flag.body["id"].as_str().unwrap_or_default();
             for (chat, body) in &flag.wakes {
-                self.insert_flag_wake(&flag.run_id, chat, id, "initial", body, now)?;
+                self.insert_flag_wake(
+                    owners,
+                    NoticeTarget {
+                        run: &flag.run_id,
+                        chat,
+                    },
+                    id,
+                    "initial",
+                    body,
+                    now,
+                )?;
             }
             raised.push(Raise::Raised);
         }
@@ -753,6 +740,7 @@ impl RunsDb<'_> {
 
     pub fn record_flag_choices(
         self,
+        owners: store::Owners,
         choices: &[FlagChoice],
         stop: Option<(&str, &StopContext)>,
         now: i64,
@@ -817,7 +805,17 @@ impl RunsDb<'_> {
             }
             for (chat, body) in &choice.wakes {
                 let dedupe = flag_ask_dedupe(request);
-                self.insert_flag_wake(&choice.run_id, chat, flag, &dedupe, body, now)?;
+                self.insert_flag_wake(
+                    owners,
+                    NoticeTarget {
+                        run: &choice.run_id,
+                        chat,
+                    },
+                    flag,
+                    &dedupe,
+                    body,
+                    now,
+                )?;
             }
         }
         tx.commit()?;

@@ -60,7 +60,8 @@ pub(super) async fn remove_harness_install(
     state: Server,
     id: String,
 ) -> std::result::Result<(), ApiError> {
-    agents::managed::removable_key(&id).map_err(bad_request)?;
+    let id: agents::Harness = id.parse().map_err(bad_request)?;
+    agents::managed::removable_key(&id.to_string()).map_err(bad_request)?;
     let _data = state.lifecycle.data_dir_gate.lock().await;
     state.lifecycle.reject_if_moving()?;
     let _setup = agents::managed::lock_installations()
@@ -68,7 +69,7 @@ pub(super) async fn remove_harness_install(
     if !state
         .chat
         .remove_harness_install(Store::open()?, &id, async {
-            let result = agents::managed::uninstall(&id).await;
+            let result = agents::managed::uninstall(&id.to_string()).await;
             state.harnesses.refresh(&id, true).await;
             result
         })

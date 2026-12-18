@@ -22,10 +22,11 @@ impl Command for ProjectWorkingTree {
     type Cx = Cx;
 
     async fn handle(
-        _: Cx,
+        cx: Cx,
         ProjectIdPath { id }: ProjectIdPath,
         (): (),
     ) -> std::result::Result<WorkingTree, ApiError> {
+        let owners = cx.wiring.owners;
         blocking_api(move || {
             let store = Store::open()?;
             let project = crate::get(&store, &id)?;
@@ -33,7 +34,9 @@ impl Command for ProjectWorkingTree {
             let branch = repo.current_branch();
             let payload = repo.diff(crate::git::Diff::WorkingTree { base: None })?;
             let experiment_id = match &branch {
-                Some(b) => crate::experiments(&store, &project.id)?
+                Some(b) => owners
+                    .runs
+                    .experiments(&store, &project.id)?
                     .into_iter()
                     .find(|e| &e.branch_name == b)
                     .map(|e| e.id),
@@ -83,10 +86,11 @@ impl Command for ProjectCodeTree {
     type Cx = Cx;
 
     async fn handle(
-        _: Cx,
+        cx: Cx,
         ProjectIdPath { id }: ProjectIdPath,
         q: CodeTreeQuery,
     ) -> std::result::Result<CodeTree, ApiError> {
+        let owners = cx.wiring.owners;
         blocking_api(move || {
             let store = Store::open()?;
             let project = crate::get(&store, &id)?;
@@ -100,7 +104,7 @@ impl Command for ProjectCodeTree {
                 return Err(bad_request("ref and sessionId are mutually exclusive"));
             }
             let crate::Checkout { root, kind } =
-                crate::checkout(&store, &project, session_id, crate::Create::No)?;
+                crate::checkout(&store, owners, &project, session_id, crate::Create::No)?;
             let root_kind = kind.as_str();
             let path = ref_name
                 .is_none()
@@ -275,10 +279,11 @@ impl Command for GetProjectFile {
     type Cx = Cx;
 
     async fn handle(
-        _: Cx,
+        cx: Cx,
         ProjectIdPath { id }: ProjectIdPath,
         q: ProjectFileQuery,
     ) -> std::result::Result<ProjectFileResponse, ApiError> {
+        let owners = cx.wiring.owners;
         tokio::task::spawn_blocking(move || {
             use std::io::Read as _;
             let (rel, rel_path) = validated_project_file_path(&q.path)?;
@@ -288,7 +293,7 @@ impl Command for GetProjectFile {
             let presentation = api::mime::presentation_for_path(&rel);
             let ref_name = q.r#ref.as_deref().map(str::trim).filter(|s| !s.is_empty());
             if let Some(name) = ref_name {
-                let root = crate::checkout(&store, &project, None, crate::Create::No)?.root;
+                let root = crate::checkout(&store, owners, &project, None, crate::Create::No)?.root;
                 let sha = Repo::open(&root)
                     .branch_commit(name)?
                     .ok_or_else(|| not_found("branch"))?;
@@ -323,8 +328,13 @@ impl Command for GetProjectFile {
                     None => Ok(ProjectFileResponse::missing(rel, "branch", presentation)),
                 };
             }
-            let crate::Checkout { root, kind } =
-                crate::checkout(&store, &project, q.session_id.as_deref(), crate::Create::No)?;
+            let crate::Checkout { root, kind } = crate::checkout(
+                &store,
+                owners,
+                &project,
+                q.session_id.as_deref(),
+                crate::Create::No,
+            )?;
             let root_kind = kind.as_str();
             let full = match system::paths::canonicalize(root.join(&rel_path)) {
                 Ok(p) => p,
@@ -634,12 +644,14 @@ impl Command for ManageProjectFile {
         ProjectIdPath { id }: ProjectIdPath,
         req: ManageFileReq,
     ) -> std::result::Result<ManagedFile, ApiError> {
+        let owners = cx.wiring.owners;
         cx.host.admit(Admit::DataDir)?;
         blocking_api(move || {
             let store = Store::open()?;
             let project = crate::get(&store, &id)?;
             let crate::Checkout { root, kind } = crate::checkout(
                 &store,
+                owners,
                 &project,
                 req.session_id.as_deref(),
                 crate::Create::No,
@@ -674,6 +686,7 @@ impl Command for WriteProjectFile {
         ProjectIdPath { id }: ProjectIdPath,
         req: WriteProjectFileReq,
     ) -> std::result::Result<SavedProjectFile, SaveFileError> {
+        let owners = cx.wiring.owners;
         cx.host.admit(Admit::DataDir)?;
         tokio::task::spawn_blocking(move || {
             let (rel, rel_path) = validated_project_file_path(&req.path)?;
@@ -693,6 +706,7 @@ impl Command for WriteProjectFile {
             let project = crate::get(&store, &id).map_err(ApiError::from)?;
             let crate::Checkout { root, kind } = crate::checkout(
                 &store,
+                owners,
                 &project,
                 req.session_id.as_deref(),
                 crate::Create::No,
@@ -757,6 +771,7 @@ pub struct OpenProjectFileReq {
 }
 
 pub fn confined_checkout_file(
+    owners: store::Owners,
     id: &str,
     req: &OpenProjectFileReq,
     verb: &str,
@@ -769,6 +784,7 @@ pub fn confined_checkout_file(
     let project = crate::get(&store, id)?;
     let root = crate::checkout(
         &store,
+        owners,
         &project,
         req.session_id.as_deref(),
         crate::Create::No,
@@ -799,12 +815,13 @@ impl Command for OpenProjectFile {
     type Cx = Cx;
 
     async fn handle(
-        _: Cx,
+        cx: Cx,
         ProjectIdPath { id }: ProjectIdPath,
         req: OpenProjectFileReq,
     ) -> std::result::Result<Done, ApiError> {
+        let owners = cx.wiring.owners;
         blocking_api(move || {
-            let full = confined_checkout_file(&id, &req, "open")?;
+            let full = confined_checkout_file(owners, &id, &req, "open")?;
             if full.is_dir() {
                 return Err(bad_request("path is a directory"));
             }
@@ -827,23 +844,25 @@ impl Command for RevealProjectFile {
     type Cx = Cx;
 
     async fn handle(
-        _: Cx,
+        cx: Cx,
         ProjectIdPath { id }: ProjectIdPath,
         req: OpenProjectFileReq,
     ) -> std::result::Result<Done, ApiError> {
+        let owners = cx.wiring.owners;
         blocking_api(move || {
             let full = if req.path == "." {
                 let store = Store::open()?;
                 let project = crate::get(&store, &id)?;
                 crate::checkout(
                     &store,
+                    owners,
                     &project,
                     req.session_id.as_deref(),
                     crate::Create::No,
                 )?
                 .root
             } else {
-                confined_checkout_file(&id, &req, "reveal")?
+                confined_checkout_file(owners, &id, &req, "reveal")?
             };
             system::process::reveal_in_file_manager(&full)
                 .map_err(|e| ApiError::from(anyhow!("could not reveal file: {e}")))?;

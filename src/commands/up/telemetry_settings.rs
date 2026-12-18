@@ -71,7 +71,8 @@ pub(super) struct UiEventReq {
     #[serde(default)]
     model: Option<String>,
     #[serde(default)]
-    harness: Option<String>,
+    #[schemars(with = "Option<String>")]
+    harness: Option<agents::Harness>,
     #[serde(default)]
     section: Option<String>,
     #[serde(default)]
@@ -147,7 +148,6 @@ impl command::Command for RecordUiEvent {
                 if let (Some(kind), Some(action), Some(model), Some(harness)) =
                     (&req.kind, &req.action, &req.model, &req.harness)
                 {
-                    let harness = harness.trim();
                     account::telemetry::capture(account::telemetry::Event::ModelCallout {
                         kind,
                         action,
@@ -160,7 +160,6 @@ impl command::Command for RecordUiEvent {
                 if let (Some(section), Some(model), Some(harness), Some(new), Some(free)) =
                     (&req.section, &req.model, &req.harness, req.new, req.free)
                 {
-                    let harness = harness.trim();
                     account::telemetry::capture(account::telemetry::Event::ModelPicked {
                         section,
                         model,
@@ -214,7 +213,7 @@ impl command::Command for SetTelemetrySettings {
         let enabled = req.enabled;
         account::telemetry::record_consent(enabled).await;
         tokio::task::spawn_blocking(move || {
-            account::telemetry::set_persisted_disabled(!enabled)
+            account::telemetry::set_persisted_disabled(crate::OWNERS, !enabled)
                 .map_err(|e| ApiError::from(anyhow!("could not save telemetry setting: {e}")))?;
             Ok(telemetry_settings_json())
         })

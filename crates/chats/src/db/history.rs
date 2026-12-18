@@ -1,9 +1,5 @@
-use super::ChatsDb;
+use super::schema;
 use diesel::prelude::*;
-use store::schema;
-use system::error::Result;
-use system::now_ms;
-use turns::db::StoredChatTurn;
 
 #[derive(Debug, Clone, Queryable, Selectable)]
 #[diesel(table_name = schema::chat_queued_messages, check_for_backend(diesel::sqlite::Sqlite))]
@@ -14,94 +10,4 @@ pub struct StoredQueuedChatMessage {
     pub request_hash: String,
     pub payload_json: serde_json::Value,
     pub created_at: i64,
-}
-
-impl ChatsDb<'_> {
-    pub fn get_chat_turn(self, session_id: &str, turn_id: &str) -> Result<Option<StoredChatTurn>> {
-        use schema::chat_turns;
-        Ok(chat_turns::table
-            .find(turn_id)
-            .filter(chat_turns::session_id.eq(session_id))
-            .select(StoredChatTurn::as_select())
-            .first(&mut *self.conn())
-            .optional()?)
-    }
-
-    pub fn chat_native_thread_has_named_model(
-        self,
-        session_id: &str,
-        native_session_id: &str,
-    ) -> Result<bool> {
-        use schema::{chat_messages, chat_turns};
-        Ok(diesel::select(diesel::dsl::exists(
-            chat_turns::table
-                .inner_join(
-                    chat_messages::table.on(chat_messages::id.eq(chat_turns::assistant_message_id)),
-                )
-                .filter(chat_turns::session_id.eq(session_id))
-                .filter(chat_messages::result_native_session_id.eq(native_session_id))
-                .filter(
-                    diesel::sqlite::expression::dsl::json_extract_string(
-                        chat_turns::settings_json,
-                        "$.model",
-                    )
-                    .is_not_null(),
-                ),
-        ))
-        .get_result(&mut *self.conn())?)
-    }
-
-    pub fn mark_chat_turn_recovered(self, id: &str, recovered_by: &str) -> Result<bool> {
-        use schema::chat_turns;
-        let changed = diesel::update(
-            chat_turns::table
-                .find(id)
-                .filter(chat_turns::recovered_by_turn_id.is_null())
-                .filter(chat_turns::state.eq_any(["failed", "interrupted"])),
-        )
-        .set((
-            chat_turns::recovered_by_turn_id.eq(recovered_by),
-            chat_turns::recovery_action.eq(None::<String>),
-            chat_turns::updated_at.eq(now_ms()),
-        ))
-        .execute(&mut *self.conn())?;
-        Ok(changed > 0)
-    }
-
-    pub fn set_chat_turn_settings(self, id: &str, settings: &serde_json::Value) -> Result<()> {
-        use schema::chat_turns;
-        diesel::update(chat_turns::table.find(id))
-            .set((
-                chat_turns::settings_json.eq(settings),
-                chat_turns::updated_at.eq(now_ms()),
-            ))
-            .execute(&mut *self.conn())?;
-        Ok(())
-    }
-
-    pub fn unconfirmed_chat_replies(
-        self,
-        session_id: &str,
-    ) -> Result<std::collections::HashSet<String>> {
-        use schema::chat_turns;
-        Ok(chat_turns::table
-            .filter(chat_turns::session_id.eq(session_id))
-            .filter(chat_turns::state.ne("completed"))
-            .filter(chat_turns::delivery_state.ne("accepted"))
-            .select(chat_turns::assistant_message_id)
-            .load::<String>(&mut *self.conn())?
-            .into_iter()
-            .collect())
-    }
-
-    pub fn chat_turn_running_from(self, chat: &str, at: i64) -> Result<bool> {
-        use schema::chat_turns;
-        Ok(diesel::select(diesel::dsl::exists(
-            chat_turns::table
-                .filter(chat_turns::session_id.eq(chat))
-                .filter(chat_turns::created_at.le(at))
-                .filter(chat_turns::state.eq_any(["preparing", "retrying", "running"])),
-        ))
-        .get_result(&mut *self.conn())?)
-    }
 }

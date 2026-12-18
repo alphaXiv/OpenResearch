@@ -3,10 +3,12 @@ mod chat_subscriptions;
 mod history;
 mod messages;
 mod report;
+mod schema;
 mod search;
 mod sessions;
 mod swarm;
 mod swarm_rows;
+mod tables;
 mod usage_limits;
 
 pub(crate) use chat_subscriptions::*;
@@ -18,6 +20,8 @@ pub use swarm::SwarmQuestionStatus;
 pub(crate) use swarm::*;
 pub use swarm_rows::SwarmStatus;
 pub(crate) use swarm_rows::*;
+pub use tables::ChatTables;
+pub(crate) use tables::{load_session, load_sessions, top_level_chat, ChatRow, ChatStore};
 pub use usage_limits::UsageLimit;
 
 #[derive(Clone, Copy)]

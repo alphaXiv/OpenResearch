@@ -68,14 +68,11 @@ pub struct ActiveRuns {
     runs: Vec<Value>,
 }
 
-pub fn active_runs(
-    store: &store::Store,
-    processes_alive: impl Fn(&std::path::Path) -> Result<bool>,
-) -> Result<ActiveRuns> {
-    Ok(ActiveRuns {
-        count: store.count_active_runs(processes_alive)?,
+pub fn active_runs(count: usize) -> ActiveRuns {
+    ActiveRuns {
+        count,
         runs: Vec::new(),
-    })
+    }
 }
 
 struct Broker {

@@ -29,8 +29,9 @@ pub(super) async fn agent_tools(
             "unknown agent token".into(),
         ));
     }
-    let caller = Store::open()?
-        .get_chat_session(&request.session_id)?
+    let caller = crate::OWNERS
+        .chats
+        .get_chat_session(&Store::open()?, &request.session_id)?
         .ok_or_else(|| ApiError(StatusCode::UNAUTHORIZED, "unknown agent token".into()))?;
     match request.method.as_str() {
         "tools/list" => {
@@ -70,11 +71,11 @@ pub(super) async fn agent_tools(
     }
 }
 
-pub(crate) fn tools(harness: &str) -> Value {
+pub(crate) fn tools(harness: &agents::Harness) -> Value {
     tools_for(harness, SwarmToolAccess::None)
 }
 
-fn tools_for(harness: &str, access: SwarmToolAccess) -> Value {
+fn tools_for(harness: &agents::Harness, access: SwarmToolAccess) -> Value {
     let longest = longest_wait(harness);
     let mut list = command::tools(access);
     for tool in &mut list {

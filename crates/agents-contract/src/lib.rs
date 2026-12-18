@@ -1,3 +1,5 @@
+#![forbid(clippy::disallowed_methods, clippy::disallowed_macros)]
+
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ffi::OsString;
@@ -17,16 +19,17 @@ use crate::transcript::{
 use keep::KeptHandle;
 use system::error::{Error, Result};
 
+mod harness;
 mod info;
 pub mod native_chats;
 mod one_shot;
 pub mod options;
 mod outcome;
 pub mod playbook;
-pub mod specs;
 pub mod transcript;
 pub mod usage;
 
+pub use harness::{Harness, NewerHarness, UnknownHarness};
 pub use info::{
     free, hosted, FoundProvider, HarnessAuthState, HarnessInfo, ModelInfo, ProfileIdentity,
     HOSTED_PROVIDER_PREFIX,
@@ -84,7 +87,7 @@ impl DeliveryState {
 }
 
 pub struct AgentSpec {
-    pub id: Cow<'static, str>,
+    pub id: Harness,
     pub name: Cow<'static, str>,
     pub caps: AgentCaps,
     pub options: fn() -> HarnessOptions,
@@ -98,6 +101,12 @@ pub struct AgentSpec {
     pub aliases: &'static [&'static str],
     pub sign_in_hosts: &'static [&'static str],
     pub wait_limit_secs: Option<u64>,
+    pub origin_env: Option<&'static str>,
+    pub placeholder_model: Option<&'static str>,
+    pub routing_model: Option<&'static str>,
+    pub first_party: Option<FirstParty>,
+    pub own_watcher: Option<OwnWatcher>,
+    pub sign_in_env: &'static [&'static str],
     pub failure_kind_prefix: Option<&'static str>,
     pub failure_kinds: &'static [(&'static str, FailureCause)],
 }
@@ -116,6 +125,23 @@ impl AgentSpec {
 }
 
 pub type CliCommand = (&'static str, &'static [&'static str]);
+
+#[derive(Debug, Clone, Copy)]
+pub struct FirstParty {
+    pub prefix: &'static str,
+    pub cheap: &'static str,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum OwnWatcher {
+    Fixed {
+        label: &'static str,
+    },
+    Catalog {
+        agent: &'static str,
+        family: &'static str,
+    },
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -148,6 +174,7 @@ pub struct AgentCaps {
     pub watcher_catalog: bool,
     pub skill_name_from_dir: bool,
     pub skills_ignore_config_dir: bool,
+    pub reports_own_cost: bool,
     pub flagship: Option<Family>,
 }
 
@@ -188,7 +215,7 @@ pub struct OrxTools {
 
 pub type ReadonlyCommand = fn(tokens: &[&str], stage: &str) -> bool;
 
-pub type SkillsFingerprint = fn(harness: &str) -> Option<u64>;
+pub type SkillsFingerprint = fn(harness: &Harness) -> Option<u64>;
 
 pub struct TurnInput {
     pub session_id: String,
@@ -303,12 +330,6 @@ pub struct DetectInput {
 pub struct NativeOptions {
     pub model: Option<String>,
     pub models: Vec<ModelInfo>,
-}
-
-pub enum NativeConfiguration<'a> {
-    Replace(&'a Value),
-    Update(&'a Value),
-    Set { path: &'a str, value: &'a Value },
 }
 
 pub struct PromptAnswers {
@@ -557,34 +578,31 @@ pub trait SessionHost: Send + Sync {
         previous: PermissionMode,
         mode: PermissionMode,
     ) -> Result<()>;
-    fn permission_id(&self) -> Result<Option<String>>;
     fn resolve_stale_prompts(&self) -> Result<()>;
     async fn set_plan_mode(&self, plan_mode: bool) -> Result<()>;
     fn workdir(&self) -> Result<PathBuf>;
     fn saved_parts(&self) -> Result<Vec<WirePart>>;
-    fn models(&self) -> &dyn SessionModels;
-    fn native(&self) -> &dyn NativeState;
-}
-
-#[async_trait]
-pub trait SessionModels: Send + Sync {
     fn invocation_context(&self, model: &str) -> Result<String>;
-    async fn resolved(&self, profile: Option<&str>, model: &str) -> Option<String>;
+    async fn resolved_model(&self, profile: Option<&str>, model: &str) -> Option<String>;
     fn rerouted(&self, key: &str) -> Option<String>;
-    fn used_since(&self, since: i64) -> Result<Vec<String>>;
-    fn review(&self) -> Result<Option<String>>;
-}
-
-#[async_trait]
-pub trait NativeState: Send + Sync {
-    fn configuration(&self) -> Result<Option<Value>>;
-    fn configure(&self, change: NativeConfiguration<'_>) -> Result<()>;
+    fn models_used_since(&self, since: i64) -> Result<Vec<String>>;
+    fn review_model(&self) -> Result<Option<String>>;
+    fn native_state(&self) -> Result<Option<Value>>;
+    fn set_native_state(&self, path: &str, value: &Value) -> Result<bool>;
     fn handed_off(&self) -> Result<bool>;
     async fn reserve(&self) -> Result<Box<dyn Send>>;
 }
 
+pub type NativeSessionIds = Arc<dyn Fn(&Harness) -> Result<Vec<String>> + Send + Sync>;
+
+pub struct HostStart {
+    pub model_override: Option<String>,
+    pub events: Arc<dyn HostEvents>,
+    pub native_session_ids: NativeSessionIds,
+}
+
 pub trait HostEvents: Send + Sync {
-    fn auth_changed(&self, harness: &str, state: HarnessAuthState);
+    fn auth_changed(&self, harness: &Harness, state: HarnessAuthState);
     fn catalog_changed(&self);
     fn catalog_filling(&self) -> bool;
 }
@@ -615,6 +633,8 @@ pub trait Driver: Send + Sync {
     async fn end_session(&self, session_id: &str, why: EndReason);
     async fn shutdown(&self);
     fn skills(&self) -> SkillPaths;
+
+    fn start(&self, _start: &HostStart) {}
 
     fn check_mode(&self, _mode: PermissionMode) -> Result<()> {
         Ok(())
@@ -724,8 +744,76 @@ pub trait Account: Send + Sync {
     ) -> HarnessInfo {
         base.profile_base(identity)
     }
+
+    fn accepts_provider(&self, _provider: &str) -> bool {
+        false
+    }
+
+    fn login_refused(&self, _profile: Option<&str>, _info: &HarnessInfo) -> bool {
+        false
+    }
+
+    fn login_args(&self, _browser_elsewhere: bool) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn profile_login_args(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn login_completed(&self) -> Option<fn(&str) -> bool> {
+        None
+    }
+
+    async fn sign_in_lease(&self) -> Result<Option<SignInLease>> {
+        Ok(None)
+    }
+
+    fn sign_in_finished(&self, _profile: Option<&str>) {}
+
+    fn model_override(&self) -> Option<String> {
+        None
+    }
+
+    fn auth_settled(&self, _info: &mut HarnessInfo) -> bool {
+        false
+    }
+
+    fn auth_shown(&self, _info: &mut HarnessInfo) {}
+
+    fn auth_cached(&self, _info: &HarnessInfo) {}
+
+    fn auth_detected(&self, _info: &HarnessInfo, _switched_account: bool) {}
+
+    fn before_auth_check(&self) {}
+
+    fn retry_auth(&self) -> bool {
+        false
+    }
+
+    fn auth_announcement(&self) -> Option<HarnessAuthState> {
+        None
+    }
 }
 
-pub trait Harness: Driver + Account {}
+pub struct SignInLease {
+    env: (&'static str, OsString),
+    _held: Box<dyn Send + Sync>,
+}
 
-impl<T: Driver + Account> Harness for T {}
+impl SignInLease {
+    pub fn new(env: (&'static str, OsString), held: impl Send + Sync + 'static) -> Self {
+        Self {
+            env,
+            _held: Box::new(held),
+        }
+    }
+
+    pub fn env(&self) -> (&'static str, OsString) {
+        self.env.clone()
+    }
+}
+
+pub trait Agent: Driver + Account {}
+
+impl<T: Driver + Account> Agent for T {}

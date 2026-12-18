@@ -1,11 +1,13 @@
+use super::schema;
 use super::ProjectsDb;
+use account::StoredAgentSelection;
 use diesel::prelude::*;
+use diesel::sql_types::{Nullable, Text};
 use serde::{Deserialize, Serialize};
 use store::rows::Lossy;
 use store::ComputeDefault;
+use store::LocalProject;
 use store::SlurmDefaults;
-use store::{schema, StoredAgentSelection};
-use store::{LocalExperiment, LocalProject};
 use system::error::{anyhow, Context, Result};
 use system::now_ms;
 
@@ -46,13 +48,119 @@ pub struct ProjectSettings {
     unknown: serde_json::Map<String, serde_json::Value>,
 }
 
-pub fn experiments(store: &store::Store, project_id: &str) -> Result<Vec<LocalExperiment>> {
-    use schema::local_experiments;
-    Ok(local_experiments::table
-        .filter(local_experiments::project_id.eq(project_id))
-        .order(local_experiments::created_at.asc())
-        .select(LocalExperiment::as_select())
-        .load(&mut *store.conn())?)
+#[derive(Queryable, Selectable, Insertable)]
+#[diesel(table_name = schema::local_projects, check_for_backend(diesel::sqlite::Sqlite))]
+struct ProjectRow {
+    id: String,
+    name: String,
+    slug: String,
+    github_owner: String,
+    github_repo: String,
+    github_sync_enabled: bool,
+    baseline_branch: String,
+    repo_path: String,
+    run_command: Option<String>,
+    paper_id: Option<String>,
+    #[diesel(column_name = icon_json)]
+    icon: Option<serde_json::Value>,
+    #[diesel(column_name = proposal_id)]
+    proposal: Option<String>,
+    created_at: i64,
+    updated_at: i64,
+}
+
+impl From<ProjectRow> for LocalProject {
+    fn from(row: ProjectRow) -> Self {
+        let ProjectRow {
+            id,
+            name,
+            slug,
+            github_owner,
+            github_repo,
+            github_sync_enabled,
+            baseline_branch,
+            repo_path,
+            run_command,
+            paper_id,
+            icon,
+            proposal,
+            created_at,
+            updated_at,
+        } = row;
+        Self {
+            id,
+            name,
+            slug,
+            github_owner,
+            github_repo,
+            github_sync_enabled,
+            baseline_branch,
+            repo_path,
+            run_command,
+            paper_id,
+            icon,
+            proposal,
+            created_at,
+            updated_at,
+        }
+    }
+}
+
+impl From<&LocalProject> for ProjectRow {
+    fn from(project: &LocalProject) -> Self {
+        let LocalProject {
+            id,
+            name,
+            slug,
+            github_owner,
+            github_repo,
+            github_sync_enabled,
+            baseline_branch,
+            repo_path,
+            run_command,
+            paper_id,
+            icon,
+            proposal,
+            created_at,
+            updated_at,
+        } = project.clone();
+        Self {
+            id,
+            name,
+            slug,
+            github_owner,
+            github_repo,
+            github_sync_enabled,
+            baseline_branch,
+            repo_path,
+            run_command,
+            paper_id,
+            icon,
+            proposal,
+            created_at,
+            updated_at,
+        }
+    }
+}
+
+pub fn get_local_project(store: &store::Store, id: &str) -> Result<Option<LocalProject>> {
+    use schema::local_projects;
+    Ok(local_projects::table
+        .find(id)
+        .select(ProjectRow::as_select())
+        .first(&mut *store.conn())
+        .optional()?
+        .map(LocalProject::from))
+}
+
+pub fn project_name(project: store_sql::Fragment<Text>) -> store_sql::Fragment<Nullable<Text>> {
+    use schema::local_projects;
+    store_sql::fragment(
+        local_projects::table
+            .filter(local_projects::id.eq(project))
+            .select(local_projects::name)
+            .single_value(),
+    )
 }
 
 impl ProjectsDb<'_> {
@@ -92,7 +200,7 @@ impl ProjectsDb<'_> {
         edit: impl FnOnce(&mut ProjectSettings),
     ) -> Result<ProjectSettings> {
         let tx = self.begin_immediate()?;
-        if self.get_local_project(id)?.is_none() {
+        if get_local_project(self.0, id)?.is_none() {
             return Err(anyhow!("Project {id} is not registered in the orx store."));
         }
         let mut settings = self.project_settings(id)?;
@@ -106,7 +214,7 @@ impl ProjectsDb<'_> {
 
     pub fn create_local_project_if_absent(self, p: &LocalProject) -> Result<bool> {
         let inserted = diesel::insert_or_ignore_into(schema::local_projects::table)
-            .values(p)
+            .values(ProjectRow::from(p))
             .execute(&mut *self.conn())?;
         Ok(inserted != 0)
     }
@@ -118,7 +226,7 @@ impl ProjectsDb<'_> {
 
     pub fn create_local_project(self, p: &LocalProject) -> Result<()> {
         diesel::insert_into(schema::local_projects::table)
-            .values(p)
+            .values(ProjectRow::from(p))
             .execute(&mut *self.conn())?;
         Ok(())
     }
@@ -127,17 +235,21 @@ impl ProjectsDb<'_> {
         use schema::local_projects;
         Ok(local_projects::table
             .filter(local_projects::slug.eq(slug))
-            .select(LocalProject::as_select())
+            .select(ProjectRow::as_select())
             .first(&mut *self.conn())
-            .optional()?)
+            .optional()?
+            .map(LocalProject::from))
     }
 
     pub fn list_local_projects(self) -> Result<Vec<LocalProject>> {
         use schema::local_projects;
         Ok(local_projects::table
             .order(local_projects::updated_at.desc())
-            .select(LocalProject::as_select())
-            .load(&mut *self.conn())?)
+            .select(ProjectRow::as_select())
+            .load(&mut *self.conn())?
+            .into_iter()
+            .map(LocalProject::from)
+            .collect())
     }
 
     pub fn promote_local_project(self, p: &LocalProject) -> Result<()> {
@@ -216,58 +328,25 @@ impl ProjectsDb<'_> {
         project_found(id, changed)
     }
 
-    pub fn list_project_activity_summaries(self) -> Result<Vec<ProjectActivitySummary>> {
-        use diesel::dsl::{count, count_star, max};
-        use diesel::AggregateExpressionMethods;
-        use schema::{chat_messages, chat_sessions, local_experiments, local_projects, runs};
-        let project_messages = || {
-            chat_messages::table
-                .inner_join(chat_sessions::table)
-                .filter(chat_sessions::project_id.eq(local_projects::id))
-        };
+    pub fn list_project_activity_summaries(
+        self,
+        owners: store::Owners,
+    ) -> Result<Vec<ProjectActivitySummary>> {
+        use schema::local_projects;
+        let project = || store_sql::fragment(local_projects::id);
         let rows = local_projects::table
             .select((
                 local_projects::id,
-                chat_sessions::table
-                    .filter(chat_sessions::project_id.eq(local_projects::id))
-                    .filter(store::top_level_chat())
-                    .select(count_star())
-                    .single_value(),
-                runs::table
-                    .inner_join(
-                        local_experiments::table.on(local_experiments::id
-                            .eq(runs::experiment_id)
-                            .and(local_experiments::project_id.eq(runs::project_id))),
-                    )
-                    .filter(runs::status.eq_any(["starting", "running"]))
-                    .filter(runs::project_id.eq(local_projects::id))
-                    .select(count(runs::experiment_id).aggregate_distinct())
-                    .single_value(),
-                local_experiments::table
-                    .filter(local_experiments::project_id.eq(local_projects::id))
-                    .select(count_star())
-                    .single_value(),
-                project_messages()
-                    .filter(chat_messages::role.eq_any(["user", "assistant"]))
-                    .select(max(chat_messages::created_at))
-                    .single_value(),
+                owners.chats.top_level_chat_count(project()),
+                owners.runs.running_experiment_count(project()),
+                owners.runs.experiment_count(project()),
+                owners.chats.last_message_at(project(), true),
                 (
                     local_projects::updated_at,
-                    chat_sessions::table
-                        .filter(chat_sessions::project_id.eq(local_projects::id))
-                        .select(max(chat_sessions::updated_at))
-                        .single_value(),
-                    local_experiments::table
-                        .filter(local_experiments::project_id.eq(local_projects::id))
-                        .select(max(local_experiments::updated_at))
-                        .single_value(),
-                    runs::table
-                        .filter(runs::project_id.eq(local_projects::id))
-                        .select(max(runs::updated_at))
-                        .single_value(),
-                    project_messages()
-                        .select(max(chat_messages::created_at))
-                        .single_value(),
+                    owners.chats.last_chat_update(project()),
+                    owners.runs.last_experiment_update(project()),
+                    owners.runs.last_run_update(project()),
+                    owners.chats.last_message_at(project(), false),
                 ),
             ))
             .load::<(

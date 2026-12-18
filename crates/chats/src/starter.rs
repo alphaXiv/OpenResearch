@@ -83,7 +83,7 @@ pub async fn prompts(project: &LocalProject, agent: &StarterAgent, locale: &str)
             let prompts = generate(brief, kind, project.paper_id.as_deref(), agent, locale).await;
             match (kind, prompts) {
                 (Kind::Blank, None) => Starter::Blank,
-                (_, None) if agent.missing_opencode_model() => Starter::Blank,
+                (_, None) if agent.missing_model() => Starter::Blank,
                 (_, prompts) => Starter::Generated(prompts),
             }
         }
@@ -169,7 +169,7 @@ async fn generate(
         }
         _ => {}
     }
-    if agent.missing_opencode_model() {
+    if agent.missing_model() {
         return None;
     }
     let prompts = generate_uncached(brief, kind, paper_id, agent, locale).await;
@@ -231,7 +231,7 @@ async fn generate_uncached(
 
 pub fn preferred_agent() -> Option<StarterAgent> {
     store::Store::open()
-        .and_then(|store| store.ui_state())
+        .and_then(|store| account::ui_state(&store))
         .ok()
         .and_then(|state| state.preferred_agent)
         .map(|agent| StarterAgent {
@@ -301,7 +301,7 @@ enum Cached {
     Prompts(Vec<StarterPrompt>),
     Failed {
         at: Instant,
-        harness: String,
+        harness: agents::Harness,
         profile: Option<String>,
         model: Option<String>,
     },

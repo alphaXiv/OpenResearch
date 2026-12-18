@@ -6,8 +6,9 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::db::RunsDb;
+use compute::StoredRun;
 use projects::artifacts;
-use store::{Store, StoredRun};
+use store::Store;
 use system::error::{anyhow, Context as _, Error, Result};
 
 pub(super) const LAST: usize = 6;
@@ -143,7 +144,7 @@ pub(super) fn backend(store: &Store, run: &StoredRun) -> Result<String> {
         .engine_run_state(&run.id)?
         .filter(|_| super::is_engine_row(run));
     let launch = state.as_ref().and_then(|state| state.launch.as_ref());
-    let descriptor = store::public_backend(&run.backend_json, launch);
+    let descriptor = compute::public_backend(&run.backend_json, launch);
     Ok(descriptor["kind"].as_str().unwrap_or_default().to_owned())
 }
 
@@ -160,8 +161,7 @@ pub(super) fn project(store: &Store, run: &StoredRun, backend: &str, view: &Valu
         return json!({});
     }
     let root = compute::handle::runs_here(backend).then(|| {
-        let project = store
-            .get_local_project(&run.project_id)?
+        let project = ::projects::get_local_project(store, &run.project_id)?
             .ok_or_else(|| anyhow!("Project {} was not found", run.project_id))?;
         open_run(&artifacts::dir(&project), &run.id)
     });
@@ -201,7 +201,7 @@ pub fn open_preview(
     if !compute::handle::runs_here(&backend(store, run)?) {
         return Ok(None);
     }
-    let Some(project) = store.get_local_project(&run.project_id)? else {
+    let Some(project) = ::projects::get_local_project(store, &run.project_id)? else {
         return Ok(None);
     };
     let base = artifacts::dir(&project);

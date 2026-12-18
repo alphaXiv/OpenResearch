@@ -101,7 +101,7 @@ fn save(session: &StoredChatSession, prompt: &WirePrompt, req: &PromptAnswer) ->
         ));
     }
     let store = Store::open()?;
-    let project_vars = store.project_env(&session.project_id)?;
+    let project_vars = ::projects::project_env(&store, &session.project_id)?;
     let mut lines = Vec::new();
     let mut exported = Vec::new();
     for var in &prompt.variables {

@@ -25,7 +25,7 @@ pub struct ProjectState {
 impl ProjectState {
     fn load(project_id: &str) -> Result<Self> {
         let store = store::Store::open()?;
-        let experiments = ::projects::experiments(&store, project_id)?.len();
+        let experiments = ::runs::experiments(&store, project_id)?.len();
         let runs = runs::Runs::find(&store, runs::Find::Project(project_id))?;
         let active_runs = runs
             .iter()
@@ -235,13 +235,20 @@ fn exclude_agent_files(hub: &Path) {
 }
 
 pub fn ensure_playbook(
+    owners: store::Owners,
     project: &LocalProject,
     session_id: &str,
     session_skills_dir: Option<&str>,
 ) -> Result<(PathBuf, PathBuf)> {
     let store = store::Store::open()?;
-    let workdir =
-        projects::checkout(&store, project, Some(session_id), projects::Create::Yes)?.root;
+    let workdir = projects::checkout(
+        &store,
+        owners,
+        project,
+        Some(session_id),
+        projects::Create::Yes,
+    )?
+    .root;
     let playbook = workdir.join(PLAYBOOK_REL);
     if let Some(parent) = playbook.parent() {
         std::fs::create_dir_all(parent)

@@ -2,13 +2,14 @@ use super::estimate;
 use super::signals::{cached_status, REFOLD_FAILED};
 use super::Phase;
 use crate::db::RunsDb;
+use compute::{Contact, StoredRun};
 use orx_signals::Snapshot;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
-use store::{Contact, Store, StoredRun};
+use store::Store;
 use system::error::{anyhow, Context, Result};
 use system::secrets::find_secret;
 
@@ -147,12 +148,17 @@ struct Lifecycle {
 }
 
 impl Lifecycle {
-    fn read(store: &Store, row: &StoredRun, cancel_error: Option<String>) -> Result<Self> {
+    fn read(
+        owners: store::Owners,
+        store: &Store,
+        row: &StoredRun,
+        cancel_error: Option<String>,
+    ) -> Result<Self> {
         let state = RunsDb(store)
             .engine_run_state(&row.id)?
             .filter(|_| super::is_engine_row(row));
         let launch = state.as_ref().and_then(|state| state.launch.as_ref());
-        let backend = store::public_backend(&row.backend_json, launch);
+        let backend = compute::public_backend(&row.backend_json, launch);
         let run = crate::run::Run::from_store(store, row, cancel_error)?;
         let state_word = run.display_status().into_owned();
         let experiment = RunsDb(store).get_local_experiment(&row.experiment_id)?;
@@ -170,7 +176,7 @@ impl Lifecycle {
             .filter(|run| run.created_at < row.created_at)
             .take(32)
             .find(|run| Phase::parse(&run.status) == Some(Phase::Done));
-        let mut flags = super::flags::read(store, row)?;
+        let mut flags = super::flags::read(owners, store, row)?;
         if let Some(flag) = flags
             .iter_mut()
             .rev()
@@ -206,7 +212,7 @@ impl Lifecycle {
                 .run_stop(&row.id)
                 .map_err(|error| format!("{error:#}")),
             revising: RunsDb(store).run_revising(row)?,
-            watch: super::watch::run_facts(store, row).unwrap_or_else(|error| {
+            watch: super::watch::run_facts(owners, store, row).unwrap_or_else(|error| {
                 json!({
                     "state": "unknown", "model": null, "looks": [], "spentUsd": null,
                     "error": {"code": "unread", "message": format!("Couldn't read what the watcher said: {error:#}")},
@@ -1850,7 +1856,7 @@ pub(crate) fn current(
             Some("revising") => RunsDb(store)
                 .run_revising(run)
                 .is_ok_and(|revising| revising),
-            Some("flag") => super::flags::read(store, run).is_ok_and(|flags| {
+            Some("flag") => super::flags::read(engine.owners, store, run).is_ok_and(|flags| {
                 let saved = &published.summary["flag"];
                 super::flags::open(&flags).is_some_and(|flag| {
                     flag["id"] == saved["id"]
@@ -2123,7 +2129,13 @@ fn check_rules(
     if stop.is_none() {
         for trip in &checked.trips {
             let flag = super::rules::flag(trip, projection.summary["whole"].clone(), now);
-            flags.push(super::flags::new_flag(store, run, flag, false)?);
+            flags.push(super::flags::new_flag(
+                engine.owners,
+                store,
+                run,
+                flag,
+                false,
+            )?);
         }
     }
     let stop = stop.map(|trip| {
@@ -2141,6 +2153,7 @@ fn check_rules(
         .collect();
     let record = |store: &Store| {
         RunsDb(store).record_rules(
+            engine.owners,
             run,
             &checked.counts,
             &flags,
@@ -2173,6 +2186,7 @@ pub(crate) fn advance(
             .publish(super::bus::RunEvent::Monitor { run_id, event })
     };
     publish(
+        engine.owners,
         store,
         run,
         now,
@@ -2184,6 +2198,7 @@ pub(crate) fn advance(
 }
 
 fn publish(
+    owners: store::Owners,
     store: &Store,
     run: &StoredRun,
     now: i64,
@@ -2202,7 +2217,7 @@ fn publish(
     };
     let held = slot.held()?;
     let projected = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        project(store, run, now, cancel_error, sink, &slot)
+        project(owners, store, run, now, cancel_error, sink, &slot)
     }));
     let was = held.as_ref().and_then(|held| held.failed.clone());
     let cause = match projected {
@@ -2312,6 +2327,7 @@ fn publish(
 }
 
 fn project(
+    owners: store::Owners,
     store: &Store,
     run: &StoredRun,
     now: i64,
@@ -2321,7 +2337,7 @@ fn project(
 ) -> Result<Option<(Arc<Projection>, Option<Value>)>> {
     let poisoned = || anyhow!("Run {}'s monitor is poisoned", run.id);
     let held = slot.held()?;
-    let life = Lifecycle::read(store, run, cancel_error)?;
+    let life = Lifecycle::read(owners, store, run, cancel_error)?;
     let life_key = life.key();
     let [checkpoint, status] = signal_paths(store.data_dir(), &run.id);
     let stamps = [stamp_of(&checkpoint), stamp_of(&status)];
@@ -2518,6 +2534,7 @@ pub(crate) fn monitor(
     };
     for _ in 0..3 {
         let projection = publish(
+            engine.owners,
             store,
             run,
             system::now_ms(),
@@ -2548,12 +2565,13 @@ pub(crate) fn monitor(
 }
 
 pub fn offline(
+    owners: store::Owners,
     store: &Store,
     run: &StoredRun,
     now: i64,
     cancel_error: Option<String>,
 ) -> Result<Value> {
-    let life = Lifecycle::read(store, run, cancel_error)?;
+    let life = Lifecycle::read(owners, store, run, cancel_error)?;
     let [checkpoint, _] = signal_paths(store.data_dir(), &run.id);
     let fold = fold_at(store.data_dir(), &run.id, stamp_of(&checkpoint), None);
     let [parent, earlier] = related_checkpoints(store, &life);

@@ -1,8 +1,8 @@
+use super::schema;
 use super::RunsDb;
 use super::{remote_runs, runs_past_newest};
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Text};
-use store::schema;
 use system::error::Result;
 use system::now_ms;
 

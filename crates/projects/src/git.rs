@@ -109,10 +109,11 @@ pub(crate) fn migrate_legacy_project_worktrees(
 
 pub fn existing_session_worktree_path(
     store: &store::Store,
+    owners: store::Owners,
     project: &store::LocalProject,
     session_id: &str,
 ) -> Result<PathBuf> {
-    let owner = store.chat_worktree_owner(session_id)?;
+    let owner = owners.chats.chat_worktree_owner(store, session_id)?;
     Ok(owner_worktree_path(project, &owner))
 }
 
@@ -912,6 +913,7 @@ fn config_value(path: &Path, scope: &str, key: &str) -> Option<String> {
 
 pub(crate) fn ensure_session_worktree(
     store: &store::Store,
+    owners: store::Owners,
     project: &store::LocalProject,
     session_id: &str,
 ) -> Result<PathBuf> {
@@ -919,7 +921,7 @@ pub(crate) fn ensure_session_worktree(
     if !Repo::open(repo_path).is_repository() {
         return Err(anyhow!("{} is not a Git repository", repo_path.display()));
     }
-    let owner = store.chat_worktree_owner(session_id)?;
+    let owner = owners.chats.chat_worktree_owner(store, session_id)?;
     let dir = owner_worktree_path(project, &owner);
     let start_ref =
         crate::demo::session_start_ref(&project.github_owner, &project.github_repo, &owner)

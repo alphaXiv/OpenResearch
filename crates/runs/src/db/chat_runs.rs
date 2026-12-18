@@ -1,9 +1,11 @@
 use super::is_terminal_status;
+use super::rows::RunRow;
+use super::schema;
 use super::RunsDb;
+use compute::{Contact, StoredRun};
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Nullable, Text};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use store::{schema, Contact, StoredRun};
 use system::error::Result;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -46,77 +48,17 @@ fn unsettled() -> Unsettled {
     )
 }
 
-struct NoticeTurn {
-    created_at: i64,
-    completed: bool,
-    recovered_at: Option<i64>,
-}
-
-fn last_completed_turns(
-    conn: &mut SqliteConnection,
-    chats: &BTreeSet<String>,
-) -> QueryResult<HashMap<String, i64>> {
-    use schema::chat_turns;
-    Ok(chat_turns::table
-        .filter(chat_turns::session_id.eq_any(chats))
-        .filter(chat_turns::state.eq("completed"))
-        .group_by(chat_turns::session_id)
-        .select((
-            chat_turns::session_id,
-            diesel::dsl::max(chat_turns::updated_at),
-        ))
-        .load::<(String, Option<i64>)>(conn)?
-        .into_iter()
-        .filter_map(|(chat, at)| Some((chat, at?)))
-        .collect())
-}
-
-fn notice_turns(
-    conn: &mut SqliteConnection,
-    keys: &BTreeSet<(String, String)>,
-) -> QueryResult<HashMap<(String, String), NoticeTurn>> {
-    use schema::chat_turns;
-    let recovery = diesel::alias!(chat_turns as recovery);
-    let mut found = HashMap::new();
-    let client_ids = keys.iter().map(|(_, id)| id).collect::<BTreeSet<_>>();
-    for (chat, client_turn_id, created_at, state, recovered_at) in chat_turns::table
-        .left_join(
-            recovery.on(recovery
-                .field(chat_turns::id)
-                .nullable()
-                .eq(chat_turns::recovered_by_turn_id)),
-        )
-        .filter(chat_turns::session_id.eq_any(keys.iter().map(|(chat, _)| chat)))
-        .filter(chat_turns::client_turn_id.eq_any(client_ids))
-        .select((
-            chat_turns::session_id,
-            chat_turns::client_turn_id,
-            chat_turns::created_at,
-            chat_turns::state,
-            recovery.field(chat_turns::created_at).nullable(),
-        ))
-        .load::<(String, String, i64, String, Option<i64>)>(conn)?
-    {
-        let key = (chat, client_turn_id);
-        if keys.contains(&key) {
-            found.entry(key).or_insert(NoticeTurn {
-                created_at,
-                completed: state == "completed",
-                recovered_at,
-            });
-        }
-    }
-    Ok(found)
-}
-
 impl RunsDb<'_> {
     pub fn chat_active_runs(self) -> Result<Vec<(String, StoredRun)>> {
         use schema::{chat_runs, runs};
         let mut conn = self.conn();
         let active = runs::table
             .filter(runs::status.eq_any(ACTIVE))
-            .select(StoredRun::as_select())
-            .load::<StoredRun>(&mut *conn)?;
+            .select(RunRow::as_select())
+            .load::<RunRow>(&mut *conn)?
+            .into_iter()
+            .map(StoredRun::from)
+            .collect::<Vec<_>>();
         let mut chats = BTreeSet::new();
         for run in &active {
             if let Some(chat) = &run.chat_session_id {
@@ -140,11 +82,10 @@ impl RunsDb<'_> {
             .collect())
     }
 
-    pub fn chat_shown_runs(self) -> Result<Vec<StoredChatShownRun>> {
+    pub fn chat_shown_runs(self, owners: store::Owners) -> Result<Vec<StoredChatShownRun>> {
         use diesel::sqlite::expression::dsl::json_extract_string;
-        use schema::{
-            chat_runs, chat_sessions, local_experiments, run_monitor_events, run_notices, runs,
-        };
+        use schema::{chat_runs, local_experiments, run_monitor_events, run_notices, runs};
+        let chats = owners.chats;
         let mut conn = self.conn();
         let conn = &mut *conn;
         let unsettled_runs = runs::table
@@ -209,7 +150,7 @@ impl RunsDb<'_> {
                 .load::<(String, String)>(conn)?,
         );
         let mut notices = run_notices::table
-            .filter(run_notices::kind.eq(store::TERMINAL))
+            .filter(run_notices::kind.eq(crate::db::TERMINAL))
             .filter(run_notices::delivered_at.is_null())
             .select((
                 run_notices::chat_session_id,
@@ -219,8 +160,8 @@ impl RunsDb<'_> {
             ))
             .load::<(String, String, Option<i64>, Option<String>)>(conn)?;
         let latest_delivered = run_notices::table
-            .inner_join(chat_sessions::table)
-            .filter(run_notices::kind.eq(store::TERMINAL))
+            .filter(chats.chat_exists(store_sql::fragment(run_notices::chat_session_id)))
+            .filter(run_notices::kind.eq(crate::db::TERMINAL))
             .group_by(run_notices::chat_session_id)
             .select((
                 run_notices::chat_session_id,
@@ -230,7 +171,8 @@ impl RunsDb<'_> {
             .into_iter()
             .filter_map(|(chat, at)| Some((chat, at?)))
             .collect::<BTreeMap<_, _>>();
-        let replied = last_completed_turns(conn, &latest_delivered.keys().cloned().collect())?;
+        let replied =
+            turns::db::last_completed_turns(conn, &latest_delivered.keys().cloned().collect())?;
         for (chat, latest) in &latest_delivered {
             let since = replied.get(chat).copied().unwrap_or(-1);
             if *latest < since {
@@ -238,7 +180,7 @@ impl RunsDb<'_> {
             }
             notices.extend(
                 run_notices::table
-                    .filter(run_notices::kind.eq(store::TERMINAL))
+                    .filter(run_notices::kind.eq(crate::db::TERMINAL))
                     .filter(run_notices::chat_session_id.eq(chat))
                     .filter(run_notices::delivered_at.ge(since))
                     .select((
@@ -254,8 +196,8 @@ impl RunsDb<'_> {
             .iter()
             .map(|(chat, ..)| chat.clone())
             .collect::<BTreeSet<_>>();
-        let replied = last_completed_turns(conn, &notice_chats)?;
-        let turns = notice_turns(
+        let replied = turns::db::last_completed_turns(conn, &notice_chats)?;
+        let turns = turns::db::notice_turns(
             conn,
             &notices
                 .iter()
@@ -285,9 +227,10 @@ impl RunsDb<'_> {
             .collect::<BTreeSet<_>>();
         let found = runs::table
             .filter(runs::id.eq_any(&candidate_runs))
-            .select(StoredRun::as_select())
-            .load::<StoredRun>(conn)?
+            .select(RunRow::as_select())
+            .load::<RunRow>(conn)?
             .into_iter()
+            .map(StoredRun::from)
             .map(|run| (run.id.clone(), run))
             .collect::<HashMap<_, _>>();
         let experiment_ids = found
@@ -392,14 +335,17 @@ impl RunsDb<'_> {
         Ok(shown)
     }
 
-    pub fn dismiss_chat_run(self, session_id: &str, run_id: &str) -> Result<RunDismissal> {
+    pub fn dismiss_chat_run(
+        self,
+        owners: store::Owners,
+        session_id: &str,
+        run_id: &str,
+    ) -> Result<RunDismissal> {
         use schema::chat_runs;
         let tx = self.begin_immediate()?;
         let state = schema::runs::table
             .find(run_id)
-            .filter(diesel::dsl::exists(
-                schema::chat_sessions::table.find(session_id),
-            ))
+            .filter(owners.chats.chat_exists(store_sql::bound_text(session_id)))
             .filter(
                 schema::runs::chat_session_id
                     .eq(session_id)
@@ -455,16 +401,21 @@ impl RunsDb<'_> {
         Ok(RunDismissal::Dismissed)
     }
 
-    pub fn subscribe_run(self, run_id: &str, chat_session_id: &str, created_at: i64) -> Result<()> {
+    pub fn subscribe_run(
+        self,
+        owners: store::Owners,
+        run_id: &str,
+        chat_session_id: &str,
+        created_at: i64,
+    ) -> Result<()> {
         use diesel::upsert::excluded;
-        use schema::{chat_runs, chat_sessions, runs};
+        use schema::{chat_runs, runs};
+        let chats = owners.chats;
         diesel::insert_into(chat_runs::table)
             .values(
                 runs::table
                     .filter(runs::id.eq(run_id))
-                    .filter(diesel::dsl::exists(
-                        chat_sessions::table.find(chat_session_id),
-                    ))
+                    .filter(chats.chat_exists(store_sql::bound_text(chat_session_id)))
                     .select((
                         chat_session_id.into_sql::<Text>(),
                         runs::id,

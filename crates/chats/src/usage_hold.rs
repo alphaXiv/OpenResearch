@@ -1,3 +1,4 @@
+use crate::db::ChatStore;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -13,15 +14,15 @@ use system::error::{anyhow, Result};
 use system::now_ms;
 use turns::db::StoredChatTurn;
 
-pub type Account<'a> = (&'a str, Option<&'a str>);
+pub type Account<'a> = (&'a agents::Harness, Option<&'a str>);
 
-pub(super) type Rejections = HashMap<(String, Option<String>, Option<String>), Instant>;
+pub(super) type Rejections = HashMap<(agents::Harness, Option<String>, Option<String>), Instant>;
 
 impl QueuedMessage {
     pub(super) fn usage_target<'a>(
         &'a self,
         session: &'a StoredChatSession,
-    ) -> (&'a str, Option<&'a str>, Option<&'a str>) {
+    ) -> (&'a agents::Harness, Option<&'a str>, Option<&'a str>) {
         match &self.agent {
             Some(agent) => (
                 &agent.harness,
@@ -84,7 +85,7 @@ fn waiting_for_recovery(turn: &StoredChatTurn) -> bool {
 
 pub enum LimitChange<'a> {
     Clear {
-        account: (&'a str, Option<&'a str>),
+        account: (&'a agents::Harness, Option<&'a str>),
         model: Option<&'a str>,
     },
     Reconcile {
@@ -149,7 +150,7 @@ impl Chats {
             return;
         };
 
-        let account = (plan.harness.as_str(), plan.profile.as_deref());
+        let account = (&plan.harness, plan.profile.as_deref());
         let matching_deadline = (!session).then_some(weekly);
         if let Err(error) = self.lift(account, None, matching_deadline, Some(started)) {
             eprintln!(
@@ -190,7 +191,7 @@ impl Chats {
     ) -> Result<()> {
         let (harness, profile) = account;
         let key = (
-            harness.to_owned(),
+            harness.clone(),
             profile.map(str::to_owned),
             model.map(str::to_owned),
         );
@@ -236,7 +237,7 @@ impl Chats {
                 return;
             }
             if let Err(error) = host.lift(
-                (limit.harness.as_str(), limit.profile.as_deref()),
+                (&limit.harness, limit.profile.as_deref()),
                 limit.model.as_deref(),
                 Some(limit.reset_at),
                 None,
@@ -261,11 +262,12 @@ impl Chats {
                     return;
                 }
             };
-        let matches = |(harness, profile, model): (&str, Option<&str>, Option<&str>)| {
-            harness == limit.harness
-                && profile == limit.profile.as_deref()
-                && (limit.model.is_none() || model == limit.model.as_deref())
-        };
+        let matches =
+            |(harness, profile, model): (&agents::Harness, Option<&str>, Option<&str>)| {
+                *harness == limit.harness
+                    && profile == limit.profile.as_deref()
+                    && (limit.model.is_none() || model == limit.model.as_deref())
+            };
         for session in sessions.into_iter().filter(|session| !session.archived) {
             if matches((
                 &session.harness,

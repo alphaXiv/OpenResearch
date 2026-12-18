@@ -1,3 +1,4 @@
+use super::schema::{chat_sessions, swarm_members, swarm_questions, swarms};
 use super::ChatsDb;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Text};
@@ -5,14 +6,12 @@ use diesel::sqlite::Sqlite;
 use diesel::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use store::rows::Lossy;
-use store::schema::{chat_sessions, swarm_members, swarm_questions, swarms};
 use system::error::Result;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SwarmAgentConfig {
-    #[schemars(with = "system::settings::HarnessId")]
-    pub harness: String,
+    pub harness: agents::Harness,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile_id: Option<String>,
     pub model: String,
@@ -181,8 +180,7 @@ pub struct StoredSwarmMember {
     pub name: String,
     pub shape: String,
     pub tone: String,
-    #[schemars(with = "system::settings::HarnessId")]
-    pub harness: String,
+    pub harness: agents::Harness,
     #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub profile_id: Option<String>,
     pub model: String,

@@ -5,8 +5,7 @@ use serde::Serialize;
 #[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanUsage {
-    #[schemars(with = "system::settings::HarnessId")]
-    pub harness: String,
+    pub harness: crate::Harness,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
     #[schemars(schema_with = "system::schema::nullable::<String>")]
@@ -83,7 +82,7 @@ pub enum PlanError {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reader {
-    pub harness: String,
+    pub harness: crate::Harness,
     pub profile: Option<String>,
     pub bin: PathBuf,
     pub version: Option<String>,
@@ -100,8 +99,8 @@ impl Reader {
         }
     }
 
-    pub fn is(&self, harness: &str, profile: Option<&str>) -> bool {
-        self.harness == harness && self.profile.as_deref() == profile
+    pub fn is(&self, harness: &crate::Harness, profile: Option<&str>) -> bool {
+        self.harness == *harness && self.profile.as_deref() == profile
     }
 }
 

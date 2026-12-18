@@ -165,7 +165,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
             },
             retain: keep::LOSSLESS,
             owner: keep::Owner::Agent {
-                harness: "cursor".into(),
+                harness: SPEC.id.to_string(),
                 session_id: ctx.session_id.clone(),
                 state: serde_json::json!({"per_turn":true}),
             }

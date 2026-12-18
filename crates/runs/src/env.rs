@@ -7,7 +7,7 @@ pub(crate) const RUN_ENV: RunEnv = RunEnv {
     context: run_context_env,
 };
 
-fn saved_run_env(run: &store::StoredRun) -> Result<std::collections::HashMap<String, String>> {
+fn saved_run_env(run: &compute::StoredRun) -> Result<std::collections::HashMap<String, String>> {
     store::Store::open()
         .and_then(|store| projects::env::saved(&store, &run.project_id))
         .with_context(|| {
@@ -24,7 +24,7 @@ const PARENT_EXPERIMENT_ENV: &str = "ORX_PARENT_EXPERIMENT";
 const COMMIT_ENV: &str = "ORX_COMMIT";
 
 fn run_context_env(
-    run: &store::StoredRun,
+    run: &compute::StoredRun,
     saved: &std::collections::HashMap<String, String>,
 ) -> Vec<(String, String)> {
     use compute::trackio::PROJECT;
@@ -45,7 +45,7 @@ fn run_context_env(
 }
 
 fn stored_run_context(
-    run: &store::StoredRun,
+    run: &compute::StoredRun,
     needs_trackio_project: bool,
 ) -> Result<Vec<(String, String)>> {
     let store = store::Store::open()?;
@@ -67,7 +67,7 @@ fn stored_run_context(
         env.push((COMMIT_ENV.to_string(), commit.clone()));
     }
     if needs_trackio_project {
-        if let Some(project) = store.get_local_project(&run.project_id)? {
+        if let Some(project) = ::projects::get_local_project(&store, &run.project_id)? {
             env.push((compute::trackio::PROJECT.to_string(), project.slug));
         }
     }

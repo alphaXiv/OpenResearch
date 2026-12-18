@@ -108,21 +108,32 @@ pub(super) fn project_terminal_root(
     let session_id = session_id.map(str::trim).filter(|s| !s.is_empty());
     let root = match session_id {
         Some(session_id) => {
-            let session = store
-                .get_chat_session(session_id)?
+            let session = crate::OWNERS
+                .chats
+                .get_chat_session(&store, session_id)?
                 .filter(|session| session.project_id == project.id)
                 .ok_or_else(|| anyhow!("chat session not found"))?;
-            projects::checkout(&store, &project, Some(&session.id), projects::Create::Yes)
-                .map(|checkout| {
-                    system::paths::canonicalize(&checkout.root).unwrap_or(checkout.root)
-                })
-                .or_else(|error| {
-                    eprintln!("orx up: session worktree unavailable, using the clone: {error}");
-                    projects::checkout(&store, &project, Some(&session.id), projects::Create::No)
-                        .map(|checkout| checkout.root)
-                })
+            projects::checkout(
+                &store,
+                crate::OWNERS,
+                &project,
+                Some(&session.id),
+                projects::Create::Yes,
+            )
+            .map(|checkout| system::paths::canonicalize(&checkout.root).unwrap_or(checkout.root))
+            .or_else(|error| {
+                eprintln!("orx up: session worktree unavailable, using the clone: {error}");
+                projects::checkout(
+                    &store,
+                    crate::OWNERS,
+                    &project,
+                    Some(&session.id),
+                    projects::Create::No,
+                )
+                .map(|checkout| checkout.root)
+            })
         }
-        None => projects::checkout(&store, &project, None, projects::Create::No)
+        None => projects::checkout(&store, crate::OWNERS, &project, None, projects::Create::No)
             .map(|checkout| checkout.root),
     };
     root.map_err(|error| anyhow!(ApiError::from(error).1))

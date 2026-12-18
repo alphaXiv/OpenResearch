@@ -1,3 +1,4 @@
+use crate::db::ChatStore;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -67,7 +68,7 @@ impl Chats {
     pub(crate) async fn sync_permission_mode(
         &self,
         session_id: &str,
-        harness: &str,
+        harness: &agents::Harness,
         previous: agents::PermissionMode,
         mode: agents::PermissionMode,
     ) -> Result<()> {
@@ -86,7 +87,7 @@ impl Chats {
                         .and_then(|options| options.permission_mode(id))
                 })
                 .unwrap_or(PermissionMode::Auto);
-            if session.harness != harness || selected != previous {
+            if session.harness != *harness || selected != previous {
                 return Ok(());
             }
             let id = agents::harness_options(harness)
@@ -146,7 +147,7 @@ impl Chats {
     pub(crate) fn spawn_title_generation(
         self: &Arc<Self>,
         session_id: String,
-        harness_id: String,
+        harness_id: agents::Harness,
         first_message: String,
         model: Option<String>,
         profile: Option<String>,
@@ -284,15 +285,14 @@ pub fn resolve_permission_change(
 /// named.
 pub fn project_name_input(
     session_id: &str,
-) -> Option<(String, Option<String>, Option<String>, String)> {
+) -> Option<(agents::Harness, Option<String>, Option<String>, String)> {
     const MESSAGE_CAP: usize = 600;
     let store = Store::open().ok()?;
     let session = store.get_chat_session(session_id).ok().flatten()?;
     if session.side_parent_session_id.is_some() {
         return None;
     }
-    let project = store
-        .get_local_project(&session.project_id)
+    let project = ::projects::get_local_project(&store, &session.project_id)
         .ok()
         .flatten()?;
     if !project.is_unnamed_scratch()

@@ -23,17 +23,18 @@ use tokio::sync::{broadcast, mpsc};
 
 use crate::commands::remote_host::{DashboardLock, RemoteAuth};
 use crate::commands::up_remote;
-use crate::db::UiStateChanges;
 use crate::local;
 use crate::ui_event::{UiEvent, UiEvents};
 use crate::updates;
 use crate::workspace_state::{GlobalWorkspaceState, ProjectWorkspace, WorkspaceState};
 use crate::{browser, UpArgs};
+use account::StoredAgentSelection;
+use account::UiStateChanges;
 use agents::commands::HarnessQuery;
 use chats::Chats;
 use remote::host::HostDescriptor;
 use runs::is_terminal_status;
-use store::{SshHostTest, Store, StoredAgentSelection};
+use store::{SshHostTest, Store};
 use system::error::{anyhow, Context as _, Result};
 use system::holds::{Hold, PendingSession, SessionKind};
 use system::now_ms;
@@ -213,6 +214,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         actual_port,
         token.clone(),
         lineage.agent_key,
+        crate::OWNERS.chats,
     ));
     let remote_auth = persistent_host.then(|| RemoteAuth::new(&token));
     let clock: Arc<dyn system::clock::Clock> = Arc::new(system::clock::SystemClock::new());
@@ -225,6 +227,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         Some(remote::ssh::hosts::ssh_config()),
         compute.clone(),
         leases.clone(),
+        crate::OWNERS,
     )?;
     if bound_runs.set(Arc::downgrade(&runs)).is_err() {
         eprintln!("orx up: the run engine was already bound to its compute settings");
@@ -236,7 +239,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let terminals: Arc<terminals::Terminals> = Arc::default();
     let stopping = Arc::new(AtomicBool::new(false));
 
-    agents::start_hosts(args.model.clone());
     let events = UiEvents::default();
     let published_harnesses = Arc::new(std::sync::Mutex::new(None));
     let harnesses = {
@@ -247,7 +249,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
             move |change| match change {
                 CatalogChange::Catalog => events.emit(UiEvent::HarnessCatalog {}),
                 CatalogChange::Auth { harness, state } => events.emit(UiEvent::HarnessAuth {
-                    harness: harness.to_string(),
+                    harness: harness.clone(),
                     auth_state: state,
                 }),
                 CatalogChange::Usage => events.emit(UiEvent::UsageChanged {}),
@@ -265,7 +267,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
             },
         )
     };
-    agents::start(&harnesses);
+    agents::start(args.model.clone(), harnesses.clone(), crate::OWNERS.chats);
     tokio::spawn(agents::models::prices::keep_fresh());
 
     let remote_instance_id = persistent_host.then(crate::commands::remote_host::instance_id);
@@ -282,7 +284,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         tokio::spawn(async move { remote_sessions.update_saved_remotes().await });
     }
     let recovered = tokio::task::spawn_blocking(|| match Store::open() {
-        Ok(store) => projects::recover_moves(&store, &|chat, request| {
+        Ok(store) => projects::recover_moves(&store, crate::OWNERS, &|chat, request| {
             chats::Chats::restore_project_move(&store, chat, request)
         }),
         Err(error) => {
@@ -299,6 +301,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         let moving = data_dir_move_in_progress.clone();
         let closing = terminals.clone();
         Chats::start(chats::Deps {
+            owners: crate::OWNERS,
             events: Box::new(move |event| {
                 if let chats::ChatEvent::HarnessAuth {
                     ref harness,
@@ -788,7 +791,7 @@ fn spawn_background_tasks(check_updates: bool) {
     tokio::spawn(async {
         loop {
             tokio::time::sleep(Duration::from_secs(60)).await;
-            account::telemetry::retry_outbox();
+            account::telemetry::retry_outbox(crate::OWNERS);
         }
     });
 }

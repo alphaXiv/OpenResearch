@@ -3,14 +3,15 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use futures::StreamExt;
-use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
 use system::error::{anyhow, bail, Context, Result};
 
-use crate::registry::lookup as agent;
+use crate::registry::agent;
 use agents_shared::accounts::installs::{self, node, parse, root, ManagedCopy, NODE};
+pub use agents_shared::accounts::releases::Release;
+use agents_shared::accounts::releases::{self, Format, Install};
 
 mod catalog;
 pub use catalog::{key, supported};
@@ -68,12 +69,12 @@ pub fn harnesses() -> impl Iterator<Item = &'static str> {
 }
 
 pub fn runtime(harness: &str) -> Option<&'static str> {
-    (harness == "pi-acp").then_some("pi")
+    product(harness)?.runtime
 }
 
-const CLAUDE_RELEASES: &str = "https://downloads.claude.ai/claude-code-releases";
-const CODEX_CHANNEL: &str = "https://releases.openai.com/codex/channels/latest";
-const NPM_REGISTRY: &str = "https://registry.npmjs.org";
+fn install_hooks(harness: &str) -> Option<&'static dyn Install> {
+    product(harness)?.install
+}
 
 pub fn lock_installations() -> Result<system::lock::FileLock> {
     try_lock_installations()?.ok_or_else(|| {
@@ -104,9 +105,8 @@ pub fn try_lock_installations() -> Result<Option<system::lock::FileLock>> {
 
 pub async fn user_install(harness: &str) -> Option<(PathBuf, semver::Version)> {
     let harness = key(harness);
-    if harness == "opencode" {
-        let binary = agents_opencode::user_binary().await.ok()?;
-        return Some((binary.path.clone(), parse(&binary.version)?));
+    if let Some(install) = install_hooks(&harness).filter(|install| install.own_user_install()) {
+        return install.user_install().await;
     }
     match user_probe(&harness).await? {
         (bin, agents_shared::detect::BinProbe::Answered(Some(line))) => Some((bin, parse(&line)?)),
@@ -116,7 +116,7 @@ pub async fn user_install(harness: &str) -> Option<(PathBuf, semver::Version)> {
 
 pub async fn user_install_broken(harness: &str) -> bool {
     let harness = key(harness);
-    harness != "opencode"
+    !install_hooks(&harness).is_some_and(Install::own_user_install)
         && matches!(
             user_probe(&harness).await,
             Some((_, agents_shared::detect::BinProbe::Broken(_)))
@@ -124,29 +124,13 @@ pub async fn user_install_broken(harness: &str) -> bool {
 }
 
 async fn user_probe(harness: &str) -> Option<(PathBuf, agents_shared::detect::BinProbe)> {
-    let candidates = match agent(harness) {
+    let candidates = match harness.parse().ok().and_then(|harness| agent(&harness)) {
         Some(agent) => agent.candidates(),
         None => agents_acp::user_executable_path(harness)
             .into_iter()
             .collect(),
     };
     agents_shared::detect::select_working_from(candidates, None, product(harness), None).await
-}
-
-pub struct Release {
-    pub version: semver::Version,
-    url: String,
-    sha256: String,
-    format: Format,
-}
-
-#[derive(Clone)]
-enum Format {
-    Zstd(String),
-    TarGz,
-    Zip,
-    Raw,
-    Npm,
 }
 
 pub async fn latest(harness: &str) -> Result<Release> {
@@ -156,202 +140,10 @@ pub async fn latest(harness: &str) -> Result<Release> {
     if catalog().any(|copy| copy.key == harness) {
         return catalog::latest(&client, harness).await;
     }
-    let asset = asset(harness).ok_or_else(|| {
-        anyhow!(
-            "There is no {harness} release for {} on {}.",
-            std::env::consts::ARCH,
-            std::env::consts::OS
-        )
-    })?;
-    match harness {
-        "claude-code" => claude_release(&client, &asset).await,
-        "codex" => {
-            let release = get_json(&client, CODEX_CHANNEL).await?;
-            let tag = release["tag_name"].as_str().unwrap_or_default();
-            let version = semver::Version::parse(tag.trim_start_matches("rust-v"))
-                .with_context(|| format!("Codex's latest release has an unexpected tag {tag:?}"))?;
-            published_asset(&release, &asset, version, Format::TarGz)
-        }
-        "opencode" => opencode_release(&client, NPM_REGISTRY, &asset).await,
-        _ => bail!("orx does not install {harness}."),
+    match install_hooks(harness) {
+        Some(install) => install.latest(&client).await,
+        None => bail!("orx does not install {harness}."),
     }
-}
-
-async fn opencode_release(
-    client: &reqwest::Client,
-    registry: &str,
-    platform: &str,
-) -> Result<Release> {
-    let metadata = get_json(
-        client,
-        &format!("{registry}/@opencode%2fcli-{platform}/latest"),
-    )
-    .await?;
-    let tag = metadata["version"].as_str().unwrap_or_default();
-    let version = semver::Version::parse(tag)
-        .with_context(|| format!("npm lists OpenCode as {tag:?}, which isn't a version"))?;
-    if version.major != 2 {
-        bail!("npm's newest OpenCode is {version}, not OpenCode 2.");
-    }
-    let dist = &metadata["dist"];
-    let (Some(url), Some(integrity)) = (
-        dist["tarball"].as_str(),
-        dist["integrity"]
-            .as_str()
-            .and_then(|integrity| integrity.strip_prefix("sha512-")),
-    ) else {
-        bail!("npm lists no download or SHA-512 for OpenCode {version}.");
-    };
-    let sha512 = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, integrity)
-        .with_context(|| format!("npm lists a malformed SHA-512 for OpenCode {version}"))?;
-    let sha512 = sha512
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
-    Ok(Release {
-        version,
-        url: url.to_string(),
-        sha256: format!("sha512:{sha512}"),
-        format: Format::TarGz,
-    })
-}
-
-async fn claude_release(client: &reqwest::Client, platform: &str) -> Result<Release> {
-    let settings = agents_claude::claude_home(agents_shared::native_store::NativeStore::Legacy)
-        .join("settings.json");
-    let stable = std::fs::read(settings)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .is_some_and(|settings| settings["autoUpdatesChannel"] == "stable");
-    let channel = if stable { "stable" } else { "latest" };
-    let text = client
-        .get(format!("{CLAUDE_RELEASES}/{channel}"))
-        .send()
-        .await
-        .and_then(reqwest::Response::error_for_status)
-        .context("Could not look up the latest Claude Code release")?
-        .text()
-        .await
-        .context("Could not read the latest Claude Code release")?;
-    let version = semver::Version::parse(text.trim())
-        .context("downloads.claude.ai returned something other than a version")?;
-    let manifest = get_json(
-        client,
-        &format!("{CLAUDE_RELEASES}/{version}/manifest.json"),
-    )
-    .await?;
-    let compressed = get_json(
-        client,
-        &format!("{CLAUDE_RELEASES}/{version}/manifest.zst.json"),
-    )
-    .await?;
-    let entry = &compressed["platforms"][platform];
-    let (Some(executable_sha256), Some(file), Some(sha256)) = (
-        manifest["platforms"][platform]["checksum"].as_str(),
-        entry["binary"].as_str(),
-        entry["checksum"].as_str(),
-    ) else {
-        bail!("Claude Code {version} has no {platform} build.");
-    };
-    Ok(Release {
-        url: format!("{CLAUDE_RELEASES}/{version}/{platform}/{file}"),
-        version,
-        sha256: sha256.to_ascii_lowercase(),
-        format: Format::Zstd(executable_sha256.to_ascii_lowercase()),
-    })
-}
-
-fn published_asset(
-    release: &Value,
-    name: &str,
-    version: semver::Version,
-    format: Format,
-) -> Result<Release> {
-    let asset = release["assets"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|asset| asset["name"] == name)
-        .ok_or_else(|| anyhow!("Release {version} has no {name}."))?;
-    let (Some(url), Some(sha256)) = (
-        asset["browser_download_url"].as_str(),
-        asset["digest"]
-            .as_str()
-            .and_then(|digest| digest.strip_prefix("sha256:")),
-    ) else {
-        bail!("Release {version} lists no download or SHA-256 for {name}.");
-    };
-    Ok(Release {
-        version,
-        url: url.to_string(),
-        sha256: sha256.to_ascii_lowercase(),
-        format,
-    })
-}
-
-fn asset(harness: &str) -> Option<String> {
-    let os = std::env::consts::OS;
-    let arch = match std::env::consts::ARCH {
-        "x86_64" => "x64",
-        "aarch64" => "arm64",
-        _ => return None,
-    };
-    let musl = || {
-        [
-            "/etc/alpine-release",
-            "/lib/libc.musl-x86_64.so.1",
-            "/lib/libc.musl-aarch64.so.1",
-        ]
-        .iter()
-        .any(|path| Path::new(path).exists())
-    };
-    match harness {
-        "claude-code" => {
-            let os = match os {
-                "macos" => "darwin",
-                "linux" => "linux",
-                "windows" => "win32",
-                _ => return None,
-            };
-            let libc = if os == "linux" && musl() { "-musl" } else { "" };
-            Some(format!("{os}-{arch}{libc}"))
-        }
-        "codex" => {
-            let system = match os {
-                "macos" => "apple-darwin",
-                "linux" => "unknown-linux-musl",
-                "windows" => "pc-windows-msvc",
-                _ => return None,
-            };
-            Some(format!(
-                "codex-package-{}-{system}.tar.gz",
-                std::env::consts::ARCH
-            ))
-        }
-        "opencode" => {
-            let os = match os {
-                "macos" => "darwin",
-                "linux" => "linux",
-                "windows" => "windows",
-                _ => return None,
-            };
-            let baseline = if arch == "x64" && !avx2() {
-                "-baseline"
-            } else {
-                ""
-            };
-            let libc = if os == "linux" && musl() { "-musl" } else { "" };
-            Some(format!("{os}-{arch}{baseline}{libc}"))
-        }
-        _ => None,
-    }
-}
-
-fn avx2() -> bool {
-    #[cfg(target_arch = "x86_64")]
-    return std::is_x86_feature_detected!("avx2");
-    #[cfg(not(target_arch = "x86_64"))]
-    false
 }
 
 pub async fn install(
@@ -359,7 +151,6 @@ pub async fn install(
     release: &Release,
     progress: &mut (dyn FnMut(u64, Option<u64>) + Send),
 ) -> Result<PathBuf> {
-    let opencode_host = (harness == "opencode").then(agents_opencode::host);
     let harness = key(harness);
     let harness = harness.as_str();
     if matches!(release.format, Format::Npm) {
@@ -407,21 +198,15 @@ pub async fn install(
             .await
             .map_err(|error| anyhow!("Unpacking failed: {error}"))??;
         verify(harness, &executable(harness, &unpacked), &release.version).await?;
-        let _activation = if harness == "opencode" {
-            let guard = agents_opencode::IN_USE.try_write().map_err(|_| {
-                anyhow!("OpenCode is in use. Retry the update after its active chats finish.")
-            })?;
-            Some(guard)
-        } else {
-            None
-        };
+        let hooks = install_hooks(harness);
+        let _activation = hooks.map(Install::claim).transpose()?.flatten();
         if target.exists() {
             tokio::fs::remove_dir_all(&target).await.with_context(|| {
                 format!("Could not replace the broken copy at {}", target.display())
             })?;
         }
-        if let Some(host) = opencode_host {
-            host.retire_idle_children().await?;
+        if let Some(install) = hooks {
+            install.retire().await?;
         }
         place(&unpacked, &target).await
     }
@@ -448,7 +233,7 @@ pub async fn remove_all(harness: &str) {
 
 pub fn removable_key(harness: &str) -> Result<String> {
     let key = key(harness);
-    if matches!(key.as_str(), "claude-code" | "codex" | "opencode") {
+    if install_hooks(&key).is_some_and(Install::kept_current) {
         bail!("This agent supports other accounts and providers. Turn it off in Settings → Agents instead.");
     }
     let runtime_only =
@@ -635,13 +420,8 @@ fn unpack(harness: &str, format: &Format, archive: &Path, into: &Path) -> Result
             }
             std::fs::remove_dir(nested)?;
         }
-        if harness == "antigravity" && into.join("antigravity").is_file() {
-            std::fs::rename(into.join("antigravity"), &bin)?;
-        }
-        let packaged = into.join("bin").join(bin.file_name().unwrap());
-        if harness == "opencode" && packaged.is_file() {
-            std::fs::rename(packaged, &bin)?;
-            std::fs::remove_dir(into.join("bin"))?;
+        if let Some(install) = install_hooks(harness) {
+            install.unpacked(into, &bin)?;
         }
     }
     if !bin.is_file() {
@@ -656,40 +436,9 @@ fn unpack(harness: &str, format: &Format, archive: &Path, into: &Path) -> Result
 }
 
 pub async fn verify(harness: &str, bin: &Path, version: &semver::Version) -> Result<()> {
-    let reported = if harness == "opencode" {
-        agents_opencode::resolve_binary_at(bin.to_path_buf())
-            .await?
-            .version
-    } else {
-        let home = system::paths::TemporaryDirectory::new("orx-agent-verify")?;
-        let mut command = system::process::tokio_command(bin);
-        command
-            .env("HOME", home.path())
-            .env("USERPROFILE", home.path());
-        for name in [
-            "XDG_CONFIG_HOME",
-            "XDG_DATA_HOME",
-            "XDG_CACHE_HOME",
-            "XDG_STATE_HOME",
-        ] {
-            command.env(name, home.path().join(name));
-        }
-        command
-            .arg("--version")
-            .env("NO_COLOR", "1")
-            .stdin(std::process::Stdio::null());
-        let output =
-            agents_shared::detect::detect_spawn_output_timed(command, Duration::from_secs(60))
-                .await
-                .ok_or_else(|| anyhow!("The downloaded {harness} did not answer `--version`."))?
-                .with_context(|| format!("Could not run the downloaded {harness}"))?;
-        if !output.status.success() {
-            bail!(
-                "The downloaded {harness} failed `--version`: {}",
-                output.status
-            );
-        }
-        String::from_utf8_lossy(&output.stdout).into_owned()
+    let reported = match install_hooks(harness) {
+        Some(install) => install.version(harness, bin).await?,
+        None => releases::reported_version(harness, bin).await?,
     };
     if parse(&reported).as_ref() != Some(version) {
         bail!(
@@ -718,19 +467,6 @@ async fn place(unpacked: &Path, target: &Path) -> Result<()> {
             }
         }
     }
-}
-
-async fn get_json(client: &reqwest::Client, url: &str) -> Result<Value> {
-    client
-        .get(url)
-        .header("accept", "application/json")
-        .send()
-        .await
-        .and_then(reqwest::Response::error_for_status)
-        .with_context(|| format!("Could not reach {url}"))?
-        .json()
-        .await
-        .with_context(|| format!("Could not read {url}"))
 }
 
 fn client() -> Result<reqwest::Client> {

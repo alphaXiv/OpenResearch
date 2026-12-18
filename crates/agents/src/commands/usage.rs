@@ -40,7 +40,7 @@ impl Command for ResetUsage {
             return Err(bad_request("A reset needs an attempt key."));
         }
         let profile = request.profile.as_deref();
-        let Some(reader) = PLANS.reader("codex", profile) else {
+        let Some(reader) = PLANS.reader(&agents_contract::Harness::Codex, profile) else {
             return Err(ApiError(
                 StatusCode::NOT_FOUND,
                 "This Codex account isn't signed in on this machine anymore.".into(),
@@ -57,7 +57,11 @@ impl Command for ResetUsage {
         )
         .await;
 
-        let claimed = PLANS.claim(Some(("codex", profile)), std::time::Instant::now(), true);
+        let claimed = PLANS.claim(
+            Some((&agents_contract::Harness::Codex, profile)),
+            std::time::Instant::now(),
+            true,
+        );
         PLANS.read(claimed).await;
         cx.host.usage_changed();
 
@@ -85,7 +89,7 @@ impl Command for ResetUsage {
             outcome,
             ResetOutcome::Reset | ResetOutcome::NothingToReset | ResetOutcome::AlreadyRedeemed
         ) {
-            (cx.wiring.lift_usage_limit)("codex", profile);
+            (cx.wiring.lift_usage_limit)(&agents_contract::Harness::Codex, profile);
         }
         Ok(UsageReset { outcome })
     }

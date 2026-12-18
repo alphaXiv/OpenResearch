@@ -355,10 +355,10 @@ fn valid_location(location: &str) -> bool {
 
 #[derive(Serialize)]
 #[serde(transparent)]
-pub struct UiState(store::StoredUiState);
+pub struct UiState(account::StoredUiState);
 
 impl UiState {
-    pub fn new(mut stored: store::StoredUiState) -> Result<Self> {
+    pub fn new(mut stored: account::StoredUiState) -> Result<Self> {
         stored.workspace = stored
             .workspace
             .and_then(GlobalWorkspaceState::from_stored)
@@ -374,7 +374,7 @@ impl schemars::JsonSchema for UiState {
     }
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        let mut schema = <store::StoredUiState as schemars::JsonSchema>::json_schema(generator);
+        let mut schema = <account::StoredUiState as schemars::JsonSchema>::json_schema(generator);
         let workspace = system::schema::nullable::<GlobalWorkspaceState>(generator);
         let icon = system::schema::nullable::<agents::profiles::Icon>(generator);
         if let Some(properties) = schema

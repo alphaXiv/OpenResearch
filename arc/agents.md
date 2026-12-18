@@ -2,7 +2,7 @@
 
 orx has no model of its own. A chat drives a coding agent the user already has, signed in with their own account: Claude Code, Codex, OpenCode, Cursor, Antigravity, or any agent that speaks the Agent Client Protocol (ACP). Each has its own process model, event format, permission system and session store, and each changes on its own release schedule. orx presents one chat over all of them, keeps the agent's hands off the user's checkout and configuration, and never loses a turn because a process died.
 
-`crates/chats/` owns chats, `crates/turns/` the turn loop, and the `agents` crates the agents: one crate per agent with its adapter and its process host (`agents-claude`, `agents-codex`, `agents-opencode`, `agents-cursor`, `agents-acp`, `agents-antigravity`), the interface turns drive them through (`agents-contract`), what several agents share (`agents-shared`), and the registry over them (`agents`), the only one the rest of orx imports. A vendor crate depends only on the contract and the shared crate, never on another vendor, so a change to one agent cannot reach another.
+`crates/chats/` owns chats, `crates/turns/` the turn loop, and the `agents` crates the agents: one crate per agent with its adapter and its process host (`agents-claude`, `agents-codex`, `agents-opencode`, `agents-cursor`, `agents-acp`, `agents-antigravity`), the interface turns drive them through (`agents-contract`), what several agents share (`agents-shared`), and the registry over them (`agents`), the only one the rest of orx imports. A vendor crate depends on the contract, the shared crate and the foundation crates below them, never on another vendor except Antigravity, which builds on ACP, so a change to one agent cannot reach another.
 
 ## A chat
 

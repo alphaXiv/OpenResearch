@@ -1,10 +1,12 @@
+use crate::db::NoticeTarget;
 use std::mem::discriminant;
 use std::time::Duration;
 
 use super::bus::RunEvent;
 use super::{load, phase_of, Engine, Handle, Observation, Phase, StopProof};
 use crate::db::RunsDb;
-use store::{Contact, EngineRunState, StoredRun, ATTENTION, RECOVERED, TERMINAL};
+use crate::db::{ATTENTION, RECOVERED, TERMINAL};
+use compute::{Contact, EngineRunState, StoredRun};
 use system::error::{anyhow, Result};
 
 const OUTAGE_ATTENTION: Duration = Duration::from_secs(10 * 60);
@@ -358,14 +360,18 @@ impl Engine {
     }
 
     pub fn attention(&self, run_id: &str, dedupe: &str, body: &str) -> Result<()> {
+        let owners = self.owners;
         let chats = {
             let store = self.store();
             let tx = store.begin_immediate()?;
             let mut chats = Vec::new();
             for chat in RunsDb(&store).run_followers(run_id)? {
                 if RunsDb(&store).insert_run_notice(
-                    run_id,
-                    &chat,
+                    owners,
+                    NoticeTarget {
+                        run: run_id,
+                        chat: &chat,
+                    },
                     ATTENTION,
                     dedupe,
                     body,
@@ -414,6 +420,7 @@ impl Engine {
         run_id: &str,
         decide: impl Fn(Phase, &EngineRunState) -> Change,
     ) -> Result<()> {
+        let owners = self.owners;
         let now = self.clock.wall_ms();
         let (phase, contact, cancelling, chats, changed, lost_contact) = {
             let store = self.store();
@@ -432,7 +439,11 @@ impl Engine {
                         status: phase.as_str().into(),
                         ..run.clone()
                     };
-                    Some(super::notify::terminal_evidence(&store, &prospective)?)
+                    Some(super::notify::terminal_evidence(
+                        owners,
+                        &store,
+                        &prospective,
+                    )?)
                 } else {
                     None
                 };
@@ -549,7 +560,7 @@ impl Engine {
                     RunsDb(&store).settle_outage_notice(run_id, &chat)?;
                     Some((TERMINAL, body.clone()))
                 } else if phase == Phase::Cancelled && contact_changed && contact == Contact::Live {
-                    if RunsDb(&store).queue_cancel_settled_notice(run_id, &chat, now)? {
+                    if RunsDb(&store).queue_cancel_settled_notice(owners, run_id, &chat, now)? {
                         chats.push(chat);
                     }
                     continue;
@@ -590,7 +601,17 @@ impl Engine {
                 } else {
                     RunsDb(&store).outage_dedupe(run_id, &chat, kind)?
                 };
-                if RunsDb(&store).insert_run_notice(run_id, &chat, kind, &dedupe, &body, now)? {
+                if RunsDb(&store).insert_run_notice(
+                    owners,
+                    NoticeTarget {
+                        run: run_id,
+                        chat: &chat,
+                    },
+                    kind,
+                    &dedupe,
+                    &body,
+                    now,
+                )? {
                     chats.push(chat);
                 }
             }

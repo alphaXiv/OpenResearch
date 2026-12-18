@@ -2,13 +2,9 @@ mod legacy_upgrade;
 
 use std::path::{Path, PathBuf};
 
-use diesel::prelude::*;
-use diesel::sql_types::BigInt;
-
-use store::schema::runs;
 use store::{
-    connect, establish, is_db_locked, migrate, read_only_uri, Store, StoredRun,
-    IMPORTING_STORE_FILE, LEGACY_STORE_FILE, STORE_FILE,
+    connect, establish, is_transient, migrate, read_only_uri, Store, IMPORTING_STORE_FILE,
+    LEGACY_STORE_FILE, STORE_FILE,
 };
 use system::error::{anyhow, bail, Context, Result};
 use system::now_ms;
@@ -162,17 +158,9 @@ pub(crate) fn not_a_database(path: &Path, cause: &str) -> Option<system::error::
 }
 
 fn retryable(error: &system::error::Error) -> bool {
-    is_db_locked(error)
+    is_transient(error)
         || error.chain().any(|cause| {
             cause.downcast_ref::<std::io::Error>().is_some()
-                || cause.downcast_ref::<diesel::ConnectionError>().is_some()
-                || matches!(
-                    cause.downcast_ref::<diesel::result::Error>(),
-                    Some(diesel::result::Error::DatabaseError(_, info))
-                        if ["disk is full", "disk I/O error", "unable to open database file"]
-                            .iter()
-                            .any(|transient| info.message().contains(transient))
-                )
                 || matches!(
                     cause
                         .downcast_ref::<rusqlite::Error>()
@@ -221,8 +209,7 @@ fn upgrade(legacy: &Path, source: &str, upgrading: &Path) -> Result<String> {
 }
 
 fn require_known_schema(legacy: &Path, source: &str) -> Result<bool> {
-    let unread = |error: diesel::result::Error| {
-        let text = error.to_string();
+    let unread = |text: String| {
         not_a_database(legacy, &text).unwrap_or_else(|| {
             anyhow!(
                 "Could not read {}, so it was not imported: {text}",
@@ -236,7 +223,8 @@ fn require_known_schema(legacy: &Path, source: &str) -> Result<bool> {
         complete,
         min_reader: reader,
         orx,
-    } = store_sql::legacy_import::read_schema(&mut conn).map_err(unread)?;
+    } = store_sql::legacy_import::read_schema(&mut conn)
+        .map_err(|error| unread(error.to_string()))?;
     let path = legacy.display();
     if !orx {
         bail!(
@@ -262,7 +250,6 @@ fn transfer(
     source: &str,
     importing: &Path,
 ) -> Result<Vec<store_sql::legacy_import::Note>> {
-    use diesel::sqlite::expression::dsl::json_extract_string;
     let mut conn = connect(importing)?;
     migrate(&mut conn, importing)?;
     store_sql::legacy_import::attach(&mut conn, source)?;
@@ -272,29 +259,8 @@ fn transfer(
     let tx = store.begin_immediate()?;
     store_sql::legacy_import::copy_rows(&mut store.conn())?;
     report.extend(store_sql::legacy_import::orphans(&mut store.conn())?);
-    let legacy_run = || {
-        json_extract_string(runs::backend_json, "$.kind")
-            .is_not("engine")
-            .or(json_extract_string(runs::backend_json, "$.handle.type").is("Legacy"))
-    };
-    diesel::update(runs::table.filter(legacy_run()))
-        .set(runs::contact.eq(None::<serde_json::Value>))
-        .execute(&mut *store.conn())?;
-    let lost: Vec<StoredRun> = diesel::update(
-        runs::table
-            .filter(runs::status.eq_any(["submitting", "starting", "running"]))
-            .filter(legacy_run()),
-    )
-    .set((
-        runs::status.eq("lost"),
-        runs::result_markdown.eq(LEGACY_RUN_LOST),
-        runs::updated_at.eq(now),
-        runs::ended_at
-            .eq(store_sql::greatest(runs::created_at, now.into_sql::<BigInt>()).nullable()),
-    ))
-    .returning(StoredRun::as_returning())
-    .get_results(&mut *store.conn())?;
-    ::runs::notify::adopt_legacy_notices(&store, &lost, LEGACY_RUN_LOST, now)?;
+    let lost = ::runs::retire_legacy_runs(&store, LEGACY_RUN_LOST, now)?;
+    ::runs::notify::adopt_legacy_notices(crate::OWNERS, &store, &lost, LEGACY_RUN_LOST, now)?;
     tx.commit()?;
     let mut conn = store.into_conn();
     store_sql::legacy_import::detach(&mut conn)?;

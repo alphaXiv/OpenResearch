@@ -1,3 +1,4 @@
+use crate::db::ChatStore;
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -29,6 +30,7 @@ impl Chats {
         message_id: &str,
         kind: ForkKind,
     ) -> Result<bool> {
+        let owners = self.owners;
         let mut overrides = TurnOverrides::default();
         let store = Store::open()?;
         let messages = turns::Turns::messages(&store, session_id)?;
@@ -75,8 +77,7 @@ impl Chats {
         };
         let orx_input = match kind {
             ForkKind::Retry if anchor_parts.iter().any(|part| part.orx.is_some()) => {
-                ChatsDb(&store)
-                    .chat_turn_for_user_message(session_id, &anchor.id)?
+                turns::db::chat_turn_for_user_message(&store, session_id, &anchor.id)?
                     .map(|turn| turn.prepared_input)
             }
             _ => None,
@@ -113,11 +114,11 @@ impl Chats {
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
         let forks = forks_at_message(&session.harness);
-        let fresh = fresh_branches(&session);
+        let fresh = fresh_branches(owners, &session);
         let foreign = anchor
             .native_harness
-            .as_deref()
-            .is_some_and(|harness| harness != session.harness);
+            .as_ref()
+            .is_some_and(|harness| *harness != session.harness);
         let rewind = if forks {
             None
         } else if fresh || foreign {
@@ -133,6 +134,7 @@ impl Chats {
         };
         turns::Turns::set_branch(
             &store,
+            owners,
             session_id,
             &[],
             leaf.as_deref(),
@@ -165,6 +167,7 @@ impl Chats {
         if !started {
             let _ = turns::Turns::set_branch(
                 &store,
+                owners,
                 session_id,
                 &[],
                 session.active_leaf_id.as_deref(),
@@ -186,6 +189,7 @@ impl Chats {
         session_id: &str,
         leaf_id: &str,
     ) -> Result<()> {
+        let owners = self.owners;
         let _guard = self
             .turns
             .reserve(session_id, Reserve::Turn(None))
@@ -204,14 +208,14 @@ impl Chats {
         self.leave_branch(&session).await?;
         let (native, at) = if forks_at_message(&session.harness) {
             fork_point(&messages, &session.harness, Some(&tip.id)).unzip()
-        } else if fresh_branches(&session) {
+        } else if fresh_branches(owners, &session) {
             (None, None)
         } else {
             let resume = active_path(&messages, Some(tip.id.as_str()))
                 .into_iter()
                 .rev()
                 .find(|message| {
-                    message.native_harness.as_deref() == Some(&session.harness)
+                    message.native_harness.as_ref() == Some(&session.harness)
                         || (message.native_harness.is_none()
                             && (message.result_native_session_id.is_some()
                                 || message.base_native_session_id.is_some()))
@@ -226,6 +230,7 @@ impl Chats {
         };
         turns::Turns::set_branch(
             &store,
+            owners,
             session_id,
             &[],
             Some(&tip.id),
@@ -240,7 +245,8 @@ impl Chats {
     }
 
     pub(crate) async fn leave_branch(&self, session: &StoredChatSession) -> Result<()> {
-        if let Some(agent) = session_harness(&session.harness, &session.id) {
+        let owners = self.owners;
+        if let Some(agent) = session_harness(owners.chats, &session.harness, &session.id) {
             agent.stop_idle(&session.id).await?;
         }
         Ok(())
@@ -249,7 +255,7 @@ impl Chats {
     pub(crate) async fn open_side_chat(
         &self,
         parent: &StoredChatSession,
-        agent: Option<store::StoredAgentSelection>,
+        agent: Option<account::StoredAgentSelection>,
     ) -> Result<StoredChatSession> {
         let catalog = self.harnesses.lock().unwrap().clone();
         let store = Store::open()?;
@@ -291,20 +297,20 @@ impl Chats {
     }
 }
 
-pub fn forks_at_message(harness: &str) -> bool {
+pub fn forks_at_message(harness: &agents::Harness) -> bool {
     agents::agent(harness).is_some_and(|agent| agent.spec().caps.forks_at_message)
 }
 
 pub fn fork_point(
     messages: &[StoredChatMessage],
-    harness: &str,
+    harness: &agents::Harness,
     leaf: Option<&str>,
 ) -> Option<(String, String)> {
     active_path(messages, Some(leaf?))
         .into_iter()
         .rev()
         .filter(|message| {
-            message.role == "assistant" && message.native_harness.as_deref() == Some(harness)
+            message.role == "assistant" && message.native_harness.as_ref() == Some(harness)
         })
         .find_map(|message| {
             Some((

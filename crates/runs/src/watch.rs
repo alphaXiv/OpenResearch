@@ -1,6 +1,7 @@
 pub mod digest;
 pub(super) mod reply;
 
+use crate::db::NoticeTarget;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
@@ -11,9 +12,11 @@ use serde_json::{json, Map, Value};
 use super::{lock, ByteRange, LogPage, Phase};
 use crate::db::RunsDb;
 use crate::db::{LookResult, WatchCount, WatchLook, WatchLookRun};
+use account::StoredUiState;
 use agents::models::routes::{OwnWatcher, WatchPick};
 use agents::{sign_in_revision, OneShot, OneShotAuthError, OneShotQuality, OneShotUsage};
-use store::{Store, StoredChatSession, StoredRun, StoredUiState};
+use compute::StoredRun;
+use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};
 
 const LADDER_S: [u64; 5] = [60, 60, 180, 300, 600];
@@ -39,7 +42,7 @@ const FAMILIES: usize = 256;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Watching {
     Selected {
-        harness: String,
+        harness: agents::Harness,
         profile: Option<String>,
         model: Option<String>,
         label: String,
@@ -92,13 +95,13 @@ const CATALOG_RETRY: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct WatchRoute {
-    pub harness: String,
+    pub harness: agents::Harness,
     pub profile: Option<String>,
     pub model: String,
     pub label: String,
 }
 
-pub fn route_id(harness: &str, profile: Option<&str>, model: &str) -> String {
+pub fn route_id(harness: &agents::Harness, profile: Option<&str>, model: &str) -> String {
     json!([harness, profile, model]).to_string()
 }
 
@@ -124,9 +127,10 @@ pub fn watch_routes(catalog: &Value, ui: &StoredUiState) -> Result<Option<Vec<Wa
     model_routes::filter_agents(&mut catalog, &ui.hidden_agents, None).map_err(|e| anyhow!(e))?;
     let mut routes = Vec::new();
     for entry in catalog["harnesses"].as_array().into_iter().flatten() {
-        let Some(harness) = entry["id"].as_str() else {
+        let Some(harness) = entry["id"].as_str().and_then(|id| id.parse().ok()) else {
             continue;
         };
+        let harness = &harness;
         if !agents::agent(harness).is_some_and(|agent| agent.spec().caps.one_shot_without_tools) {
             continue;
         }
@@ -157,7 +161,7 @@ pub fn watch_routes(catalog: &Value, ui: &StoredUiState) -> Result<Option<Vec<Wa
                 continue;
             }
             routes.push(WatchRoute {
-                harness: harness.into(),
+                harness: harness.clone(),
                 profile: profile.clone(),
                 model: id.into(),
                 label: name.label,
@@ -175,7 +179,7 @@ fn known_routes() -> &'static Mutex<Option<Vec<WatchRoute>>> {
 
 pub fn remember_routes(catalog: &Value) {
     let routes = Store::open()
-        .and_then(|store| store.ui_state())
+        .and_then(|store| account::ui_state(&store))
         .and_then(|ui| watch_routes(catalog, &ui));
     match routes {
         Ok(Some(routes)) => {
@@ -192,8 +196,7 @@ fn own_route(
     chat: &StoredChatSession,
     routes: Option<&[WatchRoute]>,
 ) -> std::result::Result<WatchRoute, String> {
-    let agent = agents::agent(&chat.harness)
-        .ok_or_else(|| format!("{} is not an agent this orx knows", chat.harness))?;
+    let agent = agents::require(&chat.harness).map_err(|error| error.to_string())?;
     let model = chat
         .model
         .as_deref()
@@ -218,10 +221,10 @@ fn own_route(
     }))
 }
 
-fn own_cheap(harness: &str, profile: Option<String>) -> Watching {
+fn own_cheap(harness: &agents::Harness, profile: Option<String>) -> Watching {
     match agents::models::routes::own_watcher(harness) {
         Some(OwnWatcher::Fixed { label }) => Watching::Selected {
-            harness: harness.into(),
+            harness: harness.clone(),
             profile,
             model: None,
             label: label.into(),
@@ -241,7 +244,7 @@ fn own_cheap(harness: &str, profile: Option<String>) -> Watching {
                     Watching::Unavailable(format!("{agent} offers no {family} to watch with"))
                 }
                 Some(Ok(Some((model, label)))) => Watching::Selected {
-                    harness: harness.into(),
+                    harness: harness.clone(),
                     profile,
                     model: Some(model),
                     label,
@@ -273,11 +276,15 @@ fn unpicked(chat: &StoredChatSession, routes: Option<&[WatchRoute]>) -> Watching
     }
 }
 
-pub fn watching_model(store: &Store, chat: &StoredChatSession) -> Result<Watching> {
-    if !store.ui_state()?.run_watching {
+pub fn watching_model(
+    owners: store::Owners,
+    store: &Store,
+    chat: &StoredChatSession,
+) -> Result<Watching> {
+    if !account::ui_state(store)?.run_watching {
         return Ok(Watching::Off);
     }
-    let pick = RunsDb(store).chat_watch_route(&chat.id)?;
+    let pick = RunsDb(store).chat_watch_route(owners, &chat.id)?;
     let watching = {
         let routes = known_routes()
             .lock()
@@ -308,10 +315,9 @@ pub fn watching_model(store: &Store, chat: &StoredChatSession) -> Result<Watchin
     else {
         return Ok(watching);
     };
-    let Some(agent) = agents::agent(harness) else {
-        return Ok(Watching::Unavailable(format!(
-            "{harness} is not an agent this orx knows"
-        )));
+    let agent = match agents::require(harness) {
+        Ok(agent) => agent,
+        Err(error) => return Ok(Watching::Unavailable(error.to_string())),
     };
     if !agent.spec().caps.one_shot_without_tools {
         return Ok(Watching::Unavailable(format!(
@@ -334,9 +340,13 @@ pub struct NeedsModel {
     same: bool,
 }
 
-pub fn needs_model(store: &Store, chat: &StoredChatSession) -> Result<Option<NeedsModel>> {
+pub fn needs_model(
+    owners: store::Owners,
+    store: &Store,
+    chat: &StoredChatSession,
+) -> Result<Option<NeedsModel>> {
     if !matches!(
-        watching_model(store, chat)?,
+        watching_model(owners, store, chat)?,
         Watching::NeedsPick | Watching::Unavailable(_)
     ) {
         return Ok(None);
@@ -579,11 +589,18 @@ struct Instrumentation {
 }
 
 impl Instrumentation {
-    fn queue(self, store: &Store, run: &str, experiment: &str, now: i64) -> Result<Option<String>> {
+    fn queue(
+        self,
+        owners: store::Owners,
+        store: &Store,
+        run: &str,
+        experiment: &str,
+        now: i64,
+    ) -> Result<Option<String>> {
         if RunsDb(store).experiment_monitor_settings(experiment)? != self.settings {
             return Ok(None);
         }
-        if store.get_chat_session(&self.chat)?.is_none() {
+        if owners.chats.get_chat_session(store, &self.chat)?.is_none() {
             return Ok(None);
         }
         let problems = self
@@ -600,8 +617,11 @@ impl Instrumentation {
              This check sends at most one notice per run."
         );
         let queued = RunsDb(store).insert_run_notice(
-            run,
-            &self.chat,
+            owners,
+            NoticeTarget {
+                run,
+                chat: &self.chat,
+            },
             INSTRUMENTATION,
             INSTRUMENTATION,
             &body,
@@ -822,6 +842,7 @@ pub async fn keep_watching<Agents, Detected>(
 }
 
 fn spawn_looks(state: &mut State, chat: String) {
+    let owners = state.host.owners;
     let looking = state.looking.clone();
     let host = state.host.clone();
     state.looks.spawn(async move {
@@ -847,6 +868,7 @@ fn spawn_looks(state: &mut State, chat: String) {
                     };
                     let results = unanswered(&RunsDb(&store).watch_look_runs(id)?, result);
                     RunsDb(&store).finish_watch_look(
+                        owners,
                         id,
                         "error",
                         system::now_ms(),
@@ -886,21 +908,22 @@ fn published(host: &crate::Runs, id: i64) {
 }
 
 fn owner(
+    owners: store::Owners,
     store: &Store,
     run: &StoredRun,
 ) -> Result<std::result::Result<(StoredChatSession, Watching), Watching>> {
     if let Some(chat) = RunsDb(store).run_watch_owner(&run.id)? {
-        if let Some(chat) = store.get_chat_session(&chat)? {
-            let watching = watching_model(store, &chat)?;
+        if let Some(chat) = owners.chats.get_chat_session(store, &chat)? {
+            let watching = watching_model(owners, store, &chat)?;
             return Ok(Ok((chat, watching)));
         }
     }
     let mut first = None;
     for id in RunsDb(store).run_followers(&run.id)? {
-        let Some(chat) = store.get_chat_session(&id)? else {
+        let Some(chat) = owners.chats.get_chat_session(store, &id)? else {
             continue;
         };
-        let watching = watching_model(store, &chat)?;
+        let watching = watching_model(owners, store, &chat)?;
         if matches!(watching, Watching::Selected { .. }) {
             return Ok(Ok((chat, watching)));
         }
@@ -910,6 +933,7 @@ fn owner(
 }
 
 async fn pass(state: &mut State) -> Result<()> {
+    let owners = state.host.owners;
     let host = state.host.clone();
     let host = host.as_ref();
     let now = system::now_ms();
@@ -926,9 +950,9 @@ async fn pass(state: &mut State) -> Result<()> {
                 continue;
             }
             let live = !crate::db::is_terminal_status(&run.status);
-            let found = owner(&store, &run)?;
+            let found = owner(owners, &store, &run)?;
             for id in RunsDb(&store).run_followers(&run.id)? {
-                if let Some(chat) = store.get_chat_session(&id)?.filter(|c| {
+                if let Some(chat) = owners.chats.get_chat_session(&store, &id)?.filter(|c| {
                     matches!(
                         agents::models::routes::own_watcher(&c.harness),
                         Some(OwnWatcher::Catalog { .. })
@@ -1058,7 +1082,7 @@ async fn pass(state: &mut State) -> Result<()> {
                 RunsDb(&store).advance_watch_count(&run, &before, lines, offset, &ident)?;
             }
             if let Some(warning) = warning {
-                notified.extend(warning.queue(&store, &run, &experiment, now)?);
+                notified.extend(warning.queue(owners, &store, &run, &experiment, now)?);
             }
         }
         for (chat, due) in plans {
@@ -1072,6 +1096,7 @@ async fn pass(state: &mut State) -> Result<()> {
                     .map(|(run, key, role)| (run.as_str(), key.as_str(), *role))
                     .collect();
                 RunsDb(&store).prepare_watch_look(
+                    owners,
                     &chat,
                     planned.kind,
                     &planned.reason,
@@ -1992,10 +2017,10 @@ fn material(seen: Option<&Seen>, run: &Now) -> bool {
     printed || run.points() as u64 > last.basis["points"].as_u64().unwrap_or(0)
 }
 
-fn active_owned(store: &Store, chat: &str) -> Result<Vec<StoredRun>> {
+fn active_owned(owners: store::Owners, store: &Store, chat: &str) -> Result<Vec<StoredRun>> {
     let mut runs = Vec::new();
     for run in RunsDb(store).list_active_runs()? {
-        if matches!(owner(store, &run)?, Ok((owner, Watching::Selected { .. })) if owner.id == chat)
+        if matches!(owner(owners, store, &run)?, Ok((owner, Watching::Selected { .. })) if owner.id == chat)
         {
             runs.push(run);
         }
@@ -2014,8 +2039,12 @@ fn chat_min_gap<'a>(store: &Store, runs: impl IntoIterator<Item = &'a StoredRun>
     Ok(gap)
 }
 
-pub fn look_now(store: &Store, run: &StoredRun) -> std::result::Result<LookStarted, LookNow> {
-    let (chat, watching) = match owner(store, run).map_err(LookNow::Failed)? {
+pub fn look_now(
+    owners: store::Owners,
+    store: &Store,
+    run: &StoredRun,
+) -> std::result::Result<LookStarted, LookNow> {
+    let (chat, watching) = match owner(owners, store, run).map_err(LookNow::Failed)? {
         Ok(found) => found,
         Err(watching) => return Err(LookNow::NotWatched(not_watched(&watching))),
     };
@@ -2031,7 +2060,7 @@ pub fn look_now(store: &Store, run: &StoredRun) -> std::result::Result<LookStart
             ));
         }
     }
-    let siblings = active_owned(store, &chat.id).map_err(LookNow::Failed)?;
+    let siblings = active_owned(owners, store, &chat.id).map_err(LookNow::Failed)?;
     let min_gap = if siblings.is_empty() {
         chat_min_gap(store, [run])
     } else {
@@ -2080,7 +2109,14 @@ pub fn look_now(store: &Store, run: &StoredRun) -> std::result::Result<LookStart
         return Err(LookNow::TooSoon(floor));
     }
     let id = RunsDb(store)
-        .prepare_watch_look(&chat.id, "manual", "You asked for a look", &rows, now)
+        .prepare_watch_look(
+            owners,
+            &chat.id,
+            "manual",
+            "You asked for a look",
+            &rows,
+            now,
+        )
         .map_err(LookNow::Failed)?;
     tx.commit().map_err(LookNow::Failed)?;
     wake().notify_one();
@@ -2218,6 +2254,7 @@ fn moving(run: &Now) -> Vec<f64> {
 }
 
 async fn take(host: &crate::Runs, id: i64) -> Result<()> {
+    let owners = host.owners;
     let (look, rows, chat, watching, runs) = {
         let store = Store::open()?;
         let look = RunsDb(&store)
@@ -2227,10 +2264,11 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
             return Ok(());
         }
         let rows = RunsDb(&store).watch_look_runs(id)?;
-        let chat = store
-            .get_chat_session(&look.chat_session_id)?
+        let chat = owners
+            .chats
+            .get_chat_session(&store, &look.chat_session_id)?
             .ok_or_else(|| anyhow!("Watching stopped: its chat was deleted"))?;
-        let watching = watching_model(&store, &chat)?;
+        let watching = watching_model(owners, &store, &chat)?;
         let mut runs = Vec::new();
         for row in &rows {
             if let Some(run) = RunsDb(&store).get_run(&row.run_id)? {
@@ -2241,6 +2279,7 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
         }
         if runs.is_empty() {
             return RunsDb(&store).finish_watch_look(
+                owners,
                 id,
                 "done",
                 system::now_ms(),
@@ -2456,7 +2495,7 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
         let store = Store::open()?;
         let mut owned = 0;
         for run in RunsDb(&store).list_active_runs()? {
-            if matches!(owner(&store, &run)?, Ok((owner, _)) if owner.id == chat.id) {
+            if matches!(owner(owners, &store, &run)?, Ok((owner, _)) if owner.id == chat.id) {
                 owned += 1;
             }
         }
@@ -2485,8 +2524,7 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
         notes: kept_notes.as_deref(),
         summary: summary_wanted.then_some(&summary_previous[..]),
     };
-    let agent = agents::agent(harness)
-        .ok_or_else(|| anyhow!("{harness} is not an agent this orx knows"))?;
+    let agent = agents::require(harness)?;
     let versus: BTreeMap<&str, BTreeSet<String>> = keyed
         .iter()
         .map(|(key, run)| {
@@ -2595,7 +2633,7 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
             let allowed = if sent.is_empty() {
                 RunsDb(&store).watch_look_sent(id)?
             } else {
-                store.ui_state()?.run_watching
+                account::ui_state(&store)?.run_watching
             };
             tx.commit()?;
             allowed
@@ -2829,6 +2867,7 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
                 "evidence": cited,
             });
             flags.push(super::flags::new_flag(
+                owners,
                 &Store::open()?,
                 &run.run,
                 body,
@@ -2896,6 +2935,7 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
         .map(|(chat, _)| chat.clone())
         .collect();
     RunsDb(&store).finish_watch_look(
+        owners,
         id,
         state,
         now,
@@ -3088,8 +3128,8 @@ async fn log_since(host: &crate::Runs, run: &str, cursor: &Value) -> Result<dige
     })
 }
 
-pub(crate) fn run_facts(store: &Store, run: &StoredRun) -> Result<Value> {
-    let (chat, watching) = match owner(store, run)? {
+pub(crate) fn run_facts(owners: store::Owners, store: &Store, run: &StoredRun) -> Result<Value> {
+    let (chat, watching) = match owner(owners, store, run)? {
         Ok((chat, watching)) => (Some(chat), watching),
         Err(watching) => (None, watching),
     };
@@ -3117,7 +3157,7 @@ pub(crate) fn run_facts(store: &Store, run: &StoredRun) -> Result<Value> {
         None => {
             let floor = match (chat, last) {
                 (Some(chat), Some(last)) => {
-                    let siblings = active_owned(store, &chat.id)?;
+                    let siblings = active_owned(owners, store, &chat.id)?;
                     let gap = if siblings.is_empty() {
                         chat_min_gap(store, [run])?
                     } else {
@@ -3397,7 +3437,7 @@ pub struct ChatWatchSummary {
 }
 
 pub fn signed_out(
-    harness: &str,
+    harness: &agents::Harness,
     profile: Option<&str>,
     revision: &str,
     agent: &str,

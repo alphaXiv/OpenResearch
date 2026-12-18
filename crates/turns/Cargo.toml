@@ -18,6 +18,7 @@ async-trait.workspace = true
 diesel.workspace = true
 fd-lock.workspace = true
 futures.workspace = true
+projects = { path = "../projects" }
 keep = { path = "../keep" }
 schemars.workspace = true
 serde.workspace = true

@@ -423,7 +423,7 @@ async fn stop_preview(chat: &Chats, turns: &Arc<Turns>, auth: &RemoteAuth) -> St
         // Read-only: opening for writing queues behind every chat writer, past the control timeout.
         active_run_count: Store::open_read_only(system::paths::data_dir())
             .and_then(|store| {
-                store.count_active_runs(compute::jobs::localbox::orphaned_job_is_running)
+                runs::count_active_runs(&store, compute::jobs::localbox::orphaned_job_is_running)
             })
             .unwrap_or(0),
         attachment_count: auth.attachment_count(),

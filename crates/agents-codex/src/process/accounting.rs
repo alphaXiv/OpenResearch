@@ -37,7 +37,6 @@ pub(crate) fn token_notification(
     let known = models.lock().unwrap().get(&key).cloned();
     let model = known.or_else(|| {
         let model = events
-            .models()
             .rerouted(&reroute_key(thread, turn))
             .or_else(|| rollout_turn_model(thread, turn))?;
         models.lock().unwrap().insert(key, model.clone());
@@ -112,10 +111,16 @@ pub(super) fn unowned_usage(
     token_notification(events, models, method, params)
 }
 
-pub fn running_turn_attribution(thread: &str) -> Option<(&'static str, String, Option<String>)> {
+pub fn running_turn_attribution(
+    thread: &str,
+) -> Option<(agents_contract::Harness, String, Option<String>)> {
     let rollout = std::fs::read_to_string(super::home::codex_session(thread).ok()??.path).ok()?;
     let (turn, model) = running_turn(&rollout)?;
-    Some(("codex", reroute_key(thread, &turn), model))
+    Some((
+        agents_contract::Harness::Codex,
+        reroute_key(thread, &turn),
+        model,
+    ))
 }
 
 fn running_turn(rollout: &str) -> Option<(String, Option<String>)> {

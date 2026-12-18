@@ -35,7 +35,7 @@ impl NativeChats for Chats {
     ) -> Result<Option<String>> {
         Ok(agents_shared::models::selection::catalog_default(
             catalog,
-            "claude-code",
+            &agents_contract::Harness::ClaudeCode,
             profile,
         ))
     }
@@ -53,7 +53,7 @@ fn describe(native_id: String, path: &Path, updated_at: i64) -> Option<NativeCha
         return None;
     }
     Some(NativeChat {
-        harness: "claude-code",
+        harness: agents_contract::Harness::ClaudeCode,
         native_id,
         title: probe_tail(path, claude_title)
             .or_else(|| pick_lines(&head, true, claude_title))

@@ -21,4 +21,6 @@ disallowed-macros = [
   { path = "diesel::infix_operator", reason = "an operator that writes SQL belongs in the store-sql crate" },
   { path = "diesel::prefix_operator", reason = "an operator that writes SQL belongs in the store-sql crate" },
   { path = "diesel::postfix_operator", reason = "an operator that writes SQL belongs in the store-sql crate" },
+  { path = "diesel::expression::functions::declare_sql_function", reason = "a SQL function belongs in the store-sql crate" },
+  { path = "diesel::expression::functions::define_sql_function", reason = "a SQL function belongs in the store-sql crate" },
 ]

@@ -57,7 +57,7 @@ pub(crate) struct TurnCtx {
     pub asking: Option<String>,
     pub durable: bool,
     pub usage_execution_id: String,
-    pub native_message_models: HashMap<String, store::InvocationIdentity>,
+    pub native_message_models: HashMap<String, crate::db::InvocationIdentity>,
     pub native_usage_scopes: HashSet<String>,
     pub delivery_state: DeliveryState,
     pub retry_delivery_at: Option<Instant>,
@@ -71,7 +71,7 @@ pub(crate) struct TurnCtx {
     pub terminal_error: Option<(String, String)>,
     pub usage_resets: agents::contract::UsageResets,
     pub session_id: String,
-    pub harness: String,
+    pub harness: agents::Harness,
     pub native_session_id: Option<String>,
     pub native_fork_at: Option<String>,
     pub native_message_id: Option<String>,
@@ -108,7 +108,7 @@ pub(crate) struct SavedMessageSnapshot {
     pub completed_at: Option<i64>,
     pub result_native_session_id: Option<String>,
     pub result_native_message_id: Option<String>,
-    pub native_harness: String,
+    pub native_harness: agents::Harness,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -117,7 +117,7 @@ pub(crate) struct CtxCheckpoint {
     pub delivery_state: Option<DeliveryState>,
     pub attempt_count: i64,
     pub usage_execution_id: String,
-    pub native_message_models: HashMap<String, store::InvocationIdentity>,
+    pub native_message_models: HashMap<String, crate::db::InvocationIdentity>,
     pub native_usage_scopes: HashSet<String>,
     pub retry_owner: Option<String>,
     pub retry_started_emitted: bool,
@@ -322,6 +322,7 @@ impl TurnCtx {
         }
         let saved = Store::open().and_then(|store| {
             TurnsDb(&store).update_chat_turn_progress(
+                self.host.owners,
                 &self.turn_id,
                 "running",
                 delivery.as_str(),
@@ -433,6 +434,7 @@ impl TurnCtx {
         }
         let _ = Store::open().and_then(|store| {
             TurnsDb(&store).update_chat_turn_progress(
+                self.host.owners,
                 &self.turn_id,
                 "retrying",
                 self.delivery_state.as_str(),
@@ -454,6 +456,7 @@ impl TurnCtx {
         }
         if let Ok(store) = Store::open() {
             if let Ok(true) = TurnsDb(&store).update_chat_turn_progress(
+                self.host.owners,
                 &self.turn_id,
                 "running",
                 self.delivery_state.as_str(),
@@ -466,6 +469,7 @@ impl TurnCtx {
                 if let Ok(parts_json) = serde_json::to_value(&self.assistant.parts) {
                     let _ = Turns::upsert_message(
                         &store,
+                        self.host.owners,
                         &StoredChatMessage {
                             id: self.assistant.id.clone(),
                             session_id: self.session_id.clone(),
@@ -607,7 +611,11 @@ impl TurnCtx {
     }
 
     pub fn persist_native_session_id(&mut self, native_id: &str) -> Result<()> {
-        TurnsDb(&Store::open()?).set_chat_session_native_id(&self.session_id, Some(native_id))?;
+        TurnsDb(&Store::open()?).set_chat_session_native_id(
+            self.host.owners,
+            &self.session_id,
+            Some(native_id),
+        )?;
         self.native_session_id = Some(native_id.to_string());
         self.native_fork_at = None;
         Ok(())
@@ -620,7 +628,11 @@ impl TurnCtx {
         self.native_session_id = Some(native_id.to_string());
         self.native_fork_at = None;
         if let Ok(store) = Store::open() {
-            let _ = TurnsDb(&store).set_chat_session_native_id(&self.session_id, Some(native_id));
+            let _ = TurnsDb(&store).set_chat_session_native_id(
+                self.host.owners,
+                &self.session_id,
+                Some(native_id),
+            );
         }
     }
 
@@ -947,8 +959,7 @@ impl TurnCtx {
                         && stored.completed_at == snapshot.completed_at
                         && stored.result_native_session_id == snapshot.result_native_session_id
                         && stored.result_native_message_id == snapshot.result_native_message_id
-                        && stored.native_harness.as_deref()
-                            == Some(snapshot.native_harness.as_str())
+                        && stored.native_harness.as_ref() == Some(&snapshot.native_harness)
                 })
             } else {
                 self.last_saved.as_ref() == Some(&snapshot)
@@ -958,6 +969,7 @@ impl TurnCtx {
             } else {
                 let mut wire_assistant = self.assistant.clone();
                 wire_assistant.parent_id = TurnsDb(&store).upsert_chat_message_with_checkpoint(
+                    self.host.owners,
                     &StoredChatMessage {
                         id: wire_assistant.id.clone(),
                         session_id: self.session_id.clone(),
@@ -985,7 +997,12 @@ impl TurnCtx {
                 .map(|prompt| prompt.kind.clone())
         });
         if asking != self.asking {
-            if let Some(session) = store.get_chat_session(&self.session_id)? {
+            if let Some(session) = self
+                .host
+                .owners
+                .chats
+                .get_chat_session(&store, &self.session_id)?
+            {
                 self.host
                     .observer()
                     .session_view(Store::open().ok().as_ref(), &session)(true);

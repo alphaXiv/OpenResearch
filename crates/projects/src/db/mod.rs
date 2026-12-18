@@ -1,6 +1,8 @@
 mod env;
 mod projects;
+mod schema;
 
+pub use env::{project_env, ProjectEnvVar};
 pub use projects::*;
 
 #[derive(Clone, Copy)]

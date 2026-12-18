@@ -323,7 +323,7 @@ async fn discover_models_within(
 
 pub(super) async fn detect_at(input: &DetectInput) -> Option<HarnessInfo> {
     let snapshot = input.snapshot;
-    let mut info = HarnessInfo::new(&*SPEC.id, &*SPEC.name);
+    let mut info = HarnessInfo::new(SPEC.id.clone(), &*SPEC.name);
     let mut config = Value::Null;
     if let Ok(discovered) = find_opencode() {
         if snapshot {

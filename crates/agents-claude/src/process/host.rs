@@ -317,7 +317,7 @@ struct Record {
 impl Record {
     fn owner(&self, session_id: &str) -> Value {
         keep::Owner::Agent {
-            harness: "claude-code".into(),
+            harness: crate::process::native::SPEC.id.to_string(),
             session_id: session_id.to_string(),
             state: serde_json::to_value(self).expect("Claude records serialize"),
         }
@@ -1026,7 +1026,7 @@ async fn spawn_client(
     if let Some(model) = &invocation_model {
         cmd.env(
             "ORX_INVOCATION_CONTEXT",
-            spec.events.models().invocation_context(model)?,
+            spec.events.invocation_context(model)?,
         );
     }
     let record = Record {
@@ -1487,8 +1487,7 @@ impl ClaudeHost {
         let resolved = match selected {
             Some(selected) => {
                 spec.events
-                    .models()
-                    .resolved(spec.config.profile.as_deref(), selected)
+                    .resolved_model(spec.config.profile.as_deref(), selected)
                     .await
             }
             None => None,

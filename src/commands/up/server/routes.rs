@@ -135,7 +135,7 @@ pub(in crate::commands::up) fn lit_sources(mut names: Vec<String>) -> Result<Vec
 
 pub(in crate::commands::up) async fn selected_chat_model(
     state: &Server,
-    harness: &str,
+    harness: &agents::Harness,
     profile: Option<&str>,
     model: Option<&str>,
 ) -> Result<Option<String>> {

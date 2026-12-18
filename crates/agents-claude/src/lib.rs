@@ -1,5 +1,6 @@
 mod account;
 mod driver;
+mod install;
 mod process;
 
 use std::path::PathBuf;
@@ -11,12 +12,12 @@ pub use account::{observe_detection, overlay_auth};
 use agents_contract::options::PermissionMode;
 use agents_contract::transcript::{PromptAnswer, WirePrompt};
 use agents_contract::Adoption;
-use agents_contract::HarnessInfo;
 use agents_contract::{
     Account, AgentSpec, Background, BackgroundTasks, CompactInput, DetectInput, Driver, EndReason,
     HeldReply, InterruptOutcome, SessionHost, SessionRef, SkillPaths, TurnHost, TurnInput,
 };
 use agents_contract::{CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult};
+use agents_contract::{HarnessAuthState, HarnessInfo};
 pub use process::home::isolated_session_files;
 pub use process::host::host;
 use process::native::check_full_access;
@@ -71,7 +72,80 @@ impl Account for ClaudeCode {
     }
 
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
-        account::detect_at(HarnessInfo::new(&*SPEC.id, &*SPEC.name), input.snapshot).await
+        account::detect_at(
+            HarnessInfo::new(SPEC.id.clone(), &*SPEC.name),
+            input.snapshot,
+        )
+        .await
+    }
+
+    fn login_refused(&self, profile: Option<&str>, info: &HarnessInfo) -> bool {
+        profile.is_none() && (!info.login_eligible || host().auth_snapshot().runtime_rejected)
+    }
+
+    fn profile_login_args(&self) -> Vec<String> {
+        profile_args().into()
+    }
+
+    fn sign_in_finished(&self, profile: Option<&str>) {
+        if profile.is_none() {
+            host().clear_runtime_rejection();
+        }
+    }
+
+    fn auth_settled(&self, info: &mut HarnessInfo) -> bool {
+        let auth = host().auth_snapshot();
+        if !(auth.runtime_rejected
+            || auth.credential_conflict
+            || matches!(
+                auth.state,
+                HarnessAuthState::NeedsLogin | HarnessAuthState::Unsupported
+            ))
+        {
+            return false;
+        }
+        let was_ready = info.agent_ready;
+        overlay_auth(info, &auth);
+        was_ready && !info.agent_ready
+    }
+
+    fn auth_shown(&self, info: &mut HarnessInfo) {
+        let mut auth = host().auth_snapshot();
+        if auth.state == HarnessAuthState::Ready && (!info.installed || info.install_broken) {
+            host().defer_auth_verification(auth.generation);
+            auth = host().auth_snapshot();
+        }
+        overlay_auth(info, &auth);
+    }
+
+    fn auth_cached(&self, info: &HarnessInfo) {
+        if info.agent_ready && info.auth_state == HarnessAuthState::Ready {
+            host().seed_cached_auth(info.auth_method, info.auth_provider.clone());
+        }
+    }
+
+    fn auth_detected(&self, info: &HarnessInfo, switched_account: bool) {
+        if switched_account {
+            let auth = host().auth_snapshot();
+            host().defer_auth_verification(auth.generation);
+        } else {
+            observe_detection(info);
+        }
+    }
+
+    fn before_auth_check(&self) {
+        host().reserve_auth_check();
+    }
+
+    fn retry_auth(&self) -> bool {
+        host().clear_runtime_rejection()
+    }
+
+    fn auth_announcement(&self) -> Option<HarnessAuthState> {
+        let auth = host().auth_snapshot();
+        host()
+            .claim_auth_announcement(auth.generation)
+            .then_some(auth.state)
     }
 }
 
@@ -138,6 +212,10 @@ impl Driver for ClaudeCode {
 
     fn background(&self) -> Option<&dyn Background> {
         Some(self)
+    }
+
+    fn start(&self, start: &agents_contract::HostStart) {
+        host().start(start.events.clone());
     }
 
     fn skills(&self) -> SkillPaths {

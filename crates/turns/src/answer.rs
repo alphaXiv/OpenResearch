@@ -29,6 +29,7 @@ impl Permissions<'_> {
         };
         msg.parent_id = Turns::upsert_message_on_branch(
             &Store::open()?,
+            self.0.owners,
             &StoredChatMessage {
                 id: msg.id.clone(),
                 session_id: session_id.to_string(),
@@ -46,7 +47,12 @@ impl Permissions<'_> {
         self.0.emit(TurnEvent::message(&msg, session_id));
         self.0
             .observer()
-            .emit_session(Store::open()?.get_chat_session(session_id)?)
+            .emit_session(
+                self.0
+                    .owners
+                    .chats
+                    .get_chat_session(&Store::open()?, session_id)?,
+            )
             .await;
         Ok(())
     }
@@ -105,11 +111,11 @@ impl Permissions<'_> {
                     parts_json: serde_json::to_value(&msg.parts)?,
                     ..stored
                 };
-                Turns::upsert_message(&store, &next)?;
+                Turns::upsert_message(&store, self.0.owners, &next)?;
                 self.0.emit(TurnEvent::message(&msg, session_id));
                 self.0
                     .observer()
-                    .emit_session(store.get_chat_session(session_id)?)
+                    .emit_session(self.0.owners.chats.get_chat_session(&store, session_id)?)
                     .await;
                 return Ok(true);
             }
@@ -132,14 +138,20 @@ impl Permissions<'_> {
     }
 
     pub fn resolve_zombie_prompt(&self, session_id: &str, prompt_id: &str) {
-        if let Ok(Some(msg)) = mark_prompt_resolved(&self.0.msg_write, session_id, prompt_id, None)
-        {
+        if let Ok(Some(msg)) = mark_prompt_resolved(
+            self.0.owners,
+            &self.0.msg_write,
+            session_id,
+            prompt_id,
+            None,
+        ) {
             self.0.emit(TurnEvent::message(&msg, session_id));
         }
     }
 
     pub fn resolve_prompt_card(&self, req: &PromptAnswer) {
         let resolved = mark_prompt_resolved(
+            self.0.owners,
             &self.0.msg_write,
             &req.session_id,
             &req.prompt_id,
@@ -151,9 +163,12 @@ impl Permissions<'_> {
             Err(e) => eprintln!("orx up: answered prompt not marked resolved: {e}"),
         }
         let _ = self.0.prompt_answered.send(req.session_id.clone());
-        if let Ok(Some(session)) =
-            Store::open().and_then(|store| store.get_chat_session(&req.session_id))
-        {
+        if let Ok(Some(session)) = Store::open().and_then(|store| {
+            self.0
+                .owners
+                .chats
+                .get_chat_session(&store, &req.session_id)
+        }) {
             self.0
                 .observer()
                 .session_view(Store::open().ok().as_ref(), &session)(true);
@@ -275,6 +290,7 @@ pub fn stamp_resolved(prompt: &mut WirePrompt, answer: Option<&PromptAnswer>) {
 }
 
 pub fn mark_prompt_resolved(
+    owners: store::Owners,
     msg_write: &std::sync::Mutex<()>,
     session_id: &str,
     prompt_id: &str,
@@ -299,6 +315,7 @@ pub fn mark_prompt_resolved(
             }
             Turns::upsert_message(
                 &store,
+                owners,
                 &StoredChatMessage {
                     parts_json: serde_json::to_value(&parts)?,
                     ..msg.clone()
@@ -333,6 +350,7 @@ pub fn mark_prompt_resolved(
 /// Same `msg_write` contract as `mark_prompt_resolved`. Returns the updated
 /// messages so the caller can broadcast them.
 pub fn resolve_stale_prompts(
+    owners: store::Owners,
     msg_write: &std::sync::Mutex<()>,
     session_id: &str,
     native_only: bool,
@@ -349,6 +367,7 @@ pub fn resolve_stale_prompts(
         if changed {
             Turns::upsert_message(
                 &store,
+                owners,
                 &StoredChatMessage {
                     parts_json: serde_json::to_value(&parts)?,
                     ..msg.clone()
@@ -383,7 +402,8 @@ pub fn resolve_stale_prompts_in_parts(parts: &mut [WirePart], native_only: bool)
 
 impl Permissions<'_> {
     pub fn resolve_stale_prompts(&self, session_id: &str, native_only: bool) -> Result<()> {
-        for msg in resolve_stale_prompts(&self.0.msg_write, session_id, native_only)? {
+        for msg in resolve_stale_prompts(self.0.owners, &self.0.msg_write, session_id, native_only)?
+        {
             self.0.emit(TurnEvent::message(&msg, session_id));
         }
         Ok(())

@@ -4,7 +4,7 @@ use crate::process::native::{
 use crate::process::{
     advertised_models, conclusive_launch_failure, current_model, discover_models, test_connection,
 };
-use agents_contract::{HarnessAuthState, HarnessInfo};
+use agents_contract::{Harness, HarnessAuthState, HarnessInfo};
 use agents_shared::accounts::installs::Copies;
 use agents_shared::detect::{detect_spawn_output_timed, select_working};
 use serde_json::Value;
@@ -15,8 +15,8 @@ use config_auth::{Context, Status};
 
 static DISCOVERY_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
-fn detection(launch: &Definition, copies: Copies) -> HarnessInfo {
-    let mut info = HarnessInfo::new(&launch.id, &launch.name);
+fn detection(id: &Harness, launch: &Definition, copies: Copies) -> HarnessInfo {
+    let mut info = HarnessInfo::new(id.clone(), &launch.name);
     info.bin_path =
         executable_path(&launch.executable, copies).map(|path| path.to_string_lossy().into_owned());
     info.installed = info.bin_path.is_some();
@@ -53,12 +53,13 @@ fn detection(launch: &Definition, copies: Copies) -> HarnessInfo {
 }
 
 pub(super) async fn detect(
+    id: &Harness,
     launch: &Definition,
     snapshot: bool,
     copies: Copies,
 ) -> Option<HarnessInfo> {
     if snapshot {
-        return Some(detection(launch, copies));
+        return Some(detection(id, launch, copies));
     }
     let key = presets()
         .into_iter()
@@ -68,7 +69,7 @@ pub(super) async fn detect(
         let candidates = user_executable_path(copy.key).into_iter().collect();
         select_working(copy, candidates, None).await;
     }
-    let mut info = detection(launch, copies);
+    let mut info = detection(id, launch, copies);
     if info.adapter_missing {
         detect_auth(launch, &mut info, copies).await;
         return Some(info);

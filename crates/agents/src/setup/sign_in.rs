@@ -1,3 +1,4 @@
+use agents_contract::Harness;
 use serde::Deserialize;
 
 const HISTORY_LIMIT: usize = 65_536;
@@ -27,7 +28,7 @@ enum ClientMessage {
 }
 
 impl SignInPage {
-    pub fn for_login(harness: &str) -> Option<Self> {
+    pub fn for_login(harness: &Harness) -> Option<Self> {
         let hosts = crate::registry::agent(harness)?.spec().sign_in_hosts;
         if hosts.is_empty() {
             return None;

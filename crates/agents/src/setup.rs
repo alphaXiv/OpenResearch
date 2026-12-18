@@ -7,7 +7,9 @@ use crate::catalog::Catalog;
 use crate::commands::setup::{login_command, update_command};
 use crate::commands::HarnessQuery;
 use crate::managed;
-use agents_contract::HarnessInfo;
+use crate::registry::agent as lookup_agent;
+use agents_contract::{Harness, HarnessInfo, SignInLease};
+use agents_shared::accounts::releases::Install;
 use system::error::{anyhow, Result};
 
 pub use agents_opencode::signin::SignIns;
@@ -123,83 +125,69 @@ fn zcode_provider_env(
     ]
 }
 
-pub fn accepts_provider(harness: &str, provider: &str) -> bool {
-    harness == "opencode" && agents_opencode::local_models::is_provider_id(provider)
+pub fn accepts_provider(harness: &Harness, provider: &str) -> bool {
+    lookup_agent(harness).is_some_and(|agent| agent.accepts_provider(provider))
 }
 
-pub fn installs_only(harness: &str) -> bool {
-    harness.starts_with("acp:")
+pub fn installs_only(harness: &Harness) -> bool {
+    harness.is_acp()
 }
 
-pub fn installs_automatically(harness: &str) -> bool {
-    harness == "opencode"
+pub fn installs_automatically(harness: &Harness) -> bool {
+    automatic(&harness.to_string())
 }
 
-pub fn finished(harness: &str, profile: Option<&str>) {
-    if harness == "claude-code" && profile.is_none() {
-        agents_claude::host().clear_runtime_rejection();
+fn automatic(key: &str) -> bool {
+    managed::product(key)
+        .and_then(|copy| copy.install)
+        .is_some_and(Install::automatic)
+}
+
+pub fn finished(harness: &Harness, profile: Option<&str>) {
+    if let Some(agent) = lookup_agent(harness) {
+        agent.sign_in_finished(profile);
     }
 }
 
-pub fn login_refused(harness: &str, profile: Option<&str>, info: &HarnessInfo) -> bool {
-    harness == "claude-code"
-        && profile.is_none()
-        && (!info.login_eligible || agents_claude::host().auth_snapshot().runtime_rejected)
+pub fn login_refused(harness: &Harness, profile: Option<&str>, info: &HarnessInfo) -> bool {
+    lookup_agent(harness).is_some_and(|agent| agent.login_refused(profile, info))
 }
 
-pub fn login_args(harness: &str, browser_elsewhere: bool) -> Option<Vec<String>> {
+pub fn login_args(harness: &Harness, browser_elsewhere: bool) -> Option<Vec<String>> {
     let (_, mut args) = login_command(harness)?;
-    if harness == "codex" && browser_elsewhere {
-        args.push("--device-auth".into());
+    if let Some(agent) = lookup_agent(harness) {
+        args.extend(agent.login_args(browser_elsewhere));
     }
     Some(args)
 }
 
-pub fn update_args(harness: &str) -> Option<Vec<String>> {
+pub fn update_args(harness: &Harness) -> Option<Vec<String>> {
     update_command(harness).map(|(_, args)| args)
 }
 
-pub fn profile_login_args(harness: &str) -> Vec<String> {
-    if harness == "claude-code" {
-        agents_claude::profile_args().into()
-    } else {
-        Vec::new()
+pub fn profile_login_args(harness: &Harness) -> Vec<String> {
+    lookup_agent(harness)
+        .map(|agent| agent.profile_login_args())
+        .unwrap_or_default()
+}
+
+pub fn login_completed(harness: &Harness) -> Option<fn(&str) -> bool> {
+    lookup_agent(harness)?.login_completed()
+}
+
+pub async fn sign_in_lease(harness: &Harness) -> Result<Option<SignInLease>> {
+    match lookup_agent(harness) {
+        Some(agent) => agent.sign_in_lease().await,
+        None => Ok(None),
     }
-}
-
-pub fn login_completed(harness: &str) -> Option<fn(&str) -> bool> {
-    (harness == "antigravity").then_some(antigravity_prompt_ready as fn(&str) -> bool)
-}
-
-fn antigravity_prompt_ready(output: &str) -> bool {
-    output.contains("Antigravity CLI") && output.contains("for shortcuts")
-}
-
-pub struct SignInDatabase(agents_opencode::DatabaseLease);
-
-impl SignInDatabase {
-    pub fn env(&self) -> (&'static str, OsString) {
-        ("OPENCODE_DB", self.0.path().as_os_str().to_owned())
-    }
-}
-
-pub async fn sign_in_database(harness: &str) -> Result<Option<SignInDatabase>> {
-    if harness != "opencode" {
-        return Ok(None);
-    }
-    let binary = agents_opencode::resolve_binary().await?;
-    let db = agents_opencode::prepare_opencode(agents_shared::native_store::NativeStore::Isolated)?;
-    agents_opencode::prepare_database(&binary, &db)
-        .await
-        .map(|lease| Some(SignInDatabase(lease)))
 }
 
 pub fn automatic_install_needed(payload: &Value) -> Option<bool> {
-    let opencode = payload["harnesses"]
+    let automatic = payload["harnesses"]
         .as_array()?
         .iter()
-        .find(|h| h["id"] == "opencode")?;
-    Some(opencode["installed"] != true || opencode["installBroken"] == true)
+        .find(|h| h["id"].as_str().is_some_and(automatic))?;
+    Some(automatic["installed"] != true || automatic["installBroken"] == true)
 }
 
 pub async fn keep_agents_current(catalog: &Arc<Catalog>) {
@@ -224,7 +212,7 @@ pub async fn keep_agents_current(catalog: &Arc<Catalog>) {
             })
             .map(|e| &e["authState"])
             .collect();
-        if harness != "opencode"
+        if !automatic(harness)
             && !auth_states.is_empty()
             && auth_states.iter().all(|s| *s == "needsLogin")
         {
@@ -232,7 +220,10 @@ pub async fn keep_agents_current(catalog: &Arc<Catalog>) {
         }
         match keep_current(harness).await {
             Ok(false) => {}
-            Ok(true) => catalog.redetect(harness).await,
+            Ok(true) => match harness.parse::<Harness>() {
+                Ok(id) => catalog.redetect(&id).await,
+                Err(_) => catalog.changed(),
+            },
             Err(error) => eprintln!("orx up: could not update {harness}: {error:#}"),
         }
     }
@@ -244,27 +235,23 @@ const UPDATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10 * 
 
 pub async fn keep_current(harness: &'static str) -> Result<bool> {
     let _setup = managed::lock_installations()?;
-    if !matches!(harness, "claude-code" | "codex" | "opencode")
-        && managed::installed(harness).is_none()
-    {
+    let hooks = managed::product(harness).and_then(|copy| copy.install);
+    if !hooks.is_some_and(Install::kept_current) && managed::installed(harness).is_none() {
         return Ok(false);
     }
     let user = managed::user_install(harness).await;
     let copy = managed::installed(harness);
-    if harness != "opencode"
+    if !automatic(harness)
         && user.is_none()
         && copy.is_none()
         && !managed::user_install_broken(harness).await
     {
         return Ok(false);
     }
-    let mut swap = None;
-    if harness == "opencode" {
-        match agents_opencode::IN_USE.try_write() {
-            Ok(guard) => swap = Some(guard),
-            Err(_) => return Ok(false),
-        }
-    }
+    let swap = match hooks.map(Install::claim).transpose() {
+        Ok(guard) => guard.flatten(),
+        Err(_) => return Ok(false),
+    };
     let release = managed::latest(harness).await?;
     if let Some((bin, version)) = &user {
         if *version >= release.version {
@@ -276,7 +263,11 @@ pub async fn keep_current(harness: &'static str) -> Result<bool> {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .contains(&(harness, release.version.clone()));
         if !attempted && runs_own_updater(harness, version) {
-            let (_, args) = update_command(harness).expect("the selected agent has an updater");
+            let (_, args) = harness
+                .parse()
+                .ok()
+                .and_then(|harness| update_command(&harness))
+                .expect("the selected agent has an updater");
             let mut command = system::process::tokio_command(bin);
             command
                 .args(args)
@@ -314,11 +305,9 @@ pub async fn keep_current(harness: &'static str) -> Result<bool> {
 /// Whether orx runs the user's own updater for this install. Codex before 0.126
 /// has no `update` and would start a chat with the word as its prompt.
 pub fn runs_own_updater(harness: &str, version: &semver::Version) -> bool {
-    match harness {
-        "claude-code" | "opencode" => true,
-        "codex" => *version >= semver::Version::new(0, 126, 0),
-        _ => false,
-    }
+    managed::product(harness)
+        .and_then(|copy| copy.install?.updater_since())
+        .is_some_and(|since| *version >= since)
 }
 
 pub fn current_copy(copy: &semver::Version, release: &managed::Release) -> bool {

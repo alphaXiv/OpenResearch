@@ -1,3 +1,4 @@
+use crate::db::ChatStore;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
@@ -12,7 +13,7 @@ use agents::{sign_in_revision, OneShot, OneShotAuthError, OneShotQuality};
 use runs::watch::{digest, paced_ms, refresh_catalogs, watching_model, Watching, MIN_GAP_S};
 use store::LocalExperiment;
 use store::{Store, StoredChatSession};
-use system::error::{anyhow, Result};
+use system::error::Result;
 
 const CARD_PX: usize = 430;
 const ROW_PX: usize = 24;
@@ -150,7 +151,7 @@ pub struct ReportView {
     needs_model: Option<runs::watch::NeedsModel>,
 }
 
-pub fn report_json(store: &Store, chat: &str) -> Result<Option<ReportView>> {
+pub fn report_json(owners: store::Owners, store: &Store, chat: &str) -> Result<Option<ReportView>> {
     let Some(report) = ChatsDb(store).chat_report(chat)? else {
         return Ok(None);
     };
@@ -169,21 +170,23 @@ pub fn report_json(store: &Store, chat: &str) -> Result<Option<ReportView>> {
             at: report.failed_at,
         }),
         needs_model: match store.get_chat_session(chat)? {
-            Some(chat) => runs::watch::needs_model(store, &chat)?,
+            Some(chat) => runs::watch::needs_model(owners, store, &chat)?,
             None => None,
         },
     }))
 }
 
 pub fn picked_model(host: &Chats, store: &Store, chat: &str) -> Result<Option<ReportView>> {
+    let owners = host.owners;
     ChatsDb(store).chat_report_due(chat, None, system::now_ms())?;
     wake().notify_one();
     emit(host, chat);
-    report_json(store, chat)
+    report_json(owners, store, chat)
 }
 
 fn emit(host: &Chats, chat: &str) {
-    match Store::open().and_then(|store| report_json(&store, chat)) {
+    let owners = host.owners;
+    match Store::open().and_then(|store| report_json(owners, &store, chat)) {
         Ok(report) => host.emit(ChatEvent::ChatReport {
             session_id: chat.to_string(),
             report,
@@ -207,7 +210,7 @@ pub fn on_swarm_activity(host: &Chats, store: &Store, root_session_id: &str) -> 
     }
     let now = system::now_ms();
     match ChatsDb(store).chat_report(root_session_id)? {
-        None if store.ui_state()?.status_for_new_chats => {
+        None if account::ui_state(store)?.status_for_new_chats => {
             ChatsDb(store).open_chat_report(root_session_id, now)?;
             emit(host, root_session_id);
             wake().notify_one();
@@ -248,7 +251,7 @@ fn refusal(store: &Store, chat: &StoredChatSession) -> Result<Option<String>> {
     if let Some(why) = unreported(store, chat)? {
         return Ok(Some(why));
     }
-    Ok((!store.ui_state()?.run_watching).then(|| WATCHING_OFF.into()))
+    Ok((!account::ui_state(store)?.run_watching).then(|| WATCHING_OFF.into()))
 }
 
 pub fn retry(
@@ -256,6 +259,7 @@ pub fn retry(
     store: &Store,
     chat: &StoredChatSession,
 ) -> Result<std::result::Result<Option<ReportView>, String>> {
+    let owners = host.owners;
     if let Some(why) = refusal(store, chat)? {
         return Ok(Err(why));
     }
@@ -271,7 +275,7 @@ pub fn retry(
     ChatsDb(store).chat_report_due(&chat.id, None, system::now_ms())?;
     wake().notify_one();
     emit(host, &chat.id);
-    report_json(store, &chat.id).map(Ok)
+    report_json(owners, store, &chat.id).map(Ok)
 }
 
 pub fn set_enabled(
@@ -280,6 +284,7 @@ pub fn set_enabled(
     chat: &StoredChatSession,
     enabled: bool,
 ) -> Result<std::result::Result<Option<ReportView>, String>> {
+    let owners = host.owners;
     if enabled {
         if let Some(why) = refusal(store, chat)? {
             return Ok(Err(why));
@@ -288,7 +293,7 @@ pub fn set_enabled(
     ChatsDb(store).set_chat_report_enabled(&chat.id, enabled, system::now_ms())?;
     wake().notify_one();
     emit(host, &chat.id);
-    report_json(store, &chat.id).map(Ok)
+    report_json(owners, store, &chat.id).map(Ok)
 }
 
 pub fn mark_read(
@@ -297,13 +302,14 @@ pub fn mark_read(
     chat: &str,
     version: i64,
 ) -> Result<std::result::Result<Option<ReportView>, String>> {
+    let owners = host.owners;
     if !ChatsDb(store).mark_chat_report_read(chat, version)? {
         return Ok(Err(
             "This chat's status has no such version. Reload the page and try again.".into(),
         ));
     }
     emit(host, chat);
-    report_json(store, chat).map(Ok)
+    report_json(owners, store, chat).map(Ok)
 }
 
 fn next_at(report: &ChatReport) -> i64 {
@@ -313,7 +319,7 @@ fn next_at(report: &ChatReport) -> i64 {
 
 fn turn_ready(store: &Store, chat: &str, report: &ChatReport) -> Result<Option<i64>> {
     Ok(match report.turn_due_at {
-        Some(at) if !ChatsDb(store).chat_turn_running_from(chat, at)? => Some(at),
+        Some(at) if !turns::db::chat_turn_running_from(store, chat, at)? => Some(at),
         _ => None,
     })
 }
@@ -335,11 +341,12 @@ pub async fn keep_reporting(host: Arc<Chats>, mut stop: tokio::sync::watch::Rece
 }
 
 async fn pass(host: &Arc<Chats>) -> Result<()> {
+    let owners = host.owners;
     let now = system::now_ms();
     let mut ready = Vec::new();
     {
         let store = Store::open()?;
-        let opening = if store.ui_state()?.status_for_new_chats {
+        let opening = if account::ui_state(&store)?.status_for_new_chats {
             ChatsDb(&store).chats_opening_reports(now, paced_ms(OPEN_AFTER_S), paced_ms(3600))?
         } else {
             Vec::new()
@@ -353,7 +360,7 @@ async fn pass(host: &Arc<Chats>) -> Result<()> {
                 emit(host, &id);
             }
         }
-        if store.ui_state()?.status_for_new_chats {
+        if account::ui_state(&store)?.status_for_new_chats {
             for swarm in ChatsDb(&store).list_active_swarms()? {
                 if ChatsDb(&store).chat_report(&swarm.session_id)?.is_some() {
                     continue;
@@ -402,7 +409,7 @@ async fn pass(host: &Arc<Chats>) -> Result<()> {
     refresh_catalogs(codex).await;
     let store = Store::open()?;
     for chat in ready {
-        let watching = watching_model(&store, &chat)?;
+        let watching = watching_model(owners, &store, &chat)?;
         if let Watching::Selected { .. } = watching {
             start(host, &chat.id, watching);
         } else if let Some(why) = blocked(&watching) {
@@ -478,7 +485,7 @@ async fn write(runs: &runs::Runs, chat_id: &str, watching: &Watching) -> Result<
         return Ok(());
     };
     let selected = (
-        harness.as_str(),
+        harness,
         profile.as_deref(),
         model.as_deref(),
         label.as_str(),
@@ -549,15 +556,14 @@ async fn update(
     chat: &str,
     given: Value,
     previous: Option<&str>,
-    (harness, profile, model, label): (&str, Option<&str>, Option<&str>, &str),
+    (harness, profile, model, label): (&agents::Harness, Option<&str>, Option<&str>, &str),
 ) -> Result<Ended> {
-    let agent = agents::agent(harness)
-        .ok_or_else(|| anyhow!("{harness} is not an agent this orx knows"))?;
+    let agent = agents::require(harness)?;
     let known = Known::of(&given);
     let prompt = format!("{PREAMBLE}{given}");
     let mut correction = String::new();
     for last in [false, true] {
-        if !Store::open()?.ui_state()?.run_watching {
+        if !account::ui_state(&Store::open()?)?.run_watching {
             return Ok(Ended::Blocked(WATCHING_OFF.into()));
         }
         let revision = sign_in_revision(harness, profile)?;
@@ -858,13 +864,12 @@ fn inputs(
             })
             .collect();
         let conversation = crate::handoff::snapshot(&fresh, CONVERSATION_BYTES);
-        let mut notices: Vec<Value> = ChatsDb(store)
-            .chat_report_notices(&chat.id, since, NOTICES)?
+        let mut notices: Vec<Value> = ::runs::chat_report_notices(store, &chat.id, since, NOTICES)?
             .iter()
             .map(|(run, body)| json!({"run": run, "text": field(body, NOTICE_BYTES)}))
             .collect();
         notices.reverse();
-        let listed = ChatsDb(store).chat_report_runs(&chat.id, since, RUNS)?;
+        let listed = ::runs::chat_report_runs(store, &chat.id, since, RUNS)?;
         (
             chat.goal.as_deref().map(|goal| field(goal, GOAL_BYTES)),
             conversation,
