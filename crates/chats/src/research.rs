@@ -149,14 +149,21 @@ fn plan(research: &ChatResearch, waiting: &Waiting, now: i64) -> Result<Plan> {
         return Ok(Plan::Wait);
     };
     let family = with_delegates(&store, [id.to_string()])?;
-    if family
-        .iter()
-        .any(|chat| waiting.pending.contains(chat) || waiting.news.contains(chat))
-    {
-        return Ok(Plan::Wait);
+    for chat in &family {
+        if (waiting.pending.contains(chat) || waiting.news.contains(chat))
+            && (chat == id || ChatsDb(&store).chat_paused_at(chat)?.is_none())
+        {
+            return Ok(Plan::Wait);
+        }
     }
+    let woke_at = research.woke_at.filter(|woke_at| *woke_at >= from);
     let Some(ended_at) = turns::Turns::latest_turn(&store, id)?
-        .filter(|turn| turn.state == "completed")
+        .filter(|turn| {
+            turn.state == "completed"
+                || (turn.state == "failed"
+                    && matches!(turn.delivery_state.as_str(), "not_sent" | "rejected")
+                    && woke_at.is_some_and(|woke_at| turn.created_at >= woke_at))
+        })
         .map(|turn| turn.updated_at)
     else {
         return Ok(Plan::Wait);
@@ -186,7 +193,6 @@ fn plan(research: &ChatResearch, waiting: &Waiting, now: i64) -> Result<Plan> {
     if !review && working {
         return Ok(Plan::Wait);
     }
-    let woke_at = research.woke_at.filter(|woke_at| *woke_at >= from);
     let unsent = woke_at.is_some_and(|woke_at| woke_at > ended_at);
     let quiet = match woke_at {
         Some(woke_at) if !unsent => {

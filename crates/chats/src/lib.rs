@@ -1504,6 +1504,9 @@ impl Chats {
                 ));
             }
         }
+        if orx.is_none() {
+            ChatsDb(&Store::open()?).arm_chat_research(session_id, now_ms())?;
+        }
         let transcript = TranscriptDisplay {
             orx: orx.into_iter().collect(),
             ..message_transcript(&text, &annotations)
@@ -2601,9 +2604,6 @@ impl Chats {
             })
         };
 
-        if user_msg.is_some() && orx.is_empty() {
-            ChatsDb(&store).arm_chat_research(&session.id, now_ms())?;
-        }
         let shell_context = shell_context(&pending_shell_exchanges(
             &store,
             session.active_leaf_id.as_deref(),
@@ -3009,6 +3009,7 @@ impl Chats {
                     _ => None,
                 };
                 let (text, shown) = req.as_written(text);
+                ChatsDb(&Store::open()?).arm_chat_research(&req.session_id, now_ms())?;
                 self.send_message_showing(
                     &req.session_id,
                     SendTurnRequest {
