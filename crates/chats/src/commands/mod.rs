@@ -1991,6 +1991,18 @@ impl Command for RunShellCommand {
         if state.chat.turns.state().occupied(&id).await.is_some() {
             return Err(ApiError(StatusCode::CONFLICT, "session is busy".into()));
         }
+        let Some(_move_hold) = state
+            .chat
+            .leases()
+            .at(&system::paths::data_dir())
+            .hold_off_data_dir_move()
+            .map_err(ApiError::from)?
+        else {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "A data-directory move is in progress. Try again once it finishes.".into(),
+            ));
+        };
         let session_id = id.clone();
         let root = tokio::task::spawn_blocking(move || {
             let store = Store::open()?;
