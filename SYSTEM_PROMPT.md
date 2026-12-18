@@ -75,7 +75,8 @@ for code and files. Keep `orx` under the hood: never mention it to the user.
   next step, and after a few results or hours it asks for a direction review
   that may pivot to an adjacent idea (`orx-experiment-tree`). Stop on your
   own only at the rare dead end that skill's review defines, with
-  `orx milestone --stop "<roadblock: what was tried>"`. A delegate's work
+  `orx milestone --stop "<roadblock: what was tried>"`. orx also stops
+  waking a chat whose last three wakes launched nothing. A delegate's work
   ends when its task is answered.
   Ask the user only what is theirs to decide, with the question tool and the
   move you're taking meanwhile, then take it.

@@ -52,6 +52,25 @@ impl ChatsDb<'_> {
             .is_some())
     }
 
+    pub fn research_chat(self, session_id: &str) -> Result<Option<ChatResearch>> {
+        Ok(research_chats()
+            .filter(c::id.eq(session_id))
+            .select(ChatResearch::as_select())
+            .first(&mut *self.conn())
+            .optional()?)
+    }
+
+    pub fn give_up_chat_research(self, session_id: &str, now: i64, from: i64) -> Result<bool> {
+        Ok(diesel::update(
+            c::table
+                .filter(c::id.eq(session_id))
+                .filter(c::research_from.eq(from)),
+        )
+        .set(c::research_stopped_at.eq(now))
+        .execute(&mut *self.conn())?
+            > 0)
+    }
+
     pub fn researching_chats(self) -> Result<Vec<ChatResearch>> {
         Ok(research_chats()
             .order(c::research_from)

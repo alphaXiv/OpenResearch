@@ -132,7 +132,7 @@ impl Waiting {
 
 enum Plan {
     Wait,
-    GiveUp,
+    GiveUp(i64),
     Wake(Wake),
 }
 
@@ -186,23 +186,31 @@ fn plan(research: &ChatResearch, waiting: &Waiting, now: i64) -> Result<Plan> {
     if !review && working {
         return Ok(Plan::Wait);
     }
-    let quiet = match research.woke_at.filter(|woke_at| *woke_at >= from) {
-        Some(woke_at) => !working && !runs::chats_launched_run_since(&store, &family, woke_at)?,
-        None => false,
+    let woke_at = research.woke_at.filter(|woke_at| *woke_at >= from);
+    let unsent = woke_at.is_some_and(|woke_at| woke_at > ended_at);
+    let quiet = match woke_at {
+        Some(woke_at) if !unsent => {
+            !working && !runs::chats_launched_run_since(&store, &family, woke_at)?
+        }
+        _ => false,
     };
-    let quiet_wakes = if quiet {
+    let quiet_wakes = if unsent {
+        research.quiet_wakes
+    } else if quiet {
         research.quiet_wakes.saturating_add(1)
     } else {
         0
     };
     if quiet_wakes >= EMPTY_WAKES_BEFORE_STOP {
-        return Ok(Plan::GiveUp);
+        return Ok(Plan::GiveUp(from));
     }
-    let wait = match u32::try_from(quiet_wakes).unwrap_or(u32::MAX) {
+    let backoff = quiet_wakes.saturating_add(i64::from(unsent));
+    let wait = match u32::try_from(backoff).unwrap_or(u32::MAX) {
         0 => Duration::ZERO,
         wakes => paced(IDLE_WAIT).saturating_mul(1u32 << (wakes - 1).min(16)),
     };
-    if now < ended_at.saturating_add(millis(wait)) {
+    let since = woke_at.map_or(ended_at, |woke_at| woke_at.max(ended_at));
+    if now < since.saturating_add(millis(wait)) {
         return Ok(Plan::Wait);
     }
     Ok(Plan::Wake(Wake {
@@ -218,10 +226,12 @@ async fn consider(chat: &Arc<Chats>, research: &ChatResearch, waiting: &Waiting)
     let wake = match plan(research, waiting, now)? {
         Plan::Wait => return Ok(false),
         Plan::Wake(wake) => wake,
-        Plan::GiveUp => {
+        Plan::GiveUp(from) => {
             let session = {
                 let store = Store::open()?;
-                ChatsDb(&store).stop_chat_research(id, now)?;
+                if !ChatsDb(&store).give_up_chat_research(id, now, from)? {
+                    return Ok(false);
+                }
                 store.get_chat_session(id)?
             };
             chat.emit_session(session).await;
@@ -240,13 +250,20 @@ async fn consider(chat: &Arc<Chats>, research: &ChatResearch, waiting: &Waiting)
     else {
         return Ok(false);
     };
+    if ChatsDb(&Store::open()?)
+        .research_chat(id)?
+        .is_none_or(|current| current.from != research.from)
+    {
+        guard.release().await;
+        return Ok(false);
+    }
     let Wake {
         review,
         quiet_wakes,
         results,
     } = wake;
     let last = if quiet_wakes + 1 == EMPTY_WAKES_BEFORE_STOP {
-        "\n\nThis is the last nudge: the last wakes launched nothing. If nothing here is worth launching, say why in one line; orx then stops waking this chat until the user writes."
+        "\n\nThis is the last nudge: the last wakes launched nothing. If nothing here is worth launching, say why in one line; orx then stops waking this chat until the user writes or resumes it."
     } else {
         ""
     };
@@ -254,7 +271,7 @@ async fn consider(chat: &Arc<Chats>, research: &ChatResearch, waiting: &Waiting)
         (
             format!(
                 "{ORX_MESSAGE_PREFIX}**Direction review.** {}\n\n\
-                 Load `orx-experiment-tree` and follow its references/review.md: weigh the best result against the goal and choose one move: refine this idea, pivot to an adjacent one, or raise the bar if the goal is met. Record the move with `orx milestone \"<move: why>\"`, then act on it in this turn: launch the next round or start the new direction into free capacity, and never relaunch what this chat or its delegates still have running. Research does not end on its own: never wait for permission, and stop only at the rare dead end review.md defines.{last}",
+                 Load `orx-experiment-tree` and follow its references/review.md: weigh the best result against the goal and choose one move: refine this idea, pivot to an adjacent one, or raise the bar if the goal is met. Record the move with `orx milestone \"<move: why>\"`, then act on it in this turn: launch the next round or start the new direction into free capacity, and never relaunch what this chat or its delegates still have running. Research does not end on its own: never wait for permission, and stop only at the rare dead end review.md defines.",
                 if results >= REVIEW_AFTER_RESULTS {
                     format!("{results} results have come in since the last review.")
                 } else {
@@ -295,11 +312,14 @@ async fn consider(chat: &Arc<Chats>, research: &ChatResearch, waiting: &Waiting)
             guard,
         )
         .await;
-    let store = Store::open()?;
     if let Err(error) = sent {
-        ChatsDb(&store).record_chat_research_wake(id, now, false, quiet_wakes)?;
+        if let Err(record) = Store::open().and_then(|store| {
+            ChatsDb(&store).record_chat_research_wake(id, now, false, quiet_wakes)
+        }) {
+            eprintln!("orx up: research: chat {id}: failed wake not recorded: {record:#}");
+        }
         return Err(error);
     }
-    ChatsDb(&store).record_chat_research_wake(id, now, review, quiet_wakes)?;
+    ChatsDb(&Store::open()?).record_chat_research_wake(id, now, review, quiet_wakes)?;
     Ok(true)
 }
