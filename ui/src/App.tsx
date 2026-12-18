@@ -422,8 +422,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     const mine = new Set(scopedExperiments.map((experiment) => experiment.id));
     return runs.filter((r) => mine.has(r.experimentId));
   }, [runs, scopedExperiments, effectiveScope]);
-  const climb = useMemo(() => measureClimb(visibleScopedExperiments, scopedRuns), [visibleScopedExperiments, scopedRuns]);
-  const climbing = climb.points.length > 0;
+  const climb = useMemo(() => measureClimb(experiments.filter((experiment) => !experiment.archived), runs), [experiments, runs]);
 
   const [tabHistory, setTabHistory] = useState<RightTab[]>([]);
   const [logSeek, setLogSeek] = useState<(LogSeek & { runId: string; visit: number }) | null>(null);
@@ -2284,9 +2283,8 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
               </TabBody>
             ) : rightTab === "experiments" ? (
               <TabBody>
-                <div className="pane-toolbar flex shrink-0 flex-wrap items-center gap-2 bg-background px-3 pt-2.5 pb-2">
+                {!climb && <div className="pane-toolbar flex shrink-0 flex-wrap items-center gap-2 bg-background px-3 pt-2.5 pb-2">
                   <div className="experiments-toolbar-controls flex w-full items-center gap-1">
-                    {!climbing && (<>
                     <Tooltip interactive content={m.history_order()}>
                       <OptionPicker
                         triggerIcon={<ArrowDownWideNarrow size={16} />}
@@ -2319,7 +2317,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                         <GitBranch size={16} />
                       </IconButton>
                     </Tooltip>
-                    </>)}
                     <div className="option-picker relative inline-flex" ref={scopeMenuRef}>
                       <Tooltip interactive content={m.app_experiment_filter({ scope: effectiveScope === "agent" ? m.app_current_task() : m.app_entire_project() })}>
                         <IconButton size="small"
@@ -2377,52 +2374,52 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                       )}
                     </div>
                   </div>
-                </div>
+                </div>}
                 <div className="pane-content flex-1 min-h-0 relative bg-background">
-                  {climbing ? (
-                  <ExperimentsClimb
-                    measured={climb}
-                    onOpen={(experiment, intent) => {
-                      openExperimentTab(experiment.id, "overview", intent);
-                    }}
-                    onOpenLogs={(experiment, runId, intent) => {
-                      openExperimentTab(experiment.id, "terminal", intent, runId);
-                    }}
-                  />
+                  {climb ? (
+                    <ExperimentsClimb
+                      measured={climb}
+                      onOpen={(experiment, intent) => {
+                        openExperimentTab(experiment.id, "overview", intent);
+                      }}
+                      onOpenLogs={(experiment, runId, intent) => {
+                        openExperimentTab(experiment.id, "terminal", intent, runId);
+                      }}
+                    />
                   ) : (
-                  <ExperimentsTable
-                    showLineage={showTableLineage && tableOrder === "lineage"}
-                    order={tableOrder}
-                    archiveActions={archiveActions}
-                    runs={scopedRuns}
-                    emptyHint={
-                      !showArchivedExperiments && scopedExperiments.length > 0 && visibleScopedExperiments.length === 0
-                        ? m.tree_all_experiments_archived()
-                        : effectiveScope === "agent" && experiments.length > 0
-                        ? m.app_no_task_experiments()
-                        : undefined
-                    }
-                    experiments={visibleScopedExperiments}
-                    onOpen={(experiment, intent) => {
-                      openExperimentTab(experiment.id, "overview", intent);
-                    }}
-                    onOpenLogs={(experimentId, runId, intent) => {
-                      openExperimentTab(experimentId, "terminal", intent, runId);
-                    }}
-                    onOpenCode={(experimentId, intent) => {
-                      const experiment = experiments.find((item) => item.id === experimentId);
-                      if (experiment)
-                        openCodeTabForExperiment(
-                          experiment.id,
-                          experiment.branchName,
-                          "files",
-                          intent,
-                        );
-                    }}
-                    onArchive={archiveExperiment}
-                    onDelete={deleteExperimentNode}
-                    onCancel={cancelRun}
-                  />
+                    <ExperimentsTable
+                      showLineage={showTableLineage && tableOrder === "lineage"}
+                      order={tableOrder}
+                      archiveActions={archiveActions}
+                      runs={scopedRuns}
+                      emptyHint={
+                        !showArchivedExperiments && scopedExperiments.length > 0 && visibleScopedExperiments.length === 0
+                          ? m.tree_all_experiments_archived()
+                          : effectiveScope === "agent" && experiments.length > 0
+                          ? m.app_no_task_experiments()
+                          : undefined
+                      }
+                      experiments={visibleScopedExperiments}
+                      onOpen={(experiment, intent) => {
+                        openExperimentTab(experiment.id, "overview", intent);
+                      }}
+                      onOpenLogs={(experimentId, runId, intent) => {
+                        openExperimentTab(experimentId, "terminal", intent, runId);
+                      }}
+                      onOpenCode={(experimentId, intent) => {
+                        const experiment = experiments.find((item) => item.id === experimentId);
+                        if (experiment)
+                          openCodeTabForExperiment(
+                            experiment.id,
+                            experiment.branchName,
+                            "files",
+                            intent,
+                          );
+                      }}
+                      onArchive={archiveExperiment}
+                      onDelete={deleteExperimentNode}
+                      onCancel={cancelRun}
+                    />
                   )}
                 </div>
               </TabBody>
