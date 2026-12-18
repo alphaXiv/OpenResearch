@@ -55,6 +55,13 @@ pub(crate) static SPEC: AgentSpec = AgentSpec {
     origin_env: Some("CLAUDECODE"),
     placeholder_model: Some("<synthetic>"),
     routing_model: None,
+    first_party: Some(agents_contract::FirstParty {
+        prefix: "claude-",
+        cheap: "haiku",
+    }),
+    own_watcher: Some(agents_contract::OwnWatcher::Fixed {
+        label: "Claude Haiku",
+    }),
     sign_in_env: &SIGN_IN_VARS,
     failure_kind_prefix: Some("claude_"),
     failure_kinds: &[

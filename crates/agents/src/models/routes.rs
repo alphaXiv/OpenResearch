@@ -1,9 +1,9 @@
 use serde_json::Value;
 
 use crate::registry::agent;
-use agents_contract::AgentCaps;
 use agents_contract::Harness;
 pub use agents_contract::{free, hosted, HOSTED_PROVIDER_PREFIX};
+use agents_contract::{AgentCaps, FirstParty};
 use agents_shared::models::names;
 pub use agents_shared::models::names::{canonical, ModelName};
 
@@ -45,11 +45,9 @@ pub fn name_models(harness: &Harness, models: &mut Value) {
 }
 
 fn rank(model: &str, route: &Route) -> u8 {
-    let first_party = match route.harness {
-        Harness::ClaudeCode => model.starts_with("claude-"),
-        Harness::Codex => model.starts_with("gpt-"),
-        _ => false,
-    };
+    let first_party = crate::registry::spec(&route.harness)
+        .and_then(|spec| spec.first_party)
+        .is_some_and(|first_party| model.starts_with(first_party.prefix));
     if first_party {
         return 0;
     }
@@ -304,38 +302,24 @@ pub fn listing(models: &[Model]) -> String {
         .join("\n")
 }
 
-pub enum OwnWatcher {
-    Fixed {
-        label: &'static str,
-    },
-    Catalog {
-        agent: &'static str,
-        family: &'static str,
-    },
-}
+pub use agents_contract::OwnWatcher;
 
 pub fn own_watcher(harness: &Harness) -> Option<OwnWatcher> {
-    match harness {
-        Harness::ClaudeCode => Some(OwnWatcher::Fixed {
-            label: "Claude Haiku",
-        }),
-        Harness::Codex => Some(OwnWatcher::Catalog {
-            agent: "Codex",
-            family: "GPT Luna",
-        }),
-        _ => None,
-    }
+    crate::registry::spec(harness)?.own_watcher
+}
+
+fn first_parties() -> impl Iterator<Item = (&'static Harness, FirstParty)> {
+    crate::registry::BUILTIN.iter().filter_map(|agent| {
+        let spec = agent.spec();
+        Some((&spec.id, spec.first_party?))
+    })
 }
 
 fn cheap_name(model: &str) -> Option<&'static str> {
     let canonical = canonical(model);
-    if canonical.starts_with("claude-") {
-        Some("haiku")
-    } else if canonical.starts_with("gpt-") {
-        Some("luna")
-    } else {
-        None
-    }
+    first_parties()
+        .find(|(_, first_party)| canonical.starts_with(first_party.prefix))
+        .map(|(_, first_party)| first_party.cheap)
 }
 
 fn cheap_kind(model: &str) -> Option<&'static str> {
@@ -348,7 +332,10 @@ fn cheap_kind(model: &str) -> Option<&'static str> {
 
 pub fn watch_rank(harness: &Harness, model: &str) -> Option<u8> {
     // Claude Code's one-shot runs Haiku whatever model it is given.
-    if *harness == Harness::ClaudeCode && cheap_kind(model) != Some("haiku") {
+    let fixed = crate::registry::spec(harness)
+        .filter(|spec| !spec.caps.one_shot_honours_model)
+        .and_then(|spec| spec.first_party);
+    if fixed.is_some_and(|first_party| cheap_kind(model) != Some(first_party.cheap)) {
         return None;
     }
     Some(match model {
@@ -410,10 +397,9 @@ pub fn pick_watcher<R>(
             && *route_harness == Harness::OpenCode
             && route_model.split_once('/').map(|(provider, _)| provider) == provider
     };
-    let own_agent = if cheap == "haiku" {
-        Harness::ClaudeCode
-    } else {
-        Harness::Codex
+    let Some((own_agent, _)) = first_parties().find(|(_, first_party)| first_party.cheap == cheap)
+    else {
+        return WatchPick::NeedsPick;
     };
     routes
         .iter()
@@ -421,7 +407,7 @@ pub fn pick_watcher<R>(
         .filter(|(_, candidate)| cheap_kind(route(candidate).2) == Some(cheap))
         .filter(|(_, candidate)| {
             let candidate = route(candidate);
-            same_provider(candidate) || *candidate.0 == own_agent
+            same_provider(candidate) || candidate.0 == own_agent
         })
         .min_by_key(|(_, candidate)| {
             let candidate = route(candidate);

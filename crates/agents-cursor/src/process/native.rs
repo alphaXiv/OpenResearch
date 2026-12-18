@@ -50,6 +50,8 @@ pub(crate) static SPEC: AgentSpec = AgentSpec {
     origin_env: Some("CURSOR_AGENT"),
     placeholder_model: None,
     routing_model: Some("auto"),
+    first_party: None,
+    own_watcher: None,
     sign_in_env: &[],
     failure_kind_prefix: Some("cursor_"),
     failure_kinds: &[],

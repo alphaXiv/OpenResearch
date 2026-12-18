@@ -40,6 +40,10 @@ impl Account for OpenCode {
         account::detect_at(input).await
     }
 
+    fn model_override(&self) -> Option<String> {
+        host().model_override().map(str::to_owned)
+    }
+
     fn accepts_provider(&self, provider: &str) -> bool {
         local_models::is_provider_id(provider)
     }

@@ -462,6 +462,8 @@ pub static SPEC: AgentSpec = AgentSpec {
     origin_env: None,
     placeholder_model: None,
     routing_model: None,
+    first_party: None,
+    own_watcher: None,
     sign_in_env: &[],
     failure_kind_prefix: None,
     failure_kinds: &[],

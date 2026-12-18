@@ -102,6 +102,8 @@ pub struct AgentSpec {
     pub origin_env: Option<&'static str>,
     pub placeholder_model: Option<&'static str>,
     pub routing_model: Option<&'static str>,
+    pub first_party: Option<FirstParty>,
+    pub own_watcher: Option<OwnWatcher>,
     pub sign_in_env: &'static [&'static str],
     pub failure_kind_prefix: Option<&'static str>,
     pub failure_kinds: &'static [(&'static str, FailureCause)],
@@ -121,6 +123,23 @@ impl AgentSpec {
 }
 
 pub type CliCommand = (&'static str, &'static [&'static str]);
+
+#[derive(Debug, Clone, Copy)]
+pub struct FirstParty {
+    pub prefix: &'static str,
+    pub cheap: &'static str,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum OwnWatcher {
+    Fixed {
+        label: &'static str,
+    },
+    Catalog {
+        agent: &'static str,
+        family: &'static str,
+    },
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -763,6 +782,30 @@ pub trait Account: Send + Sync {
     }
 
     fn sign_in_finished(&self, _profile: Option<&str>) {}
+
+    fn model_override(&self) -> Option<String> {
+        None
+    }
+
+    fn auth_settled(&self, _info: &mut HarnessInfo) -> bool {
+        false
+    }
+
+    fn auth_shown(&self, _info: &mut HarnessInfo) {}
+
+    fn auth_cached(&self, _info: &HarnessInfo) {}
+
+    fn auth_detected(&self, _info: &HarnessInfo, _switched_account: bool) {}
+
+    fn before_auth_check(&self) {}
+
+    fn retry_auth(&self) -> bool {
+        false
+    }
+
+    fn auth_announcement(&self) -> Option<HarnessAuthState> {
+        None
+    }
 }
 
 pub struct SignInLease {

@@ -54,6 +54,14 @@ pub(crate) static SPEC: AgentSpec = AgentSpec {
     origin_env: Some("CODEX_THREAD_ID"),
     placeholder_model: None,
     routing_model: None,
+    first_party: Some(agents_contract::FirstParty {
+        prefix: "gpt-",
+        cheap: "luna",
+    }),
+    own_watcher: Some(agents_contract::OwnWatcher::Catalog {
+        agent: "Codex",
+        family: "GPT Luna",
+    }),
     sign_in_env: &["CODEX_API_KEY", "OPENAI_BASE_URL"],
     failure_kind_prefix: Some("codex_"),
     failure_kinds: &[("server_overloaded", FailureCause::Overloaded)],

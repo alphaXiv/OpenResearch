@@ -8,7 +8,8 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::commands::HarnessQuery;
-use agents_contract::{Harness, HarnessAuthState, HarnessInfo, HostEvents};
+use crate::registry::{builtin, BUILTIN};
+use agents_contract::{Agent, Harness, HarnessAuthState, HarnessInfo, HostEvents};
 
 const HARNESS_CACHE_TTL: Duration = Duration::from_secs(60);
 const FILL_RETRY_FLOOR: Duration = Duration::from_secs(5);
@@ -123,26 +124,24 @@ fn merge(previous: Option<&HarnessInfo>, mut fresh: HarnessInfo) -> HarnessInfo 
         fresh.supports_steering = prev.supports_steering
             && crate::registry::agent(&fresh.id).is_some_and(|agent| agent.spec().caps.steering);
         fresh.models = prev.models.clone();
-        if fresh.id == Harness::OpenCode {
-            for prev_fp in &prev.found_providers {
-                if let Some(existing) = fresh
-                    .found_providers
-                    .iter_mut()
-                    .find(|fp| fp.id == prev_fp.id)
-                {
-                    for source in &prev_fp.sources {
-                        if !existing.sources.contains(source) {
-                            existing.sources.push(source.clone());
-                        }
+        for prev_fp in &prev.found_providers {
+            if let Some(existing) = fresh
+                .found_providers
+                .iter_mut()
+                .find(|fp| fp.id == prev_fp.id)
+            {
+                for source in &prev_fp.sources {
+                    if !existing.sources.contains(source) {
+                        existing.sources.push(source.clone());
                     }
-                    for var in &prev_fp.env {
-                        if !existing.env.contains(var) {
-                            existing.env.push(var.clone());
-                        }
-                    }
-                } else {
-                    fresh.found_providers.push(prev_fp.clone());
                 }
+                for var in &prev_fp.env {
+                    if !existing.env.contains(var) {
+                        existing.env.push(var.clone());
+                    }
+                }
+            } else {
+                fresh.found_providers.push(prev_fp.clone());
             }
         }
         if !fresh.disconnected_providers.is_empty() {
@@ -245,7 +244,7 @@ impl CatalogState {
                     .is_some_and(|&current| current > seq))
     }
 
-    fn put(&mut self, seq: u64, info: HarnessInfo, model_override: Option<&str>) -> bool {
+    fn put(&mut self, seq: u64, info: HarnessInfo) -> bool {
         let key = entry_key(&info);
         if self.is_stale(&key, seq) {
             return false;
@@ -259,35 +258,24 @@ impl CatalogState {
                 apply_profile_rejection(&mut merged, rejected_state);
             }
         }
-        if key.1.is_none() && merged.id == Harness::OpenCode {
-            if let Some(model) = model_override {
-                crate::registry::resolve_model(&mut merged, Some(model));
-            }
+        let base = key.1.is_none().then(|| builtin(&key.0)).flatten();
+        if let Some(model) = base.and_then(|agent| agent.model_override()) {
+            crate::registry::resolve_model(&mut merged, Some(&model));
         }
-        let claude_base = key.1.is_none() && key.0 == Harness::ClaudeCode;
         self.entries.insert(key, merged);
-        if claude_base {
-            self.sync_claude_auth();
+        if let Some(agent) = base {
+            self.settle_auth(agent);
         }
         true
     }
 
-    fn sync_claude_auth(&mut self) {
-        let auth = agents_claude::host().auth_snapshot();
-        if auth.runtime_rejected
-            || auth.credential_conflict
-            || matches!(
-                auth.state,
-                HarnessAuthState::NeedsLogin | HarnessAuthState::Unsupported
-            )
-        {
-            if let Some(info) = self.entries.get_mut(&(Harness::ClaudeCode, None)) {
-                let was_ready = info.agent_ready;
-                agents_claude::overlay_auth(info, &auth);
-                if was_ready && !info.agent_ready {
-                    self.persist();
-                }
-            }
+    fn settle_auth(&mut self, agent: &dyn Agent) {
+        let dropped = self
+            .entries
+            .get_mut(&(agent.spec().id.clone(), None))
+            .is_some_and(|info| agent.auth_settled(info));
+        if dropped {
+            self.persist();
         }
     }
 
@@ -360,20 +348,13 @@ impl CatalogState {
     }
 
     fn render(&self) -> Value {
-        let mut claude_auth = agents_claude::host().auth_snapshot();
         let mut list = Vec::new();
         for id in crate::registry::catalog_harness_ids() {
             let Some(mut info) = self.entries.get(&(id, None)).cloned() else {
                 continue;
             };
-            if info.id == Harness::ClaudeCode {
-                if claude_auth.state == HarnessAuthState::Ready
-                    && (!info.installed || info.install_broken)
-                {
-                    agents_claude::host().defer_auth_verification(claude_auth.generation);
-                    claude_auth = agents_claude::host().auth_snapshot();
-                }
-                agents_claude::overlay_auth(&mut info, &claude_auth);
+            if let Some(agent) = builtin(&info.id) {
+                agent.auth_shown(&mut info);
             }
             list.push(json!(info));
         }
@@ -479,7 +460,9 @@ impl Catalog {
         if !inner.seeded {
             return;
         }
-        inner.sync_claude_auth();
+        for agent in BUILTIN {
+            inner.settle_auth(agent);
+        }
         inner.retain_valid(self.probe_seq.fetch_add(1, Ordering::SeqCst), false);
         inner.publish();
     }
@@ -679,7 +662,9 @@ async fn refresh_harness(state: &Arc<Catalog>, id: &Harness, reset: bool) {
 
 async fn detected_harnesses(state: &Arc<Catalog>, q: &HarnessQuery) -> Value {
     let retried = q.retry == Some(1)
-        && (agents_claude::host().clear_runtime_rejection()
+        && (BUILTIN
+            .iter()
+            .fold(false, |any, agent| agent.retry_auth() | any)
             | state.clear_profile_rejections(q.harness.as_ref()));
     if let (Some(1), Some(id)) = (q.refresh, q.harness.as_ref()) {
         seed_catalog(state, None).await;
@@ -735,25 +720,18 @@ async fn seed_catalog(state: &Arc<Catalog>, telemetry_fill: Option<uuid::Uuid>) 
         let mut inner = state.inner.lock().unwrap();
         inner.entries = load_disk_cache();
         for snapshot in snapshots {
-            inner.put(0, snapshot, agents_opencode::host().model_override());
+            inner.put(0, snapshot);
         }
         for profile in crate::profiles::list().unwrap_or_default() {
             if let Some(base) = inner.entries.get(&(profile.harness.clone(), None)).cloned() {
-                inner.put(
-                    0,
-                    crate::profiles::snapshot_entry(&base, &profile, true),
-                    None,
-                );
+                inner.put(0, crate::profiles::snapshot_entry(&base, &profile, true));
             }
         }
         inner.seeded = true;
-        if let Some(claude) = inner
-            .entries
-            .get(&(Harness::ClaudeCode, None))
-            .filter(|info| info.agent_ready && info.auth_state == HarnessAuthState::Ready)
-        {
-            agents_claude::host()
-                .seed_cached_auth(claude.auth_method, claude.auth_provider.clone());
+        for agent in BUILTIN {
+            if let Some(info) = inner.entries.get(&(agent.spec().id.clone(), None)) {
+                agent.auth_cached(info);
+            }
         }
         inner.publish()
     };
@@ -783,20 +761,15 @@ fn apply_base(state: &Arc<Catalog>, seq: u64, info: HarnessInfo) -> (bool, Optio
     if inner.is_stale(&key, seq) {
         return (false, None);
     }
-    if id == Harness::ClaudeCode {
+    if let Some(agent) = builtin(&id) {
         let switched = !info.agent_ready
             && inner
                 .entries
                 .get(&key)
                 .is_some_and(|prev| prev.agent_ready && !same_account(prev, &info));
-        if switched {
-            let auth = agents_claude::host().auth_snapshot();
-            agents_claude::host().defer_auth_verification(auth.generation);
-        } else {
-            agents_claude::observe_detection(&info);
-        }
+        agent.auth_detected(&info, switched);
     }
-    if !inner.put(seq, info, agents_opencode::host().model_override()) {
+    if !inner.put(seq, info) {
         return (false, None);
     }
     inner.persist();
@@ -833,7 +806,7 @@ async fn detect_profiles(state: &Arc<Catalog>, seq: u64, base: HarnessInfo) {
     {
         let mut inner = state.inner.lock().unwrap();
         for entry in detected {
-            inner.put(seq, entry, None);
+            inner.put(seq, entry);
         }
         inner.persist();
         inner.publish();
@@ -850,8 +823,8 @@ async fn apply_entry(state: &Arc<Catalog>, seq: u64, info: HarnessInfo) {
 async fn detect_and_publish_one(state: &Arc<Catalog>, id: &Harness) {
     seed_catalog(state, None).await;
     let seq = state.probe_seq.fetch_add(1, Ordering::SeqCst);
-    if *id == Harness::ClaudeCode {
-        agents_claude::host().reserve_auth_check();
+    if let Some(agent) = builtin(id) {
+        agent.before_auth_check();
     }
     let detected = crate::registry::detect(id, crate::registry::Depth::Full).await;
     if let Some(info) = detected {
@@ -884,12 +857,13 @@ fn finish_full_refresh(state: &Arc<Catalog>) -> Value {
         inner.publish()
     };
     (state.notify)(CatalogChange::Settled(&payload));
-    let snap = agents_claude::host().auth_snapshot();
-    if agents_claude::host().claim_auth_announcement(snap.generation) {
-        (state.notify)(CatalogChange::Auth {
-            harness: &Harness::ClaudeCode,
-            state: snap.state,
-        });
+    for agent in BUILTIN {
+        if let Some(auth) = agent.auth_announcement() {
+            (state.notify)(CatalogChange::Auth {
+                harness: &agent.spec().id,
+                state: auth,
+            });
+        }
     }
     (state.notify)(CatalogChange::Catalog);
     payload
@@ -898,7 +872,9 @@ fn finish_full_refresh(state: &Arc<Catalog>) -> Value {
 async fn refresh_all_now(state: &Arc<Catalog>) -> Value {
     seed_catalog(state, None).await;
     let seq = state.probe_seq.fetch_add(1, Ordering::SeqCst);
-    agents_claude::host().reserve_auth_check();
+    for agent in BUILTIN {
+        agent.before_auth_check();
+    }
     futures::future::join_all(
         futures::StreamExt::collect::<Vec<_>>(crate::registry::detect_all(
             crate::registry::Depth::Full,
@@ -918,7 +894,9 @@ fn spawn_catalog_fill(state: Arc<Catalog>, fill_id: uuid::Uuid) {
         return;
     }
     let _fill = FillGuard(state.filling.clone());
-    agents_claude::host().reserve_auth_check();
+    for agent in BUILTIN {
+        agent.before_auth_check();
+    }
     let seq = state.probe_seq.fetch_add(1, Ordering::SeqCst);
     tokio::spawn(async move {
         let _fill = _fill;

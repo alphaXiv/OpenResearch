@@ -108,7 +108,7 @@ pub fn builtin_agents() -> [&'static dyn Driver; 5] {
     BUILTIN.map(|agent| agent as &dyn Driver)
 }
 
-fn builtin(id: &Harness) -> Option<&'static dyn Agent> {
+pub(crate) fn builtin(id: &Harness) -> Option<&'static dyn Agent> {
     BUILTIN.into_iter().find(|agent| agent.spec().id == *id)
 }
 
