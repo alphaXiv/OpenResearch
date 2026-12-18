@@ -50,7 +50,7 @@ pub mod text {
         path as instructions_path, read as read_instructions, write as write_instructions,
         Snapshot as InstructionsSnapshot,
     };
-    pub use crate::playbook::{playbook_md, ProjectState, CHAT_FORMAT};
+    pub use crate::playbook::{playbook_md, ProjectState};
     pub use crate::starter::{
         prewarm as prewarm_starter, prompts as starter_prompts, warm as warm_starter, Starter,
         StarterPrompt, SYSTEM_PROMPT as STARTER_SYSTEM_PROMPT,

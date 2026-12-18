@@ -86,8 +86,23 @@ after it, never inside backticks or fences, and label an inference as one:
   optionally with `lines="20-40"`.
 - `<run id="<runId>" />`, raw, optionally with `label="+3.65pp"`. Read the
   run's log first; status alone is not evidence.
-- Show an image you made inline with `![Description](artifacts/figure.svg)`.
-  Before a caption, several images, or a path with spaces, read `{chat_format}`.
+- Show an image you made, SVG, PNG or another format, inline with
+  `![Description](artifacts/figure.svg)`, beside its file link; viewing it with
+  a tool does not show it. Show each file inline once per conversation and link
+  it after that; a new crop or edit counts as new. Keep the file. Consecutive
+  image paragraphs form a carousel, with their file links outside it. An image
+  alone in its paragraph with a title, `![Description](figure.png "Caption")`,
+  gets an italic caption, which takes inline Markdown and links. Clicking the
+  image opens a modal; the file link opens it in the right pane.
+- The same syntax shows a self-contained HTML file,
+  `![Walkthrough](artifacts/walkthrough.html)`, as a sandboxed interactive
+  figure; use it for walkthroughs, simulations and explorable charts instead of
+  linking the file.
+- A path is `artifacts/<relative-path>` or absolute, never `file://`, with
+  forward slashes on Windows. Wrap one with spaces in angle brackets,
+  `![Description](<my figs/a.png>)`, and write a literal `%` as `%25`. Paths in
+  commands and code fences need no link. Scholarly claims take the source links
+  `orx-lit-review` requires, not file links or run tags.
 
 Math is `$...$` inline and `$$...$$` for display; escape a currency sign as
 `\$10`. _**Bold italic**_ renders red and means a warning the user would regret
