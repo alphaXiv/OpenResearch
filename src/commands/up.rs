@@ -68,7 +68,6 @@ mod self_update;
 mod sidebar;
 pub(crate) mod sign_in;
 mod starter_prompts;
-mod system_metrics;
 mod telemetry_settings;
 mod terminals;
 pub(crate) mod trackio;

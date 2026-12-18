@@ -1,5 +1,3 @@
-pub mod gpus;
-
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -29,7 +27,6 @@ pub struct Wiring {
     pub host_target: Box<HostTarget>,
     pub host_states: Box<HostStates>,
     pub openresearch_settings: fn() -> BoxFuture<'static, Answered<Value>>,
-    pub live_runs: fn(&str) -> Result<Vec<gpus::LiveRun>>,
 }
 
 pub struct Cx {

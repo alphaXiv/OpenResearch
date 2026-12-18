@@ -51,7 +51,3 @@ pub(super) fn set_project_compute(
     projects::update_settings(&store, &project.id, |settings| settings.compute = target)?;
     Ok(Some(project_compute(&store, &project)?))
 }
-
-pub(super) fn live_runs(backend: &str) -> Result<Vec<compute::commands::gpus::LiveRun>> {
-    ::runs::Runs::live_runs(&Store::open()?, backend)
-}
