@@ -432,16 +432,6 @@ function storedHeight(key: string): number | null {
   }
 }
 
-function naturalHeight(view: EditorView): number {
-  const style = getComputedStyle(view.dom);
-  const chrome =
-    (parseFloat(style.paddingTop) || 0)
-    + (parseFloat(style.paddingBottom) || 0)
-    + (parseFloat(style.borderTopWidth) || 0)
-    + (parseFloat(style.borderBottomWidth) || 0);
-  return Math.ceil(view.contentHeight + chrome);
-}
-
 function maxHeight(dom: HTMLElement): number {
   const pane = dom.closest<HTMLElement>(".chat-pane");
   const composer = dom.closest<HTMLElement>(".composer");
@@ -800,7 +790,16 @@ export function ComposerEditor({
             return;
           }
           const view = viewRef.current;
-          const overflowing = view !== null && view.state.doc.length > 0 && next < naturalHeight(view) - 1;
+          let overflowing = false;
+          if (view !== null && view.state.doc.length > 0) {
+            const style = getComputedStyle(view.dom);
+            const chrome =
+              (parseFloat(style.paddingTop) || 0)
+              + (parseFloat(style.paddingBottom) || 0)
+              + (parseFloat(style.borderTopWidth) || 0)
+              + (parseFloat(style.borderBottomWidth) || 0);
+            overflowing = next < Math.ceil(view.contentHeight + chrome) - 1;
+          }
           if (overflowing) {
             setCap(next);
             setHeight((prev) => (prev !== null && prev > next ? (next <= MIN_HEIGHT ? null : next) : prev));
