@@ -3012,9 +3012,10 @@ export function ChatPanel({
     requestNewChatFocus(projectId);
     onActiveSessionChange(null);
   }, [onActiveSessionChange, projectId, requestNewChatFocus]);
-  const startScratchChat = useCallback(async () => {
+  const startScratchChat = useCallback(async (seedDraft?: string) => {
     try {
       const created = await mutCreateScratchProject.runAsHeadlessPromise(workspace, {});
+      if (seedDraft?.trim()) workspace.composers.seedComposer(created.id, seedDraft);
       requestNewChatFocus(created.id);
       onActiveSessionChange(null, { projectId: created.id });
     } catch (error) {
@@ -3658,7 +3659,7 @@ export function ChatPanel({
                 currentMachineId={currentMachineId}
                 onNoProject={() => {
                   if (currentProject?.unnamed) startProjectTask();
-                  else void startScratchChat();
+                  else void startScratchChat(draft);
                 }}
                 onNewProject={() => onNewProject(draft)}
                 onOpenSettings={(project) => showOn(currentMachineId, projectSettingsLocation(project.id))}

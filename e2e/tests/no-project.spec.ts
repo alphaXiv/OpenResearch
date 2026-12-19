@@ -103,17 +103,19 @@ test('a No project chat stays a scratch chat until it is saved as a project', as
   await page.addInitScript(() => localStorage.setItem('sidebar-grouping', 'projects'))
   await project.open(page)
 
-  await test.step('the picker starts an unnamed scratch chat', async () => {
+  await test.step('the picker starts an unnamed scratch chat and carries the typed draft', async () => {
     const created: string[] = []
     page.on('request', (request) => {
       if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/projects/scratch') created.push(request.url())
     })
+    await composer(page).fill('Jot down some ideas.')
     await page.locator('.chat-pane').getByRole('button', { name: /^e2e-/, expanded: false }).click()
     await page.getByRole('dialog', { name: 'Projects' }).getByRole('button', { name: 'No project' }).click()
     await expect(created).toHaveLength(1)
     await expect(page.locator('.chat-pane').getByRole('button', { name: /^No project/, expanded: false })).toBeVisible()
     await expect(composer(page)).toBeFocused()
     await expect(composer(page)).toHaveAccessibleName(/^Describe what to try next/)
+    await expect(composer(page)).toHaveText('Jot down some ideas.')
     await send(page, 'Jot down some ideas.')
     await expect(page.getByText('Wrote notes.md.', { exact: true })).toBeVisible()
     const chat = page.getByRole('complementary').getByRole('button', { name: /^Jot down some ideas\./ })
