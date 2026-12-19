@@ -120,7 +120,7 @@ function CompactChart({ run, monitor, onOpenRun }: { run: Run; monitor: RunMonit
         ) : <Legend series={series} row />}
       </div>
       <BlockBoundary title={title} rev={monitor.rev}>
-        <Chart monitor={monitor} block={block} title={title} size="page" live={live} height={120} />
+        <Chart monitor={monitor} block={block} title={title} size="page" live={live} height={132} />
       </BlockBoundary>
     </section>
   );

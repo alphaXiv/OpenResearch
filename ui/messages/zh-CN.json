@@ -1733,6 +1733,7 @@
   "chat_limit_waits": "{time} 重置。此对话会等你操作。",
   "chat_limit_new_chat": "{time} 重置。届时将发送消息。",
   "chat_limit_back_waits": "排队的消息正在等你操作。",
+  "chat_limit_unknown_reset": "重置时间未知。此对话会等到你再试一次。",
   "chat_limit_stop_timer": "停止计时",
   "chat_limit_start_timer": "开始计时",
   "chat_limit_send_now": "立即发送",

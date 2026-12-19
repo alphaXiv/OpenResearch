@@ -1733,6 +1733,7 @@
   "chat_limit_waits": "{time} को रीसेट। यह चैट आपका इंतज़ार करेगी।",
   "chat_limit_new_chat": "{time} को रीसेट। संदेश तब भेजे जाएंगे।",
   "chat_limit_back_waits": "कतार में संदेश आपका इंतज़ार कर रहे हैं।",
+  "chat_limit_unknown_reset": "रीसेट का समय पता नहीं है। जब तक आप फिर से कोशिश नहीं करते, यह चैट इंतज़ार करेगी।",
   "chat_limit_stop_timer": "टाइमर रोकें",
   "chat_limit_start_timer": "टाइमर शुरू करें",
   "chat_limit_send_now": "अभी भेजें",

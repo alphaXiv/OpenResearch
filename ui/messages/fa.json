@@ -1733,6 +1733,7 @@
   "chat_limit_waits": "بازنشانی در {time}. این گفتگو منتظر شما می‌ماند.",
   "chat_limit_new_chat": "بازنشانی در {time}. پیام‌ها آن موقع فرستاده می‌شوند.",
   "chat_limit_back_waits": "پیام‌های در صف منتظر شما هستند.",
+  "chat_limit_unknown_reset": "زمان بازنشانی معلوم نیست. این گفتگو تا زمانی که دوباره تلاش کنید منتظر می‌ماند.",
   "chat_limit_stop_timer": "توقف زمان‌سنج",
   "chat_limit_start_timer": "شروع زمان‌سنج",
   "chat_limit_send_now": "ارسال اکنون",

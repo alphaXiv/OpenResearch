@@ -491,6 +491,40 @@ test('a weekly-only usage report releases the chat only for the matching reset t
   await expect(timer).toHaveCount(0)
 })
 
+test("a Codex model's own usage limit is recorded against that model, not another model's bucket", async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true, seed: codexSubscription })
+  await openCodex(orx, page, 'codex-model-limit')
+  agent.script('Compare the runs.', [{ usageLimit: 'model' }])
+  const sent = Date.now()
+  await send(page, 'Compare the runs.')
+  await expect(page.getByText(/GPT E2E.*is out of usage/)).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop timer' })).toBeVisible()
+  const limits = async () => (await (await page.request.get(orx.url + '/api/usage')).json()).limits
+  await expect.poll(limits).toEqual([expect.objectContaining({ harness: 'codex', model: 'gpt-e2e' })])
+  expect((await limits())[0].resetAt).toBeLessThan(sent + 5400_000)
+})
+
+test('a Codex usage limit with no known reset holds the queue until Try again', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true, seed: codexSubscription })
+  await openCodex(orx, page, 'codex-unknown-reset')
+  agent.script('Summarize the sweep.', [{ hold: 'summarizing' }, { usageLimit: 'unknown' }])
+  agent.script('Then plot it.', [{ say: 'The plot is ready.' }])
+  agent.onSteer({ reject: 'Codex is busy.' })
+  await send(page, 'Summarize the sweep.')
+  await agent.reached('summarizing')
+  await send(page, 'Then plot it.')
+  await expect.poll(async () => (await chatState(page)).queued.map(({ text }) => text)).toEqual([expect.stringContaining('Then plot it.')])
+  agent.release('summarizing')
+  await expect(page.getByText('No reset time is known. This chat waits until you try again.')).toBeVisible()
+  await expect(page.locator('.queued-chip').getByText('Waiting', { exact: true })).toBeVisible()
+  expect(requests(orx, 'turn/start')).toHaveLength(1)
+  agent.script(/.*/, [{ say: 'The sweep summary is ready.' }])
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(page.getByText('The sweep summary is ready.')).toBeVisible()
+  await expect(page.getByText('The plot is ready.')).toBeVisible()
+  await expect(page.getByText('No reset time is known. This chat waits until you try again.')).toHaveCount(0)
+})
+
 test('Stop sends a Codex steer the app-server has not confirmed back to the queue, and it runs once after Resume', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ codex: true })
   await openCodex(orx, page, 'codex-stop-steer')
