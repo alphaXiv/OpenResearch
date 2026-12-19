@@ -204,6 +204,15 @@ async function handle(request: IncomingMessage, response: ServerResponse) {
   if (!match || !chat) return reply(response, 404, { error: `Not found: ${request.method} ${route}` })
   const rest = match[2] ?? ''
   if (get && rest === '') return reply(response, 200, { data: { id: chat.id } })
+  if (request.method === 'DELETE' && rest === '') {
+    sessions.delete(chat.id)
+    database.prepare('DELETE FROM session_v2 WHERE id = ?').run(chat.id)
+    return reply(response, 200, { ok: true })
+  }
+  if (request.method === 'POST' && rest === 'generate') {
+    const answer = control ? await post<{ say?: string }>('/one-shot', { text: body.prompt }) : {}
+    return reply(response, 200, { data: { text: answer.say ?? '' } })
+  }
   if (get && rest === 'export') {
     if (await failed(response, 'export')) return
     return reply(response, 200, { data: { info: { id: chat.id, outcome: chat.outcome, parentID: null }, messages: chat.messages } })
