@@ -252,12 +252,12 @@ export function StatusReport({ sessionId, onOpenFile, onOpenRunPage, onOpenSetti
               </div>
             )}
           </div>
-          {report.updatedAt !== null && (
+          {report.updatedAt !== null && !changingModel && (
             <span className="shrink-0 whitespace-nowrap tabular-nums text-ink-subtext">
               {[fmtClock(report.updatedAt), timeAgo(report.updatedAt)].map(autoDir).join(" · ")}
             </span>
           )}
-          {written && !report.read && !needs && typeof version === "number" && (
+          {written && !report.read && !needs && !changingModel && typeof version === "number" && (
             <Button size="small" variant="ghost" className="shrink-0" onClick={() => markRead(version)}>
               <Check size={13} aria-hidden="true" />{m.status_report_mark_read()}
             </Button>
