@@ -11,9 +11,9 @@ test('the Progress pane charts each experiment against the best so far', async (
   mkdirSync(dir)
   writeFileSync(path.join(dir, 'view.xml'), '<signal name="val_loss" label="Val loss" better="lower" />\n<view headline="val_loss">\n  <stats of="val_loss" />\n</view>\n')
   const experiments: [string, string, RunStep[]][] = [
-    ['Baseline', 'marker baseline', [{ log: 'marker baseline' }, { orx: { step: 1, m: { val_loss: 0.9 } } }]],
-    ['Wider layers', 'marker wider', [{ log: 'marker wider' }, { orx: { step: 1, m: { val_loss: 0.7 } } }]],
-    ['Higher learning rate', 'marker higher', [{ log: 'marker higher' }, { orx: { step: 1, m: { val_loss: 0.8 } } }]],
+    ['Baseline', 'marker baseline', [{ log: 'marker baseline' }, { orx: { step: 1, of: 1, m: { val_loss: 0.9 } } }]],
+    ['Wider layers', 'marker wider', [{ log: 'marker wider' }, { orx: { step: 1, of: 1, m: { val_loss: 0.7 } } }]],
+    ['Higher learning rate', 'marker higher', [{ log: 'marker higher' }, { orx: { step: 1, of: 1, m: { val_loss: 0.8 } } }]],
     ['Broken loader', 'marker broken', [{ err: 'marker broken' }, { exit: 1 }]],
   ]
   await project.open(page)
