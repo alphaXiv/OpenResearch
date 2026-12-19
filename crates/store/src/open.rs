@@ -128,7 +128,8 @@ pub fn connect(path: &Path) -> Result<SqliteConnection> {
         std::thread::sleep(delay.min(remaining));
         delay = (delay * 2).min(Duration::from_millis(50));
     }
-    store_sql::synchronous_normal(&mut conn)?;
+    store_sql::synchronous_normal(&mut conn)
+        .with_context(|| format!("Could not configure the database at {}", path.display()))?;
     Ok(conn)
 }
 
