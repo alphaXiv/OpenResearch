@@ -146,6 +146,10 @@ impl AgentEnv {
         self.up_port
     }
 
+    pub fn auth_token(&self) -> &str {
+        &self.auth_token
+    }
+
     pub fn agent_token(&self, session_id: &str) -> String {
         Sha256::digest(format!("{}:{session_id}", self.agent_key).as_bytes())
             .iter()

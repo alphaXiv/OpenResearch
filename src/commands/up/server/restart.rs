@@ -6,6 +6,8 @@ pub(in crate::commands::up) struct Lineage {
     pub(in crate::commands::up) token: String,
     pub(in crate::commands::up) agent_key: String,
     pub(in crate::commands::up) port: u16,
+    #[serde(default)]
+    pub(in crate::commands::up) remote_only: bool,
 }
 
 impl Lineage {
@@ -13,12 +15,13 @@ impl Lineage {
         keep::root().join("lineage.json")
     }
 
-    pub(in crate::commands::up) fn fresh(port: u16) -> Self {
+    pub(in crate::commands::up) fn fresh(port: u16, remote_only: bool) -> Self {
         let secret = || format!("{}{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
         Self {
             token: secret(),
             agent_key: secret(),
             port,
+            remote_only,
         }
     }
 
@@ -78,11 +81,18 @@ impl Lineage {
 
 #[cfg(desktop_app)]
 pub(crate) fn kept_agents_port() -> Option<u16> {
+    #[cfg(unix)]
+    let recorded_remote = crate::commands::remote_host::canonical_data_dir()
+        .ok()
+        .and_then(|dir| crate::commands::remote_host::recorded_remote_port(&dir));
+    #[cfg(not(unix))]
+    let recorded_remote: Option<u16> = None;
     Lineage::inherited()
         .unwrap_or_else(|error| {
             eprintln!("orx up: {error:#}");
             None
         })
+        .filter(|lineage| !lineage.remote_only && recorded_remote != Some(lineage.port))
         .map(|lineage| lineage.port)
 }
 
@@ -333,6 +343,50 @@ pub(in crate::commands::up) fn spawn_restart_when_idle(state: Server) {
 
 pub(in crate::commands::up) static RESTART_COMMITTED: tokio::sync::Mutex<bool> =
     tokio::sync::Mutex::const_new(false);
+
+#[cfg(unix)]
+pub(in crate::commands::up) async fn begin_hand_off(
+    state: &Server,
+    wait: Duration,
+    commit: impl FnOnce() -> std::result::Result<(), String>,
+) -> std::result::Result<(), String> {
+    let mut committed = RESTART_COMMITTED.lock().await;
+    if *committed {
+        return Err("OpenResearch is already restarting or handing off.".into());
+    }
+    DRAINING.store(true, Ordering::SeqCst);
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        let writes = system::holds::writes();
+        let Some(write) = writes.first() else {
+            break;
+        };
+        if tokio::time::Instant::now() >= deadline {
+            DRAINING.store(false, Ordering::SeqCst);
+            return Err(format!(
+                "OpenResearch can't hand off yet: a change is still being saved ({write}). Try again in a moment."
+            ));
+        }
+        tokio::time::sleep(system::clock::paced(Duration::from_millis(50))).await;
+    }
+    if system::holds::sessions()
+        .iter()
+        .any(|session| session.kind == SessionKind::DataDirectoryMove)
+    {
+        DRAINING.store(false, Ordering::SeqCst);
+        return Err(
+            "OpenResearch can't hand off yet: the data folder is moving. Try again once the move finishes."
+                .into(),
+        );
+    }
+    if let Err(error) = commit() {
+        DRAINING.store(false, Ordering::SeqCst);
+        return Err(error);
+    }
+    state.turns.stop_admitting();
+    *committed = true;
+    Ok(())
+}
 
 pub(in crate::commands::up) async fn begin_restart(
     state: &Server,

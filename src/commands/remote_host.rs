@@ -36,7 +36,15 @@ use turns::Turns;
 
 #[cfg(unix)]
 static RESTART_BINARY: Mutex<Option<PathBuf>> = Mutex::new(None);
+#[cfg(unix)]
+static RESTART_REQUIRED_PROTOCOL: Mutex<Option<u32>> = Mutex::new(None);
+#[cfg(unix)]
+static RESTART_PROTOCOL_PIN_NONCE: Mutex<Option<String>> = Mutex::new(None);
+#[cfg(unix)]
+static RESTART_UPDATE_CHANNEL: Mutex<Option<String>> = Mutex::new(None);
 pub(crate) static RESTART: tokio::sync::Notify = tokio::sync::Notify::const_new();
+#[cfg(unix)]
+pub(crate) static HAND_OFF: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 #[cfg(unix)]
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(5);
@@ -182,6 +190,18 @@ impl ControlServer {
     }
 }
 
+#[cfg(unix)]
+pub(crate) struct HandOffRequest {
+    pub(crate) commit: Box<dyn FnOnce() -> std::result::Result<(), String> + Send>,
+    pub(crate) reply: tokio::sync::oneshot::Sender<std::result::Result<(), String>>,
+}
+
+#[cfg(unix)]
+pub(crate) type HandOffSender = tokio::sync::mpsc::Sender<HandOffRequest>;
+
+#[cfg(not(unix))]
+pub(crate) type HandOffSender = ();
+
 #[cfg(not(unix))]
 pub(crate) async fn start_control_server(
     _descriptor: HostDescriptor,
@@ -189,12 +209,26 @@ pub(crate) async fn start_control_server(
     _chat: Arc<Chats>,
     _turns: Arc<Turns>,
     _stopping: Arc<AtomicBool>,
-    _stop: watch::Sender<bool>,
+    _stop: Option<watch::Sender<bool>>,
+    _hand_off: Option<HandOffSender>,
 ) -> Result<ControlServer> {
     Err(anyhow!(
         "Running as a persistent remote host needs a Unix domain socket for its control \
          channel, which Windows does not provide."
     ))
+}
+
+#[cfg(unix)]
+#[derive(Clone)]
+struct ControlContext {
+    descriptor: HostDescriptor,
+    auth: RemoteAuth,
+    chat: Arc<Chats>,
+    turns: Arc<Turns>,
+    stopping: Arc<AtomicBool>,
+    stop: Option<watch::Sender<bool>>,
+    hand_off: Option<HandOffSender>,
+    control_gate: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[cfg(unix)]
@@ -204,7 +238,8 @@ pub(crate) async fn start_control_server(
     chat: Arc<Chats>,
     turns: Arc<Turns>,
     stopping: Arc<AtomicBool>,
-    stop: watch::Sender<bool>,
+    stop: Option<watch::Sender<bool>>,
+    hand_off: Option<HandOffSender>,
 ) -> Result<ControlServer> {
     let data_dir = canonical_data_dir()?;
     let socket_path = control_socket_path(&data_dir)?;
@@ -221,8 +256,16 @@ pub(crate) async fn start_control_server(
     let descriptor_path = descriptor_path(&data_dir)?;
     write_descriptor(&descriptor_path, &descriptor)?;
     let instance_id = descriptor.instance_id.clone();
-    let task_descriptor = descriptor;
-    let control_gate = Arc::new(tokio::sync::Mutex::new(()));
+    let context = ControlContext {
+        descriptor,
+        auth,
+        chat,
+        turns,
+        stopping,
+        stop,
+        hand_off,
+        control_gate: Arc::new(tokio::sync::Mutex::new(())),
+    };
     let task = tokio::spawn(async move {
         loop {
             let (stream, _) = match listener.accept().await {
@@ -239,16 +282,9 @@ pub(crate) async fn start_control_server(
             {
                 continue;
             }
-            let descriptor = task_descriptor.clone();
-            let auth = auth.clone();
-            let work = (chat.clone(), turns.clone());
-            let stopping = stopping.clone();
-            let stop = stop.clone();
-            let control_gate = control_gate.clone();
+            let context = context.clone();
             tokio::spawn(async move {
-                let _ =
-                    handle_control(stream, descriptor, auth, work, stopping, stop, control_gate)
-                        .await;
+                let _ = handle_control(stream, context).await;
             });
         }
     });
@@ -261,15 +297,17 @@ pub(crate) async fn start_control_server(
 }
 
 #[cfg(unix)]
-async fn handle_control(
-    stream: UnixStream,
-    descriptor: HostDescriptor,
-    auth: RemoteAuth,
-    (chat, turns): (Arc<Chats>, Arc<Turns>),
-    stopping: Arc<AtomicBool>,
-    stop: watch::Sender<bool>,
-    control_gate: Arc<tokio::sync::Mutex<()>>,
-) -> Result<()> {
+async fn handle_control(stream: UnixStream, context: ControlContext) -> Result<()> {
+    let ControlContext {
+        descriptor,
+        auth,
+        chat,
+        turns,
+        stopping,
+        stop,
+        hand_off,
+        control_gate,
+    } = context;
     let mut reader = BufReader::new(stream);
     let line = tokio::time::timeout(CONTROL_TIMEOUT, read_bounded_line(&mut reader))
         .await
@@ -279,8 +317,25 @@ async fn handle_control(
         ControlRequest::Restart {
             expected_instance_id,
             binary,
+            required_dashboard_protocol,
+            update_channel,
+            requester_version,
+            requester_build_id,
+            legacy_fallback,
         } => {
             let _control = control_gate.lock().await;
+            if legacy_fallback {
+                write_response(
+                    reader.get_mut(),
+                    &ControlResponse::Error {
+                        error: "This OpenResearch remote host supports direct hand-off. Retry \
+                                without legacy fallback."
+                            .into(),
+                    },
+                )
+                .await?;
+                return Ok(());
+            }
             if let Err(error) = verify_expected(&descriptor, Some(&expected_instance_id)) {
                 write_response(
                     reader.get_mut(),
@@ -290,6 +345,27 @@ async fn handle_control(
                 )
                 .await?;
                 return Ok(());
+            }
+            if let Some(version) = requester_version.as_deref() {
+                let our_version = account::updates::current_version();
+                let our_build = account::updates::current_build_id();
+                if account::updates::build_is_newer(
+                    (&our_version, our_build),
+                    version,
+                    requester_build_id.as_deref(),
+                ) {
+                    write_response(
+                        reader.get_mut(),
+                        &ControlResponse::Error {
+                            error: format!(
+                                "A newer OpenResearch remote host ({our_build}) is running on this \
+                                 computer. Update OpenResearch, then start it again."
+                            ),
+                        },
+                    )
+                    .await?;
+                    return Ok(());
+                }
             }
             if stopping.load(Ordering::SeqCst) {
                 write_response(
@@ -301,10 +377,61 @@ async fn handle_control(
                 .await?;
                 return Ok(());
             }
+            let descriptor_file = match canonical_data_dir().and_then(|dir| descriptor_path(&dir)) {
+                Ok(path) => path,
+                Err(error) => {
+                    write_response(
+                        reader.get_mut(),
+                        &ControlResponse::Error {
+                            error: format!(
+                                "Could not resolve the remote host descriptor path: {error}"
+                            ),
+                        },
+                    )
+                    .await?;
+                    return Ok(());
+                }
+            };
+            let protocol_pin_nonce = match required_dashboard_protocol {
+                Some(protocol) => match crate::updates::pin_required_protocol(protocol) {
+                    Ok(nonce) => Some(nonce),
+                    Err(error) => {
+                        write_response(
+                            reader.get_mut(),
+                            &ControlResponse::Error {
+                                error: format!(
+                                    "Could not pin required dashboard protocol before restarting: \
+                                     {error}"
+                                ),
+                            },
+                        )
+                        .await?;
+                        return Ok(());
+                    }
+                },
+                None => None,
+            };
             let mut descriptor = descriptor;
             descriptor.restarting_until = Some(unix_seconds() + START_TIMEOUT.as_secs());
-            write_descriptor(&descriptor_path(&canonical_data_dir()?)?, &descriptor)?;
+            if let Err(error) = write_descriptor(&descriptor_file, &descriptor) {
+                let mut message = format!("Could not update the remote host descriptor: {error}");
+                if let Some(nonce) = protocol_pin_nonce.as_deref() {
+                    if let Err(cleanup_error) =
+                        crate::updates::clear_required_protocol_pin_for_nonce(nonce)
+                    {
+                        message.push_str(&format!(
+                            " (also could not clear the required update protocol pin: {cleanup_error})"
+                        ));
+                    }
+                }
+                write_response(reader.get_mut(), &ControlResponse::Error { error: message })
+                    .await?;
+                return Ok(());
+            }
             *RESTART_BINARY.lock().unwrap() = Some(binary);
+            *RESTART_REQUIRED_PROTOCOL.lock().unwrap() = required_dashboard_protocol;
+            *RESTART_PROTOCOL_PIN_NONCE.lock().unwrap() = protocol_pin_nonce;
+            *RESTART_UPDATE_CHANNEL.lock().unwrap() = update_channel;
             stopping.store(true, Ordering::SeqCst);
             let response =
                 write_response(reader.get_mut(), &ControlResponse::Stopping { descriptor }).await;
@@ -380,8 +507,34 @@ async fn handle_control(
         ControlRequest::Stop {
             expected_instance_id,
             expected_preview,
+            legacy_fallback,
         } => {
             let _control = control_gate.lock().await;
+            if legacy_fallback {
+                write_response(
+                    reader.get_mut(),
+                    &ControlResponse::Error {
+                        error: "This OpenResearch remote host supports direct hand-off. Retry \
+                                without legacy fallback."
+                            .into(),
+                    },
+                )
+                .await?;
+                return Ok(());
+            }
+            let Some(stop) = stop.as_ref() else {
+                write_response(
+                    reader.get_mut(),
+                    &ControlResponse::Error {
+                        error: "This computer is running an interactive OpenResearch desktop or \
+                                local dashboard. Disconnect without stopping the host, or quit \
+                                OpenResearch on that computer."
+                            .into(),
+                    },
+                )
+                .await?;
+                return Ok(());
+            };
             if stopping.load(Ordering::SeqCst) {
                 write_response(
                     reader.get_mut(),
@@ -423,6 +576,112 @@ async fn handle_control(
             let _ = stop.send(true);
             response?;
         }
+        ControlRequest::HandOff {
+            expected_instance_id,
+            version,
+            build_id,
+        } => {
+            let _control = control_gate.lock().await;
+            if let Err(error) = verify_expected(&descriptor, Some(&expected_instance_id)) {
+                write_response(
+                    reader.get_mut(),
+                    &ControlResponse::Error {
+                        error: error.to_string(),
+                    },
+                )
+                .await?;
+                return Ok(());
+            }
+            let our_version = account::updates::current_version();
+            let our_build = account::updates::current_build_id();
+            if account::updates::build_is_newer(
+                (&our_version, our_build),
+                &version,
+                build_id.as_deref(),
+            ) {
+                write_response(
+                    reader.get_mut(),
+                    &ControlResponse::Error {
+                        error: format!(
+                            "A newer OpenResearch remote host ({our_build}) is running on this \
+                             computer. Update OpenResearch, then start it again."
+                        ),
+                    },
+                )
+                .await?;
+                return Ok(());
+            }
+            if stopping.load(Ordering::SeqCst) {
+                write_response(
+                    reader.get_mut(),
+                    &ControlResponse::Error {
+                        error: "The remote OpenResearch host is already stopping.".into(),
+                    },
+                )
+                .await?;
+                return Ok(());
+            }
+            let Some(hand_off) = hand_off.as_ref() else {
+                write_response(
+                    reader.get_mut(),
+                    &ControlResponse::Error {
+                        error: "This OpenResearch dashboard does not accept remote hand-off."
+                            .into(),
+                    },
+                )
+                .await?;
+                return Ok(());
+            };
+            let mut next_descriptor = descriptor;
+            next_descriptor.restarting_until = Some(unix_seconds() + START_TIMEOUT.as_secs());
+            let published = next_descriptor.clone();
+            let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+            let request = HandOffRequest {
+                commit: Box::new(move || {
+                    let data_dir = canonical_data_dir().map_err(|error| format!("{error:#}"))?;
+                    let path = descriptor_path(&data_dir).map_err(|error| format!("{error:#}"))?;
+                    write_descriptor(&path, &published).map_err(|error| format!("{error:#}"))
+                }),
+                reply: reply_tx,
+            };
+            if hand_off.send(request).await.is_err() {
+                write_response(
+                    reader.get_mut(),
+                    &ControlResponse::Error {
+                        error: "The remote OpenResearch host is already stopping.".into(),
+                    },
+                )
+                .await?;
+                return Ok(());
+            }
+            match reply_rx.await {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    write_response(reader.get_mut(), &ControlResponse::Error { error }).await?;
+                    return Ok(());
+                }
+                Err(_) => {
+                    write_response(
+                        reader.get_mut(),
+                        &ControlResponse::Error {
+                            error: "The remote OpenResearch host is already stopping.".into(),
+                        },
+                    )
+                    .await?;
+                    return Ok(());
+                }
+            }
+            stopping.store(true, Ordering::SeqCst);
+            let response = write_response(
+                reader.get_mut(),
+                &ControlResponse::HandingOff {
+                    descriptor: next_descriptor,
+                },
+            )
+            .await;
+            HAND_OFF.notify_one();
+            response?;
+        }
     }
     Ok(())
 }
@@ -456,7 +715,11 @@ pub(crate) async fn run(args: RemoteHostArgs) -> Result<()> {
     match args.command {
         RemoteHostCommand::Ensure { expected_instance } => ensure(expected_instance).await,
         RemoteHostCommand::Status => print_status().await,
-        RemoteHostCommand::Restart { expected_instance } => restart(&expected_instance).await,
+        RemoteHostCommand::Restart {
+            expected_instance,
+            require_dashboard_protocol,
+            channel,
+        } => restart(&expected_instance, require_dashboard_protocol, channel).await,
         RemoteHostCommand::Attach { expected_instance } => attach(&expected_instance).await,
         RemoteHostCommand::Stop => stop().await,
     }
@@ -523,7 +786,14 @@ async fn ensure(expected_instance: Option<String>) -> Result<()> {
                         wait_for_server_lock_free(&data_dir).await?;
                         Ok(None)
                     }
-                    LiveHost::Missing => Ok(None),
+                    LiveHost::Missing => {
+                        if let Some(server) = ServerDescriptor::live(&data_dir).await? {
+                            if server.headless && request_headless_hand_off(&server).await? {
+                                wait_for_server_lock_free(&data_dir).await?;
+                            }
+                        }
+                        Ok(None)
+                    }
                 }
             }
         },
@@ -595,12 +865,31 @@ fn unix_seconds() -> u64 {
 }
 
 #[cfg(unix)]
-async fn restart(expected_instance: &str) -> Result<()> {
+pub(crate) fn current_launch_binary() -> Result<PathBuf> {
+    #[cfg(all(desktop_app, target_os = "linux"))]
+    if let Some(appimage) = crate::updates::running_appimage() {
+        return Ok(appimage);
+    }
+    Ok(system::paths::spawnable_exe()?)
+}
+
+#[cfg(unix)]
+async fn restart(
+    expected_instance: &str,
+    required_dashboard_protocol: Option<u32>,
+    update_channel: Option<String>,
+) -> Result<()> {
+    let binary = current_launch_binary()?;
     let response = control_exchange(
         &canonical_data_dir()?,
         &ControlRequest::Restart {
             expected_instance_id: expected_instance.into(),
-            binary: system::paths::spawnable_exe()?,
+            binary,
+            required_dashboard_protocol,
+            update_channel,
+            requester_version: None,
+            requester_build_id: None,
+            legacy_fallback: false,
         },
     )
     .await?;
@@ -621,17 +910,56 @@ pub(crate) fn instance_id() -> String {
 }
 
 #[cfg(unix)]
+pub(crate) fn take_restart_binary() -> Option<PathBuf> {
+    RESTART_BINARY.lock().unwrap().take()
+}
+
+#[cfg(unix)]
+pub(crate) fn take_restart_required_protocol() -> Option<u32> {
+    RESTART_REQUIRED_PROTOCOL.lock().unwrap().take()
+}
+
+#[cfg(unix)]
+pub(crate) fn take_restart_protocol_pin_nonce() -> Option<String> {
+    RESTART_PROTOCOL_PIN_NONCE.lock().unwrap().take()
+}
+
+#[cfg(unix)]
+pub(crate) fn take_restart_update_channel() -> Option<String> {
+    RESTART_UPDATE_CHANNEL.lock().unwrap().take()
+}
+
+#[cfg(unix)]
 pub(crate) fn relaunch(instance: &str, port: u16) -> std::io::Error {
     use std::os::unix::process::CommandExt as _;
-    let exe = RESTART_BINARY
-        .lock()
-        .unwrap()
-        .take()
-        .map_or_else(system::paths::spawnable_exe, Ok);
+    let exe = match take_restart_binary() {
+        Some(path) => Ok(path),
+        None => {
+            #[cfg(all(desktop_app, target_os = "linux"))]
+            if let Some(appimage) = crate::updates::running_appimage() {
+                Ok(appimage)
+            } else {
+                system::paths::spawnable_exe()
+            }
+            #[cfg(not(all(desktop_app, target_os = "linux")))]
+            {
+                system::paths::spawnable_exe()
+            }
+        }
+    };
     let Ok(exe) = exe else {
         return std::io::Error::other("could not resolve remote host executable");
     };
-    system::process::command(exe)
+    let mut command = system::process::command(&exe);
+    if exe
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.to_ascii_lowercase().ends_with(".appimage"))
+    {
+        system::shell_env::restore_host_gui_env(&mut command);
+        command.arg("server");
+    }
+    command
         .args([
             "up",
             "--remote-host",
@@ -653,6 +981,7 @@ async fn stop() -> Result<()> {
         &ControlRequest::Stop {
             expected_instance_id: request.expected_instance_id,
             expected_preview: request.expected_preview,
+            legacy_fallback: false,
         },
     )
     .await?;
@@ -861,6 +1190,7 @@ fn spawn_detached_host(
     data_dir: &Path,
     args: &[String],
     mode: ServerMode,
+    extra_env: Option<(&str, &str)>,
 ) -> Result<(std::process::Child, PathBuf, Option<Readiness>)> {
     #[cfg(unix)]
     if args.iter().any(|arg| arg == "--remote-host") {
@@ -883,10 +1213,20 @@ fn spawn_detached_host(
     } else {
         None
     };
-    let executable = std::env::current_exe()?;
+    #[cfg(all(desktop_app, target_os = "linux"))]
+    let (executable, appimage_mode) = match crate::updates::running_appimage() {
+        Some(appimage) => (appimage, true),
+        None => (std::env::current_exe()?, false),
+    };
+    #[cfg(not(all(desktop_app, target_os = "linux")))]
+    let (executable, appimage_mode) = (std::env::current_exe()?, false);
     let log_path = runtime_path(data_dir, "log")?;
     let log = open_runtime_log(&log_path)?;
     let mut command = system::process::command(&executable);
+    if appimage_mode {
+        system::shell_env::restore_host_gui_env(&mut command);
+        command.arg("server");
+    }
     command
         .args(args)
         .stdin(Stdio::null())
@@ -894,6 +1234,9 @@ fn spawn_detached_host(
         .stderr(Stdio::from(log));
     if matches!(mode, ServerMode::Headless) {
         command.env("ORX_DATA_DIR", data_dir);
+    }
+    if let Some((key, value)) = extra_env {
+        command.env(key, value);
     }
     #[cfg(unix)]
     if let Some((_, writer)) = &readiness {
@@ -975,8 +1318,18 @@ fn spawn_detached_host(
         Err(_) => {}
     }
     let log = open_runtime_log(&log_path)?;
-    let child = system::process::command("nohup")
-        .arg(&executable)
+    let mut fallback = system::process::command("nohup");
+    if appimage_mode {
+        system::shell_env::restore_host_gui_env(&mut fallback);
+    }
+    fallback.arg(&executable);
+    if appimage_mode {
+        fallback.arg("server");
+    }
+    if let Some((key, value)) = extra_env {
+        fallback.env(key, value);
+    }
+    let child = fallback
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::from(log.try_clone()?))
@@ -984,6 +1337,333 @@ fn spawn_detached_host(
         .spawn()
         .map_err(|error| anyhow!("Could not start the persistent OpenResearch host: {error}"))?;
     Ok((child, log_path, None))
+}
+
+#[cfg(unix)]
+async fn request_headless_hand_off(server: &ServerDescriptor) -> Result<bool> {
+    let url = format!("http://127.0.0.1:{}/api/headless/hand-off", server.port);
+    let client = system::net::loopback_client()
+        .build()
+        .context("Could not build loopback HTTP client")?;
+    let response = client
+        .post(&url)
+        .bearer_auth(&server.token)
+        .json(&serde_json::json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "buildId": account::updates::current_build_id(),
+        }))
+        .timeout(CONTROL_TIMEOUT)
+        .send()
+        .await
+        .with_context(|| format!("Could not request headless server hand-off at {url}"))?;
+    match response.status() {
+        status if status.is_success() => Ok(true),
+        reqwest::StatusCode::NOT_FOUND => Ok(false),
+        status => {
+            let detail = response
+                .json::<serde_json::Value>()
+                .await
+                .ok()
+                .and_then(|value| value["error"].as_str().map(str::to_string));
+            match detail {
+                Some(message) => Err(anyhow!("{message}")),
+                None => Err(anyhow!(
+                    "Headless OpenResearch server at {url} refused hand-off ({status})"
+                )),
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+fn live_server_pid(data_dir: &Path) -> Option<u32> {
+    let path = runtime_path(data_dir, "server.json").ok()?;
+    let descriptor: ServerDescriptor = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    runs::process::identity(descriptor.pid)
+        .is_some_and(|identity| identity.starttime == descriptor.starttime)
+        .then_some(descriptor.pid)
+}
+
+#[cfg(unix)]
+pub(crate) fn mark_restarting(data_dir: &Path) -> Result<()> {
+    let path = descriptor_path(data_dir)?;
+    if let Some(mut descriptor) = read_descriptor(&path) {
+        descriptor.restarting_until = Some(unix_seconds() + START_TIMEOUT.as_secs());
+        write_descriptor(&path, &descriptor)?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+pub(crate) fn spawn_persistent_hand_off(data_dir: &Path, instance_id: &str) -> Result<()> {
+    let args = vec![
+        "up".into(),
+        "--no-browser".into(),
+        "--remote-host".into(),
+        "--port".into(),
+        "0".into(),
+    ];
+    let _ = spawn_detached_host(
+        data_dir,
+        &args,
+        ServerMode::Persistent,
+        Some(("ORX_REMOTE_INSTANCE", instance_id)),
+    )?;
+    Ok(())
+}
+
+pub(crate) async fn is_remote_auth_server(port: u16) -> Result<bool> {
+    let url = format!("http://127.0.0.1:{port}/api/health");
+    let client = system::net::loopback_client()
+        .build()
+        .context("Could not build loopback HTTP client")?;
+    let response = client
+        .get(&url)
+        .timeout(Duration::from_millis(500))
+        .send()
+        .await
+        .with_context(|| format!("Could not check OpenResearch server health at {url}"))?;
+    match response.status() {
+        reqwest::StatusCode::UNAUTHORIZED => Ok(true),
+        status if status.is_success() => Ok(false),
+        status => Err(anyhow!(
+            "OpenResearch server at {url} returned unexpected status {status}"
+        )),
+    }
+}
+
+#[cfg(unix)]
+pub(crate) fn recorded_remote_port(data_dir: &Path) -> Option<u16> {
+    let path = descriptor_path(data_dir).ok()?;
+    read_descriptor(&path).map(|descriptor| descriptor.port)
+}
+
+#[cfg(unix)]
+pub(crate) enum TakeoverOutcome {
+    HandedOff { instance_id: String },
+    Exited,
+    NewerHost { build: String },
+    Refused(String),
+}
+
+#[cfg(unix)]
+pub(crate) async fn hand_off_remote_host(
+    data_dir: &Path,
+    server: &ServerDescriptor,
+) -> Result<TakeoverOutcome> {
+    let descriptor = {
+        let mut attempts = 0_u8;
+        loop {
+            let status = match control_exchange(data_dir, &ControlRequest::Status).await {
+                Ok(response) => response,
+                Err(error) => {
+                    return Ok(TakeoverOutcome::Refused(format!(
+                        "An OpenResearch remote host (PID {}) is using this database, but its control \
+                         socket did not answer ({error}). Stop it with `kill {}`, then restart OpenResearch.",
+                        server.pid, server.pid
+                    )));
+                }
+            };
+            match status {
+                ControlResponse::Status { descriptor, .. } => break descriptor,
+                ControlResponse::Stopping { descriptor } if attempts < 2 => {
+                    attempts += 1;
+                    if descriptor
+                        .restarting_until
+                        .is_some_and(|until| until > unix_seconds())
+                    {
+                        wait_for_restarted_host(data_dir, &descriptor.instance_id).await?;
+                        continue;
+                    }
+                    wait_for_server_lock_free(data_dir).await?;
+                    if matches!(live_descriptor(data_dir).await?, LiveHost::Missing) {
+                        return Ok(TakeoverOutcome::Exited);
+                    }
+                }
+                ControlResponse::Stopping { .. } => {
+                    return Ok(TakeoverOutcome::Refused(format!(
+                        "An OpenResearch remote host (PID {}) is still stopping. Wait a moment \
+                         and try again.",
+                        server.pid
+                    )));
+                }
+                ControlResponse::Error { error } => return Ok(TakeoverOutcome::Refused(error)),
+                _ => {
+                    return Ok(TakeoverOutcome::Refused(format!(
+                        "An OpenResearch remote host (PID {}) returned an unexpected control response. \
+                         Stop it with `kill {}`, then restart OpenResearch.",
+                        server.pid, server.pid
+                    )));
+                }
+            }
+        }
+    };
+    let their_build = descriptor
+        .build_id
+        .as_deref()
+        .unwrap_or(&descriptor.version);
+    let newer = semver::Version::parse(&descriptor.version).is_ok_and(|version| {
+        account::updates::build_is_newer(
+            (&version, their_build),
+            env!("CARGO_PKG_VERSION"),
+            Some(account::updates::current_build_id()),
+        )
+    });
+    if newer {
+        return Ok(TakeoverOutcome::NewerHost {
+            build: their_build.to_string(),
+        });
+    }
+    let hand_off_request = |expected_instance_id: String| ControlRequest::HandOff {
+        expected_instance_id,
+        version: env!("CARGO_PKG_VERSION").into(),
+        build_id: Some(account::updates::current_build_id().into()),
+    };
+    match control_exchange(data_dir, &hand_off_request(descriptor.instance_id.clone())).await {
+        Ok(ControlResponse::HandingOff { descriptor }) => {
+            wait_for_server_lock_free(data_dir).await?;
+            return Ok(TakeoverOutcome::HandedOff {
+                instance_id: descriptor.instance_id,
+            });
+        }
+        Ok(ControlResponse::Error { error }) => return Ok(TakeoverOutcome::Refused(error)),
+        Ok(_) | Err(_) if descriptor.applies_staged_updates => {
+            return Ok(TakeoverOutcome::Refused(format!(
+                "The OpenResearch remote host ({their_build}, PID {}) did not accept hand-off. \
+                 Stop it with `kill {}`, then restart OpenResearch.",
+                server.pid, server.pid
+            )));
+        }
+        Ok(_) | Err(_) => {}
+    }
+    if let Ok(binary) = current_launch_binary() {
+        match control_exchange(
+            data_dir,
+            &ControlRequest::Restart {
+                expected_instance_id: descriptor.instance_id.clone(),
+                binary,
+                required_dashboard_protocol: None,
+                update_channel: None,
+                requester_version: Some(env!("CARGO_PKG_VERSION").into()),
+                requester_build_id: Some(account::updates::current_build_id().into()),
+                legacy_fallback: true,
+            },
+        )
+        .await
+        {
+            Ok(ControlResponse::Stopping {
+                descriptor: restarting,
+            }) => {
+                wait_for_restarted_host(data_dir, &restarting.instance_id).await?;
+                match control_exchange(data_dir, &hand_off_request(restarting.instance_id)).await? {
+                    ControlResponse::HandingOff { descriptor } => {
+                        wait_for_server_lock_free(data_dir).await?;
+                        return Ok(TakeoverOutcome::HandedOff {
+                            instance_id: descriptor.instance_id,
+                        });
+                    }
+                    ControlResponse::Error { error } => return Ok(TakeoverOutcome::Refused(error)),
+                    _ => {
+                        return Ok(TakeoverOutcome::Refused(format!(
+                            "The restarted OpenResearch remote host (PID {}) did not accept \
+                             hand-off. Stop it with `kill {}`, then restart OpenResearch.",
+                            server.pid, server.pid
+                        )));
+                    }
+                }
+            }
+            Ok(ControlResponse::Error { error }) => return Ok(TakeoverOutcome::Refused(error)),
+            Ok(_) | Err(_) => {}
+        }
+    }
+    if let Ok(ControlResponse::Status {
+        descriptor: latest_descriptor,
+        preview: latest_preview,
+    }) = control_exchange(data_dir, &ControlRequest::Status).await
+    {
+        let latest_build = latest_descriptor
+            .build_id
+            .as_deref()
+            .unwrap_or(&latest_descriptor.version);
+        let latest_newer =
+            semver::Version::parse(&latest_descriptor.version).is_ok_and(|version| {
+                account::updates::build_is_newer(
+                    (&version, latest_build),
+                    env!("CARGO_PKG_VERSION"),
+                    Some(account::updates::current_build_id()),
+                )
+            });
+        if latest_newer {
+            return Ok(TakeoverOutcome::NewerHost {
+                build: latest_build.to_string(),
+            });
+        }
+        let idle_work = latest_preview.active_turn_count == 0
+            && latest_preview.queued_message_count == 0
+            && latest_preview.pending_permission_count == 0
+            && latest_preview.active_run_count == 0;
+        if idle_work
+            && !latest_descriptor.applies_staged_updates
+            && latest_descriptor.instance_id == descriptor.instance_id
+            && latest_descriptor.version == descriptor.version
+            && latest_descriptor.build_id == descriptor.build_id
+            && ServerDescriptor::live(data_dir)
+                .await?
+                .is_some_and(|live| live.pid == server.pid)
+        {
+            let _ = mark_restarting(data_dir);
+            if let Ok(ControlResponse::Accepted) = control_exchange(
+                data_dir,
+                &ControlRequest::Stop {
+                    expected_instance_id: latest_descriptor.instance_id.clone(),
+                    expected_preview: latest_preview,
+                    legacy_fallback: true,
+                },
+            )
+            .await
+            {
+                wait_for_server_lock_free(data_dir).await?;
+                return Ok(TakeoverOutcome::HandedOff {
+                    instance_id: latest_descriptor.instance_id,
+                });
+            }
+        }
+    }
+    Ok(TakeoverOutcome::Refused(format!(
+        "An older OpenResearch remote host ({their_build}, PID {}) is running on this computer \
+         with active work. Stop it from the connected computer or run `kill {}`, then restart \
+         OpenResearch.",
+        server.pid, server.pid
+    )))
+}
+
+#[cfg(unix)]
+async fn wait_for_restarted_host(data_dir: &Path, expected_instance: &str) -> Result<()> {
+    let deadline = tokio::time::Instant::now() + START_TIMEOUT;
+    loop {
+        let restarting = read_descriptor(&descriptor_path(data_dir)?).is_some_and(|descriptor| {
+            descriptor.instance_id == expected_instance
+                && descriptor
+                    .restarting_until
+                    .is_some_and(|until| until > unix_seconds())
+        });
+        if !restarting {
+            if let LiveHost::Running(descriptor) = live_descriptor(data_dir).await? {
+                if descriptor.instance_id == expected_instance {
+                    return Ok(());
+                }
+                return Err(anyhow!(
+                    "A different OpenResearch host started during hand-off."
+                ));
+            }
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err(anyhow!(
+                "Timed out waiting for the previous OpenResearch host to restart for hand-off."
+            ));
+        }
+        tokio::time::sleep(system::clock::paced(Duration::from_millis(100))).await;
+    }
 }
 
 fn open_runtime_log(path: &Path) -> Result<File> {
@@ -1013,6 +1693,12 @@ fn ensure_server_lock_free(data_dir: &Path) -> Result<()> {
             .and_then(|path| read_descriptor(&path))
             .map(|descriptor| descriptor.hostname)
             .unwrap_or_else(|| "the remote machine".into());
+        if let Some(pid) = live_server_pid(data_dir) {
+            return anyhow!(
+                "Another OpenResearch dashboard (PID {pid}) is using this database on {host}. \
+                 Stop it (`kill {pid}`) or update it before starting a persistent host."
+            );
+        }
         anyhow!(
             "Another OpenResearch dashboard is using this database on {host}. Stop it before starting a persistent host."
         )
@@ -1238,6 +1924,10 @@ pub(crate) struct ServerDescriptor {
     pub version: String,
     pub proto: u32,
     pub token: String,
+    #[serde(default)]
+    pub remote_host: bool,
+    #[serde(default)]
+    pub headless: bool,
 }
 
 impl ServerDescriptor {
@@ -1263,6 +1953,8 @@ impl ServerDescriptor {
                     version,
                     proto: 2,
                     token,
+                    remote_host: false,
+                    headless: false,
                 }))
             }
             _ => Err(anyhow!(
@@ -1292,9 +1984,23 @@ impl ServerDescriptor {
         Ok(())
     }
 
-    pub(crate) fn withdraw(data_dir: &Path) -> Result<()> {
-        std::fs::remove_file(runtime_path(data_dir, "server.json")?)?;
-        Ok(())
+    pub(crate) fn withdraw(data_dir: &Path, instance: &str) -> Result<()> {
+        let path = runtime_path(data_dir, "server.json")?;
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
+        if serde_json::from_slice::<Self>(&bytes)
+            .is_ok_and(|published| published.instance != instance)
+        {
+            return Ok(());
+        }
+        match std::fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.into()),
+        }
     }
 
     pub(crate) fn announce_relaunch(data_dir: &Path, successor: Option<u32>) -> Result<()> {
@@ -1455,7 +2161,7 @@ where
             if let Some(descriptor) = inspect().await? {
                 return Ok(descriptor);
             }
-            let (mut child, log, readiness) = spawn_detached_host(&data_dir, &args, mode)?;
+            let (mut child, log, readiness) = spawn_detached_host(&data_dir, &args, mode, None)?;
             if let Some(readiness) = readiness {
                 match tokio::time::timeout(timeout, readiness.wait()).await {
                     Ok(Ok(())) => {

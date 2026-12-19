@@ -77,6 +77,7 @@ pub async fn update(
     current: &Version,
     dry_run: bool,
     background: bool,
+    required_dashboard_protocol: Option<u32>,
 ) -> Result<Outcome> {
     let parent = appimage
         .parent()
@@ -86,13 +87,24 @@ pub async fn update(
         std::fs::rename(staged.join(STAGED_APPIMAGE), appimage)
             .map_err(|e| anyhow!("Could not replace {}: {}", appimage.display(), e))
     };
+    let verify_staged = |dir: &Path, required: Option<u32>| {
+        super::check_required_dashboard_protocol(&dir.join(STAGED_APPIMAGE), &["server"], required)
+    };
 
     if !dry_run
         && super::claim_install(target).is_some()
         && super::staged_release(&staged, current).is_some()
     {
         ensure_replaceable(appimage, parent)?;
-        let settled = super::settle_stage(target, &staged, None, current, install)?;
+        let settled = super::settle_stage(
+            target,
+            &staged,
+            None,
+            current,
+            required_dashboard_protocol,
+            verify_staged,
+            install,
+        )?;
         if !matches!(settled, super::Settled::Superseded) {
             return Ok(super::macos_app::report(settled, current, background));
         }
@@ -190,7 +202,15 @@ pub async fn update(
         Some(stage(parent, appimage, &bytes, &latest, &manifest.tag)?)
     };
 
-    let settled = super::settle_stage(target, &staged, scratch.as_deref(), current, install)?;
+    let settled = super::settle_stage(
+        target,
+        &staged,
+        scratch.as_deref(),
+        current,
+        required_dashboard_protocol,
+        verify_staged,
+        install,
+    )?;
     Ok(super::macos_app::report(settled, current, background))
 }
 

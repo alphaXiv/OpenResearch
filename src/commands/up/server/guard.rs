@@ -134,6 +134,7 @@ pub(in crate::commands::up) fn remote_route_forbidden(path: &str) -> bool {
             | "/api/update/restart"
             | "/api/app-window"
             | "/api/app-window/quit"
+            | "/api/headless/hand-off"
             | "/api/update/auto"
             | "/api/update/channel"
             | "/api/update/install-cli"
@@ -208,6 +209,7 @@ pub(crate) async fn track_active(request: axum::extract::Request, next: Next) ->
             | "/api/v2/hello"
             | "/api/internal/permissions"
             | "/api/headless/stop-if-idle"
+            | "/api/headless/hand-off"
     ) {
         return next.run(request).await;
     }

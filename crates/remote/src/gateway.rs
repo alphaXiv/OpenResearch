@@ -836,7 +836,8 @@ async fn prepare_remote_session_inner(session: Arc<RemoteSession>, generation: u
         }
         return;
     }
-    let can_update = build == Build::Older && !installed_newer;
+    let can_update =
+        build == Build::Older && !installed_newer && !is_desktop_app_path(&remote_orx.path);
     let descriptor = match running {
         Some(descriptor) => descriptor,
         None => match ensure_remote_host(
@@ -903,20 +904,15 @@ async fn update_connected(session: Arc<RemoteSession>) -> Result<()> {
         info.can_update = false;
         (info.host.clone(), session.generation.load(Ordering::SeqCst))
     };
-    let updated = tokio::time::timeout(
-        INSTALL_TIMEOUT,
-        update_saved_remote(&*session.laptop, &host),
-    )
-    .await
-    .map_err(|_| anyhow!("Timed out updating OpenResearch on '{host}'."))
-    .and_then(|result| result);
+    let updated = update_saved_remote(&*session.laptop, &host).await;
     match updated {
-        Ok(()) => recheck_session(session.clone(), generation).await,
+        Ok(true) => recheck_session(session.clone(), generation).await,
+        Ok(false) => {}
         Err(_) => {
             update_session_if_current(&session, generation, |info| info.can_update = true).await;
         }
     }
-    updated
+    updated.map(|_| ())
 }
 
 async fn update_session(session: Arc<RemoteSession>) -> Result<RemoteSessionInfo> {
@@ -932,54 +928,179 @@ async fn install_matching_build(
     target: &SshTarget,
     host: &str,
     paths: &RemoteInstallPaths,
+    expected_instance: Option<&str>,
 ) -> Result<RemoteOrx> {
-    let probed = probe_remote_orx_path(target, host, &paths.binary).await?;
-    let installed = match &probed {
-        RemoteOrxProbe::Trusted(orx) => Some(orx.clone()),
-        _ => None,
-    };
-    let running = match &installed {
-        Some(orx) => remote_host_status(target, &orx.path, paths)
-            .await?
-            .map(|running| RemoteOrx {
-                path: orx.path.clone(),
-                version: running.version,
-                build_id: running.build_id,
-                protocol: Some(running.dashboard_protocol),
-            }),
-        None => None,
-    };
-    if let Some(newer) = installed
-        .iter()
-        .chain(&running)
-        .find(|orx| compare_build(laptop, &orx.version, orx.build_id.as_deref()) == Build::Newer)
-    {
-        return Err(system::error::Error::new(RemoteNewer(laptop_outdated(
-            laptop,
-            host,
-            newer.build_id.as_deref(),
-            &newer.version,
-        ))));
-    }
-    save_remote_install_paths(target, host, paths).await?;
-    let remote_orx = match installed {
-        Some(orx)
-            if compare_build(laptop, &orx.version, orx.build_id.as_deref()) == Build::Same =>
-        {
-            orx
+    let installed = tokio::time::timeout(PREPARE_TIMEOUT, async {
+        let installed = match probe_remote_orx_path(target, host, &paths.binary).await? {
+            RemoteOrxProbe::Trusted(orx) => Some(orx),
+            RemoteOrxProbe::Rejected(rejection) => {
+                return Err(remote_orx_rejection_error(host, &rejection));
+            }
+            RemoteOrxProbe::Missing => None,
+        };
+        let running = match &installed {
+            Some(orx) => remote_host_status(target, &orx.path, paths)
+                .await?
+                .map(|running| RemoteOrx {
+                    path: orx.path.clone(),
+                    version: running.version,
+                    build_id: running.build_id,
+                    protocol: Some(running.dashboard_protocol),
+                }),
+            None => None,
+        };
+        if let Some(newer) = installed.iter().chain(&running).find(|orx| {
+            compare_build(laptop, &orx.version, orx.build_id.as_deref()) == Build::Newer
+        }) {
+            return Err(system::error::Error::new(RemoteNewer(laptop_outdated(
+                laptop,
+                host,
+                newer.build_id.as_deref(),
+                &newer.version,
+            ))));
         }
-        _ => install_remote_orx(laptop, target, host, paths).await?,
-    };
-    let build = compare_build(laptop, &remote_orx.version, remote_orx.build_id.as_deref());
-    if !compatible(build, remote_orx.protocol) {
-        return Err(anyhow!(
-            "After installing, OpenResearch at {} on '{host}' runs {}, which doesn't work with this computer's {}. Replace that binary and try again.",
-            remote_orx.path,
-            remote_orx.build_id.as_deref().unwrap_or(&remote_orx.version),
-            laptop.build_id()
-        ));
-    }
+        save_remote_install_paths(target, host, paths).await?;
+        Ok(installed)
+    })
+    .await
+    .map_err(|_| anyhow!("Timed out preparing OpenResearch on '{host}'."))??;
+    let installed_compatible = installed.as_ref().is_some_and(|orx| {
+        compatible(
+            compare_build(laptop, &orx.version, orx.build_id.as_deref()),
+            orx.protocol,
+        )
+    });
+    let use_canary_channel =
+        installed.is_some() && !installed_compatible && laptop.canary_tag().is_some();
+    let remote_orx = tokio::time::timeout(INSTALL_TIMEOUT, async {
+        let (mut remote_orx, staged) = match installed {
+            Some(orx)
+                if compare_build(laptop, &orx.version, orx.build_id.as_deref()) == Build::Same
+                    || (is_desktop_app_path(&orx.path) && installed_compatible) =>
+            {
+                (orx, false)
+            }
+            Some(orx) if is_desktop_app_path(&orx.path) => {
+                update_desktop_remote_orx(target, host, paths, &orx.path, use_canary_channel)
+                    .await?
+            }
+            None if is_desktop_app_path(&paths.binary) => {
+                return Err(anyhow!(
+                    "No OpenResearch desktop app was found at {} on '{host}'.",
+                    paths.binary
+                ));
+            }
+            _ => (
+                install_remote_orx(laptop, target, host, paths).await?,
+                false,
+            ),
+        };
+        if staged {
+            let before_restart = remote_orx.clone();
+            let Some(live) = remote_host_status(target, &remote_orx.path, paths).await? else {
+                return Err(anyhow!(
+                    "An update for the OpenResearch desktop app on '{host}' was staged and is \
+                     waiting for OpenResearch on '{host}' to restart. Restart OpenResearch on \
+                     '{host}', then reconnect."
+                ));
+            };
+            if expected_instance.is_some_and(|expected| expected != live.instance_id) {
+                return Err(anyhow!(
+                    "A different OpenResearch host is running on {}. Start a new connection \
+                     explicitly.",
+                    live.hostname
+                ));
+            }
+            if !live.applies_staged_updates {
+                return Err(anyhow!(
+                    "An update for the OpenResearch desktop app on '{host}' was staged, but the \
+                     older running host cannot install it on restart. Restart OpenResearch on \
+                     '{host}', then reconnect."
+                ));
+            }
+            restart_host_for_protocol(
+                target,
+                &remote_orx,
+                paths,
+                &live.instance_id,
+                Some(DASHBOARD_PROTOCOL),
+                use_canary_channel.then_some("canary"),
+            )
+            .await?;
+            let _ = ensure_remote_host(target, &remote_orx.path, paths, Some(&live.instance_id))
+                .await?;
+            match probe_remote_orx_path(target, host, &remote_orx.path).await? {
+                RemoteOrxProbe::Trusted(updated) => {
+                    if updated.version == before_restart.version
+                        && updated.build_id == before_restart.build_id
+                    {
+                        return Err(anyhow!(
+                            "An update for the OpenResearch desktop app on '{host}' was staged, \
+                             but the older running host did not install it on restart. Restart \
+                             OpenResearch on '{host}', then reconnect."
+                        ));
+                    }
+                    remote_orx = updated;
+                }
+                RemoteOrxProbe::Rejected(rejection) => {
+                    return Err(remote_orx_rejection_error(host, &rejection));
+                }
+                RemoteOrxProbe::Missing => {
+                    return Err(anyhow!(
+                        "After restarting to install the desktop app update, no working \
+                         OpenResearch binary was found at {} on '{host}'.",
+                        remote_orx.path
+                    ));
+                }
+            }
+        }
+        let build = compare_build(laptop, &remote_orx.version, remote_orx.build_id.as_deref());
+        if !compatible(build, remote_orx.protocol) {
+            return Err(anyhow!(
+                "After installing, OpenResearch at {} on '{host}' runs {}, which doesn't work with this computer's {}. Replace that binary and try again.",
+                remote_orx.path,
+                remote_orx.build_id.as_deref().unwrap_or(&remote_orx.version),
+                laptop.build_id()
+            ));
+        }
+        Ok(remote_orx)
+    })
+    .await
+    .map_err(|_| anyhow!("Timed out updating OpenResearch on '{host}'."))
+    .and_then(|result| result)?;
     Ok(remote_orx)
+}
+
+fn parse_canary_id(id: &str) -> Option<(u32, u64)> {
+    let (date, sequence) = id.strip_prefix("canary-")?.split_once('.')?;
+    if date.len() != 8
+        || !date.bytes().all(|byte| byte.is_ascii_digit())
+        || sequence.starts_with('0')
+    {
+        return None;
+    }
+    Some((date.parse().ok()?, sequence.parse().ok()?))
+}
+
+fn candidate_is_newer(candidate: &RemoteOrx, running: &HostDescriptor) -> bool {
+    if candidate.version == running.version && candidate.build_id == running.build_id {
+        return false;
+    }
+    match (
+        candidate.build_id.as_deref().and_then(parse_canary_id),
+        running.build_id.as_deref().and_then(parse_canary_id),
+    ) {
+        (Some(cand), Some(run)) => cand > run,
+        (cand, run) => match (
+            semver::Version::parse(&candidate.version),
+            semver::Version::parse(&running.version),
+        ) {
+            (Ok(cand_v), Ok(run_v)) => {
+                cand_v > run_v || (cand_v == run_v && cand.is_some() && run.is_none())
+            }
+            _ => false,
+        },
+    }
 }
 
 async fn outdated_host(
@@ -992,6 +1113,7 @@ async fn outdated_host(
         .await?
         .filter(|running| {
             compare_build(laptop, &running.version, running.build_id.as_deref()) == Build::Older
+                && candidate_is_newer(remote_orx, running)
         }))
 }
 
@@ -1012,10 +1134,30 @@ async fn restart_host(
     paths: &RemoteInstallPaths,
     instance: &str,
 ) -> Result<()> {
-    let operation = format!(
+    restart_host_for_protocol(target, remote_orx, paths, instance, None, None).await
+}
+
+async fn restart_host_for_protocol(
+    target: &SshTarget,
+    remote_orx: &RemoteOrx,
+    paths: &RemoteInstallPaths,
+    instance: &str,
+    required_protocol: Option<u32>,
+    channel: Option<&str>,
+) -> Result<()> {
+    let mut operation = format!(
         "restart --expected-instance {}",
         system::process::sh_quote(instance)
     );
+    if let Some(protocol) = required_protocol {
+        operation.push_str(&format!(" --require-dashboard-protocol {protocol}"));
+    }
+    if let Some(channel) = channel {
+        operation.push_str(&format!(
+            " --channel {}",
+            system::process::sh_quote(channel)
+        ));
+    }
     crate::ssh::direct_run(
         target,
         &remote_host_cmd(&remote_orx.path, paths, &operation)?,
@@ -1025,29 +1167,47 @@ async fn restart_host(
     Ok(())
 }
 
-async fn update_saved_remote(laptop: &dyn Laptop, host: &str) -> Result<()> {
+async fn update_saved_remote(laptop: &dyn Laptop, host: &str) -> Result<bool> {
     let target = parse_remote_target(host);
-    let Some(remote_orx) = find_remote_orx(&target, host).await? else {
-        return Ok(());
+    let Some((before, paths)) = tokio::time::timeout(PREPARE_TIMEOUT, async {
+        let Some(before) = find_remote_orx(&target, host).await? else {
+            return Ok(None);
+        };
+        let mut paths = remote_install_paths(&target, host).await?;
+        paths.binary = before.path.clone();
+        let running = remote_host_status(&target, &before.path, &paths).await?;
+        let newer = |version: &str, build_id: Option<&str>| {
+            compare_build(laptop, version, build_id) == Build::Newer
+        };
+        if newer(&before.version, before.build_id.as_deref())
+            || running
+                .as_ref()
+                .is_some_and(|running| newer(&running.version, running.build_id.as_deref()))
+        {
+            return Ok(None);
+        }
+        Ok::<_, system::error::Error>(Some((before, paths)))
+    })
+    .await
+    .map_err(|_| anyhow!("Timed out checking OpenResearch on '{host}'."))??
+    else {
+        return Ok(false);
     };
-    let mut paths = remote_install_paths(&target, host).await?;
-    paths.binary = remote_orx.path.clone();
-    let running = remote_host_status(&target, &remote_orx.path, &paths).await?;
-    let newer = |version: &str, build_id: Option<&str>| {
-        compare_build(laptop, version, build_id) == Build::Newer
-    };
-    if newer(&remote_orx.version, remote_orx.build_id.as_deref())
-        || running
-            .as_ref()
-            .is_some_and(|running| newer(&running.version, running.build_id.as_deref()))
-    {
-        return Ok(());
+    let after = install_matching_build(laptop, &target, host, &paths, None).await?;
+    let mut changed = after.version != before.version || after.build_id != before.build_id;
+    let restarted = tokio::time::timeout(PREPARE_TIMEOUT, async {
+        if let Some(running) = outdated_host(laptop, &target, &after, &paths).await? {
+            restart_host(&target, &after, &paths, &running.instance_id).await?;
+            return Ok::<_, system::error::Error>(true);
+        }
+        Ok(false)
+    })
+    .await
+    .map_err(|_| anyhow!("Timed out restarting OpenResearch on '{host}'."))??;
+    if restarted {
+        changed = true;
     }
-    let remote_orx = install_matching_build(laptop, &target, host, &paths).await?;
-    if let Some(running) = outdated_host(laptop, &target, &remote_orx, &paths).await? {
-        restart_host(&target, &remote_orx, &paths, &running.instance_id).await?;
-    }
-    Ok(())
+    Ok(changed)
 }
 
 async fn install_and_connect(
@@ -1081,16 +1241,26 @@ async fn install_and_connect(
     {
         return Ok(session.info.read().await.clone());
     }
-    let result = tokio::time::timeout(INSTALL_TIMEOUT, async {
-        let current = remote_install_paths(&session.target, &host).await?;
+    let expected = session.expected_instance.read().unwrap().clone();
+    let result = async {
+        let current = tokio::time::timeout(
+            PREPARE_TIMEOUT,
+            remote_install_paths(&session.target, &host),
+        )
+        .await
+        .map_err(|_| anyhow!("Timed out reading OpenResearch paths on '{host}'."))??;
         let paths = install_paths_for_request(current, requested, update_binary);
-        let remote_orx =
-            install_matching_build(&*session.laptop, &session.target, &host, &paths).await?;
+        let remote_orx = install_matching_build(
+            &*session.laptop,
+            &session.target,
+            &host,
+            &paths,
+            expected.as_deref(),
+        )
+        .await?;
         Ok::<_, system::error::Error>((paths, remote_orx))
-    })
-    .await
-    .map_err(|_| anyhow!("Timed out installing OpenResearch on '{host}'."))
-    .and_then(|result| result);
+    }
+    .await;
     let (paths, remote_orx) = match result {
         Ok(result) => result,
         Err(error) => {
@@ -1118,8 +1288,7 @@ async fn install_and_connect(
     {
         return Ok(session.info.read().await.clone());
     }
-    let expected = session.expected_instance.read().unwrap().clone();
-    let result = async {
+    let result = tokio::time::timeout(PREPARE_TIMEOUT, async {
         if let Some(running) =
             outdated_host(&*session.laptop, &session.target, &remote_orx, &paths).await?
         {
@@ -1140,8 +1309,10 @@ async fn install_and_connect(
             expected.as_deref(),
         )
         .await
-    }
-    .await;
+    })
+    .await
+    .map_err(|_| anyhow!("Timed out starting OpenResearch on '{host}'."))
+    .and_then(|result| result);
     let descriptor = match result {
         Ok(descriptor) => descriptor,
         Err(error) => {
@@ -2424,18 +2595,41 @@ fn posix_parent(parent: &str) -> String {
     }
 }
 
-fn validated_roots(paths: &RemoteInstallPaths) -> Result<(String, String, String)> {
-    let bin = storage_root(&paths.binary, "orx", "OpenResearch binary")?;
+fn is_macos_app_path(path: &str) -> bool {
+    path.ends_with(".app/Contents/MacOS/orx") || path.ends_with(".app/Contents/MacOS/OpenResearch")
+}
+
+fn is_appimage_path(path: &str) -> bool {
+    path.to_ascii_lowercase().ends_with(".appimage")
+}
+
+fn is_desktop_app_path(path: &str) -> bool {
+    is_macos_app_path(path) || is_appimage_path(path)
+}
+
+fn remote_orx_exec(path: &str) -> String {
+    if is_appimage_path(path) {
+        format!("{} server", system::process::sh_quote(path))
+    } else {
+        system::process::sh_quote(path)
+    }
+}
+
+fn validated_storage_roots(paths: &RemoteInstallPaths) -> Result<(String, String)> {
+    let data = storage_root(&paths.database, store::STORE_FILE, "Database")?;
+    let cache = storage_root(&paths.cache, "repos", "Repository storage path")?;
+    Ok((data, cache))
+}
+
+fn validated_cargo_root(binary: &str) -> Result<String> {
+    let bin = storage_root(binary, "orx", "OpenResearch binary")?;
     let (cargo, last) = bin
         .rsplit_once('/')
         .ok_or_else(|| anyhow!("OpenResearch binary has no install directory"))?;
     if last != "bin" {
         return Err(anyhow!("OpenResearch binary must end in /bin/orx"));
     }
-    let cargo = posix_parent(cargo);
-    let data = storage_root(&paths.database, store::STORE_FILE, "Database")?;
-    let cache = storage_root(&paths.cache, "repos", "Repository storage path")?;
-    Ok((cargo, data, cache))
+    Ok(posix_parent(cargo))
 }
 
 async fn read_remote_settings(
@@ -2458,42 +2652,20 @@ async fn read_remote_settings(
     Ok(settings)
 }
 
-async fn write_remote_json(
-    target: &SshTarget,
-    host: &str,
-    path: &str,
-    value: &serde_json::Value,
-) -> Result<()> {
-    let body = format!("{}\n", serde_json::to_string_pretty(value)?);
-    let quoted_path = system::process::sh_quote(path);
-    let parent = posix_path_parent(path)
-        .ok_or_else(|| anyhow!("Remote settings path has no parent directory"))?;
-    let parent = system::process::sh_quote(&parent);
-    let command = remote_orx_cmd(&format!(
-        "mkdir -p {parent} && umask 077 && tmp={quoted_path}.tmp.$$ && \
-         trap 'rm -f \"$tmp\"' EXIT && cat > \"$tmp\" && chmod 600 \"$tmp\" && \
-         mv \"$tmp\" {quoted_path} && trap - EXIT"
-    ));
-    crate::ssh::direct_run(target, &command, Some(&body))
-        .await
-        .map_err(|error| anyhow!("Could not save OpenResearch settings on '{host}': {error}"))?;
-    Ok(())
-}
-
 pub(crate) async fn save_remote_install_paths(
     target: &SshTarget,
     host: &str,
     paths: &RemoteInstallPaths,
 ) -> Result<()> {
-    let (_, data, cache) = validated_roots(paths)?;
-    let mut settings = read_remote_settings(target, host, &paths.settings).await?;
-    let object = settings
-        .as_object_mut()
-        .ok_or_else(|| anyhow!("OpenResearch settings on '{host}' are invalid."))?;
-    object.insert("orxBinaryPath".into(), paths.binary.clone().into());
-    object.insert("dataDir".into(), data.clone().into());
-    object.insert("cacheDir".into(), cache.clone().into());
-    write_remote_json(target, host, &paths.settings, &settings).await
+    let (data, cache) = validated_storage_roots(paths)?;
+    let mut updates: Vec<(&str, Option<serde_json::Value>)> = vec![
+        ("dataDir", Some(data.into())),
+        ("cacheDir", Some(cache.into())),
+    ];
+    if !is_desktop_app_path(&paths.binary) {
+        updates.push(("orxBinaryPath", Some(paths.binary.clone().into())));
+    }
+    mutate_remote_settings_fields(target, host, &paths.settings, &updates).await
 }
 
 pub(crate) async fn remote_install_paths(
@@ -2546,7 +2718,17 @@ fn apply_remote_settings(
 
 pub(crate) async fn find_remote_orx(target: &SshTarget, host: &str) -> Result<Option<RemoteOrx>> {
     let probe = remote_login_orx_cmd(&remote_orx_probe(
-        "p=$(command -v orx 2>/dev/null || true); \
+        "p=''; \
+         apps=\"${ORX_APPS_DIR:-/Applications}\"; \
+         if [ -x \"$apps/OpenResearch.app/Contents/MacOS/orx\" ]; then \
+           p=\"$apps/OpenResearch.app/Contents/MacOS/orx\"; \
+         elif [ -x \"$HOME/Applications/OpenResearch.app/Contents/MacOS/orx\" ]; then \
+           p=\"$HOME/Applications/OpenResearch.app/Contents/MacOS/orx\"; \
+         elif [ -f \"${XDG_DATA_HOME:-$HOME/.local/share}/applications/openresearch.desktop\" ]; then \
+           te=$(awk -F= '$1==\"TryExec\"{sub(/^TryExec=/,\"\"); print; exit}' \"${XDG_DATA_HOME:-$HOME/.local/share}/applications/openresearch.desktop\" 2>/dev/null || true); \
+           if [ -n \"$te\" ] && [ -x \"$te\" ]; then p=\"$te\"; fi; \
+         fi; \
+         if [ -z \"$p\" ]; then p=$(command -v orx 2>/dev/null || true); fi; \
          p=$(readlink -f \"$p\" 2>/dev/null || realpath \"$p\" 2>/dev/null || true);",
     ));
     let output = crate::ssh::direct_run(target, &probe, None)
@@ -2580,9 +2762,16 @@ fn remote_orx_probe(resolve_candidate: &str) -> String {
          unsafe=$(find \"$p\" \"$(dirname \"$p\")\" -prune \\( -perm -020 -o -perm -002 \\) -print 2>/dev/null); \
          fi; \
          if [ -n \"$owner\" ] && [ -z \"$unsafe\" ]; then \
-         v=$(\"$p\" --version 2>/dev/null || true); \
-         b=$(\"$p\" --no-telemetry version --build-id 2>/dev/null || true); \
-         d=$(\"$p\" --no-telemetry version --dashboard-protocol 2>/dev/null || true); \
+         case \"$p\" in \
+           *.[Aa][Pp][Pp][Ii][Mm][Aa][Gg][Ee]) \
+             v=$(\"$p\" server --version 2>/dev/null || true); \
+             b=$(\"$p\" server --no-telemetry version --build-id 2>/dev/null || true); \
+             d=$(\"$p\" server --no-telemetry version --dashboard-protocol 2>/dev/null || true); ;; \
+           *) \
+             v=$(\"$p\" --version 2>/dev/null || true); \
+             b=$(\"$p\" --no-telemetry version --build-id 2>/dev/null || true); \
+             d=$(\"$p\" --no-telemetry version --dashboard-protocol 2>/dev/null || true); ;; \
+         esac; \
          printf '%s\\n' \"$p\" | orx_probe_emit '{REMOTE_PATH_MARKER}'; \
          printf '%s\\n' \"$v\" | orx_probe_emit '{REMOTE_VERSION_MARKER}'; \
          printf '%s\\n' \"$b\" | orx_probe_emit '{REMOTE_BUILD_MARKER}'; \
@@ -2625,13 +2814,183 @@ async fn probe_remote_orx_path(
     Ok(classify_probe_output(&output))
 }
 
+const REMOTE_SETTINGS_NO_PYTHON_MARKER: &str = "ORX_REMOTE_NO_PYTHON=1";
+
+async fn mutate_remote_settings_fields(
+    target: &SshTarget,
+    host: &str,
+    settings_path: &str,
+    updates: &[(&str, Option<serde_json::Value>)],
+) -> Result<()> {
+    let parent_dir = posix_path_parent(settings_path)
+        .ok_or_else(|| anyhow!("Remote settings path has no parent directory"))?;
+    let lock_path = posix_join(&parent_dir, "settings.lock");
+    let mut ops = serde_json::Map::new();
+    for (key, value) in updates {
+        ops.insert(
+            (*key).to_string(),
+            match value {
+                Some(value) => serde_json::json!({ "set": value }),
+                None => serde_json::json!({ "delete": true }),
+            },
+        );
+    }
+    let ops_json = serde_json::to_string(&ops)?;
+    let script = r#"
+import fcntl, json, os, sys
+settings_path, lock_path, ops_raw = sys.argv[1:4]
+os.makedirs(os.path.dirname(settings_path), exist_ok=True)
+os.umask(0o077)
+with open(lock_path, "a+") as lock_file:
+    fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+    if os.path.isfile(settings_path):
+        with open(settings_path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    else:
+        data = {}
+    if not isinstance(data, dict):
+        raise SystemExit("settings is not a JSON object")
+    for key, op in json.loads(ops_raw).items():
+        if op.get("delete"):
+            data.pop(key, None)
+        else:
+            data[key] = op["set"]
+    tmp = f"{settings_path}.tmp.{os.getpid()}"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            json.dump(data, out, indent=2)
+            out.write("\n")
+        os.replace(tmp, settings_path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+"#;
+    let command = remote_orx_cmd(&format!(
+        "if command -v python3 >/dev/null 2>&1; then \
+           python3 -c {} {} {} {}; \
+         else \
+           printf '{REMOTE_SETTINGS_NO_PYTHON_MARKER}\\n'; \
+         fi",
+        system::process::sh_quote(script),
+        system::process::sh_quote(settings_path),
+        system::process::sh_quote(&lock_path),
+        system::process::sh_quote(&ops_json),
+    ));
+    let output = crate::ssh::direct_run(target, &command, None)
+        .await
+        .map_err(|error| anyhow!("Could not save OpenResearch settings on '{host}': {error}"))?;
+    if output
+        .lines()
+        .any(|line| line == REMOTE_SETTINGS_NO_PYTHON_MARKER)
+    {
+        let existing = read_remote_settings(target, host, settings_path).await?;
+        let object = existing
+            .as_object()
+            .ok_or_else(|| anyhow!("OpenResearch settings on '{host}' are invalid."))?;
+        let already_matches = updates
+            .iter()
+            .all(|(key, value)| object.get(*key) == value.as_ref());
+        if already_matches {
+            return Ok(());
+        }
+        if object.is_empty() {
+            let mut fresh = serde_json::Map::new();
+            for (key, value) in updates {
+                if let Some(value) = value {
+                    fresh.insert((*key).to_string(), value.clone());
+                }
+            }
+            let body = format!(
+                "{}\n",
+                serde_json::to_string_pretty(&serde_json::Value::Object(fresh))?
+            );
+            let quoted_path = system::process::sh_quote(settings_path);
+            let quoted_parent = system::process::sh_quote(&parent_dir);
+            let quoted_lock = system::process::sh_quote(&lock_path);
+            let create_cmd = remote_orx_cmd(&format!(
+                "mkdir -p {quoted_parent} && umask 077 && \
+                 create_fresh() {{ \
+                   tmp={quoted_path}.tmp.$$ && trap 'rm -f \"$tmp\"' EXIT && \
+                   cat > \"$tmp\" && chmod 600 \"$tmp\" && \
+                   if ln \"$tmp\" {quoted_path} 2>/dev/null; then \
+                     rm -f \"$tmp\" && trap - EXIT; \
+                   else \
+                     printf 'ORX_SETTINGS_EXISTS\\n'; \
+                   fi; \
+                 }}; \
+                 if command -v flock >/dev/null 2>&1; then \
+                   ( flock -x 9 && create_fresh ) 9>{quoted_lock}; \
+                 else \
+                   create_fresh; \
+                 fi"
+            ));
+            let created = crate::ssh::direct_run(target, &create_cmd, Some(&body))
+                .await
+                .map_err(|error| {
+                    anyhow!("Could not save OpenResearch settings on '{host}': {error}")
+                })?;
+            if !created.lines().any(|line| line == "ORX_SETTINGS_EXISTS") {
+                return Ok(());
+            }
+        }
+        return Err(anyhow!(
+            "Could not safely update existing OpenResearch settings on '{host}' because python3 \
+             is not available to lock settings.json."
+        ));
+    }
+    Ok(())
+}
+
+async fn update_desktop_remote_orx(
+    target: &SshTarget,
+    host: &str,
+    paths: &RemoteInstallPaths,
+    verified_binary: &str,
+    use_canary: bool,
+) -> Result<(RemoteOrx, bool)> {
+    let (data, cache) = validated_storage_roots(paths)?;
+    let invoke = remote_orx_exec(verified_binary);
+    let channel_flag = if use_canary { " --channel canary" } else { "" };
+    let command = remote_login_orx_cmd(&format!(
+        "export ORX_DATA_DIR={} ORX_CACHE_DIR={}; exec {invoke} update --require-dashboard-protocol {DASHBOARD_PROTOCOL}{channel_flag}",
+        system::process::sh_quote(&data),
+        system::process::sh_quote(&cache),
+    ));
+    let output = crate::ssh::direct_run(target, &command, None)
+        .await
+        .map_err(|error| {
+            let text = error.to_string();
+            if text.contains("--require-dashboard-protocol") || text.contains("--channel") {
+                anyhow!(
+                    "The installed OpenResearch desktop app on '{host}' is too old to verify \
+                     protocol compatibility before updating. Update OpenResearch directly on \
+                     '{host}', then reconnect."
+                )
+            } else {
+                anyhow!("Could not update the OpenResearch desktop app on '{host}': {error}")
+            }
+        })?;
+    let staged = output.contains("is ready. The running app installs it when it restarts.");
+    match probe_remote_orx_path(target, host, verified_binary).await? {
+        RemoteOrxProbe::Trusted(orx) => Ok((orx, staged)),
+        RemoteOrxProbe::Rejected(rejection) => Err(remote_orx_rejection_error(host, &rejection)),
+        RemoteOrxProbe::Missing => Err(anyhow!(
+            "The desktop app updater finished, but no working OpenResearch binary was found at {verified_binary} on '{host}'."
+        )),
+    }
+}
+
 pub(crate) async fn install_remote_orx(
     laptop: &dyn Laptop,
     target: &SshTarget,
     host: &str,
     paths: &RemoteInstallPaths,
 ) -> Result<RemoteOrx> {
-    let (cargo, _, _) = validated_roots(paths)?;
+    let _ = validated_storage_roots(paths)?;
     if let Some(tag) = laptop.canary_tag() {
         install_canary_orx(laptop, target, host, &paths.binary, tag).await?;
     } else if laptop.build_channel() != "production" {
@@ -2643,7 +3002,7 @@ pub(crate) async fn install_remote_orx(
             })?;
         install_canary_orx(laptop, target, host, &paths.binary, &tag).await?;
     } else {
-        let cargo = system::process::sh_quote(&cargo);
+        let cargo = system::process::sh_quote(&validated_cargo_root(&paths.binary)?);
         let version = env!("CARGO_PKG_VERSION");
         let installer = remote_installer(laptop, version);
         let command = remote_login_orx_cmd(&format!("export CARGO_HOME={cargo}; {installer}"));
@@ -2884,12 +3243,12 @@ fn host_is_ip_literal(dest: &str) -> bool {
 const REMOTE_ORX_PATH: &str = "${CARGO_HOME:-$HOME/.cargo}/bin:$HOME/.local/bin";
 
 fn remote_host_cmd(path: &str, paths: &RemoteInstallPaths, operation: &str) -> Result<String> {
-    let (_, data, cache) = validated_roots(paths)?;
+    let (data, cache) = validated_storage_roots(paths)?;
+    let invoke = remote_orx_exec(path);
     Ok(remote_orx_cmd(&format!(
-        "export ORX_DATA_DIR={} ORX_CACHE_DIR={}; exec {} remote-host {operation}",
+        "export ORX_DATA_DIR={} ORX_CACHE_DIR={}; exec {invoke} remote-host {operation}",
         system::process::sh_quote(&data),
         system::process::sh_quote(&cache),
-        system::process::sh_quote(path),
     )))
 }
 
