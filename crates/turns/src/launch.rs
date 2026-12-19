@@ -163,7 +163,6 @@ impl Turns {
                     })
                     .unwrap_or(false);
                 if changed {
-                    ctx.push_turn_failure(&kind, message.clone(), action);
                     if agents::failure_cause(&kind, &message)
                         == Some(agents::FailureCause::UsageLimit)
                     {
@@ -175,6 +174,7 @@ impl Turns {
                             );
                         }
                     }
+                    ctx.push_turn_failure(&kind, message, action);
                     if let Some(retry) = ctx.exhausted_retry(&retry_owner, &kind) {
                         account::telemetry::capture(account::telemetry::Event::ChatRetryExhausted(
                             retry,

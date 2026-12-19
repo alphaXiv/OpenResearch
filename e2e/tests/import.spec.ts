@@ -101,8 +101,8 @@ test('projects, chats, runs and an unfinished turn survive the move from orx.db 
   await expect(page.getByText('The loader spends most of its time decoding JPEGs.')).toBeVisible()
 
   await page.getByRole('button', { name: 'New tab' }).click()
-  await expect(page.getByRole('menuitem', { name: 'Experiments' })).toBeVisible()
-  await page.keyboard.press('e')
+  await expect(page.getByRole('menuitem', { name: 'Progress' })).toBeVisible()
+  await page.keyboard.press('p')
   await expect(page.getByText('Baseline', { exact: true }).first()).toBeVisible()
   await expect(page.getByText('Cluster sweep', { exact: true }).first()).toBeVisible()
   await expect(page.getByText('Outcome unavailable').first()).toBeVisible()

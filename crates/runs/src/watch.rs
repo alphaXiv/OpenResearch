@@ -11,7 +11,7 @@ use serde_json::{json, Map, Value};
 
 use super::{lock, ByteRange, LogPage, Phase};
 use crate::db::RunsDb;
-use crate::db::{LookResult, WatchCount, WatchLook, WatchLookRun};
+use crate::db::{LookOutcome, LookResult, WatchCount, WatchLook, WatchLookRun};
 use account::StoredUiState;
 use agents::models::routes::{OwnWatcher, WatchPick};
 use agents::{sign_in_revision, OneShot, OneShotAuthError, OneShotQuality, OneShotUsage};
@@ -877,13 +877,15 @@ fn spawn_looks(state: &mut State, chat: String) {
                     RunsDb(&store).finish_watch_look(
                         owners,
                         id,
-                        "error",
                         system::now_ms(),
-                        None,
-                        Some(&format!("{error:#}")),
-                        None,
-                        &results,
-                        &[],
+                        LookOutcome {
+                            state: "error",
+                            usage: None,
+                            error: Some(&format!("{error:#}")),
+                            summary: None,
+                            results: &results,
+                            flags: &[],
+                        },
                     )
                 });
                 if let Err(error) = failed {
@@ -2288,13 +2290,15 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
             return RunsDb(&store).finish_watch_look(
                 owners,
                 id,
-                "done",
                 system::now_ms(),
-                None,
-                None,
-                None,
-                &[],
-                &[],
+                LookOutcome {
+                    state: "done",
+                    usage: None,
+                    error: None,
+                    summary: None,
+                    results: &[],
+                    flags: &[],
+                },
             );
         }
         (look, rows, chat, watching, runs)
@@ -2944,15 +2948,17 @@ async fn take(host: &crate::Runs, id: i64) -> Result<()> {
     RunsDb(&store).finish_watch_look(
         owners,
         id,
-        state,
         now,
-        usage.as_ref().map(serde_json::to_value).transpose()?,
-        error.as_deref(),
-        summary
-            .as_ref()
-            .map(|(t, x)| (t.as_str(), x.as_str(), rows.len())),
-        &results,
-        &flags,
+        LookOutcome {
+            state,
+            usage: usage.as_ref().map(serde_json::to_value).transpose()?,
+            error: error.as_deref(),
+            summary: summary
+                .as_ref()
+                .map(|(t, x)| (t.as_str(), x.as_str(), rows.len())),
+            results: &results,
+            flags: &flags,
+        },
     )?;
     host.engine.notices_queued(woken);
     if let Some(said) = read.notes {
@@ -3185,10 +3191,10 @@ pub(crate) fn run_facts(owners: store::Owners, store: &Store, run: &StoredRun) -
     Ok(facts)
 }
 
-#[allow(clippy::type_complexity)]
-fn facts() -> &'static Mutex<HashMap<String, (String, std::time::Instant, Value)>> {
-    static FACTS: OnceLock<Mutex<HashMap<String, (String, std::time::Instant, Value)>>> =
-        OnceLock::new();
+type Facts = Mutex<HashMap<String, (String, std::time::Instant, Value)>>;
+
+fn facts() -> &'static Facts {
+    static FACTS: OnceLock<Facts> = OnceLock::new();
     FACTS.get_or_init(Default::default)
 }
 

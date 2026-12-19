@@ -233,6 +233,17 @@ pub async fn read_shell_stream<R: tokio::io::AsyncRead + Unpin>(
     }
 }
 
+#[cfg(unix)]
+fn exit_signal(status: std::process::ExitStatus) -> Option<i64> {
+    use std::os::unix::process::ExitStatusExt as _;
+    status.signal().map(i64::from)
+}
+
+#[cfg(not(unix))]
+fn exit_signal(_: std::process::ExitStatus) -> Option<i64> {
+    None
+}
+
 pub fn drain_shell_stream<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
     pipe: Option<R>,
     file: Result<std::fs::File>,
@@ -317,7 +328,6 @@ impl Chats {
             spawn.env("PATH", path);
         }
         let mut exit_code = None;
-        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut signal: Option<i64> = None;
         let mut timed_out = false;
         let id = new_attachment_id();
@@ -345,11 +355,7 @@ impl Chats {
                 let mut err = stderr.text();
                 if let Ok(Ok(status)) = status {
                     exit_code = status.code().map(i64::from);
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::process::ExitStatusExt as _;
-                        signal = status.signal().map(i64::from);
-                    }
+                    signal = exit_signal(status);
                     if let Some(signal) = signal {
                         err.push_str(&format!("\nkilled by signal {signal}"));
                     }

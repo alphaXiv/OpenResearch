@@ -36,6 +36,7 @@ diesel::table! {
         machine_icon -> Nullable<Jsonb>,
         machine_names -> Nullable<Jsonb>,
         created_at -> Nullable<BigInt>,
+        keep_researching -> Bool,
     }
 }
 

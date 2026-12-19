@@ -4,16 +4,15 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::attachments::AttachmentRef;
 use crate::db::ChatsDb;
 use crate::db::StoredQueuedChatMessage;
 use crate::forks::{active_path, fork_point, forks_at_message};
 use crate::queue::{new_queued_id, QueuedMessage};
 use crate::{
     client_turn_conflict, handoff, message_request_hash, message_transcript, Chats,
-    SendMessageResult,
+    QueueMessageRequest, SendMessageResult,
 };
-use agents::transcript::{OrxDisplay, TextAnnotation, WirePart};
+use agents::transcript::WirePart;
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
@@ -204,19 +203,21 @@ impl Chats {
 }
 
 impl Chats {
-    #[expect(clippy::too_many_arguments)]
     pub(crate) async fn take_over(
         self: &Arc<Self>,
         session_id: &str,
         agent: account::StoredAgentSelection,
-        text: String,
-        overrides: TurnOverrides,
-        attachments: Vec<AttachmentRef>,
-        annotations: Vec<TextAnnotation>,
-        client_turn_id: Option<String>,
-        orx: Option<OrxDisplay>,
+        req: QueueMessageRequest,
         interrupt: bool,
     ) -> Result<SendMessageResult> {
+        let QueueMessageRequest {
+            text,
+            overrides,
+            attachments,
+            annotations,
+            client_turn_id,
+            orx,
+        } = req;
         let lock = self
             .submission_locks
             .lock()

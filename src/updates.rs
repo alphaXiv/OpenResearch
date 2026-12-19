@@ -46,7 +46,7 @@ pub struct Receipt {
     pub install_prefix: String,
     pub version: String,
     #[serde(default)]
-    #[cfg_attr(windows, allow(dead_code))]
+    #[cfg(not(windows))]
     pub modify_path: bool,
 }
 
@@ -96,9 +96,8 @@ pub enum InstallChannel {
         prefix: PathBuf,
     },
     AppBundle(PathBuf),
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg(target_os = "linux")]
     AppImage(PathBuf),
-    #[cfg_attr(not(windows), allow(dead_code))]
     Portable(PathBuf),
     Cargo,
     Homebrew,
@@ -111,6 +110,7 @@ impl InstallChannel {
         match self {
             InstallChannel::Installer { .. } => "installer",
             InstallChannel::AppBundle(_) => "app-bundle",
+            #[cfg(target_os = "linux")]
             InstallChannel::AppImage(_) => "appimage",
             InstallChannel::Portable(_) => "portable",
             InstallChannel::Cargo => "cargo",
@@ -121,18 +121,21 @@ impl InstallChannel {
     }
 
     pub fn self_updates(&self) -> bool {
-        matches!(
-            self,
+        match self {
             InstallChannel::Installer { .. }
-                | InstallChannel::AppBundle(_)
-                | InstallChannel::AppImage(_)
-                | InstallChannel::Portable(_)
-        )
+            | InstallChannel::AppBundle(_)
+            | InstallChannel::Portable(_) => true,
+            #[cfg(target_os = "linux")]
+            InstallChannel::AppImage(_) => true,
+            _ => false,
+        }
     }
 
     pub fn has_release_channels(&self) -> bool {
         match self {
-            InstallChannel::AppBundle(_) | InstallChannel::AppImage(_) => true,
+            InstallChannel::AppBundle(_) => true,
+            #[cfg(target_os = "linux")]
+            InstallChannel::AppImage(_) => true,
             #[cfg(windows)]
             InstallChannel::Portable(dir) => dir.join("OpenResearch.exe").is_file(),
             _ => false,
@@ -140,7 +143,7 @@ impl InstallChannel {
     }
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg(target_os = "linux")]
 fn appimage_file(
     exe: &Path,
     appdir: Option<&std::ffi::OsStr>,
@@ -201,7 +204,7 @@ pub fn detect_channel(exe: &Path) -> Result<InstallChannel> {
     Ok(InstallChannel::Unknown)
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(windows)]
 fn portable_outside_prefix(exe: &Path, prefix: &Path) -> Option<PathBuf> {
     if exe_matches_prefix(exe, prefix) {
         return None;
@@ -209,10 +212,10 @@ fn portable_outside_prefix(exe: &Path, prefix: &Path) -> Option<PathBuf> {
     system::paths::portable_dir(exe)
 }
 
+#[cfg(windows)]
 /// Where a replaced Windows binary is parked: `orx.exe.<id>.old` beside it. The
 /// id is fresh per update, so a server still mapping the last one never blocks
 /// the next; [`remove_retired_exes`] sweeps them all.
-#[cfg_attr(not(windows), allow(dead_code))]
 fn retired_path(exe: &Path) -> PathBuf {
     let mut retired = exe.as_os_str().to_owned();
     retired.push(format!(".{}.old", uuid::Uuid::new_v4().simple()));
@@ -247,7 +250,7 @@ pub fn await_replaced_parent() {
     }
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(windows)]
 fn rewrite_receipt_version(path: &Path, version: &str) -> Result<()> {
     let raw = std::fs::read_to_string(path)?;
     let mut receipt: serde_json::Value = serde_json::from_str(&raw)?;
@@ -330,9 +333,8 @@ pub(crate) enum Outcome {
 pub enum UpdateTarget {
     Installer(Receipt),
     AppBundle(PathBuf),
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg(target_os = "linux")]
     AppImage(PathBuf),
-    #[cfg_attr(not(windows), allow(dead_code))]
     Portable(PathBuf),
 }
 
@@ -341,6 +343,7 @@ pub fn preflight(force: bool) -> Result<UpdateTarget> {
     let channel = detect_channel(&exe)?;
     let (receipt, prefix) = match channel {
         InstallChannel::AppBundle(root) => return Ok(UpdateTarget::AppBundle(root)),
+        #[cfg(target_os = "linux")]
         InstallChannel::AppImage(file) => return Ok(UpdateTarget::AppImage(file)),
         InstallChannel::Portable(dir) => {
             probe_writable(&dir).map_err(|e| {
@@ -1010,7 +1013,9 @@ pub fn deferred_update_due() -> bool {
 
 pub fn backend_lock_path() -> Option<PathBuf> {
     let target = match current_channel().ok()? {
-        InstallChannel::AppBundle(root) | InstallChannel::AppImage(root) => root.clone(),
+        InstallChannel::AppBundle(root) => root.clone(),
+        #[cfg(target_os = "linux")]
+        InstallChannel::AppImage(root) => root.clone(),
         _ => current_exe().ok()?,
     };
     Some(target.parent()?.join(BACKEND_LOCK))
@@ -1029,7 +1034,9 @@ fn target_lock_path(target: &UpdateTarget) -> Option<PathBuf> {
                 prefix
             }
         }
-        UpdateTarget::AppBundle(file) | UpdateTarget::AppImage(file) => file.parent()?.into(),
+        UpdateTarget::AppBundle(file) => file.parent()?.into(),
+        #[cfg(target_os = "linux")]
+        UpdateTarget::AppImage(file) => file.parent()?.into(),
         UpdateTarget::Portable(dir) => dir.clone(),
     };
     Some(dir.join(BACKEND_LOCK))
@@ -1115,7 +1122,9 @@ struct PinnedProtocol {
 
 fn current_install_key() -> Option<PathBuf> {
     match current_channel().ok()? {
-        InstallChannel::AppBundle(root) | InstallChannel::AppImage(root) => Some(root.clone()),
+        InstallChannel::AppBundle(root) => Some(root.clone()),
+        #[cfg(target_os = "linux")]
+        InstallChannel::AppImage(root) => Some(root.clone()),
         InstallChannel::Portable(dir) => Some(dir.clone()),
         _ => current_exe().ok(),
     }
@@ -1123,7 +1132,9 @@ fn current_install_key() -> Option<PathBuf> {
 
 fn target_install_key(target: &UpdateTarget) -> Option<PathBuf> {
     match target {
-        UpdateTarget::AppBundle(file) | UpdateTarget::AppImage(file) => Some(file.clone()),
+        UpdateTarget::AppBundle(file) => Some(file.clone()),
+        #[cfg(target_os = "linux")]
+        UpdateTarget::AppImage(file) => Some(file.clone()),
         UpdateTarget::Portable(dir) => Some(dir.clone()),
         UpdateTarget::Installer(receipt) => {
             let prefix = PathBuf::from(&receipt.install_prefix);

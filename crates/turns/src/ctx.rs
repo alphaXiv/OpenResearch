@@ -223,10 +223,13 @@ impl TurnCtx {
         if let Err(error) = Store::open().and_then(|store| {
             TurnsDb(&store).record_cumulative_usage(
                 &self.usage_execution_id,
-                &self.harness,
+                crate::db::UsageSource {
+                    harness: &self.harness,
+                    model,
+                    provider: None,
+                },
                 native_scope,
                 native_turn,
-                model,
                 &total,
                 &last,
             )
@@ -289,9 +292,11 @@ impl TurnCtx {
             TurnsDb(&store).record_usage_sample(
                 &self.usage_execution_id,
                 sample_id,
-                &self.harness,
-                model,
-                provider,
+                crate::db::UsageSource {
+                    harness: &self.harness,
+                    model,
+                    provider,
+                },
                 &usage,
                 cost,
             )
@@ -516,7 +521,12 @@ impl TurnCtx {
                 "harness": self.harness,
                 "profile": self.profile,
             });
-            if let Some(reset_at) = self.usage_resets.account.max(self.usage_resets.model) {
+            if let Some(reset_at) = self
+                .usage_resets
+                .account
+                .max(self.model.as_ref().and(self.usage_resets.model))
+                .filter(|at| *at > system::now_ms())
+            {
                 input["resetAt"] = json!(reset_at);
             }
             state.input = Some(input);

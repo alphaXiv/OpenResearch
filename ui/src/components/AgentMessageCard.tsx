@@ -1,5 +1,5 @@
 import { useContext, useState, type ComponentProps, type MouseEvent } from "react";
-import { ArrowUpRight, ChevronDown, CircleAlert, CircleCheck, CircleX, Compass, MessagesSquare } from "lucide-react";
+import { ArrowUpRight, ChevronDown, CircleAlert, CircleCheck, CircleX, Compass, Infinity as InfinityIcon, MessagesSquare } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 
 import { fmtDuration, modelLabel, tidyModelName, type ChatPart, type SwarmPost } from "../api";
@@ -39,7 +39,23 @@ const SENDER_CLASS = "flex min-w-0 shrink-0 items-center gap-2 py-1.5 ps-3 pe-1 
 const CAPPED_SENDER_CLASS = `${SENDER_CLASS} max-w-[45%]`;
 
 export function AgentMessageCard(props: Props) {
-  return props.part.orx.kind === "run" ? <RunCard {...props} /> : <SentCard {...props} />;
+  const { kind, status } = props.part.orx;
+  if (kind === "other" && (status === "research_continue" || status === "research_review")) return <ResearchWake review={status === "research_review"} />;
+  return kind === "run" ? <RunCard {...props} /> : <SentCard {...props} />;
+}
+
+function ResearchWake({ review }: { review: boolean }) {
+  const Icon = review ? Compass : InfinityIcon;
+  return (
+    <div className="flex w-full items-center gap-3 py-1 text-sm text-subtext">
+      <span aria-hidden="true" className="h-px flex-1 bg-border" />
+      <span className="flex shrink-0 items-center gap-1.5">
+        <Icon size={14} strokeWidth={1.5} aria-hidden="true" />
+        {review ? m.chat_research_wake_review() : m.chat_research_wake_continue()}
+      </span>
+      <span aria-hidden="true" className="h-px flex-1 bg-border" />
+    </div>
+  );
 }
 
 export function AgentMessageCards({ parts, ...props }: Omit<Props, "part"> & { parts: SentPart[] }) {

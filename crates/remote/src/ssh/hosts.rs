@@ -65,7 +65,7 @@ pub fn config_file(system: bool) -> Result<PathBuf> {
     Ok(path)
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(unix)]
 pub(crate) fn without_system(config: &Path) -> Option<Result<PathBuf>> {
     (config == directory().join("config")).then(|| config_file(false))
 }
@@ -343,7 +343,7 @@ pub fn parse(input: &str) -> Result<Block> {
     Ok(Block { host, options })
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(windows)]
 fn literal_backslashes(input: &str) -> String {
     let mut kept = String::new();
     let mut quote = None;

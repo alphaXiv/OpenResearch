@@ -46,14 +46,17 @@ dependency updates.
    Results arrive as messages in this chat.
 6. On each message, reconcile every newly terminal run in `orx runs`,
    read its result from the file `orx logs <runId>` reports (`orx-results`
-   interprets it), then **repair**, **refill**, **promote** the winner, or **stop**.
+   interprets it), then **repair**, **refill**, **promote** the winner, or **review** the direction.
    Once a run answers a node, add what it taught to the node's description
    (references/notes.md). Outside a swarm, weigh the playbook's swarm rule before
    forming the next round.
 
-Stop when the goal is met, or after ~3 consecutive failed or regressed runs.
-When you stop, write up the tree as a descriptively named project artifact (see
-`orx-reports` for naming and folders).
+Research never ends on its own. When the goal is met, or after ~3 results in a
+row that didn't beat the best, review the direction (references/review.md):
+refine, pivot to an adjacent idea, or raise the bar, then keep going. When an
+idea closes or the goal is met, write up the tree as a descriptively named
+project artifact (see `orx-reports` for naming and folders). Only the user
+stops the work, except the rare dead end references/review.md defines.
 
 Close any turn that ran or changed experiments with a short experiment summary:
 one line per relevant node with what it tested, its status, and the headline
@@ -68,6 +71,7 @@ prints it.
 - references/first-launch.md — before the baseline's first run
 - references/loop.md — driving a project toward a goal: each loop step in full, with examples and the four moves after a result
 - references/repair.md — a run failed, or ended without answering its node
+- references/review.md — orx asks for a direction review, results stalled, or the goal is met
 - references/tree-shape.md — choosing a new node's parent, or checking the tree's shape at the start of a round
 - references/notes.md — reading or writing an experiment's description: why it exists, then what it taught
 - references/restructure.md — before moving, archiving, unarchiving or deleting an experiment

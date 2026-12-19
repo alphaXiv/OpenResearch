@@ -54,6 +54,15 @@ pub struct LookResult {
     pub cursor: Value,
 }
 
+pub struct LookOutcome<'a> {
+    pub state: &'a str,
+    pub usage: Option<Value>,
+    pub error: Option<&'a str>,
+    pub summary: Option<(&'a str, &'a str, usize)>,
+    pub results: &'a [LookResult],
+    pub flags: &'a [NewFlag],
+}
+
 const TERMINAL_TRIES: i64 = 2;
 
 pub type WatchCount = (String, u64, u64, String);
@@ -129,19 +138,21 @@ impl RunsDb<'_> {
             > 0)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn finish_watch_look(
         self,
         owners: store::Owners,
         id: i64,
-        state: &str,
         now: i64,
-        usage: Option<Value>,
-        error: Option<&str>,
-        summary: Option<(&str, &str, usize)>,
-        results: &[LookResult],
-        flags: &[NewFlag],
+        outcome: LookOutcome,
     ) -> Result<()> {
+        let LookOutcome {
+            state,
+            usage,
+            error,
+            summary,
+            results,
+            flags,
+        } = outcome;
         let tx = self.begin_immediate()?;
         let runs = self.watch_look_runs(id)?;
         let summary = summary.filter(|&(_, _, size)| size == runs.len());
