@@ -212,6 +212,7 @@ export function createInvalidation(client: WorkspaceClient) {
     "chats.shell": chat(),
     "chats.stopAndArchive": chat(),
     "chats.stopBackground": chat(),
+    "chats.stopResearch": chat(),
     "chats.takeOver": chat(),
     "chats.update": chat(),
     "compute.check": none,

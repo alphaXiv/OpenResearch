@@ -153,4 +153,7 @@ pub struct ChatSessionView {
     pub goal: Option<String>,
     #[schemars(schema_with = "nullable::<bool>")]
     pub limit_timer_stopped: Option<bool>,
+    #[serde(default)]
+    #[schemars(schema_with = "nullable::<bool>")]
+    pub researching: Option<bool>,
 }

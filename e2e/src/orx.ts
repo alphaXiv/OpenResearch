@@ -142,6 +142,7 @@ export async function startOrx({ agent, outside, claude, codex, cursor, antigrav
     if (!response.ok) throw new Error(`${route}: ${response.status} ${await response.text()}`)
     return (await response.json()) as T
   }
+  await api('/api/settings/ui-state', { keepResearching: false })
 
   return {
     url,
@@ -167,7 +168,7 @@ export async function startOrx({ agent, outside, claude, codex, cursor, antigrav
         )
         .toBeTruthy()
       await api(`${prefix}/api/onboarding/complete`, { harness, model })
-      await api(`${prefix}/api/settings/ui-state`, { tourCompleted: true })
+      await api(`${prefix}/api/settings/ui-state`, { tourCompleted: true, keepResearching: false })
     },
     async createProject(name: string): Promise<Project> {
       const path = `${home}/projects/${name}`

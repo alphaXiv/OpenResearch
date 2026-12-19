@@ -1321,6 +1321,27 @@
       }
     },
     {
+      "name": "chats.stopResearch",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/stop-research",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/SessionPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/OkReply"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "chats.subagent",
       "method": "GET",
       "path": "/api/chat/sessions/{id}/subagent",
@@ -7939,6 +7960,13 @@
             "boolean",
             "null"
           ]
+        },
+        "researching": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
         }
       },
       "required": [
@@ -12721,6 +12749,10 @@
       "properties": {
         "note": {
           "type": "string"
+        },
+        "stop": {
+          "type": "boolean",
+          "default": false
         }
       },
       "required": [
@@ -17988,6 +18020,12 @@
             "null"
           ]
         },
+        "keepResearching": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "seenNudges": {
           "type": [
             "array",
@@ -18331,6 +18369,13 @@
             "boolean",
             "null"
           ]
+        },
+        "researching": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
         },
         "background": {
           "anyOf": [
@@ -21920,6 +21965,9 @@
         "statusForNewChats": {
           "type": "boolean"
         },
+        "keepResearching": {
+          "type": "boolean"
+        },
         "machineIcon": {
           "anyOf": [
             {
@@ -21953,6 +22001,7 @@
         "runWatching",
         "seenNudges",
         "statusForNewChats",
+        "keepResearching",
         "machineNames"
       ]
     },

@@ -118,7 +118,7 @@ export type ChatProjectMove = { project: ProjectView; pending: boolean } | { pen
 
 export type ChatProjectReq = { name: string; path: string; project?: string | null; scratch?: boolean | null; proposal?: string | null };
 
-export type ChatSession = { id: string; projectId: string; pendingProject: PendingProject | null; harness: HarnessId; profile: string | null; harnessName: string | null; harnessOptions: HarnessOptions | null; nativeConfiguration?: unknown; nativeModels: HarnessModel[] | null; title: string | null; titleSource: string | null; suggestedProjectName: string | null; model: string | null; serviceTier: string | null; permissionMode: string | null; planMode: boolean; reasoningLevel: string | null; archived: boolean; createdAt: number; updatedAt: number; busy: boolean; paused?: boolean; contextUsage?: ContextUsage | null; activeLeafId: string | null; sideParentSessionId: string | null; delegate: DelegateLink | null; swarmId: string | null; goal: string | null; limitTimerStopped: boolean | null };
+export type ChatSession = { id: string; projectId: string; pendingProject: PendingProject | null; harness: HarnessId; profile: string | null; harnessName: string | null; harnessOptions: HarnessOptions | null; nativeConfiguration?: unknown; nativeModels: HarnessModel[] | null; title: string | null; titleSource: string | null; suggestedProjectName: string | null; model: string | null; serviceTier: string | null; permissionMode: string | null; planMode: boolean; reasoningLevel: string | null; archived: boolean; createdAt: number; updatedAt: number; busy: boolean; paused?: boolean; contextUsage?: ContextUsage | null; activeLeafId: string | null; sideParentSessionId: string | null; delegate: DelegateLink | null; swarmId: string | null; goal: string | null; limitTimerStopped: boolean | null; researching?: boolean | null };
 
 export type ChatSessionDetail = { session: ChatSession; reportedModel?: string | null };
 
@@ -474,7 +474,7 @@ export type MetricsRunReport = { report: RunMetrics; target: TrackioTarget };
 
 export type MilestoneNoted = { noted: boolean; why: string } | { noted: boolean };
 
-export type MilestoneRequest = { note: string };
+export type MilestoneRequest = { note: string; stop?: boolean };
 
 export type ModalSettings = { tokenConfigured: boolean; tokenSource?: ModalTokenSource | null; maskedTokenId?: string | null; maskedTokenSecret?: string | null; processEnv: boolean };
 
@@ -878,7 +878,7 @@ export type SetTelemetryReq = { enabled: boolean };
 
 export type SetTinkerKeyReq = { key: string };
 
-export type SetUiStateReq = { tourCompleted?: boolean | null; preferredAgent?: StoredAgentSelectionReq | null; workspace?: GlobalWorkspaceState | null; nestedDelegation?: boolean | null; opencodeFreeModels?: boolean | null; opencodeReviewModel?: string | null; favoriteModels?: string[] | null; hiddenModels?: string[] | null; hiddenAgents?: string[] | null; modelSectionOrder?: string[] | null; collapsedModelSections?: string[] | null; modelSightings?: unknown; runBanner?: string | null; runWatching?: boolean | null; statusForNewChats?: boolean | null; seenNudges?: string[] | null; machineIcon?: unknown; machineNames?: Record<string, string> | null };
+export type SetUiStateReq = { tourCompleted?: boolean | null; preferredAgent?: StoredAgentSelectionReq | null; workspace?: GlobalWorkspaceState | null; nestedDelegation?: boolean | null; opencodeFreeModels?: boolean | null; opencodeReviewModel?: string | null; favoriteModels?: string[] | null; hiddenModels?: string[] | null; hiddenAgents?: string[] | null; modelSectionOrder?: string[] | null; collapsedModelSections?: string[] | null; modelSightings?: unknown; runBanner?: string | null; runWatching?: boolean | null; statusForNewChats?: boolean | null; keepResearching?: boolean | null; seenNudges?: string[] | null; machineIcon?: unknown; machineNames?: Record<string, string> | null };
 
 export type SetUpdateChannelReq = { channel: ReleaseChannel };
 
@@ -896,7 +896,7 @@ export type SidebarCard = { sessionId: string; session?: SidebarSession | null; 
 
 export type SidebarCursor = { updatedAt: number; id: string };
 
-export type SidebarSession = { id: string; projectId: string; pendingProject: PendingProject | null; harness: HarnessId; profile: string | null; harnessName: string | null; harnessOptions: HarnessOptions | null; nativeConfiguration?: unknown; nativeModels: HarnessModel[] | null; title: string | null; titleSource: string | null; suggestedProjectName: string | null; model: string | null; serviceTier: string | null; permissionMode: string | null; planMode: boolean; reasoningLevel: string | null; archived: boolean; createdAt: number; updatedAt: number; busy: boolean; paused?: boolean; contextUsage?: ContextUsage | null; activeLeafId: string | null; sideParentSessionId: string | null; delegate: DelegateLink | null; swarmId: string | null; goal: string | null; limitTimerStopped: boolean | null; background: ChatBackground | null; awaitingInput: boolean; lastTurn: LastTurn | null; lastRun?: ApiRun | null };
+export type SidebarSession = { id: string; projectId: string; pendingProject: PendingProject | null; harness: HarnessId; profile: string | null; harnessName: string | null; harnessOptions: HarnessOptions | null; nativeConfiguration?: unknown; nativeModels: HarnessModel[] | null; title: string | null; titleSource: string | null; suggestedProjectName: string | null; model: string | null; serviceTier: string | null; permissionMode: string | null; planMode: boolean; reasoningLevel: string | null; archived: boolean; createdAt: number; updatedAt: number; busy: boolean; paused?: boolean; contextUsage?: ContextUsage | null; activeLeafId: string | null; sideParentSessionId: string | null; delegate: DelegateLink | null; swarmId: string | null; goal: string | null; limitTimerStopped: boolean | null; researching?: boolean | null; background: ChatBackground | null; awaitingInput: boolean; lastTurn: LastTurn | null; lastRun?: ApiRun | null };
 
 export type SidebarTotals = { active: number; archived: number };
 
@@ -1062,7 +1062,7 @@ export type UiEvent = { event: "resync.required"; data: Record<string, unknown> 
 
 export type UiEventReq = { name: string; choice?: string | null; step?: string | null; kind?: string | null; experiment?: string | null; slot?: number | null; surface?: string | null; action?: string | null; model?: string | null; harness?: string | null; section?: string | null; new?: boolean | null; free?: boolean | null; pane?: string | null; announcement?: string | null };
 
-export type UiState = { onboardingCompleted: boolean; tourCompleted: boolean; preferredAgent: StoredAgentSelection | null; workspace?: GlobalWorkspaceState | null; nestedDelegation: boolean; opencodeFreeModels: boolean; opencodeReviewModel: string | null; favoriteModels: string[]; hiddenModels: string[]; hiddenAgents: string[]; modelSectionOrder: string[]; collapsedModelSections: string[]; modelSightings?: unknown; runBanner: RunBannerLevel; runWatching: boolean; seenNudges: string[]; createdAt?: number | null; statusForNewChats: boolean; machineIcon?: AgentIcon | null; machineNames: Record<string, string> };
+export type UiState = { onboardingCompleted: boolean; tourCompleted: boolean; preferredAgent: StoredAgentSelection | null; workspace?: GlobalWorkspaceState | null; nestedDelegation: boolean; opencodeFreeModels: boolean; opencodeReviewModel: string | null; favoriteModels: string[]; hiddenModels: string[]; hiddenAgents: string[]; modelSectionOrder: string[]; collapsedModelSections: string[]; modelSightings?: unknown; runBanner: RunBannerLevel; runWatching: boolean; seenNudges: string[]; createdAt?: number | null; statusForNewChats: boolean; keepResearching: boolean; machineIcon?: AgentIcon | null; machineNames: Record<string, string> };
 
 export type UiStateProject = { id: string };
 
@@ -1487,6 +1487,12 @@ export interface Commands {
   };
   "chats.stopBackground": {
     params: BackgroundTaskPath;
+    input: null;
+    output: OkReply;
+    error: ApiError;
+  };
+  "chats.stopResearch": {
+    params: SessionPath;
     input: null;
     output: OkReply;
     error: ApiError;
@@ -2985,6 +2991,7 @@ export const commands = {
   "chats.shownRuns": { method: "GET", path: "/api/chat/shown-runs" },
   "chats.stopAndArchive": { method: "POST", path: "/api/chat/sessions/{id}/stop-and-archive" },
   "chats.stopBackground": { method: "POST", path: "/api/chat/sessions/{id}/background/{task}/stop" },
+  "chats.stopResearch": { method: "POST", path: "/api/chat/sessions/{id}/stop-research" },
   "chats.subagent": { method: "GET", path: "/api/chat/sessions/{id}/subagent" },
   "chats.submission": { method: "GET", path: "/api/chat/sessions/{id}/submissions/{client_id}" },
   "chats.swarm": { method: "GET", path: "/api/chat/sessions/{id}/swarm" },

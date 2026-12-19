@@ -995,6 +995,9 @@ pub struct MilestoneArgs {
     /// What changed, in at most 500 characters, such as "-0.3 BLEU against the baseline".
     #[arg(allow_hyphen_values = true)]
     pub note: String,
+    /// Also stop researching this chat on its own: only after several pivots that all hit the same roadblock. orx refuses until it has asked the chat for 3 direction reviews since the user last wrote or resumed it.
+    #[arg(long)]
+    pub stop: bool,
 }
 
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]

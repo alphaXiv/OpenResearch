@@ -1209,6 +1209,7 @@ export function createApi(
     runBanner?: RunBannerLevel;
     runWatching?: boolean;
     statusForNewChats?: boolean;
+    keepResearching?: boolean;
     seenNudges?: string[];
     machineIcon?: AgentIcon | null;
     machineNames?: Record<string, string>;
@@ -2014,6 +2015,9 @@ export function createApi(
   const interruptChat = (sessionId: string) =>
     call("chats.interrupt", { id: sessionId }, null);
 
+  const stopResearch = (sessionId: string) =>
+    call("chats.stopResearch", { id: sessionId }, null);
+
   const setChatLimitTimer = (sessionId: string, stopped: boolean) =>
     call("chats.setLimitTimer", { id: sessionId }, { stopped });
 
@@ -2405,6 +2409,7 @@ export function createApi(
     interruptChat,
     setChatLimitTimer,
     stopAndArchiveChat,
+    stopResearch,
     stopBackgroundTask,
     respondChat,
     getLocalModels,

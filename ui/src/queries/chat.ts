@@ -579,6 +579,15 @@ export const mutInterruptChat = mutations.define({
   describeResult: null,
 });
 
+export const mutStopResearch = mutations.define({
+  id: "chat/research/stop",
+  mutate: (ws: Workspace, sessionId: string) => ws.api.stopResearch(sessionId),
+  optimistic: () => {},
+  key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
+  describe: "stop researching",
+  describeResult: null,
+});
+
 export const mutStopBackgroundTask = mutations.define({
   id: "chat/background/stop",
   mutate: (ws: Workspace, sessionId: string, taskId: string) => ws.api.stopBackgroundTask(sessionId, taskId),
