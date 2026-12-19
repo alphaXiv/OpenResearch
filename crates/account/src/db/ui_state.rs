@@ -76,6 +76,7 @@ pub struct StoredUiState {
     pub seen_nudges: Vec<String>,
     pub created_at: Option<i64>,
     pub status_for_new_chats: bool,
+    pub keep_researching: bool,
     pub machine_icon: Option<serde_json::Value>,
     #[diesel(deserialize_as = Lossy<BTreeMap<String, String>>)]
     pub machine_names: BTreeMap<String, String>,
@@ -136,6 +137,7 @@ pub struct UiStateChanges {
     pub run_watching: Option<bool>,
     pub seen_nudges: Option<serde_json::Value>,
     pub status_for_new_chats: Option<bool>,
+    pub keep_researching: Option<bool>,
     pub machine_icon: Option<Option<serde_json::Value>>,
     pub machine_names: Option<serde_json::Value>,
 }

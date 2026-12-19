@@ -51,6 +51,7 @@ import {
   mutSelectChatBranch,
   mutSetChatConfiguration,
   mutSteerQueuedMessage,
+  mutStopResearch,
   mutEditQueuedMessage,
 } from "../queries/chat";
 import { useMutate } from "@clo/react-mutation";
@@ -169,6 +170,7 @@ import { BackgroundTaskBanner } from "./BackgroundTaskBanner";
 import { StatusReport } from "./StatusReport";
 import { LimitBanner } from "./LimitBanner";
 import type { ShownRun } from "../runMonitor/types";
+import { PerTokenWarning } from "./PerTokenWarning";
 import { SettingsHeader, harnessSetupPath, type SettingsTab } from "./SettingsPage";
 import { SkillMenu } from "./SkillMenu";
 import { MentionMenu, type MentionMatch } from "./MentionMenu";
@@ -1119,6 +1121,10 @@ export function ChatPanel({
     && activeHarness.models.length === 0
     && Boolean(activeHarness.catalogEmpty)
     && !acpModel;
+  const billedPerToken = activeHarness?.authMethod === "apiKey" || activeHarness?.authMethod === "thirdParty"
+    || (!activeHarness?.authMethod && selectedModel?.free === false);
+  const researching = openSession?.researching === true && uiState?.keepResearching !== false;
+  const composerEmpty = !bashMode && !draft.trim() && attachments.length === 0 && annotations.length === 0;
   const hasSelectedModel = !!selectedModel || (keepsUnlistedModel(activeHarness) && !!composerSelection?.model);
   const canRun = !!activeHarness?.agentReady && !confirmedEmpty && (!!activeId || !!sideParentSessionId || hasSelectedModel);
   // OpenCode reports a text-only model's image Read as both success and error, so refuse up front.
@@ -4149,13 +4155,17 @@ export function ChatPanel({
                         {m.swarm_question_ask_director()}
                       </Button>
                     </>
-                  ) : busy ? (
+                  ) : busy || (researching && composerEmpty) ? (
                     <Tooltip interactive content={m.chat_panel_stop()}>
                       <IconButton
                         className="send-btn"
                         variant="filled"
                         aria-label={m.chat_panel_stop()}
                         onClick={() => {
+                          if (!busy) {
+                            if (activeId) mutStopResearch.run(workspace, activeId);
+                            return;
+                          }
                           if (!confirmStop) {
                             stop();
                             return;
@@ -4174,7 +4184,7 @@ export function ChatPanel({
                         <X size={16} />
                       </IconButton>
                     </Tooltip>
-                  ) : paused && !bashMode && !draft.trim() && attachments.length === 0 && annotations.length === 0 ? (
+                  ) : paused && composerEmpty ? (
                     <Tooltip interactive content={m.chat_panel_resume()}>
                       <IconButton
                         className="send-btn"
@@ -4314,6 +4324,9 @@ export function ChatPanel({
                     <Bell size={16} />
                   </IconButton>
                 </Tooltip>
+              )}
+              {researching && billedPerToken && (
+                <PerTokenWarning />
               )}
               {(sessionGoal || goalArmed) && (
                 <Tooltip interactive content={goalArmed ? m.goal_command_description() : m.chat_panel_clear_goal({ goal: autoDir(sessionGoal) })}>

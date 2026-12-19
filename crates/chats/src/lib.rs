@@ -15,6 +15,7 @@ mod playbook;
 mod project_move;
 mod queue;
 mod report;
+mod research;
 mod run_notices;
 mod settings;
 mod shell;
@@ -280,6 +281,13 @@ pub(crate) fn session_json_with(
             .map_err(|error| eprintln!("orx up: limit timer of {}: {error}", s.id))
             .ok()
     });
+    let researching = store.and_then(|store| {
+        ChatsDb(store)
+            .research_chat(&s.id)
+            .map(|research| research.is_some())
+            .map_err(|error| eprintln!("orx up: research of {}: {error:#}", s.id))
+            .ok()
+    });
     let paused = store.is_some_and(|store| {
         let paused_at = ChatsDb(store)
             .chat_paused_at(&s.id)
@@ -320,6 +328,7 @@ pub(crate) fn session_json_with(
         swarm_id,
         goal: s.goal.clone(),
         limit_timer_stopped,
+        researching,
     }
 }
 
@@ -939,6 +948,11 @@ impl Chats {
             chat.runs.events(),
             chat.lease_gate.clone(),
         ));
+        tokio::spawn(research::run_research(
+            chat.clone(),
+            chat.runs.events(),
+            chat.lease_gate.clone(),
+        ));
         let (stop, stopped) = tokio::sync::watch::channel(());
         let task = tokio::spawn(report::keep_reporting(chat.clone(), stopped));
         *chat.reporter.lock().unwrap() = Some((stop, task));
@@ -1359,6 +1373,9 @@ impl Chats {
             }
         }
         if !text.trim().is_empty() || !attachments.is_empty() || !annotations.is_empty() {
+            if orx.is_none() {
+                ChatsDb(&Store::open()?).arm_chat_research(session_id, now_ms())?;
+            }
             let sink = self
                 .turns
                 .steering()
@@ -1487,6 +1504,9 @@ impl Chats {
                     "This message was submitted as steering; delivery could not be confirmed"
                 ));
             }
+        }
+        if orx.is_none() {
+            ChatsDb(&Store::open()?).arm_chat_research(session_id, now_ms())?;
         }
         let transcript = TranscriptDisplay {
             orx: orx.into_iter().collect(),
@@ -1652,6 +1672,7 @@ impl Chats {
             }
             None => None,
         };
+        ChatsDb(&store).arm_chat_research(session_id, now_ms())?;
         if self.unpause(session_id, Some(paused_at)).await? {
             self.kick_queue(session_id.to_string(), Duration::ZERO);
         }
@@ -2989,6 +3010,7 @@ impl Chats {
                     _ => None,
                 };
                 let (text, shown) = req.as_written(text);
+                ChatsDb(&Store::open()?).arm_chat_research(&req.session_id, now_ms())?;
                 self.send_message_showing(
                     &req.session_id,
                     SendTurnRequest {

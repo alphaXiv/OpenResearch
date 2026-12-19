@@ -2601,6 +2601,33 @@ impl Command for InterruptChat {
     }
 }
 
+pub struct StopResearch;
+
+impl Command for StopResearch {
+    const NAME: &'static str = "chats.stopResearch";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/chat/sessions/{id}/stop-research";
+    type Path = SessionPath;
+    type Input = ();
+    type Output = OkReply;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        cx: Cx,
+        SessionPath { id }: SessionPath,
+        (): (),
+    ) -> std::result::Result<OkReply, ApiError> {
+        let session = {
+            let store = Store::open()?;
+            ChatsDb(&store).stop_chat_research(&id, now_ms())?;
+            store.get_chat_session(&id)?
+        };
+        cx.chat.emit_session(session).await;
+        Ok(OK)
+    }
+}
+
 #[derive(Deserialize, schemars::JsonSchema)]
 pub struct LimitTimerReq {
     stopped: bool,
@@ -3058,6 +3085,8 @@ pub struct Milestone;
 #[derive(Serialize, Deserialize, schemars::JsonSchema)]
 pub struct MilestoneRequest {
     pub note: String,
+    #[serde(default)]
+    pub stop: bool,
 }
 
 #[derive(Serialize, Deserialize, schemars::JsonSchema)]
@@ -3079,7 +3108,7 @@ impl Command for Milestone {
     type Cx = Cx;
 
     async fn handle(
-        _: Cx,
+        cx: Cx,
         SessionPath { id }: SessionPath,
         request: MilestoneRequest,
     ) -> std::result::Result<MilestoneNoted, ApiError> {
@@ -3098,18 +3127,47 @@ impl Command for Milestone {
                 ),
             ));
         }
-        let store = Store::open()?;
-        // Not 404, which `orx milestone` reads as an `orx up` older than this route.
-        let chat = store.get_chat_session(&id)?.ok_or_else(|| {
-            ApiError(
-                StatusCode::GONE,
-                format!("Chat {id} no longer exists, so it has no status report."),
-            )
-        })?;
-        Ok(match report::milestone(&store, &chat, &note)? {
-            report::Milestone::Noted => MilestoneNoted::Noted { noted: true },
-            report::Milestone::Skipped(why) => MilestoneNoted::Skipped { noted: false, why },
-        })
+        let (noted, stopped) = {
+            let store = Store::open()?;
+            // Not 404, which `orx milestone` reads as an `orx up` older than this route.
+            let chat = store.get_chat_session(&id)?.ok_or_else(|| {
+                ApiError(
+                    StatusCode::GONE,
+                    format!("Chat {id} no longer exists, so it has no status report."),
+                )
+            })?;
+            if request.stop {
+                match crate::research::may_stop(&store, &id)? {
+                    crate::research::Stop::NotResearching => {
+                        return Err(ApiError(
+                            StatusCode::CONFLICT,
+                            "This chat isn't researching on its own, so there is nothing to stop and nothing was noted. Run `orx milestone \"<what changed>\"` without --stop.".into(),
+                        ));
+                    }
+                    crate::research::Stop::TooSoon { reviews } => {
+                        return Err(ApiError(
+                            StatusCode::CONFLICT,
+                            format!(
+                                "Not yet, and nothing was noted: orx has asked this chat for {reviews} of the {} direction reviews needed since the user last wrote or resumed it. Pivot to an adjacent idea you haven't tried (`orx-experiment-tree` references/review.md) and record it with `orx milestone \"<move: why>\"`, or, if only the user can unblock it, ask with the question tool and take your fallback.",
+                                crate::research::REVIEWS_BEFORE_STOP
+                            ),
+                        ));
+                    }
+                    crate::research::Stop::Allowed => {}
+                }
+            }
+            let noted = match report::milestone(&store, &chat, &note)? {
+                report::Milestone::Noted => MilestoneNoted::Noted { noted: true },
+                report::Milestone::Skipped(why) => MilestoneNoted::Skipped { noted: false, why },
+            };
+            if !request.stop {
+                return Ok(noted);
+            }
+            ChatsDb(&store).stop_chat_research(&id, now_ms())?;
+            (noted, store.get_chat_session(&id)?)
+        };
+        cx.chat.emit_session(stopped).await;
+        Ok(noted)
     }
 }
 
