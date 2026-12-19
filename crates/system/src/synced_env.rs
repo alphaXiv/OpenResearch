@@ -1,5 +1,12 @@
 use crate::config::home_dir;
 use crate::error::Result;
+use std::path::PathBuf;
+
+fn synced_env_path() -> Option<PathBuf> {
+    crate::shell_env::dev_config_dir()
+        .or_else(|| home_dir().map(|home| home.join(".openresearch")))
+        .map(|dir| dir.join("env"))
+}
 
 /// Look up a var from the box's synced env file (`~/.openresearch/env`, written
 /// by the api's env sync). Needed because non-interactive shells never source
@@ -8,8 +15,7 @@ use crate::error::Result;
 /// format the api writes: `export KEY='value'` with `\` doubled and `'`
 /// written as `'\''`.
 pub fn synced_env_var(key: &str) -> Option<String> {
-    let path = home_dir()?.join(".openresearch").join("env");
-    let content = std::fs::read_to_string(path).ok()?;
+    let content = std::fs::read_to_string(synced_env_path()?).ok()?;
     let prefix = format!("export {key}='");
     for line in content.lines() {
         let Some(rest) = line.strip_prefix(&prefix) else {
@@ -27,7 +33,7 @@ pub fn synced_env_var(key: &str) -> Option<String> {
 }
 
 pub fn list_synced_env() -> Vec<(String, String)> {
-    let Some(path) = home_dir().map(|h| h.join(".openresearch").join("env")) else {
+    let Some(path) = synced_env_path() else {
         return Vec::new();
     };
     let Ok(content) = std::fs::read_to_string(path) else {
@@ -53,7 +59,7 @@ pub fn list_synced_env() -> Vec<(String, String)> {
 }
 
 pub fn remove_synced_env_var(key: &str) -> Result<()> {
-    let Some(path) = home_dir().map(|h| h.join(".openresearch").join("env")) else {
+    let Some(path) = synced_env_path() else {
         return Ok(());
     };
     let Ok(existing) = std::fs::read_to_string(&path) else {
@@ -79,11 +85,8 @@ pub fn write_synced_env_var(key: &str, value: &str) -> Result<()> {
 
 pub fn write_synced_env_vars(values: &[(&str, &str)]) -> Result<()> {
     use anyhow::anyhow;
-    let dir = home_dir()
-        .ok_or_else(|| anyhow!("no home directory"))?
-        .join(".openresearch");
-    std::fs::create_dir_all(&dir)?;
-    let path = dir.join("env");
+    let path = synced_env_path().ok_or_else(|| anyhow!("no home directory"))?;
+    std::fs::create_dir_all(path.parent().unwrap())?;
     let existing = std::fs::read_to_string(&path).unwrap_or_default();
     let mut lines: Vec<String> = existing.lines().map(str::to_string).collect();
     for (key, value) in values {

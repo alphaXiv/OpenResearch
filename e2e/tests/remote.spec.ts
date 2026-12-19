@@ -1,5 +1,4 @@
-import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
 import { composer, expect, test } from '../src/test.ts'
@@ -117,7 +116,7 @@ test('the project sidebar groups remote chats and reconnects without hiding loca
   await expect(renamed).toBeVisible()
 })
 
-test('a remote whose tunnel stops answering reconnects on its own', async ({ page, launchOrx }) => {
+test('a remote reconnects on its own after the link freezes and thaws', async ({ page, launchOrx }) => {
   test.setTimeout(120_000)
   const orx = await launchOrx()
   await orx.onboard()
@@ -132,14 +131,16 @@ test('a remote whose tunnel stops answering reconnects on its own', async ({ pag
   const [remote] = await sessions()
   const tunnelPid = path.join(remoteHome, 'tunnel.pid')
   const frozen = readFileSync(tunnelPid, 'utf8')
-  process.kill(Number(frozen), 'SIGSTOP')
-  try {
-    await expect.poll(() => readFileSync(tunnelPid, 'utf8'), { message: 'a new tunnel replaces the one that stopped answering', timeout: 60_000 }).not.toBe(frozen)
-    await expect.poll(async () => (await sessions())[0].status, { timeout: 30_000 }).toBe('connected')
-    await expect(await page.request.get(`${orx.url}/_orx/workspaces/${remote.id}/api/health`), 'the workspace answers through the new tunnel').toBeOK()
-  } finally {
-    spawnSync('kill', ['-CONT', frozen])
+  const link = path.join(remoteHome, 'tunnel-link.json')
+  const configure = (shape: { frozen?: boolean; latencyMs?: number; bytesPerSecond?: number }) => {
+    writeFileSync(`${link}.tmp`, JSON.stringify(shape))
+    renameSync(`${link}.tmp`, link)
   }
+  configure({ frozen: true })
+  await expect.poll(() => readFileSync(tunnelPid, 'utf8'), { message: 'a new tunnel replaces the one that stopped answering', timeout: 60_000 }).not.toBe(frozen)
+  configure({ latencyMs: 20, bytesPerSecond: 32_768 })
+  await expect.poll(async () => (await sessions())[0].status, { timeout: 30_000 }).toBe('connected')
+  await expect(await page.request.get(`${orx.url}/_orx/workspaces/${remote.id}/api/health`), 'the workspace answers through the shaped link').toBeOK()
 })
 
 test('a remote that fails to connect offers a chat on this computer to debug it', async ({ page, launchOrx }) => {

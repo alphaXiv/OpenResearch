@@ -168,7 +168,7 @@ impl Runtime {
                     control_dir: control_dir(&self.data_dir),
                     binary_dir: None,
                     #[cfg(unix)]
-                    sharing_home: system::paths::home_dir(),
+                    sharing_home: remote::ssh::sharing::home(),
                     askpass_executable: system::paths::spawnable_exe()?,
                 },
                 Store::open_at(self.data_dir.clone())?,
@@ -298,7 +298,7 @@ impl Runtime {
 
     async fn supervise(self: Arc<Self>) {
         #[cfg(unix)]
-        if let Some(home) = system::paths::home_dir() {
+        if let Some(home) = remote::ssh::sharing::home() {
             if let Err(error) = remote::ssh::sharing::retire_legacy(&home) {
                 eprintln!("orx up: could not retire the 0.2.x SSH configuration: {error:#}");
             }

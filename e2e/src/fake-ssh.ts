@@ -1,7 +1,9 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
-import { createServer, connect } from 'node:net'
+import { EventEmitter, once } from 'node:events'
+import { existsSync, mkdirSync, readFileSync, renameSync, watch, writeFileSync } from 'node:fs'
+import { createServer, connect, type Socket } from 'node:net'
 import path from 'node:path'
+import { pipeline } from 'node:stream/promises'
 
 const args = process.argv.slice(2)
 if (args.includes('-G') || args.includes('-V')) {
@@ -41,14 +43,52 @@ const env = {
   TMPDIR: path.join(home, 'tmp'),
 }
 
+type LinkShape = { bytesPerSecond?: number; latencyMs?: number; drop?: boolean; frozen?: boolean }
+const shapeFile = path.join(home, 'tunnel-link.json')
+let shape: LinkShape = {}
+const changes = new EventEmitter()
+changes.setMaxListeners(0)
+const sockets = new Set<Socket>()
+
+function readShape() {
+  shape = existsSync(shapeFile) ? JSON.parse(readFileSync(shapeFile, 'utf8')) : {}
+  if (shape.drop) for (const socket of sockets) socket.destroy()
+  changes.emit('shape')
+}
+
+async function* shapeTraffic(source: AsyncIterable<Buffer>, { signal }: { signal?: AbortSignal } = {}) {
+  for await (const chunk of source) {
+    while (shape.frozen) await once(changes, 'shape', { signal })
+    const { bytesPerSecond, latencyMs = 0 } = shape
+    const delay = latencyMs + (bytesPerSecond ? Math.ceil(chunk.length * 1000 / bytesPerSecond) : 0)
+    if (delay > 0) {
+      const timer = AbortSignal.timeout(delay)
+      await once(timer, 'abort', { signal })
+    }
+    while (shape.frozen) await once(changes, 'shape', { signal })
+    yield chunk
+  }
+}
+
 const proxy = args.includes('-L')
   ? await new Promise<ReturnType<typeof createServer>>((resolve) => {
       const [, localPort, , remotePort] = forward.split(':')
+      watch(home, { persistent: false }, (_event, filename) => {
+        if (filename === path.basename(shapeFile)) readShape()
+      })
+      readShape()
       const server = createServer((socket) => {
+        if (shape.drop) {
+          socket.destroy()
+          return
+        }
         const upstream = connect(Number(remotePort), '127.0.0.1')
-        socket.pipe(upstream).pipe(socket)
-        socket.on('error', () => upstream.destroy())
-        upstream.on('error', () => socket.destroy())
+        sockets.add(socket)
+        const transfer = [pipeline(socket, shapeTraffic, upstream), pipeline(upstream, shapeTraffic, socket)]
+        void Promise.all(transfer).catch(() => {
+          socket.destroy()
+          upstream.destroy()
+        }).finally(() => sockets.delete(socket))
       })
       server.listen(Number(localPort), '127.0.0.1', () => resolve(server))
     })

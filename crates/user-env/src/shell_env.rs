@@ -3,10 +3,11 @@ use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-pub const IMPORTED: [&str; 11] = [
+pub const IMPORTED: [&str; 12] = [
     "PATH",
     "ORX_DATA_DIR",
     "ORX_CACHE_DIR",
+    "ORX_CONFIG_DIR",
     "XDG_DATA_HOME",
     "XDG_CONFIG_HOME",
     "OPENCODE_DB",
@@ -332,9 +333,18 @@ pub fn parse_probe(stdout: &str, marker: &str) -> Option<HashMap<&'static str, O
         .then_some(vars)
 }
 
+pub fn dev_config_dir() -> Option<PathBuf> {
+    if option_env!("ORX_OFFICIAL_RELEASE_BUILD").is_some() || cfg!(feature = "test-hooks") {
+        return None;
+    }
+    var("ORX_CONFIG_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
 #[cfg(windows)]
 pub fn portable_git_base() -> Option<PathBuf> {
-    crate::home::data_local_dir().map(|dir| dir.join("OpenResearch"))
+    dev_config_dir().or_else(|| crate::home::data_local_dir().map(|dir| dir.join("OpenResearch")))
 }
 
 #[cfg(windows)]

@@ -12,6 +12,7 @@ use axum::routing::{get, post};
 use axum::{Json, RequestExt as _, Router};
 use futures::TryStreamExt as _;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tokio::process::Command;
 use tokio::sync::{watch, Mutex, RwLock};
 use tower::ServiceExt as _;
@@ -933,6 +934,11 @@ async fn install_matching_build(
     host: &str,
     paths: &RemoteInstallPaths,
 ) -> Result<RemoteOrx> {
+    if dev_remote_registry().is_some() {
+        return Err(anyhow!(
+            "Update OpenResearch on '{host}' with node dev.ts remote {host}."
+        ));
+    }
     let probed = probe_remote_orx_path(target, host, &paths.binary).await?;
     let installed = match &probed {
         RemoteOrxProbe::Trusted(orx) => Some(orx.clone()),
@@ -2560,10 +2566,62 @@ pub(crate) async fn save_remote_install_paths(
     write_remote_json(target, host, &paths.settings, &settings).await
 }
 
+fn dev_remote_registry() -> Option<std::ffi::OsString> {
+    std::env::var_os("ORX_DEV_REMOTES")
+        .filter(|_| option_env!("ORX_OFFICIAL_RELEASE_BUILD").is_none())
+}
+
+fn dev_remote_paths(host: &str) -> Result<Option<RemoteInstallPaths>> {
+    let Some(registry) = dev_remote_registry() else {
+        return Ok(None);
+    };
+    #[derive(Deserialize)]
+    struct DevRemote {
+        root: String,
+        user: String,
+    }
+    let entry = std::path::PathBuf::from(registry).join(format!("{:x}", Sha256::digest(host)));
+    let raw = match std::fs::read(&entry) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(anyhow!(
+                "Install this worktree's OpenResearch on '{host}' with node dev.ts remote {host}."
+            ));
+        }
+        result => result.with_context(|| {
+            format!(
+                "Could not read dev install for '{host}' at {}",
+                entry.display()
+            )
+        })?,
+    };
+    let DevRemote { root, user } =
+        serde_json::from_slice::<DevRemote>(&raw).with_context(|| {
+            format!(
+                "Could not parse dev install for '{host}' at {}",
+                entry.display()
+            )
+        })?;
+    if !is_posix_absolute(&root) || root == "/" {
+        return Err(anyhow!(
+            "Invalid dev root for '{host}': {root}. Run node dev.ts remote {host} again."
+        ));
+    }
+    Ok(Some(RemoteInstallPaths {
+        user,
+        binary: posix_join(&root, "bin/orx"),
+        database: posix_join(&root, "data/store.db"),
+        cache: posix_join(&root, "cache/repos"),
+        settings: posix_join(&root, "config/settings.json"),
+    }))
+}
+
 pub(crate) async fn remote_install_paths(
     target: &SshTarget,
     host: &str,
 ) -> Result<RemoteInstallPaths> {
+    if let Some(paths) = dev_remote_paths(host)? {
+        return Ok(paths);
+    }
     let probe = remote_login_orx_cmd(&format!(
         "abs_path() {{ case \"$1\" in /*) printf '%s' \"$1\" ;; *) printf '%s/%s' \"$HOME\" \"$1\" ;; esac; }}; \
          cargo_root=${{CARGO_HOME:-$HOME/.cargo}}; \
@@ -2609,6 +2667,16 @@ fn apply_remote_settings(
 }
 
 pub(crate) async fn find_remote_orx(target: &SshTarget, host: &str) -> Result<Option<RemoteOrx>> {
+    if let Some(paths) = dev_remote_paths(host)? {
+        return match probe_remote_orx_path(target, host, &paths.binary).await? {
+            RemoteOrxProbe::Trusted(orx) => Ok(Some(orx)),
+            RemoteOrxProbe::Rejected(rejection) => Err(remote_orx_rejection_error(host, &rejection)),
+            RemoteOrxProbe::Missing => Err(anyhow!(
+                "Could not find the dev build at {} on '{host}'. Run node dev.ts remote {host} again.",
+                paths.binary
+            )),
+        };
+    }
     let probe = remote_login_orx_cmd(&remote_orx_probe(
         "p=$(command -v orx 2>/dev/null || true); \
          p=$(readlink -f \"$p\" 2>/dev/null || realpath \"$p\" 2>/dev/null || true);",
@@ -2680,8 +2748,13 @@ async fn probe_remote_orx_path(
     path: &str,
 ) -> Result<RemoteOrxProbe> {
     let path = system::process::sh_quote(path);
+    let resolve = if dev_remote_registry().is_some() {
+        "[ \"$resolved\" = \"$p\" ] || p=;"
+    } else {
+        "p=$resolved;"
+    };
     let probe = remote_login_orx_cmd(&remote_orx_probe(&format!(
-        "p={path}; p=$(readlink -f \"$p\" 2>/dev/null || realpath \"$p\" 2>/dev/null || true);"
+        "p={path}; resolved=$(readlink -f \"$p\" 2>/dev/null || realpath \"$p\" 2>/dev/null || true); {resolve}"
     )));
     let output = crate::ssh::direct_run(target, &probe, None)
         .await
