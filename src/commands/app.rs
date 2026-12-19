@@ -309,62 +309,55 @@ pub async fn run() {
     #[cfg(target_os = "linux")]
     let media_available = media::available().await;
     let discovered = match crate::commands::remote_host::canonical_data_dir() {
-        Ok(data_dir) => crate::commands::remote_host::ServerDescriptor::live(&data_dir)
-            .await
-            .map(|server| (data_dir, server)),
+        Ok(data_dir) => crate::commands::remote_host::ServerDescriptor::live(&data_dir).await,
         Err(error) => Err(error),
     };
-    let mut remote_instance: Option<String> = None;
+    #[cfg(unix)]
+    let mut remote_host_port: Option<u16> = None;
+    #[cfg(not(unix))]
+    let remote_host_port: Option<u16> = None;
     let mut initial_stop: Option<imp::ServerStop> = None;
     match discovered {
-        Ok((data_dir, Some(server))) => {
-            if server.remote_host
-                || crate::commands::remote_host::is_remote_auth_server(server.port).await
-            {
-                #[cfg(unix)]
-                match crate::commands::remote_host::hand_off_remote_host(&data_dir, &server).await {
-                    Ok(crate::commands::remote_host::TakeoverOutcome::HandedOff {
-                        instance_id,
-                    }) => {
-                        remote_instance = Some(instance_id);
+        Ok(Some(server)) => {
+            let remote_auth_server = if server.remote_host {
+                Ok(true)
+            } else {
+                crate::commands::remote_host::is_remote_auth_server(server.port).await
+            };
+            match remote_auth_server {
+                Ok(true) => {
+                    #[cfg(unix)]
+                    {
+                        remote_host_port = Some(server.port);
                     }
-                    Ok(crate::commands::remote_host::TakeoverOutcome::NewerHost { build }) => {
+                    #[cfg(not(unix))]
+                    {
                         initial_stop = Some(imp::ServerStop::message(format!(
-                            "A newer OpenResearch remote host ({build}) is running on this \
-                             computer. Update OpenResearch, then start it again."
+                            "An OpenResearch remote host is already running on port {}.",
+                            server.port
                         )));
                     }
-                    Ok(crate::commands::remote_host::TakeoverOutcome::Refused(message)) => {
-                        initial_stop = Some(imp::ServerStop::message(message));
-                    }
-                    Err(error) => {
-                        initial_stop = Some(imp::ServerStop::message(error.to_string()));
-                    }
                 }
-                #[cfg(not(unix))]
-                {
-                    let _ = data_dir;
-                    initial_stop = Some(imp::ServerStop::message(format!(
-                        "An OpenResearch remote host is already running on port {}.",
-                        server.port
-                    )));
+                Ok(false) => {
+                    #[cfg(target_os = "macos")]
+                    imp::run_event_loop(server.port, imp::ServerLaunch::External);
+                    #[cfg(not(target_os = "macos"))]
+                    imp::run_event_loop(
+                        server.port,
+                        imp::ServerLaunch::External,
+                        #[cfg(target_os = "linux")]
+                        media_available,
+                        focus_requests,
+                        link.as_deref().and_then(link_path),
+                    );
+                    return;
                 }
-            } else {
-                #[cfg(target_os = "macos")]
-                imp::run_event_loop(server.port, imp::ServerLaunch::External);
-                #[cfg(not(target_os = "macos"))]
-                imp::run_event_loop(
-                    server.port,
-                    imp::ServerLaunch::External,
-                    #[cfg(target_os = "linux")]
-                    media_available,
-                    focus_requests,
-                    link.as_deref().and_then(link_path),
-                );
-                return;
+                Err(error) => {
+                    initial_stop = Some(imp::ServerStop::message(format!("{error:#}")));
+                }
             }
         }
-        Ok((_, None)) => {}
+        Ok(None) => {}
         Err(error) => {
             crate::show_error_dialog(&error.to_string());
             return;
@@ -374,7 +367,9 @@ pub async fn run() {
     // as after a crash the port the agents it left running call. Otherwise a fixed port, since
     // the window's localStorage is keyed by origin, falling back to an ephemeral one when a
     // terminal `orx up` or another app holds it.
-    let port_is_free = |port: &u16| std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok();
+    let port_is_free = |port: &u16| {
+        remote_host_port != Some(*port) && std::net::TcpListener::bind(("127.0.0.1", *port)).is_ok()
+    };
     let port = std::env::var(crate::updates::APP_RELAUNCH_PORT_ENV)
         .ok()
         .and_then(|port| port.parse::<u16>().ok())
@@ -389,7 +384,7 @@ pub async fn run() {
         });
     let launch = match initial_stop {
         Some(stop) => imp::ServerLaunch::Stopped(stop),
-        None => imp::ServerLaunch::Managed(start_server(port, remote_instance.as_deref())),
+        None => imp::ServerLaunch::Managed(start_server(port)),
     };
     #[cfg(target_os = "macos")]
     imp::run_event_loop(port, launch);
@@ -410,7 +405,7 @@ pub fn run_dev(port: u16) {
 }
 
 #[cfg(desktop_app)]
-fn start_server(port: u16, remote_instance: Option<&str>) -> std::io::Result<std::process::Child> {
+fn start_server(port: u16) -> std::io::Result<std::process::Child> {
     #[cfg(target_os = "linux")]
     let mut server = match crate::updates::running_appimage() {
         Some(appimage) => {
@@ -426,9 +421,6 @@ fn start_server(port: u16, remote_instance: Option<&str>) -> std::io::Result<std
     #[cfg(not(target_os = "macos"))]
     if std::env::var_os(APP_NO_TELEMETRY_ENV).is_some() {
         server.arg("--no-telemetry");
-    }
-    if let Some(instance) = remote_instance {
-        server.env("ORX_REMOTE_INSTANCE", instance);
     }
     server
         .args(["up", "--app-window", "--port", &port.to_string()])
@@ -1128,10 +1120,30 @@ mod imp {
         let shown = Rc::new(Cell::new(false));
         let page_ready = Rc::new(Cell::new(false));
         let replaced = Rc::new(RefCell::new(HashMap::new()));
+        let update_ipc_message = format!("server:update:{}", uuid::Uuid::new_v4());
+        let update_ipc_script = format!(
+            "(() => {{\
+             const expectedOrigin = {};\
+             const signed = {};\
+             if (window.self !== window.top) return;\
+             Object.defineProperty(window, '__orxRequestServerUpdate', {{\
+               value: () => {{\
+                 if (window.self === window.top && window.location.origin === expectedOrigin) {{\
+                   window.ipc?.postMessage(signed);\
+                 }}\
+               }},\
+               configurable: false,\
+               writable: false,\
+             }});\
+             }})();",
+            serde_json::to_string(&origin).unwrap_or_else(|_| "\"\"".into()),
+            serde_json::to_string(&update_ipc_message).unwrap_or_else(|_| "\"\"".into()),
+        );
         let builder = WebViewBuilder::new()
             .with_accept_first_mouse(true)
             .with_transparent(material)
             .with_initialization_script("window.__ORX_DESKTOP__ = true;")
+            .with_initialization_script_for_main_only(update_ipc_script, true)
             .with_initialization_script_for_main_only(
                 include_str!("desktop_zoom.js")
                     .replace("__ORX_ZOOM_PLATFORM__", std::env::consts::OS),
@@ -1193,12 +1205,10 @@ mod imp {
         let builder = builder.with_ipc_handler({
             #[cfg(not(target_os = "linux"))]
             let window = window.clone();
-            #[cfg(target_os = "macos")]
             let origin = origin.clone();
             let proxy = event_loop.create_proxy();
             move |request| {
                 let message = request.body().as_str();
-                #[cfg(target_os = "macos")]
                 let from_dashboard = super::is_dashboard_url(&request.uri().to_string(), &origin);
                 match message {
                     "page-zoom:sync" => {
@@ -1219,13 +1229,13 @@ mod imp {
                     "close:asking" => {
                         let _ = proxy.send_event(UserEvent::CloseAsked);
                     }
-                    "server:start" => {
+                    "server:start" if from_dashboard => {
                         let _ = proxy.send_event(UserEvent::StartServer);
                     }
-                    "server:update" => {
+                    message if from_dashboard && message == update_ipc_message => {
                         let _ = proxy.send_event(UserEvent::StartUpdate);
                     }
-                    "server:asking" => {
+                    "server:asking" if from_dashboard => {
                         let _ = proxy.send_event(UserEvent::StoppedAsked);
                     }
                     "app:quit" => {
@@ -1544,7 +1554,12 @@ mod imp {
                     }
                 }
             }
-            Event::UserEvent(UserEvent::StartUpdate) if !server_running && !updating && matches!(quit, Quit::No) => {
+            Event::UserEvent(UserEvent::StartUpdate)
+                if !server_running
+                    && !updating
+                    && matches!(quit, Quit::No)
+                    && last_stop.as_ref().is_some_and(|stop| stop.can_update) =>
+            {
                 updating = true;
                 if !links.page_ready.get() && !super::windowless() {
                     let _ = webview.load_html(UPDATING_HTML);
@@ -1584,9 +1599,10 @@ mod imp {
                 }
             }
             Event::UserEvent(UserEvent::StartServer) if !server_running && !updating && matches!(quit, Quit::No) => {
-                match super::start_server(port, None) {
+                match super::start_server(port) {
                     Ok(server) => {
                         server_running = true;
+                        last_stop = None;
                         watch_server(server, proxy.clone());
                         let ready = proxy.clone();
                         tokio::spawn(async move {
@@ -1881,29 +1897,22 @@ mod imp {
   :root { color-scheme: light dark; }
   html, body {
     margin: 0; height: 100%; display: flex; align-items: center; justify-content: center;
-    background: #fafafa; color: #18181b;
+    background: Canvas; color: CanvasText;
     font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   }
   .card {
     width: 420px; max-width: calc(100vw - 40px); padding: 24px;
-    border-radius: 12px; border: 1px solid #e4e4e7; background: #ffffff;
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.08);
+    border-radius: 12px; border: 1px solid ButtonBorder; background: Canvas;
   }
   h2 { margin: 0; font-size: 18px; font-weight: 500; }
-  p { margin: 8px 0 0; display: flex; align-items: center; gap: 8px; color: #52525b; }
+  p { margin: 8px 0 0; display: flex; align-items: center; gap: 8px; color: GrayText; }
   .spin {
     width: 14px; height: 14px; border-radius: 50%; flex-shrink: 0;
-    border: 2px solid #d4d4d8; border-top-color: #52525b;
+    border: 2px solid ButtonBorder; border-top-color: GrayText;
     animation: spin 0.8s linear infinite;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
-  @media (prefers-color-scheme: dark) {
-    html, body { background: #141416; color: #f4f4f5; }
-    .card { border-color: #27272a; background: #18181b; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4); }
-    p { color: #a1a1aa; }
-    .spin { border-color: #3f3f46; border-top-color: #a1a1aa; }
-  }
 </style>
 </head>
 <body>

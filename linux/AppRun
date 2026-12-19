@@ -72,6 +72,9 @@ if [ "${1-}" = server ]; then
   shift
   exec "$APPDIR/usr/bin/orx" "$@"
 fi
+if [ "${1-}" = up ]; then
+  exec "$APPDIR/usr/bin/orx" "$@"
+fi
 
 # scripts/build-linux-appimage.sh rewrote libwebkit2gtk's /usr paths to ././,
 # so WebKit finds its bundled helper processes relative to this directory.

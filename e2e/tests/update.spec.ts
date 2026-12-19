@@ -125,11 +125,22 @@ test('the stopped screen offers Update when self-updates are available and repor
   const project = await orx.createProject('stopped-update')
   await page.addInitScript(() => {
     const messages: string[] = []
-    ;(window as unknown as { __ORX_DESKTOP__: boolean; __orxIpc: string[]; ipc: { postMessage: (msg: string) => void } }).__ORX_DESKTOP__ = true
-    ;(window as unknown as { __orxIpc: string[] }).__orxIpc = messages
-    ;(window as unknown as { ipc: { postMessage: (msg: string) => void } }).ipc = {
-      postMessage: (msg: string) => messages.push(msg),
+    const win = window as unknown as {
+      __ORX_DESKTOP__: boolean
+      __orxIpc: string[]
+      __orxRequestServerUpdate?: () => void
+      ipc: { postMessage: (msg: string) => void }
     }
+    win.__ORX_DESKTOP__ = true
+    win.__orxIpc = messages
+    win.ipc = Object.freeze({
+      postMessage: (msg: string) => messages.push(msg),
+    })
+    Object.defineProperty(window, '__orxRequestServerUpdate', {
+      value: () => win.ipc.postMessage('server:update:signed'),
+      configurable: false,
+      writable: false,
+    })
   })
   await project.open(page)
   await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible()
@@ -160,7 +171,7 @@ test('the stopped screen offers Update when self-updates are available and repor
   await expect(updating).toBeVisible()
   await expect(updating).toContainText('Downloading and installing…')
   const posted = await page.evaluate(() => (window as unknown as { __orxIpc: string[] }).__orxIpc)
-  expect(posted).toContain('server:update')
+  expect(posted).toContain('server:update:signed')
 
   await page.evaluate(() => {
     window.dispatchEvent(

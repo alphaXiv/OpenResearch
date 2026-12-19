@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { copyFileSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer, type AddressInfo } from 'node:net'
 import path from 'node:path'
@@ -223,8 +223,12 @@ test('desktop app and SSH remote host coexist in both directions without losing 
     ORX_TEST_SPEEDUP: '20',
   }
   mkdirSync(reverseEnv.TMPDIR, { recursive: true })
+  const reverseBin = path.join(reverseHome, '.cargo', 'bin', 'orx')
+  const statusOut = execFileSync(reverseBin, ['remote-host', 'status'], { env: reverseEnv, encoding: 'utf8' })
+  const statusLine = statusOut.split('\n').find((line) => line.startsWith('ORX_REMOTE_HOST='))!
+  const priorRemotePort: number = JSON.parse(statusLine.slice('ORX_REMOTE_HOST='.length)).descriptor.port
   const reverseLocalPort = await freePort()
-  const reverseChild = spawn(path.join(reverseHome, '.cargo', 'bin', 'orx'), ['up', '--app-window', '--port', String(reverseLocalPort)], {
+  const reverseChild = spawn(reverseBin, ['up', '--app-window', '--port', String(reverseLocalPort)], {
     env: reverseEnv,
     stdio: ['pipe', 'pipe', 'pipe'],
   })
@@ -235,11 +239,15 @@ test('desktop app and SSH remote host coexist in both directions without losing 
       if (line.includes(`http://127.0.0.1:${reverseLocalPort}`)) resolve()
     })
   })
+  const reverseExited = new Promise<void>((resolve) => reverseChild.once('exit', () => resolve()))
   try {
     await reverseReady
     const localHealth = await page.request.get(`http://127.0.0.1:${reverseLocalPort}/api/health`)
     await expect(localHealth).toBeOK()
     expect((await localHealth.json()).instanceId).toBeNull()
+
+    const priorAuthCheck = await page.request.get(`http://127.0.0.1:${priorRemotePort}/api/health`)
+    expect(priorAuthCheck.status(), 'previously authenticated remote port stays authenticated after desktop takeover').toBe(401)
 
     await expect
       .poll(
@@ -251,9 +259,28 @@ test('desktop app and SSH remote host coexist in both directions without losing 
         { message: 'remote workspace stays attached with the same instanceId after desktop app hand-off', timeout: 30_000 },
       )
       .toBe(firstHealth.instanceId)
+
+    const quitResponse = await page.request.post(`http://127.0.0.1:${reverseLocalPort}/api/app-window/quit`, {
+      headers: { origin: `http://127.0.0.1:${reverseLocalPort}` },
+    })
+    expect(quitResponse.status()).toBe(204)
+    await reverseExited
+
+    await expect
+      .poll(
+        async () => {
+          const res = await page.request.get(`${orx.url}/_orx/workspaces/${reverseSession.id}/api/health`)
+          if (!res.ok()) return null
+          return (await res.json()).instanceId
+        },
+        { message: 'remote workspace reattaches to the persistent host after idle desktop quit', timeout: 30_000 },
+      )
+      .toBe(firstHealth.instanceId)
   } finally {
-    reverseChild.kill('SIGTERM')
-    await new Promise((resolve) => reverseChild.once('exit', resolve))
+    if (reverseChild.exitCode === null) {
+      reverseChild.kill('SIGTERM')
+      await reverseExited
+    }
   }
 })
 
@@ -309,7 +336,7 @@ test('SSH Connect prefers a Linux AppImage desktop entry over a stale binary in 
   expect(readFileSync(path.join(linuxHome, '.cargo', 'bin', 'orx'), 'utf8')).toContain('0.1.0')
 })
 
-test('a compatible remote desktop app whose updater reports up to date does not switch channel or restart', async ({ page, launchOrx }) => {
+test('a compatible remote desktop app connects without background self-updates or channel switches', async ({ page, launchOrx }) => {
   test.setTimeout(120_000)
   const orx = await launchOrx()
   await orx.onboard()
@@ -329,7 +356,7 @@ test('a compatible remote desktop app whose updater reports up to date does not 
   const bundleOrx = path.join(macOsDir, 'orx')
   writeFileSync(
     bundleOrx,
-    `#!/bin/sh\nif [ "$*" = --version ]; then echo 'orx 0.1.0'; exit 0; fi\nif [ "$*" = '--no-telemetry version --build-id' ]; then echo '0.1.0'; exit 0; fi\nif [ "$1" = update ]; then echo called >> '${updateLog}'; echo 'OpenResearch 0.1.0 is up to date.'; exit 0; fi\nexec '${realOrx}' "$@"\n`,
+    `#!/bin/sh\nif [ "$*" = --version ]; then echo 'orx 0.1.0'; exit 0; fi\nif [ "$*" = '--no-telemetry version --build-id' ]; then echo '0.1.0'; exit 0; fi\nif [ "$1" = update ]; then echo called >> '${updateLog}'; exit 1; fi\nexec '${realOrx}' "$@"\n`,
     { mode: 0o755 },
   )
   await project.open(page)
@@ -338,19 +365,12 @@ test('a compatible remote desktop app whose updater reports up to date does not 
   await expect(dialog.getByRole('heading', { name: /^Set up agents on \W?stable-mac-box\W?$/ })).toBeVisible({ timeout: 60_000 })
   await dialog.getByRole('button', { name: 'Done' }).click()
 
-  await expect.poll(() => {
-    try {
-      return readFileSync(updateLog, 'utf8').trim().split('\n').filter(Boolean).length
-    } catch {
-      return 0
-    }
-  }, { message: 'background desktop updater ran once', timeout: 30_000 }).toBe(1)
-
   const { sessions } = await (await page.request.get(`${orx.url}/api/remote/sessions`)).json()
   const session = sessions.find((s: { host: string }) => s.host === 'stable-mac-box')
   expect(session).toBeTruthy()
   expect(session.status).toBe('connected')
+  expect(session.canUpdate).toBe(false)
   const settings = JSON.parse(readFileSync(path.join(configDir, 'settings.json'), 'utf8'))
   expect(settings.updateChannel).toBe('stable')
-  expect(readFileSync(updateLog, 'utf8').trim().split('\n').filter(Boolean)).toHaveLength(1)
+  expect(() => readFileSync(updateLog, 'utf8')).toThrow()
 })

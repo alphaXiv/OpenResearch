@@ -62,7 +62,7 @@ the whole menu; a page treats a global it does not find as an older window's.
 
 | Surface | Contract |
 |---|---|
-| Globals | Set before the page's own scripts: `__ORX_DESKTOP__` (`true`) and, where they apply, `__ORX_MAC_TITLEBAR__`, `__ORX_WIN_TITLEBAR__`, `__ORX_WINDOW_MATERIAL__`, `__ORX_MEDIA_DISABLED__`. |
+| Globals | Set before the page's own scripts: `__ORX_DESKTOP__` (`true`), `__orxRequestServerUpdate` (main-frame bridge for `server:update`), and, where they apply, `__ORX_MAC_TITLEBAR__`, `__ORX_WIN_TITLEBAR__`, `__ORX_WINDOW_MATERIAL__`, `__ORX_MEDIA_DISABLED__`. |
 | Injected scripts | `src/commands/desktop_zoom.js` and, on macOS, `macos_escape.js`, from the window's build, run in every page it shows. |
 | Page to window | `window.ipc.postMessage` with `page-zoom:sync`, `page-zoom:in`, `page-zoom:out`, `page-zoom:reset`, `window:focus`, `close:asking`, `close:background`, `close:quit`, `close:cancel`, `server:start`, `server:update`, `server:asking`, `app:quit`; on macOS and Windows `titlebar:drag`, `titlebar:zoom`, `appearance:system`, `appearance:light`, `appearance:dark`; on Windows `titlebar:minimize`, `titlebar:close`, `titlebar:resize:<n, ne or nw>`; on macOS `menu:spec:<JSON>`, `menu:state:<JSON>`, `report:screenshot` and `open:<url>`. |
 | Window to page | Window events `orx:command` (a menu item's id), `orx:open-path` (a dashboard path), `orx:close-request` (`{work, minimizes}`), `orx:page-zoom` (the percent), `orx:server-stopped`, `orx:server-update-failed`, on macOS `orx:screenshot`; the `--desktop-page-zoom` property and the `data-maximized` (Windows) and `data-fullscreen` (macOS) attributes on the root element. |

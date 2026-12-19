@@ -54,9 +54,10 @@ pub(in crate::commands::up) fn router(
         .route("/api/harnesses/setup", get(harness_setup::connect))
         .route("/api/internal/permissions", post(bridge_permission))
         .route("/api/internal/mcp", post(agent_tools::agent_tools))
-        .route("/api/headless/hand-off", post(headless_hand_off))
         .route("/api/chat/attachments", post(upload_chat_attachment))
         .route("/api/chat/attachments/{*name}", get(chat_attachment));
+    #[cfg(unix)]
+    let app = app.route("/api/headless/hand-off", post(headless_hand_off));
     let app = command::mount(app)
         .fallback(spa)
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
@@ -105,9 +106,19 @@ pub(in crate::commands::up) fn project_json(p: &store::LocalProject) -> Value {
     serde_json::to_value(ProjectView::of(p.clone())).expect("ProjectView serializes")
 }
 
+#[cfg(unix)]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::commands::up) struct HeadlessHandOffReq {
+    pub(in crate::commands::up) version: Option<String>,
+    pub(in crate::commands::up) build_id: Option<String>,
+}
+
+#[cfg(unix)]
 pub(in crate::commands::up) async fn headless_hand_off(
     State(state): State<Server>,
     headers: HeaderMap,
+    body: Option<Json<HeadlessHandOffReq>>,
 ) -> std::result::Result<StatusCode, ApiError> {
     if !state.mode.headless {
         return Err(not_found("route"));
@@ -121,7 +132,28 @@ pub(in crate::commands::up) async fn headless_hand_off(
     if expected.is_empty() || provided != expected {
         return Err(ApiError(StatusCode::UNAUTHORIZED, "Unauthorized".into()));
     }
-    #[cfg(unix)]
+    let our_version = account::updates::current_version();
+    let our_build = account::updates::current_build_id();
+    let incoming_older = match body.as_ref().and_then(|req| req.version.as_deref()) {
+        Some(version) => account::updates::build_is_newer(
+            (&our_version, our_build),
+            version,
+            body.as_ref().and_then(|req| req.build_id.as_deref()),
+        ),
+        None => true,
+    };
+    if incoming_older {
+        return Err(ApiError(
+            StatusCode::CONFLICT,
+            format!(
+                "A newer OpenResearch server ({our_build}) is already running on this computer. \
+                 Update OpenResearch before connecting."
+            ),
+        ));
+    }
+    if let Err(error) = begin_hand_off(&state, Duration::from_secs(3), || Ok(())).await {
+        return Err(ApiError(StatusCode::CONFLICT, error));
+    }
     crate::commands::remote_host::HAND_OFF.notify_one();
     Ok(StatusCode::NO_CONTENT)
 }

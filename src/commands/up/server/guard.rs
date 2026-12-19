@@ -209,6 +209,7 @@ pub(crate) async fn track_active(request: axum::extract::Request, next: Next) ->
             | "/api/v2/hello"
             | "/api/internal/permissions"
             | "/api/headless/stop-if-idle"
+            | "/api/headless/hand-off"
     ) {
         return next.run(request).await;
     }

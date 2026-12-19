@@ -276,7 +276,11 @@ export function ServerStopped({ workspace }: { workspace: Workspace }) {
     const current = ++attempt.current;
     setStopped(null);
     window.orxUpdateOverlay?.show({ title: m.update_overlay_applying_title(), body: m.server_updating_body(), busy: true });
-    window.ipc?.postMessage("server:update");
+    if (typeof window.__orxRequestServerUpdate === "function") {
+      window.__orxRequestServerUpdate();
+    } else {
+      window.ipc?.postMessage("server:update");
+    }
     pollUntilReady(current);
   };
   const updateButton = stopped.canUpdate ? (

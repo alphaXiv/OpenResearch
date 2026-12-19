@@ -782,6 +782,10 @@ pub enum RemoteHostCommand {
     Restart {
         #[arg(long)]
         expected_instance: String,
+        #[arg(long, hide = true)]
+        require_dashboard_protocol: Option<u32>,
+        #[arg(long, hide = true)]
+        channel: Option<String>,
     },
     Ensure {
         #[arg(long)]
@@ -1132,6 +1136,12 @@ pub struct UpdateArgs {
     /// repeated failures back off.
     #[arg(long, hide = true)]
     pub background: bool,
+    /// Internal: refuse to stage or install a release whose dashboard protocol differs.
+    #[arg(long, hide = true)]
+    pub require_dashboard_protocol: Option<u32>,
+    /// Internal: override the release channel for this update invocation.
+    #[arg(long, hide = true)]
+    pub channel: Option<String>,
 }
 
 #[derive(Args, Debug)]
