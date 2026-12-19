@@ -29,11 +29,12 @@ function maxBodyHeight(dom?: HTMLElement | null): number {
   return Math.max(MIN_HEIGHT, Math.round(((pane?.clientHeight || window.innerHeight) - chrome) * 0.8));
 }
 
-function ModelOffer({ sessionId, needs, onChoose, onOpenSettings }: {
+function ModelOffer({ sessionId, needs, onChoose, onOpenSettings, onCancel }: {
   sessionId: string;
   needs: NonNullable<ChatReport["needsModel"]>;
   onChoose: (choice: ChatReportChoice) => void;
   onOpenSettings: () => void;
+  onCancel?: () => void;
 }) {
   const { listChatReportModelsQuery } = useWorkspace().queries;
   const routes = useQuery(listChatReportModelsQuery(sessionId));
@@ -74,6 +75,11 @@ function ModelOffer({ sessionId, needs, onChoose, onOpenSettings }: {
           />
         )}
       </div>
+      {onCancel && (
+        <Button size="small" variant="ghost" className="shrink-0" onClick={onCancel}>
+          {m.common_cancel()}
+        </Button>
+      )}
     </div>
   );
 }
@@ -103,6 +109,7 @@ export function StatusReport({ sessionId, onOpenFile, onOpenRunPage, onOpenSetti
     }
   });
   const { portalContainer } = useContext(WorkspaceDomContext);
+  const [changingModel, setChangingModel] = useState(false);
   const toggleButton = useRef<HTMLButtonElement>(null);
   const bodyBox = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState<number | null>(() => {
@@ -225,13 +232,17 @@ export function StatusReport({ sessionId, onOpenFile, onOpenRunPage, onOpenSetti
             {report.writing ? <Spinner /> : <NotebookText size={14} />}
           </span>
           {/* The chevron is the keyboard control; the folded line is inert so its links can't take the click that opens the card. */}
-          <div className={cn("flex min-w-0 flex-1 items-center self-stretch", folded && "cursor-pointer")} onClick={folded ? toggle : undefined}>
-            {needs ? (
+          <div className={cn("flex min-w-0 flex-1 items-center self-stretch", folded && !changingModel && "cursor-pointer")} onClick={folded && !changingModel ? toggle : undefined}>
+            {needs || changingModel ? (
               <ModelOffer
                 sessionId={sessionId}
-                needs={needs}
-                onChoose={(choice) => mutChooseChatReportModel.runWithOptions(workspace, sessionId, choice, refusedOver(report, true))}
+                needs={needs ?? { same: false }}
+                onChoose={(choice) => {
+                  setChangingModel(false);
+                  mutChooseChatReportModel.runWithOptions(workspace, sessionId, choice, refusedOver(report, true));
+                }}
                 onOpenSettings={onOpenSettings}
+                onCancel={needs ? undefined : () => setChangingModel(false)}
               />
             ) : !written ? (
               <span className="block min-w-0 truncate text-ink-subtext">{report.writing ? m.status_report_first_writing() : m.status_report_none()}</span>
@@ -261,6 +272,11 @@ export function StatusReport({ sessionId, onOpenFile, onOpenRunPage, onOpenSetti
               <Menu.Portal container={portalContainer}>
                 <Menu.Positioner className="z-70" positionMethod="fixed" side="top" align="end" sideOffset={4} collisionPadding={8}>
                   <Menu.Popup className="option-menu min-w-44 max-h-(--available-height) overflow-y-auto rounded-md border border-border bg-background p-1 shadow-menu outline-none">
+                    {!needs && !changingModel && (
+                      <Menu.Item nativeButton render={<MenuItem size="compact" className="data-highlighted:bg-surface" />} onClick={() => setChangingModel(true)}>
+                        {m.status_report_choose_model()}
+                      </Menu.Item>
+                    )}
                     <Menu.Item nativeButton render={<MenuItem size="compact" className="data-highlighted:bg-surface" />} onClick={() => {
                         mutSetChatReportEnabled.runWithOptions(workspace, sessionId, false, { onSuccessUi: () => showAlert(m.status_report_turned_off(), "info") });
                         onTurnOff();
