@@ -426,7 +426,7 @@ const MIN_HEIGHT = 44;
 function storedHeight(key: string): number | null {
   try {
     const height = Number(localStorage.getItem(key) ?? NaN);
-    return Number.isFinite(height) && height >= MIN_HEIGHT ? height : null;
+    return Number.isFinite(height) && height > MIN_HEIGHT ? height : null;
   } catch {
     return null;
   }
@@ -442,7 +442,7 @@ function maxHeight(dom: HTMLElement): number {
 export interface ComposerEditorHandle {
   readonly dom: HTMLElement | null;
   focus: (at?: "end") => void;
-  setText: (text: string, cursor: number) => void;
+  setText: (text: string, cursor: number, options?: { resetHeight?: boolean }) => void;
   insertToken: (token: string) => void;
 }
 
@@ -496,8 +496,7 @@ export function ComposerEditor({
   const [viewing, setViewing] = useState<ComposerAttachment | null>(null);
   const previewId = useId();
   const [height, setHeight] = useState(() => storedHeight(resizeKey));
-  const [capped, setCapped] = useState(false);
-  const contentHeight = useRef(0);
+  const [cap, setCap] = useState<number | null>(null);
   const [heightLimit, setHeightLimit] = useState(Number.POSITIVE_INFINITY);
   const closeTimer = useRef<number | null>(null);
 
@@ -561,16 +560,7 @@ export function ComposerEditor({
         compartments.inlinePlaceholder.of(inlinePlaceholderExtension(latest.current.inlinePlaceholder)),
         compartments.aria.of(EditorView.contentAttributes.of(ariaAttributes())),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged || update.geometryChanged) {
-            const edited = update.docChanged;
-            update.view.requestMeasure({
-              read: (view) => view.contentDOM.getBoundingClientRect().height,
-              write: (measured) => {
-                if (edited && measured > contentHeight.current) setCapped(false);
-                contentHeight.current = measured;
-              },
-            });
-          }
+          if (update.docChanged && update.state.doc.length === 0) setCap(null);
           if (!update.docChanged && !update.selectionSet) return;
           const typed = update.transactions.some(
             (transaction) => transaction.isUserEvent("input") && !transaction.isUserEvent("input.type.compose"),
@@ -599,7 +589,7 @@ export function ComposerEditor({
     if (!view || (view.state.doc.toString() === value && shownDraftKey.current === draftKey)) return;
     shownDraftKey.current = draftKey;
     view.setState(valueState.current());
-    setCapped(false);
+    setCap(null);
     latest.current.onChange(value, value.length, false);
   }, [value, draftKey]);
 
@@ -628,10 +618,11 @@ export function ComposerEditor({
   useLayoutEffect(() => {
     const dom = viewRef.current?.dom;
     if (!dom) return;
-    const clamped = height === null ? null : Math.min(height, heightLimit);
-    dom.style.minHeight = clamped === null ? "" : `${clamped}px`;
-    dom.style.maxHeight = `${clamped !== null && capped ? clamped : heightLimit}px`;
-  }, [height, heightLimit, capped]);
+    const clampedCap = cap === null ? null : Math.min(cap, heightLimit);
+    const clampedFloor = height === null ? null : Math.min(height, clampedCap ?? heightLimit);
+    dom.style.minHeight = clampedFloor === null ? "" : `${clampedFloor}px`;
+    dom.style.maxHeight = `${clampedCap ?? heightLimit}px`;
+  }, [height, cap, heightLimit]);
 
   useEffect(() => {
     try {
@@ -670,9 +661,10 @@ export function ComposerEditor({
       view.focus();
       if (at === "end") view.dispatch({ selection: { anchor: view.state.doc.length }, scrollIntoView: true });
     },
-    setText(text, cursor) {
+    setText(text, cursor, options) {
       const view = viewRef.current;
       if (!view) return;
+      if (options?.resetHeight) setCap(null);
       view.dispatch({
         changes: { from: 0, to: view.state.doc.length, insert: text },
         selection: { anchor: cursor },
@@ -787,13 +779,34 @@ export function ComposerEditor({
       {/* Rides the top edge of the composer box, or of the answer field under a question. */}
       <ResizeHandle
         label={m.chat_resize_composer()}
-        height={height}
+        height={cap ?? height}
         min={MIN_HEIGHT}
         max={heightLimit}
         measure={currentHeight}
         onChange={(next) => {
-          setHeight(next);
-          setCapped(next !== null);
+          if (next === null) {
+            setHeight(null);
+            setCap(null);
+            return;
+          }
+          const view = viewRef.current;
+          let overflowing = false;
+          if (view !== null && view.state.doc.length > 0) {
+            const style = getComputedStyle(view.dom);
+            const chrome =
+              (parseFloat(style.paddingTop) || 0)
+              + (parseFloat(style.paddingBottom) || 0)
+              + (parseFloat(style.borderTopWidth) || 0)
+              + (parseFloat(style.borderBottomWidth) || 0);
+            overflowing = next < Math.ceil(view.contentHeight + chrome) - 1;
+          }
+          if (overflowing) {
+            setCap(next);
+            setHeight((prev) => (prev !== null && prev > next ? (next <= MIN_HEIGHT ? null : next) : prev));
+          } else {
+            setCap(null);
+            setHeight(next <= MIN_HEIGHT ? null : next);
+          }
         }}
       />
       {hovered && hoveredSkill && (

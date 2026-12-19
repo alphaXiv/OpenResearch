@@ -676,6 +676,7 @@ export interface ChatToolState {
   input?: {
     command?: string;
     commandArgv?: string[];
+    outputFiles?: string[];
     filePath?: string;
     description?: string;
     retryOwner?: "native" | "orx";

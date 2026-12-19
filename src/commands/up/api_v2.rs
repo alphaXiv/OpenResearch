@@ -116,7 +116,15 @@ impl Api {
             .await
             .map_err(warned)?;
         let chat = args.chat_session_id.clone();
-        let id = self.runs.launch(args, admission).await.map_err(warned)?;
+        let swarm_slot = match &chat {
+            Some(chat) => chats::wire::admit_swarm_run(chat).await.map_err(warned)?,
+            None => None,
+        };
+        let id = self
+            .runs
+            .launch(args, Box::new((admission, swarm_slot)))
+            .await
+            .map_err(warned)?;
         if let Some(chat) = chat {
             if let Err(error) = chats::wire::report_after_launch(&self.store(), &chat) {
                 eprintln!("orx up: report: marking chat {chat}'s launch of run {id}: {error:#}");
@@ -790,7 +798,8 @@ async fn events(
                             }
                             _ => unreachable!(),
                         };
-                        ::runs::resolve::resolve_run(&api.store(), run_id).and_then(|run| {
+                        let run = ::runs::resolve::resolve_run(&api.store(), run_id);
+                        run.and_then(|run| {
                             if !filter.matches(&run) || filter.wait && completed.contains(run_id) {
                                 return Ok(None);
                             }

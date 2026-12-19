@@ -271,7 +271,7 @@ export const Message = memo(({
   useLocale();
   const [editDraft, setEditDraft] = useState<string | null>(null);
   const shell = shellExchangePart(message);
-  if (shell) return <ShellExchangeCard part={shell} />;
+  if (shell) return <ShellExchangeCard part={shell} chatAttachmentUrl={chatAttachmentUrl} />;
   const providerSwitch = message.parts.find((part) => part.tool === "provider_switch");
   if (providerSwitch) return <SwitchNotice part={providerSwitch} />;
   if (message.role === "user") {
@@ -488,9 +488,11 @@ export function shellExchangePart(message: ChatMessage): ChatPart | null {
   return message.role === "user" && part?.type === "tool" && part.tool === SHELL_TOOL ? part : null;
 }
 
-function ShellExchangeCard({ part }: { part: ChatPart }) {
+function ShellExchangeCard({ part, chatAttachmentUrl }: { part: ChatPart; chatAttachmentUrl: (name: string) => string }) {
   const { state } = part;
   const command = inputString(state?.input ?? {}, "command") ?? "";
+  const savedOutput = (state?.input?.outputFiles ?? [])
+    .map((name) => attachmentPartView({ id: name, type: "image", text: name }, chatAttachmentUrl));
   const running = state?.status === "running";
   const failed = state?.status === "error";
   const exitCode = typeof state?.input?.exitCode === "number" ? state.input.exitCode : null;
@@ -515,9 +517,10 @@ function ShellExchangeCard({ part }: { part: ChatPart }) {
         </div>
         {output && (
           <div className={`${TOOL_OUTPUT_CLASS_NAME} mt-2`}>
-            {output.slice(0, 20000)}
+            {output}
           </div>
         )}
+        <AttachmentGallery attachments={savedOutput} />
         {footer && (
           <div className={`mt-1.5 text-xs ${failed ? "text-accent-red" : "text-muted"}`}>{footer}</div>
         )}

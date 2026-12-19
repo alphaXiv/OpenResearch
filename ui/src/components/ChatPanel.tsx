@@ -1810,7 +1810,7 @@ export function ChatPanel({
     projectId === DEMO_PROJECT_ID ? "demo" : "project";
   const applyStarterPrompt = (prompt: string) => {
     setSkillMenuDismissed(false);
-    composerRef.current?.setText(prompt, prompt.length);
+    composerRef.current?.setText(prompt, prompt.length, { resetHeight: true });
   };
   useEffect(() => {
     if (!composerPrefill) return;
