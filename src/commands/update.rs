@@ -170,16 +170,20 @@ async fn apply(args: crate::UpdateArgs) -> Result<Outcome> {
             return Ok(Outcome::Done);
         }
         #[cfg(windows)]
-        updates::windows::install(&installed, &archive)?;
+        {
+            updates::windows::install(&installed, &archive)?;
+            if let UpdateTarget::Installer(_) = target {
+                if let Err(e) = updates::record_receipt_version(&latest.version.to_string()) {
+                    eprintln!(
+                        "warning: orx was updated, but its install receipt at {} was not: {e}",
+                        updates::receipt_path().display()
+                    );
+                }
+            }
+        }
         #[cfg(not(windows))]
         run_installer(&target, &installer, args.background)?;
-        finish(
-            &target,
-            &current,
-            &latest.version,
-            &latest.tag,
-            args.background,
-        )
+        finish(&current, &latest.version, &latest.tag, args.background)
     })
 }
 
@@ -203,22 +207,12 @@ fn report(settled: updates::Settled, current: &semver::Version, background: bool
 }
 
 fn finish(
-    #[cfg_attr(not(windows), allow(unused_variables))] target: &UpdateTarget,
     current: &semver::Version,
     version: &semver::Version,
     tag: &str,
     background: bool,
 ) -> Result<Outcome> {
     updates::record_installed(&version.to_string(), tag);
-    #[cfg(windows)]
-    if let UpdateTarget::Installer(_) = target {
-        if let Err(e) = updates::record_receipt_version(&version.to_string()) {
-            eprintln!(
-                "warning: orx was updated, but its install receipt at {} was not: {e}",
-                updates::receipt_path().display()
-            );
-        }
-    }
     if !background {
         println!("✓ Updated orx {current} → {version}.");
     }
@@ -304,9 +298,7 @@ fn installed_exe(target: &UpdateTarget) -> Result<std::path::PathBuf> {
             .join("bin")
             .join("orx.exe")),
         UpdateTarget::Portable(dir) => Ok(dir.join("orx.exe")),
-        UpdateTarget::AppBundle(_) | UpdateTarget::AppImage(_) => {
-            Err(anyhow!("This install is not managed by the installer."))
-        }
+        UpdateTarget::AppBundle(_) => Err(anyhow!("This install is not managed by the installer.")),
     }
 }
 

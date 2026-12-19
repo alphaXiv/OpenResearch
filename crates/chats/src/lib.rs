@@ -1316,16 +1316,10 @@ impl Chats {
         self.turns.delete(session_id)
     }
 
-    #[expect(clippy::too_many_arguments)]
     pub(crate) async fn steer_message(
         self: &Arc<Self>,
         session_id: &str,
-        text: String,
-        overrides: TurnOverrides,
-        attachments: Vec<AttachmentRef>,
-        annotations: Vec<TextAnnotation>,
-        client_turn_id: Option<String>,
-        orx: Option<OrxDisplay>,
+        req: QueueMessageRequest,
     ) -> Result<Option<SendMessageResult>> {
         let owners = self.owners;
         let lock = self
@@ -1337,8 +1331,16 @@ impl Chats {
             .clone();
         let _submission = lock.lock().await;
         let store = Store::open()?;
-        let id = client_turn_id.as_deref().filter(|id| !id.trim().is_empty());
-        let request_hash = message_request_hash(&text, &overrides, &attachments, &annotations)?;
+        let id = req
+            .client_turn_id
+            .as_deref()
+            .filter(|id| !id.trim().is_empty());
+        let request_hash = message_request_hash(
+            &req.text,
+            &req.overrides,
+            &req.attachments,
+            &req.annotations,
+        )?;
         if let Some(id) = id {
             if let Some((hash, delivered)) = ChatsDb(&store).steer_receipt(session_id, id)? {
                 if hash != request_hash {
@@ -1356,31 +1358,21 @@ impl Chats {
                 .any(|item| item.client_turn_id == id);
             if existing_turn || existing_queue {
                 return self
-                    .send_message_locked(
-                        session_id,
-                        QueueMessageRequest {
-                            text,
-                            overrides,
-                            attachments,
-                            annotations,
-                            client_turn_id,
-                            orx,
-                        },
-                        TurnAdmission::QueueIfBusy,
-                    )
+                    .send_message_locked(session_id, req, TurnAdmission::QueueIfBusy)
                     .await
                     .map(Some);
             }
         }
-        if !text.trim().is_empty() || !attachments.is_empty() || !annotations.is_empty() {
-            if orx.is_none() {
+        if !req.text.trim().is_empty() || !req.attachments.is_empty() || !req.annotations.is_empty()
+        {
+            if req.orx.is_none() {
                 ChatsDb(&Store::open()?).arm_chat_research(session_id, now_ms())?;
             }
             let sink = self
                 .turns
                 .steering()
                 .live(session_id)
-                .filter(|sink| sink.settings().accept(&overrides))
+                .filter(|sink| sink.settings().accept(&req.overrides))
                 .map(|sink| sink.sender().clone());
             if let Some(sink) = sink {
                 let session = store
@@ -1391,11 +1383,11 @@ impl Chats {
                     &session,
                     SteerInput {
                         id: new_queued_id(),
-                        text: text.clone(),
+                        text: req.text.clone(),
                         transcript_text: None,
-                        orx: orx.clone(),
-                        attachments: attachments.clone(),
-                        annotations: annotations.clone(),
+                        orx: req.orx.clone(),
+                        attachments: req.attachments.clone(),
+                        annotations: req.annotations.clone(),
                         client_turn_id: id.map(str::to_string),
                     },
                 )
@@ -1405,32 +1397,15 @@ impl Chats {
                 }
             }
         }
-        self.send_message_locked(
-            session_id,
-            QueueMessageRequest {
-                text,
-                overrides,
-                attachments,
-                annotations,
-                client_turn_id,
-                orx,
-            },
-            TurnAdmission::QueueIfBusy,
-        )
-        .await
-        .map(Some)
+        self.send_message_locked(session_id, req, TurnAdmission::QueueIfBusy)
+            .await
+            .map(Some)
     }
 
-    #[expect(clippy::too_many_arguments)]
     pub(crate) async fn send_message(
         self: &Arc<Self>,
         session_id: &str,
-        text: String,
-        overrides: TurnOverrides,
-        attachments: Vec<AttachmentRef>,
-        annotations: Vec<TextAnnotation>,
-        client_turn_id: Option<String>,
-        orx: Option<OrxDisplay>,
+        req: QueueMessageRequest,
     ) -> Result<SendMessageResult> {
         let lock = self
             .submission_locks
@@ -1440,19 +1415,8 @@ impl Chats {
             .or_default()
             .clone();
         let _submission = lock.lock().await;
-        self.send_message_locked(
-            session_id,
-            QueueMessageRequest {
-                text,
-                overrides,
-                attachments,
-                annotations,
-                client_turn_id,
-                orx,
-            },
-            TurnAdmission::QueueIfBusy,
-        )
-        .await
+        self.send_message_locked(session_id, req, TurnAdmission::QueueIfBusy)
+            .await
     }
 
     pub(crate) async fn queue_message(
@@ -2921,20 +2885,22 @@ impl Chats {
                 let _ = self
                     .steer_message(
                         &session.id,
-                        format!("{ORX_MESSAGE_PREFIX}{told}"),
-                        TurnOverrides::default(),
-                        Vec::new(),
-                        Vec::new(),
-                        None,
-                        Some(OrxDisplay {
-                            text: told.into(),
-                            source: OrxSource {
-                                kind: OrxKind::Message,
-                                from: None,
-                                status: None,
-                                post_ids: Vec::new(),
-                            },
-                        }),
+                        QueueMessageRequest {
+                            text: format!("{ORX_MESSAGE_PREFIX}{told}"),
+                            overrides: TurnOverrides::default(),
+                            attachments: Vec::new(),
+                            annotations: Vec::new(),
+                            client_turn_id: None,
+                            orx: Some(OrxDisplay {
+                                text: told.into(),
+                                source: OrxSource {
+                                    kind: OrxKind::Message,
+                                    from: None,
+                                    status: None,
+                                    post_ids: Vec::new(),
+                                },
+                            }),
+                        },
                     )
                     .await;
             }
@@ -3053,12 +3019,14 @@ impl Chats {
                     let (text, shown) = req.as_written(req.plain_answer_text());
                     self.steer_message(
                         &req.session_id,
-                        text,
-                        TurnOverrides::default(),
-                        Vec::new(),
-                        Vec::new(),
-                        None,
-                        shown,
+                        QueueMessageRequest {
+                            text,
+                            overrides: TurnOverrides::default(),
+                            attachments: Vec::new(),
+                            annotations: Vec::new(),
+                            client_turn_id: None,
+                            orx: shown,
+                        },
                     )
                     .await?;
                 }

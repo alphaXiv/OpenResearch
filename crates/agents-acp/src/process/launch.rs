@@ -62,10 +62,12 @@ pub(super) async fn spawn(
         cwd,
         session_id,
         Some(events),
-        kept,
-        owner,
-        None,
-        stderr,
+        Attached {
+            kept,
+            owner,
+            resume_at: None,
+            stderr,
+        },
         copies,
     )
     .await
@@ -90,7 +92,17 @@ pub(super) async fn spawn_here(
         .map_err(|error| start_error(definition, &executable, error))?;
     let owner = owner(definition, cwd, session_id, None);
     connect(
-        definition, cwd, session_id, None, kept, owner, None, stderr, copies,
+        definition,
+        cwd,
+        session_id,
+        None,
+        Attached {
+            kept,
+            owner,
+            resume_at: None,
+            stderr,
+        },
+        copies,
     )
     .await
 }
@@ -241,18 +253,27 @@ fn command(
     Ok((command, executable))
 }
 
-#[allow(clippy::too_many_arguments)]
+pub(super) struct Attached {
+    pub(super) kept: keep::Kept,
+    pub(super) owner: Value,
+    pub(super) resume_at: Option<u64>,
+    pub(super) stderr: StderrLog,
+}
+
 pub(super) async fn connect(
     definition: &Definition,
     cwd: &Path,
     session_id: &str,
     events: Option<Arc<dyn SessionHost>>,
-    kept: keep::Kept,
-    owner: Value,
-    resume_at: Option<u64>,
-    stderr: StderrLog,
+    attached: Attached,
     copies: Copies,
 ) -> Result<Arc<Client>> {
+    let Attached {
+        kept,
+        owner,
+        resume_at,
+        stderr,
+    } = attached;
     let alphaxiv_signed_in: bool =
         serde_json::from_value(owner["state"]["alphaxiv_signed_in"].clone())?;
     let skills = owner["state"]["skills"].as_u64();

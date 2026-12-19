@@ -1,5 +1,3 @@
-#![cfg_attr(not(unix), allow(dead_code, unused_imports))]
-
 use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -11,30 +9,42 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use sha2::{Digest as _, Sha256};
+use tokio::io::AsyncReadExt as _;
 #[cfg(unix)]
 use tokio::io::AsyncWriteExt as _;
-use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, BufReader};
+#[cfg(unix)]
+use tokio::io::{AsyncBufReadExt as _, BufReader};
 #[cfg(unix)]
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::watch;
 
-use crate::{RemoteHostArgs, RemoteHostCommand};
+use crate::RemoteHostArgs;
+#[cfg(unix)]
+use crate::RemoteHostCommand;
 use chats::Chats;
+use remote::host::HostDescriptor;
+#[cfg(unix)]
 use remote::host::{
-    ControlRequest, ControlResponse, HostDescriptor, StopPreview, StopRequest, ATTACHED_MARKER,
-    HOST_MARKER, HOST_NOT_RESPONDING,
+    ControlRequest, ControlResponse, StopPreview, StopRequest, ATTACHED_MARKER, HOST_MARKER,
+    HOST_NOT_RESPONDING,
 };
+#[cfg(unix)]
 use store::Store;
 use system::error::{anyhow, Context, Result};
 pub(crate) use system::paths::canonical_data_dir;
 use turns::Turns;
 
+#[cfg(unix)]
 static RESTART_BINARY: Mutex<Option<PathBuf>> = Mutex::new(None);
 pub(crate) static RESTART: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
+#[cfg(unix)]
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(5);
+#[cfg(unix)]
 const START_TIMEOUT: Duration = Duration::from_secs(60);
+#[cfg(unix)]
 const ATTACHMENT_TIMEOUT: Duration = Duration::from_secs(20);
+#[cfg(unix)]
 const MAX_CONTROL_LINE: usize = 64 * 1024;
 
 #[derive(Clone)]
@@ -51,10 +61,12 @@ impl RemoteAuth {
         }
     }
 
+    #[cfg(unix)]
     pub(crate) fn register(&self, token: &str) {
         self.attachments.write().unwrap().insert(digest(token));
     }
 
+    #[cfg(unix)]
     pub(crate) fn unregister(&self, token: &str) {
         self.attachments.write().unwrap().remove(&digest(token));
     }
@@ -67,6 +79,7 @@ impl RemoteAuth {
         constant_time_eq(provided, &self.callback)
     }
 
+    #[cfg(unix)]
     pub(crate) fn attachment_count(&self) -> usize {
         self.attachments.read().unwrap().len()
     }
@@ -573,6 +586,7 @@ async fn attach(expected_instance: &str) -> Result<()> {
     }
 }
 
+#[cfg(unix)]
 fn unix_seconds() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -732,6 +746,7 @@ async fn write_response(stream: &mut UnixStream, response: &ControlResponse) -> 
     Ok(())
 }
 
+#[cfg(unix)]
 async fn read_bounded_line<R: tokio::io::AsyncBufRead + Unpin>(reader: &mut R) -> Result<String> {
     let mut line = String::new();
     let read = (&mut *reader)
@@ -747,6 +762,7 @@ async fn read_bounded_line<R: tokio::io::AsyncBufRead + Unpin>(reader: &mut R) -
     Ok(line.trim_end_matches(['\r', '\n']).to_string())
 }
 
+#[cfg(unix)]
 fn validate_token(token: &str) -> Result<()> {
     if token.len() < 32 || token.len() > 256 || !token.bytes().all(|byte| byte.is_ascii_graphic()) {
         return Err(anyhow!("Invalid remote attachment credential."));
@@ -754,6 +770,7 @@ fn validate_token(token: &str) -> Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 fn verify_expected(descriptor: &HostDescriptor, expected: Option<&str>) -> Result<()> {
     if expected.is_some_and(|expected| expected != descriptor.instance_id) {
         return Err(anyhow!(
@@ -764,6 +781,7 @@ fn verify_expected(descriptor: &HostDescriptor, expected: Option<&str>) -> Resul
     Ok(())
 }
 
+#[cfg(unix)]
 fn print_descriptor(descriptor: &HostDescriptor) -> Result<()> {
     println!("{HOST_MARKER}{}", serde_json::to_string(descriptor)?);
     Ok(())
@@ -798,6 +816,7 @@ pub(crate) fn prepare_readiness_pipe() -> Result<()> {
 
 #[derive(Clone, Copy)]
 enum ServerMode {
+    #[cfg(unix)]
     Persistent,
     Headless,
 }
@@ -1291,7 +1310,7 @@ impl ServerDescriptor {
         )
     }
 
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg(windows)]
     pub(crate) fn announced_successor(data_dir: &Path) -> Option<u32> {
         let announcement: serde_json::Value = serde_json::from_slice(
             &std::fs::read(runtime_path(data_dir, "relaunch.json").ok()?).ok()?,

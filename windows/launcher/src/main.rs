@@ -5,8 +5,6 @@
 //! An `openresearch:` link or `.orx` file it was opened with (see OpenResearch.iss) goes along.
 
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
-// Its own crate, so `crate::process` is unreachable; it starts `orx.exe` by absolute path.
-#![allow(clippy::disallowed_methods)]
 
 #[cfg(windows)]
 fn main() {
@@ -35,8 +33,8 @@ fn main() {
     }
 }
 
+#[cfg(windows)]
 /// The first argument, if it is an `openresearch:` link or a `.orx` file: the only ones orx's app takes.
-#[cfg_attr(not(windows), allow(dead_code))]
 fn link_arg(mut args: impl Iterator<Item = std::ffi::OsString>) -> Option<std::ffi::OsString> {
     // LINK_SCHEME in src/commands/app.rs and EXTENSION in src/local/share.rs.
     const SCHEME: &str = "openresearch:";

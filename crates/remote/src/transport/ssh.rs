@@ -296,7 +296,7 @@ pub fn read_stderr(
 fn session_command(
     config: &Config,
     attach: bool,
-    #[cfg_attr(windows, allow(unused_variables))] route: &str,
+    route: &str,
     askpass: Option<&Askpass>,
 ) -> Result<Command> {
     let mut command = command(config);
@@ -316,7 +316,7 @@ fn session_command(
     }
     #[cfg(windows)]
     {
-        let _ = attach;
+        let _ = (attach, route);
         command.args(["-o", "ControlPath=none"]);
         if let Some(askpass) = askpass {
             command.args(["-o", "BatchMode=no"]);

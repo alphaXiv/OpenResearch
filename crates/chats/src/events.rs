@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::db::ChatsDb;
 use crate::ChatEvent;
-use crate::Chats;
+use crate::{Chats, QueueMessageRequest};
 use agents::contract::{PermissionDecision, Provisions, SessionHost, SessionNote, UsageEvent};
 use agents::transcript::{OrxDisplay, WirePart};
 use agents::PermissionMode;
@@ -216,12 +216,14 @@ impl SessionHost for ChatEvents {
         self.host()?
             .steer_message(
                 &self.session_id,
-                text,
-                Default::default(),
-                Vec::new(),
-                Vec::new(),
-                None,
-                shown,
+                QueueMessageRequest {
+                    text,
+                    overrides: Default::default(),
+                    attachments: Vec::new(),
+                    annotations: Vec::new(),
+                    client_turn_id: None,
+                    orx: shown,
+                },
             )
             .await?;
         Ok(())

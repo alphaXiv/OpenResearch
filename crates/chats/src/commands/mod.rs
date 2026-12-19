@@ -21,7 +21,7 @@ use system::now_ms;
 
 use crate::db::ChatsDb;
 use crate::swarm::SwarmCoordinatorHandle;
-use crate::Chats;
+use crate::{Chats, QueueMessageRequest};
 
 pub use crate::db::UsageLimit;
 
@@ -2213,12 +2213,14 @@ pub async fn submit_chat_message(
             .take_over(
                 &id,
                 agent,
-                text,
-                overrides,
-                req.attachments,
-                annotations,
-                req.client_turn_id,
-                None,
+                QueueMessageRequest {
+                    text,
+                    overrides,
+                    attachments: req.attachments,
+                    annotations,
+                    client_turn_id: req.client_turn_id,
+                    orx: None,
+                },
                 true,
             )
             .await
@@ -2239,7 +2241,7 @@ pub async fn submit_chat_message(
             .chat
             .queue_message(
                 &id,
-                crate::QueueMessageRequest {
+                QueueMessageRequest {
                     text,
                     overrides,
                     attachments: req.attachments,
@@ -2263,12 +2265,14 @@ pub async fn submit_chat_message(
             .chat
             .steer_message(
                 &id,
-                text,
-                overrides,
-                req.attachments,
-                annotations,
-                req.client_turn_id,
-                None,
+                QueueMessageRequest {
+                    text,
+                    overrides,
+                    attachments: req.attachments,
+                    annotations,
+                    client_turn_id: req.client_turn_id,
+                    orx: None,
+                },
             )
             .await
             .map_err(conflict_or)?;
@@ -2290,12 +2294,14 @@ pub async fn submit_chat_message(
             .chat
             .send_message(
                 &id,
-                text,
-                overrides,
-                req.attachments,
-                annotations,
-                req.client_turn_id,
-                None,
+                QueueMessageRequest {
+                    text,
+                    overrides,
+                    attachments: req.attachments,
+                    annotations,
+                    client_turn_id: req.client_turn_id,
+                    orx: None,
+                },
             )
             .await
             .map_err(conflict_or)?;
