@@ -217,8 +217,15 @@ function answer(request: { request_id: string; request: { subtype: string } }) {
   }
 }
 
+async function readStdin() {
+  let data = ''
+  for await (const chunk of process.stdin) data += String(chunk)
+  return data
+}
+
 async function oneShot() {
-  const text = option('-p') ?? ''
+  const arg = option('-p')
+  const text = arg && !arg.startsWith('-') ? arg : await readStdin()
   const reply: { say?: string } = control ? await (await fetch(`${control}/one-shot`, { method: 'POST', body: JSON.stringify({ text }) })).json() : {}
   const say = reply.say ?? ''
   if (option('--output-format') === 'json') process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: say, usage }))

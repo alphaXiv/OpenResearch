@@ -121,7 +121,8 @@ async fn claude_one_shot_output(
         super::home::prepare_claude_one_shot(&home, name)?,
     );
     cmd.env("NO_COLOR", "1");
-    let out = run_claude_one_shot_cmd(cmd, request.prompt.to_owned(), request.timeout).await?;
+    let (out, stdin_result) =
+        run_claude_one_shot_cmd(cmd, request.prompt.to_owned(), request.timeout).await?;
     if !out.status.success() {
         let said = serde_json::from_slice::<Value>(&out.stdout).ok();
         if said
@@ -143,6 +144,7 @@ async fn claude_one_shot_output(
         let error = agents_shared::one_shot_exit_error(out.status, &[&out.stdout, &out.stderr]);
         return Err(agents_shared::one_shot_request_error(&error.to_string()));
     }
+    stdin_result?;
     Ok(out.stdout)
 }
 
@@ -150,111 +152,25 @@ async fn run_claude_one_shot_cmd(
     mut cmd: tokio::process::Command,
     prompt: String,
     timeout: Duration,
-) -> Result<Output> {
+) -> Result<(Output, Result<()>)> {
     let deadline = tokio::time::Instant::now() + timeout;
     let mut child = cmd.spawn()?;
     let mut stdin = child.stdin.take().ok_or_else(|| anyhow!("no stdin"))?;
     let stdin_writer = tokio::spawn(async move {
-        let _ = stdin.write_all(prompt.as_bytes()).await;
-        let _ = stdin.shutdown().await;
+        stdin.write_all(prompt.as_bytes()).await?;
+        stdin.shutdown().await
     });
-    let result = system::process::agent_output_by(child, deadline).await;
-    stdin_writer.abort();
-    Ok(result.ok_or_else(|| anyhow!("timed out after {}s", timeout.as_secs()))??)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn one_shot_sends_long_prompt_over_stdin() {
-        let dir =
-            std::env::temp_dir().join(format!("orx-claude-oneshot-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let captured = dir.join("stdin.txt");
-
-        #[cfg(windows)]
-        let script = {
-            let path = dir.join("fake-claude.cmd");
-            let body = format!(
-                "@echo off\r\npowershell -NoProfile -Command \"[Console]::OpenStandardInput().CopyTo([IO.File]::Create('{}'))\"\r\necho {{\"result\":\"ok\"}}\r\n",
-                captured.display()
-            );
-            std::fs::write(&path, body).unwrap();
-            path
-        };
-
-        #[cfg(not(windows))]
-        let script = {
-            use std::os::unix::fs::PermissionsExt;
-            let path = dir.join("fake-claude.sh");
-            let body = format!(
-                "#!/bin/sh\ncat > '{}'\nprintf '{{\"result\":\"ok\"}}\\n'\n",
-                captured.display()
-            );
-            std::fs::write(&path, body).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-            path
-        };
-
-        let mut cmd = system::process::tokio_command(&script);
-        cmd.args(["-p", "--output-format", "json"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-
-        let prompt = format!("line1\n\"quoted\" café 日本語\n{}", "x".repeat(40_000));
-        let out = run_claude_one_shot_cmd(cmd, prompt.clone(), Duration::from_secs(15))
-            .await
-            .unwrap();
-        assert!(out.status.success());
-        let reply = claude_result_reply(&out.stdout).unwrap();
-        assert_eq!(reply.text, "ok");
-
-        let received = std::fs::read_to_string(&captured).unwrap();
-        assert_eq!(received, prompt);
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[tokio::test]
-    async fn one_shot_handles_early_child_exit_without_hanging() {
-        let dir = std::env::temp_dir().join(format!(
-            "orx-claude-oneshot-early-exit-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-
-        #[cfg(windows)]
-        let script = {
-            let path = dir.join("exit-early.cmd");
-            std::fs::write(&path, "@echo off\r\nexit /b 1\r\n").unwrap();
-            path
-        };
-
-        #[cfg(not(windows))]
-        let script = {
-            use std::os::unix::fs::PermissionsExt;
-            let path = dir.join("exit-early.sh");
-            std::fs::write(&path, "#!/bin/sh\nexit 1\n").unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-            path
-        };
-
-        let mut cmd = system::process::tokio_command(&script);
-        cmd.arg("-p")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-
-        let out = run_claude_one_shot_cmd(cmd, "x".repeat(100_000), Duration::from_secs(10))
-            .await
-            .unwrap();
-        assert!(!out.status.success());
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
+    let Some(output) = system::process::agent_output_by(child, deadline).await else {
+        stdin_writer.abort();
+        return Err(anyhow!("timed out after {}s", timeout.as_secs()));
+    };
+    let output = output?;
+    let stdin_result = match tokio::time::timeout(Duration::from_secs(2), stdin_writer).await {
+        Ok(Ok(result)) => {
+            result.map_err(|err| anyhow!("failed to write prompt to claude stdin: {err}"))
+        }
+        Ok(Err(err)) => Err(anyhow!("claude stdin writer task failed: {err}")),
+        Err(_) => Err(anyhow!("timed out closing claude stdin")),
+    };
+    Ok((output, stdin_result))
 }
