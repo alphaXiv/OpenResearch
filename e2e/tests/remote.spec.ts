@@ -1,6 +1,7 @@
-import { readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import type { Page } from '@playwright/test'
+import type { Page, Route } from '@playwright/test'
 import type { LinkShape } from '../src/fake-ssh.ts'
 import type { Orx } from '../src/orx.ts'
 import { composer, expect, send, test } from '../src/test.ts'
@@ -24,6 +25,17 @@ function configureLink(home: string, shape: LinkShape) {
   renameSync(`${link}.tmp`, link)
 }
 
+function remotePid(home: string, role: 'host' | 'attach') {
+  const command = role === 'host' ? 'up --no-browser --remote-host --port 0' : 'remote-host attach --expected-instance .*'
+  const pid = Number(execFileSync('pgrep', ['-fx', `${home}/[.]cargo/bin/orx ${command}`], { encoding: 'utf8' }))
+  expect(pid).toBeGreaterThan(1)
+  return pid
+}
+
+function probes(home: string) {
+  return statSync(path.join(home, 'session-probes'), { throwIfNoEntry: false })?.size ?? 0
+}
+
 async function createRemoteChat(page: Page, orx: Orx, remoteHome: string) {
   const sessionsResponse = await page.request.get(`${orx.url}/api/remote/sessions`)
   await expect(sessionsResponse).toBeOK()
@@ -41,8 +53,24 @@ async function createRemoteChat(page: Page, orx: Orx, remoteHome: string) {
   const chatResponse = await page.request.post(`${remoteApi}/chat/sessions`, { headers, data: { projectId: project.id } })
   await expect(chatResponse).toBeOK()
   const { session } = await chatResponse.json()
-  const rename = (title: string) => page.request.patch(`${remoteApi}/chat/sessions/${session.id}`, { headers, data: { title } })
-  return { remote, project, session, headers, rename, remoteApi }
+  const chat = `${remoteApi}/chat/sessions/${session.id}`
+  const rename = (title: string) => page.request.patch(chat, { headers, data: { title } })
+  return { remote, project, session, headers, rename, chat, workspace: `${orx.url}${prefix}` }
+}
+
+async function openRemoteChat(page: Page, orx: Orx, host: string) {
+  await orx.onboard()
+  const local = await orx.createProject('Local')
+  const home = orx.addRemote(host)
+  await local.open(page)
+  const dialog = await addRemote(page, host)
+  await expect(dialog.getByRole('heading', { name: /^Set up agents on / })).toBeVisible({ timeout: 60_000 })
+  await dialog.getByRole('button', { name: 'Done' }).click()
+  const { workspace, project, chat, rename } = await createRemoteChat(page, orx, home)
+  await expect(await rename('Check remote delivery')).toBeOK()
+  await page.getByRole('button', { name: /^Check remote delivery/ }).click()
+  await expect(composer(page)).toBeEditable()
+  return { home, local, workspace, project, chat }
 }
 
 test('a remote is kept on this computer’s build, a newer one connects, and one on a newer protocol asks to update this computer', async ({ page, launchOrx }) => {
@@ -142,13 +170,134 @@ test('a remote reconnects on its own after the link freezes and thaws', async ({
   await dialog.getByRole('button', { name: 'Done' }).click()
   const sessions = async () => (await (await page.request.get(`${orx.url}/api/remote/sessions`)).json()).sessions
   const [remote] = await sessions()
-  const tunnelPid = path.join(remoteHome, 'tunnel.pid')
-  const frozen = readFileSync(tunnelPid, 'utf8')
+  const master = path.join(remoteHome, 'tunnel.pid')
+  const original = readFileSync(master, 'utf8')
+  const stopped = path.join(remoteHome, 'stopped.json')
+  configureLink(remoteHome, { frozen: 'responses', refuseSession: true })
+  await expect.poll(() => probes(remoteHome), { message: 'a refused SSH session still answers while tunnel replies are lost' }).toBeGreaterThanOrEqual(2)
+  expect(readFileSync(master, 'utf8')).toBe(original)
+
   configureLink(remoteHome, { frozen: true })
-  await expect.poll(() => readFileSync(tunnelPid, 'utf8'), { message: 'a new tunnel replaces the one that stopped answering', timeout: 60_000 }).not.toBe(frozen)
+  await expect.poll(() => existsSync(stopped), { message: 'the SSH session probe timed out and retired the master', timeout: 60_000 }).toBe(true)
+  expect(JSON.parse(readFileSync(stopped, 'utf8'))).toEqual({ pid: Number(original), forwarding: false })
   configureLink(remoteHome, { latencyMs: 20, bytesPerSecond: 32_768 })
+  await expect.poll(() => existsSync(master) && readFileSync(master, 'utf8') !== original, { timeout: 30_000 }).toBe(true)
   await expect.poll(async () => (await sessions())[0].status, { timeout: 30_000 }).toBe('connected')
   await expect(await page.request.get(`${orx.url}/_orx/workspaces/${remote.id}/api/health`), 'the workspace answers through the shaped link').toBeOK()
+})
+
+for (const pauseAttach of [false, true]) {
+  test(`a paused remote host keeps its tunnel and admits the pending send once${pauseAttach ? ' when attachment stdin also stalls' : ''}`, async ({ page, agent, launchOrx }) => {
+    test.setTimeout(120_000)
+    const orx = await launchOrx()
+    const { home, chat } = await openRemoteChat(page, orx, 'gpu-pause')
+    const prompt = 'Train for one epoch.'
+    agent.script(prompt, [{ say: 'Epoch complete.' }])
+    const posted = Promise.withResolvers<Route>()
+    await page.route(`${chat}/message`, (route) => posted.resolve(route), { times: 1 })
+    await send(page, prompt)
+    const route = await posted.promise
+
+    const host = remotePid(home, 'host')
+    const attach = remotePid(home, 'attach')
+    const tunnel = () => readFileSync(path.join(home, 'tunnel.pid'), 'utf8')
+    const original = tunnel()
+    const before = probes(home)
+    const response = page.waitForResponse(`${chat}/message`)
+    const sending = page.getByRole('status').filter({ hasText: 'Sending…' })
+    const errors = page.getByText(/Reconnecting to|Message not sent/)
+    process.kill(host, 'SIGSTOP')
+    try {
+      if (pauseAttach) process.kill(attach, 'SIGSTOP')
+      await route.continue()
+      await expect(sending).toBeVisible()
+      await expect.poll(() => probes(home), { message: 'the gateway kept probing past the paced attachment timeout' }).toBeGreaterThanOrEqual(before + 2)
+      await expect(sending).toBeVisible()
+      await expect(errors).toHaveCount(0)
+    } finally {
+      process.kill(host, 'SIGCONT')
+      if (pauseAttach) process.kill(attach, 'SIGCONT')
+    }
+    expect((await response).ok()).toBe(true)
+    await expect(page.getByText('Epoch complete.')).toBeVisible()
+    await expect(sending).toBeHidden()
+    await expect(errors).toHaveCount(0)
+    expect(tunnel()).toBe(original)
+    expect(remotePid(home, 'attach')).toBe(attach)
+    const { messages } = await (await page.request.get(`${chat}/messages`)).json()
+    expect(messages.filter((message: { role: string }) => message.role === 'user')).toHaveLength(1)
+    expect(readFileSync(orx.agentLog, 'utf8').split('\n').filter((line) => line.includes('"session/prompt"'))).toHaveLength(1)
+  })
+}
+
+test('the gateway distinguishes a current attachment rejected by the host from a signed-out publish', async ({ page, agent, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx()
+  const { home, workspace, project } = await openRemoteChat(page, orx, 'gpu-expire')
+  const publish = await page.request.post(`${workspace}/api/projects/${project.id}/publish`, { headers: { origin: orx.url }, data: {} })
+  expect(publish.status()).toBe(401)
+  expect(await publish.json()).toEqual({ error: 'Sign in to OpenResearch to publish a link.' })
+
+  configureLink(home, { holdRequest: 'current-token' })
+  const held = page.request.get(`${workspace}/api/health?current-token`)
+  await agent.reached('current-token')
+  configureLink(home, { holdRequest: '/api/health ' })
+  const attach = remotePid(home, 'attach')
+  process.kill(attach, 'SIGSTOP')
+  try {
+    await expect.poll(async () => {
+      const preview = await page.request.get(`${workspace}/_orx/stop-host`)
+      return (await preview.json()).attachmentCount
+    }).toBe(0)
+    agent.release('current-token')
+    const response = await held
+    expect(response.status()).toBe(503)
+    expect(await response.json()).toEqual({ error: 'The remote OpenResearch connection is unavailable.' })
+    const { sessions: [remote] } = await (await page.request.get(`${orx.url}/api/remote/sessions`)).json()
+    expect(remote.status).toBe('connected')
+  } finally {
+    configureLink(home, {})
+    process.kill(attach, 'SIGCONT')
+  }
+  await expect.poll(async () => (await page.request.get(`${workspace}/api/health`)).ok(), { timeout: 30_000 }).toBe(true)
+})
+
+test('requests on an expired attachment get a gateway 503 before and after reconnecting', async ({ page, agent, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx()
+  await orx.onboard()
+  const home = orx.addRemote('gpu-detach')
+  await (await orx.createProject('Local')).open(page)
+  const dialog = await addRemote(page, 'gpu-detach')
+  await expect(dialog.getByRole('heading', { name: /^Set up agents on / })).toBeVisible({ timeout: 60_000 })
+  await dialog.getByRole('button', { name: 'Done' }).click()
+  const { sessions: [remote] } = await (await page.request.get(`${orx.url}/api/remote/sessions`)).json()
+  const workspace = `${orx.url}/_orx/workspaces/${remote.id}`
+  const headers = { origin: orx.url }
+  const hold = (holdRequest: string) => {
+    configureLink(home, { holdRequest })
+    return page.request.get(`${workspace}/api/health?${holdRequest}`, { timeout: 60_000 })
+  }
+  const disconnected = hold('before-reconnect')
+  await agent.reached('before-reconnect')
+  const rotated = hold('after-reconnect')
+  await agent.reached('after-reconnect')
+
+  await expect(await page.request.post(`${workspace}/_orx/disconnect`, { headers })).toBeOK()
+  await expect.poll(() => existsSync(path.join(home, 'tunnel.pid')), { message: 'cancel closed the listener while existing requests drained' }).toBe(false)
+  await expect.poll(async () => {
+    const preview = await page.request.get(`${workspace}/_orx/stop-host`)
+    return (await preview.json()).attachmentCount
+  }).toBe(0)
+  agent.release('before-reconnect')
+  expect((await disconnected).status()).toBe(503)
+
+  await expect(await page.request.post(`${workspace}/_orx/reconnect`, { headers })).toBeOK()
+  await expect.poll(async () => (await page.request.get(`${workspace}/api/health`)).ok(), { timeout: 30_000 }).toBe(true)
+  agent.release('after-reconnect')
+  const response = await rotated
+  expect(response.status()).toBe(503)
+  expect(await response.json()).toEqual({ error: 'The remote OpenResearch connection is unavailable.' })
 })
 
 test('a delivery check waits for the owner to finish preparing the worktree', async ({ page, agent, project }) => {
@@ -239,20 +388,8 @@ test('retrying a side question after late delivery reuses its turn ID and reache
 test('a lost send stays pending until the remote confirms it once', async ({ page, agent, launchOrx }) => {
   test.setTimeout(120_000)
   const orx = await launchOrx()
-  await orx.onboard()
-  const local = await orx.createProject('Local')
-  const home = orx.addRemote('gpu-send')
-  await local.open(page)
-  const dialog = await addRemote(page, 'gpu-send')
-  await expect(dialog.getByRole('heading', { name: /^Set up agents on / })).toBeVisible({ timeout: 60_000 })
-  await dialog.getByRole('button', { name: 'Done' }).click()
-  const { session, remoteApi, rename } = await createRemoteChat(page, orx, home)
-  await expect(await rename('Check remote delivery')).toBeOK()
-  await page.getByRole('button', { name: /^Check remote delivery/ }).click()
-  await expect(composer(page)).toBeEditable()
-
+  const { home, local, chat } = await openRemoteChat(page, orx, 'gpu-send')
   const prompt = 'Measure validation loss.'
-  const chat = `${remoteApi}/chat/sessions/${session.id}`
   const checks = `${chat}/submissions/*`
   await page.route(`${chat}/message`, (route) => route.abort('connectionfailed'), { times: 1 })
   await page.route(checks, (route) => route.abort('connectionfailed'))

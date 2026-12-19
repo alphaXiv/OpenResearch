@@ -262,6 +262,8 @@ pub(crate) fn forward_args(
 ) -> Result<Vec<String>> {
     prepare_control_dir()?;
     let mut args = ssh_opts(target, true);
+    #[cfg(not(unix))]
+    args.insert(0, "-oServerAliveInterval=5".into());
     args.extend(["-o".into(), "ExitOnForwardFailure=yes".into()]);
     args.extend([
         // No PTY: the remote session bearer is delivered over stdin and must
@@ -373,11 +375,11 @@ async fn control_master(
 }
 
 #[cfg(unix)]
-async fn master_accepts_sessions(
+async fn probe_session(
     target: &SshTarget,
     path: &std::path::Path,
     options: &[String],
-) -> Result<bool> {
+) -> Result<Option<std::process::Output>> {
     let mut command = system::process::tokio_command("ssh");
     command
         .env("ORX_SSH_PROBE", "1")
@@ -396,14 +398,10 @@ async fn master_accepts_sessions(
         .args(["--", &target.dest, "echo __ORX_SESSION_OK__"])
         .stdin(Stdio::null())
         .kill_on_drop(true);
-    let Ok(output) = tokio::time::timeout(Duration::from_secs(10), command.output()).await else {
-        return Ok(false);
-    };
-    let output = output?;
-    Ok(output.status.success()
-        && String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .any(|line| line == "__ORX_SESSION_OK__"))
+    match tokio::time::timeout(Duration::from_secs(10), command.output()).await {
+        Ok(output) => Ok(Some(output?)),
+        Err(_) => Ok(None),
+    }
 }
 
 #[cfg(unix)]
@@ -413,9 +411,15 @@ async fn retire_unresponsive_master(
     options: &[String],
 ) -> Result<()> {
     if control_master(target, path, options, "check").await? {
-        if !master_accepts_sessions(target, path, options).await?
-            && !control_master(target, path, options, "stop").await?
-        {
+        let accepted = probe_session(target, path, options)
+            .await?
+            .is_some_and(|output| {
+                output.status.success()
+                    && String::from_utf8_lossy(&output.stdout)
+                        .lines()
+                        .any(|line| line == "__ORX_SESSION_OK__")
+            });
+        if !accepted && !control_master(target, path, options, "stop").await? {
             return Err(anyhow!("Could not retire the existing SSH connection; retry Connect once the gateway responds."));
         }
     } else {
@@ -428,27 +432,40 @@ async fn retire_unresponsive_master(
     Ok(())
 }
 
-pub async fn retire_stalled_master(target: &SshTarget) -> Result<()> {
+pub(crate) async fn forward_responds(target: &SshTarget) -> Result<bool> {
     #[cfg(unix)]
     {
-        let path = resolved_control_path(target).await?;
-        retire_unresponsive_master(target, &path, &ssh_opts(target, true)).await?;
+        let path = control_path(target);
+        let options = ssh_opts(target, true);
+        if !control_master(target, &path, &options, "check").await? {
+            return Err(anyhow!("The SSH master is no longer running."));
+        }
+        Ok(probe_session(target, &path, &options).await?.is_some())
     }
     #[cfg(not(unix))]
-    let _ = target;
-    Ok(())
+    {
+        let _ = target;
+        Ok(true)
+    }
 }
 
-pub async fn cancel_forward(target: &SshTarget, forward: &str) -> Result<()> {
+pub(crate) async fn close_forward(target: &SshTarget, forward: &str, stalled: bool) -> Result<()> {
     #[cfg(unix)]
     {
-        let path = resolved_control_path(target).await?;
-        let mut options = ssh_opts(target, true);
-        options.extend(["-L".into(), forward.into()]);
-        control_master(target, &path, &options, "cancel").await?;
+        let path = control_path(target);
+        let options = ssh_opts(target, true);
+        let mut cancel = options.clone();
+        cancel.extend(["-L".into(), forward.into()]);
+        let cancelled = control_master(target, &path, &cancel, "cancel").await;
+        if stalled && !control_master(target, &path, &options, "stop").await? {
+            return Err(anyhow!("Could not retire the stalled SSH connection."));
+        }
+        if !cancelled? {
+            return Err(anyhow!("Could not cancel SSH forward {forward}."));
+        }
     }
     #[cfg(not(unix))]
-    let _ = (target, forward);
+    let _ = (target, forward, stalled);
     Ok(())
 }
 
