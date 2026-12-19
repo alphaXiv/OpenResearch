@@ -8,6 +8,12 @@ permissions:
   actions: write
 
 jobs:
+  sticky-disk:
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    steps:
+      - uses: useblacksmith/stickydisk-delete@v1
+        with:
+          delete-key: alphaXiv/OpenResearch-dylint-experiment-v1-Linux-X64
   cleanup:
     runs-on: ubuntu-latest
     env:
@@ -16,11 +22,11 @@ jobs:
     steps:
       - name: Delete dylint experiment caches
         run: |
-          gh cache list -R "$REPO" --limit 500 --json id,key,ref
           for id in $(gh cache list -R "$REPO" --limit 500 --json id,key --jq '.[] | select(.key | contains("dylint-experiment")) | .id'); do
             gh cache delete "$id" -R "$REPO"
           done
-          gh cache list -R "$REPO" --limit 500 --json key --jq '.[] | select(.key | contains("dylint-experiment")) | .key'
+          left=$(gh cache list -R "$REPO" --limit 500 --json key --jq '.[] | select(.key | contains("dylint-experiment")) | .key')
+          test -z "$left"
       - name: Delete dylint experiment branch
         run: |
           sha=$(gh api "repos/$REPO/git/ref/heads/experiment/dylint-no-expect-timing" --jq .object.sha)
