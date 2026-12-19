@@ -1733,6 +1733,7 @@
   "chat_limit_waits": "Сброс {time}. Этот чат будет ждать вас.",
   "chat_limit_new_chat": "Сброс {time}. Тогда сообщения отправятся.",
   "chat_limit_back_waits": "Сообщения в очереди ждут вас.",
+  "chat_limit_unknown_reset": "Время сброса неизвестно. Этот чат ждёт, пока вы не попробуете снова.",
   "chat_limit_stop_timer": "Остановить таймер",
   "chat_limit_start_timer": "Запустить таймер",
   "chat_limit_send_now": "Отправить сейчас",

@@ -1733,6 +1733,7 @@
   "chat_limit_waits": "Se renueva {time}. Este chat te esperará.",
   "chat_limit_new_chat": "Se renueva {time}. Los mensajes se enviarán entonces.",
   "chat_limit_back_waits": "Los mensajes en cola te esperan.",
+  "chat_limit_unknown_reset": "No se sabe cuándo se renueva. Este chat esperará hasta que lo intentes de nuevo.",
   "chat_limit_stop_timer": "Detener temporizador",
   "chat_limit_start_timer": "Iniciar temporizador",
   "chat_limit_send_now": "Enviar ahora",

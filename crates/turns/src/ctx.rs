@@ -516,7 +516,12 @@ impl TurnCtx {
                 "harness": self.harness,
                 "profile": self.profile,
             });
-            if let Some(reset_at) = self.usage_resets.account.max(self.usage_resets.model) {
+            if let Some(reset_at) = self
+                .usage_resets
+                .account
+                .max(self.model.as_ref().and(self.usage_resets.model))
+                .filter(|at| *at > system::now_ms())
+            {
                 input["resetAt"] = json!(reset_at);
             }
             state.input = Some(input);

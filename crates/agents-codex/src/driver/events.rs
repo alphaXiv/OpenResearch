@@ -20,9 +20,21 @@ pub(super) fn apply_notification(
     }
     match method {
         "account/rateLimits/updated" => {
-            if let Some(reset_at) = used_up_until(&params["rateLimits"]) {
+            let limits = &params["rateLimits"];
+            if let Some(reset_at) = used_up_until(limits) {
                 let mut resets = ctx.sink.view().usage_resets.clone();
-                resets.account = Some(reset_at);
+                let names_model = |model: &str| {
+                    [&limits["limitId"], &limits["normalModelSlug"]]
+                        .iter()
+                        .any(|name| name.as_str() == Some(model))
+                };
+                match limits["limitId"].as_str() {
+                    None | Some("codex") => resets.account = Some(reset_at),
+                    Some(_) if ctx.model.as_deref().is_some_and(names_model) => {
+                        resets.model = resets.model.max(Some(reset_at))
+                    }
+                    Some(_) => {}
+                }
                 ctx.sink.report(Report::UsageResets(resets));
             }
             ctx.sink.report(Report::PlanLimitsChanged);
