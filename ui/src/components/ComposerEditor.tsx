@@ -485,9 +485,17 @@ export function ComposerEditor({
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
-  const historyNavRef = useRef<{ index: number; stashed: string } | null>(null);
+  const historyNavRef = useRef<{ index: number; stashed: string; recalled: string } | null>(null);
   const latest = useRef({ onChange, onKeyDown, onSubmit, onFiles, onPaste, chipSource, plain, readOnly, placeholder, inlinePlaceholder, describedBy, sentHistory });
   latest.current = { onChange, onKeyDown, onSubmit, onFiles, onPaste, chipSource, plain, readOnly, placeholder, inlinePlaceholder, describedBy, sentHistory };
+  useEffect(() => {
+    historyNavRef.current = null;
+  }, [draftKey]);
+  useEffect(() => {
+    if (historyNavRef.current && value !== historyNavRef.current.recalled) {
+      historyNavRef.current = null;
+    }
+  }, [value]);
   const [compartments] = useState(() => ({
     mode: new Compartment(),
     readOnly: new Compartment(),
@@ -576,7 +584,7 @@ export function ComposerEditor({
                 if (nextIndex < 0) return false;
                 const stashed = current === null ? view.state.doc.toString() : current.stashed;
                 const nextText = items[nextIndex];
-                historyNavRef.current = { index: nextIndex, stashed };
+                historyNavRef.current = { index: nextIndex, stashed, recalled: nextText };
                 view.dispatch({
                   changes: { from: 0, to: view.state.doc.length, insert: nextText },
                   selection: { anchor: nextText.length },
@@ -592,7 +600,7 @@ export function ComposerEditor({
               let nextText: string;
               if (nextIndex < items.length) {
                 nextText = items[nextIndex];
-                historyNavRef.current = { index: nextIndex, stashed: current.stashed };
+                historyNavRef.current = { index: nextIndex, stashed: current.stashed, recalled: nextText };
               } else {
                 nextText = current.stashed;
                 historyNavRef.current = null;
