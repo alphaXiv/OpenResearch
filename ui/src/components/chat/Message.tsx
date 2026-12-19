@@ -106,6 +106,49 @@ function SwitchNotice({ part }: { part: ChatPart }) {
   );
 }
 
+function AssistantCopyRow({
+  copyText,
+  answerRef,
+  replyStamp,
+}: {
+  copyText: string;
+  answerRef?: string;
+  replyStamp?: string;
+}) {
+  const now = useTodayMs();
+  const repliedAt = replyStamp ? new Date(replyStamp) : null;
+  const validReplyTime = repliedAt && !Number.isNaN(repliedAt.getTime()) ? repliedAt : null;
+  return (
+    <div className="mt-2 flex items-center justify-end opacity-0 transition-opacity duration-80 ease-standard group-hover/turn:opacity-100 group-focus-within/turn:opacity-100">
+      {validReplyTime && (
+        <time dateTime={validReplyTime.toISOString()} className="text-xs text-subtext tabular-nums me-2 first-letter:uppercase">
+          {hoverStamp(validReplyTime.getTime(), now)}
+        </time>
+      )}
+      <Tooltip interactive content={m.chat_copy_response()}>
+        <IconButton
+          size="small"
+          aria-label={m.chat_copy_response()}
+          onClick={() => void copyToClipboard(copyText)}
+        >
+          <Copy size={14} />
+        </IconButton>
+      </Tooltip>
+      {answerRef && (
+        <Tooltip interactive content={m.chat_copy_message_link()}>
+          <IconButton
+            size="small"
+            aria-label={m.chat_copy_message_link()}
+            onClick={() => void copyToClipboard(answerRef)}
+          >
+            <Link size={14} />
+          </IconButton>
+        </Tooltip>
+      )}
+    </div>
+  );
+}
+
 function ForkControls({
   text,
   createdAt,
@@ -399,29 +442,10 @@ export const Message = memo(({
   const predictingAnswer = predictTextTail && response.answerMessageId === message.id;
   const copyText = predictingAnswer && !message.completedAt ? "" : responseText({ ...message, parts: response.answer });
   const answerRef = messageRef(response.answerMessageId ?? message.id);
+  const answerMessage = sent.find((turn) => turn.id === response.answerMessageId) ?? sent.at(-1) ?? message;
+  const replyStamp = answerMessage.completedAt ?? answerMessage.createdAt;
   const copyRow = copyText && (
-    <div className="mt-2 flex justify-end opacity-0 transition-opacity duration-80 ease-standard group-hover/turn:opacity-100 group-focus-within/turn:opacity-100">
-      <Tooltip interactive content={m.chat_copy_response()}>
-        <IconButton
-          size="small"
-          aria-label={m.chat_copy_response()}
-          onClick={() => void copyToClipboard(copyText)}
-        >
-          <Copy size={14} />
-        </IconButton>
-      </Tooltip>
-      {answerRef && (
-        <Tooltip interactive content={m.chat_copy_message_link()}>
-          <IconButton
-            size="small"
-            aria-label={m.chat_copy_message_link()}
-            onClick={() => void copyToClipboard(answerRef)}
-          >
-            <Link size={14} />
-          </IconButton>
-        </Tooltip>
-      )}
-    </div>
+    <AssistantCopyRow copyText={copyText} answerRef={answerRef} replyStamp={replyStamp} />
   );
 
   return (
