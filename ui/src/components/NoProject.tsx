@@ -12,7 +12,7 @@ import { WorkspaceDomContext } from "../WorkspaceDom";
 import { defaultProjectPath, useDebouncedValue } from "./NewProjectForm";
 import { Button, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, IconButton, Input, Spinner, Tooltip, showAlert } from "./ui";
 
-export const projectLabel = (project: Pick<Project, "name" | "unnamed">) => project.unnamed ? m.projects_home_new_project() : project.name;
+export const projectLabel = (project: Pick<Project, "name" | "unnamed">) => project.unnamed ? m.no_project() : project.name;
 
 function CreateProjectDialog({ confirm, cancel, cancelable, isDisabled, isPending, errorMessage, initialName, title, description }: DialogContentProps<{ name: string; path: string }> & {
   initialName?: string;

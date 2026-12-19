@@ -5,12 +5,95 @@ import { composer, expect, send, test } from '../src/test.ts'
 
 const commit = 'git -c user.name=E2E -c user.email=e2e@example.com commit -qm'
 
+type ProjectRecord = { id: string; name: string; repoPath: string; scratch: boolean; unnamed: boolean }
+
 async function projectsOf(page: Page, orx: { url: string }) {
   const { projects } = await (await page.request.get(`${orx.url}/api/projects`)).json()
-  return projects as { id: string; name: string }[]
+  return projects as ProjectRecord[]
 }
 
-test('a new project is saved from the button under the composer, with a suggested name', async ({ page, project, agent, orx }) => {
+async function createFromDialog(page: Page, name: string, folder: string) {
+  const dialog = page.getByRole('dialog', { name: 'New project' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('textbox', { name: 'Project name' }).fill(name)
+  await dialog.getByRole('textbox', { name: 'Project location' }).fill(folder)
+  await dialog.getByRole('button', { name: 'Create project' }).click()
+  await expect(dialog).toBeHidden()
+}
+
+test('a new project from the composer picker is a real project from the start', async ({ page, project, agent, orx }) => {
+  const folder = path.join(orx.root, 'kept', 'tokenizer-probes')
+  agent.script('Jot down some ideas.', [
+    { run: `printf 'ideas\\n' > notes.md && printf 'draft\\n' > draft.md && git add notes.md && ${commit} 'Add notes'` },
+    { say: 'Wrote notes.md.' },
+  ])
+  await page.addInitScript(() => localStorage.setItem('sidebar-grouping', 'projects'))
+  await project.open(page)
+  const created: string[] = []
+  page.on('request', (request) => {
+    if (request.method() !== 'POST') return
+    const pathname = new URL(request.url()).pathname
+    if (pathname === '/api/projects' || pathname === '/api/projects/scratch') created.push(pathname)
+  })
+
+  await test.step('New project opens the real dialog and creates a project with a folder', async () => {
+    await composer(page).fill('Jot down some ideas.')
+    await page.locator('.chat-pane').getByRole('button', { name: /^e2e-/, expanded: false }).click()
+    await page.getByRole('dialog', { name: 'Projects' }).getByRole('button', { name: 'New project' }).click()
+    await createFromDialog(page, 'Tokenizer probes', folder)
+    await expect(page.getByRole('textbox', { name: 'Project name (optional)' })).toHaveCount(0)
+    await expect(page.locator('.chat-pane').getByRole('button', { name: /^Tokenizer probes/, expanded: false })).toBeVisible()
+    await expect(composer(page)).toHaveText('Jot down some ideas.')
+    expect(created).toEqual(['/api/projects'])
+    const projects = await projectsOf(page, orx)
+    expect(projects.map(({ name }) => name)).toContain('Tokenizer probes')
+    expect(projects.map(({ name }) => name)).not.toContain('No project')
+    expect(projects.find(({ name }) => name === 'Tokenizer probes')).toMatchObject({
+      name: 'Tokenizer probes',
+      repoPath: folder,
+      scratch: false,
+      unnamed: false,
+    })
+  })
+
+  await test.step('the new project runs the chat in its own folder', async () => {
+    await send(page, 'Jot down some ideas.')
+    await expect(page.getByText('Wrote notes.md.', { exact: true })).toBeVisible()
+    await expect(page.getByRole('complementary').getByRole('button', { name: /^Jot down some ideas\./ })).toBeVisible()
+    await expect(page.getByRole('complementary').getByText('Tokenizer probes', { exact: true })).toBeVisible()
+    expect(existsSync(path.join(folder, '.git'))).toBe(true)
+  })
+})
+
+test('the sidebar New project button creates a project that outlives its last chat', async ({ page, project, agent, orx }) => {
+  const folder = path.join(orx.root, 'kept', 'survives')
+  agent.script('Compare tokenizers on a small corpus.', [{ say: 'Comparing tokenizers.' }])
+  await page.addInitScript(() => localStorage.setItem('sidebar-grouping', 'projects'))
+  await project.open(page)
+  await page.getByRole('button', { name: 'New project', exact: true }).click()
+  await createFromDialog(page, 'Tokenizer probes', folder)
+  await expect(page.locator('.chat-pane').getByRole('button', { name: /^Tokenizer probes/, expanded: false })).toBeVisible()
+  await send(page, 'Compare tokenizers on a small corpus.')
+  await expect(page.getByText('Comparing tokenizers.', { exact: true })).toBeVisible()
+  const chat = page.getByRole('complementary').getByRole('button', { name: /^Compare tokenizers on a small corpus\./ })
+  await expect(chat).toBeVisible()
+  await expect(page.getByRole('complementary').getByText('Tokenizer probes', { exact: true })).toBeVisible()
+
+  await chat.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Delete Forever', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete Forever', exact: true }).click()
+  await expect(chat).toBeHidden()
+  expect((await projectsOf(page, orx)).find(({ name }) => name === 'Tokenizer probes')).toMatchObject({
+    name: 'Tokenizer probes',
+    repoPath: folder,
+    scratch: false,
+    unnamed: false,
+  })
+  await expect(page.locator('.chat-pane').getByRole('button', { name: /^Tokenizer probes/, expanded: false })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Project name (optional)' })).toHaveCount(0)
+})
+
+test('a No project chat stays a scratch chat until it is saved as a project', async ({ page, project, agent, orx }) => {
   const folder = path.join(orx.root, 'kept', 'tokenizer-probes')
   agent.script('Jot down some ideas.', [
     { run: `printf 'ideas\\n' > notes.md && printf 'draft\\n' > draft.md && git add notes.md && ${commit} 'Add notes'` },
@@ -20,29 +103,29 @@ test('a new project is saved from the button under the composer, with a suggeste
   await page.addInitScript(() => localStorage.setItem('sidebar-grouping', 'projects'))
   await project.open(page)
 
-  await test.step('the composer starts a new project that asks for a description', async () => {
+  await test.step('the picker starts an unnamed scratch chat', async () => {
     const created: string[] = []
     page.on('request', (request) => {
-      if (request.method() === 'POST' && request.url().endsWith('/api/projects/scratch')) created.push(request.url())
+      if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/projects/scratch') created.push(request.url())
     })
-    await page.getByRole('button', { name: /^e2e-/, expanded: false }).click()
-    await page.getByRole('dialog', { name: 'Projects' }).getByRole('button', { name: 'New project' }).click()
-    await expect(page.getByRole('textbox', { name: 'Project name (optional)' })).toBeVisible()
-    expect(created).toEqual([])
+    await page.locator('.chat-pane').getByRole('button', { name: /^e2e-/, expanded: false }).click()
+    await page.getByRole('dialog', { name: 'Projects' }).getByRole('button', { name: 'No project' }).click()
+    await expect(created).toHaveLength(1)
+    await expect(page.locator('.chat-pane').getByRole('button', { name: /^No project/, expanded: false })).toBeVisible()
     await expect(composer(page)).toBeFocused()
-    await expect(composer(page)).toHaveAccessibleName(/^Describe your project goal/)
+    await expect(composer(page)).toHaveAccessibleName(/^Describe what to try next/)
     await send(page, 'Jot down some ideas.')
     await expect(page.getByText('Wrote notes.md.', { exact: true })).toBeVisible()
-    expect(created).toHaveLength(1)
     const chat = page.getByRole('complementary').getByRole('button', { name: /^Jot down some ideas\./ })
     await expect(chat).toBeVisible()
-    await expect(chat.getByRole('img', { name: 'New project' })).toBeVisible()
+    await expect(chat.getByRole('img', { name: 'No project' })).toBeVisible()
   })
 
-  await test.step('the title model suggests a name, and saving moves the chat into the project', async () => {
-    const [{ id: projectId }] = (await projectsOf(page, orx)).filter((candidate) => candidate.name === 'No project')
+  await test.step('saving names the project and moves the chat into it', async () => {
+    const unnamed = (await projectsOf(page, orx)).find((candidate) => candidate.name === 'No project')
+    expect(unnamed).toMatchObject({ scratch: true, unnamed: true })
     await expect.poll(async () => {
-      const { sessions } = await (await page.request.get(`${orx.url}/api/chat/sessions?projectId=${projectId}`)).json()
+      const { sessions } = await (await page.request.get(`${orx.url}/api/chat/sessions?projectId=${unnamed?.id}`)).json()
       return sessions[0]?.suggestedProjectName
     }).toBe('Tokenizer Probes')
     await page.getByRole('button', { name: 'Save project' }).click()
@@ -58,41 +141,25 @@ test('a new project is saved from the button under the composer, with a suggeste
   })
 })
 
-test('naming a new project makes it a project of its own, which outlives its last chat', async ({ page, project, agent, orx }) => {
-  agent.script('Compare tokenizers on a small corpus.', [{ say: 'Comparing tokenizers.' }])
-  await project.open(page)
-  await page.getByRole('button', { name: /^e2e-/, expanded: false }).click()
-  await page.getByRole('dialog', { name: 'Projects' }).getByRole('button', { name: 'New project' }).click()
-  await expect(composer(page)).toBeFocused()
-
-  const name = page.getByRole('textbox', { name: 'Project name (optional)' })
-  await name.fill('Tokenizer probes')
-  await name.press('Enter')
-  await expect(page.getByRole('button', { name: 'New project', expanded: false })).toBeVisible()
-  await send(page, 'Compare tokenizers on a small corpus.')
-  await expect(page.getByText('Comparing tokenizers.', { exact: true })).toBeVisible()
-  const chat = page.getByRole('complementary').getByRole('button', { name: /^Compare tokenizers on a small corpus\./ })
-  await expect(chat).toContainText('Tokenizer probes')
-
-  await chat.click({ button: 'right' })
-  await page.getByRole('menuitem', { name: 'Delete Forever', exact: true }).click()
-  await page.getByRole('dialog').getByRole('button', { name: 'Delete Forever', exact: true }).click()
-  await expect(chat).toBeHidden()
-  expect((await projectsOf(page, orx)).map((candidate) => candidate.name)).toContain('Tokenizer probes')
-  await expect(composer(page)).toHaveAccessibleName(/^Describe what to try next/)
-  await expect(page.getByRole('textbox', { name: 'Project name (optional)' })).toBeHidden()
-})
-
-test('starting a regular chat leaves the new project draft', async ({ page, project, agent, orx }) => {
+test('cancelling the New project dialog creates no project and keeps the current one', async ({ page, project, agent, orx }) => {
   agent.script('Stay in this project.', [{ say: 'Staying.' }])
+  await page.addInitScript(() => localStorage.setItem('sidebar-grouping', 'projects'))
   await project.open(page)
-  await page.getByRole('button', { name: /^e2e-/, expanded: false }).click()
+  const created: string[] = []
+  page.on('request', (request) => {
+    if (request.method() === 'POST') {
+      const pathname = new URL(request.url()).pathname
+      if (pathname === '/api/projects' || pathname === '/api/projects/scratch') created.push(pathname)
+    }
+  })
+  await page.locator('.chat-pane').getByRole('button', { name: /^e2e-/, expanded: false }).click()
   await page.getByRole('dialog', { name: 'Projects' }).getByRole('button', { name: 'New project' }).click()
-  await expect(page.getByRole('textbox', { name: 'Project name (optional)' })).toBeVisible()
-
-  await page.getByRole('button', { name: 'New Chat' }).first().click()
-  await expect(page.getByRole('textbox', { name: 'Project name (optional)' })).toBeHidden()
-
+  const dialog = page.getByRole('dialog', { name: 'New project' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByRole('textbox', { name: 'Project name (optional)' })).toHaveCount(0)
+  expect(created).toEqual([])
   await send(page, 'Stay in this project.')
   await expect(page.getByText('Staying.', { exact: true })).toBeVisible()
   expect((await projectsOf(page, orx)).map((candidate) => candidate.name)).not.toContain('No project')

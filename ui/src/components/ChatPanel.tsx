@@ -25,7 +25,7 @@ import { chatSearchRanges } from "../chatSearch";
 import { ComposerProjectPicker, type MachineProjectGroup } from "./ComposerProjectPicker";
 import { LibraryPicker } from "./LibraryPicker";
 import { PendingProjectMove, showCreateProject } from "./NoProject";
-import { mutCreateScratchProject, mutUpdateProject } from "../queries/projects";
+import { mutCreateScratchProject } from "../queries/projects";
 import { mutSetChatLitSources, mutClearUsageLimit } from "../queries/settings";
 import { sessionNeedsSetup, showRemoteHostDialog } from "./RemoteHostDialog";
 import { AgentMessageCard } from "./AgentMessageCard";
@@ -396,7 +396,7 @@ export function ChatPanel({
   contentError = null,
   onRetryContent,
   contentInert = false,
-  onImportProject,
+  onNewProject,
   mainView,
   onSelectMainView,
   onOpenFile,
@@ -443,7 +443,7 @@ export function ChatPanel({
   contentError?: string | null;
   onRetryContent?: () => void;
   contentInert?: boolean;
-  onImportProject?: (draft: string) => void;
+  onNewProject?: (draft: string) => void;
   onRunSetup?: (command: string, path: string) => void;
   mainView: "chat" | SettingsTab;
   onSelectMainView: (view: "chat" | SettingsTab) => void;
@@ -1791,12 +1791,7 @@ export function ChatPanel({
   const starterHarness = composerSelection?.harness ?? null;
   const starterModel = composerSelection?.model ?? null;
   const historyError = !historyQuery.data ? historyQuery.error : null;
-  const [newProject, setNewProject] = useState<{ projectId: string; name: string } | null>(null);
-  useEffect(() => {
-    setNewProject((current) => current?.projectId === projectId && !activeId ? current : null);
-  }, [projectId, activeId]);
-  const newProjectDraft = !embedded && !activeId && !launching && newProject?.projectId === projectId ? newProject : null;
-  const starterVisible = mainView === "chat" && !embedded && !threadMounted && !contentLoading && !contentError && !historyLoading && !historyError && !currentProject?.scratch && !newProjectDraft;
+  const starterVisible = mainView === "chat" && !embedded && !threadMounted && !contentLoading && !contentError && !historyLoading && !historyError && !currentProject?.scratch;
   const starterQuery = useQuery({
     ...getProjectStarterPromptsQuery(projectId, starterHarness ?? "claude-code", starterModel, getLocale(), composerSelection?.profile ?? null),
     enabled: starterVisible && starterHarness !== null,
@@ -1828,9 +1823,7 @@ export function ChatPanel({
   useEffect(() => {
     if (embedded) return;
     const take = () => {
-      const request = workspace.events.takeNewChat(projectId);
-      if (!request) return;
-      setNewProject(request.newProject ? { projectId, name: "" } : null);
+      if (!workspace.events.takeNewChat(projectId)) return;
       requestNewChatFocus(projectId);
     };
     take();
@@ -2429,10 +2422,9 @@ export function ChatPanel({
   async function openNewSession(selection: ModelSelection, planMode: boolean | undefined, launchMessage?: ChatMessage) {
     const scope = composerScopeRef.current;
     const visit = projectVisitRef.current;
-    const created = newProjectDraft ? await mutCreateScratchProject.runAsHeadlessPromise(workspace, {}) : null;
     const session = sideParentSessionId
       ? await mutOpenSideChat.runAsHeadlessPromise(workspace, sideParentSessionId, selection, {})
-      : await mutCreateChatSession.runAsHeadlessPromise(workspace, created?.id ?? projectId, selection.harness, {
+      : await mutCreateChatSession.runAsHeadlessPromise(workspace, projectId, selection.harness, {
         profile: selection.profile,
         model: selection.model,
         serviceTier: selection.serviceTier,
@@ -2441,11 +2433,6 @@ export function ChatPanel({
         reasoningLevel: selection.reasoningLevel,
         disabledLitSources: draftLitSources ?? undefined,
       }, {});
-    const name = newProjectDraft?.name.trim();
-    if (created && name) {
-      await mutUpdateProject.runAsHeadlessPromise(workspace, session.projectId, { name }, {})
-        .catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"));
-    }
     setLitDraft({ projectId, disabled: null });
     if (sideParentSessionId && draftLitSources !== null) {
       await mutSetChatLitSources.runAsHeadlessPromise(workspace, session.id, draftLitSources, {});
@@ -3022,23 +3009,26 @@ export function ChatPanel({
   }
 
   const startProjectTask = useCallback(() => {
-    setNewProject(null);
     requestNewChatFocus(projectId);
     onActiveSessionChange(null);
   }, [onActiveSessionChange, projectId, requestNewChatFocus]);
-  const startNewProject = useCallback(() => {
-    startProjectTask();
-    setNewProject({ projectId, name: "" });
-  }, [projectId, startProjectTask]);
+  const startScratchChat = useCallback(async () => {
+    try {
+      const created = await mutCreateScratchProject.runAsHeadlessPromise(workspace, {});
+      requestNewChatFocus(created.id);
+      onActiveSessionChange(null, { projectId: created.id });
+    } catch (error) {
+      showAlert(error instanceof Error ? error.message : String(error), "error");
+    }
+  }, [onActiveSessionChange, requestNewChatFocus, workspace]);
   const startChatIn = useCallback((target: string) => {
     if (sidebarProjects.find((project) => project.id === target)?.unnamed) {
-      startNewProject();
+      void startScratchChat();
       return;
     }
-    setNewProject(null);
     requestNewChatFocus(target);
     onActiveSessionChange(null, { projectId: target });
-  }, [onActiveSessionChange, sidebarProjects, startNewProject, requestNewChatFocus]);
+  }, [onActiveSessionChange, sidebarProjects, requestNewChatFocus, startScratchChat]);
 
   const openSpawnedSession = useCallback(
     async (sessionId: string) => {
@@ -3637,7 +3627,7 @@ export function ChatPanel({
               </Tooltip>
             </div>
           )}
-          {!embedded && !activeId && !launching && onImportProject && (() => {
+          {!embedded && !activeId && !launching && onNewProject && (() => {
             const currentMachineId = runtime.kind === "ssh" ? runtime.session.id : "local";
             const pickerGroup = (id: string, key: string, reachable: boolean): MachineProjectGroup => {
               const index = pickerMachines.findIndex((machine) => machine.id === id);
@@ -3664,16 +3654,16 @@ export function ChatPanel({
                 activity={projectActivity}
                 projectId={projectId}
                 projectName={projectName}
-                draftName={newProjectDraft?.name}
-                onDraftNameChange={(name) => setNewProject({ projectId, name })}
                 machineGroups={machineGroups}
                 currentMachineId={currentMachineId}
-                onNewProject={startNewProject}
-                onImport={() => onImportProject(draft)}
+                onNoProject={() => {
+                  if (currentProject?.unnamed) startProjectTask();
+                  else void startScratchChat();
+                }}
+                onNewProject={() => onNewProject(draft)}
                 onOpenSettings={(project) => showOn(currentMachineId, projectSettingsLocation(project.id))}
                 onOpenMachineProjectSettings={(machineId, project) => showOn(machineId, projectSettingsLocation(project.id))}
                 onSelect={(id) => {
-                  setNewProject(null);
                   requestNewChatFocus(id);
                   if (id !== projectId) void navigate({ to: "/projects/$projectId/tasks/new", params: { projectId: id } });
                 }}
@@ -3685,26 +3675,6 @@ export function ChatPanel({
                   const connected = await machineSelection.connectBackground(host);
                   if (sessionNeedsSetup(connected)) {
                     showRemoteHostDialog(workspace.dialogs, { initialHost: host });
-                  }
-                }}
-                onSelectMachineForNewProject={(group) => {
-                  if (group.id === currentMachineId) return;
-                  if (group.connected && group.workspace) {
-                    const target = group.workspace;
-                    void mutCreateScratchProject.runAsHeadlessPromise(target, {}).then((created) => {
-                      target.events.requestNewChat(created.id, true);
-                      showOn(group.id, taskLocation(created.id, null));
-                    }).catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"));
-                  } else {
-                    showRemoteHostDialog(workspace.dialogs, {
-                      initialHost: group.key,
-                      onConnected: (session, remoteWorkspace) => {
-                        void mutCreateScratchProject.runAsHeadlessPromise(remoteWorkspace, {}).then((created) => {
-                          remoteWorkspace.events.requestNewChat(created.id, true);
-                          showOn(session.id, taskLocation(created.id, null));
-                        }).catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"));
-                      },
-                    });
                   }
                 }}
               />
@@ -3969,11 +3939,9 @@ export function ChatPanel({
                         ? composerSignIn
                           ? m.add_agent_sign_in_title({ name: autoDir(agentName ?? activeHarness?.name ?? "") })
                           : m.chat_harness_unavailable({ harness: ltr(harnessLabel(composerSelection.harness, activeHarness?.name)) })
-                        : newProjectDraft
-                          ? m.chat_new_project_placeholder()
-                          : activeId
-                            ? m.chat_followup_placeholder()
-                            : m.chat_new_chat_placeholder()
+                        : activeId
+                          ? m.chat_followup_placeholder()
+                          : m.chat_new_chat_placeholder()
                   }
                   inlinePlaceholder={
                     asking || bashMode

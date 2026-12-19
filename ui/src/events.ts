@@ -129,19 +129,18 @@ export function createEvents(client: WorkspaceClient) {
 
   const requestComputeView = () => requestSettingsView("compute");
 
-  let newChatPending: { projectId: string; newProject: boolean } | null = null;
+  let newChatPending: string | null = null;
   const newChatListeners = new Set<() => void>();
 
-  function requestNewChat(projectId: string, newProject = false) {
-    newChatPending = { projectId, newProject };
+  function requestNewChat(projectId: string) {
+    newChatPending = projectId;
     newChatListeners.forEach((fn) => fn());
   }
 
-  function takeNewChat(projectId: string): { newProject: boolean } | null {
-    if (newChatPending?.projectId !== projectId) return null;
-    const { newProject } = newChatPending;
+  function takeNewChat(projectId: string): boolean {
+    if (newChatPending !== projectId) return false;
     newChatPending = null;
-    return { newProject };
+    return true;
   }
 
   function onNewChatRequest(fn: () => void): () => void {

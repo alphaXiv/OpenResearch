@@ -39,7 +39,7 @@ export function ProjectIconTile({ project, size = "xs" }: {
   const { projectFileUrl } = useWorkspace().api;
   const { icon } = project;
   if (project.unnamed && !icon) return (
-    <Tooltip content={m.projects_home_new_project()} className={`inline-flex shrink-0 items-center justify-center text-muted ${TILE_SIZES[size].box}`}>
+    <Tooltip content={m.no_project()} className={`inline-flex shrink-0 items-center justify-center text-muted ${TILE_SIZES[size].box}`}>
       <MessageCircleDashed size={TILE_SIZES[size].mark + 2} aria-hidden="true" />
     </Tooltip>
   );
