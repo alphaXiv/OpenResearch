@@ -3589,10 +3589,21 @@ export function ChatPanel({
                 <ComposerEditor
                   ref={composerRef}
                   value={composerText}
-                  sentHistory={asking ? undefined : messages
-                    .filter((msg) => msg.role === "user")
-                    .map((msg) => msg.parts.filter((part) => part.type === "text" && part.text && !part.orx).map((part) => part.text).join("\n").trim())
-                    .filter(Boolean)}
+                  sentHistory={asking ? undefined : messages.flatMap((msg) => {
+                    if (msg.role === "user") {
+                      const text = msg.parts
+                        .filter((part) => part.type === "text" && part.text && !part.orx)
+                        .map((part) => part.text)
+                        .join("\n")
+                        .replace(/\[[A-Za-z]+ #\d+\]/g, "")
+                        .trim();
+                      return text ? [text] : [];
+                    }
+                    return msg.parts
+                      .filter((part) => part.type === "steer" && part.text && !part.orx)
+                      .map((part) => (part.text ?? "").replace(/\[[A-Za-z]+ #\d+\]/g, "").trim())
+                      .filter(Boolean);
+                  })}
                   describedBy={demoHintVisible ? demoHintId : undefined}
                   placeholder={
                     askingNative
