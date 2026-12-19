@@ -258,6 +258,8 @@ export type RunContact = Exclude<Contact, { type: "live" }>;
 
 export class RejectedResponseError extends Error {}
 
+export class UnconfirmedSendError extends Error {}
+
 export class LookTooSoonError extends RejectedResponseError {
   constructor(message: string, readonly notBefore: number) {
     super(message);
@@ -1961,10 +1963,10 @@ export function createApi(
   const sendChatMessage = (
     sessionId: string,
     text: string,
+    clientTurnId: string,
     opts: TurnOptions = {},
     attachments?: AttachmentRef[],
     annotations?: TextAnnotation[],
-    clientTurnId?: string,
     mode?: "steer" | "queue",
   ) => {
     const message = {
@@ -1982,12 +1984,25 @@ export function createApi(
     const sent = opts.agent
       ? call("chats.takeOver", { id: sessionId }, { agent: opts.agent, ...message })
       : call("chats.send", { id: sessionId }, message);
-    return sent as Promise<{ ok: boolean; turn?: SendMessageResult; steered?: boolean }>;
+    return sent.catch((error: unknown) => {
+      if (error instanceof RejectedResponseError) throw error;
+      throw new UnconfirmedSendError(error instanceof Error ? error.message : String(error), { cause: error });
+    });
   };
 
   /** A positive result confirms admission; absence does not prove rejection. */
-  const getChatSubmission = (sessionId: string, clientTurnId: string) =>
-    call("chats.submission", { id: sessionId, client_id: clientTurnId }, null);
+  const getChatSubmission = async (sessionId: string, clientTurnId: string, active: () => boolean) => {
+    let delay = 500;
+    while (active()) {
+      const result = await call("chats.submission", { id: sessionId, client_id: clientTurnId }, null, AbortSignal.timeout(15_000))
+        .catch((error: unknown) => error instanceof RejectedResponseError ? { accepted: false } : undefined);
+      if (!active()) return;
+      if (typeof result?.accepted === "boolean") return result.accepted;
+
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      delay = Math.min(delay * 2, 5_000);
+    }
+  };
 
   const compactChatSession = (sessionId: string) =>
     call("chats.compact", { id: sessionId }, null) as Promise<{ message: ChatMessage }>;

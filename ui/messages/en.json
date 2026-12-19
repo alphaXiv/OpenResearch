@@ -1578,7 +1578,7 @@
   "chat_toggle_plan_failed": "Could not toggle Plan mode. Try again.",
   "chat_asked_about_selection": "Asked about selected text",
   "chat_message_not_sent": "Message not sent: {error}",
-  "chat_send_unconfirmed": "This message may have been sent. Check the conversation before sending again: {error}",
+  "chat_sending": "Sending…",
   "chat_panel_bash": "Bash",
   "chat_panel_exit_bash_mode": "Exit Bash mode",
   "chat_bash_busy": "Wait for the turn to finish before running a command.",

@@ -32,7 +32,7 @@ if (!existsSync(shell)) {
   renameSync(temp, shell)
 }
 
-const inherited = ['LANG', 'OPENRESEARCH_API_URL', 'NO_PROXY', 'no_proxy', 'ORX_SKIP_DEMO_PREWARM', 'ORX_TEST_SPEEDUP', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']
+const inherited = ['LANG', 'ORX_E2E_AGENT', 'ORX_E2E_AGENT_LOG', 'OPENRESEARCH_API_URL', 'NO_PROXY', 'no_proxy', 'ORX_SKIP_DEMO_PREWARM', 'ORX_TEST_SPEEDUP', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']
 const env = {
   ...Object.fromEntries(inherited.filter((name) => process.env[name] !== undefined).map((name) => [name, process.env[name]!])),
   HOME: home,
@@ -43,7 +43,7 @@ const env = {
   TMPDIR: path.join(home, 'tmp'),
 }
 
-type LinkShape = { bytesPerSecond?: number; latencyMs?: number; drop?: boolean; frozen?: boolean }
+export type LinkShape = { bytesPerSecond?: number; latencyMs?: number; drop?: boolean; frozen?: boolean | 'responses' }
 const shapeFile = path.join(home, 'tunnel-link.json')
 let shape: LinkShape = {}
 const changes = new EventEmitter()
@@ -56,16 +56,18 @@ function readShape() {
   changes.emit('shape')
 }
 
-async function* shapeTraffic(source: AsyncIterable<Buffer>, { signal }: { signal?: AbortSignal } = {}) {
+const shapeTraffic = (direction: 'requests' | 'responses') => async function* (source: AsyncIterable<Buffer>, { signal }: { signal?: AbortSignal } = {}) {
+  const frozen = () => shape.frozen === true || shape.frozen === direction
   for await (const chunk of source) {
-    while (shape.frozen) await once(changes, 'shape', { signal })
+    if (direction === 'requests') readShape()
+    while (frozen()) await once(changes, 'shape', { signal })
     const { bytesPerSecond, latencyMs = 0 } = shape
     const delay = latencyMs + (bytesPerSecond ? Math.ceil(chunk.length * 1000 / bytesPerSecond) : 0)
     if (delay > 0) {
       const timer = AbortSignal.timeout(delay)
       await once(timer, 'abort', { signal })
     }
-    while (shape.frozen) await once(changes, 'shape', { signal })
+    while (frozen()) await once(changes, 'shape', { signal })
     yield chunk
   }
 }
@@ -84,7 +86,7 @@ const proxy = args.includes('-L')
         }
         const upstream = connect(Number(remotePort), '127.0.0.1')
         sockets.add(socket)
-        const transfer = [pipeline(socket, shapeTraffic, upstream), pipeline(upstream, shapeTraffic, socket)]
+        const transfer = [pipeline(socket, shapeTraffic('requests'), upstream), pipeline(upstream, shapeTraffic('responses'), socket)]
         void Promise.all(transfer).catch(() => {
           socket.destroy()
           upstream.destroy()

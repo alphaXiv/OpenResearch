@@ -74,7 +74,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest as _, Sha256};
-use tokio::sync::{watch, Mutex};
+use tokio::sync::{Mutex, OwnedMutexGuard};
 
 use crate::attachments::{
     is_picture_ext, resolve_attachments, without_attachment_tokens, AttachmentRef, SavedAttachment,
@@ -82,9 +82,7 @@ use crate::attachments::{
 use crate::db::ChatsDb;
 use crate::db::StoredQueuedChatMessage;
 use crate::handoff::rebase_prepared_attachment_paths;
-use crate::queue::{
-    new_queued_id, send_live_steer, PendingClientTurn, PendingClientTurnGuard, QueuedMessage,
-};
+use crate::queue::{new_queued_id, send_live_steer, QueuedMessage};
 use crate::settings::{resolve_permission_change, resolve_plan_change, stamp_turn_revisions};
 use crate::shell::{pending_shell_exchanges, shell_context};
 use agents::contract::{DeliveryState, EndReason};
@@ -466,7 +464,6 @@ pub struct Chats {
     queued: std::sync::Mutex<HashMap<String, VecDeque<QueuedMessage>>>,
     queue_persistence: std::sync::Mutex<()>,
     usage_rejections: std::sync::Mutex<usage_hold::Rejections>,
-    pending_client_turns: std::sync::Mutex<HashMap<(String, String), PendingClientTurn>>,
     queue_dispatch_suppressed: std::sync::Mutex<HashSet<String>>,
     project_moves_waiting: std::sync::atomic::AtomicBool,
     project_change: project_move::ProjectChangeGuard,
@@ -529,16 +526,10 @@ pub(crate) struct SendTurnRequest {
     pub continuation: bool,
 }
 
-enum Prepared<S, L> {
-    Launch(Box<turns::TurnStart>, L),
-    Skip(S),
-}
-
 enum Admitted {
     Done(TurnSubmission),
-    Wait(PendingClientTurn),
     Queued { busy: bool, lifts_pause: bool },
-    Reserved(Reservation, PendingClientTurnGuard),
+    Reserved(Reservation),
 }
 
 pub(crate) enum TurnAdmission {
@@ -553,13 +544,18 @@ pub(crate) enum TurnAdmission {
     },
 }
 
-pub(crate) struct QueueMessageRequest {
-    pub text: String,
-    pub overrides: TurnOverrides,
-    pub attachments: Vec<AttachmentRef>,
-    pub annotations: Vec<TextAnnotation>,
-    pub client_turn_id: Option<String>,
-    pub orx: Option<OrxDisplay>,
+struct SubmissionLock<'a> {
+    session_id: &'a str,
+    _guard: OwnedMutexGuard<()>,
+}
+
+struct QueueMessageRequest {
+    text: String,
+    overrides: TurnOverrides,
+    attachments: Vec<AttachmentRef>,
+    annotations: Vec<TextAnnotation>,
+    client_turn_id: Option<String>,
+    orx: Option<OrxDisplay>,
 }
 
 pub(crate) enum TurnAttachments {
@@ -1013,7 +1009,6 @@ impl Chats {
             queued: std::sync::Mutex::new(restored_queue),
             queue_persistence: std::sync::Mutex::new(()),
             usage_rejections: Default::default(),
-            pending_client_turns: std::sync::Mutex::new(HashMap::new()),
             queue_dispatch_suppressed: std::sync::Mutex::new(HashSet::new()),
             project_moves_waiting: std::sync::atomic::AtomicBool::new(true),
             project_change: deps.project_change,
@@ -1275,12 +1270,7 @@ impl Chats {
             .is_some_and(|entries| entries.iter().any(|(_, targets)| targets.contains(target)))
     }
 
-    pub(crate) async fn try_steer_orx(
-        self: &Arc<Self>,
-        session_id: &str,
-        text: String,
-        shown: OrxDisplay,
-    ) -> Result<bool> {
+    async fn lock_submission<'a>(&self, session_id: &'a str) -> SubmissionLock<'a> {
         let lock = self
             .submission_locks
             .lock()
@@ -1288,7 +1278,19 @@ impl Chats {
             .entry(session_id.to_string())
             .or_default()
             .clone();
-        let _submission = lock.lock().await;
+        SubmissionLock {
+            session_id,
+            _guard: lock.lock_owned().await,
+        }
+    }
+
+    pub(crate) async fn try_steer_orx(
+        self: &Arc<Self>,
+        session_id: &str,
+        text: String,
+        shown: OrxDisplay,
+    ) -> Result<bool> {
+        let _submission = self.lock_submission(session_id).await;
         let sink = self
             .turns
             .steering()
@@ -1316,20 +1318,22 @@ impl Chats {
         self.turns.delete(session_id)
     }
 
-    pub(crate) async fn steer_message(
+    async fn steer_message(
         self: &Arc<Self>,
         session_id: &str,
         req: QueueMessageRequest,
     ) -> Result<Option<SendMessageResult>> {
-        let owners = self.owners;
-        let lock = self
-            .submission_locks
-            .lock()
+        self.steer_message_locked(self.lock_submission(session_id).await, req)
             .await
-            .entry(session_id.to_string())
-            .or_default()
-            .clone();
-        let _submission = lock.lock().await;
+    }
+
+    async fn steer_message_locked(
+        self: &Arc<Self>,
+        submission: SubmissionLock<'_>,
+        req: QueueMessageRequest,
+    ) -> Result<Option<SendMessageResult>> {
+        let session_id = submission.session_id;
+        let owners = self.owners;
         let store = Store::open()?;
         let id = req
             .client_turn_id
@@ -1358,7 +1362,7 @@ impl Chats {
                 .any(|item| item.client_turn_id == id);
             if existing_turn || existing_queue {
                 return self
-                    .send_message_locked(session_id, req, TurnAdmission::QueueIfBusy)
+                    .send_message_locked(submission, req, TurnAdmission::QueueIfBusy)
                     .await
                     .map(Some);
             }
@@ -1397,51 +1401,31 @@ impl Chats {
                 }
             }
         }
-        self.send_message_locked(session_id, req, TurnAdmission::QueueIfBusy)
+        self.send_message_locked(submission, req, TurnAdmission::QueueIfBusy)
             .await
             .map(Some)
     }
 
-    pub(crate) async fn send_message(
+    async fn send_message(
         self: &Arc<Self>,
         session_id: &str,
         req: QueueMessageRequest,
     ) -> Result<SendMessageResult> {
-        let lock = self
-            .submission_locks
-            .lock()
-            .await
-            .entry(session_id.to_string())
-            .or_default()
-            .clone();
-        let _submission = lock.lock().await;
-        self.send_message_locked(session_id, req, TurnAdmission::QueueIfBusy)
-            .await
-    }
-
-    pub(crate) async fn queue_message(
-        self: &Arc<Self>,
-        session_id: &str,
-        req: QueueMessageRequest,
-    ) -> Result<SendMessageResult> {
-        let lock = self
-            .submission_locks
-            .lock()
-            .await
-            .entry(session_id.to_string())
-            .or_default()
-            .clone();
-        let _submission = lock.lock().await;
-        self.send_message_locked(session_id, req, TurnAdmission::Queue)
-            .await
+        self.send_message_locked(
+            self.lock_submission(session_id).await,
+            req,
+            TurnAdmission::QueueIfBusy,
+        )
+        .await
     }
 
     async fn send_message_locked(
         self: &Arc<Self>,
-        session_id: &str,
+        submission: SubmissionLock<'_>,
         req: QueueMessageRequest,
         admission: TurnAdmission,
     ) -> Result<SendMessageResult> {
+        let session_id = submission.session_id;
         let QueueMessageRequest {
             text,
             overrides,
@@ -1495,7 +1479,7 @@ impl Chats {
         if restarts_timer {
             ChatsDb(&Store::open()?).set_chat_limit_timer_stopped(session_id, false)?;
         }
-        let submission = self
+        let result = self
             .send_message_showing(
                 session_id,
                 SendTurnRequest {
@@ -1512,10 +1496,11 @@ impl Chats {
                 },
             )
             .await;
+        drop(submission);
         if restarts_timer {
             self.kick_queue(session_id.to_string(), Duration::ZERO);
         }
-        submission.and_then(|submission| match submission {
+        result.and_then(|submission| match submission {
             TurnSubmission::Started(turn_id) => Ok(SendMessageResult {
                 turn_id,
                 queued: false,
@@ -2063,7 +2048,6 @@ impl Chats {
         let client_turn_id = requested_client_turn_id
             .filter(|id| !id.trim().is_empty())
             .unwrap_or_else(|| format!("ct_{}", uuid::Uuid::new_v4()));
-        let candidate_turn_id = format!("turn_{}", uuid::Uuid::new_v4());
         let TranscriptDisplay {
             text: mut transcript_text,
             annotations: transcript_annotations,
@@ -2132,39 +2116,25 @@ impl Chats {
             return Err(anyhow!("this agent activates Plan through permissions"));
         }
         let mut lifted_pause = false;
-        let (guard, mut pending_client_turn) = match admission {
-            TurnAdmission::Preclaimed(guard) | TurnAdmission::FlagWake(guard) => (guard, None),
+        let guard = match admission {
+            TurnAdmission::Preclaimed(guard) | TurnAdmission::FlagWake(guard) => guard,
             TurnAdmission::RejectIfBusy | TurnAdmission::Recovery { .. } => {
                 match self
                     .turns
                     .reserve(session_id, Reserve::Turn(Some(&mut overrides)))
                     .await
                 {
-                    Some(guard) => (guard, None),
+                    Some(guard) => guard,
                     None => return Err(anyhow!("session is busy — interrupt it first")),
                 }
             }
             TurnAdmission::QueueIfBusy | TurnAdmission::Queue => {
                 let explicit_queue = matches!(admission, TurnAdmission::Queue);
-                let pending_key = (session_id.to_string(), client_turn_id.clone());
                 let mut slot = self.turns.admit(session_id).await;
                 let admitted = (|| -> Result<Admitted> {
                     let slot = &mut slot;
                     if slot.deleting() {
                         return Err(anyhow!("chat session not found"));
-                    }
-                    let pending = {
-                        self.pending_client_turns
-                            .lock()
-                            .unwrap()
-                            .get(&pending_key)
-                            .cloned()
-                    };
-                    if let Some(pending) = pending {
-                        if pending.request_hash != request_hash {
-                            return Err(client_turn_conflict());
-                        }
-                        return Ok(Admitted::Wait(pending));
                     }
                     if let Some(existing) =
                         self.queued
@@ -2324,39 +2294,12 @@ impl Chats {
                         &mut plan_changes,
                         &mut permission_changes,
                     );
-                    let (outcome, receiver) = watch::channel(None);
-                    self.pending_client_turns.lock().unwrap().insert(
-                        pending_key.clone(),
-                        PendingClientTurn {
-                            request_hash: request_hash.clone(),
-                            turn_id: candidate_turn_id.clone(),
-                            outcome: receiver,
-                        },
-                    );
-                    Ok(Admitted::Reserved(
-                        guard,
-                        PendingClientTurnGuard {
-                            host: self.clone(),
-                            key: pending_key.clone(),
-                            outcome,
-                            finished: false,
-                        },
-                    ))
+                    Ok(Admitted::Reserved(guard))
                 })();
                 drop(slot);
                 let admitted = admitted?;
                 match admitted {
                     Admitted::Done(submission) => return Ok(submission),
-                    Admitted::Wait(mut pending) => {
-                        if pending.outcome.borrow().is_none() {
-                            let _ = pending.outcome.changed().await;
-                        }
-                        return if *pending.outcome.borrow() == Some(true) {
-                            Ok(TurnSubmission::Existing(pending.turn_id))
-                        } else {
-                            Err(anyhow!("the original submission failed before admission"))
-                        };
-                    }
                     Admitted::Queued { busy, lifts_pause } => {
                         self.emit_queued(session_id);
                         if let Some(session) = store.get_chat_session(session_id)? {
@@ -2369,7 +2312,7 @@ impl Chats {
                         }
                         return Ok(TurnSubmission::Queued(client_turn_id));
                     }
-                    Admitted::Reserved(guard, pending) => (guard, Some(pending)),
+                    Admitted::Reserved(guard) => guard,
                 }
             }
         };
@@ -2621,7 +2564,7 @@ impl Chats {
         });
         append_attached_files(&mut turn_text, &saved_images);
 
-        let turn_id = candidate_turn_id;
+        let turn_id = format!("turn_{}", uuid::Uuid::new_v4());
         let assistant_message_id = format!("msg_{}", uuid::Uuid::new_v4());
         let created_at = now_ms();
         let stored_user = user_msg
@@ -2691,121 +2634,91 @@ impl Chats {
             .admit(session_id)
             .await
             .launching(guard, &turn_id)
-            .await
         else {
             return Ok(TurnSubmission::NotStarted);
         };
-        let prepared = (|| -> Result<Prepared<_, _>> {
-            let guard = launching.reservation();
-            let submission = {
-                let tx = store.begin_immediate()?;
-                let flags = runs::flags::admit(
-                    owners,
+        let guard = launching.reservation();
+        let start = {
+            let tx = store.begin_immediate()?;
+            let flags = runs::flags::admit(
+                owners,
+                &store,
+                session_id,
+                &turn.client_turn_id,
+                flag_wake,
+                (!continuation && turn.flag_input.is_none()).then_some(created_at),
+                now_ms(),
+            )?;
+            let runs::flags::Admitted::Proceed(text) = flags else {
+                tx.commit()?;
+                return Ok(TurnSubmission::NotStarted);
+            };
+            if let Some(text) = text {
+                turn.flag_input = Some(text);
+            }
+            let start = guard
+                .prepare(
                     &store,
-                    session_id,
-                    &turn.client_turn_id,
-                    flag_wake,
-                    (!continuation && turn.flag_input.is_none()).then_some(created_at),
-                    now_ms(),
-                )?;
-                if let runs::flags::Admitted::Proceed(text) = flags {
-                    if let Some(text) = text {
-                        turn.flag_input = Some(text);
-                    }
-                    let start = guard
-                        .prepare(
-                            &store,
-                            &session,
-                            project,
-                            &turn,
-                            WireMessage {
-                                id: assistant_message_id,
-                                role: "assistant".into(),
-                                parts: Vec::new(),
-                                created_at: now_ms(),
-                                completed_at: None,
-                                parent_id: None,
-                            },
-                        )?
-                        .delivering(delivery, continuation);
-                    let admitted =
-                        turns::Turns::append_turn(&store, owners, stored_user.as_ref(), &turn)?;
-                    if matches!(admitted, ChatTurnAdmission::Inserted) {
-                        if let Some(previous) = previous_flag_turn {
-                            runs::flags::reattach_flag_wakes(
-                                &store,
-                                session_id,
-                                &previous,
-                                &turn.client_turn_id,
-                            )?;
-                        }
-                        tx.commit()?;
-                    }
-                    Some((start, admitted))
-                } else {
-                    tx.commit()?;
-                    None
-                }
-            };
-            let Some((start, admitted)) = submission else {
-                return Ok(Prepared::Skip(Ok(TurnSubmission::NotStarted)));
-            };
-            match admitted {
+                    &session,
+                    project,
+                    &turn,
+                    WireMessage {
+                        id: assistant_message_id,
+                        role: "assistant".into(),
+                        parts: Vec::new(),
+                        created_at: now_ms(),
+                        completed_at: None,
+                        parent_id: None,
+                    },
+                )?
+                .delivering(delivery, continuation);
+            match turns::Turns::append_turn(&store, owners, stored_user.as_ref(), &turn)? {
                 ChatTurnAdmission::Inserted => {}
                 ChatTurnAdmission::Existing(existing) => {
-                    if let Some(pending) = pending_client_turn.take() {
-                        pending.finish();
-                    }
-                    return Ok(Prepared::Skip(Ok(TurnSubmission::Existing(existing.id))));
+                    return Ok(TurnSubmission::Existing(existing.id))
                 }
-                ChatTurnAdmission::Conflict => {
-                    return Ok(Prepared::Skip(Err(client_turn_conflict())));
-                }
+                ChatTurnAdmission::Conflict => return Err(client_turn_conflict()),
             }
-            if let Some(pending) = pending_client_turn.take() {
-                pending.finish();
+            if let Some(previous) = previous_flag_turn {
+                runs::flags::reattach_flag_wakes(
+                    &store,
+                    session_id,
+                    &previous,
+                    &turn.client_turn_id,
+                )?;
             }
-            if starts_session {
-                account::telemetry::capture(account::telemetry::Event::ChatSessionStarted {
-                    harness: agents::telemetry_harness(&session.harness),
-                });
-            }
-            if let Some(user_msg) = user_msg.as_ref() {
-                self.emit(TurnEvent::message(user_msg, &session.id));
-            }
-            let _ = ChatsDb(&store).touch_chat_session(&session.id);
-            let session = store
-                .get_chat_session(&session.id)
-                .ok()
-                .flatten()
-                .unwrap_or(session);
-            self.emit(ChatEvent::ChatSession {
-                session: Box::new(session_json(&session, true)),
-            });
-            guard.announce(delegator);
-            let title = title_seed.map(|seed| {
-                (
-                    start.session_id().to_string(),
-                    start.harness().clone(),
-                    seed,
-                    start.model().map(str::to_string),
-                    start.profile().map(str::to_string),
-                )
-            });
-            Ok(Prepared::Launch(Box::new(start), title))
-        })();
-        let (start, title) = match prepared {
-            Ok(Prepared::Launch(start, title)) => (start, title),
-            Ok(Prepared::Skip(submission)) => {
-                launching.skip().await;
-                return submission;
-            }
-            Err(error) => {
-                drop(launching);
-                return Err(error);
-            }
+            tx.commit()?;
+            start
         };
-        let launched = launching.launch(*start)?;
+
+        if starts_session {
+            account::telemetry::capture(account::telemetry::Event::ChatSessionStarted {
+                harness: agents::telemetry_harness(&session.harness),
+            });
+        }
+        if let Some(user_msg) = user_msg.as_ref() {
+            self.emit(TurnEvent::message(user_msg, &session.id));
+        }
+        let _ = ChatsDb(&store).touch_chat_session(&session.id);
+        let session = store
+            .get_chat_session(&session.id)
+            .ok()
+            .flatten()
+            .unwrap_or(session);
+        self.emit(ChatEvent::ChatSession {
+            session: Box::new(session_json(&session, true)),
+        });
+        guard.announce(delegator);
+        let title = title_seed.map(|seed| {
+            (
+                start.session_id().to_string(),
+                start.harness().clone(),
+                seed,
+                start.model().map(str::to_string),
+                start.profile().map(str::to_string),
+            )
+        });
+        let launched = launching.launch(start)?;
         if let Some((sid, harness, seed, model, profile)) = title {
             self.spawn_title_generation(sid, harness, seed, model, profile);
         }
@@ -3134,10 +3047,6 @@ impl Chats {
             .lock()
             .unwrap()
             .remove(session_id);
-        self.pending_client_turns
-            .lock()
-            .unwrap()
-            .retain(|(queued_session_id, _), _| queued_session_id != session_id);
         let store = Store::open()?;
         let native_deletion = ChatsDb(&store).lock_native_deletion()?;
         let session = store.get_chat_session(session_id)?;

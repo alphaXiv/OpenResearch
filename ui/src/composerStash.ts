@@ -322,7 +322,14 @@ export interface ComposerStash {
   attachments: ComposerAttachment[];
   annotations: ComposerAnnotation[];
   unconfirmedSend: string | null;
-  pendingClientTurn: { signature: string; id: string; mode: "steer" | "queue" | null; options: TurnOptions; invalidated?: boolean } | null;
+}
+
+export function turnSignature(text: string, attachments: ComposerAttachment[] = [], annotations: TextAnnotation[] = [], plan = false, goal = false) {
+  return JSON.stringify({
+    text, plan, goal,
+    attachments: attachments.map(({ id, mediaType, name, size }) => ({ id, mediaType, name, size })),
+    annotations,
+  });
 }
 
 export const EMPTY_COMPOSER_STASH: ComposerStash = {
@@ -330,7 +337,6 @@ export const EMPTY_COMPOSER_STASH: ComposerStash = {
   attachments: [],
   annotations: [],
   unconfirmedSend: null,
-  pendingClientTurn: null,
 };
 
 export function composerStashContent(
@@ -360,7 +366,6 @@ export function mergeFailedComposer(current: ComposerStash, failed: ComposerStas
     attachments: [...failed.attachments.filter((item) => !current.attachments.includes(item)), ...current.attachments],
     annotations,
     unconfirmedSend: current.unconfirmedSend ?? failed.unconfirmedSend,
-    pendingClientTurn: current.pendingClientTurn ?? failed.pendingClientTurn,
   };
 }
 
@@ -373,6 +378,7 @@ export class PendingSendCancelled extends Error {
 export function createComposerState() {
   const composerSeeds = new Map<string, string>();
   const composerStashes = new Map<string, ComposerStash>();
+  const mountedComposers = new Map<string, (failed: ComposerStash) => void>();
   const sessionSends = new Map<string, Promise<unknown>>();
   const pendingSends = new Map<string, Set<{ idle: boolean; cancel: () => void }>>();
   const uploads = createAttachmentUploads((id) => {
@@ -397,7 +403,18 @@ export function createComposerState() {
   return {
     uploads,
     composerStashes,
-    mountedComposers: new Map<string, (failed: ComposerStash) => void>(),
+    mountedComposers,
+    pendingClientTurns: new Map<string, { signature: string; id: string; mode: "steer" | "queue" | null; options: TurnOptions }>(),
+    restoreFailed(key: string, failed: ComposerStash) {
+      const restore = mountedComposers.get(key);
+      if (restore) {
+        restore(failed);
+        return;
+      }
+      const merged = mergeFailedComposer(composerStashes.get(key) ?? EMPTY_COMPOSER_STASH, failed);
+      const stashed = composerStashContent(merged, null);
+      if (stashed) composerStashes.set(key, stashed);
+    },
     runPendingSend<T>(
       sessionId: string,
       idle: boolean,

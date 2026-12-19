@@ -1904,10 +1904,11 @@ impl Command for ChatSubmission {
     type Cx = Cx;
 
     async fn handle(
-        _: Cx,
+        cx: Cx,
         SubmissionPath { id, client_id }: SubmissionPath,
         (): (),
     ) -> std::result::Result<Submission, ApiError> {
+        let _submission = cx.chat.lock_submission(&id).await;
         let store = Store::open()?;
         if store.get_chat_session(&id)?.is_none() {
             return Err(not_found("chat session"));
@@ -2152,6 +2153,7 @@ pub async fn submit_chat_message(
             "This window is out of date for attachments. Reload the page and send again.",
         ));
     }
+    let submission = state.chat.lock_submission(&id).await;
     let store = Store::open()?;
     let session = store
         .get_chat_session(&id)?
@@ -2196,7 +2198,15 @@ pub async fn submit_chat_message(
             ApiError::from(error)
         }
     };
-    let (response, capture_message) = if let Some(mut agent) = takeover {
+    let message = QueueMessageRequest {
+        text,
+        overrides,
+        attachments: req.attachments,
+        annotations,
+        client_turn_id: req.client_turn_id,
+        orx: None,
+    };
+    let turn = if let Some(mut agent) = takeover {
         check_agent(&agent)?;
         crate::switch::refuse_acp_switch(&store, &id, &agent.harness).map_err(bad_request)?;
         let catalog = state.catalog.payload(&Default::default()).await;
@@ -2210,111 +2220,34 @@ pub async fn submit_chat_message(
         state.chat.unpause(&id, None).await?;
         let result = state
             .chat
-            .take_over(
-                &id,
-                agent,
-                QueueMessageRequest {
-                    text,
-                    overrides,
-                    attachments: req.attachments,
-                    annotations,
-                    client_turn_id: req.client_turn_id,
-                    orx: None,
-                },
-                true,
-            )
+            .take_over(submission, agent, message, true)
             .await
             .map_err(conflict_or)?;
         if result.existing {
             state.chat.kick_queue(id.clone(), std::time::Duration::ZERO);
         }
-        let capture = !result.existing;
-        (
-            Submitted::Turn {
-                ok: true,
-                turn: result,
-            },
-            capture,
-        )
-    } else if matches!(req.mode, Some(SendMode::Queue)) {
-        let result = state
-            .chat
-            .queue_message(
-                &id,
-                QueueMessageRequest {
-                    text,
-                    overrides,
-                    attachments: req.attachments,
-                    annotations,
-                    client_turn_id: req.client_turn_id,
-                    orx: None,
-                },
-            )
-            .await
-            .map_err(conflict_or)?;
-        let capture = !result.existing;
-        (
-            Submitted::Turn {
-                ok: true,
-                turn: result,
-            },
-            capture,
-        )
+        Some(result)
     } else if matches!(req.mode, Some(SendMode::Steer)) {
-        let result = state
+        state
             .chat
-            .steer_message(
-                &id,
-                QueueMessageRequest {
-                    text,
-                    overrides,
-                    attachments: req.attachments,
-                    annotations,
-                    client_turn_id: req.client_turn_id,
-                    orx: None,
-                },
-            )
+            .steer_message_locked(submission, message)
             .await
-            .map_err(conflict_or)?;
-        match result {
-            Some(turn) => {
-                let capture = !turn.existing;
-                (Submitted::Turn { ok: true, turn }, capture)
-            }
-            None => (
-                Submitted::Steered {
-                    ok: true,
-                    steered: true,
-                },
-                true,
-            ),
-        }
+            .map_err(conflict_or)?
     } else {
-        let result = state
-            .chat
-            .send_message(
-                &id,
-                QueueMessageRequest {
-                    text,
-                    overrides,
-                    attachments: req.attachments,
-                    annotations,
-                    client_turn_id: req.client_turn_id,
-                    orx: None,
-                },
-            )
-            .await
-            .map_err(conflict_or)?;
-        let capture = !result.existing;
-        (
-            Submitted::Turn {
-                ok: true,
-                turn: result,
-            },
-            capture,
+        let admission = if matches!(req.mode, Some(SendMode::Queue)) {
+            crate::TurnAdmission::Queue
+        } else {
+            crate::TurnAdmission::QueueIfBusy
+        };
+        Some(
+            state
+                .chat
+                .send_message_locked(submission, message, admission)
+                .await
+                .map_err(conflict_or)?,
         )
     };
-    if capture_message {
+    if turn.as_ref().is_none_or(|turn| !turn.existing) {
         account::telemetry::capture(account::telemetry::Event::ChatMessageSent {
             harness: agents::telemetry_harness(&harness),
         });
@@ -2326,7 +2259,13 @@ pub async fn submit_chat_message(
             });
         }
     }
-    Ok(response)
+    Ok(match turn {
+        Some(turn) => Submitted::Turn { ok: true, turn },
+        None => Submitted::Steered {
+            ok: true,
+            steered: true,
+        },
+    })
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
