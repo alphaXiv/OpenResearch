@@ -113,7 +113,7 @@ function AssistantCopyRow({
 }: {
   copyText: string;
   answerRef?: string;
-  replyStamp?: string;
+  replyStamp?: number;
 }) {
   const now = useTodayMs();
   const repliedAt = replyStamp ? new Date(replyStamp) : null;
