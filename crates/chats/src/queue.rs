@@ -6,7 +6,6 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
-use tokio::sync::watch;
 
 use crate::attachments::{save_legacy_images, AttachmentRef, LegacyImageAttachment};
 use crate::client_turn_conflict;
@@ -27,45 +26,6 @@ use turns::SlotHolder;
 use turns::TurnOverrides;
 use turns::TurnSettings;
 use turns::{Reservation, Reserve};
-
-pub struct PendingClientTurnGuard {
-    pub host: Arc<Chats>,
-    pub key: (String, String),
-    pub outcome: watch::Sender<Option<bool>>,
-    pub finished: bool,
-}
-
-#[derive(Clone)]
-pub struct PendingClientTurn {
-    pub request_hash: String,
-    pub turn_id: String,
-    pub outcome: watch::Receiver<Option<bool>>,
-}
-
-impl PendingClientTurnGuard {
-    pub fn finish(mut self) {
-        self.finished = true;
-        let _ = self.outcome.send(Some(true));
-        self.host
-            .pending_client_turns
-            .lock()
-            .unwrap()
-            .remove(&self.key);
-    }
-}
-
-impl Drop for PendingClientTurnGuard {
-    fn drop(&mut self) {
-        if !self.finished {
-            let _ = self.outcome.send(Some(false));
-        }
-        self.host
-            .pending_client_turns
-            .lock()
-            .unwrap()
-            .remove(&self.key);
-    }
-}
 
 pub struct QueueDispatchGuard {
     pub host: Arc<Chats>,
@@ -612,14 +572,7 @@ impl Chats {
         item_id: &str,
         text: &str,
     ) -> Result<EditQueuedOutcome> {
-        let lock = self
-            .submission_locks
-            .lock()
-            .await
-            .entry(session_id.to_string())
-            .or_default()
-            .clone();
-        let _submission = lock.lock().await;
+        let _submission = self.lock_submission(session_id).await;
         let _mutation = self.queue_persistence.lock().unwrap();
         if self.steer_pending(session_id, item_id) {
             return Ok(EditQueuedOutcome::Conflict(
@@ -773,14 +726,7 @@ impl Chats {
         item_id: &str,
     ) -> Result<SteerQueuedOutcome> {
         let owners = self.owners;
-        let lock = self
-            .submission_locks
-            .lock()
-            .await
-            .entry(session_id.to_string())
-            .or_default()
-            .clone();
-        let _submission = lock.lock().await;
+        let submission = self.lock_submission(session_id).await;
         if self.steer_pending(session_id, item_id) {
             return Ok(SteerQueuedOutcome::Steered);
         }
@@ -806,7 +752,7 @@ impl Chats {
             .live(session_id)
             .map(|sink| sink.settings().clone());
         if settings.is_none() && !self.turns.state().occupied(session_id).await.is_some() {
-            return self.start_queued_now(session_id, item_id, &session).await;
+            return self.start_queued_now(submission, item_id, &session).await;
         }
         if let Some(reason) =
             queued_steer_ineligible_reason(&item, Some(&session), settings.as_ref())
@@ -915,10 +861,11 @@ impl Chats {
 
     async fn start_queued_now(
         self: &Arc<Self>,
-        session_id: &str,
+        submission: crate::SubmissionLock<'_>,
         item_id: &str,
         session: &StoredChatSession,
     ) -> Result<SteerQueuedOutcome> {
+        let session_id = submission.session_id;
         let candidate = {
             let queued = self.queued.lock().unwrap();
             queued
@@ -993,6 +940,7 @@ impl Chats {
         let (item, dispatch_cleanup) = match popped {
             Ok(pair) => pair,
             Err(reason) => {
+                drop(submission);
                 guard.release().await;
                 return Ok(SteerQueuedOutcome::Conflict(reason));
             }
@@ -1000,7 +948,7 @@ impl Chats {
         if let Err(error) = self.unpause(session_id, None).await {
             eprintln!("orx up: chat {session_id} stays paused after Send now: {error:#}");
         }
-        self.dispatch_queued_item(session_id, item, guard, dispatch_cleanup)
+        self.dispatch_queued_item(submission, item, guard, dispatch_cleanup)
             .await;
         Ok(SteerQueuedOutcome::Started)
     }
@@ -1013,7 +961,9 @@ impl Chats {
             let Some(guard) = self.turns.reserve(session_id, Reserve::TakeDrain).await else {
                 return;
             };
+            let submission = self.lock_submission(session_id).await;
             if self.refresh_persisted_queue(session_id).is_err() {
+                drop(submission);
                 guard.release().await;
                 return;
             }
@@ -1056,22 +1006,24 @@ impl Chats {
                 }
             };
             let Some(item) = item else {
+                drop(submission);
                 guard.release().await;
                 return;
             };
             let dispatch_cleanup = dispatch_cleanup.expect("popped queue item has cleanup");
-            self.dispatch_queued_item(session_id, item, guard, dispatch_cleanup)
+            self.dispatch_queued_item(submission, item, guard, dispatch_cleanup)
                 .await;
         })
     }
 
     async fn dispatch_queued_item(
         self: &Arc<Self>,
-        session_id: &str,
+        submission: crate::SubmissionLock<'_>,
         item: QueuedMessage,
         guard: Reservation,
         mut dispatch_cleanup: QueueDispatchGuard,
     ) {
+        let session_id = submission.session_id;
         let overrides = item.overrides.clone();
         if let Some(plan_mode) = overrides.plan_mode {
             if let Ok(store) = Store::open() {
@@ -1091,10 +1043,6 @@ impl Chats {
             }
         }
         self.emit_queued(session_id);
-        let messages = vec![AnnotatedText {
-            text: item.text.clone(),
-            annotations: item.annotations.clone(),
-        }];
         let switched = match item.agent.clone() {
             Some(agent) => self.take_over_agent(session_id, agent).await,
             None => Ok(()),
@@ -1102,82 +1050,66 @@ impl Chats {
         if let Err(error) = &switched {
             eprintln!("orx up: chat {session_id} could not switch agents: {error:#}");
         }
-        let send_result = match switched {
+        let mut failed_guard = None;
+        let send_result = match switched.and_then(|()| save_legacy_images(&item.images)) {
             Err(error) => {
-                guard.release().await;
+                failed_guard = Some(guard);
                 Err(error)
             }
-            Ok(()) => {
-                let legacy = if item.images.is_empty() {
-                    Ok(Vec::new())
-                } else {
-                    save_legacy_images(&item.images)
-                };
-                match legacy {
-                    Err(error) => {
-                        guard.release().await;
-                        Err(error)
-                    }
-                    Ok(legacy) => {
-                        let mut attachments = item.attachments.clone();
-                        attachments.extend(legacy);
-                        self.send_message_showing(
-                            session_id,
-                            SendTurnRequest {
-                                messages,
-                                prepared_input: None,
-                                replace_settings: false,
-                                transcript: TranscriptDisplay {
-                                    text: item.transcript_text.clone(),
-                                    annotations: None,
-                                    orx: item.orx.clone(),
-                                    record_user_message: true,
-                                },
-                                overrides,
-                                images: TurnAttachments::Attached(attachments),
-                                admission: TurnAdmission::Preclaimed(guard),
-                                client_turn_id: Some(item.client_turn_id.clone()),
-                                request_hash: Some(item.request_hash.clone()),
-                                continuation: false,
-                            },
-                        )
-                        .await
-                    }
-                }
+            Ok(legacy) => {
+                let mut attachments = item.attachments.clone();
+                attachments.extend(legacy);
+                self.send_message_showing(
+                    session_id,
+                    SendTurnRequest {
+                        messages: vec![AnnotatedText {
+                            text: item.text.clone(),
+                            annotations: item.annotations.clone(),
+                        }],
+                        prepared_input: None,
+                        replace_settings: false,
+                        transcript: TranscriptDisplay {
+                            text: item.transcript_text.clone(),
+                            annotations: None,
+                            orx: item.orx.clone(),
+                            record_user_message: true,
+                        },
+                        overrides,
+                        images: TurnAttachments::Attached(attachments),
+                        admission: TurnAdmission::Preclaimed(guard),
+                        client_turn_id: Some(item.client_turn_id.clone()),
+                        request_hash: Some(item.request_hash.clone()),
+                        continuation: false,
+                    },
+                )
+                .await
             }
         };
-        match send_result {
+        let resume = match send_result {
             Ok(TurnSubmission::NotStarted) => {
-                let requeued = {
-                    let _mutation = self.queue_persistence.lock().unwrap();
-                    let cancelled = self
-                        .queue_dispatch_cancelled
-                        .lock()
-                        .unwrap()
-                        .contains(session_id);
-                    let deleting = self.turns.state().deleting(session_id);
-                    dispatch_cleanup.finish_locked(true);
-                    !cancelled
-                        && !deleting
-                        && Store::open()
-                            .and_then(|store| {
-                                self.refresh_persisted_queue_locked(session_id, &store)
-                            })
-                            .is_ok()
-                };
-                if requeued {
-                    self.resume_persisted_queues();
-                }
+                let _mutation = self.queue_persistence.lock().unwrap();
+                let cancelled = self
+                    .queue_dispatch_cancelled
+                    .lock()
+                    .unwrap()
+                    .contains(session_id);
+                let deleting = self.is_deleting(session_id);
+                dispatch_cleanup.finish_locked(true);
+                !cancelled
+                    && !deleting
+                    && Store::open()
+                        .and_then(|store| self.refresh_persisted_queue_locked(session_id, &store))
+                        .is_ok()
             }
             Ok(_) => {
+                let _mutation = self.queue_persistence.lock().unwrap();
+                dispatch_cleanup.finish_locked(true);
+                if let Err(error) = Store::open()
+                    .and_then(|store| ChatsDb(&store).delete_queued_chat_message(&item.id))
                 {
-                    let _mutation = self.queue_persistence.lock().unwrap();
-                    dispatch_cleanup.finish_locked(true);
-                    if let Ok(store) = Store::open() {
-                        let _ = ChatsDb(&store).delete_queued_chat_message(&item.id);
-                    }
+                    eprintln!("orx up: could not remove sent message {} from chat {session_id}'s queue: {error:#}", item.id);
                 }
-                self.resume_persisted_queues();
+                true
             }
             Err(err) => {
                 let _mutation = self.queue_persistence.lock().unwrap();
@@ -1186,9 +1118,9 @@ impl Chats {
                     .lock()
                     .unwrap()
                     .contains(session_id);
-                let deleting = self.turns.state().deleting(session_id);
-                if cancelled || deleting {
+                if cancelled || self.is_deleting(session_id) {
                     dispatch_cleanup.finish_locked(true);
+                    drop(submission);
                     return;
                 }
                 let suppression = self.queue_dispatch_suppressed.lock().unwrap();
@@ -1244,6 +1176,7 @@ impl Chats {
                     let session_id = session_id.to_string();
                     tokio::spawn(async move {
                         tokio::time::sleep(delay).await;
+                        let submission = host.lock_submission(&session_id).await;
                         let still_pending = host
                             .queued
                             .lock()
@@ -1261,17 +1194,19 @@ impl Chats {
                             .lock()
                             .unwrap()
                             .remove(&session_id);
-                        if host
-                            .turns
-                            .reserve(&session_id, Reserve::Drain)
-                            .await
-                            .is_some()
-                        {
-                            host.drain_queue(&session_id).await;
-                        }
+                        drop(submission);
+                        host.kick_queue(session_id, Duration::ZERO);
                     });
                 }
+                false
             }
+        };
+        drop(submission);
+        if let Some(guard) = failed_guard {
+            guard.release().await;
+        }
+        if resume {
+            self.resume_persisted_queues();
         }
     }
 }

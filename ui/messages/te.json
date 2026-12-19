@@ -1578,7 +1578,7 @@
   "chat_toggle_plan_failed": "ప్లాన్ మోడ్‌ను ఆన్ లేదా ఆఫ్ చేయలేకపోయాము. మళ్లీ ప్రయత్నించండి.",
   "chat_asked_about_selection": "ఎంచుకున్న టెక్స్ట్ గురించి అడిగారు",
   "chat_message_not_sent": "సందేశం పంపబడలేదు: {error}",
-  "chat_send_unconfirmed": "ఈ సందేశం ఇప్పటికే పంపబడి ఉండవచ్చు. మళ్లీ పంపే ముందు సంభాషణను తనిఖీ చేయండి: {error}",
+  "chat_sending": "పంపుతోంది…",
   "chat_panel_bash": "Bash",
   "chat_panel_exit_bash_mode": "Bash మోడ్ నుండి నిష్క్రమించండి",
   "chat_bash_busy": "కమాండ్ రన్ చేసే ముందు టర్న్ పూర్తయ్యే వరకు వేచి ఉండండి.",

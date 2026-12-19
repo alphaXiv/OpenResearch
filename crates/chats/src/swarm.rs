@@ -2064,7 +2064,7 @@ pub async fn switch_member_agent(
             chat.unpause(&member.session_id, None).await?;
         }
         chat.take_over(
-            &member.session_id,
+            chat.lock_submission(&member.session_id).await,
             agent,
             QueueMessageRequest {
                 text: format!(

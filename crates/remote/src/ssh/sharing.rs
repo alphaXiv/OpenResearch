@@ -3,13 +3,17 @@ use super::ROUTE_FIELDS;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::os::unix::fs::FileTypeExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use super::hosts::config_quote;
 use super::{control_dir, control_dir_for, resolved_control_path, SshTarget};
 use system::error::{anyhow, Result};
 use system::process::sh_quote;
+
+pub fn home() -> Option<PathBuf> {
+    system::shell_env::dev_config_dir().or_else(system::paths::home_dir)
+}
 
 fn supports_sharing(version: &str) -> bool {
     let Some(version) = version.trim().strip_prefix("OpenSSH_") else {
@@ -304,8 +308,7 @@ pub(crate) async fn withdraw_engine(home: &Path, path: &Path) -> Result<()> {
 }
 
 pub async fn setup(target: &SshTarget) -> Result<()> {
-    let home =
-        system::paths::home_dir().ok_or_else(|| anyhow!("could not locate your home directory"))?;
+    let home = home().ok_or_else(|| anyhow!("could not locate your home directory"))?;
     let ssh_dir = home.join(".ssh");
     if !included(&ssh_dir)? {
         return Ok(());
