@@ -78,7 +78,7 @@ export function measureClimb(experiments: LocalExperiment[], runs: Run[]) {
     const settled = own.find((run) => !runActive(run.status) && headlineOf(run));
     const newest = own.at(0);
     const reading = [settled, newest].find((run) => run && headlineOf(run));
-    return { experiment, newest, settled, reading };
+    return { experiment, own, newest, reading };
   });
   const counts = new Map<string, number>();
   for (const { reading } of candidates) {
@@ -94,8 +94,8 @@ export function measureClimb(experiments: LocalExperiment[], runs: Run[]) {
   let label = name;
   const readings: Reading[] = [];
   const missing: Missing[] = [];
-  candidates.forEach(({ experiment, newest, settled }, index) => {
-    const run = [settled, newest].find((candidate) => candidate && headlineOf(candidate)?.name === name);
+  candidates.forEach(({ experiment, own, newest }, index) => {
+    const run = own.find((candidate) => !runActive(candidate.status) && headlineOf(candidate)?.name === name) ?? (newest && headlineOf(newest)?.name === name ? newest : undefined);
     const headline = run && headlineOf(run);
     if (!run || !headline) {
       const monitor = newest?.monitor;
@@ -225,7 +225,8 @@ export function ExperimentsClimb({
   const [yLo, yHi] = [lo - pad, hi + pad];
   const yTicks = ticks(yLo, yHi, Math.max(2, Math.floor(innerHeight / Y_TICK_SPACING))).filter((tick) => tick >= yLo && tick <= yHi);
   const scale = spec.scale ?? 1;
-  const tickDigits = yTicks.length > 1 ? Math.max(0, -Math.floor(Math.log10((yTicks[1] - yTicks[0]) * scale) + 1e-9)) : 0;
+  const tickStep = yTicks.length > 1 ? Math.abs((yTicks[1] - yTicks[0]) * scale) : 0;
+  const tickDigits = tickStep > 0 ? Math.min(20, Math.max(0, -Math.floor(Math.log10(tickStep) + 1e-9))) : 3;
   const tickFormat = new Intl.NumberFormat(getLocale(), {
     minimumFractionDigits: tickDigits,
     maximumFractionDigits: tickDigits,
@@ -250,9 +251,14 @@ export function ExperimentsClimb({
     : ticks(1, Math.max(total, 2), Math.max(2, Math.floor(innerWidth / X_TICK_SPACING))).filter((tick) => Number.isInteger(tick) && tick >= 1)
   ).filter((tick, index, all) => index === 0 || xLabel(tick) !== xLabel(all[index - 1]));
 
-  const stair = kept.length === 0
+  const stairPoints: Measured[] = [];
+  for (const point of points.filter((candidate) => candidate.run.status === "done").sort((a, b) => x(a) - x(b))) {
+    const last = stairPoints.at(-1);
+    if (!last || (better === "lower" ? point.value < last.value : point.value > last.value)) stairPoints.push(point);
+  }
+  const stair = stairPoints.length === 0
     ? null
-    : `${[...kept].sort((a, b) => x(a) - x(b)).filter((point, index, sorted) => sorted.slice(0, index).every((before) => (better === "lower" ? point.value < before.value : point.value > before.value))).map((point, index) => (index === 0 ? `M${x(point)} ${y(point.value)}` : `H${x(point)} V${y(point.value)}`)).join(" ")} H${xAt(xHi)}`;
+    : `${stairPoints.map((point, index) => (index === 0 ? `M${x(point)} ${y(point.value)}` : `H${x(point)} V${y(point.value)}`)).join(" ")} H${xAt(xHi)}`;
   const labels: { point: Measured; text: string; delta: string; left: number; base: number; right: number }[] = [];
   const biggest = kept
     .filter((point) => point.bestBefore !== null)
