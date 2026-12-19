@@ -17,6 +17,7 @@ OpenResearch turns the coding agents a researcher already has (Claude Code, Code
 | `crates/store/`, `crates/store-sql/` | The SQLite store and its migrations. Each crate owns its tables: their Diesel schema is generated into that crate's private `db/` module, beside its queries in the Diesel DSL. `store-sql` holds the only raw SQL: pragmas, the legacy import and the query nodes Diesel lacks, and Clippy rejects raw SQL anywhere else. |
 | `crates/api/` | The `Command` trait every typed route implements, and the shared error types. |
 | `crates/system/` | Paths, settings, processes, locks, keychain, shell environment and Git plumbing every crate shares. |
+| `crates/user-env/` | The only crate allowed the calls `clippy.toml` bans elsewhere: child processes built with the user's shell environment, home folders and HTTP clients. `system` re-exports them. |
 | `crates/account/` | Everything sent to openresearch.sh, alphaXiv and paper APIs: credentials, the clients, telemetry, update checks and downloads. |
 | `src/config.rs` | Settings and the synced environment. |
 | `src/updates*` | Applying self-updates for the CLI and the desktop apps. |

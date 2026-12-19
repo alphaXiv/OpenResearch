@@ -114,6 +114,8 @@ jobs:
           "$zizmor_bin" --offline --format github .github
       - name: No lint silencing
         run: node scripts/check-lint-silencing.mjs
+      - name: Clippy exemptions
+        run: node scripts/check-clippy-exemptions.mjs
 
   frontend:
     name: Frontend

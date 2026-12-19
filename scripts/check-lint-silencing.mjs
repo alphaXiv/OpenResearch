@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 
 const silencing = [
   /#!?\[\s*(allow|expect)\s*\(/g,
@@ -8,7 +8,7 @@ const silencing = [
 
 const files = execFileSync('git', ['ls-files', '-z', '--', '*.rs'], { encoding: 'utf8' })
   .split('\0')
-  .filter(Boolean)
+  .filter(file => file && existsSync(file))
 
 const found = []
 for (const file of files) {
