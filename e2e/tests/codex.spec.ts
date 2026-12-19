@@ -182,7 +182,7 @@ test('a Codex message with an image steers on Enter, and Mod+Enter queues with S
   await composer(page).press('Enter')
 
   await expect(page.getByText('Queued', { exact: true })).toBeHidden()
-  await expect(page.getByRole('img', { name: 'curve.png' })).toBeVisible()
+  await expect(page.getByRole('feed', { name: 'Messages' }).getByRole('img', { name: 'curve.png' })).toBeVisible()
   await expect.poll(() => agent.steers().length).toBe(1)
   expect(agent.steers()[0]).toContain('Check this loss curve.')
   expect(agent.steers()[0]).toContain('curve.png')
