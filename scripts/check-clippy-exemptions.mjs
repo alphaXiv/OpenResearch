@@ -25,6 +25,7 @@ const exemptions = {
       'dirs::data_local_dir',
       'reqwest::Client::builder',
     ],
+    imports: /\buse\s[^;]*\b(dirs|reqwest|process)\b[^;]*;/,
     sites: {
       'Command::new(': 1,
       'dirs::home_dir': 1,
@@ -63,7 +64,7 @@ function sources(dir) {
 }
 
 const problems = []
-for (const [crate, { lifts, sites = {} }] of Object.entries(exemptions)) {
+for (const [crate, { lifts, imports, sites = {} }] of Object.entries(exemptions)) {
   const config = join(crate, 'clippy.toml')
   let actual
   try {
@@ -76,6 +77,9 @@ for (const [crate, { lifts, sites = {} }] of Object.entries(exemptions)) {
     problems.push(`${config}: must equal the root clippy.toml without the bans on ${lifts.join(', ')}.`)
   }
   const text = sources(join(crate, 'src')).join('\n')
+  if (imports?.test(text)) {
+    problems.push(`${crate}: import nothing from dirs, reqwest or std/tokio::process; spell each call out in full so its count below holds.`)
+  }
   for (const [call, count] of Object.entries(sites)) {
     const found = text.split(call).length - 1
     if (found !== count) problems.push(`${crate}: expected ${count} use(s) of ${call}, found ${found}.`)
