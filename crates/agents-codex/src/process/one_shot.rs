@@ -1,8 +1,9 @@
 use std::path::Path;
 use std::process::Stdio;
+use std::time::Duration;
 
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use crate::process::native::{find_codex, SPEC};
 use agents_contract::{OneShot, OneShotQuality, OneShotReply, OneShotUsage};
@@ -68,8 +69,8 @@ async fn codex_exec_one_shot(
     if tool_free {
         cmd.args(NO_TOOLS.iter().flat_map(|switch| ["-c", switch]));
     }
-    cmd.arg(&message)
-        .stdin(Stdio::null())
+    cmd.arg("-")
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true)
@@ -89,10 +90,24 @@ async fn codex_exec_one_shot(
         &format!("sqlite_home={}", super::home::toml_string(&sqlite)),
     ]);
     cmd.env("NO_COLOR", "1");
-    let deadline = tokio::time::Instant::now() + request.timeout;
-    let timeout = request.timeout.as_secs();
+    run_codex_exec_cmd(cmd, message, request.timeout, tool_free).await
+}
+
+async fn run_codex_exec_cmd(
+    mut cmd: tokio::process::Command,
+    message: String,
+    timeout: Duration,
+    tool_free: bool,
+) -> Result<OneShotReply> {
+    let deadline = tokio::time::Instant::now() + timeout;
+    let timeout_secs = timeout.as_secs();
     let mut child = cmd.spawn()?;
+    let mut stdin = child.stdin.take().ok_or_else(|| anyhow!("no stdin"))?;
     let stdout = child.stdout.take().ok_or_else(|| anyhow!("no stdout"))?;
+    let stdin_writer = tokio::spawn(async move {
+        let _ = stdin.write_all(message.as_bytes()).await;
+        let _ = stdin.shutdown().await;
+    });
     let (status, last, error, usage) = tokio::spawn(async move {
         let mut lines = BufReader::new(stdout).lines();
         let mut last = None;
@@ -117,9 +132,10 @@ async fn codex_exec_one_shot(
             Ok(child.wait().await?)
         })
         .await;
+        stdin_writer.abort();
         let Ok(status) = finished else {
             system::process::ask_agent_to_stop(&mut child, None).await;
-            return Err(anyhow!("timed out after {timeout}s"));
+            return Err(anyhow!("timed out after {timeout_secs}s"));
         };
         Ok((status?, last, error, usage))
     })
@@ -212,5 +228,102 @@ fn exec_line_agent_message(line: &str) -> Option<String> {
             item.get("text").and_then(Value::as_str).map(str::to_string)
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn one_shot_sends_multiline_and_long_prompt_over_stdin() {
+        let dir =
+            std::env::temp_dir().join(format!("orx-codex-oneshot-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let captured = dir.join("stdin.txt");
+
+        #[cfg(windows)]
+        let script = {
+            let path = dir.join("fake-codex.cmd");
+            // Read stdin verbatim into the capture file via PowerShell, then emit a Codex JSON reply.
+            let body = format!(
+                "@echo off\r\npowershell -NoProfile -Command \"[Console]::OpenStandardInput().CopyTo([IO.File]::Create('{}'))\"\r\necho {{\"type\":\"item.completed\",\"item\":{{\"type\":\"agent_message\",\"text\":\"ok\"}}}}\r\n",
+                captured.display()
+            );
+            std::fs::write(&path, body).unwrap();
+            path
+        };
+
+        #[cfg(not(windows))]
+        let script = {
+            use std::os::unix::fs::PermissionsExt;
+            let path = dir.join("fake-codex.sh");
+            let body = format!(
+                "#!/bin/sh\ncat > '{}'\nprintf '{{\"type\":\"item.completed\",\"item\":{{\"type\":\"agent_message\",\"text\":\"ok\"}}}}\\n'\n",
+                captured.display()
+            );
+            std::fs::write(&path, body).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+
+        let mut cmd = system::process::tokio_command(&script);
+        cmd.args(["exec", "--ephemeral", "--json", "-"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+
+        let prompt = format!(
+            "line1\n\"quoted\" 'single' café 日本語\n{}",
+            "x".repeat(40_000)
+        );
+        let reply = run_codex_exec_cmd(cmd, prompt.clone(), Duration::from_secs(15), true)
+            .await
+            .unwrap();
+        assert_eq!(reply.text, "ok");
+
+        let received = std::fs::read_to_string(&captured).unwrap();
+        assert_eq!(received, prompt);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn one_shot_handles_early_child_exit_without_hanging() {
+        let dir = std::env::temp_dir().join(format!(
+            "orx-codex-oneshot-early-exit-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        #[cfg(windows)]
+        let script = {
+            let path = dir.join("exit-early.cmd");
+            std::fs::write(&path, "@echo off\r\nexit /b 1\r\n").unwrap();
+            path
+        };
+
+        #[cfg(not(windows))]
+        let script = {
+            use std::os::unix::fs::PermissionsExt;
+            let path = dir.join("exit-early.sh");
+            std::fs::write(&path, "#!/bin/sh\nexit 1\n").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+
+        let mut cmd = system::process::tokio_command(&script);
+        cmd.arg("-")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+
+        let result =
+            run_codex_exec_cmd(cmd, "x".repeat(100_000), Duration::from_secs(10), true).await;
+        assert!(result.is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
