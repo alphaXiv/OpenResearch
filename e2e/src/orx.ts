@@ -142,6 +142,7 @@ export async function startOrx({ agent, outside, claude, codex, cursor, antigrav
     if (!response.ok) throw new Error(`${route}: ${response.status} ${await response.text()}`)
     return (await response.json()) as T
   }
+  await api('/api/settings/ui-state', { keepResearching: false })
 
   return {
     url,
