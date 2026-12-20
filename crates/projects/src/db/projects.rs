@@ -204,8 +204,8 @@ impl ProjectsDb<'_> {
         let changed = diesel::update(local_projects::table.find(&p.id))
             .set((
                 local_projects::name.eq(&p.name),
+                local_projects::slug.eq(&p.slug),
                 local_projects::repo_path.eq(&p.repo_path),
-                local_projects::created_at.eq(p.created_at),
                 local_projects::updated_at.eq(p.updated_at),
                 local_projects::proposal_id.eq(&p.proposal),
             ))
