@@ -3545,6 +3545,10 @@ async fn update_project(
 struct DeleteProjectQuery {
     #[serde(default)]
     delete_artifacts: bool,
+    #[serde(default)]
+    delete_folder: bool,
+    #[serde(default)]
+    only_empty: bool,
     #[serde(skip)]
     only_unused_scratch: bool,
 }
@@ -3573,6 +3577,31 @@ async fn delete_project_inner(state: AppState, id: String, query: DeleteProjectQ
     {
         return Ok(Json(json!({ "ok": false })));
     }
+    if query.only_empty
+        && (!store.list_chat_sessions_by_project(&id)?.is_empty()
+            || !store.list_experiments_by_project(&id)?.is_empty()
+            || !store.list_runs_by_project(&id)?.is_empty())
+    {
+        return Ok(Json(json!({ "ok": false })));
+    }
+    let folder_to_remove = if query.delete_folder {
+        if !query.only_empty {
+            return Err(bad_request("deleteFolder requires onlyEmpty"));
+        }
+        let folder = std::path::PathBuf::from(&project.repo_path);
+        let recorded = store.created_project_folder(&id)?;
+        let owned = recorded
+            .as_deref()
+            .is_some_and(|recorded| std::path::Path::new(recorded) == folder);
+        let removable = !folder.exists()
+            || (owned && folder_has_only_git(&folder));
+        if !owned || !removable {
+            return Ok(Json(json!({ "ok": false })));
+        }
+        folder.exists().then_some(folder)
+    } else {
+        None
+    };
     let in_flight: Vec<_> = store
         .list_runs_by_project(&id)?
         .into_iter()
@@ -3663,16 +3692,50 @@ async fn delete_project_inner(state: AppState, id: String, query: DeleteProjectQ
         local::chat::cleanup_session_worktree(&project, &session.id);
     }
     let _ = std::fs::remove_dir(local::git::worktrees_root(&id));
-    let artifacts_error = match tokio::task::spawn_blocking(move || artifacts.apply()).await {
+    let mut artifacts_error = match tokio::task::spawn_blocking(move || artifacts.apply()).await {
         Ok(Ok(())) => None,
         Ok(Err(error)) => Some(format!("The project was deleted. {error}")),
         Err(error) => Some(format!(
             "The project was deleted. Artifact cleanup failed: {error}"
         )),
     };
+    if let Some(folder) = folder_to_remove {
+        if let Err(error) = std::fs::remove_dir_all(&folder) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                let message = format!(
+                    "The project was deleted, but its folder {} could not be removed: {error}",
+                    folder.display()
+                );
+                artifacts_error = Some(match artifacts_error {
+                    Some(existing) => format!("{existing} {message}"),
+                    None => message,
+                });
+            }
+        }
+    }
     Ok(Json(
         json!({ "ok": true, "artifactsError": artifacts_error }),
     ))
+}
+
+fn folder_has_only_git(folder: &std::path::Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(folder) else {
+        return false;
+    };
+    if !meta.is_dir() || meta.file_type().is_symlink() {
+        return false;
+    }
+    let Ok(mut entries) = std::fs::read_dir(folder) else {
+        return false;
+    };
+    matches!(
+        (entries.next(), entries.next()),
+        (Some(Ok(entry)), None)
+            if entry.file_name() == ".git"
+                && entry
+                    .file_type()
+                    .is_ok_and(|kind| kind.is_dir() && !kind.is_symlink())
+    )
 }
 
 async fn list_experiments(Path(id): Path<String>) -> ApiResult {
@@ -10933,6 +10996,8 @@ async fn delete_chat_session(State(state): State<AppState>, Path(id): Path<Strin
         };
         let query = DeleteProjectQuery {
             delete_artifacts: true,
+            delete_folder: false,
+            only_empty: false,
             only_unused_scratch: true,
         };
         match delete_project_inner(state, project.id.clone(), query).await {

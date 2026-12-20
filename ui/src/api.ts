@@ -2267,12 +2267,19 @@ export function createApi(
       signal,
     );
 
-  const deleteProject = (projectId: string, deleteArtifacts = false) =>
-    writeResponse(`/api/projects/${projectId}?deleteArtifacts=${deleteArtifacts}`, { method: "DELETE" }).then(async (r) => {
+  const deleteProject = (projectId: string, deleteArtifacts = false, options: { deleteFolder?: boolean; onlyEmpty?: boolean } = {}) =>
+    writeResponse(
+      `/api/projects/${projectId}?${new URLSearchParams({
+        deleteArtifacts: String(deleteArtifacts),
+        ...(options.deleteFolder ? { deleteFolder: "true" } : {}),
+        ...(options.onlyEmpty ? { onlyEmpty: "true" } : {}),
+      })}`,
+      { method: "DELETE" },
+    ).then(async (r) => {
       const body: unknown = await r.json().catch(() => null);
       const fields = typeof body === "object" && body !== null ? body : {};
       if (!r.ok) throw new Error("error" in fields && typeof fields.error === "string" ? fields.error : `delete failed (${r.status})`);
-      removeProject(projectId);
+      if (!("ok" in fields) || fields.ok !== false) removeProject(projectId);
       return "artifactsError" in fields && typeof fields.artifactsError === "string" ? fields.artifactsError : undefined;
     });
 

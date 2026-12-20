@@ -220,7 +220,8 @@ export const mutUpdateProject = mutations.define({
 
 export const mutDeleteProject = mutations.define({
   id: "projects/delete",
-  mutate: (ws: Workspace, projectId: string, deleteArtifacts: boolean) => ws.api.deleteProject(projectId, deleteArtifacts),
+  mutate: (ws: Workspace, projectId: string, deleteArtifacts: boolean, cleanup: { deleteFolder?: boolean; onlyEmpty?: boolean } = {}) =>
+    ws.api.deleteProject(projectId, deleteArtifacts, cleanup),
   optimistic: () => {},
   key: ({ args: [ws, projectId] }) => [ws.identity, projectId],
   describe: "delete the project",

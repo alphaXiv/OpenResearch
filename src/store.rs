@@ -1292,6 +1292,10 @@ impl Store {
                 created_at      INTEGER NOT NULL,
                 updated_at      INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS created_project_folders (
+                project_id TEXT PRIMARY KEY,
+                repo_path  TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS local_experiments (
                 id                   TEXT PRIMARY KEY,
                 project_id           TEXT NOT NULL,
@@ -3177,6 +3181,25 @@ impl Store {
         insert_local_project(&self.conn, p)
     }
 
+    pub fn record_created_project_folder(&self, project_id: &str, repo_path: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO created_project_folders (project_id, repo_path) VALUES (?1, ?2)",
+            params![project_id, repo_path],
+        )?;
+        Ok(())
+    }
+
+    pub fn created_project_folder(&self, project_id: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT repo_path FROM created_project_folders WHERE project_id = ?1",
+                params![project_id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
     fn has_column(&self, table: &str, column: &str) -> Result<bool> {
         Ok(self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
@@ -4134,6 +4157,10 @@ impl Store {
         tx.execute("DELETE FROM runs WHERE project_id = ?1", params![id])?;
         tx.execute(
             "DELETE FROM local_experiments WHERE project_id = ?1",
+            params![id],
+        )?;
+        tx.execute(
+            "DELETE FROM created_project_folders WHERE project_id = ?1",
             params![id],
         )?;
         tx.execute("DELETE FROM local_projects WHERE id = ?1", params![id])?;

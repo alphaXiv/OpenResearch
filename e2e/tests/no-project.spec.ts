@@ -245,7 +245,7 @@ test('a chat moves into a new project from the move dialog once its turn ends', 
   expect((await sessionsOf(page, orx, created!.id)).map((session) => session.id)).toContain(chatId)
 })
 
-test('a failed join removes the project created from the move dialog', async ({ page, project, agent, orx }) => {
+test('a failed join removes the project created from the move dialog and can be retried', async ({ page, project, agent, orx }) => {
   const folder = path.join(orx.root, 'kept', 'failed-fresh-project')
   agent.script('Keep a probe for a failed join.', [{ say: 'Probe is ready.' }])
   await project.open(page)
@@ -261,16 +261,59 @@ test('a failed join removes the project created from the move dialog', async ({ 
   await dialog.getByRole('radio', { name: /New project/ }).click()
   await dialog.getByRole('textbox', { name: 'Project name' }).fill('Failed fresh project')
   await dialog.getByRole('textbox', { name: 'Project location' }).fill(folder)
+  let failJoin = true
   await page.route(`**/api/chat/sessions/${chatId}/join`, async (route) => {
-    if (route.request().method() !== 'POST') return route.fallback()
+    if (route.request().method() !== 'POST' || !failJoin) return route.fallback()
+    failJoin = false
     await route.continue({ postData: '{}' })
   })
 
-  await dialog.getByRole('button', { name: 'Create and move' }).click()
+  const submit = dialog.getByRole('button', { name: 'Create and move' })
+  await submit.click()
   await expect(dialog.getByRole('alert')).toContainText('Failed to deserialize')
   expect((await projectsOf(page, orx)).map((candidate) => candidate.id)).toEqual(before)
+  expect(existsSync(folder)).toBe(false)
   expect((await sessionsOf(page, orx, project.id)).map((session) => session.id)).toContain(chatId)
-  await expect(dialog.getByRole('button', { name: 'Create and move' })).toBeEnabled()
+  await expect(submit).toBeEnabled()
+
+  await submit.click()
+  await expect(dialog).toBeHidden()
+  await expect(chat).toContainText('Failed fresh project')
+  const created = (await projectsOf(page, orx)).find((candidate) => candidate.name === 'Failed fresh project')
+  expect(created).toBeTruthy()
+  expect((await sessionsOf(page, orx, project.id)).map((session) => session.id)).not.toContain(chatId)
+  expect((await sessionsOf(page, orx, created!.id)).map((session) => session.id)).toContain(chatId)
+})
+
+test('a lost join response keeps the moved chat and new project', async ({ page, project, agent, orx }) => {
+  const folder = path.join(orx.root, 'kept', 'lost-response-project')
+  agent.script('Keep a probe for a lost response.', [{ say: 'Probe is ready.' }])
+  await project.open(page)
+  await send(page, 'Keep a probe for a lost response.')
+  await expect(page.getByText('Probe is ready.', { exact: true })).toBeVisible()
+  const chatId = (await sessionsOf(page, orx, project.id))[0].id
+
+  const chat = page.getByRole('complementary').getByRole('button', { name: /^Keep a probe for a lost response\./ })
+  await chat.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Move to a project…' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Move to a project' })
+  await dialog.getByRole('radio', { name: /New project/ }).click()
+  await dialog.getByRole('textbox', { name: 'Project name' }).fill('Lost response project')
+  await dialog.getByRole('textbox', { name: 'Project location' }).fill(folder)
+  await page.route(`**/api/chat/sessions/${chatId}/join`, async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    await route.fetch()
+    await route.abort('failed')
+  })
+
+  await dialog.getByRole('button', { name: 'Create and move' }).click()
+  await expect(dialog).toBeHidden()
+  const created = (await projectsOf(page, orx)).find((candidate) => candidate.name === 'Lost response project')
+  expect(created).toBeTruthy()
+  expect((await sessionsOf(page, orx, project.id)).map((session) => session.id)).not.toContain(chatId)
+  expect((await sessionsOf(page, orx, created!.id)).map((session) => session.id)).toContain(chatId)
+  expect(existsSync(folder)).toBe(true)
+  await expect(chat).toContainText('Lost response project')
 })
 
 test('the move dialog validates a new project destination without creating one until submitted', async ({ page, project, agent, orx }) => {

@@ -317,8 +317,27 @@ export function showJoinProject(workspace: Workspace, project: Pick<Project, "id
         await join(created.project.id);
       } catch (error) {
         try {
-          const artifactsError = await mutDeleteProject.runAsHeadlessPromise(workspace, created.project.id, false, {});
-          if (artifactsError) showAlert(artifactsError, "error");
+          const sessions = await workspace.api.listChatSessions(created.project.id);
+          if (sessions.some((row) => row.id === session.id)) {
+            await Promise.all([
+              workspace.queryClient.invalidateQueries({ queryKey: workspace.queries.listProjectsQuery().queryKey }),
+              workspace.queryClient.invalidateQueries({ queryKey: workspace.queries.listChatSessionsQuery(created.project.id).queryKey }),
+              ...(project?.id
+                ? [workspace.queryClient.invalidateQueries({ queryKey: workspace.queries.listChatSessionsQuery(project.id).queryKey })]
+                : []),
+            ]);
+            return;
+          }
+          if (sessions.length === 0) {
+            const artifactsError = await mutDeleteProject.runAsHeadlessPromise(
+              workspace,
+              created.project.id,
+              false,
+              { onlyEmpty: true, deleteFolder: true },
+              {},
+            );
+            if (artifactsError) showAlert(artifactsError, "error");
+          }
         } catch (cleanupError) {
           showAlert(cleanupError instanceof Error ? cleanupError.message : String(cleanupError), "error");
         }
