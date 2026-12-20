@@ -57,7 +57,7 @@ impl Chats {
     ) -> Result<StoredChatSession> {
         let guard = self
             .turns
-            .reserve(session_id, Reserve::Switch { allow_queued: true })
+            .reserve(session_id, Reserve::Switch)
             .await
             .ok_or_else(|| anyhow!("Stop the turn before switching agents."))?;
         let store = Store::open()?;
