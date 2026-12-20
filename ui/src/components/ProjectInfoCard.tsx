@@ -112,7 +112,7 @@ export function confirmDeleteProject(workspace: Workspace, project: Project, ret
     props: { project, returnFocus },
     onCancel: "close",
     onConfirm: async (deleteArtifacts) => {
-      const artifactsError = await mutDeleteProject.runAsHeadlessPromise(workspace, project.id, deleteArtifacts, {});
+      const artifactsError = await mutDeleteProject.runAsHeadlessPromise(workspace, project.id, deleteArtifacts, {}, {});
       onRemoved();
       if (artifactsError) showAlert(artifactsError, "error");
     },

@@ -33,7 +33,7 @@ import { ComposerProjectPicker, type MachineProjectGroup } from "./ComposerProje
 import { hasStoredSidebarGrouping, useSidebarGrouping, useWorkingPlace, type SidebarGrouping, type WorkingPlace } from "../sidebarPrefs";
 import { LibraryPicker } from "./LibraryPicker";
 import { ProjectInfoCard } from "./ProjectInfoCard";
-import { PendingProjectMove, ProjectMoveCard, ProjectProposalCard, joinTargets, projectLabel, showCreateProject, showJoinProject, type ProjectMoveProposal, type ProjectProposal } from "./NoProject";
+import { PendingProjectMove, ProjectMoveCard, ProjectProposalCard, projectLabel, showCreateProject, showJoinProject, type ProjectMoveProposal, type ProjectProposal } from "./NoProject";
 import { mutCreateScratchProject } from "../queries/projects";
 import { mutSetChatLitSources } from "../queries/settings";
 import { sessionNeedsSetup, showRemoteHostDialog } from "./RemoteHostDialog";
@@ -4320,7 +4320,7 @@ function SessionRow({
           onSetArchived={() => onSetArchived(!session.archived)}
           onMarkBelowDone={onMarkBelowDone}
           onMoveToProject={onMoveToProject}
-          onJoinProject={onJoinProject && { from: project.id, run: onJoinProject }}
+          onJoinProject={onJoinProject && { run: onJoinProject }}
           onProjectSettings={project.unnamed ? undefined : onProjectSettings}
           onTurnOnStatus={statusOff ? () => mutSetChatReportEnabled.run(workspace, session.id, true) : undefined}
           onDelete={onDelete}
@@ -4331,10 +4331,7 @@ function SessionRow({
   );
 }
 
-function JoinProjectItem({ item, from, run }: { item: React.ReactElement; from: string; run: () => void }) {
-  const { listProjectsQuery } = useWorkspace().queries;
-  const { data: projects = [] } = useQuery(listProjectsQuery());
-  if (!joinTargets(projects, from).length) return null;
+function JoinProjectItem({ item, run }: { item: React.ReactElement; run: () => void }) {
   return <Menu.Item nativeButton render={item} onClick={run}>{m.move_project_menu()}</Menu.Item>;
 }
 
@@ -4347,7 +4344,7 @@ function SessionMenu({ at, label, archiveLabel, onClose, onRename, onSetArchived
   onSetArchived: () => void;
   onMarkBelowDone?: () => void;
   onMoveToProject?: { label: string; run: () => void };
-  onJoinProject?: { from: string; run: () => void };
+  onJoinProject?: { run: () => void };
   onProjectSettings?: () => void;
   onTurnOnStatus?: () => void;
   onDelete: () => void;

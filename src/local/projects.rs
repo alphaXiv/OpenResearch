@@ -81,8 +81,9 @@ fn prepare_path(
     clone_url: Option<&str>,
     shallow_clone: bool,
     paper_pdf: Option<&[u8]>,
-) -> Result<PathBuf> {
+) -> Result<(PathBuf, bool)> {
     let path = expand_path(path)?;
+    let created_folder = !path.exists();
     if let Some(url) = clone_url.map(str::trim).filter(|url| !url.is_empty()) {
         if path.exists() {
             let mut entries = std::fs::read_dir(&path)?;
@@ -157,7 +158,7 @@ fn prepare_path(
     }
     let root = git::repository_root(&path)?;
     git::validate_project_repository(&root)?;
-    Ok(root)
+    Ok((root, created_folder))
 }
 
 pub fn create_project(
@@ -177,7 +178,7 @@ pub fn create_project(
         paper_pdf,
     } = options;
     let slug = unique_project_slug(store, &slugify(name))?;
-    let repo_path = prepare_path(
+    let (repo_path, created_folder) = prepare_path(
         path,
         create_folder,
         require_new_folder,
@@ -218,6 +219,9 @@ pub fn create_project(
         updated_at: now,
     };
     store.create_local_project(&project)?;
+    if created_folder {
+        store.record_created_project_folder(&project.id, &project.repo_path)?;
+    }
     Ok(project)
 }
 
