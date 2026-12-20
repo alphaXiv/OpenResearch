@@ -3700,22 +3700,50 @@ async fn delete_project_inner(state: AppState, id: String, query: DeleteProjectQ
         )),
     };
     if let Some(folder) = folder_to_remove {
-        if let Err(error) = std::fs::remove_dir_all(&folder) {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                let message = format!(
-                    "The project was deleted, but its folder {} could not be removed: {error}",
-                    folder.display()
-                );
-                artifacts_error = Some(match artifacts_error {
-                    Some(existing) => format!("{existing} {message}"),
-                    None => message,
-                });
-            }
+        let message = match remove_created_folder(&folder) {
+            Ok(true) => None,
+            Ok(false) => Some(format!(
+                "The project was deleted, but its folder {} was kept because it is no longer empty.",
+                folder.display()
+            )),
+            Err(error) => Some(format!(
+                "The project was deleted, but its folder {} could not be removed: {error}",
+                folder.display()
+            )),
+        };
+        if let Some(message) = message {
+            artifacts_error = Some(match artifacts_error {
+                Some(existing) => format!("{existing} {message}"),
+                None => message,
+            });
         }
     }
     Ok(Json(
         json!({ "ok": true, "artifactsError": artifacts_error }),
     ))
+}
+
+fn remove_created_folder(folder: &std::path::Path) -> std::io::Result<bool> {
+    match std::fs::symlink_metadata(folder) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(true),
+        Err(error) => return Err(error),
+        Ok(meta) if !meta.is_dir() || meta.file_type().is_symlink() => return Ok(false),
+        Ok(_) => {}
+    }
+    if !folder_has_only_git(folder) {
+        return Ok(false);
+    }
+    match std::fs::remove_dir_all(folder.join(".git")) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    match std::fs::remove_dir(folder) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::DirectoryNotEmpty => Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(error),
+    }
 }
 
 fn folder_has_only_git(folder: &std::path::Path) -> bool {
