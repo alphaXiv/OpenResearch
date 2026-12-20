@@ -26,6 +26,7 @@ pub struct ArtifactMove {
     pub id: i32,
     pub old_slug: String,
     pub new_slug: String,
+    pub state: String,
 }
 
 #[derive(Debug, Clone)]
@@ -246,15 +247,25 @@ impl ProjectsDb<'_> {
                 project_artifact_moves::id,
                 project_artifact_moves::old_slug,
                 project_artifact_moves::new_slug,
+                project_artifact_moves::state,
             ))
-            .load::<(i32, String, String)>(&mut *self.conn())?
+            .load::<(i32, String, String, String)>(&mut *self.conn())?
             .into_iter()
-            .map(|(id, old_slug, new_slug)| ArtifactMove {
+            .map(|(id, old_slug, new_slug, state)| ArtifactMove {
                 id,
                 old_slug,
                 new_slug,
+                state,
             })
             .collect())
+    }
+
+    pub fn mark_project_artifact_move_staged(self, id: i32) -> Result<()> {
+        use schema::project_artifact_moves;
+        diesel::update(project_artifact_moves::table.find(id))
+            .set(project_artifact_moves::state.eq("staged"))
+            .execute(&mut *self.conn())?;
+        Ok(())
     }
 
     pub fn delete_project_artifact_move(self, id: i32) -> Result<()> {

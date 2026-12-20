@@ -361,17 +361,118 @@ test('a recorded slug move for saved files finishes after a restart', async ({ l
         'INSERT INTO project_artifact_moves (project_id, old_slug, new_slug) VALUES (?, ?, ?)',
       ).run(id, oldSlug, newSlug)
       db.close()
-      writeFileInto(path.join(orx.data, 'files', oldSlug), 'report.md', 'Kept across restart.\n')
+      writeFileInto(path.join(orx.data, 'files', newSlug), 'report.pdf', 'Existing report.\n')
+      writeFileInto(path.join(orx.data, 'files', oldSlug), 'report.pdf', 'Incoming report.\n')
+      writeFileInto(path.join(orx.data, 'files', oldSlug), 'notes.md', 'Kept across restart.\n')
     },
   })
 
   const project = (await listProjects(orx)).find((candidate) => candidate.id === id)
   expect(project?.slug).toBe(newSlug)
-  expect(await artifactNames(orx, id)).toEqual(['report.md'])
-  expect(readFileSync(path.join(orx.data, 'files', newSlug, 'report.md'), 'utf8')).toBe(
+  expect((await artifactNames(orx, id)).sort()).toEqual(['notes.md', 'report-2.pdf', 'report.pdf'])
+  expect(readFileSync(path.join(orx.data, 'files', newSlug, 'report.pdf'), 'utf8')).toBe(
+    'Existing report.\n',
+  )
+  expect(readFileSync(path.join(orx.data, 'files', newSlug, 'report-2.pdf'), 'utf8')).toBe(
+    'Incoming report.\n',
+  )
+  expect(readFileSync(path.join(orx.data, 'files', newSlug, 'notes.md'), 'utf8')).toBe(
     'Kept across restart.\n',
   )
   expect(existsSync(path.join(orx.data, 'files', oldSlug))).toBe(false)
+
+  const db = new DatabaseSync(path.join(orx.data, 'store.db'), { readOnly: true })
+  expect(db.prepare('SELECT COUNT(*) AS n FROM project_artifact_moves').get()?.n).toBe(0)
+  db.close()
+})
+
+test('an interrupted folder swap keeps each project files after a restart', async ({ launchOrx }) => {
+  const orx = await launchOrx()
+  const files = path.join(orx.data, 'files')
+  const projectA = {
+    id: 'dddddddd-0000-4007-8008-000000000013',
+    name: 'Swap A',
+    oldSlug: 'swap-alpha',
+    newSlug: 'swap-beta',
+    repoPath: path.join(orx.root, 'kept', 'swap-a'),
+    createdAt: 1_700_000_200_001,
+    updatedAt: 1_700_000_200_500,
+  }
+  const projectB = {
+    id: 'eeeeeeee-0000-4008-8009-000000000014',
+    name: 'Swap B',
+    oldSlug: 'swap-beta',
+    newSlug: 'swap-alpha',
+    repoPath: path.join(orx.root, 'kept', 'swap-b'),
+    createdAt: 1_700_000_200_002,
+    updatedAt: 1_700_000_200_501,
+  }
+  const projectC = {
+    id: 'ffffffff-0000-4009-800a-000000000015',
+    name: 'Staged C',
+    oldSlug: 'staged-old',
+    newSlug: 'staged-new',
+    repoPath: path.join(orx.root, 'kept', 'staged-c'),
+    createdAt: 1_700_000_200_003,
+    updatedAt: 1_700_000_200_502,
+  }
+  const projectD = {
+    id: '12121212-0000-400a-800b-000000000016',
+    name: 'Pending D',
+    oldSlug: 'pending-old',
+    newSlug: 'pending-new',
+    repoPath: path.join(orx.root, 'kept', 'pending-d'),
+    createdAt: 1_700_000_200_004,
+    updatedAt: 1_700_000_200_503,
+  }
+  const projects = [projectA, projectB, projectC, projectD]
+
+  await orx.restart('SIGTERM', {
+    meanwhile: async () => {
+      const db = new DatabaseSync(path.join(orx.data, 'store.db'))
+      for (const project of projects) {
+        insertProject(db, {
+          id: project.id,
+          name: project.name,
+          slug: project.newSlug,
+          repoPath: project.repoPath,
+          createdAt: project.createdAt,
+          updatedAt: project.updatedAt,
+        })
+      }
+      const insertMove = db.prepare(
+        'INSERT INTO project_artifact_moves (id, project_id, old_slug, new_slug, state) VALUES (?, ?, ?, ?, ?)',
+      )
+      insertMove.run(501, projectA.id, projectA.oldSlug, projectA.newSlug, 'staged')
+      insertMove.run(502, projectB.id, projectB.oldSlug, projectB.newSlug, 'staged')
+      insertMove.run(503, projectC.id, projectC.oldSlug, projectC.newSlug, 'pending')
+      insertMove.run(504, projectD.id, projectD.oldSlug, projectD.newSlug, 'pending')
+      db.close()
+
+      writeFileInto(path.join(files, projectB.newSlug), 'b.txt', 'Project B.\n')
+      writeFileInto(path.join(files, '.orx-artifact-move-501'), 'a.txt', 'Project A.\n')
+      writeFileInto(path.join(files, '.orx-artifact-move-503'), 'c.txt', 'Project C.\n')
+      writeFileInto(path.join(files, projectD.oldSlug), 'd.txt', 'Project D.\n')
+    },
+  })
+
+  const listed = await listProjects(orx)
+  for (const project of projects) {
+    expect(listed.find((candidate) => candidate.id === project.id)?.slug).toBe(project.newSlug)
+  }
+  expect(await artifactNames(orx, projectA.id)).toEqual(['a.txt'])
+  expect(await artifactNames(orx, projectB.id)).toEqual(['b.txt'])
+  expect(await artifactNames(orx, projectC.id)).toEqual(['c.txt'])
+  expect(await artifactNames(orx, projectD.id)).toEqual(['d.txt'])
+
+  expect(readFileSync(path.join(files, projectA.newSlug, 'a.txt'), 'utf8')).toBe('Project A.\n')
+  expect(readFileSync(path.join(files, projectB.newSlug, 'b.txt'), 'utf8')).toBe('Project B.\n')
+  expect(readFileSync(path.join(files, projectC.newSlug, 'c.txt'), 'utf8')).toBe('Project C.\n')
+  expect(readFileSync(path.join(files, projectD.newSlug, 'd.txt'), 'utf8')).toBe('Project D.\n')
+  expect(existsSync(path.join(files, projectC.oldSlug))).toBe(false)
+  expect(existsSync(path.join(files, projectD.oldSlug))).toBe(false)
+  expect(existsSync(path.join(files, '.orx-artifact-move-501'))).toBe(false)
+  expect(existsSync(path.join(files, '.orx-artifact-move-503'))).toBe(false)
 
   const db = new DatabaseSync(path.join(orx.data, 'store.db'), { readOnly: true })
   expect(db.prepare('SELECT COUNT(*) AS n FROM project_artifact_moves').get()?.n).toBe(0)

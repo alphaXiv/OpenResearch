@@ -46,6 +46,7 @@ diesel::table! {
         project_id -> Text,
         old_slug -> Text,
         new_slug -> Text,
+        state -> Text,
     }
 }
 

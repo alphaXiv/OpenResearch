@@ -43,10 +43,19 @@ fn staging_path(root: &Path, id: i32) -> PathBuf {
 }
 
 fn unique_path(dir: &Path, name: &OsStr) -> Result<PathBuf> {
+    let path = Path::new(name);
+    let (stem, extension) = match (path.file_stem(), path.extension()) {
+        (Some(stem), Some(extension)) => (stem, Some(extension)),
+        _ => (name, None),
+    };
     let mut number = 2u32;
     loop {
-        let mut candidate = OsString::from(name);
+        let mut candidate = OsString::from(stem);
         candidate.push(format!("-{number}"));
+        if let Some(extension) = extension {
+            candidate.push(".");
+            candidate.push(extension);
+        }
         let path = dir.join(candidate);
         if !path_exists(&path)? {
             return Ok(path);
@@ -86,81 +95,53 @@ fn merge_dir(source: &Path, target: &Path) -> Result<()> {
 }
 
 pub fn reconcile_slug_moves(store: &Store) -> Result<()> {
-    let mut moves = ProjectsDb(store).project_artifact_moves()?;
+    let moves = ProjectsDb(store).project_artifact_moves()?;
     if moves.is_empty() {
         return Ok(());
     }
     let root = root();
-    loop {
-        if moves.is_empty() {
-            return Ok(());
-        }
-        let mut progressed = false;
-        let mut index = 0;
-        while index < moves.len() {
-            let id = moves[index].id;
-            let old_slug = moves[index].old_slug.clone();
-            let new_slug = moves[index].new_slug.clone();
-            if old_slug == new_slug {
-                ProjectsDb(store).delete_project_artifact_move(id)?;
-                moves.remove(index);
-                progressed = true;
-                continue;
-            }
-            let old = root.join(&old_slug);
-            let staged = staging_path(&root, id);
-            let new = root.join(&new_slug);
-            let old_present = moves
-                .iter()
-                .map(|item| path_exists(&root.join(&item.old_slug)))
-                .collect::<Result<Vec<_>>>()?;
-            let has_staged = path_exists(&staged)?;
-            let has_old = old_present[index];
-            if !has_staged && !has_old {
-                ProjectsDb(store).delete_project_artifact_move(id)?;
-                moves.remove(index);
-                progressed = true;
-                continue;
-            }
-            let blocked = moves.iter().enumerate().any(|(other_index, other)| {
-                other_index != index && other.old_slug == new_slug && old_present[other_index]
-            });
-            if blocked {
-                index += 1;
-                continue;
-            }
-            let source = if has_staged { staged } else { old };
-            if path_exists(&new)? {
-                merge_dir(&source, &new)?;
-            } else {
-                std::fs::rename(&source, &new).with_context(|| {
-                    format!("Could not move {} to {}", source.display(), new.display())
-                })?;
-            }
-            ProjectsDb(store).delete_project_artifact_move(id)?;
-            moves.remove(index);
-            progressed = true;
-        }
-        if progressed {
+    for item in &moves {
+        if item.old_slug == item.new_slug {
+            ProjectsDb(store).delete_project_artifact_move(item.id)?;
             continue;
         }
-        let mut to_stage = None;
-        for item in &moves {
-            let old = root.join(&item.old_slug);
-            let staged = staging_path(&root, item.id);
-            if path_exists(&old)? && !path_exists(&staged)? {
-                to_stage = Some((old, staged));
-                break;
-            }
+        if item.state == "staged" {
+            continue;
         }
-        let Some((old, staged)) = to_stage else {
-            return Err(anyhow!(
-                "Could not move saved project files because their folders are in an unexpected state."
-            ));
-        };
+        let staged = staging_path(&root, item.id);
+        if path_exists(&staged)? {
+            ProjectsDb(store).mark_project_artifact_move_staged(item.id)?;
+            continue;
+        }
+        let old = root.join(&item.old_slug);
+        if !path_exists(&old)? {
+            ProjectsDb(store).delete_project_artifact_move(item.id)?;
+            continue;
+        }
         std::fs::rename(&old, &staged)
             .with_context(|| format!("Could not move {} to {}", old.display(), staged.display()))?;
+        ProjectsDb(store).mark_project_artifact_move_staged(item.id)?;
     }
+    for item in ProjectsDb(store).project_artifact_moves()? {
+        if item.state != "staged" {
+            continue;
+        }
+        let staged = staging_path(&root, item.id);
+        if !path_exists(&staged)? {
+            ProjectsDb(store).delete_project_artifact_move(item.id)?;
+            continue;
+        }
+        let new = root.join(&item.new_slug);
+        if path_exists(&new)? {
+            merge_dir(&staged, &new)?;
+        } else {
+            std::fs::rename(&staged, &new).with_context(|| {
+                format!("Could not move {} to {}", staged.display(), new.display())
+            })?;
+        }
+        ProjectsDb(store).delete_project_artifact_move(item.id)?;
+    }
+    Ok(())
 }
 
 /// The artifacts dir as the UI sees it, for recognizing artifact paths in chat

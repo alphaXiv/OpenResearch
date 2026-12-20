@@ -2,7 +2,8 @@ CREATE TABLE project_artifact_moves (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     project_id TEXT NOT NULL REFERENCES local_projects(id) ON DELETE CASCADE,
     old_slug   TEXT NOT NULL,
-    new_slug   TEXT NOT NULL
+    new_slug   TEXT NOT NULL,
+    state      TEXT NOT NULL DEFAULT 'pending'
 );
 
 CREATE TEMP TABLE promotion_targets AS
