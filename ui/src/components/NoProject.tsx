@@ -7,7 +7,7 @@ import type { DialogContentProps } from "../dialog";
 import { autoDir, ltr } from "../i18n";
 import { getLocale } from "../paraglide/runtime.js";
 import { m } from "../paraglide/messages.js";
-import { mutJoinProject, mutMoveChatToProject } from "../queries/projects";
+import { mutCreateProject, mutJoinProject, mutMoveChatToProject } from "../queries/projects";
 import { useWorkspace, type Workspace } from "../workspace";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { defaultProjectPath, useDebouncedValue } from "./NewProjectForm";
@@ -159,15 +159,36 @@ export function ProjectProposalCard({ id, proposal, proposedAt, project, session
 export const joinTargets = (projects: readonly Project[], current: string | undefined) =>
   projects.filter((project) => !project.scratch && project.id !== current);
 
-function JoinProjectDialog({ confirm, cancel, cancelable, isDisabled, isPending, errorMessage, current, initial }: DialogContentProps<string> & {
+const NEW_PROJECT = "__new_project__";
+
+type MoveProjectChoice =
+  | { kind: "existing"; target: string }
+  | { kind: "new"; name: string; path: string };
+
+function JoinProjectDialog({ confirm, cancel, cancelable, isDisabled, isPending, errorMessage, current, initial }: DialogContentProps<MoveProjectChoice> & {
   current: string | undefined;
   initial?: string;
 }) {
-  const { listProjectsQuery } = useWorkspace().queries;
+  const { id: elementId } = useContext(WorkspaceDomContext);
+  const { listProjectsQuery, getProjectPathStatusQuery } = useWorkspace().queries;
   const projects = useQuery(listProjectsQuery());
   const targets = joinTargets(projects.data ?? [], current);
   const [chosen, setChosen] = useState(initial);
-  const target = targets.find((project) => project.id === chosen)?.id;
+  const [name, setName] = useState("");
+  const [typedPath, setTypedPath] = useState<string | null>(null);
+  const path = typedPath ?? defaultProjectPath(name);
+  const creating = chosen === NEW_PROJECT || (chosen === undefined && projects.isSuccess && targets.length === 0);
+  const target = creating ? undefined : targets.find((project) => project.id === chosen)?.id;
+  const trimmedName = name.trim();
+  const trimmedPath = path.trim();
+  const checkedPath = useDebouncedValue(trimmedPath, 200);
+  const status = useQuery({ ...getProjectPathStatusQuery(checkedPath), enabled: creating && Boolean(checkedPath) && checkedPath === trimmedPath });
+  const currentStatus = checkedPath === trimmedPath ? status.data : undefined;
+  const pathError = !creating ? null
+    : currentStatus?.exists && currentStatus.directory === false ? m.new_project_destination_is_file()
+      : currentStatus?.exists ? m.new_project_folder_exists()
+        : status.error?.message ?? null;
+  const canSubmit = creating ? Boolean(trimmedName && trimmedPath) && !pathError : Boolean(target);
   const list = useRef<HTMLDivElement>(null);
   return (
     <DialogContent
@@ -175,7 +196,11 @@ function JoinProjectDialog({ confirm, cancel, cancelable, isDisabled, isPending,
       initialFocus={() => list.current?.querySelector<HTMLElement>('[aria-checked="true"]') ?? list.current?.querySelector<HTMLElement>('[role="radio"]') ?? true}
       render={<form action="#" onSubmit={(event) => {
         event.preventDefault();
-        if (target) confirm(target);
+        if (creating) {
+          if (trimmedName && trimmedPath && !pathError) confirm({ kind: "new", name: trimmedName, path: trimmedPath });
+        } else if (target) {
+          confirm({ kind: "existing", target });
+        }
       }} />}
     >
       <DialogHeader>
@@ -184,8 +209,9 @@ function JoinProjectDialog({ confirm, cancel, cancelable, isDisabled, isPending,
       </DialogHeader>
       {projects.isPending ? <div className="mt-4 flex justify-center"><Spinner /></div>
         : projects.isError ? <p role="alert" className="mt-4 mb-0 text-sm text-accent-red">{projects.error.message}</p>
-          : targets.length === 0 ? <p className="mt-4 mb-0 text-sm text-subtext">{m.move_project_none()}</p>
-            : (
+          : (
+            <>
+              {targets.length === 0 && <p className="mt-4 mb-0 text-sm text-subtext">{m.move_project_none()}</p>}
               <div ref={list} role="radiogroup" aria-label={m.move_project_title()} className="mt-4 -mx-1 grid max-h-80 gap-1 overflow-y-auto px-1 py-1">
                 {targets.map((project) => (
                   <button
@@ -207,14 +233,55 @@ function JoinProjectDialog({ confirm, cancel, cancelable, isDisabled, isPending,
                     </span>
                   </button>
                 ))}
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={creating}
+                  disabled={isDisabled}
+                  onClick={() => setChosen(NEW_PROJECT)}
+                  className="flex min-w-0 items-center gap-3 rounded-lg border border-transparent px-3 py-2 text-start text-text outline-none hover:bg-surface focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-solid focus-visible:outline-focus aria-checked:border-primary aria-checked:bg-surface disabled:opacity-50"
+                >
+                  <span aria-hidden="true" className="grid size-4 shrink-0 place-items-center rounded-full border border-border">
+                    {creating && <span className="size-2 rounded-full bg-primary" />}
+                  </span>
+                  <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-md border border-border bg-surface text-subtext"><FolderPlus size={16} /></span>
+                  <span className="flex min-w-0 flex-col">
+                    <span className="truncate text-base font-medium">{m.move_project_new()}</span>
+                    <span className="truncate text-sm text-subtext">{m.move_project_new_description()}</span>
+                  </span>
+                </button>
               </div>
-            )}
+              {creating && (
+                <div role="group" aria-label={m.move_project_new()} className="mt-3 flex flex-col gap-3 rounded-lg border border-border p-3">
+                  <label className="flex flex-col gap-1.5 text-sm font-medium">
+                    {m.new_project_form_project_name()}
+                    <Input value={name} disabled={isDisabled} placeholder={m.new_project_form_my_research()}
+                      onChange={(event) => {
+                        setChosen(NEW_PROJECT);
+                        setName(event.target.value);
+                      }} />
+                  </label>
+                  <label className="flex flex-col gap-1.5 text-sm font-medium">
+                    {m.new_project_form_project_location()}
+                    <Input value={path} disabled={isDisabled} placeholder="~/OpenResearch/my-research" spellCheck={false} dir="ltr"
+                      aria-invalid={pathError ? true : undefined}
+                      aria-describedby={pathError ? elementId("move-project-path-error") : undefined}
+                      onChange={(event) => {
+                        setChosen(NEW_PROJECT);
+                        setTypedPath(event.target.value);
+                      }} />
+                    {pathError && <span id={elementId("move-project-path-error")} role="alert" className="text-sm font-normal text-accent-red">{pathError}</span>}
+                  </label>
+                </div>
+              )}
+            </>
+          )}
       {errorMessage != null && <p role="alert" className="mt-3 mb-0 text-sm text-accent-red">{errorMessage}</p>}
       <DialogFooter>
         {cancelable && <Button type="button" onClick={cancel} disabled={isDisabled}>{m.common_cancel()}</Button>}
-        <Button type="submit" variant="primary" disabled={!target || isDisabled}>
+        <Button type="submit" variant="primary" disabled={!canSubmit || isDisabled}>
           {isPending && <Spinner />}
-          {m.move_project_confirm()}
+          {creating ? m.move_project_new_confirm() : m.move_project_confirm()}
         </Button>
       </DialogFooter>
     </DialogContent>
@@ -222,14 +289,31 @@ function JoinProjectDialog({ confirm, cancel, cancelable, isDisabled, isPending,
 }
 
 export function showJoinProject(workspace: Workspace, project: Pick<Project, "id" | "scratch"> | undefined, session: Pick<ChatSession, "id">, proposal?: { id: string; target?: string }) {
+  const join = async (target: string) => {
+    const result = await mutJoinProject.runAsHeadlessPromise(workspace, session.id, { target, project: project?.id, scratch: project?.scratch, proposal: proposal?.id ?? "" }, {});
+    if (result.pending || !result.renamed.length) return;
+    const files = new Intl.ListFormat(getLocale()).format(result.renamed.map(({ to }) => ltr(to)));
+    showAlert(m.move_project_renamed_artifacts({ project: autoDir(result.project.name), files }), "info");
+  };
   workspace.dialogs.showCustomDialog({
     component: JoinProjectDialog,
     props: { current: project?.id, initial: proposal?.target },
-    onConfirm: async (target) => {
-      const result = await mutJoinProject.runAsHeadlessPromise(workspace, session.id, { target, project: project?.id, scratch: project?.scratch, proposal: proposal?.id ?? "" }, {});
-      if (result.pending || !result.renamed.length) return;
-      const files = new Intl.ListFormat(getLocale()).format(result.renamed.map(({ to }) => ltr(to)));
-      showAlert(m.move_project_renamed_artifacts({ project: autoDir(result.project.name), files }), "info");
+    onConfirm: async (choice) => {
+      if (choice.kind === "existing") {
+        await join(choice.target);
+        return;
+      }
+      const created = await mutCreateProject.runAsHeadlessPromise(workspace, {
+        name: choice.name,
+        path: choice.path,
+        creationMode: "blank",
+        createFolder: true,
+        requireNewFolder: true,
+        initializeGit: true,
+        githubSyncEnabled: false,
+        locale: getLocale(),
+      }, {});
+      await join(created.project.id);
     },
     onCancel: "close",
   });
