@@ -53,7 +53,7 @@ impl Occupied {
 pub enum Reserve<'a> {
     Turn(Option<&'a mut TurnOverrides>),
     Idle { allow_queued: bool },
-    Switch { allow_queued: bool },
+    Switch,
     Drain,
     TakeDrain,
 }
@@ -405,8 +405,8 @@ impl Turns {
                 )
                 .await
             }
-            Reserve::Switch { allow_queued } => {
-                Reservation::claim_idle(self, session_id, TurnState::Switching, allow_queued).await
+            Reserve::Switch => {
+                Reservation::claim_idle(self, session_id, TurnState::Switching, true).await
             }
             Reserve::Drain => {
                 let mut turns = self.slots.lock().await;
