@@ -3593,8 +3593,7 @@ async fn delete_project_inner(state: AppState, id: String, query: DeleteProjectQ
         let owned = recorded
             .as_deref()
             .is_some_and(|recorded| std::path::Path::new(recorded) == folder);
-        let removable = !folder.exists()
-            || (owned && folder_has_only_git(&folder));
+        let removable = !folder.exists() || (owned && folder_has_only_git(&folder));
         if !owned || !removable {
             return Ok(Json(json!({ "ok": false })));
         }
