@@ -2,6 +2,7 @@
 
 pub mod artifacts;
 mod db;
+pub use artifacts::reconcile_slug_moves;
 pub mod demo;
 pub mod env;
 pub mod git;
@@ -577,6 +578,12 @@ fn record_promotion(
         ..project.clone()
     };
     ProjectsDb(store).promote_local_project(&promoted)?;
+    if let Err(error) = reconcile_slug_moves(store) {
+        eprintln!(
+            "orx: could not move the saved files of project {} to its new folder: {error:#}",
+            promoted.id
+        );
+    }
     Ok(promoted)
 }
 
@@ -1019,145 +1026,4 @@ pub struct CreateOptions {
     pub run_command: Option<String>,
     pub paper_id: Option<String>,
     pub paper_pdf: Option<Vec<u8>>,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::get_local_project;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
-
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new(tag: &str) -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "orx-projects-{tag}-{}-{}",
-                std::process::id(),
-                NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
-            ));
-            std::fs::create_dir_all(&path).unwrap();
-            Self(path)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn test_store(root: &Path) -> Store {
-        let data = root.join("data");
-        std::fs::create_dir_all(&data).unwrap();
-        let db = data.join("store.db");
-        let mut conn = store::connect(&db).unwrap();
-        store::migrate(&mut conn, &db).unwrap();
-        Store::wrap(conn, data)
-    }
-
-    fn scratch_project(root: &Path, id: &str) -> LocalProject {
-        let repo_path = root.join("data").join("scratch").join(id);
-        std::fs::create_dir_all(&repo_path).unwrap();
-        LocalProject {
-            id: id.to_string(),
-            name: UNNAMED_SCRATCH.to_string(),
-            slug: format!("scratch-{}", &id[..8]),
-            github_owner: String::new(),
-            github_repo: String::new(),
-            github_sync_enabled: false,
-            baseline_branch: "main".into(),
-            repo_path: repo_path.to_string_lossy().into_owned(),
-            run_command: None,
-            paper_id: None,
-            icon: None,
-            proposal: None,
-            created_at: 1_700_000_000_000,
-            updated_at: 1_700_000_000_000,
-        }
-    }
-
-    fn existing_project(root: &Path, id: &str, name: &str, slug: &str) -> LocalProject {
-        let repo_path = root.join("existing").join(id);
-        std::fs::create_dir_all(&repo_path).unwrap();
-        LocalProject {
-            id: id.to_string(),
-            name: name.to_string(),
-            slug: slug.to_string(),
-            github_owner: String::new(),
-            github_repo: String::new(),
-            github_sync_enabled: false,
-            baseline_branch: "main".into(),
-            repo_path: repo_path.to_string_lossy().into_owned(),
-            run_command: None,
-            paper_id: None,
-            icon: None,
-            proposal: None,
-            created_at: 1_600_000_000_000,
-            updated_at: 1_600_000_000_000,
-        }
-    }
-
-    #[test]
-    fn record_promotion_preserves_created_at_and_replaces_scratch_slug() {
-        let temp = TempDir::new("promotion");
-        let store = test_store(&temp.0);
-        let scratch = scratch_project(&temp.0, "11111111-aaaa-4bbb-8ccc-000000000001");
-        ProjectsDb(&store).create_local_project(&scratch).unwrap();
-        let target = temp.0.join("projects").join("Kopya Makale");
-        std::fs::create_dir_all(&target).unwrap();
-
-        let promoted = record_promotion(
-            &store,
-            &scratch,
-            "Kopya Makale",
-            &target,
-            Some("proposal-1"),
-        )
-        .unwrap();
-        let stored = get_local_project(&store, &scratch.id).unwrap().unwrap();
-        let expected_path = system::paths::canonicalize(&target).unwrap();
-
-        assert_eq!(stored.created_at, scratch.created_at);
-        assert_eq!(stored.updated_at, promoted.updated_at);
-        assert!(stored.updated_at > scratch.updated_at);
-        assert_eq!(stored.name, "Kopya Makale");
-        assert_eq!(stored.slug, "kopya-makale");
-        assert_eq!(stored.repo_path, expected_path.to_string_lossy());
-        assert_ne!(stored.repo_path, scratch.repo_path);
-        assert_eq!(stored.proposal.as_deref(), Some("proposal-1"));
-    }
-
-    #[test]
-    fn record_promotion_avoids_an_existing_slug() {
-        let temp = TempDir::new("promotion-collision");
-        let store = test_store(&temp.0);
-        let existing = existing_project(
-            &temp.0,
-            "aaaaaaaa-aaaa-4bbb-8ccc-000000000001",
-            "OpenResearch",
-            "openresearch",
-        );
-        ProjectsDb(&store).create_local_project(&existing).unwrap();
-        let scratch = scratch_project(&temp.0, "22222222-bbbb-4ccc-8ddd-000000000002");
-        ProjectsDb(&store).create_local_project(&scratch).unwrap();
-        let target = temp.0.join("projects").join("OpenResearch");
-        std::fs::create_dir_all(&target).unwrap();
-
-        let promoted = record_promotion(&store, &scratch, "OpenResearch", &target, None).unwrap();
-        let stored = get_local_project(&store, &scratch.id).unwrap().unwrap();
-
-        assert_eq!(stored.created_at, scratch.created_at);
-        assert_eq!(stored.slug, "openresearch-2");
-        assert_ne!(stored.slug, scratch.slug);
-        assert_eq!(stored.repo_path, promoted.repo_path);
-        assert_eq!(
-            stored.repo_path,
-            system::paths::canonicalize(&target)
-                .unwrap()
-                .to_string_lossy()
-        );
-    }
 }

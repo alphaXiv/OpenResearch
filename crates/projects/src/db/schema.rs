@@ -41,6 +41,15 @@ diesel::table! {
 }
 
 diesel::table! {
+    project_artifact_moves (id) {
+        id -> Integer,
+        project_id -> Text,
+        old_slug -> Text,
+        new_slug -> Text,
+    }
+}
+
+diesel::table! {
     project_env_vars (project_id, key) {
         project_id -> Text,
         key -> Text,
@@ -58,12 +67,14 @@ diesel::table! {
 }
 
 diesel::joinable!(overleaf_links -> local_projects (project_id));
+diesel::joinable!(project_artifact_moves -> local_projects (project_id));
 diesel::joinable!(project_env_vars -> local_projects (project_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
     env_var_descriptions,
     local_projects,
     overleaf_links,
+    project_artifact_moves,
     project_env_vars,
     project_moves,
 );
