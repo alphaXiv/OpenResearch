@@ -7,7 +7,7 @@ import type { DialogContentProps } from "../dialog";
 import { autoDir, ltr } from "../i18n";
 import { getLocale } from "../paraglide/runtime.js";
 import { m } from "../paraglide/messages.js";
-import { mutCreateProject, mutJoinProject, mutMoveChatToProject } from "../queries/projects";
+import { mutCreateProject, mutDeleteProject, mutJoinProject, mutMoveChatToProject } from "../queries/projects";
 import { useWorkspace, type Workspace } from "../workspace";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { defaultProjectPath, useDebouncedValue } from "./NewProjectForm";
@@ -313,7 +313,17 @@ export function showJoinProject(workspace: Workspace, project: Pick<Project, "id
         githubSyncEnabled: false,
         locale: getLocale(),
       }, {});
-      await join(created.project.id);
+      try {
+        await join(created.project.id);
+      } catch (error) {
+        try {
+          const artifactsError = await mutDeleteProject.runAsHeadlessPromise(workspace, created.project.id, false, {});
+          if (artifactsError) showAlert(artifactsError, "error");
+        } catch (cleanupError) {
+          showAlert(cleanupError instanceof Error ? cleanupError.message : String(cleanupError), "error");
+        }
+        throw error;
+      }
     },
     onCancel: "close",
   });

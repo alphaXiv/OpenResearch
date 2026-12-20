@@ -245,6 +245,34 @@ test('a chat moves into a new project from the move dialog once its turn ends', 
   expect((await sessionsOf(page, orx, created!.id)).map((session) => session.id)).toContain(chatId)
 })
 
+test('a failed join removes the project created from the move dialog', async ({ page, project, agent, orx }) => {
+  const folder = path.join(orx.root, 'kept', 'failed-fresh-project')
+  agent.script('Keep a probe for a failed join.', [{ say: 'Probe is ready.' }])
+  await project.open(page)
+  await send(page, 'Keep a probe for a failed join.')
+  await expect(page.getByText('Probe is ready.', { exact: true })).toBeVisible()
+  const before = (await projectsOf(page, orx)).map((candidate) => candidate.id)
+  const chatId = (await sessionsOf(page, orx, project.id))[0].id
+
+  const chat = page.getByRole('complementary').getByRole('button', { name: /^Keep a probe for a failed join\./ })
+  await chat.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Move to a project…' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Move to a project' })
+  await dialog.getByRole('radio', { name: /New project/ }).click()
+  await dialog.getByRole('textbox', { name: 'Project name' }).fill('Failed fresh project')
+  await dialog.getByRole('textbox', { name: 'Project location' }).fill(folder)
+  await page.route(`**/api/chat/sessions/${chatId}/join`, async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    await route.continue({ postData: '{}' })
+  })
+
+  await dialog.getByRole('button', { name: 'Create and move' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('Failed to deserialize')
+  expect((await projectsOf(page, orx)).map((candidate) => candidate.id)).toEqual(before)
+  expect((await sessionsOf(page, orx, project.id)).map((session) => session.id)).toContain(chatId)
+  await expect(dialog.getByRole('button', { name: 'Create and move' })).toBeEnabled()
+})
+
 test('the move dialog validates a new project destination without creating one until submitted', async ({ page, project, agent, orx }) => {
   const notFolder = path.join(orx.root, 'kept', 'not-a-folder')
   mkdirSync(path.dirname(notFolder), { recursive: true })
