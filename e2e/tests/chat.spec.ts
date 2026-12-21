@@ -1,4 +1,4 @@
-import { chatState, composer, expect, send, test, told } from '../src/test.ts'
+import { chatState, composer, expect, openChatRow, send, test, told } from '../src/test.ts'
 
 test('a reply streams in as the agent writes it and is still there after a reload', async ({ page, project, agent }) => {
   agent.script('Which optimizer should the baseline use?', [
@@ -369,7 +369,7 @@ test("a chat's title is a field that renames it in place", async ({ page, projec
 
   const sessionId = /\/tasks\/([^/?#]+)/.exec(page.url())?.[1]
   const title = page.getByRole('textbox', { name: 'Session title' })
-  const row = (name: string) => page.getByRole('complementary').getByRole('button', { name: new RegExp(`^${name}`) })
+  const row = (name: string) => openChatRow(page, new RegExp(`^${name}`))
   const renameElsewhere = async (name: string) => {
     const response = await page.request.patch(`${orx.url}/api/chat/sessions/${sessionId}`, { headers: { origin: orx.url }, data: { title: name } })
     await expect(response).toBeOK()

@@ -7,6 +7,8 @@ import { startRunScripts, type Runs } from './run.ts'
 
 export { expect }
 
+export const openChatRow = (page: Page, name: RegExp) => page.getByRole('complementary').getByRole('button', { name }).and(page.locator('[aria-current="page"]'))
+
 export const composer = (page: Page) => page.getByRole('textbox', { name: /^(Describe |Ask a follow-up)/ })
 
 export async function send(page: Page, text: string) {

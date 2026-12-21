@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
-import { composer, expect, send, test } from '../src/test.ts'
+import { composer, expect, openChatRow, send, test } from '../src/test.ts'
 
 const commit = 'git -c user.name=E2E -c user.email=e2e@example.com commit -qm'
 
@@ -34,7 +34,7 @@ test('a new project is saved from the button under the composer, with a suggeste
     await send(page, 'Jot down some ideas.')
     await expect(page.getByText('Wrote notes.md.', { exact: true })).toBeVisible()
     expect(created).toHaveLength(1)
-    const chat = page.getByRole('complementary').getByRole('button', { name: /^Jot down some ideas\./ })
+    const chat = openChatRow(page, /^Jot down some ideas\./)
     await expect(chat).toBeVisible()
     await expect(chat.getByRole('img', { name: 'New project' })).toBeVisible()
   })
@@ -71,13 +71,13 @@ test('naming a new project makes it a project of its own, which outlives its las
   await expect(page.getByRole('button', { name: 'New project', expanded: false })).toBeVisible()
   await send(page, 'Compare tokenizers on a small corpus.')
   await expect(page.getByText('Comparing tokenizers.', { exact: true })).toBeVisible()
-  const chat = page.getByRole('complementary').getByRole('button', { name: /^Compare tokenizers on a small corpus\./ })
+  const chat = openChatRow(page, /^Compare tokenizers on a small corpus\./)
   await expect(chat).toContainText('Tokenizer probes')
 
   await chat.click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Delete Forever', exact: true }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Delete Forever', exact: true }).click()
-  await expect(chat).toBeHidden()
+  await expect(page.getByRole('complementary').getByRole('button', { name: /^Compare tokenizers on a small corpus\./ })).toHaveCount(0)
   expect((await projectsOf(page, orx)).map((candidate) => candidate.name)).toContain('Tokenizer probes')
   await expect(composer(page)).toHaveAccessibleName(/^Describe what to try next/)
   await expect(page.getByRole('textbox', { name: 'Project name (optional)' })).toBeHidden()
@@ -135,7 +135,7 @@ test('a chat in a project moves into a new one once its turn ends', async ({ pag
   await agent.reached('working')
   await expect(composer(page)).toHaveAccessibleName(/^Ask a follow-up/)
 
-  await page.getByRole('complementary').getByRole('button', { name: /^Write a probe and keep working\./ }).click({ button: 'right' })
+  await openChatRow(page, /^Write a probe and keep working\./).click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Move to a new project…' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('textbox', { name: 'Project name' }).fill('Split off')
@@ -152,17 +152,17 @@ test('a chat in a project moves into a new one once its turn ends', async ({ pag
 
 test('a stopped chat holding a queued message moves into a new project at once', async ({ page, project, agent, orx }) => {
   const folder = path.join(orx.root, 'kept', 'held-queue')
-  agent.script('Run the held-queue experiment.', [{ say: 'Epoch 1 of 10. ' }, { hold: 'held-queue' }, { say: 'Epoch 2 of 10.' }])
+  agent.script('Train for ten epochs.', [{ say: 'Epoch 1 of 10. ' }, { hold: 'training' }, { say: 'Epoch 2 of 10.' }])
   await project.open(page)
-  await send(page, 'Run the held-queue experiment.')
-  await agent.reached('held-queue')
+  await send(page, 'Train for ten epochs.')
+  await agent.reached('training')
   await send(page, 'Plot the loss.')
   await expect(page.getByText('Queued', { exact: true })).toHaveCount(1)
   await page.getByRole('button', { name: 'Stop', exact: true }).click()
   const heldMessage = page.getByRole('button', { name: /Send queued message now:.*Plot the loss\./ })
   await expect(heldMessage).toBeVisible()
 
-  await page.getByRole('complementary').getByRole('button', { name: /^Run the held-queue experiment\./ }).click({ button: 'right' })
+  await openChatRow(page, /^Train for ten epochs\./).click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Move to a new project…' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('textbox', { name: 'Project name' }).fill('Held queue')
