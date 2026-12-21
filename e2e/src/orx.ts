@@ -33,7 +33,7 @@ async function freePort() {
   return port
 }
 
-export async function startOrx({ agent, outside, claude, codex, cursor, antigravity, opencode, env: extra = {}, ownBuild, appWindow, prewarm, seed }: { agent: Agent; outside: Outside; claude?: boolean; codex?: boolean; cursor?: boolean; antigravity?: boolean; opencode?: boolean; env?: Record<string, string>; ownBuild?: boolean; appWindow?: boolean; prewarm?: boolean; seed?: (root: string) => void }) {
+export async function startOrx({ agent, outside, claude, codex, cursor, antigravity, opencode, env: extra = {}, binary: build = ORX, ownBuild, appWindow, headless, prewarm, seed }: { agent: Agent; outside: Outside; claude?: boolean; codex?: boolean; cursor?: boolean; antigravity?: boolean; opencode?: boolean; env?: Record<string, string>; binary?: string; ownBuild?: boolean; appWindow?: boolean; headless?: boolean; prewarm?: boolean; seed?: (root: string) => void }) {
   // Short and outside the checkout: orx keeps Unix sockets under its data directory.
   const root = realpathSync(mkdtempSync('/tmp/orx-e2e-'))
   const home = path.join(root, 'home')
@@ -92,14 +92,14 @@ export async function startOrx({ agent, outside, claude, codex, cursor, antigrav
     ...extra,
   }
 
-  let binary = ownBuild ? copyBuild(ORX, path.join(root, 'builds', '0')) : ORX
+  let binary = ownBuild ? copyBuild(build, path.join(root, 'builds', '0')) : build
   let builds = 0
   let child: ChildProcess | undefined
   let port = 0
   let serves = 0
   const start = async () => {
     if (appWindow && port === 0) port = await freePort()
-    const args = appWindow ? ['up', '--app-window', '--port', String(port)] : ['up', '--no-browser', '--port', String(port)]
+    const args = ['up', appWindow ? '--app-window' : headless ? '--headless' : '--no-browser', '--port', String(port)]
     const started = spawn(binary, args, { env, stdio: [appWindow ? 'pipe' : 'ignore', 'pipe', 'pipe'] })
     child = started
     const output = createWriteStream(log, { flags: 'a' })
@@ -133,9 +133,9 @@ export async function startOrx({ agent, outside, claude, codex, cursor, antigrav
   await start()
   const url = `http://127.0.0.1:${port}`
 
-  const api = async <T = unknown>(route: string, body?: object): Promise<T> => {
+  const api = async <T = unknown>(route: string, body?: object, method = body ? 'POST' : 'GET'): Promise<T> => {
     const response = await fetch(`${url}${route}`, {
-      method: body ? 'POST' : 'GET',
+      method,
       headers: { 'content-type': 'application/json', origin: url },
       body: body && JSON.stringify(body),
     })
@@ -146,6 +146,7 @@ export async function startOrx({ agent, outside, claude, codex, cursor, antigrav
 
   return {
     url,
+    api,
     root,
     log,
     pid: () => child?.pid,
@@ -188,10 +189,10 @@ export async function startOrx({ agent, outside, claude, codex, cursor, antigrav
       await meanwhile?.()
       await start()
     },
-    addRemote(alias: string, { reports, protocol }: { reports?: string; protocol?: number } = {}) {
+    addRemote(alias: string, { reports, protocol, binary: build = ORX }: { reports?: string; protocol?: number; binary?: string } = {}) {
       const home = path.join(remotes, alias)
       const bin = path.join(home, '.cargo', 'bin')
-      const orx = copyBuild(ORX, bin)
+      const orx = copyBuild(build, bin)
       if (reports) {
         const real = path.join(home, '.real', 'orx')
         mkdirSync(path.dirname(real), { recursive: true })

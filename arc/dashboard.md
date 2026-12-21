@@ -45,7 +45,7 @@ Errors are JSON with a message the UI can show. The store is synchronous SQLite,
 
 ## Live state
 
-The visible workspace opens one event stream, `/api/events`, which is also the page's only evidence that the server is up (`ui/src/events.ts`). Three sources feed it:
+Each window holds one WebSocket, `/api/events/ws`, and subscribes every workspace it shows to that machine's events (`ui/src/eventSocket.ts`). A browser allows an origin six HTTP connections across all its windows, so a stream per workspace could take them all and leave every other request waiting. `ready` for a machine is the page's only evidence that its server is up; `down`, or the socket closing, starts the offline timer. Three sources feed each stream:
 
 | Source | Carries | If a subscriber falls behind |
 | --- | --- | --- |
@@ -54,6 +54,10 @@ The visible workspace opens one event stream, `/api/events`, which is also the p
 | chat host broadcast | chat state, harness sign-in and catalogs, data-directory moves, Overleaf sync | the server sends `resync.required` |
 
 **Only the diff sees writes that raise no event**, so polling the store stays necessary. Events patch queries already loaded; the baseline comes from the queries themselves, and chat events are edge-only, with no replay on connect.
+
+**A window falls back to one EventSource per workspace only where that would work.** Two failures to open the socket in a row, each with the server's own `/api/events` answering in between, mean the server predates the socket or something on the way blocks it. The window then opens `/api/events` per workspace, and keeps trying the socket so it can move back. A server that stays down or is still starting answers neither, so it causes no fallback.
+
+**A listener that serves `/api/events` serves `/api/events/ws`.** The page tries the socket rather than asking for a capability, so a listener offers both or neither. Frames (`crates/remote/src/events/frames.rs`) are a shipped contract: both ends ignore types and fields they don't know.
 
 **A gap is repaired by refetching.** Reopening a stream, after a drop or a hidden workspace, and `resync.required` refresh the live query families (`ui/src/queries/invalidation.ts`). Overlapping repairs share the current refresh and request one follow-up for gaps reported during it. A query that renders live data belongs in that list.
 
