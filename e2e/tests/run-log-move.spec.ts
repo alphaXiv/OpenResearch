@@ -91,6 +91,7 @@ test('completed logs survive a data directory rename and copy', async ({ page, a
 
   const renamed = path.join(orx.root, 'renamed-data')
   await move(renamed)
+  expect(() => readFileSync(orx.data)).toThrow(/ENOENT/)
   expect(readRanges(renamed).map((range) => path.dirname(range.file))).toEqual(readRanges(renamed).map(() => path.join(renamed, 'run-logs')))
   await readLog('after-rename')
   await showLog()
