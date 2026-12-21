@@ -53,7 +53,7 @@ impl Occupied {
 pub enum Reserve<'a> {
     Turn(Option<&'a mut TurnOverrides>),
     Idle { allow_queued: bool },
-    Switch { allow_queued: bool },
+    Switch,
     Drain,
     TakeDrain,
 }
@@ -89,14 +89,13 @@ impl<'a> Admission<'a> {
         Reservation::adopt(self.host, self.session_id)
     }
 
-    pub async fn launching(self, mut guard: Reservation, turn_id: &str) -> Option<Launching<'a>> {
+    pub fn launching(self, guard: Reservation, turn_id: &str) -> Option<Launching<'a>> {
         let Admission {
             host, mut slots, ..
         } = self;
         let Some(TurnState::Reserved { turn_id: reserved }) = slots.get_mut(&guard.session_id)
         else {
-            drop(slots);
-            guard.release_in_place().await;
+            guard.defuse();
             return None;
         };
         *reserved = Some(turn_id.to_string());
@@ -113,14 +112,6 @@ pub struct Launching<'a> {
 impl Launching<'_> {
     pub fn reservation(&self) -> &Reservation {
         &self.guard
-    }
-
-    pub async fn skip(self) {
-        let Launching {
-            slots, mut guard, ..
-        } = self;
-        drop(slots);
-        guard.release_in_place().await;
     }
 
     pub fn launch(self, start: TurnStart) -> Result<Option<String>> {
@@ -405,8 +396,8 @@ impl Turns {
                 )
                 .await
             }
-            Reserve::Switch { allow_queued } => {
-                Reservation::claim_idle(self, session_id, TurnState::Switching, allow_queued).await
+            Reserve::Switch => {
+                Reservation::claim_idle(self, session_id, TurnState::Switching, true).await
             }
             Reserve::Drain => {
                 let mut turns = self.slots.lock().await;

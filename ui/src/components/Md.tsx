@@ -346,6 +346,18 @@ function remarkMentions() {
   return (tree: MdastNode) => replaceMentions(tree);
 }
 
+function markStrongEmphasis(node: MdastNode) {
+  const only = node.children?.length === 1 ? node.children[0] : undefined;
+  const nested = only != null && ((node.type === "emphasis" && only.type === "strong") || (node.type === "strong" && only.type === "emphasis"));
+  if (nested) only.data = { ...only.data, hProperties: { ...only.data?.hProperties, className: "strong-em" } };
+
+  node.children?.forEach(markStrongEmphasis);
+}
+
+function remarkStrongEmphasis() {
+  return markStrongEmphasis;
+}
+
 function RunChip({
   id,
   label,
@@ -376,6 +388,7 @@ const markdownProcessor = unified().use([
   [remarkMath, remarkMathOptions],
   remarkFigures,
   remarkMentions,
+  remarkStrongEmphasis,
   remarkRehype,
   rehypeNetworkImages,
   rehypeSafeUrls,

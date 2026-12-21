@@ -12,6 +12,7 @@ use axum::routing::{get, post};
 use axum::{Json, RequestExt as _, Router};
 use futures::TryStreamExt as _;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tokio::process::Command;
 use tokio::sync::{watch, Mutex, RwLock};
 use tower::ServiceExt as _;
@@ -930,6 +931,11 @@ async fn install_matching_build(
     paths: &RemoteInstallPaths,
     expected_instance: Option<&str>,
 ) -> Result<RemoteOrx> {
+    if dev_remote_registry().is_some() {
+        return Err(anyhow!(
+            "Update OpenResearch on '{host}' with node dev.ts remote {host}."
+        ));
+    }
     let installed = tokio::time::timeout(PREPARE_TIMEOUT, async {
         let installed = match probe_remote_orx_path(target, host, &paths.binary).await? {
             RemoteOrxProbe::Trusted(orx) => Some(orx),
@@ -1493,7 +1499,7 @@ async fn supervise_connection(
         {
             return;
         }
-        match connect_once(
+        let end = connect_once(
             &session,
             &remote_orx,
             &paths,
@@ -1502,15 +1508,14 @@ async fn supervise_connection(
             cancelled.clone(),
             retry > 0,
         )
-        .await
-        {
+        .await;
+        let error = match end {
             ConnectionEnd::Cancelled => return,
             ConnectionEnd::Recheck => {
                 recheck_session(session, generation).await;
                 return;
             }
             ConnectionEnd::Terminal(error) => {
-                *session.route.write().await = None;
                 update_session_if_current(&session, generation, |info| {
                     info.status = RemoteSessionStatus::Disconnected;
                     info.can_start_new_host = can_start_new_host(&error, true);
@@ -1519,27 +1524,29 @@ async fn supervise_connection(
                 .await;
                 return;
             }
-            ConnectionEnd::Retryable(error) => {
-                *session.route.write().await = None;
-                if !set_session_state_if_current(
-                    &session,
-                    generation,
-                    RemoteSessionStatus::Reconnecting,
-                    (!error.is_empty()).then_some(error),
-                )
-                .await
-                {
-                    return;
-                }
-                let delay = BACKOFF[retry.min(BACKOFF.len() - 1)];
-                retry += 1;
-                let mut wait_cancel = cancelled.clone();
-                tokio::select! {
-                    _ = tokio::time::sleep(Duration::from_secs(delay)) => {}
-                    changed = wait_cancel.changed() => {
-                        if changed.is_err() || *wait_cancel.borrow() { return; }
-                    }
-                }
+            ConnectionEnd::Retryable(error) => error,
+            ConnectionEnd::Dropped(error) | ConnectionEnd::Stalled(error) => {
+                retry = 0;
+                error
+            }
+        };
+        if !set_session_state_if_current(
+            &session,
+            generation,
+            RemoteSessionStatus::Reconnecting,
+            (!error.is_empty()).then_some(error),
+        )
+        .await
+        {
+            return;
+        }
+        let delay = BACKOFF[retry.min(BACKOFF.len() - 1)];
+        retry += 1;
+        let mut wait_cancel = cancelled.clone();
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(delay)) => {}
+            changed = wait_cancel.changed() => {
+                if changed.is_err() || *wait_cancel.borrow() { return; }
             }
         }
     }
@@ -1563,6 +1570,8 @@ enum ConnectionEnd {
     Cancelled,
     Recheck,
     Retryable(String),
+    Dropped(String),
+    Stalled(String),
     Terminal(String),
 }
 
@@ -1572,7 +1581,7 @@ async fn connect_once(
     paths: &RemoteInstallPaths,
     expected: &HostDescriptor,
     generation: u64,
-    mut cancelled: watch::Receiver<bool>,
+    cancelled: watch::Receiver<bool>,
     retrying: bool,
 ) -> ConnectionEnd {
     let descriptor = match ensure_remote_host(
@@ -1603,7 +1612,6 @@ async fn connect_once(
         Ok(port) => port,
         Err(error) => return ConnectionEnd::Terminal(error.to_string()),
     };
-    let token = format!("{}{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
     let forward = forward_spec(local_port, descriptor.port);
     let remote_cmd = match remote_attach_cmd(&remote_orx.path, &descriptor.instance_id, paths) {
         Ok(command) => command,
@@ -1624,32 +1632,77 @@ async fn connect_once(
             return ConnectionEnd::Terminal(error);
         }
     };
-    let mut stdin = match child.stdin.take() {
-        Some(stdin) => stdin,
-        None => {
-            let _ = child.start_kill();
-            let _ = child.wait().await;
-            return ConnectionEnd::Terminal("Could not open the SSH session input.".into());
-        }
+    let end = attach(
+        session,
+        &mut child,
+        local_port,
+        &descriptor,
+        generation,
+        cancelled,
+        retrying,
+    )
+    .await;
+    *session.route.write().await = None;
+    let _ = child.start_kill();
+    let _ = child.wait().await;
+    let stalled = matches!(end, ConnectionEnd::Stalled(_));
+    if let Err(error) = crate::ssh::close_forward(&session.target, &forward, stalled).await {
+        eprintln!(
+            "orx: could not close the SSH forward to {}: {error:#}",
+            session.target.dest
+        );
+    }
+    end
+}
+
+fn wake_detector() -> impl FnMut() -> bool {
+    let start = std::time::Instant::now();
+    #[cfg(unix)]
+    let clock = move || {
+        use rustix::time::{clock_gettime, ClockId};
+        #[cfg(target_os = "linux")]
+        let continuous = ClockId::Boottime;
+        #[cfg(not(target_os = "linux"))]
+        let continuous = ClockId::Monotonic;
+        let uptime = Duration::try_from(clock_gettime(continuous)).expect("nonnegative uptime");
+        uptime.saturating_sub(start.elapsed())
+    };
+    #[cfg(not(unix))]
+    let clock = move || start.elapsed();
+
+    let mut previous = clock();
+    move || {
+        let now = clock();
+        let gap = now.saturating_sub(previous);
+        previous = now;
+        gap > system::clock::CLOCK_JUMP
+    }
+}
+
+async fn attach(
+    session: &RemoteSession,
+    child: &mut tokio::process::Child,
+    local_port: u16,
+    descriptor: &HostDescriptor,
+    generation: u64,
+    mut cancelled: watch::Receiver<bool>,
+    retrying: bool,
+) -> ConnectionEnd {
+    let token = format!("{}{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+    let Some(mut stdin) = child.stdin.take() else {
+        return ConnectionEnd::Terminal("Could not open the SSH session input.".into());
     };
     if tokio::io::AsyncWriteExt::write_all(&mut stdin, format!("{token}\n").as_bytes())
         .await
         .is_err()
         || tokio::io::AsyncWriteExt::flush(&mut stdin).await.is_err()
     {
-        let _ = child.start_kill();
-        let _ = child.wait().await;
         return ConnectionEnd::Terminal(
             "Could not authenticate the remote OpenResearch process.".into(),
         );
     }
-    let stdout = match child.stdout.take() {
-        Some(stdout) => stdout,
-        None => {
-            let _ = child.start_kill();
-            let _ = child.wait().await;
-            return ConnectionEnd::Terminal("Could not read remote OpenResearch startup.".into());
-        }
+    let Some(stdout) = child.stdout.take() else {
+        return ConnectionEnd::Terminal("Could not read remote OpenResearch startup.".into());
     };
     let mut reader = tokio::io::BufReader::new(stdout);
     let ready = async {
@@ -1672,14 +1725,10 @@ async fn connect_once(
     let ready = tokio::select! {
         result = tokio::time::timeout(HEALTH_TIMEOUT, ready) => matches!(result, Ok(Ok(true))),
         changed = cancelled.changed() => {
-            let _ = child.start_kill();
-            let _ = child.wait().await;
             return if changed.is_ok() && *cancelled.borrow() { ConnectionEnd::Cancelled } else { ConnectionEnd::Terminal("Remote session cancelled.".into()) };
         }
     };
     if !ready {
-        let _ = child.start_kill();
-        let _ = child.wait().await;
         let error = "SSH closed before the remote dashboard became ready.".into();
         return if retrying {
             ConnectionEnd::Retryable(error)
@@ -1688,16 +1737,17 @@ async fn connect_once(
         };
     }
     let host = session.info.read().await.host.clone();
-    if let Err(end) =
-        authenticated_health(&session.client, &host, local_port, &token, &descriptor).await
-    {
-        let _ = child.start_kill();
-        let _ = child.wait().await;
-        return end;
+    let health = || authenticated_health(&session.client, &host, local_port, &token, descriptor);
+    match tokio::time::timeout(Duration::from_secs(5), health()).await {
+        Ok(Ok(())) => {}
+        Ok(Err(end)) => return end,
+        Err(_) => {
+            return ConnectionEnd::Retryable(
+                "Timed out checking the remote OpenResearch process.".into(),
+            )
+        }
     }
     if session.generation.load(Ordering::SeqCst) != generation {
-        let _ = child.start_kill();
-        let _ = child.wait().await;
         return ConnectionEnd::Cancelled;
     }
     tokio::spawn(async move {
@@ -1711,9 +1761,6 @@ async fn connect_once(
     if !set_session_state_if_current(session, generation, RemoteSessionStatus::Connected, None)
         .await
     {
-        *session.route.write().await = None;
-        let _ = child.start_kill();
-        let _ = child.wait().await;
         return ConnectionEnd::Cancelled;
     }
 
@@ -1722,10 +1769,54 @@ async fn connect_once(
     let mut sharing_pending = true;
     let alphaxiv = forward_alphaxiv(&*session.laptop, &session.client, &host, local_port, &token);
     tokio::pin!(alphaxiv);
-    let mut heartbeat = tokio::time::interval(Duration::from_secs(5));
+    let monitor = |mut wake: Option<String>| async move {
+        loop {
+            let (deadline, message) = if let Some(message) = wake.take() {
+                (Duration::from_secs(3), message)
+            } else {
+                tokio::time::sleep(system::clock::paced(Duration::from_secs(15))).await;
+                (system::clock::paced(Duration::from_secs(20)), String::new())
+            };
+            let failure = match tokio::time::timeout(deadline, health()).await {
+                Ok(Ok(())) => continue,
+                Ok(Err(ConnectionEnd::Retryable(error))) => error,
+                Ok(Err(end)) => break end,
+                Err(_) => match crate::ssh::forward_responds(&session.target).await {
+                    Ok(true) => continue,
+                    Ok(false) => break ConnectionEnd::Stalled(message),
+                    Err(error) => format!("{error:#}"),
+                },
+            };
+            eprintln!(
+                "orx: lost the connection to {}: {failure}",
+                session.target.dest
+            );
+            break ConnectionEnd::Dropped(message);
+        }
+    };
+    let stalled = monitor(None);
+    tokio::pin!(stalled);
+    let mut woke = wake_detector();
+    let mut heartbeat = tokio::time::interval(system::clock::paced(Duration::from_secs(5)));
+    heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
+            biased;
+            _ = heartbeat.tick() => {
+                if woke() {
+                    stalled.set(monitor(Some(format!(
+                        "This computer was asleep, so its connection to '{host}' closed."
+                    ))));
+                }
+                if tokio::io::AsyncWriteExt::write_all(&mut stdin, b"ping\n").await.is_err()
+                    || tokio::io::AsyncWriteExt::flush(&mut stdin).await.is_err()
+                {
+                    eprintln!("orx: the SSH heartbeat to {} failed", session.target.dest);
+                    return ConnectionEnd::Dropped(String::new());
+                }
+            }
             never = &mut alphaxiv => match never {},
+            end = &mut stalled => return end,
             warning = &mut sharing, if sharing_pending => {
                 sharing_pending = false;
                 if let Some(warning) = warning {
@@ -1733,23 +1824,13 @@ async fn connect_once(
                 }
             }
             status = child.wait() => {
-                return ConnectionEnd::Retryable(match status {
-                    Ok(status) => format!("SSH connection ended ({status})."),
-                    Err(error) => format!("Could not wait for SSH: {error}"),
-                });
-            }
-            _ = heartbeat.tick() => {
-                if tokio::io::AsyncWriteExt::write_all(&mut stdin, b"ping\n").await.is_err()
-                    || tokio::io::AsyncWriteExt::flush(&mut stdin).await.is_err()
-                {
-                    let _ = child.start_kill();
-                    let _ = child.wait().await;
-                    return ConnectionEnd::Retryable("The SSH heartbeat failed.".into());
+                match status {
+                    Ok(status) => eprintln!("orx: SSH to {} ended ({status})", session.target.dest),
+                    Err(error) => eprintln!("orx: could not wait for SSH to {}: {error}", session.target.dest),
                 }
+                return ConnectionEnd::Dropped(String::new());
             }
             changed = cancelled.changed() => {
-                let _ = child.start_kill();
-                let _ = child.wait().await;
                 return if changed.is_ok() && *cancelled.borrow() {
                     ConnectionEnd::Cancelled
                 } else {
@@ -1845,19 +1926,12 @@ async fn authenticated_health(
     token: &str,
     expected: &HostDescriptor,
 ) -> Result<(), ConnectionEnd> {
-    let response = tokio::time::timeout(
-        Duration::from_secs(5),
-        client
-            .get(format!("http://127.0.0.1:{port}/api/health"))
-            .bearer_auth(token)
-            .send(),
-    )
-    .await
-    .map_err(|_| {
-        ConnectionEnd::Retryable("Timed out checking the remote OpenResearch process.".into())
-    })?
-    .map_err(|error| ConnectionEnd::Retryable(error.to_string()))?;
-    let health = response
+    let health = client
+        .get(format!("http://127.0.0.1:{port}/api/health"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .map_err(|error| ConnectionEnd::Retryable(error.to_string()))?
         .json::<serde_json::Value>()
         .await
         .map_err(|error| ConnectionEnd::Retryable(error.to_string()))?;
@@ -2056,13 +2130,16 @@ pub fn gateway_error(status: StatusCode, error: String) -> Response {
 async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Request) -> Response {
     let path = request.uri().path();
     if path == "/api" || path.starts_with("/api/") {
-        let Some(route) = session.route.read().await.clone() else {
-            return gateway_error(
+        let unavailable = || {
+            gateway_error(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "The remote OpenResearch connection is unavailable.".into(),
-            );
+            )
         };
-        return proxy_request(
+        let Some(route) = session.route.read().await.clone() else {
+            return unavailable();
+        };
+        let response = proxy_request(
             &session.client,
             session.laptop.build_id(),
             request,
@@ -2070,6 +2147,18 @@ async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Re
             Some(&route.token),
         )
         .await;
+        if response.status() == StatusCode::UNAUTHORIZED
+            && (response.headers().contains_key(header::WWW_AUTHENTICATE)
+                || session
+                    .route
+                    .read()
+                    .await
+                    .as_ref()
+                    .is_none_or(|current| current.token != route.token))
+        {
+            return unavailable();
+        }
+        return response;
     }
     if let Some(origin) = &session.dev_origin {
         return proxy_request(
@@ -2668,10 +2757,62 @@ pub(crate) async fn save_remote_install_paths(
     mutate_remote_settings_fields(target, host, &paths.settings, &updates).await
 }
 
+fn dev_remote_registry() -> Option<std::ffi::OsString> {
+    std::env::var_os("ORX_DEV_REMOTES")
+        .filter(|_| option_env!("ORX_OFFICIAL_RELEASE_BUILD").is_none())
+}
+
+fn dev_remote_paths(host: &str) -> Result<Option<RemoteInstallPaths>> {
+    let Some(registry) = dev_remote_registry() else {
+        return Ok(None);
+    };
+    #[derive(Deserialize)]
+    struct DevRemote {
+        root: String,
+        user: String,
+    }
+    let entry = std::path::PathBuf::from(registry).join(format!("{:x}", Sha256::digest(host)));
+    let raw = match std::fs::read(&entry) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(anyhow!(
+                "Install this worktree's OpenResearch on '{host}' with node dev.ts remote {host}."
+            ));
+        }
+        result => result.with_context(|| {
+            format!(
+                "Could not read dev install for '{host}' at {}",
+                entry.display()
+            )
+        })?,
+    };
+    let DevRemote { root, user } =
+        serde_json::from_slice::<DevRemote>(&raw).with_context(|| {
+            format!(
+                "Could not parse dev install for '{host}' at {}",
+                entry.display()
+            )
+        })?;
+    if !is_posix_absolute(&root) || root == "/" {
+        return Err(anyhow!(
+            "Invalid dev root for '{host}': {root}. Run node dev.ts remote {host} again."
+        ));
+    }
+    Ok(Some(RemoteInstallPaths {
+        user,
+        binary: posix_join(&root, "bin/orx"),
+        database: posix_join(&root, "data/store.db"),
+        cache: posix_join(&root, "cache/repos"),
+        settings: posix_join(&root, "config/settings.json"),
+    }))
+}
+
 pub(crate) async fn remote_install_paths(
     target: &SshTarget,
     host: &str,
 ) -> Result<RemoteInstallPaths> {
+    if let Some(paths) = dev_remote_paths(host)? {
+        return Ok(paths);
+    }
     let probe = remote_login_orx_cmd(&format!(
         "abs_path() {{ case \"$1\" in /*) printf '%s' \"$1\" ;; *) printf '%s/%s' \"$HOME\" \"$1\" ;; esac; }}; \
          cargo_root=${{CARGO_HOME:-$HOME/.cargo}}; \
@@ -2717,6 +2858,16 @@ fn apply_remote_settings(
 }
 
 pub(crate) async fn find_remote_orx(target: &SshTarget, host: &str) -> Result<Option<RemoteOrx>> {
+    if let Some(paths) = dev_remote_paths(host)? {
+        return match probe_remote_orx_path(target, host, &paths.binary).await? {
+            RemoteOrxProbe::Trusted(orx) => Ok(Some(orx)),
+            RemoteOrxProbe::Rejected(rejection) => Err(remote_orx_rejection_error(host, &rejection)),
+            RemoteOrxProbe::Missing => Err(anyhow!(
+                "Could not find the dev build at {} on '{host}'. Run node dev.ts remote {host} again.",
+                paths.binary
+            )),
+        };
+    }
     let probe = remote_login_orx_cmd(&remote_orx_probe(
         "p=''; \
          apps=\"${ORX_APPS_DIR:-/Applications}\"; \
@@ -2805,8 +2956,13 @@ async fn probe_remote_orx_path(
     path: &str,
 ) -> Result<RemoteOrxProbe> {
     let path = system::process::sh_quote(path);
+    let resolve = if dev_remote_registry().is_some() {
+        "[ \"$resolved\" = \"$p\" ] || p=;"
+    } else {
+        "p=$resolved;"
+    };
     let probe = remote_login_orx_cmd(&remote_orx_probe(&format!(
-        "p={path}; p=$(readlink -f \"$p\" 2>/dev/null || realpath \"$p\" 2>/dev/null || true);"
+        "p={path}; resolved=$(readlink -f \"$p\" 2>/dev/null || realpath \"$p\" 2>/dev/null || true); {resolve}"
     )));
     let output = crate::ssh::direct_run(target, &probe, None)
         .await

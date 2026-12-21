@@ -116,6 +116,7 @@ import {
   harnessModelLabel,
   reasoningFor,
   RejectedResponseError,
+  UnconfirmedSendError,
   type FirstActionSurface,
   type ChatMessage,
   type ChatPart,
@@ -148,6 +149,7 @@ import {
   isVideoType,
   citedAttachments,
   composerStashContent,
+  turnSignature,
   mergeFailedComposer,
   EMPTY_COMPOSER_STASH,
   PendingSendCancelled,
@@ -553,7 +555,7 @@ export function ChatPanel({
   const agentSwitch = useMutate(mutPatchChatSession);
   const switchingAgent = agentSwitch.isOptimisticData;
   const { composers } = useWorkspace();
-  const { composerStashes, mountedComposers } = composers;
+  const { composerStashes, mountedComposers, pendingClientTurns } = composers;
   const { onChatEvent } = useWorkspace().events;
   const { removeSession: removeCachedSession } = useWorkspace().invalidation;
 
@@ -640,10 +642,8 @@ export function ChatPanel({
   const stashKey = stashScope + (embedded
     ? activeId ? `side:${activeId}` : `${projectId}:side:${sideParentSessionId ?? "new"}`
     : activeId ?? `${projectId}:new`);
-  const pendingClientTurn = useRef<ComposerStash["pendingClientTurn"]>(null);
-  const pendingScope = useRef<string | null>(null);
   const composerLiveRef = useRef(EMPTY_COMPOSER_STASH);
-  composerLiveRef.current = { draft, attachments, annotations, unconfirmedSend, pendingClientTurn: pendingClientTurn.current };
+  composerLiveRef.current = { draft, attachments, annotations, unconfirmedSend };
   const seededPrompt = !embedded && sessionsLoaded && sessions.length === 0 ? composers.composerSeed(projectId) : null;
   const composerPrefillOffer =
     projectId === DEMO_PROJECT_ID && !embedded &&
@@ -669,8 +669,6 @@ export function ChatPanel({
     // StrictMode double-invokes: the cleanup must see the restored value, not
     // the pre-restore render's.
     composerLiveRef.current = restored;
-    pendingClientTurn.current = restored.pendingClientTurn;
-    pendingScope.current = stashKey;
     setDraft(restored.draft);
     setAttachments(restored.attachments);
     setAnnotations(restored.annotations);
@@ -684,7 +682,6 @@ export function ChatPanel({
         composers.uploads.get,
       ).attachments.map((a) => a.id);
       if (retainedIds.length) composers.uploads.setRetained(draftRetainOwner, retainedIds);
-      pendingClientTurn.current = composerLiveRef.current.pendingClientTurn;
       setDraft((current) => mergeFailedComposer({ ...EMPTY_COMPOSER_STASH, draft: current }, failed).draft);
       setAttachments((current) => mergeFailedComposer({ ...EMPTY_COMPOSER_STASH, attachments: current }, failed).attachments);
       setAnnotations((current) => mergeFailedComposer({ ...EMPTY_COMPOSER_STASH, annotations: current }, failed).annotations);
@@ -790,12 +787,13 @@ export function ChatPanel({
   const litSources = useChatLitSources(projectId, activeId, sideParentSessionId ?? null, draftLitSources, (disabled) => setLitDraft({ projectId, disabled }));
   const sourcesLabel = litSources.sources?.differs ? m.lit_sources_changed_label() : m.chat_panel_data_sources();
   const addTranscriptSelection = useCallback((selection: Pick<SelectionAction, "text" | "range">) => {
+    pendingClientTurns.delete(stashKey);
     setAnnotations((current) => [
       ...current,
       { id: `annotation-${crypto.randomUUID()}`, ...selection },
     ]);
     composerRef.current?.focus();
-  }, []);
+  }, [pendingClientTurns, stashKey]);
   const transcriptSelection = useTranscriptSelection(threadInnerRef, addTranscriptSelection);
   const { dismiss: dismissTranscriptSelection } = transcriptSelection;
   const cancelResume = useCallback(() => resumeCancelRef.current?.(), []);
@@ -1007,9 +1005,7 @@ export function ChatPanel({
   const waitingTarget = !busy && !limitTurn && queueTarget && (limitTimerStopped || limitFor(queueTarget)) ? queueTarget : null;
 
   const savedSelection = selection ?? defaultSelection(harnesses);
-  const retryOptions = (pendingScope.current === stashKey
-    ? pendingClientTurn.current
-    : composerStashes.get(stashKey)?.pendingClientTurn)?.options;
+  const retryOptions = pendingClientTurns.get(stashKey)?.options;
   const pendingAgent = openSession && sessionOverride.harness !== undefined
     && (sessionOverride.harness !== openSession.harness || (sessionOverride.profile ?? null) !== (openSession.profile ?? null))
     ? sessionOverride as ModelSelection
@@ -1137,11 +1133,6 @@ export function ChatPanel({
   const imageInputError = imageInputBlocked || imageRefused ? noImageInputError : null;
   useEffect(() => setImageRefusedFor(null), [selectedModel?.id]);
 
-  const invalidatePendingRetry = () => {
-    if (pendingClientTurn.current) pendingClientTurn.current.invalidated = true;
-    pendingClientTurn.current = null;
-    composerLiveRef.current = { ...composerLiveRef.current, pendingClientTurn: null };
-  };
   const selectModel = (next: Partial<ModelSelection>) => {
     const otherAgent = next.harness !== undefined && (next.harness !== openSession?.harness || (next.profile ?? null) !== (openSession.profile ?? null));
     const waitingModel = waitingTarget && next.model
@@ -1149,8 +1140,7 @@ export function ChatPanel({
         || waitingTarget.profile !== (openSession.profile ?? null));
     if (openSession && composerSelection && (otherAgent || waitingModel)) {
       const agent = { ...composerSelection, ...next };
-      const scope = stashKey;
-      invalidatePendingRetry();
+      pendingClientTurns.delete(stashKey);
       setSettingsError(null);
       setSelection(agent);
       void onPreferredAgentChange(agent).catch(() => {});
@@ -1160,18 +1150,18 @@ export function ChatPanel({
       }
       agentSwitch.runWithOptions(workspace, openSession, { agent }, {
         onSuccessData: () => {
-          if (pendingScope.current !== scope) return;
+          if (composerScopeRef.current.activeId !== openSession.id) return;
           setSessionOverride({});
           setRecoveryOverrides({});
         },
         onError: (error) => {
-          if (pendingScope.current === scope) setSettingsError(error instanceof Error ? error.message : m.chat_switch_agent_failed());
+          if (composerScopeRef.current.activeId === openSession.id) setSettingsError(error instanceof Error ? error.message : m.chat_switch_agent_failed());
         },
       });
       return;
     }
     if (openSession?.harness.startsWith("acp:") && acpModel && next.model) {
-      if (next.model !== acpModel.currentValue) invalidatePendingRetry();
+      if (next.model !== acpModel.currentValue) pendingClientTurns.delete(stashKey);
       mutSetChatConfiguration.run(workspace, openSession, acpModel.id, next.model);
       return;
     }
@@ -1194,7 +1184,7 @@ export function ChatPanel({
       next.reasoningLevel !== composerSelection.reasoningLevel
     )
       changed.reasoningLevel = next.reasoningLevel;
-    if (Object.keys(changed).length) invalidatePendingRetry();
+    if (Object.keys(changed).length) pendingClientTurns.delete(stashKey);
     setRecoveryOverrides((current) => ({ ...current, ...changed }));
     setSelection(merged);
     void onPreferredAgentChange(merged).catch(() => {});
@@ -1211,7 +1201,7 @@ export function ChatPanel({
       return;
     }
     if (id === "plan" && activeHarness?.id === "claude-code") {
-      if (composerSelection?.permissionMode !== id) invalidatePendingRetry();
+      if (composerSelection?.permissionMode !== id) pendingClientTurns.delete(stashKey);
       setRecoveryOverrides((current) => ({ ...current, permissionMode: id }));
       setSessionOverride((current) => ({ ...current, permissionMode: id }));
     } else {
@@ -1273,7 +1263,7 @@ export function ChatPanel({
   }, [openSession?.planMode, planModeOverride]);
 
   async function setIndependentPlanMode(planMode: boolean) {
-    if (planMode !== planActive) invalidatePendingRetry();
+    if (planMode !== planActive) pendingClientTurns.delete(stashKey);
     if (acpMode && openSession) {
       const next = planMode ? "plan" : acpMode.choices.find((choice) => choice.id !== "plan")?.id;
       if (!next) throw new Error(m.chat_toggle_plan_failed());
@@ -1480,8 +1470,10 @@ export function ChatPanel({
 
   const forgetSession = useCallback((sessionId: string) => {
     removeCachedSession(sessionId);
-    composerStashes.delete(`${stashScope}${sessionId}`);
-    composerStashes.delete(`${stashScope}side:${sessionId}`);
+    for (const key of [`${stashScope}${sessionId}`, `${stashScope}side:${sessionId}`]) {
+      composerStashes.delete(key);
+      pendingClientTurns.delete(key);
+    }
     if (prefillScopesRef.current.get(projectId) === `${stashScope}${sessionId}`) prefillScopesRef.current.delete(projectId);
     if (composerScopeRef.current.projectId === projectId
       && composerScopeRef.current.activeId === sessionId
@@ -1492,7 +1484,7 @@ export function ChatPanel({
       onActiveSessionChangeRef.current(null, { replace: true });
     }
     workspace.unread.forget(sessionId);
-  }, [removeCachedSession, composerStashes, stashScope, projectId, workspace.unread]);
+  }, [removeCachedSession, composerStashes, pendingClientTurns, stashScope, projectId, workspace.unread]);
 
   const syncSessionList = useCallback(async (force = false): Promise<ChatSession[] | null> => {
     // Snapshot BEFORE the fetch: a session created while the request is in
@@ -1887,21 +1879,12 @@ export function ChatPanel({
     queue = false,
     starter,
     takeoverConfirmed = false,
-    preserveComposer = false,
-    pendingTurnSlot,
-    onUnconfirmedSend,
-    onAccepted,
+    swarmDraftKey,
   }: {
     queue?: boolean;
     starter?: string;
     takeoverConfirmed?: boolean;
-    preserveComposer?: boolean;
-    pendingTurnSlot?: {
-      get: () => ComposerStash["pendingClientTurn"];
-      set: (value: ComposerStash["pendingClientTurn"]) => void;
-    };
-    onUnconfirmedSend?: (error: string | null) => void;
-    onAccepted?: () => void;
+    swarmDraftKey?: string;
   } = {}) {
     if (switchingAgent) return;
     const originalText = (starter ?? draft).trim();
@@ -1916,7 +1899,7 @@ export function ChatPanel({
       setGoalScope(composerScopeRef.current);
       return;
     }
-    if (!preserveComposer && (goalCommand || goalArmed)
+    if (!swarmDraftKey && (goalCommand || goalArmed)
       && /^(clear|none|off)$/i.test(goalCommand ? composerCommand.prompt : originalText)) {
       setDraft("");
       setGoalScope(null);
@@ -1929,7 +1912,7 @@ export function ChatPanel({
       runComposerCommand(composerCommand.name, composerCommand.prompt);
       return;
     }
-    if (!preserveComposer && imageInputBlocked) return;
+    if (!swarmDraftKey && imageInputBlocked) return;
     if (starter === undefined) {
       captureUiEvent({
         name: "first_action",
@@ -1949,12 +1932,12 @@ export function ChatPanel({
         confirmLabel: m.chat_takeover_confirm(),
         destructive: true,
         onCancel: "close",
-        onConfirm: () => void send({ queue, starter, takeoverConfirmed: true, preserveComposer, pendingTurnSlot, onUnconfirmedSend, onAccepted }),
+        onConfirm: () => void send({ queue, starter, takeoverConfirmed: true, swarmDraftKey }),
       });
       return;
     }
     const planRequested = composerCommand?.name === "plan";
-    const goalRequested = !preserveComposer && (goalCommand || goalArmed);
+    const goalRequested = !swarmDraftKey && (goalCommand || goalArmed);
     const toggledPlanMode = !planActive;
     const independentPlanMode = effectiveCommandPlanMode(
       acpMode ? undefined : planActivation,
@@ -1964,91 +1947,27 @@ export function ChatPanel({
     const planPermissionMode = planRequested && activeHarness?.id === "claude-code"
       ? toggledPlanMode ? "plan" : "auto"
       : undefined;
-    const sending = preserveComposer
-      ? { text: originalText, attachments: [] as typeof attachments }
+    const { text, attachments: pending } = swarmDraftKey
+      ? { text: originalText, attachments: [] }
       : citedAttachments(composerCommand ? composerCommand.prompt : originalText, attachments, composers.uploads.get);
-    const { text } = sending;
-    const pending = sending.attachments;
     const uploadIds = pending.map((a) => a.id);
-    const attachmentsAtSend = attachments;
-    const pendingAnnotations = preserveComposer ? [] : annotations;
-    const wireAnnotations = pendingAnnotations.map((annotation) => ({
-      text: annotation.text,
-    }));
-    const turnSignature = JSON.stringify({
-      text,
-      goal: goalRequested ? text : undefined,
-      plan: planRequested,
-      attachments: pending.map((attachment) => ({
-        id: attachment.id,
-        mediaType: attachment.mediaType,
-        name: attachment.name,
-        size: attachment.size,
-      })),
-      annotations: wireAnnotations,
-    });
-    const activePendingTurn = pendingTurnSlot ? pendingTurnSlot.get() : pendingClientTurn.current;
-    const retry = activePendingTurn?.signature === turnSignature && !composers.uploads.needsUpload(uploadIds)
+    const pendingAnnotations = swarmDraftKey ? [] : annotations;
+    const wireAnnotations = pendingAnnotations.map(({ text }) => ({ text }));
+    const signature = turnSignature(text, pending, wireAnnotations, planRequested, goalRequested);
+    let turnKey = swarmDraftKey ?? stashKey;
+    const activePendingTurn = pendingClientTurns.get(turnKey);
+    const retry = activePendingTurn?.signature === signature && !composers.uploads.needsUpload(uploadIds)
       ? activePendingTurn
       : null;
-    const sourceProjectId = projectId;
-    const sourceView = mainView;
-    let sourceSessionId = activeId;
-    let sourceStashKey = stashKey;
+    let sid = activeId;
+    const active = () => isCurrentScope(sessionsOptions.queryKey) && (!sid || !deletedSessionIds.has(sid))
+      && (!sideParentSessionId || !deletedSessionIds.has(sideParentSessionId));
     const inSourceScope = () => {
       const { current } = composerScopeRef;
-      return composerMountedRef.current && isCurrentScope(sessionsOptions.queryKey) && current.projectId === sourceProjectId
-        && current.activeId === sourceSessionId
-        && current.mainView === sourceView;
+      return composerMountedRef.current && active() && current.projectId === projectId
+        && current.activeId === sid && current.mainView === mainView;
     };
-    let failedTurn: ComposerStash["pendingClientTurn"] = null;
-    const restoreComposer = (unconfirmedSend: string | null = null) => {
-      if (preserveComposer) {
-        if (
-          !isCurrentScope(sessionsOptions.queryKey)
-          || (sourceSessionId && deletedSessionIds.has(sourceSessionId))
-          || (sideParentSessionId && deletedSessionIds.has(sideParentSessionId))
-        ) return;
-        if (unconfirmedSend !== null) {
-          if (onUnconfirmedSend) onUnconfirmedSend(unconfirmedSend);
-          else if (inSourceScope()) setUnconfirmedSend(unconfirmedSend);
-          if (pendingTurnSlot) {
-            pendingTurnSlot.set(failedTurn?.invalidated ? null : failedTurn);
-          } else if (inSourceScope()) {
-            composerLiveRef.current = {
-              ...composerLiveRef.current,
-              unconfirmedSend,
-              pendingClientTurn: failedTurn?.invalidated ? null : failedTurn,
-            };
-          }
-        } else if (pendingTurnSlot) {
-          if (pendingTurnSlot.get()?.id === clientTurnId) pendingTurnSlot.set(null);
-        } else if (inSourceScope() && pendingClientTurn.current?.id === clientTurnId) {
-          pendingClientTurn.current = null;
-          composerLiveRef.current = { ...composerLiveRef.current, pendingClientTurn: null };
-        }
-        return;
-      }
-      if (!isCurrentScope(sessionsOptions.queryKey)
-        || (sourceSessionId && deletedSessionIds.has(sourceSessionId))
-        || (sideParentSessionId && deletedSessionIds.has(sideParentSessionId))) return;
-      const restore = mountedComposers.get(sourceStashKey);
-      const failed = {
-        draft: goalArmed && !goalCommand && (!restore || !inSourceScope()) ? `/goal ${starter ?? draft}` : starter ?? draft,
-        attachments: pending,
-        annotations: pendingAnnotations.map(({ range: _range, ...annotation }) => annotation),
-        unconfirmedSend,
-        pendingClientTurn: unconfirmedSend === null || failedTurn?.invalidated ? null : failedTurn,
-      };
-      if (restore) {
-        restore(failed);
-        if (goalRequested && inSourceScope()) setGoalScope(composerScopeRef.current);
-      } else {
-        const merged = mergeFailedComposer(composerStashes.get(sourceStashKey) ?? EMPTY_COMPOSER_STASH, failed);
-        const stashed = composerStashContent(merged, null);
-        if (stashed) composerStashes.set(sourceStashKey, stashed);
-      }
-    };
+
     if (planRequested && !text && pending.length === 0 && pendingAnnotations.length === 0) {
       composerLiveRef.current = { ...composerLiveRef.current, draft: "" };
       setDraft("");
@@ -2062,8 +1981,8 @@ export function ChatPanel({
           throw new Error(m.chat_selected_harness_unavailable());
         }
       } catch {
-        setSettingsError(m.chat_toggle_plan_failed());
-        restoreComposer();
+        if (inSourceScope()) setSettingsError(m.chat_toggle_plan_failed());
+        if (active()) composers.restoreFailed(stashKey, { ...EMPTY_COMPOSER_STASH, draft });
       }
       return;
     }
@@ -2096,11 +2015,6 @@ export function ChatPanel({
       setPlanModeOverride(previousPlanModeOverride);
     };
     if ((!text && pending.length === 0 && pendingAnnotations.length === 0) || (goalRequested && !text)) return;
-    const persistMessageGoal = async (sessionId: string) => {
-      if (!goalRequested) return;
-      const session = await patchChatSession(sessionId, { goal: text });
-      setSessions((current) => current.map((candidate) => candidate.id === session.id ? session : candidate));
-    };
     const clientTurnId = retry?.id ?? `ct_${crypto.randomUUID()}`;
     const takeover = openSession && effective && (effective.harness !== openSession.harness
       || (effective.profile ?? null) !== (openSession.profile ?? null)) ? effective : undefined;
@@ -2120,46 +2034,24 @@ export function ChatPanel({
       planMode: busy && planActivation === "command" ? (independentPlanMode ?? openSession?.planMode) : independentPlanMode,
       reasoningLevel: effective.reasoningLevel,
     } : {});
-    const nextPendingTurn = { signature: turnSignature, id: clientTurnId, mode, options: turnOpts };
-    if (pendingTurnSlot) pendingTurnSlot.set(nextPendingTurn);
-    else pendingClientTurn.current = nextPendingTurn;
-    failedTurn = nextPendingTurn;
+    const turn = retry ?? { signature, id: clientTurnId, mode, options: turnOpts };
+    const retireTurn = () => {
+      if (pendingClientTurns.get(turnKey) === turn) pendingClientTurns.delete(turnKey);
+    };
     const finishSentMessage = () => {
-      onAccepted?.();
-      if (retry && onUnconfirmedSend) onUnconfirmedSend(null);
+      retireTurn();
       if (inSourceScope()) {
         if (turnOpts.agent) setSessionOverride({});
         setRecoveryOverrides(EMPTY_RECOVERY_OVERRIDES);
         setFullContextSessionId(null);
-        if (retry && !onUnconfirmedSend) {
-          setUnconfirmedSend(null);
-          composerLiveRef.current = { ...composerLiveRef.current, unconfirmedSend: null };
-        }
         if (goalRequested) setGoalScope(null);
       }
-      if (pendingTurnSlot) {
-        if (pendingTurnSlot.get()?.id === clientTurnId) pendingTurnSlot.set(null);
-      } else if (pendingClientTurn.current?.id === clientTurnId) {
-        pendingClientTurn.current = null;
-        if (inSourceScope() && composerLiveRef.current.pendingClientTurn?.id === clientTurnId) {
-          composerLiveRef.current = { ...composerLiveRef.current, pendingClientTurn: null };
-        }
+      if (swarmDraftKey) {
+        setSwarmQuestionDrafts((prev) => {
+          const cur = prev[swarmDraftKey] ?? { picked: [], note: "" };
+          return { ...prev, [swarmDraftKey]: { ...cur, note: "" } };
+        });
       }
-    };
-    const clearComposer = () => {
-      if (preserveComposer) return;
-      const live = composerLiveRef.current;
-      composerLiveRef.current = {
-        ...live,
-        draft: live.draft === draft ? "" : live.draft,
-        attachments: live.attachments === attachmentsAtSend ? [] : live.attachments,
-        annotations: live.annotations === pendingAnnotations ? [] : live.annotations,
-      };
-      setDraft((current) => current === draft ? "" : current);
-      setAttachments((current) => current === attachmentsAtSend ? [] : current);
-      setAnnotations((current) => current === pendingAnnotations ? [] : current);
-      setAttachError(null);
-      setImageRefusedFor(null);
     };
     const assertNotCancelled = (signal: AbortSignal) => {
       if (signal.aborted) throw new PendingSendCancelled();
@@ -2185,12 +2077,12 @@ export function ChatPanel({
         );
       });
     };
-    if (busy || (paused && mode === "queue") || turnOpts.agent || compactFirst) {
+    const busySend = busy || (paused && mode === "queue") || !!turnOpts.agent || compactFirst;
+    if (busySend) {
       if (!activeId || !activeHarness?.agentReady || confirmedEmpty) {
         clearFailedPlanCommand();
         return;
       }
-      const sid = activeId;
       if (mode === "steer") {
         const waiting = () => threadInnerRef.current?.querySelector(".msg-steer-pending");
         const waitingBefore = waiting()?.childElementCount ?? 0;
@@ -2202,227 +2094,161 @@ export function ChatPanel({
           return { rising: [steer, label], fading: waitingBefore === 0 ? label : null };
         }, 3000);
       }
-      clearComposer();
-      if (inSourceScope() && !turnOpts.agent) setSessionOverride({});
-      const showBusyUploadBubble = uploadIds.length > 0 && composers.uploads.needsUpload(uploadIds);
-      const busyLocalId = showBusyUploadBubble ? `${LOCAL_UPLOAD_PREFIX}${clientTurnId}` : null;
-      if (busyLocalId) {
-        dispatch({
-          type: "optimisticUser",
-          id: busyLocalId,
-          sessionId: sid,
-          text: text || (pendingAnnotations.length ? m.chat_asked_about_selection() : ""),
-          attachments: pending.map((a) => ({ url: a.previewUrl, mediaType: a.mediaType, name: a.name })),
-          annotations: pendingAnnotations,
-          uploadIds,
-        });
-        if (inSourceScope()) pinTranscriptToBottom();
-      }
-      let submitted = false as boolean;
-      const sendOwner = Symbol();
-      if (uploadIds.length) composers.uploads.setRetained(sendOwner, uploadIds);
-      try {
-        const response = await composers.runPendingSend(sid, false, async (signal, markSubmitted) => {
-          const attachmentRefs = await awaitPendingUploads(signal);
-          assertNotCancelled(signal);
-          return queueSessionMutation(async () => {
-            assertNotCancelled(signal);
-            if (compactFirst) {
-              const { message } = await mutCompactChatSession.runAsHeadlessPromise(workspace, sid, {});
-              dispatch({ type: "upsertMessage", sessionId: sid, message, onlyIfMissing: true });
-            }
-            await persistMessageGoal(sid);
-            assertNotCancelled(signal);
-            submitted = true;
-            markSubmitted();
-            return sendChatMessage(
-              sid,
-              text,
-              turnOpts,
-              attachmentRefs.length ? attachmentRefs : undefined,
-              wireAnnotations,
-              clientTurnId,
-              mode ?? undefined,
-            );
-          });
-        });
-        if (busyLocalId) dispatch({ type: "removeLocal", sessionId: sid, messageId: busyLocalId });
-        if (response.turn?.existing) await reseedSession(sid);
-        finishSentMessage();
-      } catch (err) {
-        if (busyLocalId) dispatch({ type: "removeLocal", sessionId: sid, messageId: busyLocalId });
-        if (err instanceof PendingSendCancelled) {
-          clearFailedPlanCommand();
-          restoreComposer();
-          return;
-        }
-        if (uploadIds.length && err instanceof RejectedResponseError) {
-          composers.uploads.invalidate(uploadIds);
-        }
-        const msg = err instanceof Error ? err.message : String(err);
-        const unconfirmed = submitted && !(err instanceof RejectedResponseError);
-        if (unconfirmed) {
-          const accepted = await getChatSubmission(sid, clientTurnId).then((result) => result.accepted).catch(() => false);
-          if (!isCurrentScope(sessionsOptions.queryKey) || deletedSessionIds.has(sid)
-            || (sideParentSessionId && deletedSessionIds.has(sideParentSessionId))) return;
-          if (accepted) {
-            finishSentMessage();
-            await reseedSession(sid).catch(() => {});
-            return;
-          }
-        }
-        clearFailedPlanCommand();
-        restoreComposer(unconfirmed ? msg : null);
-        if (preserveComposer && !unconfirmed) {
-          showAlert(m.chat_message_not_sent({ error: ltr(msg) }), "error");
-        } else if (isCurrentScope(sessionsOptions.queryKey) && !deletedSessionIds.has(sid)
-          && (!sideParentSessionId || !deletedSessionIds.has(sideParentSessionId)) && !unconfirmed) {
-          dispatch({ type: "localError", sessionId: sid, text: m.chat_message_not_sent({ error: ltr(msg) }) });
-        }
-      } finally {
-        if (uploadIds.length) composers.uploads.setRetained(sendOwner, []);
-      }
-      return;
-    }
-    if (!canRun) {
+    } else if (!canRun || !effective) {
       clearFailedPlanCommand();
-      if (activeHarness?.agentReady) setModelPickerRequest((request) => request + 1);
+      if (!canRun && activeHarness?.agentReady) setModelPickerRequest((request) => request + 1);
       return;
     }
-    if (!effective) {
-      clearFailedPlanCommand();
-      return;
-    }
-    let sid = activeId;
-    let submitted = false as boolean;
-    const localMessageId = `${LOCAL_PREFIX}${Date.now()}-${clientTurnId}`;
-    const idleSendOwner = Symbol();
-    if (uploadIds.length) composers.uploads.setRetained(idleSendOwner, uploadIds);
+
+    const showIdle = !busySend && !usageLimit && (!queued.length || paused) && mode === null;
+    const showUpload = busySend && composers.uploads.needsUpload(uploadIds);
+    const local = {
+      id: `${showIdle ? LOCAL_PREFIX : LOCAL_UPLOAD_PREFIX}${clientTurnId}`,
+      text: text || (pendingAnnotations.length ? m.chat_asked_about_selection() : ""),
+      attachments: pending.map((a) => ({ url: a.previewUrl, mediaType: a.mediaType, name: a.name })),
+      annotations: pendingAnnotations,
+      uploadIds,
+    };
+    const sendOwner = Symbol();
+    if (uploadIds.length) composers.uploads.setRetained(sendOwner, uploadIds);
     try {
-      clearComposer();
-      preparingSend.current = true;
-      try {
-        if (!sid) {
-          riseIntoPlace(threadRef, threadInnerRef, sentTail(), 500);
-          const launchMessage = optimisticUserMessage({
-            id: localMessageId,
-            text: text || (pendingAnnotations.length ? m.chat_asked_about_selection() : ""),
-            attachments: pending.map((a) => ({ url: a.previewUrl, mediaType: a.mediaType, name: a.name })),
-            annotations: pendingAnnotations,
-            uploadIds,
-          }, null);
-          setLaunch({ projectId, sessionId: null, message: launchMessage });
-          const session = await openNewSession(effective, independentPlanMode, launchMessage);
-          sid = session.id;
-          sourceSessionId = session.id;
-          sourceStashKey = `${stashScope}${embedded ? `side:${session.id}` : session.id}`;
+      if (sid) pendingClientTurns.set(turnKey, turn);
+      if (swarmDraftKey) {
+        clearSwarmSendError(swarmDraftKey);
+      } else {
+        const live = composerLiveRef.current;
+        composerLiveRef.current = {
+          ...live,
+          draft: live.draft === draft ? "" : live.draft,
+          attachments: live.attachments === attachments ? [] : live.attachments,
+          annotations: live.annotations === annotations ? [] : live.annotations,
+          unconfirmedSend: null,
+        };
+        setDraft((current) => current === draft ? "" : current);
+        setAttachments((current) => current === attachments ? [] : current);
+        setAnnotations((current) => current === annotations ? [] : current);
+        setUnconfirmedSend(null);
+        setAttachError(null);
+        setImageRefusedFor(null);
+      }
+
+      if (!busySend) {
+        preparingSend.current = true;
+        try {
+          if (!sid && effective) {
+            riseIntoPlace(threadRef, threadInnerRef, sentTail(), 500);
+            const launchMessage = optimisticUserMessage(local, null);
+            setLaunch({ projectId, sessionId: null, message: launchMessage });
+            const session = await openNewSession(effective, independentPlanMode, launchMessage);
+            sid = session.id;
+            turnKey = `${stashScope}${embedded ? "side:" : ""}${sid}`;
+            pendingClientTurns.set(turnKey, turn);
+          }
+          if (!active()) return;
+          if (!sid) throw new Error(m.chat_session_not_created());
+          const history = getChatMessagesQuery(sid);
+          const awaitHistory = (): Promise<unknown> => queryClient.fetchQuery({
+            ...history,
+            ...(queryClient.getQueryState(history.queryKey)?.fetchStatus === "fetching" ? { staleTime: 0 } : {}),
+          }).catch((cause: unknown) => {
+            if (cause instanceof CancelledError && active()) return awaitHistory();
+            throw cause;
+          });
+          await awaitHistory();
+        } finally {
+          preparingSend.current = false;
+          setLaunch(null);
         }
-        if (!isCurrentScope(sessionsOptions.queryKey)) return;
-        const historySid = sid;
-        const history = getChatMessagesQuery(historySid);
-        const awaitHistory = (): Promise<unknown> => queryClient.fetchQuery({
-          ...history,
-          ...(queryClient.getQueryState(history.queryKey)?.fetchStatus === "fetching" ? { staleTime: 0 } : {}),
-        }).catch((cause: unknown) => {
-          if (cause instanceof CancelledError && isCurrentScope(sessionsOptions.queryKey) && !deletedSessionIds.has(historySid)) return awaitHistory();
-          throw cause;
-        });
-        await awaitHistory();
-      } finally {
-        preparingSend.current = false;
-        setLaunch(null);
       }
-      if (!isCurrentScope(sessionsOptions.queryKey) || deletedSessionIds.has(sid)
-        || (sideParentSessionId && deletedSessionIds.has(sideParentSessionId))) return;
-      if (!usageLimit && (!queued.length || paused) && mode !== "queue" && !(retry && mode === "steer")) {
-        if (activeId !== null && inSourceScope()) riseIntoPlace(threadRef, threadInnerRef, sentTail(), 500);
-        dispatch({
-          type: "optimisticUser",
-          id: localMessageId,
-          sessionId: sid,
-          text: text || (pendingAnnotations.length ? m.chat_asked_about_selection() : ""),
-          attachments: pending.map((a) => ({ url: a.previewUrl, mediaType: a.mediaType, name: a.name })),
-          annotations: pendingAnnotations,
-          uploadIds,
-        });
-        dispatch({ type: "busy", sessionId: sid, busy: true });
+      if (!sid || !active()) return;
+      if (showIdle || showUpload) {
+        if (showIdle && activeId !== null && inSourceScope()) riseIntoPlace(threadRef, threadInnerRef, sentTail(), 500);
+        dispatch({ type: "optimisticUser", sessionId: sid, ...local });
+        if (showIdle) dispatch({ type: "busy", sessionId: sid, busy: true });
       }
-      if (inSourceScope()) pinTranscriptToBottom();
-      if (inSourceScope()) setSessionOverride({});
+      if (inSourceScope() && (!busySend || showUpload)) pinTranscriptToBottom();
+      if (inSourceScope() && !turnOpts.agent) setSessionOverride({});
+
       const targetSessionId = sid;
-      if (!targetSessionId) throw new Error(m.chat_session_not_created());
-      const response = await composers.runPendingSend(targetSessionId, true, async (signal, markSubmitted) => {
+      const response = await composers.runPendingSend(targetSessionId, !busySend, async (signal, markSubmitted) => {
         const attachmentRefs = await awaitPendingUploads(signal);
         assertNotCancelled(signal);
         return queueSessionMutation(async () => {
           assertNotCancelled(signal);
-          await persistMessageGoal(targetSessionId);
+          if (compactFirst) {
+            const { message } = await mutCompactChatSession.runAsHeadlessPromise(workspace, targetSessionId, {});
+            dispatch({ type: "upsertMessage", sessionId: targetSessionId, message, onlyIfMissing: true });
+          }
+          if (goalRequested) {
+            const session = await patchChatSession(targetSessionId, { goal: text });
+            setSessions((current) => current.map((candidate) => candidate.id === session.id ? session : candidate));
+          }
           assertNotCancelled(signal);
-          submitted = true;
           markSubmitted();
           return sendChatMessage(
             targetSessionId,
             text,
+            clientTurnId,
             turnOpts,
             attachmentRefs.length ? attachmentRefs : undefined,
             wireAnnotations,
-            clientTurnId,
             mode ?? undefined,
           );
         });
       });
-      if (response.turn?.existing || response.turn?.queued) await reseedSession(targetSessionId);
       finishSentMessage();
+      const refresh = "turn" in response && (response.turn.existing || (!busySend && response.turn.queued));
+      if (showIdle || showUpload) {
+        dispatch({ type: showUpload || refresh ? "removeLocal" : "confirmLocal", sessionId: sid, messageId: local.id });
+      }
+      if (refresh) await reseedSession(sid);
     } catch (err) {
-      if (err instanceof PendingSendCancelled) {
-        if (sid) {
-          dispatch({ type: "removeLocal", sessionId: sid, messageId: localMessageId });
-          dispatch({ type: "busy", sessionId: sid, busy: false });
+      if (!active()) return;
+      const unconfirmed = err instanceof UnconfirmedSendError;
+      if (sid && unconfirmed) {
+        if (!showIdle && !showUpload) {
+          dispatch({ type: "optimisticUser", sessionId: sid, ...local });
+          if (inSourceScope()) pinTranscriptToBottom();
         }
-        clearFailedPlanCommand();
-        restoreComposer();
-        return;
-      }
-      if (uploadIds.length && err instanceof RejectedResponseError) {
-        composers.uploads.invalidate(uploadIds);
-      }
-      if (!isCurrentScope(sessionsOptions.queryKey)) return;
-      if (!sid) {
-        restoreComposer();
-        clearFailedPlanCommand();
-        const msg = err instanceof Error ? err.message : String(err);
-        showAlert(m.chat_message_not_sent({ error: ltr(msg) }), "error");
-        return;
-      }
-      const msg = err instanceof Error ? err.message : String(err);
-      if (!isCurrentScope(sessionsOptions.queryKey) || deletedSessionIds.has(sid)) return;
-      const unconfirmed = submitted && !(err instanceof RejectedResponseError);
-      if (unconfirmed) {
-        const accepted = await getChatSubmission(sid, clientTurnId).then((result) => result.accepted).catch(() => false);
-        if (!isCurrentScope(sessionsOptions.queryKey) || deletedSessionIds.has(sid)
-          || (sideParentSessionId && deletedSessionIds.has(sideParentSessionId))) return;
+        const accepted = await getChatSubmission(sid, clientTurnId, active);
+        if (accepted === undefined) return;
         if (accepted) {
           finishSentMessage();
-          await reseedSession(sid).catch(() => {});
+          dispatch({ type: "confirmLocal", sessionId: sid, messageId: local.id });
+          await reseedSession(sid);
+          dispatch({ type: "removeLocal", sessionId: sid, messageId: local.id });
           return;
         }
       }
-      restoreComposer(unconfirmed ? msg : null);
-      clearFailedPlanCommand();
-      if (submitted) await reseedSession(sid).catch(() => {});
-      else {
-        dispatch({ type: "removeLocal", sessionId: sid, messageId: localMessageId });
-        dispatch({ type: "busy", sessionId: sid, busy: false });
+      if (!unconfirmed) retireTurn();
+      if (sid) {
+        dispatch({ type: "removeLocal", sessionId: sid, messageId: local.id });
+        if (showIdle) dispatch({ type: "busy", sessionId: sid, busy: false });
       }
-      if (!isCurrentScope(sessionsOptions.queryKey) || deletedSessionIds.has(sid)
-        || (sideParentSessionId && deletedSessionIds.has(sideParentSessionId))) return;
-      if (preserveComposer && !unconfirmed) {
+      if (uploadIds.length && err instanceof RejectedResponseError) composers.uploads.invalidate(uploadIds);
+      clearFailedPlanCommand();
+      const msg = err instanceof Error ? err.message : String(err);
+      if (swarmDraftKey) {
+        if (unconfirmed) setSwarmUnconfirmedSends((prev) => ({ ...prev, [swarmDraftKey]: msg }));
+      } else {
+        const sentDraft = starter ?? draft;
+        composers.restoreFailed(turnKey, {
+          draft: goalArmed && !goalCommand && !inSourceScope() ? `/goal ${sentDraft}` : sentDraft,
+          attachments: pending,
+          annotations: pendingAnnotations.map(({ range: _range, ...annotation }) => annotation),
+          unconfirmedSend: unconfirmed ? msg : null,
+        });
+        if (goalRequested && inSourceScope()) setGoalScope(composerScopeRef.current);
+      }
+      if (sid && (unconfirmed || err instanceof RejectedResponseError)) void reseedSession(sid);
+      if (unconfirmed || err instanceof PendingSendCancelled) return;
+      if (!sid || swarmDraftKey) {
         showAlert(m.chat_message_not_sent({ error: ltr(msg) }), "error");
-      } else if (!unconfirmed) {
+      } else {
         dispatch({ type: "localError", sessionId: sid, text: m.chat_message_not_sent({ error: ltr(msg) }) });
       }
     } finally {
-      if (uploadIds.length) composers.uploads.setRetained(idleSendOwner, []);
+      if (uploadIds.length) composers.uploads.setRetained(sendOwner, []);
     }
   }
 
@@ -2733,7 +2559,6 @@ export function ChatPanel({
   const [swarmQuestionSelectedId, setSwarmQuestionSelectedId] = useState<string | null>(null);
   const [swarmQuestionDrafts, setSwarmQuestionDrafts] = useState<Record<string, { picked: string[]; note: string }>>({});
   const [swarmUnconfirmedSends, setSwarmUnconfirmedSends] = useState<Record<string, string>>({});
-  const swarmPendingClientTurnsRef = useRef<Map<string, ComposerStash["pendingClientTurn"]>>(new Map());
   const [swarmQuestionBusyKeys, setSwarmQuestionBusyKeys] = useState<ReadonlySet<string>>(() => new Set());
   const swarmFocusId = swarmQuestions?.focusId ?? null;
   const swarmFocusNonce = swarmQuestions?.focusNonce ?? 0;
@@ -2777,7 +2602,14 @@ export function ChatPanel({
   }, [activeSwarmQuestion]);
   const swarmQuestionBusy = activeSwarmDraftKey !== null && swarmQuestionBusyKeys.has(activeSwarmDraftKey);
   const swarmQuestionsPaused = Boolean(swarmQuestions?.paused);
-  const activeSwarmUnconfirmedSend = activeSwarmDraftKey ? (swarmUnconfirmedSends[activeSwarmDraftKey] ?? null) : null;
+  const clearSwarmSendError = useCallback((key: string) => {
+    setSwarmUnconfirmedSends((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }, []);
   const submitSwarmAnswer = useCallback(
     async (answers: string[], note: string) => {
       if (!swarmQuestions || swarmQuestions.paused || !activeSwarmQuestion || !activeSwarmDraftKey || swarmQuestionBusyKeys.has(activeSwarmDraftKey)) return;
@@ -2791,13 +2623,8 @@ export function ChatPanel({
           answers,
           note: trimmed || undefined,
         });
-        swarmPendingClientTurnsRef.current.delete(key);
-        setSwarmUnconfirmedSends((prev) => {
-          if (!(key in prev)) return prev;
-          const next = { ...prev };
-          delete next[key];
-          return next;
-        });
+        pendingClientTurns.delete(key);
+        clearSwarmSendError(key);
         setSwarmQuestionDrafts((prev) => {
           const next = { ...prev };
           delete next[key];
@@ -2814,7 +2641,7 @@ export function ChatPanel({
         });
       }
     },
-    [swarmQuestions, activeSwarmQuestion, activeSwarmDraftKey, swarmQuestionBusyKeys, workspace.api],
+    [swarmQuestions, activeSwarmQuestion, activeSwarmDraftKey, swarmQuestionBusyKeys, workspace.api, pendingClientTurns, clearSwarmSendError],
   );
   const pickSwarmOption = useCallback(
     (label: string) => {
@@ -2836,12 +2663,13 @@ export function ChatPanel({
     (note: string) => {
       if (!activeSwarmDraftKey) return;
       const key = activeSwarmDraftKey;
+      pendingClientTurns.delete(key);
       setSwarmQuestionDrafts((prev) => {
         const cur = prev[key] ?? { picked: [], note: "" };
         return { ...prev, [key]: { ...cur, note } };
       });
     },
-    [activeSwarmDraftKey],
+    [activeSwarmDraftKey, pendingClientTurns],
   );
   const askDirectorFromSwarmQuestion = async () => {
     if (!activeSwarmQuestion || !activeSwarmDraftKey || swarmQuestionBusyKeys.has(activeSwarmDraftKey)) return;
@@ -2853,37 +2681,7 @@ export function ChatPanel({
     try {
       await send({
         starter: `Re \`${qid}\`: ${text}`,
-        preserveComposer: true,
-        pendingTurnSlot: {
-          get: () => swarmPendingClientTurnsRef.current.get(key) ?? null,
-          set: (value) => {
-            if (value) swarmPendingClientTurnsRef.current.set(key, value);
-            else swarmPendingClientTurnsRef.current.delete(key);
-          },
-        },
-        onUnconfirmedSend: (error) => {
-          setSwarmUnconfirmedSends((prev) => {
-            if (error === null) {
-              if (!(key in prev)) return prev;
-              const next = { ...prev };
-              delete next[key];
-              return next;
-            }
-            return { ...prev, [key]: error };
-          });
-        },
-        onAccepted: () => {
-          setSwarmUnconfirmedSends((prev) => {
-            if (!(key in prev)) return prev;
-            const next = { ...prev };
-            delete next[key];
-            return next;
-          });
-          setSwarmQuestionDrafts((prev) => {
-            const cur = prev[key] ?? { picked: [], note: "" };
-            return { ...prev, [key]: { ...cur, note: "" } };
-          });
-        },
+        swarmDraftKey: key,
       });
     } finally {
       setSwarmQuestionBusyKeys((prev) => {
@@ -2897,6 +2695,7 @@ export function ChatPanel({
 
   const askingNative = questions.part !== null;
   const askingSwarm = !askingNative && activeSwarmPart !== null;
+  const sendingError = askingSwarm && activeSwarmDraftKey ? swarmUnconfirmedSends[activeSwarmDraftKey] ?? null : unconfirmedSend;
   const asking = askingNative || askingSwarm;
   const autoCompactOffered = cacheCold && !busy && !asking && !bashMode && !!activeHarness?.supportsCompaction;
   const showQuestion = questions.show;
@@ -3779,18 +3578,12 @@ export function ChatPanel({
                   <span className="text-sm font-medium">{m.chat_drop_to_attach()}</span>
                 </div>
               )}
-              {(!askingSwarm ? unconfirmedSend : activeSwarmUnconfirmedSend) !== null && (
+              {sendingError !== null && (
                 <div id={unconfirmedSendId} role="alert" className="flex items-start gap-2 pt-2 px-3 text-sm text-text">
-                  <span className="flex-1" dir="auto">{m.chat_send_unconfirmed({ error: ltr((!askingSwarm ? unconfirmedSend : activeSwarmUnconfirmedSend) ?? "") })}</span>
+                  <span className="flex-1" dir="auto">{m.chat_message_not_sent({ error: ltr(sendingError) })}</span>
                   <button type="button" className="underline cursor-pointer" onClick={() => {
                     if (askingSwarm && activeSwarmDraftKey) {
-                      const key = activeSwarmDraftKey;
-                      setSwarmUnconfirmedSends((prev) => {
-                        if (!(key in prev)) return prev;
-                        const next = { ...prev };
-                        delete next[key];
-                        return next;
-                      });
+                      clearSwarmSendError(activeSwarmDraftKey);
                     } else {
                       composerLiveRef.current = { ...composerLiveRef.current, unconfirmedSend: null };
                       setUnconfirmedSend(null);
@@ -3848,10 +3641,12 @@ export function ChatPanel({
                 <ComposerAnnotations
                   annotations={annotations}
                   onClear={() => {
+                    pendingClientTurns.delete(stashKey);
                     setAnnotations([]);
                     window.requestAnimationFrame(() => composerRef.current?.focus());
                   }}
                   onRemove={(id) => {
+                    pendingClientTurns.delete(stashKey);
                     const remaining = annotations.filter((annotation) => annotation.id !== id);
                     setAnnotations(remaining);
                     if (remaining.length === 0) {
@@ -3950,7 +3745,7 @@ export function ChatPanel({
                   value={askingNative ? questions.answer.note : askingSwarm ? activeSwarmDraft.note : draft}
                   describedBy={[
                     demoHintVisible && demoHintId,
-                    (!askingSwarm ? unconfirmedSend : activeSwarmUnconfirmedSend) !== null && unconfirmedSendId,
+                    sendingError !== null && unconfirmedSendId,
                   ].filter(Boolean).join(" ") || undefined}
                   placeholder={
                     askingNative
@@ -4003,6 +3798,7 @@ export function ChatPanel({
                     }
                     setComposerCursor(cursor);
                     if (v === draft) return;
+                    pendingClientTurns.delete(stashKey);
                     const completedCommand =
                       typed && cursor > 0 && /\s/.test(v[cursor - 1]) && bashCommand(v) === null
                         ? slashCommandContext(v, cursor - 1)

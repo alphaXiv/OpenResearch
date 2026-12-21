@@ -1,6 +1,9 @@
 use std::path::PathBuf;
 
 pub fn config_dir() -> PathBuf {
+    if let Some(dir) = crate::shell_env::dev_config_dir() {
+        return dir;
+    }
     #[cfg(feature = "test-hooks")]
     let base = test_home().join(".config");
     #[cfg(not(feature = "test-hooks"))]
@@ -61,9 +64,10 @@ pub fn test_root() -> PathBuf {
 pub const PARENT_TEST_ROOT: &str = "ORX_PARENT_TEST_ROOT";
 
 #[cfg(feature = "test-hooks")]
-pub const REDIRECT_VARS: [&str; 12] = [
+pub const REDIRECT_VARS: [&str; 13] = [
     "ORX_DATA_DIR",
     "ORX_CACHE_DIR",
+    "ORX_CONFIG_DIR",
     "OPENCODE_CONFIG",
     "OPENCODE_CONFIG_DIR",
     "KIMI_CODE_HOME",

@@ -1580,7 +1580,7 @@
   "chat_toggle_plan_failed": "Không thể chuyển đổi chế độ Kế hoạch. Hãy thử lại.",
   "chat_asked_about_selection": "Đã hỏi về văn bản đã chọn",
   "chat_message_not_sent": "Tin nhắn chưa được gửi: {error}",
-  "chat_send_unconfirmed": "Tin nhắn này có thể đã được gửi. Kiểm tra cuộc trò chuyện trước khi gửi lại: {error}",
+  "chat_sending": "Đang gửi…",
   "chat_panel_bash": "Bash",
   "chat_panel_exit_bash_mode": "Thoát chế độ Bash",
   "chat_bash_busy": "Đợi lượt kết thúc trước khi chạy lệnh.",

@@ -1,10 +1,21 @@
 import { execFileSync, spawn } from 'node:child_process'
-import { copyFileSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer, type AddressInfo } from 'node:net'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
-import type { Page } from '@playwright/test'
-import { composer, expect, test } from '../src/test.ts'
+import type { Page, Route } from '@playwright/test'
+import type { LinkShape } from '../src/fake-ssh.ts'
+import type { Orx } from '../src/orx.ts'
+import { composer, expect, send, test } from '../src/test.ts'
 
 async function freePort() {
   const server = createServer()
@@ -25,6 +36,60 @@ async function addRemote(page: Page, host: string) {
   await expect(dialog.getByRole('checkbox', { name: /Keep this machine on the same version as this computer/ })).toBeChecked()
   await dialog.getByRole('button', { name: 'Connect', exact: true }).click()
   return dialog
+}
+
+function configureLink(home: string, shape: LinkShape) {
+  const link = path.join(home, 'tunnel-link.json')
+  writeFileSync(`${link}.tmp`, JSON.stringify(shape))
+  renameSync(`${link}.tmp`, link)
+}
+
+function remotePid(home: string, role: 'host' | 'attach') {
+  const command = role === 'host' ? 'up --no-browser --remote-host --port 0' : 'remote-host attach --expected-instance .*'
+  const pid = Number(execFileSync('pgrep', ['-fx', `${home}/[.]cargo/bin/orx ${command}`], { encoding: 'utf8' }))
+  expect(pid).toBeGreaterThan(1)
+  return pid
+}
+
+function probes(home: string) {
+  return statSync(path.join(home, 'session-probes'), { throwIfNoEntry: false })?.size ?? 0
+}
+
+async function createRemoteChat(page: Page, orx: Orx, remoteHome: string) {
+  const sessionsResponse = await page.request.get(`${orx.url}/api/remote/sessions`)
+  await expect(sessionsResponse).toBeOK()
+  const { sessions: [remote] } = await sessionsResponse.json()
+  const prefix = `/_orx/workspaces/${remote.id}`
+  const remoteApi = `${orx.url}${prefix}/api`
+  const headers = { origin: orx.url }
+  await orx.onboard(prefix)
+  const projectResponse = await page.request.post(`${remoteApi}/projects`, {
+    headers,
+    data: { name: 'Cluster Training', path: path.join(remoteHome, 'training'), createFolder: true, requireNewFolder: true, initializeGit: true },
+  })
+  await expect(projectResponse).toBeOK()
+  const { project } = await projectResponse.json()
+  const chatResponse = await page.request.post(`${remoteApi}/chat/sessions`, { headers, data: { projectId: project.id } })
+  await expect(chatResponse).toBeOK()
+  const { session } = await chatResponse.json()
+  const chat = `${remoteApi}/chat/sessions/${session.id}`
+  const rename = (title: string) => page.request.patch(chat, { headers, data: { title } })
+  return { remote, project, session, headers, rename, chat, workspace: `${orx.url}${prefix}` }
+}
+
+async function openRemoteChat(page: Page, orx: Orx, host: string) {
+  await orx.onboard()
+  const local = await orx.createProject('Local')
+  const home = orx.addRemote(host)
+  await local.open(page)
+  const dialog = await addRemote(page, host)
+  await expect(dialog.getByRole('heading', { name: /^Set up agents on / })).toBeVisible({ timeout: 60_000 })
+  await dialog.getByRole('button', { name: 'Done' }).click()
+  const { workspace, project, chat, rename } = await createRemoteChat(page, orx, home)
+  await expect(await rename('Check remote delivery')).toBeOK()
+  await page.getByRole('button', { name: /^Check remote delivery/ }).click()
+  await expect(composer(page)).toBeEditable()
+  return { home, local, workspace, project, chat }
 }
 
 test('a remote is kept on this computer’s build, a newer one connects, and one on a newer protocol asks to update this computer', async ({ page, launchOrx }) => {
@@ -67,23 +132,7 @@ test('the project sidebar groups remote chats and reconnects without hiding loca
   const dialog = await addRemote(page, 'gpu-sidebar')
   await expect(dialog.getByRole('heading', { name: /^Set up agents on / })).toBeVisible({ timeout: 60_000 })
   await dialog.getByRole('button', { name: 'Done' }).click()
-  const sessionsResponse = await page.request.get(`${orx.url}/api/remote/sessions`)
-  await expect(sessionsResponse).toBeOK()
-  const { sessions: [remote] } = await sessionsResponse.json()
-  const prefix = `/_orx/workspaces/${remote.id}`
-  const remoteApi = `${orx.url}${prefix}/api`
-  const headers = { origin: orx.url }
-  await orx.onboard(prefix)
-  const projectResponse = await page.request.post(`${remoteApi}/projects`, {
-    headers,
-    data: { name: 'Cluster Training', path: path.join(remoteHome, 'training'), createFolder: true, requireNewFolder: true, initializeGit: true },
-  })
-  await expect(projectResponse).toBeOK()
-  const { project } = await projectResponse.json()
-  const chatResponse = await page.request.post(`${remoteApi}/chat/sessions`, { headers, data: { projectId: project.id } })
-  await expect(chatResponse).toBeOK()
-  const { session } = await chatResponse.json()
-  const rename = (title: string) => page.request.patch(`${remoteApi}/chat/sessions/${session.id}`, { headers, data: { title } })
+  const { remote, project, session, headers, rename } = await createRemoteChat(page, orx, remoteHome)
   await expect(await rename('Training on the cluster')).toBeOK()
 
   const sidebar = page.getByRole('complementary').filter({ has: page.getByRole('button', { name: 'Customize view' }) })
@@ -125,6 +174,286 @@ test('the project sidebar groups remote chats and reconnects without hiding loca
   await reconnect.click()
   await expect(host).toHaveAttribute('aria-expanded', 'true', { timeout: 30_000 })
   await expect(renamed).toBeVisible()
+})
+
+test('a remote reconnects on its own after the link freezes and thaws', async ({ page, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx()
+  await orx.onboard()
+  const project = await orx.createProject('remote')
+  const remoteHome = orx.addRemote('gpu-stall')
+  await project.open(page)
+
+  const dialog = await addRemote(page, 'gpu-stall')
+  await expect(dialog.getByRole('heading', { name: /^Set up agents on \W?gpu-stall\W?$/ })).toBeVisible({ timeout: 60_000 })
+  await dialog.getByRole('button', { name: 'Done' }).click()
+  const sessions = async () => (await (await page.request.get(`${orx.url}/api/remote/sessions`)).json()).sessions
+  const [remote] = await sessions()
+  const master = path.join(remoteHome, 'tunnel.pid')
+  const original = readFileSync(master, 'utf8')
+  const stopped = path.join(remoteHome, 'stopped.json')
+  configureLink(remoteHome, { frozen: 'responses', refuseSession: true })
+  await expect.poll(() => probes(remoteHome), { message: 'a refused SSH session still answers while tunnel replies are lost' }).toBeGreaterThanOrEqual(2)
+  expect(readFileSync(master, 'utf8')).toBe(original)
+
+  configureLink(remoteHome, { frozen: true })
+  await expect.poll(() => existsSync(stopped), { message: 'the SSH session probe timed out and retired the master', timeout: 60_000 }).toBe(true)
+  expect(JSON.parse(readFileSync(stopped, 'utf8'))).toEqual({ pid: Number(original), forwarding: false })
+  configureLink(remoteHome, { latencyMs: 20, bytesPerSecond: 32_768 })
+  await expect.poll(() => existsSync(master) && readFileSync(master, 'utf8') !== original, { timeout: 30_000 }).toBe(true)
+  await expect.poll(async () => (await sessions())[0].status, { timeout: 30_000 }).toBe('connected')
+  await expect(await page.request.get(`${orx.url}/_orx/workspaces/${remote.id}/api/health`), 'the workspace answers through the shaped link').toBeOK()
+})
+
+for (const pauseAttach of [false, true]) {
+  test(`a paused remote host keeps its tunnel and admits the pending send once${pauseAttach ? ' when attachment stdin also stalls' : ''}`, async ({ page, agent, launchOrx }) => {
+    test.setTimeout(120_000)
+    const orx = await launchOrx()
+    const { home, chat } = await openRemoteChat(page, orx, 'gpu-pause')
+    const prompt = 'Train for one epoch.'
+    agent.script(prompt, [{ say: 'Epoch complete.' }])
+    const posted = Promise.withResolvers<Route>()
+    await page.route(`${chat}/message`, (route) => posted.resolve(route), { times: 1 })
+    await send(page, prompt)
+    const route = await posted.promise
+
+    const host = remotePid(home, 'host')
+    const attach = remotePid(home, 'attach')
+    const tunnel = () => readFileSync(path.join(home, 'tunnel.pid'), 'utf8')
+    const original = tunnel()
+    const before = probes(home)
+    const response = page.waitForResponse(`${chat}/message`)
+    const sending = page.getByRole('status').filter({ hasText: 'Sending…' })
+    const errors = page.getByText(/Reconnecting to|Message not sent/)
+    process.kill(host, 'SIGSTOP')
+    try {
+      if (pauseAttach) process.kill(attach, 'SIGSTOP')
+      await route.continue()
+      await expect(sending).toBeVisible()
+      await expect.poll(() => probes(home), { message: 'the gateway kept probing past the paced attachment timeout' }).toBeGreaterThanOrEqual(before + 2)
+      await expect(sending).toBeVisible()
+      await expect(errors).toHaveCount(0)
+    } finally {
+      process.kill(host, 'SIGCONT')
+      if (pauseAttach) process.kill(attach, 'SIGCONT')
+    }
+    expect((await response).ok()).toBe(true)
+    await expect(page.getByText('Epoch complete.')).toBeVisible()
+    await expect(sending).toBeHidden()
+    await expect(errors).toHaveCount(0)
+    expect(tunnel()).toBe(original)
+    expect(remotePid(home, 'attach')).toBe(attach)
+    const { messages } = await (await page.request.get(`${chat}/messages`)).json()
+    expect(messages.filter((message: { role: string }) => message.role === 'user')).toHaveLength(1)
+    expect(readFileSync(orx.agentLog, 'utf8').split('\n').filter((line) => line.includes('"session/prompt"'))).toHaveLength(1)
+  })
+}
+
+test('the gateway distinguishes a current attachment rejected by the host from a signed-out publish', async ({ page, agent, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx()
+  const { home, workspace, project } = await openRemoteChat(page, orx, 'gpu-expire')
+  const publish = await page.request.post(`${workspace}/api/projects/${project.id}/publish`, { headers: { origin: orx.url }, data: {} })
+  expect(publish.status()).toBe(401)
+  expect(await publish.json()).toEqual({ error: 'Sign in to OpenResearch to publish a link.' })
+
+  configureLink(home, { holdRequest: 'current-token' })
+  const held = page.request.get(`${workspace}/api/health?current-token`)
+  await agent.reached('current-token')
+  configureLink(home, { holdRequest: '/api/health ' })
+  const attach = remotePid(home, 'attach')
+  process.kill(attach, 'SIGSTOP')
+  try {
+    await expect.poll(async () => {
+      const preview = await page.request.get(`${workspace}/_orx/stop-host`)
+      return (await preview.json()).attachmentCount
+    }).toBe(0)
+    agent.release('current-token')
+    const response = await held
+    expect(response.status()).toBe(503)
+    expect(await response.json()).toEqual({ error: 'The remote OpenResearch connection is unavailable.' })
+    const { sessions: [remote] } = await (await page.request.get(`${orx.url}/api/remote/sessions`)).json()
+    expect(remote.status).toBe('connected')
+  } finally {
+    configureLink(home, {})
+    process.kill(attach, 'SIGCONT')
+  }
+  await expect.poll(async () => (await page.request.get(`${workspace}/api/health`)).ok(), { timeout: 30_000 }).toBe(true)
+})
+
+test('requests on an expired attachment get a gateway 503 before and after reconnecting', async ({ page, agent, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx()
+  await orx.onboard()
+  const home = orx.addRemote('gpu-detach')
+  await (await orx.createProject('Local')).open(page)
+  const dialog = await addRemote(page, 'gpu-detach')
+  await expect(dialog.getByRole('heading', { name: /^Set up agents on / })).toBeVisible({ timeout: 60_000 })
+  await dialog.getByRole('button', { name: 'Done' }).click()
+  const { sessions: [remote] } = await (await page.request.get(`${orx.url}/api/remote/sessions`)).json()
+  const workspace = `${orx.url}/_orx/workspaces/${remote.id}`
+  const headers = { origin: orx.url }
+  const hold = (holdRequest: string) => {
+    configureLink(home, { holdRequest })
+    return page.request.get(`${workspace}/api/health?${holdRequest}`, { timeout: 60_000 })
+  }
+  const disconnected = hold('before-reconnect')
+  await agent.reached('before-reconnect')
+  const rotated = hold('after-reconnect')
+  await agent.reached('after-reconnect')
+
+  await expect(await page.request.post(`${workspace}/_orx/disconnect`, { headers })).toBeOK()
+  await expect.poll(() => existsSync(path.join(home, 'tunnel.pid')), { message: 'cancel closed the listener while existing requests drained' }).toBe(false)
+  await expect.poll(async () => {
+    const preview = await page.request.get(`${workspace}/_orx/stop-host`)
+    return (await preview.json()).attachmentCount
+  }).toBe(0)
+  agent.release('before-reconnect')
+  expect((await disconnected).status()).toBe(503)
+
+  await expect(await page.request.post(`${workspace}/_orx/reconnect`, { headers })).toBeOK()
+  await expect.poll(async () => (await page.request.get(`${workspace}/api/health`)).ok(), { timeout: 30_000 }).toBe(true)
+  agent.release('after-reconnect')
+  const response = await rotated
+  expect(response.status()).toBe(503)
+  expect(await response.json()).toEqual({ error: 'The remote OpenResearch connection is unavailable.' })
+})
+
+test('a delivery check waits for the owner to finish preparing the worktree', async ({ page, agent, project }) => {
+  const { project: { repoPath } } = await (await page.request.get(`/api/projects/${project.id}`)).json()
+  const hook = path.join(repoPath, '.git', 'hooks', 'post-checkout')
+  writeFileSync(hook, `#!/bin/sh\nexec '${process.execPath}' -e 'fetch("${agent.url}/hold/checkout")'\n`, { mode: 0o755 })
+  agent.script('Prepare the data', [{ say: 'Ready to train.' }])
+  await page.route('**/api/events', (route) => route.abort())
+  await project.open(page)
+  const posted = page.waitForRequest('**/api/chat/sessions/*/message')
+  await send(page, 'Prepare the data with /preprocess@project')
+  const request = await posted
+  const { clientTurnId } = request.postDataJSON()
+  const sending = page.getByRole('status').filter({ hasText: 'Sending…' })
+  await expect(page.getByRole('feed').getByText('Prepare the data')).toBeVisible()
+  await expect(sending).toHaveCount(0)
+  await agent.reached('checkout')
+  const check = page.request.get(request.url().replace(/message$/, `submissions/${clientTurnId}`))
+  try {
+    await expect(sending).toBeVisible()
+  } finally {
+    agent.release('checkout')
+  }
+  expect(await (await check).json()).toEqual({ accepted: true })
+  await expect(sending).toBeHidden()
+  await expect(page.getByRole('feed').getByText('Prepare the data')).toBeVisible()
+  await page.unroute('**/api/events')
+  await page.reload()
+  await expect(page.getByText('Ready to train.')).toBeVisible()
+})
+
+test('a 404 ends the delivery check while the chat is still open', async ({ page, project }) => {
+  await project.open(page)
+  await page.route('**/api/chat/sessions/*/message', (route) => route.abort('connectionfailed'))
+  const checks = '**/api/chat/sessions/*/submissions/*'
+  let attempts = 0
+  await page.route(checks, (route) => {
+    attempts++
+    const url = route.request().url().replace(/sessions\/[^/]+\/submissions/, 'sessions/missing/submissions')
+    return route.continue({ url })
+  })
+  const check = page.waitForResponse(checks)
+  const prompt = 'Run another epoch.'
+  await send(page, prompt)
+  expect((await check).status()).toBe(404)
+  await expect(page.getByRole('alert')).toContainText('Message not sent')
+  await expect(composer(page)).toHaveText(prompt)
+  await expect(page.getByRole('feed').getByText(prompt)).toHaveCount(0)
+  expect(attempts).toBe(1)
+})
+
+test('retrying a side question after late delivery reuses its turn ID and reaches the agent once', async ({ page, agent, project, orx }) => {
+  agent.script('Plan the run.', [{ say: 'Use the baseline.' }])
+  await project.open(page)
+  await send(page, 'Plan the run.')
+  await expect(page.getByText('Use the baseline.')).toBeVisible()
+
+  const endpoint = '**/api/chat/sessions/*/message'
+  await page.route(endpoint, (route) => route.abort('connectionfailed'), { times: 1 })
+  const first = page.waitForRequest(endpoint)
+  const check = page.waitForResponse('**/api/chat/sessions/*/submissions/*')
+  const question = 'Which batch size?'
+  await send(page, `/side ${question}`)
+  const request = await first
+  const { clientTurnId } = request.postDataJSON()
+  expect(clientTurnId).toBeTruthy()
+  expect(await (await check).json()).toEqual({ accepted: false })
+  const side = page.getByRole('complementary').filter({ has: page.getByRole('textbox', { name: 'Side chat title' }) })
+  await expect(side.getByRole('alert')).toContainText('Message not sent')
+  const draft = side.getByRole('textbox', { name: /^Ask a follow-up/ })
+  await expect(draft).toHaveText(question)
+
+  agent.script(question, [{ say: 'Use 32.' }])
+  const late = await page.request.post(request.url(), { headers: { origin: orx.url }, data: request.postDataJSON() })
+  await expect(late).toBeOK()
+  await expect(side.getByText('Use 32.')).toBeVisible()
+  const retry = page.waitForResponse(request.url())
+  await draft.press('Enter')
+  const response = await retry
+  expect(response.request().postDataJSON().clientTurnId).toBe(clientTurnId)
+  expect(await response.json()).toMatchObject({ ok: true, turn: { existing: true } })
+  await expect(side.getByRole('alert')).toHaveCount(0)
+  await expect(side.getByRole('feed').getByText(question, { exact: true })).toHaveCount(1)
+  const { messages } = await (await page.request.get(request.url().replace(/message$/, 'messages'))).json()
+  expect(messages.filter((message: { role: string }) => message.role === 'user')).toHaveLength(1)
+})
+
+test('a lost send stays pending until the remote confirms it once', async ({ page, agent, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx()
+  const { home, local, chat } = await openRemoteChat(page, orx, 'gpu-send')
+  const prompt = 'Measure validation loss.'
+  const checks = `${chat}/submissions/*`
+  await page.route(`${chat}/message`, (route) => route.abort('connectionfailed'), { times: 1 })
+  await page.route(checks, (route) => route.abort('connectionfailed'))
+  const first = page.waitForRequest(`${chat}/message`)
+  await send(page, prompt)
+  const { clientTurnId } = (await first).postDataJSON()
+  const check = `${chat}/submissions/${clientTurnId}`
+  const sending = page.getByRole('status').filter({ hasText: 'Sending…' })
+  await expect(sending).toBeVisible()
+  await page.goBack()
+  await expect(page).toHaveURL(new RegExp(`/projects/${local.id}`))
+  const missing = page.waitForResponse(check)
+  await page.unroute(checks)
+  expect(await (await missing).json()).toEqual({ accepted: false })
+  await page.goForward()
+  await expect(composer(page)).toHaveText(prompt)
+  await expect(page.getByRole('alert')).toContainText('Message not sent')
+  await expect(page.getByRole('feed').getByText(prompt, { exact: true })).toHaveCount(0)
+  await expect(sending).toBeHidden()
+
+  agent.script(prompt, [{ hold: 'submitted' }, { say: 'Validation complete.' }])
+  const posted = page.waitForRequest(`${chat}/message`)
+  configureLink(home, { frozen: 'responses' })
+  await composer(page).press('Enter')
+  expect((await posted).postDataJSON().clientTurnId).toBe(clientTurnId)
+  await agent.reached('submitted')
+  const failed = page.waitForResponse(check)
+  configureLink(home, { drop: true })
+  expect((await failed).ok()).toBe(false)
+  expect((await page.waitForResponse(check)).ok()).toBe(false)
+  await expect(sending).toBeVisible()
+  await expect(page.getByRole('feed').getByText(prompt, { exact: true })).toBeVisible()
+  await expect(page.getByText(prompt, { exact: true })).toHaveCount(1)
+  await expect(page.getByText(/Message not sent/)).toHaveCount(0)
+
+  const confirmed = page.waitForResponse((response) => response.url() === check && response.ok())
+  configureLink(home, {})
+  expect(await (await confirmed).json()).toEqual({ accepted: true })
+  await expect(sending).toBeHidden()
+  agent.release('submitted')
+  await expect(page.getByText('Validation complete.')).toBeVisible()
+  await expect(page.getByRole('feed').getByText(prompt, { exact: true })).toBeVisible()
+  await expect(composer(page)).not.toContainText(prompt)
+  const { messages } = await (await page.request.get(`${chat}/messages`)).json()
+  expect(messages.filter((message: { role: string }) => message.role === 'user')).toHaveLength(1)
 })
 
 test('a remote that fails to connect offers a chat on this computer to debug it', async ({ page, launchOrx }) => {

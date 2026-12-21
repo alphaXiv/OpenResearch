@@ -20,6 +20,8 @@ import { useQuery } from "@tanstack/react-query";
 import { mutCancelRun, mutDeleteExperiment, mutSetExperimentArchived } from "./queries/projects";
 import { mutUpdateUiState } from "./queries/settings";
 import { mutDeleteChatSession, mutPatchChatSession } from "./queries/chat";
+import { LOCAL_PREFIX } from "./queries/chatState";
+import { EMPTY_COMPOSER_STASH, turnSignature } from "./composerStash";
 
 import { useBlocker, useRouter, useRouterState } from "@tanstack/react-router";
 import {
@@ -86,6 +88,7 @@ import {
   DEMO_MAIN_SESSION_ID,
   DEMO_OVERVIEW_ARTIFACT,
   isDemoProjectId,
+  UnconfirmedSendError,
   type FirstAction,
   type AgentSelection,
   type Project,
@@ -1450,18 +1453,51 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       showAlert(m.side_chat_open_failed({ error: errorText(error) }), "error");
       return;
     }
-    if (!isCurrentScope(scope) || deletedSessionIds.has(session.id) || deletedSessionIds.has(parentSessionId)) return;
-    setScopedQueryData(listChatSessionsQuery(session.projectId).queryKey, (current) =>
-      current && [session, ...current.filter((row) => row.id !== session.id)]);
-    if (navigationRef.current.activeSessionId === parentSessionId) focusSideTab(session.id);
-    if (!question) return;
+    const { id: sessionId, projectId } = session;
+    const active = () => isCurrentScope(scope) && !deletedSessionIds.has(sessionId) && !deletedSessionIds.has(parentSessionId);
+    if (!active()) return;
+    setScopedQueryData(listChatSessionsQuery(projectId).queryKey, (current) =>
+      current && [session, ...current.filter((row) => row.id !== sessionId)]);
+    if (navigationRef.current.activeSessionId === parentSessionId) focusSideTab(sessionId);
+
+    const clientTurnId = `ct_${crypto.randomUUID()}`;
+    const messageId = `${LOCAL_PREFIX}${clientTurnId}`;
     try {
-      await queryClient.fetchQuery(getChatMessagesQuery(session.id));
-      await sendChatMessage(session.id, question);
+      await queryClient.fetchQuery(getChatMessagesQuery(sessionId));
+      if (!active()) return;
+      workspace.chat.dispatchChat(projectId, {
+        type: "optimisticUser", sessionId, id: messageId, text: question, attachments: [], annotations: [],
+      });
+      const response = await sendChatMessage(sessionId, question, clientTurnId);
+      if (!active()) return;
+      const refresh = "turn" in response && (response.turn.queued || response.turn.existing);
+      workspace.chat.dispatchChat(projectId, { type: refresh ? "removeLocal" : "confirmLocal", sessionId, messageId });
+      if (refresh) await refreshChatMessages(sessionId).catch(() => {});
     } catch (error) {
-      showAlert(errorText(error), "error");
+      if (!active()) return;
+      const accepted = error instanceof UnconfirmedSendError
+        ? await workspace.api.getChatSubmission(sessionId, clientTurnId, active)
+        : false;
+      if (accepted === undefined) return;
+      if (accepted) {
+        workspace.chat.dispatchChat(projectId, { type: "confirmLocal", sessionId, messageId });
+        await refreshChatMessages(sessionId).catch(() => {});
+        if (!active()) return;
+      }
+      workspace.chat.dispatchChat(projectId, { type: "removeLocal", sessionId, messageId });
+      if (accepted) return;
+
+      const key = `${scope[1]}:side:${sessionId}`;
+      if (error instanceof UnconfirmedSendError && !workspace.composers.pendingClientTurns.has(key)) {
+        workspace.composers.pendingClientTurns.set(key, { signature: turnSignature(question), id: clientTurnId, mode: null, options: {} });
+      }
+      workspace.composers.restoreFailed(key, {
+        ...EMPTY_COMPOSER_STASH,
+        draft: question,
+        unconfirmedSend: error instanceof Error ? error.message : String(error),
+      });
     }
-  }, [focusSideTab, workspaceScope, openSideChat, isCurrentScope, deletedSessionIds, setScopedQueryData, listChatSessionsQuery, queryClient, getChatMessagesQuery, sendChatMessage]);
+  }, [focusSideTab, workspaceScope, openSideChat, isCurrentScope, deletedSessionIds, setScopedQueryData, listChatSessionsQuery, queryClient, getChatMessagesQuery, sendChatMessage, workspace, refreshChatMessages]);
 
   const closeSideTab = forgetSideTab;
 

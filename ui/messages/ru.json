@@ -1580,7 +1580,7 @@
   "chat_toggle_plan_failed": "Не удалось переключить режим плана. Попробуйте ещё раз.",
   "chat_asked_about_selection": "Вопрос о выделенном тексте",
   "chat_message_not_sent": "Сообщение не отправлено: {error}",
-  "chat_send_unconfirmed": "Сообщение, возможно, уже отправлено. Проверьте переписку, прежде чем отправлять снова: {error}",
+  "chat_sending": "Отправка…",
   "chat_panel_bash": "Bash",
   "chat_panel_exit_bash_mode": "Выйти из режима Bash",
   "chat_bash_busy": "Дождитесь окончания хода, прежде чем выполнять команду.",

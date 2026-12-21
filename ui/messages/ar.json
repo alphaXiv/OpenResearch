@@ -1579,7 +1579,7 @@
   "chat_toggle_plan_failed": "تعذّر تبديل وضع التخطيط. حاول مجددًا.",
   "chat_asked_about_selection": "سأل عن النص المحدد",
   "chat_message_not_sent": "لم تُرسل الرسالة: {error}",
-  "chat_send_unconfirmed": "ربما أُرسلت هذه الرسالة. تحقق من المحادثة قبل إعادة إرسالها: {error}",
+  "chat_sending": "جارٍ الإرسال…",
   "chat_panel_bash": "Bash",
   "chat_panel_exit_bash_mode": "الخروج من وضع Bash",
   "chat_bash_busy": "انتظر انتهاء الجولة قبل تنفيذ أمر.",

@@ -1580,7 +1580,7 @@
   "chat_toggle_plan_failed": "Nie udało się przełączyć trybu planowania. Spróbuj ponownie.",
   "chat_asked_about_selection": "Zapytano o zaznaczony tekst",
   "chat_message_not_sent": "Nie wysłano wiadomości: {error}",
-  "chat_send_unconfirmed": "Ta wiadomość mogła zostać wysłana. Sprawdź rozmowę przed ponownym wysłaniem: {error}",
+  "chat_sending": "Wysyłanie…",
   "chat_panel_bash": "Bash",
   "chat_panel_exit_bash_mode": "Wyjdź z trybu Bash",
   "chat_bash_busy": "Poczekaj na zakończenie odpowiedzi przed uruchomieniem polecenia.",

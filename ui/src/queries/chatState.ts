@@ -22,7 +22,7 @@ export type Action =
     annotations: { text: string }[];
     uploadIds?: number[];
   }
-  | { type: "removeLocal"; sessionId: string; messageId: string }
+  | { type: "removeLocal" | "confirmLocal"; sessionId: string; messageId: string }
   | { type: "busy"; sessionId: string; busy: boolean }
   | { type: "setQueued"; sessionId: string; items: QueuedMessage[] };
 
@@ -184,17 +184,22 @@ export function reducer(state: ChatState, action: Exclude<Action, { type: "busy"
           : { ...state.activeLeafBySession, [action.sessionId]: msg.id },
       };
     }
+    case "confirmLocal":
     case "removeLocal": {
       const list = state.messagesBySession[action.sessionId] ?? [];
-      const removed = list.find((m) => m.id === action.messageId);
-      if (!removed) return state;
+      const local = list.find((m) => m.id === action.messageId);
+      if (!local) return state;
+      if (action.type === "confirmLocal") {
+        const next = list.map((message) => message === local ? { ...message, completedAt: Date.now() } : message);
+        return { ...state, messagesBySession: { ...state.messagesBySession, [action.sessionId]: next } };
+      }
       const next = list.filter((m) => m.id !== action.messageId);
       const leaf = state.activeLeafBySession[action.sessionId] ?? null;
       return {
         ...state,
         messagesBySession: { ...state.messagesBySession, [action.sessionId]: next },
         activeLeafBySession: leaf === action.messageId
-          ? { ...state.activeLeafBySession, [action.sessionId]: removed.parentId ?? null }
+          ? { ...state.activeLeafBySession, [action.sessionId]: local.parentId ?? null }
           : state.activeLeafBySession,
       };
     }

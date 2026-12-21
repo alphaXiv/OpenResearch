@@ -205,12 +205,7 @@ impl Chats {
         let _changing = (self.project_change)(&guarded.id).ok_or_else(|| anyhow!(BUSY))?;
         let mut reserved = Vec::new();
         for id in &checked {
-            let reservation = self.turns.reserve(
-                id,
-                Reserve::Switch {
-                    allow_queued: false,
-                },
-            );
+            let reservation = self.turns.reserve(id, Reserve::Switch);
             reserved.push(reservation.await.ok_or_else(|| anyhow!(BUSY))?);
         }
         for id in &checked {
