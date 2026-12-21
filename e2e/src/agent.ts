@@ -7,6 +7,7 @@ export type Step = { say: string } | { think: string } | { plan: string } | { ho
   | { question: string; options: string[] }
   | { usageLimit: 'fable' | 'credits' | 'both' | 'account' | 'weekly' | 'model' | 'unknown' }
   | { nativeRetry: string }
+  | { fail: string; wake: string }
   | { subagent: string }
 
 export type SteerFault = { hold?: string; reject?: string; quiet?: boolean; fail?: 'admitted' | 'lost' }
