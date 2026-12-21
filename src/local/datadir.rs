@@ -274,7 +274,9 @@ fn copy_tree(
             }
         } else if ft.is_file() {
             let n = std::fs::copy(&from, &to)?;
-            *copied += n;
+            if src == keep || !src.starts_with(keep) {
+                *copied += n;
+            }
             on_progress(MoveProgress {
                 phase: MovePhase::Copying,
                 copied_bytes: *copied,
