@@ -21,7 +21,7 @@ foreach ($kind in 'junction-dir', 'junction-file') {
   & "$Root\linktool.exe" guarded "$work\$kind.json"
   "node plain read: $(& "$Root\node.exe" -e "try{console.log(require('fs').readFileSync(process.argv[1],'utf8').trim())}catch(e){console.log(e.message)}" "$work\$kind.json")"
 }
-$jobs = foreach ($part in 'share', 'exec', 'race', 'config', 'link') {
+$jobs = foreach ($part in 'share', 'exec', 'race', 'config', 'link', 'save') {
   $log = "$work\$part.log"
   $process = Start-Process "$Root\node.exe" -ArgumentList "`"$Root\probe.mjs`"", "`"$Codex`"", "`"$work\w-$part`"", "`"$Root\linktool.exe`"", $Rounds, $part -RedirectStandardOutput $log -RedirectStandardError "$log.err" -PassThru -NoNewWindow
   [pscustomobject]@{ Part = $part; Log = $log; Process = $process }

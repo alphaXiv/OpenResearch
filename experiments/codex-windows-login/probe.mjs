@@ -274,13 +274,17 @@ async function ephemeral(round) {
   const before = snapshot(w.user)
   const lists = await userView(w.backend, w.user)
   const settled = snapshot(w.user)
+  const sandboxLog = () => files(w.user).filter(file => /^\.sandbox\/.*\.log$/.test(file)).map(file => fs.readFileSync(path.join(w.user, file), 'utf8')).join('')
+  const logged = sandboxLog().length
   const { code, out } = await run(
     bin,
     ['exec', '--ephemeral', '--json', '--skip-git-repo-check', ...configArgs(w.backend, [sqlite(w.orx), 'sandbox_mode="read-only"', 'model="gpt-5.4"']), 'PROBE:one-shot'],
     { env: codexEnv(w.backend, w.user), cwd: w.cwd },
   )
   const diff = changes(settled, snapshot(w.user))
+  const gained = sandboxLog().slice(logged)
   const after = await userView(w.backend, w.user)
+  check(round, '1e sandbox log lines added by exec', null, gained.replaceAll(base, 'BASE'))
   check(round, '1e exec --ephemeral answers', code === 0 && out.includes('reply to one-shot'), code === 0 ? '' : out.slice(-600))
   check(round, '1e no file added, changed or removed in the user home', !diff.added.length && !diff.changed.length && !diff.removed.length, brief(diff))
   check(round, '1e no chat file and no new listing', chats(w.user).length === 1 && after.every.length === lists.every.length, { chats: chats(w.user).length, every: after.every.length })
@@ -360,6 +364,31 @@ async function linkedLogin(round, kind) {
   w.backend.close()
 }
 
+async function saveThroughLink(round, kind) {
+  const w = await world(`save ${kind} ${round}`)
+  const link = path.join(w.orx, 'auth.json')
+  const id = what => `2 save ${kind}: ${what}`
+  try {
+    fs.copyFileSync(w.auth, link)
+    const app = await AppServer.open(bin, w.backend, w.orx)
+    const { thread } = await app.call('thread/start', setup(w.cwd))
+    const loaded = await app.turn(thread.id, 'PROBE:load')
+    fs.rmSync(link)
+    makeLink(kind, w.auth, link)
+    w.backend.valid = 77
+    const turn = await app.turn(thread.id, 'PROBE:refresh').catch(error => ({ status: error.message }))
+    await app.close()
+    check(round, id('refresh after a good load reaches the real file'), turn.status === 'completed' && savedSerial(w.auth) === 100,
+      { loaded: loaded.status, turn: turn.status, error: turn.error?.message, refreshes: w.backend.refreshes, real: savedSerial(w.auth), realIs: describe(w.auth), link: describe(link) })
+    const login = spawnSync(bin, ['login', '--with-api-key', ...configArgs(w.backend)], { env: codexEnv(w.backend, w.orx), input: 'sk-fake-not-a-key\n', encoding: 'utf8', timeout: 30000 })
+    check(round, id('fake API key login reaches the real file'), read(w.auth).OPENAI_API_KEY === 'sk-fake-not-a-key',
+      { code: login.status, out: `${login.stdout}${login.stderr}`.slice(-300), real: describe(w.auth), link: describe(link) })
+  } catch (error) {
+    check(round, id('stopped early'), false, error.message)
+  }
+  w.backend.close()
+}
+
 const version = await run(bin, ['--version'], {})
 console.log(`codex ${version.out.trim()} on ${process.platform}, node ${process.version}, rounds ${rounds}`)
 const guard = setTimeout(() => {
@@ -381,6 +410,8 @@ for (let round = 1; round <= Number(rounds); round++) {
   await attempt(round, 'config', () => subAgentConfig(round))
   const kinds = windows ? ['hardlink', 'symlink', 'junction-dir', 'junction-file'] : ['hardlink', 'symlink']
   await Promise.all(kinds.map(kind => attempt(round, `link ${kind}`, () => linkedLogin(round, kind))))
+  const saves = windows ? ['symlink', 'junction-dir'] : ['symlink']
+  await Promise.all(saves.map(kind => attempt(round, `save ${kind}`, () => saveThroughLink(round, kind))))
 }
 clearTimeout(guard)
 console.log('\nSUMMARY')
