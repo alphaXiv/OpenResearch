@@ -152,17 +152,17 @@ test('a chat in a project moves into a new one once its turn ends', async ({ pag
 
 test('a stopped chat holding a queued message moves into a new project at once', async ({ page, project, agent, orx }) => {
   const folder = path.join(orx.root, 'kept', 'held-queue')
-  agent.script('Train for ten epochs.', [{ say: 'Epoch 1 of 10. ' }, { hold: 'training' }, { say: 'Epoch 2 of 10.' }])
+  agent.script('Run the held-queue experiment.', [{ say: 'Epoch 1 of 10. ' }, { hold: 'held-queue' }, { say: 'Epoch 2 of 10.' }])
   await project.open(page)
-  await send(page, 'Train for ten epochs.')
-  await agent.reached('training')
+  await send(page, 'Run the held-queue experiment.')
+  await agent.reached('held-queue')
   await send(page, 'Plot the loss.')
   await expect(page.getByText('Queued', { exact: true })).toHaveCount(1)
   await page.getByRole('button', { name: 'Stop', exact: true }).click()
   const heldMessage = page.getByRole('button', { name: /Send queued message now:.*Plot the loss\./ })
   await expect(heldMessage).toBeVisible()
 
-  await page.getByRole('complementary').getByRole('button', { name: /^Train for ten epochs\./ }).click({ button: 'right' })
+  await page.getByRole('complementary').getByRole('button', { name: /^Run the held-queue experiment\./ }).click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Move to a new project…' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('textbox', { name: 'Project name' }).fill('Held queue')
