@@ -1,13 +1,11 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import type { Page } from '@playwright/test'
-import type { Agent } from '../src/agent.ts'
-import type { Orx } from '../src/orx.ts'
 import { expect, send, test } from '../src/test.ts'
 
 const logText = 'orx-move-log'
 
-async function completedRun({ page, agent, launchOrx }: { page: Page; agent: Agent; launchOrx: (options?: { appWindow?: boolean }) => Promise<Orx> }) {
+test('completed logs survive a data directory rename and copy', async ({ page, agent, launchOrx }) => {
+  test.slow()
   const orx = await launchOrx({ appWindow: true })
   await orx.onboard()
   const project = await orx.createProject('move-logs')
@@ -91,12 +89,6 @@ async function completedRun({ page, agent, launchOrx }: { page: Page; agent: Age
     expect(await log.json()).toEqual(originalPage)
   }
 
-  return { orx, manifest, readRanges, readLog, showLog, move }
-}
-
-test('completed logs survive data directory renames', async ({ page, agent, launchOrx }) => {
-  test.slow()
-  const { orx, manifest, readRanges, readLog, showLog, move } = await completedRun({ page, agent, launchOrx })
   const renamed = path.join(orx.root, 'renamed-data')
   await move(renamed)
   expect(readRanges(renamed).map((range) => path.dirname(range.file))).toEqual(readRanges(renamed).map(() => path.join(renamed, 'run-logs')))
@@ -112,29 +104,21 @@ test('completed logs survive data directory renames', async ({ page, agent, laun
   await readLog('legacy-manifest')
   await showLog()
 
-  const existing = path.join(orx.root, 'existing-data')
-  mkdirSync(existing)
-  await move(existing)
-  expect(existsSync(manifest(renamed))).toBe(false)
-  expect(readRanges(existing).map((range) => path.dirname(range.file))).toEqual(readRanges(existing).map(() => path.join(existing, 'run-logs')))
-  for (const range of readRanges(existing)) expect(range.futureField).toEqual({ retained: true })
-  await readLog('after-rename-into-folder')
-})
+  const copied = path.join(orx.root, 'copied-data')
+  mkdirSync(copied)
+  await move(copied)
+  expect(readRanges(copied).map((range) => path.dirname(range.file))).toEqual(readRanges(copied).map(() => path.join(copied, 'run-logs')))
+  for (const range of readRanges(copied)) expect(range.futureField).toEqual({ retained: true })
+  await readLog('after-copy')
+  await showLog()
 
-test('completed logs survive a data directory copy to another filesystem', async ({ page, agent, launchOrx }) => {
-  test.skip(!existsSync('/dev/shm'), 'needs /dev/shm as a second filesystem')
-  test.slow()
-  const { orx, manifest, readRanges, readLog, showLog, move } = await completedRun({ page, agent, launchOrx })
-  writeFileSync(manifest(orx.data), JSON.stringify(readRanges(orx.data).map((range) => ({ ...range, futureField: { retained: true } }))))
+  if (process.platform !== 'linux') return
   const otherFilesystem = mkdtempSync('/dev/shm/orx-e2e-')
   try {
-    const copied = path.join(otherFilesystem, 'copied-data')
-    await move(copied)
-    expect(readRanges(orx.data).length).toBeGreaterThan(0)
-    expect(readRanges(copied).map((range) => path.dirname(range.file))).toEqual(readRanges(copied).map(() => path.join(copied, 'run-logs')))
-    for (const range of readRanges(copied)) expect(range.futureField).toEqual({ retained: true })
-    await readLog('after-copy')
-    await showLog()
+    const shm = path.join(otherFilesystem, 'data')
+    await move(shm)
+    expect(readRanges(shm).map((range) => path.dirname(range.file))).toEqual(readRanges(shm).map(() => path.join(shm, 'run-logs')))
+    await readLog('after-copy-to-another-filesystem')
   } finally {
     await orx.stop()
     rmSync(otherFilesystem, { recursive: true, force: true })

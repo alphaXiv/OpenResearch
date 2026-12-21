@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
@@ -70,7 +68,7 @@ pub fn validate_target(target: &Path, intent: TargetIntent) -> Result<ValidateRe
         }
     }
 
-    let tree_bytes = dir_size(&current);
+    let tree_bytes = dir_size(&current, &current.join("keep"));
     let free_bytes = available_bytes(parent);
     if intent == TargetIntent::Move {
         if let Some(free) = free_bytes {
@@ -139,135 +137,71 @@ pub fn move_data_dir(
     // Size the tree AFTER the checkpoint — TRUNCATE reclaims the WAL, so a
     // pre-checkpoint total would mismatch the post-checkpoint copy and fail
     // verification (or mask a short copy).
-    let sizes = measure(&source);
-    let total = sizes.values().sum();
-    let target_existed = target.exists();
+    let total = dir_size(&source, &source.join("keep"));
 
-    on_progress(MoveProgress {
-        phase: MovePhase::Copying,
-        copied_bytes: 0,
-        total_bytes: total,
-    });
-    match rename_onto(&source, &target) {
-        Ok(()) => {
-            finalize_rename(&source, &target, total, &on_progress)?;
-            return Ok(MoveOutcome {
-                path: target.to_string_lossy().into_owned(),
-                old_path_left: None,
-            });
+    let target_parent = target.parent().unwrap_or(&target);
+    let emptied = |target: &Path| match std::fs::remove_dir(target) {
+        Ok(()) => true,
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    };
+    if same_device(&source, target_parent) && emptied(&target) {
+        on_progress(MoveProgress {
+            phase: MovePhase::Copying,
+            copied_bytes: 0,
+            total_bytes: total,
+        });
+        match std::fs::rename(&source, &target) {
+            Ok(()) => {
+                finalize_rename(&source, &target, total, &on_progress)?;
+                return Ok(MoveOutcome {
+                    path: target.to_string_lossy().into_owned(),
+                    old_path_left: None,
+                });
+            }
+            // EXDEV: the ancestor-walk mis-judged the device (e.g. the volume
+            // mounts *at* the target). Fall through to the copy path.
+            #[cfg(unix)]
+            Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {}
+            Err(e) => return Err(anyhow!("Rename to {} failed: {e}", target.display())),
         }
-        Err(error) => eprintln!(
-            "orx up: could not rename {} to {}, copying instead: {error}",
-            source.display(),
-            target.display()
-        ),
     }
 
-    let mut progress = Copied {
-        bytes: 0,
+    std::fs::create_dir_all(&target)
+        .map_err(|e| anyhow!("Can't create {}: {e}", target.display()))?;
+    let mut copied = 0u64;
+    copy_tree(
+        &source,
+        &target,
+        &source.join("keep"),
+        &mut copied,
         total,
-        keep: source.join("keep"),
-        target: target.clone(),
-        created: Vec::new(),
-    };
-    let copied = std::fs::create_dir_all(&target)
-        .map_err(|e| anyhow!("Can't create {}: {e}", target.display()))
-        .and_then(|()| {
-            copy_tree(&source, &target, false, &mut progress, &on_progress)
-                .map_err(|e| anyhow!("Copy failed: {e}"))
-        })
-        .and_then(|()| {
-            on_progress(MoveProgress {
-                phase: MovePhase::Verifying,
-                copied_bytes: progress.bytes,
-                total_bytes: total,
-            });
-            verify(&sizes, &target)
-        });
-    if let Err(error) = copied {
-        return Err(discard_copy(&progress, target_existed, error));
+        &on_progress,
+    )
+    .map_err(|e| anyhow!("Copy failed: {e}"))?;
+
+    on_progress(MoveProgress {
+        phase: MovePhase::Verifying,
+        copied_bytes: copied,
+        total_bytes: total,
+    });
+    let copied_size = dir_size(&target, &target.join("keep"));
+    if copied_size < total {
+        return Err(anyhow!(
+            "Verification failed: copied {} ({copied_size} bytes) but expected {} ({total} bytes). Old data left untouched.",
+            human_bytes(copied_size),
+            human_bytes(total)
+        ));
     }
 
     if let Err(error) = finalize(&source, &target, total, &on_progress) {
         restore_references(&source, &target)
             .map_err(|restore| anyhow!("Move failed: {error}. {restore}"))?;
-        return Err(discard_copy(&progress, target_existed, error));
+        return Err(error);
     }
     Ok(MoveOutcome {
         path: target.to_string_lossy().into_owned(),
         old_path_left: Some(source.to_string_lossy().into_owned()),
     })
-}
-
-fn rename_onto(source: &Path, target: &Path) -> std::io::Result<()> {
-    if target.exists() {
-        std::fs::remove_dir(target)?;
-    }
-    std::fs::rename(source, target)
-}
-
-fn verify(sizes: &BTreeMap<OsString, u64>, target: &Path) -> Result<()> {
-    let copied = measure(target);
-    let short: Vec<String> = sizes
-        .iter()
-        .filter_map(|(name, &expected)| {
-            let got = copied.get(name).copied().unwrap_or(0);
-            (got < expected)
-                .then(|| format!("{} ({got} of {expected} bytes)", Path::new(name).display()))
-        })
-        .collect();
-    if short.is_empty() {
-        return Ok(());
-    }
-    Err(anyhow!(
-        "Verification failed: the copy in {} is missing data from {}",
-        target.display(),
-        short.join(", ")
-    ))
-}
-
-fn discard_copy(
-    copy: &Copied,
-    target_existed: bool,
-    error: system::error::Error,
-) -> system::error::Error {
-    match remove_copied(copy, target_existed) {
-        Ok(()) => anyhow!("{error}. Old data left untouched."),
-        Err(left) => anyhow!(
-            "{error}. Old data left untouched, but the partial copy could not be removed \
-             ({left}). Delete {} before moving there again.",
-            copy.target.display()
-        ),
-    }
-}
-
-fn remove_copied(copy: &Copied, target_existed: bool) -> std::io::Result<()> {
-    for path in &copy.created {
-        let kind = match std::fs::symlink_metadata(path) {
-            Ok(metadata) => metadata.file_type(),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(with_path(path, error)),
-        };
-        let removed = if kind.is_dir() {
-            std::fs::remove_dir_all(path)
-        } else {
-            std::fs::remove_file(path).or_else(|_| std::fs::remove_dir(path))
-        };
-        removed.map_err(|error| with_path(path, error))?;
-    }
-    if !target_existed {
-        match std::fs::remove_dir(&copy.target) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                return Err(with_path(&copy.target, error))
-            }
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
-fn with_path(path: &Path, error: std::io::Error) -> std::io::Error {
-    std::io::Error::new(error.kind(), format!("{}: {error}", path.display()))
 }
 
 fn finalize(
@@ -319,126 +253,49 @@ fn restore_references(source: &Path, target: &Path) -> Result<()> {
     )
 }
 
-struct Copied {
-    bytes: u64,
-    total: u64,
-    keep: PathBuf,
-    target: PathBuf,
-    created: Vec<PathBuf>,
-}
-
 fn copy_tree(
     src: &Path,
     dst: &Path,
-    keeper: bool,
-    progress: &mut Copied,
+    keep: &Path,
+    copied: &mut u64,
+    total: u64,
     on_progress: &impl Fn(MoveProgress),
 ) -> std::io::Result<()> {
-    let entries = match std::fs::read_dir(src) {
-        Err(error) if keeper => {
-            skip_keeper_file(src, error);
-            return Ok(());
-        }
-        entries => entries?,
-    };
-    for entry in entries {
-        let entry = match entry {
-            Err(error) if keeper => {
-                skip_keeper_file(src, error);
-                continue;
-            }
-            entry => entry?,
-        };
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
         let from = entry.path();
         let to = dst.join(entry.file_name());
-        if dst == progress.target
-            && matches!(std::fs::symlink_metadata(&to), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
-        {
-            progress.created.push(to.clone());
-        }
-        let copied = copy_entry(&entry, &from, &to, keeper, progress, on_progress);
-        match copied {
-            Err(error) if keeper => skip_keeper_file(&from, error),
-            copied => copied?,
-        }
-    }
-    Ok(())
-}
-
-fn copy_entry(
-    entry: &std::fs::DirEntry,
-    from: &Path,
-    to: &Path,
-    keeper: bool,
-    progress: &mut Copied,
-    on_progress: &impl Fn(MoveProgress),
-) -> std::io::Result<()> {
-    let ft = entry.file_type()?;
-    if ft.is_dir() {
-        std::fs::create_dir_all(to)?;
-        let keeper = keeper || from.parent() == Some(progress.keep.as_path());
-        copy_tree(from, to, keeper, progress, on_progress)?;
-    } else if ft.is_file() {
-        let n = std::fs::copy(from, to)?;
-        if !keeper {
-            progress.bytes += n;
+        let ft = entry.file_type()?;
+        if ft.is_dir() {
+            std::fs::create_dir_all(&to)?;
+            match copy_tree(&from, &to, keep, copied, total, on_progress) {
+                Err(e) if src == keep && e.kind() == std::io::ErrorKind::NotFound => {}
+                result => result?,
+            }
+        } else if ft.is_file() {
+            let n = std::fs::copy(&from, &to)?;
+            *copied += n;
             on_progress(MoveProgress {
                 phase: MovePhase::Copying,
-                copied_bytes: progress.bytes,
-                total_bytes: progress.total,
+                copied_bytes: *copied,
+                total_bytes: total,
             });
+        } else if ft.is_symlink() {
+            system::paths::copy_symlink(&from, &to)?;
         }
-    } else if ft.is_symlink() {
-        system::paths::copy_symlink(from, to)?;
     }
     Ok(())
 }
 
-fn skip_keeper_file(path: &Path, error: std::io::Error) {
-    if error.kind() != std::io::ErrorKind::NotFound {
-        eprintln!(
-            "orx up: left {} out of the data directory move: {error}",
-            path.display()
-        );
-    }
-}
-
-fn measure(root: &Path) -> BTreeMap<OsString, u64> {
-    let Ok(entries) = std::fs::read_dir(root) else {
-        return BTreeMap::new();
-    };
-    entries
-        .flatten()
-        .filter_map(|entry| {
-            let ft = entry.file_type().ok()?;
-            let name = entry.file_name();
-            let size = if ft.is_dir() {
-                tree_size(&entry.path(), name != "keep")
-            } else if ft.is_file() {
-                entry.metadata().map(|m| m.len()).unwrap_or(0)
-            } else {
-                0
-            };
-            Some((name, size))
-        })
-        .collect()
-}
-
-fn dir_size(dir: &Path) -> u64 {
-    measure(dir).values().sum()
-}
-
-fn tree_size(dir: &Path, subdirectories: bool) -> u64 {
+fn dir_size(dir: &Path, keep: &Path) -> u64 {
     let mut total = 0u64;
     let Ok(entries) = std::fs::read_dir(dir) else {
         return 0;
     };
     for entry in entries.flatten() {
         let Ok(ft) = entry.file_type() else { continue };
-        if ft.is_dir() {
-            if subdirectories {
-                total += tree_size(&entry.path(), true);
-            }
+        if ft.is_dir() && dir != keep {
+            total += dir_size(&entry.path(), keep);
         } else if ft.is_file() {
             total += entry.metadata().map(|m| m.len()).unwrap_or(0);
         }
