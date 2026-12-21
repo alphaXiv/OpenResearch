@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, send, test } from '../src/test.ts'
 
@@ -111,4 +111,16 @@ test('completed logs survive a data directory rename and copy', async ({ page, a
   for (const range of readRanges(copied)) expect(range.futureField).toEqual({ retained: true })
   await readLog('after-copy')
   await showLog()
+
+  if (process.platform !== 'linux') return
+  const otherFilesystem = mkdtempSync('/dev/shm/orx-e2e-')
+  try {
+    const shm = path.join(otherFilesystem, 'data')
+    await move(shm)
+    expect(readRanges(shm).map((range) => path.dirname(range.file))).toEqual(readRanges(shm).map(() => path.join(shm, 'run-logs')))
+    await readLog('after-copy-to-another-filesystem')
+  } finally {
+    await orx.stop()
+    rmSync(otherFilesystem, { recursive: true, force: true })
+  }
 })
