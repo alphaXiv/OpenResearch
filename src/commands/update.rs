@@ -28,17 +28,83 @@ use std::time::Duration;
 use crate::updates::{self, Outcome, UpdateTarget};
 use system::error::{anyhow, Result};
 
+#[cfg(desktop_app)]
+#[derive(Debug)]
+pub(crate) enum AppUpdateOutcome {
+    Updated,
+    UpToDate(String),
+}
+
+#[cfg(desktop_app)]
+pub(crate) async fn run_for_app() -> Result<AppUpdateOutcome> {
+    let outcome = run_outcome(crate::UpdateArgs {
+        dry_run: false,
+        force: false,
+        background: true,
+        require_dashboard_protocol: None,
+        channel: None,
+    })
+    .await?;
+    if matches!(outcome, Outcome::Installed) || updates::updated_exe_on_disk().await {
+        return Ok(AppUpdateOutcome::Updated);
+    }
+    if matches!(outcome, Outcome::Deferred) || updates::deferred_update_due() {
+        return Err(anyhow!(
+            "An update is ready and waiting for another running OpenResearch process to exit \
+             before it can be installed. Quit the other OpenResearch process, then try again."
+        ));
+    }
+    let status = updates::status();
+    if status.waiting_for_stable || status.waiting_for_canary {
+        let tag = status.latest_tag.as_deref().unwrap_or("");
+        return Ok(AppUpdateOutcome::UpToDate(
+            account::updates::compatibility_wait_message(tag).to_string(),
+        ));
+    }
+    let channel = match account::updates::update_channel() {
+        system::settings::ReleaseChannel::Canary => "canary",
+        system::settings::ReleaseChannel::Stable => "stable",
+    };
+    let current = account::updates::current_build_id();
+    Ok(AppUpdateOutcome::UpToDate(format!(
+        "OpenResearch {current} is already up to date on the {channel} channel."
+    )))
+}
+
 pub async fn run(args: crate::UpdateArgs) -> Result<()> {
+    run_outcome(args).await.map(|_| ())
+}
+
+async fn run_outcome(args: crate::UpdateArgs) -> Result<Outcome> {
     if std::env::var("OPENRESEARCH_CLI_DISABLE_UPDATE").as_deref() == Ok("1") {
         return Err(anyhow!(
             "Updates are disabled for this install (OPENRESEARCH_CLI_DISABLE_UPDATE=1)."
         ));
+    }
+    let channel_override = match args.channel.as_deref() {
+        Some("stable") => Some(system::settings::ReleaseChannel::Stable),
+        Some("canary") => Some(system::settings::ReleaseChannel::Canary),
+        Some(other) => return Err(anyhow!("Unknown update channel '{other}'.")),
+        None => None,
+    };
+    if let Some(channel) = channel_override {
+        account::updates::set_channel_override(channel);
     }
     let dry_run = args.dry_run;
     let result = apply(args).await;
     match &result {
         _ if dry_run => {}
         Ok(Outcome::Deferred) => {}
+        Ok(Outcome::Installed) => {
+            if let Some(channel) = channel_override {
+                if let Err(error) =
+                    system::settings::update(|settings| settings.set_update_channel(channel))
+                {
+                    eprintln!("orx update: could not save update channel: {error:#}");
+                }
+            }
+            updates::record_attempt(true);
+        }
         Ok(Outcome::Done) => {
             let status = updates::status();
             if !status.waiting_for_stable && !status.waiting_for_canary {
@@ -47,7 +113,7 @@ pub async fn run(args: crate::UpdateArgs) -> Result<()> {
         }
         Err(_) => updates::record_attempt(false),
     }
-    result.map(|_| ())
+    result
 }
 
 async fn apply(args: crate::UpdateArgs) -> Result<Outcome> {
@@ -55,8 +121,15 @@ async fn apply(args: crate::UpdateArgs) -> Result<Outcome> {
     let target = updates::preflight(args.force)?;
 
     if let UpdateTarget::AppBundle(root) = &target {
-        return updates::macos_app::update(&target, root, &current, args.dry_run, args.background)
-            .await;
+        return updates::macos_app::update(
+            &target,
+            root,
+            &current,
+            args.dry_run,
+            args.background,
+            args.require_dashboard_protocol,
+        )
+        .await;
     }
     #[cfg(target_os = "linux")]
     if let UpdateTarget::AppImage(appimage) = &target {
@@ -66,6 +139,7 @@ async fn apply(args: crate::UpdateArgs) -> Result<Outcome> {
             &current,
             args.dry_run,
             args.background,
+            args.require_dashboard_protocol,
         )
         .await;
     }
@@ -89,7 +163,17 @@ async fn apply(args: crate::UpdateArgs) -> Result<Outcome> {
         && !args.dry_run
         && updates::staged_release(&staged, &current).is_some()
     {
-        let settled = updates::settle_stage(&target, &staged, None, &current, swap)?;
+        let settled = updates::settle_stage(
+            &target,
+            &staged,
+            None,
+            &current,
+            args.require_dashboard_protocol,
+            |dir, required| {
+                updates::check_required_dashboard_protocol(&dir.join("orx.exe"), &[], required)
+            },
+            swap,
+        )?;
         if !matches!(settled, updates::Settled::Superseded) {
             return Ok(report(settled, &current, args.background));
         }
@@ -148,7 +232,17 @@ async fn apply(args: crate::UpdateArgs) -> Result<Outcome> {
         } else {
             Some(stage_windows(&installed, &latest).await?)
         };
-        let settled = updates::settle_stage(&target, &staged, scratch.as_deref(), &current, swap)?;
+        let settled = updates::settle_stage(
+            &target,
+            &staged,
+            scratch.as_deref(),
+            &current,
+            args.require_dashboard_protocol,
+            |dir, required| {
+                updates::check_required_dashboard_protocol(&dir.join("orx.exe"), &[], required)
+            },
+            swap,
+        )?;
         return Ok(report(settled, &current, args.background));
     }
 
@@ -194,7 +288,7 @@ fn report(settled: updates::Settled, current: &semver::Version, background: bool
             if !background {
                 println!("✓ Updated orx {current} → {version}.");
             }
-            Outcome::Done
+            Outcome::Installed
         }
         updates::Settled::Deferred(version) => ready(&version, background),
         updates::Settled::Superseded => {
@@ -216,7 +310,7 @@ fn finish(
     if !background {
         println!("✓ Updated orx {current} → {version}.");
     }
-    Ok(Outcome::Done)
+    Ok(Outcome::Installed)
 }
 
 fn deferred(version: &semver::Version, tag: &str, background: bool) -> Outcome {

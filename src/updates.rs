@@ -325,6 +325,7 @@ fn probe_writable(dir: &Path) -> std::io::Result<()> {
 }
 
 pub(crate) enum Outcome {
+    Installed,
     Done,
     Deferred,
 }
@@ -1110,15 +1111,249 @@ pub(crate) enum Settled {
     Superseded,
 }
 
+pub(crate) const PROTOCOL_PIN_NONCE_ENV: &str = "ORX_PROTOCOL_PIN_NONCE";
+
+#[derive(Serialize, Deserialize)]
+struct PinnedProtocol {
+    protocol: u32,
+    until: u64,
+    nonce: String,
+}
+
+fn current_install_key() -> Option<PathBuf> {
+    match current_channel().ok()? {
+        InstallChannel::AppBundle(root) => Some(root.clone()),
+        #[cfg(target_os = "linux")]
+        InstallChannel::AppImage(root) => Some(root.clone()),
+        InstallChannel::Portable(dir) => Some(dir.clone()),
+        _ => current_exe().ok(),
+    }
+}
+
+fn target_install_key(target: &UpdateTarget) -> Option<PathBuf> {
+    match target {
+        UpdateTarget::AppBundle(file) => Some(file.clone()),
+        #[cfg(target_os = "linux")]
+        UpdateTarget::AppImage(file) => Some(file.clone()),
+        UpdateTarget::Portable(dir) => Some(dir.clone()),
+        UpdateTarget::Installer(receipt) => {
+            let prefix = PathBuf::from(&receipt.install_prefix);
+            let bin = prefix.join("bin");
+            let dir = if bin.is_dir() { bin } else { prefix };
+            Some(dir.join(if cfg!(windows) { "orx.exe" } else { "orx" }))
+        }
+    }
+}
+
+fn protocol_pin_path(install_key: &Path) -> PathBuf {
+    use sha2::{Digest as _, Sha256};
+    let normalized = match (install_key.parent(), install_key.file_name()) {
+        (Some(parent), Some(name)) => system::paths::canonicalize(parent)
+            .unwrap_or_else(|_| parent.to_path_buf())
+            .join(name),
+        _ => system::paths::canonicalize(install_key).unwrap_or_else(|_| install_key.to_path_buf()),
+    };
+    let digest = Sha256::digest(normalized.as_os_str().as_encoded_bytes());
+    let mut hex = String::with_capacity(16);
+    for byte in &digest[..8] {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    updater_lock_path().with_file_name(format!("required-protocol-{hex}.json"))
+}
+
+fn lock_protocol_pin() -> Result<system::lock::FileLock> {
+    let path = updater_lock_path().with_file_name("required-protocol.lock");
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| anyhow!("Could not create {}: {error}", parent.display()))?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|error| anyhow!("Could not open {}: {error}", path.display()))?;
+    file.lock()
+        .map_err(|error| anyhow!("Could not lock {}: {error}", path.display()))?;
+    Ok(system::lock::FileLock::new(file))
+}
+
+#[cfg(unix)]
+pub(crate) fn pin_required_protocol(protocol: u32) -> Result<String> {
+    let install_key = current_install_key().ok_or_else(|| {
+        anyhow!("Could not locate the install path for this OpenResearch binary.")
+    })?;
+    let path = protocol_pin_path(&install_key);
+    let _lock = lock_protocol_pin()?;
+    let nonce = uuid::Uuid::new_v4().to_string();
+    let body = serde_json::to_vec(&PinnedProtocol {
+        protocol,
+        until: now_unix().saturating_add(APPLY_NOW_TIMEOUT.as_secs() + 60),
+        nonce: nonce.clone(),
+    })?;
+    system::paths::atomic_write_with_mode(&path, &body, Some(0o600))?;
+    Ok(nonce)
+}
+
+pub(crate) fn clear_required_protocol_pin_for_nonce(nonce: &str) -> Result<()> {
+    let install_key = current_install_key().ok_or_else(|| {
+        anyhow!("Could not locate the install path for this OpenResearch binary.")
+    })?;
+    let path = protocol_pin_path(&install_key);
+    let _lock = lock_protocol_pin()?;
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(anyhow!("Could not read {}: {error}", path.display()));
+        }
+    };
+    let pin: PinnedProtocol = serde_json::from_slice(&bytes)
+        .map_err(|error| anyhow!("Could not parse {}: {error}", path.display()))?;
+    if pin.nonce == nonce {
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(anyhow!("Could not remove {}: {error}", path.display()));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn clear_required_protocol_pin_from_env() {
+    let Ok(nonce) = std::env::var(PROTOCOL_PIN_NONCE_ENV) else {
+        return;
+    };
+    std::env::remove_var(PROTOCOL_PIN_NONCE_ENV);
+    if let Err(error) = clear_required_protocol_pin_for_nonce(&nonce) {
+        eprintln!("orx up: could not clear required update protocol pin: {error:#}");
+    }
+}
+
+fn active_required_protocol(target: &UpdateTarget) -> Option<u32> {
+    let install_key = target_install_key(target)?;
+    let path = protocol_pin_path(&install_key);
+    let bytes = std::fs::read(&path).ok()?;
+    let pin: PinnedProtocol = serde_json::from_slice(&bytes).ok()?;
+    (pin.until >= now_unix()).then_some(pin.protocol)
+}
+
+const PROTOCOL_PROBE_TIMEOUT: Duration = Duration::from_secs(15);
+
+pub(crate) fn check_required_dashboard_protocol(
+    executable: &Path,
+    prefix_args: &[&str],
+    required: Option<u32>,
+) -> Result<()> {
+    let Some(required) = required else {
+        return Ok(());
+    };
+    let mut child = system::process::command(executable)
+        .args(prefix_args)
+        .args(["--no-telemetry", "version", "--dashboard-protocol"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|error| {
+            anyhow!(
+                "Could not verify the dashboard protocol of {}: {error}. Nothing was installed.",
+                executable.display()
+            )
+        })?;
+    let stdout = child.stdout.take();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        use std::io::Read as _;
+        let mut out = String::new();
+        let result = match stdout {
+            Some(mut pipe) => pipe.read_to_string(&mut out).map(|_| out),
+            None => Ok(out),
+        };
+        let _ = tx.send(result);
+    });
+    let deadline = std::time::Instant::now() + PROTOCOL_PROBE_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if std::time::Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(anyhow!(
+                    "Timed out verifying the dashboard protocol of {}. Nothing was installed.",
+                    executable.display()
+                ));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(anyhow!(
+                    "Could not wait for {} while verifying its dashboard protocol: {error}. \
+                     Nothing was installed.",
+                    executable.display()
+                ));
+            }
+        }
+    };
+    if !status.success() {
+        return Err(anyhow!(
+            "Could not verify the dashboard protocol of {}. Nothing was installed.",
+            executable.display()
+        ));
+    }
+    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+    let stdout = match rx.recv_timeout(remaining) {
+        Ok(Ok(stdout)) => stdout,
+        Ok(Err(error)) => {
+            return Err(anyhow!(
+                "Could not read the dashboard protocol output of {}: {error}. Nothing was installed.",
+                executable.display()
+            ));
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            return Err(anyhow!(
+                "Timed out reading the dashboard protocol of {}. Nothing was installed.",
+                executable.display()
+            ));
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => String::new(),
+    };
+    let actual = stdout
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("ORX_DASHBOARD_PROTOCOL="))
+        .and_then(|value| value.parse::<u32>().ok())
+        .ok_or_else(|| {
+            anyhow!(
+                "Could not read the dashboard protocol of {}. Nothing was installed.",
+                executable.display()
+            )
+        })?;
+    if actual != required {
+        return Err(anyhow!(
+            "The downloaded OpenResearch uses dashboard protocol {actual}, which does not match \
+             the required protocol {required}. Nothing was installed."
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn settle_stage(
     target: &UpdateTarget,
     staged: &Path,
     scratch: Option<&Path>,
     current: &Version,
+    required_protocol: Option<u32>,
+    verify_staged: impl Fn(&Path, Option<u32>) -> Result<()>,
     install: impl FnOnce() -> Result<()>,
 ) -> Result<Settled> {
     let settled = swap_locked(target, |backend_running| {
+        let required = required_protocol.or_else(|| active_required_protocol(target));
         if let Some(scratch) = scratch {
+            verify_staged(scratch, required)?;
             publish_stage(scratch, staged, current)?;
         }
 
@@ -1129,6 +1364,7 @@ pub(crate) fn settle_stage(
             let _ = std::fs::remove_dir_all(staged);
             return Ok(Settled::Superseded);
         }
+        verify_staged(staged, required)?;
         if backend_running {
             record_deferred(&version.to_string(), &tag);
             return Ok(Settled::Deferred(version));
@@ -1206,7 +1442,24 @@ pub const APP_RELAUNCH_PORT_ENV: &str = "ORX_APP_RELAUNCH_PORT";
 
 #[cfg(unix)]
 pub fn relaunch() -> std::io::Error {
+    relaunch_with(None)
+}
+
+#[cfg(unix)]
+pub fn relaunch_with(binary: Option<PathBuf>) -> std::io::Error {
     let args = relaunch_args(std::env::args_os().skip(1));
+    if let Some(exe) = binary {
+        let mut server = system::process::command(&exe);
+        if exe
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.to_ascii_lowercase().ends_with(".appimage"))
+        {
+            system::shell_env::restore_host_gui_env(&mut server);
+            server.arg("server");
+        }
+        return crate::commands::up::exec(server.args(args));
+    }
     #[cfg(all(desktop_app, target_os = "linux"))]
     if let Some(appimage) = running_appimage() {
         let mut server = system::process::command(appimage);
@@ -1276,6 +1529,14 @@ pub async fn fetch_latest_for_channel(timeout: Duration) -> Result<Option<Latest
 }
 
 pub async fn apply_now(wait_for_in_flight: bool) -> Result<()> {
+    apply_now_with_options(wait_for_in_flight, None, None).await
+}
+
+pub async fn apply_now_with_options(
+    wait_for_in_flight: bool,
+    required_dashboard_protocol: Option<u32>,
+    channel: Option<&str>,
+) -> Result<()> {
     if opted_out() {
         return Err(anyhow!(
             "Updates are switched off for this install (ORX_NO_UPDATE_CHECK / \
@@ -1283,6 +1544,12 @@ pub async fn apply_now(wait_for_in_flight: bool) -> Result<()> {
         ));
     }
     let mut cmd = updater_command()?;
+    if let Some(protocol) = required_dashboard_protocol {
+        cmd.args(["--require-dashboard-protocol", &protocol.to_string()]);
+    }
+    if let Some(channel) = channel {
+        cmd.args(["--channel", channel]);
+    }
     cmd.stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     let run = async {
@@ -1370,7 +1637,7 @@ pub async fn periodic_update_pass() {
 
 const WARNING_LABEL: &str = "Warning:";
 
-fn opted_out() -> bool {
+pub(crate) fn opted_out() -> bool {
     std::env::var_os("ORX_NO_UPDATE_CHECK").is_some()
         || std::env::var_os("NO_UPDATE_NOTIFIER").is_some()
         || std::env::var("OPENRESEARCH_CLI_DISABLE_UPDATE").as_deref() == Ok("1")

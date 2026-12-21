@@ -85,19 +85,35 @@ pub async fn update(
     current: &Version,
     dry_run: bool,
     background: bool,
+    required_dashboard_protocol: Option<u32>,
 ) -> Result<Outcome> {
     let parent = root
         .parent()
         .ok_or_else(|| anyhow!("{} has no parent directory", root.display()))?;
     let staged = parent.join(STAGED_DIR);
     let swap = || swap_bundle(root, &staged.join(BUNDLE));
+    let verify_staged = |dir: &Path, required: Option<u32>| {
+        super::check_required_dashboard_protocol(
+            &dir.join(BUNDLE).join("Contents/MacOS/OpenResearch"),
+            &[],
+            required,
+        )
+    };
 
     if !dry_run
         && super::claim_install(target).is_some()
         && super::staged_release(&staged, current).is_some()
     {
         ensure_replaceable(root).await?;
-        let settled = super::settle_stage(target, &staged, None, current, swap)?;
+        let settled = super::settle_stage(
+            target,
+            &staged,
+            None,
+            current,
+            required_dashboard_protocol,
+            verify_staged,
+            swap,
+        )?;
         if !matches!(settled, super::Settled::Superseded) {
             return Ok(report(settled, current, background));
         }
@@ -173,7 +189,15 @@ pub async fn update(
         Some(stage_release(&manifest, &latest, parent).await?)
     };
 
-    let settled = super::settle_stage(target, &staged, scratch.as_deref(), current, swap)?;
+    let settled = super::settle_stage(
+        target,
+        &staged,
+        scratch.as_deref(),
+        current,
+        required_dashboard_protocol,
+        verify_staged,
+        swap,
+    )?;
     Ok(report(settled, current, background))
 }
 
@@ -184,7 +208,7 @@ pub(super) fn report(settled: super::Settled, current: &Version, background: boo
                 println!("✓ Updated OpenResearch {current} → {version}.");
                 println!("Restart the app to run the new version.");
             }
-            Outcome::Done
+            Outcome::Installed
         }
         super::Settled::Deferred(version) => {
             if !background {

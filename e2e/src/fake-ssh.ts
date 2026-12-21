@@ -45,6 +45,7 @@ const inherited = ['LANG', 'ORX_E2E_AGENT', 'ORX_E2E_AGENT_LOG', 'OPENRESEARCH_A
 const env = {
   ...Object.fromEntries(inherited.filter((name) => process.env[name] !== undefined).map((name) => [name, process.env[name]!])),
   HOME: home,
+  ORX_APPS_DIR: path.join(home, 'Applications'),
   USER: process.env.USER ?? 'e2e',
   LOGNAME: process.env.LOGNAME ?? 'e2e',
   PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
