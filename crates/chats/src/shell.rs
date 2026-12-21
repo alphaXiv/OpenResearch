@@ -322,6 +322,7 @@ impl Chats {
                 spawn.env(key, value);
             }
         }
+        system::shell_env::offer_desktop_ssh_agent(spawn.as_std_mut());
         if let Some(path) = system::process::path_with_toolchain(
             system::shell_env::child_path().or_else(system::shell_env::search_path),
         ) {

@@ -30,6 +30,43 @@ pub fn prepare_sharing_env(cmd: &mut tokio::process::Command) {
     cmd.env_remove("ORX_SSH_CONTROL_DIR");
 }
 
+#[cfg(target_os = "macos")]
+const DESKTOP_SSH_AGENT: &str = r#"launchctl print "gui/$(id -u)""#;
+#[cfg(all(unix, not(target_os = "macos")))]
+const DESKTOP_SSH_AGENT: &str = "timeout 5 systemctl --user show-environment";
+
+#[cfg(unix)]
+pub fn offer_desktop_ssh_agent(command: &mut std::process::Command) {
+    const KEY: &str = "SSH_AUTH_SOCK";
+    let chosen = command.get_envs().any(|(key, _)| key == KEY);
+    let inherited = var(KEY).is_some_and(|socket| std::path::Path::new(&socket).exists());
+    if chosen || inherited {
+        return;
+    }
+
+    let answer = crate::process::command("/bin/sh")
+        .args(["-c", DESKTOP_SSH_AGENT])
+        .output();
+    let answer = match answer {
+        Ok(answer) => String::from_utf8_lossy(&answer.stdout).into_owned(),
+        Err(error) => {
+            eprintln!("orx: could not look for the desktop's SSH agent: {error}");
+            return;
+        }
+    };
+
+    let socket = answer.lines().find_map(|line| {
+        let value = line.trim().strip_prefix(KEY)?;
+        value.strip_prefix(" => ").or(value.strip_prefix('='))
+    });
+    if let Some(socket) = socket {
+        command.env(KEY, socket);
+    }
+}
+
+#[cfg(windows)]
+pub fn offer_desktop_ssh_agent(_: &mut std::process::Command) {}
+
 pub use crate::invocation::{follow_up, no_run_command, orx};
 pub use crate::session::{
     in_local_session, launching_chat_harness, launching_chat_session, trusted_up_port,

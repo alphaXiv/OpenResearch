@@ -309,6 +309,8 @@ pub async fn run() {
     let _telemetry = account::telemetry::TelemetrySession::start_app(crate::OWNERS);
     #[cfg(target_os = "linux")]
     let media_available = media::available().await;
+    #[cfg(target_os = "macos")]
+    tokio::spawn(load_keychain_ssh_keys());
     let discovered = match crate::commands::remote_host::canonical_data_dir() {
         Ok(data_dir) => crate::commands::remote_host::ServerDescriptor::live(&data_dir).await,
         Err(error) => Err(error),
@@ -398,6 +400,23 @@ pub async fn run() {
         focus_requests,
         link.as_deref().and_then(link_path),
     );
+}
+
+#[cfg(target_os = "macos")]
+async fn load_keychain_ssh_keys() {
+    let loaded = system::process::tokio_command("/usr/bin/ssh-add")
+        .arg("--apple-load-keychain")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .await;
+    match loaded {
+        Ok(output) if output.status.success() => {}
+        Ok(output) => eprintln!(
+            "openresearch app: could not load the SSH keys saved in Keychain: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ),
+        Err(error) => eprintln!("openresearch app: could not run ssh-add: {error}"),
+    }
 }
 
 #[cfg(all(target_os = "macos", debug_assertions))]
