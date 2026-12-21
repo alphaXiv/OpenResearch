@@ -1578,7 +1578,7 @@
   "chat_toggle_plan_failed": "計画モードを切り替えられませんでした。再試行してください。",
   "chat_asked_about_selection": "選択したテキストについて質問しました",
   "chat_message_not_sent": "メッセージは送信されませんでした: {error}",
-  "chat_send_unconfirmed": "このメッセージは送信された可能性があります。再送信する前に会話を確認してください: {error}",
+  "chat_sending": "送信中…",
   "chat_panel_bash": "Bash",
   "chat_panel_exit_bash_mode": "Bash モードを終了",
   "chat_bash_busy": "コマンドを実行する前に、ターンの完了を待ってください。",

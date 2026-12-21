@@ -1609,7 +1609,7 @@
   "chat_toggle_plan_failed": "Plan modu değiştirilemedi. Yeniden deneyin.",
   "chat_asked_about_selection": "Seçili metin hakkında soru sordu",
   "chat_message_not_sent": "Mesaj gönderilmedi: {error}",
-  "chat_send_unconfirmed": "Bu mesaj gönderilmiş olabilir. Yeniden göndermeden önce konuşmayı denetleyin: {error}",
+  "chat_sending": "Gönderiliyor…",
   "chat_panel_bash": "Bash",
   "chat_panel_exit_bash_mode": "Bash modundan çık",
   "chat_bash_busy": "Komut çalıştırmadan önce turun tamamlanmasını bekleyin.",

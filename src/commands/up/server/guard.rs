@@ -76,11 +76,14 @@ pub(in crate::commands::up) async fn require_remote_auth(
     if session {
         next.run(request).await
     } else {
-        ApiError(
-            StatusCode::UNAUTHORIZED,
-            "Remote session authentication required.".into(),
+        (
+            [(header::WWW_AUTHENTICATE, "Bearer")],
+            ApiError(
+                StatusCode::UNAUTHORIZED,
+                "Remote session authentication required.".into(),
+            ),
         )
-        .into_response()
+            .into_response()
     }
 }
 

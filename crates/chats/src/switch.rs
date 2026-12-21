@@ -203,9 +203,9 @@ impl Chats {
 }
 
 impl Chats {
-    pub(crate) async fn take_over(
+    pub(super) async fn take_over(
         self: &Arc<Self>,
-        session_id: &str,
+        submission: crate::SubmissionLock<'_>,
         agent: account::StoredAgentSelection,
         req: QueueMessageRequest,
         interrupt: bool,
@@ -218,14 +218,7 @@ impl Chats {
             client_turn_id,
             orx,
         } = req;
-        let lock = self
-            .submission_locks
-            .lock()
-            .await
-            .entry(session_id.to_string())
-            .or_default()
-            .clone();
-        let _submission = lock.lock().await;
+        let session_id = submission.session_id;
         let client_turn_id = client_turn_id
             .filter(|id| !id.trim().is_empty())
             .unwrap_or_else(|| format!("ct_{}", uuid::Uuid::new_v4()));
@@ -294,6 +287,8 @@ impl Chats {
             })?;
             self.refresh_persisted_queue_locked(session_id, &store)?;
         }
+        drop(submission);
+
         let stopped = match running.filter(|_| interrupt) {
             Some(turn_id) => self.turns.stop(session_id, Stop::TakeOver(turn_id)).await?,
             None => false,

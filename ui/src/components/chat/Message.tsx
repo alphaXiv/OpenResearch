@@ -1,4 +1,4 @@
-import { memo, useState, useSyncExternalStore } from "react";
+import { memo, useEffect, useState, useSyncExternalStore } from "react";
 import { useWorkspace } from "../../workspace";
 import { AgentMessageCards } from "../AgentMessageCard";
 import { LOCAL_PREFIX, SHELL_TOOL } from "../../queries/chatState";
@@ -47,11 +47,19 @@ export function messageHasVisibleContent(m: ChatMessage, activePermissionId?: st
   return m.parts.some((part) => partIsVisible(part, activePermissionId));
 }
 
-function PendingUploadBar({ uploadIds }: { uploadIds: number[] }) {
+function PendingSendStatus({ message }: { message: ChatMessage }) {
   const { uploads } = useWorkspace().composers;
   useSyncExternalStore(uploads.subscribe, uploads.version, uploads.version);
-  const status = uploads.summary(uploadIds);
-  if (!status.uploading) return <div aria-hidden="true" className="h-7" />;
+  const [showSending, setShowSending] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setShowSending(true), message.createdAt + 1_000 - Date.now());
+    return () => window.clearTimeout(timer);
+  }, [message.createdAt]);
+
+  const status = uploads.summary(message.uploadIds ?? []);
+  if (!status.uploading) {
+    return <div role="status" className="h-7 pe-1 pt-1 text-xs text-subtext">{showSending && m.chat_sending()}</div>;
+  }
   const progressText = status.finishing
     ? m.chat_upload_finishing()
     : status.count > 1
@@ -365,9 +373,7 @@ export const Message = memo(({
           <AttachmentGallery attachments={attachments} />
         </div>
         {forkCount === undefined ? message.id.startsWith(LOCAL_PREFIX) && (
-          message.uploadIds?.length
-            ? <PendingUploadBar uploadIds={message.uploadIds} />
-            : <div aria-hidden="true" className="h-7" />
+          message.completedAt ? <div aria-hidden="true" className="h-7" /> : <PendingSendStatus message={message} />
         ) : (
           <ForkControls
             text={text}

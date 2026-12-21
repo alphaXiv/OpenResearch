@@ -45,6 +45,8 @@ const START_TIMEOUT: Duration = Duration::from_secs(60);
 #[cfg(unix)]
 const ATTACHMENT_TIMEOUT: Duration = Duration::from_secs(20);
 #[cfg(unix)]
+const HEARTBEAT_GRACE: Duration = Duration::from_secs(2);
+#[cfg(unix)]
 const MAX_CONTROL_LINE: usize = 64 * 1024;
 
 #[derive(Clone)]
@@ -364,10 +366,9 @@ async fn handle_control(
             drop(_control);
             let result = async {
                 loop {
-                    let line =
-                        tokio::time::timeout(ATTACHMENT_TIMEOUT, read_bounded_line(&mut reader))
-                            .await
-                            .map_err(|_| anyhow!("Remote attachment heartbeat expired."))??;
+                    let line = heartbeat_timeout(read_bounded_line(&mut reader))
+                        .await
+                        .map_err(|_| anyhow!("Remote attachment heartbeat expired."))??;
                     if line != "ping" {
                         return Err(anyhow!("Invalid remote attachment heartbeat."));
                     }
@@ -544,6 +545,17 @@ async fn print_status() -> Result<()> {
 }
 
 #[cfg(unix)]
+async fn heartbeat_timeout<T>(
+    read: impl std::future::Future<Output = T>,
+) -> Result<T, tokio::time::error::Elapsed> {
+    tokio::pin!(read);
+    match tokio::time::timeout(system::clock::paced(ATTACHMENT_TIMEOUT), &mut read).await {
+        Ok(line) => Ok(line),
+        Err(_) => tokio::time::timeout(HEARTBEAT_GRACE, read).await,
+    }
+}
+
+#[cfg(unix)]
 async fn attach(expected_instance: &str) -> Result<()> {
     let mut input = BufReader::new(tokio::io::stdin());
     let token = tokio::time::timeout(Duration::from_secs(10), read_bounded_line(&mut input))
@@ -576,7 +588,7 @@ async fn attach(expected_instance: &str) -> Result<()> {
 
     loop {
         let mut line = String::new();
-        match tokio::time::timeout(ATTACHMENT_TIMEOUT, input.read_line(&mut line)).await {
+        match heartbeat_timeout(input.read_line(&mut line)).await {
             Ok(Ok(read)) if read > 0 && line.trim() == "ping" => {
                 reader.get_mut().write_all(b"ping\n").await?;
                 reader.get_mut().flush().await?;
