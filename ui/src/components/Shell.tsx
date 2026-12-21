@@ -27,6 +27,7 @@ import { AnnouncementBanner } from "./AnnouncementBanner";
 import { DesktopAppBanner } from "./DesktopAppBanner";
 import { RailHeader, SidebarToggle } from "./Header";
 import { projectLabel, showCreateProject } from "./NoProject";
+import { NewProjectDialog } from "./ProjectsHome";
 import { OfflineBanner } from "./OfflineBanner";
 import { pluralMessage } from "./ResearchCards";
 import { SidebarHostRow } from "./SidebarHostRow";
@@ -319,7 +320,7 @@ function Sidebar({
 }) {
   const { portalContainer } = useContext(WorkspaceDomContext);
   const workspace = useWorkspace();
-  const { showConfirmDialog } = workspace.dialogs;
+  const { showConfirmDialog, showCustomDialog } = workspace.dialogs;
   const { captureUiEvent } = workspace.api;
   const {
     listProjectsQuery,
@@ -337,7 +338,8 @@ function Sidebar({
   const openSessionId = openDestination?.kind === "task" ? openDestination.sessionId ?? null : null;
   const settingsOpen = openDestination?.kind === "skills" || (openDestination?.kind === "settings" && openDestination.section !== "project");
   const chatOpen = openDestination?.kind === "task";
-  const tourCompleted = useQuery(getUiStateQuery()).data?.tourCompleted;
+  const uiState = useQuery(getUiStateQuery()).data;
+  const tourCompleted = uiState?.tourCompleted;
   const titleReveals = useTitleReveals(workspace.events.onChatEvent);
 
   const { data: sidebarProjects = [], isSuccess: projectsLoaded } = useQuery(listProjectsQuery());
@@ -559,16 +561,31 @@ function Sidebar({
     const pane = saved ? saved.active : isDemoProjectId(projectId) ? defaultTaskWorkspace(sessionId ?? undefined, tourCompleted === false)?.active : undefined;
     showOn(machine?.id ?? "local", taskLocation(projectId, sessionId, pane));
   };
-  const startChatIn = (machine: SidebarMachine | null, projectId: string, newProject = false) => {
-    const unnamed = (machine?.projects ?? sidebarProjects).find((project) => project.id === projectId)?.unnamed === true;
+  const startChatIn = (machine: SidebarMachine | null, projectId: string) => {
     setSessionFilter("active");
-    (machine?.workspace ?? workspace).events.requestNewChat(projectId, newProject || unnamed);
+    (machine?.workspace ?? workspace).events.requestNewChat(projectId);
     openChat(machine, projectId, null);
   };
-  const startNewProject = () => {
-    const projectId = openProjectId ?? [...sidebarProjects].sort(byRecency).at(0)?.id;
-    if (projectId) startChatIn(null, projectId, true);
-    else showOn("local", "/projects");
+  const startScratchChat = (machine: SidebarMachine | null = null) => {
+    const target = machine?.workspace ?? workspace;
+    void mutCreateScratchProject.runAsHeadlessPromise(target, {})
+      .then((created) => startChatIn(machine, created.id))
+      .catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"));
+  };
+  const openNewProject = () => {
+    showCustomDialog({
+      component: NewProjectDialog,
+      props: {
+        preferredAgent: uiState?.preferredAgent ?? null,
+        remote: runtime.kind === "ssh",
+        onCreated: (project, publicationError) => {
+          showOn("local", `/projects/${encodeURIComponent(project.id)}${publicationError ? "/settings/project" : ""}`);
+          if (publicationError) showAlert(publicationError, "error");
+        },
+      },
+      onConfirm: () => {},
+      onCancel: "close",
+    });
   };
   const startNewTask = async () => {
     if (filteredProject) {
@@ -590,7 +607,7 @@ function Sidebar({
     if (latest) startChatIn(latest.machine, latest.projectId);
     else if (openProjectId) startChatIn(null, openProjectId);
     else if (failure) showAlert(failure.reason instanceof Error ? failure.reason.message : String(failure.reason), "error");
-    else startNewProject();
+    else openNewProject();
   };
   newChatRef.current = () => { void startNewTask(); };
 
@@ -1075,12 +1092,7 @@ function Sidebar({
     newProjectChat: (project, machine) => {
       const target = sidebarMachine(machine);
       if (!project.unnamed) startChatIn(target, project.id);
-      else if (!target) startNewProject();
-      else {
-        void mutCreateScratchProject.runAsHeadlessPromise(target.workspace, {})
-          .then((created) => startChatIn(target, created.id))
-          .catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"));
-      }
+      else startScratchChat(target);
     },
     openSession: (s, project, machine) => {
       openChat(sidebarMachine(machine), project.id, s.id);
@@ -1330,7 +1342,7 @@ function Sidebar({
         </Button>
         <div className="rail-section-actions flex shrink-0 items-center gap-1">
           {sidebarGrouping === "projects" && <Tooltip interactive content={m.projects_home_new_project()} className="rounded-sm">
-            <IconButton size="small" className="text-subtext" aria-label={m.projects_home_new_project()} onClick={startNewProject}>
+            <IconButton size="small" className="text-subtext" aria-label={m.projects_home_new_project()} onClick={openNewProject}>
               <FolderPlus size={16} className="text-subtext" />
             </IconButton>
           </Tooltip>}

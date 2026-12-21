@@ -1,9 +1,8 @@
 import { useContext, useRef, useState } from "react";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { DirectionProvider } from "@base-ui/react/direction-provider";
-import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
-import { Check, ChevronDown, Import, MessageCircleDashed, Search, Server, Settings } from "lucide-react";
+import { Check, ChevronDown, MessageCircleDashed, Plus, Search, Server, Settings } from "lucide-react";
 import type { Project } from "../api";
 import type { ProjectActivity } from "../api.gen";
 import { m } from "../paraglide/messages.js";
@@ -38,16 +37,13 @@ export function ComposerProjectPicker({
   activity,
   projectId,
   projectName,
-  draftName,
-  onDraftNameChange,
   machineGroups,
   currentMachineId,
   onSelect,
   onSelectMachineProject,
+  onNoProject,
   onNewProject,
-  onSelectMachineForNewProject,
   onConnectMachine,
-  onImport,
   onOpenSettings,
   onOpenMachineProjectSettings,
 }: {
@@ -55,16 +51,13 @@ export function ComposerProjectPicker({
   activity: ProjectActivity[];
   projectId: string;
   projectName: string;
-  draftName?: string;
-  onDraftNameChange: (name: string) => void;
   machineGroups?: MachineProjectGroup[];
   currentMachineId?: string;
   onSelect: (id: string) => void;
   onSelectMachineProject?: (machineId: string, projectId: string) => void;
+  onNoProject: () => void;
   onNewProject: () => void;
-  onSelectMachineForNewProject?: (group: MachineProjectGroup) => void;
   onConnectMachine?: (host: string) => Promise<void>;
-  onImport: () => void;
   onOpenSettings: (project: Project) => void;
   onOpenMachineProjectSettings?: (machineId: string, project: Project) => void;
 }) {
@@ -94,7 +87,6 @@ export function ComposerProjectPicker({
   };
 
   const current = projects.find((project) => project.id === projectId);
-  const drafting = draftName !== undefined;
   const query = filter.trim().toLowerCase();
 
   const groupedMatches = multiMachine
@@ -199,16 +191,14 @@ export function ComposerProjectPicker({
     <DirectionProvider direction={typeof document !== "undefined" && document.documentElement.dir === "rtl" ? "rtl" : "ltr"}>
       <Popover.Root open={open} onOpenChange={(next) => { setOpen(next); setFilter(""); }}>
         <Popover.Trigger render={<Button className="max-w-full gap-2 font-normal" />}>
-          {drafting ? <span className="truncate">{m.projects_home_new_project()}</span> : <>
-            {current && <ProjectIconTile project={current} size="xs" />}
-            <span className="truncate">{projectName}</span>
-            {currentGroup && currentGroup.key !== "local" && (
-              <span className="inline-flex shrink-0 items-center gap-1 rounded bg-surface px-1.5 py-0.5 text-xs text-subtext">
-                <MachineGroupMark group={currentGroup} />
-                <span dir="auto" className="max-w-28 truncate">{currentGroup.label}</span>
-              </span>
-            )}
-          </>}
+          {current && <ProjectIconTile project={current} size="xs" />}
+          <span className="truncate">{projectName}</span>
+          {currentGroup && currentGroup.key !== "local" && (
+            <span className="inline-flex shrink-0 items-center gap-1 rounded bg-surface px-1.5 py-0.5 text-xs text-subtext">
+              <MachineGroupMark group={currentGroup} />
+              <span dir="auto" className="max-w-28 truncate">{currentGroup.label}</span>
+            </span>
+          )}
           <ChevronDown size={12} className="shrink-0 text-subtext" />
         </Popover.Trigger>
         <Popover.Portal container={portalContainer}>
@@ -279,93 +269,20 @@ export function ComposerProjectPicker({
                 )}
               </div>
               <div className="shrink-0 border-t border-border-variant p-1">
-                <MenuItem data-nav className="justify-start gap-2.5" onClick={() => choose(() => drafting || onNewProject())}>
+                <MenuItem data-nav className="justify-start gap-2.5" onClick={() => choose(onNoProject)}>
                   <span className="flex size-5 shrink-0 items-center justify-center text-subtext"><MessageCircleDashed size={16} aria-hidden="true" /></span>
+                  <span className="min-w-0 flex-1 truncate">{m.no_project()}</span>
+                  {current?.unnamed && <Check size={14} aria-hidden="true" className="shrink-0 text-subtext" />}
+                </MenuItem>
+                <MenuItem data-nav className="justify-start gap-2.5" onClick={() => choose(onNewProject)}>
+                  <span className="flex size-5 shrink-0 items-center justify-center text-subtext"><Plus size={16} aria-hidden="true" /></span>
                   <span className="min-w-0 flex-1 truncate">{m.projects_home_new_project()}</span>
-                  {drafting && <Check size={14} aria-hidden="true" className="shrink-0 text-subtext" />}
                 </MenuItem>
               </div>
             </Popover.Popup>
           </Popover.Positioner>
         </Popover.Portal>
       </Popover.Root>
-      {drafting && multiMachine && currentGroup && onSelectMachineForNewProject && (
-        <DraftMachinePicker
-          portalContainer={portalContainer}
-          groups={machineGroups!}
-          current={currentGroup}
-          onSelect={onSelectMachineForNewProject}
-        />
-      )}
     </DirectionProvider>
-    {drafting && <>
-      <ProjectName name={draftName} onChange={onDraftNameChange} />
-      <Tooltip interactive content={m.new_project_import_hint()}>
-        <Button variant="ghost" className="gap-1.5 font-normal text-subtext" onClick={onImport}><Import size={14} />{m.new_project_import()}</Button>
-      </Tooltip>
-    </>}
   </div>;
-}
-
-function DraftMachinePicker({
-  portalContainer,
-  groups,
-  current,
-  onSelect,
-}: {
-  portalContainer: HTMLElement | undefined;
-  groups: MachineProjectGroup[];
-  current: MachineProjectGroup;
-  onSelect: (group: MachineProjectGroup) => void;
-}) {
-  return (
-    <Menu.Root modal={false}>
-      <Tooltip interactive content={m.project_picker_machine_label()}>
-        <Menu.Trigger
-          render={<Button className="max-w-48 gap-1.5 font-normal" aria-label={m.project_picker_machine_label()} />}
-        >
-          <MachineGroupMark group={current} />
-          <span dir="auto" className="min-w-0 truncate">{current.label}</span>
-          <ChevronDown size={12} className="shrink-0 text-subtext" />
-        </Menu.Trigger>
-      </Tooltip>
-      <Menu.Portal container={portalContainer}>
-        <Menu.Positioner className="z-50" side="top" align="start" sideOffset={8} collisionPadding={16}>
-          <Menu.Popup className="outline-none max-h-(--available-height) overflow-y-auto option-menu w-64 max-w-(--available-width) rounded-lg border border-border bg-background p-1 shadow-dropdown">
-            <div className={MENU_LABEL}>{m.project_picker_machine_label()}</div>
-            {groups.map((group) => (
-              <Menu.Item
-                key={group.key}
-                nativeButton
-                render={<MenuItem size="compact" className="min-h-8 justify-start gap-2 text-sm data-highlighted:bg-surface" />}
-                onClick={() => onSelect(group)}
-              >
-                <MachineGroupMark group={group} />
-                <span dir="auto" className="min-w-0 flex-1 truncate">{group.label}</span>
-                {!group.connected && <span className="shrink-0 text-xs text-muted">{m.remote_machine_disconnected()}</span>}
-                {group.key === current.key && <Check size={14} aria-hidden="true" className="shrink-0 text-subtext" />}
-              </Menu.Item>
-            ))}
-          </Menu.Popup>
-        </Menu.Positioner>
-      </Menu.Portal>
-    </Menu.Root>
-  );
-}
-
-function ProjectName({ name, onChange }: { name: string; onChange: (name: string) => void }) {
-  return (
-    <div className="flex h-8 min-w-0 items-center rounded-md border border-border bg-background px-2.5 focus-within:border-muted">
-      <input
-        value={name}
-        aria-label={m.new_project_name_placeholder()}
-        placeholder={m.new_project_name_placeholder()}
-        autoComplete="off"
-        spellCheck={false}
-        className="h-full w-52 min-w-0 rounded-none border-0 bg-transparent p-0 text-sm text-text shadow-none outline-none placeholder:text-muted"
-        onChange={(event) => onChange(event.target.value)}
-        onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
-      />
-    </div>
-  );
 }

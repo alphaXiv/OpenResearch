@@ -756,14 +756,13 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     if (firstClose) captureUiEvent({ name: "demo_welcome_choice", choice });
     if (choice === "explore_demo") setComposerFocusNonce((n) => n + 1);
   }, [workspace, captureUiEvent]);
-  const openNewProject = (importDraft?: string) => showCustomDialog({
+  const openNewProject = (seedDraft?: string) => showCustomDialog({
     component: NewProjectDialog,
     props: {
       preferredAgent: uiState?.preferredAgent ?? null,
       remote: runtime.kind === "ssh",
-      importing: importDraft !== undefined,
       onCreated: (project, publicationError) => {
-        if (importDraft?.trim()) workspace.composers.seedComposer(project.id, importDraft);
+        if (seedDraft?.trim()) workspace.composers.seedComposer(project.id, seedDraft);
         onProjectCreated(project, publicationError);
       },
     },
@@ -2068,7 +2067,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
             contentError={conversationError || null}
             onRetryContent={retryConversation}
             contentInert={mobile && panelOpen && mainView === "chat"}
-            onImportProject={openNewProject}
+            onNewProject={openNewProject}
             mainView={mainView}
             onSelectMainView={selectMainView}
             onOpenFile={openChatFile}
