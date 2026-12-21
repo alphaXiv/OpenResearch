@@ -415,9 +415,15 @@ async fn move_data_dir(
                 events.emit(UiEvent::DataDirMoveDone(outcome));
                 reopen.store(true, Ordering::SeqCst);
             }
-            Ok(Err(e)) => events.emit(UiEvent::DataDirMoveError {
-                error: e.to_string(),
-            }),
+            Ok(Err(e)) => {
+                eprintln!(
+                    "orx up: could not move the data directory to {}: {e:#}",
+                    target.display()
+                );
+                events.emit(UiEvent::DataDirMoveError {
+                    error: e.to_string(),
+                })
+            }
             Err(e) => events.emit(UiEvent::DataDirMoveError {
                 error: format!("move task panicked: {e}"),
             }),
