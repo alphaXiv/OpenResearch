@@ -506,6 +506,11 @@
       "router": "server"
     },
     {
+      "method": "POST",
+      "path": "/api/headless/hand-off",
+      "router": "server"
+    },
+    {
       "method": "GET",
       "path": "/api/health",
       "router": "server",
@@ -851,7 +856,6 @@
     "AfterQuit": {
       "type": "string",
       "enum": [
-        "reports",
         "continues",
         "needsApp"
       ]
@@ -896,6 +900,10 @@
         {
           "type": "string",
           "pattern": "^acp:"
+        },
+        {
+          "type": "string",
+          "description": "An agent saved by a newer version of OpenResearch"
         }
       ]
     },
@@ -1012,6 +1020,35 @@
         "afterQuit"
       ]
     },
+    "PendingSession": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/SessionKind"
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind"
+      ]
+    },
     "PendingWork": {
       "type": "object",
       "properties": {
@@ -1026,6 +1063,13 @@
           "items": {
             "$ref": "#/$defs/PendingRun"
           }
+        },
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PendingSession"
+          },
+          "default": []
         }
       },
       "required": [
@@ -1112,6 +1156,9 @@
         },
         "canStartNewHost": {
           "type": "boolean"
+        },
+        "canUpdate": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -1126,7 +1173,8 @@
         "repairCommand",
         "installPaths",
         "uiPreferences",
-        "canStartNewHost"
+        "canStartNewHost",
+        "canUpdate"
       ]
     },
     "RemoteSessionStatus": {
@@ -1159,6 +1207,19 @@
           ]
         }
       }
+    },
+    "SessionKind": {
+      "type": "string",
+      "enum": [
+        "terminal",
+        "command",
+        "signIn",
+        "agentSetup",
+        "ssh",
+        "share",
+        "import",
+        "dataDirectoryMove"
+      ]
     }
   }
 }
