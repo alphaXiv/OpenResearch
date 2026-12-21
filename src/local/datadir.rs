@@ -167,6 +167,8 @@ pub fn move_data_dir(
         bytes: 0,
         total,
         keep: source.join("keep"),
+        target: target.clone(),
+        created: Vec::new(),
     };
     let copied = std::fs::create_dir_all(&target)
         .map_err(|e| anyhow!("Can't create {}: {e}", target.display()))
@@ -183,13 +185,13 @@ pub fn move_data_dir(
             verify(&sizes, &target)
         });
     if let Err(error) = copied {
-        return Err(discard_copy(&source, &target, target_existed, error));
+        return Err(discard_copy(&progress, target_existed, error));
     }
 
     if let Err(error) = finalize(&source, &target, total, &on_progress) {
         restore_references(&source, &target)
             .map_err(|restore| anyhow!("Move failed: {error}. {restore}"))?;
-        return Err(discard_copy(&source, &target, target_existed, error));
+        return Err(discard_copy(&progress, target_existed, error));
     }
     Ok(MoveOutcome {
         path: target.to_string_lossy().into_owned(),
@@ -225,46 +227,47 @@ fn verify(sizes: &BTreeMap<OsString, u64>, target: &Path) -> Result<()> {
 }
 
 fn discard_copy(
-    source: &Path,
-    target: &Path,
+    copy: &Copied,
     target_existed: bool,
     error: system::error::Error,
 ) -> system::error::Error {
-    match remove_copied(source, target, target_existed) {
+    match remove_copied(copy, target_existed) {
         Ok(()) => anyhow!("{error}. Old data left untouched."),
         Err(left) => anyhow!(
             "{error}. Old data left untouched, but the partial copy could not be removed \
              ({left}). Delete {} before moving there again.",
-            target.display()
+            copy.target.display()
         ),
     }
 }
 
-fn remove_copied(source: &Path, target: &Path, target_existed: bool) -> std::io::Result<()> {
-    let entries = match std::fs::read_dir(target) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    for entry in entries {
-        let entry = entry?;
-        if std::fs::symlink_metadata(source.join(entry.file_name())).is_err() {
-            continue;
-        }
-        let path = entry.path();
-        let removed = if entry.file_type()?.is_dir() {
-            std::fs::remove_dir_all(&path)
-        } else {
-            std::fs::remove_file(&path).or_else(|_| std::fs::remove_dir(&path))
+fn remove_copied(copy: &Copied, target_existed: bool) -> std::io::Result<()> {
+    for path in &copy.created {
+        let kind = match std::fs::symlink_metadata(path) {
+            Ok(metadata) => metadata.file_type(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(with_path(path, error)),
         };
-        removed.map_err(|error| {
-            std::io::Error::new(error.kind(), format!("{}: {error}", path.display()))
-        })?;
+        let removed = if kind.is_dir() {
+            std::fs::remove_dir_all(path)
+        } else {
+            std::fs::remove_file(path).or_else(|_| std::fs::remove_dir(path))
+        };
+        removed.map_err(|error| with_path(path, error))?;
     }
     if !target_existed {
-        std::fs::remove_dir(target)?;
+        match std::fs::remove_dir(&copy.target) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(with_path(&copy.target, error))
+            }
+            _ => {}
+        }
     }
     Ok(())
+}
+
+fn with_path(path: &Path, error: std::io::Error) -> std::io::Error {
+    std::io::Error::new(error.kind(), format!("{}: {error}", path.display()))
 }
 
 fn finalize(
@@ -320,6 +323,8 @@ struct Copied {
     bytes: u64,
     total: u64,
     keep: PathBuf,
+    target: PathBuf,
+    created: Vec<PathBuf>,
 }
 
 fn copy_tree(
@@ -345,14 +350,13 @@ fn copy_tree(
             entry => entry?,
         };
         let from = entry.path();
-        let copied = copy_entry(
-            &entry,
-            &from,
-            &dst.join(entry.file_name()),
-            keeper,
-            progress,
-            on_progress,
-        );
+        let to = dst.join(entry.file_name());
+        if dst == progress.target
+            && matches!(std::fs::symlink_metadata(&to), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+        {
+            progress.created.push(to.clone());
+        }
+        let copied = copy_entry(&entry, &from, &to, keeper, progress, on_progress);
         match copied {
             Err(error) if keeper => skip_keeper_file(&from, error),
             copied => copied?,
