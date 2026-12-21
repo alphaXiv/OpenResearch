@@ -251,7 +251,7 @@ impl Store {
                     dir.display()
                 ))
             }
-            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists || !logs.is_dir() => {
                 return Err(anyhow!("Could not create {}: {error}", logs.display()))
             }
             _ => {}
