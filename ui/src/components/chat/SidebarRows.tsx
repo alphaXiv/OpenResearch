@@ -551,6 +551,7 @@ function SessionRow({
       tabIndex={0}
       data-sidebar-keyboard-row
       aria-label={sessionDescription}
+      aria-current={active ? "page" : undefined}
       aria-describedby={cardShown ? cardId : undefined}
       onMouseEnter={() => {
         stopAim();
