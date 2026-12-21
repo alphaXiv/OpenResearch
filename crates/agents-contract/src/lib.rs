@@ -491,6 +491,7 @@ pub enum Report<'a> {
     },
     FailureCleared,
     UsageResets(UsageResets),
+    ModelSwitched(&'a str),
     NativeRetry {
         reason: &'a str,
         attempt: i64,

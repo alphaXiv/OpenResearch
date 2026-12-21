@@ -80,6 +80,27 @@ test('a Codex steer reaches the running turn once', async ({ page, agent, launch
   expect(requests(orx, 'turn/start')).toHaveLength(1)
 })
 
+test('a Codex message steers after permissions change mid-turn, and the next turn uses them', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true })
+  await openCodex(orx, page, 'codex-steer-permissions')
+  agent.script('Tune the learning rate.', [{ hold: 'sweeping' }, { say: 'The sweep finished.' }])
+  agent.script('Start the long run.', [{ say: 'The long run started.' }])
+  await send(page, 'Tune the learning rate.')
+  await agent.reached('sweeping')
+  await page.getByRole('button', { name: /^Permissions:/ }).click()
+  await page.getByRole('menuitemradio', { name: /^Full access(?:\s|$)/ }).click()
+  await send(page, 'Skip rates above 1e-3.')
+  await expect(page.getByText('Steer received: Skip rates above 1e-3.')).toBeVisible()
+  expect((await chatState(page)).queued).toEqual([])
+  agent.release('sweeping')
+  await expect(page.getByText('The sweep finished.')).toBeVisible()
+  await send(page, 'Start the long run.')
+  await expect(page.getByText('The long run started.')).toBeVisible()
+  const [first, second] = requests(orx, 'turn/start').map(({ message }) => message.params.sandboxPolicy.type)
+  expect(first).not.toBe('dangerFullAccess')
+  expect(second).toBe('dangerFullAccess')
+})
+
 test('a Codex steer that reaches the agent after its turn completed goes back to the queue and runs once as the next turn', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ codex: true })
   await openCodex(orx, page, 'codex-steer-late')
