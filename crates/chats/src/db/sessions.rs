@@ -390,7 +390,7 @@ impl ChatsDb<'_> {
             }
             AttachmentScope::All => {}
         }
-        let messages = turns::db::message_parts(self.0, |session| match scope {
+        let messages = turns::db::attachment_message_parts(self.0, |session| match scope {
             AttachmentScope::Chat(id) => Some(store_sql::fragment(session.eq(id.to_owned()))),
             AttachmentScope::Project(id) => Some(store_sql::fragment(
                 session.eq_any(
