@@ -368,16 +368,14 @@ impl Chats {
                         }
                     };
                     let account = (&session.harness, session.profile_id.as_deref());
-                    if !host.signed_in(account)
-                        || host.turns.state().occupied(&session_id).await.is_some()
-                        || host.is_paused(&session_id)
+                    if host.signed_in(account)
+                        && host.turns.state().occupied(&session_id).await.is_none()
+                        && !host.is_paused(&session_id)
                     {
-                        tokio::time::sleep(interval).await;
-                        continue;
+                        host.release_chat(&session_id, account, FailureCause::SignIn, 0)
+                            .await;
                     }
-                    host.release_chat(&session_id, account, FailureCause::SignIn, 0)
-                        .await;
-                    break;
+                    tokio::time::sleep(interval).await;
                 }
             }
         });

@@ -617,6 +617,43 @@ async function selectClaudeModel(page: Page, name: string) {
   await page.getByText(name, { exact: true }).click()
 }
 
+test('a Claude sign-out keeps the interrupted request ahead of the queue through a shared usage limit', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await openClaude(orx, page, 'sign-out-shared-limit')
+  agent.script('Read the baseline.', [{ hold: 'reading' }, { say: 'Reading the baseline.' }, { signOut: true }])
+  await send(page, 'Read the baseline.')
+  await agent.reached('reading')
+  await composer(page).fill('Then plot it.')
+  await composer(page).press('ControlOrMeta+Enter')
+  await expect(page.getByRole('button', { name: 'Remove queued message' })).toBeVisible()
+  const first = page.url()
+
+  await page.getByRole('button', { name: 'New Chat', exact: true }).first().click()
+  await expect(page.getByRole('textbox', { name: /^Describe / })).toBeVisible()
+  await selectClaudeModel(page, 'Fable 5.2')
+  agent.script('Run the sweep.', [{ usageLimit: 'both' }])
+  await send(page, 'Run the sweep.')
+  await expect(page.getByRole('button', { name: 'Stop timer' })).toBeVisible()
+  agent.release('reading')
+  await page.goto(first)
+  await expect(page.getByRole('status').filter({ hasText: /Claude Code.*is signed out\./ })).toBeVisible()
+
+  agent.script('Read the baseline.', [{ say: 'The baseline is read.' }])
+  agent.script('Then plot it.', [{ say: 'The plot is ready.' }])
+  rmSync(path.join(orx.root, 'home', '.claude-signed-out'))
+  await expect.poll(async () => (await (await page.request.get(orx.url + '/api/harnesses')).json()).harnesses)
+    .toContainEqual(expect.objectContaining({ id: 'claude-code', authState: 'ready' }))
+  await page.reload()
+  await expect(page.getByText(/Claude Code.*is out of usage/)).toBeVisible()
+  expect(messages(orx, '←', 'user')).toHaveLength(2)
+
+  const reset = await page.request.post(orx.url + '/api/usage/limit/clear', {
+    headers: { origin: orx.url }, data: { harness: 'claude-code' },
+  })
+  await expect(reset).toBeOK()
+  await expect(page.getByRole('feed')).toContainText(/The baseline is read\.[\s\S]*The plot is ready\./)
+})
+
 test('Fable holds only its own model and Try again resumes the same chat on Sonnet', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ claude: true })
   await openClaude(orx, page, 'fable-limit')
