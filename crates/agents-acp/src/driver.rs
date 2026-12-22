@@ -179,8 +179,6 @@ async fn apply_selection(ctx: &mut Turn<'_>, client: &Client) -> Result<()> {
             id.ok_or_else(|| anyhow!("The selected model is no longer advertised by this agent"))?;
         if current != Some(model) {
             client.configure(ctx.events.as_ref(), id, model).await?;
-            ctx.events
-                .notify(SessionNote::SessionChanged { busy: true });
         }
     }
     let Some(effort) = ctx.reasoning_level.as_deref() else {
@@ -188,23 +186,19 @@ async fn apply_selection(ctx: &mut Turn<'_>, client: &Client) -> Result<()> {
     };
     let configuration = crate::state::configuration(ctx.events.as_ref())?
         .ok_or_else(|| anyhow!("ACP session no longer exists"))?;
-    let Some(level) = crate::process::thought_level(&configuration) else {
-        return Ok(());
-    };
-    if !level.offers(effort) {
+    let level = crate::process::thought_level(&configuration);
+    let Some(level) = level.filter(|level| level.offers(effort)) else {
         if effort == agents_contract::options::REASONING_DEFAULT_ID {
             return Ok(());
         }
         return Err(anyhow!(
-            "This agent no longer offers the selected effort '{effort}'. Choose another effort."
+            "This agent no longer offers the selected effort '{effort}'. Change the selection or retry when it is available."
         ));
-    }
+    };
     if level.current != effort {
         client
             .configure(ctx.events.as_ref(), level.id, effort)
             .await?;
-        ctx.events
-            .notify(SessionNote::SessionChanged { busy: true });
     }
     Ok(())
 }
@@ -262,7 +256,8 @@ pub async fn open_session(
     }
     let mut prompt = ctx.text.clone();
     let mut restored = false;
-    if client.native_id().is_none() {
+    let opening = client.native_id().is_none();
+    if opening {
         let saved_configuration = if persist_configuration {
             crate::state::configuration(ctx.events.as_ref())?
         } else {
@@ -341,17 +336,21 @@ pub async fn open_session(
                         .await?;
                 }
             }
-            ctx.events
-                .notify(SessionNote::SessionChanged { busy: true });
         }
     }
     let native_id = client
         .native_id()
         .ok_or_else(|| anyhow!("ACP session was not initialized"))?;
-    if persist_configuration && (ctx.native_session_id.is_none() || ctx.events.handed_off()?) {
+    let selecting =
+        persist_configuration && (ctx.native_session_id.is_none() || ctx.events.handed_off()?);
+    if selecting {
         apply_selection(ctx, &client).await?;
     }
     ctx.sink.record(Record::NativeSession(Some(&native_id)))?;
+    if persist_configuration && (opening || selecting) {
+        ctx.events
+            .notify(SessionNote::SessionChanged { busy: true });
+    }
     Ok(OpenSession {
         client,
         native_id,

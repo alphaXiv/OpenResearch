@@ -1930,7 +1930,9 @@ pub struct SendChatReq {
     service_tier: Option<String>,
     permission_mode: Option<String>,
     plan_mode: Option<bool>,
-    reasoning_level: Option<String>,
+    #[serde(default, deserialize_with = "present_nullable_string")]
+    #[schemars(with = "Option<String>")]
+    reasoning_level: Option<Option<String>>,
     #[serde(default)]
     attachments: Vec<crate::attachments::AttachmentRef>,
     #[serde(default)]
@@ -2189,7 +2191,8 @@ pub async fn submit_chat_message(
         permission_revision: None,
         plan_mode: req.plan_mode,
         plan_revision: None,
-        reasoning_level: req.reasoning_level,
+        clear_reasoning_level: harness.is_acp() && req.reasoning_level == Some(None),
+        reasoning_level: req.reasoning_level.flatten(),
     };
     let conflict_or = |error: system::error::Error| {
         if crate::is_client_turn_conflict(&error) {

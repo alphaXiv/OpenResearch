@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test'
 import type { Orx } from '../src/orx.ts'
 import { agentLog, expect, send, test } from '../src/test.ts'
 
@@ -57,7 +58,28 @@ test('ACP waits for the selected model to report its own effort levels', async (
   await expect.poll(() => requests(orx)).toEqual(['engine=other', 'prompt', 'budget=default'])
 })
 
-test('ACP reports a withdrawn effort before sending a prompt', async ({ page, launchOrx }) => {
+for (const recovery of ['Retry', 'a fresh message']) {
+  test(`ACP stops when the effort control disappears and recovers with ${recovery}`, async ({ page, agent, launchOrx }) => {
+    const orx = await launchOrx({ env: { ORX_E2E_AGENT_EFFORT: 'missing' } })
+    await orx.onboard()
+    await (await orx.createProject('acp-missing')).open(page)
+    await page.getByRole('button', { name: 'Effort: Quick' }).click()
+    await page.getByRole('menuitemradio', { name: /^Deep/ }).click()
+    await send(page, 'Check the baseline.')
+    await expect(page.getByRole('feed').getByText(/no longer offers the selected effort 'deep'/)).toBeVisible()
+    expect(requests(orx)).toEqual([])
+    await page.getByRole('button', { name: /Agent and model for this chat/ }).click()
+    await page.getByText('Second Model', { exact: true }).click()
+    const text = recovery === 'Retry' ? 'Check the baseline.' : 'Check a different baseline.'
+    agent.script(text, [{ say: 'Second model ready.' }])
+    if (recovery === 'Retry') await page.getByRole('button', { name: 'Retry', exact: true }).click()
+    else await send(page, text)
+    await expect(page.getByText('Second model ready.', { exact: true })).toBeVisible()
+    expect(requests(orx)).toEqual(['engine=other', 'prompt'])
+  })
+}
+
+test('ACP retries with a replacement when the agent withdraws the chosen effort', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ env: { ORX_E2E_AGENT_EFFORT: 'withdraw' } })
   await orx.onboard()
   await (await orx.createProject('acp-withdraw')).open(page)
@@ -66,6 +88,17 @@ test('ACP reports a withdrawn effort before sending a prompt', async ({ page, la
   await send(page, 'Check the baseline.')
   await expect(page.getByRole('feed', { name: 'Messages' }).getByText(/no longer offers the selected effort 'deep'/)).toBeVisible()
   expect(requests(orx)).toEqual([])
+  await page.getByRole('button', { name: /^Effort/ }).click()
+  await expect(page.getByRole('menuitemradio', { name: /^Deep/ })).toBeHidden()
+  await page.getByRole('menuitemradio', { name: /^Balanced/ }).click()
+  await expect(page.getByRole('button', { name: 'Effort: Balanced' })).toBeVisible()
+  agent.script('Check the baseline.', [{ say: 'Baseline checked.' }])
+  await page.getByRole('button', { name: 'Retry', exact: true }).click()
+  await expect(page.getByText('Baseline checked.', { exact: true })).toBeVisible()
+  expect(requests(orx)).toEqual(['budget=balanced', 'prompt'])
+  await page.getByRole('button', { name: 'Effort: Balanced' }).click()
+  await page.getByRole('menuitemradio', { name: /^Quick/ }).click()
+  await expect.poll(() => requests(orx)).toEqual(['budget=balanced', 'prompt', 'budget=quick'])
 })
 
 test('ACP retries the chosen effort when initial configuration fails', async ({ page, agent, launchOrx }) => {
@@ -97,6 +130,14 @@ test('an ACP reviewer inherits the live effort reported during the parent turn',
   await expect.poll(() => requests(orx)).toEqual(['prompt', 'budget=deep', 'prompt'])
 })
 
+async function editFirstCheck(page: Page) {
+  await page.getByRole('feed').getByText('Run one check.', { exact: true }).hover()
+  await page.getByRole('button', { name: 'Edit and re-send' }).click()
+  const editor = page.getByRole('textbox', { name: 'Edit message', exact: true })
+  await editor.fill('Run one new check.')
+  await editor.press('Enter')
+}
+
 test('editing a message preserves the live ACP effort in the new branch', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ env: { ORX_E2E_AGENT_EFFORT: '1' } })
   await orx.onboard()
@@ -108,12 +149,41 @@ test('editing a message preserves the live ACP effort in the new branch', async 
   await page.getByRole('menuitemradio', { name: /^Deep/ }).click()
   await expect.poll(() => requests(orx)).toEqual(['prompt', 'budget=deep'])
   agent.script('Run one new check.', [{ say: 'New run completed.' }])
-  await page.getByRole('feed').getByText('Run one check.', { exact: true }).hover()
-  await page.getByRole('button', { name: 'Edit and re-send' }).click()
-  const editor = page.getByRole('textbox', { name: 'Edit message', exact: true })
-  await editor.fill('Run one new check.')
-  await editor.press('Enter')
+  await editFirstCheck(page)
   await expect(page.getByText('New run completed.', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Effort: Deep' })).toBeVisible()
   expect(requests(orx)).toEqual(['prompt', 'budget=deep', 'budget=deep', 'prompt'])
+})
+
+test('editing a failed first ACP message keeps the chosen effort', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ env: { ORX_E2E_AGENT_EFFORT: '1' } })
+  await orx.onboard()
+  await (await orx.createProject('acp-edit-after-failure')).open(page)
+  await page.getByRole('button', { name: 'Effort: Quick' }).click()
+  await page.getByRole('menuitemradio', { name: /^Deep/ }).click()
+  agent.fault('session/set_config_option', { error: { code: -32603, message: 'Could not set effort' } })
+  await send(page, 'Run one check.')
+  await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
+  agent.script('Run one new check.', [{ say: 'New run completed.' }])
+  await editFirstCheck(page)
+  await expect(page.getByText('New run completed.', { exact: true })).toBeVisible()
+  expect(requests(orx)).toEqual(['budget=deep', 'budget=deep', 'prompt'])
+})
+
+test('editing after a live model change drops the effort the new model lacks', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ env: { ORX_E2E_AGENT_EFFORT: 'model-only' } })
+  await orx.onboard()
+  await (await orx.createProject('acp-model-change')).open(page)
+  await page.getByRole('button', { name: 'Effort: Quick' }).click()
+  await page.getByRole('menuitemradio', { name: /^Deep/ }).click()
+  agent.script('Run one check.', [{ say: 'First run completed.' }])
+  await send(page, 'Run one check.')
+  await expect(page.getByText('First run completed.', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: /Agent and model for this chat/ }).click()
+  await page.getByText('Second Model', { exact: true }).click()
+  await expect(page.getByRole('button', { name: /^Effort:/ })).toBeHidden()
+  agent.script('Run one new check.', [{ say: 'New run completed.' }])
+  await editFirstCheck(page)
+  await expect(page.getByText('New run completed.', { exact: true })).toBeVisible()
+  expect(requests(orx)).toEqual(['budget=deep', 'prompt', 'engine=other', 'engine=other', 'prompt'])
 })

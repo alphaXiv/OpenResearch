@@ -73,16 +73,20 @@ async function delegate(sessionId: string, step: Extract<Step, { delegate: objec
 let model = 'e2e'
 let effort = 'quick'
 
-function configOptions(withdrawDeep = false) {
+function configOptions(sessionId: string) {
+  const change = oneShots.has(sessionId) ? undefined : process.env.ORX_E2E_AGENT_EFFORT
+  const alternative = change === 'withdraw' ? { value: 'balanced', name: 'Balanced' } : { value: 'deep', name: 'Deep' }
   const options = model === 'e2e'
-    ? [{ value: 'quick', name: 'Quick' }, { value: 'deep', name: 'Deep' }].filter((choice) => !withdrawDeep || choice.value !== 'deep')
+    ? [{ value: 'quick', name: 'Quick' }, alternative]
     : [{ value: 'balanced', name: 'Balanced' }, { value: 'default', name: 'Automatic' }]
-  return [
+  const controls = [
     { id: 'engine', name: 'Model', category: 'model', type: 'select', currentValue: model,
       options: [{ value: 'e2e', name: 'E2E Model' }, { value: 'other', name: 'Second Model' }] },
     { id: 'budget', name: 'Thinking', category: 'thought_level', type: 'select', currentValue: effort,
       options: [{ group: 'levels', name: 'Levels', options }] },
   ]
+  const missing = change === 'missing' || (change === 'model-only' && model === 'other')
+  return missing ? controls.filter((option) => option.category !== 'thought_level') : controls
 }
 
 async function prompt(request: Message) {
@@ -101,7 +105,7 @@ async function prompt(request: Message) {
       if ('say' in step) update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: step.say } })
       else if ('effort' in step) {
         effort = step.effort
-        update(sessionId, { sessionUpdate: 'config_option_update', configOptions: configOptions() })
+        update(sessionId, { sessionUpdate: 'config_option_update', configOptions: configOptions(sessionId) })
       }
       else if ('think' in step) update(sessionId, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: step.think } })
       else if ('hold' in step) {
@@ -159,8 +163,7 @@ async function start(request: Message) {
     if (hold) await fetch(`${control}/hold/${encodeURIComponent(hold)}`, { method: 'POST' })
   }
   if (process.env.ORX_E2E_AGENT_EFFORT) {
-    const withdrawDeep = process.env.ORX_E2E_AGENT_EFFORT === 'withdraw' && !oneShots.has(sessionId)
-    return send({ id: request.id, result: { sessionId, configOptions: configOptions(withdrawDeep) } })
+    return send({ id: request.id, result: { sessionId, configOptions: configOptions(sessionId) } })
   }
   const models = { currentModelId: 'e2e', availableModels: [{ modelId: 'e2e', name: 'E2E Model' }, ...(process.env.ORX_E2E_AGENT_LARGE_MODEL ? [{ modelId: 'e2e-large', name: 'E2E Large' }] : [])] }
   send({ id: request.id, result: { sessionId, models } })
@@ -173,7 +176,7 @@ async function configure(message: Message) {
     model = message.params.value
     effort = model === 'e2e' ? 'quick' : 'balanced'
   } else if (message.params.configId === 'budget') effort = message.params.value
-  return send({ id: message.id, result: { configOptions: configOptions() } })
+  return send({ id: message.id, result: { configOptions: configOptions(message.params.sessionId) } })
 }
 
 function handle(message: Message) {

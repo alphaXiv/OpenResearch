@@ -1020,8 +1020,8 @@ export function ChatPanel({
         : retryOptions?.serviceTier !== undefined ? retryOptions.serviceTier : openSession.serviceTier,
       permissionMode: sessionOverride.permissionMode ?? (retryOptions?.permissionMode !== undefined
         ? retryOptions.permissionMode : openSession.permissionMode),
-      reasoningLevel: sessionOverride.reasoningLevel ?? (retryOptions?.reasoningLevel !== undefined
-        ? retryOptions.reasoningLevel : openSession.reasoningLevel),
+      reasoningLevel: sessionOverride.reasoningLevel !== undefined ? sessionOverride.reasoningLevel
+        : retryOptions?.reasoningLevel !== undefined ? retryOptions.reasoningLevel : openSession.reasoningLevel,
       ...waitingTarget,
     }
     : savedSelection
@@ -1113,7 +1113,11 @@ export function ChatPanel({
   const mentionPaths = useMemo(() => new Set(mentionPool.map((candidate) => candidate.path)), [mentionPool]);
   const activeMentionIdx = Math.min(mentionIdx, Math.max(0, mentionMatches.length - 1));
   useEffect(() => setMentionIdx(0), [mentionQuery]);
-  const selectionForModel = deriveComposerSelection(acpModel && rawSelection ? { ...rawSelection, model: acpModel.currentValue } : rawSelection, activeHarness);
+  const pendingAcpSetup = nativeSession?.harness.startsWith("acp:")
+    && nativeSession.nativeModels != null && nativeSession.nativeConfiguration == null;
+  const selectionForModel = pendingAcpSetup
+    ? rawSelection
+    : deriveComposerSelection(acpModel && rawSelection ? { ...rawSelection, model: acpModel.currentValue } : rawSelection, activeHarness);
   const composerSelection = acpEffort && selectionForModel ? { ...selectionForModel, reasoningLevel: acpEffort.currentValue } : selectionForModel;
   const reasoning = acpEffort ? { choices: acpEffort.choices, defaultId: null } : reasoningFor(activeHarness, composerSelection?.model);
   const selectedModel = activeHarness?.models.find((model) => model.id === composerSelection?.model);

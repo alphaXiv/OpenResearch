@@ -91,6 +91,7 @@ impl TurnSettings {
                 overrides.permission_mode.as_deref(),
                 self.permission_mode.as_deref(),
             )
+            && (!overrides.clear_reasoning_level || self.reasoning_level.is_none())
             && matches(
                 overrides.reasoning_level.as_deref(),
                 Some(
@@ -139,16 +140,21 @@ impl TurnSettings {
             permission_revision: overrides.permission_revision,
             plan_mode: Some(overrides.plan_mode.unwrap_or(session.plan_mode)),
             plan_revision: overrides.plan_revision,
-            reasoning_level: overrides
-                .reasoning_level
-                .clone()
-                .filter(|value| !value.is_empty())
-                .or_else(|| {
-                    session
-                        .reasoning_level
-                        .clone()
-                        .filter(|value| !value.is_empty())
-                }),
+            clear_reasoning_level: overrides.clear_reasoning_level,
+            reasoning_level: if overrides.clear_reasoning_level {
+                None
+            } else {
+                overrides
+                    .reasoning_level
+                    .clone()
+                    .filter(|value| !value.is_empty())
+                    .or_else(|| {
+                        session
+                            .reasoning_level
+                            .clone()
+                            .filter(|value| !value.is_empty())
+                    })
+            },
         };
         self.accept(&effective)
     }

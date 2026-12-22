@@ -128,8 +128,9 @@ impl Chats {
         };
         if fresh {
             if let Some(options) = crate::native_options(&store, &session)? {
-                overrides.model = overrides.model.or(options.model);
-                overrides.reasoning_level = overrides.reasoning_level.or(options.reasoning_level);
+                overrides.model = options.model;
+                overrides.clear_reasoning_level = options.reasoning_level.is_none();
+                overrides.reasoning_level = options.reasoning_level;
             }
         }
         self.leave_branch(&session).await?;

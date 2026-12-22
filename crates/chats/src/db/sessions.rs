@@ -635,7 +635,7 @@ impl ChatsDb<'_> {
         tx.commit()
     }
 
-    pub fn set_chat_session_reasoning_level(self, id: &str, level: &str) -> Result<()> {
+    pub fn set_chat_session_reasoning_level(self, id: &str, level: Option<&str>) -> Result<()> {
         use schema::chat_sessions as c;
         self.update_chat_session(
             id,

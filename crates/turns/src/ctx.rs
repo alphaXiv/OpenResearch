@@ -38,6 +38,8 @@ pub struct TurnOverrides {
     #[serde(skip)]
     pub plan_revision: Option<u64>,
     pub reasoning_level: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub clear_reasoning_level: bool,
 }
 
 impl TurnOverrides {
