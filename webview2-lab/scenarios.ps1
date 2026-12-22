@@ -275,14 +275,17 @@ function Scenario-retry_in_process {
     Start-Sleep 5; Bootstrap; $null = $p.WaitForExit(120000); Get-Content "$Lab\r.txt" | Write-Host; State; RunProbe controller
   }
 }
-function Scenario-old_runtime {
-  foreach ($v in '93.0.961.52', '109.0.1518.78', '111.0.1661.62') {
+function Scenario-old_runtime { OldRuntimes '93.0.961.52', '109.0.1518.78', '111.0.1661.62' }
+function Scenario-old_runtime_a { OldRuntimes '115.0.1901.203', '116.0.1938.81', '119.0.2151.97' }
+function Scenario-old_runtime_b { OldRuntimes '122.0.2365.92', '123.0.2420.97', '131.0.2903.86' }
+function OldRuntimes($versions) {
+  foreach ($v in $versions) {
     Section "fixed version $v"
     & curl.exe -sSL --retry 3 -o "$Lab\rt.zip" -w "  GET status=%{http_code}`n" "https://api.nuget.org/v3-flatcontainer/webview2.runtime.x64/$v/webview2.runtime.x64.$v.nupkg" | Write-Host
     Expand-Archive "$Lab\rt.zip" "$Lab\rt-$v" -Force
     $exe = Get-ChildItem "$Lab\rt-$v" -Recurse -Filter msedgewebview2.exe | Select-Object -First 1; if (!$exe) { Say '  not published'; continue }
     $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\BrowserExecutableFolder'; New-Item -Force $key | Out-Null; Set-ItemProperty $key '*' $exe.DirectoryName
-    RunProbe version; RunProbe controller; RunProbe wry; InstallApp; RunApp "old-$v" 60
+    RunProbe version; RunProbe controller; RunProbe wry; InstallApp; $app = RunApp "old-$v" 60 -Keep; Start-Sleep 6; Shot "late-$v"; StopWebView; Start-Sleep 2
   }
 }
 function Scenario-real_app_close {

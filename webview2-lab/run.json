@@ -1,14 +1,10 @@
 [
  {
-  "name": "app_hangs",
+  "name": "old_runtime_a",
   "os": "windows-latest"
  },
  {
-  "name": "app_after_crash",
-  "os": "windows-latest"
- },
- {
-  "name": "udf_hang",
+  "name": "old_runtime_b",
   "os": "windows-latest"
  }
 ]
