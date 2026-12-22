@@ -279,7 +279,7 @@ const cases = {
     const w = await world('refuse', { auth: 'chatgpt' })
     const before = fs.readFileSync(w.auth, 'utf8')
     const o = await up(w, neu)
-    const own = (await o.codex()).ownSignIn
+    const own = (await o.codex()).hasOwnLogin
     const answer = await o.api('/api/agent-profiles/codex/key', { apiKey: 'sk-fake-refused' }, 'PUT').catch(error => error.message)
     check('not Windows: the first account refuses a key, ~/.codex untouched', !own && /400.*add another Codex account/.test(answer) && fs.readFileSync(w.auth, 'utf8') === before && !w.backend.revoked.length, { own, answer })
     await o.stop()
@@ -305,29 +305,74 @@ const cases = {
     await o.stop()
   },
   async busy() {
-    for (const [account, restart] of [['fake-account'], ['other-account'], ['other-account', true]]) {
+    for (const [name, account, restart] of [['the same account', 'fake-account'], ['another account', 'other-account'], ['another account, orx restarted after it', 'other-account', true], ['an API key', null]]) {
       const w = await world(`busy-${account}${restart ? '-restart' : ''}`)
+      const made = await terminal(w, 'mine')
+      const terminalLogin = fs.readFileSync(w.auth, 'utf8')
       let o = await up(w, neu)
       await o.login()
       w.chat = await o.chat()
       const idle = await o.chat()
       await o.turn(idle, 'idle')
+      const { id: profile } = await o.api('/api/agent-profiles', { harness: 'codex', name: 'Second' })
+      await o.login(profile)
+      const extra = await o.chat(profile)
+      const { session: imported } = await o.api('/api/chat/native-sessions/import', { projectId: w.project, harness: 'codex', nativeId: made.thread.id, title: 'mine' })
       let release
       w.backend.hold = new Promise(done => (release = done))
-      w.backend.held = false
-      await o.send(w.chat, 'busy')
-      await until('the turn reaches the backend', () => w.backend.held)
-      w.backend.account = account
-      const login = await o.login()
+      for (const [chat, text] of [[w.chat, 'busy'], [extra, 'extra-busy'], [imported.id, 'imported-busy']]) {
+        w.backend.held = false
+        await o.send(chat, text)
+        await until(`${text} reaches the backend`, () => w.backend.held)
+      }
+      await o.send(w.chat, 'queued')
+      w.backend.account = account ?? 'fake-account'
+      const started = Date.now()
+      const login = account ? await o.login() : await o.api('/api/agent-profiles/codex/key', { apiKey: 'sk-fake-busy' }, 'PUT').then(() => ({ type: 'complete' }))
+      const took = Date.now() - started
+      const busy = await o.outcome(w.chat, 'busy')
       w.backend.hold = null
       release()
-      const busy = await o.outcome(w.chat, 'busy')
+      const kept = [await o.outcome(extra, 'extra-busy'), await o.outcome(imported.id, 'imported-busy')]
+      check(`sign-in with ${name} mid-reply: the chat says why it stopped`, login.type === 'complete' && !busy.ok && busy.error?.includes('Codex stopped because its sign-in changed') && !busy.cause, { busy, took })
+      check(`sign-in with ${name} mid-reply: an added account and an imported chat keep running`, kept.every(turn => turn.ok), kept)
+      const queued = await o.outcome(w.chat, 'queued').catch(error => ({ error: error.message }))
+      check(`sign-in with ${name} mid-reply: a queued message still runs`, queued.ok, queued)
       if (restart) { await o.stop('SIGKILL'); o = await up(w, neu) }
-      const other = await o.turn(idle, 'idle-after')
-      const tries = [await o.turn(w.chat, 'next1'), await o.turn(w.chat, 'next2')]
-      await o.login()
-      const again = await o.turn(w.chat, 'after-another-sign-in')
-      check(`a turn running during a sign-in (${account}${restart ? ', orx restarted after it' : ''}) keeps its process, and its next messages and other chats work`, login.type === 'complete' && other.ok && tries.every(turn => turn.ok) && again.ok, { busy, other, tries, again })
+      const tries = [await o.turn(idle, 'idle-after'), await o.turn(w.chat, 'next1'), await o.turn(w.chat, 'next2')]
+      check(`sign-in with ${name} mid-reply: the next messages work, terminal login untouched`, tries.every(turn => turn.ok) && fs.readFileSync(w.auth, 'utf8') === terminalLogin && links(w.auth) === 1 && !w.backend.reused.length && (account || w.backend.keys.at(-1) === 'sk-fake-busy'), { tries, ...facts(w) })
+      await o.stop()
+    }
+  },
+  async locked() {
+    for (const copy of [false, true]) {
+      const id = `startup can't delete the ${copy ? 'marked copy' : 'hard link'}`
+      const w = await world(`locked-${copy ? 'copy' : 'link'}`)
+      await upgradeState(w, { copy })
+      await w.oldServer?.stop()
+      const bytes = fs.readFileSync(w.auth, 'utf8')
+      let unlock
+      if (windows) {
+        const holder = spawn('powershell', ['-NoProfile', '-Command', `$f = [IO.File]::Open('${w.own}', 'Open', 'Read', 'ReadWrite'); 'held'; [Console]::In.ReadLine()`], { stdio: ['pipe', 'pipe', 'inherit'] })
+        await new Promise(done => holder.stdout.once('data', done))
+        unlock = () => new Promise(done => { holder.once('exit', done); holder.stdin.end('\n') })
+      } else {
+        spawnSync('chattr', ['+i', w.own])
+        unlock = () => spawnSync('chattr', ['-i', w.own])
+      }
+      let o = await up(w, neu)
+      const state = await o.state()
+      const login = await o.login()
+      const key = await o.api('/api/agent-profiles/codex/key', { apiKey: 'sk-fake-locked' }, 'PUT').catch(error => error.message)
+      const turn = w.chat && await o.turn(w.chat, 'locked').catch(error => ({ ok: false, error: error.message }))
+      const said = text => /could not remove .*auth\.json/.test(text ?? '')
+      check(`${id}: Codex does not sign in or run, and says why`, !state.ready && said(state.note) && login.type === 'error' && said(JSON.stringify(login)) && said(key) && !turn?.ok, { state, login, key, turn })
+      check(`${id}: the terminal login is untouched`, fs.readFileSync(w.auth, 'utf8') === bytes && w.backend.alive('user') && !w.backend.refreshes.length && !w.backend.revoked.length, facts(w))
+      await o.stop()
+      await unlock()
+      o = await up(w, neu)
+      await signedInChat(w, o, `${id}, then a later start`)
+      await chatRuns(w, o, `${id}, then a later start`)
       await o.stop()
     }
   },
@@ -374,7 +419,7 @@ const cases = {
   },
 }
 
-const groups = { all: ['bug', 'upgrade', 'alive', 'copy', 'fresh', 'key', 'firstkey', 'busy', 'drive', 'imported'], admin: ['linked'] }
+const groups = { all: ['bug', 'upgrade', 'alive', 'copy', 'fresh', 'key', 'firstkey', 'busy', 'locked', 'drive', 'imported'], admin: ['linked'] }
 const picked = groups[mode] ?? mode.split(',')
 await Promise.all(picked.map(async name => {
   const started = Date.now()
