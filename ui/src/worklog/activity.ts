@@ -341,6 +341,8 @@ function computeToolActivity(part: ChatPart): ToolActivity {
       return { kind: "edit", icon: "image", label: m.activity_generated_image(), progressLabel: m.activity_generating_image() };
     case "error":
       return { kind: "command", label: m.chat_panel_tool_failed() };
+    case "approval_review":
+      return { kind: "command", icon: "stop", label: part.state?.title ?? m.chat_panel_tool_failed(), aside: true };
     case "importedchat":
       return { kind: "project", icon: "import", label: m.activity_imported_chat(), aside: true };
     case "contextcompaction":

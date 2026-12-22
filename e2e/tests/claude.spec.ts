@@ -127,10 +127,11 @@ test('a Claude message still steers when Claude refuses the new model, and the c
   writeFileSync(orx.root + '/home/refuse-model', '')
   await selectClaudeModel(page, 'Claude E2E')
   await send(page, 'Skip rates above 1e-3.')
-  await expect(page.getByText(/Claude Code didn't confirm the new model.*Model not available/)).toBeVisible()
   await expect(page.getByText('Steer received: Skip rates above 1e-3.')).toBeVisible()
   agent.release('sweeping')
   await expect(page.getByText('The sweep finished.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  await expect(page.getByText(/Claude Code didn't confirm the new model.*Model not available/)).toBeVisible()
 })
 
 test('a message from a page that has not heard the Claude turn start still steers it', async ({ page, context, agent, launchOrx }) => {
