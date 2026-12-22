@@ -1,5 +1,6 @@
 mod legacy_upgrade;
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use store::{
@@ -12,18 +13,23 @@ use system::now_ms;
 const LAST_LEGACY_VERSION: &str = "0.2.32";
 const LAST_LEGACY_SCHEMA: i64 = 2;
 const IMPORTED_READER: i64 = 2;
-const UPGRADING_FILE: &str = "orx.db.upgrade";
+pub(crate) const UPGRADING_FILE: &str = "orx.db.upgrade";
 
 const LEGACY_RUN_LOST: &str = "This run was started by orx 0.2.x, and this version of orx \
      cannot check or stop it, so how it ended is unknown. It may still be running and using its \
      machine. Before running the experiment again, ask the user to look on that machine and stop \
      the run there if it is still going.";
 
-pub(crate) fn remove_with_sidecars(path: &Path) -> Result<()> {
-    for suffix in ["", "-wal", "-shm", "-journal"] {
+pub(crate) fn with_sidecars(path: &Path) -> [PathBuf; 4] {
+    ["", "-wal", "-shm", "-journal"].map(|suffix| {
         let mut file = path.as_os_str().to_owned();
         file.push(suffix);
-        let file = PathBuf::from(file);
+        file.into()
+    })
+}
+
+pub(crate) fn remove_with_sidecars(path: &Path) -> Result<()> {
+    for file in with_sidecars(path) {
         match std::fs::remove_file(&file) {
             Ok(()) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -40,6 +46,7 @@ pub(crate) fn prepare(dir: &Path) -> Result<()> {
     if store
         .try_exists()
         .with_context(|| format!("Could not read {}", store.display()))?
+        && !uninitialized(&store)?
     {
         return Ok(());
     }
@@ -52,12 +59,21 @@ pub(crate) fn prepare(dir: &Path) -> Result<()> {
     }
     let source = read_only_uri(&legacy)?;
     let older = require_known_schema(&legacy, &source)?;
+    let say = |message: String| {
+        let _ = writeln!(std::io::stderr(), "orx up: {message}");
+    };
+    say(format!(
+        "importing {}. This can take a minute.",
+        legacy.display()
+    ));
     let importing = dir.join(IMPORTING_STORE_FILE);
     let upgrading = dir.join(UPGRADING_FILE);
     let leftovers = || {
         for leftover in [&importing, &upgrading] {
             if let Err(error) = remove_with_sidecars(leftover) {
-                eprintln!("orx up: a leftover of the import was not removed: {error:#}");
+                say(format!(
+                    "a leftover of the import was not removed: {error:#}"
+                ));
             }
         }
     };
@@ -127,15 +143,23 @@ pub(crate) fn prepare(dir: &Path) -> Result<()> {
         });
     leftovers();
     for note in imported? {
-        eprintln!(
-            "orx up: imported {}, but {}. {} keeps the originals.",
+        say(format!(
+            "imported {}, but {}. {} keeps the originals.",
             legacy.display(),
             note.plain,
             legacy.display()
-        );
-        eprintln!("orx up: import detail: {}.", note.detail);
+        ));
+        say(format!("import detail: {}.", note.detail));
     }
     Ok(())
+}
+
+pub(crate) fn uninitialized(path: &Path) -> Result<bool> {
+    let mut conn = establish(&read_only_uri(path)?, path)?;
+    store_sql::layout::uninitialized(&mut conn).map_err(|error| {
+        not_a_database(path, &error.to_string())
+            .unwrap_or_else(|| anyhow!(error).context(format!("Could not read {}", path.display())))
+    })
 }
 
 fn fence(legacy: &Path) -> Result<()> {

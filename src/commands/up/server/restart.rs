@@ -79,6 +79,10 @@ impl Lineage {
     }
 }
 
+pub(crate) fn kept_agents_call_remote_host() -> Result<bool> {
+    Ok(Lineage::inherited()?.is_some_and(|lineage| lineage.remote_only))
+}
+
 #[cfg(desktop_app)]
 pub(crate) fn kept_agents_port() -> Option<u16> {
     #[cfg(unix)]
@@ -159,7 +163,7 @@ pub(in crate::commands::up) const FLUSH: &[u8] = b"\0orx: stderr flushed\n";
 
 /// Points stderr at a pipe of this process's own and relays it to the window's until a write
 /// there fails, then drains it: `eprintln!` panics on a write to a closed pipe.
-pub(in crate::commands::up) fn relay_stderr() -> std::io::Result<()> {
+pub(crate) fn relay_stderr() -> std::io::Result<()> {
     use std::io::{BufRead as _, Write as _};
 
     if STDERR_RELAY.get().is_some() {

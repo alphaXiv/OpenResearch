@@ -148,6 +148,8 @@ export async function startOrx({ agent, outside, claude, codex, cursor, antigrav
     url,
     root,
     log,
+    env,
+    binary: () => binary,
     pid: () => child?.pid,
     serves: () => serves,
     config: path.join(env.XDG_CONFIG_HOME, 'openresearch'),

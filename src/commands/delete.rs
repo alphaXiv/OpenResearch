@@ -235,14 +235,18 @@ impl DeleteTargets {
             databases: if delete_database {
                 let dir = system::paths::data_dir();
                 let legacy = dir.join(store::LEGACY_STORE_FILE);
+                let upgrading = dir.join(crate::store_import::UPGRADING_FILE);
                 let importing = dir.join(store::IMPORTING_STORE_FILE);
                 let mut databases = Vec::new();
-                for leftover in [legacy, importing] {
-                    if leftover
-                        .try_exists()
-                        .with_context(|| format!("Could not read {}", leftover.display()))?
-                    {
-                        databases.push(leftover);
+                for leftover in [legacy, upgrading, importing] {
+                    for file in crate::store_import::with_sidecars(&leftover) {
+                        if file
+                            .try_exists()
+                            .with_context(|| format!("Could not read {}", file.display()))?
+                        {
+                            databases.push(leftover);
+                            break;
+                        }
                     }
                 }
                 databases.push(dir.join(store::STORE_FILE));
