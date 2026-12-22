@@ -155,7 +155,7 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
             cmd.env("CURSOR_DATA_DIR", &cursor_home);
         }
         cmd.env("NO_COLOR", "1");
-        ctx.events.prepare_command(&mut cmd)?;
+        ctx.events.prepare_command(&mut cmd).await?;
 
         ctx.sink.record(Record::Delivery(DeliveryState::Unknown))?;
         let mut child = keep::spawn(keep::Keep {

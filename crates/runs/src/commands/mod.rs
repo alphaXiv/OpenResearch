@@ -250,10 +250,14 @@ impl Runs {
             let Some(launch) = launch else {
                 continue;
             };
+            let flavor = launch.options["flavor"]
+                .as_str()
+                .or(launch.options["gpu"].as_str());
+
             runs.push(compute::commands::gpus::LiveRun {
                 handle: compute::handle::handle_of(&run),
                 id: run.id,
-                flavor: launch.options["flavor"].as_str().map(str::to_owned),
+                flavor: flavor.map(str::to_owned),
             });
         }
         Ok(runs)

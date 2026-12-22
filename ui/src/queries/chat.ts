@@ -202,12 +202,14 @@ export function createChatQueries(
     queryKey: workspaceKey("getSessionSwarm", sessionId),
     queryFn: ({ signal }) => api.getSessionSwarm(sessionId, signal),
     staleTime: 5_000,
+    refetchInterval: (query) => query.state.data?.spend.computeRunning ? 15_000 : false,
   });
 
   const getSwarmQuery = (swarmId: string) => queryOptions({
     queryKey: workspaceKey("getSwarm", swarmId),
     queryFn: ({ signal }) => api.getSwarm(swarmId, signal),
     staleTime: 5_000,
+    refetchInterval: (query) => query.state.data?.spend.computeRunning ? 15_000 : false,
   });
 
   const listProjectSwarmsQuery = (projectId: string) => queryOptions({
