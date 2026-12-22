@@ -9,8 +9,8 @@ use crate::process::native::{
     find_claude, profile_args, CLAUDE_CREDENTIAL_VARS, MIN_CLAUDE_VERSION,
 };
 use agents_contract::HarnessAuthState;
+use agents_shared::agent_home::AgentHome;
 use agents_shared::detect::{bin_version, nonempty_str, parse_version, read_json};
-use agents_shared::native_store::NativeStore;
 use agents_shared::prepare_env;
 
 pub(crate) const AUTH_STATUS_TIMEOUT: Duration = Duration::from_secs(10);
@@ -127,7 +127,7 @@ pub(crate) fn apply_env_credential_override(mut probe: AuthProbe) -> AuthProbe {
 }
 
 pub(crate) fn token_method() -> Option<&'static str> {
-    let home = crate::process::native::claude_home(NativeStore::Legacy);
+    let home = crate::process::native::claude_home(AgentHome::Personal);
     let settings = read_json(home.join("settings.json"));
     let set = |key: &str| {
         agents_shared::detect::api_key(key).is_some()

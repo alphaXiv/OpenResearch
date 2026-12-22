@@ -15,9 +15,9 @@ use super::accounting::{capture_reroute, unowned_usage};
 use crate::process::native::{find_codex, find_codex_required, MIN_APP_SERVER_VERSION};
 use agents_contract::SetupFailure;
 use agents_contract::{SessionHost, SkillsFingerprint, UsageEvent};
+use agents_shared::agent_home::AgentHome;
 use agents_shared::detect::{bin_version, parse_version};
 use agents_shared::lifecycle::IdlePolicy;
-use agents_shared::native_store::NativeStore;
 use system::error::{anyhow, Result};
 
 pub(crate) async fn app_server_supported() -> bool {
@@ -173,7 +173,7 @@ pub struct CodexClient {
     resumed_thread: std::sync::Mutex<Option<String>>,
     thread_model: std::sync::Mutex<Option<String>>,
     last_collab_mode: std::sync::Mutex<Option<&'static str>>,
-    native_store: NativeStore,
+    agent_home: AgentHome,
     pub profile: Option<String>,
     alphaxiv_signed_in: bool,
     skills: Option<u64>,
@@ -192,7 +192,8 @@ struct OutboundRequest {
 
 #[derive(Default, Clone, Serialize, Deserialize)]
 struct ClientState {
-    legacy: bool,
+    #[serde(rename = "legacy")]
+    personal: bool,
     profile: Option<String>,
     bin: PathBuf,
     alphaxiv_signed_in: bool,
@@ -534,8 +535,8 @@ impl CodexClient {
         }
     }
 
-    pub fn native_store(&self) -> NativeStore {
-        self.native_store
+    pub fn agent_home(&self) -> AgentHome {
+        self.agent_home
     }
 
     pub fn turn_models(&self) -> &std::sync::Mutex<HashMap<(String, String), String>> {
@@ -882,7 +883,7 @@ pub fn alphaxiv_config(servers: &Value, write_tools: &[&str]) -> Result<Value> {
 async fn spawn_client(
     session_id: &str,
     events: Arc<dyn SessionHost>,
-    native_store: NativeStore,
+    agent_home: AgentHome,
     profile: Option<String>,
     bin: PathBuf,
     codex_home: PathBuf,
@@ -891,7 +892,7 @@ async fn spawn_client(
     let mut cmd = system::process::tokio_command(&bin);
     cmd.arg("app-server");
     if let Some(override_arg) =
-        super::home::codex_sqlite_override(native_store, &codex_home, profile.is_some())
+        super::home::codex_sqlite_override(agent_home, &codex_home, profile.is_some())
     {
         cmd.args(["-c", &override_arg]);
     }
@@ -900,7 +901,7 @@ async fn spawn_client(
     cmd.env("CODEX_HOME", codex_home);
     events.prepare_command(&mut cmd)?;
     let state = ClientState {
-        legacy: native_store == NativeStore::Legacy,
+        personal: agent_home == AgentHome::Personal,
         profile: profile.clone(),
         bin: bin.clone(),
         alphaxiv_signed_in: account::alphaxiv::signed_in(),
@@ -960,10 +961,10 @@ fn client_from_kept(
             Some("default") => Some("default"),
             _ => None,
         }),
-        native_store: if state.legacy {
-            NativeStore::Legacy
+        agent_home: if state.personal {
+            AgentHome::Personal
         } else {
-            NativeStore::Isolated
+            AgentHome::Isolated
         },
         profile: state.profile.clone(),
         alphaxiv_signed_in: state.alphaxiv_signed_in,
@@ -1059,7 +1060,7 @@ impl CodexHost {
                 "Codex keeper has no completed initialize handshake"
             ));
         }
-        if state.profile.is_none() && !state.legacy {
+        if state.profile.is_none() && !state.personal {
             super::home::check_login_not_shared()?;
         }
         if self.inner.lock().await.contains_key(&adoption.session_id) {
@@ -1100,7 +1101,7 @@ impl CodexHost {
     pub async fn ensure(
         self: &Arc<Self>,
         session_id: &str,
-        native_store: NativeStore,
+        agent_home: AgentHome,
         profile: Option<&str>,
         events: Arc<dyn SessionHost>,
         skills_fingerprint: SkillsFingerprint,
@@ -1111,7 +1112,7 @@ impl CodexHost {
             let skills = skills_fingerprint(&agents_contract::Harness::Codex);
             match preparing_profile {
                 Some(id) => super::home::prepare_profile(&id),
-                None => super::home::prepare_codex(native_store),
+                None => super::home::prepare_codex(agent_home),
             }
             .map(|home| (home, skills))
         })
@@ -1123,7 +1124,7 @@ impl CodexHost {
         let selected = find_codex();
         self.ensure_with_spawn(
             session_id,
-            native_store,
+            agent_home,
             profile,
             selected,
             skills,
@@ -1134,7 +1135,7 @@ impl CodexHost {
                     spawn_client(
                         &session,
                         events,
-                        native_store,
+                        agent_home,
                         spawn_profile,
                         bin,
                         codex_home,
@@ -1150,7 +1151,7 @@ impl CodexHost {
     async fn ensure_with_spawn<F, Fut>(
         self: &Arc<Self>,
         session_id: &str,
-        native_store: NativeStore,
+        agent_home: AgentHome,
         profile: Option<String>,
         bin: Option<PathBuf>,
         skills: Option<u64>,
@@ -1165,7 +1166,7 @@ impl CodexHost {
             if let Some(existing) = self
                 .reusable_client(
                     session_id,
-                    native_store,
+                    agent_home,
                     profile.as_deref(),
                     bin.as_deref(),
                     skills,
@@ -1188,7 +1189,7 @@ impl CodexHost {
             if let Some(existing) = host
                 .reusable_client(
                     &session,
-                    native_store,
+                    agent_home,
                     profile.as_deref(),
                     bin.as_deref(),
                     skills,
@@ -1245,13 +1246,13 @@ impl CodexHost {
     async fn reusable_client(
         &self,
         session_id: &str,
-        native_store: NativeStore,
+        agent_home: AgentHome,
         profile: Option<&str>,
         bin: Option<&Path>,
         skills: Option<u64>,
     ) -> Option<Arc<CodexClient>> {
         let client = self.inner.lock().await.get(session_id)?.clone();
-        if client.native_store() == native_store
+        if client.agent_home() == agent_home
             && client.profile.as_deref() == profile
             && bin.is_none_or(|bin| bin == client.bin)
             && client.alphaxiv_signed_in == account::alphaxiv::signed_in()
@@ -1305,7 +1306,7 @@ impl CodexHost {
         let clients: Vec<_> = self.inner.lock().await.values().cloned().collect();
         for client in clients {
             let other_login = profile.is_none()
-                && client.native_store() == NativeStore::Legacy
+                && client.agent_home() == AgentHome::Personal
                 && super::home::has_own_login();
             if client.profile.as_deref() == profile
                 && !other_login
@@ -1418,7 +1419,7 @@ impl CodexHost {
             .lock()
             .await
             .extract_if(|_, client| {
-                client.profile.is_none() && client.native_store() == NativeStore::Isolated
+                client.profile.is_none() && client.agent_home() == AgentHome::Isolated
             })
             .collect();
         futures::future::join_all(clients.iter().map(|(_, client)| {

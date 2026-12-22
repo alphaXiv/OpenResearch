@@ -50,7 +50,7 @@ pub(crate) async fn run(
             let client = host()
                 .ensure(
                     &input.session_id,
-                    session.store,
+                    session.agent_home,
                     input.profile.as_deref(),
                     events.clone(),
                     input.skills_fingerprint,
@@ -63,7 +63,7 @@ pub(crate) async fn run(
             let auto_review_supported = config_supports_auto_review(&config)
                 && agents_shared::detect::api_key("OPENAI_BASE_URL").is_none();
             let chatgpt_auth = auto_review_supported
-                && has_chatgpt_oauth(client.native_store(), input.profile.as_deref());
+                && has_chatgpt_oauth(client.agent_home(), input.profile.as_deref());
             let mut setup = codex_thread_setup(
                 &repo,
                 &playbook_md,

@@ -15,7 +15,7 @@ use crate::process::native::{native_skill_root, SPEC};
 use agents_contract::options::PermissionMode;
 use agents_contract::playbook::PLAYBOOK_REL;
 use agents_contract::{InterruptOutcome, OrxTools, SessionHost, SkillsFingerprint};
-use agents_shared::native_store::NativeStore;
+use agents_shared::agent_home::AgentHome;
 use system::error::{anyhow, Context, Result};
 
 const COMPACTION_TIMEOUT: Duration = Duration::from_secs(300);
@@ -24,7 +24,7 @@ const ADOPT_TIMEOUT: Duration = Duration::from_secs(10);
 pub struct ResolvedRuntime {
     pub binary: ResolvedBinary,
     pub database: PathBuf,
-    pub store: NativeStore,
+    pub agent_home: AgentHome,
 }
 
 pub fn steer_inbox_id(steer_id: &str) -> String {
@@ -146,7 +146,8 @@ struct Resident {
     project_id: String,
     model: Option<String>,
     config: Option<String>,
-    native_store: NativeStore,
+    #[serde(rename = "nativeStore")]
+    agent_home: AgentHome,
     alphaxiv_signed_in: bool,
     #[serde(default)]
     skills: Option<u64>,
@@ -236,7 +237,7 @@ async fn spawn_agent(
     launch: &Launch,
     model: Option<&str>,
     session_id: &str,
-    native_store: NativeStore,
+    agent_home: AgentHome,
     binary: ResolvedBinary,
     database: super::database::DatabaseLease,
     skills: Option<u64>,
@@ -275,7 +276,7 @@ async fn spawn_agent(
         project_id: launch.project_id.clone(),
         model: model.map(str::to_string),
         config,
-        native_store,
+        agent_home,
         alphaxiv_signed_in: account::alphaxiv::signed_in(),
         skills,
         database: database.path().to_path_buf(),
@@ -857,7 +858,7 @@ impl AgentHost {
                 ResolvedRuntime {
                     binary,
                     database: native.path,
-                    store: native.store,
+                    agent_home: native.agent_home,
                 },
                 progress,
             )
@@ -947,7 +948,7 @@ impl AgentHost {
         let ResolvedRuntime {
             binary,
             database: database_path,
-            store: native_store,
+            agent_home,
         } = runtime;
         let model = self.selected_model(model);
         let database_path = super::database::normalize_path(&database_path)?;
@@ -966,7 +967,7 @@ impl AgentHost {
                 if resident.project_id == launch.project_id
                     && resident.alphaxiv_signed_in == account::alphaxiv::signed_in()
                     && !agents_contract::playbook::skills_changed(resident.skills, skills)
-                    && resident.native_store == native_store
+                    && resident.agent_home == agent_home
                     && resident.binary == binary
                     && agent.database.path() == database_path
                     && resident.model.as_deref() == model
@@ -1009,13 +1010,7 @@ impl AgentHost {
             })
             .await?;
         let agent = spawn_agent(
-            launch,
-            model,
-            session_id,
-            native_store,
-            binary,
-            database,
-            skills,
+            launch, model, session_id, agent_home, binary, database, skills,
         )
         .await?;
         let mut inner = self.inner.lock().await;

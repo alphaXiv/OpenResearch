@@ -5,9 +5,9 @@ use serde_json::{json, Value};
 
 use crate::process::native::{claude_config_file, claude_home, SPEC};
 use agents_shared::accounts::profiles::{link_trees, private_file, secure_home};
-use agents_shared::native_store::{
+use agents_shared::agent_home::{
     add_session_file, child_dirs, child_paths, file_name, prepare_links, same_home,
-    session_location, NativeSessionLocation, NativeStore, SessionFiles,
+    session_location, AgentHome, NativeSessionLocation, SessionFiles,
 };
 use system::error::{anyhow, Result};
 
@@ -21,7 +21,7 @@ pub(crate) fn prepare_profile(id: &str) -> Result<PathBuf> {
     Ok(root)
 }
 
-pub(crate) fn profile_login_env(id: &str) -> Result<Vec<(&'static str, OsString)>> {
+pub(crate) fn added_account_env(id: &str) -> Result<Vec<(&'static str, OsString)>> {
     let home = prepare_profile(id)?;
     Ok(vec![
         ("CLAUDE_CONFIG_DIR", home.clone().into_os_string()),
@@ -33,7 +33,7 @@ pub(crate) fn prepare_profile_home(root: &Path) -> Result<()> {
     secure_home(root)?;
     private_file(&root.join(".claude.json"))?;
     private_file(&root.join(".credentials.json"))?;
-    prepare_claude_links(root, &claude_home(NativeStore::Legacy), None)?;
+    prepare_claude_links(root, &claude_home(AgentHome::Personal), None)?;
     let path = root.join(".claude.json");
     let mut settings: Value = match std::fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes)?,
@@ -64,7 +64,7 @@ pub(crate) fn prepare_profile_home(root: &Path) -> Result<()> {
     }
     link_trees(
         root,
-        &claude_home(NativeStore::Isolated),
+        &claude_home(AgentHome::Isolated),
         &[
             "projects",
             "todos",
@@ -80,14 +80,14 @@ pub fn claude_session(native_id: &str) -> Result<Option<NativeSessionLocation>> 
     session_location(claude_home, &["projects"], native_id)
 }
 
-pub fn prepare_claude(store: NativeStore) -> Result<PathBuf> {
-    let root = claude_home(store);
-    let legacy = claude_home(NativeStore::Legacy);
-    if store == NativeStore::Legacy || root == legacy {
+pub fn prepare_claude(agent_home: AgentHome) -> Result<PathBuf> {
+    let root = claude_home(agent_home);
+    let personal = claude_home(AgentHome::Personal);
+    if agent_home == AgentHome::Personal || root == personal {
         std::fs::create_dir_all(&root)?;
         return Ok(root);
     }
-    prepare_claude_links(&root, &legacy, Some(&claude_config_file()))?;
+    prepare_claude_links(&root, &personal, Some(&claude_config_file()))?;
     Ok(root)
 }
 
@@ -118,7 +118,7 @@ pub fn prepare_claude_one_shot(home: &Path, name: &str) -> Result<PathBuf> {
     Ok(root)
 }
 
-pub fn prepare_claude_links(root: &Path, legacy: &Path, config: Option<&Path>) -> Result<()> {
+pub fn prepare_claude_links(root: &Path, personal: &Path, config: Option<&Path>) -> Result<()> {
     let mut sources = [
         "settings.json",
         "settings.local.json",
@@ -126,18 +126,18 @@ pub fn prepare_claude_links(root: &Path, legacy: &Path, config: Option<&Path>) -
         "plugins",
         "skills",
     ]
-    .map(|name| legacy.join(name))
+    .map(|name| personal.join(name))
     .to_vec();
     if let Some(config) = config {
-        sources.extend([config.to_path_buf(), legacy.join(".credentials.json")]);
+        sources.extend([config.to_path_buf(), personal.join(".credentials.json")]);
     }
-    prepare_links(root, legacy, &sources)
+    prepare_links(root, personal, &sources)
 }
 
 pub fn isolated_session_files(agents: &Path) -> Result<SessionFiles> {
     let mut sessions = SessionFiles::new();
     let claude = agents.join("claude");
-    if same_home(&claude, &claude_home(NativeStore::Legacy)) {
+    if same_home(&claude, &claude_home(AgentHome::Personal)) {
         return Ok(sessions);
     }
     for project in child_dirs(&claude.join("projects"))? {

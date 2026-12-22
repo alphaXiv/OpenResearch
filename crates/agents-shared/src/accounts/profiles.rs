@@ -6,7 +6,7 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::native_store;
+use crate::agent_home;
 use agents_contract::{AgentSpec, Harness};
 use system::error::{anyhow, bail, Context, Result};
 
@@ -466,7 +466,7 @@ pub fn link_trees(root: &Path, isolated: &Path, trees: &[&str]) -> Result<()> {
     for path in &sources {
         std::fs::create_dir_all(path)?;
     }
-    native_store::prepare_links(root, isolated, &sources)
+    agent_home::prepare_links(root, isolated, &sources)
 }
 
 pub fn invalid_home(error: &system::error::Error) -> bool {

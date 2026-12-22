@@ -5,8 +5,8 @@ use serde_json::Value;
 use agents_contract::options::{HarnessOptions, OptionChoice, PlanActivation};
 use agents_contract::{AgentCaps, AgentSpec, Harness};
 use agents_shared::accounts::installs::ManagedCopy;
+use agents_shared::agent_home::{home_dir, user_env_path, AgentHome};
 use agents_shared::detect::resolve_symlinks;
-use agents_shared::native_store::{home_dir, user_env_path, NativeStore};
 use system::shell_env::installs;
 
 const CURSOR_SKILLS_DIR: &str = ".cursor/skills";
@@ -180,10 +180,10 @@ pub(crate) fn cursor_configured_model(config: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-pub fn cursor_home(store: NativeStore) -> PathBuf {
-    match store {
-        NativeStore::Isolated => system::paths::data_dir().join("agents/cursor"),
-        NativeStore::Legacy => system::paths::test_contained(
+pub fn cursor_home(agent_home: AgentHome) -> PathBuf {
+    match agent_home {
+        AgentHome::Isolated => system::paths::data_dir().join("agents/cursor"),
+        AgentHome::Personal => system::paths::test_contained(
             user_env_path("CURSOR_CONFIG_DIR")
                 .or_else(|| user_env_path("XDG_CONFIG_HOME").map(|root| root.join("cursor")))
                 .unwrap_or_else(|| home_dir().join(".cursor")),

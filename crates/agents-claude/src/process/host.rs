@@ -23,8 +23,8 @@ use agents_contract::transcript::SteerMessage;
 use agents_contract::HarnessAuthState;
 use agents_contract::SetupFailure;
 use agents_contract::{BackgroundTasks, EndReason, HeldReply, HostEvents, OrxTools, SessionHost};
+use agents_shared::agent_home::AgentHome;
 use agents_shared::lifecycle::{IdlePolicy, REAPER_INTERVAL};
-use agents_shared::native_store::NativeStore;
 use keep::{self, KeptHandle, KeptLines, KeptStdin};
 use system::error::{anyhow, Result};
 
@@ -225,7 +225,8 @@ pub struct SpawnConfig {
     pub permission_mode: Option<PermissionMode>,
     pub effort: Option<String>,
     pub model: Option<String>,
-    pub native_store: NativeStore,
+    #[serde(rename = "nativeStore")]
+    pub agent_home: AgentHome,
     pub profile: Option<String>,
     #[serde(default)]
     pub alphaxiv_signed_in: bool,
@@ -1009,11 +1010,11 @@ async fn spawn_client(
     }
     if let Some(profile) = spec.config.profile.as_deref() {
         super::home::profile_home(profile)?;
-        cmd.envs(super::home::profile_login_env(profile)?);
+        cmd.envs(super::home::added_account_env(profile)?);
     } else {
-        let native_store = spec.config.native_store;
+        let agent_home = spec.config.agent_home;
         let config_home =
-            tokio::task::spawn_blocking(move || super::home::prepare_claude(native_store))
+            tokio::task::spawn_blocking(move || super::home::prepare_claude(agent_home))
                 .await
                 .map_err(|error| anyhow!("Claude config preparation failed: {error}"))??;
         cmd.env("CLAUDE_CONFIG_DIR", config_home);

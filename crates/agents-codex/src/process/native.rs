@@ -7,8 +7,8 @@ use serde_json::Value;
 use agents_contract::options::{HarnessOptions, OptionChoice, PlanActivation};
 use agents_contract::{AgentCaps, AgentSpec, FailureCause, Harness};
 use agents_shared::accounts::installs::ManagedCopy;
+use agents_shared::agent_home::{home_dir, user_env_path, AgentHome};
 use agents_shared::detect::resolve_symlinks;
-use agents_shared::native_store::{home_dir, user_env_path, NativeStore};
 use system::error::{anyhow, Result};
 use system::shell_env::installs;
 
@@ -222,13 +222,13 @@ pub fn find_codex_required() -> Result<PathBuf> {
 }
 
 pub(crate) fn config_home() -> PathBuf {
-    codex_home(NativeStore::Legacy)
+    codex_home(AgentHome::Personal)
 }
 
-pub fn codex_home(store: NativeStore) -> PathBuf {
-    match store {
-        NativeStore::Isolated => system::paths::data_dir().join("agents/codex"),
-        NativeStore::Legacy => system::paths::test_contained(
+pub fn codex_home(agent_home: AgentHome) -> PathBuf {
+    match agent_home {
+        AgentHome::Isolated => system::paths::data_dir().join("agents/codex"),
+        AgentHome::Personal => system::paths::test_contained(
             user_env_path("CODEX_HOME").unwrap_or_else(|| home_dir().join(".codex")),
         ),
     }

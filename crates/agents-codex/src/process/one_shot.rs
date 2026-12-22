@@ -6,7 +6,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 
 use crate::process::native::{find_codex, SPEC};
 use agents_contract::{OneShot, OneShotQuality, OneShotReply, OneShotUsage};
-use agents_shared::native_store::NativeStore;
+use agents_shared::agent_home::AgentHome;
 use system::error::{anyhow, Result};
 
 pub(crate) async fn one_shot(request: OneShot<'_>, tools: bool) -> Result<OneShotReply> {
@@ -77,9 +77,9 @@ async fn codex_exec_one_shot(
     agents_shared::prepare_env(&mut cmd);
     let (home, name) = match request.profile {
         Some(id) => (super::home::prepare_profile(id)?, id),
-        None => (super::home::prepare_codex(NativeStore::Isolated)?, "codex"),
+        None => (super::home::prepare_codex(AgentHome::Isolated)?, "codex"),
     };
-    let sqlite = crate::process::native::codex_home(NativeStore::Isolated);
+    let sqlite = crate::process::native::codex_home(AgentHome::Isolated);
     cmd.env(
         "CODEX_HOME",
         super::home::prepare_codex_one_shot(&home, name)?,
