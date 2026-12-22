@@ -2244,7 +2244,7 @@ fn compute_settings_view(ssh: SshReadiness) -> Result<ComputeSettings> {
     let source_label = |s: &crate::jobs::huggingface::TokenSource| match s {
         crate::jobs::huggingface::TokenSource::Env => "HF_TOKEN env var",
         crate::jobs::huggingface::TokenSource::OpenresearchEnv => "Token from Environment tab",
-        crate::jobs::huggingface::TokenSource::HfCache => "Token from ~/.cache/huggingface/token",
+        crate::jobs::huggingface::TokenSource::HfCache => "Token from hf auth login",
     };
     let ssh_summary = match ssh_hosts {
         0 => "No hosts in ~/.ssh/config".to_string(),

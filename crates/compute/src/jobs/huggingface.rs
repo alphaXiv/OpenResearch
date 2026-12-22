@@ -86,15 +86,19 @@ pub fn resolve_token_with_source() -> Result<(String, TokenSource)> {
     if let Some(tok) = system::shell_env::synced_env_var("HF_TOKEN") {
         return Ok((tok, TokenSource::OpenresearchEnv));
     }
-    let path = system::paths::home_dir()
-        .unwrap_or_default()
-        .join(".cache")
-        .join("huggingface")
-        .join("token");
-    if let Ok(tok) = std::fs::read_to_string(&path) {
-        let tok = tok.trim().to_string();
-        if !tok.is_empty() {
-            return Ok((tok, TokenSource::HfCache));
+    if let Some(path) = crate::trackio::hf_token_path() {
+        match std::fs::read_to_string(&path) {
+            Ok(tok) if !tok.trim().is_empty() => {
+                return Ok((tok.trim().to_string(), TokenSource::HfCache));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(anyhow!(
+                    "Could not read the Hugging Face token at {}: {error}",
+                    path.display()
+                ));
+            }
         }
     }
     Err(anyhow!(
