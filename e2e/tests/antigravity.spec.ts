@@ -94,6 +94,23 @@ test('an Antigravity steer reaches the running turn once', async ({ page, agent,
   expect(state.queued).toEqual([])
 })
 
+test('an Antigravity message steers after permissions change mid-turn', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ antigravity: true })
+  await openAntigravity(orx, page, 'agy-steer-permissions')
+  agent.script('Tune the learning rate.', [{ hold: 'sweeping' }, { say: 'The sweep finished.' }])
+  await send(page, 'Tune the learning rate.')
+  await agent.reached('sweeping')
+  await page.getByRole('button', { name: /^Permissions:/ }).click()
+  await page.getByRole('menuitemradio', { checked: false }).filter({ hasNotText: /^Plan/ }).last().click()
+  await send(page, 'Skip rates above 1e-3.')
+  await expect.poll(() => agent.steers().length).toBe(1)
+  agent.release('sweeping')
+  await expect(page.getByText('The sweep finished.')).toBeVisible()
+  const state = await chatState(page)
+  expect(told(state, 'Skip rates above 1e-3.')).toEqual({ sent: 0, steered: 1 })
+  expect(state.queued).toEqual([])
+})
+
 test('an Antigravity steer the agent rejects goes back to the queue and runs once as the next turn', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ antigravity: true })
   await openAntigravity(orx, page, 'agy-steer-rejected')

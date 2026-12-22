@@ -1279,6 +1279,27 @@
       }
     },
     {
+      "name": "chats.startResearch",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/start-research",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "$ref": "#/$defs/SessionPath"
+      },
+      "input": {
+        "$ref": "#/$defs/StartResearchRequest"
+      },
+      "output": {
+        "$ref": "#/$defs/OkReply"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "chats.stopAndArchive",
       "method": "POST",
       "path": "/api/chat/sessions/{id}/stop-and-archive",
@@ -19186,6 +19207,17 @@
         "hosts"
       ]
     },
+    "StartResearchRequest": {
+      "type": "object",
+      "properties": {
+        "goal": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "goal"
+      ]
+    },
     "StarterAgent": {
       "type": "object",
       "properties": {
@@ -20420,13 +20452,23 @@
         },
         "computeBilled": {
           "type": "boolean"
+        },
+        "computeUnpriced": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "computeRunning": {
+          "type": "boolean"
         }
       },
       "required": [
         "agentsUsd",
         "computeUsd",
         "agentsBilled",
-        "computeBilled"
+        "computeBilled",
+        "computeUnpriced",
+        "computeRunning"
       ]
     },
     "SwarmStatus": {

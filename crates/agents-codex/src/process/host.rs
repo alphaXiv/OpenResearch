@@ -898,7 +898,7 @@ async fn spawn_client(
 
     agents_shared::prepare_env(&mut cmd);
     cmd.env("CODEX_HOME", codex_home);
-    events.prepare_command(&mut cmd)?;
+    events.prepare_command(&mut cmd).await?;
     let state = ClientState {
         legacy: native_store == NativeStore::Legacy,
         profile: profile.clone(),

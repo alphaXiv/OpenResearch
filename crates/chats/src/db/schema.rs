@@ -70,11 +70,9 @@ diesel::table! {
         updated_at -> BigInt,
         paused_at -> Nullable<BigInt>,
         research_from -> Nullable<BigInt>,
-        research_reviewed_at -> Nullable<BigInt>,
         research_woke_at -> Nullable<BigInt>,
-        research_quiet_wakes -> BigInt,
-        research_reviews -> BigInt,
         research_stopped_at -> Nullable<BigInt>,
+        research_goal -> Nullable<Text>,
     }
 }
 

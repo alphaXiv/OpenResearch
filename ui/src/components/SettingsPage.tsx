@@ -1243,13 +1243,13 @@ export function RunWatchingRow() {
       {"keepResearching" in uiState && (
         <div className={cn(PROJECT_DEFAULT_ROW_CLASS_NAME, "mt-4")}>
           <div>
-            <div className="project-default-title text-base font-medium">{m.settings_keep_researching()}</div>
-            <p>{m.settings_keep_researching_description()}</p>
+            <div className="project-default-title text-base font-medium">{m.settings_let_agents_keep_researching()}</div>
+            <p>{m.settings_let_agents_keep_researching_description()}</p>
           </div>
           <Switch
             type="button"
             checked={uiState.keepResearching}
-            aria-label={m.settings_keep_researching()}
+            aria-label={m.settings_let_agents_keep_researching()}
             onClick={() => mutUpdateUiState.run(workspace, { keepResearching: !uiState.keepResearching })}
           />
         </div>
