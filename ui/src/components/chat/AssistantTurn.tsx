@@ -117,7 +117,7 @@ type WorkTurn = { id: string; parts: ChatPart[] };
 
 type WorkSegment =
   | { kind: "work"; key: string; turns: WorkTurn[]; elapsed: number | null }
-  | { kind: "steer"; part: ChatPart };
+  | { kind: "part"; key: string; part: ChatPart };
 
 function formatWorkDuration(elapsed: number | null): string | null {
   if (elapsed === null) return null;
@@ -175,7 +175,7 @@ function partitionWork(
         }
         chunk = [];
         pushFold(part.sentAt ?? null);
-        segments.push({ kind: "steer", part });
+        segments.push({ kind: "part", key: part.id, part });
         currentStart = part.sentAt ?? null;
       } else {
         chunk.push(part);
@@ -345,15 +345,26 @@ export function AssistantTurn({ messages, response, checkinAt, latestCheckin, fo
       )}
     </div>
   );
-  const segments = partitionWork(work, messages, streaming, options.activePermissionId);
+  const segments = partitionWork(work, messages, streaming, options.activePermissionId).flatMap((segment): WorkSegment[] => {
+    if (segment.kind === "part") return [segment];
+    const isNotice = (part: ChatPart) => part.tool === "error";
+    const notices = segment.turns.flatMap((turn) => turn.parts.filter(isNotice)
+      .map((part): WorkSegment => ({ kind: "part", key: `${turn.id}:${part.id}`, part })));
+    if (notices.length === 0) return [segment];
+
+    const turns = segment.turns
+      .map((turn) => ({ ...turn, parts: turn.parts.filter((part) => !isNotice(part)) }))
+      .filter((turn) => turn.parts.some((part) => partIsVisible(part, options.activePermissionId)));
+    return turns.length > 0 ? [{ ...segment, turns }, ...notices] : notices;
+  });
   const firstWorkIndex = segments.findIndex((segment) => segment.kind === "work");
   const lastWorkIndex = segments.reduce((last, segment, index) => (segment.kind === "work" ? index : last), -1);
   const checkinFold = firstWorkIndex === -1 && checkinAt !== undefined;
   const answerFolded = foldAnswer && (firstWorkIndex !== -1 || checkinFold);
   return (
     <>
-      {segments.map((segment, index) => segment.kind === "steer" ? (
-        <Fragment key={segment.part.id}>
+      {segments.map((segment, index) => segment.kind === "part" ? (
+        <Fragment key={segment.key}>
           {renderParts([segment.part], { ...options, predictTextTail: false })}
         </Fragment>
       ) : (

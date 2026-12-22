@@ -65,3 +65,59 @@ test('a first run connects an agent, creates a project and streams its first rep
     await expect(page.getByText('Usually not at this size. I can test 0.1 against none.')).toBeVisible()
   })
 })
+
+test('Kiro signs in through onboarding and runs a shell command', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({
+    seed(root) {
+      writeFileSync(path.join(root, 'bin', 'kiro-cli'), `#!/bin/sh
+case "$1" in
+  login)
+    echo 'Press Enter to sign in'
+    read -r answer || exit 1
+    echo 0 > "$0.status" ;;
+  acp) exec '${process.execPath}' '${FAKE_AGENT}' --session-error="$(cat "$0.status" 2>/dev/null || echo -32000)" ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o755 })
+      writeFileSync(path.join(root, 'bin', 'kiro-cli.status'), '-32603')
+    },
+  })
+  const failed = await page.request.get(`${orx.url}/api/harnesses?refresh=1&retry=1`)
+  expect(failed.ok()).toBe(true)
+  expect((await failed.json()).harnesses).toContainEqual(expect.objectContaining({
+    name: 'Kiro CLI', authState: 'unknown', agentReady: false, authCheckFailed: true,
+  }))
+  writeFileSync(path.join(orx.root, 'bin', 'kiro-cli.status'), '-32000')
+  const signedOut = await page.request.get(`${orx.url}/api/harnesses?refresh=1&retry=1`)
+  expect(signedOut.ok()).toBe(true)
+  expect((await signedOut.json()).harnesses).toContainEqual(expect.objectContaining({
+    name: 'Kiro CLI', authState: 'needsLogin', agentReady: false,
+  }))
+  await page.goto(orx.url)
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await page.getByRole('button', { name: /^Other providers/ }).click()
+  await page.getByRole('button', { name: 'More providers and agents' }).click()
+  await page.getByRole('button', { name: /^Kiro CLI\b/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Sign in to Kiro CLI' })
+  await expect(dialog.getByRole('button', { name: 'Continue' })).toBeDisabled()
+  const terminal = dialog.getByRole('group', { name: 'kiro-cli login' })
+  await expect(terminal).toContainText('Press Enter to sign in')
+  await terminal.getByRole('textbox').press('Enter')
+  const models = page.getByRole('dialog', { name: 'Models from Kiro CLI' })
+  const signedIn = dialog.getByRole('status').filter({ hasText: 'Signed in' })
+  await expect(models.or(signedIn)).toBeVisible()
+  if (await signedIn.isVisible()) await dialog.getByRole('button', { name: 'Continue' }).click()
+  await models.getByRole('button', { name: 'Add Kiro CLI' }).click()
+  await page.getByRole('button', { name: 'Continue', exact: true }).click()
+  await page.getByRole('button', { name: 'Skip' }).click()
+  await page.getByRole('dialog', { name: 'Welcome to OpenResearch' }).getByRole('button', { name: 'Create a new project' }).click()
+  await page.getByRole('textbox', { name: 'Project name' }).fill('kiro')
+  await page.getByRole('button', { name: 'Create project' }).click()
+  agent.script('List the project', [{ shell: 'printf "shell %s" works' }, { say: 'Listed.' }])
+  await composer(page).fill('List the project')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+  await expect(page.getByText('Listed.')).toBeVisible()
+  const sessionId = /\/tasks\/([^/?#]+)/.exec(page.url())?.[1]
+  const stored = JSON.stringify(await (await page.request.get(`${orx.url}/api/chat/sessions/${sessionId}/messages`)).json())
+  expect(stored).toContain('shell works')
+})

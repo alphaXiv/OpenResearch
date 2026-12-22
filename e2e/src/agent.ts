@@ -1,11 +1,22 @@
 import { createServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
-export type Step = { say: string } | { think: string } | { plan: string } | { hold: string; onCancel?: 'exit' } | { run: string } | { exit: number }
+export type Delegate = { task: string; title?: string; review?: boolean; notify?: boolean }
+
+export type Step = { say: string } | { think: string } | { plan: string } | { hold: string; onCancel?: 'exit' } | { run: string } | { shell: string } | { delegate: Delegate | Delegate[] } | { exit: number }
   | { permission: string; kind?: string; grant?: 'allow_once' | 'allow_always' | 'none' }
   | { permissionAfterReply: string }
   | { question: string; options: string[] }
-  | { usageLimit: 'fable' | 'credits' | 'both' | 'account' | 'weekly' }
+  | { usageLimit: 'fable' | 'credits' | 'both' | 'account' | 'weekly' | 'model' | 'unknown' }
+  | { signOut: true }
+  | { background: string }
+  | { nativeRetry: string }
+  | { denied: string }
+  | { fail: string; wake: string }
+  | { subagent: string }
+
+export type SteerFault = { hold?: string; reject?: string; quiet?: boolean; fail?: 'admitted' | 'lost' }
+export type Fault = { hold?: string; error?: { code: number; message: string } }
 
 type Hold = { reached: PromiseWithResolvers<void>; response?: ServerResponse }
 
@@ -13,11 +24,13 @@ export type Agent = Awaited<ReturnType<typeof startAgentScripts>>
 
 export async function startAgentScripts() {
   const scripts: { match: string | RegExp; steps: Step[] }[] = []
-  const answers: { match: string | RegExp; say: string }[] = []
+  const answers: { match: string | RegExp; say: string | ((text: string) => string) }[] = []
   const holds = new Map<string, Hold>()
   const unclaimed: string[] = []
   const starts: string[] = []
   const steers: string[] = []
+  const steerFaults: SteerFault[] = []
+  const faults: { method: string; fault: Fault }[] = []
   const hold = (name: string) => {
     let entry = holds.get(name)
     if (!entry) holds.set(name, (entry = { reached: Promise.withResolvers() }))
@@ -38,12 +51,20 @@ export async function startAgentScripts() {
     if (request.url === '/one-shot') {
       const { text } = JSON.parse(body) as { text: string }
       const index = answers.findIndex(({ match }) => (typeof match === 'string' ? text.includes(match) : match.test(text)))
-      response.setHeader('content-type', 'application/json').end(JSON.stringify(index < 0 ? {} : { say: answers.splice(index, 1)[0]!.say }))
+      const say = answers[index]?.say
+      if (typeof say === 'string') answers.splice(index, 1)
+      response.setHeader('content-type', 'application/json').end(JSON.stringify({ say: typeof say === 'function' ? say(text) : say }))
       return
     }
     if (request.url === '/steer') {
       steers.push((JSON.parse(body) as { text: string }).text)
-      response.end()
+      response.setHeader('content-type', 'application/json').end(JSON.stringify(steerFaults.shift() ?? {}))
+      return
+    }
+    if (request.url === '/fault') {
+      const { method } = JSON.parse(body) as { method: string }
+      const index = faults.findIndex((entry) => entry.method === method)
+      response.setHeader('content-type', 'application/json').end(JSON.stringify(index < 0 ? {} : faults.splice(index, 1)[0]!.fault))
       return
     }
     if (request.url === '/session') {
@@ -62,7 +83,7 @@ export async function startAgentScripts() {
     script(match: string | RegExp, steps: Step[]) {
       scripts.push({ match, steps })
     },
-    answerOneShot(match: string | RegExp, say: string) {
+    answerOneShot(match: string | RegExp, say: string | ((text: string) => string)) {
       answers.push({ match, say })
     },
     steers() {
@@ -70,6 +91,12 @@ export async function startAgentScripts() {
     },
     holdStart(name: string) {
       starts.push(name)
+    },
+    onSteer(fault: SteerFault) {
+      steerFaults.push(fault)
+    },
+    fault(method: string, fault: Fault) {
+      faults.push({ method, fault })
     },
     reached(name: string) {
       return hold(name).reached.promise
@@ -84,14 +111,18 @@ export async function startAgentScripts() {
       const problems = [
         ...scripts.map(({ match }) => `No prompt used the script for ${typeof match === 'string' ? JSON.stringify(match) : match}`),
         ...unclaimed.map((text) => `No script matched the prompt ${JSON.stringify(text.slice(-200))}`),
-        ...answers.map(({ match }) => `No one-shot request used the answer for ${typeof match === 'string' ? JSON.stringify(match) : match}`),
+        ...answers.filter(({ say }) => typeof say === 'string').map(({ match }) => `No one-shot request used the answer for ${typeof match === 'string' ? JSON.stringify(match) : match}`),
         ...starts.map((name) => `No session started to stop at ${JSON.stringify(name)}`),
+        ...steerFaults.map((fault) => `No steer used ${JSON.stringify(fault)}`),
+        ...faults.map(({ method, fault }) => `No ${method} request used ${JSON.stringify(fault)}`),
       ]
       scripts.length = 0
       answers.length = 0
       unclaimed.length = 0
       starts.length = 0
       steers.length = 0
+      steerFaults.length = 0
+      faults.length = 0
       for (const entry of holds.values()) entry.response?.end()
       holds.clear()
       return problems

@@ -5,17 +5,18 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
 
-use crate::slot::{ActiveTurn, TurnGuard, TurnState};
-use crate::TurnEvent;
-use crate::{message_event, sink, stored_to_wire, Turns};
-use agents::api::{ContextUsage, WireMessage, WirePart};
-use store::{Store, StoredChatMessage, StoredChatSession};
+use crate::db::StoredChatMessage;
+use crate::db::TurnsDb;
+use crate::slot::{ActiveTurn, Reservation, TurnState};
+use crate::{sink, stored_to_wire, TurnEvent, Turns};
+use agents::transcript::{ContextUsage, WireMessage, WirePart};
+use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
 
 pub const COMPACTED_TOOL: &str = "compacted";
 
-pub fn fail_running_compaction(parts: &mut [WirePart]) {
+pub(crate) fn fail_running_compaction(parts: &mut [WirePart]) {
     for part in parts {
         if part.tool.as_deref() != Some(COMPACTED_TOOL) {
             continue;
@@ -28,7 +29,7 @@ pub fn fail_running_compaction(parts: &mut [WirePart]) {
     }
 }
 
-pub const COMPACT_SUMMARY_TIMEOUT: Duration = Duration::from_secs(180);
+const COMPACT_SUMMARY_TIMEOUT: Duration = Duration::from_secs(180);
 
 pub const COMPACT_SYSTEM_PROMPT: &str = "Summarize this research chat for a fresh session. \
 Preserve what the user cares about and why, including changes of direction. Distinguish their requests and limits from the agent's hypotheses. \
@@ -39,30 +40,69 @@ pub const DIRECTOR_COMPACT_SYSTEM_PROMPT: &str = "You are compacting a research 
 Summarize the planning conversation for the incoming Director: the research goal, primary metric, baseline commit and measured numbers, evaluation/guardrail commands, ruled-out dead ends, compute and roster constraints, and any user preferences or hard constraints. \
 Keep exact commit SHAs, run IDs, file paths, thresholds, and numbers. Write the handoff summary only.";
 
+pub enum Compact<'a> {
+    Chat,
+    Director {
+        swarm_id: &'a str,
+        title: &'a str,
+        goal: &'a str,
+    },
+}
+
 impl Turns {
-    pub async fn compact_session(self: &Arc<Self>, session_id: &str) -> Result<WireMessage> {
-        let Some(guard) = TurnGuard::claim(self, session_id, None).await else {
+    pub async fn compact(
+        self: &Arc<Self>,
+        session_id: &str,
+        how: Compact<'_>,
+    ) -> Result<Option<WireMessage>> {
+        match how {
+            Compact::Chat => self.compact_session(session_id).await.map(Some),
+            Compact::Director {
+                swarm_id,
+                title,
+                goal,
+            } => {
+                if let Err(err) = self
+                    .compact_for_director(swarm_id, session_id, title, goal)
+                    .await
+                {
+                    self.report_director_compaction_error(session_id, &err);
+                }
+                Ok(None)
+            }
+        }
+    }
+
+    async fn compact_session(self: &Arc<Self>, session_id: &str) -> Result<WireMessage> {
+        let Some(guard) = Reservation::claim(self, session_id, None).await else {
             return Err(anyhow!("session is busy — interrupt it first"));
         };
         let session = {
             let store = Store::open()?;
-            store
-                .get_chat_session(session_id)?
+            self.owners
+                .chats
+                .get_chat_session(&store, session_id)?
                 .ok_or_else(|| anyhow!("chat session is gone"))?
         };
-        let harness = sink::session_harness(&session.harness, session_id)
-            .ok_or_else(|| anyhow!("unknown agent `{}`", session.harness))?;
-        if !harness.supports_compaction() {
-            return Err(anyhow!("Compaction is not supported by {}", harness.name()));
+        let harness = sink::session_harness(self.owners.chats, &session.harness, session_id)
+            .ok_or_else(|| agents::unknown_agent(&session.harness))?;
+        if !harness.spec().caps.compaction {
+            return Err(anyhow!(
+                "Compaction is not supported by {}",
+                harness.spec().name
+            ));
         }
-        sink::compact_ready(
-            harness.as_ref(),
+        harness
+            .compact_ready(
+                session_id,
+                session.model.as_deref(),
+                session.native_session_id.as_deref(),
+            )
+            .await?;
+        let snapshot = self.observer().transcript(crate::Transcript::Recovery {
             session_id,
-            session.model.as_deref(),
-            session.native_session_id.as_deref(),
-        )
-        .await?;
-        let snapshot = self.observer().context_snapshot(session_id, "")?;
+            current_turn_id: "",
+        })?;
         if snapshot.trim().is_empty() {
             return Err(anyhow!("this chat has nothing to compact yet"));
         }
@@ -70,7 +110,7 @@ impl Turns {
             let store = Store::open()?;
             let marker =
                 self.publish_compaction_marker(&store, session_id, None, "running", None, false)?;
-            (marker, Self::delegator(&store, session_id))
+            (marker, self.delegator(&store, session_id))
         };
 
         let host = self.clone();
@@ -85,6 +125,7 @@ impl Turns {
             session_id.to_string(),
             TurnState::Active(ActiveTurn {
                 handle,
+                stop: None,
                 message_id: marker.id.clone(),
                 turn_id: format!("compact_{}", marker.id),
             }),
@@ -95,14 +136,14 @@ impl Turns {
         Ok(marker)
     }
 
-    pub async fn compact_for_director(
+    async fn compact_for_director(
         self: &Arc<Self>,
         swarm_id: &str,
         session_id: &str,
         swarm_title: &str,
         swarm_goal: &str,
     ) -> Result<bool> {
-        let Some(guard) = TurnGuard::claim(self, session_id, None).await else {
+        let Some(guard) = Reservation::claim(self, session_id, None).await else {
             self.defer_director_compaction(
                 swarm_id.to_string(),
                 session_id.to_string(),
@@ -115,7 +156,7 @@ impl Turns {
             .await
     }
 
-    pub fn defer_director_compaction(
+    pub(crate) fn defer_director_compaction(
         self: &Arc<Self>,
         swarm_id: String,
         session_id: String,
@@ -128,11 +169,10 @@ impl Turns {
             loop {
                 if !host.is_busy(&session_id).await {
                     let still_attached = match Store::open() {
-                        Ok(store) => match store.get_swarm(&swarm_id) {
-                            Ok(Some(swarm)) => {
-                                swarm.status == "running"
-                                    && swarm.companion_session_id.as_deref()
-                                        == Some(session_id.as_str())
+                        Ok(store) => match host.owners.chats.swarm_status(&store, &swarm_id) {
+                            Ok(Some((status, companion_session_id))) => {
+                                status == "running"
+                                    && companion_session_id.as_deref() == Some(session_id.as_str())
                             }
                             Ok(None) => false,
                             Err(error) => {
@@ -152,7 +192,7 @@ impl Turns {
                     if !still_attached {
                         return;
                     }
-                    if let Some(guard) = TurnGuard::claim(&host, &session_id, None).await {
+                    if let Some(guard) = Reservation::claim(&host, &session_id, None).await {
                         if let Err(error) = host
                             .compact_for_director_with_guard(
                                 guard,
@@ -179,7 +219,7 @@ impl Turns {
         });
     }
 
-    pub fn report_director_compaction_error(&self, session_id: &str, error: &anyhow::Error) {
+    pub(crate) fn report_director_compaction_error(&self, session_id: &str, error: &anyhow::Error) {
         eprintln!("orx swarm: director compaction failed for {session_id}: {error:#}");
         match Store::open() {
             Ok(store) => {
@@ -204,31 +244,34 @@ impl Turns {
         }
     }
 
-    pub async fn compact_for_director_with_guard(
+    async fn compact_for_director_with_guard(
         self: &Arc<Self>,
-        guard: TurnGuard,
+        guard: Reservation,
         session_id: &str,
         swarm_title: &str,
         swarm_goal: &str,
     ) -> Result<bool> {
         let session = {
             let store = Store::open()?;
-            match store.get_chat_session(session_id)? {
+            match self.owners.chats.get_chat_session(&store, session_id)? {
                 Some(session) => session,
                 None => return Ok(false),
             }
         };
-        let snapshot = self.observer().context_snapshot(session_id, "")?;
+        let snapshot = self.observer().transcript(crate::Transcript::Recovery {
+            session_id,
+            current_turn_id: "",
+        })?;
         let has_history = !snapshot.trim().is_empty();
         if !has_history && session.native_session_id.is_none() {
             return Ok(false);
         }
 
-        self.end_agents(session_id).await;
+        agents::end_session(session_id, agents::contract::EndReason::Ended).await;
         {
             let store = Store::open()?;
-            store.set_chat_session_native_id(session_id, None)?;
-            store.clear_chat_session_context_usage(session_id)?;
+            TurnsDb(&store).set_chat_session_native_id(self.owners, session_id, None)?;
+            TurnsDb(&store).clear_chat_session_context_usage(session_id)?;
         }
         self.emit(TurnEvent::ChatUsage {
             session_id: session_id.to_string(),
@@ -243,7 +286,7 @@ impl Turns {
             let store = Store::open()?;
             let marker =
                 self.publish_compaction_marker(&store, session_id, None, "running", None, false)?;
-            (marker, Self::delegator(&store, session_id))
+            (marker, self.delegator(&store, session_id))
         };
 
         let host = self.clone();
@@ -267,6 +310,7 @@ impl Turns {
             session_id.to_string(),
             TurnState::Active(ActiveTurn {
                 handle,
+                stop: None,
                 message_id: marker.id.clone(),
                 turn_id: format!("compact_{}", marker.id),
             }),
@@ -277,7 +321,7 @@ impl Turns {
         Ok(true)
     }
 
-    pub async fn run_director_compaction(
+    async fn run_director_compaction(
         self: Arc<Self>,
         session_id: String,
         session: StoredChatSession,
@@ -294,7 +338,7 @@ impl Turns {
                 Ok(store) => {
                     let settled = self
                         .apply_compaction(&store, &session_id, Some(summary))
-                        .and_then(|()| store.set_chat_session_archived(&session_id, false))
+                        .and_then(|()| self.observer().compacted(&store, &session_id))
                         .err();
                     if let Some(error) = &settled {
                         eprintln!(
@@ -329,19 +373,25 @@ impl Turns {
             }
         }
         self.finish_turn(&session_id, Some(&marker.id), true).await;
-        self.observer().drain_queue(&session_id).await;
+        self.observer()
+            .notify(crate::Notice::DrainQueue(&session_id))
+            .await;
     }
 
-    pub async fn director_compaction_summary(
+    async fn director_compaction_summary(
         &self,
         session: &StoredChatSession,
         snapshot: &str,
         swarm_title: &str,
         swarm_goal: &str,
     ) -> String {
-        let summarized = match sink::session_harness(&session.harness, &session.id) {
+        let summarized = match sink::session_harness(
+            self.owners.chats,
+            &session.harness,
+            &session.id,
+        ) {
             Some(harness)
-                if !(harness.requires_model()
+                if !(harness.spec().caps.requires_model
                     && session
                         .model
                         .as_deref()
@@ -350,19 +400,21 @@ impl Turns {
                 let prompt = format!(
                     "Swarm title: {swarm_title}\nSwarm goal: {swarm_goal}\n\n<orx-transcript>\n{snapshot}\n</orx-transcript>"
                 );
-                harness
-                    .one_shot(agents::OneShot {
+                agents::one_shot(
+                    harness.as_ref(),
+                    agents::OneShot {
                         profile: session.profile_id.as_deref(),
                         system: DIRECTOR_COMPACT_SYSTEM_PROMPT,
                         prompt: &prompt,
                         quality: agents::OneShotQuality::Standard,
                         model: session.model.as_deref(),
                         timeout: COMPACT_SUMMARY_TIMEOUT,
-                    })
-                    .await
-                    .ok()
-                    .map(|text| text.trim().to_string())
-                    .filter(|text| !text.is_empty())
+                    },
+                )
+                .await
+                .ok()
+                .map(|text| text.trim().to_string())
+                .filter(|text| !text.is_empty())
             }
             _ => None,
         };
@@ -372,7 +424,7 @@ impl Turns {
         )
     }
 
-    pub async fn run_compaction(
+    async fn run_compaction(
         self: Arc<Self>,
         session_id: String,
         session: StoredChatSession,
@@ -389,7 +441,7 @@ impl Turns {
                         let was_reseeded = reseed.is_some();
                         let err = self
                             .apply_compaction(&store, &session_id, reseed)
-                            .and_then(|()| store.set_chat_session_archived(&session_id, false))
+                            .and_then(|()| self.observer().compacted(&store, &session_id))
                             .err();
                         (was_reseeded && err.is_none(), err)
                     }
@@ -412,17 +464,19 @@ impl Turns {
             }
         }
         self.finish_turn(&session_id, Some(&marker.id), true).await;
-        self.observer().drain_queue(&session_id).await;
+        self.observer()
+            .notify(crate::Notice::DrainQueue(&session_id))
+            .await;
     }
 
-    pub async fn compaction_outcome(
+    async fn compaction_outcome(
         self: &Arc<Self>,
         session_id: &str,
         session: &StoredChatSession,
         snapshot: &str,
     ) -> Result<Option<String>> {
-        let harness = sink::session_harness(&session.harness, session_id)
-            .ok_or_else(|| anyhow!("unknown agent `{}`", session.harness))?;
+        let harness = sink::session_harness(self.owners.chats, &session.harness, session_id)
+            .ok_or_else(|| agents::unknown_agent(&session.harness))?;
         if let Some(profile) = &session.profile_id {
             agents::profiles::home(profile, &session.harness)?;
         }
@@ -435,13 +489,12 @@ impl Turns {
                 .clone()
                 .filter(|_| session.native_fork_at.is_none()),
             model: session.model.clone(),
-            project: Store::open()?
-                .get_local_project(&session.project_id)?
+            project: ::projects::get_local_project(&Store::open()?, &session.project_id)?
                 .ok_or_else(|| anyhow!("project is gone"))?,
-            permission_mode: session
-                .permission_mode
-                .as_deref()
-                .and_then(|mode| agents::permission_mode_for(&session.harness, mode)),
+            permission_mode: session.permission_mode.as_deref().and_then(|mode| {
+                agents::harness_options(&session.harness)
+                    .and_then(|options| options.permission_mode(mode))
+            }),
             plan_mode: session.plan_mode,
             service_tier: session.service_tier.clone(),
             reasoning_level: session.reasoning_level.clone(),
@@ -455,17 +508,17 @@ impl Turns {
         }
     }
 
-    pub fn apply_compaction(
+    pub(crate) fn apply_compaction(
         &self,
         store: &Store,
         session_id: &str,
         reseed: Option<String>,
     ) -> Result<()> {
         if let Some(summary) = reseed {
-            store.set_chat_session_bootstrap_context(session_id, Some(&summary))?;
-            store.set_chat_session_native_id(session_id, None)?;
+            TurnsDb(store).set_chat_session_bootstrap_context(session_id, Some(&summary))?;
+            TurnsDb(store).set_chat_session_native_id(self.owners, session_id, None)?;
         }
-        store.clear_chat_session_context_usage(session_id)?;
+        TurnsDb(store).clear_chat_session_context_usage(session_id)?;
         self.emit(TurnEvent::ChatUsage {
             session_id: session_id.to_string(),
             usage: None,
@@ -473,13 +526,17 @@ impl Turns {
         Ok(())
     }
 
-    pub fn plan_resume_compaction(
+    pub(crate) fn plan_resume_compaction(
         &self,
         store: &Store,
         session_id: &str,
         flag_wake: bool,
     ) -> Option<ResumeCompaction> {
-        let session = store.get_chat_session(session_id).ok()??;
+        let session = self
+            .owners
+            .chats
+            .get_chat_session(store, session_id)
+            .ok()??;
         if session.archived {
             return None;
         }
@@ -502,11 +559,14 @@ impl Turns {
         if !crowded && !cold {
             return None;
         }
-        let supported = sink::session_harness(&session.harness, session_id)
-            .is_some_and(|harness| harness.supports_compaction());
+        let supported = sink::session_harness(self.owners.chats, &session.harness, session_id)
+            .is_some_and(|harness| harness.spec().caps.compaction);
         let snapshot = self
             .observer()
-            .context_snapshot(session_id, "")
+            .transcript(crate::Transcript::Recovery {
+                session_id,
+                current_turn_id: "",
+            })
             .unwrap_or_default();
         if !supported || snapshot.trim().is_empty() {
             return None;
@@ -518,14 +578,14 @@ impl Turns {
         })
     }
 
-    pub async fn spawn_resume_compaction<F, Fut>(
+    pub(crate) async fn spawn_resume_compaction<F, Fut>(
         self: &Arc<Self>,
         plan: ResumeCompaction,
-        guard: TurnGuard,
+        guard: Reservation,
         resume: F,
-    ) -> std::result::Result<(), TurnGuard>
+    ) -> std::result::Result<(), Reservation>
     where
-        F: FnOnce(TurnGuard) -> Fut + Send + 'static,
+        F: FnOnce(Reservation) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = ()> + Send + 'static,
     {
         let (marker, delegator) = {
@@ -542,7 +602,7 @@ impl Turns {
             ) else {
                 return Err(guard);
             };
-            (marker, Self::delegator(&store, &plan.session_id))
+            (marker, self.delegator(&store, &plan.session_id))
         };
         let mut turns = self.slots.lock().await;
         if !matches!(
@@ -611,7 +671,7 @@ impl Turns {
                     return;
                 }
                 turns.insert(session_id.clone(), TurnState::Reserved { turn_id: None });
-                TurnGuard::adopt(&host, &session_id)
+                Reservation::adopt(&host, &session_id)
             };
             resume(guard).await;
         });
@@ -619,6 +679,7 @@ impl Turns {
             plan.session_id.clone(),
             TurnState::Active(ActiveTurn {
                 handle,
+                stop: None,
                 message_id: marker.id.clone(),
                 turn_id: format!("compact_{}", marker.id),
             }),
@@ -629,20 +690,20 @@ impl Turns {
         Ok(())
     }
 
-    pub async fn owns_compaction(&self, session_id: &str, message_id: &str) -> bool {
+    async fn owns_compaction(&self, session_id: &str, message_id: &str) -> bool {
         matches!(
             self.slots.lock().await.get(session_id),
             Some(TurnState::Active(active)) if active.message_id == message_id
         )
     }
 
-    pub async fn compaction_summary(
+    async fn compaction_summary(
         &self,
         session: &StoredChatSession,
-        harness: &dyn agents::Harness,
+        harness: &dyn agents::contract::Driver,
         snapshot: &str,
     ) -> Result<String> {
-        if harness.requires_model()
+        if harness.spec().caps.requires_model
             && session
                 .model
                 .as_deref()
@@ -650,30 +711,32 @@ impl Turns {
         {
             return Err(anyhow!(
                 "Select an {} model before compacting this chat",
-                harness.name()
+                harness.spec().name
             ));
         }
         let prompt = format!("<orx-transcript>\n{snapshot}\n</orx-transcript>");
-        let summary = harness
-            .one_shot(agents::OneShot {
+        let summary = agents::one_shot(
+            harness,
+            agents::OneShot {
                 profile: session.profile_id.as_deref(),
                 system: COMPACT_SYSTEM_PROMPT,
                 prompt: &prompt,
                 quality: agents::OneShotQuality::Standard,
                 model: session.model.as_deref(),
                 timeout: COMPACT_SUMMARY_TIMEOUT,
-            })
-            .await
-            .ok()
-            .filter(|summary| !summary.trim().is_empty())
-            .ok_or_else(|| anyhow!("{} could not summarize this chat", session.harness))?;
+            },
+        )
+        .await
+        .ok()
+        .filter(|summary| !summary.trim().is_empty())
+        .ok_or_else(|| anyhow!("{} could not summarize this chat", session.harness))?;
         Ok(format!(
             "<orx-compacted-context>\nThis chat was compacted. Use this summary of the conversation so far as prior context; do not repeat completed tool actions.\n\n{}\n</orx-compacted-context>",
             summary.trim()
         ))
     }
 
-    pub fn publish_compaction_marker(
+    fn publish_compaction_marker(
         &self,
         store: &Store,
         session_id: &str,
@@ -682,52 +745,39 @@ impl Turns {
         error: Option<String>,
         reseeded: bool,
     ) -> Result<WireMessage> {
-        let mut message = match previous {
-            Some(previous) => previous.clone(),
-            None => WireMessage {
-                id: format!("msg_{}", uuid::Uuid::new_v4()),
-                role: "assistant".into(),
-                parts: Vec::new(),
-                created_at: now_ms(),
-                completed_at: None,
-                parent_id: None,
-            },
-        };
-        let mut part = WirePart::tool(COMPACTED_TOOL, COMPACTED_TOOL, status, error);
-        if reseeded && status == "completed" {
-            if let Some(state) = part.state.as_mut() {
-                state.input = Some(json!({ "reseeded": true }));
+        self.write_messages(store, |messages| {
+            let mut message = match previous {
+                Some(previous) => {
+                    let stored = Turns::message(store, &previous.id)?
+                        .ok_or_else(|| anyhow!("compaction message {} is gone", previous.id))?;
+                    stored_to_wire(&stored)
+                }
+                None => WireMessage {
+                    id: format!("msg_{}", uuid::Uuid::new_v4()),
+                    role: "assistant".into(),
+                    parts: Vec::new(),
+                    created_at: now_ms(),
+                    completed_at: None,
+                    parent_id: None,
+                },
+            };
+            let mut part = WirePart::tool(COMPACTED_TOOL, COMPACTED_TOOL, status, error);
+            if reseeded && status == "completed" {
+                if let Some(state) = part.state.as_mut() {
+                    state.input = Some(json!({ "reseeded": true }));
+                }
             }
-        }
-        message.parts = vec![part];
-        message.completed_at = (status != "running").then(now_ms);
-        let stored = StoredChatMessage {
-            id: message.id.clone(),
-            session_id: session_id.to_string(),
-            role: "assistant".into(),
-            parts_json: serde_json::to_value(&message.parts)?,
-            created_at: message.created_at,
-            completed_at: message.completed_at,
-            parent_id: message.parent_id.clone(),
-            base_native_session_id: None,
-            result_native_session_id: None,
-            result_native_message_id: None,
-            native_harness: None,
-        };
-        if previous.is_some() {
-            store.upsert_chat_message(&stored)?;
-        } else {
-            message.parent_id = store.upsert_chat_message_on_branch(&stored)?;
-        }
-        self.emit(message_event(&message, session_id));
-        Ok(message)
+            agents::transcript::upsert_preserving_children(&mut message.parts, part);
+            message.completed_at = (status != "running").then(now_ms);
+            messages.save(session_id, message)
+        })
     }
 }
 
 pub struct ResumeCompaction {
-    pub session_id: String,
-    pub session: StoredChatSession,
-    pub snapshot: String,
+    session_id: String,
+    session: StoredChatSession,
+    snapshot: String,
 }
 
 pub fn is_reseeded_compaction(message: &StoredChatMessage) -> bool {
@@ -745,10 +795,10 @@ pub fn is_reseeded_compaction(message: &StoredChatMessage) -> bool {
     })
 }
 
-pub const WAKE_COMPACT_SHARE: f64 = 0.70;
-pub const COLD_COMPACT_MIN_TOKENS: u64 = 200_000;
+const WAKE_COMPACT_SHARE: f64 = 0.70;
+const COLD_COMPACT_MIN_TOKENS: u64 = 200_000;
 
-pub struct CompactCtx {
+pub(crate) struct CompactCtx {
     pub profile: Option<String>,
     pub host: Arc<Turns>,
     pub session_id: String,

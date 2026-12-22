@@ -13,14 +13,14 @@ export function classifyChanges(paths) {
     if (path.startsWith('.github/workflows/') || path.startsWith('.github/actions/') || path === '.github/build-setup.yml' || path.startsWith('.cargo/') || /^scripts\/ci-/.test(path)) return all()
     if (/^ui\/(README\.md|project\.inlang\/README\.md)$/.test(path)) continue
     if (path.startsWith('ui/')) checks.frontend = true
-    else if (/^(src\/|crates\/|tests\/|agent-skills\/|agent-playbook\/|demo\/|Cargo\.(toml|lock)$|build\.rs$|SKILL\.md$|SYSTEM_PROMPT\.md$)/.test(path)) {
+    else if (/^(crates\/|shipped-prompts\/|Cargo\.(toml|lock)$)/.test(path)) {
       Object.assign(checks, { rust: true, windows: true, linux: true })
     } else if (path.startsWith('.github/readme-assets/') || path.startsWith('.github/ISSUE_TEMPLATE/') || path.startsWith('docs/') || /\.(md|txt)$/.test(path) || /^(LICENSE|NOTICE|\.gitignore)$/.test(path)) continue
     else if (path.startsWith('e2e/')) checks.harness = true
-    else if (path.startsWith('windows/')) checks.windows = true
-    else if (path.startsWith('linux/') || /scripts\/(build|smoke-test)-linux/.test(path)) checks.linux = true
-    else if (path.startsWith('macos/') || /scripts\/(build|package)-macos/.test(path)) checks.rust = true
-    else if (/^(dev\.ts|scripts\/release_notes\.py)$/.test(path)) continue
+    else if (path.startsWith('packaging/windows/')) checks.windows = true
+    else if (path.startsWith('packaging/linux/') || /scripts\/(build|smoke-test)-linux/.test(path)) checks.linux = true
+    else if (path.startsWith('packaging/macos/') || /scripts\/(build|package)-macos/.test(path)) checks.rust = true
+    else if (/^scripts\/(dev\.ts|release_notes\.py)$/.test(path)) continue
     else return all()
   }
   return checks
@@ -45,7 +45,7 @@ export function changedChecks({ base, head = 'HEAD', forceAll = false }, git = a
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const checks = changedChecks({ base: process.env.BASE_SHA, head: process.env.HEAD_SHA || 'HEAD', forceAll: process.env.FORCE_ALL === 'true' })
-  checks.e2e = process.env.GITHUB_EVENT_NAME !== 'pull_request' && (checks.rust || checks.frontend || checks.harness)
+  checks.e2e = checks.rust || checks.frontend || checks.harness
 
   const output = Object.entries(checks).map(([name, enabled]) => `${name}=${enabled}\n`).join('')
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, output)

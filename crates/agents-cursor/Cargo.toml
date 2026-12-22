@@ -1,0 +1,23 @@
+[package]
+name = "agents-cursor"
+version.workspace = true
+edition = "2021"
+publish = false
+
+[package.metadata.dist]
+dist = false
+
+[lints]
+workspace = true
+
+[dependencies]
+agents-contract = { path = "../agents-contract" }
+agents-shared = { path = "../agents-shared" }
+async-trait.workspace = true
+keep = { path = "../keep" }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+system = { path = "../system" }
+tokio.workspace = true
+uuid.workspace = true

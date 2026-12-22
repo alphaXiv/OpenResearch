@@ -32,11 +32,11 @@ impl List {
 }
 
 fn directory() -> PathBuf {
-    system::config::config_dir().join("ssh")
+    system::paths::config_dir().join("ssh")
 }
 
 pub fn ssh_config() -> PathBuf {
-    if let Some(config) = system::config::env_path("ORX_SSH_CONFIG") {
+    if let Some(config) = system::paths::env_path("ORX_SSH_CONFIG") {
         return config;
     }
     static GENERATED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
@@ -59,20 +59,20 @@ pub fn config_file(system: bool) -> Result<PathBuf> {
     let contents = config_contents(system);
     if std::fs::read(&path).ok().as_deref() != Some(contents.as_bytes()) {
         std::fs::create_dir_all(directory())?;
-        system::atomic_write_with_mode(&path, contents.as_bytes(), Some(0o600))
+        system::paths::atomic_write_with_mode(&path, contents.as_bytes(), Some(0o600))
             .map_err(|error| anyhow!("Could not write {}: {error}", path.display()))?;
     }
     Ok(path)
 }
 
-#[cfg_attr(windows, allow(dead_code))]
-pub fn without_system(config: &Path) -> Option<Result<PathBuf>> {
+#[cfg(unix)]
+pub(crate) fn without_system(config: &Path) -> Option<Result<PathBuf>> {
     (config == directory().join("config")).then(|| config_file(false))
 }
 
 fn config_contents(system: bool) -> String {
     let mut own = Vec::new();
-    if let Some(home) = system::config::home_dir() {
+    if let Some(home) = system::paths::home_dir() {
         own.push(home.join(".ssh").join("config"));
     }
     if system {
@@ -112,7 +112,7 @@ fn quote_path(path: &Path) -> String {
     config_quote(&path)
 }
 
-pub fn config_quote(value: &str) -> String {
+pub(crate) fn config_quote(value: &str) -> String {
     format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
@@ -343,7 +343,7 @@ pub fn parse(input: &str) -> Result<Block> {
     Ok(Block { host, options })
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(windows)]
 fn literal_backslashes(input: &str) -> String {
     let mut kept = String::new();
     let mut quote = None;
@@ -707,11 +707,11 @@ pub fn remove(list: List, host: &str) -> Result<bool> {
 }
 
 fn write(path: &Path, text: &str) -> Result<()> {
-    system::atomic_write_with_mode(path, text.as_bytes(), Some(0o600))
+    system::paths::atomic_write_with_mode(path, text.as_bytes(), Some(0o600))
         .map_err(|error| anyhow!("Could not save {}: {error}", path.display()))
 }
 
-fn lock() -> Result<system::file_lock::FileLock> {
+fn lock() -> Result<system::lock::FileLock> {
     let directory = directory();
     std::fs::create_dir_all(&directory)
         .map_err(|error| anyhow!("Could not create {}: {error}", directory.display()))?;
@@ -724,5 +724,5 @@ fn lock() -> Result<system::file_lock::FileLock> {
         .map_err(|error| anyhow!("Could not open {}: {error}", path.display()))?;
     file.lock()
         .map_err(|error| anyhow!("Could not lock {}: {error}", path.display()))?;
-    Ok(system::file_lock::FileLock::new(file))
+    Ok(system::lock::FileLock::new(file))
 }

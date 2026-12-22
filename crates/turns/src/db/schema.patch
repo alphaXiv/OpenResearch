@@ -1,0 +1,86 @@
+--- a/src/db/schema.rs
++++ b/src/db/schema.rs
+@@ -5,7 +5,7 @@
+         id -> Text,
+         session_id -> Text,
+         role -> Text,
+-        parts_json -> Binary,
++        parts_json -> Jsonb,
+         parent_id -> Nullable<Text>,
+         base_native_session_id -> Nullable<Text>,
+         result_native_session_id -> Nullable<Text>,
+@@ -26,7 +26,7 @@
+         request_hash -> Text,
+         prepared_input -> Text,
+         flag_input -> Nullable<Text>,
+-        settings_json -> Binary,
++        settings_json -> Jsonb,
+         state -> Text,
+         delivery_state -> Text,
+         attempt_count -> BigInt,
+@@ -38,7 +38,7 @@
+         restart_retried -> Bool,
+         checkpoint_keep_id -> Nullable<Text>,
+         checkpoint_offset -> Nullable<BigInt>,
+-        checkpoint_state -> Nullable<Binary>,
++        checkpoint_state -> Nullable<Jsonb>,
+         created_at -> BigInt,
+         updated_at -> BigInt,
+     }
+@@ -62,7 +62,7 @@
+         harness -> Text,
+         model -> Nullable<Text>,
+         provider -> Nullable<Text>,
+-        usage_json -> Binary,
++        usage_json -> Jsonb,
+         complete -> Bool,
+         cost_micros -> Nullable<BigInt>,
+         cost_currency -> Nullable<Text>,
+@@ -74,7 +74,7 @@
+     native_invocation_identities (harness, call_id) {
+         harness -> Text,
+         call_id -> Text,
+-        identity_json -> Binary,
++        identity_json -> Jsonb,
+         session_id -> Nullable<Text>,
+         created_at -> BigInt,
+     }
+@@ -84,7 +84,7 @@
+     native_usage_baselines (execution_id, prefix) {
+         execution_id -> Text,
+         prefix -> Text,
+-        totals_json -> Nullable<Binary>,
++        totals_json -> Nullable<Jsonb>,
+     }
+ }
+ 
+@@ -92,7 +92,7 @@
+     native_usage_totals (harness, native_scope) {
+         harness -> Text,
+         native_scope -> Text,
+-        totals_json -> Binary,
++        totals_json -> Jsonb,
+     }
+ }
+ 
+@@ -102,18 +102,14 @@
+         native_session_id -> Nullable<Text>,
+         native_fork_at -> Nullable<Text>,
+         plan_reset_pending -> Bool,
+-        context_usage_json -> Nullable<Binary>,
++        context_usage_json -> Nullable<Jsonb>,
+         bootstrap_context -> Nullable<Text>,
+         active_leaf_id -> Nullable<Text>,
+-        native_state -> Nullable<Binary>,
++        native_state -> Nullable<Jsonb>,
+         updated_at -> BigInt,
+     }
+ }
+ 
+-diesel::joinable!(chat_messages -> crate::schema::chat_sessions (session_id));
+-diesel::joinable!(chat_turns -> crate::schema::chat_sessions (session_id));
+-diesel::joinable!(native_invocation_identities -> crate::schema::chat_sessions (session_id));
+-diesel::joinable!(turn_sessions -> crate::schema::chat_sessions (session_id));
+ 
+ diesel::allow_tables_to_appear_in_same_query!(
+     chat_messages,

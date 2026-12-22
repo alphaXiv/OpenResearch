@@ -1,25 +1,27 @@
 use std::sync::Arc;
 
-use serde_json::json;
 use tokio::sync::mpsc;
 
-use crate::ctx::{TurnCtx, TurnOverrides};
-use crate::{message_event, stored_to_wire, Turns};
-use agents::api::{SteerMessage, WirePart};
-use store::{Store, StoredChatMessage, StoredChatSession};
+use crate::{stored_to_wire, Release, Turns};
+use agents::transcript::{SteerMessage, WireMessage, WirePart};
+use agents::{PermissionMode, PlanActivation};
+use store::{Store, StoredChatSession};
 use system::now_ms;
 
-pub struct SteerReceiver {
-    pub rx: mpsc::UnboundedReceiver<SteerMessage>,
-    pub host: Arc<Turns>,
-    pub session_id: String,
-    pub _route: Option<SteerRoute>,
+#[derive(Default)]
+pub(crate) struct StoppedSteers {
+    pub agent: String,
+    pub read: Vec<SteerMessage>,
+    pub retained: Vec<SteerMessage>,
+    pub unknown: Vec<SteerMessage>,
+    pub unknown_reason: Option<String>,
 }
 
-impl SteerReceiver {
-    pub async fn recv(&mut self) -> Option<SteerMessage> {
-        self.rx.recv().await
-    }
+pub(crate) struct SteerReceiver {
+    pub(crate) rx: mpsc::UnboundedReceiver<SteerMessage>,
+    pub(crate) host: Arc<Turns>,
+    pub(crate) session_id: String,
+    pub(crate) _route: Option<SteerRoute>,
 }
 
 impl Drop for SteerReceiver {
@@ -28,120 +30,50 @@ impl Drop for SteerReceiver {
         while let Ok(message) = self.rx.try_recv() {
             self.host
                 .observer()
-                .release_steer(&self.session_id, &message.id);
+                .release_steers(&self.session_id, Release::One(&message.id));
         }
     }
 }
 
-pub struct SteerSink {
-    pub tx: mpsc::UnboundedSender<SteerMessage>,
-    pub settings: TurnSettings,
+#[derive(Clone)]
+pub struct LiveSteer {
+    tx: mpsc::UnboundedSender<SteerMessage>,
+    planning: bool,
 }
 
-#[derive(Clone, Default)]
-pub struct TurnSettings {
-    pub model: Option<String>,
-    pub service_tier: Option<String>,
-    pub permission_mode: Option<String>,
-    pub plan_mode: bool,
-    pub reasoning_level: Option<String>,
-}
-
-impl TurnSettings {
-    pub fn of(ctx: &TurnCtx) -> Self {
-        Self {
-            model: ctx.model.clone(),
-            service_tier: ctx.service_tier.clone(),
-            permission_mode: ctx
-                .permission_mode
-                .and_then(|mode| agents::permission_id_for_mode(&ctx.harness, mode)),
-            plan_mode: ctx.plan_mode,
-            reasoning_level: ctx.reasoning_level.clone(),
-        }
+impl LiveSteer {
+    pub fn sender(&self) -> &mpsc::UnboundedSender<SteerMessage> {
+        &self.tx
     }
 
-    pub fn accept(&self, overrides: &TurnOverrides) -> bool {
-        let matches = |sent: Option<&str>, running: Option<&str>| {
-            sent.filter(|value| !value.is_empty())
-                .is_none_or(|value| running == Some(value))
-        };
-        (!overrides.clear_model || self.model.is_none())
-            && matches(overrides.model.as_deref(), self.model.as_deref())
-            && matches(
-                overrides.service_tier.as_deref(),
-                self.service_tier.as_deref(),
-            )
-            && matches(
-                overrides.permission_mode.as_deref(),
-                self.permission_mode.as_deref(),
-            )
-            && matches(
-                overrides.reasoning_level.as_deref(),
-                Some(
-                    self.reasoning_level
-                        .as_deref()
-                        .unwrap_or(agents::REASONING_DEFAULT_ID),
-                ),
-            )
-            && overrides
-                .plan_mode
-                .is_none_or(|mode| mode == self.plan_mode)
-    }
-
-    pub fn accept_queued(&self, session: &StoredChatSession, overrides: &TurnOverrides) -> bool {
-        let effective = TurnOverrides {
-            model: if overrides.clear_model {
-                None
-            } else {
-                overrides
-                    .model
-                    .clone()
-                    .filter(|value| !value.is_empty())
-                    .or_else(|| session.model.clone().filter(|value| !value.is_empty()))
-            },
-            clear_model: overrides.clear_model,
-            service_tier: overrides
-                .service_tier
-                .clone()
-                .filter(|value| !value.is_empty())
-                .or_else(|| {
-                    session
-                        .service_tier
-                        .clone()
-                        .filter(|value| !value.is_empty())
-                }),
-            permission_mode: overrides
-                .permission_mode
-                .clone()
-                .filter(|value| !value.is_empty())
-                .or_else(|| {
-                    session
-                        .permission_mode
-                        .clone()
-                        .filter(|value| !value.is_empty())
-                }),
-            permission_revision: overrides.permission_revision,
-            plan_mode: Some(overrides.plan_mode.unwrap_or(session.plan_mode)),
-            plan_revision: overrides.plan_revision,
-            reasoning_level: overrides
-                .reasoning_level
-                .clone()
-                .filter(|value| !value.is_empty())
-                .or_else(|| {
-                    session
-                        .reasoning_level
-                        .clone()
-                        .filter(|value| !value.is_empty())
-                }),
-        };
-        self.accept(&effective)
+    pub fn accepts(
+        &self,
+        harness: &agents::Harness,
+        plan_mode: Option<bool>,
+        permission_mode: Option<&str>,
+    ) -> bool {
+        wants_plan(harness, plan_mode, permission_mode).is_none_or(|plan| plan == self.planning)
     }
 }
 
-pub struct SteerRoute {
-    pub host: Arc<Turns>,
-    pub session_id: String,
-    pub tx: mpsc::UnboundedSender<SteerMessage>,
+fn wants_plan(
+    harness: &agents::Harness,
+    plan_mode: Option<bool>,
+    permission_mode: Option<&str>,
+) -> Option<bool> {
+    let options = agents::harness_options(harness)?;
+    if options.plan_activation == Some(PlanActivation::Permission) {
+        let mode = options.permission_mode(permission_mode?)?;
+        Some(mode == PermissionMode::Plan)
+    } else {
+        plan_mode
+    }
+}
+
+pub(crate) struct SteerRoute {
+    host: Arc<Turns>,
+    session_id: String,
+    tx: mpsc::UnboundedSender<SteerMessage>,
 }
 
 impl Drop for SteerRoute {
@@ -164,18 +96,45 @@ impl Drop for SteerRoute {
     }
 }
 
+pub struct Steering<'a>(&'a Arc<Turns>);
+
+impl Steering<'_> {
+    pub fn live(&self, session_id: &str) -> Option<LiveSteer> {
+        self.0.steering.lock().unwrap().get(session_id).cloned()
+    }
+
+    pub fn set_planning(&self, session_id: &str, planning: bool) {
+        if let Some(live) = self.0.steering.lock().unwrap().get_mut(session_id) {
+            live.planning = planning;
+        }
+    }
+
+    pub async fn configure(
+        &self,
+        session: &StoredChatSession,
+        option_id: &str,
+        value: &str,
+    ) -> system::error::Result<()> {
+        self.0.configure(session, option_id, value).await
+    }
+}
+
 impl Turns {
-    pub fn register_steering(
+    pub fn steering(self: &Arc<Self>) -> Steering<'_> {
+        Steering(self)
+    }
+
+    pub(crate) fn register_steering(
         self: &Arc<Self>,
         session_id: &str,
         tx: mpsc::UnboundedSender<SteerMessage>,
-        settings: TurnSettings,
+        planning: bool,
     ) -> SteerRoute {
         self.steering.lock().unwrap().insert(
             session_id.to_string(),
-            SteerSink {
+            LiveSteer {
                 tx: tx.clone(),
-                settings,
+                planning,
             },
         );
         self.observer().steering_changed(session_id);
@@ -186,81 +145,71 @@ impl Turns {
         }
     }
 
-    pub fn record_stop_steers(
+    pub(crate) fn record_stop_steers(
         &self,
         session_id: &str,
         message_id: &str,
-        read: &[SteerMessage],
-        retained: &[SteerMessage],
-        unknown: &[SteerMessage],
-        unknown_reason: Option<&str>,
+        stopped: &StoppedSteers,
     ) -> bool {
+        let StoppedSteers {
+            agent,
+            read,
+            retained,
+            unknown,
+            unknown_reason,
+        } = stopped;
         let recorded = Store::open().and_then(|store| {
-            let _write = self.msg_write.lock().unwrap();
-            let (stored, existed) = match store.get_chat_message(message_id)? {
-                Some(stored) => (stored, true),
-                None => (
-                    StoredChatMessage {
+            self.write_messages(&store, |messages| {
+                let mut message = Turns::message(&store, message_id)?
+                    .as_ref()
+                    .map(stored_to_wire)
+                    .unwrap_or_else(|| WireMessage {
                         id: message_id.to_string(),
-                        session_id: session_id.to_string(),
                         role: "assistant".into(),
-                        parts_json: json!([]),
+                        parts: Vec::new(),
                         created_at: now_ms(),
                         completed_at: Some(now_ms()),
                         parent_id: None,
-                        base_native_session_id: None,
-                        result_native_session_id: None,
-                        result_native_message_id: None,
-                        native_harness: None,
-                    },
-                    false,
-                ),
-            };
-            let mut message = stored_to_wire(&stored);
-            message.parts.extend(read.iter().map(|steer| {
-                WirePart::from_steer(format!("steer-{}", uuid::Uuid::new_v4()), steer)
-            }));
-            for steer in retained {
-                message.parts.push(WirePart::tool(
-                    format!("steer-retained-{}", uuid::Uuid::new_v4()),
-                    "error",
-                    "error",
-                    Some(format!(
-                        "OpenCode kept a steered message in its inbox after stop; it will run on the next turn: \"{}\"",
-                        steer.display
-                    )),
-                ));
-            }
-            for steer in unknown {
-                let detail = unknown_reason
-                    .map(|reason| format!(" ({reason})"))
-                    .unwrap_or_default();
-                message.parts.push(WirePart::tool(
-                    format!("steer-unknown-{}", uuid::Uuid::new_v4()),
-                    "error",
-                    "error",
-                    Some(format!(
-                        "Could not confirm whether the agent received or cancelled a steered message after stop{detail}: \"{}\"",
-                        steer.display
-                    )),
-                ));
-            }
-            let updated = StoredChatMessage {
-                parts_json: serde_json::to_value(&message.parts)?,
-                ..stored
-            };
-            if existed {
-                store.upsert_chat_message(&updated)?;
-            } else {
-                message.parent_id = store.upsert_chat_message_on_branch(&updated)?;
-            }
-            Ok(message)
+                    });
+                message.parts.extend(read.iter().map(|steer| {
+                    let id = format!("steer-{}-{}", steer.id, uuid::Uuid::new_v4());
+                    WirePart::from_steer(id, steer)
+                }));
+                for steer in retained {
+                    message.parts.push(WirePart::tool(
+                        format!("steer-retained-{}", uuid::Uuid::new_v4()),
+                        "error",
+                        "error",
+                        Some(format!(
+                            "{agent} kept a steered message in its inbox after stop; it will run on the next turn: \"{}\"",
+                            steer.display
+                        )),
+                    ));
+                }
+                for steer in unknown {
+                    let detail = unknown_reason
+                        .as_deref()
+                        .map(|reason| format!(" ({reason})"))
+                        .unwrap_or_default();
+                    message.parts.push(WirePart::tool(
+                        format!("steer-unknown-{}", uuid::Uuid::new_v4()),
+                        "error",
+                        "error",
+                        Some(format!(
+                            "Could not confirm whether the agent received or cancelled a steered message after stop{detail}: \"{}\"",
+                            steer.display
+                        )),
+                    ));
+                }
+                messages.save(session_id, message)?;
+                for steer in read {
+                    self.owners.chats.consume_queued_steer(&store, &steer.id)?;
+                }
+                Ok(())
+            })
         });
         match recorded {
-            Ok(message) => {
-                self.emit(message_event(&message, session_id));
-                true
-            }
+            Ok(()) => true,
             Err(error) => {
                 eprintln!(
                     "orx up: could not show the steers settled before chat {session_id} stopped: {error:#}"

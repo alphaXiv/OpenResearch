@@ -1,33 +1,43 @@
+use crate::db::ChatStore;
 use std::collections::{HashMap, HashSet};
 
-use agents::api::ORX_MESSAGE_PREFIX;
-use agents::api::{OrxDisplay, OrxKind, OrxSource, PromptAnswer};
-use agents::model_routes;
-use api::{Agent, ApiError, Command, Method, StatusCode, SwarmToolAccess};
+use crate::db::SearchRequest;
+use agents::models::routes as model_routes;
+use agents::transcript::ORX_MESSAGE_PREFIX;
+use agents::transcript::{OrxDisplay, OrxKind, OrxSource, PromptAnswer};
+use api::{Admit, Agent, ApiError, Command, Method, StatusCode, SwarmToolAccess};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use store::search::SearchRequest;
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, bail, Result};
-use turns::ctx::TurnOverrides;
+use turns::TurnOverrides;
 
 use super::Cx;
-use crate::{delegation, env_request, news};
+use crate::db::ChatsDb;
+use crate::{delegation, env_request, news, QueueMessageRequest};
 
 pub fn access(caller: &StoredChatSession) -> Result<SwarmToolAccess> {
     let store = Store::open()?;
     Ok(
-        if store.get_swarm_member_by_session(&caller.id)?.is_some() {
+        if ChatsDb(&store)
+            .get_swarm_member_by_session(&caller.id)?
+            .is_some()
+        {
             SwarmToolAccess::Member
-        } else if store.get_swarm_by_companion_session(&caller.id)?.is_some() {
+        } else if ChatsDb(&store)
+            .get_swarm_by_companion_session(&caller.id)?
+            .is_some()
+        {
             SwarmToolAccess::Companion
         } else if caller
             .side_parent_session_id
             .as_deref()
-            .and_then(|parent| store.get_swarm_by_session(parent).ok().flatten())
+            .and_then(|parent| ChatsDb(&store).get_swarm_by_session(parent).ok().flatten())
             .is_some()
-            || !store.list_project_swarms(&caller.project_id)?.is_empty()
+            || !ChatsDb(&store)
+                .list_project_swarms(&caller.project_id)?
+                .is_empty()
         {
             SwarmToolAccess::Observer
         } else {
@@ -155,11 +165,13 @@ tool!(
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[schemars(
-    description = "Start a new chat on another model for independent work or a second opinion. Name a versioned model from `models`; orx picks the route unless you name one. The delegate sees only `task`, so include everything it needs; a message's ref, such as `msg_3fa9c1d2`, in `task` passes that message on word for word, with its attachments. This returns at once and subscribes you to the delegate: its answer arrives in this chat as a new message when it finishes, or sooner through `wait`."
+    description = "Start a new chat on another model for independent work or a second opinion. Name a versioned model from `models`, except with `review`; orx picks the route unless you name one. The delegate sees only `task`, so include everything it needs; a message's ref, such as `msg_3fa9c1d2`, in `task` passes that message on word for word, with its attachments. This returns at once and subscribes you to the delegate: its answer arrives in this chat as a new message when it finishes, or sooner through `wait`."
 )]
 pub struct DelegateArgs {
-    #[schemars(description = "A versioned model id from `models`, such as `deepseek-v4.1-flash`.")]
-    model: String,
+    #[schemars(
+        description = "A versioned model id from `models`, such as `deepseek-v4.1-flash`. Required, except with `review`, which takes none."
+    )]
+    model: Option<String>,
     #[schemars(description = "The complete, standalone instructions for the delegate.")]
     task: String,
     #[schemars(
@@ -180,6 +192,10 @@ pub struct DelegateArgs {
         description = "Whether the delegate may start delegates of its own. Omit to use the user's setting, which is off unless they turned it on; set it only when the task needs nested delegates."
     )]
     can_delegate: Option<bool>,
+    #[schemars(
+        description = "True only for a fresh reviewer of this chat's research progress (brief: `orx skill experiment-runs/review`). It runs on this chat's own agent and model, at an effort orx sets, so omit `model`, `route` and `effort`."
+    )]
+    review: Option<bool>,
     #[schemars(
         description = "Optional key you keep across retries of this call: a retry with the same key returns what the first call did instead of doing it again."
     )]
@@ -220,14 +236,13 @@ tool!(
             if target.id == caller.id {
                 return Err(anyhow!("A chat cannot subscribe to itself.").into());
             }
-            let told = store
-                .latest_chat_turn(&target.id)?
+            let told = turns::Turns::latest_turn(&store, &target.id)?
                 .filter(|turn| {
                     matches!(turn.state.as_str(), "completed" | "failed" | "interrupted")
                 })
                 .map(|turn| turn.id);
-            store.subscribe_chat(&caller.id, &target.id, told.as_deref())?;
-            let working = cx.chat.turns.is_busy(&target.id).await;
+            ChatsDb(&store).subscribe_chat(&caller.id, &target.id, told.as_deref())?;
+            let working = cx.chat.turns.state().occupied(&target.id).await.is_some();
             lines.push(delegation::status(&store, &target, working, &caller.id)?);
         }
         format!("Subscribed.\n\n{}", lines.join("\n\n---\n\n"))
@@ -253,7 +268,7 @@ tool!(
         let store = Store::open()?;
         let ids = chat_ids(&args.chat_ids)?;
         for id in &ids {
-            store.unsubscribe_chat(&caller.id, id)?;
+            ChatsDb(&store).unsubscribe_chat(&caller.id, id)?;
         }
         format!("Unsubscribed from {}.", ids.join(", "))
     }
@@ -301,14 +316,14 @@ tool!(
         let caller = cx.agent()?;
         let store = Store::open()?;
         let target = chat(&store, required(&args.chat_id, "chatId")?)?;
-        let working = cx.chat.turns.is_busy(&target.id).await;
+        let working = cx.chat.turns.state().occupied(&target.id).await.is_some();
 
-        let unread: Vec<news::News> = news::chat_news(&store, Some(&caller.id))?
+        let unread: Vec<news::News> = news::chat_news(&store, cx.chat.leases(), Some(&caller.id))?
             .into_iter()
             .filter(|item| item.target() == target.id)
             .filter(|item| !(working && matches!(item, news::News::Answer(_))))
             .collect();
-        let told = news::tell(&store, unread)?;
+        let told = news::tell(&store, cx.chat.leases(), unread)?;
 
         if told.is_empty() {
             delegation::status(&store, &target, working, &caller.id)?
@@ -1224,12 +1239,10 @@ pub const WAIT_DEFAULT_SECONDS: u64 = 600;
 
 /// The longest `wait` under `harness`. Antigravity ends every MCP call after three minutes and
 /// takes no longer timeout.
-pub fn longest_wait(harness: &str) -> u64 {
-    if harness == "antigravity" {
-        170
-    } else {
-        turns::env::WAIT_MAX_SECONDS
-    }
+pub fn longest_wait(harness: &agents::Harness) -> u64 {
+    agents::agent(harness)
+        .and_then(|agent| agent.spec().wait_limit_secs)
+        .unwrap_or(turns::WAIT_MAX_SECONDS)
 }
 
 fn read(caller: &StoredChatSession, args: &ReadArgs) -> Result<String> {
@@ -1294,17 +1307,23 @@ async fn send(state: &Cx, caller: &StoredChatSession, args: &SendArgs) -> Result
         .chat
         .steer_message(
             &target.id,
-            message,
-            TurnOverrides::default(),
-            Vec::new(),
-            Vec::new(),
-            client_turn_id,
-            Some(shown),
+            QueueMessageRequest {
+                text: message,
+                overrides: TurnOverrides::default(),
+                attachments: Vec::new(),
+                annotations: Vec::new(),
+                client_turn_id,
+                orx: Some(shown),
+            },
         )
         .await?;
     Ok(match sent {
         None => format!("Sent into chat `{}`'s running turn.", target.id),
-        Some(result) if result.queued && !agents::supports_steering(&target.harness) => {
+        Some(result)
+            if result.queued
+                && !agents::agent(&target.harness)
+                    .is_some_and(|agent| agent.spec().caps.steering) =>
+        {
             format!(
                 "Queued for chat `{}`'s next turn: its agent takes no messages mid-turn.",
                 target.id
@@ -1382,9 +1401,9 @@ async fn cancel(state: &Cx, caller: &StoredChatSession, args: &CancelArgs) -> Re
         );
     }
     let mut stopped = Vec::new();
-    if state.chat.turns.interrupt_and_hold(&target.id).await? {
+    if state.chat.turns.stop(&target.id, turns::Stop::Hold).await? {
         stopped.push(target.id.clone());
-        news::mark_told(&store, &caller.id, &target.id)?;
+        news::mark_told(&store, state.chat.leases(), &caller.id, &target.id)?;
     }
     stopped.extend(state.chat.stop_delegates(&target.id).await?);
     Ok(if stopped.is_empty() {
@@ -1484,13 +1503,13 @@ async fn swarm_swap_model(
 
     let available = models(state, None).await?;
     let route = resolve_swarm_agent_route(&available, model_id, trimmed(&args.route))?;
-    let target = store::SwarmProvider {
+    let target = crate::db::SwarmProvider {
         harness: route.harness.clone(),
         profile: route.profile.clone(),
     };
     let (swarm, member) =
         crate::swarm::check_director_swap(&caller.id, member_name, &target, &route.model)?;
-    let agent = store::StoredAgentSelection {
+    let agent = account::StoredAgentSelection {
         profile: route.profile.clone(),
         harness: route.harness.clone(),
         model: Some(route.model.clone()),
@@ -1714,7 +1733,7 @@ async fn delegate(state: &Cx, caller: &StoredChatSession, args: DelegateArgs) ->
     }
     let request = trimmed(&args.client_request_id);
     let id = delegation::started_chat_id(caller, request);
-    if request.is_some() && store.latest_chat_turn(&id)?.is_some() {
+    if request.is_some() && turns::Turns::latest_turn(&store, &id)?.is_some() {
         return Ok(format!(
             "Already started chat `{id}` for this clientRequestId."
         ));
@@ -1722,7 +1741,7 @@ async fn delegate(state: &Cx, caller: &StoredChatSession, args: DelegateArgs) ->
     let notify = args.notify.unwrap_or(true);
     let may_delegate = match args.can_delegate {
         Some(allowed) => allowed,
-        None => store.ui_state()?.nested_delegation,
+        None => account::ui_state(&store)?.nested_delegation,
     };
     let own_worktree = match trimmed(&args.worktree) {
         None | Some("shared") => false,
@@ -1735,53 +1754,75 @@ async fn delegate(state: &Cx, caller: &StoredChatSession, args: DelegateArgs) ->
         &caller.id,
         notify.then_some((delegation.depth + 1, may_delegate)),
     );
+    let model = trimmed(&args.model);
     let route_name = trimmed(&args.route);
-    let models = models(state, route_name).await?;
-    let route = model_routes::resolve(&models, required(&args.model, "model")?, route_name)
-        .map_err(|e| anyhow!(e))?;
     let effort = trimmed(&args.effort);
-    if let Some(effort) = effort.filter(|effort| !route.efforts.iter().any(|e| e == effort)) {
-        bail!(if route.efforts.is_empty() {
-            format!(
-                "`{}` on {} takes no effort level; omit `effort`.",
-                route.model, route.name
-            )
-        } else {
-            format!(
-                "`{effort}` is not an effort `{}` takes on {}: {}.",
-                route.model,
-                route.name,
-                route.efforts.join(", ")
-            )
-        });
+    let review = args.review == Some(true);
+    if review && (model.is_some() || route_name.is_some() || effort.is_some()) {
+        bail!("A reviewer runs on this chat's own agent and model, at an effort orx sets. Call `delegate` again without `model`, `route` or `effort`.");
     }
+    let (route, effort) = if review {
+        (
+            None,
+            caller
+                .reasoning_level
+                .as_deref()
+                .filter(|effort| !matches!(*effort, "none" | "minimal" | "low")),
+        )
+    } else {
+        let model = required(model.unwrap_or_default(), "model")?;
+        let models = models(state, route_name).await?;
+        let route = model_routes::resolve(&models, model, route_name).map_err(|e| anyhow!(e))?;
+        if let Some(effort) = effort.filter(|effort| !route.efforts.iter().any(|e| e == effort)) {
+            bail!(if route.efforts.is_empty() {
+                format!(
+                    "`{}` on {} takes no effort level; omit `effort`.",
+                    route.model, route.name
+                )
+            } else {
+                format!(
+                    "`{effort}` is not an effort `{}` takes on {}: {}.",
+                    route.model,
+                    route.name,
+                    route.efforts.join(", ")
+                )
+            });
+        }
+        (Some(route), effort)
+    };
     let _admission = state
-        .app
-        .admit_project(&caller.project_id)
+        .host
+        .admit(Admit::Project(&caller.project_id))
         .map_err(|error| anyhow!(error.1))?;
-    let permission = delegation::delegate_permission(caller, &route.harness)?;
+    let harness = route
+        .as_ref()
+        .map_or(&caller.harness, |route| &route.harness);
+    let permission = delegation::delegate_permission(caller, harness)?;
     let title = trimmed(&args.title).map(str::to_string);
-    let child = delegation::delegate_session(
+    let mut child = delegation::delegate_session(
         id,
         caller,
-        &route,
+        route.as_ref(),
         permission,
         effort.map(str::to_string),
         title,
         own_worktree,
     );
-    let created = match store.create_chat_session(&child) {
+    if review {
+        child.model = crate::native_model(&store, caller)?.or_else(|| caller.model.clone());
+    }
+    let created = match ChatsDb(&store).create_chat_session(&child) {
         Ok(()) => true,
         Err(_) if request.is_some() && store.get_chat_session(&child.id)?.is_some() => false,
         Err(error) => return Err(error),
     };
     if notify {
-        if let Err(error) = store
+        if let Err(error) = ChatsDb(&store)
             .record_chat_delegate(&child.id, &caller.id, may_delegate)
-            .and_then(|()| store.subscribe_chat(&caller.id, &child.id, None))
+            .and_then(|()| ChatsDb(&store).subscribe_chat(&caller.id, &child.id, None))
         {
             if created {
-                store.delete_chat_session(&child.id)?;
+                ChatsDb(&store).delete_chat_session(state.chat.leases(), &child.id)?;
             }
             return Err(error);
         }
@@ -1791,22 +1832,33 @@ async fn delegate(state: &Cx, caller: &StoredChatSession, args: DelegateArgs) ->
         .chat
         .send_message(
             &child.id,
-            task,
-            TurnOverrides::default(),
-            Vec::new(),
-            Vec::new(),
-            request.map(|_| format!("ct_{}", child.id)),
-            Some(OrxDisplay {
-                text: written.to_string(),
-                source: OrxSource {
-                    kind: OrxKind::Task,
-                    from: Some(caller.id.clone()),
-                    status: None,
-                    post_ids: Vec::new(),
-                },
-            }),
+            QueueMessageRequest {
+                text: task,
+                overrides: TurnOverrides::default(),
+                attachments: Vec::new(),
+                annotations: Vec::new(),
+                client_turn_id: request.map(|_| format!("ct_{}", child.id)),
+                orx: Some(OrxDisplay {
+                    text: written.to_string(),
+                    source: OrxSource {
+                        kind: OrxKind::Task,
+                        from: Some(caller.id.clone()),
+                        status: None,
+                        post_ids: Vec::new(),
+                    },
+                }),
+            },
         )
         .await;
+    if review
+        && sent.as_ref().is_ok_and(|sent| !sent.existing)
+        && ChatsDb(&store).research_is_on(&caller.id).unwrap_or(false)
+    {
+        account::telemetry::capture(account::telemetry::Event::ResearchReviewerStarted {
+            chat: &caller.id,
+            harness: agents::telemetry_harness(&child.harness),
+        });
+    }
     if let Err(error) = sent {
         if created {
             let _ = state.chat.delete_session(&child.id).await;
@@ -1816,15 +1868,19 @@ async fn delegate(state: &Cx, caller: &StoredChatSession, args: DelegateArgs) ->
     let effort = effort
         .map(|effort| format!(" at {effort} effort"))
         .unwrap_or_default();
+    let running = route.map_or_else(
+        || format!("this chat's own model{effort}"),
+        |route| format!("`{}` on {}{effort}", route.model, route.name),
+    );
     Ok(if notify {
         format!(
-            "Delegated to chat `{}` running `{}` on {}{effort}. Its answer arrives here as a new message when it finishes, or sooner through `wait`.",
-            child.id, route.model, route.name
+            "Delegated to chat `{}` running {running}. Its answer arrives here as a new message when it finishes, or sooner through `wait`.",
+            child.id
         )
     } else {
         format!(
-            "Started chat `{}` running `{}` on {}{effort}. It is not your delegate and you are not subscribed to it; `subscribe` to hear from it.",
-            child.id, route.model, route.name
+            "Started chat `{}` running {running}. It is not your delegate and you are not subscribed to it; `subscribe` to hear from it.",
+            child.id
         )
     })
 }
@@ -1850,10 +1906,10 @@ async fn wait(state: &Cx, caller: &StoredChatSession, args: WaitArgs) -> Result<
                 if id == &caller.id {
                     bail!("A chat cannot wait on itself.");
                 }
-                store.subscribe_chat(&caller.id, id, None)?;
+                ChatsDb(&store).subscribe_chat(&caller.id, id, None)?;
             }
         }
-        store
+        ChatsDb(&store)
             .list_chat_subscriptions(Some(&caller.id))?
             .into_iter()
             .filter(|sub| sub.outstanding && !sub.paused)
@@ -1870,14 +1926,27 @@ async fn wait(state: &Cx, caller: &StoredChatSession, args: WaitArgs) -> Result<
     let mut gone: Vec<String> = Vec::new();
     loop {
         let store = Store::open()?;
-        if !state.chat.turns.is_busy(&caller.id).await {
+        if !state
+            .chat
+            .turns
+            .state()
+            .occupied(&caller.id)
+            .await
+            .is_some()
+        {
             return Ok("This turn ended before any news arrived.".into());
         }
         let mut asked = false;
-        for item in news::chat_news(&store, Some(&caller.id))? {
+        for item in news::chat_news(&store, state.chat.leases(), Some(&caller.id))? {
             if !waiting.iter().any(|id| id == item.target())
                 || (matches!(item, news::News::Answer(_))
-                    && state.chat.turns.is_busy(item.target()).await)
+                    && state
+                        .chat
+                        .turns
+                        .state()
+                        .occupied(item.target())
+                        .await
+                        .is_some())
             {
                 continue;
             }
@@ -1887,7 +1956,7 @@ async fn wait(state: &Cx, caller: &StoredChatSession, args: WaitArgs) -> Result<
             }
             collected.push(item);
         }
-        let subscriptions = store.list_chat_subscriptions(Some(&caller.id))?;
+        let subscriptions = ChatsDb(&store).list_chat_subscriptions(Some(&caller.id))?;
         waiting.retain(|id| {
             let Some(sub) = subscriptions
                 .iter()
@@ -1908,7 +1977,7 @@ async fn wait(state: &Cx, caller: &StoredChatSession, args: WaitArgs) -> Result<
         };
         let steered = state.chat.steered_since(&caller.id, started);
         if asked || done || steered || waiting.is_empty() || std::time::Instant::now() >= deadline {
-            let told = news::tell(&store, collected)?;
+            let told = news::tell(&store, state.chat.leases(), collected)?;
             let mut text = if told.is_empty() && steered {
                 "A message for this chat arrived; it follows this result.".to_string()
             } else if told.is_empty() {
@@ -1963,8 +2032,7 @@ async fn chats(state: &Cx, caller: &StoredChatSession, args: &ChatsArgs) -> Resu
     let store = Store::open()?;
     let listing = Listing {
         activity,
-        projects: store
-            .list_local_projects()?
+        projects: projects::list(&store)?
             .into_iter()
             .map(|project| (project.id, project.name))
             .collect(),
@@ -1977,7 +2045,7 @@ async fn chats(state: &Cx, caller: &StoredChatSession, args: &ChatsArgs) -> Resu
         (Some("inbox"), _, _) => {
             let mut before: Option<(i64, String)> = None;
             'pages: loop {
-                let page = store.list_sidebar_chat_sessions(
+                let page = ChatsDb(&store).list_sidebar_chat_sessions(
                     Some(false),
                     before.as_ref().map(|(at, id)| (*at, id.as_str())),
                 )?;
@@ -2000,7 +2068,7 @@ async fn chats(state: &Cx, caller: &StoredChatSession, args: &ChatsArgs) -> Resu
         }
         (Some("working"), _, _) => {
             let live: Vec<&str> = listing.activity.live().collect();
-            let mut sessions = store.sidebar_chat_sessions_at_work(Some(false), &live)?;
+            let mut sessions = ChatsDb(&store).sidebar_chat_sessions_at_work(Some(false), &live)?;
             sessions.sort_by_key(|session| std::cmp::Reverse(session.created_at));
             for session in &sessions {
                 let (line, working) = listing.line(session, None)?;
@@ -2018,7 +2086,7 @@ async fn chats(state: &Cx, caller: &StoredChatSession, args: &ChatsArgs) -> Resu
                 let request: SearchRequest = serde_json::from_value(
                     json!({ "q": query, "scope": "all", "limit": 100, "cursor": cursor }),
                 )?;
-                let page = store.search_chat_messages(&request.prepare()?)?;
+                let page = ChatsDb(&store).search_chat_messages(&request.prepare()?)?;
                 if page.requires_longer_query {
                     bail!("Search with at least one word of 3 or more characters.");
                 }
@@ -2137,13 +2205,9 @@ struct Activity {
 impl Activity {
     async fn read(state: &Cx) -> Result<Self> {
         Ok(Self {
-            busy: state.chat.turns.busy_sessions().await.into_iter().collect(),
+            busy: state.chat.turns.busy().await.into_iter().collect(),
             background: state.chat.waiting_on().await?.into_keys().collect(),
-            runs: Store::open()?
-                .chat_active_runs()?
-                .into_iter()
-                .map(|(chat, _)| chat)
-                .collect(),
+            runs: runs::Runs::chats_with_active_runs(&Store::open()?)?,
         })
     }
 
@@ -2153,7 +2217,7 @@ impl Activity {
 
     fn state(&self, store: &Store, session: &StoredChatSession) -> Result<(String, bool)> {
         let busy = self.busy.contains(&session.id);
-        if store.chat_session_awaiting_input(&session.id, busy)? {
+        if ChatsDb(store).chat_session_awaiting_input(&session.id, busy)? {
             let text = match delegation::pending_prompt(store, &session.id)? {
                 Some(pending) if pending.kind() == "question" => {
                     format!("asks a question, prompt `{}`", pending.id)
@@ -2175,7 +2239,7 @@ impl Activity {
         if let Some(text) = at_work {
             return Ok((text.to_string(), true));
         }
-        let text = match store.latest_chat_turn(&session.id)? {
+        let text = match turns::Turns::latest_turn(store, &session.id)? {
             _ if session.archived => "done",
             Some(turn) if turn.state == "failed" => "failed",
             Some(_) => "idle",
@@ -2206,7 +2270,10 @@ impl Listing<'_> {
             .projects
             .get(&session.project_id)
             .map_or(session.project_id.as_str(), String::as_str);
-        let model = session.model.as_deref().unwrap_or(&session.harness);
+        let model = session
+            .model
+            .clone()
+            .unwrap_or_else(|| session.harness.to_string());
         let you = if session.id == self.caller {
             " (you)"
         } else {
@@ -2233,8 +2300,8 @@ fn parent(store: &Store, id: &str) -> Result<Option<(String, &'static str)>> {
 }
 
 fn children(store: &Store, id: &str) -> Result<Vec<(String, &'static str)>> {
-    let delegates = store.chat_delegates_of(id)?;
-    let sides = store
+    let delegates = ChatsDb(store).chat_delegates_of(id)?;
+    let sides = ChatsDb(store)
         .side_chats_of(id)?
         .into_iter()
         .filter(|side| !delegates.contains(side))
@@ -2247,8 +2314,8 @@ fn children(store: &Store, id: &str) -> Result<Vec<(String, &'static str)>> {
 }
 
 async fn models(state: &Cx, requested: Option<&str>) -> Result<Vec<model_routes::Model>> {
-    let preferences = Store::open()?.ui_state()?;
-    let mut catalog = state.app.catalog().await;
+    let preferences = account::ui_state(&Store::open()?)?;
+    let mut catalog = state.catalog.payload(&Default::default()).await;
     model_routes::filter_agents(&mut catalog, &preferences.hidden_agents, requested)
         .map_err(|error| anyhow!(error))?;
     Ok(model_routes::models(&catalog, &preferences.hidden_models))

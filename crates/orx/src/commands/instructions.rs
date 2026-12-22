@@ -1,0 +1,73 @@
+use std::path::Path;
+
+use serde_json::{json, Value};
+
+use crate::InstructionsCommand;
+use system::error::{anyhow, bail, Result};
+
+pub async fn run(args: crate::InstructionsArgs) -> Result<()> {
+    match args.command {
+        None | Some(InstructionsCommand::Show) => {
+            let snapshot = chats::text::read_instructions(&chats::text::instructions_path())?;
+            if snapshot.content.trim().is_empty() {
+                eprintln!("No OpenResearch instructions yet.");
+            } else {
+                print!("{}", snapshot.content);
+            }
+            Ok(())
+        }
+        Some(InstructionsCommand::Propose { path }) => {
+            let told = propose(&path, |name| std::env::var(name).ok()).await?;
+            println!("{told}");
+            Ok(())
+        }
+    }
+}
+
+async fn propose(draft: &Path, var: impl Fn(&str) -> Option<String>) -> Result<String> {
+    let content = std::fs::read_to_string(draft).map_err(|error| {
+        anyhow!(
+            "Couldn't read the draft at {}: {error}. Write the whole new instructions to a file and pass its path.",
+            draft.display()
+        )
+    })?;
+    let (Some(port), Some(session), Some(token)) = (
+        var("ORX_UP_PORT").filter(|value| !value.is_empty()),
+        var("ORX_SESSION_ID").filter(|value| !value.is_empty()),
+        var("ORX_AGENT_TOKEN").filter(|value| !value.is_empty()),
+    ) else {
+        bail!(
+            "`orx instructions propose` runs inside an OpenResearch chat, where it asks the user to approve the change. \
+             Outside one, edit {} directly or in OpenResearch under Customize.",
+            chats::text::instructions_path().display()
+        );
+    };
+    let url = format!("http://127.0.0.1:{port}/api/internal/mcp");
+    let response = system::net::loopback_client()
+        .connect_timeout(std::time::Duration::from_secs(3))
+        .build()?
+        .post(&url)
+        .json(&json!({
+            "sessionId": session,
+            "token": token,
+            "method": "tools/call",
+            "params": { "name": "propose_instructions", "arguments": { "content": content } },
+        }))
+        .send()
+        .await
+        .map_err(|error| {
+            anyhow!("Couldn't reach the OpenResearch app running this chat ({error}). Make sure OpenResearch is open, then run this again.")
+        })?;
+    let status = response.status();
+    let body: Value = response.json().await.unwrap_or(Value::Null);
+    let text = body
+        .pointer("/content/0/text")
+        .or_else(|| body.get("error"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("OpenResearch answered with HTTP {status}."));
+    if !status.is_success() || body["isError"] == true {
+        bail!("{text}");
+    }
+    Ok(text)
+}

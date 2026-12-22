@@ -1,8 +1,13 @@
+pub use crate::db::adopt_legacy_notices;
+use crate::db::NoticeTarget;
 use std::time::Duration;
 
 use super::bus::RunEvent;
 use super::{handle_of, phase_of, Backend, ByteRange, Engine, LogFile, LogPage, WatchedRun};
-use store::{NotifyCursor, StopBy, Store, StoredRun, NOTIFY};
+use crate::db::RunsDb;
+use crate::db::{StopBy, NOTIFY};
+use compute::{NotifyCursor, StoredRun};
+use store::Store;
 use system::error::{anyhow, Result};
 use system::now_ms;
 
@@ -18,7 +23,7 @@ const TERMINAL_LOG_LINES: usize = 40;
 impl Engine {
     fn notify_window_open(&self, run_id: &str) -> Result<bool> {
         let interval = i64::try_from(NOTIFY_INTERVAL.as_millis())?;
-        let last = self.store().last_notice_at(run_id, NOTIFY)?;
+        let last = RunsDb(&self.store()).last_notice_at(run_id, NOTIFY)?;
         Ok(last.is_none_or(|last| self.clock.wall_ms() - last >= interval))
     }
 
@@ -43,6 +48,7 @@ impl Engine {
         run_id: &str,
         exit_observed: bool,
     ) -> Result<bool> {
+        let owners = self.owners;
         let Some(_gate) = self.try_gate(run_id) else {
             return Ok(false);
         };
@@ -163,10 +169,20 @@ impl Engine {
             let dedupe = format!("{NOTIFY}:{generation}:{end}");
             let store = self.store();
             let tx = store.begin_immediate()?;
-            store.set_notify_cursor(run_id, &cursor)?;
-            for chat in store.run_followers(run_id)? {
+            RunsDb(&store).set_notify_cursor(run_id, &cursor)?;
+            for chat in RunsDb(&store).run_followers(run_id)? {
                 if !bytes.is_empty()
-                    && store.insert_run_notice(run_id, &chat, NOTIFY, &dedupe, &body, now)?
+                    && RunsDb(&store).insert_run_notice(
+                        owners,
+                        NoticeTarget {
+                            run: run_id,
+                            chat: &chat,
+                        },
+                        NOTIFY,
+                        &dedupe,
+                        &body,
+                        now,
+                    )?
                 {
                     chats.push(chat);
                 }
@@ -196,11 +212,19 @@ pub(crate) struct TerminalEvidence {
     signals: String,
 }
 
-pub fn terminal_notice_body(store: &Store, run: &StoredRun) -> Result<String> {
-    render_terminal_notice(store, run, terminal_evidence(store, run)?)
+pub fn terminal_notice_body(
+    owners: store::Owners,
+    store: &Store,
+    run: &StoredRun,
+) -> Result<String> {
+    render_terminal_notice(store, run, terminal_evidence(owners, store, run)?)
 }
 
-pub(crate) fn terminal_evidence(store: &Store, run: &StoredRun) -> Result<TerminalEvidence> {
+pub(crate) fn terminal_evidence(
+    owners: store::Owners,
+    store: &Store,
+    run: &StoredRun,
+) -> Result<TerminalEvidence> {
     let log = recent_log(store.data_dir(), &run.id, TERMINAL_LOG_SCAN)?;
     let records = log
         .lines()
@@ -226,7 +250,7 @@ pub(crate) fn terminal_evidence(store: &Store, run: &StoredRun) -> Result<Termin
         ));
     }
     let mut signals = String::new();
-    match crate::monitor::offline(store, run, now_ms()) {
+    match crate::monitor::offline(owners, store, run, now_ms(), None) {
         Ok(monitor) => {
             let view = &monitor["view"];
             let names: std::collections::BTreeSet<_> = view["headline"]
@@ -306,7 +330,7 @@ pub(crate) fn render_terminal_notice(
         .exit_code
         .map(|code| code.to_string())
         .unwrap_or_else(|| "unavailable".into());
-    let view = crate::run::Run::new(store, run)?;
+    let view = crate::run::Run::new(store, run, None)?;
     let duration = match (view.never_started(), run.ended_at) {
         (true, _) => "none, the run never started".into(),
         (false, Some(_)) => {
@@ -339,7 +363,7 @@ pub(crate) fn render_terminal_notice(
     .map_or_else(String::new, |reason| format!("Reason: {reason}\n"));
     let mut facts = String::new();
     if run.status == "cancelled" {
-        let actor = match store.run_stop(&run.id) {
+        let actor = match RunsDb(store).run_stop(&run.id) {
             Ok(Some(stop)) => match stop.by {
                 StopBy::User => "the user".into(),
                 StopBy::Agent => "the agent".into(),

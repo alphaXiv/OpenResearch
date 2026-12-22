@@ -112,6 +112,8 @@ jobs:
           shellcheck_bin="$(command -v shellcheck)"
           "$actionlint_bin" -color -shellcheck "$shellcheck_bin"
           "$zizmor_bin" --offline --format github .github
+      - name: Clippy exemptions
+        run: node scripts/check-clippy-exemptions.mjs
 
   frontend:
     name: Frontend
@@ -188,7 +190,7 @@ jobs:
       - name: Format
         run: |
           cargo fmt --all --check
-          cargo fmt --manifest-path windows/launcher/Cargo.toml --check
+          cargo fmt --manifest-path packaging/windows/launcher/Cargo.toml --check
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
 
@@ -252,6 +254,7 @@ jobs:
             sudo rm -f /etc/apt/apt.conf.d/docker-clean
             printf 'APT::Keep-Downloaded-Packages "true";\n' | sudo tee /etc/apt/apt.conf.d/99keep-cache > /dev/null
             pnpm --dir e2e exec playwright install-deps chromium
+            sudo apt-get install -y zsh busybox
           } > "$RUNNER_TEMP/apt.log" 2>&1 &
       - name: Install Playwright chromium
         run: |
@@ -277,8 +280,10 @@ jobs:
           CARGO_INCREMENTAL: '1'
         run: node e2e/run.ts
       - name: Generated API client is current
+        env:
+          BASELINE: ${{ github.event.pull_request.base.sha || 'refs/heads/main' }}
         run: |
-          git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+          git fetch --no-tags --depth=1 origin "+${BASELINE}:refs/remotes/origin/main"
           "$CARGO_TARGET_DIR/debug/orx" --no-telemetry schema | diff -u ui/src/api.schema.json -
           "$CARGO_TARGET_DIR/debug/orx" --no-telemetry schema --check-frozen
           node ui/scripts/api-gen.mjs --check
@@ -360,7 +365,7 @@ jobs:
           cache-on-failure: true
           workspaces: |
             . -> target
-            windows/launcher -> target
+            packaging/windows/launcher -> target
       # A warm registry skips revalidating the crate index before every build.
       - name: Use the restored crate registry
         run: |
@@ -370,15 +375,15 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Format app launcher
-        run: cargo fmt --manifest-path windows/launcher/Cargo.toml --check
+        run: cargo fmt --manifest-path packaging/windows/launcher/Cargo.toml --check
       - name: Clippy (app launcher)
-        run: cargo clippy --manifest-path windows/launcher/Cargo.toml --all-targets --locked -- -D warnings
+        run: cargo clippy --manifest-path packaging/windows/launcher/Cargo.toml --all-targets --locked -- -D warnings
       - name: Build app launcher
-        run: cargo build --manifest-path windows/launcher/Cargo.toml --locked
+        run: cargo build --manifest-path packaging/windows/launcher/Cargo.toml --locked
 
   check:
     name: CI passed
-    if: always()
+    if: ${{ always() && !(github.event_name == 'push' && cancelled()) }}
     needs: [changes, workflow-lint, frontend, harness, rust-lint, e2e, linux-app, windows]
     runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:

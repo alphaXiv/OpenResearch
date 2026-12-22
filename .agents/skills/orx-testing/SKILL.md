@@ -7,7 +7,7 @@ description: Test an OpenResearch change the way its user will find the problems
 
 ## Start from the user's state
 
-`node dev.ts --onboarding` for a first run, `--state NAME` for a saved one (build it up, then `node dev.ts save NAME`), `--copy` for realistic volume. AGENTS.md, "Running it", covers the rest of the dev server.
+`node scripts/dev.ts --onboarding` for a first run, `--state NAME` for a saved one (build it up, then `node scripts/dev.ts save NAME`), `--copy` for realistic volume. AGENTS.md, "Running and checking", covers the rest of the dev server.
 
 - **`--copy` brings the user's real projects and chats into frame.** Ask before evidence from it goes into a pull request, or build a state from scratch and save it.
 
@@ -39,7 +39,7 @@ For each surface the change touches:
 WKWebView, WebKitGTK and WebView2 each break in their own ways (orx-look, "The desktop webviews").
 
 - **Playwright's WebKit is the closest stand-in you can script** for WKWebView and WebKitGTK: `pnpm --dir e2e exec playwright install webkit`, then drive the web URL with `webkit.launch()`. It narrows the gap; it doesn't close it.
-- **On macOS, `node dev.ts desktop` opens this worktree's app window.** Look at a visible change there before calling it done.
+- **On macOS, `node scripts/dev.ts desktop` opens this worktree's app window.** Look at a visible change there before calling it done.
 - **On Windows and Linux, test the window from a canary build in a VM you own,** never by taking over the user's desktop. WebView2 can be driven over CDP (`e2e/README.md`).
 - **Updater, installer, window and path changes are tested on every platform they touch.**
 
@@ -47,4 +47,4 @@ WKWebView, WebKitGTK and WebView2 each break in their own ways (orx-look, "The d
 
 - **Capture with your browser tool** at the web URL: its screenshots and recordings show the page without the rest of the screen.
 - **Look at every frame before sending it,** for capture defects (devtools left open, a stray scrollbar, an offset, the wrong flow) and for product bugs you recorded without noticing. To check a video, extract its frames: `ffmpeg -i .shots/name.webm -vf fps=2 .shots/name-%03d.png`. `.shots/` is ignored.
-- **Report as `arc/contributing.md`, "Evidence", asks,** with the score from step 6.
+- **Report what you tested, where (platforms, real or virtual machines, agents) and what you did not,** with the score from step 6.

@@ -14,7 +14,7 @@ pub type Prompt = Arc<
     dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<Option<String>>> + Send>> + Send + Sync,
 >;
 
-pub struct Askpass {
+pub(crate) struct Askpass {
     endpoint: String,
     token: String,
     task: JoinHandle<()>,
@@ -117,10 +117,10 @@ pub struct Saved {
 
 #[derive(Default)]
 struct SavedState {
-    loaded: Option<system::keychain::Answers>,
+    loaded: Option<system::secrets::Answers>,
     used: std::collections::BTreeMap<String, usize>,
     rejected: std::collections::BTreeSet<String>,
-    typed: system::keychain::Answers,
+    typed: system::secrets::Answers,
 }
 
 impl Saved {
@@ -137,12 +137,12 @@ impl Saved {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    async fn loaded(&self) -> system::keychain::Answers {
+    async fn loaded(&self) -> system::secrets::Answers {
         if let Some(answers) = &self.state().loaded {
             return answers.clone();
         }
         let alias = self.alias.clone();
-        let answers = tokio::task::spawn_blocking(move || system::keychain::load(&alias))
+        let answers = tokio::task::spawn_blocking(move || system::secrets::load(&alias))
             .await
             .map_err(|error| anyhow!("{error}"))
             .and_then(|answers| answers)
@@ -153,7 +153,6 @@ impl Saved {
         self.state().loaded.get_or_insert(answers).clone()
     }
 
-    #[cfg_attr(windows, allow(dead_code))]
     pub async fn has_answers(&self) -> bool {
         !self.loaded().await.is_empty()
     }
@@ -203,12 +202,12 @@ impl Saved {
         };
         let alias = self.alias.clone();
         let result = tokio::task::spawn_blocking(move || {
-            let mut answers = system::keychain::load(&alias)?;
+            let mut answers = system::secrets::load(&alias)?;
             answers.retain(|key, _| !rejected.contains(key));
             if authenticated {
                 answers.extend(typed);
             }
-            system::keychain::save(&alias, &answers)
+            system::secrets::save(&alias, &answers)
         })
         .await
         .map_err(|error| anyhow!("{error}"))

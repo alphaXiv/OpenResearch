@@ -1,4 +1,4 @@
-import { memo, useState, useSyncExternalStore } from "react";
+import { memo, useEffect, useState, useSyncExternalStore } from "react";
 import { useWorkspace } from "../../workspace";
 import { AgentMessageCards } from "../AgentMessageCard";
 import { LOCAL_PREFIX, SHELL_TOOL } from "../../queries/chatState";
@@ -7,7 +7,7 @@ import { copyToClipboard } from "../../clipboard";
 import { fmtBytes } from "../../i18n";
 import { useLocale } from "../../locale";
 import { ArrowRightLeft, ChevronLeft, ChevronRight, Copy, Link, Pencil, SquareTerminal } from "lucide-react";
-import { fmtNumber, modelLabel, type ChatMessage, type ChatPart, type HarnessId, type SkillInfo } from "../../api";
+import { fmtNumber, modelLabel, type ChatMessage, type ChatPart, type SkillInfo } from "../../api";
 import type { OrxSource, RespondReq } from "../../api.gen";
 import {
   splitResponseParts,
@@ -47,11 +47,19 @@ export function messageHasVisibleContent(m: ChatMessage, activePermissionId?: st
   return m.parts.some((part) => partIsVisible(part, activePermissionId));
 }
 
-function PendingUploadBar({ uploadIds }: { uploadIds: number[] }) {
+function PendingSendStatus({ message }: { message: ChatMessage }) {
   const { uploads } = useWorkspace().composers;
   useSyncExternalStore(uploads.subscribe, uploads.version, uploads.version);
-  const status = uploads.summary(uploadIds);
-  if (!status.uploading) return <div aria-hidden="true" className="h-7" />;
+  const [showSending, setShowSending] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setShowSending(true), message.createdAt + 1_000 - Date.now());
+    return () => window.clearTimeout(timer);
+  }, [message.createdAt]);
+
+  const status = uploads.summary(message.uploadIds ?? []);
+  if (!status.uploading) {
+    return <div role="status" className="h-7 pe-1 pt-1 text-xs text-subtext">{showSending && m.chat_sending()}</div>;
+  }
   const progressText = status.finishing
     ? m.chat_upload_finishing()
     : status.count > 1
@@ -97,7 +105,7 @@ function SwitchNotice({ part }: { part: ChatPart }) {
   const harness = inputString(input, "harness") ?? "";
   const name = inputString(input, "name") ?? harness;
   const model = inputString(input, "model");
-  const label = model && (modelName({ harness: harness as HarnessId, profile: inputString(input, "profile"), model }) ?? modelLabel(model));
+  const label = model && (modelName({ harness, profile: inputString(input, "profile"), model }) ?? modelLabel(model));
   return (
     <div role="status" data-provider-switch className="flex items-center gap-2 py-2 text-sm text-subtext">
       <ArrowRightLeft size={16} className="shrink-0" aria-hidden="true" />
@@ -210,6 +218,8 @@ export const Message = memo(({
   onOpenPlan,
   onOpenSubagent,
   delegatesAt,
+  reviewer,
+  reviewing,
   onOpenDelegate,
   busy = false,
   recoveringTurnId,
@@ -246,6 +256,8 @@ export const Message = memo(({
   onOpenPlan?: (plan: string, promptId: string, intent: TabOpenIntent) => void;
   onOpenSubagent?: OpenSubagent;
   delegatesAt?: ReadonlyMap<string, DelegateRow[]>;
+  reviewer?: DelegateRow;
+  reviewing?: boolean;
   onOpenDelegate?: (sessionId: string) => void;
   busy?: boolean;
   recoveringTurnId?: string | null;
@@ -271,7 +283,7 @@ export const Message = memo(({
   useLocale();
   const [editDraft, setEditDraft] = useState<string | null>(null);
   const shell = shellExchangePart(message);
-  if (shell) return <ShellExchangeCard part={shell} />;
+  if (shell) return <ShellExchangeCard part={shell} chatAttachmentUrl={chatAttachmentUrl} />;
   const providerSwitch = message.parts.find((part) => part.tool === "provider_switch");
   if (providerSwitch) return <SwitchNotice part={providerSwitch} />;
   if (message.role === "user") {
@@ -285,6 +297,9 @@ export const Message = memo(({
             runExperimentName={runExperimentName}
             onOpenFile={onOpenFile}
             onOpenRun={onOpenRun}
+            reviewer={reviewer}
+            reviewing={reviewing}
+            onOpenDelegate={onOpenDelegate}
           />
         </div>
       );
@@ -365,9 +380,7 @@ export const Message = memo(({
           <AttachmentGallery attachments={attachments} />
         </div>
         {forkCount === undefined ? message.id.startsWith(LOCAL_PREFIX) && (
-          message.uploadIds?.length
-            ? <PendingUploadBar uploadIds={message.uploadIds} />
-            : <div aria-hidden="true" className="h-7" />
+          message.completedAt ? <div aria-hidden="true" className="h-7" /> : <PendingSendStatus message={message} />
         ) : (
           <ForkControls
             text={text}
@@ -390,7 +403,6 @@ export const Message = memo(({
   const localErrors = responses.filter((turn) => turn.id.startsWith(`${LOCAL_PREFIX}senderr-`));
   const sent = responses.filter((turn) => !turn.id.startsWith(`${LOCAL_PREFIX}senderr-`));
   const responseTurns = sent.map(splitResponseTurn);
-  const latestResponse = latestTurnIndex(sent);
   const turns = responseTurns.map((turn) => turn.message);
   const response = splitResponseParts(turns, predictTextTail, replies);
   const asking = response.answer.some((part) => part.type === "prompt" && !part.prompt?.resolved);
@@ -446,7 +458,7 @@ export const Message = memo(({
         onOpenDelegate,
         predictTextTail,
       }} />}
-      {responseTurns.map(({ message: turn, turnStatus, usageLimit, temporaryApiError }, index) => turnStatus && (
+      {responseTurns.map(({ message: turn, turnStatus, usageLimit, temporaryApiError }) => turnStatus && (
         <TurnStatusRow
           key={turn.id}
           part={turnStatus}
@@ -454,8 +466,8 @@ export const Message = memo(({
           temporaryApiError={temporaryApiError}
           busy={busy}
           recovering={recoveringTurnId === turnStatus.state?.input?.turnId}
-          onRecover={index === latestResponse ? onRecover : undefined}
-          failure={index === latestResponse ? failure : undefined}
+          onRecover={onRecover}
+          failure={failure}
         />
       ))}
       {localErrors.map((turn) => (
@@ -488,9 +500,11 @@ export function shellExchangePart(message: ChatMessage): ChatPart | null {
   return message.role === "user" && part?.type === "tool" && part.tool === SHELL_TOOL ? part : null;
 }
 
-function ShellExchangeCard({ part }: { part: ChatPart }) {
+function ShellExchangeCard({ part, chatAttachmentUrl }: { part: ChatPart; chatAttachmentUrl: (name: string) => string }) {
   const { state } = part;
   const command = inputString(state?.input ?? {}, "command") ?? "";
+  const savedOutput = (state?.input?.outputFiles ?? [])
+    .map((name) => attachmentPartView({ id: name, type: "image", text: name }, chatAttachmentUrl));
   const running = state?.status === "running";
   const failed = state?.status === "error";
   const exitCode = typeof state?.input?.exitCode === "number" ? state.input.exitCode : null;
@@ -515,9 +529,10 @@ function ShellExchangeCard({ part }: { part: ChatPart }) {
         </div>
         {output && (
           <div className={`${TOOL_OUTPUT_CLASS_NAME} mt-2`}>
-            {output.slice(0, 20000)}
+            {output}
           </div>
         )}
+        <AttachmentGallery attachments={savedOutput} />
         {footer && (
           <div className={`mt-1.5 text-xs ${failed ? "text-accent-red" : "text-muted"}`}>{footer}</div>
         )}

@@ -17,7 +17,7 @@ struct Paths {
 impl Paths {
     fn new(run: &str) -> Self {
         Self {
-            base: store::log_path(&system::data_dir::data_dir(), run),
+            base: store::log_path(&system::paths::data_dir(), run),
         }
     }
     fn cursor(&self) -> PathBuf {

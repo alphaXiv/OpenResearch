@@ -20,7 +20,7 @@ pub struct RaySettings {
 }
 
 fn settings_path() -> std::path::PathBuf {
-    system::config::config_dir().join("ray.json")
+    system::paths::config_dir().join("ray.json")
 }
 
 pub fn load_settings() -> Result<Option<RaySettings>> {

@@ -1,0 +1,67 @@
+pub(crate) mod agent_surface;
+pub mod datadir;
+pub mod demo;
+pub mod resolve;
+pub mod share;
+pub mod storage;
+pub mod trackio;
+
+use store::Store;
+use system::error::Result;
+use system::now_ms;
+
+pub fn apply_compute_default(
+    store: &Store,
+    project_id: &str,
+    backend: &mut Option<String>,
+    flavor: &mut Option<String>,
+) -> Result<()> {
+    let (b, f) = resolve_compute_default(
+        backend.take(),
+        flavor.take(),
+        projects::compute_default(store, project_id)?.map(|target| target.value),
+    );
+    *backend = b;
+    *flavor = f;
+    Ok(())
+}
+
+pub async fn disabled_lit_sources_here() -> Result<Vec<String>> {
+    let effective = crate::plane::local_plane::invoke::<
+        crate::commands::up::lit_sources::EffectiveLitSources,
+    >(&(), &())
+    .await?;
+    Ok(effective.disabled_lit_sources)
+}
+
+fn resolve_compute_default(
+    explicit_backend: Option<String>,
+    explicit_flavor: Option<String>,
+    default: Option<(String, Option<String>)>,
+) -> (Option<String>, Option<String>) {
+    let Some((default_backend, default_flavor)) = default else {
+        return (explicit_backend, explicit_flavor);
+    };
+    let backend = explicit_backend.unwrap_or_else(|| default_backend.clone());
+    let flavor = explicit_flavor.or_else(|| {
+        if backend == default_backend {
+            default_flavor
+        } else {
+            None
+        }
+    });
+    (Some(backend), flavor)
+}
+
+pub fn fmt_ago(ms: i64) -> String {
+    let secs = (now_ms() - ms).max(0) / 1000;
+    if secs < 60 {
+        format!("{secs}s ago")
+    } else if secs < 3600 {
+        format!("{}m ago", secs / 60)
+    } else if secs < 86400 {
+        format!("{}h ago", secs / 3600)
+    } else {
+        format!("{}d ago", secs / 86400)
+    }
+}

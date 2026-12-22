@@ -6,15 +6,14 @@ use std::time::{Duration, Instant};
 #[cfg(unix)]
 use std::os::unix::{ffi::OsStrExt, process::CommandExt};
 
-pub use system::config::cache_root;
 use system::error::{anyhow, Result};
-pub use system::git::{command as git_command, failure_detail, run as git};
+use system::git::{command as git_command, run as git};
 use system::git::{local_head_sha, long_paths, ssh_command as git_ssh_command};
-pub use system::paths::TemporaryDirectory;
+use system::paths::TemporaryDirectory;
 
-pub const GITHUB_REMOTE: &str = "github";
-pub const INITIAL_SNAPSHOT_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
-pub const INITIAL_SNAPSHOT_MAX_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
+const GITHUB_REMOTE: &str = "github";
+const INITIAL_SNAPSHOT_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
+const INITIAL_SNAPSHOT_MAX_TOTAL_BYTES: u64 = 1024 * 1024 * 1024;
 
 const MANAGED_IGNORE_START: &str = "# >>> OpenResearch large-file exclusions >>>";
 const MANAGED_IGNORE_END: &str = "# <<< OpenResearch large-file exclusions <<<";
@@ -46,26 +45,23 @@ impl RepositoryState {
     }
 }
 
-pub fn clones_root() -> PathBuf {
-    system::data_dir::data_dir().join("repos")
-}
-
 pub fn clone_path(owner: &str, repo: &str) -> PathBuf {
-    clones_root().join(owner).join(repo)
+    system::paths::data_dir()
+        .join("repos")
+        .join(owner)
+        .join(repo)
 }
 
 pub fn worktrees_root(project_id: &str) -> PathBuf {
-    system::data_dir::data_dir()
-        .join("worktrees")
-        .join(project_id)
+    system::paths::data_dir().join("worktrees").join(project_id)
 }
 
-pub fn session_worktree_path(project_id: &str, session_id: &str) -> PathBuf {
+pub(crate) fn session_worktree_path(project_id: &str, session_id: &str) -> PathBuf {
     worktrees_root(project_id).join(session_id)
 }
 
 fn legacy_worktrees_root(owner: &str, repo: &str) -> PathBuf {
-    system::data_dir::data_dir()
+    system::paths::data_dir()
         .join("worktrees")
         .join(owner)
         .join(repo)
@@ -75,7 +71,7 @@ fn legacy_session_worktree_path(owner: &str, repo: &str, session_id: &str) -> Pa
     legacy_worktrees_root(owner, repo).join(session_id)
 }
 
-pub fn migrate_legacy_project_worktrees(
+pub(crate) fn migrate_legacy_project_worktrees(
     project: &store::LocalProject,
     session_ids: &[String],
 ) -> Result<()> {
@@ -113,10 +109,11 @@ pub fn migrate_legacy_project_worktrees(
 
 pub fn existing_session_worktree_path(
     store: &store::Store,
+    owners: store::Owners,
     project: &store::LocalProject,
     session_id: &str,
 ) -> Result<PathBuf> {
-    let owner = store.chat_worktree_owner(session_id)?;
+    let owner = owners.chats.chat_worktree_owner(store, session_id)?;
     Ok(owner_worktree_path(project, &owner))
 }
 
@@ -134,18 +131,12 @@ fn owner_worktree_path(project: &store::LocalProject, session_id: &str) -> PathB
     }
 }
 
-pub fn version() -> Option<String> {
+pub(crate) fn version() -> Option<String> {
     git(None, &["--version"]).ok()
 }
 
-pub fn is_repository(path: &Path) -> bool {
-    git(Some(path), &["rev-parse", "--is-inside-work-tree"])
-        .map(|value| value == "true")
-        .unwrap_or(false)
-}
-
-pub fn repository_state(path: &Path) -> RepositoryState {
-    if !is_repository(path) {
+pub(crate) fn repository_state(path: &Path) -> RepositoryState {
+    if !Repo::open(path).is_repository() {
         return if path.join(".git").exists() || git(Some(path), &["rev-parse", "--git-dir"]).is_ok()
         {
             RepositoryState::Invalid
@@ -165,38 +156,15 @@ pub fn repository_state(path: &Path) -> RepositoryState {
     }
 }
 
-pub fn is_repository_root(path: &Path) -> bool {
-    match (repository_root(path), system::paths::canonicalize(path)) {
-        (Ok(root), Ok(path)) => root == path,
-        _ => false,
-    }
-}
-
-pub fn own_repository_state(path: &Path) -> RepositoryState {
+pub(crate) fn own_repository_state(path: &Path) -> RepositoryState {
     let state = repository_state(path);
     if matches!(
-        (repository_root(path), system::paths::canonicalize(path)),
+        (Repo::open(path).root(), system::paths::canonicalize(path)),
         (Ok(root), Ok(path)) if root != path
     ) {
         return RepositoryState::NotRepository;
     }
     state
-}
-
-pub fn repository_root(path: &Path) -> Result<PathBuf> {
-    let root = git(Some(path), &["rev-parse", "--show-toplevel"])?;
-    system::paths::canonicalize(root).map_err(Into::into)
-}
-
-pub fn common_git_dir(path: &Path) -> Result<PathBuf> {
-    let value = git(Some(path), &["rev-parse", "--git-common-dir"])?;
-    let value = PathBuf::from(value);
-    let resolved = if value.is_absolute() {
-        value
-    } else {
-        path.join(value)
-    };
-    system::paths::canonicalize(resolved).map_err(Into::into)
 }
 
 fn repository_git_dir(path: &Path) -> Result<PathBuf> {
@@ -235,7 +203,7 @@ fn git_context_bytes(
 }
 
 fn scan_git_dir(work_tree: &Path, operation: &TemporaryDirectory) -> Result<PathBuf> {
-    if is_repository_root(work_tree) {
+    if Repo::open(work_tree).is_root() {
         return repository_git_dir(work_tree);
     }
     let git_dir = operation.path().join("scan.git");
@@ -401,8 +369,8 @@ fn file_backup(path: &Path) -> Result<FileBackup> {
     }
 }
 
-pub fn atomic_write(path: &Path, contents: &[u8]) -> Result<()> {
-    system::atomic_write_with_mode(path, contents, None)
+fn atomic_write(path: &Path, contents: &[u8]) -> Result<()> {
+    system::paths::atomic_write_with_mode(path, contents, None)
 }
 
 fn restore_file(path: &Path, backup: &FileBackup) -> Result<()> {
@@ -656,11 +624,11 @@ pub(crate) fn init_repository_on_branch(path: &Path, branch: &str) -> Result<()>
     Ok(())
 }
 
-pub fn initialize_repository(path: &Path) -> Result<()> {
+pub(crate) fn initialize_repository(path: &Path) -> Result<()> {
     initialize(path, repository_state(path))
 }
 
-pub fn initialize_own_repository(path: &Path) -> Result<()> {
+pub(crate) fn initialize_own_repository(path: &Path) -> Result<()> {
     initialize(path, own_repository_state(path))
 }
 
@@ -678,7 +646,7 @@ fn initialize(path: &Path, state: RepositoryState) -> Result<()> {
     }
 
     let root = if state == RepositoryState::Unborn {
-        repository_root(path)?
+        Repo::open(path).root()?
     } else {
         system::paths::canonicalize(path)?
     };
@@ -749,7 +717,7 @@ fn public_clone_history_args(shallow: bool) -> &'static [&'static str] {
     }
 }
 
-pub fn clone_public(url: &str, path: &Path, shallow: bool) -> Result<()> {
+pub(crate) fn clone_public(url: &str, path: &Path, shallow: bool) -> Result<()> {
     let url = public_clone_url(url)?;
     let empty_config = std::env::temp_dir().join(format!(
         "orx-public-clone-{}.gitconfig",
@@ -816,38 +784,29 @@ fn public_clone_url(url: &str) -> Result<String> {
     Ok(format!("https://{authority}/{path}"))
 }
 
-pub fn rename_origin_to_upstream(path: &Path) -> Result<()> {
+pub(crate) fn rename_origin_to_upstream(path: &Path) -> Result<()> {
     if git(Some(path), &["remote", "get-url", "origin"]).is_ok() {
         git(Some(path), &["remote", "rename", "origin", "upstream"])?;
     }
     Ok(())
 }
 
-pub fn require_current_branch(path: &Path) -> Result<String> {
-    let branch = git(Some(path), &["symbolic-ref", "--quiet", "--short", "HEAD"])
-        .map_err(|_| anyhow!("The repository is on a detached HEAD. Check out a branch first."))?;
-    if branch.trim().is_empty() {
-        return Err(anyhow!("The repository has no current branch."));
-    }
-    Ok(branch)
-}
-
-pub fn is_clean(path: &Path) -> Result<bool> {
+pub(crate) fn is_clean(path: &Path) -> Result<bool> {
     Ok(git(Some(path), &["status", "--porcelain"])?.is_empty())
 }
 
-pub fn validate_project_repository(path: &Path) -> Result<()> {
-    if !is_repository(path) {
+pub(crate) fn validate_project_repository(path: &Path) -> Result<()> {
+    if !Repo::open(path).is_repository() {
         return Err(anyhow!("{} is not a Git repository", path.display()));
     }
-    require_current_branch(path)?;
+    Repo::open(path).require_current_branch()?;
     git(Some(path), &["rev-parse", "--verify", "HEAD"]).map_err(|_| {
         anyhow!("The repository has no commits. Create an initial commit before continuing.")
     })?;
     Ok(())
 }
 
-pub fn remotes(path: &Path) -> Result<Vec<(String, String)>> {
+pub(crate) fn remotes(path: &Path) -> Result<Vec<(String, String)>> {
     let out = git(Some(path), &["remote", "-v"])?;
     let mut remotes = Vec::new();
     for line in out.lines() {
@@ -882,7 +841,7 @@ fn sanitize_remote_url(url: &str) -> String {
     format!("{scheme}://{host}/{path}")
 }
 
-pub fn github_publication(path: &Path) -> Option<(String, String)> {
+pub(crate) fn github_publication(path: &Path) -> Option<(String, String)> {
     [GITHUB_REMOTE, "origin", "upstream"]
         .into_iter()
         .find_map(|remote| {
@@ -919,7 +878,7 @@ fn parse_github_url(url: &str) -> Option<(String, String)> {
         .then(|| (owner.to_string(), repo.to_string()))
 }
 
-pub fn github_repository(url: &str) -> Option<(String, String)> {
+pub(crate) fn github_repository(url: &str) -> Option<(String, String)> {
     parse_github_url(url)
 }
 
@@ -952,195 +911,23 @@ fn config_value(path: &Path, scope: &str, key: &str) -> Option<String> {
         .filter(|value| !value.trim().is_empty())
 }
 
-pub fn identity(
-    path: &Path,
-) -> (
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-) {
-    let local_name = config_value(path, "--local", "user.name");
-    let local_email = config_value(path, "--local", "user.email");
-    let name = local_name
-        .clone()
-        .or_else(|| config_value(path, "--global", "user.name"));
-    let email = local_email
-        .clone()
-        .or_else(|| config_value(path, "--global", "user.email"));
-    let name_source = name.as_ref().map(|_| {
-        if local_name.is_some() {
-            "local"
-        } else {
-            "global"
-        }
-        .to_string()
-    });
-    let email_source = email.as_ref().map(|_| {
-        if local_email.is_some() {
-            "local"
-        } else {
-            "global"
-        }
-        .to_string()
-    });
-    (name, email, name_source, email_source)
-}
-
-fn assert_branch_exists(dir: &Path, owner: &str, repo: &str, branch: &str) -> Result<()> {
-    let remote = format!("refs/remotes/origin/{branch}");
-    if git(Some(dir), &["rev-parse", "--verify", "--quiet", &remote]).is_err() {
-        return Err(anyhow!(
-            "Branch '{branch}' not found in {owner}/{repo} — check the project's baseline branch."
-        ));
-    }
-    Ok(())
-}
-
-pub fn remote_default_branch(owner: &str, repo: &str) -> Option<String> {
-    for url in [
-        format!("git@github.com:{owner}/{repo}.git"),
-        format!("https://github.com/{owner}/{repo}.git"),
-    ] {
-        let Ok(out) = git(None, &["ls-remote", "--symref", &url, "HEAD"]) else {
-            continue;
-        };
-        if let Some(branch) = out.lines().find_map(|l| {
-            l.strip_prefix("ref: refs/heads/")
-                .and_then(|r| r.split_whitespace().next())
-        }) {
-            return Some(branch.to_string());
-        }
-    }
-    None
-}
-
-pub fn ensure_clone(owner: &str, repo: &str, baseline_branch: &str) -> Result<PathBuf> {
-    let dir = clone_path(owner, repo);
-    if dir.join(".git").is_dir() {
-        git(Some(&dir), &["fetch", "origin"])?;
-        assert_branch_exists(&dir, owner, repo, baseline_branch)?;
-        return Ok(dir);
-    }
-    if let Some(parent) = dir.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| anyhow!("Could not create {}: {}", parent.display(), e))?;
-    }
-    if let Some(origin) = crate::hooks::hooks().demo_origin(owner, repo) {
-        restore_local_repository(&dir, &origin, baseline_branch)?;
-        assert_branch_exists(&dir, owner, repo, baseline_branch)?;
-        return Ok(dir);
-    }
-    let target = dir.to_string_lossy().to_string();
-    if let Ok(base) = std::env::var("ORX_GIT_REMOTE_BASE") {
-        let url = format!("{}/{owner}/{repo}", base.trim_end_matches('/'));
-        git(None, &["clone", &url, &target])?;
-        assert_branch_exists(&dir, owner, repo, baseline_branch)?;
-        return Ok(dir);
-    }
-    let ssh = format!("git@github.com:{owner}/{repo}.git");
-    let https = format!("https://github.com/{owner}/{repo}.git");
-    if git(None, &["clone", &ssh, &target]).is_err() {
-        if let Err(err) = git(None, &["clone", &https, &target]) {
-            return Err(anyhow!(
-                "Could not clone {owner}/{repo} (tried ssh and https): {err}"
-            ));
-        }
-    }
-    assert_branch_exists(&dir, owner, repo, baseline_branch)?;
-    Ok(dir)
-}
-
-pub fn restore_local_repository(dir: &Path, origin: &Path, baseline_branch: &str) -> Result<()> {
-    if dir.exists() {
-        return Err(anyhow!(
-            "Refusing to overwrite the invalid repository cache at {}.",
-            dir.display()
-        ));
-    }
-    let parent = dir
-        .parent()
-        .ok_or_else(|| anyhow!("Repository cache path has no parent."))?;
-    std::fs::create_dir_all(parent)?;
-    let tmp = parent.join(format!(".orx-repository-{}", uuid::Uuid::new_v4()));
-    let tmp_arg = tmp.to_string_lossy().into_owned();
-    let origin_arg = origin.to_string_lossy().into_owned();
-    let result: Result<()> = (|| {
-        git(None, &["init", "--quiet", &tmp_arg])?;
-        // Git for Windows' system config turns autocrlf on; later reads ignore that config,
-        // so a CRLF checkout would look permanently dirty and the demo would reject it.
-        git(Some(&tmp), &["config", "core.autocrlf", "false"])?;
-        git(Some(&tmp), &["config", "core.eol", "lf"])?;
-        git(Some(&tmp), &["remote", "add", "origin", &origin_arg])?;
-        git(
-            Some(&tmp),
-            &[
-                "fetch",
-                "--quiet",
-                "origin",
-                "+refs/heads/*:refs/remotes/origin/*",
-            ],
-        )?;
-        let branches = git(
-            Some(&tmp),
-            &[
-                "for-each-ref",
-                "--format=%(refname:strip=3)",
-                "refs/remotes/origin",
-            ],
-        )?;
-        for branch in branches.lines().filter(|branch| *branch != "HEAD") {
-            git(
-                Some(&tmp),
-                &[
-                    "update-ref",
-                    &format!("refs/heads/{branch}"),
-                    &format!("refs/remotes/origin/{branch}"),
-                ],
-            )?;
-        }
-        git(Some(&tmp), &["checkout", "--quiet", baseline_branch])?;
-        std::fs::rename(&tmp, dir)?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_dir_all(&tmp);
-    }
-    result
-}
-
-pub fn ensure_session_worktree(
+pub(crate) fn ensure_session_worktree(
     store: &store::Store,
+    owners: store::Owners,
     project: &store::LocalProject,
     session_id: &str,
 ) -> Result<PathBuf> {
     let repo_path = Path::new(&project.repo_path);
-    if !is_repository(repo_path) {
+    if !Repo::open(repo_path).is_repository() {
         return Err(anyhow!("{} is not a Git repository", repo_path.display()));
     }
-    let owner = store.chat_worktree_owner(session_id)?;
+    let owner = owners.chats.chat_worktree_owner(store, session_id)?;
     let dir = owner_worktree_path(project, &owner);
-    let start_ref = crate::hooks::hooks()
-        .demo_start_ref(&project.github_owner, &project.github_repo, &owner)
-        .unwrap_or(&project.baseline_branch);
+    let start_ref =
+        crate::demo::session_start_ref(&project.github_owner, &project.github_repo, &owner)
+            .unwrap_or(&project.baseline_branch);
     git(Some(repo_path), &["rev-parse", "--verify", start_ref])?;
     ensure_worktree_from(repo_path, dir, start_ref, true)
-}
-
-pub fn ensure_worktree_at(repo: &Path, dir: &Path, start_ref: &str) -> Result<PathBuf> {
-    if dir.join(".git").exists() && git(Some(dir), &["rev-parse", "--is-inside-work-tree"]).is_ok()
-    {
-        let expected = git(Some(repo), &["rev-parse", start_ref])?;
-        let actual = git(Some(dir), &["rev-parse", "HEAD"])?;
-        let status = git(Some(dir), &["status", "--porcelain"])?;
-        if actual != expected || !status.is_empty() {
-            return Err(anyhow!(
-                "The seeded nanochat worktree at {} is not clean at the expected experiment commit; move it aside and retry onboarding.",
-                dir.display()
-            ));
-        }
-    }
-    ensure_worktree_from(repo, dir.to_path_buf(), start_ref, false)
 }
 
 fn ensure_worktree_from(
@@ -1281,7 +1068,7 @@ fn lost_worktree_head(repo: &Path, dir: &Path) -> Option<String> {
     })
 }
 
-pub fn remove_session_worktree(project: &store::LocalProject, session_id: &str) {
+pub(crate) fn remove_session_worktree(project: &store::LocalProject, session_id: &str) {
     let repo_path = Path::new(&project.repo_path);
     let dir = owner_worktree_path(project, session_id);
     remove_session_worktree_at(repo_path, &dir);
@@ -1289,7 +1076,7 @@ pub fn remove_session_worktree(project: &store::LocalProject, session_id: &str) 
 
 fn remove_session_worktree_at(repo_path: &Path, dir: &Path) {
     let _ = std::fs::remove_dir_all(dir);
-    if is_repository(repo_path) {
+    if Repo::open(repo_path).is_repository() {
         let _ = git(
             Some(repo_path),
             &["worktree", "remove", "--force", &dir.to_string_lossy()],
@@ -1298,83 +1085,6 @@ fn remove_session_worktree_at(repo_path: &Path, dir: &Path) {
     if let Some(parent) = dir.parent() {
         let _ = std::fs::remove_dir(parent);
     }
-}
-
-pub fn seed_copy(
-    src_owner: &str,
-    src_repo: &str,
-    src_branch: Option<&str>,
-    dst_owner: &str,
-    dst_repo: &str,
-) -> Result<()> {
-    let tmp = std::env::temp_dir().join(format!("orx-seed-{}", uuid::Uuid::new_v4()));
-    let result = seed_copy_in(&tmp, src_owner, src_repo, src_branch, dst_owner, dst_repo);
-    let _ = std::fs::remove_dir_all(&tmp);
-    result
-}
-
-fn seed_copy_in(
-    dir: &Path,
-    src_owner: &str,
-    src_repo: &str,
-    src_branch: Option<&str>,
-    dst_owner: &str,
-    dst_repo: &str,
-) -> Result<()> {
-    let target = dir.to_string_lossy().to_string();
-    let mut args = vec!["clone", "--depth=1", "--single-branch"];
-    if let Some(branch) = src_branch {
-        args.extend(["--branch", branch]);
-    }
-    let ssh = format!("git@github.com:{src_owner}/{src_repo}.git");
-    let https = format!("https://github.com/{src_owner}/{src_repo}.git");
-    let mut ssh_args = args.clone();
-    ssh_args.extend([ssh.as_str(), target.as_str()]);
-    if git(None, &ssh_args).is_err() {
-        let mut https_args = args;
-        https_args.extend([https.as_str(), target.as_str()]);
-        if let Err(err) = git(None, &https_args) {
-            return Err(anyhow!(
-                "Could not clone {src_owner}/{src_repo} (tried ssh and https): {err}"
-            ));
-        }
-    }
-    git(Some(dir), &["checkout", "--orphan", "orx-seed"])?;
-    git(Some(dir), &["add", "-A"])?;
-    if git(Some(dir), &["status", "--porcelain"])?.is_empty() {
-        std::fs::write(dir.join("README.md"), format!("# {dst_repo}\n"))
-            .map_err(|e| anyhow!("Could not write README.md: {e}"))?;
-        git(Some(dir), &["add", "-A"])?;
-    }
-    git(
-        Some(dir),
-        &[
-            "-c",
-            "user.name=orx",
-            "-c",
-            "user.email=orx@openresearch.sh",
-            "commit",
-            "-m",
-            &format!("orx: import {src_owner}/{src_repo}"),
-        ],
-    )?;
-    let dst_ssh = format!("git@github.com:{dst_owner}/{dst_repo}.git");
-    let dst_https = format!("https://github.com/{dst_owner}/{dst_repo}.git");
-    if git(Some(dir), &["push", &dst_ssh, "HEAD:main"]).is_err() {
-        git(Some(dir), &["push", &dst_https, "HEAD:main"])?;
-    }
-    Ok(())
-}
-
-pub fn local_branches(repo_path: &Path) -> Result<Vec<String>> {
-    Ok(git(
-        Some(repo_path),
-        &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
-    )?
-    .lines()
-    .filter(|branch| !branch.is_empty())
-    .map(str::to_string)
-    .collect())
 }
 
 fn publication_remote(repo_path: &Path, owner: &str, repo: &str) -> Result<String> {
@@ -1388,16 +1098,12 @@ fn publication_remote(repo_path: &Path, owner: &str, repo: &str) -> Result<Strin
     ))
 }
 
-pub fn is_shallow_repository(repo_path: &Path) -> Result<bool> {
-    Ok(git(Some(repo_path), &["rev-parse", "--is-shallow-repository"])? == "true")
-}
-
-pub fn reroot_shallow_repository(
+pub(crate) fn reroot_shallow_repository(
     repo_path: &Path,
     baseline_branch: &str,
     source: Option<&(String, String)>,
 ) -> Result<()> {
-    if !is_shallow_repository(repo_path)? {
+    if !Repo::open(repo_path).is_shallow()? {
         return Ok(());
     }
     if !is_clean(repo_path)? {
@@ -1428,11 +1134,12 @@ pub fn reroot_shallow_repository(
     Ok(())
 }
 
-pub fn prepare_shallow_repository_for_publication(repo_path: &Path) -> Result<bool> {
-    if !is_shallow_repository(repo_path)? {
+pub(crate) fn prepare_shallow_repository_for_publication(repo_path: &Path) -> Result<bool> {
+    if !Repo::open(repo_path).is_shallow()? {
         return Ok(false);
     }
-    if local_branches(repo_path)?
+    if Repo::open(repo_path)
+        .branches()?
         .iter()
         .any(|branch| branch.starts_with("orx/"))
     {
@@ -1457,8 +1164,8 @@ pub(crate) const NULL_DEVICE: &str = "NUL";
 pub fn empty_config_file() -> PathBuf {
     static PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     PATH.get_or_init(|| {
-        let path = system::config::config_dir().join("empty.gitconfig");
-        let _ = std::fs::create_dir_all(system::config::config_dir());
+        let path = system::paths::config_dir().join("empty.gitconfig");
+        let _ = std::fs::create_dir_all(system::paths::config_dir());
         let _ = std::fs::OpenOptions::new()
             .write(true)
             .create(true)
@@ -1588,7 +1295,7 @@ fn push(repo_path: &Path, args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-pub fn add_github_remote(repo_path: &Path, owner: &str, repo: &str) -> Result<()> {
+pub(crate) fn add_github_remote(repo_path: &Path, owner: &str, repo: &str) -> Result<()> {
     let url = format!("https://github.com/{owner}/{repo}.git");
     if let Ok(existing) = git(Some(repo_path), &["remote", "get-url", GITHUB_REMOTE]) {
         if github_repository_matches(&existing, owner, repo) {
@@ -1624,9 +1331,15 @@ pub fn add_github_remote(repo_path: &Path, owner: &str, repo: &str) -> Result<()
     Ok(())
 }
 
-pub fn push_all(repo_path: &Path, baseline_branch: &str, owner: &str, repo: &str) -> Result<()> {
+pub(crate) fn push_all(
+    repo_path: &Path,
+    baseline_branch: &str,
+    owner: &str,
+    repo: &str,
+) -> Result<()> {
     let remote = publication_remote(repo_path, owner, repo)?;
-    let mut branches = local_branches(repo_path)?
+    let mut branches = Repo::open(repo_path)
+        .branches()?
         .into_iter()
         .filter(|branch| branch == baseline_branch || branch.starts_with("orx/"))
         .collect::<Vec<_>>();
@@ -1637,45 +1350,7 @@ pub fn push_all(repo_path: &Path, baseline_branch: &str, owner: &str, repo: &str
     Ok(())
 }
 
-pub fn push_branch(repo_path: &Path, branch: &str, owner: &str, repo: &str) -> Result<()> {
-    let remote = publication_remote(repo_path, owner, repo)?;
-    push(repo_path, &["-u", &remote, branch])
-}
-
-pub fn spawn_branch_publication(
-    repo_path: &Path,
-    branch: &str,
-    owner: &str,
-    repo: &str,
-) -> Result<()> {
-    let executable = system::paths::spawnable_exe()?;
-    let mut command = system::process::command(executable);
-    command
-        .arg("publish-branch")
-        .arg(repo_path)
-        .arg(branch)
-        .arg(owner)
-        .arg(repo)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    #[cfg(unix)]
-    command.process_group(0);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
-    }
-    let mut child = command
-        .spawn()
-        .map_err(|error| anyhow!("Could not start GitHub publication worker: {error}"))?;
-    std::thread::spawn(move || {
-        let _ = child.wait();
-    });
-    Ok(())
-}
-
-pub fn publication_sync_status(
+pub(crate) fn publication_sync_status(
     repo_path: &Path,
     baseline_branch: &str,
     owner: &str,
@@ -1691,7 +1366,7 @@ pub fn publication_sync_status(
     ) else {
         return "unknown";
     };
-    let Ok(branches) = local_branches(repo_path) else {
+    let Ok(branches) = Repo::open(repo_path).branches() else {
         return "unknown";
     };
     for branch in branches
@@ -1716,43 +1391,7 @@ pub fn publication_sync_status(
     "synced"
 }
 
-pub fn delete_branch(repo_path: &Path, branch: &str) -> Result<Option<String>> {
-    if !repo_path.exists() {
-        return Ok(None);
-    }
-    let reference = format!("refs/heads/{branch}");
-    let sha = git(
-        Some(repo_path),
-        &["for-each-ref", "--format=%(objectname)", &reference],
-    )?;
-    if sha.is_empty() {
-        return Ok(None);
-    }
-    git(Some(repo_path), &["branch", "-D", branch])?;
-    Ok(Some(sha))
-}
-
-pub fn create_experiment_branch(
-    repo_path: &Path,
-    parent_branch: &str,
-    new_branch: &str,
-) -> Result<()> {
-    git(
-        Some(repo_path),
-        &["branch", "--no-track", new_branch, parent_branch],
-    )?;
-    Ok(())
-}
-
-pub fn is_tracked(repo_path: &Path, path: &str) -> bool {
-    git(
-        Some(repo_path),
-        &["ls-files", "--error-unmatch", "--", path],
-    )
-    .is_ok()
-}
-
-pub const MAX_DIFF_BYTES: usize = 2 * 1024 * 1024;
+pub(crate) const MAX_DIFF_BYTES: usize = 2 * 1024 * 1024;
 
 pub struct DiffPayload {
     pub diff: String,
@@ -1808,23 +1447,535 @@ fn resolve_commitish(repo: &Path, name: &str) -> Result<String> {
     Err(anyhow!("unknown git ref: {name}"))
 }
 
-pub fn diff_range(repo: &Path, base: &str, head: &str) -> Result<DiffPayload> {
-    let base = resolve_commitish(repo, base)?;
-    let head = resolve_commitish(repo, head)?;
-    let range = format!("{base}...{head}");
-    Ok(cap_diff(git_bytes(
-        repo,
-        &["--no-pager", "diff", &range],
-        &[],
-    )?))
+pub struct Repo(PathBuf);
+
+pub enum Diff<'a> {
+    Range { base: &'a str, head: &'a str },
+    Commit(&'a str),
+    WorkingTree { base: Option<&'a str> },
 }
 
-pub fn commit_diff(repo: &Path, sha: &str) -> Result<DiffPayload> {
-    Ok(cap_diff(git_bytes(
-        repo,
-        &["--no-pager", "show", "--format=", "--patch", sha],
-        &[],
-    )?))
+impl Repo {
+    pub fn open(path: impl Into<PathBuf>) -> Self {
+        Self(path.into())
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
+    pub fn is_repository(&self) -> bool {
+        let path = self.0.as_path();
+        git(Some(path), &["rev-parse", "--is-inside-work-tree"])
+            .map(|value| value == "true")
+            .unwrap_or(false)
+    }
+
+    pub fn is_root(&self) -> bool {
+        let path = self.0.as_path();
+        match (self.root(), system::paths::canonicalize(path)) {
+            (Ok(root), Ok(path)) => root == path,
+            _ => false,
+        }
+    }
+
+    pub fn root(&self) -> Result<PathBuf> {
+        let path = self.0.as_path();
+        let root = git(Some(path), &["rev-parse", "--show-toplevel"])?;
+        system::paths::canonicalize(root).map_err(Into::into)
+    }
+
+    pub fn common_git_dir(&self) -> Result<PathBuf> {
+        let path = self.0.as_path();
+        let value = git(Some(path), &["rev-parse", "--git-common-dir"])?;
+        let value = PathBuf::from(value);
+        let resolved = if value.is_absolute() {
+            value
+        } else {
+            path.join(value)
+        };
+        system::paths::canonicalize(resolved).map_err(Into::into)
+    }
+
+    pub fn is_shallow(&self) -> Result<bool> {
+        let repo_path = self.0.as_path();
+        Ok(git(Some(repo_path), &["rev-parse", "--is-shallow-repository"])? == "true")
+    }
+
+    pub fn branches(&self) -> Result<Vec<String>> {
+        let repo_path = self.0.as_path();
+        Ok(git(
+            Some(repo_path),
+            &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+        )?
+        .lines()
+        .filter(|branch| !branch.is_empty())
+        .map(str::to_string)
+        .collect())
+    }
+
+    pub fn current_branch(&self) -> Option<String> {
+        let repo = self.0.as_path();
+        git(Some(repo), &["rev-parse", "--abbrev-ref", "HEAD"])
+            .ok()
+            .filter(|b| b != "HEAD" && !b.is_empty())
+    }
+
+    pub fn merge_base(&self, a: &str, b: &str) -> Result<Option<String>> {
+        let repo = self.0.as_path();
+        match git(Some(repo), &["merge-base", a, b]) {
+            Ok(sha) if !sha.is_empty() => Ok(Some(sha)),
+            _ => Ok(None),
+        }
+    }
+
+    pub fn changed_files(&self, base: &str) -> Result<Vec<ChangedFile>> {
+        let repo = self.0.as_path();
+        let bytes = git_bytes(
+            repo,
+            &["--no-pager", "diff", "--name-status", "-z", base],
+            &[1],
+        )?;
+        let fields = split_nul(&bytes);
+        let mut files = Vec::new();
+        let mut i = 0;
+        while i < fields.len() {
+            let code = &fields[i];
+            let first = code.chars().next().unwrap_or(' ');
+            match first {
+                'R' | 'C' => {
+                    let old = fields.get(i + 1).cloned();
+                    let new = fields.get(i + 2).cloned();
+                    if let Some(path) = new {
+                        files.push(ChangedFile {
+                            path,
+                            status: ChangedStatus::Renamed,
+                            old_path: old,
+                        });
+                    }
+                    i += 3;
+                }
+                _ => {
+                    if let Some(path) = fields.get(i + 1).cloned() {
+                        let status = match first {
+                            'A' => ChangedStatus::Added,
+                            'D' => ChangedStatus::Deleted,
+                            _ => ChangedStatus::Modified,
+                        };
+                        files.push(ChangedFile {
+                            path,
+                            status,
+                            old_path: None,
+                        });
+                    }
+                    i += 2;
+                }
+            }
+        }
+        let untracked = git_bytes(
+            repo,
+            &["ls-files", "--others", "--exclude-standard", "-z"],
+            &[],
+        )?;
+        for path in split_nul(&untracked) {
+            if path.ends_with('/') {
+                continue;
+            }
+            files.push(ChangedFile {
+                path,
+                status: ChangedStatus::Untracked,
+                old_path: None,
+            });
+        }
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        files.dedup_by(|a, b| a.path == b.path);
+        Ok(files)
+    }
+
+    pub fn files(&self) -> Result<Vec<String>> {
+        let repo = self.0.as_path();
+        let bytes = git_bytes(
+            repo,
+            &[
+                "ls-files",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "-z",
+            ],
+            &[],
+        )?;
+
+        let mut entries = Vec::new();
+        for raw in bytes.split(|&b| b == 0).filter(|raw| !raw.is_empty()) {
+            let metadata = path_from_git_bytes(raw)
+                .map_err(std::io::Error::other)
+                .and_then(|path| std::fs::symlink_metadata(repo.join(path)));
+            let gone = match metadata {
+                Ok(metadata) => metadata.is_dir(),
+                Err(error) => matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ),
+            };
+            if !gone {
+                entries.push(String::from_utf8_lossy(raw).into_owned());
+            }
+        }
+        Ok(entries)
+    }
+
+    pub fn branch_commit(&self, name: &str) -> Result<Option<String>> {
+        let repo = self.0.as_path();
+        let suspicious = name.is_empty()
+            || name.starts_with('-')
+            || name.contains("@{")
+            || name.contains(['^', '~', ':'])
+            || name.chars().any(char::is_whitespace);
+        if suspicious {
+            return Ok(None);
+        }
+        for prefix in ["refs/heads/", "refs/remotes/origin/"] {
+            let full = format!("{prefix}{name}");
+            if let Ok(sha) = git(Some(repo), &["rev-parse", "--verify", "--quiet", &full]) {
+                if !sha.is_empty() {
+                    return Ok(Some(sha));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn file_size_at(&self, sha: &str, path: &str) -> Result<Option<u64>> {
+        let repo = self.0.as_path();
+        use std::process::Stdio;
+        let spec = format!("{sha}:{path}");
+        let kind = git_command()
+            .current_dir(repo)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .args(["cat-file", "-t", &spec])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+            .map_err(|e| anyhow!("Could not run git: {e}"))?;
+        if !kind.status.success() || kind.stdout != b"blob\n" {
+            return Ok(None);
+        }
+        let size = git_command()
+            .current_dir(repo)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .args(["cat-file", "-s", &spec])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+            .map_err(|e| anyhow!("Could not run git: {e}"))?;
+        if !size.status.success() {
+            return Err(anyhow!("git cat-file -s {spec} failed"));
+        }
+        let value = String::from_utf8(size.stdout)
+            .map_err(|e| anyhow!("git cat-file returned invalid size: {e}"))?;
+        let value = value
+            .trim()
+            .parse::<u64>()
+            .map_err(|e| anyhow!("git cat-file returned invalid size: {e}"))?;
+        Ok(Some(value))
+    }
+
+    pub fn file_at(&self, sha: &str, path: &str, limit: u64) -> Result<Option<(Vec<u8>, bool)>> {
+        let repo = self.0.as_path();
+        use std::process::Stdio;
+        let spec = format!("{sha}:{path}");
+        if self.file_size_at(sha, path)?.is_none() {
+            return Ok(None);
+        }
+        let mut child = git_command()
+            .current_dir(repo)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .args(["cat-file", "blob", &spec])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| anyhow!("Could not run git: {e}"))?;
+        let mut buf = Vec::new();
+        let read = {
+            use std::io::Read as _;
+            let stdout = child.stdout.take().expect("stdout was piped");
+            stdout.take(limit + 1).read_to_end(&mut buf)
+        };
+        let truncated = buf.len() as u64 > limit;
+        // Reap the child before propagating any read error — no zombies. Kill
+        // only when it may still be streaming (read error, or we stopped at the
+        // cap): after a complete read EOF means git closed stdout and exits on
+        // its own, and killing it then could race its natural exit into a bogus
+        // signal-death status.
+        if read.is_err() || truncated {
+            let _ = child.kill();
+        }
+        let status = child.wait();
+        read.map_err(|e| anyhow!("read failed: {e}"))?;
+        if !truncated {
+            let status = status.map_err(|e| anyhow!("git cat-file blob: {e}"))?;
+            if !status.success() {
+                return Err(anyhow!("git cat-file blob {spec} failed"));
+            }
+        }
+        buf.truncate(limit as usize);
+        Ok(Some((buf, truncated)))
+    }
+
+    pub fn create_branch(&self, parent_branch: &str, new_branch: &str) -> Result<()> {
+        let repo_path = self.0.as_path();
+        git(
+            Some(repo_path),
+            &["branch", "--no-track", new_branch, parent_branch],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_branch(&self, branch: &str) -> Result<Option<String>> {
+        let repo_path = self.0.as_path();
+        if !repo_path.exists() {
+            return Ok(None);
+        }
+        let reference = format!("refs/heads/{branch}");
+        let sha = git(
+            Some(repo_path),
+            &["for-each-ref", "--format=%(objectname)", &reference],
+        )?;
+        if sha.is_empty() {
+            return Ok(None);
+        }
+        git(Some(repo_path), &["branch", "-D", branch])?;
+        Ok(Some(sha))
+    }
+
+    pub fn publish(&self, branch: &str, owner: &str, repo: &str) -> Result<()> {
+        let repo_path = self.0.as_path();
+        let executable = system::paths::spawnable_exe()?;
+        let mut command = system::process::command(executable);
+        command
+            .arg("publish-branch")
+            .arg(repo_path)
+            .arg(branch)
+            .arg(owner)
+            .arg(repo)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(unix)]
+        command.process_group(0);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+        }
+        let mut child = command
+            .spawn()
+            .map_err(|error| anyhow!("Could not start GitHub publication worker: {error}"))?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+        Ok(())
+    }
+
+    pub fn push_branch(&self, branch: &str, owner: &str, repo: &str) -> Result<()> {
+        let repo_path = self.0.as_path();
+        let remote = publication_remote(repo_path, owner, repo)?;
+        push(repo_path, &["-u", &remote, branch])
+    }
+
+    pub fn ensure_worktree_at(&self, dir: &Path, start_ref: &str) -> Result<PathBuf> {
+        let repo = self.0.as_path();
+        if dir.join(".git").exists()
+            && git(Some(dir), &["rev-parse", "--is-inside-work-tree"]).is_ok()
+        {
+            let expected = git(Some(repo), &["rev-parse", start_ref])?;
+            let actual = git(Some(dir), &["rev-parse", "HEAD"])?;
+            let status = git(Some(dir), &["status", "--porcelain"])?;
+            if actual != expected || !status.is_empty() {
+                return Err(anyhow!(
+                    "The seeded nanochat worktree at {} is not clean at the expected experiment commit; move it aside and retry onboarding.",
+                    dir.display()
+                ));
+            }
+        }
+        ensure_worktree_from(repo, dir.to_path_buf(), start_ref, false)
+    }
+
+    pub fn restore_from(&self, origin: &Path, baseline_branch: &str) -> Result<()> {
+        let dir = self.0.as_path();
+        if dir.exists() {
+            return Err(anyhow!(
+                "Refusing to overwrite the invalid repository cache at {}.",
+                dir.display()
+            ));
+        }
+        let parent = dir
+            .parent()
+            .ok_or_else(|| anyhow!("Repository cache path has no parent."))?;
+        std::fs::create_dir_all(parent)?;
+        let tmp = parent.join(format!(".orx-repository-{}", uuid::Uuid::new_v4()));
+        let tmp_arg = tmp.to_string_lossy().into_owned();
+        let origin_arg = origin.to_string_lossy().into_owned();
+        let result: Result<()> = (|| {
+            git(None, &["init", "--quiet", &tmp_arg])?;
+            // Git for Windows' system config turns autocrlf on; later reads ignore that config,
+            // so a CRLF checkout would look permanently dirty and the demo would reject it.
+            git(Some(&tmp), &["config", "core.autocrlf", "false"])?;
+            git(Some(&tmp), &["config", "core.eol", "lf"])?;
+            git(Some(&tmp), &["remote", "add", "origin", &origin_arg])?;
+            git(
+                Some(&tmp),
+                &[
+                    "fetch",
+                    "--quiet",
+                    "origin",
+                    "+refs/heads/*:refs/remotes/origin/*",
+                ],
+            )?;
+            let branches = git(
+                Some(&tmp),
+                &[
+                    "for-each-ref",
+                    "--format=%(refname:strip=3)",
+                    "refs/remotes/origin",
+                ],
+            )?;
+            for branch in branches.lines().filter(|branch| *branch != "HEAD") {
+                git(
+                    Some(&tmp),
+                    &[
+                        "update-ref",
+                        &format!("refs/heads/{branch}"),
+                        &format!("refs/remotes/origin/{branch}"),
+                    ],
+                )?;
+            }
+            git(Some(&tmp), &["checkout", "--quiet", baseline_branch])?;
+            std::fs::rename(&tmp, dir)?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_dir_all(&tmp);
+        }
+        result
+    }
+
+    pub fn is_tracked(&self, path: &str) -> Result<bool> {
+        Ok(!git(Some(self.0.as_path()), &["ls-files", "--", path])?
+            .trim()
+            .is_empty())
+    }
+
+    pub fn identity(
+        &self,
+    ) -> (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) {
+        let path = self.0.as_path();
+        let local_name = config_value(path, "--local", "user.name");
+        let local_email = config_value(path, "--local", "user.email");
+        let name = local_name
+            .clone()
+            .or_else(|| config_value(path, "--global", "user.name"));
+        let email = local_email
+            .clone()
+            .or_else(|| config_value(path, "--global", "user.email"));
+        let name_source = name.as_ref().map(|_| {
+            if local_name.is_some() {
+                "local"
+            } else {
+                "global"
+            }
+            .to_string()
+        });
+        let email_source = email.as_ref().map(|_| {
+            if local_email.is_some() {
+                "local"
+            } else {
+                "global"
+            }
+            .to_string()
+        });
+        (name, email, name_source, email_source)
+    }
+
+    pub fn require_current_branch(&self) -> Result<String> {
+        let path = self.0.as_path();
+        let branch =
+            git(Some(path), &["symbolic-ref", "--quiet", "--short", "HEAD"]).map_err(|_| {
+                anyhow!("The repository is on a detached HEAD. Check out a branch first.")
+            })?;
+        if branch.trim().is_empty() {
+            return Err(anyhow!("The repository has no current branch."));
+        }
+        Ok(branch)
+    }
+
+    pub fn diff(&self, diff: Diff) -> Result<DiffPayload> {
+        let repo = self.0.as_path();
+        match diff {
+            Diff::Range { base, head } => {
+                let base = resolve_commitish(repo, base)?;
+                let head = resolve_commitish(repo, head)?;
+                let range = format!("{base}...{head}");
+                Ok(cap_diff(git_bytes(
+                    repo,
+                    &["--no-pager", "diff", &range],
+                    &[],
+                )?))
+            }
+            Diff::Commit(sha) => Ok(cap_diff(git_bytes(
+                repo,
+                &["--no-pager", "show", "--format=", "--patch", sha],
+                &[],
+            )?)),
+            Diff::WorkingTree { base } => {
+                let base = base.unwrap_or("HEAD");
+                let mut bytes = git_bytes(repo, &["--no-pager", "diff", base], &[1])?;
+                let untracked = git(Some(repo), &["ls-files", "--others", "--exclude-standard"])?;
+                for f in untracked.lines().filter(|l| !l.is_empty()) {
+                    if bytes.len() > MAX_DIFF_BYTES {
+                        break;
+                    }
+                    if let Ok(chunk) = git_bytes(
+                        repo,
+                        &["--no-pager", "diff", "--no-index", "--", NULL_DEVICE, f],
+                        &[1],
+                    ) {
+                        bytes.extend_from_slice(&chunk);
+                    }
+                }
+                Ok(cap_diff(bytes))
+            }
+        }
+    }
+
+    pub fn commits(&self, base: Option<&str>, head: &str, limit: usize) -> Result<Vec<CommitInfo>> {
+        let repo = self.0.as_path();
+        let range = match base {
+            Some(base) => {
+                let base = resolve_commitish(repo, base)?;
+                let head = resolve_commitish(repo, head)?;
+                format!("{base}..{head}")
+            }
+            None => resolve_commitish(repo, head)?,
+        };
+        let out = git(
+            Some(repo),
+            &[
+                "log",
+                "--format=%H%x1f%s%x1f%ct",
+                "-n",
+                &limit.to_string(),
+                &range,
+            ],
+        )?;
+        Ok(parse_commit_lines(&out))
+    }
 }
 
 fn parse_commit_lines(out: &str) -> Vec<CommitInfo> {
@@ -1838,75 +1989,6 @@ fn parse_commit_lines(out: &str) -> Vec<CommitInfo> {
             })
         })
         .collect()
-}
-
-pub fn list_commits_between(
-    repo: &Path,
-    base: &str,
-    head: &str,
-    limit: usize,
-) -> Result<Vec<CommitInfo>> {
-    let base = resolve_commitish(repo, base)?;
-    let head = resolve_commitish(repo, head)?;
-    let range = format!("{base}..{head}");
-    let out = git(
-        Some(repo),
-        &[
-            "log",
-            "--format=%H%x1f%s%x1f%ct",
-            "-n",
-            &limit.to_string(),
-            &range,
-        ],
-    )?;
-    Ok(parse_commit_lines(&out))
-}
-
-pub fn list_commits(repo: &Path, branch: &str, limit: usize) -> Result<Vec<CommitInfo>> {
-    let branch = resolve_commitish(repo, branch)?;
-    let out = git(
-        Some(repo),
-        &[
-            "log",
-            "--format=%H%x1f%s%x1f%ct",
-            "-n",
-            &limit.to_string(),
-            &branch,
-        ],
-    )?;
-    Ok(parse_commit_lines(&out))
-}
-
-pub fn working_tree_diff(repo: &Path) -> Result<(Option<String>, DiffPayload)> {
-    let branch = current_branch(repo);
-    let payload = working_tree_diff_against(repo, None)?;
-    Ok((branch, payload))
-}
-
-pub fn working_tree_diff_against(repo: &Path, base: Option<&str>) -> Result<DiffPayload> {
-    let base = base.unwrap_or("HEAD");
-    let mut bytes = git_bytes(repo, &["--no-pager", "diff", base], &[1])?;
-    let untracked = git(Some(repo), &["ls-files", "--others", "--exclude-standard"])?;
-    for f in untracked.lines().filter(|l| !l.is_empty()) {
-        if bytes.len() > MAX_DIFF_BYTES {
-            break;
-        }
-        if let Ok(chunk) = git_bytes(
-            repo,
-            &["--no-pager", "diff", "--no-index", "--", NULL_DEVICE, f],
-            &[1],
-        ) {
-            bytes.extend_from_slice(&chunk);
-        }
-    }
-    Ok(cap_diff(bytes))
-}
-
-pub fn merge_base(repo: &Path, a: &str, b: &str) -> Result<Option<String>> {
-    match git(Some(repo), &["merge-base", a, b]) {
-        Ok(sha) if !sha.is_empty() => Ok(Some(sha)),
-        _ => Ok(None),
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, schemars::JsonSchema)]
@@ -1928,74 +2010,6 @@ pub struct ChangedFile {
     pub old_path: Option<String>,
 }
 
-pub fn changed_files(repo: &Path, base: &str) -> Result<Vec<ChangedFile>> {
-    let bytes = git_bytes(
-        repo,
-        &["--no-pager", "diff", "--name-status", "-z", base],
-        &[1],
-    )?;
-    let fields = split_nul(&bytes);
-    let mut files = Vec::new();
-    let mut i = 0;
-    while i < fields.len() {
-        let code = &fields[i];
-        let first = code.chars().next().unwrap_or(' ');
-        match first {
-            'R' | 'C' => {
-                let old = fields.get(i + 1).cloned();
-                let new = fields.get(i + 2).cloned();
-                if let Some(path) = new {
-                    files.push(ChangedFile {
-                        path,
-                        status: ChangedStatus::Renamed,
-                        old_path: old,
-                    });
-                }
-                i += 3;
-            }
-            _ => {
-                if let Some(path) = fields.get(i + 1).cloned() {
-                    let status = match first {
-                        'A' => ChangedStatus::Added,
-                        'D' => ChangedStatus::Deleted,
-                        _ => ChangedStatus::Modified,
-                    };
-                    files.push(ChangedFile {
-                        path,
-                        status,
-                        old_path: None,
-                    });
-                }
-                i += 2;
-            }
-        }
-    }
-    let untracked = git_bytes(
-        repo,
-        &["ls-files", "--others", "--exclude-standard", "-z"],
-        &[],
-    )?;
-    for path in split_nul(&untracked) {
-        if path.ends_with('/') {
-            continue;
-        }
-        files.push(ChangedFile {
-            path,
-            status: ChangedStatus::Untracked,
-            old_path: None,
-        });
-    }
-    files.sort_by(|a, b| a.path.cmp(&b.path));
-    files.dedup_by(|a, b| a.path == b.path);
-    Ok(files)
-}
-
-pub fn current_branch(repo: &Path) -> Option<String> {
-    git(Some(repo), &["rev-parse", "--abbrev-ref", "HEAD"])
-        .ok()
-        .filter(|b| b != "HEAD" && !b.is_empty())
-}
-
 fn split_nul(bytes: &[u8]) -> Vec<String> {
     bytes
         .split(|&b| b == 0)
@@ -2004,132 +2018,11 @@ fn split_nul(bytes: &[u8]) -> Vec<String> {
         .collect()
 }
 
-pub fn list_worktree_files(repo: &Path) -> Result<Vec<String>> {
-    let bytes = git_bytes(
-        repo,
-        &[
-            "ls-files",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "-z",
-        ],
-        &[],
-    )?;
-    let mut entries = split_nul(&bytes);
-    entries.retain(|e| !e.ends_with('/'));
-    Ok(entries)
-}
-
-pub fn resolve_branch_commit(repo: &Path, name: &str) -> Result<Option<String>> {
-    let suspicious = name.is_empty()
-        || name.starts_with('-')
-        || name.contains("@{")
-        || name.contains(['^', '~', ':'])
-        || name.chars().any(char::is_whitespace);
-    if suspicious {
-        return Ok(None);
-    }
-    for prefix in ["refs/heads/", "refs/remotes/origin/"] {
-        let full = format!("{prefix}{name}");
-        if let Ok(sha) = git(Some(repo), &["rev-parse", "--verify", "--quiet", &full]) {
-            if !sha.is_empty() {
-                return Ok(Some(sha));
-            }
-        }
-    }
-    Ok(None)
-}
-
-pub fn list_tree_files(repo: &Path, sha: &str) -> Result<Vec<String>> {
+pub(crate) fn list_tree_files(repo: &Path, sha: &str) -> Result<Vec<String>> {
     let bytes = git_bytes(
         repo,
         &["ls-tree", "-r", "-z", "--name-only", sha, "--"],
         &[],
     )?;
     Ok(split_nul(&bytes))
-}
-
-pub fn file_exists_at(repo: &Path, sha: &str, path: &str) -> Result<bool> {
-    Ok(file_size_at(repo, sha, path)?.is_some())
-}
-
-pub fn file_size_at(repo: &Path, sha: &str, path: &str) -> Result<Option<u64>> {
-    use std::process::Stdio;
-    let spec = format!("{sha}:{path}");
-    let kind = git_command()
-        .current_dir(repo)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .args(["cat-file", "-t", &spec])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|e| anyhow!("Could not run git: {e}"))?;
-    if !kind.status.success() || kind.stdout != b"blob\n" {
-        return Ok(None);
-    }
-    let size = git_command()
-        .current_dir(repo)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .args(["cat-file", "-s", &spec])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-        .map_err(|e| anyhow!("Could not run git: {e}"))?;
-    if !size.status.success() {
-        return Err(anyhow!("git cat-file -s {spec} failed"));
-    }
-    let value = String::from_utf8(size.stdout)
-        .map_err(|e| anyhow!("git cat-file returned invalid size: {e}"))?;
-    let value = value
-        .trim()
-        .parse::<u64>()
-        .map_err(|e| anyhow!("git cat-file returned invalid size: {e}"))?;
-    Ok(Some(value))
-}
-
-pub fn file_bytes_at_capped(
-    repo: &Path,
-    sha: &str,
-    path: &str,
-    limit: u64,
-) -> Result<Option<(Vec<u8>, bool)>> {
-    use std::process::Stdio;
-    let spec = format!("{sha}:{path}");
-    if !file_exists_at(repo, sha, path)? {
-        return Ok(None);
-    }
-    let mut child = git_command()
-        .current_dir(repo)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .args(["cat-file", "blob", &spec])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| anyhow!("Could not run git: {e}"))?;
-    let mut buf = Vec::new();
-    let read = {
-        use std::io::Read as _;
-        let stdout = child.stdout.take().expect("stdout was piped");
-        stdout.take(limit + 1).read_to_end(&mut buf)
-    };
-    let truncated = buf.len() as u64 > limit;
-    // Reap the child before propagating any read error — no zombies. Kill
-    // only when it may still be streaming (read error, or we stopped at the
-    // cap): after a complete read EOF means git closed stdout and exits on
-    // its own, and killing it then could race its natural exit into a bogus
-    // signal-death status.
-    if read.is_err() || truncated {
-        let _ = child.kill();
-    }
-    let status = child.wait();
-    read.map_err(|e| anyhow!("read failed: {e}"))?;
-    if !truncated {
-        let status = status.map_err(|e| anyhow!("git cat-file blob: {e}"))?;
-        if !status.success() {
-            return Err(anyhow!("git cat-file blob {spec} failed"));
-        }
-    }
-    buf.truncate(limit as usize);
-    Ok(Some((buf, truncated)))
 }

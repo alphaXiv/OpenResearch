@@ -43,13 +43,21 @@ Import `test`, `expect`, `send` and `composer` from `src/test.ts`.
   `{ hold: name }`; `agent.release(name)` lets it go on. Local experiment runs use the same
   pattern via `runs.script(steps)`, `await runs.reached(name)` and `runs.release(name)` — never
   `mkfifo` or sleeps. Assert what the page shows in between.
+  Background poll, retry and lease timers in orx go through `system::clock::paced`, so the suite
+  can speed them up.
 - **No uncaught browser errors.** Any `pageerror` fails the test automatically.
 - **Arrange through the API, act in the browser.** `orx.onboard()` and `orx.createProject()`
   set up what the test is not about, through the routes the dashboard calls; the journey itself
   clicks and types.
 - **Nothing leaves the machine unlisted.** A test fails on any request off the machine that
-  `listedEgress` in `src/outside.ts` does not name. A new kind of traffic is a product decision: list it in
-  [arc/storage.md](../arc/storage.md) first; a new host for a listed kind goes in `listedEgress` alone.
+  `listedEgress` in `src/outside.ts` does not name. A new kind of traffic is a product decision: ask
+  before adding it to `listedEgress`.
+
+`event-socket.spec.ts` also meets builds from before the event socket. Those journeys skip unless
+`ORX_E2E_OLD_BINARY` names such an `orx` with its `orx-host` beside it: a debug build of `e47a3f9f`,
+made in its own checkout with its own `ui/dist`, so both builds carry one version and read one
+store. Its journeys about browser connections also run in WebKit, with
+`node e2e/run.ts event-socket.spec.ts --browser=webkit -g "seven machines|first three upgrades"`.
 
 `lint.ts` rejects the ways a spec hides a race or mocks the app, as alphaXiv's
 `no-e2e-race-hiding` does: no `waitForTimeout` or sleeps (including `setTimeout` inside inline

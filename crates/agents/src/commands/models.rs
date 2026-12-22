@@ -2,6 +2,7 @@ use api::{bad_request, not_found, Agent, Command, Method, OkReply, UnlistedCode,
 use serde::{Deserialize, Serialize};
 
 use super::{Cx, EntryPath, OpenCodeError};
+pub use agents_opencode::local_models::{Connect, Probe};
 
 pub struct ListLocalModels;
 
@@ -12,7 +13,7 @@ impl Command for ListLocalModels {
     const AGENT: Agent = Agent::CLI;
     type Path = ();
     type Input = ();
-    type Output = Vec<crate::local_models::ConnectionView>;
+    type Output = Vec<agents_opencode::local_models::ConnectionView>;
     type Error = OpenCodeError;
     type Cx = Cx;
 
@@ -20,8 +21,9 @@ impl Command for ListLocalModels {
         _: Cx,
         (): (),
         (): (),
-    ) -> std::result::Result<Vec<crate::local_models::ConnectionView>, OpenCodeError> {
-        Ok(crate::local_models::list()?)
+    ) -> std::result::Result<Vec<agents_opencode::local_models::ConnectionView>, OpenCodeError>
+    {
+        Ok(agents_opencode::local_models::list()?)
     }
 }
 
@@ -39,7 +41,7 @@ impl Command for DiscoverLocalModels {
     const METHOD: Option<Method> = Some(Method::POST);
     const PATH: &'static str = "/api/local-models/discover";
     type Path = ();
-    type Input = crate::local_models::Probe;
+    type Input = agents_opencode::local_models::Probe;
     type Output = DiscoveredModels;
     type Error = OpenCodeError;
     type Cx = Cx;
@@ -47,23 +49,29 @@ impl Command for DiscoverLocalModels {
     async fn handle(
         _: Cx,
         (): (),
-        req: crate::local_models::Probe,
+        req: agents_opencode::local_models::Probe,
     ) -> std::result::Result<DiscoveredModels, OpenCodeError> {
-        let listing = crate::local_models::listing(&req).await.map_err(|e| {
-            match e.downcast_ref::<crate::local_models::Unlisted>() {
-                Some(unlisted) => OpenCodeError::Unlisted(
-                    match unlisted {
-                        crate::local_models::Unlisted::Unreachable { .. } => {
-                            UnlistedCode::Unreachable
-                        }
-                        crate::local_models::Unlisted::NeedsKey => UnlistedCode::NeedsKey,
-                        crate::local_models::Unlisted::NoModels => UnlistedCode::NoModels,
-                    },
-                    unlisted.to_string(),
-                ),
-                None => bad_request(e.to_string()).into(),
-            }
-        })?;
+        let listing = agents_opencode::model_server::listing(&req)
+            .await
+            .map_err(
+                |e| match e.downcast_ref::<agents_opencode::model_server::Unlisted>() {
+                    Some(unlisted) => OpenCodeError::Unlisted(
+                        match unlisted {
+                            agents_opencode::model_server::Unlisted::Unreachable { .. } => {
+                                UnlistedCode::Unreachable
+                            }
+                            agents_opencode::model_server::Unlisted::NeedsKey => {
+                                UnlistedCode::NeedsKey
+                            }
+                            agents_opencode::model_server::Unlisted::NoModels => {
+                                UnlistedCode::NoModels
+                            }
+                        },
+                        unlisted.to_string(),
+                    ),
+                    None => bad_request(e.to_string()).into(),
+                },
+            )?;
         Ok(DiscoveredModels {
             models: listing.models,
             owned_by: listing.owned_by,
@@ -93,15 +101,16 @@ impl Command for CheckLocalModel {
         EntryPath { id }: EntryPath,
         (): (),
     ) -> std::result::Result<CheckedModels, OpenCodeError> {
-        let connection = crate::local_models::read()?
+        let connection = agents_opencode::local_models::read()?
             .remove(&id)
             .ok_or_else(|| not_found("model connection"))?;
-        let models = crate::local_models::discover(&crate::local_models::Probe {
-            base_url: connection.base_url,
-            api_key: connection.api_key,
-        })
-        .await
-        .map_err(|e| bad_request(e.to_string()))?;
+        let models =
+            agents_opencode::model_server::discover(&agents_opencode::local_models::Probe {
+                base_url: connection.base_url,
+                api_key: connection.api_key,
+            })
+            .await
+            .map_err(|e| bad_request(e.to_string()))?;
         Ok(CheckedModels { models })
     }
 }
@@ -120,7 +129,7 @@ impl Command for ConnectLocalModel {
     const PATH: &'static str = "/api/local-models";
     const AGENT: Agent = Agent::CLI;
     type Path = ();
-    type Input = crate::local_models::Connect;
+    type Input = agents_opencode::local_models::Connect;
     type Output = ConnectedModel;
     type Error = OpenCodeError;
     type Cx = Cx;
@@ -128,12 +137,12 @@ impl Command for ConnectLocalModel {
     async fn handle(
         cx: Cx,
         (): (),
-        req: crate::local_models::Connect,
+        req: agents_opencode::local_models::Connect,
     ) -> std::result::Result<ConnectedModel, OpenCodeError> {
-        let (model, created) = crate::local_models::connect(req)
+        let (model, created) = agents_opencode::model_server::connect(req)
             .await
             .map_err(|e| bad_request(e.to_string()))?;
-        cx.app.recheck_opencode().await;
+        cx.catalog.recheck_local_models().await;
         Ok(ConnectedModel { model, created })
     }
 }
@@ -160,10 +169,8 @@ impl Command for RemoveLocalModel {
         EntryPath { id }: EntryPath,
         query: RemoveLocalModelQuery,
     ) -> std::result::Result<OkReply, OpenCodeError> {
-        crate::local_models::remove(&id, query.model.as_deref())?;
-        cx.app
-            .prune_opencode_provider(&id, query.model.as_deref())
-            .await;
+        agents_opencode::local_models::remove(&id, query.model.as_deref())?;
+        cx.catalog.prune_provider(&id, query.model.as_deref()).await;
         Ok(OK)
     }
 }

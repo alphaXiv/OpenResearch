@@ -1,0 +1,20 @@
+allow-expect-in-tests = true
+allow-unwrap-in-tests = true
+disallowed-methods = [
+  { path = "dirs::data_dir", reason = "use system::paths::data_local_dir(), which tests keep out of the user's home" },
+  { path = "reqwest::Client::new", reason = "use system::net::loopback_client() or remote_client()" },
+  { path = "reqwest::ClientBuilder::new", reason = "use system::net::loopback_client() or remote_client()" },
+  { path = "reqwest::get", reason = "use system::net::loopback_client() or remote_client()" },
+  { path = "tokio::process::Command::new", reason = "use system::process::tokio_command(), which runs what the user's terminal would" },
+  { path = "diesel::sql_query", reason = "write the query with the Diesel DSL; raw SQL lives only in the store-sql crate" },
+  { path = "diesel::dsl::sql", reason = "write the expression with the Diesel DSL; raw SQL lives only in the store-sql crate" },
+  { path = "diesel::connection::SimpleConnection::batch_execute", reason = "raw SQL lives only in the store-sql crate" },
+  { path = "diesel::connection::AnsiTransactionManager::begin_transaction_sql", reason = "use store::Store::begin_immediate(); raw SQL lives only in the store-sql crate" },
+]
+disallowed-macros = [
+  { path = "diesel::infix_operator", reason = "an operator that writes SQL belongs in the store-sql crate" },
+  { path = "diesel::prefix_operator", reason = "an operator that writes SQL belongs in the store-sql crate" },
+  { path = "diesel::postfix_operator", reason = "an operator that writes SQL belongs in the store-sql crate" },
+  { path = "diesel::expression::functions::declare_sql_function", reason = "a SQL function belongs in the store-sql crate" },
+  { path = "diesel::expression::functions::define_sql_function", reason = "a SQL function belongs in the store-sql crate" },
+]

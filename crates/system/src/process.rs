@@ -1,38 +1,7 @@
-//! The only place child processes are built; `clippy.toml` bans building them elsewhere.
-//!
-//! A Finder-launched app inherits launchd's PATH and none of the user's exports,
-//! so a child left to the process environment misses Homebrew tools and agents
-//! a terminal finds, and reads a different store than the app.
+#[cfg(unix)]
+use std::path::Path;
 
-use std::ffi::{OsStr, OsString};
-use std::path::{Path, PathBuf};
-
-use crate::shell_env;
-
-#[allow(clippy::disallowed_methods)]
-pub fn command(program: impl AsRef<OsStr>) -> std::process::Command {
-    let mut command = std::process::Command::new(resolve(program.as_ref()));
-    if let Some(path) = shell_env::search_path() {
-        command.env("PATH", path);
-    }
-    shell_env::export_to(|key, value| {
-        command.env(key, value);
-    });
-    if let Some((var, value)) = shell_env::host_gui_env()
-        .into_iter()
-        .find(|(var, _)| *var == "LD_LIBRARY_PATH")
-    {
-        match value {
-            Some(value) => command.env(var, value),
-            None => command.env_remove(var),
-        };
-    }
-    command
-}
-
-pub fn tokio_command(program: impl AsRef<OsStr>) -> tokio::process::Command {
-    command(program).into()
-}
+pub use user_env::process::{command, tokio_command};
 
 #[cfg(unix)]
 pub fn write_executable(
@@ -80,7 +49,7 @@ pub const AGENT_EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs
 ///
 /// Killed outright, an agent can die between rotating its sign-in token and saving the
 /// new one, and the token left on disk no longer works: the user is signed out.
-pub async fn let_agent_exit(child: &mut tokio::process::Child, group: Option<u32>) {
+pub(crate) async fn let_agent_exit(child: &mut tokio::process::Child, group: Option<u32>) {
     if !exits_within_grace(child).await {
         ask_agent_to_stop(child, group).await;
     }
@@ -166,7 +135,7 @@ async fn exits_within_grace(child: &mut tokio::process::Child) -> bool {
 }
 
 #[cfg(not(unix))]
-pub fn wait_with_timeout(
+pub(crate) fn wait_with_timeout(
     child: &mut std::process::Child,
     timeout: std::time::Duration,
 ) -> std::io::Result<std::process::ExitStatus> {
@@ -195,22 +164,6 @@ pub fn wait_with_timeout(
     }
     child.wait()?;
     Err(error)
-}
-
-/// A bare name found on the search PATH stays bare on Unix, so a caller that
-/// gives the child its own PATH still decides what runs. Windows spawning
-/// tries only `.exe`, so there every hit is spelled out to reach `.cmd` shims.
-fn resolve(program: &OsStr) -> OsString {
-    let bare = Path::new(program)
-        .parent()
-        .is_some_and(|dir| dir.as_os_str().is_empty());
-    let Some(name) = program.to_str().filter(|_| bare) else {
-        return program.to_owned();
-    };
-    if cfg!(unix) && shell_env::find_on_path(name).is_some() {
-        return program.to_owned();
-    }
-    shell_env::find(name).map_or_else(|| program.to_owned(), PathBuf::into_os_string)
 }
 
 #[cfg(unix)]
@@ -316,7 +269,7 @@ pub fn runs_a_detached_command(_pid: u32) -> bool {
 }
 
 #[cfg(unix)]
-pub fn tree_child(line: &str, parent: libc::pid_t) -> Option<u32> {
+pub(crate) fn tree_child(line: &str, parent: libc::pid_t) -> Option<u32> {
     let mut fields = line.split_whitespace();
     let pid = fields.next()?.parse().ok()?;
     (fields.next()?.parse::<libc::pid_t>().ok()? == parent).then_some(pid)
@@ -426,3 +379,12 @@ fn stop_process_tree(pid: u32) {
         }
     }
 }
+
+pub fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+pub use crate::bash::{
+    bash_path, local_run_command, missing_toolchain, path_with_toolchain, program as bash_program,
+};
+pub use crate::editors::{file_manager_name, open_in_default_app, reveal_in_file_manager};

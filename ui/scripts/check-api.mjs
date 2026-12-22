@@ -11,7 +11,7 @@ const rawRoute = /["'`]\/api\//g;
 const rawRouteCallers = new Set([
   "src/api.gen.ts",
   "src/api.ts",
-  "src/events.ts",
+  "src/eventSocket.ts",
   "src/queries/client.ts",
   "src/components/AccountChip.tsx",
   "src/components/AcpAuthDialog.tsx",

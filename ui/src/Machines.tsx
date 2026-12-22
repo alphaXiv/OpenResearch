@@ -13,7 +13,7 @@ import { Shell } from "./components/Shell";
 import { showAlert, Spinner } from "./components/ui";
 import { mutCreateRemoteSession, mutStartRemoteHost } from "./queries/settings";
 import { QueryEvents } from "./queries/Events";
-import { takeResumedConnect, usable } from "./RemoteRuntime";
+import { sessionPollMs, takeResumedConnect, usable } from "./RemoteRuntime";
 import { showRemoteHostDialog } from "./components/RemoteHostDialog";
 import { defaultLocalName } from "./localMachine";
 import { Laptop, Monitor } from "lucide-react";
@@ -44,6 +44,7 @@ function createMachine(queryClient: QueryClient, id: string, initialLocation = "
     `${id}:${crypto.randomUUID()}`,
     id === "local" ? "" : `/_orx/workspaces/${encodeURIComponent(id)}`,
     queryClient,
+    id,
   );
   const elementId = (name: string) => `${workspace.identity}-${name}`;
   return {
@@ -156,7 +157,7 @@ function MachineWorkspaces({
   const sessionsQuery = useQuery({
     ...owner.queries.listRemoteSessionsQuery(),
     enabled: !oneMachine,
-    refetchInterval: 2_000,
+    refetchInterval: ({ state: { status, data } }) => status === "error" ? 2_000 : sessionPollMs(...data ?? []),
     refetchIntervalInBackground: true,
   });
   const savedHostsQuery = useQuery({
