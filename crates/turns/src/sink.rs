@@ -455,6 +455,7 @@ impl TurnHost for TurnCtx {
             Report::SetupFailed { kind, error } => self.mark_setup_failure(kind, error),
             Report::FailureCleared => self.terminal_error = None,
             Report::UsageResets(resets) => self.usage_resets = resets,
+            Report::ModelSwitched(model) => self.model = Some(model.to_string()),
             Report::NativeRetry {
                 reason,
                 attempt,

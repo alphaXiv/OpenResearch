@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
-import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import type { SteerFault, Step } from './agent.ts'
@@ -25,7 +26,7 @@ if (args.includes('auth') && args.includes('status')) {
   process.exit(0)
 }
 
-const model = option('--model') ?? 'claude-e2e'
+let model = option('--model') ?? 'claude-e2e'
 const resumed = option('--resume')
 const sessionId = resumed && !args.includes('--fork-session') ? resumed : crypto.randomUUID()
 const usage = { input_tokens: 1200, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 300 }
@@ -202,7 +203,7 @@ const models = {
   ],
 }
 
-function answer(request: { request_id: string; request: { subtype: string } }) {
+function answer(request: { request_id: string; request: { subtype: string; model?: string } }) {
   const success = (response: object) => emit({ type: 'control_response', response: { subtype: 'success', request_id: request.request_id, response } })
   switch (request.request.subtype) {
     case 'list_models':
@@ -216,6 +217,11 @@ function answer(request: { request_id: string; request: { subtype: string } }) {
     }
     case 'get_context_usage':
       return success({ isAutoCompactEnabled: true, autoCompactThreshold: 180000 })
+    case 'set_model':
+      if (existsSync(path.join(homedir(), 'refuse-model'))) return emit({ type: 'control_response', response: { subtype: 'error', request_id: request.request_id, error: 'Model not available' } })
+      model = request.request.model ?? 'claude-e2e'
+      return success({ model })
+    case 'apply_flag_settings':
     case 'stop_task':
       return success({})
     default:

@@ -1689,17 +1689,6 @@ impl Command for UpdateChatSession {
                 .await?
                 .ok_or_else(|| not_found("chat session"))?
         } else if let Some(permission_mode) = req.permission_mode {
-            let harness = Store::open()?
-                .get_chat_session(&id)?
-                .ok_or_else(|| not_found("chat session"))?
-                .harness;
-            if let (Some(agent), Some(mode)) = (
-                agents::agent(&harness),
-                agents::harness_options(&harness)
-                    .and_then(|options| options.permission_mode(&permission_mode)),
-            ) {
-                agent.check_mode(mode).map_err(bad_request)?;
-            }
             state
                 .chat
                 .set_permission_mode(&id, &permission_mode)
@@ -3148,7 +3137,7 @@ impl Command for Milestone {
                     format!("Chat {id} no longer exists, so it has no status report."),
                 )
             })?;
-            if request.stop && !ChatsDb(&store).end_chat_research(&id)? {
+            if request.stop && !ChatsDb(&store).end_chat_research(&id, "agent")? {
                 return Err(ApiError(
                     StatusCode::CONFLICT,
                     "This chat isn't researching on its own, so there is nothing to stop and nothing was noted. To note a change, run `orx milestone \"<what changed>\"`.".into(),
