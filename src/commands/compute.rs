@@ -5,7 +5,7 @@ use system::error::anyhow;
 use crate::commands::up::api_v2::ComputeArgs;
 use crate::plane::local_plane::{invoke, relay};
 use account::credentials::require_credentials;
-use account::openresearch::{list_catalog, list_cpu_catalog, Disk};
+use account::openresearch::{Disk, OpenResearch};
 use compute::commands as settings;
 use runs::commands::engine::{Compute, ComputeActionPath};
 use system::error::Result;
@@ -34,13 +34,13 @@ async fn catalog(args: CatalogArgs, json: bool) -> Result<()> {
         count,
         provider,
     } = args;
-    let creds = require_credentials().await;
+    let creds = require_credentials().await?;
 
     if cpu {
         return run_cpu(&creds, json).await;
     }
 
-    let offers = list_catalog(&creds).await?.offers;
+    let offers = OpenResearch::new(&creds).catalog().await?.offers;
 
     let filtered: Vec<_> = offers
         .into_iter()
@@ -101,7 +101,7 @@ fn fmt_disk(disk: &Disk) -> String {
 }
 
 async fn run_cpu(creds: &account::credentials::Credentials, json: bool) -> Result<()> {
-    let offers = list_cpu_catalog(creds).await?.offers;
+    let offers = OpenResearch::new(creds).cpu_catalog().await?.offers;
 
     if json {
         println!("{}", serde_json::to_string(&offers)?);
@@ -674,7 +674,7 @@ fn validate_check(args: &CheckArgs) -> Result<()> {
 }
 
 fn instructions_path() -> std::path::PathBuf {
-    system::config::config_dir().join("compute/CUSTOM.md")
+    system::paths::config_dir().join("compute/CUSTOM.md")
 }
 fn revision(content: &str) -> String {
     use sha2::{Digest, Sha256};
@@ -721,7 +721,7 @@ fn instructions_write(path: &std::path::Path, content: &str, expected: &str) -> 
             "Custom instructions changed. Read them again before saving."
         ));
     }
-    system::atomic_write_with_mode(path, content.as_bytes(), Some(0o600))?;
+    system::paths::atomic_write_with_mode(path, content.as_bytes(), Some(0o600))?;
     instructions_read(path)
 }
 

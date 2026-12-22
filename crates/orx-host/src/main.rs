@@ -3,17 +3,16 @@ fn main() {
     use std::path::Path;
     let args: Vec<_> = std::env::args().collect();
     let result = match args.get(1).map(String::as_str) {
-        Some("wrap") if args.len() == 3 => orx_host::wrapper::wrap(Path::new(&args[2]), false),
+        Some("wrap") if args.len() == 3 => orx_host::wrap(Path::new(&args[2]), false),
         Some("wrap") if args.len() == 4 && args[2] == "--keep-awake" => {
-            orx_host::wrapper::wrap(Path::new(&args[3]), true)
+            orx_host::wrap(Path::new(&args[3]), true)
         }
         Some("keep") if args.len() == 3 => orx_keep::run(Path::new(&args[2])),
-        Some("check-run") if args.len() == 3 => orx_host::wrapper::has_live_processes(Path::new(&args[2])).map(|busy| {
+        Some("check-run") if args.len() == 3 => orx_host::RunDir::open(Path::new(&args[2])).has_live_processes().map(|busy| {
             println!("{}", if busy { "busy" } else { "idle" });
         }),
         Some("serve") if args.len() == 4 && args[2] == "--root" => {
-            orx_host::legacy::directory(&args[3])
-                .and_then(|root| orx_host::server::serve(root, std::env::current_exe()?))
+            orx_host::serve(&args[3])
         }
         Some("verify-self") if args.len() == 3 => (|| {
             let actual = orx_host::sha(&std::fs::read(std::env::current_exe()?)?);

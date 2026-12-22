@@ -11,7 +11,7 @@ use system::error::{anyhow, Result};
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 pub async fn run(args: crate::LoginArgs) -> Result<()> {
-    let device = args.device || system::ssh_session::detect_ssh_session().is_some();
+    let device = args.device || system::shell_env::detect_ssh_session().is_some();
     let command = if args.alphaxiv {
         "orx login --alphaxiv"
     } else {
@@ -96,7 +96,9 @@ async fn keep(
         match linking {
             Some(token) => {
                 let creds = Credentials { api_url, token };
-                account::openresearch::link_alphaxiv(&creds, &id_token).await?;
+                account::openresearch::OpenResearch::new(&creds)
+                    .link_alphaxiv(&id_token)
+                    .await?;
                 account::alphaxiv::store(&tokens, None).await?;
                 Ok(creds)
             }
@@ -113,7 +115,7 @@ async fn keep(
     if kept.is_err() {
         account::alphaxiv::revoke(&tokens).await;
     } else if is_team_email(&id_token) {
-        if let Err(error) = account::telemetry::set_persisted_disabled(true) {
+        if let Err(error) = account::telemetry::set_persisted_disabled(crate::OWNERS, true) {
             eprintln!("Could not turn off usage analytics for this alphaXiv account: {error}");
         }
     }

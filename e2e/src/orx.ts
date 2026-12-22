@@ -12,6 +12,7 @@ export const FAKE_AGENT = path.join(import.meta.dirname, 'fake-agent.ts')
 const FAKE_CODEX = path.join(import.meta.dirname, 'fake-codex.ts')
 const FAKE_CLAUDE = path.join(import.meta.dirname, 'fake-claude.ts')
 const FAKE_CURSOR = path.join(import.meta.dirname, 'fake-cursor.ts')
+const FAKE_OPENCODE = path.join(import.meta.dirname, 'fake-opencode.ts')
 const FAKE_SSH = path.join(import.meta.dirname, 'fake-ssh.ts')
 export const SPEEDUP = 20
 
@@ -32,7 +33,7 @@ async function freePort() {
   return port
 }
 
-export async function startOrx({ agent, outside, claude, codex, cursor, env: extra = {}, ownBuild, appWindow, prewarm, seed }: { agent: Agent; outside: Outside; claude?: boolean; codex?: boolean; cursor?: boolean; env?: Record<string, string>; ownBuild?: boolean; appWindow?: boolean; prewarm?: boolean; seed?: (root: string) => void }) {
+export async function startOrx({ agent, outside, claude, codex, cursor, antigravity, opencode, env: extra = {}, ownBuild, appWindow, prewarm, seed }: { agent: Agent; outside: Outside; claude?: boolean; codex?: boolean; cursor?: boolean; antigravity?: boolean; opencode?: boolean; env?: Record<string, string>; ownBuild?: boolean; appWindow?: boolean; prewarm?: boolean; seed?: (root: string) => void }) {
   // Short and outside the checkout: orx keeps Unix sockets under its data directory.
   const root = realpathSync(mkdtempSync('/tmp/orx-e2e-'))
   const home = path.join(root, 'home')
@@ -51,6 +52,14 @@ export async function startOrx({ agent, outside, claude, codex, cursor, env: ext
   if (cursor) {
     const probes = `case "$1" in\n  --version) echo 2026.01.09-e2e ;;\n  status) echo '{"isAuthenticated":true}' ;;\n  about) echo '{"userEmail":"e2e@example.com"}' ;;\n  models) echo 'cursor-e2e - Cursor E2E (current, default)' ;;\n  *) exec '${process.execPath}' '${FAKE_CURSOR}' "$@" ;;\nesac\n`
     writeFileSync(path.join(bin, 'cursor-agent'), `#!/bin/sh\n${probes}`, { mode: 0o755 })
+  }
+  if (antigravity) {
+    const probes = `case "$1" in\n  --version) echo 1.0.0-e2e ;;\n  models) echo 'agy-e2e Antigravity E2E' ;;\n  acp) shift; exec '${process.execPath}' '${FAKE_AGENT}' "$@" ;;\n  *) exit 1 ;;\nesac\n`
+    writeFileSync(path.join(bin, 'agy'), `#!/bin/sh\n${probes}`, { mode: 0o755 })
+  }
+  if (opencode) {
+    const probes = `case "$1" in\n  --version) echo 2.0.6 ;;\n  serve) exec '${process.execPath}' --no-warnings '${FAKE_OPENCODE}' "$@" ;;\n  *) exit 1 ;;\nesac\n`
+    writeFileSync(path.join(bin, 'opencode'), `#!/bin/sh\n${probes}`, { mode: 0o755 })
   }
   if (codex) {
     const serve = `[ "$1" = app-server ] && exec '${process.execPath}' '${FAKE_CODEX}' "$@"\n`
@@ -87,6 +96,7 @@ export async function startOrx({ agent, outside, claude, codex, cursor, env: ext
   let builds = 0
   let child: ChildProcess | undefined
   let port = 0
+  let serves = 0
   const start = async () => {
     if (appWindow && port === 0) port = await freePort()
     const args = appWindow ? ['up', '--app-window', '--port', String(port)] : ['up', '--no-browser', '--port', String(port)]
@@ -102,7 +112,9 @@ export async function startOrx({ agent, outside, claude, codex, cursor, env: ext
       lines.on('line', (line) => {
         output.write(`${line}\n`)
         const match = /^orx up: dashboard on http:\/\/127\.0\.0\.1:(\d+)$/.exec(line)
-        if (match) resolve(Number(match[1]))
+        if (!match) return
+        serves += 1
+        resolve(Number(match[1]))
       }),
     )
     port = await Promise.race([serving, exited])
@@ -130,16 +142,18 @@ export async function startOrx({ agent, outside, claude, codex, cursor, env: ext
     if (!response.ok) throw new Error(`${route}: ${response.status} ${await response.text()}`)
     return (await response.json()) as T
   }
+  await api('/api/settings/ui-state', { keepResearching: false })
 
   return {
     url,
     root,
     log,
     pid: () => child?.pid,
+    serves: () => serves,
     config: path.join(env.XDG_CONFIG_HOME, 'openresearch'),
     data: path.join(env.XDG_DATA_HOME, 'openresearch'),
     agentLog: env.ORX_E2E_AGENT_LOG,
-    async onboard(prefix = '', { harness: native }: { harness?: 'codex' | 'claude-code' | 'cursor' } = {}) {
+    async onboard(prefix = '', { harness: native }: { harness?: 'codex' | 'claude-code' | 'cursor' | 'antigravity' | 'opencode' } = {}) {
       const agent = { name: 'E2E Agent', executable: process.execPath, arguments: [FAKE_AGENT] }
       const harness = native ?? (await api<{ id: string }>(`${prefix}/api/harnesses/acp`, agent)).id
       let model: string | undefined
@@ -154,7 +168,7 @@ export async function startOrx({ agent, outside, claude, codex, cursor, env: ext
         )
         .toBeTruthy()
       await api(`${prefix}/api/onboarding/complete`, { harness, model })
-      await api(`${prefix}/api/settings/ui-state`, { tourCompleted: true })
+      await api(`${prefix}/api/settings/ui-state`, { tourCompleted: true, keepResearching: false })
     },
     async createProject(name: string): Promise<Project> {
       const path = `${home}/projects/${name}`
@@ -166,6 +180,7 @@ export async function startOrx({ agent, outside, claude, codex, cursor, env: ext
     async close() {
       await stop()
       spawnSync('pkill', ['-f', `${remotes}/`])
+      await expect.poll(() => spawnSync('pgrep', ['-f', `${remotes}/`]).status, { message: `remote hosts under ${remotes} exit` }).toBe(1)
     },
     async restart(signal: NodeJS.Signals = 'SIGTERM', { binary: next, meanwhile }: { binary?: string; meanwhile?: () => Promise<void> } = {}) {
       await stop(signal)

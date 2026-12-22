@@ -17,8 +17,9 @@ For a command no module covers, run it with `--help`.
 To drive a project, start with `orx-experiment-tree`: its four rules govern
 every experiment, and its loop turns each finished run into one of four moves:
 **repair** a node whose run answered nothing, **refill** the round with another
-sibling, **promote** the winner and descend, or **stop**. `orx-project-admin` finds
-the project, experiment and run ids commands take.
+sibling, **promote** the winner and descend, or **review** the direction
+(refine, pivot, raise the bar or stop). `orx-project-admin` finds the project,
+experiment and run ids commands take.
 
 Local commands need no sign-in. When a compute or account command reports
 `Not logged in`, ask the user to run `orx login`.

@@ -1,0 +1,24 @@
+[package]
+name = "agents-antigravity"
+version.workspace = true
+edition = "2021"
+publish = false
+
+[package.metadata.dist]
+dist = false
+
+[lints]
+workspace = true
+
+[dependencies]
+account = { path = "../account" }
+agents-acp = { path = "../agents-acp" }
+agents-contract = { path = "../agents-contract" }
+agents-shared = { path = "../agents-shared" }
+anyhow.workspace = true
+async-trait.workspace = true
+keep = { path = "../keep" }
+reqwest.workspace = true
+serde_json.workspace = true
+system = { path = "../system" }
+tokio.workspace = true

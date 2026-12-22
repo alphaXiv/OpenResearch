@@ -401,7 +401,7 @@ export function createEvents(client: WorkspaceClient) {
           emitProjectActivityEvent();
           emitChat({ type: "swarmUpdated", ...d });
         });
-        listen("harness.auth", (d) => emitHarnessAuth({ harness: d.harness as HarnessId, authState: d.authState }));
+        listen("harness.auth", (d) => emitHarnessAuth({ harness: d.harness, authState: d.authState }));
         listen("harness.catalog", () => emitHarnessCatalog());
         listen("usage.changed", () => ref.current.onUsageChanged?.());
         listen("datadir.move.progress", (d) => emitDataDirMove({ type: "progress", ...d }));

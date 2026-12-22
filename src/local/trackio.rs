@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -7,29 +6,9 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::config::synced_env_var;
-
-pub use compute::trackio::{PROJECT, SERVER_URL, SPACE_ID, WRITE_TOKEN};
-const DIR: &str = "TRACKIO_DIR";
+use compute::trackio::{base_url, DIR};
+pub use compute::trackio::{local_dir, target, Target, PROJECT, SERVER_URL, SPACE_ID, WRITE_TOKEN};
 const LOCAL_REQUIREMENT: &str = "trackio>=0.43,<1";
-
-#[derive(Serialize, Deserialize, schemars::JsonSchema)]
-#[schemars(rename = "TrackioTarget")]
-pub enum Target {
-    Space(String),
-    Server(String),
-    Local,
-}
-
-pub fn target(env: &HashMap<String, String>) -> Target {
-    if let Some(id) = env.get(SPACE_ID) {
-        return Target::Space(id.clone());
-    }
-    match env.get(SERVER_URL).and_then(|url| base_url(url)) {
-        Some(url) => Target::Server(url),
-        None => Target::Local,
-    }
-}
 
 pub struct ProjectTracker {
     pub name: String,
@@ -41,12 +20,12 @@ pub fn project_for(
     store: &store::Store,
     project: store::LocalProject,
 ) -> system::error::Result<ProjectTracker> {
-    let variables = store.project_env(&project.id)?;
+    let variables = ::projects::project_env(store, &project.id)?;
     let hf_token = variables
         .iter()
         .find(|var| var.key == "HF_TOKEN")
         .map(|var| var.value.clone());
-    let mut saved = crate::config::merge_saved_env(variables);
+    let mut saved = projects::env::merge(variables);
     Ok(ProjectTracker {
         name: saved.remove(PROJECT).unwrap_or(project.slug),
         target: target(&saved),
@@ -64,20 +43,8 @@ pub fn plain_value(key: &str, value: &str) -> Option<String> {
     }
 }
 
-fn base_url(raw: &str) -> Option<String> {
-    let mut url = reqwest::Url::parse(raw.trim()).ok()?;
-    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
-        return None;
-    }
-    url.set_query(None);
-    url.set_fragment(None);
-    url.set_username("").ok()?;
-    url.set_password(None).ok()?;
-    Some(url.as_str().trim_end_matches('/').to_string())
-}
-
 pub fn is_local_only(url: &str) -> bool {
-    agents::local_models::is_loopback_url(url)
+    agents::is_loopback_url(url)
         || reqwest::Url::parse(url).is_ok_and(|url| {
             url.host_str()
                 .and_then(|host| {
@@ -87,31 +54,6 @@ pub fn is_local_only(url: &str) -> bool {
                 })
                 .is_some_and(|ip| ip.is_unspecified())
         })
-}
-
-pub fn local_dir() -> Option<PathBuf> {
-    let saved_or_env = |key: &str| {
-        synced_env_var(key)
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-            .or_else(|| system::config::env_path(key))
-    };
-    if let Some(dir) = saved_or_env(DIR) {
-        return Some(dir);
-    }
-    let hf_home = saved_or_env("HF_HOME").or_else(|| {
-        saved_or_env("XDG_CACHE_HOME")
-            .or_else(|| system::config::home_dir().map(|home| home.join(".cache")))
-            .map(|cache| cache.join("huggingface"))
-    })?;
-    Some(hf_home.join("trackio"))
-}
-
-pub fn local_run_env(env: &HashMap<String, String>) -> Option<(String, String)> {
-    if !matches!(target(env), Target::Local) {
-        return None;
-    }
-    Some((DIR.to_string(), local_dir()?.to_string_lossy().into_owned()))
 }
 
 pub fn used_locally() -> bool {
@@ -212,7 +154,7 @@ impl Preflight {
 }
 
 pub async fn check() -> Result<Preflight, String> {
-    let saved = crate::config::list_synced_env().into_iter().collect();
+    let saved = system::shell_env::list_synced_env().into_iter().collect();
     match target(&saved) {
         Target::Space(id) => Ok(space_preflight(&id).await),
         Target::Server(base) => {
@@ -847,8 +789,10 @@ async fn start_local() -> Result<(LocalChild, String), String> {
     use system::shell_env::find;
     let install = "Install uv, or run `pip install trackio`, to see local runs in Trackio.";
     let dir = local_dir().ok_or("No home directory for Trackio's local store")?;
-    let port = agents::opencode::host::free_port()
-        .map_err(|error| error.to_string())?
+    let port = std::net::TcpListener::bind(("127.0.0.1", 0))
+        .and_then(|listener| listener.local_addr())
+        .map_err(|error| format!("Could not pick a free port: {error}"))?
+        .port()
         .to_string();
     let mut cmd = if let Some(uvx) = find("uvx") {
         let mut cmd = system::process::tokio_command(uvx);
@@ -868,13 +812,13 @@ async fn start_local() -> Result<(LocalChild, String), String> {
     } else {
         return Err(install.to_string());
     };
-    let log_path = system::data_dir::data_dir().join("trackio.log");
+    let log_path = system::paths::data_dir().join("trackio.log");
     let log = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(&log_path)
         .map_err(|error| error.to_string())?;
-    cmd.envs(crate::config::list_synced_env())
+    cmd.envs(system::shell_env::list_synced_env())
         .env(DIR, &dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::from(
@@ -920,10 +864,13 @@ pub(crate) fn launch_warnings(
     backend: &str,
 ) -> system::error::Result<Vec<String>> {
     use system::error::Context as _;
-    if !compute::backend(backend).is_ok_and(|b| b.capabilities().remote) {
+    if !compute::kinds()
+        .iter()
+        .any(|kind| kind.id == backend && kind.remote)
+    {
         return Ok(Vec::new());
     }
-    let saved = crate::config::saved_project_env(store, project_id)
+    let saved = projects::env::saved(store, project_id)
         .with_context(|| format!("Couldn't read project {project_id}'s Trackio settings."))?;
     Ok(match target(&saved) {
         Target::Server(url) if is_local_only(&url) => vec![format!(

@@ -42,7 +42,7 @@ test('an agent runs its baseline on this machine, the run shows in Experiments, 
 
   await test.step('Experiments lists the baseline as done, with its log', async () => {
     await page.getByRole('button', { name: 'New tab' }).click()
-    await page.getByRole('menuitem', { name: 'Experiments' }).click()
+    await page.getByRole('menuitem', { name: 'Progress' }).click()
     const baseline = page.getByRole('list', { name: 'Experiments' }).getByRole('listitem').filter({ hasText: 'Baseline' })
     await expect(baseline).toContainText('Done')
     await expect(baseline).toContainText('1 run')
@@ -82,8 +82,9 @@ test('reading the logs of several runs folds them into one card that opens each 
   await expect(page.getByRole('button', { name: /^Read the log of / })).toHaveCount(0)
 
   await reads.click()
-  for (const seed of seeds) await expect(page.getByRole('button', { name: seed })).toBeVisible()
-  await page.getByRole('button', { name: 'Seed 2' }).click()
+  const messages = page.getByRole('feed', { name: 'Messages' })
+  for (const seed of seeds) await expect(messages.getByRole('button', { name: seed })).toBeVisible()
+  await messages.getByRole('button', { name: 'Seed 2' }).click()
   await expect(page.getByText('loss=0.125')).toBeVisible()
 })
 
@@ -123,7 +124,7 @@ test('Done offers to stop a chat’s experiment and its cancellation leaves the 
   await expect(dialog).toBeHidden()
 
   await page.getByRole('button', { name: 'New tab' }).click()
-  await page.getByRole('menuitem', { name: 'Experiments' }).click()
+  await page.getByRole('menuitem', { name: 'Progress' }).click()
   const baseline = page.getByRole('list', { name: 'Experiments' }).getByRole('listitem').filter({ hasText: 'Long baseline' })
   await expect(baseline).toContainText('Cancelled', { timeout: 30_000 })
   const saved = await page.request.get(`/api/chat/sessions?projectId=${project.id}`)

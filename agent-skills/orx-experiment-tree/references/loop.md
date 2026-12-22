@@ -73,7 +73,8 @@ intended flow. Never edit a frozen node's branch or rewrite the run command.
      baseline, so the win carries forward and the next ideas stack on top of
      it. This is the move that makes the tree grow deeper; skipping it is what
      produces a flat, sweep-only tree.
-   - **Stop**: goal met, or the branch is exhausted.
+   - **Review**: goal met, or the branch is exhausted. Refine, pivot to an
+     adjacent idea, raise the bar or stop (references/review.md).
 
    Once a run answers a node, add what it taught to its description
    (references/notes.md).

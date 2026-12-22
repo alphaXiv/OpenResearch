@@ -1,8 +1,7 @@
 pub mod askpass;
 mod ssh;
 
-#[cfg(unix)]
-pub use ssh::local_binary;
+pub use host_binary::Unsupported;
 pub use ssh::read_stderr;
 
 use anyhow::{anyhow, bail, Result};
@@ -16,13 +15,14 @@ use std::time::Duration;
 use system::clock::{Clock, JumpDetector};
 use tokio::sync::{mpsc, oneshot, watch};
 
+pub use crate::db::AuthState;
+use crate::db::HostsDb;
+pub use crate::db::{HostClass, HostState, Status};
 pub use askpass::Prompt;
-pub use store::AuthState;
 use store::Store;
-pub use store::{HostClass, HostState, Status};
 
 fn deadline() -> Duration {
-    system::config::paced(Duration::from_secs(35))
+    system::clock::paced(Duration::from_secs(35))
 }
 
 const HOST_WORK: Duration = Duration::from_secs(80);
@@ -59,6 +59,34 @@ const CHUNK: usize = 256 * 1024;
 
 const KEY_SYNC_GRACE_MS: i64 = 2 * 60 * 1000;
 
+pub fn host_roots(store: &Store) -> Result<Vec<(String, String, HostState)>> {
+    HostsDb(store).host_roots()
+}
+
+pub fn host_class(store: &Store, alias: &str) -> Result<Option<HostClass>> {
+    Ok(HostsDb(store).host_auth(alias)?.class)
+}
+
+pub fn forget_host(store: &Store, alias: &str) -> Result<()> {
+    HostsDb(store).forget_host_state(alias)
+}
+
+pub fn due_source_sweeps(store: &Store) -> Result<Vec<(String, Option<String>)>> {
+    HostsDb(store).due_source_sweeps()
+}
+
+pub fn settle_source_sweep(
+    store: &Store,
+    host: &str,
+    root: Option<&str>,
+    swept: bool,
+) -> Result<()> {
+    match swept {
+        true => HostsDb(store).finish_source_sweep(host, root),
+        false => HostsDb(store).schedule_source_sweep(host, root),
+    }
+}
+
 pub fn managed(alias: &str) -> bool {
     alias.starts_with("orx-box-")
 }
@@ -83,15 +111,6 @@ impl std::fmt::Display for Unavailable {
 
 impl std::error::Error for Unavailable {}
 
-#[derive(Debug)]
-pub struct Unsupported(pub String);
-
-impl std::fmt::Display for Unsupported {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
 #[derive(Clone)]
 pub struct Config {
     pub alias: String,
@@ -114,7 +133,7 @@ impl Auth {
     pub fn new(store: &Store, alias: &str) -> Result<Arc<Self>> {
         Ok(Arc::new(Self {
             gate: tokio::sync::Mutex::new(()),
-            state: watch::channel(store.host_auth(alias)?).0,
+            state: watch::channel(HostsDb(store).host_auth(alias)?).0,
         }))
     }
 
@@ -128,7 +147,7 @@ impl Auth {
         self.state.send_if_modified(|current| {
             let mut next = current.clone();
             update(&mut next);
-            result = store.save_host_auth(alias, &next);
+            result = HostsDb(store).save_host_auth(alias, &next);
             if result.is_err() && current.blocked.is_some() && next.blocked.is_none() {
                 return false;
             }
@@ -181,7 +200,7 @@ impl HostConn {
         clock: Arc<dyn Clock>,
         auth: Arc<Auth>,
     ) -> Result<Self> {
-        let mut state = store
+        let mut state = HostsDb(&store)
             .host_root(&config.alias, &config.root)?
             .unwrap_or_default();
         let class = auth.state.borrow().class;
@@ -210,7 +229,7 @@ impl HostConn {
             state.cause = Some(cause.clone());
             state.next_retry_ms = None;
         }
-        if let Err(error) = store.save_host_root(&config.alias, &config.root, &state) {
+        if let Err(error) = HostsDb(&store).save_host_root(&config.alias, &config.root, &state) {
             eprintln!(
                 "Host {}: could not persist SSH connection state: {error:#}",
                 config.alias
@@ -361,8 +380,7 @@ impl Actor {
 
     fn save(&self) {
         if let Err(error) =
-            self.store
-                .save_host_root(&self.config.alias, &self.config.root, &self.state)
+            HostsDb(&self.store).save_host_root(&self.config.alias, &self.config.root, &self.state)
         {
             eprintln!(
                 "Host {}: could not persist SSH connection state: {error:#}",
@@ -446,7 +464,7 @@ impl Actor {
     async fn login(
         &mut self,
         prompt: Option<Prompt>,
-        #[cfg_attr(windows, allow(unused_variables))] saved: &Arc<askpass::Saved>,
+        saved: &Arc<askpass::Saved>,
         approve_route: bool,
     ) -> Result<ssh::Session> {
         let auth = self.auth.clone();
@@ -468,8 +486,7 @@ impl Actor {
             self.state.since_ms = now;
         }
         self.state.status = Status::Connecting;
-        self.store
-            .save_host_root(&self.config.alias, &self.config.root, &self.state)?;
+        HostsDb(&self.store).save_host_root(&self.config.alias, &self.config.root, &self.state)?;
         self.publish.send_replace(self.state.clone());
         let route = match ssh::route(&self.config).await {
             Ok(route) => route,
@@ -518,6 +535,8 @@ impl Actor {
             }
             prompt => prompt,
         };
+        #[cfg(windows)]
+        let _ = saved;
         #[cfg(unix)]
         let mut attach = false;
         #[cfg(windows)]
@@ -640,7 +659,7 @@ impl Actor {
             } else if !attach {
                 self.classify(HostClass::Key);
             }
-            let binary = ssh::binary(self.config.binary_dir.as_deref(), &os, &arch)?;
+            let binary = host_binary::binary(self.config.binary_dir.as_deref(), &os, &arch)?;
             session.bootstrap(&binary).await
         })
         .await
@@ -764,7 +783,7 @@ impl Actor {
                     } else if session.is_some() && now >= last_reply + deadline()
                         || pending.values().any(|call| now >= call.deadline) {
                         disconnect = Some("Connection timed out".into());
-                    } else if let Some(current) = session.as_mut().filter(|_| now >= last_reply + system::config::paced(Duration::from_secs(15)) && !pending.values().any(|call| matches!(call.reply, Reply::Probe))) {
+                    } else if let Some(current) = session.as_mut().filter(|_| now >= last_reply + system::clock::paced(Duration::from_secs(15)) && !pending.values().any(|call| matches!(call.reply, Reply::Probe))) {
                         let body = Request::Hello { proto: orx_host_proto::PROTOCOL_VERSION };
                         let remaining = (last_reply + deadline()).saturating_sub(now);
                         let result = tokio::time::timeout(remaining, ssh::write(&mut current.input, &Message { id, body })).await;

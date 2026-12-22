@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 
 use crate::commands::up;
 use crate::plane::local_plane::ApiClient;
-use agents::local_models::{Connect, Probe};
+use agents::commands::models::{Connect, Probe};
 use agents::profiles::Edit;
 use system::error::{anyhow, bail, Result};
 use system::output::print_table;
@@ -137,13 +137,18 @@ async fn rows(client: &ApiClient) -> Result<Vec<Value>> {
         client.relay::<agents::commands::models::ListLocalModels>(&(), &()),
         client.relay::<up::ui_state::GetUiState>(&(), &()),
     )?;
+    let harness_of = |entry: &Value| {
+        entry["id"]
+            .as_str()
+            .and_then(|id| id.parse::<agents::Harness>().ok())
+    };
     let harnesses = harnesses["harnesses"]
         .as_array()
         .cloned()
         .unwrap_or_default();
-    let opencode = harnesses
-        .iter()
-        .find(|entry| entry["id"] == "opencode" && entry["profile"].is_null());
+    let opencode = harnesses.iter().find(|entry| {
+        harness_of(entry) == Some(agents::Harness::OpenCode) && entry["profile"].is_null()
+    });
     let off_providers: Vec<String> = opencode
         .and_then(|entry| serde_json::from_value(entry["offProviders"].clone()).ok())
         .unwrap_or_default();
@@ -162,7 +167,7 @@ async fn rows(client: &ApiClient) -> Result<Vec<Value>> {
                 true,
                 &profile["logo"],
             ));
-        } else if id == "opencode" {
+        } else if harness_of(entry) == Some(agents::Harness::OpenCode) {
             let name = entry["label"]["name"]
                 .as_str()
                 .unwrap_or("OpenCode free models");
@@ -200,8 +205,15 @@ async fn rows(client: &ApiClient) -> Result<Vec<Value>> {
             }
         } else if entry["installed"] == true {
             let name = entry["label"]["name"].as_str().or(entry["name"].as_str());
-            let removable =
-                entry["managed"] == true && !matches!(id, "claude-code" | "codex" | "opencode");
+            let removable = entry["managed"] == true
+                && !matches!(
+                    harness_of(entry),
+                    Some(
+                        agents::Harness::ClaudeCode
+                            | agents::Harness::Codex
+                            | agents::Harness::OpenCode
+                    )
+                );
             rows.push(row(
                 &json!(id),
                 "agent",

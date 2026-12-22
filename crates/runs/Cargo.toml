@@ -17,7 +17,6 @@ agents = { path = "../agents" }
 anyhow.workspace = true
 async-trait = "0.1"
 base64.workspace = true
-clap = { version = "4", features = ["derive"] }
 compute = { path = "../compute" }
 diesel.workspace = true
 fd-lock.workspace = true
@@ -38,6 +37,8 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 store = { path = "../store" }
+store-sql = { path = "../store-sql" }
+turns = { path = "../turns" }
 system = { path = "../system" }
 tokio.workspace = true
 uuid.workspace = true

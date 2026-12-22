@@ -1,0 +1,24 @@
+--- a/src/db/schema.rs
++++ b/src/db/schema.rs
+@@ -4,7 +4,7 @@
+     host_roots (alias, root) {
+         alias -> Text,
+         root -> Text,
+-        state -> Nullable<Binary>,
++        state -> Nullable<Jsonb>,
+         sweep_due_at -> Nullable<BigInt>,
+     }
+ }
+@@ -12,10 +12,10 @@
+ diesel::table! {
+     hosts (alias) {
+         alias -> Text,
+-        auth -> Nullable<Binary>,
++        auth -> Nullable<Jsonb>,
+         reachable -> Nullable<Bool>,
+         tools_found -> Nullable<Bool>,
+-        missing_tools -> Nullable<Binary>,
++        missing_tools -> Nullable<Jsonb>,
+         test_error -> Nullable<Text>,
+         tested_at -> Nullable<BigInt>,
+     }

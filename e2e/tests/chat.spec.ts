@@ -1,4 +1,4 @@
-import { composer, expect, send, test } from '../src/test.ts'
+import { chatState, composer, expect, openChatRow, send, test, told } from '../src/test.ts'
 
 test('a reply streams in as the agent writes it and is still there after a reload', async ({ page, project, agent }) => {
   agent.script('Which optimizer should the baseline use?', [
@@ -29,6 +29,75 @@ test('a reply streams in as the agent writes it and is still there after a reloa
     await expect(page.getByText('Start with AdamW at 3e-4. Sweep the learning rate once the baseline runs.')).toBeVisible()
     await expect(page.getByRole('region', { name: 'Which optimizer should the baseline use?' })).toContainText('Which optimizer should the baseline use?')
   })
+})
+
+test('a send confirmed while another chat is open leaves an identical follow-up free to run', async ({ page, project, agent }) => {
+  agent.script('Begin the run.', [{ say: 'Ready.' }])
+  await project.open(page)
+  await send(page, 'Begin the run.')
+  await expect(page.getByText('Ready.', { exact: true })).toBeVisible()
+
+  const endpoint = '**/api/chat/sessions/*/message'
+  const checks = '**/api/chat/sessions/*/submissions/*'
+  await page.route(endpoint, async (route) => {
+    await expect(await route.fetch()).toBeOK()
+    await route.abort('connectionfailed')
+  }, { times: 1 })
+  await page.route(checks, (route) => route.abort('connectionfailed'))
+  agent.script('Continue.', [{ say: 'Epoch one.' }])
+  const checking = page.waitForRequest(checks)
+  await send(page, 'Continue.')
+  const check = await checking
+  await expect(page.getByText('Epoch one.')).toBeVisible()
+  await composer(page).fill('x')
+  await page.getByRole('button', { name: 'New Chat' }).first().click()
+  await expect(page).toHaveURL(/\/tasks\/new$/)
+  const confirmed = page.waitForResponse(check.url())
+  await page.unroute(checks)
+  expect(await (await confirmed).json()).toEqual({ accepted: true })
+  await page.goBack()
+  await expect(composer(page)).toHaveText('x')
+  agent.script('Continue.', [{ say: 'Epoch two.' }])
+  await send(page, 'Continue.')
+  await expect(page.getByText('Epoch two.')).toBeVisible()
+})
+
+test('clearing a restored draft lets the same message run again after a late delivery', async ({ page, project, agent, orx }) => {
+  await project.open(page)
+  const endpoint = '**/api/chat/sessions/*/message'
+  await page.route(endpoint, (route) => route.abort('connectionfailed'), { times: 1 })
+  const first = page.waitForRequest(endpoint)
+  const prompt = 'Run the baseline.'
+  await send(page, prompt)
+  const request = await first
+  await expect(page.getByRole('alert')).toContainText('Message not sent')
+  await expect(composer(page)).toHaveText(prompt)
+
+  agent.script(prompt, [{ say: 'First result.' }])
+  await expect(await page.request.post(request.url(), { headers: { origin: orx.url }, data: request.postDataJSON() })).toBeOK()
+  await expect(page.getByText('First result.')).toBeVisible()
+  await composer(page).clear()
+  await expect(composer(page)).not.toContainText(prompt)
+
+  agent.script(prompt, [{ say: 'Second result.' }])
+  await send(page, prompt)
+  await expect(page.getByText('Second result.')).toBeVisible()
+  await expect(page.getByRole('feed').getByText(prompt, { exact: true })).toHaveCount(2)
+})
+
+test('a side question waiting for a usage reset appears only in the queue', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await orx.onboard('', { harness: 'claude-code' })
+  await (await orx.createProject('side-limit')).open(page)
+  await page.getByRole('button', { name: /Agent and model for this chat/ }).click()
+  await page.getByText('Fable 5.2', { exact: true }).click()
+  agent.script('Check the baseline.', [{ usageLimit: 'fable' }])
+  await send(page, 'Check the baseline.')
+  await expect(page.getByRole('button', { name: 'Stop timer' })).toBeVisible()
+
+  await send(page, '/side How many samples?')
+  await expect(page.getByRole('button', { name: 'Remove queued message' })).toBeVisible()
+  await expect(page.getByRole('feed').getByText('How many samples?')).toHaveCount(0)
 })
 
 test('a wide Mermaid reply can be zoomed and switched back to source', async ({ page, project, agent }) => {
@@ -73,6 +142,25 @@ test('a message sent during a turn waits in the queue and runs when the turn end
   await expect(queued).toBeHidden()
   const transcript = page.getByRole('region', { name: 'Write the data loader.' })
   await expect(transcript).toContainText(/The loader is done\.[\s\S]*Then add a validation split\.[\s\S]*Added a 10% validation split\./)
+})
+
+test('a message queued behind a turn whose agent exits runs once after the failure', async ({ page, project, agent }) => {
+  agent.script('Write the data loader.', [{ say: 'Writing the loader. ' }, { hold: 'busy' }, { exit: 1 }])
+  agent.script('Then add a validation split.', [{ say: 'Added a 10% validation split.' }])
+  await project.open(page)
+  await send(page, 'Write the data loader.')
+  await agent.reached('busy')
+  await send(page, 'Then add a validation split.')
+  await expect(page.getByText('Queued', { exact: true })).toBeVisible()
+
+  agent.release('busy')
+  await expect(page.getByText('Added a 10% validation split.')).toBeVisible()
+  await expect(page.getByText('Queued', { exact: true })).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  const state = await chatState(page)
+  expect(told(state, 'Then add a validation split.')).toEqual({ sent: 1, steered: 0 })
+  expect(state.queued).toEqual([])
+  expect(state.messages.flatMap(({ parts }) => parts).some((part) => part.state?.status === 'error')).toBe(true)
 })
 
 test('a queued message can be edited until it sends, and an edit it outruns comes back to the composer', async ({ page, project, agent }) => {
@@ -281,7 +369,7 @@ test("a chat's title is a field that renames it in place", async ({ page, projec
 
   const sessionId = /\/tasks\/([^/?#]+)/.exec(page.url())?.[1]
   const title = page.getByRole('textbox', { name: 'Session title' })
-  const row = (name: string) => page.getByRole('complementary').getByRole('button', { name: new RegExp(`^${name}`) })
+  const row = (name: string) => openChatRow(page, new RegExp(`^${name}`))
   const renameElsewhere = async (name: string) => {
     const response = await page.request.patch(`${orx.url}/api/chat/sessions/${sessionId}`, { headers: { origin: orx.url }, data: { title: name } })
     await expect(response).toBeOK()

@@ -1,25 +1,17 @@
-mod agent_hooks;
 mod browser;
-mod chat_hooks;
 mod commands;
-mod compute_hooks;
 mod config;
 mod folder_picker;
-#[allow(dead_code)]
 mod local;
 mod plane;
-mod project_hooks;
-mod run_hooks;
-mod store_hooks;
 mod store_import;
 mod telemetry;
-mod turn_hooks;
 mod ui_event;
 mod updates;
 mod workspace_state;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-pub use runs::submit::ExpRunArgs;
+pub use compute::backend::ExpRunArgs;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -151,6 +143,10 @@ enum Command {
     /// Tell the status report orx keeps for the user that a result changed the plan. Runs from
     /// an OpenResearch chat; orx writes the report itself.
     Milestone(MilestoneArgs),
+
+    /// Keep this chat researching between the user's messages, or stop. Runs from an
+    /// OpenResearch chat.
+    Research(ResearchArgs),
 
     /// Internal: the Claude plan-mode `PreToolUse` hook body. Reads the hook
     /// payload on stdin and prints an allow decision for read-only `orx`
@@ -714,16 +710,10 @@ pub enum ViewCommand {
 }
 
 pub(crate) fn agent_origin() -> Option<String> {
-    let found: Vec<_> = [
-        ("CLAUDECODE", "claude-code"),
-        ("CODEX_THREAD_ID", "codex"),
-        ("OPENCODE", "opencode"),
-        ("CURSOR_AGENT", "cursor"),
-    ]
-    .into_iter()
-    .filter(|(key, _)| std::env::var(key).is_ok_and(|value| !value.is_empty()))
-    .map(|(_, harness)| harness.to_string())
-    .collect();
+    let found: Vec<_> = agents::origin_markers()
+        .filter(|(key, _)| std::env::var(key).is_ok_and(|value| !value.is_empty()))
+        .map(|(_, harness)| harness.to_string())
+        .collect();
     match found.len() {
         0 => None,
         1 => found.into_iter().next(),
@@ -795,6 +785,10 @@ pub enum RemoteHostCommand {
     Restart {
         #[arg(long)]
         expected_instance: String,
+        #[arg(long, hide = true)]
+        require_dashboard_protocol: Option<u32>,
+        #[arg(long, hide = true)]
+        channel: Option<String>,
     },
     Ensure {
         #[arg(long)]
@@ -1005,6 +999,30 @@ pub struct FeedbackArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct ResearchArgs {
+    #[command(subcommand)]
+    pub command: ResearchCommand,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ResearchCommand {
+    /// Keep this chat working toward an open-ended goal: after each turn, orx asks it to have a
+    /// fresh reviewer check its progress and decide the next step. Run it again to change the goal.
+    Start {
+        /// The goal, in at most 500 characters, such as "beat 1.47 val loss within 2e15 FLOPs".
+        #[arg(allow_hyphen_values = true)]
+        goal: String,
+    },
+    /// End the reviews, once the goal is met, the ideas are exhausted, or only the user can
+    /// unblock the work.
+    Stop {
+        /// Why the work ends here, in at most 500 characters. The status report keeps it.
+        #[arg(allow_hyphen_values = true)]
+        why: String,
+    },
+}
+
+#[derive(Args, Debug)]
 pub struct MilestoneArgs {
     /// What changed, in at most 500 characters, such as "-0.3 BLEU against the baseline".
     #[arg(allow_hyphen_values = true)]
@@ -1145,6 +1163,12 @@ pub struct UpdateArgs {
     /// repeated failures back off.
     #[arg(long, hide = true)]
     pub background: bool,
+    /// Internal: refuse to stage or install a release whose dashboard protocol differs.
+    #[arg(long, hide = true)]
+    pub require_dashboard_protocol: Option<u32>,
+    /// Internal: override the release channel for this update invocation.
+    #[arg(long, hide = true)]
+    pub channel: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -1185,6 +1209,12 @@ pub struct PaperArgs {
     pub full: bool,
 }
 
+const OWNERS: store::Owners = store::Owners {
+    chats: &chats::ChatTables,
+    runs: &runs::RunTables,
+    turns: &turns::db::TurnTables,
+};
+
 fn main() {
     // Before any thread starts: a keeper forks to leave this process tree.
     let mut args = std::env::args_os().skip(1);
@@ -1202,15 +1232,6 @@ fn main() {
         eprintln!("Could not prepare server readiness: {error}");
         std::process::exit(1);
     }
-    store::install_hooks(&store_hooks::Orx);
-    agents::hooks::install_hooks(&agent_hooks::Orx);
-    account::telemetry::install_hooks(&telemetry::Orx);
-    remote::gateway::install_hooks(&commands::up_remote::Orx);
-    projects::install_hooks(&project_hooks::Orx);
-    compute::install_hooks(&compute_hooks::Orx);
-    runs::install_hooks(&run_hooks::Orx);
-    turns::hooks::install_hooks(&turn_hooks::Orx);
-    chats::hooks::install_hooks(&chat_hooks::Orx);
     run_cli();
     commands::up::flush_stderr();
 }
@@ -1277,7 +1298,7 @@ async fn run_cli() {
 
             let root = Cli::command();
             let mut command = &root;
-            let mut path = system::invocation::orx().to_owned();
+            let mut path = system::shell_env::orx().to_owned();
             for argument in std::env::args_os().skip(1) {
                 let Some(argument) = argument.to_str() else {
                     break;
@@ -1373,9 +1394,13 @@ async fn run_cli() {
     }
     if let Command::PublishBranch(args) = &command {
         let publish = || -> system::error::Result<()> {
-            let lock = system::data_dir::open_lifecycle_lock()?;
+            let lock = system::lock::open_lifecycle_lock()?;
             let _guard = lock.read()?;
-            projects::git::push_branch(&args.repo_path, &args.branch, &args.owner, &args.repo)
+            projects::git::Repo::open(&args.repo_path).push_branch(
+                &args.branch,
+                &args.owner,
+                &args.repo,
+            )
         };
         if let Err(err) = publish() {
             eprintln!("orx publish-branch: {err}");
@@ -1392,6 +1417,7 @@ async fn run_cli() {
 
     account::telemetry::set_flag(cli.no_telemetry);
     let session = account::telemetry::TelemetrySession::start(
+        OWNERS,
         should_capture_command(&command).then(|| command_name(&command)),
         match &command {
             Command::Up(args) => Some(telemetry::launch_mode(args)),
@@ -1593,6 +1619,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Telemetry(_) => "telemetry",
         Command::Feedback(_) => "feedback",
         Command::Milestone(_) => "milestone",
+        Command::Research(_) => "research",
         Command::PlanGate => "plan-gate",
         Command::InvocationGate => "invocation-gate",
         Command::Mcp => "mcp",
@@ -1611,7 +1638,7 @@ async fn dispatch(command: Command) -> system::error::Result<()> {
         local::storage::prepare().await?;
     }
     let lifecycle_lock = uses_lock
-        .then(system::data_dir::open_lifecycle_lock)
+        .then(system::lock::open_lifecycle_lock)
         .transpose()?;
     let _lifecycle_guard = lifecycle_lock
         .as_ref()
@@ -1669,6 +1696,7 @@ async fn dispatch(command: Command) -> system::error::Result<()> {
         Command::Telemetry(args) => commands::telemetry::run(args).await,
         Command::Feedback(args) => commands::feedback::run(args).await,
         Command::Milestone(args) => commands::milestone::run(args).await,
+        Command::Research(args) => commands::research::run(args).await,
         Command::PlanGate => commands::plan_gate::run().await,
         Command::InvocationGate => unreachable!("handled before dispatch"),
         Command::Mcp => commands::mcp::run().await,

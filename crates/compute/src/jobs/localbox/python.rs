@@ -6,8 +6,8 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use remote::ssh::sh_quote;
-use system::bash::bash_path;
+use system::process::bash_path;
+use system::process::sh_quote;
 
 const STUB_ERROR: &str =
     "orx: Python on this machine resolves to the Microsoft Store alias, not an installed Python. \

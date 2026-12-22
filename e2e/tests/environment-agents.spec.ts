@@ -13,7 +13,7 @@ const FAKE_OPENCODE = [
   '}',
   'if (process.env.OPENCODE_DB) {',
   '  const db = new DatabaseSync(process.env.OPENCODE_DB)',
-  '  db.exec("CREATE TABLE IF NOT EXISTS session_v2 (id TEXT, directory TEXT); CREATE TABLE IF NOT EXISTS session_message (id TEXT, session_id TEXT, data TEXT); CREATE TABLE IF NOT EXISTS kv (key TEXT, value TEXT); CREATE TABLE IF NOT EXISTS migration (id TEXT PRIMARY KEY, time_completed INTEGER); INSERT OR IGNORE INTO migration VALUES (\'20260910120000_clear_v1_session_permission\', 1);")',
+  '  db.exec("PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS session_v2 (id TEXT, directory TEXT); CREATE TABLE IF NOT EXISTS session_message (id TEXT, session_id TEXT, data TEXT); CREATE TABLE IF NOT EXISTS kv (key TEXT, value TEXT); CREATE TABLE IF NOT EXISTS migration (id TEXT PRIMARY KEY, time_completed INTEGER); INSERT OR IGNORE INTO migration VALUES (\'20260910120000_clear_v1_session_permission\', 1); COMMIT;")',
   '  db.close()',
   '}',
   'const inline = process.env.OPENCODE_CONFIG_CONTENT ? JSON.parse(process.env.OPENCODE_CONFIG_CONTENT) : {}',
@@ -59,6 +59,31 @@ const FAKE_OPENCODE = [
   'process.stdin.resume()',
   'process.stdin.on("end", () => process.exit(0))',
 ].join('\n')
+
+test('dev settings leave the installed environment and SSH sharing files alone', async ({ page, launchOrx }, info) => {
+  const config = info.outputPath('config')
+  const installed = "export LAB_TOKEN='installed'\n"
+  const orx = await launchOrx({
+    env: { ORX_CONFIG_DIR: config },
+    seed: (root) => {
+      const home = path.join(root, 'home')
+      mkdirSync(path.join(home, '.openresearch'))
+      writeFileSync(path.join(home, '.openresearch', 'env'), installed)
+      mkdirSync(path.join(home, '.ssh'))
+      writeFileSync(path.join(home, '.ssh', 'openresearch_connections.json'), '{}\n')
+    },
+  })
+  const url = `${orx.url}/api/settings/env`
+  const headers = { origin: orx.url }
+  expect((await (await page.request.get(url)).json()).vars).toEqual([])
+  const saved = await page.request.post(url, { headers, data: { key: 'LAB_TOKEN', value: 'dev' } })
+  await expect(saved).toBeOK()
+  expect(readFileSync(path.join(config, 'env'), 'utf8')).toContain("'dev'")
+  await expect(await page.request.delete(`${url}/LAB_TOKEN`, { headers })).toBeOK()
+  expect(readFileSync(path.join(config, 'env'), 'utf8')).toBe('')
+  expect(readFileSync(path.join(orx.root, 'home', '.openresearch', 'env'), 'utf8')).toBe(installed)
+  expect(readFileSync(path.join(orx.root, 'home', '.ssh', 'openresearch_connections.json'), 'utf8')).toBe('{}\n')
+})
 
 test('Environment API keys do not alter Claude Code auth or leak into Claude while other vars still reach commands', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ claude: true })

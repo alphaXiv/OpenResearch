@@ -1,6 +1,6 @@
 import { appendFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
-import type { Step } from './agent.ts'
+import type { Delegate, SteerFault, Step } from './agent.ts'
 
 type Message = { jsonrpc: '2.0'; id?: number | string; method?: string; params?: any; result?: any; error?: any }
 
@@ -53,6 +53,23 @@ async function run(sessionId: string, step: Extract<Step, { run: string } | { sh
   })
 }
 
+async function delegate(sessionId: string, request: Delegate) {
+  const toolCallId = `delegate-${nextReverse++}`
+  const rawInput = request.review ? request : { model: 'e2e', ...request }
+  update(sessionId, { sessionUpdate: 'tool_call', toolCallId, title: 'mcp__orx__delegate', kind: 'other', status: 'in_progress', rawInput })
+  const response = await fetch(`http://127.0.0.1:${process.env.ORX_UP_PORT}/api/internal/mcp`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      sessionId: process.env.ORX_SESSION_ID,
+      token: process.env.ORX_AGENT_TOKEN,
+      method: 'tools/call',
+      params: { name: 'delegate', arguments: rawInput },
+    }),
+  })
+  update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId, status: response.ok ? 'completed' : 'failed', rawOutput: await response.text() })
+}
+
 async function prompt(request: Message) {
   const { sessionId, prompt: blocks } = request.params
   const text = blocks.map((block: { text?: string }) => block.text ?? '').join('\n')
@@ -61,6 +78,7 @@ async function prompt(request: Message) {
     if (reply.say) update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply.say } })
     return send({ id: request.id, result: { stopReason: 'end_turn' } })
   }
+  if (turn) return steer(request, sessionId, text)
   const abort = new AbortController()
   turn = { abort }
   try {
@@ -71,7 +89,10 @@ async function prompt(request: Message) {
         turn.onCancel = step.onCancel
         await fetch(`${control}/hold/${encodeURIComponent(step.hold)}`, { method: 'POST', signal: abort.signal })
       } else if ('run' in step || 'shell' in step) await run(sessionId, step)
-      else if ('permissionAfterReply' in step) {
+      else if ('delegate' in step) {
+        const tasks = Array.isArray(step.delegate) ? step.delegate : [step.delegate]
+        await Promise.all(tasks.map((task) => delegate(sessionId, task)))
+      } else if ('permissionAfterReply' in step) {
         send({ id: request.id, result: { stopReason: 'end_turn' } })
         await ask('session/request_permission', {
           sessionId, toolCall: { toolCallId: 'late-permission', title: step.permissionAfterReply, kind: 'execute' },
@@ -103,6 +124,14 @@ async function prompt(request: Message) {
   }
 }
 
+async function steer(request: Message, sessionId: string, text: string) {
+  const fault: SteerFault = control ? await (await fetch(`${control}/steer`, { method: 'POST', body: JSON.stringify({ text }) })).json() : {}
+  if (fault.hold) await fetch(`${control}/hold/${encodeURIComponent(fault.hold)}`, { method: 'POST' })
+  if (fault.reject) return send({ id: request.id, error: { code: -32602, message: fault.reject } })
+  update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `Steer received: ${text.split('\n').at(-1)}` } })
+  send({ id: request.id, result: { stopReason: 'end_turn' } })
+}
+
 async function start(request: Message) {
   const errorCode = Number(process.argv.find(arg => arg.startsWith('--session-error='))?.split('=')[1])
   if (errorCode) return send({ id: request.id, error: { code: errorCode, message: 'Cannot open session' } })
@@ -112,7 +141,7 @@ async function start(request: Message) {
     const { hold } = (await (await fetch(`${control}/session`, { method: 'POST' })).json()) as { hold?: string }
     if (hold) await fetch(`${control}/hold/${encodeURIComponent(hold)}`, { method: 'POST' })
   }
-  const models = { currentModelId: 'e2e', availableModels: [{ modelId: 'e2e', name: 'E2E Model' }] }
+  const models = { currentModelId: 'e2e', availableModels: [{ modelId: 'e2e', name: 'E2E Model' }, ...(process.env.ORX_E2E_AGENT_LARGE_MODEL ? [{ modelId: 'e2e-large', name: 'E2E Large' }] : [])] }
   send({ id: request.id, result: { sessionId, models } })
 }
 
@@ -126,12 +155,13 @@ function handle(message: Message) {
     case 'initialize':
       return send({
         id: message.id,
-        result: { protocolVersion: 1, agentInfo: { name: 'orx e2e agent', version: '1.0.0' }, agentCapabilities: { loadSession: true } },
+        result: { protocolVersion: 1, agentInfo: { name: 'orx e2e agent', version: '1.0.0' }, agentCapabilities: { loadSession: true, _meta: { antigravity: { systemPrompt: { append: !process.env.ORX_E2E_AGENT_NO_SYSTEM_PROMPT } } } } },
       })
     case 'session/new':
       return void start(message)
     case 'session/load':
     case 'session/set_model':
+    case 'session/set_mode':
       return send({ id: message.id, result: {} })
     case 'session/prompt':
       return void prompt(message)

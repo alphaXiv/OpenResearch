@@ -71,6 +71,7 @@ export class FileBufferSession {
   private listeners = new Set<() => void>();
   saving = false;
   saveError: string | null = null;
+  editing = false;
   private revision = 0;
   saveRevision = 0;
 
@@ -95,6 +96,10 @@ export class FileBufferSession {
   };
   setSaveError = (error: string | null) => {
     this.saveError = error;
+    this.notify();
+  };
+  setEditing = (editing: boolean) => {
+    this.editing = editing;
     this.notify();
   };
   private notify() {

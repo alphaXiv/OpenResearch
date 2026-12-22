@@ -8,7 +8,7 @@ pub mod slurm;
 pub mod ssh;
 pub mod vercel;
 
-use crate::api::RunSpec;
+use crate::backend::RunSpec;
 
 fn run_labels(spec: &RunSpec, run_id: &str) -> std::collections::HashMap<String, String> {
     std::collections::HashMap::from([

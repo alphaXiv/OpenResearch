@@ -1,5 +1,5 @@
-use super::api::{self, Api};
-use crate::api::*;
+use super::hosted::{self, Account};
+use crate::backend::*;
 use system::error::{anyhow, Result};
 use crate::jobs::kubernetes as k8s;
 use async_trait::async_trait;
@@ -38,7 +38,7 @@ impl K8sAccount {
     }
 
     fn resources(&self, run: &WatchedRun) -> Result<Vec<String>> {
-        let id = api::id(
+        let id = hosted::id(
             run,
             "k8s_job",
             Some(&self.namespace),
@@ -57,9 +57,8 @@ impl K8sAccount {
     fn spec(&self, intent: &RunIntent) -> Result<k8s::ManifestSpec> {
         let mut spec: k8s::ManifestSpec = serde_json::from_value(intent.launch.options.clone())?;
         spec.labels.insert("or_run".into(), intent.run.id.clone());
-        let hooks = crate::hooks::hooks()?;
-        let saved = hooks.saved_run_env(&intent.run)?;
-        spec.pod_env = hooks.run_context_env(&intent.run, &saved);
+        let saved = (intent.env.saved)(&intent.run)?;
+        spec.pod_env = (intent.env.context)(&intent.run, &saved);
         spec.env.extend(saved);
         if let Ok(token) = crate::jobs::huggingface::resolve_token() {
             spec.env.entry("HF_TOKEN".into()).or_insert(token);
@@ -71,7 +70,7 @@ impl K8sAccount {
         if let Some(index) = resources.iter().position(|resource| resource == &primary) {
             resources.swap(0, index);
         }
-        api::handle(intent, resources)
+        hosted::handle(intent, resources)
     }
     fn job(&self, run: &WatchedRun) -> Result<String> {
         let resources = self.resources(run)?;
@@ -85,14 +84,14 @@ impl K8sAccount {
     }
 }
 #[async_trait]
-impl Api for K8sAccount {
+impl Account for K8sAccount {
     type Cursor = k8s::LogResume;
 
     async fn launch(&self, intent: &RunIntent, fence: &dyn Fence) -> Result<Handle, LaunchError> {
-        let spec = self.spec(intent).map_err(api::rejected)?;
+        let spec = self.spec(intent).map_err(hosted::rejected)?;
         let submitted = k8s::run_manifest(self.context.as_deref(), &self.namespace, &spec, Some(fence))
             .await
-            .map_err(api::launch_error)?;
+            .map_err(hosted::launch_error)?;
         Ok(Self::handle(
             intent,
             submitted.resources,
@@ -103,7 +102,7 @@ impl Api for K8sAccount {
         match self.resume(intent).await {
             Ok(Some(handle)) => Recovery::Found(handle),
             Ok(None) => Recovery::Absent,
-            Err(error) => api::unknown(error),
+            Err(error) => hosted::unknown(error),
         }
     }
     async fn inspect(&self, run: &WatchedRun) -> Result<Observation> {
@@ -142,7 +141,7 @@ impl Api for K8sAccount {
         let mut unstartable = state.unstartable;
         if state.stage == "RUNNING" && matches!(run.handle, Handle::Api { .. }) {
             let copy = self.copy(run, &job);
-            match tokio::time::timeout(system::config::paced(COPY_WAIT), copy).await {
+            match tokio::time::timeout(system::clock::paced(COPY_WAIT), copy).await {
                 Err(_) => {
                     return Ok(Observation::Queued {
                         detail: Some("Copying the source".into()),
@@ -166,7 +165,7 @@ impl Api for K8sAccount {
                 reason,
             });
         }
-        Ok(api::stage(&state.stage, state.message, state.exit_code, None, None))
+        Ok(hosted::stage(&state.stage, state.message, state.exit_code, None, None))
     }
     async fn cancel(&self, run: &WatchedRun) -> Result<()> {
         k8s::delete_resources(
@@ -191,7 +190,7 @@ impl Api for K8sAccount {
         let job = self.job(run)?;
         let mut received = 0;
         let outcome = {
-            let mut lines = api::lines(sink, &mut received);
+            let mut lines = hosted::lines(sink, &mut received);
             let pass = k8s::stream_logs(
                 self.context.as_deref(),
                 &self.namespace,
@@ -202,7 +201,7 @@ impl Api for K8sAccount {
             );
             tokio::time::timeout(window, pass).await
         };
-        let closed = api::closed(outcome, received)?;
+        let closed = hosted::closed(outcome, received)?;
         *cursor = resume;
         Ok(closed == Some(true))
     }

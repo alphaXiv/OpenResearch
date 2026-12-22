@@ -1,62 +1,75 @@
-use std::collections::HashSet;
 use std::sync::Arc;
 
+use crate::db::ChatsDb;
 use crate::settings::stamp_turn_revisions;
-use crate::{handoff, session_json_with, ChatHost};
-use agents::api::{SessionEvents, SteerMessage};
-use store::{LocalProject, Store, StoredChatSession, StoredChatTurn};
+use crate::{handoff, session_json_with, Chats};
+use agents::contract::SessionHost;
+use agents::transcript::SteerMessage;
+use store::{LocalProject, Store, StoredChatSession};
 use system::error::Result;
-use turns::ctx::TurnOverrides;
-use turns::slot::SlotHolder;
-use turns::TurnObserver;
+use turns::{
+    Notice, QueueQuery, Release, SessionUpdate, SlotHolder, Transcript, TurnObserver,
+    TurnOverrides, Usage,
+};
 
 #[async_trait::async_trait]
-impl TurnObserver for ChatHost {
-    async fn turn_ended(self: Arc<Self>, session_id: &str, next: SlotHolder) {
-        self.start_slot_holder(session_id, next).await;
-        self.spawn_project_name_suggestion(session_id);
-        if next == SlotHolder::None
-            && self
-                .project_moves_waiting
-                .load(std::sync::atomic::Ordering::SeqCst)
-        {
-            let host = self.clone();
-            tokio::spawn(async move { host.apply_project_moves().await });
+impl TurnObserver for Chats {
+    async fn notify(self: Arc<Self>, notice: Notice<'_>) {
+        match notice {
+            Notice::SlotPassed {
+                session_id,
+                next,
+                ended,
+            } => {
+                if !ended {
+                    self.start_slot_holder(session_id, next).await;
+                    return;
+                }
+                let none = matches!(next, SlotHolder::None);
+                self.start_slot_holder(session_id, next).await;
+                self.spawn_project_name_suggestion(session_id);
+                if none
+                    && self
+                        .project_moves_waiting
+                        .load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    let host = self.clone();
+                    tokio::spawn(async move { host.apply_project_moves().await });
+                }
+            }
+            Notice::DrainQueue(session_id) => {
+                Chats::drain_queue(&self, session_id).await;
+            }
+            Notice::LeasesLost => {
+                if let Err(error) = self.reconcile_expired_turn_leases().await {
+                    eprintln!(
+                        "orx up: could not reconcile chat turns whose lease was lost: {error}"
+                    );
+                }
+            }
+            Notice::StoppedByUser(session_id) => {
+                self.stop_delegates_of_stopped(session_id).await;
+            }
         }
     }
 
-    async fn slot_passed(self: Arc<Self>, session_id: &str, next: SlotHolder) {
-        self.start_slot_holder(session_id, next).await;
-    }
-
-    async fn drain_queue(self: Arc<Self>, session_id: &str) {
-        ChatHost::drain_queue(&self, session_id).await;
-    }
-
-    fn usage_limit(
+    fn usage(
         self: Arc<Self>,
-        account: (&str, Option<&str>),
+        account: (&agents::Harness, Option<&str>),
         model: Option<&str>,
-        reset_at: i64,
-        since: i64,
+        usage: Usage,
     ) {
-        self.hold_for_usage_limit(account, model, reset_at, since);
-    }
-
-    fn usage_succeeded(
-        self: Arc<Self>,
-        account: (&str, Option<&str>),
-        model: Option<&str>,
-        started: std::time::Instant,
-    ) {
-        self.lift_usage_limit(account, None, Some(started));
-        if model.is_some() {
-            self.lift_usage_limit(account, model, Some(started));
+        match usage {
+            Usage::Limited { reset_at, since } => {
+                self.hold_for_usage_limit(account, model, reset_at, since);
+            }
+            Usage::Succeeded { started } => {
+                self.lift_usage_limit(account, None, Some(started));
+                if model.is_some() {
+                    self.lift_usage_limit(account, model, Some(started));
+                }
+            }
         }
-    }
-
-    async fn stopped_by_user(self: Arc<Self>, session_id: &str) {
-        self.stop_delegates_of_stopped(session_id).await;
     }
 
     fn reserved(&self, session_id: &str, overrides: &mut TurnOverrides) {
@@ -70,33 +83,24 @@ impl TurnObserver for ChatHost {
         );
     }
 
-    fn refresh_queue(&self, session_id: &str) -> bool {
-        self.refresh_persisted_queue(session_id).is_ok()
+    fn turn_accepted(&self, turn_id: &str) {
+        self.runs.flag_wake_accepted(turn_id);
     }
 
-    fn drains_queue(&self, session_id: &str) -> bool {
-        ChatHost::drains_queue(self, session_id)
+    fn queue_state(&self, session_id: &str, query: QueueQuery) -> bool {
+        match query {
+            QueueQuery::Drains => Chats::drains_queue(self, session_id),
+            QueueQuery::Paused => Chats::is_paused(self, session_id),
+            QueueQuery::Dispatching => self
+                .queue_dispatch_in_flight
+                .lock()
+                .unwrap()
+                .contains_key(session_id),
+        }
     }
 
-    fn is_paused(&self, session_id: &str) -> bool {
-        ChatHost::is_paused(self, session_id)
-    }
-
-    fn queued_sessions(&self) -> Vec<String> {
-        self.queued
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(_, queue)| !queue.is_empty())
-            .map(|(session_id, _)| session_id.clone())
-            .collect()
-    }
-
-    fn dispatching(&self, session_id: &str) -> bool {
-        self.queue_dispatch_in_flight
-            .lock()
-            .unwrap()
-            .contains_key(session_id)
+    fn refresh_queue(&self, session_id: &str) -> Result<()> {
+        self.refresh_persisted_queue(session_id)
     }
 
     fn steering_changed(&self, session_id: &str) {
@@ -109,6 +113,16 @@ impl TurnObserver for ChatHost {
         {
             self.emit_queued(session_id);
         }
+    }
+
+    fn queued_sessions(&self) -> Vec<String> {
+        self.queued
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, queue)| !queue.is_empty())
+            .map(|(session_id, _)| session_id.clone())
+            .collect()
     }
 
     fn pending_steers(&self, session_id: &str) -> Vec<SteerMessage> {
@@ -125,65 +139,65 @@ impl TurnObserver for ChatHost {
         session_id: &str,
         steers: Vec<SteerMessage>,
     ) -> Result<Vec<SteerMessage>> {
-        ChatHost::hold_steers(self, session_id, steers)
+        Chats::hold_steers(self, session_id, steers)
     }
 
-    fn steer_pending(&self, session_id: &str, steer_id: &str) -> bool {
-        ChatHost::steer_pending(self, session_id, steer_id)
+    fn release_steers(self: Arc<Self>, session_id: &str, which: Release<'_>) {
+        match which {
+            Release::One(steer_id) => Chats::release_steer(&self, session_id, steer_id),
+            Release::All => Chats::release_steers(&self, session_id),
+            Release::AllExcept(keep) => Chats::release_steers_except(&self, session_id, keep),
+        }
     }
 
     fn forget_steer(&self, session_id: &str, steer_id: &str) -> bool {
-        ChatHost::forget_steer(self, session_id, steer_id)
+        Chats::forget_steer(self, session_id, steer_id)
     }
 
-    fn release_steer(self: Arc<Self>, session_id: &str, steer_id: &str) {
-        ChatHost::release_steer(&self, session_id, steer_id);
-    }
-
-    fn release_steers(self: Arc<Self>, session_id: &str) {
-        ChatHost::release_steers(&self, session_id);
-    }
-
-    fn release_steers_except(self: Arc<Self>, session_id: &str, keep: &HashSet<String>) {
-        ChatHost::release_steers_except(&self, session_id, keep);
-    }
-
-    fn block_stop_steer(&self, session_id: &str, steer_id: &str, reason: &str) -> bool {
-        ChatHost::block_stop_steer(self, session_id, steer_id, reason)
+    fn block_steer(&self, session_id: &str, steer_id: &str, reason: &str) -> bool {
+        Chats::block_stop_steer(self, session_id, steer_id, reason)
     }
 
     fn session_events(
         self: Arc<Self>,
         session_id: &str,
-        harness: &str,
+        harness: &agents::Harness,
         project: Option<LocalProject>,
-    ) -> Arc<dyn SessionEvents> {
+    ) -> Arc<dyn SessionHost> {
         crate::events::session_events(&self, session_id, harness, project)
     }
 
-    fn session_json(
-        &self,
-        store: Option<&Store>,
-        session: &StoredChatSession,
-        busy: bool,
-    ) -> crate::ChatSessionView {
-        session_json_with(store, session, busy)
+    fn session_view(&self, store: Option<&Store>, session: &StoredChatSession) -> SessionUpdate {
+        let mut view = session_json_with(store, session, false);
+        let forward = self.forward.clone();
+        Box::new(move |busy| {
+            view.busy = busy;
+            forward(crate::ChatEvent::ChatSession {
+                session: Box::new(view),
+            });
+        })
     }
 
     async fn emit_session(&self, session: Option<StoredChatSession>) {
-        ChatHost::emit_session(self, session).await;
+        Chats::emit_session(self, session).await;
     }
 
-    fn turn_text(
-        &self,
-        store: &Store,
-        session: &StoredChatSession,
-        turn: &StoredChatTurn,
-    ) -> Result<String> {
-        handoff::turn_text(store, session, turn)
+    fn transcript(&self, which: Transcript<'_>) -> Result<String> {
+        let owners = self.owners;
+        match which {
+            Transcript::Turn {
+                store,
+                session,
+                turn,
+            } => handoff::turn_text(owners, store, session, turn),
+            Transcript::Recovery {
+                session_id,
+                current_turn_id,
+            } => handoff::recovery_snapshot(owners, session_id, current_turn_id),
+        }
     }
 
-    fn context_snapshot(&self, session_id: &str, current_turn_id: &str) -> Result<String> {
-        handoff::recovery_snapshot(session_id, current_turn_id)
+    fn compacted(&self, store: &Store, session_id: &str) -> Result<()> {
+        ChatsDb(store).set_chat_session_archived(session_id, false)
     }
 }

@@ -14,7 +14,7 @@ export const appHotkeys = defineAppHotkeys({
   "zoom-reset": { hotkey: "Mod+0", meta: { name: m.menu_actual_size() } },
   "settings.open": { hotkey: "Mod+,", meta: { name: m.menu_settings() } },
   "compute.open": { hotkey: "Mod+Alt+C", meta: { name: m.settings_page_compute() } },
-  "experiments.open": { hotkey: "Mod+Shift+E", meta: { name: m.app_experiments() } },
+  "experiments.open": { hotkey: "Mod+Shift+P", meta: { name: m.app_progress() } },
   "files.open": { hotkey: "Mod+Shift+F", meta: { name: m.app_files() } },
   "artifacts.open": { hotkey: "Mod+Shift+A", meta: { name: m.app_artifacts() } },
   "terminal.open": { hotkey: "Mod+Shift+T", meta: { name: m.workspace_terminal() } },

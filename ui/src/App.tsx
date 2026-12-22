@@ -1,4 +1,5 @@
 import {
+  type ComponentProps,
   useContext,
   useCallback,
   useEffect,
@@ -19,6 +20,8 @@ import { useQuery } from "@tanstack/react-query";
 import { mutCancelRun, mutDeleteExperiment, mutSetExperimentArchived } from "./queries/projects";
 import { mutUpdateUiState } from "./queries/settings";
 import { mutDeleteChatSession, mutPatchChatSession } from "./queries/chat";
+import { LOCAL_PREFIX } from "./queries/chatState";
+import { EMPTY_COMPOSER_STASH, turnSignature } from "./composerStash";
 
 import { useBlocker, useRouter, useRouterState } from "@tanstack/react-router";
 import {
@@ -85,6 +88,7 @@ import {
   DEMO_MAIN_SESSION_ID,
   DEMO_OVERVIEW_ARTIFACT,
   isDemoProjectId,
+  UnconfirmedSendError,
   type FirstAction,
   type AgentSelection,
   type Project,
@@ -113,7 +117,7 @@ import { TabStrip } from "./components/TabStrip";
 import type { LogSeek } from "./logWindow";
 import { DetailDrawer, type ExperimentView } from "./components/DetailDrawer";
 import { FileViewer, type FileScrollPosition } from "./components/FileViewer";
-import { confirmFileDiscard, FileBufferSession } from "./fileSync";
+import { confirmFileDiscard, FileBufferSession, isDirtyFileBuffer } from "./fileSync";
 import { DirectorCheckinBar } from "./components/swarm/DirectorCheckinBar";
 import type { SwarmLaunchRequest } from "./components/swarm/SwarmProposalDock";
 import { SwarmBoardView } from "./components/swarm/SwarmBoardView";
@@ -121,6 +125,7 @@ import { SwarmDock } from "./components/swarm/SwarmDock";
 import { SwarmIcon } from "./components/swarm/SwarmIcon";
 import { NewProjectDialog } from "./components/ProjectsHome";
 import { ExperimentsTable } from "./components/ExperimentsTable";
+import { ExperimentsClimb, measureClimb } from "./components/ExperimentsClimb";
 import { archiveActionsByExperiment } from "./components/ArchiveMenu";
 import type { HistoryOrder } from "./components/ExperimentLineage";
 import { ChatImageScope, Md } from "./components/Md";
@@ -420,6 +425,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     const mine = new Set(scopedExperiments.map((experiment) => experiment.id));
     return runs.filter((r) => mine.has(r.experimentId));
   }, [runs, scopedExperiments, effectiveScope]);
+  const climb = useMemo(() => measureClimb(experiments.filter((experiment) => !experiment.archived), runs), [experiments, runs]);
 
   const [tabHistory, setTabHistory] = useState<RightTab[]>([]);
   const [logSeek, setLogSeek] = useState<(LogSeek & { runId: string; visit: number }) | null>(null);
@@ -1038,7 +1044,12 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   );
 
   const openArtifactFileTab = useCallback(
-    (path: string) => openResolvedFileTab({ path, source: "artifacts" }, "keepOpen"),
+    (path: string, editing = false) => {
+      const tab: FileViewDef = { path, source: "artifacts" };
+      const project = projectIdRef.current;
+      if (editing && project) getFileBufferSession(fileScrollKey(project, activeSessionIdRef.current, tab)).setEditing(true);
+      openResolvedFileTab(tab, "keepOpen");
+    },
     [openResolvedFileTab],
   );
 
@@ -1442,18 +1453,51 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       showAlert(m.side_chat_open_failed({ error: errorText(error) }), "error");
       return;
     }
-    if (!isCurrentScope(scope) || deletedSessionIds.has(session.id) || deletedSessionIds.has(parentSessionId)) return;
-    setScopedQueryData(listChatSessionsQuery(session.projectId).queryKey, (current) =>
-      current && [session, ...current.filter((row) => row.id !== session.id)]);
-    if (navigationRef.current.activeSessionId === parentSessionId) focusSideTab(session.id);
-    if (!question) return;
+    const { id: sessionId, projectId } = session;
+    const active = () => isCurrentScope(scope) && !deletedSessionIds.has(sessionId) && !deletedSessionIds.has(parentSessionId);
+    if (!active()) return;
+    setScopedQueryData(listChatSessionsQuery(projectId).queryKey, (current) =>
+      current && [session, ...current.filter((row) => row.id !== sessionId)]);
+    if (navigationRef.current.activeSessionId === parentSessionId) focusSideTab(sessionId);
+
+    const clientTurnId = `ct_${crypto.randomUUID()}`;
+    const messageId = `${LOCAL_PREFIX}${clientTurnId}`;
     try {
-      await queryClient.fetchQuery(getChatMessagesQuery(session.id));
-      await sendChatMessage(session.id, question);
+      await queryClient.fetchQuery(getChatMessagesQuery(sessionId));
+      if (!active()) return;
+      workspace.chat.dispatchChat(projectId, {
+        type: "optimisticUser", sessionId, id: messageId, text: question, attachments: [], annotations: [],
+      });
+      const response = await sendChatMessage(sessionId, question, clientTurnId);
+      if (!active()) return;
+      const refresh = "turn" in response && (response.turn.queued || response.turn.existing);
+      workspace.chat.dispatchChat(projectId, { type: refresh ? "removeLocal" : "confirmLocal", sessionId, messageId });
+      if (refresh) await refreshChatMessages(sessionId).catch(() => {});
     } catch (error) {
-      showAlert(errorText(error), "error");
+      if (!active()) return;
+      const accepted = error instanceof UnconfirmedSendError
+        ? await workspace.api.getChatSubmission(sessionId, clientTurnId, active)
+        : false;
+      if (accepted === undefined) return;
+      if (accepted) {
+        workspace.chat.dispatchChat(projectId, { type: "confirmLocal", sessionId, messageId });
+        await refreshChatMessages(sessionId).catch(() => {});
+        if (!active()) return;
+      }
+      workspace.chat.dispatchChat(projectId, { type: "removeLocal", sessionId, messageId });
+      if (accepted) return;
+
+      const key = `${scope[1]}:side:${sessionId}`;
+      if (error instanceof UnconfirmedSendError && !workspace.composers.pendingClientTurns.has(key)) {
+        workspace.composers.pendingClientTurns.set(key, { signature: turnSignature(question), id: clientTurnId, mode: null, options: {} });
+      }
+      workspace.composers.restoreFailed(key, {
+        ...EMPTY_COMPOSER_STASH,
+        draft: question,
+        unconfirmedSend: error instanceof Error ? error.message : String(error),
+      });
     }
-  }, [focusSideTab, workspaceScope, openSideChat, isCurrentScope, deletedSessionIds, setScopedQueryData, listChatSessionsQuery, queryClient, getChatMessagesQuery, sendChatMessage]);
+  }, [focusSideTab, workspaceScope, openSideChat, isCurrentScope, deletedSessionIds, setScopedQueryData, listChatSessionsQuery, queryClient, getChatMessagesQuery, sendChatMessage, workspace, refreshChatMessages]);
 
   const closeSideTab = forgetSideTab;
 
@@ -1826,7 +1870,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     { id: "files" as const, open: filesTabOpen, label: m.app_files(), icon: FolderOpen },
     { id: "terminal" as const, open: terminalTabOpen, label: m.workspace_terminal(), icon: Terminal },
     { id: "artifacts" as const, open: artifactsTabOpen, label: m.app_artifacts(), icon: Package },
-    { id: "experiments" as const, open: experimentsTabOpen, label: m.app_experiments(), icon: FlaskConical },
+    { id: "experiments" as const, open: experimentsTabOpen, label: m.app_progress(), icon: FlaskConical },
   ].filter((tab) => tab.open);
   const visibleRightTabs: RightTab[] = [...leadingFileTabs, ...homeTabs.map((tab) => tab.id), ...orderedContentTabs];
   const canSwitchTabs = panelOpen && mainView === "chat" && visibleRightTabs.length > 0;
@@ -1853,19 +1897,26 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     const index = visibleRightTabs.findIndex((item) => rightTabKey(item) === rightTabKey(tab));
     return tabJumpHotkeys[index]?.hotkey;
   };
-  const renderFileTab = (tab: FileViewDef) => (
-    <ClosableTab
-      shortcut={tabShortcut(tab)}
-      key={`file:${fileTabKey(tab)}`}
-      active={!activeSwarmTab && fileTab !== null && sameFileTab(fileTab, tab)}
-      label={tab.path.split("/").pop() || tab.path}
-      icon={<FileCode size={12} className="shrink-0" />}
-      preview={isPreviewTab(tab)}
-      onSelect={() => selectRightTab(tab)}
-      onPromote={() => promoteRightTab(tab)}
-      onClose={() => { void closeFileTab(tab); }}
-    />
-  );
+  const renderFileTab = (tab: FileViewDef) => {
+    const bufferSession = projectId
+      ? getFileBufferSession(fileScrollKey(projectId, activeSessionId, tab))
+      : null;
+    const common = {
+      shortcut: tabShortcut(tab),
+      active: !activeSwarmTab && fileTab !== null && sameFileTab(fileTab, tab),
+      label: tab.path.split("/").pop() || tab.path,
+      icon: <FileCode size={12} className="shrink-0" />,
+      preview: isPreviewTab(tab),
+      onSelect: () => selectRightTab(tab),
+      onPromote: () => promoteRightTab(tab),
+      onClose: () => { void closeFileTab(tab); },
+    };
+    return bufferSession ? (
+      <FileClosableTab key={`file:${fileTabKey(tab)}`} bufferSession={bufferSession} {...common} />
+    ) : (
+      <ClosableTab key={`file:${fileTabKey(tab)}`} {...common} />
+    );
+  };
   const tabExperiment = expTab ? (experiments.find((e) => e.id === expTab.id) ?? null) : null;
   const codeExperiment = codeTab
     ? (experiments.find((experiment) => experiment.id === codeTab.experimentId && experiment.branchName === codeTab.branch) ?? null)
@@ -2268,7 +2319,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
               </TabBody>
             ) : rightTab === "experiments" ? (
               <TabBody>
-                <div className="pane-toolbar flex shrink-0 flex-wrap items-center gap-2 bg-background px-3 pt-2.5 pb-2">
+                {!climb && <div className="pane-toolbar flex shrink-0 flex-wrap items-center gap-2 bg-background px-3 pt-2.5 pb-2">
                   <div className="experiments-toolbar-controls flex w-full items-center gap-1">
                     <Tooltip interactive content={m.history_order()}>
                       <OptionPicker
@@ -2359,41 +2410,53 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                       )}
                     </div>
                   </div>
-                </div>
+                </div>}
                 <div className="pane-content flex-1 min-h-0 relative bg-background">
-                  <ExperimentsTable
-                    showLineage={showTableLineage && tableOrder === "lineage"}
-                    order={tableOrder}
-                    archiveActions={archiveActions}
-                    runs={scopedRuns}
-                    emptyHint={
-                      !showArchivedExperiments && scopedExperiments.length > 0 && visibleScopedExperiments.length === 0
-                        ? m.tree_all_experiments_archived()
-                        : effectiveScope === "agent" && experiments.length > 0
-                        ? m.app_no_task_experiments()
-                        : undefined
-                    }
-                    experiments={visibleScopedExperiments}
-                    onOpen={(experiment, intent) => {
-                      openExperimentTab(experiment.id, "overview", intent);
-                    }}
-                    onOpenLogs={(experimentId, runId, intent) => {
-                      openExperimentTab(experimentId, "terminal", intent, runId);
-                    }}
-                    onOpenCode={(experimentId, intent) => {
-                      const experiment = experiments.find((item) => item.id === experimentId);
-                      if (experiment)
-                        openCodeTabForExperiment(
-                          experiment.id,
-                          experiment.branchName,
-                          "files",
-                          intent,
-                        );
-                    }}
-                    onArchive={archiveExperiment}
-                    onDelete={deleteExperimentNode}
-                    onCancel={cancelRun}
-                  />
+                  {climb ? (
+                    <ExperimentsClimb
+                      measured={climb}
+                      onOpen={(experiment, intent) => {
+                        openExperimentTab(experiment.id, "overview", intent);
+                      }}
+                      onOpenLogs={(experiment, runId, intent) => {
+                        openExperimentTab(experiment.id, "terminal", intent, runId);
+                      }}
+                    />
+                  ) : (
+                    <ExperimentsTable
+                      showLineage={showTableLineage && tableOrder === "lineage"}
+                      order={tableOrder}
+                      archiveActions={archiveActions}
+                      runs={scopedRuns}
+                      emptyHint={
+                        !showArchivedExperiments && scopedExperiments.length > 0 && visibleScopedExperiments.length === 0
+                          ? m.tree_all_experiments_archived()
+                          : effectiveScope === "agent" && experiments.length > 0
+                          ? m.app_no_task_experiments()
+                          : undefined
+                      }
+                      experiments={visibleScopedExperiments}
+                      onOpen={(experiment, intent) => {
+                        openExperimentTab(experiment.id, "overview", intent);
+                      }}
+                      onOpenLogs={(experimentId, runId, intent) => {
+                        openExperimentTab(experimentId, "terminal", intent, runId);
+                      }}
+                      onOpenCode={(experimentId, intent) => {
+                        const experiment = experiments.find((item) => item.id === experimentId);
+                        if (experiment)
+                          openCodeTabForExperiment(
+                            experiment.id,
+                            experiment.branchName,
+                            "files",
+                            intent,
+                          );
+                      }}
+                      onArchive={archiveExperiment}
+                      onDelete={deleteExperimentNode}
+                      onCancel={cancelRun}
+                    />
+                  )}
                 </div>
               </TabBody>
             ) : rightTab === "files" ? (
@@ -2723,4 +2786,16 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       <EscapeScope enabled={scopeMenuOpen} onEscape={() => { setScopeMenuOpen(false); scopeTriggerRef.current?.focus(); }} />
     </div>
   );
+}
+
+function FileClosableTab({
+  bufferSession,
+  ...props
+}: Omit<ComponentProps<typeof ClosableTab>, "dirty"> & {
+  bufferSession: FileBufferSession;
+}) {
+  useSyncExternalStore(bufferSession.subscribe, bufferSession.getRevision);
+  const snapshot = bufferSession.getSnapshot();
+  const dirty = snapshot !== null && isDirtyFileBuffer(snapshot);
+  return <ClosableTab {...props} dirty={dirty} />;
 }

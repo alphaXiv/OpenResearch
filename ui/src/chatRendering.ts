@@ -252,7 +252,9 @@ export function groupResponseMessages(messages: ChatMessage[], previousGroups: C
     const previous = groups.at(-1);
     const providerChanged = message.parts.some((part) => part.tool === "provider_switch")
       || previous?.[0].parts.some((part) => part.tool === "provider_switch");
-    if (message.role === "assistant" && previous?.[0].role === "assistant" && !providerChanged
+    const previousFailed = previous?.at(-1)?.parts.some((part) => part.id === "turn-recovery"
+      || (part.type === "tool" && isUsageLimitPart(part)));
+    if (message.role === "assistant" && previous?.[0].role === "assistant" && !providerChanged && !previousFailed
       && message.parts.at(0)?.id !== LOCAL_ERROR_PART_ID
       && finalAnswerIndex(previous[previous.length - 1].parts, false) < 0) {
       previous.push(message);

@@ -96,18 +96,26 @@ command!(
 );
 
 async fn openresearch_settings() -> Answer<OpenResearchSettings> {
-    let Some(creds) = account::credentials::load_credentials().await? else {
-        return Ok(OpenResearchSettings::SignedOut(SignedOut {
+    let signed_out = |error| {
+        Ok(OpenResearchSettings::SignedOut(SignedOut {
             logged_in: false,
             api_url: None,
             orgs: Vec::new(),
             organizations: None,
             ssh_key_status: "unknown",
-            error: None,
-        }));
+            error,
+        }))
+    };
+    let creds = match account::credentials::load_credentials().await {
+        Ok(Some(creds)) => creds,
+        Ok(None) => return signed_out(None),
+        Err(error) => return signed_out(Some(format!("{error:#}"))),
     };
     let mut error: Option<String> = None;
-    let orgs = match account::openresearch::list_orgs(&creds).await {
+    let orgs = match account::openresearch::OpenResearch::new(&creds)
+        .orgs()
+        .await
+    {
         Ok(o) => Some(o.orgs),
         Err(e) => {
             error = Some(e.to_string());

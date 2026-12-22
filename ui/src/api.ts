@@ -178,7 +178,10 @@ export type Swarm = StoredSwarm;
 export type SwarmMember = SwarmMemberRow;
 export type SwarmQuestion = StoredSwarmQuestion;
 export type SwarmPost = StoredSwarmPost;
-export type SwarmSpend = SwarmSpendView;
+export type SwarmSpend = Omit<SwarmSpendView, "computeUnpriced" | "computeRunning"> & {
+  computeUnpriced?: number;
+  computeRunning?: boolean;
+};
 export type SystemProcessSample = ProcessSample;
 export type ComputeGpus = GpuReport;
 export type ComputeMachine = GpuMachine;
@@ -196,7 +199,10 @@ export type SessionExperiment = Omit<SessionExperimentRow, "currentRun"> & {
 };
 export type ChatActiveRun = Omit<GeneratedActiveRun, "run"> & { run: Run };
 export type ChatSession = SessionView & Partial<Omit<SidebarSession, keyof SessionView>>;
-export type SwarmDetail = Omit<GeneratedSwarmDetail, "shownRuns"> & { shownRuns: ChatShownRun[] };
+export type SwarmDetail = Omit<GeneratedSwarmDetail, "shownRuns" | "spend"> & {
+  shownRuns: ChatShownRun[];
+  spend: SwarmSpend;
+};
 export type SidebarCard = Omit<GeneratedSidebarCard, "session"> & { session?: ChatSession | null };
 
 import { ConnectionLostError, type WorkspaceClient } from "./queries/client";
@@ -257,6 +263,8 @@ export type RunContact = Exclude<Contact, { type: "live" }>;
 
 
 export class RejectedResponseError extends Error {}
+
+export class UnconfirmedSendError extends Error {}
 
 export class LookTooSoonError extends RejectedResponseError {
   constructor(message: string, readonly notBefore: number) {
@@ -454,6 +462,7 @@ export interface FileTextBody {
   content: string;
   binary: boolean;
   truncated: boolean;
+  version?: string;
 }
 
 export const FILE_PREVIEW_BYTES = 512 * 1024;
@@ -675,6 +684,7 @@ export interface ChatToolState {
   input?: {
     command?: string;
     commandArgv?: string[];
+    outputFiles?: string[];
     filePath?: string;
     description?: string;
     retryOwner?: "native" | "orx";
@@ -1207,6 +1217,7 @@ export function createApi(
     runBanner?: RunBannerLevel;
     runWatching?: boolean;
     statusForNewChats?: boolean;
+    keepResearching?: boolean;
     seenNudges?: string[];
     machineIcon?: AgentIcon | null;
     machineNames?: Record<string, string>;
@@ -1650,6 +1661,14 @@ export function createApi(
   const revealArtifactInManager = (projectId: string, path: string) =>
     call("artifacts.reveal", { id: projectId }, { path });
 
+  const saveArtifactFile = (
+    projectId: string,
+    path: string,
+    content: string,
+    opts: { expectedVersion: string },
+  ) =>
+    call("artifacts.write", { id: projectId }, { path, content, expectedVersion: opts.expectedVersion });
+
   const getArtifactFileText = (
     projectId: string,
     path: string,
@@ -1659,12 +1678,16 @@ export function createApi(
       headers: { Range: `bytes=0-${FILE_PREVIEW_BYTES - 1}` },
     }).then((r) => {
       if (r.status === 404) return null;
+      const version = r.headers.get("x-openresearch-version") ?? undefined;
       if (r.status === 416 && r.headers.get("content-range") === "bytes */0") {
-        return { content: "", binary: false, truncated: false };
+        return { content: "", binary: false, truncated: false, version };
       }
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const total = Number(r.headers.get("content-range")?.split("/").pop());
-      return r.arrayBuffer().then((bytes) => decodeFileText(bytes, Number.isFinite(total) && total > bytes.byteLength));
+      return r.arrayBuffer().then((bytes) => {
+        const body = decodeFileText(bytes, Number.isFinite(total) && total > bytes.byteLength);
+        return !body.truncated && !body.binary && version ? { ...body, version } : body;
+      });
     });
   };
 
@@ -1946,10 +1969,10 @@ export function createApi(
   const sendChatMessage = (
     sessionId: string,
     text: string,
+    clientTurnId: string,
     opts: TurnOptions = {},
     attachments?: AttachmentRef[],
     annotations?: TextAnnotation[],
-    clientTurnId?: string,
     mode?: "steer" | "queue",
   ) => {
     const message = {
@@ -1967,12 +1990,25 @@ export function createApi(
     const sent = opts.agent
       ? call("chats.takeOver", { id: sessionId }, { agent: opts.agent, ...message })
       : call("chats.send", { id: sessionId }, message);
-    return sent as Promise<{ ok: boolean; turn?: SendMessageResult; steered?: boolean }>;
+    return sent.catch((error: unknown) => {
+      if (error instanceof RejectedResponseError) throw error;
+      throw new UnconfirmedSendError(error instanceof Error ? error.message : String(error), { cause: error });
+    });
   };
 
   /** A positive result confirms admission; absence does not prove rejection. */
-  const getChatSubmission = (sessionId: string, clientTurnId: string) =>
-    call("chats.submission", { id: sessionId, client_id: clientTurnId }, null);
+  const getChatSubmission = async (sessionId: string, clientTurnId: string, active: () => boolean) => {
+    let delay = 500;
+    while (active()) {
+      const result = await call("chats.submission", { id: sessionId, client_id: clientTurnId }, null, AbortSignal.timeout(15_000))
+        .catch((error: unknown) => error instanceof RejectedResponseError ? { accepted: false } : undefined);
+      if (!active()) return;
+      if (typeof result?.accepted === "boolean") return result.accepted;
+
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      delay = Math.min(delay * 2, 5_000);
+    }
+  };
 
   const compactChatSession = (sessionId: string) =>
     call("chats.compact", { id: sessionId }, null) as Promise<{ message: ChatMessage }>;
@@ -1999,6 +2035,9 @@ export function createApi(
 
   const interruptChat = (sessionId: string) =>
     call("chats.interrupt", { id: sessionId }, null);
+
+  const stopResearch = (sessionId: string) =>
+    call("chats.stopResearch", { id: sessionId }, null);
 
   const setChatLimitTimer = (sessionId: string, stopped: boolean) =>
     call("chats.setLimitTimer", { id: sessionId }, { stopped });
@@ -2312,6 +2351,7 @@ export function createApi(
     deleteArtifact,
     manageArtifactFile,
     revealArtifactInManager,
+    saveArtifactFile,
     getArtifactFileText,
     getArtifactFileMetadata,
     getGitSettings,
@@ -2390,6 +2430,7 @@ export function createApi(
     interruptChat,
     setChatLimitTimer,
     stopAndArchiveChat,
+    stopResearch,
     stopBackgroundTask,
     respondChat,
     getLocalModels,

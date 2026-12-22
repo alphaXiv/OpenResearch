@@ -1,0 +1,104 @@
+--- a/src/db/schema.rs
++++ b/src/db/schema.rs
+@@ -22,7 +22,7 @@
+         run_command -> Text,
+         chat_session_id -> Nullable<Text>,
+         archived -> Bool,
+-        run_monitor_json -> Nullable<Binary>,
++        run_monitor_json -> Nullable<Jsonb>,
+         created_at -> BigInt,
+         updated_at -> BigInt,
+     }
+@@ -31,7 +31,7 @@
+ diesel::table! {
+     remote_cleanups (run_id) {
+         run_id -> Text,
+-        backend_json -> Binary,
++        backend_json -> Jsonb,
+         deleted -> Bool,
+         attempts -> BigInt,
+         next_attempt_at -> BigInt,
+@@ -58,7 +58,7 @@
+         seq -> BigInt,
+         kind -> Text,
+         created_at -> BigInt,
+-        body_json -> Binary,
++        body_json -> Jsonb,
+     }
+ }
+ 
+@@ -89,27 +89,27 @@
+         project_id -> Text,
+         chat_session_id -> Nullable<Text>,
+         status -> Text,
+-        backend_json -> Binary,
++        backend_json -> Jsonb,
+         command -> Text,
+         commit_sha -> Nullable<Text>,
+         result_markdown -> Nullable<Text>,
+         cancel_requested -> Bool,
+         cancel_reason -> Nullable<Text>,
+-        cancel_unconfirmed -> Nullable<Binary>,
++        cancel_unconfirmed -> Nullable<Jsonb>,
+         cancel_accepted_at -> Nullable<BigInt>,
+-        contact -> Nullable<Binary>,
++        contact -> Nullable<Jsonb>,
+         spec_digest -> Nullable<Text>,
+         submission_attempt -> BigInt,
+-        submission_fence -> Nullable<Binary>,
+-        launch_spec -> Nullable<Binary>,
+-        notify_cursor -> Nullable<Binary>,
++        submission_fence -> Nullable<Jsonb>,
++        launch_spec -> Nullable<Jsonb>,
++        notify_cursor -> Nullable<Jsonb>,
+         waiting_reason -> Nullable<Text>,
+-        price_json -> Nullable<Binary>,
+-        billed_json -> Nullable<Binary>,
+-        monitor_config_json -> Nullable<Binary>,
+-        monitor_state -> Nullable<Binary>,
+-        stop_context_json -> Nullable<Binary>,
+-        telemetry_report -> Nullable<Binary>,
++        price_json -> Nullable<Jsonb>,
++        billed_json -> Nullable<Jsonb>,
++        monitor_config_json -> Nullable<Jsonb>,
++        monitor_state -> Nullable<Jsonb>,
++        stop_context_json -> Nullable<Jsonb>,
++        telemetry_report -> Nullable<Jsonb>,
+         created_at -> BigInt,
+         updated_at -> BigInt,
+         started_at -> Nullable<BigInt>,
+@@ -146,8 +146,8 @@
+         template -> Nullable<Text>,
+         text -> Nullable<Text>,
+         whole -> Nullable<Double>,
+-        basis_json -> Nullable<Binary>,
+-        cursor_json -> Nullable<Binary>,
++        basis_json -> Nullable<Jsonb>,
++        cursor_json -> Nullable<Jsonb>,
+     }
+ }
+ 
+@@ -162,22 +162,18 @@
+         done_at -> Nullable<BigInt>,
+         summary_template -> Nullable<Text>,
+         summary_text -> Nullable<Text>,
+-        usage_json -> Nullable<Binary>,
++        usage_json -> Nullable<Jsonb>,
+         error -> Nullable<Text>,
+     }
+ }
+ 
+-diesel::joinable!(chat_runs -> crate::schema::chat_sessions (chat_session_id));
+ diesel::joinable!(chat_runs -> runs (run_id));
+-diesel::joinable!(local_experiments -> crate::schema::local_projects (project_id));
+ diesel::joinable!(run_collections -> runs (run_id));
+ diesel::joinable!(run_monitor_events -> runs (run_id));
+-diesel::joinable!(run_notices -> crate::schema::chat_sessions (chat_session_id));
+ diesel::joinable!(run_notices -> runs (run_id));
+ diesel::joinable!(watch_counts -> runs (run_id));
+ diesel::joinable!(watch_look_runs -> runs (run_id));
+ diesel::joinable!(watch_look_runs -> watch_looks (look_id));
+-diesel::joinable!(watch_looks -> crate::schema::chat_sessions (chat_session_id));
+ 
+ diesel::allow_tables_to_appear_in_same_query!(
+     chat_runs,
