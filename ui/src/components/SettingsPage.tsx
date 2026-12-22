@@ -524,7 +524,7 @@ export function AgentList({ remote, host, onboarding }: {
       onCancel: "close",
     });
   };
-  const openReplaceProfileKey = (profile: AgentProfile) => {
+  const openReplaceProfileKey = (profile: Pick<AgentProfile, "id" | "name" | "icon">) => {
     const save = async (apiKey: string) => { await api.setAgentProfileKey(profile.id, apiKey); };
     showCustomDialog({
       component: KeyDialog,
@@ -667,6 +667,7 @@ export function AgentList({ remote, host, onboarding }: {
     const name = h.label?.name ?? ownName;
     const switchable = h.id !== "opencode";
     const replaceKey = h.id.startsWith("acp:") && Boolean(h.authEnvKey) && h.agentReady && !h.catalogPending;
+    const codexKey = !remote && h.ownSignIn && (h.authState === "needsLogin" || h.authMethod === "apiKey");
     const remove = acp ? () => confirmRemove(name, () => mutRemoveAcpHarness.runAsHeadlessPromise(workspace, acp.id, {}))
       : keptInstall(h) ? () => confirmRemove(name, async () => { await api.removeHarnessInstall(h.id); await refreshHarness(h.id).catch(() => {}); })
       : undefined;
@@ -744,8 +745,9 @@ export function AgentList({ remote, host, onboarding }: {
           onRun={(command, path) => setupRun.start(command, path, h.id)}
         />}
         {!h.installed && h.needsConnectionAdapter && <p className={cn(SETTINGS_NOTE_CLASS_NAME, "text-sm")}>{m.acp_adapter_help({ name: h.name })}</p>}
-        {(replaceKey || (remove && !acp)) && (
+        {(replaceKey || codexKey || (remove && !acp)) && (
           <div className="mt-3 flex items-center gap-2">
+            {codexKey && <Button size="small" onClick={() => openReplaceProfileKey({ id: h.id, name, icon: h.label?.icon })} aria-haspopup="dialog">{h.authMethod === "apiKey" ? m.settings_replace_key() : m.onboarding_api_key()}</Button>}
             {replaceKey && <Button size="small" onClick={() => openAuth(h)} aria-haspopup="dialog">{m.settings_replace_key()}</Button>}
             {remove && !acp && <Button size="small" onClick={remove} aria-haspopup="dialog">{m.chat_panel_remove()}</Button>}
           </div>

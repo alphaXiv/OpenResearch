@@ -87,7 +87,7 @@ impl Account for ClaudeCode {
         profile_args().into()
     }
 
-    fn sign_in_finished(&self, profile: Option<&str>) {
+    async fn sign_in_finished(&self, profile: Option<&str>) {
         if profile.is_none() {
             host().clear_runtime_rejection();
         }

@@ -823,7 +823,7 @@ pub trait Account: Send + Sync {
         Ok(None)
     }
 
-    fn sign_in_finished(&self, _profile: Option<&str>) {}
+    async fn sign_in_finished(&self, _profile: Option<&str>) {}
 
     fn model_override(&self) -> Option<String> {
         None

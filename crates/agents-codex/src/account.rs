@@ -629,6 +629,7 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
         if !config_unreadable {
             info.auth_provider = Some("openai".to_string());
         }
+        info.own_sign_in = super::process::home::own_sign_in();
         match &sign_in_home {
             Ok(home) => read_auth(home, &mut info),
             Err(error) => info.agent_note = Some(format!("{error:#}")),

@@ -70,6 +70,12 @@ impl Account for Codex {
         account::detect_profile(base, home, identity).await
     }
 
+    async fn sign_in_finished(&self, profile: Option<&str>) {
+        if profile.is_none() && process::home::own_sign_in() {
+            host().own_sign_in_changed().await;
+        }
+    }
+
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
         detect(input.snapshot).await
     }

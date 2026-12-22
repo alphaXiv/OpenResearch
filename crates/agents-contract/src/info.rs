@@ -173,6 +173,8 @@ pub struct HarnessInfo {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub login_eligible: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_sign_in: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auth_check_failed: bool,
     #[serde(skip)]
     pub auth_observation: Option<std::sync::Arc<dyn std::any::Any + Send + Sync>>,
@@ -262,6 +264,7 @@ impl HarnessInfo {
             auth_method: Default::default(),
             auth_provider: Default::default(),
             login_eligible: Default::default(),
+            own_sign_in: Default::default(),
             auth_check_failed: Default::default(),
             auth_observation: Default::default(),
             auth_unknown_cause: Default::default(),

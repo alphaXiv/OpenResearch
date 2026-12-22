@@ -263,7 +263,9 @@ fn reconcile_link(source: &Path, destination: &Path) -> Result<()> {
             remove_link(destination)?;
         }
         Ok(metadata) if metadata.is_file() && source_metadata.is_file() && marker.is_file() => {
-            if same_file::is_same_file(destination, source).unwrap_or(false) {
+            if same_file::is_same_file(destination, source).unwrap_or(false)
+                || file_hash(destination)? == file_hash(source)?
+            {
                 write_marker(&marker, source)?;
                 return Ok(());
             }
@@ -288,6 +290,10 @@ fn reconcile_link(source: &Path, destination: &Path) -> Result<()> {
         Err(error) => return Err(error.into()),
     }
     create_symlink(source, destination)
+        .or_else(|error| match error.kind() {
+            std::io::ErrorKind::CrossesDevices => std::fs::copy(source, destination).map(drop),
+            _ => Err(error),
+        })
         .and_then(|()| {
             if !untrusted_link(destination) {
                 return Ok(());

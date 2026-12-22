@@ -160,6 +160,7 @@ pub enum TurnEvent {
 pub struct CodexClient {
     child: KeptHandle,
     terminated: AtomicBool,
+    old_sign_in: AtomicBool,
     stdin: Mutex<Option<KeptStdin>>,
     durable: std::sync::Mutex<ClientState>,
     reader_ready: tokio::sync::Notify,
@@ -967,6 +968,7 @@ fn client_from_kept(
         durable: std::sync::Mutex::new(state),
         reader_ready: tokio::sync::Notify::new(),
         terminated: AtomicBool::new(false),
+        old_sign_in: AtomicBool::new(false),
     }))
 }
 
@@ -1242,6 +1244,7 @@ impl CodexHost {
             && client.profile.as_deref() == profile
             && bin.is_none_or(|bin| bin == client.bin)
             && client.alphaxiv_signed_in == account::alphaxiv::signed_in()
+            && !client.old_sign_in.load(Ordering::Acquire)
             && (!agents_contract::playbook::skills_changed(client.skills, skills)
                 || client.running_a_command().await)
             && client.child.try_wait().is_none()
@@ -1296,6 +1299,7 @@ impl CodexHost {
                 && super::home::own_sign_in();
             if client.profile.as_deref() == profile
                 && !other_sign_in
+                && !client.old_sign_in.load(Ordering::Acquire)
                 && client.child.try_wait().is_none()
             {
                 return Some(client);
@@ -1395,6 +1399,18 @@ impl CodexHost {
         let client = self.inner.lock().await.remove(session_id);
         if let Some(client) = client {
             client.terminate().await;
+        }
+    }
+
+    pub async fn own_sign_in_changed(&self) {
+        let clients: Vec<_> = self.inner.lock().await.clone().into_iter().collect();
+        for (session_id, client) in clients {
+            if client.profile.is_none() && client.native_store() == NativeStore::Isolated {
+                client.old_sign_in.store(true, Ordering::Release);
+                if client.idle_since().is_some() {
+                    self.kill_session(&session_id).await;
+                }
+            }
         }
     }
 

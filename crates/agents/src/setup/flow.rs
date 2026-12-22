@@ -176,7 +176,7 @@ pub async fn run(
     match &result {
         Ok(harness) => {
             if let Some(agent) = crate::registry::agent(&request.harness) {
-                agent.sign_in_finished(request.profile.as_deref());
+                agent.sign_in_finished(request.profile.as_deref()).await;
             }
             setup.catalog.publish(harness).await;
             if matches!(request.action, Action::Login) {
