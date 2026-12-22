@@ -981,13 +981,15 @@ export function ChatPanel({
     return pendingUploads.length ? [...path, ...pendingUploads] : path;
   }, [allMessages, activeLeafId]);
   const queueItems = activeId ? state.queuedBySession[activeId] : undefined;
-  const [queued, unreadSteers] = useMemo(() => {
+  const [queued, steers] = useMemo(() => {
     const items = queueItems ?? [];
     return [
       items.filter((item) => item.dispatchState !== "steering"),
       items.filter((item) => item.dispatchState === "steering"),
     ];
   }, [queueItems]);
+  const unreadSteers = steers.filter(({ id, text }) =>
+    !messages.some(({ parts }) => parts.some((part) => part.id.startsWith(`steer-${id}-`) && part.text === text)));
 
   const serverBusy = activeId ? state.busySessions.has(activeId) : false;
   const busy = serverBusy || messages.some((m) => m.id.startsWith(LOCAL_UPLOAD_PREFIX));
