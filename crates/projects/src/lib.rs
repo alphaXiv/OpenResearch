@@ -2,6 +2,7 @@
 
 pub mod artifacts;
 mod db;
+pub use artifacts::reconcile_slug_moves;
 pub mod demo;
 pub mod env;
 pub mod git;
@@ -178,10 +179,15 @@ pub fn remove_checkout(project: &LocalProject, chat: &str) {
     git::remove_session_worktree(project, chat);
 }
 
-fn unique_project_slug(store: &Store, base: &str) -> Result<String> {
+fn unique_project_slug_except(
+    store: &Store,
+    base: &str,
+    exclude_id: Option<&str>,
+) -> Result<String> {
     let taken: HashSet<String> = ProjectsDb(store)
         .list_local_projects()?
         .into_iter()
+        .filter(|project| Some(project.id.as_str()) != exclude_id)
         .map(|p| p.slug)
         .collect();
     if base != demo::PROJECT_SLUG && !taken.contains(base) {
@@ -195,6 +201,10 @@ fn unique_project_slug(store: &Store, base: &str) -> Result<String> {
         }
         n += 1;
     }
+}
+
+fn unique_project_slug(store: &Store, base: &str) -> Result<String> {
+    unique_project_slug_except(store, base, None)
 }
 
 pub(crate) fn project_slug_preview(store: &Store, name: &str) -> Result<String> {
@@ -558,15 +568,22 @@ fn record_promotion(
     let now = now_ms();
     let promoted = LocalProject {
         name: name.to_string(),
+        slug: unique_project_slug_except(store, &system::paths::slugify(name), Some(&project.id))?,
         repo_path: system::paths::canonicalize(target)?
             .to_string_lossy()
             .into_owned(),
         proposal: proposal.map(str::to_string),
-        created_at: now,
+        created_at: project.created_at,
         updated_at: now,
         ..project.clone()
     };
     ProjectsDb(store).promote_local_project(&promoted)?;
+    if let Err(error) = reconcile_slug_moves(store) {
+        eprintln!(
+            "orx: could not move the saved files of project {} to its new folder: {error:#}",
+            promoted.id
+        );
+    }
     Ok(promoted)
 }
 

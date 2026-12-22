@@ -22,6 +22,14 @@ pub struct ProjectActivitySummary {
 }
 
 #[derive(Debug, Clone)]
+pub struct ArtifactMove {
+    pub id: i32,
+    pub old_slug: String,
+    pub new_slug: String,
+    pub state: String,
+}
+
+#[derive(Debug, Clone)]
 pub struct OverleafLink {
     pub overleaf_project_id: String,
     pub host: String,
@@ -200,17 +208,70 @@ impl ProjectsDb<'_> {
     }
 
     pub fn promote_local_project(self, p: &LocalProject) -> Result<()> {
-        use schema::local_projects;
+        use schema::{local_projects, project_artifact_moves};
+        let tx = self.begin_immediate()?;
+        let old_slug: Option<String> = local_projects::table
+            .find(&p.id)
+            .select(local_projects::slug)
+            .first(&mut *self.conn())
+            .optional()?;
         let changed = diesel::update(local_projects::table.find(&p.id))
             .set((
                 local_projects::name.eq(&p.name),
+                local_projects::slug.eq(&p.slug),
                 local_projects::repo_path.eq(&p.repo_path),
-                local_projects::created_at.eq(p.created_at),
                 local_projects::updated_at.eq(p.updated_at),
                 local_projects::proposal_id.eq(&p.proposal),
             ))
             .execute(&mut *self.conn())?;
-        project_found(&p.id, changed)
+        project_found(&p.id, changed)?;
+        if let Some(old_slug) = old_slug {
+            if old_slug != p.slug {
+                diesel::insert_into(project_artifact_moves::table)
+                    .values((
+                        project_artifact_moves::project_id.eq(&p.id),
+                        project_artifact_moves::old_slug.eq(&old_slug),
+                        project_artifact_moves::new_slug.eq(&p.slug),
+                    ))
+                    .execute(&mut *self.conn())?;
+            }
+        }
+        tx.commit()
+    }
+
+    pub fn project_artifact_moves(self) -> Result<Vec<ArtifactMove>> {
+        use schema::project_artifact_moves;
+        Ok(project_artifact_moves::table
+            .order(project_artifact_moves::id.asc())
+            .select((
+                project_artifact_moves::id,
+                project_artifact_moves::old_slug,
+                project_artifact_moves::new_slug,
+                project_artifact_moves::state,
+            ))
+            .load::<(i32, String, String, String)>(&mut *self.conn())?
+            .into_iter()
+            .map(|(id, old_slug, new_slug, state)| ArtifactMove {
+                id,
+                old_slug,
+                new_slug,
+                state,
+            })
+            .collect())
+    }
+
+    pub fn mark_project_artifact_move_staged(self, id: i32) -> Result<()> {
+        use schema::project_artifact_moves;
+        diesel::update(project_artifact_moves::table.find(id))
+            .set(project_artifact_moves::state.eq("staged"))
+            .execute(&mut *self.conn())?;
+        Ok(())
+    }
+
+    pub fn delete_project_artifact_move(self, id: i32) -> Result<()> {
+        use schema::project_artifact_moves;
+        diesel::delete(project_artifact_moves::table.find(id)).execute(&mut *self.conn())?;
+        Ok(())
     }
 
     pub fn touch_local_project(self, id: &str) -> Result<()> {
