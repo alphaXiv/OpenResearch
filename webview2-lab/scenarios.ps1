@@ -465,7 +465,7 @@ function AsLimited($inner, $label) {
   Get-Content $out | ForEach-Object { Say "[limited] $_" }
 }
 $Uac = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
-function Block($on) { $h = 'C:\Windows\System32\drivers\etc\hosts'; if ($on) { Copy-Item $h "$Lab\hosts"; Add-Content $h '0.0.0.0 go.microsoft.com' } else { Copy-Item "$Lab\hosts" $h -Force }; ipconfig /flushdns | Out-Null }
+function Block($on) { $h = 'C:\Windows\System32\drivers\etc\hosts'; if ($on) { Copy-Item $h "$Lab\hosts"; Add-Content $h "`r`n0.0.0.0 go.microsoft.com" } else { Copy-Item "$Lab\hosts" $h -Force }; ipconfig /flushdns | Out-Null }
 function Scenario-fix_admin {
   Prepare; Section 'healthy: nothing new appears'; $env:LABEL = 'healthy'; Scenario-f_repair
   Section '#1223: files gone, limited admin, prompt approved by policy'; Set-ItemProperty $Uac ConsentPromptBehaviorAdmin 0; HideFiles; AsLimited f_quit quit; AsLimited f_repair approved
@@ -484,3 +484,9 @@ function Scenario-fix_first_install {
   Section 'removed again, new setup online'; Get-ChildItem "$env:LOCALAPPDATA\Microsoft\EdgeWebView" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue; Remove-Item "$($Views['HKCU'])\Clients\$Id" -Recurse -ErrorAction SilentlyContinue; InstallApp; State; $env:LABEL = 'aftersetup'; Scenario-f_repair
 }
 function Scenario-fix_override { Prepare; $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = 'C:\nowhere'; $env:LABEL = 'override'; Scenario-f_repair }
+function AsFilteredAdmin($inner) {
+  $secret = ConvertTo-SecureString ("Aa1!" + [guid]::NewGuid().ToString('N')) -AsPlainText -Force
+  New-LocalUser labuser -Password $secret -PasswordNeverExpires -ErrorAction SilentlyContinue | Out-Null; Add-LocalGroupMember -SID S-1-5-32-544 -Member labuser -ErrorAction SilentlyContinue; Add-LocalGroupMember -SID S-1-5-32-545 -Member labuser -ErrorAction SilentlyContinue
+  $script:Cred = [pscredential]::new("$env:COMPUTERNAME\labuser", $secret); AsStandard $inner
+}
+function Scenario-fix_filtered { Prepare; HideFiles; Set-ItemProperty $Uac ConsentPromptBehaviorAdmin 0; $env:LABEL = 'filtered'; AsFilteredAdmin f_repair }

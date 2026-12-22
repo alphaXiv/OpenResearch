@@ -37,7 +37,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: 6773f0d18847bf694c95f0033b28530116885d29
+          ref: 0719f8e484f7c58a693518fc169de14bba0b4e8e
       - run: |
           npm install -g pnpm
           pnpm --dir ui install --frozen-lockfile
