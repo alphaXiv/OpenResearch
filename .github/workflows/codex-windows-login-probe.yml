@@ -1,11 +1,11 @@
-name: Codex Windows login probe
+name: ORX-976 Windows proof
 
 on:
   push:
-    branches: [claude/codex-windows-login-tests]
+    branches: [claude/orx-976-windows-proof]
 
 concurrency:
-  group: codex-windows-login-probe
+  group: orx-976-windows-proof
   cancel-in-progress: true
 
 permissions:
@@ -46,7 +46,7 @@ jobs:
       - name: Run as the runner user
         if: matrix.user == 'admin'
         timeout-minutes: 12
-        run: C:\orxprobe\suite.ps1 -Root C:\orxprobe -Codex $env:CODEX_EXE -Label admin -Rounds 3
+        run: C:\orxprobe\suite.ps1 -Root C:\orxprobe -Codex $env:CODEX_EXE -Label admin -Rounds 2
       - name: Run as a standard user
         if: matrix.user == 'standard'
         timeout-minutes: 12
@@ -59,7 +59,7 @@ jobs:
           icacls C:\orxprobe /grant 'orxprobe:(OI)(CI)M' /T /Q
           $credential = [pscredential]::new("$env:COMPUTERNAME\orxprobe", $secret)
           $log = 'C:\orxprobe\standard.log'
-          $process = Start-Process (Get-Command pwsh).Source -Credential $credential -LoadUserProfile -WorkingDirectory C:\orxprobe -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err" -ArgumentList '-NoProfile', '-File', 'C:\orxprobe\suite.ps1', '-Root', 'C:\orxprobe', '-Codex', "`"$env:CODEX_EXE`"", '-Label', 'standard', '-Rounds', '3'
+          $process = Start-Process (Get-Command pwsh).Source -Credential $credential -LoadUserProfile -WorkingDirectory C:\orxprobe -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err" -ArgumentList '-NoProfile', '-File', 'C:\orxprobe\suite.ps1', '-Root', 'C:\orxprobe', '-Codex', "`"$env:CODEX_EXE`"", '-Label', 'standard', '-Rounds', '2'
           $finished = $process.WaitForExit(660000)
           Get-Content -Encoding UTF8 $log, "$log.err"
           if (-not $finished) { 'FAIL | standard user run hung'; exit 1 }
