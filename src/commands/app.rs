@@ -301,6 +301,22 @@ pub async fn run() {
             None => return,
         }
     };
+    #[cfg(windows)]
+    if wry::webview_version().is_err() {
+        let answer = rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title("OpenResearch can't open its window")
+            .set_description("Microsoft Edge WebView2, which shows the window, is missing or damaged. Repairing it takes about a minute and may need an administrator. OpenResearch opens when it's done.")
+            .set_buttons(rfd::MessageButtons::OkCancelCustom("Repair".into(), "Quit".into()))
+            .show();
+        if answer != rfd::MessageDialogResult::Custom("Repair".into()) {
+            return;
+        }
+        if let Err(error) = crate::updates::windows::repair_webview2().await {
+            crate::show_error_dialog(&format!("Could not repair WebView2.\n\n{error}"));
+            return;
+        }
+    }
     crate::updates::note_startup_image();
     #[cfg(target_os = "linux")]
     hydrate_shell_env().await;
