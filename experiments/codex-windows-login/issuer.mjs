@@ -31,7 +31,7 @@ export async function issuer() {
       if (url === '/api/accounts/deviceauth/token') return json(200, { authorization_code: 'fake-code', code_challenge: 'c', code_verifier: 'v' })
       if (url === '/oauth/token') {
         if (text.includes('authorization_code')) {
-          const { id_token, access_token, refresh_token } = state.grant('orx').tokens
+          const { id_token, access_token, refresh_token } = state.grant(state.families.has('orx') ? 'extra' : 'orx').tokens
           return json(200, { id_token, access_token, refresh_token })
         }
         if (text.includes('token-exchange')) return json(400, { error: 'none' })

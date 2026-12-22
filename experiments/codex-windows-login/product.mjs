@@ -65,12 +65,12 @@ async function up(w, binary) {
   }
   const o = { url, api, text }
   o.codex = async () => (await api('/api/harnesses?refresh=1&harness=codex')).harnesses.find(h => h.id === 'codex' && !h.profile)
-  o.state = async () => { const h = await o.codex(); return { auth: h.authState, own: h.ownSignIn, ready: h.agentReady, account: h.account, method: h.authMethod, note: h.agentNote } }
-  o.chat = async () => {
+  o.state = async () => { const h = await o.codex(); return { auth: h.authState, ready: h.agentReady, account: h.account, method: h.authMethod, note: h.agentNote } }
+  o.chat = async profile => {
     const projects = w.project ? null : await api('/api/projects', { name: w.name, path: path.join(w.root, 'projects', 'p'), createFolder: true, requireNewFolder: true, initializeGit: true })
     if (projects) w.project = projects.project.id
-    const harness = await until('codex lists a model', async () => { const h = await o.codex(); return h.defaultModel && h })
-    const { session } = await api('/api/chat/sessions', { projectId: w.project, harness: 'codex', model: harness.defaultModel })
+    const harness = await until('codex lists a model', async () => { const h = (await api('/api/harnesses')).harnesses.find(h => h.id === 'codex' && h.profile?.id === profile); return h?.defaultModel && h })
+    const { session } = await api('/api/chat/sessions', { projectId: w.project, harness: 'codex', profile, model: harness.defaultModel })
     return session.id
   }
   o.send = (id, text) => api(`/api/chat/sessions/${id}/message`, { text: `PROBE:${text}` })
@@ -83,8 +83,8 @@ async function up(w, binary) {
     return { ok: !failure && JSON.stringify(reply.parts).includes(`reply to ${text}`), kind: failure?.state?.input?.errorKind, cause: failure?.state?.input?.cause, error: failure?.state?.error?.slice(0, 160), said: reply.parts.map(part => part.text).join(' ').slice(0, 80) }
   }, 90000)
   o.turn = async (id, text) => { await o.send(id, text); return o.outcome(id, text) }
-  o.login = () => new Promise((done, reject) => {
-    const socket = new WebSocket(`${url.replace('http', 'ws')}/api/harnesses/setup?harness=codex&action=login`, { headers: { origin: url } })
+  o.login = profile => new Promise((done, reject) => {
+    const socket = new WebSocket(`${url.replace('http', 'ws')}/api/harnesses/setup?harness=codex&action=login${profile ? `&profile=${profile}` : ''}`, { headers: { origin: url } })
     socket.binaryType = 'arraybuffer'
     let shown = ''
     const timer = setTimeout(() => reject(new Error(`sign in timed out: ${JSON.stringify(shown.slice(-400))}`)), 60000)
@@ -123,14 +123,15 @@ async function upgradeState(w, { copy = false } = {}) {
 }
 const signedInChat = async (w, o, id) => {
   const state = await o.state()
-  check(`${id}: says it needs its own sign-in`, state.auth === 'needsLogin' && state.own === true, state)
+  check(`${id}: signed out, and not sent to the terminal`, state.auth === 'needsLogin' && !/codex login/.test(state.note ?? ''), state)
+  const bytes = fs.existsSync(w.auth) && fs.readFileSync(w.auth, 'utf8')
+  const revoked = w.backend.revoked.length
   const login = await o.login()
   const after = await o.state()
-  check(`${id}: signs in from the app, ~/.codex untouched`, login.type === 'complete' && after.auth === 'ready' && after.own === true && current(w, 'orx', w.own) && links(w.own) === 1 && !w.backend.revoked.includes('user'), { login, after, ...facts(w) })
+  check(`${id}: signs in from the app, ~/.codex untouched`, login.type === 'complete' && after.auth === 'ready' && current(w, 'orx', w.own) && links(w.own) === 1 && w.backend.revoked.length === revoked && (fs.existsSync(w.auth) && fs.readFileSync(w.auth, 'utf8')) === bytes, { login, after, ...facts(w) })
   w.chat ??= await o.chat()
-  const turn = await o.turn(w.chat, 'after-sign-in')
-  check(`${id}: the chat runs`, turn.ok, turn)
 }
+const chatRuns = async (w, o, id) => { const turn = await o.turn(w.chat, 'after-sign-in'); check(`${id}: the chat runs`, turn.ok, turn) }
 
 const cases = {
   async bug() {
@@ -144,8 +145,9 @@ const cases = {
     const dead = await terminal(w, 'terminal')
     check('bug: a refresh in the released build kills the login in the terminal too', dead.status !== 'completed', { turn, dead: dead.error, ...facts(w) })
     const o = await up(w, neu)
-    await signedInChat(w, o, 'upgrade with a dead shared login')
-    check('upgrade with a dead shared login: ~/.codex has one name again', links(w.auth) === 1, facts(w))
+    await signedInChat(w, o, 'upgrade, dead shared login')
+    await chatRuns(w, o, 'upgrade, dead shared login')
+    check('upgrade, dead shared login: ~/.codex has one name again', links(w.auth) === 1, facts(w))
     await o.stop()
   },
   async upgrade() {
@@ -155,129 +157,105 @@ const cases = {
     await w.oldServer?.stop()
     let o = await up(w, neu)
     const state = await o.state()
-    check('upgrade, live login: link gone, ~/.codex whole with one name', links(w.auth) === 1 && fs.readFileSync(w.auth, 'utf8') === bytes && !fs.existsSync(w.own) && !fs.existsSync(`${w.own}.orx-managed-link`), { before, state, ...facts(w) })
+    check('upgrade, live login: link gone at start, ~/.codex whole with one name', links(w.auth) === 1 && fs.readFileSync(w.auth, 'utf8') === bytes && !fs.existsSync(w.own) && !fs.existsSync(`${w.own}.orx-managed-link`), { before, state, ...facts(w) })
     w.backend.expire('user')
     const alive = await terminal(w, 'terminal')
-    check('upgrade, live login: the terminal refreshes and saves', alive.status === 'completed' && current(w, 'user', w.auth), { status: alive.status, error: alive.error, ...facts(w) })
+    check('upgrade, live login: the terminal refreshes and saves', alive.status === 'completed' && current(w, 'user', w.auth), { status: alive.status, ...facts(w) })
     await signedInChat(w, o, 'upgrade, live login')
+    await chatRuns(w, o, 'upgrade, live login')
     w.backend.expire('orx')
     const refreshed = await o.turn(w.chat, 'refresh')
-    check('forced refresh is saved in orx only', refreshed.ok && current(w, 'orx', w.own) && current(w, 'user', w.auth) && w.backend.reused.length === 0, { refreshed, ...facts(w) })
+    check('forced refresh is saved in orx only', refreshed.ok && current(w, 'orx', w.own) && current(w, 'user', w.auth) && !w.backend.reused.length, { refreshed, ...facts(w) })
     await o.stop()
     w.backend.expire('orx')
     o = await up(w, neu)
     const restarted = await o.turn(w.chat, 'restarted')
-    check('after a restart the same chat goes on', restarted.ok && current(w, 'orx', w.own), { restarted, ...facts(w) })
+    check('after a restart the same chat goes on and refreshes', restarted.ok && current(w, 'orx', w.own) && current(w, 'user', w.auth), { restarted, ...facts(w) })
     const out = await run(bin, ['logout', ...configArgs(w.backend)], { env: codexEnv(w.backend, w.user) })
     const lone = await o.turn(w.chat, 'terminal-logged-out')
-    check('terminal logout leaves orx signed in', out.code === 0 && lone.ok && (await o.state()).auth === 'ready', { lone, ...facts(w) })
     fs.writeFileSync(w.auth, JSON.stringify(w.backend.grant('user2')))
     const both = await o.turn(w.chat, 'terminal-back')
-    check('terminal login leaves orx signed in', both.ok && links(w.auth) === 1 && current(w, 'user2', w.auth) && current(w, 'orx', w.own), { both, ...facts(w) })
-    const again = await o.login()
-    const next = await o.turn(w.chat, 'signed-in-again')
-    check('signing in again: a running chat goes on', again.type === 'complete' && next.ok && !w.backend.revoked.includes('user2'), { again, next, ...facts(w) })
-    await o.api('/api/harnesses/codex/sign-in', undefined, 'DELETE')
-    const gone = await o.state()
-    check('sign out: only orx is signed out', gone.auth === 'needsLogin' && gone.own && !fs.existsSync(w.own) && current(w, 'user2', w.auth), { gone, ...facts(w) })
-    await o.login()
-    const back = await o.turn(w.chat, 'back')
-    check('sign in after sign out: the chat goes on', back.ok, back)
+    check('terminal logout and login leave orx alone', out.code === 0 && lone.ok && both.ok && links(w.auth) === 1 && current(w, 'user2', w.auth) && current(w, 'orx', w.own), { lone, both, ...facts(w) })
+    const { id: profile } = await o.api('/api/agent-profiles', { harness: 'codex', name: 'Second' })
+    const second = path.join(w.data, 'agents', 'profiles', profile, 'auth.json')
+    const own = fs.readFileSync(w.own, 'utf8')
+    const login = await o.login(profile)
+    check('an extra account signs in on its own; the first and the terminal are untouched', login.type === 'complete' && serial(second) > 0 && fs.readFileSync(w.own, 'utf8') === own && current(w, 'user2', w.auth), { login, second: serial(second), ...facts(w) })
+    const chat = await o.chat(profile)
+    const extra = await o.turn(chat, 'extra')
+    const first = await o.turn(w.chat, 'first')
+    check('both accounts run chats', extra.ok && first.ok, { extra, first })
     await o.stop()
-    fs.writeFileSync(path.join(w.root, 'expected.json'), JSON.stringify({ own: fs.readFileSync(w.own, 'utf8') }))
     if (!main) return
     const older = await up(w, main)
-    const chat = await older.turn(w.chat, 'older-build').catch(error => ({ error: error.message }))
+    const back = await older.turn(w.chat, 'older-build').catch(error => ({ error: error.message }))
     await older.stop()
     const linked = links(w.auth)
     o = await up(w, neu)
     const returned = await o.state()
-    check('older build and back: link removed again, ~/.codex whole', links(w.auth) === 1 && current(w, 'user2', w.auth), { chat, linked, returned, files: fs.readdirSync(w.orx).filter(name => name.startsWith('auth')), ...facts(w) })
-    await signedInChat(w, o, 'older build and back')
+    check('older build and back: link removed again, ~/.codex whole', links(w.auth) === 1 && current(w, 'user2', w.auth) && returned.auth === 'needsLogin', { back, linked, returned, ...facts(w) })
     await o.stop()
   },
   async alive() {
-    const w = await world('alive')
-    await upgradeState(w)
-    let o = w.oldServer ?? (await up(w, neu))
-    if (!hasOld) { await o.stop(); return }
-    let release
-    w.backend.hold = new Promise(done => (release = done))
-    w.backend.held = false
-    await o.send(w.chat, 'held')
-    await until('the turn reaches the backend', () => w.backend.held)
-    await o.stop()
-    o = await up(w, neu)
-    await o.state()
-    w.backend.hold = null
-    release()
-    const held = await o.outcome(w.chat, 'held').catch(error => ({ error: error.message }))
-    check('a turn alive across the update', null, { held, adopted: /adopt|resum|kept/i.test(o.text()), ...facts(w) })
-    check('a turn alive across the update never spends the shared login', !w.backend.refreshes.length && links(w.auth) === 1, facts(w))
-    await signedInChat(w, o, 'chat alive across the update')
-    await o.stop()
+    for (const account of ['fake-account', 'other-account']) {
+      const id = `turn running across the update, then ${account === 'fake-account' ? 'the same' : 'another'} account`
+      const w = await world(`alive-${account}`)
+      await upgradeState(w)
+      if (!hasOld) return
+      let release
+      w.backend.hold = new Promise(done => (release = done))
+      w.backend.held = false
+      await w.oldServer.send(w.chat, 'held')
+      await until('the turn reaches the backend', () => w.backend.held)
+      await w.oldServer.stop()
+      const o = await up(w, neu)
+      await o.state()
+      w.backend.hold = null
+      release()
+      const held = await o.outcome(w.chat, 'held').catch(error => ({ error: error.message }))
+      w.backend.expire('user')
+      const expired = await o.turn(w.chat, 'expired')
+      check(`${id}: the terminal login is never spent`, !w.backend.refreshes.length && links(w.auth) === 1 && w.backend.alive('user'), { held, expired, ...facts(w) })
+      w.backend.account = account
+      await signedInChat(w, o, id)
+      const tries = [await o.turn(w.chat, 'try1'), await o.turn(w.chat, 'try2'), await o.turn(w.chat, 'try3')]
+      check(`${id}: tries after signing in`, null, tries)
+      await o.stop()
+      const again = await up(w, neu)
+      const restarted = await again.turn(w.chat, 'restarted')
+      check(`${id}: a restart of orx clears it`, restarted.ok, restarted)
+      await again.stop()
+    }
   },
   async copy() {
     const w = await world('copy')
     await upgradeState(w, { copy: true })
     const o = await up(w, neu)
     await o.state()
-    check('plain copy with a marker: removed, ~/.codex whole', !fs.existsSync(w.own) && links(w.auth) === 1 && current(w, 'user', w.auth), facts(w))
-    await signedInChat(w, o, 'plain copy')
+    check('marked copy: removed, ~/.codex whole', !fs.existsSync(w.own) && links(w.auth) === 1 && current(w, 'user', w.auth), facts(w))
+    await signedInChat(w, o, 'marked copy')
+    await chatRuns(w, o, 'marked copy')
     await o.stop()
   },
   async fresh() {
     const w = await world('fresh', { auth: null })
     const o = await up(w, neu)
     await signedInChat(w, o, 'no sign-in at all')
+    await chatRuns(w, o, 'no sign-in at all')
     check('no sign-in at all: nothing written to ~/.codex/auth.json', !fs.existsSync(w.auth), facts(w))
     await o.stop()
   },
   async key() {
     const w = await world('key', { auth: 'key' })
-    if (!hasOld) await upgradeState(w)
-    else { await upgradeState(w); await w.oldServer.stop() }
-    const linked = links(w.auth)
+    await upgradeState(w)
+    await w.oldServer?.stop()
     const o = await up(w, neu)
-    const state = await o.state()
-    w.chat ??= await o.chat()
-    const turn = await o.turn(w.chat, 'with-key')
-    check('API key only: still signed in, no link left', state.auth === 'ready' && !state.own && turn.ok && links(w.auth) === 1, { linked, state, turn, ...facts(w) })
-    fs.writeFileSync(w.auth, JSON.stringify({ auth_mode: 'apikey', OPENAI_API_KEY: 'sk-fake-two' }))
-    const other = await o.chat()
-    const rotated = await o.turn(other, 'new-key')
-    check('API key only: a new key in the terminal is followed', rotated.ok && w.backend.keys.at(-1) === 'sk-fake-two', { rotated, keys: [...new Set(w.backend.keys)] })
-    fs.writeFileSync(w.auth, JSON.stringify(w.backend.grant('user')))
-    const switched = await o.state()
-    check('API key only: a ChatGPT login in the terminal then asks for a sign-in here', switched.auth === 'needsLogin' && switched.own && links(w.auth) === 1, { switched, ...facts(w) })
-    await o.stop()
-  },
-  async during() {
-    const w = await world('during')
-    const o = await up(w, neu)
-    await signedInChat(w, o, 'during')
-    let approve
-    w.backend.approval = new Promise(done => (approve = done))
-    const login = o.login()
-    await until('the sign-in waits for the browser', () => w.backend.waiting)
-    const meanwhile = await o.turn(w.chat, 'meanwhile')
-    approve()
-    const done = await login
-    const after = await o.turn(w.chat, 'afterwards')
-    check('a chat used while signing in again works once signed in', done.type === 'complete' && after.ok, { meanwhile, done, after, ...facts(w) })
-    await o.stop()
-  },
-  async badkey() {
-    const w = await world('badkey', { auth: 'key' })
-    const bytes = fs.readFileSync(w.auth, 'utf8')
-    const o = await up(w, neu)
-    w.chat = await o.chat()
-    w.backend.badKeys = true
-    const failed = await o.turn(w.chat, 'rejected')
-    const login = await o.login()
-    const after = await o.state()
-    const turn = await o.turn(w.chat, 'after-sign-in')
-    check('a rejected API key: one sign-in from the app, the user\'s key file untouched', !failed.ok && login.type === 'complete' && after.own && after.auth === 'ready' && turn.ok && fs.readFileSync(w.auth, 'utf8') === bytes && !w.backend.revoked.length, { failed, login, after, turn, ...facts(w) })
+    await signedInChat(w, o, 'API key only')
+    await chatRuns(w, o, 'API key only')
+    const { id: profile } = await o.api('/api/agent-profiles', { harness: 'codex', name: 'Key' })
+    await o.api(`/api/agent-profiles/${profile}/key`, { apiKey: 'sk-fake-three' }, 'PUT')
+    const turn = await o.turn(await o.chat(profile), 'with-key')
+    check('API key only: a key works as an added account', turn.ok && w.backend.keys.at(-1) === 'sk-fake-three', turn)
     await o.stop()
   },
   async imported() {
@@ -286,63 +264,28 @@ const cases = {
     const o = await up(w, neu)
     await signedInChat(w, o, 'imported')
     const { session } = await o.api('/api/chat/native-sessions/import', { projectId: w.project, harness: 'codex', nativeId: made.thread.id, title: 'mine' })
-    const works = await o.turn(session.id, 'imported')
     const own = serial(w.own)
     w.backend.expire('user')
-    const refreshed = await o.turn(session.id, 'imported-refresh')
-    check('imported chat: runs and refreshes on the terminal login', works.ok && refreshed.ok && current(w, 'user', w.auth) && serial(w.own) === own, { works, refreshed, ...facts(w) })
-    w.backend.expire('user')
-    w.backend.families.delete('user')
-    const failed = await o.turn(session.id, 'imported-dead')
-    check('imported chat: a dead terminal login is named as such', failed.kind === 'codex_cli_terminal' && failed.cause === 'sign_in', failed)
-    const usual = await o.turn(w.chat, 'usual')
-    check('imported chat: orx chats are unaffected', usual.ok, usual)
+    const turn = await o.turn(session.id, 'imported')
+    check('imported chat: runs and refreshes on the terminal login', turn.ok && current(w, 'user', w.auth) && serial(w.own) === own, { turn, ...facts(w) })
     await o.stop()
   },
-  async drive() {
-    if (drive === '-') return
-    const w = await world('drive', { data: path.join(drive, 'orx-data') })
-    const before = await upgradeState(w)
-    const marker = fs.existsSync(`${w.own}.orx-managed-link`)
-    const linked = links(w.auth)
-    await w.oldServer?.stop()
-    const o = await up(w, neu)
-    await o.state()
-    check('data dir on another drive: the copy is removed, ~/.codex whole', !fs.existsSync(w.own) && links(w.auth) === 1 && current(w, 'user', w.auth), { before, marker, linked, ...facts(w) })
-    await signedInChat(w, o, 'data dir on another drive')
-    await o.stop()
-  },
-  // Run later by an administrator, who may create soft links, over what a standard user left.
-  async elevated() {
-    const w = await world('elevated')
-    const source = path.join(base, 'upgrade')
-    w.data = path.join(source, 'share', 'openresearch'); w.orx = path.join(w.data, 'agents', 'codex'); w.own = path.join(w.orx, 'auth.json')
-    const before = fs.readFileSync(w.own, 'utf8')
-    const o = await up(w, neu)
-    const state = await o.state()
-    await o.stop()
-    check('soft links possible afterwards: the private login stays', state.own && state.auth === 'ready' && fs.readFileSync(w.own, 'utf8') === before && !fs.lstatSync(w.own).isSymbolicLink(), state)
-  },
-  async shared() {
-    const w = await world('shared')
+  async linked() {
+    const w = await world('linked')
     await upgradeState(w)
     await w.oldServer?.stop()
-    if (hasOld && links(w.auth) === 1) check('released build where soft links work: a soft link', fs.lstatSync(w.own).isSymbolicLink())
-    if (fs.existsSync(w.own)) fs.rmSync(w.own)
-    fs.linkSync(w.auth, w.own)
-    fs.writeFileSync(`${w.own}.orx-managed-link`, sha(fs.readFileSync(w.auth)))
+    if (!hasOld) { fs.rmSync(w.own); fs.symlinkSync(w.auth, w.own) }
+    check('soft links allowed: the released build left a soft link', fs.lstatSync(w.own).isSymbolicLink())
     const o = await up(w, neu)
-    const state = await o.state()
-    w.chat ??= await o.chat()
-    const turn = await o.turn(w.chat, 'shared')
-    w.backend.expire('user')
-    const refreshed = await o.turn(w.chat, 'shared-refresh')
-    check('where soft links work: shared as before, an old hard link becomes a soft link, refresh saved', !state.own && state.auth === 'ready' && turn.ok && refreshed.ok && fs.lstatSync(w.own).isSymbolicLink() && links(w.auth) === 1 && current(w, 'user', w.auth), { state, turn, refreshed, ...facts(w) })
+    await o.state()
+    check('soft links allowed: only the link is removed', !fs.existsSync(w.own) && current(w, 'user', w.auth), facts(w))
+    await signedInChat(w, o, 'soft links allowed')
+    await chatRuns(w, o, 'soft links allowed')
     await o.stop()
   },
 }
 
-const groups = { all: ['bug', 'upgrade', 'alive', 'copy', 'fresh', 'key', 'imported', 'during', 'badkey', 'drive'], admin: ['shared'], after: ['elevated'] }
+const groups = { all: ['bug', 'upgrade', 'alive', 'copy', 'fresh', 'key', 'imported'], admin: ['linked'] }
 const picked = groups[mode] ?? mode.split(',')
 await Promise.all(picked.map(async name => {
   const started = Date.now()

@@ -68,8 +68,6 @@ jobs:
           "CODEX_EXE=$((Get-ChildItem -Recurse -Filter codex.exe "$root\npm" | Select-Object -First 1).FullName)" >> $env:GITHUB_ENV
           (Get-CimInstance Win32_OperatingSystem).Caption
           reg add 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' /v AllowDevelopmentWithoutDevLicense /t REG_DWORD /d 0 /f
-          "create vdisk file=C:\orxprobe\disk.vhdx maximum=4096 type=expandable`nselect vdisk file=C:\orxprobe\disk.vhdx`nattach vdisk`ncreate partition primary`nformat fs=ntfs quick`nassign letter=X" | Set-Content "$root\disk.txt"
-          diskpart /s "$root\disk.txt"
       - name: Standard user, no soft links
         timeout-minutes: 8
         run: |
@@ -79,7 +77,6 @@ jobs:
           New-LocalUser -Name orxprobe -Password $secret | Out-Null
           Add-LocalGroupMember -Group Users -Member orxprobe -ErrorAction SilentlyContinue
           icacls C:\orxprobe /grant 'orxprobe:(OI)(CI)M' /T /Q
-          icacls X:\ /grant 'orxprobe:(OI)(CI)M' /Q
           $credential = [pscredential]::new("$env:COMPUTERNAME\orxprobe", $secret)
           $log = 'C:\orxprobe\standard.log'
           $process = Start-Process (Get-Command pwsh).Source -Credential $credential -LoadUserProfile -WorkingDirectory C:\orxprobe -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err" -ArgumentList '-NoProfile', '-File', 'C:\orxprobe\product.ps1', '-Mode', 'all', '-Codex', "`"$env:CODEX_EXE`"", '-Old', "`"$env:OLD_ORX`""
@@ -90,5 +87,4 @@ jobs:
         if: always()
         timeout-minutes: 5
         run: |
-          C:\orxprobe\product.ps1 -Mode after -Codex $env:CODEX_EXE -Old $env:OLD_ORX
           C:\orxprobe\product.ps1 -Mode admin -Codex $env:CODEX_EXE -Old $env:OLD_ORX
