@@ -1,0 +1,62 @@
+name: webview2 lab
+
+on:
+  push:
+    branches: [claude/webview2-analysis]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: webview2-lab
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    outputs:
+      scenarios: ${{ steps.pick.outputs.scenarios }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: pick
+        run: |
+          "scenarios=$(Get-Content webview2-lab/run.json -Raw | ConvertFrom-Json | ConvertTo-Json -Compress -AsArray)" >> $env:GITHUB_OUTPUT
+      - run: cargo build --release --manifest-path webview2-lab/Cargo.toml
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe
+          path: webview2-lab/target/release/webview2-lab.exe
+
+  scenario:
+    needs: probe
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.probe.outputs.scenarios) }}
+    name: ${{ matrix.name }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: probe
+          path: C:\lab\probe
+      - env:
+          SCENARIO: ${{ matrix.name }}
+        run: ./webview2-lab/lab.ps1 -Scenario $env:SCENARIO
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shots-${{ matrix.name }}-${{ matrix.os }}
+          path: C:\lab\shots
+          if-no-files-found: ignore

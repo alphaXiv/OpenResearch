@@ -1,0 +1,7 @@
+[
+  {"name": "baseline", "os": "windows-latest"},
+  {"name": "baseline", "os": "windows-2022"},
+  {"name": "baseline", "os": "windows-11-arm"},
+  {"name": "issue_bootstrapper", "os": "windows-latest"},
+  {"name": "issue_standalone", "os": "windows-latest"}
+]

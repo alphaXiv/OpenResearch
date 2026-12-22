@@ -1,0 +1,199 @@
+function Scenario-baseline {
+  Section 'healthy runner'; State; Probes
+  Get-ChildItem "$Machine\ClientState\$Id" -ErrorAction SilentlyContinue | ForEach-Object { Say $_.Name }
+  Get-ItemProperty "$Machine\Clients\$Id", "$Machine\ClientState\$Id" | Format-List * | Out-String | Write-Host
+  Section 'timing, warm'; 1..3 | ForEach-Object { RunProbe version; RunProbe env; RunProbe controller }
+  Section 'the shipped app'; InstallApp; RunApp healthy
+  Section 'installers on a healthy runtime'; Bootstrap; Standalone; State
+}
+function Scenario-issue_bootstrapper {
+  State; HideFiles; State; Probes
+  Section 'the shipped app in this state'; InstallApp; RunApp broken
+  Section 'bootstrapper'; Bootstrap; State; Probes; UpdateLog
+  Section 'then standalone'; Standalone; State; Probes
+  Section 'then delete Clients key and bootstrapper'; Remove-Item "$Machine\Clients\$Id" -Recurse; State; Bootstrap; State; Probes; RunApp repaired
+}
+function Scenario-issue_standalone {
+  HideFiles; State; Probes
+  Section 'standalone'; Standalone; State; Probes; UpdateLog
+  Section 'then delete Clients key and standalone'; Remove-Item "$Machine\Clients\$Id" -Recurse -ErrorAction SilentlyContinue; Standalone; State; Probes
+}
+function Scenario-issue_whole_folder {
+  StopWebView; $script:Version = 'all'; Move-Item (Split-Path $Runtime) "$Lab\kept-all"; State; Probes
+  Section 'bootstrapper'; Bootstrap; State; Probes
+  Section 'delete only the pv value, bootstrapper'; Remove-ItemProperty "$Machine\Clients\$Id" pv -ErrorAction SilentlyContinue; Bootstrap; State; Probes
+}
+function Scenario-issue_pv_zero {
+  HideFiles; Set-ItemProperty "$Machine\Clients\$Id" pv '0.0.0.0'; State; OurCheck
+  Section 'bootstrapper with pv 0.0.0.0'; Bootstrap; State; Probes
+}
+function Scenario-issue_edge_setup {
+  $entry = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Microsoft EdgeWebView'
+  $line = Value $entry 'UninstallString'; HideFiles; Say "registered uninstall: $line ; its program exists: $(Test-Path "$Runtime\$Version\Installer\setup.exe")"
+  $setup = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\*\Installer\setup.exe" | Select-Object -First 1
+  Section "Edge's own setup.exe uninstalling WebView2: $setup"
+  RunExe 'edge-setup' $setup.FullName '--uninstall --msedgewebview --system-level --force-uninstall --verbose-logging'; State
+  Bootstrap; State; Probes
+}
+function Scenario-repair_commands {
+  $setup = "$Lab\setup-copy\setup.exe"; State
+  $v = Split-Path (Value "$Machine\ClientState\$Id" 'EBWebView') -Leaf
+  Copy-Item "$Runtime\$v\Installer" "$Lab\setup-copy" -Recurse
+  Section 'registered repair on a healthy runtime'
+  $modify = Value 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Microsoft EdgeWebView' 'ModifyPath'; Say "ModifyPath=$modify"
+  Section 'files gone but the installer folder left behind'
+  StopWebView; Get-ChildItem "$Runtime\$v" -Exclude Installer | Remove-Item -Recurse -Force; State; Probes
+  RunExe 'setup-repair' "$Runtime\$v\Installer\setup.exe" '--msedgewebview --system-level --repair --verbose-logging' 120; State; RunProbe controller
+  Bootstrap; State; RunProbe controller
+}
+function Scenario-registry_ebwebview_missing {
+  Remove-ItemProperty "$Machine\ClientState\$Id" EBWebView; Say 'BREAK removed ClientState EBWebView; files and Clients pv untouched'; State; Probes
+  Section 'the shipped app'; InstallApp; RunApp ebwebview
+  Section 'bootstrapper'; Bootstrap; State; Probes
+  Section 'delete Clients key, bootstrapper'; Remove-Item "$Machine\Clients\$Id" -Recurse -ErrorAction SilentlyContinue; Bootstrap; State; Probes
+}
+function Scenario-registry_clients_missing {
+  Remove-Item "$Machine\Clients\$Id" -Recurse; Say 'BREAK removed Clients key; files and ClientState untouched'; State; Probes
+  Section 'our installer runs the bootstrapper for a working runtime'; InstallApp; State; Probes
+}
+function Scenario-registry_pv_values {
+  $good = Value "$Machine\Clients\$Id" 'pv'
+  foreach ($pv in '0.0.0.0', '', 'garbage', '1.2', '999.0.0.0') { Section "pv '$pv'"; Set-ItemProperty "$Machine\Clients\$Id" pv $pv; State; OurCheck; RunProbe version; RunProbe controller }
+  Set-ItemProperty "$Machine\Clients\$Id" pv $good
+  $dir = Value "$Machine\ClientState\$Id" 'EBWebView'
+  foreach ($path in '', 'garbage', 'C:\nowhere\143.0.1.1', (Split-Path $dir), "$dir\") { Section "EBWebView '$path'"; Set-ItemProperty "$Machine\ClientState\$Id" EBWebView $path; OurCheck; RunProbe version; RunProbe controller }
+}
+function Scenario-registry_mixed {
+  $user = $Views['HKCU']; $dir = Value "$Machine\ClientState\$Id" 'EBWebView'; $v = Split-Path $dir -Leaf
+  function Fake($root, $pv, $path) { New-Item -Force "$root\Clients\$Id", "$root\ClientState\$Id" | Out-Null; Set-ItemProperty "$root\Clients\$Id" pv $pv; Set-ItemProperty "$root\ClientState\$Id" EBWebView $path }
+  Section 'machine good, user stale'; Fake $user '123.0.2420.97' 'C:\nowhere\123.0.2420.97'; State; Probes
+  Section 'machine good, user stale and claiming newer'; Fake $user '999.0.0.0' 'C:\nowhere\999.0.0.0'; State; Probes
+  Section 'machine stale, user good'; StopWebView
+  New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\Microsoft\EdgeWebView\Application" | Out-Null
+  Copy-Item "$Runtime\$v" "$env:LOCALAPPDATA\Microsoft\EdgeWebView\Application\$v" -Recurse
+  HideFiles; Fake $user $v "$env:LOCALAPPDATA\Microsoft\EdgeWebView\Application\$v"; State; Probes
+  Section 'both stale'; Remove-Item -Recurse -Force "$env:LOCALAPPDATA\Microsoft\EdgeWebView\Application\$v"; State; Probes; Bootstrap; State; Probes
+  Section 'both stale, only the machine key deleted'; Remove-Item "$Machine\Clients\$Id" -Recurse; Bootstrap; State; Probes
+}
+function Scenario-files_damaged {
+  $dir = Value "$Machine\ClientState\$Id" 'EBWebView'
+  $cases = @('EBWebView\x64\EmbeddedBrowserWebView.dll', 'msedgewebview2.exe', 'msedge.dll', 'icudtl.dat', 'resources.pak', 'msedge_elf.dll')
+  foreach ($file in $cases) {
+    foreach ($kind in 'missing', 'empty', 'truncated') {
+      if ($kind -eq 'empty' -and $file -notmatch 'dll$|exe$') { continue }
+      Section "$file $kind"; StopWebView
+      $path = "$dir\$file"; if (!(Test-Path $path)) { Say '  not in this runtime'; continue }
+      Move-Item $path "$Lab\one-file" -Force
+      if ($kind -eq 'empty') { New-Item $path -ItemType File | Out-Null }
+      if ($kind -eq 'truncated') { $in = [IO.File]::OpenRead("$Lab\one-file"); $out = [IO.File]::Create($path); $buf = [byte[]]::new([Math]::Min(65536, [int]($in.Length / 2))); $n = $in.Read($buf, 0, $buf.Length); $out.Write($buf, 0, $n); $in.Close(); $out.Close() }
+      OurCheck; RunProbe version @() 15; RunProbe env @() 15; RunProbe controller @() 15
+      StopWebView; if (Test-Path $path) { Remove-Item $path -Force }; Move-Item "$Lab\one-file" $path
+    }
+  }
+  Section 'restored'; RunProbe controller
+}
+function Scenario-damaged_repair {
+  $dir = Value "$Machine\ClientState\$Id" 'EBWebView'; StopWebView; Remove-Item "$dir\msedge.dll" -Force; Say 'BREAK msedge.dll missing, loader DLL present'; State; Probes
+  Section 'the shipped app'; InstallApp; RunApp damaged 60
+  Section 'bootstrapper'; Bootstrap; Probes
+  Section 'standalone'; Standalone; State; Probes
+  Section 'registered repair'; RunExe 'setup-repair' "$dir\Installer\setup.exe" '--msedgewebview --system-level --repair --verbose-logging' 120; RunProbe controller
+  Section 'delete Clients key, bootstrapper'; Remove-Item "$Machine\Clients\$Id" -Recurse; Bootstrap; State; Probes
+}
+function Scenario-overrides {
+  Section 'WEBVIEW2_BROWSER_EXECUTABLE_FOLDER missing folder'; $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = 'C:\nowhere'; Probes; $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = $null
+  Section 'WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = Edge itself'; $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = (Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\Edge\Application" -Directory | Where-Object Name -match '^\d' | Select-Object -First 1).FullName; Say $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER; Probes; $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = $null
+  Section 'WEBVIEW2_USER_DATA_FOLDER unusable'; $env:WEBVIEW2_USER_DATA_FOLDER = 'Q:\nope'; Probes; $env:WEBVIEW2_USER_DATA_FOLDER = $null
+  foreach ($root in 'HKLM:\SOFTWARE\Policies', 'HKCU:\Software\Policies') {
+    $key = "$root\Microsoft\Edge\WebView2\BrowserExecutableFolder"
+    Section "policy $key"; New-Item -Force $key | Out-Null; Set-ItemProperty $key '*' 'C:\nowhere'; Probes; Remove-Item $key -Recurse
+  }
+  $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\ReleaseChannels'
+  Section 'policy ReleaseChannels = beta only'; New-Item -Force $key | Out-Null; Set-ItemProperty $key '*' '1'; Probes; Remove-Item $key -Recurse
+  Section 'bad WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'; $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--single-process --bogus'; RunProbe controller; $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $null
+}
+function Scenario-user_data {
+  Section 'folder denied'; $d = "$Lab\udf-denied"; New-Item -ItemType Directory -Force $d | Out-Null; icacls $d /inheritance:r /deny "$($env:USERNAME):(OI)(CI)F" /deny 'Administrators:(OI)(CI)F' | Out-Null; RunProbe env @('--udf', "$d\x"); RunProbe controller @('--udf', "$d\x")
+  Section 'read-only install folder, default location, real app'
+  $ro = "$Lab\readonly"; New-Item -ItemType Directory -Force $ro | Out-Null; Copy-Item $Probe "$ro\probe.exe"; Expand-Archive (Get-Tool 'orx.zip') "$Lab\orx-zip" -Force; Copy-Item (Get-ChildItem "$Lab\orx-zip" -Recurse -Filter orx.exe).FullName $ro
+  icacls $ro /inheritance:r /grant '*S-1-1-0:(OI)(CI)RX' | Out-Null; & "$ro\probe.exe" wry | Write-Host; RunApp readonly 40 "$ro\orx.exe"
+  Section 'a file where the folder goes'; Set-Content "$Lab\udf-file" x; RunProbe env @('--udf', "$Lab\udf-file"); RunProbe controller @('--udf', "$Lab\udf-file")
+  Section 'path that cannot exist'; RunProbe controller @('--udf', 'Q:\none')
+  Section 'UNC path'; RunProbe controller @('--udf', '\\localhost\C$\lab\udf-unc')
+  Section 'in use with the same options'; $d = "$Lab\udf-shared"
+  $holder = Start-Process $Probe -ArgumentList "controller --udf $d --hold 60" -PassThru -WindowStyle Hidden; Start-Sleep 12
+  RunProbe controller @('--udf', $d)
+  Section 'in use with different options'; RunProbe env @('--udf', $d, '--browser-args', '--lang=fr'); RunProbe controller @('--udf', $d, '--browser-args', '--lang=fr'); Stop-Process $holder -Force; StopWebView
+  Section 'made by a newer version'; $d = "$Lab\udf-newer"; RunProbe controller @('--udf', $d); StopWebView
+  Get-ChildItem "$d\EBWebView" -Filter 'Last*' | ForEach-Object { Say "  $($_.Name): $(Get-Content $_.FullName)" }
+  Set-Content "$d\EBWebView\Last Version" '999.0.0.0' -NoNewline; RunProbe controller @('--udf', $d); StopWebView
+  Section 'corrupt profile'; [IO.File]::WriteAllBytes("$d\EBWebView\Local State", [byte[]](1..200)); [IO.File]::WriteAllBytes("$d\EBWebView\Default\Preferences", [byte[]](1..200)); RunProbe controller @('--udf', $d); StopWebView
+  Section 'profile folder replaced by a file'; Remove-Item "$d\EBWebView\Default" -Recurse -Force; Set-Content "$d\EBWebView\Default" x; RunProbe controller @('--udf', $d); StopWebView
+  Section 'locked Local State'; $d = "$Lab\udf-locked"; RunProbe controller @('--udf', $d); StopWebView; $lock = [IO.File]::Open("$d\EBWebView\Local State", 'Open', 'ReadWrite', 'None'); RunProbe controller @('--udf', $d); $lock.Close(); StopWebView
+  Section 'lockfile held'; $lock = [IO.File]::Open("$d\EBWebView\lockfile", 'OpenOrCreate', 'ReadWrite', 'None'); RunProbe controller @('--udf', $d); $lock.Close(); StopWebView
+}
+function Scenario-execution_blocked {
+  $dir = Value "$Machine\ClientState\$Id" 'EBWebView'; $exe = "$dir\msedgewebview2.exe"
+  Section 'IFEO debugger that does not exist'; $key = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\msedgewebview2.exe'
+  New-Item -Force $key | Out-Null; Set-ItemProperty $key Debugger 'C:\nowhere.exe'; Probes; Remove-Item $key -Recurse
+  Section 'execute denied by ACL'; takeown /f $exe | Out-Null; icacls $exe /deny '*S-1-1-0:(X)' | Out-Null; Probes; icacls $exe /remove:d '*S-1-1-0' | Out-Null
+  Section 'process killed as it starts'; $killer = Start-Job { while ($true) { Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 20 } }; Start-Sleep 3; RunProbe env; RunProbe controller; RunProbe wry; Stop-Job $killer
+  Section 'AppLocker denies msedgewebview2.exe'
+  @"
+<AppLockerPolicy Version="1"><RuleCollection Type="Exe" EnforcementMode="Enabled">
+<FilePathRule Id="921cc481-6e17-4653-8f75-050b80acca20" Name="all" Description="" UserOrGroupSid="S-1-1-0" Action="Allow"><Conditions><FilePathCondition Path="*"/></Conditions></FilePathRule>
+<FilePathRule Id="a61c8b2c-a319-4cd0-9690-d2177cad7b51" Name="no" Description="" UserOrGroupSid="S-1-1-0" Action="Deny"><Conditions><FilePathCondition Path="*\msedgewebview2.exe"/></Conditions></FilePathRule>
+</RuleCollection></AppLockerPolicy>
+"@ | Set-Content "$Lab\applocker.xml"
+  sc.exe config appidsvc start= auto | Out-Null; Start-Service AppIDSvc; powershell.exe -NoProfile -Command "Set-AppLockerPolicy -XmlPolicy $Lab\applocker.xml"; gpupdate /force | Out-Null; Start-Sleep 15; Probes; InstallApp; RunApp applocker 60
+}
+function Scenario-while_running {
+  Section 'browser process killed'
+  $p = Start-Process $Probe -ArgumentList "watch --udf $Lab\udf\w1 --hold 25" -PassThru -NoNewWindow -RedirectStandardOutput "$Lab\w1.txt"; Start-Sleep 12
+  $browser = [int]([regex]::Match((Get-Content "$Lab\w1.txt" -Raw), 'browser_pid=(\d+)').Groups[1].Value); Stop-Process -Id $browser -Force; $p.WaitForExit(); Get-Content "$Lab\w1.txt" | Write-Host
+  Section 'renderer killed'
+  $p = Start-Process $Probe -ArgumentList "watch --udf $Lab\udf\w2 --hold 25" -PassThru -NoNewWindow -RedirectStandardOutput "$Lab\w2.txt"; Start-Sleep 12
+  Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object CommandLine -match '--type=renderer' | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; $p.WaitForExit(); Get-Content "$Lab\w2.txt" | Write-Host
+  Section 'the shipped app, browser process killed'; InstallApp; $app = RunApp open 60 -Keep; Start-Sleep 5; Shot 'open'
+  Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 12; Shot 'after-kill'
+  Say "APP after the kill: alive=$(!$app.HasExited) windows: $([Win]::Of($app.Id, $false) -join ' ; ') webview processes: $((Get-Process msedgewebview2 -ErrorAction SilentlyContinue).Count)"
+  $null = [Win]::Of($app.Id, $true); Start-Sleep 25; Say "APP after closing: alive=$(!$app.HasExited)"; StopWebView
+  Section 'uninstalled while open'
+  $p = Start-Process $Probe -ArgumentList "watch --udf $Lab\udf\w3 --hold 60" -PassThru -NoNewWindow -RedirectStandardOutput "$Lab\w3.txt"; Start-Sleep 10
+  $v = Split-Path (Value "$Machine\ClientState\$Id" 'EBWebView') -Leaf; Copy-Item "$Runtime\$v\Installer" "$Lab\setup-copy" -Recurse
+  RunExe 'uninstall' "$Runtime\$v\Installer\setup.exe" '--uninstall --msedgewebview --system-level --force-uninstall --verbose-logging' 120; State; $p.WaitForExit(); Get-Content "$Lab\w3.txt" | Write-Host; Probes
+}
+function Scenario-absent {
+  $v = Split-Path (Value "$Machine\ClientState\$Id" 'EBWebView') -Leaf; StopWebView
+  RunExe 'uninstall' "$Runtime\$v\Installer\setup.exe" '--uninstall --msedgewebview --system-level --force-uninstall --verbose-logging' 120; State; Probes
+  Section 'the shipped app with no runtime'; Expand-Archive (Get-Tool 'orx.zip') "$Lab\orx-zip" -Force; RunApp absent 40 (Get-ChildItem "$Lab\orx-zip" -Recurse -Filter orx.exe).FullName
+  Section 'our installer with no runtime'; InstallApp; State; Probes; RunApp installed
+}
+function Scenario-offline {
+  $boot = Get-Tool 'bootstrapper.exe'; $alone = Get-Tool 'standalone-x64.exe'; $null = Get-Tool 'OpenResearch-Setup.exe'; HideFiles; Remove-Item "$Machine\Clients\$Id" -Recurse
+  $hosts = 'msedge.api.cdp.microsoft.com', 'msedge.b.tlu.dl.delivery.mp.microsoft.com', 'msedge.sf.dl.delivery.mp.microsoft.com', 'msedge.f.tlu.dl.delivery.mp.microsoft.com', 'edge.microsoft.com', 'config.edge.skype.com', 'go.microsoft.com', 'msedgeextensions.sf.tlu.dl.delivery.mp.microsoft.com', 'msedge.f.dl.delivery.mp.microsoft.com'
+  Add-Content C:\Windows\System32\drivers\etc\hosts ($hosts | ForEach-Object { "0.0.0.0 $_" }); ipconfig /flushdns | Out-Null
+  Section 'our installer, Microsoft unreachable'; InstallApp
+  Section 'bootstrapper, Microsoft unreachable'; Bootstrap; State; UpdateLog 15
+  Section 'standalone, Microsoft unreachable'; Standalone; State; Probes
+}
+function Scenario-policy_blocked {
+  $null = Get-Tool 'bootstrapper.exe'; $null = Get-Tool 'standalone-x64.exe'; $key = 'HKLM:\SOFTWARE\Policies\Microsoft\EdgeUpdate'; New-Item -Force $key | Out-Null
+  Set-ItemProperty $key "Install$Id" 0 -Type DWord; HideFiles; Remove-Item "$Machine\Clients\$Id" -Recurse
+  Section 'Install{guid}=0'; Bootstrap; State; UpdateLog 12; Standalone; State; RunProbe controller
+  Section 'InstallDefault=0'; Remove-ItemProperty $key "Install$Id"; Set-ItemProperty $key 'InstallDefault' 0 -Type DWord; Bootstrap; State; Standalone; State; RunProbe controller
+  Section 'Update{guid}=0 only'; Remove-Item $key -Recurse; New-Item -Force $key | Out-Null; Set-ItemProperty $key "Update$Id" 0 -Type DWord; Bootstrap; State; RunProbe controller
+}
+function Scenario-concurrent {
+  $boot = Get-Tool 'bootstrapper.exe'; HideFiles; Remove-Item "$Machine\Clients\$Id" -Recurse
+  $all = 1..3 | ForEach-Object { $p = Start-Process $boot '/silent /install' -PassThru -WindowStyle Hidden; $null = $p.Handle; $p }
+  foreach ($p in $all) { $null = $p.WaitForExit(400000); Say ("RUN concurrent exit={0} 0x{0:X8}" -f $p.ExitCode) }; State; Probes
+  Section 'killed part way, then again'; StopWebView; Remove-Item -Recurse -Force "$Lab\kept-$Version"; HideFiles; Remove-Item "$Machine\Clients\$Id" -Recurse
+  $p = Start-Process $boot '/silent /install' -PassThru -WindowStyle Hidden; Start-Sleep 9; Get-Process MicrosoftEdge*, setup -ErrorAction SilentlyContinue | ForEach-Object { Say "  killing $($_.Name)" ; Stop-Process $_ -Force }; State; OurCheck; RunProbe version; Bootstrap; State; Probes
+}
+function Scenario-updater_broken {
+  HideFiles; Remove-Item "$Machine\Clients\$Id" -Recurse
+  Section 'EdgeUpdate folder gone, its registry left'; Get-Service edgeupdate* | Stop-Service -Force; Get-Process MicrosoftEdgeUpdate -ErrorAction SilentlyContinue | Stop-Process -Force; Rename-Item "${env:ProgramFiles(x86)}\Microsoft\EdgeUpdate" 'EdgeUpdate.gone'; Bootstrap; State; Probes
+  Section 'EdgeUpdate services disabled'; Get-Service edgeupdate* | Set-Service -StartupType Disabled; StopWebView; HideFiles2; Bootstrap; State; Probes
+}
+function HideFiles2 { Remove-Item -Recurse -Force "$Lab\kept-$Version" -ErrorAction SilentlyContinue; Remove-Item "$Machine\Clients\$Id" -Recurse -ErrorAction SilentlyContinue; Remove-Item -Recurse -Force "$Runtime\$Version" -ErrorAction SilentlyContinue }
