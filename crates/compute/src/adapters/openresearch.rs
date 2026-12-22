@@ -351,6 +351,12 @@ impl OpenResearch {
             if current_state.cancel_accepted_at.is_some() || phase_of(&current)?.is_terminal() {
                 return Ok(Vec::new());
             }
+            self.ledger.observe(
+                &watched.id,
+                Observation::Queued {
+                    detail: Some("Copying the source".into()),
+                },
+            )?;
             let mut intent = RunIntent::new(stored, &state, self.env)?;
             intent.launch.target = Some(transport.ssh.host.clone());
             let command = crate::staged_script(&intent.run.command);
