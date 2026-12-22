@@ -20,7 +20,7 @@ use crate::db::{CollectionKind, RunNotice, SubmittingRun, INCOMPLETE_SIGNAL_NOTI
 use compute::adapters::openresearch::LegacyTransport;
 use compute::adapters::ssh::{engine_root, DEFAULT_ROOT};
 use compute::adapters::{local::Local, ssh::Ssh};
-use compute::backend::{Release, Stop, PREPARATION_BUDGET};
+use compute::backend::{Ledger, Release, Stop, PREPARATION_BUDGET};
 use compute::handle::Key;
 use compute::StoredRun;
 use orx_host_proto::LogInfo;
@@ -566,10 +566,7 @@ impl Runtime {
                     let error = match read {
                         Ok(None) => return,
                         Ok(Some(quote)) => match me.upgrade() {
-                            Some(me) => match me
-                                .store()
-                                .and_then(|store| RunsDb(&store).record_run_price(&run.id, &quote))
-                            {
+                            Some(me) => match me.engine.record_run_price(&run.id, &quote) {
                                 Ok(_) => return,
                                 Err(error) => error,
                             },
@@ -625,7 +622,7 @@ impl Runtime {
                 .await
                 .unwrap_or_else(|_| Err(anyhow!("no answer within 2 minutes")))?;
                 if let Some(quote) = quote {
-                    RunsDb(&*self.store()?).record_run_price(&run_id, &quote)?;
+                    self.engine.record_run_price(&run_id, &quote)?;
                 }
                 Ok::<_, system::error::Error>(())
             };
@@ -1417,6 +1414,7 @@ impl super::Runs {
         tokio::spawn(self.runtime.clone().backfill_prices());
         tokio::spawn(super::spend::keep_modal_bills(
             self.runtime.data_dir.clone(),
+            self.runtime.engine.bus.clone(),
         ));
     }
 

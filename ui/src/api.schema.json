@@ -20449,13 +20449,23 @@
         },
         "computeBilled": {
           "type": "boolean"
+        },
+        "computeUnpriced": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "computeRunning": {
+          "type": "boolean"
         }
       },
       "required": [
         "agentsUsd",
         "computeUsd",
         "agentsBilled",
-        "computeBilled"
+        "computeBilled",
+        "computeUnpriced",
+        "computeRunning"
       ]
     },
     "SwarmStatus": {

@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { expect, send, test } from '../src/test.ts'
 
@@ -148,4 +148,216 @@ test("a swarm refuses a member's run past its limit of concurrent runs", async (
   await page.reload()
   await expect(page.getByRole('button', { name: "Agents' runs on This machine" })).toHaveText('1/1')
   runs.release(gate)
+})
+
+test('a Modal swarm prompts with --backend modal, tracks active flavors, and updates compute spend live', async ({ page, agent, launchOrx }) => {
+  test.slow()
+  const orx = await launchOrx({
+    env: {
+      ORX_MODAL_PYTHON: 'fake-modal-python',
+      MODAL_TOKEN_ID: 'ak-e2e',
+      MODAL_TOKEN_SECRET: 'as-e2e',
+    },
+    seed(root) {
+      const script = path.join(root, 'fake-modal.mjs')
+      writeFileSync(
+        script,
+        [
+          "import { readFileSync } from 'node:fs'",
+          "const cmd = process.argv[4] ?? ''",
+          "if (cmd === '' || cmd === 'auth') process.exit(0)",
+          "if (cmd === 'submit') {",
+          "  const spec = JSON.parse(readFileSync(0, 'utf8'))",
+          "  if (spec.gpu === 'REFUSED-GPU') {",
+          "    process.stderr.write(JSON.stringify({ status: null, message: 'Modal refused the sandbox: unknown GPU' }))",
+          '    process.exit(6)',
+          '  }',
+          "  const id = spec.gpu === 'MYSTERY-GPU' ? 'sb-fast-unpriced' : 'sb-live-a10'",
+          "  process.stdout.write(JSON.stringify({ sandboxId: id }) + '\\n')",
+          '  process.exit(0)',
+          '}',
+          "if (cmd === 'status') {",
+          '  const sid = process.argv[5]',
+          "  const out = sid === 'sb-fast-unpriced'",
+          "    ? { stage: 'COMPLETED', exitCode: 0 }",
+          "    : { stage: 'RUNNING', exitCode: null }",
+          "  process.stdout.write(JSON.stringify(out) + '\\n')",
+          '  process.exit(0)',
+          '}',
+          "if (cmd === 'rates') {",
+          '  process.stdout.write(JSON.stringify({',
+          "    cpu_hour_cost_sandbox: '0.0472',",
+          "    mem_gib_hour_cost_sandbox: '0.008',",
+          "    gpu_hour_cost_a10g: '360.00',",
+          "    gpu_hour_cost_h100: '3.95',",
+          "    gpu_hour_cost_rtx6000: '2.50',",
+          "  }) + '\\n')",
+          '  process.exit(0)',
+          '}',
+          "if (cmd === 'cancel') {",
+          "  process.stdout.write(JSON.stringify({ missing: false }) + '\\n')",
+          '  process.exit(0)',
+          '}',
+          "if (cmd === 'billed') {",
+          "  process.stdout.write('{}\\n')",
+          '  process.exit(0)',
+          '}',
+          'process.exit(0)',
+        ].join('\n'),
+      )
+      writeFileSync(
+        path.join(root, 'bin', 'fake-modal-python'),
+        `#!/bin/sh\nexec '${process.execPath}' '${script}' "$@"\n`,
+        { mode: 0o755 },
+      )
+    },
+  })
+  await orx.onboard()
+  const project = await orx.createProject('modal-swarm-tracker')
+  const api = async <T = unknown>(route: string, body?: object): Promise<T> => {
+    const response = await fetch(`${orx.url}${route}`, {
+      method: body ? 'POST' : 'GET',
+      headers: { 'content-type': 'application/json', origin: orx.url },
+      body: body && JSON.stringify(body),
+    })
+    if (!response.ok) throw new Error(`${route}: ${response.status} ${await response.text()}`)
+    return (await response.json()) as T
+  }
+
+  agent.script('Plan a Modal swarm.', [{ say: 'Ready for the Modal swarm.' }])
+  await project.open(page)
+  await send(page, 'Plan a Modal swarm.')
+  await expect(page.getByText('Ready for the Modal swarm.')).toBeVisible()
+
+  const { sessions } = await api<{ sessions: { id: string }[] }>(`/api/chat/sessions?projectId=${encodeURIComponent(project.id)}`)
+  const planningSessionId = sessions[0]!.id
+  const { harnesses } = await api<{ harnesses: { id: string; defaultModel?: string }[] }>('/api/harnesses')
+  const acp = harnesses.find((h) => h.id.startsWith('acp:'))!
+
+  agent.script(
+    /^(?![\s\S]*modal_job)[\s\S]*Compute backend: `modal`[\s\S]*orx exp run <expId> --backend modal --flavor <flavor>/,
+    [
+      {
+        run: [
+          `id=$(orx create-experiment ${project.id} --title 'Refused probe' --run-command 'echo refused' | sed -n 's/^ *id: *//p')`,
+          'orx exp run "$id" --backend modal --flavor refused-gpu || true',
+        ].join('\n'),
+      },
+      { say: 'Launched refused probe.' },
+    ],
+  )
+  const beforeQuick = `modal-before-quick-${project.id}`
+  agent.script(
+    /finished with status \*\*failed\*\*[\s\S]*Duration: none, the run never started/,
+    [
+      { hold: beforeQuick },
+      {
+        run: [
+          'set -e',
+          `id=$(orx create-experiment ${project.id} --title 'Unpriced quick probe' --run-command 'echo quick' | sed -n 's/^ *id: *//p')`,
+          'orx exp run "$id" --backend modal --flavor mystery-gpu',
+        ].join('\n'),
+      },
+      { say: 'Launched unpriced quick probe.' },
+    ],
+  )
+  const beforeA10 = `modal-before-a10-${project.id}`
+  agent.script(
+    /finished with status \*\*done\*\*[\s\S]*Duration: \d+ ms/,
+    [
+      { hold: beforeA10 },
+      {
+        run: [
+          'set -e',
+          `id=$(orx create-experiment ${project.id} --title 'Priced A10 run' --run-command 'echo train' | sed -n 's/^ *id: *//p')`,
+          'orx exp run "$id" --backend modal --flavor a10',
+        ].join('\n'),
+      },
+      { say: 'Launched priced A10 run.' },
+    ],
+  )
+  agent.script(
+    /<orx-compacted-context>[\s\S]*Ready for the Modal swarm\.[\s\S]*<\/orx-compacted-context>/,
+    [
+      {
+        run: [
+          "grep -Fq 'Compute backend: `modal`' .openresearch/agent/autoresearch-local.md",
+          "! grep -Fq 'modal_job' .openresearch/agent/autoresearch-local.md",
+          'echo DIRECTOR_MODAL_BACKEND_OK',
+        ].join(' && '),
+      },
+      { say: 'DIRECTOR_MODAL_CHECKIN_OK' },
+    ],
+  )
+
+  const { swarm } = await api<{ swarm: { id: string } }>(`/api/projects/${project.id}/swarms`, {
+    sourceSessionId: planningSessionId,
+    title: 'Modal Tracker',
+    goal: 'Track Modal runs and spend live.',
+    config: {
+      agents: [{ harness: acp.id, model: acp.defaultModel!, count: 1 }],
+      computeBackend: 'modal_job',
+      maxConcurrentRuns: 2,
+      computeSpendLimitUsd: 25,
+      autoPostRuns: false,
+    },
+    launchTurns: true,
+  })
+
+  await agent.reached(beforeQuick)
+  const spendPill = page.getByRole('button', { name: /Compute spend limit:/ })
+  await expect(spendPill).toHaveAccessibleName('Compute spend limit: $0 / $25.00', { timeout: 20_000 })
+  agent.release(beforeQuick)
+
+  await agent.reached(beforeA10)
+
+  const { runs: runsAfterQuick } = await api<{ runs: { id: string; status: string; startedAt?: number | null }[] }>(
+    `/api/projects/${project.id}/runs`,
+  )
+  expect(runsAfterQuick).toHaveLength(2)
+  expect(runsAfterQuick.find((run) => run.status === 'failed')!.startedAt ?? null).toBeNull()
+  expect(runsAfterQuick.find((run) => run.status === 'done')!.startedAt ?? null).not.toBeNull()
+
+  await expect(spendPill).toContainText('— / $25', { timeout: 20_000 })
+  await expect(spendPill).toHaveAccessibleName(/cost unavailable.*1 run unpriced/i)
+  await spendPill.click()
+  await expect(page.getByText('cost unavailable')).toBeVisible()
+  await expect(page.getByText('1 run unpriced')).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  agent.release(beforeA10)
+
+  const computePill = page.getByRole('button', { name: "Agents' runs on Modal" })
+  await expect(computePill).toContainText('1/2', { timeout: 30_000 })
+  await computePill.click()
+  await expect(page.getByText(/1 ×.*A10/)).toBeVisible({ timeout: 10_000 })
+  await page.keyboard.press('Escape')
+
+  await expect(spendPill).toHaveAccessibleName(/: <?\$[\d.]+ \/ \$25\.00 · 1 run unpriced$/, { timeout: 25_000 })
+  await spendPill.click()
+  await expect(page.getByText(/spent/)).toBeVisible()
+  await expect(page.getByText('1 run unpriced')).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  await expect
+    .poll(
+      async () => {
+        const { messages } = await api<{
+          messages: { parts: { tool?: string; state?: { status?: string } }[] }[]
+        }>(`/api/chat/sessions/${planningSessionId}/messages`)
+        return messages.some((m) => m.parts.some((p) => p.tool === 'compacted' && p.state?.status === 'completed'))
+      },
+      { message: 'Director planning chat finishes compacting', timeout: 30_000 },
+    )
+    .toBe(true)
+  await api(`/api/swarms/${swarm.id}/checkin`, { action: 'now' })
+  await expect(page.locator('.turn-work-content').getByText('DIRECTOR_MODAL_CHECKIN_OK')).toBeVisible({ timeout: 30_000 })
+  const { messages } = await api<{
+    messages: { parts: { type?: string; state?: { status?: string; output?: string } }[] }[]
+  }>(`/api/chat/sessions/${planningSessionId}/messages`)
+  expect(
+    messages.some((m) =>
+      m.parts.some((p) => p.type === 'tool' && p.state?.status === 'completed' && p.state?.output?.includes('DIRECTOR_MODAL_BACKEND_OK')),
+    ),
+  ).toBe(true)
 })

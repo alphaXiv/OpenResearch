@@ -169,7 +169,11 @@ fn append_director_playbook(playbook: String, swarm: &crate::db::StoredSwarm) ->
         format!("- Goal: {}", swarm.goal.trim()),
     ];
     if let Some(backend) = swarm.config.compute_backend.as_deref() {
-        facts.push(format!("- Compute backend: `{backend}`"));
+        let cli = crate::swarm::cli_compute_backend(backend);
+        facts.push(format!(
+            "- Compute backend: `{cli}` (launch runs via `{}`)",
+            crate::swarm::launch_command(cli)
+        ));
     }
     if let Some(cap) = swarm.config.max_concurrent_runs {
         facts.push(format!("- Max concurrent runs: {cap}"));
