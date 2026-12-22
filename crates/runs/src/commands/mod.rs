@@ -265,6 +265,7 @@ impl Runs {
         for agent in &mut work.agents {
             agent.resumes_after_restart = !stopped.contains(&agent.session_id);
         }
+        work.writes = system::holds::lasting_writes();
         Ok(work)
     }
 

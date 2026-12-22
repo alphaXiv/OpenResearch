@@ -1,4 +1,5 @@
 import { readFileSync, writeFileSync } from 'node:fs'
+import { request } from 'node:http'
 import path from 'node:path'
 import { openTerminal } from '../src/terminal.ts'
 import { expect, send, test } from '../src/test.ts'
@@ -6,6 +7,8 @@ import { expect, send, test } from '../src/test.ts'
 test.skip(process.platform === 'win32', 'the hand-off signal is Unix-only')
 
 const allow = (page: import('@playwright/test').Page) => page.getByRole('button', { name: 'Allow this action', exact: true })
+const updateReady = (config: string) =>
+  writeFileSync(path.join(config, 'update-check-unknown.json'), JSON.stringify({ checked_at: 0, latest: '999.0.0', installed_version: '999.0.0', installed_tag: 'v999.0.0' }))
 const numbers = (text: string) => Array.from(text.matchAll(/\bN:(\d+)\r?$/gm), (match) => Number(match[1]))
 
 test('an approval and a terminal in flight carry over to another executable with the first one deleted', async ({ page, agent, launchOrx }) => {
@@ -63,19 +66,30 @@ test('an approval and a terminal in flight carry over to another executable with
   expect(answered, 'and was answered once, by the process that asked').toMatchObject([{ pid: asked[0]!.pid }])
 })
 
-test('Apply names a running sign-in and stops it only once the user agrees', async ({ page, launchOrx }) => {
+test('Apply ends a running sign-in without asking', async ({ page, launchOrx }) => {
   const waitingSignIn = (root: string) => writeFileSync(path.join(root, 'bin', 'gh'), '#!/bin/sh\nread answer\n', { mode: 0o755 })
   const orx = await launchOrx({ appWindow: true, seed: waitingSignIn })
   await orx.onboard()
   const project = await orx.createProject('sign-in')
-  writeFileSync(path.join(orx.config, 'update-check-unknown.json'), JSON.stringify({ checked_at: 0, latest: '999.0.0', installed_version: '999.0.0', installed_tag: 'v999.0.0' }))
+  updateReady(orx.config)
 
-  const signIn = new (WebSocket as unknown as new (url: URL, options: { headers: Record<string, string> }) => WebSocket)(
-    new URL('/api/settings/commands/run?command=gh+auth+login', orx.url.replace('http', 'ws')),
-    { headers: { origin: orx.url } },
-  )
+  const startSignIn = async () => {
+    const socket = new (WebSocket as unknown as new (url: URL, options: { headers: Record<string, string> }) => WebSocket)(
+      new URL('/api/settings/commands/run?command=gh+auth+login', orx.url.replace('http', 'ws')),
+      { headers: { origin: orx.url } },
+    )
+    await new Promise((resolve) => socket.addEventListener('open', resolve))
+    return socket
+  }
+  const running = async () => (await (await page.request.get(`${orx.url}/api/pending-work`)).json()).sessions
+  const finished = await startSignIn()
+  await expect.poll(running).toHaveLength(1)
+  finished.send(new TextEncoder().encode('\r'))
+  await expect.poll(running, 'a finished sign-in is not running, though its shell is still open').toEqual([])
+  expect(finished.readyState).toBe(WebSocket.OPEN)
+
+  const signIn = await startSignIn()
   const closed = new Promise((resolve) => signIn.addEventListener('close', resolve))
-  await new Promise((resolve) => signIn.addEventListener('open', resolve))
 
   const olderDashboard = await page.request.post(`${orx.url}/api/update/restart`, { headers: { origin: orx.url }, data: { stopAgents: true } })
   expect(olderDashboard.status(), 'a dashboard that never showed the sign-in cannot stop it').toBe(409)
@@ -83,25 +97,124 @@ test('Apply names a running sign-in and stops it only once the user agrees', asy
 
   await project.open(page)
   await page.getByRole('button', { name: 'Apply', exact: true }).click()
-  const asking = page.getByRole('dialog', { name: 'Work is still running' })
-  await expect(asking).toContainText('Running gh auth login')
-  await asking.getByRole('button', { name: 'Apply', exact: true }).click()
   await expect(page.getByRole('alertdialog', { name: 'Updating OpenResearch' })).toBeVisible()
   await closed
+  await expect(page.getByRole('alertdialog', { name: 'Update not installed' })).toBeVisible()
+})
+
+test('Apply stops an agent that cannot carry over only once the user agrees', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ appWindow: true })
+  await orx.onboard()
+  const project = await orx.createProject('just-started')
+  updateReady(orx.config)
+  agent.script('Log the run.', [{ hold: 'starting' }])
+  await project.open(page)
+  await send(page, 'Log the run.')
+  await agent.reached('starting')
+
+  await page.getByRole('button', { name: 'Apply', exact: true }).click()
+  const asking = page.getByRole('dialog', { name: 'Work is still running' })
+  await expect(asking.getByRole('button', { name: 'Log the run.' })).toBeVisible()
+  const updating = page.getByRole('alertdialog', { name: 'Updating OpenResearch' })
+  await expect(updating).toBeHidden()
+  await asking.getByRole('button', { name: 'Apply', exact: true }).click()
+  await expect(updating).toBeVisible()
+  await expect(page.getByRole('alertdialog', { name: 'Update not installed' })).toBeVisible()
+})
+
+test('a queued message in a stopped chat does not hold an update and is still there after it', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ appWindow: true })
+  await orx.onboard()
+  const project = await orx.createProject('queued')
+  updateReady(orx.config)
+  agent.script('Log the run.', [{ say: 'Logging. ' }, { hold: 'logging' }])
+  await project.open(page)
+  await send(page, 'Log the run.')
+  await agent.reached('logging')
+  await send(page, 'Then compare it.')
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  await orx.restart()
+  await page.reload()
+  await expect(page.getByText('Then compare it.', { exact: true })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Apply', exact: true }).click()
+  await expect(page.getByRole('alertdialog', { name: 'Updating OpenResearch' })).toBeVisible()
+  await page.getByRole('alertdialog', { name: 'Update not installed' }).getByRole('button', { name: 'Close' }).click()
+  await expect(page.getByText('Then compare it.', { exact: true })).toBeVisible()
+})
+
+test('a card asking for variables carries over an update and its answer reaches the agent', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ appWindow: true })
+  await orx.onboard()
+  const project = await orx.createProject('env-card')
+  updateReady(orx.config)
+  const told = path.join(orx.root, 'told.json')
+  const call = { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'request_env', arguments: { reason: 'To log the run.', variables: [{ name: 'E2E_API_KEY' }] } } }
+  agent.script('Log the run.', [{ run: `printf '%s\\n' '${JSON.stringify(call)}' | orx mcp > '${told}'` }, { say: 'The run is logged.' }])
+  await project.open(page)
+  await send(page, 'Log the run.')
+  const card = page.locator('.composer').getByRole('form', { name: 'Set environment variables' })
+  await expect(card).toContainText('To log the run.')
+
+  await page.getByRole('button', { name: 'Apply', exact: true }).click()
+  await expect(page.getByRole('alertdialog', { name: 'Updating OpenResearch' })).toBeVisible()
+  const unchanged = page.getByRole('alertdialog', { name: 'Update not installed' })
+  await unchanged.getByRole('button', { name: 'Close' }).click()
+  await expect(unchanged).toBeHidden()
+
+  await card.getByLabel('E2E_API_KEY').fill('e2e-secret')
+  await card.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByText('The run is logged.', { exact: true })).toBeVisible()
+  await expect(card).toBeHidden()
+  await expect(page.getByText(/^Saved .*E2E_API_KEY.* for this project$/)).toHaveCount(1)
+  expect(readFileSync(told, 'utf8')).toContain('Saved `E2E_API_KEY` for this project.')
+})
+
+test('Apply names a change still being made, then applies once it finishes', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ appWindow: true })
+  await orx.onboard()
+  const project = await orx.createProject('unfinished')
+  updateReady(orx.config)
+  agent.script('Log the run.', [{ say: 'Logging. ' }, { hold: 'logging' }, { say: 'The run is logged.' }])
+  await project.open(page)
+  await send(page, 'Log the run.')
+  await agent.reached('logging')
+  await expect(page.getByText('Logging.', { exact: true })).toBeVisible()
+  const chat = new URL(page.url()).pathname.split('/').at(-1)!
+
+  const starting = request(`${orx.url}/api/runs`, { method: 'POST', headers: { origin: orx.url, 'content-type': 'application/json', 'content-length': 2, 'x-orx-chat': chat } })
+  const answered = new Promise((resolve) => starting.on('response', (response) => resolve(response.resume())))
+  starting.write('{')
+
+  await page.getByRole('button', { name: 'Apply', exact: true }).click()
+  const asking = page.getByRole('dialog', { name: 'Work is still running' })
+  await expect(asking).toContainText('The update applies once these finish')
+  await expect(asking.getByRole('button', { name: 'Log the run.' })).toContainText('Starting an experiment')
+  await expect(asking).not.toContainText('/api/')
+  const updating = page.getByRole('alertdialog', { name: 'Updating OpenResearch' })
+  await expect(updating).toBeHidden()
+
+  starting.end('}')
+  await answered
+  await expect(updating).toBeVisible()
+  await expect(page.getByRole('alertdialog', { name: 'Update not installed' })).toBeVisible()
+  agent.release('logging')
+  await expect(page.getByText('Logging. The run is logged.', { exact: true })).toBeVisible()
 })
 
 test('a page restarting into an update keeps its overlay through the reload', async ({ page, launchOrx }) => {
   const orx = await launchOrx({ appWindow: true })
   await orx.onboard()
   const project = await orx.createProject('overlay')
-  writeFileSync(path.join(orx.config, 'update-check-unknown.json'), JSON.stringify({ checked_at: 0, latest: '999.0.0', installed_version: '999.0.0', installed_tag: 'v999.0.0' }))
+  updateReady(orx.config)
   await project.open(page)
   const restart = page.getByRole('button', { name: 'Apply', exact: true })
   await expect(restart).toBeVisible()
   const server = orx.pid()
 
   await page.route('**/assets/*.js', (route) => route.abort())
-  const reloaded = page.waitForEvent('framenavigated', (frame) => frame === page.mainFrame())
+  const reloaded = page.waitForEvent('domcontentloaded')
   await restart.click()
   const updating = page.getByRole('alertdialog', { name: 'Updating OpenResearch' })
   await expect(updating).toBeVisible()
