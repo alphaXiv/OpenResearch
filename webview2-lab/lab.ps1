@@ -37,7 +37,7 @@ public static class Win {
   public static List<string> Of(uint wanted, bool close) {
     var found = new List<string>();
     EnumWindows((h, p) => { uint pid; GetWindowThreadProcessId(h, out pid);
-      if (pid == wanted && IsWindowVisible(h)) {
+      if (pid == wanted && IsWindowVisible(h) && Text(h) != "") {
         var line = "class=" + Class(h) + " title=\"" + Text(h) + "\"";
         EnumChildWindows(h, (c, q) => { var t = Text(c); if (t != "") line += " | " + Class(c) + ": " + t; return true; }, IntPtr.Zero);
         found.Add(line);

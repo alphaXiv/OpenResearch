@@ -8,11 +8,7 @@
   "os": "windows-latest"
  },
  {
-  "name": "retry_after_hang",
+  "name": "udf_hang",
   "os": "windows-latest"
- },
- {
-  "name": "issue_win11",
-  "os": "windows-11-arm"
  }
 ]
