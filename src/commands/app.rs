@@ -360,7 +360,7 @@ pub async fn run() {
         }
         Ok(None) => {}
         Err(error) => {
-            crate::show_error_dialog(&error.to_string());
+            crate::show_error_dialog(&format!("{error:#}"));
             return;
         }
     }
