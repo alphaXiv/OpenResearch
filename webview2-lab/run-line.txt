@@ -1,0 +1,1 @@
+try { foreach ($verb in 'open', 'runas') { $p = Start-Process $env:SETUP '/silent /install' -Verb $verb -PassThru; if (!$p.WaitForExit(600000)) { throw 'The installer did not finish within 10 minutes.' }; if (!$p.ExitCode) { exit } }; throw "Microsoft's installer ended with code $($p.ExitCode)." } catch { [Console]::Error.Write($_.Exception.Message) }

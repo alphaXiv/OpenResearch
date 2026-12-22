@@ -505,3 +505,7 @@ function Scenario-close_compare {
   InstallApp
   foreach ($turn in 1..5) { $env:APPDIR = "$env:LOCALAPPDATA\Programs\OpenResearch"; Fixed "shipped$turn" '' 45; $env:APPDIR = ''; Fixed "new$turn" '' 45 }
 }
+function Scenario-stuck_installer {
+  $line = (Get-Content "$PSScriptRoot\run-line.txt" -Raw).Trim().Replace('600000', '4000'); $env:SETUP = "$env:SystemRoot\System32\notepad.exe"
+  $begun = Get-Date; $out = powershell.exe -NoProfile -Command $line 2>&1; Say "STUCK after $([int]((Get-Date) - $begun).TotalSeconds) s: $out"; Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
+}
