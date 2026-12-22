@@ -60,9 +60,11 @@ Homes (each agent's `spec` and `process`, linked by `crates/agents-shared/src/na
 | Agent | orx's own | Reused from the user |
 | --- | --- | --- |
 | Claude Code, Cursor | config home | an allowlist of entries, linked in |
-| Codex | config home | every entry, linked in, except session stores, databases, memories and runtime state |
+| Codex | config home | every entry, linked in, except session stores, databases, memories and runtime state, and on Windows the sign-in |
 | OpenCode | session database | configuration, read in place |
 | Antigravity, ACP agents | nothing | home and session store |
+
+On Windows the first Codex account signs in to orx's own Codex home, as added accounts do to theirs, while its chats stay where they are. Codex saves a refreshed sign-in only to a file with one name, and each refresh token works once, so the hard link orx falls back to without soft links signed the user out everywhere.
 
 Profiles add more Claude Code and Codex accounts: each keeps its sign-in in a private home under `agents/profiles` and shares the rest. One-shots (a title, a watcher's look) run in a bare home of their own with the account's sign-in and nothing the user's setup would add to the prompt. Chats started in the user's own CLI can be adopted (`crates/agents/src/native_chats.rs`) and keep resolving to the user's native store.
 

@@ -19,6 +19,11 @@ export const SPEEDUP = 20
 export type Orx = Awaited<ReturnType<typeof startOrx>>
 export type Project = { id: string; open: (page: Page) => Promise<void> }
 
+export function chatGptLogin(name: string) {
+  const claims = Buffer.from(JSON.stringify({ email: `${name}@example.com` })).toString('base64url')
+  return JSON.stringify({ auth_mode: 'chatgpt', tokens: { id_token: `fake.${claims}.fake`, refresh_token: `fake-refresh-${name}` } })
+}
+
 function copyBuild(from: string, to: string) {
   mkdirSync(to, { recursive: true })
   for (const name of ['orx', 'orx-host']) copyFileSync(path.join(path.dirname(from), name), path.join(to, name))
@@ -64,7 +69,8 @@ export async function startOrx({ agent, outside, claude, codex, cursor, antigrav
   if (codex) {
     const serve = `[ "$1" = app-server ] && exec '${process.execPath}' '${FAKE_CODEX}' "$@"\n`
     const login = `[ "$1" = login ] && [ "$2" = --with-api-key ] && printf '{"OPENAI_API_KEY":"%s"}' "$(cat)" > "$CODEX_HOME/auth.json" && exit 0\n`
-    writeFileSync(path.join(bin, 'codex'), `#!/bin/sh\n[ "$1" = --version ] && echo "codex-cli 0.150.0" && exit 0\n${serve}${login}exit 1\n`, { mode: 0o755 })
+    const signIn = `[ "$1" = login ] && rm -f "$CODEX_HOME/auth.json" && printf '%s' '${chatGptLogin('orx')}' > "$CODEX_HOME/auth.json" && exit 0\n`
+    writeFileSync(path.join(bin, 'codex'), `#!/bin/sh\n[ "$1" = --version ] && echo "codex-cli 0.150.0" && exit 0\n${serve}${login}${signIn}exit 1\n`, { mode: 0o755 })
     mkdirSync(path.join(home, '.codex'))
     writeFileSync(path.join(home, '.codex', 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'sk-e2e' }))
   }

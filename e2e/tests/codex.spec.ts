@@ -1,7 +1,7 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { linkSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Page } from '@playwright/test'
-import type { Orx } from '../src/orx.ts'
+import { chatGptLogin, type Orx } from '../src/orx.ts'
 import { chatState, composer, expect, send, test, told } from '../src/test.ts'
 
 type Logged = { direction: '→' | '←'; message: { id?: number; method?: string; params?: any; result?: any } }
@@ -592,4 +592,44 @@ test('Stop closes a pending Codex approval card without accepting it', async ({ 
   const request = codexLog(orx).find(({ direction, message }) => direction === '→' && message.method === 'item/commandExecution/requestApproval')
   expect(codexLog(orx).filter(({ direction, message }) => direction === '←' && message.id === request!.message.id && message.result?.decision === 'accept')).toEqual([])
   await expect.poll(() => requests(orx, 'turn/interrupt').length).toBe(1)
+})
+
+test('on Windows, orx gives up its link to the Codex sign-in and signs in to its own home', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({
+    codex: true,
+    env: { ORX_TEST_OWN_CODEX_SIGN_IN: '1' },
+    seed(root) {
+      codexSubscription(root)
+      const home = path.join(root, 'home/.local/share/openresearch/agents/codex')
+      mkdirSync(home, { recursive: true })
+      writeFileSync(path.join(home, 'auth.json'), chatGptLogin('orx'))
+    },
+  })
+  const users = path.join(orx.root, 'home', '.codex', 'auth.json')
+  const own = path.join(orx.data, 'agents', 'codex', 'auth.json')
+  const terminal = readFileSync(users, 'utf8')
+  await openCodex(orx, page, 'codex-own-sign-in')
+  agent.script('Start the sweep.', [{ say: 'The sweep is running.' }])
+  await send(page, 'Start the sweep.')
+  await expect(page.getByText('The sweep is running.')).toBeVisible()
+
+  const url = page.url()
+  await page.goto('about:blank')
+  await orx.restart('SIGTERM', {
+    meanwhile: async () => {
+      rmSync(own)
+      linkSync(users, own)
+    },
+  })
+  await page.goto(url)
+  await page.getByRole('status').filter({ hasText: 'signed out' }).locator('..').getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'signed out' })).toHaveCount(0)
+  agent.script('Carry on.', [{ say: 'Carrying on after signing in.' }])
+  await send(page, 'Carry on.')
+  await expect(page.getByText('Carrying on after signing in.')).toBeVisible()
+  const threads = requests(orx, 'turn/start').map(({ message }) => message.params.threadId)
+  expect(threads).toEqual([threads[0], threads[0]])
+  expect(readFileSync(own, 'utf8')).toBe(chatGptLogin('orx'))
+  expect(readFileSync(users, 'utf8')).toBe(terminal)
+  expect(statSync(users).nlink).toBe(1)
 })
