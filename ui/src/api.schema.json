@@ -13367,6 +13367,13 @@
         "kind"
       ]
     },
+    "NeedsUser": {
+      "type": "string",
+      "enum": [
+        "signIn",
+        "hostKeyChanged"
+      ]
+    },
     "NudgeColors": {
       "type": "object",
       "properties": {
@@ -13669,6 +13676,16 @@
             "null"
           ]
         },
+        "needsUser": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NeedsUser"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "installPaths": {
           "anyOf": [
             {
@@ -13699,6 +13716,7 @@
         "gatewayUrl",
         "error",
         "repairCommand",
+        "needsUser",
         "installPaths",
         "uiPreferences",
         "canStartNewHost",
@@ -16176,6 +16194,16 @@
             "null"
           ]
         },
+        "needsUser": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NeedsUser"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "installPaths": {
           "anyOf": [
             {
@@ -16206,6 +16234,7 @@
         "gatewayUrl",
         "error",
         "repairCommand",
+        "needsUser",
         "installPaths",
         "uiPreferences",
         "canStartNewHost",

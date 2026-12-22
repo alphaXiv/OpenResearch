@@ -1,5 +1,7 @@
 import { WorkspaceDomContext } from "./WorkspaceDom";
 import { useMachines } from "./machineSelection";
+import { machineStatus } from "./components/MachineStatus";
+import { showRemoteHostDialog } from "./components/RemoteHostDialog";
 import { WorkspaceConnection } from "./components/WorkspaceConnection";
 import { useWorkspace, WorkspaceContext } from "./workspace";
 import { useQuery } from "@tanstack/react-query";
@@ -28,7 +30,7 @@ import { Button, DialogActions, Input, showAlert, Spinner } from "./components/u
 
 import { useRestartApp, useUpdateStatus } from "./components/UpdateBanner";
 import { ProgressBar } from "./components/ProgressBar";
-import { CommandTerminal, SshConnectTerminal, isComplete } from "./components/SshConnectTerminal";
+import { CommandTerminal, isComplete } from "./components/SshConnectTerminal";
 
 const REMOTE_FAVICON =
   `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="8" fill="#3b82f6"/><path d="M15.375 16.782v63.843a4 4 0 0 0 4 4h63.843c3.564 0 5.348-4.309 2.829-6.828L22.203 13.953c-2.52-2.52-6.828-.735-6.828 2.829" fill="#fff"/></svg>')}`;
@@ -48,7 +50,8 @@ interface RemoteConnection {
   phase: "reconnecting" | "lost";
   title: string;
   detail: string | null;
-  retry: () => Promise<void>;
+  action: string | null;
+  act: () => Promise<void>;
 }
 
 const RemoteConnectionContext = createContext<RemoteConnection | null>(null);
@@ -60,10 +63,10 @@ export function RemoteConnectionStrip() {
   const [busy, setBusy] = useState(false);
   if (!connection) return null;
 
-  async function retry() {
+  async function act() {
     setBusy(true);
     try {
-      await connection!.retry();
+      await connection!.act();
     } catch (error) {
       showAlert(error instanceof Error ? error.message : String(error), "error");
     } finally {
@@ -74,26 +77,26 @@ export function RemoteConnectionStrip() {
   const label = (
     <>
       <WifiOff size={14} className="shrink-0" aria-hidden="true" />
-      <span className="shrink-0 font-medium">{connection.title}</span>
+      <span className="min-w-0 wrap-anywhere font-medium">{connection.title}</span>
       {connection.detail && <span className="min-w-0 flex-1 truncate text-subtext">{connection.detail}</span>}
     </>
   );
   const tab = "-mb-2 flex w-full items-center gap-2 rounded-t-lg border border-b-0 px-3 pt-1.5 pb-3.5 text-start text-sm";
 
-  if (connection.phase === "reconnecting") {
+  if (connection.action === null) {
     return <div role="status" className={`${tab} border-border bg-surface text-text`}>{label}</div>;
   }
   return (
     <button
       type="button"
       disabled={busy}
-      onClick={() => void retry()}
-      className={`${tab} cursor-pointer border-accent-amber bg-accent-amber-subtle text-text disabled:cursor-default`}
+      onClick={() => void act()}
+      className={`${tab} cursor-pointer text-text disabled:cursor-default ${connection.phase === "lost" ? "border-accent-amber bg-accent-amber-subtle" : "border-border bg-surface"}`}
     >
       {label}
       <span className="ms-auto flex shrink-0 items-center gap-1.5 font-medium">
         {busy && <Spinner />}
-        {m.app_retry()}
+        {connection.action}
       </span>
     </button>
   );
@@ -132,16 +135,11 @@ function applyRemotePreferences(runtime: RuntimeInfo) {
   }
 }
 
-function needsInteractiveSsh(error: string) {
-  return /\bssh \S+ failed(?: \(exit \d+\))?: /.test(error);
-}
-
-function connectionPhase(session: RemoteSessionInfo, gatewayError: string | null): RemoteConnection["phase"] | null {
+function connectionPhase(session: RemoteSessionInfo, gatewayError: string | null, oneMachine: boolean): RemoteConnection["phase"] | null {
   if (gatewayError !== null) return "lost";
   if (session.status === "connecting" || session.status === "reconnecting" || session.status === "restarting") return "reconnecting";
-  const needsUser = session.repairCommand !== null ||
-    (session.error !== null && needsInteractiveSsh(session.error) && !session.canStartNewHost);
-  return session.status === "disconnected" && !needsUser ? "lost" : null;
+  if (session.repairCommand !== null || (oneMachine && session.needsUser)) return null;
+  return session.status === "disconnected" ? "lost" : null;
 }
 
 function GatewayUnavailable({ host, retry }: { host: string; retry: () => void }) {
@@ -163,7 +161,7 @@ function GatewayUnavailable({ host, retry }: { host: string; retry: () => void }
   );
 }
 
-export function DebugWithAgent({ host, error, onStarted }: { host: string; error: string; onStarted?: () => void }) {
+export function DebugWithAgent({ host, error, variant = "primary", onStarted }: { host: string; error: string; variant?: "default" | "primary"; onStarted?: () => void }) {
   const machines = useMachines();
   const [busy, setBusy] = useState(false);
 
@@ -184,7 +182,7 @@ export function DebugWithAgent({ host, error, onStarted }: { host: string; error
   }
 
   return (
-    <Button variant="primary" disabled={busy} onClick={() => void debug()}>
+    <Button variant={variant} disabled={busy} onClick={() => void debug()}>
       {busy && <Spinner />}
       {m.remote_debug_with_agent()}
     </Button>
@@ -194,14 +192,12 @@ export function DebugWithAgent({ host, error, onStarted }: { host: string; error
 export function RemoteSetupBody({
   session,
   embedded = false,
-  retriedInteractiveError,
-  setRetriedInteractiveError,
+  startSignIn = false,
   onDebugStarted,
 }: {
   session: RemoteSessionInfo;
   embedded?: boolean;
-  retriedInteractiveError: string | null;
-  setRetriedInteractiveError: (error: string | null) => void;
+  startSignIn?: boolean;
   onDebugStarted?: () => void;
 }) {
   const { id: elementId } = useContext(WorkspaceDomContext);
@@ -214,6 +210,16 @@ export function RemoteSetupBody({
   const [busy, setBusy] = useState(false);
   const [repairTerminalOpen, setRepairTerminalOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+
+  const { state } = machineStatus(session);
+  const needsSignIn = state === "needsSignIn";
+  const hostKeyChanged = state === "hostKeyChanged";
+  const [signIn, setSignIn] = useState(startSignIn ? { attempt: 1, failed: false } : null);
+  const [previousState, setPreviousState] = useState(state);
+  if (previousState !== state) {
+    setPreviousState(state);
+    if (!needsSignIn) setSignIn(null);
+  }
 
   const installPathsRef = useRef(session.installPaths);
   installPathsRef.current = session.installPaths;
@@ -242,8 +248,7 @@ export function RemoteSetupBody({
     mutInstallRemote.runWithOptions(workspace, paths, settle);
   }
 
-  function reconnect(afterInteractiveSsh = false) {
-    setRetriedInteractiveError(afterInteractiveSsh ? session.error : null);
+  function reconnect() {
     setBusy(true);
     mutReconnectRemote.runWithOptions(workspace, settle);
   }
@@ -264,11 +269,6 @@ export function RemoteSetupBody({
   const needsLocalUpdate = session.status === "needsLocalUpdate";
   const showInstallPaths = paths && needsInstall;
   const working = ["connecting", "applying", "reconnecting", "restarting"].includes(session.status);
-  const showSshTerminal = session.status === "disconnected" &&
-    session.error !== null &&
-    needsInteractiveSsh(session.error) &&
-    retriedInteractiveError !== session.error &&
-    !session.canStartNewHost;
   const showRepair = session.status === "disconnected" && session.repairCommand !== null;
   const title = needsInstall
     ? m.remote_install_title()
@@ -282,14 +282,21 @@ export function RemoteSetupBody({
           ? m.remote_restarting_title({ host: name })
           : session.status === "reconnecting"
             ? m.remote_reconnecting_title({ host: name })
-            : session.status === "disconnected"
-              ? session.error
-                ? m.remote_failed_title({ host: name })
-                : session.canStartNewHost
-                  ? m.remote_host_stopped_title({ host: name })
-                  : m.remote_disconnected_title({ host: name })
-              : m.remote_connecting_title({ host: name });
-  const description = session.error ?? (session.canStartNewHost
+            : needsSignIn
+              ? m.remote_sign_in_title({ host: name })
+              : hostKeyChanged
+                ? m.remote_host_key_changed_title({ host: name })
+                : session.status === "disconnected"
+                  ? session.error
+                    ? m.remote_failed_title({ host: name })
+                    : session.canStartNewHost
+                      ? m.remote_host_stopped_title({ host: name })
+                      : m.remote_disconnected_title({ host: name })
+                  : m.remote_connecting_title({ host: name });
+  const userDescription = needsSignIn
+    ? m.remote_sign_in_description({ host: name })
+    : hostKeyChanged ? m.remote_host_key_changed_description() : null;
+  const description = userDescription ?? session.error ?? (session.canStartNewHost
     ? m.remote_host_stopped_description()
     : needsInstall
       ? m.remote_not_installed_description({
@@ -309,10 +316,22 @@ export function RemoteSetupBody({
                 : m.remote_connecting_description());
 
   const debug = session.error !== null && !machines.oneMachine && (session.status === "disconnected" || needsInstall)
-    ? <DebugWithAgent host={session.host} error={session.error} onStarted={onDebugStarted} />
+    ? <DebugWithAgent host={session.host} error={session.error} variant={needsSignIn ? "default" : "primary"} onStarted={onDebugStarted} />
     : null;
   const reconnectVariant = debug ? "default" : "primary";
-  const actions = session.status === "disconnected" ? (
+  const actions = needsSignIn ? !busy && (!signIn || signIn.failed) && (
+    <>
+      {signIn && debug}
+      <Button variant="primary" onClick={() => setSignIn({ attempt: (signIn?.attempt ?? 0) + 1, failed: false })}>
+        {signIn ? m.chat_try_again() : m.settings_sign_in()}
+      </Button>
+    </>
+  ) : hostKeyChanged ? (
+    <Button variant="primary" disabled={busy} onClick={reconnect}>
+      {busy && <Spinner />}
+      {m.chat_try_again()}
+    </Button>
+  ) : session.status === "disconnected" ? (
     <>
       {showRepair && (
         <Button onClick={() => setRepairTerminalOpen(true)}>
@@ -325,7 +344,7 @@ export function RemoteSetupBody({
           {session.error ? m.remote_reconnect() : m.remote_start_new_host()}
         </Button>
       ) : (
-        <Button variant={reconnectVariant} disabled={busy} onClick={() => reconnect()}>
+        <Button variant={reconnectVariant} disabled={busy} onClick={reconnect}>
           {busy && <Spinner />}
           {m.remote_reconnect()}
         </Button>
@@ -334,7 +353,7 @@ export function RemoteSetupBody({
     </>
   ) : needsInstall && session.error ? (
     <>
-      <Button variant={reconnectVariant} disabled={busy} onClick={() => reconnect()}>
+      <Button variant={reconnectVariant} disabled={busy} onClick={reconnect}>
         {busy && <Spinner />}
         {m.remote_check_again()}
       </Button>
@@ -345,9 +364,19 @@ export function RemoteSetupBody({
       {installing ? <><Spinner /> {m.remote_installing()}</> : m.settings_page_install()}
     </Button>
   ) : session.status === "connecting" || session.status === "reconnecting" || session.status === "restarting" ? (
-    <Button disabled={busy} onClick={disconnect}>
-      {m.remote_disconnect()}
-    </Button>
+    <>
+      <Button disabled={busy} onClick={disconnect}>
+        {m.remote_disconnect()}
+      </Button>
+      {session.needsUser && (
+        <Button variant="primary" disabled={busy} onClick={() => {
+          setSignIn({ attempt: 1, failed: false });
+          reconnect();
+        }}>
+          {m.settings_sign_in()}
+        </Button>
+      )}
+    </>
   ) : needsUpdate || needsLocalUpdate ? (
     <RemoteUpdateAction session={session} />
   ) : null;
@@ -363,9 +392,15 @@ export function RemoteSetupBody({
               {title}
             </h1>
           )}
-          {!showSshTerminal && (working
+          {working
             ? <div role="status"><ProgressBar label={description} /></div>
-            : <p className={embedded ? "mt-1.5 mb-0 text-sm text-text" : "mt-2 mb-0 text-base text-text"}>{description}</p>)}
+            : <p className={embedded ? "mt-1.5 mb-0 text-sm text-text" : "mt-2 mb-0 text-base text-text"}>{description}</p>}
+
+          {hostKeyChanged && (
+            <pre dir="ltr" className="mt-4 mb-0 whitespace-pre-wrap break-words rounded-md border border-border bg-surface px-3 py-2 font-mono text-xs text-text">
+              {session.error}
+            </pre>
+          )}
 
           {showRepair && (
             <div className="mt-4">
@@ -385,10 +420,11 @@ export function RemoteSetupBody({
                     command={session.repairCommand ?? undefined}
                     frame="bare"
                     palette="app"
+                    promptOnly
                     onComplete={(value) => {
                       if (!isComplete(value)) return false;
                       setRepairTerminalOpen(false);
-                      reconnect(true);
+                      reconnect();
                       return true;
                     }}
                     onError={(error) => {
@@ -403,12 +439,19 @@ export function RemoteSetupBody({
         </div>
       </div>
 
-      {showSshTerminal && (
-        <SshConnectTerminal
-          host={session.host}
-          backend="ssh"
-          path="/_orx/ssh/connect"
-          onComplete={() => reconnect(true)}
+      {needsSignIn && signIn && (
+        <CommandTerminal
+          key={signIn.attempt}
+          path={`/_orx/ssh/connect?${new URLSearchParams({ session: session.id })}`}
+          label={m.settings_ssh_connection_terminal({ host: ltr(session.host) })}
+          promptOnly
+          onComplete={(value) => {
+            if (!isComplete(value)) return false;
+            setSignIn(null);
+            reconnect();
+            return true;
+          }}
+          onError={() => setSignIn({ ...signIn, failed: true })}
         />
       )}
 
@@ -526,22 +569,14 @@ function UpdateThisComputer({ host, checkAgain }: { host: string; checkAgain: Re
 function RemoteSetup({
   runtime,
   overlay = false,
-  retriedInteractiveError,
-  setRetriedInteractiveError,
 }: {
   runtime: Extract<RuntimeInfo, { kind: "ssh" }>;
   overlay?: boolean;
-  retriedInteractiveError: string | null;
-  setRetriedInteractiveError: (error: string | null) => void;
 }) {
   return (
     <main className={overlay ? "w-full max-w-2xl" : "flex h-full items-center justify-center bg-background p-6"}>
       <section className="w-full max-w-2xl rounded-xl border border-border bg-background p-7 shadow-modal">
-        <RemoteSetupBody
-          session={runtime.session}
-          retriedInteractiveError={retriedInteractiveError}
-          setRetriedInteractiveError={setRetriedInteractiveError}
-        />
+        <RemoteSetupBody key={runtime.session.id} session={runtime.session} />
       </section>
     </main>
   );
@@ -579,7 +614,6 @@ export function RuntimeRoot() {
   const everConnected = useRef(false);
   const preferencesApplied = useRef(false);
   const previousWorkspace = useRef<string | null>(null);
-  const [retriedInteractiveError, setRetriedInteractiveError] = useState<string | null>(null);
 
   const runtimeQuery = useQuery({
     ...getRuntimeQuery(),
@@ -610,10 +644,7 @@ export function RuntimeRoot() {
         preferencesApplied.current = true;
         applyRemotePreferences(next);
       }
-      if (usable(next.session.status)) {
-        everConnected.current = true;
-        setRetriedInteractiveError(null);
-      }
+      if (usable(next.session.status)) everConnected.current = true;
     }
   }, [launchPlaceholder, runtimeQuery.data, runtimeQuery.error, replaceWorkspace]);
 
@@ -642,25 +673,34 @@ export function RuntimeRoot() {
   if (!keepWorkspace && (!usable(runtime.session.status) || error !== null)) {
     return error
       ? <><GatewayUnavailable host={machines.machineName(runtime.session.host)} retry={() => void runtimeQuery.refetch()} />{machines.oneMachine && <WorkspaceConnection runtime={runtime} />}</>
-      : <><RemoteSetup
-        runtime={runtime}
-        retriedInteractiveError={retriedInteractiveError}
-        setRetriedInteractiveError={setRetriedInteractiveError}
-      />{machines.oneMachine && <WorkspaceConnection runtime={runtime} />}</>;
+      : <><RemoteSetup runtime={runtime} />{machines.oneMachine && <WorkspaceConnection runtime={runtime} />}</>;
   }
   const { session } = runtime;
-  const phase = connectionPhase(session, error);
+  const phase = connectionPhase(session, error, machines.oneMachine);
   const showOverlay = phase === null && !usable(session.status);
+
+  const name = { host: autoDir(machines.machineName(session.host)) };
+  const status = machineStatus(session);
+  const stalledLogin = phase === "reconnecting" && session.needsUser === "signIn";
+  const actionLabel = stalledLogin ? m.settings_sign_in() : status.action;
+  const setupAction = error === null && !machines.oneMachine ? actionLabel : null;
   const connection: RemoteConnection | null = phase && {
     phase,
-    title: phase === "lost"
-      ? m.remote_disconnected_title({ host: autoDir(machines.machineName(session.host)) })
-      : m.remote_reconnecting_title({ host: autoDir(machines.machineName(session.host)) }),
-    detail: phase === "lost" ? error ?? session.error : null,
-    retry: async () => {
-      if (error !== null) await runtimeQuery.refetch();
-      else if (session.canStartNewHost) await mutStartRemoteHost.runAsHeadlessPromise(workspace, {});
-      else await mutReconnectRemote.runAsHeadlessPromise(workspace, {});
+    title: phase === "reconnecting" ? m.remote_reconnecting_title(name)
+      : error !== null ? m.remote_disconnected_title(name)
+        : status.state === "needsSignIn" ? m.remote_sign_in_needed_title(name)
+          : status.state === "hostKeyChanged" ? m.remote_host_key_changed_title(name)
+            : status.state === "failed" ? m.remote_failed_title(name)
+              : m.remote_disconnected_title(name),
+    detail: phase === "lost" ? error ?? (session.needsUser ? null : session.error) : null,
+    action: stalledLogin ? actionLabel : phase === "reconnecting" ? null : setupAction ?? m.app_retry(),
+    act: async () => {
+      if (stalledLogin || !setupAction) {
+        if (error !== null) await runtimeQuery.refetch();
+        else if (session.canStartNewHost) await mutStartRemoteHost.runAsHeadlessPromise(workspace, {});
+        else await mutReconnectRemote.runAsHeadlessPromise(workspace, {});
+      }
+      if (setupAction) showRemoteHostDialog(machines.owner.dialogs, { shown: session, signIn: stalledLogin || undefined });
     },
   };
   return (
@@ -672,12 +712,7 @@ export function RuntimeRoot() {
       </div>
       {showOverlay && (
         <RemoteOverlay>
-          <RemoteSetup
-            runtime={runtime}
-            overlay
-            retriedInteractiveError={retriedInteractiveError}
-            setRetriedInteractiveError={setRetriedInteractiveError}
-          />
+          <RemoteSetup runtime={runtime} overlay />
           {machines.oneMachine && <WorkspaceConnection runtime={runtime} />}
         </RemoteOverlay>
       )}

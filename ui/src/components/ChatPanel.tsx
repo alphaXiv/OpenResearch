@@ -27,7 +27,8 @@ import { LibraryPicker } from "./LibraryPicker";
 import { PendingProjectMove, showCreateProject } from "./NoProject";
 import { mutCreateScratchProject, mutUpdateProject } from "../queries/projects";
 import { mutSetChatLitSources, mutClearUsageLimit } from "../queries/settings";
-import { sessionNeedsSetup, showRemoteHostDialog } from "./RemoteHostDialog";
+import { machineStatus } from "./MachineStatus";
+import { showRemoteHostDialog } from "./RemoteHostDialog";
 import { AgentMessageCard } from "./AgentMessageCard";
 import { delegateAncestors, delegateModelLabel, delegateStatus, delegatesOf, type DelegateRow } from "../delegates";
 import { taskLocation } from "../workspaceState";
@@ -128,7 +129,7 @@ import {
   type NativeChat,
   type SkillInfo,
 } from "../api";
-import type { AttachmentRef, SearchHit, StarterPrompt, RespondReq } from "../api.gen";
+import type { AttachmentRef, RemoteSessionInfo, SearchHit, StarterPrompt, RespondReq } from "../api.gen";
 import { getLocale } from "../paraglide/runtime.js";
 import { activePath } from "../transcriptTree";
 import {
@@ -3296,24 +3297,25 @@ export function ChatPanel({
           )}
           {!embedded && !activeId && !launching && onImportProject && (() => {
             const currentMachineId = runtime.kind === "ssh" ? runtime.session.id : "local";
-            const pickerGroup = (id: string, key: string, reachable: boolean): MachineProjectGroup => {
+            const pickerGroup = (host: string | null, session: RemoteSessionInfo | null): MachineProjectGroup => {
+              const key = host ?? "local";
+              const id = session?.id ?? (host === null ? key : `host:${host}`);
               const index = pickerMachines.findIndex((machine) => machine.id === id);
               return {
                 id,
                 key,
                 label: machineSelection.machineName(key),
                 workspace: pickerMachines[index]?.workspace ?? null,
-                connected: reachable && index >= 0,
+                session,
+                connected: (host === null || (session !== null && usable(session.status))) && index >= 0,
                 projects: pickerProjects[index]?.data ?? EMPTY_PROJECTS,
                 activity: pickerActivity[index]?.data ?? [],
               };
             };
             const machineGroups = pickerMachines.length > 0 ? [
-              pickerGroup("local", "local", true),
-              ...machineSelection.savedHosts.map((saved) => {
-                const session = machineSelection.sessions.find((entry) => entry.host === saved.host) ?? null;
-                return pickerGroup(session?.id ?? `host:${saved.host}`, saved.host, session !== null && usable(session.status));
-              }),
+              pickerGroup(null, null),
+              ...machineSelection.savedHosts.map((saved) =>
+                pickerGroup(saved.host, machineSelection.sessions.find((entry) => entry.host === saved.host) ?? null)),
             ] : undefined;
             return (
               <ComposerProjectPicker
@@ -3335,10 +3337,9 @@ export function ChatPanel({
                   showOn(machineId, taskLocation(id, null));
                 }}
                 onConnectMachine={async (host) => {
-                  const connected = await machineSelection.connectBackground(host);
-                  if (sessionNeedsSetup(connected)) {
-                    showRemoteHostDialog(workspace.dialogs, { initialHost: host });
-                  }
+                  const session = machineSelection.sessions.find((entry) => entry.host === host) ?? null;
+                  const shown = machineStatus(session).action ? session : await machineSelection.connectBackground(host);
+                  if (machineStatus(shown).action) showRemoteHostDialog(workspace.dialogs, { shown });
                 }}
                 onSelectMachineForNewProject={(group) => {
                   if (group.id === currentMachineId) return;
@@ -3350,6 +3351,7 @@ export function ChatPanel({
                     }).catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"));
                   } else {
                     showRemoteHostDialog(workspace.dialogs, {
+                      shown: group.session,
                       initialHost: group.key,
                       onConnected: (session, remoteWorkspace) => {
                         void mutCreateScratchProject.runAsHeadlessPromise(remoteWorkspace, {}).then((created) => {

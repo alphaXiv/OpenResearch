@@ -5,6 +5,8 @@ mod prepared;
 pub mod service;
 #[cfg(unix)]
 pub mod sharing;
+#[cfg(unix)]
+pub mod shell;
 pub use container::{resolve as resolve_container, ContainerRun};
 
 #[cfg(unix)]
@@ -161,10 +163,11 @@ fn discarded_known_hosts() -> std::path::PathBuf {
 
 #[cfg(unix)]
 fn control_path(target: &SshTarget) -> PathBuf {
+    if let Some(connection) = prepared::cached(target) {
+        return connection.path;
+    }
     if target.extra_opts.is_empty() {
-        return prepared::cached(target)
-            .map(|connection| control_dir().join(connection.publication.socket_name))
-            .unwrap_or_else(|| control_dir().join("%C"));
+        return control_dir().join("%C");
     }
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -176,10 +179,8 @@ fn control_path(target: &SshTarget) -> PathBuf {
 
 fn ssh_opts(target: &SshTarget, batch: bool) -> Vec<String> {
     #[cfg(unix)]
-    if target.extra_opts.is_empty() {
-        if let Some(connection) = prepared::cached(target) {
-            return ssh_opts_prepared(target, batch, &connection);
-        }
+    if let Some(connection) = prepared::cached(target) {
+        return ssh_opts_prepared(target, batch, &connection);
     }
     ssh_options(target, batch, multiplexing_opts(target), None)
 }
@@ -193,12 +194,12 @@ fn ssh_opts_prepared(
     ssh_options(
         target,
         batch,
-        multiplexing_opts_for(
-            &connection
-                .path
-                .with_file_name(&connection.publication.socket_name),
-        ),
-        Some(&connection.snapshot),
+        multiplexing_opts_for(&connection.path),
+        Some(if batch {
+            &connection.config
+        } else {
+            &connection.sign_in_config
+        }),
     )
 }
 
@@ -212,22 +213,30 @@ fn ssh_options(
         "-o".into(),
         format!("BatchMode={}", if batch { "yes" } else { "no" }),
         "-o".into(),
-        "ConnectTimeout=10".into(),
+        format!("ServerAliveInterval={KEEPALIVE_SECONDS}"),
         "-o".into(),
-        "ServerAliveInterval=30".into(),
-        "-o".into(),
-        "ServerAliveCountMax=3".into(),
+        format!("ServerAliveCountMax={KEEPALIVES}"),
         "-o".into(),
         "TCPKeepAlive=yes".into(),
+        "-o".into(),
+        "RemoteCommand=none".into(),
     ];
+    if batch || config.is_none() {
+        opts.extend(["-o".into(), format!("ConnectTimeout={CONNECT_SECONDS}")]);
+    }
     opts.extend(multiplexing);
     opts.extend(target.extra_opts.iter().cloned());
     let config = config.map_or_else(hosts::ssh_config, std::path::Path::to_path_buf);
-    opts.extend(["-F".into(), config.to_string_lossy().into_owned()]);
+    opts.extend([
+        "-o".into(),
+        "LogLevel=INFO".into(),
+        "-F".into(),
+        config.to_string_lossy().into_owned(),
+    ]);
     opts
 }
 
-fn mux_supported() -> bool {
+pub(crate) fn mux_supported() -> bool {
     static NO_MUX: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
         cfg!(debug_assertions) && std::env::var_os("ORX_TEST_SSH_NO_MUX").is_some_and(|v| v == "1")
     });
@@ -270,26 +279,50 @@ fn no_mux_opts() -> Vec<String> {
     ]
 }
 
+const KEEPALIVE_SECONDS: u16 = 15;
+const KEEPALIVES: u16 = 6;
+const CONNECT_SECONDS: u16 = 10;
+#[cfg(unix)]
+const SIGN_IN_SECONDS: u16 = 300;
+
+const REUSE_LOGIN: [&str; 2] = ["-oControlMaster=no", "-oProxyCommand=false"];
+
+pub(crate) fn route(target: &SshTarget) -> Option<std::path::PathBuf> {
+    #[cfg(unix)]
+    return prepared::cached(target).map(|route| route.path);
+    #[cfg(not(unix))]
+    {
+        let _ = target;
+        None
+    }
+}
+
+pub(crate) struct Forward<'a> {
+    pub spec: &'a str,
+    pub reuse_login: bool,
+}
+
 pub(crate) async fn session_args(
     target: &SshTarget,
-    forward: Option<&str>,
+    forward: Option<Forward<'_>>,
     remote_cmd: &str,
 ) -> Result<Vec<String>> {
     prepare_control_dir()?;
     #[cfg(unix)]
-    if target.extra_opts.is_empty() {
-        prepared::prepare(target, false).await?;
-    }
+    prepared::prepare(target).await?;
     let mut args = ssh_opts(target, true);
-    if let Some(forward) = forward {
+    if let Some(Forward { spec, reuse_login }) = forward {
         if !mux_supported() {
             args.insert(0, "-oServerAliveInterval=5".into());
+        }
+        if reuse_login {
+            args.splice(..0, REUSE_LOGIN.map(String::from));
         }
         args.extend([
             "-o".into(),
             "ExitOnForwardFailure=yes".into(),
             "-L".into(),
-            forward.into(),
+            spec.into(),
         ]);
     }
     args.extend([
@@ -305,124 +338,157 @@ pub(crate) async fn session_args(
 
 pub struct InteractiveConnection {
     pub args: Vec<String>,
+    pub env: Vec<(&'static str, std::ffi::OsString)>,
+    #[cfg(unix)]
+    opens_master: Option<PathBuf>,
     #[cfg(unix)]
     _lock: system::lock::FileLock,
 }
 
+impl InteractiveConnection {
+    pub async fn remember_sign_in(&self, target: &SshTarget) -> Result<()> {
+        #[cfg(unix)]
+        if let Some(master) = &self.opens_master {
+            if let Some(pid) = master_pid(target, master).await? {
+                std::fs::create_dir_all(crate::gateway::saved_sessions_dir())?;
+                std::fs::write(sign_in_marker(master), pid)?;
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = target;
+        Ok(())
+    }
+}
+
 pub async fn prepare_interactive_connection(
     target: &SshTarget,
-    persist: Option<u64>,
     remote_command: Option<String>,
 ) -> Result<InteractiveConnection> {
     prepare_control_dir()?;
     #[cfg(unix)]
-    let connection = if target.extra_opts.is_empty() {
-        Some(prepared::prepare(target, true).await?)
-    } else {
-        None
-    };
+    let connection = prepared::prepare_afresh(target).await?;
     #[cfg(unix)]
-    let path = connection
-        .as_ref()
-        .map(|connection| connection.path.clone())
-        .unwrap_or_else(|| control_path(target));
-    #[cfg(unix)]
-    let options = connection
-        .as_ref()
-        .map(|connection| ssh_opts_prepared(target, false, connection))
-        .unwrap_or_else(|| ssh_opts(target, false));
+    let options = ssh_opts_prepared(target, false, &connection);
     #[cfg(not(unix))]
     let options = ssh_opts(target, false);
     #[cfg(unix)]
-    let lock = lock_master(&path).await?;
+    let lock = try_lock_master(&connection.path)?
+        .ok_or_else(|| anyhow!("Another window is signing in to '{}'.", target.dest))?;
     #[cfg(unix)]
-    retire_unresponsive_master(target, &path, &options).await?;
-    let mut args = Vec::new();
-    if let Some(seconds) = persist {
-        args.extend(["-o".into(), format!("ControlPersist={seconds}")]);
+    let opens_master =
+        (!keep_responsive_master(target, &connection.path).await?).then_some(connection.path);
+    let mut args = options;
+    #[cfg(unix)]
+    if opens_master.is_none() {
+        args.splice(..0, REUSE_LOGIN.map(String::from));
     }
-    args.extend(options);
     args.extend([
+        "-T".into(),
         "--".into(),
         target.dest.clone(),
         remote_command.unwrap_or_else(|| "true".into()),
     ]);
+    #[cfg(unix)]
+    let env = shell::environment(std::path::Path::new("/dev/tty"))?.to_vec();
+    #[cfg(not(unix))]
+    let env = Vec::new();
     Ok(InteractiveConnection {
         args,
+        env,
+        #[cfg(unix)]
+        opens_master,
         #[cfg(unix)]
         _lock: lock,
     })
 }
 
 #[cfg(unix)]
-async fn lock_master(path: &std::path::Path) -> Result<system::lock::FileLock> {
+fn try_lock_master(path: &std::path::Path) -> Result<Option<system::lock::FileLock>> {
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
         .open(path.with_extension("lock"))?;
-    loop {
-        match file.try_lock() {
-            Ok(()) => break,
-            Err(std::fs::TryLockError::WouldBlock) => {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-            Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
-        }
+    match file.try_lock() {
+        Ok(()) => Ok(Some(system::lock::FileLock::new(file))),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(error)) => Err(error.into()),
     }
-    Ok(system::lock::FileLock::new(file))
+}
+
+#[cfg(unix)]
+fn over_socket(path: &std::path::Path) -> tokio::process::Command {
+    let mut command = system::process::tokio_command("ssh");
+    command
+        .args(["-F", "/dev/null", "-oProxyCommand=false", "-S"])
+        .arg(path)
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
+    command
 }
 
 #[cfg(unix)]
 async fn control_master(
     target: &SshTarget,
     path: &std::path::Path,
-    options: &[String],
     operation: &str,
-) -> Result<bool> {
-    let mut command = system::process::tokio_command("ssh");
-    command
-        .env("ORX_SSH_PROBE", "1")
-        .args(["-oProxyCommand=false", "-O", operation, "-S"])
-        .arg(path)
-        .args(options)
-        .arg("--")
-        .arg(&target.dest)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true);
-    let status = tokio::time::timeout(Duration::from_secs(10), command.status())
+    forward: Option<&str>,
+) -> Result<std::process::Output> {
+    let mut command = over_socket(path);
+    command.args(["-O", operation]);
+    if let Some(forward) = forward {
+        command.args(["-L", forward]);
+    }
+    command.args(["--", &target.dest]);
+    tokio::time::timeout(Duration::from_secs(10), command.output())
         .await
         .map_err(|_| anyhow!("Timed out trying to {operation} the SSH master; retry Connect once the gateway responds."))?
-        .map_err(|e| anyhow!("Could not {operation} the SSH master: {e}"))?;
-    Ok(status.success())
+        .map_err(|e| anyhow!("Could not {operation} the SSH master: {e}"))
+}
+
+#[cfg(unix)]
+fn sign_in_marker(master: &std::path::Path) -> PathBuf {
+    let mut name = master.file_name().unwrap_or_default().to_owned();
+    name.push(".signed-in");
+    crate::gateway::saved_sessions_dir().join(name)
+}
+
+#[cfg(unix)]
+async fn master_pid(target: &SshTarget, path: &std::path::Path) -> Result<Option<String>> {
+    let answer = control_master(target, path, "check", None).await?;
+    let said = String::from_utf8_lossy(&answer.stderr);
+    let pid = said
+        .split_once("(pid=")
+        .and_then(|(_, rest)| rest.split_once(')'))
+        .map(|(pid, _)| pid.to_owned());
+    Ok(pid.filter(|_| answer.status.success()))
+}
+
+pub(crate) async fn signed_in(target: &SshTarget) -> Result<bool> {
+    #[cfg(unix)]
+    {
+        let path = control_path(target);
+        match std::fs::read_to_string(sign_in_marker(&path)) {
+            Ok(pid) => {
+                let running = master_pid(target, &path).await?;
+                return Ok(running == Some(pid));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = target;
+    Ok(false)
 }
 
 #[cfg(unix)]
 async fn probe_session(
     target: &SshTarget,
     path: &std::path::Path,
-    options: &[String],
 ) -> Result<Option<std::process::Output>> {
-    let mut command = system::process::tokio_command("ssh");
-    command
-        .env("ORX_SSH_PROBE", "1")
-        .args([
-            "-oBatchMode=yes",
-            "-oControlMaster=no",
-            "-oControlPersist=no",
-            "-oProxyCommand=false",
-            "-oClearAllForwardings=yes",
-            "-oRemoteCommand=none",
-            "-T",
-            "-S",
-        ])
-        .arg(path)
-        .args(options)
-        .args(["--", &target.dest, "echo __ORX_SESSION_OK__"])
-        .stdin(Stdio::null())
-        .kill_on_drop(true);
+    let mut command = over_socket(path);
+    command.args(["--", &target.dest, "echo __ORX_SESSION_OK__"]);
     match tokio::time::timeout(Duration::from_secs(10), command.output()).await {
         Ok(output) => Ok(Some(output?)),
         Err(_) => Ok(None),
@@ -430,23 +496,22 @@ async fn probe_session(
 }
 
 #[cfg(unix)]
-async fn retire_unresponsive_master(
-    target: &SshTarget,
-    path: &std::path::Path,
-    options: &[String],
-) -> Result<()> {
-    if control_master(target, path, options, "check").await? {
-        let accepted = probe_session(target, path, options)
-            .await?
-            .is_some_and(|output| {
-                output.status.success()
-                    && String::from_utf8_lossy(&output.stdout)
-                        .lines()
-                        .any(|line| line == "__ORX_SESSION_OK__")
-            });
-        if !accepted && !control_master(target, path, options, "stop").await? {
-            return Err(anyhow!("Could not retire the existing SSH connection; retry Connect once the gateway responds."));
+async fn keep_responsive_master(target: &SshTarget, path: &std::path::Path) -> Result<bool> {
+    if control_master(target, path, "check", None)
+        .await?
+        .status
+        .success()
+    {
+        let accepted = probe_session(target, path).await?.is_some_and(|output| {
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .any(|line| line == "__ORX_SESSION_OK__")
+        });
+        if accepted {
+            return Ok(true);
         }
+        stop_master(target).await?;
     } else {
         match std::fs::remove_file(path) {
             Ok(()) => {}
@@ -454,6 +519,29 @@ async fn retire_unresponsive_master(
             Err(error) => return Err(error.into()),
         }
     }
+    Ok(false)
+}
+
+pub(crate) async fn abandon_login(target: &SshTarget) -> Result<()> {
+    stop_master(target).await?;
+    #[cfg(unix)]
+    prepared::set_own_jumps(target, true);
+    Ok(())
+}
+
+async fn stop_master(target: &SshTarget) -> Result<()> {
+    #[cfg(unix)]
+    if master_running(target).await? == Some(true) {
+        let stopped = control_master(target, &control_path(target), "stop", None).await?;
+        if !stopped.status.success() {
+            return Err(anyhow!(
+                "Could not close the connection to '{}' that stopped answering. Try again.",
+                target.dest
+            ));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = target;
     Ok(())
 }
 
@@ -461,8 +549,8 @@ pub(crate) async fn master_running(target: &SshTarget) -> Result<Option<bool>> {
     #[cfg(unix)]
     if mux_supported() {
         let path = control_path(target);
-        let running = control_master(target, &path, &ssh_opts(target, true), "check").await?;
-        return Ok(Some(running));
+        let answer = control_master(target, &path, "check", None).await?;
+        return Ok(Some(answer.status.success()));
     }
     #[cfg(not(unix))]
     let _ = target;
@@ -477,7 +565,7 @@ pub(crate) async fn forward_responds(target: &SshTarget) -> Result<bool> {
     #[cfg(unix)]
     if running.is_some() {
         let path = control_path(target);
-        let answer = probe_session(target, &path, &ssh_opts(target, true)).await?;
+        let answer = probe_session(target, &path).await?;
         return Ok(answer.is_some());
     }
     Ok(true)
@@ -490,28 +578,17 @@ pub(crate) async fn close_forward(target: &SshTarget, forward: &str, stalled: bo
     #[cfg(unix)]
     {
         let path = control_path(target);
-        let options = ssh_opts(target, true);
-        let mut cancel = options.clone();
-        cancel.extend(["-L".into(), forward.into()]);
-        let cancelled = control_master(target, &path, &cancel, "cancel").await;
-        if stalled && !control_master(target, &path, &options, "stop").await? {
-            return Err(anyhow!("Could not retire the stalled SSH connection."));
+        let cancelled = control_master(target, &path, "cancel", Some(forward)).await;
+        if stalled && !signed_in(target).await? {
+            stop_master(target).await?;
         }
-        if !cancelled? {
+        if !cancelled?.status.success() {
             return Err(anyhow!("Could not cancel SSH forward {forward}."));
         }
     }
     #[cfg(not(unix))]
     let _ = (target, forward, stalled);
     Ok(())
-}
-
-#[cfg(unix)]
-async fn resolved_control_path(target: &SshTarget) -> Result<PathBuf> {
-    if !target.extra_opts.is_empty() {
-        return Ok(control_path(target));
-    }
-    Ok(prepared::prepare(target, false).await?.path)
 }
 
 pub async fn setup_connection_sharing(target: &SshTarget) -> Option<String> {

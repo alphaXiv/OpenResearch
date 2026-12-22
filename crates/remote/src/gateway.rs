@@ -21,7 +21,7 @@ use crate::host::{
 use crate::ssh::{HostKeyPolicy, SshTarget};
 use crate::BoxFuture;
 use base64::Engine as _;
-use session::{LinkFailure, Record, Reply, Session, LOGIN_PATH_LIMIT};
+use session::{LinkFailure, Record, Refused, Reply, Session, LOGIN_PATH_LIMIT};
 use system::error::{anyhow, Context, Result};
 use system::process::sh_quote;
 
@@ -113,6 +113,13 @@ pub enum RemoteSessionStatus {
     Disconnected,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum NeedsUser {
+    SignIn,
+    HostKeyChanged,
+}
+
 #[derive(Debug, Clone, Default, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteUiPreferences {
@@ -155,6 +162,8 @@ pub struct RemoteSessionInfo {
     pub error: Option<String>,
     #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub repair_command: Option<String>,
+    #[schemars(schema_with = "system::schema::nullable::<NeedsUser>")]
+    pub needs_user: Option<NeedsUser>,
     #[schemars(schema_with = "system::schema::nullable::<RemoteInstallPathsInfo>")]
     pub install_paths: Option<RemoteInstallPathsInfo>,
     pub ui_preferences: RemoteUiPreferences,
@@ -166,6 +175,26 @@ impl RemoteSessionInfo {
     fn set_build(&mut self, version: &str, build_id: Option<&str>) {
         self.version = Some(version.into());
         self.build_id = build_id.map(Into::into);
+    }
+
+    fn set_status(&mut self, status: RemoteSessionStatus, error: Option<String>) {
+        self.status = status;
+        self.error = error;
+        self.repair_command = None;
+        self.needs_user = None;
+    }
+
+    fn fail(&mut self, error: &system::error::Error) {
+        let status = if error.is::<RemoteNewer>() {
+            RemoteSessionStatus::NeedsLocalUpdate
+        } else {
+            RemoteSessionStatus::Disconnected
+        };
+        self.set_status(status, Some(error.to_string()));
+        self.repair_command = repair_command_for(error);
+        self.needs_user = error
+            .downcast_ref::<Refused>()
+            .and_then(|refused| refused.needs_user);
     }
 }
 
@@ -233,14 +262,19 @@ struct SavedRemoteSession {
     host: String,
     instance: String,
     preferences: RemoteUiPreferences,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    refused: Option<String>,
 }
 
-fn saved_sessions_dir() -> std::path::PathBuf {
+pub(crate) fn saved_sessions_dir() -> std::path::PathBuf {
     system::paths::data_dir().join("remote-sessions")
 }
 
-async fn save_session(session: &RemoteSession) -> Result<()> {
-    let info = session.info.read().await;
+fn save_session(
+    session: &RemoteSession,
+    info: &RemoteSessionInfo,
+    refused: Option<String>,
+) -> Result<()> {
     let instance = session.expected_instance.read().unwrap().clone();
     let Some(instance) = instance else {
         return Ok(());
@@ -254,6 +288,7 @@ async fn save_session(session: &RemoteSession) -> Result<()> {
             host: info.host.clone(),
             instance,
             preferences: info.ui_preferences.clone(),
+            refused,
         })?,
         Some(0o600),
     )
@@ -369,7 +404,7 @@ impl RemoteSessionManager {
                 let reconnect = {
                     let mut info = session.info.write().await;
                     info.ui_preferences = preferences;
-                    matches!(info.status, RemoteSessionStatus::Disconnected)
+                    info.status == RemoteSessionStatus::Disconnected && info.needs_user.is_none()
                 };
                 let info = if reconnect {
                     reconnect_session(session).await
@@ -394,7 +429,7 @@ impl RemoteSessionManager {
             .as_ref()
             .map(|saved| saved.id.clone())
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        let info = RemoteSessionInfo {
+        let mut info = RemoteSessionInfo {
             id: id.clone(),
             host: host.clone(),
             user: None,
@@ -404,11 +439,16 @@ impl RemoteSessionManager {
             gateway_url: format!("http://127.0.0.1:{port}"),
             error: None,
             repair_command: None,
+            needs_user: None,
             install_paths: None,
             ui_preferences: preferences,
             can_start_new_host: false,
             can_update: false,
         };
+        let refused = saved.as_ref().and_then(|saved| saved.refused.clone());
+        if let Some(message) = refused {
+            info.fail(&system::error::Error::new(Refused::new(message)));
+        }
         let client = system::net::loopback_client()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(5))
@@ -445,11 +485,10 @@ impl RemoteSessionManager {
             }
         });
         *session.gateway_task.lock().await = Some(task);
-        let preparing = session.clone();
-        let generation = advance_generation(&session, false);
-        tokio::spawn(async move {
-            prepare_remote_session(preparing, generation).await;
-        });
+        if info.status == RemoteSessionStatus::Connecting {
+            let generation = advance_generation(&session, false);
+            tokio::spawn(prepare_remote_session(session, generation));
+        }
         Ok((true, info))
     }
 
@@ -626,10 +665,7 @@ async fn set_session_state(
     status: RemoteSessionStatus,
     error: Option<String>,
 ) {
-    let mut info = session.info.write().await;
-    info.status = status;
-    info.error = error;
-    info.repair_command = None;
+    session.info.write().await.set_status(status, error);
 }
 
 async fn set_session_state_if_current(
@@ -638,12 +674,29 @@ async fn set_session_state_if_current(
     status: RemoteSessionStatus,
     error: Option<String>,
 ) -> bool {
+    update_session_if_current(session, generation, |info| info.set_status(status, error)).await
+}
+
+async fn fail_session_if_current(
+    session: &RemoteSession,
+    generation: u64,
+    error: &system::error::Error,
+    update: impl FnOnce(&mut RemoteSessionInfo),
+) {
     update_session_if_current(session, generation, |info| {
-        info.status = status;
-        info.error = error;
-        info.repair_command = None;
+        info.fail(error);
+        update(info);
+
+        if error.is::<Refused>() {
+            if let Err(failed) = save_session(session, info, Some(error.to_string())) {
+                eprintln!(
+                    "orx: could not record that {} refused the login: {failed:#}",
+                    info.host
+                );
+            }
+        }
     })
-    .await
+    .await;
 }
 
 async fn update_session_if_current(
@@ -747,13 +800,7 @@ async fn prepare_remote_session_inner(session: Arc<RemoteSession>, generation: u
     let (mut ssh, paths, found) = match discovery {
         Ok(result) => result,
         Err(error) => {
-            let repair_command = repair_command_for(&error);
-            update_session_if_current(&session, generation, |info| {
-                info.status = RemoteSessionStatus::Disconnected;
-                info.error = Some(error.to_string());
-                info.repair_command = repair_command;
-            })
-            .await;
+            fail_session_if_current(&session, generation, &error, |_| {}).await;
             return;
         }
     };
@@ -1329,17 +1376,8 @@ async fn install_and_connect(
     let (mut ssh, paths, remote_orx) = match result {
         Ok(result) => result,
         Err(error) => {
-            let repair_command = repair_command_for(&error);
-            let newer = error.downcast_ref::<RemoteNewer>().is_some();
-            update_session_if_current(&session, generation, |info| {
-                info.status = if newer {
-                    RemoteSessionStatus::NeedsLocalUpdate
-                } else {
-                    RemoteSessionStatus::Disconnected
-                };
+            fail_session_if_current(&session, generation, &error, |info| {
                 info.install_paths = None;
-                info.error = Some(error.to_string());
-                info.repair_command = repair_command;
             })
             .await;
             return Err(error);
@@ -1430,7 +1468,8 @@ async fn start_connection(
         return;
     }
     let (cancel, cancelled) = watch::channel(false);
-    if let Err(error) = save_session(&session).await {
+    let saved = save_session(&session, &*session.info.read().await, None);
+    if let Err(error) = saved {
         set_session_state_if_current(
             &session,
             generation,
@@ -1491,23 +1530,42 @@ async fn reconnect_session_inner(
     session: Arc<RemoteSession>,
     clear_expected_instance: bool,
 ) -> RemoteSessionInfo {
-    let generation = {
+    let (generation, stalled_login) = {
         let mut info = session.info.write().await;
-        if !matches!(
-            info.status,
-            RemoteSessionStatus::Disconnected
-                | RemoteSessionStatus::NeedsInstall
-                | RemoteSessionStatus::NeedsUpdate
-                | RemoteSessionStatus::NeedsLocalUpdate
-        ) {
+        let stalled_login =
+            info.status == RemoteSessionStatus::Reconnecting && info.needs_user.is_some();
+        if !stalled_login
+            && !matches!(
+                info.status,
+                RemoteSessionStatus::Disconnected
+                    | RemoteSessionStatus::NeedsInstall
+                    | RemoteSessionStatus::NeedsUpdate
+                    | RemoteSessionStatus::NeedsLocalUpdate
+            )
+        {
             return info.clone();
         }
-        info.status = RemoteSessionStatus::Connecting;
-        info.error = None;
-        advance_generation(&session, clear_expected_instance)
+        info.set_status(RemoteSessionStatus::Connecting, None);
+        (
+            advance_generation(&session, clear_expected_instance),
+            stalled_login,
+        )
     };
     let reconnecting = session.clone();
     tokio::spawn(async move {
+        if stalled_login {
+            let mut connection = reconnecting.connection.lock().await;
+            if let Some(control) = connection.take() {
+                stop_connection(control).await;
+            }
+            if reconnecting.generation.load(Ordering::SeqCst) != generation {
+                return;
+            }
+            if let Err(error) = crate::ssh::abandon_login(&reconnecting.target).await {
+                fail_session_if_current(&reconnecting, generation, &error, |_| {}).await;
+                return;
+            }
+        }
         prepare_remote_session(reconnecting, generation).await;
     });
     session.info.read().await.clone()
@@ -1534,18 +1592,18 @@ async fn supervise_connection(
     mut update_when_connected: bool,
 ) {
     const BACKOFF: [u64; 5] = [1, 2, 5, 10, 20];
+    let route = crate::ssh::route(&session.target);
     let mut retry = 0_usize;
+    let mut needs_user = None;
     loop {
         if *cancelled.borrow() || session.generation.load(Ordering::SeqCst) != generation {
             return;
         }
         if retry > 0
-            && !set_session_state_if_current(
-                &session,
-                generation,
-                RemoteSessionStatus::Reconnecting,
-                None,
-            )
+            && !update_session_if_current(&session, generation, |info| {
+                info.set_status(RemoteSessionStatus::Reconnecting, None);
+                info.needs_user = needs_user;
+            })
             .await
         {
             return;
@@ -1558,6 +1616,7 @@ async fn supervise_connection(
             cancelled.clone(),
             Attempt {
                 generation,
+                route: route.as_deref(),
                 retrying: retry > 0,
                 update: &mut update_when_connected,
             },
@@ -1570,26 +1629,29 @@ async fn supervise_connection(
                 return;
             }
             ConnectionEnd::Terminal(error) => {
-                update_session_if_current(&session, generation, |info| {
-                    info.status = RemoteSessionStatus::Disconnected;
-                    info.can_start_new_host = can_start_new_host(&error, true);
-                    info.error = Some(error);
+                fail_session_if_current(&session, generation, &error, |info| {
+                    info.can_start_new_host = can_start_new_host(&error.to_string(), true);
                 })
                 .await;
                 return;
             }
             ConnectionEnd::Retryable(error) => error,
-            ConnectionEnd::Dropped(error) | ConnectionEnd::Stalled(error) => {
+            ConnectionEnd::Dropped(error) => {
                 retry = 0;
+                needs_user = None;
+                error
+            }
+            ConnectionEnd::Stalled(error) => {
+                retry = 0;
+                needs_user = typed_login(&session).await.then_some(NeedsUser::SignIn);
                 error
             }
         };
-        if !set_session_state_if_current(
-            &session,
-            generation,
-            RemoteSessionStatus::Reconnecting,
-            (!error.is_empty()).then_some(error),
-        )
+        if !update_session_if_current(&session, generation, |info| {
+            let error = (!error.is_empty()).then_some(error);
+            info.set_status(RemoteSessionStatus::Reconnecting, error);
+            info.needs_user = needs_user;
+        })
         .await
         {
             return;
@@ -1606,6 +1668,18 @@ async fn supervise_connection(
     }
 }
 
+async fn typed_login(session: &RemoteSession) -> bool {
+    crate::ssh::signed_in(&session.target)
+        .await
+        .unwrap_or_else(|error| {
+            eprintln!(
+                "orx: could not check the SSH login to {}: {error:#}",
+                session.target.dest
+            );
+            false
+        })
+}
+
 async fn recheck_session(session: Arc<RemoteSession>, generation: u64) {
     session
         .upstream
@@ -1615,8 +1689,7 @@ async fn recheck_session(session: Arc<RemoteSession>, generation: u64) {
         if session.generation.load(Ordering::SeqCst) != generation {
             return;
         }
-        info.status = RemoteSessionStatus::Connecting;
-        info.error = None;
+        info.set_status(RemoteSessionStatus::Connecting, None);
         advance_generation(&session, false)
     };
     tokio::spawn(prepare_remote_session(session, next));
@@ -1628,11 +1701,12 @@ enum ConnectionEnd {
     Retryable(String),
     Dropped(String),
     Stalled(String),
-    Terminal(String),
+    Terminal(system::error::Error),
 }
 
 struct Attempt<'a> {
     generation: u64,
+    route: Option<&'a std::path::Path>,
     retrying: bool,
     update: &'a mut bool,
 }
@@ -1647,7 +1721,7 @@ async fn connect_once(
 ) -> ConnectionEnd {
     let local_port = match reserve_loopback_port() {
         Ok(port) => port,
-        Err(error) => return ConnectionEnd::Terminal(error.to_string()),
+        Err(error) => return ConnectionEnd::Terminal(error),
     };
     let forward = forward_spec(local_port, expected.port);
     let host = session.info.read().await.host.clone();
@@ -1664,10 +1738,18 @@ async fn connect_once(
             let mut master = Session::open(&session.target, &host, None, PREPARE_TIMEOUT).await?;
             master.quit().await?;
         }
+        let reuse_login = retrying && typed_login(session).await;
         requested = true;
-        let mut ssh =
-            Session::open(&session.target, &host, Some(&forward), PREPARE_TIMEOUT).await?;
+        let forward = crate::ssh::Forward {
+            spec: &forward,
+            reuse_login,
+        };
+        let mut ssh = Session::open(&session.target, &host, Some(forward), PREPARE_TIMEOUT).await?;
         opened = true;
+        if crate::ssh::route(&session.target).as_deref() != attempt.route {
+            ssh.quit().await?;
+            return Ok(ConnectionEnd::Recheck);
+        }
         let descriptor = ensure_remote_host(
             &mut ssh,
             &remote_orx.path,
@@ -1726,7 +1808,7 @@ async fn connect_once(
                 let detail = text
                     .split_once("): ")
                     .map_or(text.as_str(), |(_, said)| said);
-                ConnectionEnd::Terminal(format!(
+                ConnectionEnd::Terminal(anyhow!(
                     "SSH closed before the remote dashboard became ready: {detail}"
                 ))
             } else if dropped
@@ -1737,7 +1819,7 @@ async fn connect_once(
             {
                 ConnectionEnd::Retryable(text)
             } else {
-                ConnectionEnd::Terminal(text)
+                ConnectionEnd::Terminal(error)
             }
         }
     };
@@ -1792,6 +1874,7 @@ async fn attach(
         generation,
         retrying,
         update,
+        ..
     }: Attempt<'_>,
 ) -> ConnectionEnd {
     use tokio::io::AsyncReadExt as _;
@@ -1814,11 +1897,11 @@ async fn attach(
         Ok(Ok(true))
     );
     if !ready {
-        let error = "SSH closed before the remote dashboard became ready.".into();
+        let error = "SSH closed before the remote dashboard became ready.";
         return if retrying {
-            ConnectionEnd::Retryable(error)
+            ConnectionEnd::Retryable(error.into())
         } else {
-            ConnectionEnd::Terminal(error)
+            ConnectionEnd::Terminal(anyhow!(error))
         };
     }
     let host = session.info.read().await.host.clone();
@@ -2020,7 +2103,7 @@ async fn authenticated_health(
     if health.get("instanceId").and_then(serde_json::Value::as_str)
         != Some(expected.instance_id.as_str())
     {
-        return Err(ConnectionEnd::Terminal(format!(
+        return Err(ConnectionEnd::Terminal(anyhow!(
             "A different OpenResearch host is running on {host}. Start a new connection explicitly."
         )));
     }
@@ -2203,7 +2286,11 @@ async fn remote_stop_context(
     RemoteOrx,
     RemoteInstallPaths,
 )> {
-    let host = session.info.read().await.host.clone();
+    let info = session.info.read().await.clone();
+    if info.status == RemoteSessionStatus::Disconnected && info.needs_user.is_some() {
+        return Err(anyhow!("{}", info.error.unwrap_or_default()));
+    }
+    let host = info.host;
     let mut ssh = Session::open(&session.target, &host, None, HEALTH_TIMEOUT).await?;
     let (paths, remote_orx) = discover(&mut ssh, true).await?;
     let remote_orx =

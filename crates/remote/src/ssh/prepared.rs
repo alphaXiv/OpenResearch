@@ -1,13 +1,15 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, RwLock};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{control_dir, hosts::config_quote, route_configuration, SshTarget};
+use super::{
+    control_dir, hosts::config_quote, route_configuration, SshTarget, CONNECT_SECONDS, KEEPALIVES,
+    KEEPALIVE_SECONDS, SIGN_IN_SECONDS,
+};
 use system::error::{anyhow, Result};
-use system::process::sh_quote;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Query {
@@ -26,25 +28,40 @@ pub(super) struct Publication {
 #[derive(Clone)]
 pub(super) struct Prepared {
     pub publication: Publication,
-    pub snapshot: PathBuf,
+    pub config: PathBuf,
+    pub sign_in_config: PathBuf,
     pub path: PathBuf,
+    own_jumps: bool,
 }
 
-type Key = (PathBuf, String, Option<String>);
+type Key = (PathBuf, String, Vec<String>, Option<String>);
 static CONNECTIONS: LazyLock<RwLock<BTreeMap<Key, Prepared>>> =
     LazyLock::new(|| RwLock::new(BTreeMap::new()));
-static PREPARATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn key(target: &SshTarget) -> Key {
+    (
+        control_dir(),
+        target.dest.clone(),
+        target.extra_opts.clone(),
+        target.auth_agent.clone(),
+    )
+}
 
 pub(super) fn cached(target: &SshTarget) -> Option<Prepared> {
     CONNECTIONS
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(&(
-            control_dir(),
-            target.dest.clone(),
-            target.auth_agent.clone(),
-        ))
+        .get(&key(target))
         .cloned()
+}
+
+pub(super) fn set_own_jumps(target: &SshTarget, own_jumps: bool) {
+    let mut connections = CONNECTIONS
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(connection) = connections.get_mut(&key(target)) {
+        connection.own_jumps = own_jumps;
+    }
 }
 
 fn value<'a>(output: &'a str, key: &str) -> Result<&'a str> {
@@ -115,26 +132,31 @@ pub(super) fn probe_args() -> Vec<String> {
     .collect()
 }
 
+fn proxy<'a>(query: &'a Query, key: &str) -> Option<&'a str> {
+    value(&query.output, key)
+        .ok()
+        .filter(|proxy| *proxy != "none")
+}
+
 fn host(query: &Query) -> Result<&str> {
     query
         .args
-        .last()
+        .iter()
+        .skip_while(|arg| *arg != "--")
+        .nth(1)
         .and_then(|dest| dest.rsplit('@').next())
         .ok_or_else(|| anyhow!("Missing SSH destination"))
 }
 
-async fn configuration(args: &[String], verbose: bool) -> Result<std::process::Output> {
+async fn query(args: Vec<String>) -> Result<Query> {
     let mut command = system::process::tokio_command("ssh");
-    if verbose {
-        command.arg("-vv");
-    }
     command
         .args(probe_args())
-        .args(args)
+        .args(&args)
         .env("ORX_SSH_PROBE", "1")
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
-    let output = tokio::time::timeout(std::time::Duration::from_secs(10), command.output())
+    let output = tokio::time::timeout(std::time::Duration::from_secs(30), command.output())
         .await
         .map_err(|_| {
             anyhow!("Timed out resolving SSH configuration; check your Match exec commands")
@@ -145,178 +167,134 @@ async fn configuration(args: &[String], verbose: bool) -> Result<std::process::O
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-    Ok(output)
-}
-
-async fn query(args: Vec<String>) -> Result<Query> {
-    let output = configuration(&args, false).await?;
     Ok(Query {
         args,
         output: route_configuration(&String::from_utf8(output.stdout)?),
     })
 }
 
-fn persistent_proxy(command: &str) -> String {
-    // Closing the login PTY must not hang up the persistent proxy transport.
-    let command = sh_quote(&format!("exec {command}"));
-    format!(
-        "/bin/sh -c {}",
-        sh_quote(&format!(
-            "trap '' HUP; exec \"${{SHELL:-/bin/sh}}\" -c {command}"
-        ))
-    )
+async fn as_typed(args: Vec<String>, used: &Query) -> Result<Query> {
+    let plain = query(args.clone()).await?;
+    let mut account = Vec::new();
+    for (key, flag) in [("user", "-l"), ("port", "-p")] {
+        let wanted = value(&used.output, key)?;
+        if value(&plain.output, key)? != wanted {
+            account.extend([flag.to_owned(), wanted.to_owned()]);
+        }
+    }
+    if account.is_empty() {
+        return Ok(plain);
+    }
+    account.extend(args);
+    query(account).await
 }
 
-fn snapshot_contents(
-    queries: &[Query],
-    proxies: &[Option<String>],
-    config: &std::path::Path,
-) -> Result<String> {
-    let mut contents = String::new();
-    for (query, proxy) in queries.iter().zip(proxies) {
-        contents.push_str(&format!("Host {}\n", config_quote(host(query)?)));
-        for key in ["hostname", "user", "port"] {
-            contents.push_str(&format!(
-                "  {key} {}\n",
-                config_quote(value(&query.output, key)?)
-            ));
-        }
-        for line in query.output.lines() {
-            if let Some((key, value)) = line.split_once(' ') {
-                // ssh -G loses filename-list quoting; let the included config preserve it.
-                if !matches!(
-                    key,
-                    "hostname"
-                        | "user"
-                        | "port"
-                        | "controlpath"
-                        | "proxyjump"
-                        | "proxycommand"
-                        | "userknownhostsfile"
-                        | "globalknownhostsfile"
-                ) {
-                    let value = if matches!(
-                        key,
-                        "identityfile"
-                            | "certificatefile"
-                            | "identityagent"
-                            | "hostkeyalias"
-                            | "bindaddress"
-                            | "bindinterface"
-                    ) {
-                        config_quote(value)
-                    } else {
-                        value.to_owned()
-                    };
-                    contents.push_str(&format!("  {key} {value}\n"));
-                }
+pub(super) async fn for_terminals(mut publication: Publication) -> Result<Publication> {
+    if publication
+        .queries
+        .iter()
+        .filter_map(|query| proxy(query, "proxyjump"))
+        .any(|jump| jump.contains([',', ':', '[']))
+    {
+        return Err(anyhow!(
+            "`ssh` in your terminal can't tell the jump hosts of {} from others with the same name",
+            publication.host
+        ));
+    }
+    let used = &publication.queries[0];
+    let host = &publication.host;
+    let command = ["-oRemoteCommand=none", "--", host, "true"].map(String::from);
+
+    let mut queries = vec![as_typed(vec!["--".into(), host.clone()], used).await?];
+    for jump in &publication.queries[1..] {
+        queries.push(query(jump.args[2..].to_vec()).await?);
+    }
+    queries.push(as_typed(command.into(), used).await?);
+
+    let routes = publication.queries.iter().chain([used]);
+    if queries
+        .iter()
+        .zip(routes)
+        .any(|(terminal, route)| terminal.output != route.output)
+    {
+        return Err(anyhow!(
+            "`ssh {}` in your terminal takes another route than OpenResearch does",
+            publication.host
+        ));
+    }
+    publication.queries = queries;
+    Ok(publication)
+}
+
+fn jump_args(jump: &str) -> Vec<String> {
+    let (user, address) = match jump.rsplit_once('@') {
+        Some((user, address)) => (Some(user), address),
+        None => (None, jump),
+    };
+    let bracketed = address
+        .strip_prefix('[')
+        .and_then(|rest| rest.split_once(']'));
+    let (host, port) = match bracketed {
+        Some((host, port)) => (host, port.strip_prefix(':')),
+        None => match address.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (address, None),
+        },
+    };
+
+    let mut args = Vec::new();
+    if let Some(user) = user {
+        args.extend(["-l".into(), user.into()]);
+    }
+    if let Some(port) = port {
+        args.extend(["-p".into(), port.into()]);
+    }
+    args.extend(["-N".into(), "--".into(), host.into()]);
+    args
+}
+
+pub(super) async fn prepare(target: &SshTarget) -> Result<Prepared> {
+    if let Some(previous) = cached(target).filter(|previous| previous.config.exists()) {
+        match tokio::net::UnixStream::connect(&previous.path).await {
+            Err(error) if error.kind() != std::io::ErrorKind::WouldBlock => {}
+            _ => {
+                set_own_jumps(target, false);
+                return Ok(previous);
             }
         }
-        let jump = value(&query.output, "proxyjump").unwrap_or("none");
-        if let Some(command) = proxy {
-            contents.push_str(&format!("  ProxyCommand {}\n", persistent_proxy(command)));
-        } else if jump != "none" {
-            contents.push_str(&format!("  ProxyJump {}\n", config_quote(jump)));
-        } else {
-            contents.push_str("  ProxyCommand none\n");
-        }
     }
-    contents.push_str(&format!(
-        "Host *\nInclude {}\n",
-        config_quote(&config.to_string_lossy())
-    ));
-    Ok(contents)
+    prepare_afresh(target).await
 }
 
-fn jump_args(jump: &str) -> Result<Vec<String>> {
-    let url = reqwest::Url::parse(&format!("ssh://{jump}"))?;
-    let host = url
-        .host_str()
-        .ok_or_else(|| anyhow!("Invalid ProxyJump destination: {jump}"))?;
-    let mut args = Vec::new();
-    if !url.username().is_empty() {
-        args.extend(["-l".into(), url.username().into()]);
-    }
-    if let Some(port) = url.port() {
-        args.extend(["-p".into(), port.to_string()]);
-    }
-    args.extend(["--".into(), host.into()]);
-    Ok(args)
-}
-
-pub(super) async fn prepare(target: &SshTarget, refresh: bool) -> Result<Prepared> {
-    if !refresh {
-        if let Some(connection) = cached(target) {
-            return Ok(connection);
-        }
-    }
-    let _guard = PREPARATION.lock().await;
-    if !refresh {
-        if let Some(connection) = cached(target) {
-            return Ok(connection);
-        }
-    }
-    let config = super::hosts::ssh_config();
-    let connection = resolve_with_agent(
-        &target.dest,
-        Some(&config),
-        query,
-        target.auth_agent.as_deref(),
-    )
-    .await?;
+pub(super) async fn prepare_afresh(target: &SshTarget) -> Result<Prepared> {
+    let own_jumps = cached(target).is_some_and(|previous| previous.own_jumps);
+    let connection = resolve(target, &super::hosts::ssh_config(), own_jumps).await?;
     CONNECTIONS
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(
-            (
-                control_dir(),
-                target.dest.clone(),
-                target.auth_agent.clone(),
-            ),
-            connection.clone(),
-        );
+        .insert(key(target), connection.clone());
     Ok(connection)
 }
 
-pub(super) async fn resolve(dest: &str, config: Option<&std::path::Path>) -> Result<Prepared> {
-    resolve_with(dest, config, query).await
-}
-
-async fn resolve_with<F, Fut>(
-    dest: &str,
-    config: Option<&std::path::Path>,
-    query: F,
-) -> Result<Prepared>
-where
-    F: Fn(Vec<String>) -> Fut,
-    Fut: std::future::Future<Output = Result<Query>>,
-{
-    let agent =
-        system::shell_env::var("SSH_AUTH_SOCK").map(|value| value.to_string_lossy().into_owned());
-    resolve_with_agent(dest, config, query, agent.as_deref()).await
-}
-
-async fn resolve_with_agent<F, Fut>(
-    dest: &str,
-    config: Option<&std::path::Path>,
-    query: F,
-    agent: Option<&str>,
-) -> Result<Prepared>
-where
-    F: Fn(Vec<String>) -> Fut,
-    Fut: std::future::Future<Output = Result<Query>>,
-{
+pub(super) async fn resolve(
+    target: &SshTarget,
+    config: &Path,
+    own_jumps: bool,
+) -> Result<Prepared> {
     super::prepare_control_dir()?;
-    let config = config.map_or_else(super::hosts::ssh_config, Path::to_path_buf);
     let prefix_for = |config: &Path| vec!["-F".to_owned(), config.to_string_lossy().into_owned()];
-    let mut prefix = prefix_for(&config);
-    let mut args = prefix.clone();
-    args.extend(["--".into(), dest.into()]);
-    let mut config = config;
+    let mut prefix = prefix_for(config);
+    let command_session = |prefix: &[String]| {
+        let mut args = prefix.to_vec();
+        args.extend_from_slice(&target.extra_opts);
+        args.extend(["-oRemoteCommand=none", "--", &target.dest, "true"].map(String::from));
+        args
+    };
+    let mut config = config.to_path_buf();
     // Inside a user namespace (bwrap, managed agent sandboxes) root-owned
     // /etc/ssh files look nobody-owned and fail OpenSSH's owner check; retry
     // without the system configuration, as `ssh -F ~/.ssh/config` would.
-    let first = match query(args).await {
+    let first = match query(command_session(&prefix)).await {
         Ok(first) => first,
         Err(error) if error.to_string().contains("Bad owner or permissions") => {
             let Some(fallback) = super::hosts::without_system(&config) else {
@@ -324,9 +302,7 @@ where
             };
             let fallback = fallback?;
             prefix = prefix_for(&fallback);
-            let mut retry = prefix.clone();
-            retry.extend(["--".into(), dest.into()]);
-            match query(retry).await {
+            match query(command_session(&prefix)).await {
                 Ok(first) => {
                     config = fallback;
                     first
@@ -355,87 +331,79 @@ where
         .ok_or_else(|| anyhow!("OpenSSH did not expand the connection identifier for {host}"))?
         .to_owned();
     let mut queries = vec![first];
-    let mut seen = BTreeSet::new();
-    let mut index = 0;
-    while index < queries.len() {
-        let jumps = value(&queries[index].output, "proxyjump")
-            .unwrap_or("none")
-            .to_owned();
-        if jumps != "none" {
-            for jump in jumps.split(',') {
-                let mut args = prefix.clone();
-                args.extend(jump_args(jump)?);
-                if seen.insert(args.clone()) {
-                    queries.push(query(args).await?);
-                }
-            }
+    while let Some(jumps) = proxy(&queries[queries.len() - 1], "proxyjump") {
+        let (before, nearest) = match jumps.rsplit_once(',') {
+            Some((before, nearest)) => (Some(before), nearest),
+            None => (None, jumps),
+        };
+        let mut args = prefix.clone();
+        if let Some(before) = before {
+            args.extend(["-J".into(), before.into()]);
         }
-        index += 1;
+        args.extend(jump_args(nearest));
+        if queries.iter().any(|query| query.args == args) {
+            break;
+        }
+        let next = query(args).await?;
+        queries.push(next);
     }
-    let encoded = serde_json::to_vec(
-        &queries
-            .iter()
-            .map(|query| &query.output)
-            .collect::<Vec<_>>(),
-    )?;
+
+    let outputs: Vec<_> = queries.iter().map(|query| &query.output).collect();
     let mut digest = Sha256::new();
-    digest.update(&encoded);
-    digest.update(serde_json::to_vec(&agent)?);
+    digest.update(serde_json::to_vec(&(&host, &outputs))?);
+    digest.update(serde_json::to_vec(&target.auth_agent)?);
+    if !target.extra_opts.is_empty() {
+        digest.update(serde_json::to_vec(&target.extra_opts)?);
+    }
     let digest = format!("{:x}", digest.finalize());
     let socket_name = digest[..40].to_owned();
-    let file_digest = format!("{:x}", Sha256::digest(serde_json::to_vec(&queries)?));
-    let snapshot = control_dir().join(format!("{file_digest}.config"));
-    let mut proxies: Vec<Option<String>> = queries
-        .iter()
-        .map(|query| {
-            value(&query.output, "proxycommand")
-                .ok()
-                .filter(|command| *command != "none")
-                .map(str::to_owned)
-        })
-        .collect();
-    let contents = snapshot_contents(&queries, &proxies, &config)?;
-    system::paths::atomic_write_with_mode(&snapshot, contents.as_bytes(), Some(0o600))?;
-    for (index, query) in queries.iter().enumerate() {
-        if value(&query.output, "proxyjump").unwrap_or("none") == "none" {
-            continue;
-        }
-        let args = vec![
-            "-F".into(),
-            snapshot.to_string_lossy().into_owned(),
-            "-l".into(),
-            value(&query.output, "user")?.into(),
-            "-p".into(),
-            value(&query.output, "port")?.into(),
-            self::host(query)?.into(),
-        ];
-        let output = configuration(&args, true).await?;
-        let debug = String::from_utf8_lossy(&output.stderr);
-        let command = debug
-            .lines()
-            .find_map(|line| {
-                line.strip_prefix("debug1: Setting implicit ProxyCommand from ProxyJump: ")
-            })
-            .ok_or_else(|| {
-                anyhow!(
-                    "OpenSSH did not expose the ProxyJump transport for {}",
-                    self::host(query).unwrap_or("target")
-                )
-            })?;
-        proxies[index] = Some(command.to_owned());
+    let file_digest = format!(
+        "{:x}",
+        Sha256::digest(serde_json::to_vec(&(&queries, own_jumps))?)
+    );
+
+    let nearest = &queries[queries.len() - 1];
+    let mut sign_in = String::new();
+    if proxy(nearest, "proxyjump")
+        .or(proxy(nearest, "proxycommand"))
+        .is_none()
+    {
+        let host = config_quote(self::host(nearest)?);
+        sign_in = format!("Host {host}\n  ConnectTimeout {CONNECT_SECONDS}\n");
     }
-    let contents = snapshot_contents(&queries, &proxies, &config)?;
-    system::paths::atomic_write_with_mode(&snapshot, contents.as_bytes(), Some(0o600))?;
+    let sharing = if own_jumps {
+        "  ControlPath none\n"
+    } else {
+        ""
+    };
+    let every_host = |patience: u16| {
+        let config = config_quote(&config.to_string_lossy());
+        format!(
+            "Host *\n{sharing}  ConnectTimeout {patience}\n  LogLevel INFO\n  ServerAliveInterval {KEEPALIVE_SECONDS}\n  ServerAliveCountMax {KEEPALIVES}\n  Include {config}\n"
+        )
+    };
+    let write = |kind: &str, contents: String| -> Result<PathBuf> {
+        let path = control_dir().join(format!("{file_digest}.{kind}"));
+        system::paths::atomic_write_with_mode(&path, contents.as_bytes(), Some(0o600))?;
+        Ok(path)
+    };
+    let config = write(
+        "config",
+        format!("BatchMode yes\n{}", every_host(CONNECT_SECONDS)),
+    )?;
+    let sign_in_config = write("sign-in", sign_in + &every_host(SIGN_IN_SECONDS))?;
+
     let path = control_dir().join(&socket_name);
-    let connection = Prepared {
+    Ok(Prepared {
         publication: Publication {
             host,
             native_id,
             socket_name,
             queries,
         },
-        snapshot,
+        config,
+        sign_in_config,
         path,
-    };
-    Ok(connection)
+        own_jumps,
+    })
 }
