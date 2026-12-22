@@ -1,42 +1,18 @@
 [
  {
-  "name": "standard_user",
+  "name": "app_hangs",
   "os": "windows-latest"
  },
  {
-  "name": "standard_user_absent",
+  "name": "app_after_crash",
   "os": "windows-latest"
  },
  {
-  "name": "unelevated_absent",
+  "name": "retry_after_hang",
   "os": "windows-latest"
  },
  {
-  "name": "retry_in_process",
-  "os": "windows-latest"
- },
- {
-  "name": "old_runtime",
-  "os": "windows-latest"
- },
- {
-  "name": "real_app_close",
-  "os": "windows-latest"
- },
- {
-  "name": "udf_hang",
-  "os": "windows-latest"
- },
- {
-  "name": "inno_check",
-  "os": "windows-latest"
- },
- {
-  "name": "updater_broken",
-  "os": "windows-latest"
- },
- {
-  "name": "real_app_close",
+  "name": "issue_win11",
   "os": "windows-11-arm"
  }
 ]

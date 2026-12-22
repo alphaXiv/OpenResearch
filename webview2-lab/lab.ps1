@@ -140,7 +140,16 @@ function HideFiles {
   StopWebView
   $script:Version = Split-Path (Value "$Machine\ClientState\$Id" 'EBWebView') -Leaf
   if (Test-Path "$Lab\kept-$Version") { Remove-Item -Recurse -Force "$Lab\kept-$Version" }
-  Move-Item "$Runtime\$Version" "$Lab\kept-$Version"
+  Move-Item "$Runtime\$Version" "$Lab\kept-$Version" -ErrorAction SilentlyContinue
+  if (Test-Path "$Runtime\$Version\EBWebView") {
+    foreach ($turn in 1..5) {
+      $holders = Get-Process | Where-Object { $_.Modules.FileName -like "$Runtime\*" }
+      Say "  files in use by: $(($holders.Name | Sort-Object -Unique) -join ', ')"; $holders | Stop-Process -Force -ErrorAction SilentlyContinue
+      Start-Sleep -Milliseconds 300; Move-Item "$Runtime\$Version" "$Lab\kept-$Version" -ErrorAction SilentlyContinue
+      if (!(Test-Path "$Runtime\$Version\EBWebView")) { break }
+    }
+  }
+  if (Test-Path "$Runtime\$Version\EBWebView") { Say 'BREAK FAILED, files still there' }
   Say "BREAK moved the files of $Version away; registry untouched"
 }
 function BackFiles { StopWebView; if (Test-Path "$Runtime\$Version") { Remove-Item -Recurse -Force "$Runtime\$Version" }; Move-Item "$Lab\kept-$Version" "$Runtime\$Version" }

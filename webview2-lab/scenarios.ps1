@@ -331,3 +331,29 @@ end;
   Set-Content "$Lab\check.iss" $iss; & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "$Lab\check.iss"
   foreach ($state in 'healthy', 'broken') { Section $state; if ($state -eq 'broken') { HideFiles }; OurCheck; RunExe 'check-setup' "$Lab\inno\check.exe" "/VERYSILENT /LOG=$Lab\inno-$state.log"; Get-Content "$Lab\inno-$state.log" | Select-String LABCHECK | ForEach-Object { Say "  $_" } }
 }
+function Scenario-app_hangs {
+  InstallApp; RunProbe controller; $dir = Value "$Machine\ClientState\$Id" 'EBWebView'
+  foreach ($file in 'msedge.dll', 'msedgewebview2.exe', 'resources.pak') {
+    Section "$file $(if ($file -eq 'resources.pak') { 'missing' } else { 'empty' })"; StopWebView; Move-Item "$dir\$file" "$Lab\one-file" -Force; if ($file -ne 'resources.pak') { New-Item "$dir\$file" -ItemType File | Out-Null }
+    RunProbe wry @() 90; StopWebView; RunApp "hang-$file" 100; StopWebView
+    if (Test-Path "$dir\$file") { Remove-Item "$dir\$file" -Force }; Move-Item "$Lab\one-file" "$dir\$file"
+  }
+  Section 'icudtl.dat truncated: the app itself'; Move-Item "$dir\icudtl.dat" "$Lab\one-file" -Force; [IO.File]::WriteAllBytes("$dir\icudtl.dat", [byte[]](1..200)); RunProbe wry; RunApp crash 40
+  Get-CimInstance Win32_Process -Filter "Name='orx.exe'" | ForEach-Object { Say "  still running: $($_.CommandLine)" }
+}
+function Scenario-app_after_crash {
+  InstallApp; $app = RunApp open 60 -Keep; Start-Sleep 4; Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 5; Shot 'blank'
+  Say "after the kill: $([Win]::Of($app.Id, $false) -join ' ; ')"; $null = [Win]::Of($app.Id, $true); $null = $app.WaitForExit(30000); Say "closing the blank window: exited=$($app.HasExited)"; StopWebView
+  Section 'renderer only'; $app = RunApp open2 60 -Keep; Start-Sleep 4; Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object CommandLine -match '--type=renderer' | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }; Start-Sleep 5; Shot 'renderer'; $null = [Win]::Of($app.Id, $true); $null = $app.WaitForExit(30000); Say "closing: exited=$($app.HasExited)"
+}
+function Scenario-retry_after_hang {
+  Section 'one process: hangs, is repaired meanwhile, tries again'; RunProbe controller
+  $dir = Value "$Machine\ClientState\$Id" 'EBWebView'; StopWebView; Move-Item "$dir\msedge.dll" "$Lab\one-file" -Force; New-Item "$dir\msedge.dll" -ItemType File | Out-Null
+  $p = Start-Process $Probe -ArgumentList "retry --udf $Lab\udf\rh --hold 240" -PassThru -NoNewWindow -RedirectStandardOutput "$Lab\r.txt"
+  Start-Sleep 40; Bootstrap; $null = $p.WaitForExit(180000); Get-Content "$Lab\r.txt" | Write-Host; State; RunProbe controller
+  Section 'same version damaged: which installer rewrites it'; StopWebView; $dir = Value "$Machine\ClientState\$Id" 'EBWebView'; Remove-Item "$dir\msedge.dll" -Force; RunProbe controller; Bootstrap; Say "  msedge.dll back: $(Test-Path "$dir\msedge.dll")"; RunProbe controller; Standalone; Say "  msedge.dll back: $(Test-Path "$dir\msedge.dll")"; RunProbe controller
+}
+function Scenario-issue_win11 {
+  HideFiles; State; Probes; Section 'the shipped app'; InstallApp; RunApp win11
+  Section 'elevated bootstrapper'; Bootstrap; State; Probes; RunApp win11-repaired
+}
