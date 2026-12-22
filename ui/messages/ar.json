@@ -970,6 +970,8 @@
   "activity_delegating_to": "جارٍ تفويض «{title}» إلى {model}…",
   "activity_delegated_task_to": "فوّض مهمة إلى {model}",
   "activity_delegating_task_to": "جارٍ تفويض مهمة إلى {model}…",
+  "activity_started_progress_review": "بدأ مراجعة لتقدّمه",
+  "activity_starting_progress_review": "جارٍ بدء مراجعة لتقدّمه…",
   "activity_messaged_chat": "أرسل رسالة إلى محادثة أخرى",
   "activity_messaging_chat": "جارٍ إرسال رسالة إلى محادثة أخرى…",
   "activity_checked_chat": "تفقّد محادثة أخرى",

@@ -516,12 +516,15 @@ function orxToolActivity(tool: string, input: Record<string, unknown>, output: s
       const model = inputString(input, "model");
       const title = inputString(input, "title");
       const named = model ? ltr(model) : null;
-      const activity = title && named
+      const review = input.review === true;
+      const activity = review
+        ? chat("users", m.activity_started_progress_review(), m.activity_starting_progress_review())
+        : title && named
         ? chat("users", m.activity_delegated_to({ title: autoDir(title), model: named }), m.activity_delegating_to({ title: autoDir(title), model: named }))
         : named
           ? chat("users", m.activity_delegated_task_to({ model: named }), m.activity_delegating_task_to({ model: named }))
           : chat("users", m.chat_panel_delegated_a_task_to_a_new_agent(), m.activity_delegating());
-      return { ...activity, spawnedSessionIds: spawnedSessionIds(output), review: input.review === true };
+      return { ...activity, spawnedSessionIds: spawnedSessionIds(output), review };
     }
     case "send":
       return chat("send", m.activity_messaged_chat(), m.activity_messaging_chat());

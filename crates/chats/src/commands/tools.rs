@@ -165,11 +165,13 @@ tool!(
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[schemars(
-    description = "Start a new chat on another model to do a task. Prefer it to doing an independent piece of your work or a long read of code, logs or runs yourself, and start independent delegates before you `wait` on any. Name a versioned model from `models`; orx picks the route unless you name one. The delegate sees only `task`, so include everything it needs; a message's ref, such as `msg_3fa9c1d2`, in `task` passes that message on word for word, with its attachments. This returns at once and subscribes you to the delegate: its answer arrives in this chat as a new message when it finishes, or sooner through `wait`."
+    description = "Start a new chat on another model to do a task. Prefer it to doing an independent piece of your work or a long read of code, logs or runs yourself, and start independent delegates before you `wait` on any. Name a versioned model from `models`, except with `review`; orx picks the route unless you name one. The delegate sees only `task`, so include everything it needs; a message's ref, such as `msg_3fa9c1d2`, in `task` passes that message on word for word, with its attachments. This returns at once and subscribes you to the delegate: its answer arrives in this chat as a new message when it finishes, or sooner through `wait`."
 )]
 pub struct DelegateArgs {
-    #[schemars(description = "A versioned model id from `models`, such as `deepseek-v4.1-flash`.")]
-    model: String,
+    #[schemars(
+        description = "A versioned model id from `models`, such as `deepseek-v4.1-flash`. Required, except with `review`, which takes none."
+    )]
+    model: Option<String>,
     #[schemars(description = "The complete, standalone instructions for the delegate.")]
     task: String,
     #[schemars(
@@ -191,7 +193,7 @@ pub struct DelegateArgs {
     )]
     can_delegate: Option<bool>,
     #[schemars(
-        description = "True only for a fresh reviewer of this chat's research progress (`orx-experiment-tree` references/review.md). It never runs at low effort."
+        description = "True only for a fresh reviewer of this chat's research progress (`orx-experiment-tree` references/review.md). It runs on this chat's own agent and model, at an effort orx sets, so omit `model`, `route` and `effort`."
     )]
     review: Option<bool>,
     #[schemars(
@@ -1752,44 +1754,63 @@ async fn delegate(state: &Cx, caller: &StoredChatSession, args: DelegateArgs) ->
         &caller.id,
         notify.then_some((delegation.depth + 1, may_delegate)),
     );
+    let model = trimmed(&args.model);
     let route_name = trimmed(&args.route);
-    let models = models(state, route_name).await?;
-    let route = model_routes::resolve(&models, required(&args.model, "model")?, route_name)
-        .map_err(|e| anyhow!(e))?;
     let effort = trimmed(&args.effort);
-    if let Some(effort) = effort.filter(|effort| !route.efforts.iter().any(|e| e == effort)) {
-        bail!(if route.efforts.is_empty() {
-            format!(
-                "`{}` on {} takes no effort level; omit `effort`.",
-                route.model, route.name
-            )
-        } else {
-            format!(
-                "`{effort}` is not an effort `{}` takes on {}: {}.",
-                route.model,
-                route.name,
-                route.efforts.join(", ")
-            )
-        });
+    let review = args.review == Some(true);
+    if review && (model.is_some() || route_name.is_some() || effort.is_some()) {
+        bail!("A reviewer runs on this chat's own agent and model, at an effort orx sets. Call `delegate` again without `model`, `route` or `effort`.");
     }
-    if let (Some(true), Some(low @ ("none" | "minimal" | "low"))) = (args.review, effort) {
-        bail!("A reviewer at {low} effort returns without reading the evidence. Omit `effort`, or pick a higher one from `models`.");
-    }
+    let (route, effort) = if review {
+        (
+            None,
+            caller
+                .reasoning_level
+                .as_deref()
+                .filter(|effort| !matches!(*effort, "none" | "minimal" | "low")),
+        )
+    } else {
+        let model = required(model.unwrap_or_default(), "model")?;
+        let models = models(state, route_name).await?;
+        let route = model_routes::resolve(&models, model, route_name).map_err(|e| anyhow!(e))?;
+        if let Some(effort) = effort.filter(|effort| !route.efforts.iter().any(|e| e == effort)) {
+            bail!(if route.efforts.is_empty() {
+                format!(
+                    "`{}` on {} takes no effort level; omit `effort`.",
+                    route.model, route.name
+                )
+            } else {
+                format!(
+                    "`{effort}` is not an effort `{}` takes on {}: {}.",
+                    route.model,
+                    route.name,
+                    route.efforts.join(", ")
+                )
+            });
+        }
+        (Some(route), effort)
+    };
     let _admission = state
         .host
         .admit(Admit::Project(&caller.project_id))
         .map_err(|error| anyhow!(error.1))?;
-    let permission = delegation::delegate_permission(caller, &route.harness)?;
+    let harness = route
+        .as_ref()
+        .map_or(&caller.harness, |route| &route.harness);
+    let permission = delegation::delegate_permission(caller, harness)?;
     let title = trimmed(&args.title).map(str::to_string);
-    let child = delegation::delegate_session(
+    let mut child = delegation::delegate_session(
         id,
         caller,
-        &route,
+        route.as_ref(),
         permission,
         effort.map(str::to_string),
         title,
         own_worktree,
     );
+    if review {
+        child.model = crate::native_model(&store, caller)?.or_else(|| caller.model.clone());
+    }
     let created = match ChatsDb(&store).create_chat_session(&child) {
         Ok(()) => true,
         Err(_) if request.is_some() && store.get_chat_session(&child.id)?.is_some() => false,
@@ -1838,15 +1859,19 @@ async fn delegate(state: &Cx, caller: &StoredChatSession, args: DelegateArgs) ->
     let effort = effort
         .map(|effort| format!(" at {effort} effort"))
         .unwrap_or_default();
+    let running = route.map_or_else(
+        || format!("this chat's own model{effort}"),
+        |route| format!("`{}` on {}{effort}", route.model, route.name),
+    );
     Ok(if notify {
         format!(
-            "Delegated to chat `{}` running `{}` on {}{effort}. Its answer arrives here as a new message when it finishes, or sooner through `wait`.",
-            child.id, route.model, route.name
+            "Delegated to chat `{}` running {running}. Its answer arrives here as a new message when it finishes, or sooner through `wait`.",
+            child.id
         )
     } else {
         format!(
-            "Started chat `{}` running `{}` on {}{effort}. It is not your delegate and you are not subscribed to it; `subscribe` to hear from it.",
-            child.id, route.model, route.name
+            "Started chat `{}` running {running}. It is not your delegate and you are not subscribed to it; `subscribe` to hear from it.",
+            child.id
         )
     })
 }

@@ -330,6 +330,12 @@ pub(crate) fn session_json_with(
     }
 }
 
+pub(crate) fn native_model(store: &Store, session: &StoredChatSession) -> Result<Option<String>> {
+    Ok(native_harness(store, session)?
+        .and_then(|(agent, configuration)| agent.native_config()?.options(&configuration).model)
+        .filter(|model| agents::concrete_model(model)))
+}
+
 fn native_harness(
     store: &Store,
     session: &StoredChatSession,
@@ -2364,11 +2370,7 @@ impl Chats {
             && !overrides.clear_model
         {
             let payload = self.harnesses.lock().unwrap().clone();
-            let native = native_harness(&store, &session)?
-                .and_then(|(agent, configuration)| {
-                    agent.native_config()?.options(&configuration).model
-                })
-                .filter(|model| agents::concrete_model(model));
+            let native = native_model(&store, &session)?;
             let recovered = match (payload.as_ref(), session.native_session_id.as_deref()) {
                 (Some(payload), Some(id)) if native.is_none() => {
                     agents::native_chats::selection_model(

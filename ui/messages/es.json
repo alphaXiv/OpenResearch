@@ -971,6 +971,8 @@
   "activity_delegating_to": "Delegando “{title}” a {model}…",
   "activity_delegated_task_to": "Delegó una tarea a {model}",
   "activity_delegating_task_to": "Delegando una tarea a {model}…",
+  "activity_started_progress_review": "Inició una revisión del progreso",
+  "activity_starting_progress_review": "Iniciando una revisión del progreso…",
   "activity_messaged_chat": "Envió un mensaje a otro chat",
   "activity_messaging_chat": "Enviando un mensaje a otro chat…",
   "activity_checked_chat": "Consultó otro chat",

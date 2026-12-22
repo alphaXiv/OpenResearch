@@ -106,26 +106,33 @@ test('research ends when the agent stops it, or after three reviews that launch 
 })
 
 test('the reviewer orx asks for shows as the review line, not as a card', async ({ page, agent, launchOrx }) => {
-  const orx = await launchOrx()
+  const orx = await launchOrx({ env: { ORX_E2E_AGENT_LARGE_MODEL: '1' } })
   await orx.onboard()
   expect((await page.request.post(`${orx.url}/api/settings/ui-state`, { headers: { origin: orx.url }, data: { keepResearching: true } })).ok()).toBe(true)
   const project = await orx.createProject('reviews-research')
   await project.open(page)
   const card = page.locator('.delegate-card')
 
-  agent.script('Lower the loss.', [{ run: 'orx research start "Lower the loss"' }, { say: 'Tried 3e-4.' }])
+  agent.script('Lower the loss.', [{ run: 'orx research start "Lower the loss"' }, { hold: 'training' }, { say: 'Tried 3e-4.' }])
   agent.script('Goal: Lower the loss', [
     { delegate: { task: 'Judge the runs.', title: 'Progress review', review: true } },
     { say: 'A reviewer is reading the runs.' },
   ])
   agent.script('Judge the runs.', [{ hold: 'judging' }, { say: 'The gain is one seed.' }])
   agent.script('The gain is one seed.', [{ run: 'orx research stop "Needs more seeds"' }, { say: 'Stopping: it needs more seeds.' }])
+  const chats = async () => (await (await page.request.get(`${orx.url}/api/chat/sessions?projectId=${project.id}`)).json()).sessions
   await send(page, 'Lower the loss.')
+  await agent.reached('training')
+  const [main] = await chats()
+  const switched = await page.request.post(`${orx.url}/api/chat/sessions/${main.id}/configuration`, { headers: { origin: orx.url }, data: { optionId: 'model', value: 'e2e-large' } })
+  expect(switched.ok(), await switched.text()).toBe(true)
+  agent.release('training')
   await agent.reached('judging')
   await expect(page.getByText('A reviewer is reading the runs.')).toBeVisible()
   const reviewing = page.getByRole('button', { name: 'Reviewing its progress' })
   await expect(reviewing).toBeVisible()
   await expect(card).toHaveCount(0)
+  expect((await chats()).map((chat: { model: string }) => chat.model), 'the reviewer runs on the model the chat switched to').toEqual(['e2e-large', 'e2e-large'])
 
   agent.release('judging')
   await expect(page.getByText('Stopping: it needs more seeds.')).toBeVisible()

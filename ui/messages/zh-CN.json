@@ -965,6 +965,8 @@
   "activity_delegating_to": "正在将“{title}”委派给 {model}…",
   "activity_delegated_task_to": "已将任务委派给 {model}",
   "activity_delegating_task_to": "正在将任务委派给 {model}…",
+  "activity_started_progress_review": "已开始复盘进展",
+  "activity_starting_progress_review": "正在开始复盘进展…",
   "activity_messaged_chat": "已向另一个聊天发送消息",
   "activity_messaging_chat": "正在向另一个聊天发送消息…",
   "activity_checked_chat": "已查看另一个聊天",

@@ -8,15 +8,13 @@ placed to judge it: a fresh reviewer reads the evidence, and you decide.
 ## Start the reviewer
 
 Call `delegate` for a new chat each time; one that reviewed before defends its
-earlier opinion. Pick a model from `models` that your own agent runs, and pass
-that `route`: on another agent the reviewer may get a stricter permission mode
-and wait for the user to approve each command. A small model is fine, but never at
-low effort: it returns without reading the evidence. Pass `review: true`. Give it
-this brief with the blanks filled in and nothing else: leave out your theory of
-the results and the step you prefer. Then end your turn; its answer arrives here.
+earlier opinion. Pass `review: true` and no `model`, `route` or `effort`: orx runs
+it on your own model, so it is no weaker than the agent it judges. Give it this
+brief with the blanks filled in and nothing else: leave out your theory of the
+results and the step you prefer. Then end your turn; its answer arrives here.
 
-A review that didn't read the runs doesn't count. Start another on a stronger
-model or at a higher effort.
+A review that didn't read the runs doesn't count. Start another; if that one
+didn't either, answer the four questions yourself.
 
 ```text
 Review the progress of this research with fresh eyes. You did not do this work;

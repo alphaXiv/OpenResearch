@@ -965,6 +965,8 @@
   "activity_delegating_to": "در حال واگذاری «{title}» به {model}…",
   "activity_delegated_task_to": "یک وظیفه به {model} واگذار شد",
   "activity_delegating_task_to": "در حال واگذاری یک وظیفه به {model}…",
+  "activity_started_progress_review": "بازبینی پیشرفت شروع شد",
+  "activity_starting_progress_review": "در حال شروع بازبینی پیشرفت…",
   "activity_messaged_chat": "پیامی به گفت‌وگوی دیگر فرستاده شد",
   "activity_messaging_chat": "در حال فرستادن پیام به گفت‌وگوی دیگر…",
   "activity_checked_chat": "گفت‌وگوی دیگر بررسی شد",

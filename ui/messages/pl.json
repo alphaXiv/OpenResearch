@@ -971,6 +971,8 @@
   "activity_delegating_to": "Przekazywanie „{title}” do {model}…",
   "activity_delegated_task_to": "Przekazano zadanie do {model}",
   "activity_delegating_task_to": "Przekazywanie zadania do {model}…",
+  "activity_started_progress_review": "Rozpoczęto przegląd postępów",
+  "activity_starting_progress_review": "Rozpoczynanie przeglądu postępów…",
   "activity_messaged_chat": "Wysłano wiadomość do innego czatu",
   "activity_messaging_chat": "Wysyłanie wiadomości do innego czatu…",
   "activity_checked_chat": "Sprawdzono inny czat",

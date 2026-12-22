@@ -971,6 +971,8 @@
   "activity_delegating_to": "Đang ủy thác \"{title}\" cho {model}…",
   "activity_delegated_task_to": "Đã ủy thác một tác vụ cho {model}",
   "activity_delegating_task_to": "Đang ủy thác một tác vụ cho {model}…",
+  "activity_started_progress_review": "Đã bắt đầu xem lại tiến độ",
+  "activity_starting_progress_review": "Đang bắt đầu xem lại tiến độ…",
   "activity_messaged_chat": "Đã gửi tin nhắn tới một cuộc trò chuyện khác",
   "activity_messaging_chat": "Đang gửi tin nhắn tới một cuộc trò chuyện khác…",
   "activity_checked_chat": "Đã kiểm tra một cuộc trò chuyện khác",

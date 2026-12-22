@@ -258,7 +258,7 @@ async fn consider(chat: &Arc<Chats>, research: &ChatResearch, waiting: &Waiting)
             vec![(
                 format!(
                     "{ORX_MESSAGE_PREFIX}**Review your progress.** Continuous research is on for this chat. Goal: {goal}\n\n\
-                     Use `delegate` with `review: true` to start a fresh reviewer with the brief in `orx-experiment-tree` references/review.md, then end your turn; its answer arrives here. If you can't delegate, review it yourself.\n\n\
+                     Use `delegate` with `review: true` and no `model`, `route` or `effort` to start a fresh reviewer with the brief in `orx-experiment-tree` references/review.md, then end your turn; its answer arrives here. If you can't delegate, review it yourself.\n\n\
                      When it answers, decide. If there is a step worth taking, take it now, without relaunching anything still running. If the runs in flight already are that step, end your turn and wait for them. If the goal is met, the ideas are exhausted, or only the user can unblock you, run `orx research stop \"<why>\"` and end with what you found.{last}"
                 ),
                 OrxDisplay {

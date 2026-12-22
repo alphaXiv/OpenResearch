@@ -55,7 +55,7 @@ async function run(sessionId: string, step: Extract<Step, { run: string } | { sh
 
 async function delegate(sessionId: string, step: Extract<Step, { delegate: object }>) {
   const toolCallId = `delegate-${nextReverse++}`
-  const rawInput = { model: 'e2e', ...step.delegate }
+  const rawInput = step.delegate.review ? step.delegate : { model: 'e2e', ...step.delegate }
   update(sessionId, { sessionUpdate: 'tool_call', toolCallId, title: 'mcp__orx__delegate', kind: 'other', status: 'in_progress', rawInput })
   const response = await fetch(`http://127.0.0.1:${process.env.ORX_UP_PORT}/api/internal/mcp`, {
     method: 'POST',
@@ -139,7 +139,7 @@ async function start(request: Message) {
     const { hold } = (await (await fetch(`${control}/session`, { method: 'POST' })).json()) as { hold?: string }
     if (hold) await fetch(`${control}/hold/${encodeURIComponent(hold)}`, { method: 'POST' })
   }
-  const models = { currentModelId: 'e2e', availableModels: [{ modelId: 'e2e', name: 'E2E Model' }] }
+  const models = { currentModelId: 'e2e', availableModels: [{ modelId: 'e2e', name: 'E2E Model' }, ...(process.env.ORX_E2E_AGENT_LARGE_MODEL ? [{ modelId: 'e2e-large', name: 'E2E Large' }] : [])] }
   send({ id: request.id, result: { sessionId, models } })
 }
 

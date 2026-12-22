@@ -997,6 +997,8 @@
   "activity_delegating_to": "“{title}”, {model} modeline devrediliyor…",
   "activity_delegated_task_to": "Bir görev {model} modeline devredildi",
   "activity_delegating_task_to": "Bir görev {model} modeline devrediliyor…",
+  "activity_started_progress_review": "İlerlemeyi gözden geçirme başlatıldı",
+  "activity_starting_progress_review": "İlerlemeyi gözden geçirme başlatılıyor…",
   "activity_messaged_chat": "Başka bir sohbete mesaj gönderildi",
   "activity_messaging_chat": "Başka bir sohbete mesaj gönderiliyor…",
   "activity_checked_chat": "Başka bir sohbete bakıldı",

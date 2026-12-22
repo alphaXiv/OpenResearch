@@ -971,6 +971,8 @@
   "activity_delegating_to": "“{title}”ను {model}కు అప్పగిస్తోంది…",
   "activity_delegated_task_to": "{model}కు ఒక టాస్క్‌ను అప్పగించింది",
   "activity_delegating_task_to": "{model}కు ఒక టాస్క్‌ను అప్పగిస్తోంది…",
+  "activity_started_progress_review": "పురోగతి సమీక్షను ప్రారంభించింది",
+  "activity_starting_progress_review": "పురోగతి సమీక్షను ప్రారంభిస్తోంది…",
   "activity_messaged_chat": "మరో చాట్‌కు సందేశం పంపింది",
   "activity_messaging_chat": "మరో చాట్‌కు సందేశం పంపుతోంది…",
   "activity_checked_chat": "మరో చాట్ పరిస్థితిని తనిఖీ చేసింది",

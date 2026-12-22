@@ -971,6 +971,8 @@
   "activity_delegating_to": "Делегирование «{title}» модели {model}…",
   "activity_delegated_task_to": "Делегирование задачи модели {model}",
   "activity_delegating_task_to": "Делегирование задачи модели {model}…",
+  "activity_started_progress_review": "Проверка прогресса",
+  "activity_starting_progress_review": "Запуск проверки прогресса…",
   "activity_messaged_chat": "Сообщение в другой чат",
   "activity_messaging_chat": "Отправка сообщения в другой чат…",
   "activity_checked_chat": "Проверка другого чата",

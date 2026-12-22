@@ -56,8 +56,6 @@ function latestToolStates(messages: ChatMessage[]): { messageId: string; states:
   return { messageId: message.id, states };
 }
 
-const isSettled = (status: DelegateRow["status"]) => status === "finished" || status === "failed" || status === "stopped";
-
 function reviewRequestRow(rows: ChatMessage[][], from: number): number {
   for (let row = from; row >= 0; row--) {
     if (rows[row][0].role === "user") return rows[row].some((message) => message.parts.some(asksForReview)) ? row : -1;
@@ -304,7 +302,7 @@ export const Transcript = memo(({
     };
     for (const delegate of delegates) {
       const { session, status } = delegate;
-      const settled = isSettled(status);
+      const settled = status === "finished" || status === "failed" || status === "stopped";
       const launchedBy = (part: ChatPart) => part.type === "tool" && Boolean(part.state?.output?.includes(session.id))
         && Boolean(toolActivity(part).spawnedSessionIds?.includes(session.id));
       const launchRow = visibleMessages.findIndex((group) => group.some((message) => message.parts.some(launchedBy)));
@@ -314,8 +312,7 @@ export const Transcript = memo(({
       const requestRow = reviewCall && toolActivity(reviewCall).review
         ? reviewRequestRow(visibleMessages, launch ? launchRow : visibleMessages.length - 1)
         : -1;
-      const earlier = rows.get(requestRow)?.reviewer;
-      if (requestRow >= 0 && (!earlier || isSettled(earlier.status))) {
+      if (requestRow >= 0 && !rows.get(requestRow)?.reviewer) {
         rowOf(requestRow).reviewer = delegate;
         if (status !== "asking" && status !== "approval") continue;
       }

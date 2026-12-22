@@ -971,6 +971,8 @@
   "activity_delegating_to": "“{title}” {model} को सौंपा जा रहा है…",
   "activity_delegated_task_to": "{model} को एक कार्य सौंपा",
   "activity_delegating_task_to": "{model} को एक कार्य सौंपा जा रहा है…",
+  "activity_started_progress_review": "प्रगति की समीक्षा शुरू की",
+  "activity_starting_progress_review": "प्रगति की समीक्षा शुरू हो रही है…",
   "activity_messaged_chat": "दूसरी चैट को संदेश भेजा",
   "activity_messaging_chat": "दूसरी चैट को संदेश भेजा जा रहा है…",
   "activity_checked_chat": "दूसरी चैट की स्थिति देखी",

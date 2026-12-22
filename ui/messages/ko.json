@@ -971,6 +971,8 @@
   "activity_delegating_to": "{model}에 “{title}” 위임 중…",
   "activity_delegated_task_to": "{model}에 작업 위임 완료",
   "activity_delegating_task_to": "{model}에 작업 위임 중…",
+  "activity_started_progress_review": "진행 상황 검토 시작 완료",
+  "activity_starting_progress_review": "진행 상황 검토 시작 중…",
   "activity_messaged_chat": "다른 채팅에 메시지 전송 완료",
   "activity_messaging_chat": "다른 채팅에 메시지 전송 중…",
   "activity_checked_chat": "다른 채팅 상태 확인 완료",

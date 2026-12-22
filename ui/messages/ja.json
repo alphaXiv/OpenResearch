@@ -971,6 +971,8 @@
   "activity_delegating_to": "「{title}」を {model} に委任中…",
   "activity_delegated_task_to": "タスクを {model} に委任しました",
   "activity_delegating_task_to": "タスクを {model} に委任中…",
+  "activity_started_progress_review": "進捗の見直しを開始しました",
+  "activity_starting_progress_review": "進捗の見直しを開始中…",
   "activity_messaged_chat": "別のチャットにメッセージを送信しました",
   "activity_messaging_chat": "別のチャットにメッセージを送信中…",
   "activity_checked_chat": "別のチャットの状況を確認しました",
