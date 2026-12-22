@@ -199,7 +199,9 @@ pub fn models(catalog: &Value, hidden: &[String]) -> Vec<Model> {
                 .into_iter()
                 .flatten()
                 .filter_map(|level| level.get("id").and_then(Value::as_str))
-                .filter(|id| *id != agents_contract::options::REASONING_DEFAULT_ID)
+                .filter(|id| {
+                    harness_key.is_acp() || *id != agents_contract::options::REASONING_DEFAULT_ID
+                })
                 .map(str::to_string)
                 .collect();
             let route = Route {

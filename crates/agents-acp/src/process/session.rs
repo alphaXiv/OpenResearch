@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use agent_client_protocol::Responder;
+use agents_contract::options::OptionChoice;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 
@@ -74,7 +75,54 @@ pub fn current_model(configuration: &Value) -> Option<&str> {
 pub fn native_options(configuration: &Value) -> agents_contract::NativeOptions {
     agents_contract::NativeOptions {
         model: current_model(configuration).map(str::to_owned),
+        reasoning_level: thought_level(configuration)
+            .filter(|level| level.offers(level.current))
+            .map(|level| level.current.to_string()),
         models: advertised_models(configuration),
+    }
+}
+
+pub(crate) struct ThoughtLevel<'a> {
+    pub id: &'a str,
+    pub current: &'a str,
+    option: &'a Value,
+}
+
+pub(crate) fn thought_level(configuration: &Value) -> Option<ThoughtLevel<'_>> {
+    let level = configuration["configOptions"]
+        .as_array()?
+        .iter()
+        .find(|option| option["category"] == "thought_level" && option["type"] == "select")?;
+    Some(ThoughtLevel {
+        id: level["id"].as_str()?,
+        current: level["currentValue"].as_str()?,
+        option: level,
+    })
+}
+
+impl ThoughtLevel<'_> {
+    pub fn offers(&self, value: &str) -> bool {
+        super::client::select_has_value(self.option, value)
+    }
+
+    fn choices(&self) -> Vec<OptionChoice> {
+        self.option["options"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|item| {
+                item["options"]
+                    .as_array()
+                    .map_or(std::slice::from_ref(item), Vec::as_slice)
+            })
+            .filter_map(|item| {
+                Some(OptionChoice {
+                    id: item["value"].as_str()?.to_string(),
+                    label: item["name"].as_str()?.to_string(),
+                    description: item["description"].as_str().map(str::to_owned),
+                })
+            })
+            .collect()
     }
 }
 
@@ -126,6 +174,17 @@ pub fn advertised_models(configuration: &Value) -> Vec<agents_contract::ModelInf
                 &mut models,
                 current_model(configuration),
             );
+        }
+        if let (Some(id), Some(level)) =
+            (current_model(configuration), thought_level(configuration))
+        {
+            if let Some(model) = models.iter_mut().find(|model| model.id == id) {
+                let choices = level.choices();
+                if choices.iter().any(|choice| choice.id == level.current) {
+                    model.default_reasoning_level = Some(level.current.to_string());
+                    model.reasoning_levels = Some(choices);
+                }
+            }
         }
         return models;
     }

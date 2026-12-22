@@ -1,6 +1,6 @@
 import { appendFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
-import type { SteerFault, Step } from './agent.ts'
+import type { Fault, SteerFault, Step } from './agent.ts'
 
 type Message = { jsonrpc: '2.0'; id?: number | string; method?: string; params?: any; result?: any; error?: any }
 
@@ -70,6 +70,21 @@ async function delegate(sessionId: string, step: Extract<Step, { delegate: objec
   update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId, status: response.ok ? 'completed' : 'failed', rawOutput: await response.text() })
 }
 
+let model = 'e2e'
+let effort = 'quick'
+
+function configOptions(withdrawDeep = false) {
+  const options = model === 'e2e'
+    ? [{ value: 'quick', name: 'Quick' }, { value: 'deep', name: 'Deep' }].filter((choice) => !withdrawDeep || choice.value !== 'deep')
+    : [{ value: 'balanced', name: 'Balanced' }, { value: 'default', name: 'Automatic' }]
+  return [
+    { id: 'engine', name: 'Model', category: 'model', type: 'select', currentValue: model,
+      options: [{ value: 'e2e', name: 'E2E Model' }, { value: 'other', name: 'Second Model' }] },
+    { id: 'budget', name: 'Thinking', category: 'thought_level', type: 'select', currentValue: effort,
+      options: [{ group: 'levels', name: 'Levels', options }] },
+  ]
+}
+
 async function prompt(request: Message) {
   const { sessionId, prompt: blocks } = request.params
   const text = blocks.map((block: { text?: string }) => block.text ?? '').join('\n')
@@ -84,6 +99,10 @@ async function prompt(request: Message) {
   try {
     for (const step of await script(text)) {
       if ('say' in step) update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: step.say } })
+      else if ('effort' in step) {
+        effort = step.effort
+        update(sessionId, { sessionUpdate: 'config_option_update', configOptions: configOptions() })
+      }
       else if ('think' in step) update(sessionId, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: step.think } })
       else if ('hold' in step) {
         turn.onCancel = step.onCancel
@@ -139,8 +158,22 @@ async function start(request: Message) {
     const { hold } = (await (await fetch(`${control}/session`, { method: 'POST' })).json()) as { hold?: string }
     if (hold) await fetch(`${control}/hold/${encodeURIComponent(hold)}`, { method: 'POST' })
   }
+  if (process.env.ORX_E2E_AGENT_EFFORT) {
+    const withdrawDeep = process.env.ORX_E2E_AGENT_EFFORT === 'withdraw' && !oneShots.has(sessionId)
+    return send({ id: request.id, result: { sessionId, configOptions: configOptions(withdrawDeep) } })
+  }
   const models = { currentModelId: 'e2e', availableModels: [{ modelId: 'e2e', name: 'E2E Model' }, ...(process.env.ORX_E2E_AGENT_LARGE_MODEL ? [{ modelId: 'e2e-large', name: 'E2E Large' }] : [])] }
   send({ id: request.id, result: { sessionId, models } })
+}
+
+async function configure(message: Message) {
+  const fault: Fault = control ? await (await fetch(`${control}/fault`, { method: 'POST', body: JSON.stringify({ method: message.method }) })).json() : {}
+  if (fault.error) return send({ id: message.id, error: fault.error })
+  if (message.params.configId === 'engine') {
+    model = message.params.value
+    effort = model === 'e2e' ? 'quick' : 'balanced'
+  } else if (message.params.configId === 'budget') effort = message.params.value
+  return send({ id: message.id, result: { configOptions: configOptions() } })
 }
 
 function handle(message: Message) {
@@ -157,6 +190,8 @@ function handle(message: Message) {
       })
     case 'session/new':
       return void start(message)
+    case 'session/set_config_option':
+      return void configure(message)
     case 'session/load':
     case 'session/set_model':
     case 'session/set_mode':

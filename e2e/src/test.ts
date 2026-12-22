@@ -7,6 +7,17 @@ import { startRunScripts, type Runs } from './run.ts'
 
 export { expect }
 
+export type Logged = { pid: number; direction: '→' | '←'; message: { id?: number | string; method?: string; params?: any; result?: any; error?: any } }
+
+export function agentLog(orx: Orx): Logged[] {
+  return readFileSync(orx.agentLog, 'utf8')
+    .split('\n')
+    .flatMap((line) => {
+      const match = /^(\d+) (→|←) (.*)$/.exec(line)
+      return match ? [{ pid: Number(match[1]), direction: match[2] as Logged['direction'], message: JSON.parse(match[3]!) }] : []
+    })
+}
+
 export const openChatRow = (page: Page, name: RegExp) => page.getByRole('complementary').getByRole('button', { name }).and(page.locator('[aria-current="page"]'))
 
 export const composer = (page: Page) => page.getByRole('textbox', { name: /^(Describe |Ask a follow-up)/ })

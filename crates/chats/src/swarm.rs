@@ -305,7 +305,10 @@ impl SwarmCoordinatorHandle {
     }
 }
 
-pub fn default_swarm_effort(model: &str) -> Option<String> {
+pub fn default_swarm_effort(harness: &agents::Harness, model: &str) -> Option<String> {
+    if harness.is_acp() {
+        return None;
+    }
     let lower = model.to_ascii_lowercase();
     if lower.contains("haiku") || lower.contains("luna") {
         Some("max".to_string())
@@ -536,7 +539,7 @@ pub async fn start_swarm(
         let reasoning = agent
             .reasoning_level
             .clone()
-            .or_else(|| default_swarm_effort(&agent.model));
+            .or_else(|| default_swarm_effort(&agent.harness, &agent.model));
         let child = StoredChatSession {
             id: session_id.clone(),
             project_id: project.id.clone(),
@@ -820,7 +823,7 @@ fn resolve_companion_session(
         reasoning_level: director_spec
             .reasoning_level
             .clone()
-            .or_else(|| default_swarm_effort(&director_spec.model)),
+            .or_else(|| default_swarm_effort(&director_spec.harness, &director_spec.model)),
         archived: false,
         context_usage_json: None,
         bootstrap_context: None,
@@ -1977,7 +1980,7 @@ pub async fn switch_member_agent(
         .clone()
         .ok_or_else(|| anyhow!("Choose a model for @{}.", member.name))?;
     if agent.reasoning_level.is_none() {
-        agent.reasoning_level = default_swarm_effort(&model);
+        agent.reasoning_level = default_swarm_effort(&agent.harness, &model);
     }
 
     let mut replaced = false;
@@ -2626,7 +2629,7 @@ pub async fn ensure_companion_session(
             best.model.clone(),
             best.reasoning_level
                 .clone()
-                .or_else(|| default_swarm_effort(&best.model)),
+                .or_else(|| default_swarm_effort(&best.harness, &best.model)),
         )
     } else if let Some(root) = store.get_chat_session(&swarm.session_id)? {
         (

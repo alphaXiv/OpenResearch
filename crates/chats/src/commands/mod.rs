@@ -749,7 +749,7 @@ pub fn new_chat_settings(
         .or_else(|| string(options.and_then(|o| o.get("defaultReasoningLevel"))))
         .or_else(|| string(choices.and_then(|c| c.first()).and_then(|c| c.get("id"))));
     let reasoning_level = if choices.is_none_or(Vec::is_empty) {
-        Some("default".to_string())
+        (!harness.as_ref().is_some_and(agents::Harness::is_acp)).then(|| "default".to_string())
     } else {
         saved
             .as_ref()

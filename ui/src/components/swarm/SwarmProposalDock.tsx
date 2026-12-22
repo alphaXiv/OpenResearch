@@ -30,7 +30,7 @@ import {
   proposalToDraftConfig,
   recommendedSwarmAgents,
   shortModelLabel,
-  thinkingChoicesFor,
+  swarmReasoningFor,
   type SwarmAgentEntry,
   type SwarmComputeSpec,
   type SwarmDraftConfig,
@@ -345,7 +345,7 @@ export function SwarmProposalDock({
   }
 
   function updateAgentModel(id: string, selection: ModelSelection) {
-    const defaultThinking = defaultSwarmThinking(selection.model);
+    const defaultThinking = defaultSwarmThinking(selection);
     const displayName = resolveName(selection);
     const nextSelection: ModelSelection = {
       ...selection,
@@ -378,7 +378,7 @@ export function SwarmProposalDock({
   }
 
   function addAgentFromSelection(selection: ModelSelection) {
-    const defaultThinking = defaultSwarmThinking(selection.model);
+    const defaultThinking = defaultSwarmThinking(selection);
     const normalized: ModelSelection = { ...selection, reasoningLevel: defaultThinking };
     const existing = config.agents.find(
       (entry) =>
@@ -590,8 +590,7 @@ export function SwarmProposalDock({
 
         <div className="max-h-52 divide-y divide-border-variant overflow-y-auto rounded-lg border border-border-variant bg-surface">
           {config.agents.map((entry) => {
-            const choices = thinkingChoicesFor(harnesses, entry.selection);
-            const defaultThinking = defaultSwarmThinking(entry.selection.model);
+            const reasoning = swarmReasoningFor(harnesses, entry.selection);
             const liveDisplayName = resolveName(entry.selection);
             return (
               <div
@@ -603,8 +602,8 @@ export function SwarmProposalDock({
                     value={entry.selection}
                     onSelect={(sel) => updateAgentModel(entry.id, sel)}
                     onOpenSettings={onOpenAgentSettings}
-                    reasoningChoices={choices}
-                    defaultReasoningId={defaultThinking}
+                    reasoningChoices={reasoning.choices}
+                    defaultReasoningId={reasoning.defaultId}
                     onSelectReasoning={(level) => updateAgentThinking(entry.id, level)}
                     trigger={
                       <button

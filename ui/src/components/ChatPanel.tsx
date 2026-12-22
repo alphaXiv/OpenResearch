@@ -1030,10 +1030,13 @@ export function ChatPanel({
   const { data: skills = EMPTY_SKILLS } = useQuery(getSkillsQuery(rawSelection?.harness, projectId));
   const { data: uiState } = useQuery(getUiStateQuery());
   const catalogHarness = selectionHarness(harnesses, rawSelection);
-  const nativeSession = pendingAgent ? null : openSession;
+  const waitingForAgent = waitingTarget && (waitingTarget.harness !== openSession?.harness
+    || waitingTarget.profile !== (openSession.profile ?? null));
+  const nativeSession = pendingAgent || waitingForAgent ? null : openSession;
   const activeHarness = sessionAcpHarness(nativeSession, catalogHarness);
   const acpOptions = nativeOptions(nativeSession?.nativeConfiguration, { model: m.model_picker_model(), mode: m.model_picker_mode() });
   const acpModel = acpOptions.find((option) => option.category === "model");
+  const acpEffort = acpOptions.find((option) => option.category === "thought_level" && option.choices.some((choice) => choice.id === option.currentValue));
   const acpMode = acpOptions.find((option) => option.category === "mode" && option.choices.some((choice) => choice.id === "plan"));
   const opts = activeHarness?.options;
   const planActivation = acpMode ? "command" : opts?.planActivation;
@@ -1110,8 +1113,9 @@ export function ChatPanel({
   const mentionPaths = useMemo(() => new Set(mentionPool.map((candidate) => candidate.path)), [mentionPool]);
   const activeMentionIdx = Math.min(mentionIdx, Math.max(0, mentionMatches.length - 1));
   useEffect(() => setMentionIdx(0), [mentionQuery]);
-  const composerSelection = deriveComposerSelection(acpModel && rawSelection ? { ...rawSelection, model: acpModel.currentValue } : rawSelection, activeHarness);
-  const reasoning = reasoningFor(activeHarness, composerSelection?.model);
+  const selectionForModel = deriveComposerSelection(acpModel && rawSelection ? { ...rawSelection, model: acpModel.currentValue } : rawSelection, activeHarness);
+  const composerSelection = acpEffort && selectionForModel ? { ...selectionForModel, reasoningLevel: acpEffort.currentValue } : selectionForModel;
+  const reasoning = acpEffort ? { choices: acpEffort.choices, defaultId: null } : reasoningFor(activeHarness, composerSelection?.model);
   const selectedModel = activeHarness?.models.find((model) => model.id === composerSelection?.model);
   const confirmedEmpty = !!activeHarness?.agentReady
     && activeHarness.models.length === 0
@@ -1136,8 +1140,7 @@ export function ChatPanel({
   const selectModel = (next: Partial<ModelSelection>) => {
     const otherAgent = next.harness !== undefined && (next.harness !== openSession?.harness || (next.profile ?? null) !== (openSession.profile ?? null));
     const waitingModel = waitingTarget && next.model
-      && (next.model !== waitingTarget.model || waitingTarget.harness !== openSession?.harness
-        || waitingTarget.profile !== (openSession.profile ?? null));
+      && (next.model !== waitingTarget.model || waitingForAgent);
     if (openSession && composerSelection && (otherAgent || waitingModel)) {
       const agent = { ...composerSelection, ...next };
       pendingClientTurns.delete(stashKey);
@@ -1249,7 +1252,14 @@ export function ChatPanel({
   };
   const withFullAccessRef = useRef(withFullAccess);
   withFullAccessRef.current = withFullAccess;
-  const setReasoningLevel = (id: string) => selectModel({ reasoningLevel: id });
+  const setReasoningLevel = (id: string) => {
+    if (nativeSession && acpEffort) {
+      pendingClientTurns.delete(stashKey);
+      mutSetChatConfiguration.run(workspace, nativeSession, acpEffort.id, id);
+      return;
+    }
+    selectModel({ reasoningLevel: id });
+  };
   const sessionGoal = openSession?.goal?.trim() || "";
   const planActive = acpMode ? acpMode.currentValue === "plan" : composerSelection?.harness === "claude-code"
     ? composerSelection.permissionMode === "plan"
@@ -4201,7 +4211,7 @@ export function ChatPanel({
                   disabled={switchingAgent || lockAgentSettings}
                   openRequest={modelPickerRequest}
                   canNudge={!embedded && !contentInert && !lockAgentSettings}
-                  nativeOptions={openSession?.harness.startsWith("acp:") ? acpOptions.filter((option) => option.category !== "model") : []}
+                  nativeOptions={openSession?.harness.startsWith("acp:") ? acpOptions.filter((option) => option.category !== "model" && option !== acpEffort) : []}
                   onSelectNativeOption={(optionId, value) => {
                     if (!openSession) return;
                     mutSetChatConfiguration.run(workspace, openSession, optionId, value);
