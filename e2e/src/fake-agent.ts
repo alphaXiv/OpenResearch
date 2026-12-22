@@ -53,6 +53,23 @@ async function run(sessionId: string, step: Extract<Step, { run: string } | { sh
   })
 }
 
+async function delegate(sessionId: string, step: Extract<Step, { delegate: object }>) {
+  const toolCallId = `delegate-${nextReverse++}`
+  const rawInput = step.delegate.review ? step.delegate : { model: 'e2e', ...step.delegate }
+  update(sessionId, { sessionUpdate: 'tool_call', toolCallId, title: 'mcp__orx__delegate', kind: 'other', status: 'in_progress', rawInput })
+  const response = await fetch(`http://127.0.0.1:${process.env.ORX_UP_PORT}/api/internal/mcp`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      sessionId: process.env.ORX_SESSION_ID,
+      token: process.env.ORX_AGENT_TOKEN,
+      method: 'tools/call',
+      params: { name: 'delegate', arguments: rawInput },
+    }),
+  })
+  update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId, status: response.ok ? 'completed' : 'failed', rawOutput: await response.text() })
+}
+
 async function prompt(request: Message) {
   const { sessionId, prompt: blocks } = request.params
   const text = blocks.map((block: { text?: string }) => block.text ?? '').join('\n')
@@ -72,6 +89,7 @@ async function prompt(request: Message) {
         turn.onCancel = step.onCancel
         await fetch(`${control}/hold/${encodeURIComponent(step.hold)}`, { method: 'POST', signal: abort.signal })
       } else if ('run' in step || 'shell' in step) await run(sessionId, step)
+      else if ('delegate' in step) await delegate(sessionId, step)
       else if ('permissionAfterReply' in step) {
         send({ id: request.id, result: { stopReason: 'end_turn' } })
         await ask('session/request_permission', {
@@ -121,7 +139,7 @@ async function start(request: Message) {
     const { hold } = (await (await fetch(`${control}/session`, { method: 'POST' })).json()) as { hold?: string }
     if (hold) await fetch(`${control}/hold/${encodeURIComponent(hold)}`, { method: 'POST' })
   }
-  const models = { currentModelId: 'e2e', availableModels: [{ modelId: 'e2e', name: 'E2E Model' }] }
+  const models = { currentModelId: 'e2e', availableModels: [{ modelId: 'e2e', name: 'E2E Model' }, ...(process.env.ORX_E2E_AGENT_LARGE_MODEL ? [{ modelId: 'e2e-large', name: 'E2E Large' }] : [])] }
   send({ id: request.id, result: { sessionId, models } })
 }
 

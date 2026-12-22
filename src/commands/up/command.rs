@@ -758,6 +758,7 @@ commands![
     runs::commands::SshServiceActiveRuns,
     agents::commands::opencode::StartOpenCodeSignIn,
     projects::routes::latex::StartOverleafLive,
+    chats::commands::StartResearch,
     chats::commands::SteerQueuedChat,
     chats::commands::StopAndArchiveChat,
     chats::commands::StopBackgroundTask,

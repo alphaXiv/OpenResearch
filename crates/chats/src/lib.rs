@@ -330,6 +330,12 @@ pub(crate) fn session_json_with(
     }
 }
 
+pub(crate) fn native_model(store: &Store, session: &StoredChatSession) -> Result<Option<String>> {
+    Ok(native_harness(store, session)?
+        .and_then(|(agent, configuration)| agent.native_config()?.options(&configuration).model)
+        .filter(|model| agents::concrete_model(model)))
+}
+
 fn native_harness(
     store: &Store,
     session: &StoredChatSession,
@@ -1068,6 +1074,12 @@ impl Chats {
         Ok(cleared)
     }
 
+    pub(crate) async fn user_wrote(&self, session_id: &str) -> Result<()> {
+        ChatsDb(&Store::open()?).note_user_wrote(session_id, now_ms())?;
+        self.unpause(session_id, None).await?;
+        Ok(())
+    }
+
     pub fn is_deleting(&self, session_id: &str) -> bool {
         self.turns.state().deleting(session_id)
     }
@@ -1370,7 +1382,7 @@ impl Chats {
         if !req.text.trim().is_empty() || !req.attachments.is_empty() || !req.annotations.is_empty()
         {
             if req.orx.is_none() {
-                ChatsDb(&Store::open()?).arm_chat_research(session_id, now_ms())?;
+                ChatsDb(&Store::open()?).note_user_wrote(session_id, now_ms())?;
             }
             let sink = self
                 .turns
@@ -1454,7 +1466,7 @@ impl Chats {
             }
         }
         if orx.is_none() {
-            ChatsDb(&Store::open()?).arm_chat_research(session_id, now_ms())?;
+            ChatsDb(&Store::open()?).note_user_wrote(session_id, now_ms())?;
         }
         let transcript = TranscriptDisplay {
             orx: orx.into_iter().collect(),
@@ -1621,7 +1633,7 @@ impl Chats {
             }
             None => None,
         };
-        ChatsDb(&store).arm_chat_research(session_id, now_ms())?;
+        ChatsDb(&store).note_user_resumed(session_id, now_ms())?;
         if self.unpause(session_id, Some(paused_at)).await? {
             self.kick_queue(session_id.to_string(), Duration::ZERO);
         }
@@ -2358,11 +2370,7 @@ impl Chats {
             && !overrides.clear_model
         {
             let payload = self.harnesses.lock().unwrap().clone();
-            let native = native_harness(&store, &session)?
-                .and_then(|(agent, configuration)| {
-                    agent.native_config()?.options(&configuration).model
-                })
-                .filter(|model| agents::concrete_model(model));
+            let native = native_model(&store, &session)?;
             let recovered = match (payload.as_ref(), session.native_session_id.as_deref()) {
                 (Some(payload), Some(id)) if native.is_none() => {
                     agents::native_chats::selection_model(
@@ -2889,7 +2897,9 @@ impl Chats {
                     _ => None,
                 };
                 let (text, shown) = req.as_written(text);
-                ChatsDb(&Store::open()?).arm_chat_research(&req.session_id, now_ms())?;
+                if req.from.is_none() {
+                    self.user_wrote(&req.session_id).await?;
+                }
                 self.send_message_showing(
                     &req.session_id,
                     SendTurnRequest {

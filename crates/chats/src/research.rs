@@ -15,30 +15,17 @@ use crate::db::{ChatResearch, ChatStore, ChatsDb};
 use crate::swarm::with_delegates;
 use crate::Chats;
 
-const REVIEW_AFTER_RESULTS: i64 = 3;
-pub(crate) const REVIEWS_BEFORE_STOP: i64 = 3;
-const REVIEW_EVERY: Duration = Duration::from_secs(3 * 60 * 60);
 const IDLE_WAIT: Duration = Duration::from_secs(2 * 60);
 const EMPTY_WAKES_BEFORE_STOP: i64 = 3;
 
-pub(crate) enum Stop {
-    NotResearching,
-    TooSoon { reviews: i64 },
-    Allowed,
-}
-
-pub(crate) fn may_stop(store: &Store, session_id: &str) -> Result<Stop> {
-    if !account::ui_state(store)?.keep_researching
-        || ChatsDb(store).research_chat(session_id)?.is_none()
-    {
-        return Ok(Stop::NotResearching);
+impl Chats {
+    pub async fn end_all_research(&self) -> Result<()> {
+        let store = Store::open()?;
+        for id in ChatsDb(&store).end_all_chat_research()? {
+            self.emit_session(store.get_chat_session(&id)?).await;
+        }
+        Ok(())
     }
-    let reviews = ChatsDb(store).chat_research_reviews(session_id)?;
-    Ok(if reviews < REVIEWS_BEFORE_STOP {
-        Stop::TooSoon { reviews }
-    } else {
-        Stop::Allowed
-    })
 }
 
 fn millis(duration: Duration) -> i64 {
@@ -133,13 +120,7 @@ impl Waiting {
 enum Plan {
     Wait,
     GiveUp(i64),
-    Wake(Wake),
-}
-
-struct Wake {
-    review: bool,
-    quiet_wakes: i64,
-    results: i64,
+    Review { quiet_wakes: i64 },
 }
 
 fn plan(research: &ChatResearch, waiting: &Waiting, now: i64) -> Result<Plan> {
@@ -182,24 +163,30 @@ fn plan(research: &ChatResearch, waiting: &Waiting, now: i64) -> Result<Plan> {
     {
         return Ok(Plan::Wait);
     }
-    let reviewed_at = research.reviewed_at.unwrap_or(from);
-    let results = runs::chats_results_since(&store, &family, reviewed_at)?;
-    let working = family
+    let side_chats = ChatsDb(&store).side_chats_of(id)?;
+    if family
         .iter()
-        .chain(&ChatsDb(&store).side_chats_of(id)?)
-        .any(|chat| waiting.running.contains(chat) || waiting.busy.contains(chat));
-    let review = results >= REVIEW_AFTER_RESULTS
-        || (now - reviewed_at >= millis(paced(REVIEW_EVERY)) && (results > 0 || !working));
-    if !review && working {
+        .chain(&side_chats)
+        .any(|chat| chat != id && waiting.busy.contains(chat))
+    {
         return Ok(Plan::Wait);
     }
     let unsent = woke_at.is_some_and(|woke_at| woke_at > ended_at);
     let quiet = match woke_at {
         Some(woke_at) if !unsent => {
-            !working && !runs::chats_launched_run_since(&store, &family, woke_at)?
+            !runs::chats_launched_run_since(&store, &family, woke_at)?
+                && !runs::chats_got_result_since(&store, &family, woke_at)?
         }
         _ => false,
     };
+    if quiet
+        && family
+            .iter()
+            .chain(&side_chats)
+            .any(|chat| waiting.running.contains(chat))
+    {
+        return Ok(Plan::Wait);
+    }
     let quiet_wakes = if unsent {
         research.quiet_wakes
     } else if quiet {
@@ -210,7 +197,6 @@ fn plan(research: &ChatResearch, waiting: &Waiting, now: i64) -> Result<Plan> {
     if quiet_wakes >= EMPTY_WAKES_BEFORE_STOP {
         return Ok(Plan::GiveUp(from));
     }
-    let review = review && !(quiet && quiet_wakes + 1 == EMPTY_WAKES_BEFORE_STOP);
     let backoff = quiet_wakes.saturating_add(i64::from(unsent));
     let wait = match u32::try_from(backoff).unwrap_or(u32::MAX) {
         0 => Duration::ZERO,
@@ -220,23 +206,19 @@ fn plan(research: &ChatResearch, waiting: &Waiting, now: i64) -> Result<Plan> {
     if now < since.saturating_add(millis(wait)) {
         return Ok(Plan::Wait);
     }
-    Ok(Plan::Wake(Wake {
-        review,
-        quiet_wakes,
-        results,
-    }))
+    Ok(Plan::Review { quiet_wakes })
 }
 
 async fn consider(chat: &Arc<Chats>, research: &ChatResearch, waiting: &Waiting) -> Result<bool> {
     let id = research.session_id.as_str();
     let now = now_ms();
-    let wake = match plan(research, waiting, now)? {
+    let quiet_wakes = match plan(research, waiting, now)? {
         Plan::Wait => return Ok(false),
-        Plan::Wake(wake) => wake,
+        Plan::Review { quiet_wakes } => quiet_wakes,
         Plan::GiveUp(from) => {
             let session = {
                 let store = Store::open()?;
-                if !ChatsDb(&store).give_up_chat_research(id, now, from)? {
+                if !ChatsDb(&store).give_up_chat_research(id, from)? {
                     return Ok(false);
                 }
                 store.get_chat_session(id)?
@@ -257,61 +239,34 @@ async fn consider(chat: &Arc<Chats>, research: &ChatResearch, waiting: &Waiting)
     else {
         return Ok(false);
     };
-    if ChatsDb(&Store::open()?)
+    let Some(research) = ChatsDb(&Store::open()?)
         .research_chat(id)?
-        .is_none_or(|current| current.from != research.from)
-    {
+        .filter(|current| current.from == research.from)
+    else {
         guard.release().await;
         return Ok(false);
-    }
-    let Wake {
-        review,
-        quiet_wakes,
-        results,
-    } = wake;
+    };
     let last = if quiet_wakes + 1 == EMPTY_WAKES_BEFORE_STOP {
-        "\n\nThis is the last nudge: the last wakes launched nothing. If nothing here is worth launching, say why in one line; orx then stops waking this chat until the user writes or resumes it."
+        "\n\nThis is the last review: no run was launched after the previous ones. Unless this review leads to a run, orx then turns research off. If nothing is worth launching, run `orx research stop \"<why>\"`."
     } else {
         ""
     };
-    let (text, display) = if review {
-        (
-            format!(
-                "{ORX_MESSAGE_PREFIX}**Direction review.** {}\n\n\
-                 Load `orx-experiment-tree` and follow its references/review.md: weigh the best result against the goal and choose one move: refine this idea, pivot to an adjacent one, or raise the bar if the goal is met. Record the move with `orx milestone \"<move: why>\"`, then act on it in this turn: launch the next round or start the new direction into free capacity, and never relaunch what this chat or its delegates still have running. Research does not end on its own: never wait for permission, and stop only at the rare dead end review.md defines.",
-                if results >= REVIEW_AFTER_RESULTS {
-                    format!("{results} results have come in since the last review.")
-                } else {
-                    "A few hours have passed since the last review.".to_string()
-                },
-            ),
-            "research_review",
-        )
-    } else {
-        (
-            format!(
-                "{ORX_MESSAGE_PREFIX}**Keep researching.** Nothing you started is still running and the user has not written since your last turn.\n\n\
-                 Take the most valuable next step toward the goal now: launch the next round, repair a run that answered nothing, or, if this idea is exhausted, follow `orx-experiment-tree` references/review.md and pivot to an adjacent idea. If you were waiting on the user, take the fallback you named and say so. Never end on a question about whether to continue.{last}"
-            ),
-            "research_continue",
-        )
-    };
+    let goal = research.goal.as_deref().unwrap_or("the user's goal");
     let sent = chat
         .send_orx_messages(
             id,
             vec![(
-                text,
+                format!(
+                    "{ORX_MESSAGE_PREFIX}**Review your progress.** Continuous research is on for this chat. Goal: {goal}\n\n\
+                     Use `delegate` with `review: true` and no `model`, `route` or `effort` to start a fresh reviewer with the brief in `orx-experiment-tree` references/review.md, then end your turn; its answer arrives here. If you can't delegate, review it yourself.\n\n\
+                     When it answers, decide. If there is a step worth taking, take it now, without relaunching anything still running. If the runs in flight already are that step, end your turn and wait for them. If the goal is met, the ideas are exhausted, or only the user can unblock you, run `orx research stop \"<why>\"` and end with what you found.{last}"
+                ),
                 OrxDisplay {
-                    text: if review {
-                        "Reviewed its direction"
-                    } else {
-                        "Kept going on its own"
-                    }
-                    .to_string(),
+                    text: "Reviewed its progress".to_string(),
                     source: OrxSource {
                         kind: OrxKind::Other,
                         from: None,
-                        status: Some(display.to_string()),
+                        status: Some("research_review".to_string()),
                         post_ids: Vec::new(),
                     },
                 },
@@ -320,13 +275,13 @@ async fn consider(chat: &Arc<Chats>, research: &ChatResearch, waiting: &Waiting)
         )
         .await;
     if let Err(error) = sent {
-        if let Err(record) = Store::open().and_then(|store| {
-            ChatsDb(&store).record_chat_research_wake(id, now, false, quiet_wakes)
-        }) {
+        if let Err(record) = Store::open()
+            .and_then(|store| ChatsDb(&store).record_chat_research_wake(id, now, quiet_wakes))
+        {
             eprintln!("orx up: research: chat {id}: failed wake not recorded: {record:#}");
         }
         return Err(error);
     }
-    ChatsDb(&Store::open()?).record_chat_research_wake(id, now, review, quiet_wakes)?;
+    ChatsDb(&Store::open()?).record_chat_research_wake(id, now, quiet_wakes)?;
     Ok(true)
 }

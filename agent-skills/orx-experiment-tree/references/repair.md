@@ -21,5 +21,5 @@ user with the question tool, naming what you'll do meanwhile (another node or
 idea that avoids the failure), and do it. Different errors still count; a bare
 relaunch or a flavor/backend switch is a repair. If the same failure hits a
 second node, that is one setup problem: ask then. This is separate from the
-"~3 results that didn't beat the best" direction review
+"~3 results that didn't beat the best" review
 (references/review.md).
