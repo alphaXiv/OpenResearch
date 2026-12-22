@@ -9,7 +9,7 @@ use crate::ProjectCommand;
 use account::credentials::Credentials;
 use account::openresearch::PublishedProject;
 use api::ProjectIdPath;
-use projects::commands::{GetProject, UpdateProject, UpdateProjectReq};
+use projects::routes::{GetProject, UpdateProject, UpdateProjectReq};
 use runs::commands::{ExperimentList, ListExperiments};
 use store::LocalProject;
 use system::error::{anyhow, Result};
@@ -179,10 +179,13 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
                 .project
                 .project;
             let creds = signed_in().await?;
-            let link = account::openresearch::find_published_project(&creds, &project.id)
+            let link = account::openresearch::OpenResearch::new(&creds)
+                .find_published_project(&project.id)
                 .await?
                 .ok_or_else(|| anyhow!("{} has no published link.", project.name))?;
-            account::openresearch::delete_published_project(&creds, &link.id).await?;
+            account::openresearch::OpenResearch::new(&creds)
+                .delete_published_project(&link.id)
+                .await?;
             println!(
                 "Unpublished {}: {} no longer works.",
                 project.name, link.url
@@ -206,7 +209,7 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
             let (source, default_folder) =
                 match account::openresearch::published_project_slug(&file) {
                     Some(slug) if !local.as_ref().is_ok_and(|local| local.exists()) => {
-                        let api = account::credentials::openresearch_api_url().await;
+                        let api = account::credentials::openresearch_api_url().await?;
                         let public = account::openresearch::get_public_project(&api, slug).await?;
                         let folder = public
                             .name
@@ -278,7 +281,7 @@ fn print_skipped(skipped: &[String]) {
     for skipped in skipped {
         println!(
             "Left out (over {}): {skipped}",
-            system::data_dir::human_bytes(crate::local::share::MAX_FILE_BYTES)
+            system::output::human_bytes(crate::local::share::MAX_FILE_BYTES)
         );
     }
 }

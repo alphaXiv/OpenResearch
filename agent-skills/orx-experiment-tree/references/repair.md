@@ -17,7 +17,9 @@ node is still provisional (unless the node's hypothesis *is* about memory or
 runtime, in which case that outcome is exactly its result).
 
 **Repair cap:** two runs in a row that answer nothing on one node, then ask the
-user. Different errors still count; a bare relaunch or a flavor/backend switch
-is a repair. If the same failure hits a second node, that is one setup problem:
-ask then. This is separate from the "~3 failed or regressed runs" scientific
-stop.
+user with the question tool, naming what you'll do meanwhile (another node or
+idea that avoids the failure), and do it. Different errors still count; a bare
+relaunch or a flavor/backend switch is a repair. If the same failure hits a
+second node, that is one setup problem: ask then. This is separate from the
+"~3 results that didn't beat the best" review
+(references/review.md).

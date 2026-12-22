@@ -1,3 +1,4 @@
+use crate::ui_event::{UiEvent, UiEvents};
 use axum::extract::{FromRequest, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -9,18 +10,20 @@ use schemars::{Schema, SchemaGenerator};
 use serde::de::value::{Error as ValueError, UnitDeserializer};
 use serde::{Deserialize, Serialize};
 
-use super::AppState;
+use std::sync::Arc;
+
+use super::Server;
 pub(crate) use api::{error_response, Agent, Command, ErrorBody, ErrorDetail, SwarmToolAccess};
 use store::StoredChatSession;
 
 pub(crate) struct Cx {
-    pub(super) state: AppState,
+    pub(super) state: Server,
     headers: HeaderMap,
     agent: Option<StoredChatSession>,
 }
 
 impl Cx {
-    pub(super) fn for_agent(state: AppState, agent: StoredChatSession) -> Self {
+    pub(super) fn for_agent(state: Server, agent: StoredChatSession) -> Self {
         Self {
             state,
             headers: HeaderMap::new(),
@@ -35,12 +38,11 @@ impl Cx {
 
 impl From<Cx> for chats::commands::Cx {
     fn from(cx: Cx) -> Self {
-        Self {
-            chat: cx.state.chat.clone(),
-            swarm_coordinator: cx.state.swarm_coordinator.clone(),
-            agent: cx.agent,
-            app: std::sync::Arc::new(cx.state),
-        }
+        let state = cx.state;
+        let wiring = Arc::new(chats_wiring(state.clone()));
+        let chat = state.chat.clone();
+        let catalog = state.harnesses.clone();
+        Self::new(chat, Arc::new(state), catalog, wiring, cx.agent)
     }
 }
 
@@ -50,328 +52,213 @@ impl From<Cx> for account::commands::Cx {
     }
 }
 
-#[async_trait::async_trait]
-impl chats::commands::App for AppState {
-    async fn catalog(&self) -> serde_json::Value {
-        super::harnesses_payload(self, &super::HarnessQuery::default()).await
-    }
-
-    fn reject_if_moving(&self) -> Result<(), super::ApiError> {
-        super::reject_if_moving(self)
-    }
-
-    fn reject_if_stopping(&self) -> Result<(), super::ApiError> {
-        super::reject_if_stopping(self)
-    }
-
-    fn admit_project(&self, project_id: &str) -> Result<Box<dyn Send>, super::ApiError> {
-        Ok(Box::new(AppState::admit_project(self, project_id)?))
-    }
-
-    async fn scratch_lock(&self) -> tokio::sync::OwnedMutexGuard<()> {
-        self.project_creation_lock.clone().lock_owned().await
-    }
-
-    async fn delete_unused_scratch(&self, project: store::LocalProject) {
-        let query = super::DeleteProjectQuery {
-            delete_artifacts: true,
-            only_unused_scratch: true,
-        };
-        match super::delete_project_inner(self.clone(), project.id.clone(), query).await {
-            Ok(deleted) if !deleted.ok => {}
-            Ok(deleted) => {
-                if let Some(Some(error)) = &deleted.artifacts_error {
-                    eprintln!("orx up: {error}");
-                }
-                if let Err(error) = std::fs::remove_dir_all(&project.repo_path) {
-                    eprintln!("orx up: could not remove {}: {error}", project.repo_path);
-                }
-            }
-            Err(error) => eprintln!(
-                "orx up: kept the scratch project {} after its last chat: {}",
-                project.id, error.1
-            ),
-        }
-    }
-
-    fn lit_sources(&self, names: Vec<String>) -> system::error::Result<Vec<String>> {
-        super::lit_sources(names)
-    }
-}
-
-impl From<Cx> for projects::commands::Cx {
+impl From<Cx> for projects::routes::Cx {
     fn from(cx: Cx) -> Self {
+        let state = cx.state;
         Self {
-            app: std::sync::Arc::new(cx.state),
+            catalog: state.harnesses.clone(),
+            wiring: Arc::new(projects_wiring(
+                state.chat.clone(),
+                state.turns.clone(),
+                state.events.clone(),
+            )),
+            creation: state.lifecycle.project_creation_lock.clone(),
+            publications: state.lifecycle.publication_locks.clone(),
+            host: Arc::new(state),
         }
-    }
-}
-
-#[async_trait::async_trait]
-impl projects::commands::App for AppState {
-    fn reject_if_moving(&self) -> Result<(), super::ApiError> {
-        super::reject_if_moving(self)
-    }
-
-    fn admit_project(&self, project_id: &str) -> Result<Box<dyn Send>, super::ApiError> {
-        Ok(Box::new(AppState::admit_project(self, project_id)?))
-    }
-
-    fn hold_project(&self, project_id: &str) -> Result<Box<dyn Send>, super::ApiError> {
-        Ok(Box::new(self.project_lifecycle.admit(project_id)?))
-    }
-
-    async fn creation_lock(&self) -> tokio::sync::OwnedMutexGuard<()> {
-        self.project_creation_lock.clone().lock_owned().await
-    }
-
-    async fn publication_lock(&self, project_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
-        super::project_publication_lock(self, project_id).await
-    }
-
-    async fn busy_sessions(&self) -> Vec<String> {
-        self.chat.turns.busy_sessions().await
-    }
-
-    async fn while_idle<'a>(
-        &'a self,
-        session_ids: &'a [String],
-        f: Box<dyn FnOnce() -> system::error::Result<()> + Send + 'a>,
-    ) -> system::error::Result<()> {
-        self.chat.turns.while_idle(session_ids, f).await
-    }
-
-    fn warm_starter(
-        &self,
-        project: store::LocalProject,
-        locale: String,
-        agent: Option<agents::StarterAgent>,
-    ) {
-        chats::starter::warm(project, locale, agent);
-    }
-
-    fn pick_folder(&self) -> system::error::Result<Option<std::path::PathBuf>> {
-        crate::folder_picker::pick_folder()
-    }
-
-    async fn selected_chat_model(
-        &self,
-        harness: &str,
-        profile: Option<&str>,
-        model: Option<&str>,
-    ) -> system::error::Result<Option<String>> {
-        super::selected_chat_model(self, harness, profile, model).await
-    }
-
-    fn validate_compute_default(
-        &self,
-        backend: &str,
-        flavor: Option<&str>,
-    ) -> system::error::Result<()> {
-        crate::local::validate_compute_default(backend, flavor)
-    }
-
-    fn lit_sources(&self, names: Vec<String>) -> system::error::Result<Vec<String>> {
-        super::lit_sources(names)
     }
 }
 
 impl From<Cx> for agents::commands::Cx {
     fn from(cx: Cx) -> Self {
+        let state = cx.state;
         Self {
-            agent: cx.state.agent.clone(),
-            opencode_signins: cx.state.opencode_signins.clone(),
-            app: std::sync::Arc::new(cx.state),
+            catalog: state.harnesses.clone(),
+            sign_ins: state.sign_ins.clone(),
+            wiring: Arc::new(agents_wiring(state.clone())),
+            host: Arc::new(state),
         }
-    }
-}
-
-#[async_trait::async_trait]
-impl agents::commands::App for AppState {
-    async fn catalog(&self, query: &agents::commands::HarnessQuery) -> serde_json::Value {
-        super::harnesses_payload(self, query).await
-    }
-
-    async fn refresh_harness(&self, id: &str, reset: bool) {
-        super::refresh_harness(self, id, reset).await;
-    }
-
-    fn catalog_changed(&self) {
-        self.harnesses.republish();
-        self.events
-            .emit(crate::ui_event::UiEvent::HarnessCatalog {});
-    }
-
-    async fn recheck_opencode(&self) {
-        super::recheck_opencode(self).await
-    }
-
-    async fn prune_opencode_provider(&self, provider: &str, model: Option<&str>) {
-        super::prune_opencode_provider(self, provider, model).await
-    }
-
-    fn reject_if_moving(&self) -> Result<(), super::ApiError> {
-        super::reject_if_moving(self)
-    }
-
-    fn hidden_agents(&self) -> system::error::Result<Vec<String>> {
-        Ok(store::Store::open()?.ui_state()?.hidden_agents)
-    }
-
-    fn chat_agents_used(&self) -> system::error::Result<Vec<(String, Option<String>)>> {
-        store::Store::open()?.chat_agents_used()
-    }
-
-    async fn remove_harness_install(&self, id: String) -> Result<(), super::ApiError> {
-        super::remove_harness_install(self.clone(), id).await
-    }
-
-    fn model_feed(&self) -> system::error::Result<agents::commands::model_feed::ModelFeed> {
-        super::model_feed::FEED.read()
-    }
-
-    fn usage_changed(&self) {
-        self.events.emit(crate::ui_event::UiEvent::UsageChanged {});
-    }
-
-    fn lift_usage_limit(&self, harness: &str, profile: Option<&str>) {
-        self.chat.lift_usage_limit((harness, profile), None, None);
-    }
-
-    fn record_antigravity_invocation(
-        &self,
-        payload: &serde_json::Value,
-        execution_id: Option<&str>,
-    ) -> system::error::Result<()> {
-        crate::commands::mcp::record_post_invocation(&store::Store::open()?, payload, execution_id)
     }
 }
 
 impl From<Cx> for runs::commands::Cx {
     fn from(cx: Cx) -> Self {
-        Self {
-            chat: cx.caller().map(|caller| caller.chat_session_id),
-            app: std::sync::Arc::new(cx.state),
-        }
-    }
-}
-
-#[async_trait::async_trait]
-impl runs::commands::App for AppState {
-    fn runs(&self) -> system::error::Result<std::sync::Arc<runs::commands::RunHost>> {
-        Ok(super::api_v2::installed()?.runs.clone())
-    }
-
-    fn admit_project(&self, project_id: &str) -> Result<Box<dyn Send>, super::ApiError> {
-        Ok(Box::new(AppState::admit_project(self, project_id)?))
-    }
-
-    fn reject_if_moving(&self) -> Result<(), super::ApiError> {
-        super::reject_if_moving(self)
-    }
-
-    async fn emit_session(&self, session: Option<StoredChatSession>) {
-        self.chat.emit_session(session).await;
-    }
-
-    async fn launch(
-        &self,
-        experiment: &store::LocalExperiment,
-        args: runs::submit::ExpRunArgs,
-    ) -> system::error::Result<(String, String, Vec<String>)> {
-        super::api_v2::installed()?.launch(experiment, args).await
-    }
-
-    fn demo_run_label(&self, experiment: &store::LocalExperiment) -> Option<&'static str> {
-        crate::local::demo::run_label(experiment)
-    }
-
-    fn estimate(&self, args: runs::submit::ExpRunArgs) -> system::error::Result<String> {
-        crate::commands::exp_estimate::estimate(args)
-    }
-
-    fn resume_chats(&self, chats: &[String]) {
-        for chat in chats {
-            self.chat.turns.stopped.lock().unwrap().remove(chat);
-        }
+        let chat = cx.caller().map(|caller| caller.chat_session_id);
+        let state = cx.state;
+        let runs = state.runs.runs.clone();
+        let wiring = Arc::new(runs_wiring(
+            state.chat.clone(),
+            state.turns.clone(),
+            state.runs.clone(),
+        ));
+        Self::new(runs, Arc::new(state), wiring, chat)
     }
 }
 
 impl From<Cx> for compute::commands::Cx {
     fn from(cx: Cx) -> Self {
         Self {
+            wiring: cx.state.compute.clone(),
             remote_sessions: cx.state.remote_sessions.clone(),
-            app: std::sync::Arc::new(ComputeApp {
-                headers: cx.headers,
-            }),
+            headers: cx.headers,
         }
     }
 }
 
-#[derive(Default)]
-pub(crate) struct ComputeApp {
-    headers: HeaderMap,
-}
-
-impl ComputeApp {
-    fn caller(&self) -> Result<super::caller::Caller, super::ApiError> {
-        super::caller::Caller::from_headers(&self.headers)
+fn chats_wiring(state: Server) -> chats::commands::Wiring {
+    chats::commands::Wiring {
+        scratch: state.lifecycle.project_creation_lock.clone(),
+        delete_unused_scratch: Box::new(move |project| {
+            let state = state.clone();
+            Box::pin(async move {
+                let query = super::DeleteProjectQuery {
+                    delete_artifacts: true,
+                    only_unused_scratch: true,
+                };
+                match super::delete_project_inner(state, project.id.clone(), query).await {
+                    Ok(deleted) if !deleted.ok => {}
+                    Ok(deleted) => {
+                        if let Some(Some(error)) = &deleted.artifacts_error {
+                            eprintln!("orx up: {error}");
+                        }
+                        if let Err(error) = std::fs::remove_dir_all(&project.repo_path) {
+                            eprintln!("orx up: could not remove {}: {error}", project.repo_path);
+                        }
+                    }
+                    Err(error) => eprintln!(
+                        "orx up: kept the scratch project {} after its last chat: {}",
+                        project.id, error.1
+                    ),
+                }
+            })
+        }),
+        lit_sources: super::lit_sources,
     }
 }
 
-#[async_trait::async_trait]
-impl compute::commands::App for ComputeApp {
-    fn check_caller(&self) -> Result<(), super::ApiError> {
-        self.caller().map(drop)
+fn projects_wiring(
+    chat: Arc<chats::Chats>,
+    turns: Arc<turns::Turns>,
+    events: UiEvents,
+) -> projects::routes::Wiring {
+    projects::routes::Wiring {
+        owners: crate::OWNERS,
+        busy_sessions: Box::new(move || {
+            let turns = turns.clone();
+            Box::pin(async move { turns.busy().await })
+        }),
+        while_idle: Box::new(move |session_ids, f| {
+            let chat = chat.clone();
+            Box::pin(async move { chat.while_idle(session_ids, f).await })
+        }),
+        warm_starter: Box::new(chats::text::warm_starter),
+        pick_folder: crate::folder_picker::pick_folder,
+        lit_sources: super::lit_sources,
+        live_events: Arc::new(move |event| {
+            events.emit(match event {
+                projects::paper::LiveEvent::Status { key, status } => {
+                    UiEvent::OverleafLive { key, status }
+                }
+                projects::paper::LiveEvent::Pulled {
+                    key,
+                    project_id,
+                    session_id,
+                    paths,
+                } => UiEvent::OverleafPulled {
+                    key,
+                    project_id,
+                    session_id,
+                    paths,
+                },
+            })
+        }),
     }
+}
 
-    fn host_target(
-        &self,
-        host: &str,
-        slurm: bool,
-    ) -> system::error::Result<remote::ssh::SshTarget> {
-        super::api_v2::host_target(host, slurm)
+fn agents_wiring(state: Server) -> agents::commands::Wiring {
+    let chat = state.chat.clone();
+    agents::commands::Wiring {
+        remove_install: Box::new(move |id| {
+            Box::pin(super::remove_harness_install(state.clone(), id))
+        }),
+        lift_usage_limit: Box::new(move |harness, profile| {
+            if let Err(error) = chat.usage_limit(chats::LimitChange::Clear {
+                account: (harness, profile),
+                model: None,
+            }) {
+                eprintln!("orx up: could not clear {harness}'s usage limit: {error:#}");
+            }
+        }),
+        record_antigravity_invocation: |payload, execution_id| {
+            crate::commands::mcp::record_post_invocation(
+                &store::Store::open()?,
+                payload,
+                execution_id,
+            )
+        },
+        chat_agents_used: chats::Chats::agents_used,
     }
+}
 
-    fn host_states(
-        &self,
-        host: &str,
-    ) -> system::error::Result<Vec<(String, remote::transport::HostState)>> {
-        super::api_v2::host_states(host)
-    }
+fn runs_wiring(
+    chat: Arc<chats::Chats>,
+    turns: Arc<turns::Turns>,
+    api: Arc<super::api_v2::Api>,
+) -> runs::commands::Wiring {
+    runs::commands::Wiring::new(
+        Box::new(move |experiment, args| {
+            let api = api.clone();
+            Box::pin(async move { api.launch(&experiment, args).await })
+        }),
+        Box::new(move |session| {
+            let chat = chat.clone();
+            Box::pin(async move {
+                chat.emit_session(session).await;
+            })
+        }),
+        Box::new(move |chats| {
+            let turns = turns.clone();
+            Box::pin(async move {
+                for chat in &chats {
+                    turns.lift_hold(chat);
+                }
+            })
+        }),
+        crate::local::demo::run_label,
+        crate::commands::exp_estimate::estimate,
+    )
+}
 
-    fn ssh_host_tests(&self) -> system::error::Result<Vec<store::SshHostTest>> {
-        store::Store::open()?.host_tests()
-    }
-
-    async fn record_ssh_host_test(&self, test: &store::SshHostTest) {
-        super::compute_settings::record_ssh_host_test(test).await
-    }
-
-    fn project_compute(
-        &self,
-        project_id: Option<&str>,
-    ) -> Result<Option<compute::commands::ProjectCompute>, super::ApiError> {
-        super::compute_settings::requested_project_compute(&self.caller()?, project_id)
-    }
-
-    fn set_project_compute(
-        &self,
-        project_id: Option<&str>,
-        target: Option<store::ComputeDefault>,
-    ) -> Result<Option<compute::commands::ProjectCompute>, super::ApiError> {
-        super::compute_settings::set_project_compute(&self.caller()?, project_id, target)
-    }
-
-    async fn openresearch_settings(&self) -> Result<serde_json::Value, super::ApiError> {
-        super::openresearch_settings::openresearch_settings_value().await
-    }
-
-    fn live_runs(
-        &self,
-        backend: &str,
-    ) -> system::error::Result<Vec<compute::commands::gpus::LiveRun>> {
-        super::compute_settings::live_runs(backend)
+pub(super) fn compute_wiring(
+    runs: Arc<std::sync::OnceLock<std::sync::Weak<runs::Runs>>>,
+) -> compute::commands::Wiring {
+    let bound = move || {
+        runs.get()
+            .and_then(std::sync::Weak::upgrade)
+            .ok_or_else(|| system::error::anyhow!("Run engine is not initialized"))
+    };
+    let states = bound.clone();
+    compute::commands::Wiring {
+        check_caller: |headers| super::caller::Caller::from_headers(headers).map(drop),
+        project_compute: |headers, project_id| {
+            super::compute_settings::requested_project_compute(
+                &super::caller::Caller::from_headers(headers)?,
+                project_id,
+            )
+        },
+        set_project_compute: |headers, project_id, target| {
+            super::compute_settings::set_project_compute(
+                &super::caller::Caller::from_headers(headers)?,
+                project_id,
+                target,
+            )
+        },
+        host_target: Box::new(move |host, slurm| bound()?.host_target(host, slurm)),
+        host_states: Box::new(move |host| Ok(states()?.host_states(host))),
+        openresearch_settings: || {
+            Box::pin(super::openresearch_settings::openresearch_settings_value())
+        },
+        live_runs: super::compute_settings::live_runs,
     }
 }
 
@@ -405,7 +292,7 @@ impl Descriptor {
     }
 }
 
-fn route<C: Command>(router: Router<AppState>) -> Router<AppState>
+fn route<C: Command>(router: Router<Server>) -> Router<Server>
 where
     C::Cx: From<Cx>,
 {
@@ -416,7 +303,7 @@ where
         C::PATH,
         on(
             filter,
-            |State(state): State<AppState>, Path(path): Path<C::Path>, request: Request| {
+            |State(state): State<Server>, Path(path): Path<C::Path>, request: Request| {
                 let headers = request.headers().clone();
                 let cx = Cx {
                     state,
@@ -562,7 +449,7 @@ where
 
 macro_rules! commands {
     ($($command:ty),* $(,)? ; tools: $($tool:ty),* $(,)?) => {
-        pub(super) fn mount(router: Router<AppState>) -> Router<AppState> {
+        pub(super) fn mount(router: Router<Server>) -> Router<Server> {
             $(let router = route::<$command>(router);)*
             router
         }
@@ -644,7 +531,7 @@ commands![
     runs::commands::engine::Cleanup,
     super::usage::ClearUsageLimit,
     chats::commands::CompactChatSession,
-    projects::commands::latex::CompileProjectLatex,
+    projects::routes::latex::CompileProjectLatex,
     super::onboarding::CompleteOnboarding,
     runs::commands::engine::Compute,
     compute::commands::ComputeBackends,
@@ -656,30 +543,30 @@ commands![
     agents::commands::profiles::CreateAgentProfile,
     chats::commands::CreateChatSession,
     runs::commands::CreateExperiment,
-    projects::commands::CreateProject,
+    projects::routes::CreateProject,
     compute::commands::workspaces::CreateRemoteSession,
     runs::commands::engine::CreateRun,
-    projects::commands::CreateScratchProject,
+    projects::routes::CreateScratchProject,
     chats::commands::swarm::CreateSwarm,
     agents::commands::acp::DeleteAcpHarness,
     agents::commands::profiles::DeleteAgentProfile,
-    projects::commands::files::DeleteArtifact,
+    projects::routes::files::DeleteArtifact,
     chats::commands::DeleteChatSession,
     super::env_vars::DeleteEnvVar,
     runs::commands::DeleteExperiment,
-    projects::commands::skills::DeleteLatexTemplate,
-    projects::commands::latex::DeleteOverleafSession,
-    projects::commands::latex::DeleteOverleafToken,
+    projects::routes::skills::DeleteLatexTemplate,
+    projects::routes::latex::DeleteOverleafSession,
+    projects::routes::latex::DeleteOverleafToken,
     super::delete_project::DeleteProject,
-    projects::commands::skills::DeleteUserSkill,
-    projects::commands::git::DisableProjectGithub,
+    projects::routes::skills::DeleteUserSkill,
+    projects::routes::git::DisableProjectGithub,
     compute::commands::workspaces::DisconnectRemoteSession,
     agents::commands::models::DiscoverLocalModels,
     account::commands::announcement::DismissAnnouncement,
     chats::commands::DismissShownRun,
     agents::commands::profiles::EditAgent,
     chats::commands::EditQueuedChat,
-    projects::commands::git::EnableProjectGithub,
+    projects::routes::git::EnableProjectGithub,
     runs::commands::engine::Estimate,
     runs::commands::ExperimentCommitDiff,
     runs::commands::ExperimentCommits,
@@ -687,7 +574,7 @@ commands![
     runs::commands::engine::ExperimentStatus,
     super::app_window::FileManager,
     chats::commands::ForkChatTurn,
-    projects::commands::files::GetAbsoluteFile,
+    projects::routes::files::GetAbsoluteFile,
     account::commands::announcement::GetAnnouncement,
     super::telemetry_settings::GetBugReportSettings,
     account::commands::GetBuildNotes,
@@ -707,14 +594,14 @@ commands![
     account::commands::GetOpenResearchAccount,
     super::openresearch_settings::GetOpenResearchSettings,
     super::publish::GetOperation,
-    projects::commands::latex::GetOverleafLink,
-    projects::commands::latex::GetOverleafSettings,
+    projects::routes::latex::GetOverleafLink,
+    projects::routes::latex::GetOverleafSettings,
     super::onboarding::GetProfile,
-    projects::commands::GetProject,
+    projects::routes::GetProject,
     super::git_settings::GetProjectDefaults,
-    projects::commands::files::GetProjectFile,
+    projects::routes::files::GetProjectFile,
     super::publish::GetProjectLink,
-    projects::commands::settings::GetProjectSettings,
+    projects::routes::settings::GetProjectSettings,
     super::ui_state::GetProjectUiState,
     super::network::GetPublicNetwork,
     super::publish::GetPublishedProject,
@@ -722,7 +609,7 @@ commands![
     compute::commands::workspaces::GetRemoteSession,
     runs::commands::GetRun,
     chats::commands::swarm::GetSessionSwarm,
-    projects::commands::skills::GetSkill,
+    projects::routes::skills::GetSkill,
     compute::commands::GetSlurmSettings,
     compute::commands::GetSshConfig,
     compute::commands::GetSshSettings,
@@ -732,68 +619,68 @@ commands![
     super::ui_state::GetUiState,
     super::self_update::GetUpdateStatus,
     super::usage::GetUsage,
-    projects::commands::skills::GetUserSkill,
+    projects::routes::skills::GetUserSkill,
     compute::commands::GetVercelScopes,
     compute::commands::GetVercelSettings,
-    projects::commands::git::GithubAccount,
-    projects::commands::git::GithubOrganizations,
-    projects::commands::git::GithubProjectRepoPreview,
-    projects::commands::git::GithubRepoAccess,
+    projects::routes::git::GithubAccount,
+    projects::routes::git::GithubOrganizations,
+    projects::routes::git::GithubProjectRepoPreview,
+    projects::routes::git::GithubRepoAccess,
     agents::commands::HarnessSnapshot,
     super::Health,
     runs::commands::engine::Hosts,
     chats::commands::ImportNativeChat,
-    projects::commands::latex::ImportOverleafSession,
-    projects::commands::git::InitializeProjectGit,
+    projects::routes::latex::ImportOverleafSession,
+    projects::routes::git::InitializeProjectGit,
     super::install_cli::InstallCli,
-    projects::commands::InstallGit,
+    projects::routes::InstallGit,
     chats::commands::InterruptChat,
     chats::commands::ResumeChat,
-    projects::commands::latex::LatexEngine,
-    projects::commands::latex::LinkOverleaf,
+    projects::routes::latex::LatexEngine,
+    projects::routes::latex::LinkOverleaf,
     agents::commands::acp::ListAcpHarnesses,
     agents::commands::acp::ListAcpPresets,
-    projects::commands::files::ListArtifacts,
+    projects::routes::files::ListArtifacts,
     chats::commands::ListChatSessions,
     runs::commands::ListExperiments,
     agents::commands::ListHarnesses,
     runs::commands::ListInstances,
-    projects::commands::skills::ListLatexTemplates,
+    projects::routes::skills::ListLatexTemplates,
     agents::commands::models::ListLocalModels,
     chats::commands::ListNativeChats,
     agents::commands::opencode::ListOpenCodeIntegrations,
     agents::commands::opencode::ListOpenCodeProviders,
-    projects::commands::ListProjectActivity,
+    projects::routes::ListProjectActivity,
     runs::commands::ListProjectRuns,
     chats::commands::swarm::ListProjectSwarms,
-    projects::commands::ListProjects,
+    projects::routes::ListProjects,
     compute::commands::workspaces::ListRemoteHosts,
     compute::commands::workspaces::ListRemoteSessions,
     runs::commands::engine::ListRuns,
-    projects::commands::skills::ListSkills,
-    projects::commands::skills::ListUserSkills,
+    projects::routes::skills::ListSkills,
+    projects::routes::skills::ListUserSkills,
     account::commands::LogoutOpenResearch,
     runs::commands::engine::Look,
-    projects::commands::files::ManageArtifactFile,
-    projects::commands::files::ManageProjectFile,
+    projects::routes::files::ManageArtifactFile,
+    projects::routes::files::ManageProjectFile,
     chats::commands::MarkChatReportRead,
     chats::commands::swarm::MarkSwarmRead,
-    super::api_v2::Milestone,
+    chats::commands::Milestone,
     chats::commands::MoveChatToProject,
     agents::commands::opencode::OpenCodeSignInStatus,
-    projects::commands::OpenProject,
-    projects::commands::files::OpenProjectFile,
+    projects::routes::OpenProject,
+    projects::routes::files::OpenProjectFile,
     chats::commands::OpenSideChat,
-    projects::commands::latex::OverleafRemoteStatus,
-    projects::commands::PickProjectFolder,
+    projects::routes::latex::OverleafRemoteStatus,
+    projects::routes::PickProjectFolder,
     chats::commands::swarm::PostSwarmMessage,
     super::starter_prompts::PrewarmStarterPrompts,
-    projects::commands::files::ProjectCodeTree,
-    projects::commands::git::ProjectGitStatus,
-    projects::commands::ProjectPathStatus,
+    projects::routes::files::ProjectCodeTree,
+    projects::routes::git::ProjectGitStatus,
+    projects::routes::ProjectPathStatus,
     super::starter_prompts::ProjectStarterPrompts,
-    projects::commands::files::ProjectWorkingTree,
-    projects::commands::git::PushProjectGithub,
+    projects::routes::files::ProjectWorkingTree,
+    projects::routes::git::PushProjectGithub,
     compute::commands::RayPreflightCheck,
     runs::commands::engine::ReadLog,
     compute::commands::workspaces::ReconnectRemoteSession,
@@ -814,8 +701,8 @@ commands![
     super::self_update::RestartAfterUpdate,
     runs::commands::engine::RetryHost,
     chats::commands::RetryQueuedChat,
-    projects::commands::files::RevealArtifactFile,
-    projects::commands::files::RevealProjectFile,
+    projects::routes::files::RevealArtifactFile,
+    projects::routes::files::RevealProjectFile,
     runs::commands::engine::Revise,
     runs::commands::RunDiff,
     runs::commands::RunEngineSettings,
@@ -827,7 +714,7 @@ commands![
     compute::commands::SaveSshConfig,
     compute::commands::SaveSshDefault,
     compute::commands::SaveSshSettings,
-    super::search::Search,
+    chats::commands::Search,
     account::commands::papers::SearchPapers,
     chats::commands::SelectChatBranch,
     chats::commands::SendChatMessage,
@@ -851,8 +738,8 @@ commands![
     compute::commands::SetK8sSettings,
     super::lit_sources::SetLitSources,
     compute::commands::SetModalToken,
-    projects::commands::latex::SetOverleafSession,
-    projects::commands::latex::SetOverleafToken,
+    projects::routes::latex::SetOverleafSession,
+    projects::routes::latex::SetOverleafToken,
     super::onboarding::SetProfile,
     super::git_settings::SetProjectDefaults,
     super::ui_state::SetProjectUiState,
@@ -870,33 +757,36 @@ commands![
     compute::commands::SshPreflightCheck,
     runs::commands::SshServiceActiveRuns,
     agents::commands::opencode::StartOpenCodeSignIn,
-    projects::commands::latex::StartOverleafLive,
+    projects::routes::latex::StartOverleafLive,
+    chats::commands::StartResearch,
     chats::commands::SteerQueuedChat,
     chats::commands::StopAndArchiveChat,
     chats::commands::StopBackgroundTask,
-    projects::commands::latex::StopOverleafLive,
+    chats::commands::StopResearch,
+    projects::routes::latex::StopOverleafLive,
     chats::commands::swarm::SwitchMemberAgent,
-    projects::commands::latex::SyncOverleaf,
+    projects::routes::latex::SyncOverleaf,
     chats::commands::TakeOverChat,
     agents::commands::acp::TestAcpHarness,
     super::trackio::TrackioMetrics,
     super::trackio::TrackioPreflight,
     super::trackio::TrackioProjectRuns,
     super::trackio::TrackioRunMetrics,
-    projects::commands::latex::UnlinkOverleaf,
+    projects::routes::latex::UnlinkOverleaf,
     agents::commands::acp::UpdateAcpHarness,
     chats::commands::UpdateChatSession,
     runs::commands::UpdateExperiment,
-    projects::commands::UpdateProject,
-    projects::commands::settings::UpdateProjectSettings,
+    projects::routes::UpdateProject,
+    projects::routes::settings::UpdateProjectSettings,
     compute::commands::workspaces::UpdateRemoteHost,
     compute::commands::workspaces::UpdateRemoteSession,
-    projects::commands::skills::UpdateUserSkill,
-    projects::commands::skills::UploadLatexTemplate,
-    projects::commands::skills::UploadUserSkill,
+    projects::routes::skills::UpdateUserSkill,
+    projects::routes::skills::UploadLatexTemplate,
+    projects::routes::skills::UploadUserSkill,
     super::data_dir::ValidateDataDir,
     runs::commands::engine::Wake,
-    projects::commands::files::WriteProjectFile,
+    projects::routes::files::WriteArtifactFile,
+    projects::routes::files::WriteProjectFile,
     ;
     tools:
     chats::commands::tools::Models,

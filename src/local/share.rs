@@ -6,11 +6,12 @@ use std::sync::LazyLock;
 use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 
-use projects::git;
-use store::{log_path, Store, StoredChatMessage, StoredChatSession, StoredRun};
+use compute::StoredRun;
+use store::{log_path, Store, StoredChatSession};
 use store::{LocalExperiment, LocalProject};
 use system::error::{anyhow, Context, Result};
 use system::now_ms;
+use turns::db::StoredChatMessage;
 
 pub const EXTENSION: &str = "orx";
 const FORMAT: u32 = 1;
@@ -162,10 +163,10 @@ pub fn export(
     options: &ShareOptions,
     out: &Path,
 ) -> Result<Manifest> {
-    let artifacts = projects::files::files_dir(project);
+    let artifacts = projects::artifacts::dir(project);
     export_from(
         store,
-        &system::data_dir::data_dir(),
+        &system::paths::data_dir(),
         &artifacts,
         project,
         options,
@@ -181,7 +182,7 @@ fn export_from(
     options: &ShareOptions,
     out: &Path,
 ) -> Result<Manifest> {
-    let scratch = git::TemporaryDirectory::new("orx-share-export")?;
+    let scratch = system::paths::TemporaryDirectory::new("orx-share-export")?;
     let staging = scratch.path();
     let manifest = stage(store, data_root, artifacts, project, options, staging)?;
     let findings = scan_secrets(staging)?;
@@ -211,7 +212,9 @@ fn stage(
 ) -> Result<Manifest> {
     std::fs::create_dir_all(out)?;
     let mut skipped = Vec::new();
-    let sessions = store.list_chat_sessions_by_project(&project.id)?;
+    let sessions = crate::OWNERS
+        .chats
+        .list_chat_sessions_by_project(store, &project.id)?;
     let chats = sessions
         .into_iter()
         .filter(|session| session.side_parent_session_id.is_none())
@@ -230,8 +233,7 @@ fn stage(
         }
     }
     for chat in &chats {
-        let messages = store
-            .list_chat_messages(&chat.id)?
+        let messages = chats::Chats::messages(store, &chat.id)?
             .into_iter()
             .map(|message| {
                 Ok(SharedMessage {
@@ -255,11 +257,10 @@ fn stage(
             .filter(|id| chats.iter().any(|chat| &chat.id == id))
     };
 
-    let experiments = store.list_experiments_by_project(&project.id)?;
-    let runs = store
-        .list_runs_by_project(&project.id)?
+    let experiments = ::runs::experiments(store, &project.id)?;
+    let runs = ::runs::Runs::find(store, ::runs::Find::Project(&project.id))?
         .into_iter()
-        .filter(|run| store::is_terminal_status(&run.status))
+        .filter(|run| runs::is_terminal_status(&run.status))
         .map(|run| {
             let log = options.logs
                 && copy_capped(
@@ -350,7 +351,7 @@ fn stage(
             .map(|chat| SharedChat {
                 id: chat.id,
                 title: chat.title,
-                harness: chat.harness,
+                harness: chat.harness.to_string(),
                 model: chat.model,
                 active_leaf_id: chat.active_leaf_id,
                 created_at: chat.created_at,
@@ -364,7 +365,7 @@ fn stage(
 }
 
 fn bundle(repo: &Path, manifest: &Manifest, to: &Path) -> Result<()> {
-    if git::is_shallow_repository(repo)? {
+    if projects::git::Repo::open(repo).is_shallow()? {
         return Err(anyhow!(
             "This project's repository is a shallow clone, so its history can't be shared. Run `git fetch --unshallow` in {} and share again.",
             repo.display()
@@ -374,7 +375,7 @@ fn bundle(repo: &Path, manifest: &Manifest, to: &Path) -> Result<()> {
     for experiment in &manifest.experiments {
         let reference = format!("refs/heads/{}", experiment.branch);
         if !refs.contains(&reference)
-            && git::git(Some(repo), &["rev-parse", "--verify", "-q", &reference]).is_ok()
+            && system::git::run(Some(repo), &["rev-parse", "--verify", "-q", &reference]).is_ok()
         {
             refs.push(reference);
         }
@@ -382,7 +383,7 @@ fn bundle(repo: &Path, manifest: &Manifest, to: &Path) -> Result<()> {
     let to = to.to_string_lossy();
     let mut args = vec!["bundle", "create", "-q", to.as_ref()];
     args.extend(refs.iter().map(String::as_str));
-    git::git(Some(repo), &args)?;
+    system::git::run(Some(repo), &args)?;
     Ok(())
 }
 
@@ -473,7 +474,7 @@ fn files_under(root: &Path) -> Result<Vec<String>> {
         for entry in std::fs::read_dir(root.join(&relative))? {
             let entry = entry?;
             let name = entry.file_name().to_string_lossy().into_owned();
-            if projects::files::is_ignored(&name) {
+            if projects::artifacts::is_ignored(&name) {
                 continue;
             }
             let kind = entry.file_type()?;
@@ -548,14 +549,16 @@ pub enum ImportProgress {
 
 pub fn import(
     store: &Store,
+    leases: &system::lease::Leases,
     file: &Path,
     target: &Path,
     on_progress: &mut dyn FnMut(ImportProgress),
 ) -> Result<Imported> {
-    let artifacts_root = projects::files::files_root();
+    let artifacts_root = projects::artifacts::root();
     import_into(
         store,
-        &system::data_dir::data_dir(),
+        leases,
+        &system::paths::data_dir(),
         &artifacts_root,
         file,
         target,
@@ -565,6 +568,7 @@ pub fn import(
 
 fn import_into(
     store: &Store,
+    leases: &system::lease::Leases,
     data_root: &Path,
     artifacts_root: &Path,
     file: &Path,
@@ -578,17 +582,24 @@ fn import_into(
             target.display()
         ));
     }
-    let staging = git::TemporaryDirectory::new("orx-share-import")?;
+    let staging = system::paths::TemporaryDirectory::new("orx-share-import")?;
     let imported = extract(file, staging.path(), &mut |done, total| {
         on_progress(ImportProgress::Unpacking { done, total })
     })
     .and_then(|()| {
         on_progress(ImportProgress::Opening);
-        import_staged(store, data_root, artifacts_root, staging.path(), target)
+        import_staged(
+            store,
+            leases,
+            data_root,
+            artifacts_root,
+            staging.path(),
+            target,
+        )
     });
     let registered = || {
         let target = system::paths::canonicalize(target).ok();
-        store.list_local_projects().is_ok_and(|projects| {
+        projects::list(store).is_ok_and(|projects| {
             projects
                 .iter()
                 .any(|project| system::paths::canonicalize(&project.repo_path).ok() == target)
@@ -662,6 +673,7 @@ impl std::io::Write for Unpacking<'_> {
 
 fn import_staged(
     store: &Store,
+    leases: &system::lease::Leases,
     data_root: &Path,
     artifacts_root: &Path,
     staging: &Path,
@@ -678,7 +690,7 @@ fn import_staged(
     }
 
     let baseline = &manifest.project.baseline_branch;
-    git::git(
+    system::git::run(
         None,
         &[
             "clone",
@@ -696,16 +708,16 @@ fn import_staged(
             continue;
         }
         let remote = format!("refs/remotes/origin/{branch}");
-        if git::git(Some(target), &["rev-parse", "--verify", "-q", &remote]).is_err() {
+        if system::git::run(Some(target), &["rev-parse", "--verify", "-q", &remote]).is_err() {
             missing_branches.push(branch.clone());
         } else {
-            git::git(
+            system::git::run(
                 Some(target),
                 &["branch", "--no-track", "-f", branch, &remote],
             )?;
         }
     }
-    git::git(Some(target), &["remote", "remove", "origin"])?;
+    system::git::run(Some(target), &["remote", "remove", "origin"])?;
 
     let new_id = || uuid::Uuid::new_v4().to_string();
     let chat_ids: HashMap<&str, String> = manifest
@@ -724,23 +736,20 @@ fn import_staged(
         .map(|run| (run.id.as_str(), new_id()))
         .collect();
     let chat = |id: &Option<String>| id.as_deref().and_then(|id| chat_ids.get(id)).cloned();
-    let acp = agents::acp::runtime::registered_definitions();
-    let known = |harness: &str| {
-        !harness.starts_with("acp:") || acp.iter().any(|definition| definition.id == harness)
-    };
-    let fallback_harness = store
-        .ui_state()?
+    let known =
+        |harness: &agents::Harness| !harness.is_acp() || agents::acp_definition(harness).is_some();
+    let fallback_harness = account::ui_state(store)?
         .preferred_agent
         .map(|agent| agent.harness)
         .filter(|harness| known(harness))
-        .unwrap_or_else(|| "claude-code".to_string());
+        .unwrap_or(agents::Harness::ClaudeCode);
 
     let tx = store.begin_immediate()?;
-    let project = projects::create_project(
+    let project = projects::create(
         store,
         &manifest.project.name,
         &target.to_string_lossy(),
-        projects::CreateProjectOptions {
+        projects::CreateOptions {
             run_command: manifest.project.run_command.clone(),
             paper_id: manifest.project.paper_id.clone(),
             ..Default::default()
@@ -754,11 +763,13 @@ fn import_staged(
         .map(|from| (json_text(from), json_text(&artifacts.to_string_lossy())));
 
     for shared_chat in &manifest.chats {
-        let harness = if known(&shared_chat.harness) {
-            &shared_chat.harness
-        } else {
-            &fallback_harness
-        };
+        let harness = shared_chat
+            .harness
+            .parse()
+            .ok()
+            .filter(|harness| known(harness))
+            .unwrap_or_else(|| fallback_harness.clone());
+        let harness = &harness;
         let Some((session, messages)) = shared_session(
             staging,
             shared_chat,
@@ -771,14 +782,12 @@ fn import_staged(
         else {
             continue;
         };
-        store.create_chat_session(&session)?;
-        for message in &messages {
-            store.upsert_chat_message(message)?;
-        }
-        store.set_chat_session_active_leaf(&session.id, session.active_leaf_id.as_deref())?;
+        chats::import_session(crate::OWNERS, store, &session, &messages)?;
     }
-    for experiment in &manifest.experiments {
-        store.create_local_experiment(&LocalExperiment {
+    let experiments: Vec<_> = manifest
+        .experiments
+        .iter()
+        .map(|experiment| LocalExperiment {
             agent_status: "idle".into(),
             id: experiment_ids[experiment.id.as_str()].clone(),
             project_id: project.id.clone(),
@@ -796,35 +805,35 @@ fn import_staged(
             updated_at: experiment.updated_at,
             chat_session_id: chat(&experiment.chat_id),
             archived: experiment.archived,
-        })?;
-    }
+        })
+        .collect();
     let now = now_ms();
-    for run in manifest
+    let imported: Vec<_> = manifest
         .runs
         .iter()
-        .filter(|run| store::is_terminal_status(&run.status))
-    {
-        let Some(experiment_id) = experiment_ids.get(run.experiment_id.as_str()) else {
-            continue;
-        };
-        store.insert_run(&StoredRun {
-            id: run_ids[run.id.as_str()].clone(),
-            experiment_id: experiment_id.clone(),
-            project_id: project.id.clone(),
-            status: run.status.clone(),
-            backend_json: serde_json::json!({ "kind": "imported", "flavor": run.flavor }),
-            command: run.command.clone(),
-            created_at: run.created_at,
-            updated_at: run.ended_at.unwrap_or(now),
-            ended_at: run.ended_at.or(Some(now)),
-            exit_code: run.exit_code,
-            commit_sha: run.commit.clone(),
-            result_markdown: run.result_markdown.clone(),
-            cancel_requested: false,
-            cancel_reason: None,
-            chat_session_id: chat(&run.chat_id),
-        })?;
-    }
+        .filter(|run| runs::is_terminal_status(&run.status))
+        .filter_map(|run| {
+            let experiment_id = experiment_ids.get(run.experiment_id.as_str())?;
+            Some(StoredRun {
+                id: run_ids[run.id.as_str()].clone(),
+                experiment_id: experiment_id.clone(),
+                project_id: project.id.clone(),
+                status: run.status.clone(),
+                backend_json: serde_json::json!({ "kind": "imported", "flavor": run.flavor }),
+                command: run.command.clone(),
+                created_at: run.created_at,
+                updated_at: run.ended_at.unwrap_or(now),
+                ended_at: run.ended_at.or(Some(now)),
+                exit_code: run.exit_code,
+                commit_sha: run.commit.clone(),
+                result_markdown: run.result_markdown.clone(),
+                cancel_requested: false,
+                cancel_reason: None,
+                chat_session_id: chat(&run.chat_id),
+            })
+        })
+        .collect();
+    ::runs::Runs::copy_project(store, &experiments, &imported)?;
     tx.commit()?;
 
     let artifacts_existed = artifacts.exists();
@@ -844,9 +853,12 @@ fn import_staged(
         if !artifacts_existed {
             let _ = std::fs::remove_dir_all(&artifacts);
         }
-        if let Err(cleanup) =
-            store.delete_local_project_with(&project.id, None::<fn() -> Result<()>>)
-        {
+        if let Err(cleanup) = chats::Chats::delete_project_rows(
+            store,
+            leases,
+            &project.id,
+            None::<fn() -> Result<()>>,
+        ) {
             return Err(anyhow!(
                 "{} {} was added but is incomplete, and removing it failed ({cleanup}): delete it from OpenResearch.",
                 error.to_string().trim_end_matches('.').to_string() + ".",
@@ -868,7 +880,7 @@ fn shared_session(
     shared: &SharedChat,
     id: &str,
     project_id: &str,
-    harness: &str,
+    harness: &agents::Harness,
     artifact_links: Option<&(String, String)>,
     run_ids: &HashMap<&str, String>,
 ) -> Result<Option<(StoredChatSession, Vec<StoredChatMessage>)>> {
@@ -930,16 +942,16 @@ fn shared_session(
         .and_then(|leaf| message_ids.get(leaf))
         .map(|(_, id)| id.clone())
         .or_else(|| messages.last().map(|message| message.id.clone()));
-    let snapshot = chats::handoff::snapshot(
-        chats::forks::active_path(&messages, leaf.as_deref()),
-        chats::handoff::budget(None),
-    );
-    let same_harness = harness == shared.harness;
+    let snapshot = chats::wire::shared_transcript(&messages, leaf.as_deref());
+    let same_harness = shared
+        .harness
+        .parse()
+        .is_ok_and(|shared: agents::Harness| shared == *harness);
     let session = StoredChatSession {
         profile_id: None,
         id: id.to_string(),
         project_id: project_id.to_string(),
-        harness: harness.to_string(),
+        harness: harness.clone(),
         native_session_id: None,
         native_fork_at: None,
         title: shared.title.clone(),

@@ -1,5 +1,3 @@
-// Separate test crate; commands inherit the terminal environment.
-#![allow(clippy::disallowed_methods)]
 #![cfg(unix)]
 
 mod process;
@@ -58,7 +56,7 @@ fn write_executable(
     use std::io::Write;
 
     let path = path.as_ref();
-    let mut writer = Command::new("/bin/sh")
+    let mut writer = user_env::process::command("/bin/sh")
         .args(["-c", "exec cat > \"$1\"", "sh"])
         .arg(path)
         .env("PATH", "/usr/bin:/bin")
@@ -111,7 +109,7 @@ impl SshdBuilder {
         );
         let mut authorized_keys = String::new();
         for (name, passphrase) in keys {
-            let mut command = Command::new("ssh-keygen");
+            let mut command = user_env::process::command("ssh-keygen");
             command
                 .args(["-q", "-t", "ed25519", "-N", passphrase.unwrap_or(""), "-f"])
                 .arg(root.join(&name));
@@ -193,7 +191,7 @@ LogLevel VERBOSE
                 ),
             )?;
             drop(reservation);
-            let mut command = Command::new(&sshd);
+            let mut command = user_env::process::command(&sshd);
             command.args(["-D", "-e", "-f"]).arg(&config);
             let process = Process::spawn(&mut command)?;
             loop {
@@ -274,7 +272,7 @@ impl Sshd {
             libc::kill(self.daemon.pid() as i32, libc::SIGKILL);
         }
         self.daemon.wait(Duration::from_secs(5))?;
-        let mut command = Command::new(find_sshd()?);
+        let mut command = user_env::process::command(find_sshd()?);
         command
             .args(["-D", "-e", "-f"])
             .arg(self.directory.path().join("sshd_config"));
@@ -357,7 +355,7 @@ printf '\n'
 
     /// Options precede the host alias. Masters must stay in the foreground (no `-f`).
     pub fn spawn(&self, options: &[&str], command: Option<&str>) -> Result<Process> {
-        let mut ssh = Command::new("ssh");
+        let mut ssh = user_env::process::command("ssh");
         ssh.arg("-F")
             .arg(self.config_path())
             .args(options)
@@ -386,7 +384,7 @@ impl Drop for Sshd {
                             directories.push(entry.path());
                         }
                         if kind.is_socket() {
-                            let mut ssh = Command::new("ssh");
+                            let mut ssh = user_env::process::command("ssh");
                             ssh.arg("-F")
                                 .arg(self.config_path())
                                 .arg("-S")
@@ -467,4 +465,8 @@ fn account() -> Result<(String, PathBuf)> {
     // SAFETY: as above, for pw_dir.
     let home = unsafe { CStr::from_ptr(record.pw_dir) }.to_str()?.into();
     Ok((name, home))
+}
+
+pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    user_env::process::command(program)
 }

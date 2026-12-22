@@ -46,19 +46,19 @@ pub struct Receipt {
     pub install_prefix: String,
     pub version: String,
     #[serde(default)]
-    #[cfg_attr(windows, allow(dead_code))]
+    #[cfg(not(windows))]
     pub modify_path: bool,
 }
 
 pub fn receipt_path() -> PathBuf {
     // Through `shell_env`, like `config::config_dir()`: in macOS app mode the
     // user's real XDG_CONFIG_HOME lives only in this process.
-    let base = system::config::env_path("XDG_CONFIG_HOME").unwrap_or_else(|| {
+    let base = system::paths::env_path("XDG_CONFIG_HOME").unwrap_or_else(|| {
         #[cfg(windows)]
-        if let Some(local) = system::config::env_path("LOCALAPPDATA") {
+        if let Some(local) = system::paths::env_path("LOCALAPPDATA") {
             return local;
         }
-        system::config::home_dir()
+        system::paths::home_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join(".config")
     });
@@ -96,9 +96,8 @@ pub enum InstallChannel {
         prefix: PathBuf,
     },
     AppBundle(PathBuf),
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg(target_os = "linux")]
     AppImage(PathBuf),
-    #[cfg_attr(not(windows), allow(dead_code))]
     Portable(PathBuf),
     Cargo,
     Homebrew,
@@ -111,6 +110,7 @@ impl InstallChannel {
         match self {
             InstallChannel::Installer { .. } => "installer",
             InstallChannel::AppBundle(_) => "app-bundle",
+            #[cfg(target_os = "linux")]
             InstallChannel::AppImage(_) => "appimage",
             InstallChannel::Portable(_) => "portable",
             InstallChannel::Cargo => "cargo",
@@ -121,18 +121,21 @@ impl InstallChannel {
     }
 
     pub fn self_updates(&self) -> bool {
-        matches!(
-            self,
+        match self {
             InstallChannel::Installer { .. }
-                | InstallChannel::AppBundle(_)
-                | InstallChannel::AppImage(_)
-                | InstallChannel::Portable(_)
-        )
+            | InstallChannel::AppBundle(_)
+            | InstallChannel::Portable(_) => true,
+            #[cfg(target_os = "linux")]
+            InstallChannel::AppImage(_) => true,
+            _ => false,
+        }
     }
 
     pub fn has_release_channels(&self) -> bool {
         match self {
-            InstallChannel::AppBundle(_) | InstallChannel::AppImage(_) => true,
+            InstallChannel::AppBundle(_) => true,
+            #[cfg(target_os = "linux")]
+            InstallChannel::AppImage(_) => true,
             #[cfg(windows)]
             InstallChannel::Portable(dir) => dir.join("OpenResearch.exe").is_file(),
             _ => false,
@@ -140,15 +143,7 @@ impl InstallChannel {
     }
 }
 
-fn app_bundle_root(exe: &Path) -> Option<PathBuf> {
-    let macos = exe.parent()?;
-    if !macos.ends_with("Contents/MacOS") {
-        return None;
-    }
-    macos.parent()?.parent().map(Path::to_path_buf)
-}
-
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[cfg(target_os = "linux")]
 fn appimage_file(
     exe: &Path,
     appdir: Option<&std::ffi::OsStr>,
@@ -168,8 +163,12 @@ pub fn running_appimage() -> Option<PathBuf> {
 }
 
 pub fn detect_channel(exe: &Path) -> Result<InstallChannel> {
-    if let Some(root) = app_bundle_root(exe) {
-        return Ok(InstallChannel::AppBundle(root));
+    match system::paths::app_install(exe) {
+        Some(system::paths::AppInstall::Bundle(root)) => {
+            return Ok(InstallChannel::AppBundle(root))
+        }
+        Some(system::paths::AppInstall::Portable(dir)) => return Ok(InstallChannel::Portable(dir)),
+        None => {}
     }
     #[cfg(target_os = "linux")]
     if let Some(file) = appimage_file(
@@ -186,10 +185,6 @@ pub fn detect_channel(exe: &Path) -> Result<InstallChannel> {
     if exe_str.starts_with("/opt/homebrew/") || exe_str.contains("/Cellar/") {
         return Ok(InstallChannel::Homebrew);
     }
-    #[cfg(windows)]
-    if let Some(dir) = portable_dir(exe).filter(|dir| dir.join("OpenResearch.exe").is_file()) {
-        return Ok(InstallChannel::Portable(dir));
-    }
     if let Some(receipt) = load_receipt()? {
         let prefix = PathBuf::from(&receipt.install_prefix);
         let prefix = system::paths::canonicalize(&prefix).unwrap_or(prefix);
@@ -203,47 +198,24 @@ pub fn detect_channel(exe: &Path) -> Result<InstallChannel> {
         return Ok(InstallChannel::Cargo);
     }
     #[cfg(windows)]
-    if let Some(dir) = portable_dir(exe) {
+    if let Some(dir) = system::paths::portable_dir(exe) {
         return Ok(InstallChannel::Portable(dir));
     }
     Ok(InstallChannel::Unknown)
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
-fn portable_dir(exe: &Path) -> Option<PathBuf> {
-    if exe.file_name().is_none_or(|name| name != "orx.exe") {
-        return None;
-    }
-    let dir = exe.parent()?;
-    (!package_manager_owns(dir)).then(|| dir.to_path_buf())
-}
-
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(windows)]
 fn portable_outside_prefix(exe: &Path, prefix: &Path) -> Option<PathBuf> {
     if exe_matches_prefix(exe, prefix) {
         return None;
     }
-    portable_dir(exe)
+    system::paths::portable_dir(exe)
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
-fn package_manager_owns(dir: &Path) -> bool {
-    let lower = dir.to_string_lossy().to_ascii_lowercase();
-    [
-        "\\scoop\\",
-        "\\chocolatey\\",
-        "\\winget\\",
-        "\\program files",
-        "\\target\\",
-    ]
-    .iter()
-    .any(|marker| lower.contains(marker))
-}
-
+#[cfg(windows)]
 /// Where a replaced Windows binary is parked: `orx.exe.<id>.old` beside it. The
 /// id is fresh per update, so a server still mapping the last one never blocks
 /// the next; [`remove_retired_exes`] sweeps them all.
-#[cfg_attr(not(windows), allow(dead_code))]
 fn retired_path(exe: &Path) -> PathBuf {
     let mut retired = exe.as_os_str().to_owned();
     retired.push(format!(".{}.old", uuid::Uuid::new_v4().simple()));
@@ -278,7 +250,7 @@ pub fn await_replaced_parent() {
     }
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(windows)]
 fn rewrite_receipt_version(path: &Path, version: &str) -> Result<()> {
     let raw = std::fs::read_to_string(path)?;
     let mut receipt: serde_json::Value = serde_json::from_str(&raw)?;
@@ -319,9 +291,19 @@ pub fn current_channel() -> Result<&'static InstallChannel> {
     Ok(CHANNEL.get_or_init(|| channel))
 }
 
+fn auto_update_enabled() -> bool {
+    match system::settings::read() {
+        Ok(settings) => settings.auto_update(),
+        Err(error) => {
+            eprintln!("orx: not updating automatically: {error:#}");
+            false
+        }
+    }
+}
+
 pub fn auto_update_eligible() -> bool {
     !opted_out()
-        && crate::config::auto_update_enabled()
+        && auto_update_enabled()
         && current_channel()
             .map(InstallChannel::self_updates)
             .unwrap_or(false)
@@ -343,6 +325,7 @@ fn probe_writable(dir: &Path) -> std::io::Result<()> {
 }
 
 pub(crate) enum Outcome {
+    Installed,
     Done,
     Deferred,
 }
@@ -350,9 +333,8 @@ pub(crate) enum Outcome {
 pub enum UpdateTarget {
     Installer(Receipt),
     AppBundle(PathBuf),
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg(target_os = "linux")]
     AppImage(PathBuf),
-    #[cfg_attr(not(windows), allow(dead_code))]
     Portable(PathBuf),
 }
 
@@ -361,6 +343,7 @@ pub fn preflight(force: bool) -> Result<UpdateTarget> {
     let channel = detect_channel(&exe)?;
     let (receipt, prefix) = match channel {
         InstallChannel::AppBundle(root) => return Ok(UpdateTarget::AppBundle(root)),
+        #[cfg(target_os = "linux")]
         InstallChannel::AppImage(file) => return Ok(UpdateTarget::AppImage(file)),
         InstallChannel::Portable(dir) => {
             probe_writable(&dir).map_err(|e| {
@@ -591,7 +574,7 @@ fn cache_path_for(release_channel: ReleaseChannel) -> PathBuf {
     } else {
         ""
     };
-    system::config::config_dir().join(format!("update-check-{channel}{suffix}.json"))
+    system::paths::config_dir().join(format!("update-check-{channel}{suffix}.json"))
 }
 
 fn now_unix() -> u64 {
@@ -602,7 +585,7 @@ fn now_unix() -> u64 {
 }
 
 fn legacy_cache_path() -> PathBuf {
-    system::config::config_dir().join("update-check.json")
+    system::paths::config_dir().join("update-check.json")
 }
 
 fn read_cache() -> Option<CheckCache> {
@@ -647,7 +630,7 @@ pub fn updater_lock_path() -> PathBuf {
     let channel = current_channel()
         .map(InstallChannel::as_str)
         .unwrap_or("unknown");
-    system::config::config_dir().join(format!("update-{channel}.lock"))
+    system::paths::config_dir().join(format!("update-{channel}.lock"))
 }
 
 static UPDATER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -809,7 +792,7 @@ fn mutate_cache_at(path: &Path, legacy: &Path, f: impl FnOnce(&mut CheckCache)) 
     if lock.lock().is_err() {
         return;
     }
-    let _lock = system::file_lock::FileLock::new(lock);
+    let _lock = system::lock::FileLock::new(lock);
     let mut cache = read_cache_from(path, legacy).unwrap_or_default();
     f(&mut cache);
     let Ok(body) = serde_json::to_string(&cache) else {
@@ -951,7 +934,7 @@ pub fn status() -> UpdateStatus {
         release_channel: account::updates::update_channel(),
         release_channels_available: desktop,
         self_updates: channel.map(InstallChannel::self_updates).unwrap_or(false),
-        auto_update: !opted_out() && crate::config::auto_update_enabled(),
+        auto_update: !opted_out() && auto_update_enabled(),
         env_disabled: opted_out(),
         current: if desktop {
             current_build_id().to_string()
@@ -1030,7 +1013,9 @@ pub fn deferred_update_due() -> bool {
 
 pub fn backend_lock_path() -> Option<PathBuf> {
     let target = match current_channel().ok()? {
-        InstallChannel::AppBundle(root) | InstallChannel::AppImage(root) => root.clone(),
+        InstallChannel::AppBundle(root) => root.clone(),
+        #[cfg(target_os = "linux")]
+        InstallChannel::AppImage(root) => root.clone(),
         _ => current_exe().ok()?,
     };
     Some(target.parent()?.join(BACKEND_LOCK))
@@ -1049,7 +1034,9 @@ fn target_lock_path(target: &UpdateTarget) -> Option<PathBuf> {
                 prefix
             }
         }
-        UpdateTarget::AppBundle(file) | UpdateTarget::AppImage(file) => file.parent()?.into(),
+        UpdateTarget::AppBundle(file) => file.parent()?.into(),
+        #[cfg(target_os = "linux")]
+        UpdateTarget::AppImage(file) => file.parent()?.into(),
         UpdateTarget::Portable(dir) => dir.clone(),
     };
     Some(dir.join(BACKEND_LOCK))
@@ -1065,7 +1052,7 @@ fn open_lock(path: Option<PathBuf>) -> Option<std::fs::File> {
 }
 
 pub struct BackendLock {
-    _file: system::file_lock::FileLock,
+    _file: system::lock::FileLock,
 }
 
 impl BackendLock {
@@ -1073,13 +1060,13 @@ impl BackendLock {
         let file = open_lock(path)?;
         file.lock_shared().ok()?;
         Some(Self {
-            _file: system::file_lock::FileLock::new(file),
+            _file: system::lock::FileLock::new(file),
         })
     }
 }
 
 pub struct InstallClaim {
-    _file: Option<system::file_lock::FileLock>,
+    _file: Option<system::lock::FileLock>,
 }
 
 pub fn claim_install(target: &UpdateTarget) -> Option<InstallClaim> {
@@ -1088,7 +1075,7 @@ pub fn claim_install(target: &UpdateTarget) -> Option<InstallClaim> {
     };
     match file.try_lock() {
         Ok(()) => Some(InstallClaim {
-            _file: Some(system::file_lock::FileLock::new(file)),
+            _file: Some(system::lock::FileLock::new(file)),
         }),
         Err(std::fs::TryLockError::WouldBlock) => None,
         Err(std::fs::TryLockError::Error(_)) => Some(InstallClaim { _file: None }),
@@ -1112,7 +1099,7 @@ pub(crate) fn swap_locked<T>(
         .map_err(|e| anyhow!("Could not open {}: {e}", path.display()))?;
     file.lock()
         .map_err(|e| anyhow!("Could not lock {}: {e}", path.display()))?;
-    let _lock = system::file_lock::FileLock::new(file);
+    let _lock = system::lock::FileLock::new(file);
 
     let claim = claim_install(target);
     step(claim.is_none())
@@ -1124,15 +1111,249 @@ pub(crate) enum Settled {
     Superseded,
 }
 
+pub(crate) const PROTOCOL_PIN_NONCE_ENV: &str = "ORX_PROTOCOL_PIN_NONCE";
+
+#[derive(Serialize, Deserialize)]
+struct PinnedProtocol {
+    protocol: u32,
+    until: u64,
+    nonce: String,
+}
+
+fn current_install_key() -> Option<PathBuf> {
+    match current_channel().ok()? {
+        InstallChannel::AppBundle(root) => Some(root.clone()),
+        #[cfg(target_os = "linux")]
+        InstallChannel::AppImage(root) => Some(root.clone()),
+        InstallChannel::Portable(dir) => Some(dir.clone()),
+        _ => current_exe().ok(),
+    }
+}
+
+fn target_install_key(target: &UpdateTarget) -> Option<PathBuf> {
+    match target {
+        UpdateTarget::AppBundle(file) => Some(file.clone()),
+        #[cfg(target_os = "linux")]
+        UpdateTarget::AppImage(file) => Some(file.clone()),
+        UpdateTarget::Portable(dir) => Some(dir.clone()),
+        UpdateTarget::Installer(receipt) => {
+            let prefix = PathBuf::from(&receipt.install_prefix);
+            let bin = prefix.join("bin");
+            let dir = if bin.is_dir() { bin } else { prefix };
+            Some(dir.join(if cfg!(windows) { "orx.exe" } else { "orx" }))
+        }
+    }
+}
+
+fn protocol_pin_path(install_key: &Path) -> PathBuf {
+    use sha2::{Digest as _, Sha256};
+    let normalized = match (install_key.parent(), install_key.file_name()) {
+        (Some(parent), Some(name)) => system::paths::canonicalize(parent)
+            .unwrap_or_else(|_| parent.to_path_buf())
+            .join(name),
+        _ => system::paths::canonicalize(install_key).unwrap_or_else(|_| install_key.to_path_buf()),
+    };
+    let digest = Sha256::digest(normalized.as_os_str().as_encoded_bytes());
+    let mut hex = String::with_capacity(16);
+    for byte in &digest[..8] {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    updater_lock_path().with_file_name(format!("required-protocol-{hex}.json"))
+}
+
+fn lock_protocol_pin() -> Result<system::lock::FileLock> {
+    let path = updater_lock_path().with_file_name("required-protocol.lock");
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| anyhow!("Could not create {}: {error}", parent.display()))?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|error| anyhow!("Could not open {}: {error}", path.display()))?;
+    file.lock()
+        .map_err(|error| anyhow!("Could not lock {}: {error}", path.display()))?;
+    Ok(system::lock::FileLock::new(file))
+}
+
+#[cfg(unix)]
+pub(crate) fn pin_required_protocol(protocol: u32) -> Result<String> {
+    let install_key = current_install_key().ok_or_else(|| {
+        anyhow!("Could not locate the install path for this OpenResearch binary.")
+    })?;
+    let path = protocol_pin_path(&install_key);
+    let _lock = lock_protocol_pin()?;
+    let nonce = uuid::Uuid::new_v4().to_string();
+    let body = serde_json::to_vec(&PinnedProtocol {
+        protocol,
+        until: now_unix().saturating_add(APPLY_NOW_TIMEOUT.as_secs() + 60),
+        nonce: nonce.clone(),
+    })?;
+    system::paths::atomic_write_with_mode(&path, &body, Some(0o600))?;
+    Ok(nonce)
+}
+
+pub(crate) fn clear_required_protocol_pin_for_nonce(nonce: &str) -> Result<()> {
+    let install_key = current_install_key().ok_or_else(|| {
+        anyhow!("Could not locate the install path for this OpenResearch binary.")
+    })?;
+    let path = protocol_pin_path(&install_key);
+    let _lock = lock_protocol_pin()?;
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(anyhow!("Could not read {}: {error}", path.display()));
+        }
+    };
+    let pin: PinnedProtocol = serde_json::from_slice(&bytes)
+        .map_err(|error| anyhow!("Could not parse {}: {error}", path.display()))?;
+    if pin.nonce == nonce {
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(anyhow!("Could not remove {}: {error}", path.display()));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn clear_required_protocol_pin_from_env() {
+    let Ok(nonce) = std::env::var(PROTOCOL_PIN_NONCE_ENV) else {
+        return;
+    };
+    std::env::remove_var(PROTOCOL_PIN_NONCE_ENV);
+    if let Err(error) = clear_required_protocol_pin_for_nonce(&nonce) {
+        eprintln!("orx up: could not clear required update protocol pin: {error:#}");
+    }
+}
+
+fn active_required_protocol(target: &UpdateTarget) -> Option<u32> {
+    let install_key = target_install_key(target)?;
+    let path = protocol_pin_path(&install_key);
+    let bytes = std::fs::read(&path).ok()?;
+    let pin: PinnedProtocol = serde_json::from_slice(&bytes).ok()?;
+    (pin.until >= now_unix()).then_some(pin.protocol)
+}
+
+const PROTOCOL_PROBE_TIMEOUT: Duration = Duration::from_secs(15);
+
+pub(crate) fn check_required_dashboard_protocol(
+    executable: &Path,
+    prefix_args: &[&str],
+    required: Option<u32>,
+) -> Result<()> {
+    let Some(required) = required else {
+        return Ok(());
+    };
+    let mut child = system::process::command(executable)
+        .args(prefix_args)
+        .args(["--no-telemetry", "version", "--dashboard-protocol"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|error| {
+            anyhow!(
+                "Could not verify the dashboard protocol of {}: {error}. Nothing was installed.",
+                executable.display()
+            )
+        })?;
+    let stdout = child.stdout.take();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        use std::io::Read as _;
+        let mut out = String::new();
+        let result = match stdout {
+            Some(mut pipe) => pipe.read_to_string(&mut out).map(|_| out),
+            None => Ok(out),
+        };
+        let _ = tx.send(result);
+    });
+    let deadline = std::time::Instant::now() + PROTOCOL_PROBE_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if std::time::Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(anyhow!(
+                    "Timed out verifying the dashboard protocol of {}. Nothing was installed.",
+                    executable.display()
+                ));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(anyhow!(
+                    "Could not wait for {} while verifying its dashboard protocol: {error}. \
+                     Nothing was installed.",
+                    executable.display()
+                ));
+            }
+        }
+    };
+    if !status.success() {
+        return Err(anyhow!(
+            "Could not verify the dashboard protocol of {}. Nothing was installed.",
+            executable.display()
+        ));
+    }
+    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+    let stdout = match rx.recv_timeout(remaining) {
+        Ok(Ok(stdout)) => stdout,
+        Ok(Err(error)) => {
+            return Err(anyhow!(
+                "Could not read the dashboard protocol output of {}: {error}. Nothing was installed.",
+                executable.display()
+            ));
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            return Err(anyhow!(
+                "Timed out reading the dashboard protocol of {}. Nothing was installed.",
+                executable.display()
+            ));
+        }
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => String::new(),
+    };
+    let actual = stdout
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("ORX_DASHBOARD_PROTOCOL="))
+        .and_then(|value| value.parse::<u32>().ok())
+        .ok_or_else(|| {
+            anyhow!(
+                "Could not read the dashboard protocol of {}. Nothing was installed.",
+                executable.display()
+            )
+        })?;
+    if actual != required {
+        return Err(anyhow!(
+            "The downloaded OpenResearch uses dashboard protocol {actual}, which does not match \
+             the required protocol {required}. Nothing was installed."
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn settle_stage(
     target: &UpdateTarget,
     staged: &Path,
     scratch: Option<&Path>,
     current: &Version,
+    required_protocol: Option<u32>,
+    verify_staged: impl Fn(&Path, Option<u32>) -> Result<()>,
     install: impl FnOnce() -> Result<()>,
 ) -> Result<Settled> {
     let settled = swap_locked(target, |backend_running| {
+        let required = required_protocol.or_else(|| active_required_protocol(target));
         if let Some(scratch) = scratch {
+            verify_staged(scratch, required)?;
             publish_stage(scratch, staged, current)?;
         }
 
@@ -1143,6 +1364,7 @@ pub(crate) fn settle_stage(
             let _ = std::fs::remove_dir_all(staged);
             return Ok(Settled::Superseded);
         }
+        verify_staged(staged, required)?;
         if backend_running {
             record_deferred(&version.to_string(), &tag);
             return Ok(Settled::Deferred(version));
@@ -1220,7 +1442,24 @@ pub const APP_RELAUNCH_PORT_ENV: &str = "ORX_APP_RELAUNCH_PORT";
 
 #[cfg(unix)]
 pub fn relaunch() -> std::io::Error {
+    relaunch_with(None)
+}
+
+#[cfg(unix)]
+pub fn relaunch_with(binary: Option<PathBuf>) -> std::io::Error {
     let args = relaunch_args(std::env::args_os().skip(1));
+    if let Some(exe) = binary {
+        let mut server = system::process::command(&exe);
+        if exe
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.to_ascii_lowercase().ends_with(".appimage"))
+        {
+            system::shell_env::restore_host_gui_env(&mut server);
+            server.arg("server");
+        }
+        return crate::commands::up::exec(server.args(args));
+    }
     #[cfg(all(desktop_app, target_os = "linux"))]
     if let Some(appimage) = running_appimage() {
         let mut server = system::process::command(appimage);
@@ -1290,6 +1529,14 @@ pub async fn fetch_latest_for_channel(timeout: Duration) -> Result<Option<Latest
 }
 
 pub async fn apply_now(wait_for_in_flight: bool) -> Result<()> {
+    apply_now_with_options(wait_for_in_flight, None, None).await
+}
+
+pub async fn apply_now_with_options(
+    wait_for_in_flight: bool,
+    required_dashboard_protocol: Option<u32>,
+    channel: Option<&str>,
+) -> Result<()> {
     if opted_out() {
         return Err(anyhow!(
             "Updates are switched off for this install (ORX_NO_UPDATE_CHECK / \
@@ -1297,6 +1544,12 @@ pub async fn apply_now(wait_for_in_flight: bool) -> Result<()> {
         ));
     }
     let mut cmd = updater_command()?;
+    if let Some(protocol) = required_dashboard_protocol {
+        cmd.args(["--require-dashboard-protocol", &protocol.to_string()]);
+    }
+    if let Some(channel) = channel {
+        cmd.args(["--channel", channel]);
+    }
     cmd.stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     let run = async {
@@ -1384,7 +1637,7 @@ pub async fn periodic_update_pass() {
 
 const WARNING_LABEL: &str = "Warning:";
 
-fn opted_out() -> bool {
+pub(crate) fn opted_out() -> bool {
     std::env::var_os("ORX_NO_UPDATE_CHECK").is_some()
         || std::env::var_os("NO_UPDATE_NOTIFIER").is_some()
         || std::env::var("OPENRESEARCH_CLI_DISABLE_UPDATE").as_deref() == Ok("1")
@@ -1447,9 +1700,9 @@ fn stale_up_warning() -> Option<String> {
         .ok()
         .and_then(|data_dir| crate::commands::remote_host::served_version(&data_dir));
     let up_version = served
-        .or_else(|| std::env::var(system::session::UP_VERSION_ENV).ok())
+        .or_else(|| std::env::var(system::shell_env::UP_VERSION_ENV).ok())
         .and_then(|version| Version::parse(&version).ok());
-    (matches!(system::session::trusted_up_port(), Ok(Some(_)))
+    (matches!(system::shell_env::trusted_up_port(), Ok(Some(_)))
         && up_version.is_none_or(|version| is_outdated(&version, &current_version())))
     .then(|| {
         format!(
@@ -1478,7 +1731,7 @@ impl UpdateWarning {
         if opted_out() {
             return UpdateWarning { refresh: None };
         }
-        let in_chat = system::session::in_local_session();
+        let in_chat = system::shell_env::in_local_session();
 
         let current = current_version();
         let cache = read_cache();
@@ -1498,7 +1751,7 @@ impl UpdateWarning {
                 warning_for(
                     &current,
                     latest,
-                    system::invocation::orx(),
+                    system::shell_env::orx(),
                     automatic,
                     cache
                         .as_ref()

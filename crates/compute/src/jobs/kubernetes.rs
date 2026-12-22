@@ -40,7 +40,7 @@ impl Default for K8sSettings {
 }
 
 fn settings_path() -> std::path::PathBuf {
-    system::config::config_dir().join("k8s.json")
+    system::paths::config_dir().join("k8s.json")
 }
 
 pub fn load_settings() -> Result<Option<K8sSettings>> {
@@ -80,7 +80,7 @@ async fn kubectl_fenced(
     context: Option<&str>,
     args: &[&str],
     stdin: Option<&str>,
-    fence: Option<&dyn crate::api::Fence>,
+    fence: Option<&dyn crate::backend::Fence>,
 ) -> Result<String> {
     let mut cmd = system::process::tokio_command("kubectl");
     if let Some(ctx) = context {
@@ -215,7 +215,7 @@ pub(crate) async fn run_manifest(
     context: Option<&str>,
     namespace: &str,
     spec: &ManifestSpec,
-    fence: Option<&dyn crate::api::Fence>,
+    fence: Option<&dyn crate::backend::Fence>,
 ) -> Result<Submitted> {
     if !spec.env.is_empty() {
         let secret = json!({

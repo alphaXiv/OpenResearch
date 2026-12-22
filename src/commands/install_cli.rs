@@ -116,7 +116,7 @@ fn bundle_cli_path() -> Result<PathBuf> {
 }
 
 fn local_bin() -> PathBuf {
-    system::config::home_dir()
+    system::paths::home_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join(".local")
         .join("bin")

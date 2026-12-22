@@ -70,3 +70,5 @@ impl JumpDetector {
         skew.unsigned_abs() > CLOCK_JUMP.as_millis() as u64
     }
 }
+
+pub use crate::config::paced;

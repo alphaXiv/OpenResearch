@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
-import type { Step } from './agent.ts'
+import type { Fault, SteerFault, Step } from './agent.ts'
 
 type Id = number | string
 type Message = { id?: Id; method?: string; params?: any; result?: any; error?: any }
@@ -68,6 +68,12 @@ async function approval(turn: Turn, line: string) {
   const answer = await ask('item/commandExecution/requestApproval', { threadId: turn.threadId, turnId: turn.id, itemId, command: line, reason: 'E2E approval' })
   notify('serverRequest/resolved', { threadId: turn.threadId, requestId })
   const accepted = answer.result?.decision === 'accept'
+  if (answer.result?.decision === 'cancel') {
+    completed(turn, { id: itemId, type: 'commandExecution', command: line, status: 'declined', exitCode: 1, aggregatedOutput: '' })
+    turn.abort.abort()
+    finish(turn, 'interrupted')
+    return
+  }
   completed(turn, { id: itemId, type: 'commandExecution', command: line, status: accepted ? 'completed' : 'declined', exitCode: accepted ? 0 : 1, aggregatedOutput: accepted ? 'approved' : '' })
 }
 
@@ -94,13 +100,34 @@ async function play(turn: Turn, text: string) {
         const resetsAt = Math.ceil(Date.now() / 1000) + delay
         if (step.usageLimit === 'weekly') weeklyReset = resetsAt
         const primary = { usedPercent: 100, windowDurationMins: weeklyReset ? 10080 : 300, resetsAt }
-        notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', primary } })
+        if (step.usageLimit === 'model') {
+          const other = { ...primary, resetsAt: resetsAt + 3600 }
+          notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex_other', normalModelSlug: 'gpt-other', primary: other } })
+          notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex_gpt_e2e', limitName: 'GPT E2E', normalModelSlug: model.id, primary } })
+        } else if (step.usageLimit !== 'unknown') notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', primary } })
         const error = { message: 'You hit your usage limit.', codexErrorInfo: 'usageLimitExceeded' }
         active = undefined
         notify('turn/completed', { threadId: turn.threadId, turn: { id: turn.id, status: 'failed', error, items: [] } })
         return
       }
-      if ('say' in step) stream(turn, 'agentMessage', step.say)
+      if ('subagent' in step) {
+        const threadId = `thread-sub-${nextId++}`
+        const subTurn = `turn-${nextId++}`
+        completed(turn, { id: `spawn-${nextId++}`, type: 'collabAgentToolCall', tool: 'spawnAgent', receiverThreadIds: [threadId], status: 'inProgress' })
+        finish(turn, 'completed')
+        notify('turn/started', { threadId, turn: { id: subTurn, status: 'inProgress', items: [] } })
+        await fetch(`${control}/hold/${encodeURIComponent(step.subagent)}`, { method: 'POST' })
+        const id = `agentMessage-${nextId++}`
+        const item = { id, type: 'agentMessage', text: 'The sub-agent finished reading.' }
+        notify('item/started', { threadId, turnId: subTurn, item: { ...item, text: '' } })
+        notify('item/completed', { threadId, turnId: subTurn, item })
+        notify('turn/completed', { threadId, turn: { id: subTurn, status: 'completed', items: [] } })
+        return
+      }
+      if ('nativeRetry' in step) {
+        notify('error', { threadId: turn.threadId, turnId: turn.id, error: { message: 'Reconnecting... 1/5' }, willRetry: true })
+        await fetch(`${control}/hold/${encodeURIComponent(step.nativeRetry)}`, { method: 'POST', signal: turn.abort.signal })
+      } else if ('say' in step) stream(turn, 'agentMessage', step.say)
       else if ('think' in step) stream(turn, 'reasoning', step.think)
       else if ('plan' in step) {
         const id = `plan-${nextId++}`
@@ -108,7 +135,10 @@ async function play(turn: Turn, text: string) {
         notify('item/plan/delta', { threadId: turn.threadId, turnId: turn.id, itemId: id, delta: step.plan })
         completed(turn, { id, type: 'plan', text: step.plan })
       } else if ('run' in step) await command(turn, step.run)
-      else if ('permission' in step) await approval(turn, step.permission)
+      else if ('permission' in step) {
+        await approval(turn, step.permission)
+        if (turn.abort.signal.aborted) return
+      }
       else if ('hold' in step) {
         turn.onCancel = step.onCancel
         await fetch(`${control}/hold/${encodeURIComponent(step.hold)}`, { method: 'POST', signal: turn.abort.signal })
@@ -120,7 +150,9 @@ async function play(turn: Turn, text: string) {
   }
 }
 
-function startTurn(request: Message) {
+async function startTurn(request: Message) {
+  const fault = await faultFor('turn/start')
+  if (fault.error) return send({ id: request.id, error: fault.error })
   const { threadId, input } = request.params
   const text = (input as { text?: string }[]).map((block) => block.text ?? '').join('\n')
   const turn: Turn = { id: `turn-${nextId++}`, threadId, items: [], abort: new AbortController() }
@@ -132,12 +164,20 @@ function startTurn(request: Message) {
 }
 
 async function steer(request: Message) {
-  const turn = turns.get(request.params.expectedTurnId)
-  if (!turn || turn !== active) return send({ id: request.id, error: { code: -32600, message: 'no active turn to steer' } })
   const text = (request.params.input as { text?: string }[]).map((block) => block.text ?? '').join('\n')
+  const fault: SteerFault = control ? await (await fetch(`${control}/steer`, { method: 'POST', body: JSON.stringify({ text }) })).json() : {}
+  if (fault.hold) await fetch(`${control}/hold/${encodeURIComponent(fault.hold)}`, { method: 'POST' })
+  const turn = turns.get(request.params.expectedTurnId)
+  if (fault.reject || !turn || turn !== active) return send({ id: request.id, error: { code: -32600, message: fault.reject ?? 'no active turn to steer' } })
   send({ id: request.id, result: { turnId: turn.id } })
-  if (control) await fetch(`${control}/steer`, { method: 'POST', body: JSON.stringify({ text }) })
   stream(turn, 'agentMessage', `Steer received: ${text.split('\n').at(-1)}`)
+}
+
+async function faultFor(method: string): Promise<Fault> {
+  if (!control) return {}
+  const fault: Fault = await (await fetch(`${control}/fault`, { method: 'POST', body: JSON.stringify({ method }) })).json()
+  if (fault.hold) await fetch(`${control}/hold/${encodeURIComponent(fault.hold)}`, { method: 'POST' })
+  return fault
 }
 
 function interrupt(request: Message) {
@@ -188,7 +228,7 @@ async function handle(message: Message) {
       const window = { usedPercent: 5, resetsAt: Math.ceil(Date.now() / 1000) + 3600 }
       const primary = { ...window, windowDurationMins: 300 }
       const secondary = reset ? { ...window, windowDurationMins: 10080 } : undefined
-      return reply({ rateLimits: { limitId: 'codex', primary, secondary } })
+      return reply({ rateLimits: { limitId: 'codex', planType: 'pro', primary, secondary } })
     }
     case 'config/read':
       return reply({ config: { model_provider: null, openai_base_url: null } })
@@ -208,7 +248,7 @@ async function handle(message: Message) {
     case 'thread/compact/start':
       return void compact(message)
     case 'turn/start':
-      return startTurn(message)
+      return void startTurn(message)
     case 'turn/steer':
       return void steer(message)
     case 'turn/interrupt':

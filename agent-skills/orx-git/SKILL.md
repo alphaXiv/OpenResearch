@@ -30,6 +30,12 @@ git add <changed files>
 git commit -m "describe the experiment change"
 ```
 
+If Git cannot sign the commit because the SSH key is locked, ask the user to
+unlock it in this project's OpenResearch terminal, then commit again. On macOS
+that is `/usr/bin/ssh-add --apple-use-keychain <private key>`, which also lets
+the OpenResearch app unlock it after a restart; elsewhere it is
+`ssh-add <private key>`. Commit unsigned only if the user chooses to.
+
 The runner builds an immutable source archive from the recorded commit, so
 committed work is sufficient on every backend. Uncommitted files are never
 included in a run. Before launching, confirm `git status --short` is empty and

@@ -52,16 +52,6 @@ function contents(file: string, without = '') {
   return JSON.stringify([version, schema, tables], (_, value) => (typeof value === 'bigint' ? `${value}` : value))
 }
 
-function counts(file: string) {
-  const db = new DatabaseSync(file, { readOnly: true })
-  const counted = Object.fromEntries(
-    ['local_projects', 'local_experiments', 'runs', 'chat_sessions', 'chat_messages', 'chat_turns'].map((table) => [table, db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()?.n]),
-  )
-  const broken = db.prepare('PRAGMA foreign_key_check').all()
-  db.close()
-  return { counted, broken }
-}
-
 function digest(file: string) {
   return createHash('sha256').update(readFileSync(file)).digest('hex')
 }
@@ -101,8 +91,8 @@ test('projects, chats, runs and an unfinished turn survive the move from orx.db 
   await expect(page.getByText('The loader spends most of its time decoding JPEGs.')).toBeVisible()
 
   await page.getByRole('button', { name: 'New tab' }).click()
-  await expect(page.getByRole('menuitem', { name: 'Experiments' })).toBeVisible()
-  await page.keyboard.press('e')
+  await expect(page.getByRole('menuitem', { name: 'Progress' })).toBeVisible()
+  await page.keyboard.press('p')
   await expect(page.getByText('Baseline', { exact: true }).first()).toBeVisible()
   await expect(page.getByText('Cluster sweep', { exact: true }).first()).toBeVisible()
   await expect(page.getByText('Outcome unavailable').first()).toBeVisible()
@@ -116,24 +106,37 @@ test('projects, chats, runs and an unfinished turn survive the move from orx.db 
 })
 
 for (const version of ['0.2.30', '0.2.19']) {
-  test(`an orx.db last written by ${version} is upgraded on a fresh copy and imported with nothing lost`, async ({ launchOrx }) => {
+  test(`an orx.db last written by ${version} is upgraded on a fresh copy and imported with nothing lost`, async ({ agent, launchOrx }) => {
+    const lost = version === '0.2.19'
+    if (lost) agent.script(lostRun, [{ hold: 'told' }])
     let seeded = ''
-    let before = {}
     const orx = await launchOrx({
+      claude: lost,
       seed: (root) => {
         seedLegacyStore(root, '', version)
         const legacy = path.join(dataDir(root), 'orx.db')
         writeFileSync(`${legacy}.upgrade`, 'An interrupted import left this behind.')
         seeded = contents(legacy, 'store_metadata')
-        before = counts(legacy).counted
       },
     })
     const legacy = path.join(orx.data, 'orx.db')
     expect(existsSync(`${legacy}.upgrade`)).toBe(false)
-    expect(counts(path.join(orx.data, 'store.db'))).toEqual({ counted: before, broken: [] })
+    if (lost) await agent.reached('told')
     const fenced = new DatabaseSync(legacy, { readOnly: true })
     expect(fenced.prepare("SELECT value FROM store_metadata WHERE key = 'min_reader_version'").get()?.value).toBe(2)
+    const store = new DatabaseSync(path.join(orx.data, 'store.db'), { readOnly: true })
+    expect(store.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    for (const table of ['local_projects', 'local_experiments', 'runs', 'chat_sessions', 'chat_messages', 'chat_turns']) {
+      const sql = `SELECT id FROM ${table} ORDER BY id`
+      const before = fenced.prepare(sql).all()
+      const after = store.prepare(sql).all()
+      const canGrow = table === 'chat_turns' || (!lost && table === 'chat_messages')
+      expect(after, table).toEqual(canGrow ? expect.arrayContaining(before) : before)
+      if (lost && table === 'chat_turns') expect(after).toHaveLength(before.length + 1)
+    }
+    store.close()
     fenced.close()
+    if (lost) agent.release('told')
     expect(contents(legacy, 'store_metadata')).toBe(seeded)
   })
 }

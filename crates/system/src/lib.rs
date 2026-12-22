@@ -1,31 +1,42 @@
-pub mod bash;
+mod bash;
 pub mod clock;
-pub mod config;
-pub mod data_dir;
-pub mod editors;
+mod config;
+mod data_dir;
+mod editors;
 pub mod error;
-pub mod file_lock;
+mod file_lock;
 pub mod git;
 pub mod holds;
-pub mod invocation;
-pub mod keychain;
-pub mod net;
+mod invocation;
+mod keychain;
+pub mod lease;
 pub mod output;
 pub mod paths;
 pub mod process;
 pub mod schema;
-pub mod secrets;
-pub mod session;
+mod secret_files;
+mod session;
 pub mod settings;
 pub mod shell_env;
-pub mod ssh_session;
-pub mod synced_env;
+mod ssh_session;
+mod synced_env;
 pub mod usage;
 
-use std::io::Write as _;
-use std::path::Path;
+pub use user_env::net;
 
-use crate::error::{anyhow, Result};
+pub mod lock {
+    pub use crate::data_dir::{
+        acquire_data_dir_move_lock, acquire_data_dir_read_lock, data_dir_move_lock_path,
+        lifecycle_lock_path_in, open_lifecycle_lock, open_lifecycle_lock_at,
+        open_lifecycle_lock_in, DataDirMoveLock,
+    };
+    pub use crate::file_lock::FileLock;
+}
+
+pub mod secrets {
+    pub use crate::keychain::{load, save, Answers};
+    pub use crate::secret_files::find_secret;
+}
 
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -95,61 +106,4 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
     let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
     era * 146_097 + day_of_era - 719_468
-}
-
-pub fn atomic_write_with_mode(path: &Path, contents: &[u8], mode: Option<u32>) -> Result<()> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| anyhow!("{} has no parent directory", path.display()))?;
-    let temporary = parent.join(format!(".openresearch-{}.tmp", uuid::Uuid::new_v4()));
-    let result = (|| -> Result<()> {
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        if let Some(mode) = mode {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.mode(mode);
-        }
-        #[cfg(not(unix))]
-        let _ = mode;
-        let mut file = options.open(&temporary)?;
-        file.write_all(contents)?;
-        file.sync_all()?;
-        if mode.is_none() {
-            if let Ok(metadata) = std::fs::metadata(path) {
-                std::fs::set_permissions(&temporary, metadata.permissions())?;
-            }
-        }
-        if std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_symlink()) {
-            return Err(anyhow!(
-                "Refusing to replace the symlink at {}.",
-                path.display()
-            ));
-        }
-        std::fs::rename(&temporary, path)?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(temporary);
-    }
-    result
-}
-
-pub fn digest_file(path: &Path) -> std::io::Result<(String, u64)> {
-    use sha2::{Digest as _, Sha256};
-    use std::io::Read as _;
-
-    let mut file = std::fs::File::open(path)?;
-    let mut hasher = Sha256::new();
-    let mut size = 0u64;
-    let mut buf = [0u8; 128 * 1024];
-    loop {
-        let read = file.read(&mut buf)?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buf[..read]);
-        size += read as u64;
-    }
-    Ok((format!("{:x}", hasher.finalize()), size))
 }

@@ -101,7 +101,7 @@ export function AttachmentGallery({ attachments }: { attachments: SentAttachment
                 className="pointer-events-none absolute inset-0 flex items-center justify-center bg-modal-backdrop-light opacity-90 motion-safe:transition-opacity motion-safe:duration-120 motion-safe:ease-standard group-hover:opacity-100"
               >
                 <span className="flex size-9 items-center justify-center rounded-full bg-background/90 text-text shadow-control">
-                  <Play size={16} className="ms-0.5 fill-current" />
+                  <Play size={16} className="fill-current" />
                 </span>
               </span>
             </button>

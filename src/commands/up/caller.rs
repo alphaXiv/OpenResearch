@@ -25,7 +25,7 @@ impl Caller {
     pub(crate) fn here() -> Self {
         Self {
             cwd: std::env::current_dir().ok(),
-            chat_session_id: system::session::launching_chat_session(),
+            chat_session_id: system::shell_env::launching_chat_session(),
         }
     }
 
@@ -55,7 +55,7 @@ impl Caller {
         if !trimmed.is_empty() && !trimmed.starts_with('~') && Path::new(trimmed).is_relative() {
             return Ok(self.cwd()?.join(trimmed));
         }
-        projects::expand_path(trimmed)
+        system::paths::expand_path(trimmed)
     }
 }
 

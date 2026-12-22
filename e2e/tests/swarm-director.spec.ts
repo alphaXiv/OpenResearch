@@ -19,7 +19,7 @@ test('starting a swarm compacts the planning chat into a fresh Director session 
   await expect(page.getByText('Baseline abc123 verified, ready to launch the swarm.')).toBeVisible()
 
   const newTab = page.getByRole('button', { name: 'New tab' })
-  const board = page.getByRole('menuitem', { name: 'Board' })
+  const board = page.getByRole('menuitem', { name: 'Board', exact: true })
   await newTab.click()
   await expect(page.getByRole('menuitem', { name: 'Files' })).toBeVisible()
   await expect(board).toBeHidden()
@@ -123,8 +123,8 @@ test('starting a swarm compacts the planning chat into a fresh Director session 
 
     await page.keyboard.press('ControlOrMeta+t')
     await page.getByRole('menu', { name: 'New tab' }).press('b')
-    await expect(page.getByRole('region', { name: 'Board' })).toBeFocused()
-    await expect(page.getByRole('complementary').getByRole('button', { name: 'Board' })).toHaveCount(1)
+    await expect(page.getByRole('region', { name: 'Board', exact: true })).toBeFocused()
+    await expect(page.getByRole('complementary').getByRole('button', { name: 'Board', exact: true })).toHaveCount(1)
     await page.keyboard.press('ControlOrMeta+w')
     await expect(files).toBeVisible()
   })

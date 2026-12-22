@@ -3,42 +3,38 @@ pub mod gpus;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use api::compute::{ComputeDefault, ComputeTargetId, SlurmDefaults, SshHostTest};
 use api::{
-    bad_request, blocking_api, not_found, Agent, ApiError, Command, ErrorBody, ErrorDetail, Method,
-    OkReply, StatusCode, OK,
+    bad_request, blocking_api, not_found, Agent, ApiError, Command, ErrorBody, ErrorDetail,
+    HeaderMap, Method, OkReply, StatusCode, OK,
 };
-use async_trait::async_trait;
+use futures::future::BoxFuture;
 use remote::ssh::SshTarget;
 use remote::transport::HostState;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use store::{ComputeDefault, ComputeTargetId, SlurmDefaults, SshHostTest};
 use system::error::{anyhow, Result};
 use system::now_ms;
 
-#[async_trait]
-pub trait App: Send + Sync {
-    fn check_caller(&self) -> std::result::Result<(), ApiError>;
-    fn host_target(&self, host: &str, slurm: bool) -> Result<SshTarget>;
-    fn host_states(&self, host: &str) -> Result<Vec<(String, HostState)>>;
-    fn ssh_host_tests(&self) -> Result<Vec<SshHostTest>>;
-    async fn record_ssh_host_test(&self, test: &SshHostTest);
-    fn project_compute(
-        &self,
-        project_id: Option<&str>,
-    ) -> std::result::Result<Option<ProjectCompute>, ApiError>;
-    fn set_project_compute(
-        &self,
-        project_id: Option<&str>,
-        target: Option<ComputeDefault>,
-    ) -> std::result::Result<Option<ProjectCompute>, ApiError>;
-    async fn openresearch_settings(&self) -> std::result::Result<Value, ApiError>;
-    fn live_runs(&self, backend: &str) -> Result<Vec<gpus::LiveRun>>;
+type Answered<T> = std::result::Result<T, ApiError>;
+type Chosen = Answered<Option<ProjectCompute>>;
+type HostTarget = dyn Fn(&str, bool) -> Result<SshTarget> + Send + Sync;
+type HostStates = dyn Fn(&str) -> Result<Vec<(String, HostState)>> + Send + Sync;
+
+pub struct Wiring {
+    pub check_caller: fn(&HeaderMap) -> Answered<()>,
+    pub project_compute: fn(&HeaderMap, Option<&str>) -> Chosen,
+    pub set_project_compute: fn(&HeaderMap, Option<&str>, Option<ComputeDefault>) -> Chosen,
+    pub host_target: Box<HostTarget>,
+    pub host_states: Box<HostStates>,
+    pub openresearch_settings: fn() -> BoxFuture<'static, Answered<Value>>,
+    pub live_runs: fn(&str) -> Result<Vec<gpus::LiveRun>>,
 }
 
 pub struct Cx {
-    pub app: Arc<dyn App>,
+    pub wiring: Arc<Wiring>,
+    pub headers: HeaderMap,
     pub remote_sessions: remote::gateway::RemoteSessionManager,
 }
 
@@ -369,7 +365,7 @@ async fn set_tinker_key(req: SetTinkerKeyReq) -> Answer<TinkerSettings> {
     };
     let masked_key = mask_token(process_key.as_deref().map(str::trim).unwrap_or(&key));
     tokio::task::spawn_blocking(move || {
-        system::synced_env::write_synced_env_var(tinker::API_KEY_ENV, &key)
+        system::shell_env::write_synced_env_var(tinker::API_KEY_ENV, &key)
     })
     .await
     .map_err(|e| anyhow!("env write task failed: {e}"))??;
@@ -440,10 +436,10 @@ async fn configure_hf(
             writes.push((huggingface::NAMESPACE, namespace.as_str()));
         }
         if !writes.is_empty() {
-            system::synced_env::write_synced_env_vars(&writes)?;
+            system::shell_env::write_synced_env_vars(&writes)?;
         }
         if let Some(None) = namespace {
-            system::synced_env::remove_synced_env_var(huggingface::NAMESPACE)?;
+            system::shell_env::remove_synced_env_var(huggingface::NAMESPACE)?;
         }
         Ok(())
     })
@@ -667,12 +663,12 @@ async fn set_vercel(req: SetVercelReq) -> Answer<VercelSettings> {
     };
     let team_id = req.team_id;
     tokio::task::spawn_blocking(move || {
-        system::synced_env::write_synced_env_vars(&[
+        system::shell_env::write_synced_env_vars(&[
             (vercel::TOKEN, &token),
             (vercel::TEAM_ID, &team_id),
             (vercel::PROJECT_ID, &project_id),
         ])?;
-        system::synced_env::remove_synced_env_var(vercel::OIDC_TOKEN)
+        system::shell_env::remove_synced_env_var(vercel::OIDC_TOKEN)
     })
     .await
     .map_err(|e| anyhow!("env write task failed: {e}"))??;
@@ -763,7 +759,7 @@ async fn set_modal_token(req: SetModalTokenReq) -> Answer<SavedModalToken> {
     let masked_id = mask_token(&id);
     let masked_secret = mask_token(&secret);
     tokio::task::spawn_blocking(move || {
-        system::synced_env::write_synced_env_vars(&[
+        system::shell_env::write_synced_env_vars(&[
             ("MODAL_TOKEN_ID", &id),
             ("MODAL_TOKEN_SECRET", &secret),
         ])
@@ -859,14 +855,14 @@ async fn set_k8s_settings(req: SetK8sSettingsReq) -> Answer<K8sSettings> {
 }
 
 pub fn list_ssh_hosts() -> Vec<Value> {
-    let Some(home) = system::config::home_dir() else {
+    let Some(home) = system::paths::home_dir() else {
         return Vec::new();
     };
     ssh_hosts_in(&home)
 }
 
 pub fn list_remote_hosts() -> Vec<Value> {
-    let home = system::config::home_dir().unwrap_or_default();
+    let home = system::paths::home_dir().unwrap_or_default();
     let mut reader = SshHostReader::new(&home);
     reader.read_file(&remote::ssh::hosts::List::Remotes.path());
     let commands: std::collections::HashMap<String, String> =
@@ -1214,14 +1210,14 @@ command!(
     (),
     (),
     SshSettings,
-    |cx, (), ()| ssh_settings(&cx.app).await
+    |cx, (), ()| ssh_settings(&cx.wiring).await
 );
 
-async fn ssh_settings(app: &Arc<dyn App>) -> Answer<SshSettings> {
-    let app = app.clone();
+async fn ssh_settings(wiring: &Arc<Wiring>) -> Answer<SshSettings> {
+    let wiring = wiring.clone();
     tokio::task::spawn_blocking(move || {
         let mut hosts = list_ssh_hosts();
-        let settings = system::settings::ssh_settings()?;
+        let settings = system::settings::read()?.ssh()?;
         for host in &mut hosts {
             let options = host
                 .get("host")
@@ -1234,10 +1230,10 @@ async fn ssh_settings(app: &Arc<dyn App>) -> Answer<SshSettings> {
             host["keepRemoteRuns"] = json!(options.keep_remote_runs);
             host["masterRunning"] = json!(host["host"]
                 .as_str()
-                .map(|host| master_running(&*app, host)));
+                .map(|host| master_running(&wiring, host)));
         }
-        let tests: HashMap<String, SshHostTest> = app
-            .ssh_host_tests()
+        let tests: HashMap<String, SshHostTest> = store::Store::open()
+            .and_then(|store| remote::ssh::host_tests(&store))
             .unwrap_or_else(|e| {
                 eprintln!("orx up: could not load ssh test history: {e}");
                 Vec::new()
@@ -1289,7 +1285,8 @@ async fn save_ssh_settings(req: SaveSshSettingsReq) -> Answer<OkReply> {
     let host = req.host.trim().to_string();
     require_configured_ssh_host(&host).await?;
     blocking_api(move || {
-        let saved = system::settings::ssh_settings()?
+        let saved = system::settings::read()?
+            .ssh()?
             .hosts
             .get(&host)
             .cloned()
@@ -1305,7 +1302,7 @@ async fn save_ssh_settings(req: SaveSshSettingsReq) -> Answer<OkReply> {
         };
         system::settings::validate_host_options(&options).map_err(bad_request)?;
         system::settings::validate_host_options(&options)?;
-        system::settings::set_ssh_host(host, options).map_err(system::error::Error::from)?;
+        system::settings::update(|settings| settings.set_ssh_host(host, options))?;
         Ok(OK)
     })
     .await
@@ -1334,14 +1331,14 @@ async fn save_ssh_default(req: SaveSshDefaultReq) -> Answer<OkReply> {
         require_configured_ssh_host(host).await?;
     }
     blocking_api(move || {
-        system::settings::set_ssh_default(host).map_err(system::error::Error::from)?;
+        system::settings::update(|settings| settings.ssh.default_host = host)?;
         Ok(OK)
     })
     .await
 }
 
 pub fn ssh_config_path() -> Result<std::path::PathBuf> {
-    Ok(system::config::home_dir()
+    Ok(system::paths::home_dir()
         .ok_or_else(|| anyhow!("no home directory"))?
         .join(".ssh")
         .join("config"))
@@ -1446,7 +1443,7 @@ async fn save_ssh_config(req: SaveSshConfigReq) -> Answer<OkReply> {
             ));
         }
 
-        system::atomic_write_with_mode(&path, req.content.as_bytes(), Some(0o600))
+        system::paths::atomic_write_with_mode(&path, req.content.as_bytes(), Some(0o600))
             .map_err(|error| ApiError::from(anyhow!("could not save SSH config: {error}")))?;
         Ok(OK)
     })
@@ -1479,13 +1476,13 @@ command!(
             return Err(bad_request("host is required"));
         }
         Ok(MasterStatus {
-            running: master_running(&*cx.app, host),
+            running: master_running(&cx.wiring, host),
         })
     }
 );
 
-fn master_running(app: &dyn App, host: &str) -> bool {
-    app.host_states(host).is_ok_and(|states| {
+fn master_running(wiring: &Wiring, host: &str) -> bool {
+    (wiring.host_states)(host).is_ok_and(|states| {
         states
             .iter()
             .any(|(_, state)| state.status == remote::transport::Status::Live)
@@ -1517,10 +1514,10 @@ command!(
     (),
     SshPreflightReq,
     SshPreflight,
-    |cx, (), req| ssh_preflight(&*cx.app, req).await
+    |cx, (), req| ssh_preflight(&cx.wiring, req).await
 );
 
-async fn ssh_preflight(app: &dyn App, req: SshPreflightReq) -> Answer<SshPreflight> {
+async fn ssh_preflight(wiring: &Wiring, req: SshPreflightReq) -> Answer<SshPreflight> {
     let host = req.host.trim().to_string();
     if host.is_empty() {
         return Err(bad_request("host is required"));
@@ -1531,9 +1528,9 @@ async fn ssh_preflight(app: &dyn App, req: SshPreflightReq) -> Answer<SshPreflig
     if let Some(reference) = &req.container {
         system::settings::validate_container_reference(reference).map_err(bad_request)?;
     }
-    let test = run_ssh_host_preflight(app, host.clone()).await;
+    let test = run_ssh_host_preflight(wiring, host.clone()).await;
     let container = if let Some(reference) = req.container {
-        let result = match app.host_target(&host, false) {
+        let result = match (wiring.host_target)(&host, false) {
             Ok(target) => remote::ssh::resolve_container(&target, &reference).await,
             Err(error) => Err(error),
         };
@@ -1574,7 +1571,7 @@ pub fn remove_saved_host(list: remote::ssh::hosts::List, host: &str) -> Answer<O
         .chain(list_remote_hosts())
         .any(|entry| entry.get("host").and_then(Value::as_str) == Some(host));
     if !known {
-        if let Err(error) = system::keychain::save(host, &Default::default()) {
+        if let Err(error) = system::secrets::save(host, &Default::default()) {
             eprintln!("orx up: {error:#}");
         }
     }
@@ -1641,14 +1638,14 @@ pub async fn require_configured_ssh_host(host: &str) -> Result<(), ApiError> {
     }
 }
 
-pub async fn run_ssh_host_preflight(app: &dyn App, host: String) -> SshHostTest {
-    let test = probe_ssh_host_preflight(app, host).await;
-    app.record_ssh_host_test(&test).await;
+pub async fn run_ssh_host_preflight(wiring: &Wiring, host: String) -> SshHostTest {
+    let test = probe_ssh_host_preflight(wiring, host).await;
+    remote::ssh::record_host_test(&test).await;
     test
 }
 
-pub async fn probe_ssh_host_preflight(app: &dyn App, host: String) -> SshHostTest {
-    let p = match app.host_target(&host, false) {
+pub async fn probe_ssh_host_preflight(wiring: &Wiring, host: String) -> SshHostTest {
+    let p = match (wiring.host_target)(&host, false) {
         Ok(target) => remote::ssh::preflight(&target).await,
         Err(error) => remote::ssh::SshPreflight {
             reachable: false,
@@ -1969,15 +1966,15 @@ command!(
     (),
     SlurmPreflightReq,
     SlurmPreflight,
-    |cx, (), req| slurm_preflight(&*cx.app, req).await
+    |cx, (), req| slurm_preflight(&cx.wiring, req).await
 );
 
-async fn slurm_preflight(app: &dyn App, req: SlurmPreflightReq) -> Answer<SlurmPreflight> {
+async fn slurm_preflight(wiring: &Wiring, req: SlurmPreflightReq) -> Answer<SlurmPreflight> {
     let host = req.host.trim().to_string();
     if host.is_empty() {
         return Err(bad_request("host is required"));
     }
-    let target = app.host_target(&host, true).map_err(bad_request)?;
+    let target = (wiring.host_target)(&host, true).map_err(bad_request)?;
     let p = slurm::preflight(&target).await;
     Ok(SlurmPreflight {
         reachable: p.reachable,
@@ -2129,8 +2126,14 @@ pub enum SshReadiness {
 
 pub async fn openresearch_ssh_readiness() -> SshReadiness {
     use crate::ssh_identity::KeyStatus;
-    let Ok(Some(creds)) = account::credentials::load_credentials().await else {
-        return SshReadiness::NoUsableKey;
+    let creds = match account::credentials::load_credentials().await {
+        Ok(Some(creds)) => creds,
+        Ok(None) => return SshReadiness::NoUsableKey,
+        Err(error) => {
+            return SshReadiness::Unverified {
+                reason: format!("{error:#}"),
+            }
+        }
     };
     match crate::ssh_identity::check(&creds).await {
         KeyStatus::Matched { .. } => SshReadiness::Ready,
@@ -2213,8 +2216,8 @@ pub struct ProjectRef {
     pub name: String,
 }
 
-fn compute_settings_view(ssh: SshReadiness) -> ComputeSettings {
-    let default = system::settings::compute_default();
+fn compute_settings_view(ssh: SshReadiness) -> Result<ComputeSettings> {
+    let default = system::settings::read()?.compute_default();
     let (default_backend, default_flavor) = match &default {
         Some((b, f)) => (Some(b.as_str()), f.as_deref()),
         None => (None, None),
@@ -2331,14 +2334,14 @@ fn compute_settings_view(ssh: SshReadiness) -> ComputeSettings {
             )
         },
     ];
-    ComputeSettings {
+    Ok(ComputeSettings {
         default_backend: default_backend.unwrap_or("local").to_string(),
         default_flavor: default_flavor.map(str::to_string),
         configured_default_backend: default_backend.map(str::to_string),
         configured_default_flavor: default_flavor.map(str::to_string),
         targets,
         project: None,
-    }
+    })
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -2357,12 +2360,12 @@ command!(
     ComputeSettingsQuery,
     ComputeSettings,
     |cx, (), query| {
-        cx.app.check_caller()?;
+        (cx.wiring.check_caller)(&cx.headers)?;
         let ssh = openresearch_ssh_readiness().await;
-        let app = cx.app;
+        let (wiring, headers) = (cx.wiring, cx.headers);
         blocking_api(move || {
-            let mut payload = compute_settings_view(ssh);
-            payload.project = app.project_compute(query.project_id.as_deref())?;
+            let mut payload = compute_settings_view(ssh)?;
+            payload.project = (wiring.project_compute)(&headers, query.project_id.as_deref())?;
             Ok(payload)
         })
         .await
@@ -2379,8 +2382,8 @@ command!(
     SetComputeDefaultReq,
     ComputeSettings,
     |cx, (), req| {
-        cx.app.check_caller()?;
-        set_compute_default(cx.app, req).await
+        (cx.wiring.check_caller)(&cx.headers)?;
+        set_compute_default(cx.wiring, cx.headers, req).await
     }
 );
 
@@ -2394,7 +2397,8 @@ pub struct SetComputeDefaultReq {
 }
 
 async fn set_compute_default(
-    app: Arc<dyn App>,
+    wiring: Arc<Wiring>,
+    headers: HeaderMap,
     req: SetComputeDefaultReq,
 ) -> Answer<ComputeSettings> {
     let backend = req
@@ -2414,12 +2418,13 @@ async fn set_compute_default(
             backend,
             flavor: flavor.clone(),
         });
-        let Some(project) = app.set_project_compute(req.project_id.as_deref(), target)? else {
-            system::settings::set_compute_default(backend, flavor)
-                .map_err(system::error::Error::from)?;
-            return Ok(compute_settings_view(ssh));
+        let Some(project) =
+            (wiring.set_project_compute)(&headers, req.project_id.as_deref(), target)?
+        else {
+            system::settings::update(|settings| settings.set_compute_default(backend, flavor))?;
+            return Ok(compute_settings_view(ssh)?);
         };
-        let mut payload = compute_settings_view(ssh);
+        let mut payload = compute_settings_view(ssh)?;
         payload.project = Some(project);
         Ok(payload)
     })
@@ -2452,10 +2457,10 @@ fn cli_result<T: Serialize>(result: Answer<T>) -> Result<Value> {
     value(result).map_err(|ApiError(_, message)| anyhow!(message))
 }
 
-async fn show(app: &Arc<dyn App>, backend: &str) -> Answer<Value> {
+async fn show(wiring: &Arc<Wiring>, backend: &str) -> Answer<Value> {
     match backend {
         "local" => value(local_machine_settings().await),
-        "ssh" => value(ssh_settings(app).await),
+        "ssh" => value(ssh_settings(wiring).await),
         "slurm" => value(slurm_settings().await),
         "ray" => value(ray_settings().await),
         "hf" => value(Ok(hf_token_status().await)),
@@ -2463,7 +2468,7 @@ async fn show(app: &Arc<dyn App>, backend: &str) -> Answer<Value> {
         "vercel" => value(Ok(vercel_settings().await)),
         "tinker" => value(tinker_settings().await),
         "k8s" => value(Ok(k8s_settings().await)),
-        "openresearch" => app.openresearch_settings().await,
+        "openresearch" => (wiring.openresearch_settings)().await,
         _ => Err(bad_request(format!("Unknown compute backend: {backend}"))),
     }
 }
@@ -2477,7 +2482,7 @@ command!(
     BackendPath,
     Value,
     ConfiguredBackend,
-    |cx, BackendPath { backend }, body| configure(&cx.app, backend, body)
+    |cx, BackendPath { backend }, body| configure(&cx.wiring, backend, body)
         .await
         .map(ConfiguredBackend)
 );
@@ -2520,7 +2525,7 @@ impl JsonSchema for ConfiguredBackend {
     }
 }
 
-async fn configure(app: &Arc<dyn App>, backend: String, body: Value) -> Answer<Value> {
+async fn configure(wiring: &Arc<Wiring>, backend: String, body: Value) -> Answer<Value> {
     let backend = backend.as_str();
     fn parsed<T: serde::de::DeserializeOwned>(body: Value) -> std::result::Result<T, ApiError> {
         serde_json::from_value(body).map_err(bad_request)
@@ -2533,9 +2538,9 @@ async fn configure(app: &Arc<dyn App>, backend: String, body: Value) -> Answer<V
             _ => return Err(bad_request(format!("No saved credentials for {backend}."))),
         };
         for key in keys {
-            system::synced_env::remove_synced_env_var(key)?;
+            system::shell_env::remove_synced_env_var(key)?;
         }
-        let mut value = show(app, backend)
+        let mut value = show(wiring, backend)
             .await
             .unwrap_or_else(|ApiError(_, error)| json!({"error": error}));
         value["clearedSavedCredentials"] = json!(true);
@@ -2554,7 +2559,8 @@ async fn configure(app: &Arc<dyn App>, backend: String, body: Value) -> Answer<V
                     Some(container) => container.clone(),
                     None => {
                         let host = body["host"].as_str().unwrap_or_default().trim();
-                        json!(system::settings::ssh_settings()?
+                        json!(system::settings::read()?
+                            .ssh()?
                             .hosts
                             .get(host)
                             .and_then(|saved| saved.container.clone()))
@@ -2574,7 +2580,7 @@ async fn configure(app: &Arc<dyn App>, backend: String, body: Value) -> Answer<V
                 })
                 .await?;
             }
-            value(ssh_settings(app).await)
+            value(ssh_settings(wiring).await)
         }
         "slurm" => value(Ok(set_slurm_settings(parsed(body)?).await?)),
         "ray" => value(set_ray_settings(parsed(body)?).await),
@@ -2595,7 +2601,7 @@ async fn configure(app: &Arc<dyn App>, backend: String, body: Value) -> Answer<V
 }
 
 pub async fn check(
-    app: &Arc<dyn App>,
+    wiring: &Arc<Wiring>,
     backend: &str,
     host: Option<String>,
     container: Option<String>,
@@ -2605,7 +2611,7 @@ pub async fn check(
 ) -> Result<Value> {
     let mut value = match backend {
         "ssh" => {
-            let settings = system::settings::ssh_settings()?;
+            let settings = system::settings::read()?.ssh()?;
             let host = host
                 .or(settings.default_host)
                 .ok_or_else(|| anyhow!("Pass --host or configure a default SSH host."))?;
@@ -2614,13 +2620,13 @@ pub async fn check(
             } else {
                 container.or_else(|| settings.hosts.get(&host).and_then(|s| s.container.clone()))
             };
-            cli_result(ssh_preflight(&**app, SshPreflightReq { host, container }).await)?
+            cli_result(ssh_preflight(wiring, SshPreflightReq { host, container }).await)?
         }
         "slurm" => {
             let host = host
                 .or(slurm::load_settings()?.unwrap_or_default().host)
                 .ok_or_else(|| anyhow!("Pass --host or configure a Slurm host."))?;
-            cli_result(slurm_preflight(&**app, SlurmPreflightReq { host }).await)?
+            cli_result(slurm_preflight(wiring, SlurmPreflightReq { host }).await)?
         }
         "ray" => cli_result(Ok(ray_preflight(RayPreflightReq { address }).await))?,
         "modal" => match modal::preflight(caller_python_overrides).await {
@@ -2631,7 +2637,7 @@ pub async fn check(
             Ok(()) => json!({"ready": true}),
             Err(error) => json!({"ready": false, "error": error.to_string()}),
         },
-        _ => show(app, backend)
+        _ => show(wiring, backend)
             .await
             .unwrap_or_else(|ApiError(_, error)| json!({"error": error})),
     };
@@ -2673,7 +2679,7 @@ pub struct ComputeBackends;
 
 #[derive(Serialize, JsonSchema)]
 pub struct BackendList {
-    backends: Vec<crate::api::Capabilities>,
+    backends: Vec<crate::backend::Capabilities>,
 }
 
 impl Command for ComputeBackends {
@@ -2688,7 +2694,7 @@ impl Command for ComputeBackends {
 
     async fn handle(_: Cx, (): (), (): ()) -> Answer<BackendList> {
         Ok(BackendList {
-            backends: crate::capabilities(),
+            backends: crate::kinds(),
         })
     }
 }

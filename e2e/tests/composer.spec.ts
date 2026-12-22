@@ -86,11 +86,11 @@ test('a skill message with a path keeps it as request text', async ({ page, proj
   await expect(page.getByText('Loaded lit-review with path.')).toBeVisible()
 })
 
-test('a composer dragged short still grows with the draft', async ({ page, project }) => {
+test('a composer dragged short holds its height for a tall draft without sticking on a new one', async ({ page, project }) => {
   await project.open(page)
   const firstLine = page.getByText('First line', { exact: true })
 
-  await test.step('dragged to its smallest, it grows as lines are added', async () => {
+  await test.step('dragged to its smallest while empty, it grows as lines are added', async () => {
     await dragGrip(page, 200)
     await composer(page).click()
     await composer(page).pressSequentially('First line')
@@ -101,15 +101,35 @@ test('a composer dragged short still grows with the draft', async ({ page, proje
     await expect(firstLine).toBeInViewport({ ratio: 1 })
   })
 
-  await test.step('dragged below a tall draft, it stays short until a new line', async () => {
+  await test.step('dragged below a tall draft, it stays short while typing new lines', async () => {
     const tall = (await gripBox(page)).y
     await dragGrip(page, 200)
     const short = (await gripBox(page)).y
     expect(short).toBeGreaterThan(tall)
-    await composer(page).pressSequentially(' and more')
-    await expect(composer(page)).toContainText('Third line and more')
+    const wrapText = ' and more words to wrap onto a new line'.repeat(4)
+    await composer(page).pressSequentially(wrapText)
+    await expect(composer(page)).toContainText('Third line and more words')
     expect((await gripBox(page)).y).toBe(short)
     await composer(page).press('Shift+Enter')
+    await composer(page).pressSequentially('Fourth line')
+    await expect(composer(page)).toContainText('Fourth line')
+    expect((await gripBox(page)).y).toBe(short)
+
+    const box = await gripBox(page)
+    await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2)
     await expect.poll(async () => (await gripBox(page)).y).toBeLessThanOrEqual(tall)
+  })
+
+  await test.step('clearing a capped draft lets the next draft grow again', async () => {
+    await dragGrip(page, 200)
+    await composer(page).click()
+    await composer(page).press('ControlOrMeta+a')
+    await composer(page).press('Backspace')
+    await composer(page).pressSequentially('First line')
+    for (const line of ['Second line', 'Third line']) {
+      await composer(page).press('Shift+Enter')
+      await composer(page).pressSequentially(line)
+    }
+    await expect(firstLine).toBeInViewport({ ratio: 1 })
   })
 })

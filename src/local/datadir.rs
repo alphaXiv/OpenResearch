@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use store::Store;
-use system::data_dir::human_bytes;
 use system::error::{anyhow, Result};
+use system::output::human_bytes;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,7 +26,7 @@ pub fn validate_target(target: &Path, intent: TargetIntent) -> Result<ValidateRe
         return Err(anyhow!("Path must be absolute (start with /)."));
     }
 
-    let current = system::data_dir::data_dir();
+    let current = system::paths::data_dir();
     let current_norm = system::paths::canonicalize(&current).unwrap_or_else(|_| current.clone());
     if paths_equal(target, &current_norm) {
         return Err(anyhow!("That's already the current data directory."));
@@ -68,7 +68,7 @@ pub fn validate_target(target: &Path, intent: TargetIntent) -> Result<ValidateRe
         }
     }
 
-    let tree_bytes = dir_size(&current);
+    let tree_bytes = dir_size(&current, &current.join("keep"));
     let free_bytes = available_bytes(parent);
     if intent == TargetIntent::Move {
         if let Some(free) = free_bytes {
@@ -120,7 +120,7 @@ pub fn move_data_dir(
     target: PathBuf,
     on_progress: impl Fn(MoveProgress) + Send,
 ) -> Result<MoveOutcome> {
-    let source = system::data_dir::data_dir();
+    let source = system::paths::data_dir();
     on_progress(MoveProgress {
         phase: MovePhase::Preparing,
         copied_bytes: 0,
@@ -137,10 +137,14 @@ pub fn move_data_dir(
     // Size the tree AFTER the checkpoint — TRUNCATE reclaims the WAL, so a
     // pre-checkpoint total would mismatch the post-checkpoint copy and fail
     // verification (or mask a short copy).
-    let total = dir_size(&source);
+    let total = dir_size(&source, &source.join("keep"));
 
     let target_parent = target.parent().unwrap_or(&target);
-    if same_device(&source, target_parent) && !target.exists() {
+    let emptied = |target: &Path| match std::fs::remove_dir(target) {
+        Ok(()) => true,
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    };
+    if same_device(&source, target_parent) && emptied(&target) {
         on_progress(MoveProgress {
             phase: MovePhase::Copying,
             copied_bytes: 0,
@@ -165,18 +169,25 @@ pub fn move_data_dir(
     std::fs::create_dir_all(&target)
         .map_err(|e| anyhow!("Can't create {}: {e}", target.display()))?;
     let mut copied = 0u64;
-    copy_tree(&source, &target, &mut copied, total, &on_progress)
-        .map_err(|e| anyhow!("Copy failed: {e}"))?;
+    copy_tree(
+        &source,
+        &target,
+        &source.join("keep"),
+        &mut copied,
+        total,
+        &on_progress,
+    )
+    .map_err(|e| anyhow!("Copy failed: {e}"))?;
 
     on_progress(MoveProgress {
         phase: MovePhase::Verifying,
         copied_bytes: copied,
         total_bytes: total,
     });
-    let copied_size = dir_size(&target);
+    let copied_size = dir_size(&target, &target.join("keep"));
     if copied_size < total {
         return Err(anyhow!(
-            "Verification failed: copied {} but expected {}. Old data left untouched.",
+            "Verification failed: copied {} ({copied_size} bytes) but expected {} ({total} bytes). Old data left untouched.",
             human_bytes(copied_size),
             human_bytes(total)
         ));
@@ -206,7 +217,8 @@ fn finalize(
     });
     super::storage::repair_paths(target, &[(source.to_path_buf(), target.to_path_buf())])?;
     super::demo::repair_installed_origin(target)?;
-    crate::config::set_settings_data_dir(Some(target.to_string_lossy().into_owned()))
+    let target = target.to_string_lossy().into_owned();
+    system::settings::update(|settings| settings.set_data_dir(Some(target)))
 }
 
 fn finalize_rename(
@@ -244,6 +256,7 @@ fn restore_references(source: &Path, target: &Path) -> Result<()> {
 fn copy_tree(
     src: &Path,
     dst: &Path,
+    keep: &Path,
     copied: &mut u64,
     total: u64,
     on_progress: &impl Fn(MoveProgress),
@@ -255,10 +268,15 @@ fn copy_tree(
         let ft = entry.file_type()?;
         if ft.is_dir() {
             std::fs::create_dir_all(&to)?;
-            copy_tree(&from, &to, copied, total, on_progress)?;
+            match copy_tree(&from, &to, keep, copied, total, on_progress) {
+                Err(e) if src == keep && e.kind() == std::io::ErrorKind::NotFound => {}
+                result => result?,
+            }
         } else if ft.is_file() {
             let n = std::fs::copy(&from, &to)?;
-            *copied += n;
+            if src == keep || !src.starts_with(keep) {
+                *copied += n;
+            }
             on_progress(MoveProgress {
                 phase: MovePhase::Copying,
                 copied_bytes: *copied,
@@ -271,15 +289,15 @@ fn copy_tree(
     Ok(())
 }
 
-fn dir_size(dir: &Path) -> u64 {
+fn dir_size(dir: &Path, keep: &Path) -> u64 {
     let mut total = 0u64;
     let Ok(entries) = std::fs::read_dir(dir) else {
         return 0;
     };
     for entry in entries.flatten() {
         let Ok(ft) = entry.file_type() else { continue };
-        if ft.is_dir() {
-            total += dir_size(&entry.path());
+        if ft.is_dir() && dir != keep {
+            total += dir_size(&entry.path(), keep);
         } else if ft.is_file() {
             total += entry.metadata().map(|m| m.len()).unwrap_or(0);
         }

@@ -15,16 +15,17 @@ account = { path = "../account" }
 agents = { path = "../agents" }
 anyhow.workspace = true
 async-trait.workspace = true
+diesel.workspace = true
 fd-lock.workspace = true
 futures.workspace = true
-remote = { path = "../remote" }
-reqwest.workspace = true
-rusqlite.workspace = true
+projects = { path = "../projects" }
+keep = { path = "../keep" }
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 store = { path = "../store" }
+store-sql = { path = "../store-sql" }
 system = { path = "../system" }
 tokio.workspace = true
 uuid.workspace = true

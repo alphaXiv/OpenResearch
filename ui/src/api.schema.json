@@ -401,6 +401,27 @@
       }
     },
     {
+      "name": "artifacts.write",
+      "method": "PUT",
+      "path": "/api/projects/{id}/files",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "$ref": "#/$defs/WriteArtifactFileReq"
+      },
+      "output": {
+        "$ref": "#/$defs/SavedProjectFile"
+      },
+      "error": {
+        "$ref": "#/$defs/SaveFileError"
+      }
+    },
+    {
       "name": "chat.milestone",
       "method": "POST",
       "path": "/api/chat/sessions/{id}/milestone",
@@ -1258,6 +1279,27 @@
       }
     },
     {
+      "name": "chats.startResearch",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/start-research",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "$ref": "#/$defs/SessionPath"
+      },
+      "input": {
+        "$ref": "#/$defs/StartResearchRequest"
+      },
+      "output": {
+        "$ref": "#/$defs/OkReply"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "chats.stopAndArchive",
       "method": "POST",
       "path": "/api/chat/sessions/{id}/stop-and-archive",
@@ -1288,6 +1330,27 @@
       },
       "params": {
         "$ref": "#/$defs/BackgroundTaskPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/OkReply"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "chats.stopResearch",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/stop-research",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/SessionPath"
       },
       "input": {
         "type": "null"
@@ -7918,6 +7981,13 @@
             "boolean",
             "null"
           ]
+        },
+        "researching": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
         }
       },
       "required": [
@@ -11098,6 +11168,10 @@
         {
           "type": "string",
           "pattern": "^acp:"
+        },
+        {
+          "type": "string",
+          "description": "An agent saved by a newer version of OpenResearch"
         }
       ]
     },
@@ -12696,6 +12770,10 @@
       "properties": {
         "note": {
           "type": "string"
+        },
+        "stop": {
+          "type": "boolean",
+          "default": false
         }
       },
       "required": [
@@ -17963,6 +18041,12 @@
             "null"
           ]
         },
+        "keepResearching": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "seenNudges": {
           "type": [
             "array",
@@ -18306,6 +18390,13 @@
             "boolean",
             "null"
           ]
+        },
+        "researching": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
         },
         "background": {
           "anyOf": [
@@ -19111,6 +19202,17 @@
       },
       "required": [
         "hosts"
+      ]
+    },
+    "StartResearchRequest": {
+      "type": "object",
+      "properties": {
+        "goal": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "goal"
       ]
     },
     "StarterAgent": {
@@ -20347,13 +20449,23 @@
         },
         "computeBilled": {
           "type": "boolean"
+        },
+        "computeUnpriced": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "computeRunning": {
+          "type": "boolean"
         }
       },
       "required": [
         "agentsUsd",
         "computeUsd",
         "agentsBilled",
-        "computeBilled"
+        "computeBilled",
+        "computeUnpriced",
+        "computeRunning"
       ]
     },
     "SwarmStatus": {
@@ -21895,6 +22007,9 @@
         "statusForNewChats": {
           "type": "boolean"
         },
+        "keepResearching": {
+          "type": "boolean"
+        },
         "machineIcon": {
           "anyOf": [
             {
@@ -21928,6 +22043,7 @@
         "runWatching",
         "seenNudges",
         "statusForNewChats",
+        "keepResearching",
         "machineNames"
       ]
     },
@@ -22884,6 +23000,27 @@
         "baseSha",
         "files",
         "diff"
+      ]
+    },
+    "WriteArtifactFileReq": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "expectedVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "content"
       ]
     },
     "WriteProjectFileReq": {

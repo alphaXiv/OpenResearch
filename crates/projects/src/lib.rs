@@ -1,19 +1,14 @@
-pub mod agent_skills;
-pub mod browser_cookies;
-pub mod commands;
-pub mod files;
+#![forbid(clippy::disallowed_methods, clippy::disallowed_macros)]
+
+pub mod artifacts;
+mod db;
+pub mod demo;
+pub mod env;
 pub mod git;
 pub mod github;
-mod hooks;
-pub mod latex;
-pub mod latex_templates;
-pub mod overleaf;
-mod overleaf_credentials;
-pub mod overleaf_live;
-pub mod portable_git;
+pub mod paper;
+pub mod routes;
 pub mod skills;
-pub mod user_skills;
-pub mod view;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -22,7 +17,64 @@ use store::{scratch_root, ChatProjectMove, LocalProject, Store, UNNAMED_SCRATCH}
 use system::error::Result;
 use system::now_ms;
 
-pub use hooks::{install_hooks, Hooks, SkillAgent};
+use crate::db::ProjectsDb;
+pub use crate::db::{get_local_project, project_env, project_name, ProjectEnvVar, ProjectSettings};
+use git::Repo;
+
+pub fn create_if_absent(store: &Store, project: &LocalProject) -> Result<bool> {
+    ProjectsDb(store).create_local_project_if_absent(project)
+}
+
+pub fn delete_row(store: &Store, project_id: &str) -> Result<()> {
+    ProjectsDb(store).delete_local_project(project_id)
+}
+
+pub fn list(store: &Store) -> Result<Vec<LocalProject>> {
+    ProjectsDb(store).list_local_projects()
+}
+
+pub fn by_slug(store: &Store, slug: &str) -> Result<Option<LocalProject>> {
+    ProjectsDb(store).get_local_project_by_slug(slug)
+}
+
+pub fn settings(store: &Store, project_id: &str) -> Result<ProjectSettings> {
+    ProjectsDb(store).project_settings(project_id)
+}
+
+pub fn update_settings(
+    store: &Store,
+    project_id: &str,
+    edit: impl FnOnce(&mut ProjectSettings),
+) -> Result<ProjectSettings> {
+    ProjectsDb(store).update_project_settings(project_id, edit)
+}
+
+pub fn disabled_lit_sources(store: &Store, project_id: Option<&str>) -> Result<Vec<String>> {
+    let project = match project_id {
+        Some(id) => ProjectsDb(store).project_settings(id)?.disabled_lit_sources,
+        None => None,
+    };
+    match project {
+        Some(project) => Ok(project),
+        None => Ok(system::settings::read()?.disabled_lit_sources),
+    }
+}
+
+pub fn workspace(store: &Store, project_id: &str) -> Result<Option<serde_json::Value>> {
+    ProjectsDb(store).project_workspace_json(project_id)
+}
+
+pub fn set_workspace<T: serde::Serialize>(
+    store: &Store,
+    project_id: &str,
+    workspace: &T,
+) -> Result<bool> {
+    ProjectsDb(store).set_project_workspace_json(project_id, workspace)
+}
+
+pub fn relocate_paths(store: &Store, paths: &[(String, String)]) -> Result<()> {
+    ProjectsDb(store).relocate_project_paths(paths)
+}
 
 #[derive(Debug, Clone)]
 pub struct ComputeTarget {
@@ -30,8 +82,8 @@ pub struct ComputeTarget {
     pub project: bool,
 }
 
-pub fn resolve_project(store: &Store, project_id: &str) -> Result<LocalProject> {
-    store.get_local_project(project_id)?.ok_or_else(|| {
+pub fn get(store: &Store, project_id: &str) -> Result<LocalProject> {
+    crate::get_local_project(store, project_id)?.ok_or_else(|| {
         api::NotFound(format!(
             "Project {project_id} was not found. `orx projects` lists their ids."
         ))
@@ -40,43 +92,99 @@ pub fn resolve_project(store: &Store, project_id: &str) -> Result<LocalProject> 
 }
 
 pub fn compute_default(store: &Store, project_id: &str) -> Result<Option<ComputeTarget>> {
-    Ok(match store.project_settings(project_id)?.compute {
-        Some(own) => Some(ComputeTarget {
-            value: (own.backend, own.flavor),
-            project: true,
+    Ok(
+        match ProjectsDb(store).project_settings(project_id)?.compute {
+            Some(own) => Some(ComputeTarget {
+                value: (own.backend, own.flavor),
+                project: true,
+            }),
+            None => system::settings::read()?
+                .compute_default()
+                .map(|value| ComputeTarget {
+                    value,
+                    project: false,
+                }),
+        },
+    )
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckoutKind {
+    Worktree,
+    Clone,
+}
+
+impl CheckoutKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Worktree => "worktree",
+            Self::Clone => "clone",
+        }
+    }
+}
+
+pub struct Checkout {
+    pub root: PathBuf,
+    pub kind: CheckoutKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Create {
+    No,
+    Yes,
+}
+
+pub fn checkout(
+    store: &Store,
+    owners: store::Owners,
+    project: &LocalProject,
+    chat: Option<&str>,
+    create: Create,
+) -> Result<Checkout> {
+    let Some(chat) = chat.map(str::trim).filter(|s| !s.is_empty()) else {
+        return clone_checkout(project);
+    };
+    if create == Create::Yes {
+        return Ok(Checkout {
+            root: git::ensure_session_worktree(store, owners, project, chat)?,
+            kind: CheckoutKind::Worktree,
+        });
+    }
+    let session = owners
+        .chats
+        .get_chat_session(store, chat)?
+        .filter(|session| session.project_id == project.id)
+        .ok_or_else(|| api::not_found("chat session"))?;
+    let dir = git::existing_session_worktree_path(store, owners, project, &session.id)?;
+    match system::paths::canonicalize(&dir) {
+        Ok(root) => Ok(Checkout {
+            root,
+            kind: CheckoutKind::Worktree,
         }),
-        None => system::settings::compute_default().map(|value| ComputeTarget {
-            value,
-            project: false,
-        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => clone_checkout(project),
+        Err(e) => Err(system::error::anyhow!("session worktree unavailable: {e}")),
+    }
+}
+
+fn clone_checkout(project: &LocalProject) -> Result<Checkout> {
+    Ok(Checkout {
+        root: system::paths::canonicalize(&project.repo_path)
+            .map_err(|e| system::error::anyhow!("repo clone unavailable: {e}"))?,
+        kind: CheckoutKind::Clone,
     })
 }
 
-pub fn slugify(text: &str) -> String {
-    let mut out = String::new();
-    for c in text.chars().flat_map(char::to_lowercase) {
-        if c.is_ascii_alphanumeric() {
-            out.push(c);
-        } else if !out.is_empty() && !out.ends_with('-') {
-            out.push('-');
-        }
-    }
-    let out: String = out.trim_matches('-').chars().take(48).collect();
-    let out = out.trim_matches('-').to_string();
-    if out.is_empty() {
-        "experiment".to_string()
-    } else {
-        out
-    }
+pub fn remove_checkout(project: &LocalProject, chat: &str) {
+    git::remove_session_worktree(project, chat);
 }
 
 fn unique_project_slug(store: &Store, base: &str) -> Result<String> {
-    let taken: HashSet<String> = store
+    let taken: HashSet<String> = ProjectsDb(store)
         .list_local_projects()?
         .into_iter()
         .map(|p| p.slug)
         .collect();
-    if base != crate::hooks::hooks().demo_slug() && !taken.contains(base) {
+    if base != demo::PROJECT_SLUG && !taken.contains(base) {
         return Ok(base.to_string());
     }
     let mut n = 2;
@@ -89,49 +197,8 @@ fn unique_project_slug(store: &Store, base: &str) -> Result<String> {
     }
 }
 
-pub fn project_slug_preview(store: &Store, name: &str) -> Result<String> {
-    unique_project_slug(store, &slugify(name))
-}
-
-pub fn expand_path(path: &str) -> Result<PathBuf> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
-        return Err(system::error::anyhow!("project path is required"));
-    }
-    if let Some(rest) = under_home(trimmed) {
-        let home = system::config::home_dir()
-            .ok_or_else(|| system::error::anyhow!("Could not resolve the home directory"))?;
-        return Ok(if rest.is_empty() {
-            home
-        } else {
-            home.join(rest)
-        });
-    }
-    let path = PathBuf::from(trimmed);
-    if path.is_absolute() {
-        Ok(path)
-    } else {
-        Ok(relative_base()?.join(path))
-    }
-}
-
-fn under_home(path: &str) -> Option<&str> {
-    if path == "~" {
-        return Some("");
-    }
-    path.strip_prefix("~/")
-        .or_else(|| path.strip_prefix("~\\").filter(|_| cfg!(windows)))
-}
-
-/// Where a relative path is anchored: the working directory, except in the Linux
-/// AppImage, whose working directory is its read-only mount (see linux/AppRun).
-pub fn relative_base() -> Result<PathBuf> {
-    let cwd = std::env::current_dir()?;
-    let in_image = system::paths::in_appimage_mount(&cwd, std::env::var_os("APPDIR").as_deref());
-    Ok(match system::config::home_dir() {
-        Some(home) if in_image => home,
-        _ => cwd,
-    })
+pub(crate) fn project_slug_preview(store: &Store, name: &str) -> Result<String> {
+    unique_project_slug(store, &system::paths::slugify(name))
 }
 
 const PAPER_PDF_NAME: &str = "paper.pdf";
@@ -145,7 +212,7 @@ fn prepare_path(
     shallow_clone: bool,
     paper_pdf: Option<&[u8]>,
 ) -> Result<PathBuf> {
-    let path = expand_path(path)?;
+    let path = system::paths::expand_path(path)?;
     if let Some(url) = clone_url.map(str::trim).filter(|url| !url.is_empty()) {
         if path.exists() {
             let mut entries = std::fs::read_dir(&path)?;
@@ -218,18 +285,18 @@ fn prepare_path(
             git::initialize_repository(&path)?;
         }
     }
-    let root = git::repository_root(&path)?;
+    let root = Repo::open(&path).root()?;
     git::validate_project_repository(&root)?;
     Ok(root)
 }
 
-pub fn create_project(
+pub fn create(
     store: &Store,
     name: &str,
     path: &str,
-    options: CreateProjectOptions,
+    options: CreateOptions,
 ) -> Result<LocalProject> {
-    let CreateProjectOptions {
+    let CreateOptions {
         create_folder,
         require_new_folder,
         initialize_git,
@@ -239,7 +306,7 @@ pub fn create_project(
         paper_id,
         paper_pdf,
     } = options;
-    let slug = unique_project_slug(store, &slugify(name))?;
+    let slug = unique_project_slug(store, &system::paths::slugify(name))?;
     let repo_path = prepare_path(
         path,
         create_folder,
@@ -249,7 +316,7 @@ pub fn create_project(
         shallow_clone,
         paper_pdf.as_deref(),
     )?;
-    if store
+    if ProjectsDb(store)
         .list_local_projects()?
         .iter()
         .any(|project| Path::new(&project.repo_path) == repo_path)
@@ -259,7 +326,7 @@ pub fn create_project(
             repo_path.display()
         ));
     }
-    let baseline_branch = git::require_current_branch(&repo_path)?;
+    let baseline_branch = Repo::open(&repo_path).require_current_branch()?;
     let publication = git::github_publication(&repo_path);
     let (github_owner, github_repo) = publication.unwrap_or_default();
 
@@ -280,14 +347,17 @@ pub fn create_project(
         created_at: now,
         updated_at: now,
     };
-    store.create_local_project(&project)?;
+    ProjectsDb(store).create_local_project(&project)?;
     Ok(project)
 }
 
-pub fn scratch_project(store: &Store) -> Result<LocalProject> {
-    for project in store.list_local_projects()? {
+pub fn scratch(store: &Store, owners: store::Owners) -> Result<LocalProject> {
+    for project in ProjectsDb(store).list_local_projects()? {
         if project.is_unnamed_scratch()
-            && store.list_chat_sessions_by_project(&project.id)?.is_empty()
+            && owners
+                .chats
+                .list_chat_sessions_by_project(store, &project.id)?
+                .is_empty()
         {
             return Ok(project);
         }
@@ -304,7 +374,7 @@ pub fn scratch_project(store: &Store) -> Result<LocalProject> {
         github_owner: String::new(),
         github_repo: String::new(),
         github_sync_enabled: false,
-        baseline_branch: git::require_current_branch(&repo)?,
+        baseline_branch: Repo::open(&repo).require_current_branch()?,
         repo_path: repo.to_string_lossy().into_owned(),
         run_command: None,
         paper_id: None,
@@ -313,7 +383,7 @@ pub fn scratch_project(store: &Store) -> Result<LocalProject> {
         created_at: now,
         updated_at: now,
     };
-    store.create_local_project(&project)?;
+    ProjectsDb(store).create_local_project(&project)?;
     Ok(project)
 }
 
@@ -342,22 +412,21 @@ enum MoveInFlight {
 
 pub const MOVE_CANCELLED: &str = "The move was cancelled.";
 
-fn begin_move(store: &Store, project_id: &str, state: &MoveInFlight) -> Result<()> {
-    let (MoveInFlight::Promote {
-        requester, request, ..
-    }
-    | MoveInFlight::Split {
-        requester, request, ..
-    }) = state;
+fn begin_move(
+    store: &Store,
+    project_id: &str,
+    state: &MoveInFlight,
+    claim: &dyn Fn() -> Result<bool>,
+) -> Result<()> {
     let json = serde_json::to_value(state)?;
-    if !store.begin_project_move(project_id, &json, requester, request.requested_at)? {
+    if !ProjectsDb(store).begin_project_move(project_id, &json, claim)? {
         return Err(system::error::anyhow!(MOVE_CANCELLED));
     }
     Ok(())
 }
 
 fn end_move(store: &Store, project_id: &str) {
-    if let Err(error) = store.end_project_move(project_id) {
+    if let Err(error) = ProjectsDb(store).end_project_move(project_id) {
         eprintln!("orx: could not clear the record of moving project {project_id}: {error}");
     }
 }
@@ -381,23 +450,43 @@ fn unmark(repo: &Path, project_id: &str) {
     let _ = std::fs::remove_file(ownership_mark(repo, project_id));
 }
 
-pub fn promote_scratch_project(
+pub struct Move<'a> {
+    pub requester: &'a str,
+    pub owner: &'a str,
+    pub request: &'a ChatProjectMove,
+    pub claim: &'a dyn Fn() -> Result<bool>,
+    pub adopt: &'a dyn Fn(&str) -> Result<()>,
+}
+
+pub fn relocate(
+    store: &Store,
+    owners: store::Owners,
+    project: &LocalProject,
+    change: Move,
+) -> Result<LocalProject> {
+    if project.is_scratch() {
+        let worktree = git::existing_session_worktree_path(store, owners, project, change.owner)?;
+        promote(store, project, &worktree, change)
+    } else {
+        split(store, owners, project, change)
+    }
+}
+
+fn promote(
     store: &Store,
     project: &LocalProject,
-    requester: &str,
-    worktree: Option<&Path>,
-    request: &ChatProjectMove,
+    worktree: &Path,
+    change: Move,
 ) -> Result<LocalProject> {
-    if !project.is_scratch() {
-        return Err(system::error::anyhow!(
-            "{} is already a project, at {}.",
-            project.name,
-            project.repo_path
-        ));
-    }
+    let Move {
+        requester,
+        request,
+        claim,
+        ..
+    } = change;
     let (name, target) = new_project_place(&request.name, &request.path)?;
     let repo = PathBuf::from(&project.repo_path);
-    let branch = git::require_current_branch(&repo)?;
+    let branch = Repo::open(&repo).require_current_branch()?;
     if branch != project.baseline_branch {
         return Err(system::error::anyhow!(
             "{} is on {branch}, not {}; switch it back, then try again.",
@@ -405,7 +494,7 @@ pub fn promote_scratch_project(
             project.baseline_branch
         ));
     }
-    let tip = git::git(Some(&repo), &["rev-parse", "HEAD"])?;
+    let tip = system::git::run(Some(&repo), &["rev-parse", "HEAD"])?;
     begin_move(
         store,
         &project.id,
@@ -416,21 +505,24 @@ pub fn promote_scratch_project(
             target: target.clone(),
             tip: tip.clone(),
         },
+        claim,
     )?;
 
     let promoted = (|| -> Result<LocalProject> {
         std::fs::write(ownership_mark(&repo, &project.id), "")?;
-        if let Some(dir) = worktree.filter(|dir| dir.join(".git").exists()) {
-            let head = git::git(Some(dir), &["rev-parse", "HEAD"])?;
-            git::git(Some(&repo), &["merge", "--ff-only", "--quiet", &head]).map_err(|error| {
-                system::error::anyhow!(
-                    "Could not bring the chat's work onto {}: {error}",
-                    project.baseline_branch
-                )
-            })?;
+        if worktree.join(".git").exists() {
+            let head = system::git::run(Some(worktree), &["rev-parse", "HEAD"])?;
+            system::git::run(Some(&repo), &["merge", "--ff-only", "--quiet", &head]).map_err(
+                |error| {
+                    system::error::anyhow!(
+                        "Could not bring the chat's work onto {}: {error}",
+                        project.baseline_branch
+                    )
+                },
+            )?;
         }
         move_repository(&repo, &target, &staged_copy(&target, &project.id))?;
-        git::git(Some(&target), &["worktree", "repair"])?;
+        system::git::run(Some(&target), &["worktree", "repair"])?;
         record_promotion(store, project, &name, &target, request.proposal.as_deref())
     })();
     match promoted {
@@ -474,7 +566,7 @@ fn record_promotion(
         updated_at: now,
         ..project.clone()
     };
-    store.promote_local_project(&promoted)?;
+    ProjectsDb(store).promote_local_project(&promoted)?;
     Ok(promoted)
 }
 
@@ -510,9 +602,9 @@ fn undo_promotion(source: &Path, target: &Path, project_id: &str, tip: &str) -> 
         ));
     }
     unmark(source, project_id);
-    git::git(Some(source), &["worktree", "repair"])?;
-    if git::git(Some(source), &["rev-parse", "HEAD"])? != tip {
-        git::git(Some(source), &["reset", "--keep", "--quiet", tip])?;
+    system::git::run(Some(source), &["worktree", "repair"])?;
+    if system::git::run(Some(source), &["rev-parse", "HEAD"])? != tip {
+        system::git::run(Some(source), &["reset", "--keep", "--quiet", tip])?;
     }
     Ok(())
 }
@@ -522,15 +614,15 @@ pub fn new_project_place(name: &str, path: &str) -> Result<(String, PathBuf)> {
     if name.is_empty() {
         return Err(system::error::anyhow!("Give the project a name."));
     }
-    if under_home(path.trim()).is_none() && !Path::new(path.trim()).is_absolute() {
+    if system::paths::under_home(path.trim()).is_none() && !Path::new(path.trim()).is_absolute() {
         return Err(system::error::anyhow!(
             "{} is not a full path; give the folder as one, such as ~/OpenResearch/{}.",
             path.trim(),
-            slugify(name)
+            system::paths::slugify(name)
         ));
     }
-    let target = expand_path(path)?;
-    if target.starts_with(system::data_dir::data_dir()) {
+    let target = system::paths::expand_path(path)?;
+    if target.starts_with(system::paths::data_dir()) {
         return Err(system::error::anyhow!(
             "{} is inside OpenResearch's data folder; choose a folder of your own.",
             target.display()
@@ -545,18 +637,24 @@ pub fn new_project_place(name: &str, path: &str) -> Result<(String, PathBuf)> {
     Ok((name.to_string(), target))
 }
 
-pub fn split_chat_project(
+fn split(
     store: &Store,
+    owners: store::Owners,
     project: &LocalProject,
-    requester: &str,
-    owner: &str,
-    sessions: &[String],
-    request: &ChatProjectMove,
+    change: Move,
 ) -> Result<LocalProject> {
+    let Move {
+        requester,
+        owner,
+        request,
+        claim,
+        adopt,
+    } = change;
     let (name, target) = new_project_place(&request.name, &request.path)?;
-    let worktree = git::existing_session_worktree_path(store, project, owner)?;
+    let worktree = git::existing_session_worktree_path(store, owners, project, owner)?;
     let has_worktree = worktree.join(".git").exists();
-    if has_worktree && !git::git(Some(&worktree), &["diff", "--cached", "--name-only"])?.is_empty()
+    if has_worktree
+        && !system::git::run(Some(&worktree), &["diff", "--cached", "--name-only"])?.is_empty()
     {
         return Err(system::error::anyhow!(
             "This chat has staged changes that aren't committed. Commit or unstage them, then try again."
@@ -567,7 +665,7 @@ pub fn split_chat_project(
     } else {
         PathBuf::from(&project.repo_path)
     };
-    let head = git::git(Some(&source), &["rev-parse", "HEAD"])?;
+    let head = system::git::run(Some(&source), &["rev-parse", "HEAD"])?;
     let id = uuid::Uuid::new_v4().to_string();
     let moved = git::session_worktree_path(&id, owner);
     let old_link = if has_worktree {
@@ -587,6 +685,7 @@ pub fn split_chat_project(
             moved: moved.clone(),
             old_link: old_link.clone(),
         },
+        claim,
     )?;
     let created = (|| -> Result<LocalProject> {
         let staged = staged_copy(&target, &id);
@@ -596,16 +695,16 @@ pub fn split_chat_project(
             git::init_repository_on_branch(&staged, "main")?;
             std::fs::write(ownership_mark(&staged, &id), "")?;
             // Lowercase: git folds this value with the user's locale, and `updateInstead` fails in Turkish.
-            git::git(
+            system::git::run(
                 Some(&staged),
                 &["config", "receive.denyCurrentBranch", "updateinstead"],
             )?;
             let into = staged.to_string_lossy();
-            git::git(
+            system::git::run(
                 Some(&source),
                 &["push", "--quiet", &into, &format!("{head}:refs/heads/main")],
             )?;
-            git::git(
+            system::git::run(
                 Some(&staged),
                 &["config", "--unset", "receive.denyCurrentBranch"],
             )?;
@@ -628,7 +727,7 @@ pub fn split_chat_project(
         let created = LocalProject {
             id: id.clone(),
             name: name.clone(),
-            slug: unique_project_slug(store, &slugify(&name))?,
+            slug: unique_project_slug(store, &system::paths::slugify(&name))?,
             github_owner: String::new(),
             github_repo: String::new(),
             github_sync_enabled: false,
@@ -649,8 +748,8 @@ pub fn split_chat_project(
             Ok(None)
         };
         let done = relinked.and_then(|undo| {
-            store
-                .create_local_project_for_chats(&created, sessions)
+            ProjectsDb(store)
+                .create_local_project_for_chats(&created, adopt)
                 .inspect_err(|_| {
                     if let Some(undo) = undo {
                         undo();
@@ -680,8 +779,8 @@ pub fn split_chat_project(
 
         unmark(&target, &id);
         if has_worktree {
-            crate::hooks::hooks().relocate_agent_sessions(&worktree, &moved);
-            if let Err(error) = git::git(
+            agents::native_chats::relocate_sessions(&worktree, &moved);
+            if let Err(error) = system::git::run(
                 Some(Path::new(&project.repo_path)),
                 &["worktree", "remove", "--force", &worktree.to_string_lossy()],
             ) {
@@ -699,8 +798,12 @@ pub fn split_chat_project(
     created
 }
 
-pub fn recover_project_moves(store: &Store) {
-    let moves = match store.project_moves_in_flight() {
+pub fn recover_moves(
+    store: &Store,
+    owners: store::Owners,
+    restore: &dyn Fn(&str, &ChatProjectMove) -> Result<()>,
+) {
+    let moves = match ProjectsDb(store).project_moves_in_flight() {
         Ok(moves) => moves,
         Err(error) => {
             eprintln!("orx up: could not read interrupted project moves: {error}");
@@ -710,7 +813,7 @@ pub fn recover_project_moves(store: &Store) {
     for (project_id, state) in moves {
         let recovered = serde_json::from_value::<MoveInFlight>(state)
             .map_err(system::error::Error::from)
-            .and_then(|state| recover_move(store, &project_id, state));
+            .and_then(|state| recover_move(store, owners, &project_id, state, restore));
         match recovered {
             Ok(()) => end_move(store, &project_id),
             Err(error) => eprintln!(
@@ -720,7 +823,13 @@ pub fn recover_project_moves(store: &Store) {
     }
 }
 
-fn recover_move(store: &Store, project_id: &str, state: MoveInFlight) -> Result<()> {
+fn recover_move(
+    store: &Store,
+    owners: store::Owners,
+    project_id: &str,
+    state: MoveInFlight,
+    restore: &dyn Fn(&str, &ChatProjectMove) -> Result<()>,
+) -> Result<()> {
     let (requester, request) = match state {
         MoveInFlight::Promote {
             requester,
@@ -729,8 +838,7 @@ fn recover_move(store: &Store, project_id: &str, state: MoveInFlight) -> Result<
             target,
             tip,
         } => {
-            let project = store
-                .get_local_project(project_id)?
+            let project = crate::get_local_project(store, project_id)?
                 .ok_or_else(|| system::error::anyhow!("project {project_id} was not found"))?;
             if !project.is_scratch() {
                 unmark(&target, project_id);
@@ -738,7 +846,7 @@ fn recover_move(store: &Store, project_id: &str, state: MoveInFlight) -> Result<
                 return Ok(());
             }
             if !source.join(".git").exists() && owned(&target, project_id) {
-                git::git(Some(&target), &["worktree", "repair"])?;
+                system::git::run(Some(&target), &["worktree", "repair"])?;
                 record_promotion(
                     store,
                     &project,
@@ -761,9 +869,9 @@ fn recover_move(store: &Store, project_id: &str, state: MoveInFlight) -> Result<
             moved,
             old_link,
         } => {
-            if store.get_local_project(project_id)?.is_some() {
-                crate::hooks::hooks().relocate_agent_sessions(&worktree, &moved);
-                git::git(Some(&source_repo), &["worktree", "prune"])?;
+            if crate::get_local_project(store, project_id)?.is_some() {
+                agents::native_chats::relocate_sessions(&worktree, &moved);
+                system::git::run(Some(&source_repo), &["worktree", "prune"])?;
                 unmark(&target, project_id);
                 return Ok(());
             }
@@ -799,17 +907,10 @@ fn recover_move(store: &Store, project_id: &str, state: MoveInFlight) -> Result<
             (requester, request)
         }
     };
-    if store.chat_project_move(&requester)?.is_some() {
+    if owners.chats.chat_project_move(store, &requester)?.is_some() {
         return Ok(());
     }
-    store.set_chat_project_move(
-        &requester,
-        &request.name,
-        &request.path,
-        request.proposal.as_deref(),
-        request.scratch,
-    )?;
-    Ok(())
+    restore(&requester, &request)
 }
 
 fn only_git_link(dir: &Path) -> Result<bool> {
@@ -822,9 +923,9 @@ fn only_git_link(dir: &Path) -> Result<bool> {
 }
 
 fn relink_worktree(worktree: &Path, moved: &Path, repo: &Path) -> Result<Option<impl FnOnce()>> {
-    let head = git::git(Some(worktree), &["rev-parse", "HEAD"])?;
+    let head = system::git::run(Some(worktree), &["rev-parse", "HEAD"])?;
     system::paths::create_dir_all(moved.parent().unwrap_or(moved))?;
-    git::git(
+    system::git::run(
         Some(repo),
         &[
             "worktree",
@@ -856,7 +957,7 @@ fn relink_worktree(worktree: &Path, moved: &Path, repo: &Path) -> Result<Option<
     };
     let linked = std::fs::write(moved.join(".git"), new_link)
         .map_err(system::error::Error::from)
-        .and_then(|()| git::git(Some(moved), &["reset", "--quiet"]).map(drop));
+        .and_then(|()| system::git::run(Some(moved), &["reset", "--quiet"]).map(drop));
     match linked {
         Ok(()) => Ok(Some(undo)),
         Err(error) => {
@@ -899,7 +1000,7 @@ fn move_repository(from: &Path, to: &Path, staged: &Path) -> Result<()> {
 }
 
 #[derive(Default)]
-pub struct CreateProjectOptions {
+pub struct CreateOptions {
     pub create_folder: bool,
     pub require_new_folder: bool,
     pub initialize_git: bool,

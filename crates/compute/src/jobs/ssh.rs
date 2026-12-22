@@ -1,8 +1,8 @@
 pub mod cleanup;
 
-use crate::api::RunSpec;
-use remote::ssh::sh_quote;
+use crate::backend::RunSpec;
 use system::error::{anyhow, Result};
+use system::process::sh_quote;
 
 pub fn remote_run_dir(root: Option<&str>, run_id: &str) -> String {
     match root {

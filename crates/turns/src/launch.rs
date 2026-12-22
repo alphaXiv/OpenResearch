@@ -4,23 +4,23 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 
 use crate::ctx::TurnCtx;
-use crate::slot::{ActiveTurn, SlotHolder, TurnGuard, TurnState};
-use crate::steer::{SteerReceiver, TurnSettings};
+use crate::db::TurnsDb;
+use crate::slot::{ActiveTurn, Reservation, SlotHolder, TurnState};
+use crate::steer::SteerReceiver;
 use crate::targets::{
     remove_target_pointer_if_matches, target_event_path, target_event_pointer, target_event_start,
 };
-use crate::TurnEvent;
-use crate::{sink, Turns};
-use agents::api::DeliveryState;
+use crate::{sink, QueueQuery, Turns, Usage};
+use agents::contract::DeliveryState;
 use store::Store;
 use system::error::Result;
 use system::now_ms;
 
 impl Turns {
-    pub async fn launch_turn_ctx(
+    pub(crate) async fn launch_turn_ctx(
         self: &Arc<Self>,
         ctx: TurnCtx,
-        mut guard: TurnGuard,
+        mut guard: Reservation,
     ) -> Result<Option<String>> {
         let sid = ctx.session_id.clone();
         let turn_id = ctx.turn_id.clone();
@@ -29,17 +29,17 @@ impl Turns {
             || !matches!(turns.get(&sid), Some(TurnState::Reserved { .. }))
         {
             drop(turns);
-            let _ = Store::open().and_then(|store| store.interrupt_chat_turn(&turn_id));
-            guard.release().await;
+            let _ = Store::open().and_then(|store| TurnsDb(&store).interrupt_chat_turn(&turn_id));
+            guard.release_in_place().await;
             return Ok(None);
         }
         self.launch_turn_ctx_locked(ctx, guard, turns)
     }
 
-    pub fn launch_turn_ctx_locked(
+    pub(crate) fn launch_turn_ctx_locked(
         self: &Arc<Self>,
         mut ctx: TurnCtx,
-        guard: TurnGuard,
+        guard: Reservation,
         mut turns: tokio::sync::MutexGuard<'_, HashMap<String, TurnState>>,
     ) -> Result<Option<String>> {
         let sid = ctx.session_id.clone();
@@ -64,9 +64,11 @@ impl Turns {
         }
         let message_id = ctx.assistant.id.clone();
         let active_turn_id = turn_id.clone();
-        if agents::supports_steering(&ctx.harness) {
+        if agents::agent(&ctx.harness).is_some_and(|agent| agent.spec().caps.steering) {
             let (tx, rx) = mpsc::unbounded_channel();
-            let route = self.register_steering(&sid, tx, TurnSettings::of(&ctx));
+            let planning =
+                ctx.plan_mode || ctx.permission_mode == Some(agents::PermissionMode::Plan);
+            let route = self.register_steering(&sid, tx, planning);
             ctx.steering = Some(SteerReceiver {
                 rx,
                 host: self.clone(),
@@ -75,7 +77,7 @@ impl Turns {
             });
         }
         if !resumed {
-            Store::open()?.begin_usage_execution(
+            TurnsDb(&Store::open()?).begin_usage_execution(
                 &ctx.usage_execution_id,
                 &ctx.turn_id,
                 &ctx.harness,
@@ -86,15 +88,18 @@ impl Turns {
             if !resumed {
                 ctx.attempt_count = 1;
             }
-            let _ = Store::open().and_then(|store| {
-                store.update_chat_turn_progress(
+            if let Ok(true) = Store::open().and_then(|store| {
+                TurnsDb(&store).update_chat_turn_progress(
+                    ctx.host.owners,
                     &ctx.turn_id,
                     "running",
                     ctx.delivery_state.as_str(),
                     ctx.attempt_count,
                     None,
                 )
-            });
+            }) {
+                ctx.host.observer().turn_accepted(&ctx.turn_id);
+            }
             let profile = ctx
                 .profile
                 .as_deref()
@@ -106,11 +111,15 @@ impl Turns {
                     message: error.to_string(),
                     delivery: DeliveryState::NotSent,
                 }),
-                Ok(_) => match sink::session_harness(&ctx.harness, &ctx.session_id) {
+                Ok(_) => match sink::session_harness(
+                    ctx.host.owners.chats,
+                    &ctx.harness,
+                    &ctx.session_id,
+                ) {
                     Some(harness) => sink::run_turn(harness.as_ref(), &mut ctx).await,
                     None => Err(agents::TurnFailure {
                         kind: "unknown_harness",
-                        message: format!("unknown agent: {}", ctx.harness),
+                        message: agents::unknown_agent(&ctx.harness).to_string(),
                         delivery: DeliveryState::Rejected,
                     }),
                 },
@@ -145,7 +154,8 @@ impl Turns {
                 let failed_at = now_ms();
                 let changed = Store::open()
                     .and_then(|store| {
-                        store.fail_chat_turn(
+                        Turns::fail_turn(
+                            &store,
                             &ctx.turn_id,
                             ctx.delivery_state.as_str(),
                             &kind,
@@ -155,7 +165,6 @@ impl Turns {
                     })
                     .unwrap_or(false);
                 if changed {
-                    ctx.push_turn_failure(&kind, message.clone(), action);
                     if agents::failure_cause(&kind, &message)
                         == Some(agents::FailureCause::UsageLimit)
                     {
@@ -167,22 +176,28 @@ impl Turns {
                             );
                         }
                     }
-                    if let Some(properties) = ctx.exhausted_retry_properties(&retry_owner, &kind) {
-                        account::telemetry::capture("chat_retry_exhausted", properties);
+                    ctx.push_turn_failure(&kind, message, action);
+                    if let Some(retry) = ctx.exhausted_retry(&retry_owner, &kind) {
+                        account::telemetry::capture(account::telemetry::Event::ChatRetryExhausted(
+                            retry,
+                        ));
                     }
                 }
                 changed
             } else if let Ok(store) = Store::open() {
                 ctx.clear_retry_status();
-                store.complete_chat_turn(&ctx.turn_id).unwrap_or(false)
+                TurnsDb(&store)
+                    .complete_chat_turn(ctx.host.owners, &ctx.turn_id)
+                    .unwrap_or(false)
             } else {
                 false
             };
             if _terminal_won {
-                let _ = Store::open()
-                    .and_then(|store| store.finalize_turn_usage(&ctx.turn_id, usage_outcome));
+                let _ = Store::open().and_then(|store| {
+                    TurnsDb(&store).finalize_turn_usage(&ctx.turn_id, usage_outcome)
+                });
             }
-            account::telemetry::retry_outbox();
+            account::telemetry::retry_outbox(ctx.host.owners);
             ctx.assistant.completed_at = Some(now_ms());
             let _ = ctx.flush();
             if let Some(path) = ctx.target_event_path.as_ref() {
@@ -191,29 +206,46 @@ impl Turns {
             remove_target_pointer_if_matches(&ctx.session_id, &ctx.assistant.id);
             if let Some(usage) = &ctx.context_usage {
                 if let (Ok(store), Ok(json)) = (Store::open(), serde_json::to_value(usage)) {
-                    let _ = store.set_chat_session_context_usage(&ctx.session_id, &json);
+                    let _ = TurnsDb(&store).set_chat_session_context_usage(&ctx.session_id, &json);
                 }
             }
-            let account = (ctx.harness.as_str(), ctx.profile.as_deref());
+            let account = (&ctx.harness, ctx.profile.as_deref());
             let model = ctx.model.as_deref();
             if let Some(since) = limited_at {
                 if let Some(reset) = ctx.usage_resets.account.filter(|at| *at > now_ms()) {
-                    ctx.host.observer().usage_limit(account, None, reset, since);
+                    ctx.host.observer().usage(
+                        account,
+                        None,
+                        Usage::Limited {
+                            reset_at: reset,
+                            since,
+                        },
+                    );
                 }
                 if let (Some(model), Some(reset)) =
                     (model, ctx.usage_resets.model.filter(|at| *at > now_ms()))
                 {
-                    ctx.host
-                        .observer()
-                        .usage_limit(account, Some(model), reset, since);
+                    ctx.host.observer().usage(
+                        account,
+                        Some(model),
+                        Usage::Limited {
+                            reset_at: reset,
+                            since,
+                        },
+                    );
                 }
             } else if _terminal_won && usage_outcome == "done" && !resumed {
-                ctx.host.observer().usage_succeeded(account, model, started);
+                ctx.host
+                    .observer()
+                    .usage(account, model, Usage::Succeeded { started });
             }
             ctx.host
                 .finish_turn(&ctx.session_id, Some(&ctx.assistant.id), true)
                 .await;
-            ctx.host.observer().drain_queue(&ctx.session_id).await;
+            ctx.host
+                .observer()
+                .notify(crate::Notice::DrainQueue(&ctx.session_id))
+                .await;
         });
         self.stopped.lock().unwrap().remove(&sid);
         turns.insert(
@@ -228,7 +260,7 @@ impl Turns {
         Ok(Some(turn_id))
     }
 
-    pub async fn finish_turn(
+    pub(crate) async fn finish_turn(
         self: &Arc<Self>,
         session_id: &str,
         message_id: Option<&str>,
@@ -249,19 +281,29 @@ impl Turns {
         }
         self.cancel_pending_permissions(session_id);
         let (session, delegator) = if let Ok(store) = Store::open() {
-            let _ = store.touch_chat_session(session_id);
-            let session = store
-                .get_chat_session(session_id)
+            let _ = TurnsDb(&store).touch_chat_session(self.owners, session_id);
+            let session = self
+                .owners
+                .chats
+                .get_chat_session(&store, session_id)
                 .ok()
                 .flatten()
-                .map(|session| self.observer().session_json(Some(&store), &session, false));
-            (session, Self::delegator(&store, session_id))
+                .map(|session| self.observer().session_view(Some(&store), &session));
+            (session, self.delegator(&store, session_id))
         } else {
             (None, None)
         };
         let held = held_reply(session_id).await;
         let next = {
-            let refreshed = self.observer().refresh_queue(session_id);
+            let refreshed = match self.observer().refresh_queue(session_id) {
+                Ok(()) => true,
+                Err(error) => {
+                    eprintln!(
+                        "orx up: could not reload the queued messages of chat {session_id}, so they wait: {error:#}"
+                    );
+                    false
+                }
+            };
             let mut turns = self.slots.lock().await;
             let matches = match (turns.get(session_id), message_id) {
                 (Some(TurnState::Active(active)), Some(message_id)) => {
@@ -273,59 +315,69 @@ impl Turns {
             if !matches {
                 return;
             }
-            let drains = to_queue && refreshed && self.observer().drains_queue(session_id);
+            let drains = to_queue
+                && refreshed
+                && self.observer().queue_state(session_id, QueueQuery::Drains);
             let next = self.pass_slot(&mut turns, session_id, drains, held.as_deref());
-            let busy = next != SlotHolder::None;
-            if let Some(mut session) = session {
-                session.busy = busy;
-                self.emit(TurnEvent::ChatSession {
-                    session: Box::new(session),
-                });
+            let busy = !matches!(next, SlotHolder::None);
+            if let Some(session) = session {
+                session(busy);
             }
             self.emit_busy(session_id, busy, delegator);
             next
         };
-        self.observer().turn_ended(session_id, next).await;
+        self.observer()
+            .notify(crate::Notice::SlotPassed {
+                session_id,
+                next,
+                ended: true,
+            })
+            .await;
     }
 
-    pub fn pass_slot(
-        &self,
+    pub(crate) fn pass_slot(
+        self: &Arc<Self>,
         turns: &mut HashMap<String, TurnState>,
         session_id: &str,
         drains: bool,
-        held: Option<&dyn agents::api::HeldReply>,
+        held: Option<&dyn agents::contract::HeldReply>,
     ) -> SlotHolder {
         let admitting = !self.exiting.load(std::sync::atomic::Ordering::SeqCst)
             && !self.deleting_sessions.lock().unwrap().contains(session_id);
-        let next = if drains {
+        let next: SlotHolder<()> = if drains {
             SlotHolder::Queue
-        } else if admitting && held.is_some_and(agents::api::HeldReply::claim) {
-            SlotHolder::HeldReply
+        } else if admitting && held.is_some_and(agents::contract::HeldReply::claim) {
+            SlotHolder::HeldReply(())
         } else {
             SlotHolder::None
         };
         match next {
             SlotHolder::Queue => {
                 turns.insert(session_id.to_string(), TurnState::Draining);
+                SlotHolder::Queue
             }
-            SlotHolder::HeldReply => {
+            SlotHolder::HeldReply(()) => {
                 turns.insert(
                     session_id.to_string(),
                     TurnState::Reserved { turn_id: None },
                 );
+                SlotHolder::HeldReply(Reservation::adopt(self, session_id))
             }
             SlotHolder::None => {
                 self.release_durable_turn(session_id);
                 turns.remove(session_id);
+                SlotHolder::None
             }
         }
-        next
     }
 }
 
-pub async fn held_reply(session_id: &str) -> Option<Arc<dyn agents::api::HeldReply>> {
-    for agent in agents::builtin_agents() {
-        if let Some(held) = agent.held_reply(session_id).await {
+pub async fn held_reply(session_id: &str) -> Option<Arc<dyn agents::contract::HeldReply>> {
+    for background in agents::builtin_agents()
+        .into_iter()
+        .filter_map(|agent| agent.background())
+    {
+        if let Some(held) = background.held_reply(session_id).await {
             return Some(held);
         }
     }
@@ -333,8 +385,11 @@ pub async fn held_reply(session_id: &str) -> Option<Arc<dyn agents::api::HeldRep
 }
 
 pub async fn interrupt_background(session_id: &str) -> bool {
-    for agent in agents::builtin_agents() {
-        if agent.interrupt_background(session_id).await {
+    for background in agents::builtin_agents()
+        .into_iter()
+        .filter_map(|agent| agent.background())
+    {
+        if background.interrupt(session_id).await {
             return true;
         }
     }

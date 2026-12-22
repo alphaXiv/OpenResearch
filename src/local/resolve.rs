@@ -11,7 +11,7 @@ pub fn current_project(
     let chat = caller
         .chat_session_id
         .as_deref()
-        .map(|id| store.get_chat_session(id))
+        .map(|id| crate::OWNERS.chats.get_chat_session(store, id))
         .transpose()?
         .flatten();
     if let Some(chat) = chat {
@@ -24,8 +24,7 @@ pub fn current_project(
         return Ok(None);
     };
     let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
-    Ok(store
-        .list_local_projects()?
+    Ok(projects::list(store)?
         .into_iter()
         .filter_map(|project| {
             let root = std::path::Path::new(&project.repo_path);

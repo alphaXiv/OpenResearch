@@ -3,8 +3,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::Cx;
-use crate::codex::{AccountError, ResetOutcome};
 use crate::usage::PLANS;
+use agents_codex::{AccountError, ResetOutcome};
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -40,15 +40,15 @@ impl Command for ResetUsage {
             return Err(bad_request("A reset needs an attempt key."));
         }
         let profile = request.profile.as_deref();
-        let Some(reader) = PLANS.reader("codex", profile) else {
+        let Some(reader) = PLANS.reader(&agents_contract::Harness::Codex, profile) else {
             return Err(ApiError(
                 StatusCode::NOT_FOUND,
                 "This Codex account isn't signed in on this machine anymore.".into(),
             ));
         };
-        let home = reader.home()?;
-        let consumed = crate::codex::consume_reset(
-            crate::codex::host::host(),
+        let home = crate::usage::home(&reader)?;
+        let consumed = agents_codex::consume_reset(
+            agents_codex::host(),
             profile,
             &reader.bin,
             home.as_deref(),
@@ -57,9 +57,13 @@ impl Command for ResetUsage {
         )
         .await;
 
-        let claimed = PLANS.claim(Some(("codex", profile)), std::time::Instant::now(), true);
-        PLANS.read(claimed, crate::codex::host::host()).await;
-        cx.app.usage_changed();
+        let claimed = PLANS.claim(
+            Some((&agents_contract::Harness::Codex, profile)),
+            std::time::Instant::now(),
+            true,
+        );
+        PLANS.read(claimed).await;
+        cx.host.usage_changed();
 
         let outcome = consumed.map_err(|error| match error {
             AccountError::Unsupported => ApiError(
@@ -85,7 +89,7 @@ impl Command for ResetUsage {
             outcome,
             ResetOutcome::Reset | ResetOutcome::NothingToReset | ResetOutcome::AlreadyRedeemed
         ) {
-            cx.app.lift_usage_limit("codex", profile);
+            (cx.wiring.lift_usage_limit)(&agents_contract::Harness::Codex, profile);
         }
         Ok(UsageReset { outcome })
     }
@@ -119,7 +123,7 @@ impl Command for RecordAntigravityInvocation {
         invocation: AntigravityInvocation,
     ) -> std::result::Result<InvocationRecorded, ApiError> {
         blocking_api(move || {
-            cx.app.record_antigravity_invocation(
+            (cx.wiring.record_antigravity_invocation)(
                 &invocation.payload,
                 invocation.execution_id.as_deref(),
             )?;

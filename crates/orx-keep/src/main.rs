@@ -1,5 +1,3 @@
-#![allow(clippy::disallowed_methods)]
-
 use std::io::{BufRead, Write};
 
 fn main() {
@@ -55,9 +53,7 @@ fn main() {
                 .stdout(std::process::Stdio::null());
             #[cfg(unix)]
             std::os::unix::process::CommandExt::process_group(&mut command, 0);
-            #[allow(clippy::zombie_processes)]
-            let child = command.spawn().unwrap();
-            println!("{}", child.id());
+            println!("{}", command.spawn().unwrap().id());
             std::thread::sleep(std::time::Duration::from_secs(60));
             0
         }
