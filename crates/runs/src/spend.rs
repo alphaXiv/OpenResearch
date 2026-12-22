@@ -126,15 +126,36 @@ pub fn chat_compute(store: &Store, chat_id: &str, now: i64) -> Result<Option<Cha
     }))
 }
 
-pub fn compute_cost_usd(store: &Store, chat_id: &str, since: i64, now: i64) -> Result<u64> {
-    Ok(RunsDb(store)
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ComputeSpendUsd {
+    pub micros: u64,
+    pub unpriced: u32,
+    pub running: bool,
+}
+
+pub fn compute_spend_usd(
+    store: &Store,
+    chat_id: &str,
+    since: i64,
+    now: i64,
+) -> Result<ComputeSpendUsd> {
+    let mut spend = ComputeSpendUsd::default();
+    for run in RunsDb(store)
         .billed_runs::<Quote>(&compute::handle::BILLED, since, Some(chat_id))?
-        .iter()
+        .into_iter()
         .filter(|run| run.created_at >= since)
-        .filter_map(|run| run_cost(run, now))
-        .filter(|cost| cost.currency == "USD")
-        .map(|cost| cost.micros)
-        .sum())
+    {
+        if !run.finished {
+            spend.running = true;
+        }
+        match run_cost(&run, now) {
+            Some(Cost { currency, micros }) if currency == "USD" => spend.micros += micros,
+            Some(_) => {}
+            None if run.finished || run.started_at.is_some() => spend.unpriced += 1,
+            None => {}
+        }
+    }
+    Ok(spend)
 }
 
 fn run_cost(run: &BilledRun<Quote>, now: i64) -> Option<Cost> {
@@ -170,7 +191,7 @@ fn share(micros: u64, (start, end): (i64, i64), (from, to): (i64, i64)) -> u64 {
     ((u128::from(micros) * overlap + span / 2) / span) as u64
 }
 
-pub async fn read_modal_bills(data_dir: &Path, now: i64) -> Result<()> {
+pub async fn read_modal_bills(data_dir: &Path, now: i64) -> Result<bool> {
     let settled = (now - BILL_SETTLE).div_euclid(HOUR) * HOUR;
     let runs: Vec<_> = RunsDb(&Store::open_at(data_dir.to_path_buf())?)
         .unbilled_runs(modal::KIND, now - BILL_WINDOW)?
@@ -178,10 +199,12 @@ pub async fn read_modal_bills(data_dir: &Path, now: i64) -> Result<()> {
         .filter(|run| run.ended_at < settled && run.app == Some(modal::run_app(&run.id)))
         .collect();
     let Some(since) = runs.iter().map(|run| run.created_at).min() else {
-        return Ok(());
+        return Ok(false);
     };
+    modal::ensure_env().await?;
     let billed = modal::billed_by_app(since.max(now - REPORT_SPAN + HOUR)).await?;
     let store = Store::open_at(data_dir.to_path_buf())?;
+    let mut recorded = false;
     for run in runs {
         let Some(&micros) = run.app.and_then(|app| billed.get(&app)) else {
             continue;
@@ -190,15 +213,20 @@ pub async fn read_modal_bills(data_dir: &Path, now: i64) -> Result<()> {
             micros,
             currency: "USD".into(),
         };
-        RunsDb(&store).record_run_bill(&run.id, &cost)?;
+        recorded |= RunsDb(&store).record_run_bill(&run.id, &cost)?;
     }
-    Ok(())
+    Ok(recorded)
 }
 
-pub async fn keep_modal_bills(data_dir: std::path::PathBuf) {
+pub async fn keep_modal_bills(data_dir: std::path::PathBuf, bus: super::bus::Bus) {
     loop {
         let wait = match read_modal_bills(&data_dir, system::now_ms()).await {
-            Ok(()) => Duration::from_secs(15 * 60),
+            Ok(recorded) => {
+                if recorded {
+                    bus.publish(super::bus::RunEvent::Spend);
+                }
+                Duration::from_secs(15 * 60)
+            }
             Err(error) => {
                 eprintln!("orx up: could not read what Modal billed: {error:#}");
                 Duration::from_secs(6 * 60 * 60)

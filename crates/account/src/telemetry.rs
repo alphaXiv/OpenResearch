@@ -830,6 +830,22 @@ pub enum Event<'a> {
         duration_ms: i64,
         members: usize,
     },
+    ResearchStarted {
+        chat: &'a str,
+        trigger: &'a str,
+        harness: Harness<'a>,
+    },
+    ResearchReviewRequested {
+        chat: &'a str,
+    },
+    ResearchReviewerStarted {
+        chat: &'a str,
+        harness: Harness<'a>,
+    },
+    ResearchEnded {
+        chat: &'a str,
+        reason: &'a str,
+    },
     HarnessSetup(HarnessSetup<'a>),
     HarnessDetect {
         fill_id: uuid::Uuid,
@@ -1047,6 +1063,36 @@ impl Event<'_> {
                         "durationMinutes": duration_ms.max(0) / 60_000,
                         "members": members,
                     }),
+                )
+            }
+            Self::ResearchStarted {
+                chat,
+                trigger,
+                harness,
+            } => {
+                if !RESEARCH_TRIGGERS.contains(&trigger) {
+                    return None;
+                }
+                (
+                    "research_started",
+                    json!({ "chatRef": chat_ref(chat)?, "trigger": trigger, "harness": harness.0 }),
+                )
+            }
+            Self::ResearchReviewRequested { chat } => (
+                "research_review_requested",
+                json!({ "chatRef": chat_ref(chat)? }),
+            ),
+            Self::ResearchReviewerStarted { chat, harness } => (
+                "research_reviewer_started",
+                json!({ "chatRef": chat_ref(chat)?, "harness": harness.0 }),
+            ),
+            Self::ResearchEnded { chat, reason } => {
+                if !RESEARCH_END_REASONS.contains(&reason) {
+                    return None;
+                }
+                (
+                    "research_ended",
+                    json!({ "chatRef": chat_ref(chat)?, "reason": reason }),
                 )
             }
             Self::HarnessSetup(setup) => (
@@ -1296,6 +1342,16 @@ pub const SWARM_END_REASONS: [&str; 5] = [
     "deleted",
     "time_limit",
     "spend_limit",
+];
+
+pub const RESEARCH_TRIGGERS: [&str; 2] = ["agent", "resume"];
+pub const RESEARCH_END_REASONS: [&str; 6] = [
+    "agent",
+    "user_stopped",
+    "user_paused",
+    "setting_off",
+    "archived",
+    "deleted",
 ];
 
 pub fn swarm_roster<'a>(

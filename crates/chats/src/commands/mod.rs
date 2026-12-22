@@ -3137,7 +3137,7 @@ impl Command for Milestone {
                     format!("Chat {id} no longer exists, so it has no status report."),
                 )
             })?;
-            if request.stop && !ChatsDb(&store).end_chat_research(&id)? {
+            if request.stop && !ChatsDb(&store).end_chat_research(&id, "agent")? {
                 return Err(ApiError(
                     StatusCode::CONFLICT,
                     "This chat isn't researching on its own, so there is nothing to stop and nothing was noted. To note a change, run `orx milestone \"<what changed>\"`.".into(),

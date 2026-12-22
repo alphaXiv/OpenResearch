@@ -13,7 +13,7 @@ use turns::Reserve;
 use super::ORX_MESSAGE_PREFIX;
 use crate::db::{ChatResearch, ChatStore, ChatsDb};
 use crate::swarm::with_delegates;
-use crate::Chats;
+use crate::{Chats, TurnSubmission};
 
 const IDLE_WAIT: Duration = Duration::from_secs(2 * 60);
 
@@ -232,6 +232,11 @@ async fn consider(chat: &Arc<Chats>, research: &ChatResearch, waiting: &Waiting)
             guard,
         )
         .await;
+    if matches!(sent, Ok(TurnSubmission::Started(_))) {
+        account::telemetry::capture(account::telemetry::Event::ResearchReviewRequested {
+            chat: id,
+        });
+    }
     if let Err(error) = sent {
         if let Err(record) =
             Store::open().and_then(|store| ChatsDb(&store).record_chat_research_wake(id, now))

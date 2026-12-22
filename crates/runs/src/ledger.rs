@@ -34,7 +34,11 @@ impl Ledger for Engine {
     }
 
     fn record_run_price(&self, run_id: &str, quote: &Quote) -> Result<bool> {
-        RunsDb(&self.store()).record_run_price(run_id, quote)
+        let recorded = RunsDb(&self.store()).record_run_price(run_id, quote)?;
+        if recorded {
+            self.bus.publish(super::bus::RunEvent::Spend);
+        }
+        Ok(recorded)
     }
 
     fn launch_spec(&self, run_id: &str) -> Result<Option<LaunchSpec>> {

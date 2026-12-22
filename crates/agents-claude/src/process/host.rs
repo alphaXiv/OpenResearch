@@ -1046,7 +1046,7 @@ async fn spawn_client(
             crate::process::native::claude_secure_storage_config_dir(),
         );
     }
-    spec.events.prepare_command(&mut cmd)?;
+    spec.events.prepare_command(&mut cmd).await?;
     if let Some(model) = &invocation_model {
         cmd.env(
             "ORX_INVOCATION_CONTEXT",
