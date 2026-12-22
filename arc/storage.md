@@ -48,7 +48,7 @@ A run's output is an append-only file, never rows in the store, so reading it ne
 
 ## Agent homes
 
-Agents run in homes orx prepares under the data directory, with their own session stores and the user's sign-in ([agents](agents.md#isolation)); chats created before isolation keep resolving to the user's own stores. These homes hold live SQLite files, which is why a move stops idle agents first. Managed agent releases live in the cache; removing an agent deletes only what orx installed for it.
+Agents run in homes orx prepares under the data directory, with their own session stores and the user's sign-in, except Codex on Windows ([agents](agents.md#isolation)); chats created before isolation keep resolving to the user's own stores. These homes hold live SQLite files, which is why a move stops idle agents first. Managed agent releases live in the cache; removing an agent deletes only what orx installed for it.
 
 ## Locks and leases
 

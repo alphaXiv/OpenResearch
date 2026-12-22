@@ -46,6 +46,7 @@ impl Command for ResetUsage {
                 "This Codex account isn't signed in on this machine anymore.".into(),
             ));
         };
+        crate::usage::home(&reader)?;
         let consumed = agents_codex::consume_reset(
             agents_codex::host(),
             profile,

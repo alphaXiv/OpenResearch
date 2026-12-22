@@ -603,13 +603,7 @@ pub(super) fn has_chatgpt_oauth(native_store: NativeStore, profile: Option<&str>
 pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
     let mut info = HarnessInfo::new(SPEC.id.clone(), &*SPEC.name);
     let home = crate::process::native::codex_home(NativeStore::Legacy);
-    let sign_in_home = match super::process::home::sign_in_home(None) {
-        Ok(home) => home,
-        Err(error) => {
-            info.agent_note = Some(format!("{error:#}"));
-            home.clone()
-        }
-    };
+    let sign_in_home = super::process::home::sign_in_home(None);
     let config_path = home.join("config.toml");
     let (config_raw, config_unreadable) = match std::fs::read_to_string(&config_path) {
         Ok(raw) => {
@@ -635,7 +629,10 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
         if !config_unreadable {
             info.auth_provider = Some("openai".to_string());
         }
-        read_auth(&sign_in_home, &mut info);
+        match &sign_in_home {
+            Ok(home) => read_auth(home, &mut info),
+            Err(error) => info.agent_note = Some(format!("{error:#}")),
+        }
     }
 
     let want_catalog = !snapshot
@@ -690,8 +687,9 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
         info.auth_state = if info.authenticated {
             agents_contract::HarnessAuthState::Ready
         } else if custom_provider.is_none()
-            && sign_in_home.join("auth.json").exists()
-            && read_json(sign_in_home.join("auth.json")).is_none()
+            && sign_in_home.as_ref().map_or(true, |home| {
+                home.join("auth.json").exists() && read_json(home.join("auth.json")).is_none()
+            })
         {
             agents_contract::HarnessAuthState::Unknown
         } else {
@@ -699,7 +697,7 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
         };
     }
     info.agent_ready = info.ready();
-    let how = if sign_in_home == home {
+    let how = if sign_in_home.is_ok_and(|sign_in| sign_in == home) {
         " with `codex login`"
     } else {
         ""
@@ -742,10 +740,11 @@ pub(super) fn plugin_skills_dirs() -> Vec<(String, PathBuf)> {
             .enable_all()
             .build()
             .ok()?;
+        let sign_in_home = super::process::home::prepare_sign_in_home(None).ok()?;
         runtime.block_on(async {
             let mut cmd = system::process::tokio_command(bin);
             cmd.args(["plugin", "list", "--json"])
-                .env("CODEX_HOME", &worker_home)
+                .env("CODEX_HOME", sign_in_home.as_ref().unwrap_or(&worker_home))
                 .current_dir(std::env::temp_dir())
                 .stdin(Stdio::null())
                 .stderr(Stdio::null())

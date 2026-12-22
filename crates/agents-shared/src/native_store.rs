@@ -205,7 +205,10 @@ pub fn prepare_links(root: &Path, lock_root: &Path, sources: &[PathBuf]) -> Resu
 
 pub fn drop_shared_file(source: &Path, destination: &Path) -> Result<()> {
     let marker = destination.with_added_extension("orx-managed-link");
-    if !marker.is_file() && !same_file::is_same_file(destination, source).unwrap_or(false) {
+    if !marker.is_file()
+        && std::fs::read_link(destination).is_err()
+        && !same_file::is_same_file(destination, source).unwrap_or(false)
+    {
         return Ok(());
     }
     for path in [destination, &marker] {
