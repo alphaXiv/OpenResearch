@@ -436,7 +436,7 @@ function Click($w, $name) {
   $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); Say "CLICK $name"
 }
 function Fixed($label, $click, [int]$wait = 260) {
-  $p = Start-Process "$Lab\app\OpenResearch.exe" -PassThru; Start-Sleep 2; $begun = Get-Date; $last = ''; $clicked = $false; $app = $null
+  $from = if ($env:APPDIR) { $env:APPDIR } else { "$Lab\app" }; $p = Start-Process "$from\OpenResearch.exe" -PassThru; Start-Sleep 2; $begun = Get-Date; $last = ''; $clicked = $false; $app = $null
   while (((Get-Date) - $begun).TotalSeconds -lt $wait) {
     $app = Get-CimInstance Win32_Process -Filter "Name='orx.exe'" | Where-Object CommandLine -match 'orx.exe"? +"?app' | Select-Object -First 1
     if (!$app) { Say "FIXED $label app process gone after $([int]((Get-Date) - $begun).TotalSeconds) s"; break }
@@ -490,3 +490,18 @@ function AsFilteredAdmin($inner) {
   $script:Cred = [pscredential]::new("$env:COMPUTERNAME\labuser", $secret); AsStandard $inner
 }
 function Scenario-fix_filtered { Prepare; HideFiles; Set-ItemProperty $Uac ConsentPromptBehaviorAdmin 0; $env:LABEL = 'filtered'; AsFilteredAdmin f_repair }
+function Scenario-f_setup { InstallApp }
+function Scenario-fix_offline_user {
+  Prepare; Copy-Item "$Lab\app\OpenResearch-Setup.exe" "$Lab\get\OpenResearch-Setup.exe" -Force
+  $v = Split-Path (Value "$Machine\ClientState\$Id" 'EBWebView') -Leaf; StopWebView
+  RunExe 'uninstall' "$Runtime\$v\Installer\setup.exe" '--uninstall --msedgewebview --system-level --force-uninstall --verbose-logging' 120
+  AsStandard u_none; $sid = (Get-LocalUser labuser).SID.Value
+  New-NetFirewallRule -DisplayName lab -Direction Outbound -Action Block -Protocol TCP -RemotePort 443 -LocalUser "D:(A;;CC;;;$sid)" | Out-Null
+  Section 'no WebView2, this user offline: new setup, then the app'; $env:APPDIR = ''; AsStandard f_setup; $env:LABEL = 'offline'; AsStandard f_repair
+  Section 'online again, no administrator'; Remove-NetFirewallRule -DisplayName lab; Set-ItemProperty $Uac ConsentPromptBehaviorUser 0; $env:LABEL = 'online'; AsStandard f_repair
+}
+function Scenario-u_none { Say 'signed in' }
+function Scenario-close_compare {
+  InstallApp
+  foreach ($turn in 1..5) { $env:APPDIR = "$env:LOCALAPPDATA\Programs\OpenResearch"; Fixed "shipped$turn" '' 45; $env:APPDIR = ''; Fixed "new$turn" '' 45 }
+}
