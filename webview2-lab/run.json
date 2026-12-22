@@ -1,1 +1,1 @@
-[{"name":"fix_filtered","os":"windows-latest"},{"name":"fix_filtered","os":"windows-11-arm"},{"name":"fix_refused","os":"windows-latest"},{"name":"fix_offline_user","os":"windows-latest"},{"name":"stuck_installer","os":"windows-latest"}]
+[{"name": "first_close", "os": "windows-latest", "n": 0}, {"name": "first_close", "os": "windows-latest", "n": 1}, {"name": "first_close", "os": "windows-latest", "n": 2}, {"name": "first_close", "os": "windows-11-arm", "n": 3}, {"name": "first_close", "os": "windows-11-arm", "n": 4}]

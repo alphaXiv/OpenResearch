@@ -509,3 +509,14 @@ function Scenario-stuck_installer {
   $line = (Get-Content "$PSScriptRoot\run-line.txt" -Raw).Trim().Replace('600000', '4000'); $env:SETUP = "$env:SystemRoot\System32\notepad.exe"
   $begun = Get-Date; $out = powershell.exe -NoProfile -Command $line 2>&1; Say "STUCK after $([int]((Get-Date) - $begun).TotalSeconds) s: $out"; Get-Process notepad -ErrorAction SilentlyContinue | Stop-Process -Force
 }
+function Scenario-first_close {
+  Prepare; AsStandard f_close
+}
+function Scenario-f_close {
+  $p = Start-Process "$Lab\app\OpenResearch.exe" -PassThru; $until = (Get-Date).AddSeconds(60); $app = $null; $w = $null
+  while ((Get-Date) -lt $until -and !$w) { Start-Sleep 1; $app = Get-CimInstance Win32_Process -Filter "Name='orx.exe'" | Where-Object CommandLine -match 'orx.exe"? +"?app' | Select-Object -First 1; if ($app) { $w = Windows $app.ProcessId | Select-Object -First 1 } }
+  Say "OPEN $(Describe $w)"; Start-Sleep 6
+  try { Say "PENDING $(Invoke-RestMethod http://127.0.0.1:4792/api/pending-work | ConvertTo-Json -Compress -Depth 6)" } catch { Say "PENDING $_" }
+  $null = [Win]::Of($app.ProcessId, $true); Start-Sleep 12
+  $w = Windows $app.ProcessId | Select-Object -First 1; Say "AFTER CLOSE $(if ($w) { Describe $w } else { 'gone' })"; Shot 'afterclose'
+}
