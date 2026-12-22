@@ -52,7 +52,7 @@ export async function issuer() {
         const key = /Bearer sk-fake/.test(req.headers.authorization ?? '')
         if (key) state.keys.push(req.headers.authorization.slice(7))
         if (state.hold) { state.held = true; await state.hold }
-        if (!key && !state.live.has(used)) return json(401, { error: { message: 'fake: token expired', code: 'token_expired' } })
+        if (key ? state.badKeys : !state.live.has(used)) return json(401, { error: { message: 'fake: token expired', code: 'token_expired' } })
       }
       const upstream = http.request(inner.url + req.url, { method: req.method, headers: req.headers }, answer => { res.writeHead(answer.statusCode, answer.headers); answer.pipe(res) })
       upstream.end(body)

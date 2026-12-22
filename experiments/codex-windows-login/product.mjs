@@ -267,6 +267,19 @@ const cases = {
     check('a chat used while signing in again works once signed in', done.type === 'complete' && after.ok, { meanwhile, done, after, ...facts(w) })
     await o.stop()
   },
+  async badkey() {
+    const w = await world('badkey', { auth: 'key' })
+    const bytes = fs.readFileSync(w.auth, 'utf8')
+    const o = await up(w, neu)
+    w.chat = await o.chat()
+    w.backend.badKeys = true
+    const failed = await o.turn(w.chat, 'rejected')
+    const login = await o.login()
+    const after = await o.state()
+    const turn = await o.turn(w.chat, 'after-sign-in')
+    check('a rejected API key: one sign-in from the app, the user\'s key file untouched', !failed.ok && login.type === 'complete' && after.own && after.auth === 'ready' && turn.ok && fs.readFileSync(w.auth, 'utf8') === bytes && !w.backend.revoked.length, { failed, login, after, turn, ...facts(w) })
+    await o.stop()
+  },
   async imported() {
     const w = await world('imported')
     const made = await terminal(w, 'mine')
@@ -329,7 +342,7 @@ const cases = {
   },
 }
 
-const groups = { all: ['bug', 'upgrade', 'alive', 'copy', 'fresh', 'key', 'imported', 'during', 'drive'], admin: ['shared'], after: ['elevated'] }
+const groups = { all: ['bug', 'upgrade', 'alive', 'copy', 'fresh', 'key', 'imported', 'during', 'badkey', 'drive'], admin: ['shared'], after: ['elevated'] }
 const picked = groups[mode] ?? mode.split(',')
 await Promise.all(picked.map(async name => {
   const started = Date.now()
