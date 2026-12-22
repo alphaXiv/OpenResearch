@@ -896,7 +896,9 @@ impl Chats {
                 "This queued message must be retried or removed.",
             ));
         }
-        if self.waits_for_sign_in(session_id) {
+        if self.waits_for_sign_in(session_id)
+            && !self.signed_in((&session.harness, session.profile_id.as_deref()))
+        {
             return Ok(SteerQueuedOutcome::Conflict(
                 "Sign in to continue this chat before sending a queued message.",
             ));

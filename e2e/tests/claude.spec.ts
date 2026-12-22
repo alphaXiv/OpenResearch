@@ -546,6 +546,7 @@ test('a Claude sign-out keeps background jobs and queued messages, and signing i
     headers: { origin: orx.url }, data: { text: 'Write the report.', clientTurnId: 'ct_follow_up' },
   })
   expect(await followUp.json()).toMatchObject({ turn: { queued: true } })
+  await expect(await page.request.post(`${orx.url}/api/chat/sessions/${evaluator}/interrupt`, { headers: { origin: orx.url } })).toBeOK()
 
   agent.script('Read the baseline.', [{ say: 'The baseline is read.' }])
   agent.script('Then plot it.', [{ say: 'The plot is ready.' }])
@@ -557,6 +558,9 @@ test('a Claude sign-out keeps background jobs and queued messages, and signing i
   await expect(page.getByText('Finished: sweep.')).toBeVisible()
 
   await page.goto(evaluating)
+  await expect(page.getByText('The second run is better.')).toBeHidden()
+  await page.getByRole('button', { name: 'Resume', exact: true }).click()
+  await expect(page.getByText('The report is ready.')).toBeVisible()
   await page.getByRole('button', { name: /^Worked for/ }).click()
   await expect(page.getByRole('feed')).toContainText(/Finished: eval\.[\s\S]*The second run is better\.[\s\S]*The report is ready\./)
   expect(residents(orx)).toHaveLength(2)

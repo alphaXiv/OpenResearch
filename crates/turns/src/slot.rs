@@ -402,6 +402,9 @@ impl Turns {
                 let mut turns = self.slots.lock().await;
                 if self.deleting_sessions.lock().unwrap().contains(session_id)
                     || turns.contains_key(session_id)
+                    || self
+                        .observer()
+                        .queue_state(session_id, crate::QueueQuery::WaitingForSignIn)
                     || !self.claim_durable_turn(session_id)
                 {
                     None

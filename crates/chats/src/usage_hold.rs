@@ -370,14 +370,13 @@ impl Chats {
                     let account = (&session.harness, session.profile_id.as_deref());
                     if !host.signed_in(account)
                         || host.turns.state().occupied(&session_id).await.is_some()
+                        || host.is_paused(&session_id)
                     {
                         tokio::time::sleep(interval).await;
                         continue;
                     }
-                    if !host.is_paused(&session_id) {
-                        host.release_chat(&session_id, account, FailureCause::SignIn, 0)
-                            .await;
-                    }
+                    host.release_chat(&session_id, account, FailureCause::SignIn, 0)
+                        .await;
                     break;
                 }
             }
@@ -385,7 +384,7 @@ impl Chats {
         true
     }
 
-    fn signed_in(&self, (harness, profile): Account<'_>) -> bool {
+    pub(super) fn signed_in(&self, (harness, profile): Account<'_>) -> bool {
         self.harnesses
             .lock()
             .unwrap()
