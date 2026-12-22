@@ -275,6 +275,35 @@ const cases = {
     const leaked = fs.readdirSync(w.data, { recursive: true }).filter(file => /\.log$/.test(file)).some(file => fs.readFileSync(path.join(w.data, file), 'utf8').includes('sk-fake-')) || o.text().includes('sk-fake-')
     check('a key on the first account: works, can be replaced, ~/.codex untouched, not in the logs', state.auth === 'ready' && state.method === 'apiKey' && turn.ok && next.ok && w.backend.keys.at(-1) === 'sk-fake-second' && fs.readFileSync(w.auth, 'utf8') === bytes && !leaked, { state, turn, next, leaked, keys: w.backend.keys, untouched: fs.readFileSync(w.auth, 'utf8') === bytes })
   },
+  async refuse() {
+    const w = await world('refuse', { auth: 'chatgpt' })
+    const before = fs.readFileSync(w.auth, 'utf8')
+    const o = await up(w, neu)
+    const own = (await o.codex()).ownSignIn
+    const answer = await o.api('/api/agent-profiles/codex/key', { apiKey: 'sk-fake-refused' }, 'PUT').catch(error => error.message)
+    check('not Windows: the first account refuses a key, ~/.codex untouched', !own && /400.*add another Codex account/.test(answer) && fs.readFileSync(w.auth, 'utf8') === before && !w.backend.revoked.length, { own, answer })
+    await o.stop()
+  },
+  async shots() {
+    const { chromium } = (await import('node:module')).createRequire(import.meta.url)('playwright')
+    const w = await world('shots')
+    const o = await up(w, neu)
+    await o.state()
+    await o.api('/api/ui-state').catch(() => {})
+    const browser = await chromium.launch()
+    for (const [name, scheme] of [['light', 'light'], ['dark', 'dark']]) {
+      const page = await (await browser.newContext({ colorScheme: scheme, deviceScaleFactor: 2, viewport: { width: 1100, height: 760 } })).newPage()
+      page.setDefaultTimeout(12000)
+      await page.goto(o.url + (process.env.SHOT_PATH || '/settings'))
+      await page.getByRole('tab', { name: 'Agents' }).click().catch(() => {})
+      await page.getByRole('button', { name: /^OpenAI Codex/ }).first().click().catch(error => console.log(error.message.slice(0, 200)))
+      await page.getByRole('button', { name: 'API key', exact: true }).scrollIntoViewIfNeeded().catch(() => {})
+      await page.waitForTimeout(500)
+      await page.screenshot({ path: `${base}/open-${name}.png` })
+    }
+    await browser.close()
+    await o.stop()
+  },
   async busy() {
     for (const account of ['fake-account', 'other-account']) {
       const w = await world(`busy-${account}`)
