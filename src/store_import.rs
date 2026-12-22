@@ -42,6 +42,22 @@ pub(crate) fn remove_with_sidecars(path: &Path) -> Result<()> {
 }
 
 pub(crate) fn prepare(dir: &Path) -> Result<()> {
+    let say = |message: String| {
+        let _ = writeln!(std::io::stderr(), "orx up: {message}");
+    };
+    let importing = dir.join(IMPORTING_STORE_FILE);
+    let upgrading = dir.join(UPGRADING_FILE);
+    let leftovers = || {
+        for leftover in [&importing, &upgrading] {
+            if let Err(error) = remove_with_sidecars(leftover) {
+                say(format!(
+                    "a leftover of the import was not removed: {error:#}"
+                ));
+            }
+        }
+    };
+    leftovers();
+
     let store = dir.join(STORE_FILE);
     if store
         .try_exists()
@@ -59,24 +75,10 @@ pub(crate) fn prepare(dir: &Path) -> Result<()> {
     }
     let source = read_only_uri(&legacy)?;
     let older = require_known_schema(&legacy, &source)?;
-    let say = |message: String| {
-        let _ = writeln!(std::io::stderr(), "orx up: {message}");
-    };
     say(format!(
         "importing {}. This can take a minute.",
         legacy.display()
     ));
-    let importing = dir.join(IMPORTING_STORE_FILE);
-    let upgrading = dir.join(UPGRADING_FILE);
-    let leftovers = || {
-        for leftover in [&importing, &upgrading] {
-            if let Err(error) = remove_with_sidecars(leftover) {
-                say(format!(
-                    "a leftover of the import was not removed: {error:#}"
-                ));
-            }
-        }
-    };
     let source = match older {
         false => source,
         true => match upgrade(&legacy, &source, &upgrading) {
@@ -152,6 +154,26 @@ pub(crate) fn prepare(dir: &Path) -> Result<()> {
         say(format!("import detail: {}.", note.detail));
     }
     Ok(())
+}
+
+#[cfg(desktop_app)]
+pub(crate) fn progress(dir: &Path) -> Option<f64> {
+    let size = |name: &str| {
+        with_sidecars(&dir.join(name))
+            .iter()
+            .filter_map(|file| file.metadata().ok())
+            .map(|file| file.len())
+            .sum::<u64>()
+    };
+    let legacy = size(LEGACY_STORE_FILE);
+    let upgrading = size(UPGRADING_FILE);
+    let written = upgrading + size(IMPORTING_STORE_FILE);
+    if legacy == 0 || written == 0 {
+        return None;
+    }
+
+    let copies = if upgrading == 0 { 2 } else { 3 };
+    Some((written as f64 / (copies * legacy) as f64).min(0.95))
 }
 
 pub(crate) fn uninitialized(path: &Path) -> Result<bool> {

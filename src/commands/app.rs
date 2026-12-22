@@ -930,8 +930,14 @@ mod imp {
         Quit,
     }
 
+    #[derive(Clone, Copy)]
+    enum StartCard {
+        Slow,
+        Migrating,
+    }
+
     enum UserEvent {
-        SlowStart,
+        SlowStart(Option<f64>),
         ServerReady,
         EngineBusy(bool),
         LoadTimedOut,
@@ -1430,6 +1436,7 @@ mod imp {
         #[cfg(target_os = "macos")]
         align_traffic_lights(&window, zoom_percent);
         let mut quit = Quit::No;
+        let mut starting = None;
         let mut ask = Ask::No;
         let mut idle = crate::commands::up::api_v2::Idle::default();
         let started = Instant::now();
@@ -1495,13 +1502,33 @@ mod imp {
                     begin_quit(&mut quit, &window, &webview, control_flow);
                 }
             }
-            Event::UserEvent(UserEvent::SlowStart)
+            Event::UserEvent(UserEvent::SlowStart(migrated))
                 if matches!(quit, Quit::No) && server_running && !links.server_ready && !super::windowless() =>
             {
-                let _ = webview.load_html(&progress_html(
-                    "Starting OpenResearch",
-                    "The first start after an update can take a minute.",
-                ));
+                match (starting, migrated) {
+                    (Some(StartCard::Migrating), Some(migrated)) => {
+                        let _ = webview.evaluate_script(&format!(
+                            "for (const bar of document.querySelectorAll('progress')) bar.value = Math.max(bar.value, {migrated})"
+                        ));
+                    }
+                    (_, Some(_)) => {
+                        starting = Some(StartCard::Migrating);
+                        let _ = webview.load_html(&progress_html(
+                            "Updating your chats",
+                            "OpenResearch is changing how it stores your chats, so they load faster. This is a one-time migration.",
+                            BAR_HTML,
+                        ));
+                    }
+                    (None, None) => {
+                        starting = Some(StartCard::Slow);
+                        let _ = webview.load_html(&progress_html(
+                            "Starting OpenResearch",
+                            "This is taking longer than usual.",
+                            SPINNER_HTML,
+                        ));
+                    }
+                    (Some(_), None) => {}
+                }
                 if !shown.replace(true) {
                     window.set_visible(true);
                     window.set_focus();
@@ -1621,6 +1648,7 @@ mod imp {
                     let _ = webview.load_html(&progress_html(
                         "Updating OpenResearch",
                         "Downloading and installing…",
+                        SPINNER_HTML,
                     ));
                 }
                 let done = proxy.clone();
@@ -1662,6 +1690,7 @@ mod imp {
                     Ok(server) => {
                         server_running = true;
                         last_stop = None;
+                        starting = None;
                         watch_server(server, proxy.clone());
                         start = Some(await_start(false, port, proxy.clone()));
                     }
@@ -1945,13 +1974,19 @@ mod imp {
   }
   .card {
     width: 420px; max-width: calc(100vw - 40px); padding: 24px;
-    border-radius: 12px; border: 1px solid rgb(128 128 128 / 0.3); background: Canvas;
+    border-radius: 12px; border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
   }
   h2 { margin: 0; font-size: 18px; font-weight: 500; }
   p { margin: 8px 0 0; display: flex; align-items: center; gap: 8px; opacity: 0.6; }
+  progress {
+    appearance: none; display: block; width: 100%; height: 4px; margin-top: 20px;
+    border: 0; border-radius: 2px; overflow: hidden;
+  }
+  progress::-webkit-progress-bar { background: color-mix(in srgb, CanvasText 15%, transparent); }
+  progress::-webkit-progress-value { background: CanvasText; transition: width 0.5s linear; }
   .spin {
     width: 14px; height: 14px; border-radius: 50%; flex-shrink: 0;
-    border: 2px solid rgb(128 128 128 / 0.4); border-top-color: currentColor;
+    border: 2px solid color-mix(in srgb, currentColor 30%, transparent); border-top-color: currentColor;
     animation: spin 0.8s linear infinite;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
@@ -1968,7 +2003,7 @@ mod imp {
   {caption}
   <div class="card" role="alertdialog" aria-busy="true">
     <h2>{title}</h2>
-    <p><span class="spin" aria-hidden="true"></span><span>{body}</span></p>
+    {body}
   </div>
 </body>
 </html>"#;
@@ -1978,7 +2013,13 @@ mod imp {
     <button title="Close" aria-label="Close" onclick="ipc.postMessage('titlebar:close')">&#xE8BB;</button>
   </div>"#;
 
-    fn progress_html(title: &str, body: &str) -> String {
+    const SPINNER_HTML: &str =
+        r#"<p><span class="spin" aria-hidden="true"></span><span>{body}</span></p>"#;
+
+    const BAR_HTML: &str = r#"<p>{body}</p>
+    <progress value="0" aria-label="{title}"></progress>"#;
+
+    fn progress_html(title: &str, body: &str, progress: &str) -> String {
         let caption = if cfg!(windows) {
             WINDOWS_CAPTION_HTML
         } else {
@@ -1986,8 +2027,8 @@ mod imp {
         };
         PROGRESS_HTML
             .replace("{caption}", caption)
+            .replace("{body}", &progress.replace("{body}", body))
             .replace("{title}", title)
-            .replace("{body}", body)
     }
 
     fn await_start(
@@ -1998,12 +2039,12 @@ mod imp {
         tokio::spawn(async move {
             let ready = serving(external_server, port);
             tokio::pin!(ready);
-            if tokio::time::timeout(Duration::from_secs(2), &mut ready)
-                .await
-                .is_err()
-            {
-                let _ = proxy.send_event(UserEvent::SlowStart);
-                ready.await;
+            let data = system::paths::data_dir();
+            let mut wait = Duration::from_secs(2);
+            while tokio::time::timeout(wait, &mut ready).await.is_err() {
+                let _ =
+                    proxy.send_event(UserEvent::SlowStart(crate::store_import::progress(&data)));
+                wait = Duration::from_millis(500);
             }
             let _ = proxy.send_event(UserEvent::ServerReady);
             tokio::time::sleep(Duration::from_secs(15)).await;
