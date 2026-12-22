@@ -125,7 +125,7 @@ function host(url: string | undefined) {
   try { return new URL(url).hostname.toLowerCase(); } catch { return undefined; }
 }
 
-const isLoopback = (hostname: string) => hostname === "localhost" || hostname === "::1" || hostname === "[::1]" || hostname.startsWith("127.");
+export const isLoopback = (hostname: string) => hostname === "localhost" || hostname === "::1" || hostname === "[::1]" || hostname.startsWith("127.");
 
 export function hostLogo(url: string | undefined): string | undefined {
   const hostname = host(url);
