@@ -138,6 +138,8 @@ function Scenario-execution_blocked {
   New-Item -Force $key | Out-Null; Set-ItemProperty $key Debugger 'C:\nowhere.exe'; Probes; Remove-Item $key -Recurse
   Section 'execute denied by ACL'; takeown /f $exe | Out-Null; icacls $exe /deny '*S-1-1-0:(X)' | Out-Null; Probes; icacls $exe /remove:d '*S-1-1-0' | Out-Null
   Section 'process killed as it starts'; $killer = Start-Job { while ($true) { Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 20 } }; Start-Sleep 3; RunProbe env; RunProbe controller; RunProbe wry; Stop-Job $killer
+}
+function Scenario-applocker {
   Section 'AppLocker denies msedgewebview2.exe'
   @"
 <AppLockerPolicy Version="1"><RuleCollection Type="Exe" EnforcementMode="Enabled">
@@ -145,7 +147,7 @@ function Scenario-execution_blocked {
 <FilePathRule Id="a61c8b2c-a319-4cd0-9690-d2177cad7b51" Name="no" Description="" UserOrGroupSid="S-1-1-0" Action="Deny"><Conditions><FilePathCondition Path="*\msedgewebview2.exe"/></Conditions></FilePathRule>
 </RuleCollection></AppLockerPolicy>
 "@ | Set-Content "$Lab\applocker.xml"
-  sc.exe config appidsvc start= auto | Out-Null; Start-Service AppIDSvc; powershell.exe -NoProfile -Command "Set-AppLockerPolicy -XmlPolicy $Lab\applocker.xml"; gpupdate /force | Out-Null; Start-Sleep 15; Probes; InstallApp; RunApp applocker 60
+  sc.exe config appidsvc start= auto | Out-Null; Start-Service AppIDSvc; powershell.exe -NoProfile -Command "Set-AppLockerPolicy -XmlPolicy $Lab\applocker.xml"; gpupdate /force | Out-Null; Start-Sleep 15; Say "AppIDSvc: $((Get-Service AppIDSvc).Status)"; & "$(Value "$Machine\ClientState\$Id" 'EBWebView')\msedgewebview2.exe" --version; Say "direct start: last exit=$LASTEXITCODE $($Error[0])"; Probes; InstallApp; RunApp applocker 60; Section 'does a repair help'; Bootstrap; RunProbe controller
 }
 function Scenario-while_running {
   Section 'browser process killed'

@@ -1,10 +1,14 @@
 [
  {
-  "name": "old_runtime_a",
+  "name": "execution_blocked",
   "os": "windows-latest"
  },
  {
-  "name": "old_runtime_b",
+  "name": "applocker",
   "os": "windows-latest"
+ },
+ {
+  "name": "applocker",
+  "os": "windows-11-arm"
  }
 ]
