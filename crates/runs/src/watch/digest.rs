@@ -573,19 +573,9 @@ fn run_json(
         values.insert(name.clone(), entry);
     }
     let progress = &run.summary["stage"];
-    let mut stages: Vec<Value> = run.body["phases"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|phase| {
+    let mut stages: Vec<Value> = super::stages(run.body, run.state)
+        .filter_map(|(phase, state)| {
             let name = phase["name"].as_str()?;
-            let state = if phase["endedAt"].is_number() {
-                "done"
-            } else if phase["startedAt"].is_number() {
-                "now"
-            } else {
-                "next"
-            };
             let mut stage = json!({"name": name, "state": state});
             if phase["planned"] == false {
                 stage["planned"] = json!(false);
@@ -843,6 +833,7 @@ pub(super) fn build(shared: &Shared, runs: &[Run], room: usize) -> Option<Digest
             reduced["runs"][0]["brief"] = entry["brief"].clone();
         }
         for field in [
+            "keptGoingAfter",
             "signals",
             "reportOn",
             "progress",

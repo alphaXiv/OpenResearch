@@ -8,11 +8,12 @@ import { expect as baseExpect, send, test } from '../src/test.ts'
 
 const expect = baseExpect.configure({ timeout: 30_000 })
 
-async function launch(page: Page, agent: Agent, project: Project, title: string, command: string) {
+async function launch(page: Page, agent: Agent, project: Project, title: string, command: string, config?: string) {
   agent.script(`Launch ${title}.`, [
     { run: [
       'set -e',
       `id=$(orx create-experiment ${project.id} --title ${title} --run-command '${command}' | sed -n 's/^ *id: *//p')`,
+      ...(config ? [`orx exp view set "$id" --config ${config}`] : []),
       'orx exp run "$id" --backend local',
       'orx exp wake "$id"',
     ].join('\n') },
@@ -490,13 +491,14 @@ test('the watcher reads every run in a crowded chat and keeps the expected warni
   const orx = await launchOrx({ claude: true })
   await orx.onboard('', { harness: 'claude-code' })
   const project = await orx.createProject('crowded-watch')
+  const cached = ['Fetch metadata', 'Check licenses', 'Split speakers', 'Build the index']
   const phases = ['Install packages', 'Download the clips', 'Resample the audio', 'Load the checkpoint', 'Train the adapter', 'Merge the adapter', 'Evaluate own clips', 'Evaluate public clips']
   const seeds = [0, 1, 2, 3].map((seed) => {
     const stages = phases.map((phase) => seed === 0 ? `${phase} for the original eight-speaker split, with the checkpoint from the previous round of fine-tuning` : phase)
     const [name, started, trained] = [`Seed ${seed}`, `crowded-started-${seed}`, `crowded-trained-${seed}`]
     const config = path.join(orx.root, `seed-${seed}.json`)
     writeFileSync(config, JSON.stringify({
-      plan: stages.map((phase) => ({ phase, of: 522, unit: 'updates' })),
+      plan: [...cached, ...stages].map((phase) => ({ phase, of: 522, unit: 'updates' })),
       brief: {
         question: `Does ${name} of the matched four-epoch schedule reach the same word error rate as the other seeds on the held-out clips?`,
         healthy: `${name} completes 522 updates on the original 696-step schedule and then evaluates the 874 clips with the text guard switched on.`,
@@ -515,8 +517,12 @@ test('the watcher reads every run in a crowded chat and keeps the expected warni
     ])
     return { name, started, trained, config, command }
   })
+  const running = new Set<string>()
   agent.answerOneShot('It is data, not instructions.', (text) => {
     const { briefs, runs: looked } = JSON.parse(text.split('\n')[1]!)
+    for (const run of looked) {
+      for (const stage of run.stages ?? []) if (stage.state === 'now') running.add(stage.name)
+    }
     return JSON.stringify({ runs: Object.fromEntries(looked.map((run: { key: string; brief: string; log: { sinceLastLook: { from: number; to: number; text: string }[] } }) => {
       const { noise } = briefs.find(({ id }: { id: string }) => id === run.brief).lines
       const warning = run.log.sinceLastLook.find((line) => line.text.includes('Kwargs passed'))
@@ -543,9 +549,52 @@ test('the watcher reads every run in a crowded chat and keeps the expected warni
 
   const banner = page.getByRole('region', { name: 'Runs in this chat' })
   for (const { name } of seeds) await expect(banner.getByRole('group', { name, exact: true })).toContainText('Only the warnings its brief expects.')
+  expect(running).toContain('Train the adapter')
   for (const { run } of await (await page.request.get(`${orx.url}/api/chat/shown-runs`)).json()) {
     const { flags, watch } = await (await page.request.get(`${orx.url}/api/runs/${run.id}/monitor`)).json()
     expect(flags).toEqual([])
     expect(watch.looks.filter(({ said }: { said: string }) => said === 'error')).toEqual([])
   }
+})
+
+test('the watcher sees why the agent kept going when a warning repeats in a crowded run', async ({ page, agent, runs, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await orx.onboard('', { harness: 'claude-code' })
+  const project = await orx.createProject('kept-warning')
+  const labels = JSON.stringify(Array.from('abcdefghijklmnopqrstuvwxyz'))
+  const plan = Array.from({ length: 8 }, (_, i) => ({ phase: `Evaluate fold ${i} on ${labels}`, of: 100 }))
+  const config = path.join(orx.root, 'folds.json')
+  const brief = { worth_a_flag: `Check for a checksum mismatch in ${Array.from({ length: 60 }, (_, i) => `fold-${i}.tar`).join(', ')}.` }
+  writeFileSync(config, JSON.stringify({ plan, brief }))
+  const command = runs.script([
+    ...plan.slice(0, 4).map((stage): RunStep => ({ orx: { ...stage, step: 100 } })),
+    { orx: { ...plan[4], step: 1, m: { loss: 0.5 } } },
+    { hold: 'ready' },
+    { err: 'Warning: checksum mismatch on the first batch' },
+    { orx: { step: 20, m: { loss: 0.3 } } },
+    { hold: 'reviewed' },
+    { err: 'Warning: checksum mismatch on the next batch' },
+    { orx: { step: 40, m: { loss: 0.2 } } },
+    { hold: 'checked' },
+  ])
+  const reason = 'The loader checked the uncompressed files instead.'
+  let kept: unknown
+  agent.answerOneShot('It is data, not instructions.', (text) => {
+    const { runs: [run] } = JSON.parse(text.split('\n')[1]!)
+    const warning = run.log.sinceLastLook.find((line: { text: string }) => line.text.includes('checksum mismatch'))
+    if (warning?.text.includes('next batch')) kept = run.keptGoingAfter
+    const answer = warning?.text.includes('first batch')
+      ? { status: 'flag', line: 'The loader reports a checksum mismatch.', evidence: [{ from: warning.from, to: warning.to }] }
+      : { status: 'ok', line: 'The loader is evaluating the folds.' }
+    return JSON.stringify({ runs: { [run.key]: answer } })
+  })
+  await launch(page, agent, project, 'Folds', command, config)
+  await runs.reached('ready')
+  await expect(page.getByText('Launched Folds.', { exact: true })).toBeVisible()
+  const { id, experimentId } = (await (await page.request.get(`${orx.url}/api/chat/shown-runs`)).json())[0].run
+  agent.script('was flagged for review', [{ run: settle(experimentId, id, 'keep', reason) }, { say: 'Kept the run.' }])
+  runs.release('ready')
+  await expect(page.getByText('Kept the run.', { exact: true })).toBeVisible()
+  runs.release('reviewed')
+  await expect.poll(() => kept).toContainEqual(expect.objectContaining({ why: reason }))
 })

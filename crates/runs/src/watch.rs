@@ -498,9 +498,9 @@ impl Now {
             .as_str()
             .unwrap_or_default()
             .to_owned();
-        let ended = self.body["phases"].as_array().map_or(0, |phases| {
-            phases.iter().filter(|p| p["endedAt"].is_number()).count()
-        });
+        let ended = stages(&self.body, &self.run.status)
+            .take_while(|(_, state)| *state == "done")
+            .count();
         (name, ended)
     }
 
@@ -1594,6 +1594,30 @@ fn series(body: &Value, name: &str) -> Vec<(f64, f64)> {
 
 fn in_setup(body: &Value) -> bool {
     body["setup"].is_object()
+}
+
+fn stages<'a>(body: &'a Value, status: &'a str) -> impl Iterator<Item = (&'a Value, &'a str)> {
+    let current = body["stageOrder"]["index"].as_u64().map(|i| i as usize);
+    let active_state = if crate::db::is_terminal_status(status) {
+        status
+    } else {
+        "now"
+    };
+
+    body["phases"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter(|(_, phase)| phase["skipped"] != true)
+        .map(move |(index, phase)| {
+            let state = match current {
+                Some(active) if index == active => active_state,
+                Some(active) if index < active => "done",
+                _ => "next",
+            };
+            (phase, state)
+        })
 }
 
 fn bound_signals(body: &Value, summary: &Value) -> Vec<String> {
