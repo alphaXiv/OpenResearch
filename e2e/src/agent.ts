@@ -8,6 +8,8 @@ export type Step = { say: string } | { think: string } | { plan: string } | { ho
   | { permissionAfterReply: string }
   | { question: string; options: string[] }
   | { usageLimit: 'fable' | 'credits' | 'both' | 'account' | 'weekly' | 'model' | 'unknown' }
+  | { signOut: true }
+  | { background: string }
   | { nativeRetry: string }
   | { fail: string; wake: string }
   | { subagent: string }
