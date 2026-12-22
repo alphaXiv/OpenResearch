@@ -193,7 +193,7 @@ flowchart LR
 
 - **Declaring commands:** each command is a struct implementing `Command`, listed in a plain `macro_rules!` registry. No proc-macro crate.
 - **Generated files:** `ui/src/api.schema.json` and `ui/src/api.gen.ts` are both committed. They are regenerated, never edited by hand, and marked `linguist-generated`.
-- **Staleness check:** runs in the merge queue, which already builds `orx` for e2e. PR CI adds no build.
+- **Staleness check:** runs in the e2e job, which already builds `orx`.
 - **Dashboard state:** `WorkspaceState` stays in `orx`, and the store persists it through its generic JSON accessor.
 - **Usage and cost:** token usage lives in `agents`, run spend in `runs`. The combined usage views are commands in `orx`.
 - **Public-IP lookup:** the ipaddress.to call in `up/network.rs` is already on the storage egress list (the remote network check). It stays with its handler.
