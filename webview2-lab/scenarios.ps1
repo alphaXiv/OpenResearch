@@ -416,3 +416,71 @@ function Scenario-pv_newer {
   Section 'only the pv value removed, then the bootstrapper'; DropPv; State; Bootstrap; State; Probes
   Section 'files damaged in place, registered version newer'; StopWebView; $dir = Value "$Machine\ClientState\$Id" 'EBWebView'; Remove-Item "$dir\msedge.dll" -Force; Set-ItemProperty "$Machine\Clients\$Id" pv '999.0.0.0'; Bootstrap; RunProbe controller; DropPv; Bootstrap; State; Probes
 }
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes -ErrorAction SilentlyContinue
+Add-Type @'
+using System; using System.Runtime.InteropServices;
+public static class Dpi {
+  [DllImport("user32.dll")] static extern IntPtr GetWindowDpiAwarenessContext(IntPtr h);
+  [DllImport("user32.dll")] static extern int GetAwarenessFromDpiAwarenessContext(IntPtr c);
+  public static int Of(IntPtr h) { return GetAwarenessFromDpiAwarenessContext(GetWindowDpiAwarenessContext(h)); }
+}
+'@
+function Windows($id) {
+  $by = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$id)
+  [System.Windows.Automation.AutomationElement]::RootElement.FindAll('Children', $by) | Where-Object { $_.Current.Name -and !$_.Current.IsOffscreen }
+}
+function Describe($w) { $all = $w.FindAll('Descendants', [System.Windows.Automation.Condition]::TrueCondition); "title='$($w.Current.Name)' class=$($w.Current.ClassName) dpi=$([Dpi]::Of([IntPtr]$w.Current.NativeWindowHandle)) :: $((($all | ForEach-Object { "$($_.Current.ControlType.ProgrammaticName -replace 'ControlType.'):$($_.Current.Name)" }) | Select-Object -First 14) -join ' | ')" }
+function Click($w, $name) {
+  $by = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, $name)
+  $b = $w.FindFirst('Descendants', $by); if (!$b) { Say "  no button $name"; return }
+  $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); Say "CLICK $name"
+}
+function Fixed($label, $click, [int]$wait = 260) {
+  $p = Start-Process "$Lab\app\OpenResearch.exe" -PassThru; Start-Sleep 2; $begun = Get-Date; $last = ''; $clicked = $false; $app = $null
+  while (((Get-Date) - $begun).TotalSeconds -lt $wait) {
+    $app = Get-CimInstance Win32_Process -Filter "Name='orx.exe'" | Where-Object CommandLine -match 'orx.exe"? +"?app' | Select-Object -First 1
+    if (!$app) { Say "FIXED $label app process gone after $([int]((Get-Date) - $begun).TotalSeconds) s"; break }
+    $w = Windows $app.ProcessId | Select-Object -First 1
+    if ($w) {
+      $text = Describe $w
+      if ($w.Current.Name -ne $last) { $last = $w.Current.Name; Say "FIXED $label at $([int]((Get-Date) - $begun).TotalSeconds) s: $text"; Start-Sleep 1; Shot "$label-$($last -replace '[^A-Za-z]')"
+        if ($last -match "can.t open its window" -and !$clicked) { $clicked = $true; Click $w $click; Start-Sleep 1; continue }
+        if ($last -eq 'OpenResearch stopped') { Click $w 'OK'; Start-Sleep 2; continue }
+        if ($last -notmatch 'can.t open') { Start-Sleep 6; Shot "$label-open"; $null = [Win]::Of($app.ProcessId, $true); Start-Sleep 6 }
+      }
+    }
+    Start-Sleep -Milliseconds 400
+  }
+  $left = Get-CimInstance Win32_Process -Filter "Name='orx.exe'" | ForEach-Object CommandLine; Say "FIXED $label left running: $(if ($left) { $left -join ' ; ' } else { 'none' })"
+  Say "FIXED $label temp folders: $((Get-ChildItem $env:TEMP -Filter '.orx-update-*' -ErrorAction SilentlyContinue).Count)"; StopWebView
+}
+function Scenario-f_repair { State; RunProbe version; Fixed $env:LABEL 'Repair'; State; RunProbe controller }
+function Scenario-f_quit { Fixed quit 'Quit' 30 }
+function AsLimited($inner, $label) {
+  $out = "$Lab\out-$([guid]::NewGuid().ToString('N')).txt"
+  $a = New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c set LABEL=$label&& `"C:\Program Files\PowerShell\7\pwsh.exe`" -NoProfile -ExecutionPolicy Bypass -File $Lab\src\lab.ps1 -Scenario $inner > $out 2>&1"
+  Register-ScheduledTask lab -Force -Action $a -Principal (New-ScheduledTaskPrincipal -UserId "$env:COMPUTERNAME\$env:USERNAME" -LogonType Interactive -RunLevel Limited) | Out-Null
+  Start-ScheduledTask lab; Start-Sleep 3; $until = (Get-Date).AddMinutes(8)
+  while ((Get-ScheduledTask lab).State -eq 'Running' -and (Get-Date) -lt $until) { Start-Sleep 2 }
+  Get-Content $out | ForEach-Object { Say "[limited] $_" }
+}
+$Uac = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+function Block($on) { $h = 'C:\Windows\System32\drivers\etc\hosts'; if ($on) { Copy-Item $h "$Lab\hosts"; Add-Content $h '0.0.0.0 go.microsoft.com' } else { Copy-Item "$Lab\hosts" $h -Force }; ipconfig /flushdns | Out-Null }
+function Scenario-fix_admin {
+  Prepare; Section 'healthy: nothing new appears'; $env:LABEL = 'healthy'; Scenario-f_repair
+  Section '#1223: files gone, limited admin, prompt approved by policy'; Set-ItemProperty $Uac ConsentPromptBehaviorAdmin 0; HideFiles; AsLimited f_quit quit; AsLimited f_repair approved
+}
+function Scenario-fix_refused {
+  Prepare; HideFiles; Section 'standard user, elevation refused by policy'; Set-ItemProperty $Uac ConsentPromptBehaviorUser 0; $env:LABEL = 'refused'; AsStandard f_repair
+}
+function Scenario-fix_offline {
+  Prepare; HideFiles; Section 'go.microsoft.com unreachable'; Block $true; $env:LABEL = 'offline'; Scenario-f_repair
+  Section 'back online, same click'; Block $false; $env:LABEL = 'online'; Scenario-f_repair
+}
+function Scenario-fix_first_install {
+  Prepare; $v = Split-Path (Value "$Machine\ClientState\$Id" 'EBWebView') -Leaf; StopWebView
+  RunExe 'uninstall' "$Runtime\$v\Installer\setup.exe" '--uninstall --msedgewebview --system-level --force-uninstall --verbose-logging' 120
+  Section 'new setup, offline, no WebView2'; Block $true; Copy-Item "$Lab\app\OpenResearch-Setup.exe" "$Lab\get\OpenResearch-Setup.exe" -Force; InstallApp; Block $false; $env:LABEL = 'afterofflinesetup'; Set-ItemProperty $Uac ConsentPromptBehaviorAdmin 0; AsLimited f_repair afterofflinesetup
+  Section 'removed again, new setup online'; Get-ChildItem "$env:LOCALAPPDATA\Microsoft\EdgeWebView" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue; Remove-Item "$($Views['HKCU'])\Clients\$Id" -Recurse -ErrorAction SilentlyContinue; InstallApp; State; $env:LABEL = 'aftersetup'; Scenario-f_repair
+}
+function Scenario-fix_override { Prepare; $env:WEBVIEW2_BROWSER_EXECUTABLE_FOLDER = 'C:\nowhere'; $env:LABEL = 'override'; Scenario-f_repair }
