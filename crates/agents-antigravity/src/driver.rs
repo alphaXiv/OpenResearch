@@ -556,18 +556,20 @@ fn question_parts(tool_id: &str, input: Option<&Value>, prior: &[WirePart]) -> V
         .collect()
 }
 
+pub fn proposed_plan(part: &WirePart) -> Option<&str> {
+    let input = part.state.as_ref()?.input.as_ref()?;
+    (input.pointer("/ArtifactMetadata/RequestFeedback") == Some(&Value::Bool(true)))
+        .then(|| input["Content"].as_str())
+        .flatten()
+        .filter(|plan| !plan.trim().is_empty())
+}
+
 fn plan_card(parts: &[WirePart], assistant_id: &str) -> Option<WirePart> {
-    let artifact = parts.iter().rev().find_map(|part| {
-        let input = part.state.as_ref()?.input.as_ref()?;
-        (input.pointer("/ArtifactMetadata/RequestFeedback") == Some(&Value::Bool(true)))
-            .then(|| input["Content"].as_str())
-            .flatten()
-            .filter(|plan| !plan.trim().is_empty())
-    });
-    let plan = match artifact {
-        Some(plan) => plan,
-        None => agents_shared::last_text(parts)?,
-    };
+    let plan = parts
+        .iter()
+        .rev()
+        .find_map(proposed_plan)
+        .or_else(|| agents_shared::last_text(parts))?;
     Some(agents_shared::plan_card(assistant_id, plan, true))
 }
 

@@ -177,6 +177,18 @@ test('a message queued behind a Cursor turn survives orx up crashing and runs on
   expect(turns(orx)).toHaveLength(2)
 })
 
+test('a long Cursor plan is shown whole for approval', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ cursor: true })
+  await openCursor(orx, page, 'cursor-long-plan')
+  const plan = Array.from({ length: 800 }, (_, n) => `Step ${n}: train variant ${n} and record its loss.`).join('\n\n')
+  agent.script('Plan the sweep.', [{ plan }, { say: 'The sweep is planned.' }])
+  await send(page, '/plan Plan the sweep.')
+  await expect(page.getByRole('button', { name: 'Reject', exact: true })).toBeVisible()
+  await expect(page.getByText('Step 400: train variant 400 and record its loss.', { exact: true })).toBeAttached()
+  const plans = (await chatState(page)).messages.flatMap(({ parts }) => parts).flatMap(({ prompt }) => prompt?.plan ?? [])
+  expect(plans).toEqual([plan])
+})
+
 test('marking a chat done stops its running Cursor turn', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ cursor: true })
   const project = await openCursor(orx, page, 'cursor-done')

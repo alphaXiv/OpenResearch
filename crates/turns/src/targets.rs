@@ -611,9 +611,10 @@ fn cap_tool_input(input: &mut Value) {
 
 pub fn cap_tool_parts(parts: &mut [WirePart]) {
     for part in parts.iter_mut() {
+        let plan = agents::proposes_plan(part);
         if let Some(state) = part.state.as_mut() {
             preserve_tool_targets(state);
-            if state.status != "running" {
+            if state.status != "running" && !plan {
                 if let Some(input) = state.input.as_mut() {
                     cap_tool_input(input);
                 }
