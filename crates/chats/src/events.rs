@@ -162,10 +162,11 @@ impl SessionHost for ChatEvents {
         }
     }
 
-    fn prepare_command(&self, command: &mut tokio::process::Command) -> Result<()> {
+    async fn prepare_command(&self, command: &mut tokio::process::Command) -> Result<()> {
         let up_port = self.host.upgrade().and_then(|host| host.up_port());
         self.env
             .prepare(command, &self.session_id, &self.harness, up_port)
+            .await
     }
 
     async fn playbook(&self, skills_dir: Option<&'static str>) -> Result<(PathBuf, PathBuf)> {
