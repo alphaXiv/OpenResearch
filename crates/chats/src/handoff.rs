@@ -160,11 +160,10 @@ pub fn snapshot<'a>(
             entries.push((index, entry));
         }
     }
-    for (index, message) in messages
-        .iter()
-        .enumerate()
-        .rev()
-        .filter(|(_, message)| message.role == "assistant")
+    for (index, message) in
+        messages.iter().enumerate().rev().filter(|(_, message)| {
+            message.role == "assistant" && !delegation::is_prompt_card(message)
+        })
     {
         if latest.is_some_and(|(_, latest)| latest.id == message.id) {
             continue;

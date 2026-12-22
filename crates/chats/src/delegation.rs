@@ -170,26 +170,53 @@ pub fn answer(store: &Store, assistant_message_id: &str) -> Result<String> {
 
 const REF_HEX: usize = 8;
 
+fn is_ref_word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '-'
+}
+
+fn is_ref_hex(text: &str) -> bool {
+    text.len() == REF_HEX && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+pub(crate) fn is_prompt_card(message: &StoredChatMessage) -> bool {
+    if message.role != "assistant" {
+        return false;
+    }
+    let parts = stored_to_wire(message).parts;
+    !parts.is_empty() && parts.iter().all(|part| part.kind == "prompt")
+}
+
+fn listed_in_transcript(message: &StoredChatMessage) -> bool {
+    matches!(message.role.as_str(), "user" | "assistant") && !is_prompt_card(message)
+}
+
 pub fn message_ref(message_id: &str) -> String {
-    let len = "msg_".len() + REF_HEX;
-    message_id.get(..len).unwrap_or(message_id).to_string()
+    let short = message_id
+        .strip_prefix("msg_")
+        .and_then(|rest| rest.get(..REF_HEX))
+        .filter(|hex| is_ref_hex(hex));
+    match short {
+        Some(hex) => format!("msg_{hex}"),
+        None => message_id.to_string(),
+    }
 }
 
 pub fn expand_refs(store: &Store, text: &str) -> Result<String> {
     let mut expanded = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(start) = rest.find("msg_") {
-        let end = start + "msg_".len() + REF_HEX;
-        let cited = rest
-            .get(start..end)
-            .filter(|cited| is_ref(rest, start, cited))
-            .map(|cited| cited_message(store, cited))
-            .transpose()?
-            .flatten()
-            .map(|message| quote(&message))
-            .transpose()?;
+        let end = rest[start..]
+            .char_indices()
+            .find(|(_, c)| !is_ref_word(*c))
+            .map_or(rest.len(), |(offset, _)| start + offset);
+        let cited = if rest[..start].chars().next_back().is_some_and(is_ref_word) {
+            None
+        } else {
+            cited_message(store, &rest[start..end])?
+        };
         match cited {
-            Some(quote) => {
+            Some(message) => {
+                let quote = quote(&message)?;
                 expanded.push_str(rest[..start].trim_end());
                 expanded.push_str(&quote);
                 rest = rest[end..].trim_start();
@@ -202,14 +229,6 @@ pub fn expand_refs(store: &Store, text: &str) -> Result<String> {
     }
     expanded.push_str(rest);
     Ok(expanded.trim().to_string())
-}
-
-fn is_ref(text: &str, start: usize, cited: &str) -> bool {
-    let word = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
-    let hex = &cited["msg_".len()..];
-    hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        && !text[..start].ends_with(word)
-        && !text[start + cited.len()..].starts_with(word)
 }
 
 pub fn cited_message(store: &Store, cited: &str) -> Result<Option<StoredChatMessage>> {
@@ -458,7 +477,7 @@ pub fn transcript(
     let selected: Vec<_> = path[..end]
         .iter()
         .copied()
-        .filter(|message| matches!(message.role.as_str(), "user" | "assistant"))
+        .filter(|message| listed_in_transcript(message))
         .rev()
         .take(limit)
         .collect();
@@ -467,20 +486,27 @@ pub fn transcript(
         .rev()
         .map(|message| crate::handoff::snapshot([*message], 8 * 1024))
         .collect();
-    Ok(if recent.is_empty() {
-        format!("Chat `{session_id}` has no messages yet.")
-    } else {
-        let mut text = recent.join("\n\n");
-        if end > selected.len() {
-            if let Some(oldest) = selected.last() {
-                text.push_str(&format!(
-                    "\n\nOlder messages: `read {{\"before\":\"{}\",\"limit\":{limit}}}`.",
-                    message_ref(&oldest.id)
-                ));
-            }
+    if recent.is_empty() {
+        return Ok(format!("Chat `{session_id}` has no messages yet."));
+    }
+    let mut text = recent.join("\n\n");
+    if let Some(oldest) = selected.last() {
+        let older = path[..end]
+            .iter()
+            .position(|message| message.id == oldest.id)
+            .is_some_and(|index| {
+                path[..index]
+                    .iter()
+                    .any(|message| listed_in_transcript(message))
+            });
+        if older {
+            text.push_str(&format!(
+                "\n\nOlder messages: `read {{\"before\":\"{}\",\"limit\":{limit}}}`.",
+                message_ref(&oldest.id)
+            ));
         }
-        text
-    })
+    }
+    Ok(text)
 }
 
 pub fn read_message(message: &StoredChatMessage) -> Result<String> {
