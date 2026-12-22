@@ -375,9 +375,11 @@ test('retrying a side question after late delivery reuses its turn ID and reache
   await expect(page.getByText('Use the baseline.')).toBeVisible()
 
   const endpoint = '**/api/chat/sessions/*/message'
+  const checks = '**/api/chat/sessions/*/submissions/*'
   await page.route(endpoint, (route) => route.abort('connectionfailed'), { times: 1 })
+  await page.route(checks, (route) => route.continue())
   const first = page.waitForRequest(endpoint)
-  const check = page.waitForResponse('**/api/chat/sessions/*/submissions/*')
+  const check = page.waitForResponse(checks)
   const question = 'Which batch size?'
   await send(page, `/side ${question}`)
   const request = await first
@@ -421,7 +423,7 @@ test('a lost send stays pending until the remote confirms it once', async ({ pag
   await page.goBack()
   await expect(page).toHaveURL(new RegExp(`/projects/${local.id}`))
   const missing = page.waitForResponse(check)
-  await page.unroute(checks)
+  await page.route(checks, (route) => route.continue())
   expect(await (await missing).json()).toEqual({ accepted: false })
   await page.goForward()
   await expect(composer(page)).toHaveText(prompt)
