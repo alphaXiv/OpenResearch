@@ -41,7 +41,7 @@ const DESKTOP_SSH_AGENT: &str = r#"exec launchctl print "gui/$(id -u)""#;
 const DESKTOP_SSH_AGENT: &str = "exec systemctl --user show-environment";
 
 #[cfg(unix)]
-pub fn offer_desktop_ssh_agent(command: &mut std::process::Command) {
+pub async fn offer_desktop_ssh_agent(command: &mut std::process::Command) {
     const KEY: &str = "SSH_AUTH_SOCK";
     let chosen = command.get_envs().any(|(key, _)| key == KEY);
     let inherited = var(KEY).is_some_and(|socket| std::path::Path::new(&socket).exists());
@@ -52,6 +52,7 @@ pub fn offer_desktop_ssh_agent(command: &mut std::process::Command) {
     let lookup = async {
         let answer = crate::process::tokio_command("/bin/sh")
             .args(["-c", DESKTOP_SSH_AGENT])
+            .stdin(std::process::Stdio::null())
             .kill_on_drop(true)
             .output();
         let answer = tokio::time::timeout(Duration::from_secs(5), answer)
@@ -66,8 +67,7 @@ pub fn offer_desktop_ssh_agent(command: &mut std::process::Command) {
         );
         anyhow::Ok(String::from_utf8_lossy(&answer.stdout).into_owned())
     };
-    let answer = tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(lookup));
-    let answer = match answer {
+    let answer = match lookup.await {
         Ok(answer) => answer,
         Err(error) => {
             eprintln!(
@@ -87,7 +87,7 @@ pub fn offer_desktop_ssh_agent(command: &mut std::process::Command) {
 }
 
 #[cfg(windows)]
-pub fn offer_desktop_ssh_agent(_: &mut std::process::Command) {}
+pub async fn offer_desktop_ssh_agent(_: &mut std::process::Command) {}
 
 pub use crate::invocation::{follow_up, no_run_command, orx};
 pub use crate::session::{

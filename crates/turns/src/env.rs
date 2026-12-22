@@ -171,14 +171,16 @@ impl AgentEnv {
         })
     }
 
-    pub fn prepare(
+    pub async fn prepare(
         &self,
         cmd: &mut tokio::process::Command,
         session_id: &str,
         harness: &agents::Harness,
         up_port: Option<u16>,
     ) -> Result<()> {
-        set_chat_session_env(cmd, session_id, harness, up_port, self)
+        set_chat_session_env(cmd, session_id, harness, up_port, self)?;
+        system::shell_env::offer_desktop_ssh_agent(cmd.as_std_mut()).await;
+        Ok(())
     }
 }
 
@@ -220,7 +222,6 @@ fn set_chat_session_env(
             cmd.env(key, value);
         }
     }
-    system::shell_env::offer_desktop_ssh_agent(cmd.as_std_mut());
     cmd.env(CHAT_SESSION_ENV, session_id);
     cmd.env(CHAT_HARNESS_ENV, harness.to_string());
     cmd.env("ORX_DATA_DIR", data_dir);
