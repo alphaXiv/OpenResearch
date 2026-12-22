@@ -15,7 +15,7 @@ const FAKE_OPENCODE = [
   '}',
   'if (process.env.OPENCODE_DB) {',
   '  const db = new DatabaseSync(process.env.OPENCODE_DB)',
-  '  db.exec("CREATE TABLE IF NOT EXISTS session_v2 (id TEXT, directory TEXT); CREATE TABLE IF NOT EXISTS session_message (id TEXT, session_id TEXT, data TEXT); CREATE TABLE IF NOT EXISTS kv (key TEXT, value TEXT); CREATE TABLE IF NOT EXISTS migration (id TEXT PRIMARY KEY, time_completed INTEGER); INSERT OR IGNORE INTO migration VALUES (\'20260910120000_clear_v1_session_permission\', 1);")',
+  '  db.exec("PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS session_v2 (id TEXT, directory TEXT); CREATE TABLE IF NOT EXISTS session_message (id TEXT, session_id TEXT, data TEXT); CREATE TABLE IF NOT EXISTS kv (key TEXT, value TEXT); CREATE TABLE IF NOT EXISTS migration (id TEXT PRIMARY KEY, time_completed INTEGER); INSERT OR IGNORE INTO migration VALUES (\'20260910120000_clear_v1_session_permission\', 1); COMMIT;")',
   '  db.close()',
   '}',
   'const inline = process.env.OPENCODE_CONFIG_CONTENT ? JSON.parse(process.env.OPENCODE_CONFIG_CONTENT) : {}',

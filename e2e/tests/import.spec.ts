@@ -123,9 +123,8 @@ function rowsIn(file: string) {
   const rows = ['local_projects', 'local_experiments', 'runs', 'chat_sessions', 'chat_messages', 'chat_turns'].flatMap((table) =>
     db.prepare(`SELECT '${table} ' || id AS row FROM ${table}`).all().map(({ row }) => row),
   )
-  const broken = db.prepare('PRAGMA foreign_key_check').all()
   db.close()
-  return { rows, broken }
+  return rows
 }
 
 function digest(file: string) {
@@ -186,7 +185,6 @@ for (const version of ['0.2.30', '0.2.19']) {
     const lost = version === '0.2.19'
     if (lost) agent.script(lostRun, [{ hold: 'told' }])
     let seeded = ''
-    let before: unknown[] = []
     const orx = await launchOrx({
       claude: lost,
       seed: (root) => {
@@ -194,17 +192,26 @@ for (const version of ['0.2.30', '0.2.19']) {
         const legacy = path.join(dataDir(root), 'orx.db')
         writeFileSync(`${legacy}.upgrade`, 'An interrupted import left this behind.')
         seeded = contents(legacy, 'store_metadata')
-        before = rowsIn(legacy).rows
       },
     })
     const legacy = path.join(orx.data, 'orx.db')
     expect(existsSync(`${legacy}.upgrade`)).toBe(false)
     if (lost) await agent.reached('told')
-    expect(rowsIn(path.join(orx.data, 'store.db'))).toEqual({ rows: expect.arrayContaining(before), broken: [] })
-    if (lost) agent.release('told')
     const fenced = new DatabaseSync(legacy, { readOnly: true })
     expect(fenced.prepare("SELECT value FROM store_metadata WHERE key = 'min_reader_version'").get()?.value).toBe(2)
+    const store = new DatabaseSync(path.join(orx.data, 'store.db'), { readOnly: true })
+    expect(store.prepare('PRAGMA foreign_key_check').all()).toEqual([])
+    for (const table of ['local_projects', 'local_experiments', 'runs', 'chat_sessions', 'chat_messages', 'chat_turns']) {
+      const sql = `SELECT id FROM ${table} ORDER BY id`
+      const before = fenced.prepare(sql).all()
+      const after = store.prepare(sql).all()
+      const canGrow = table === 'chat_turns' || (!lost && table === 'chat_messages')
+      expect(after, table).toEqual(canGrow ? expect.arrayContaining(before) : before)
+      if (lost && table === 'chat_turns') expect(after).toHaveLength(before.length + 1)
+    }
+    store.close()
     fenced.close()
+    if (lost) agent.release('told')
     expect(contents(legacy, 'store_metadata')).toBe(seeded)
   })
 }
@@ -678,14 +685,14 @@ for (const [title, legacy] of [
         const data = dataDir(root)
         if (legacy) {
           seedLegacyStore(root, '', '0.2.30')
-          before = rowsIn(path.join(data, 'orx.db')).rows
+          before = rowsIn(path.join(data, 'orx.db'))
         }
         const db = new DatabaseSync(path.join(data, 'store.db'))
         db.exec('PRAGMA journal_mode = WAL; CREATE TABLE __diesel_schema_migrations (version VARCHAR(50) PRIMARY KEY NOT NULL, run_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP);')
         db.close()
       },
     })
-    const { rows } = rowsIn(path.join(orx.data, 'store.db'))
+    const rows = rowsIn(path.join(orx.data, 'store.db'))
     if (legacy) expect(rows).toEqual(expect.arrayContaining(before))
     else expect(rows).not.toContainEqual(expect.stringMatching(/^runs /))
   })

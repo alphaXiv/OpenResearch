@@ -251,7 +251,7 @@ async fn spawn_agent(
     let config = launch_config(&cmd);
     cmd.env("OPENCODE_DB", database.path())
         .env("OPENCODE_DISABLE_AUTOUPDATE", "1");
-    launch.events.prepare_command(&mut cmd)?;
+    launch.events.prepare_command(&mut cmd).await?;
     if let Some(server) = &launch.tools.mcp {
         for (name, value) in &server.env {
             cmd.env(name, value);
