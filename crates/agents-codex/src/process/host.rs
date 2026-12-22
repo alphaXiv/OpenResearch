@@ -1291,7 +1291,13 @@ impl CodexHost {
         let _spawning = self.spawn_lock.lock().await;
         let clients: Vec<_> = self.inner.lock().await.values().cloned().collect();
         for client in clients {
-            if client.profile.as_deref() == profile && client.child.try_wait().is_none() {
+            let other_sign_in = profile.is_none()
+                && client.native_store() == NativeStore::Legacy
+                && super::home::own_sign_in();
+            if client.profile.as_deref() == profile
+                && !other_sign_in
+                && client.child.try_wait().is_none()
+            {
                 return Some(client);
             }
         }

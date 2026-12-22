@@ -36,15 +36,9 @@ impl Account for Codex {
     async fn read_plan(
         &self,
         account: &agents_contract::usage::Reader,
-        home: Option<PathBuf>,
+        _home: Option<PathBuf>,
     ) -> agents_contract::usage::Read {
-        account::read_plan(
-            host(),
-            account.profile.as_deref(),
-            &account.bin,
-            home.as_deref(),
-        )
-        .await
+        account::read_plan(host(), account.profile.as_deref(), &account.bin).await
     }
 
     fn sign_in_sources(&self, profile: Option<&str>) -> Result<(Vec<PathBuf>, Vec<String>)> {
@@ -59,8 +53,8 @@ impl Account for Codex {
         Some(&account::chats::Chats)
     }
 
-    fn profile_login_env(&self, profile: &str) -> Result<Vec<(&'static str, std::ffi::OsString)>> {
-        process::home::profile_login_env(profile)
+    fn login_env(&self, profile: Option<&str>) -> Result<Vec<(&'static str, std::ffi::OsString)>> {
+        process::home::login_env(profile)
     }
 
     fn profile_snapshot(&self, info: &mut HarnessInfo, profile: &str, pending: bool) {

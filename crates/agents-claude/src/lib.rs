@@ -54,8 +54,8 @@ impl Account for ClaudeCode {
         Some(&account::chats::Chats)
     }
 
-    fn profile_login_env(&self, profile: &str) -> Result<Vec<(&'static str, std::ffi::OsString)>> {
-        process::home::profile_login_env(profile)
+    fn login_env(&self, profile: Option<&str>) -> Result<Vec<(&'static str, std::ffi::OsString)>> {
+        profile.map_or(Ok(Vec::new()), process::home::profile_login_env)
     }
 
     fn profile_snapshot(&self, info: &mut HarnessInfo, profile: &str, pending: bool) {

@@ -31,9 +31,7 @@ pub(super) async fn codex_model_list(bin: &Path, home: Option<&Path>) -> Option<
 
 pub async fn codex_luna(profile: Option<&str>) -> Result<Option<(String, String)>> {
     let bin = find_codex().ok_or_else(|| anyhow!("Codex is not installed"))?;
-    let home = profile
-        .map(super::process::home::prepare_profile)
-        .transpose()?;
+    let home = super::process::home::prepare_sign_in_home(profile)?;
     let catalog = codex_model_list(&bin, home.as_deref())
         .await
         .ok_or_else(|| anyhow!("Codex did not list its models"))?;
@@ -182,7 +180,6 @@ async fn account_request(
     codex: &super::process::host::CodexHost,
     profile: Option<&str>,
     bin: &Path,
-    home: Option<&Path>,
     method: &str,
     params: Value,
 ) -> std::result::Result<Value, AccountError> {
@@ -198,7 +195,9 @@ async fn account_request(
             ))),
         };
     }
-    match codex_rpc(bin, home, method, params).await {
+    let home = super::process::home::prepare_sign_in_home(profile)
+        .map_err(|error| AccountError::Unanswered(format!("{error:#}")))?;
+    match codex_rpc(bin, home.as_deref(), method, params).await {
         Ok(response) => response_result(&response),
         Err(unanswered) => Err(AccountError::Unanswered(unanswered.message("Codex", bin))),
     }
@@ -228,9 +227,8 @@ pub async fn read_plan(
     codex: &super::process::host::CodexHost,
     profile: Option<&str>,
     bin: &Path,
-    home: Option<&Path>,
 ) -> Read {
-    plan_read(account_request(codex, profile, bin, home, RATE_LIMITS, Value::Null).await)
+    plan_read(account_request(codex, profile, bin, RATE_LIMITS, Value::Null).await)
 }
 
 fn plan_read(answer: std::result::Result<Value, AccountError>) -> Read {
@@ -257,7 +255,6 @@ pub async fn consume_reset(
     codex: &super::process::host::CodexHost,
     profile: Option<&str>,
     bin: &Path,
-    home: Option<&Path>,
     credit: Option<&str>,
     attempt: &str,
 ) -> std::result::Result<ResetOutcome, AccountError> {
@@ -266,7 +263,6 @@ pub async fn consume_reset(
         codex,
         profile,
         bin,
-        home,
         "account/rateLimitResetCredit/consume",
         params,
     )
@@ -474,11 +470,11 @@ pub(super) fn read_auth(home: &Path, info: &mut HarnessInfo) {
 pub(super) fn sign_in_sources(
     profile: Option<&str>,
 ) -> system::error::Result<(Vec<PathBuf>, Vec<String>)> {
-    let home = profile
-        .map(super::process::home::profile_home)
-        .transpose()?
-        .unwrap_or_else(|| crate::process::native::codex_home(NativeStore::Legacy));
-    let config = home.join("config.toml");
+    let home = super::process::home::sign_in_home(profile)?;
+    let config = match profile {
+        Some(_) => home.join("config.toml"),
+        None => crate::process::native::config_home().join("config.toml"),
+    };
     let mut vars = vec!["OPENAI_API_KEY".to_string(), "CODEX_API_KEY".to_string()];
     vars.extend(crate::process::native::provider_env_key(&config));
     Ok((vec![home.join("auth.json"), config], vars))
@@ -607,6 +603,13 @@ pub(super) fn has_chatgpt_oauth(native_store: NativeStore, profile: Option<&str>
 pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
     let mut info = HarnessInfo::new(SPEC.id.clone(), &*SPEC.name);
     let home = crate::process::native::codex_home(NativeStore::Legacy);
+    let sign_in_home = match super::process::home::sign_in_home(None) {
+        Ok(home) => home,
+        Err(error) => {
+            info.agent_note = Some(format!("{error:#}"));
+            home.clone()
+        }
+    };
     let config_path = home.join("config.toml");
     let (config_raw, config_unreadable) = match std::fs::read_to_string(&config_path) {
         Ok(raw) => {
@@ -632,7 +635,7 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
         if !config_unreadable {
             info.auth_provider = Some("openai".to_string());
         }
-        read_auth(&home, &mut info);
+        read_auth(&sign_in_home, &mut info);
     }
 
     let want_catalog = !snapshot
@@ -664,7 +667,8 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
             None,
             move |bin| async move {
                 if want_catalog {
-                    codex_model_list(&bin, None).await
+                    let home = super::process::home::prepare_sign_in_home(None).ok()?;
+                    codex_model_list(&bin, home.as_deref()).await
                 } else {
                     None
                 }
@@ -686,8 +690,8 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
         info.auth_state = if info.authenticated {
             agents_contract::HarnessAuthState::Ready
         } else if custom_provider.is_none()
-            && home.join("auth.json").exists()
-            && read_json(home.join("auth.json")).is_none()
+            && sign_in_home.join("auth.json").exists()
+            && read_json(sign_in_home.join("auth.json")).is_none()
         {
             agents_contract::HarnessAuthState::Unknown
         } else {
@@ -695,6 +699,11 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
         };
     }
     info.agent_ready = info.ready();
+    let how = if sign_in_home == home {
+        " with `codex login`"
+    } else {
+        ""
+    };
     if info.agent_ready {
         apply_codex_catalog(
             &mut info,
@@ -707,9 +716,9 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
         info.agent_note = Some(info.broken_note("Reinstall it"));
     } else if info.agent_note.is_some() {
     } else if info.installed {
-        info.agent_note = Some("Sign in with `codex login` to chat with it here.".to_string());
+        info.agent_note = Some(format!("Sign in{how} to chat with it here."));
     } else {
-        info.agent_note = Some("Install Codex, then sign in with `codex login`.".to_string());
+        info.agent_note = Some(format!("Install Codex, then sign in{how}."));
     }
     Some(info)
 }

@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use crate::process::native::{codex_home, SPEC};
 use agents_shared::accounts::profiles::{link_trees, private_file, secure_home};
 use agents_shared::native_store::{
-    add_session_file, child_paths, file_name, prepare_links, same_home, session_location,
-    tree_files, NativeSessionLocation, NativeStore, SessionFiles,
+    add_session_file, child_paths, drop_shared_file, file_name, prepare_links, same_home,
+    session_location, tree_files, NativeSessionLocation, NativeStore, SessionFiles,
 };
 use system::error::Result;
 
@@ -19,8 +19,42 @@ pub(crate) fn prepare_profile(id: &str) -> Result<PathBuf> {
     Ok(root)
 }
 
-pub(crate) fn profile_login_env(id: &str) -> Result<Vec<(&'static str, OsString)>> {
-    Ok(vec![("CODEX_HOME", prepare_profile(id)?.into_os_string())])
+pub(crate) fn own_sign_in() -> bool {
+    (cfg!(windows)
+        || cfg!(debug_assertions) && std::env::var_os("ORX_TEST_OWN_CODEX_SIGN_IN").is_some())
+        && !same_home(
+            &codex_home(NativeStore::Isolated),
+            &codex_home(NativeStore::Legacy),
+        )
+}
+
+pub(crate) fn sign_in_home(profile: Option<&str>) -> Result<PathBuf> {
+    let legacy = codex_home(NativeStore::Legacy);
+    match profile {
+        Some(id) => profile_home(id),
+        None if own_sign_in() => {
+            let root = codex_home(NativeStore::Isolated);
+            drop_shared_file(&legacy.join("auth.json"), &root.join("auth.json"))?;
+            Ok(root)
+        }
+        None => Ok(legacy),
+    }
+}
+
+pub(crate) fn prepare_sign_in_home(profile: Option<&str>) -> Result<Option<PathBuf>> {
+    match profile {
+        Some(id) => prepare_profile(id).map(Some),
+        None if own_sign_in() => prepare_codex(NativeStore::Isolated).map(Some),
+        None => Ok(None),
+    }
+}
+
+pub(crate) fn login_env(profile: Option<&str>) -> Result<Vec<(&'static str, OsString)>> {
+    let home = prepare_sign_in_home(profile)?;
+    Ok(home
+        .map(|home| ("CODEX_HOME", home.into_os_string()))
+        .into_iter()
+        .collect())
 }
 
 pub(crate) fn prepare_profile_home(root: &Path) -> Result<()> {
@@ -74,7 +108,11 @@ pub fn prepare_codex(store: NativeStore) -> Result<PathBuf> {
         std::fs::create_dir_all(&root)?;
         return Ok(root);
     }
-    prepare_codex_links(&root, &legacy, true)?;
+    let own = own_sign_in();
+    if own {
+        private_file(&sign_in_home(None)?.join("auth.json"))?;
+    }
+    prepare_codex_links(&root, &legacy, !own)?;
     Ok(system::paths::canonicalize(&root).unwrap_or(root))
 }
 

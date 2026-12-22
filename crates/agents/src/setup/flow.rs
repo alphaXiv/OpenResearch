@@ -314,6 +314,12 @@ async fn attempt(
                 crate::profiles::login_env(profile)
                     .map_err(|error| SetupBlock::Profile(error).record(log, "detect"))?,
             );
+        } else if let Some(agent) = &agent {
+            env.extend(
+                agent
+                    .login_env(None)
+                    .map_err(|error| SetupBlock::Profile(error).record(log, "detect"))?,
+            );
         }
         let login = matches!(request.action, Action::Login);
         let mut screen = TerminalScreen {

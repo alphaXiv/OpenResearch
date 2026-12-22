@@ -140,7 +140,7 @@ pub fn login_env(id: &str) -> Result<Vec<(&'static str, OsString)>> {
     harness_of(id)
         .and_then(|harness| agent(&harness))
         .ok_or_else(|| anyhow!("Choose an existing agent account"))?
-        .profile_login_env(id)
+        .login_env(Some(id))
 }
 
 pub fn remove(id: &str) -> Result<()> {

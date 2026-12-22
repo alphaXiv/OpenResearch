@@ -782,7 +782,7 @@ pub trait Account: Send + Sync {
         None
     }
 
-    fn profile_login_env(&self, _profile: &str) -> Result<Vec<(&'static str, OsString)>> {
+    fn login_env(&self, _profile: Option<&str>) -> Result<Vec<(&'static str, OsString)>> {
         Ok(Vec::new())
     }
 
