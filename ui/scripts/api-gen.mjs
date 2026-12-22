@@ -110,7 +110,8 @@ function removals(shipped) {
     (was.allOf ?? []).forEach((part, index) => {
       if (now.allOf?.[index]) problems.push(...compare(part, now.allOf[index], `${at}&${index}`, dir));
     });
-    if (dir === "out") {
+    const pageIgnoresUnknown = at === "serverFrames";
+    if (dir === "out" && !pageIgnoresUnknown) {
       const previous = variantsOf(was) ?? [was];
       for (const [index, variant] of (variantsOf(now) ?? []).entries()) {
         if (!previous.some((candidate) => tryVariant(candidate, variant, at, dir).length === 0)) {
