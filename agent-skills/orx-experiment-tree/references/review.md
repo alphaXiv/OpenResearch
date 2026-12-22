@@ -1,8 +1,9 @@
 # Review the progress
 
 While continuous research is on (`orx research start`), orx asks for a review
-after each of your turns. You did the work, so you are the worst placed to judge
-it: a fresh reviewer reads the evidence, and you decide.
+after each of your turns. Hold one yourself after ~3 results in a row that didn't
+beat the best, or when the goal is met. You did the work, so you are the worst
+placed to judge it: a fresh reviewer reads the evidence, and you decide.
 
 ## Start the reviewer
 
@@ -10,10 +11,9 @@ Call `delegate` for a new chat each time; one that reviewed before defends its
 earlier opinion. Pick a model from `models` that your own agent runs, and pass
 that `route`: on another agent the reviewer may get a stricter permission mode
 and wait for the user to approve each command. A small model is fine, but never at
-low effort: it returns without reading the evidence. Pass `review: true`, so the
-user sees a review and not another sub-agent. Give it this brief with the blanks
-filled in and nothing else: leave out your theory of the results and the step you
-prefer. Then end your turn; its answer arrives here.
+low effort: it returns without reading the evidence. Pass `review: true`. Give it
+this brief with the blanks filled in and nothing else: leave out your theory of
+the results and the step you prefer. Then end your turn; its answer arrives here.
 
 A review that didn't read the runs doesn't count. Start another on a stronger
 model or at a higher effort.
@@ -64,9 +64,9 @@ disagree, say why in one line. Choose one move:
   unblock the work (data, hardware, a new goal, spending beyond their budget).
   Unless the user must unblock it, stop only on a review that covers your latest
   results: if none does, start one and end your turn with research still on. Write
-  up what was tried (`orx-reports`), run `orx research stop "<why>"`, and end the
-  turn with what you found and what would take it further. One failed round is not
-  a reason to stop.
+  up what was tried (`orx-reports`), run `orx research stop "<why>"` if it is on,
+  and end the turn with what you found and what would take it further. One failed
+  round is not a reason to stop.
 
 A broken eval or setup is a repair, not a pivot (references/repair.md).
 

@@ -2590,13 +2590,13 @@ impl Command for StartResearch {
                 ));
             }
             if !account::ui_state(&store)?.keep_researching {
-                return Err(refused("The user turned off \"Let agents keep researching between messages\" in Settings, so orx won't wake this chat. Finish what you can in this turn."));
+                return Err(refused("The user turned off \"Let agents keep researching between messages\" in Settings, so orx won't ask for reviews between turns. Carry on without them: run results and delegates' answers still arrive in this chat."));
             }
             if !ChatsDb(&store).is_main_chat(&id)? {
                 return Err(refused("Only a main chat outside a swarm can keep researching. A delegate, side chat or swarm member finishes its task and ends its turn."));
             }
             if !ChatsDb(&store).start_chat_research(&id, &goal, now_ms())? {
-                return Err(refused("The user stopped this chat's research, so orx won't wake it again until they write or resume it. End your turn."));
+                return Err(refused("The user stopped this chat, so research can't start until they write or resume it. End your turn."));
             }
             store.get_chat_session(&id)?
         };
@@ -3126,10 +3126,17 @@ impl Command for Milestone {
         if note.is_empty() || note.chars().count() > report::MAX_NOTE {
             return Err(ApiError(
                 StatusCode::BAD_REQUEST,
-                format!(
-                    "Say what changed in at most {} characters: `orx milestone \"<what changed>\"`.",
-                    report::MAX_NOTE
-                ),
+                if request.stop {
+                    format!(
+                        "Research is still on. Say why it ends in at most {} characters: `orx research stop \"<why>\"`.",
+                        report::MAX_NOTE
+                    )
+                } else {
+                    format!(
+                        "Say what changed in at most {} characters: `orx milestone \"<what changed>\"`.",
+                        report::MAX_NOTE
+                    )
+                },
             ));
         }
         let (noted, stopped) = {
@@ -3141,7 +3148,7 @@ impl Command for Milestone {
                     format!("Chat {id} no longer exists, so it has no status report."),
                 )
             })?;
-            if request.stop && !crate::research::researching(&store, &id)? {
+            if request.stop && !ChatsDb(&store).end_chat_research(&id)? {
                 return Err(ApiError(
                     StatusCode::CONFLICT,
                     "This chat isn't researching on its own, so there is nothing to stop and nothing was noted. To note a change, run `orx milestone \"<what changed>\"`.".into(),
@@ -3154,7 +3161,6 @@ impl Command for Milestone {
             if !request.stop {
                 return Ok(noted);
             }
-            ChatsDb(&store).end_chat_research(&id)?;
             (noted, store.get_chat_session(&id)?)
         };
         cx.chat.emit_session(stopped).await;

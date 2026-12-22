@@ -191,7 +191,7 @@ pub struct DelegateArgs {
     )]
     can_delegate: Option<bool>,
     #[schemars(
-        description = "True only for the fresh reviewer orx asks for while continuous research is on. The user then sees it as the review it is, not as a delegate of its own."
+        description = "True only for a fresh reviewer of this chat's research progress (`orx-experiment-tree` references/review.md). It never runs at low effort."
     )]
     review: Option<bool>,
     #[schemars(

@@ -18,11 +18,6 @@ use crate::Chats;
 const IDLE_WAIT: Duration = Duration::from_secs(2 * 60);
 const EMPTY_WAKES_BEFORE_STOP: i64 = 3;
 
-pub(crate) fn researching(store: &Store, session_id: &str) -> Result<bool> {
-    Ok(account::ui_state(store)?.keep_researching
-        && ChatsDb(store).research_chat(session_id)?.is_some())
-}
-
 impl Chats {
     pub async fn end_all_research(&self) -> Result<()> {
         let store = Store::open()?;
@@ -169,20 +164,26 @@ fn plan(research: &ChatResearch, waiting: &Waiting, now: i64) -> Result<Plan> {
         return Ok(Plan::Wait);
     }
     let side_chats = ChatsDb(&store).side_chats_of(id)?;
-    let helpers = || family.iter().filter(|chat| *chat != id).chain(&side_chats);
-    if helpers().any(|chat| waiting.busy.contains(chat)) {
+    if family
+        .iter()
+        .chain(&side_chats)
+        .any(|chat| chat != id && waiting.busy.contains(chat))
+    {
         return Ok(Plan::Wait);
     }
     let unsent = woke_at.is_some_and(|woke_at| woke_at > ended_at);
     let quiet = match woke_at {
         Some(woke_at) if !unsent => {
             !runs::chats_launched_run_since(&store, &family, woke_at)?
-                && runs::chats_results_since(&store, &family, woke_at)? == 0
+                && !runs::chats_got_result_since(&store, &family, woke_at)?
         }
         _ => false,
     };
     if quiet
-        && (waiting.running.contains(id) || helpers().any(|chat| waiting.running.contains(chat)))
+        && family
+            .iter()
+            .chain(&side_chats)
+            .any(|chat| waiting.running.contains(chat))
     {
         return Ok(Plan::Wait);
     }
@@ -246,7 +247,7 @@ async fn consider(chat: &Arc<Chats>, research: &ChatResearch, waiting: &Waiting)
         return Ok(false);
     };
     let last = if quiet_wakes + 1 == EMPTY_WAKES_BEFORE_STOP {
-        "\n\nThis is the last review: the last ones launched nothing. If nothing here is worth launching, run `orx research stop`; unless you launch something now, orx turns research off after this turn."
+        "\n\nThis is the last review: no run was launched after the previous ones. Unless this review leads to a run, orx then turns research off. If nothing is worth launching, run `orx research stop \"<why>\"`."
     } else {
         ""
     };

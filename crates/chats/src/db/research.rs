@@ -141,11 +141,15 @@ impl ChatsDb<'_> {
         Ok(())
     }
 
-    pub fn end_chat_research(self, session_id: &str) -> Result<()> {
-        diesel::update(c::table.filter(c::id.eq(session_id)))
-            .set(c::research_from.eq(None::<i64>))
-            .execute(&mut *self.conn())?;
-        Ok(())
+    pub fn end_chat_research(self, session_id: &str) -> Result<bool> {
+        Ok(diesel::update(
+            c::table
+                .filter(c::id.eq(session_id))
+                .filter(c::research_from.is_not_null()),
+        )
+        .set(c::research_from.eq(None::<i64>))
+        .execute(&mut *self.conn())?
+            > 0)
     }
 
     pub fn end_all_chat_research(self) -> Result<Vec<String>> {

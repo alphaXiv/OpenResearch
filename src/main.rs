@@ -1006,9 +1006,8 @@ pub struct ResearchArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum ResearchCommand {
-    /// Keep this chat working toward an open-ended goal: after each turn, orx asks
-    /// it to have a fresh reviewer check its progress and decide the next step. Run it again to
-    /// change the goal.
+    /// Keep this chat working toward an open-ended goal: after each turn, orx asks it to have a
+    /// fresh reviewer check its progress and decide the next step. Run it again to change the goal.
     Start {
         /// The goal, in at most 500 characters, such as "beat 1.47 val loss within 2e15 FLOPs".
         #[arg(allow_hyphen_values = true)]

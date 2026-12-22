@@ -1068,6 +1068,12 @@ impl Chats {
         Ok(cleared)
     }
 
+    pub(crate) async fn user_wrote(&self, session_id: &str) -> Result<()> {
+        ChatsDb(&Store::open()?).note_user_wrote(session_id, now_ms())?;
+        self.unpause(session_id, None).await?;
+        Ok(())
+    }
+
     pub fn is_deleting(&self, session_id: &str) -> bool {
         self.turns.state().deleting(session_id)
     }
@@ -2889,7 +2895,7 @@ impl Chats {
                     _ => None,
                 };
                 let (text, shown) = req.as_written(text);
-                ChatsDb(&Store::open()?).note_user_wrote(&req.session_id, now_ms())?;
+                self.user_wrote(&req.session_id).await?;
                 self.send_message_showing(
                     &req.session_id,
                     SendTurnRequest {

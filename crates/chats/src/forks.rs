@@ -146,6 +146,7 @@ impl Chats {
             session_id: session_id.to_string(),
             active_leaf_id: leaf,
         });
+        self.user_wrote(session_id).await?;
         let submitted = self
             .send_message_showing(
                 session_id,

@@ -50,6 +50,20 @@ test('a chat stops after its turn unless the agent starts research, and Stop end
     await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeHidden()
   })
 
+  await test.step('editing a message after Stop lets the agent start again', async () => {
+    agent.script('Find a better schedule.', [{ run: 'orx research start "Beat it with a schedule"' }, { say: 'Trying a schedule.' }])
+    agent.script('Goal: Beat it with a schedule', [{ hold: 'scheduling' }])
+    await page.getByRole('button', { name: 'Edit and re-send' }).last().click()
+    const edit = page.getByRole('textbox', { name: 'Edit message' })
+    await edit.fill('Find a better schedule.')
+    await edit.press('Enter')
+    await agent.reached('scheduling')
+    agent.release('scheduling')
+    await expect.poll(async () => (await (await page.request.get(`${orx.url}/api/pending-work`)).json()).agents).toEqual([])
+    await stop.click()
+    await expect(stop).toBeHidden()
+  })
+
   await test.step('writing after stopping a turn leaves research off', async () => {
     agent.script('Try again.', [{ run: 'orx research start "Beat it again"' }, { hold: 'working' }])
     await send(page, 'Try again.')
@@ -117,6 +131,18 @@ test('the reviewer orx asks for shows as the review line, not as a card', async 
   await expect(page.getByText('Stopping: it needs more seeds.')).toBeVisible()
   await expect(reviewing).toBeHidden()
   await expect(card).toHaveCount(0)
+
+  await test.step('a delegate that is no reviewer keeps its card', async () => {
+    agent.script('Count the runs.', [{ delegate: { task: 'List every run.', title: 'Run count' } }, { say: 'Counting.' }])
+    agent.script('List every run.', [{ hold: 'counting' }, { say: 'Three runs.' }])
+    agent.script('Three runs.', [{ say: 'There are three.' }])
+    await send(page, 'Count the runs.')
+    await agent.reached('counting')
+    await expect(card).toHaveCount(1)
+    agent.release('counting')
+    await expect(page.getByText('There are three.')).toBeVisible()
+  })
+
   await page.getByRole('button', { name: 'Reviewed its progress' }).click()
   await expect(page.getByText('The gain is one seed.', { exact: true }).last()).toBeVisible()
   await expect(page.getByText('Judge the runs.', { exact: true }).first()).toBeVisible()

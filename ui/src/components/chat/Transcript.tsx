@@ -56,6 +56,15 @@ function latestToolStates(messages: ChatMessage[]): { messageId: string; states:
   return { messageId: message.id, states };
 }
 
+const isSettled = (status: DelegateRow["status"]) => status === "finished" || status === "failed" || status === "stopped";
+
+function reviewRequestRow(rows: ChatMessage[][], from: number): number {
+  for (let row = from; row >= 0; row--) {
+    if (rows[row][0].role === "user") return rows[row].some((message) => message.parts.some(asksForReview)) ? row : -1;
+  }
+  return -1;
+}
+
 export function firstPendingPermission(messages: ChatMessage[]): { id: string; path: string; label: string } | null {
   const visit = (parts: ChatPart[], parent: string): { id: string; path: string; label: string } | null => {
     for (const part of parts) {
@@ -293,19 +302,21 @@ export const Transcript = memo(({
       rows.set(index, row);
       return row;
     };
-    const asksForReviewAt = (row: number) => visibleMessages[row]?.some((message) => message.parts.some(asksForReview));
     for (const delegate of delegates) {
       const { session, status } = delegate;
-      const settled = status === "finished" || status === "failed" || status === "stopped";
+      const settled = isSettled(status);
       const launchedBy = (part: ChatPart) => part.type === "tool" && Boolean(part.state?.output?.includes(session.id))
         && Boolean(toolActivity(part).spawnedSessionIds?.includes(session.id));
       const launchRow = visibleMessages.findIndex((group) => group.some((message) => message.parts.some(launchedBy)));
       const launch = visibleMessages[launchRow]?.flatMap((message) => message.parts).find(launchedBy);
-      const launching = !launch && !settled && visibleMessages.at(-1)?.some((message) =>
-        message.parts.some((part) => part.type === "tool" && !part.state?.output && toolActivity(part).review));
-      const reviewRow = launch ? toolActivity(launch).review ? launchRow - 1 : -1 : launching ? visibleMessages.length - 2 : -1;
-      if (asksForReviewAt(reviewRow)) {
-        rowOf(reviewRow).reviewer = delegate;
+      const reviewCall = launch ?? (settled ? undefined : visibleMessages.at(-1)?.flatMap((message) => message.parts).find((part) =>
+        part.type === "tool" && part.state?.status === "running" && !part.state.output && toolActivity(part).review));
+      const requestRow = reviewCall && toolActivity(reviewCall).review
+        ? reviewRequestRow(visibleMessages, launch ? launchRow : visibleMessages.length - 1)
+        : -1;
+      const earlier = rows.get(requestRow)?.reviewer;
+      if (requestRow >= 0 && (!earlier || isSettled(earlier.status))) {
+        rowOf(requestRow).reviewer = delegate;
         if (status !== "asking" && status !== "approval") continue;
       }
       if (launch && settled) {
@@ -650,7 +661,7 @@ export const Transcript = memo(({
             onOpenSubagent={onOpenSubagent}
             delegatesAt={rowDelegates?.inline}
             reviewer={rowDelegates?.reviewer}
-            reviewing={busy && item.index >= visibleMessages.length - 2 && group.some((message) => message.parts.some(asksForReview))}
+            reviewing={busy && item.index === reviewRequestRow(visibleMessages, visibleMessages.length - 1)}
             onOpenDelegate={onOpenDelegate}
             busy={recoveryDisabled}
             recoveringTurnId={recoveringTurnId}

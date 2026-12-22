@@ -945,7 +945,7 @@ impl Chats {
                 return Ok(SteerQueuedOutcome::Conflict(reason));
             }
         };
-        if let Err(error) = self.unpause(session_id, None).await {
+        if let Err(error) = self.user_wrote(session_id).await {
             eprintln!("orx up: chat {session_id} stays paused after Send now: {error:#}");
         }
         self.dispatch_queued_item(submission, item, guard, dispatch_cleanup)
