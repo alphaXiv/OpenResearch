@@ -12,44 +12,59 @@ permissions:
   contents: read
 
 jobs:
-  probe:
-    name: ${{ matrix.user }}
+  product:
+    name: product
     runs-on: blacksmith-8vcpu-windows-2025
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        user: [admin, standard]
+    timeout-minutes: 40
     defaults:
       run:
         shell: pwsh
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: lld-link
+      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: claude/orx-976-codex-separate-sign-in
+          path: product
+      - name: Install Rust toolchain
+        working-directory: product
+        env:
+          RUSTUP_PERMIT_COPY_RENAME: 1
+        run: rustup toolchain install --no-self-update
+      - name: Build
+        working-directory: product
+        run: |
+          git log -1 --format='%H %s'
+          cargo build --locked
       - name: Prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $root = 'C:\orxprobe'
-          New-Item -ItemType Directory -Force "$root\npm" | Out-Null
+          New-Item -ItemType Directory -Force "$root\npm", "$root\neu", "$root\old", "$root\wrap" | Out-Null
           Copy-Item experiments\codex-windows-login\* $root
           Copy-Item (Get-Command node).Source "$root\node.exe"
-          rustc --edition 2021 -O "$root\linktool.rs" -o "$root\linktool.exe"
-          if ($LASTEXITCODE) { exit 1 }
+          Copy-Item product\target\debug\orx*.exe "$root\neu"
+          rustc --edition 2021 -O "$root\wrapper.rs" -o "$root\wrap\codex.exe"
+          gh release download v0.2.32 --repo alphaXiv/OpenResearch --pattern 'openresearch-cli-x86_64-pc-windows-msvc.zip' --dir "$root\old"
+          Expand-Archive "$root\old\*.zip" "$root\old"
+          Get-ChildItem -Recurse "$root\old", "$root\neu" | Select-Object FullName, Length
+          "OLD_ORX=$((Get-ChildItem -Recurse -Filter orx.exe "$root\old" | Select-Object -First 1).FullName)" >> $env:GITHUB_ENV
           Set-Location "$root\npm"
           npm init -y | Out-Null
           npm install --no-audit --no-fund '@openai/codex@0.179.0'
-          "newest @openai/codex: $(npm view '@openai/codex' version)"
-          $codex = Get-ChildItem -Recurse -Filter codex.exe "$root\npm" | Select-Object -First 1 -ExpandProperty FullName
-          "CODEX_EXE=$codex" >> $env:GITHUB_ENV
+          "CODEX_EXE=$((Get-ChildItem -Recurse -Filter codex.exe "$root\npm" | Select-Object -First 1).FullName)" >> $env:GITHUB_ENV
           (Get-CimInstance Win32_OperatingSystem).Caption
           reg add 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' /v AllowDevelopmentWithoutDevLicense /t REG_DWORD /d 0 /f
-      - name: Run as the runner user
-        if: matrix.user == 'admin'
-        timeout-minutes: 12
-        run: C:\orxprobe\suite.ps1 -Root C:\orxprobe -Codex $env:CODEX_EXE -Label admin -Rounds 2
-      - name: Run as a standard user
-        if: matrix.user == 'standard'
-        timeout-minutes: 12
+          "create vdisk file=C:\orxprobe\disk.vhdx maximum=4096 type=expandable`nselect vdisk file=C:\orxprobe\disk.vhdx`nattach vdisk`ncreate partition primary`nformat fs=ntfs quick`nassign letter=X" | Set-Content "$root\disk.txt"
+          diskpart /s "$root\disk.txt"
+      - name: Standard user, no soft links
+        timeout-minutes: 8
         run: |
           $plain = "Aa1!$([guid]::NewGuid().ToString('N').Substring(0, 20))"
           "::add-mask::$plain"
@@ -57,9 +72,16 @@ jobs:
           New-LocalUser -Name orxprobe -Password $secret | Out-Null
           Add-LocalGroupMember -Group Users -Member orxprobe -ErrorAction SilentlyContinue
           icacls C:\orxprobe /grant 'orxprobe:(OI)(CI)M' /T /Q
+          icacls X:\ /grant 'orxprobe:(OI)(CI)M' /Q
           $credential = [pscredential]::new("$env:COMPUTERNAME\orxprobe", $secret)
           $log = 'C:\orxprobe\standard.log'
-          $process = Start-Process (Get-Command pwsh).Source -Credential $credential -LoadUserProfile -WorkingDirectory C:\orxprobe -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err" -ArgumentList '-NoProfile', '-File', 'C:\orxprobe\suite.ps1', '-Root', 'C:\orxprobe', '-Codex', "`"$env:CODEX_EXE`"", '-Label', 'standard', '-Rounds', '2'
-          $finished = $process.WaitForExit(660000)
+          $process = Start-Process (Get-Command pwsh).Source -Credential $credential -LoadUserProfile -WorkingDirectory C:\orxprobe -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err" -ArgumentList '-NoProfile', '-File', 'C:\orxprobe\product.ps1', '-Mode', 'all', '-Codex', "`"$env:CODEX_EXE`"", '-Old', "`"$env:OLD_ORX`""
+          $finished = $process.WaitForExit(420000)
           Get-Content -Encoding UTF8 $log, "$log.err"
           if (-not $finished) { 'FAIL | standard user run hung'; exit 1 }
+      - name: Administrator afterwards, soft links allowed
+        if: always()
+        timeout-minutes: 5
+        run: |
+          C:\orxprobe\product.ps1 -Mode after -Codex $env:CODEX_EXE -Old $env:OLD_ORX
+          C:\orxprobe\product.ps1 -Mode admin -Codex $env:CODEX_EXE -Old $env:OLD_ORX
