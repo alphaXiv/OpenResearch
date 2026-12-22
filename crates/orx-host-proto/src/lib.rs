@@ -80,6 +80,13 @@ pub enum Request {
         #[serde(with = "bytes")]
         bytes: Vec<u8>,
     },
+    PbsSubmit {
+        intent: LaunchIntent,
+        config: PbsConfig,
+    },
+    PbsQueue {
+        names: Vec<RunId>,
+    },
     SlurmSubmit {
         intent: LaunchIntent,
         directives: String,
@@ -137,6 +144,12 @@ pub enum Response {
     },
     PutBlob {
         len: u64,
+    },
+    PbsSubmit {
+        job: String,
+    },
+    PbsQueue {
+        jobs: Vec<SlurmJob>,
     },
     SlurmSubmit {
         job: String,
@@ -383,6 +396,101 @@ pub struct LaunchIntent {
     pub source: Option<Sha>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancel_sh: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PbsConfig {
+    pub resource: String,
+    pub walltime: String,
+    pub image: String,
+    pub data_dir: String,
+    pub code_dir: String,
+    pub shm_gb: u32,
+}
+
+impl PbsConfig {
+    pub fn validate(&self, root: &str, command: &str) -> Result<(), String> {
+        if !matches!(
+            self.resource.as_str(),
+            "1:S"
+                | "2:D"
+                | "4:Q"
+                | "8:E"
+                | "1:s"
+                | "2:d"
+                | "4:q"
+                | "8:e"
+                | "8:V"
+                | "1:G"
+                | "8:H"
+                | "1:A"
+                | "2:B"
+                | "4:C"
+                | "8:F"
+                | "1:a"
+                | "2:b"
+                | "4:c"
+                | "8:f"
+                | "1:J"
+                | "8:K"
+        ) {
+            return Err(format!("Unsupported PBS resource {}", self.resource));
+        }
+        let parts = self.walltime.split(':').collect::<Vec<_>>();
+        if parts.len() != 3
+            || parts
+                .iter()
+                .any(|s| s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()))
+            || parts[0].parse::<u32>().is_err()
+            || parts[1..].iter().any(|s| s.len() != 2 || *s > "59")
+            || parts.iter().all(|s| s.bytes().all(|b| b == b'0'))
+        {
+            return Err(format!("Invalid PBS walltime {}", self.walltime));
+        }
+        for path in [self.data_dir.as_str(), self.code_dir.as_str(), root] {
+            if !path.starts_with('/')
+                || path.split('/').skip(1).any(|s| {
+                    s.is_empty()
+                        || s == "."
+                        || s == ".."
+                        || !s
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+                })
+                || path.matches('/').count() < 2
+                || path.starts_with("/gpub/temp")
+            {
+                return Err(format!(
+                    "Use a private absolute PBS directory instead of {path}"
+                ));
+            }
+        }
+        if !std::path::Path::new(root).starts_with(&self.data_dir) {
+            return Err(format!(
+                "PBS run directory {root} must be under {}",
+                self.data_dir
+            ));
+        }
+        if self.image.is_empty()
+            || self.image.starts_with('-')
+            || !self
+                .image
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_./:-".contains(&b))
+        {
+            return Err("Invalid PBS container image".into());
+        }
+        if self.shm_gb == 0 || self.shm_gb > 252 {
+            return Err("Invalid shared memory size for PBS".into());
+        }
+        if command.contains("CUDA_VISIBLE_DEVICES") || command.contains("/gpub/temp") {
+            return Err(
+                "Remove CUDA_VISIBLE_DEVICES overrides and /gpub/temp paths from the PBS command"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

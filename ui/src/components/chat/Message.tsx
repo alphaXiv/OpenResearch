@@ -6,7 +6,7 @@ import { m } from "../../paraglide/messages.js";
 import { copyToClipboard } from "../../clipboard";
 import { fmtBytes, ltr } from "../../i18n";
 import { useLocale } from "../../locale";
-import { ArrowRightLeft, ChevronLeft, ChevronRight, Copy, Link, Pencil, Play, SquareTerminal } from "lucide-react";
+import { ArrowRightLeft, ChevronLeft, ChevronRight, Copy, GitBranch, Link, Pencil, Play, SquareTerminal } from "lucide-react";
 import { fmtNumber, modelLabel, type ChatMessage, type ChatPart, type HarnessId, type SkillInfo } from "../../api";
 import type { OrxSource, RespondReq } from "../../api.gen";
 import { getLocale } from "../../paraglide/runtime.js";
@@ -263,6 +263,7 @@ export const Message = memo(({
   forkNextId,
   forkDisabled,
   branchDisabled,
+  onResearchBranch,
   onFork,
   onSelectFork,
   expansionState,
@@ -297,6 +298,7 @@ export const Message = memo(({
   forkNextId?: string;
   forkDisabled: boolean;
   branchDisabled: boolean;
+  onResearchBranch?: (messageId: string) => void;
   onFork: (messageId: string, text: string) => void;
   onSelectFork: (leafId: string) => void;
   expansionState?: Map<string, boolean>;
@@ -527,6 +529,13 @@ export const Message = memo(({
   const answerRef = messageRef(response.answerMessageId ?? message.id);
   const copyRow = copyText && (
     <div className="mt-2 flex justify-end opacity-0 transition-opacity duration-80 ease-standard group-hover/turn:opacity-100 group-focus-within/turn:opacity-100">
+      {onResearchBranch && sent.some((turn) => turn.id === (response.answerMessageId ?? message.id) && turn.completedAt) && (
+        <Tooltip interactive content={m.research_create()}>
+          <IconButton size="small" aria-label={m.research_create()} onClick={() => onResearchBranch(response.answerMessageId ?? message.id)}>
+            <GitBranch size={14} />
+          </IconButton>
+        </Tooltip>
+      )}
       <Tooltip interactive content={m.chat_copy_response()}>
         <IconButton
           size="small"

@@ -1124,6 +1124,27 @@ pub fn ensure_session_worktree(
         .demo_start_ref(&project.github_owner, &project.github_repo, &owner)
         .unwrap_or(&project.baseline_branch);
     git(Some(repo_path), &["rev-parse", "--verify", start_ref])?;
+    if !dir
+        .join(".git")
+        .try_exists()
+        .map_err(|error| anyhow!("Cannot inspect {}: {error}", dir.display()))?
+    {
+        if let Some(link) = store.research_branch(&owner)? {
+            let experiment = store
+                .get_local_experiment(&link.experiment_id)?
+                .ok_or_else(|| {
+                    anyhow!(
+                        "Cannot restore worktree for deleted experiment {}",
+                        link.experiment_id
+                    )
+                })?;
+            let work = ensure_worktree_from(repo_path, dir, &experiment.branch_name, true)?;
+            if current_branch(&work).is_none() {
+                git(Some(&work), &["switch", &experiment.branch_name])?;
+            }
+            return Ok(work);
+        }
+    }
     ensure_worktree_from(repo_path, dir, start_ref, true)
 }
 

@@ -63,8 +63,8 @@ const LOCAL_RUNS: &str = "(json_extract(backend_json, '$.kind') IN ('local_job',
     OR json_extract(backend_json, '$.handle.type') IN ('Local', 'Tinker'))";
 
 pub(super) const REMOTE_RUNS: &str =
-    "(json_extract(backend_json, '$.kind') IN ('ssh_job', 'slurm_job')
-    OR json_extract(backend_json, '$.handle.type') IN ('Ssh', 'Slurm'))";
+    "(json_extract(backend_json, '$.kind') IN ('ssh_job', 'slurm_job', 'pbs_job')
+    OR json_extract(backend_json, '$.handle.type') IN ('Ssh', 'Slurm', 'Pbs'))";
 
 impl Store {
     pub fn run_artifacts_lock(&self) -> Result<fd_lock::RwLock<std::fs::File>> {

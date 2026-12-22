@@ -1,5 +1,6 @@
 pub mod digest;
 pub(super) mod reply;
+pub mod triage;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -320,10 +321,13 @@ fn unpicked(chat: &StoredChatSession, routes: Option<&[WatchRoute]>) -> Watching
 }
 
 pub fn watching_model(store: &Store, chat: &StoredChatSession) -> Result<Watching> {
-    if !store.ui_state()?.run_watching {
+    let preferences = store.ui_state()?;
+    if !preferences.run_watching {
         return Ok(Watching::Off);
     }
-    let pick = store.chat_watch_route(&chat.id)?;
+    let pick = store
+        .chat_watch_route(&chat.id)?
+        .or_else(|| preferences.watcher_route.map(Some));
     let watching = {
         let routes = known_routes()
             .lock()
@@ -339,7 +343,7 @@ pub fn watching_model(store: &Store, chat: &StoredChatSession) -> Result<Watchin
                 Some(routes) => routes.iter().find(|route| route.id() == id).map_or_else(
                     || {
                         Watching::Unavailable(
-                            "the model picked for this chat is no longer offered. Pick another one"
+                            "the selected watcher model is unavailable. Choose another in Settings or this chat"
                                 .into(),
                         )
                     },
@@ -365,7 +369,7 @@ pub fn watching_model(store: &Store, chat: &StoredChatSession) -> Result<Watchin
             agent.name()
         )));
     }
-    if matches!(harness.as_str(), "claude-code" | "codex") {
+    if matches!(harness.as_str(), "claude-code" | "codex" | "antigravity") {
         if let Some(rejected) = store.watch_auth_refusal(harness, profile.as_deref())? {
             if rejected == sign_in_revision(harness, profile.as_deref())? {
                 return Ok(Watching::NeedsSignIn(agent.name().into()));
@@ -954,7 +958,7 @@ async fn pass(state: &mut State) -> Result<()> {
         let mut unwatched = Vec::new();
         let mut codex = BTreeSet::new();
         for run in candidates {
-            if never_started(&store, &run)? {
+            if skip_look(&store, &run)? {
                 continue;
             }
             let live = !store::is_terminal_status(&run.status);
@@ -1123,15 +1127,19 @@ async fn pass(state: &mut State) -> Result<()> {
     Ok(())
 }
 
-fn never_started(store: &Store, run: &StoredRun) -> Result<bool> {
+pub fn skip_look(store: &Store, run: &StoredRun) -> Result<bool> {
     let ended =
         Phase::parse(&run.status).is_some_and(|phase| phase.is_terminal() && phase != Phase::Done);
-    Ok(ended
-        && run.exit_code.is_none()
-        && super::is_engine_row(run)
-        && store
-            .engine_run_state(&run.id)?
-            .is_some_and(|state| state.started_at.is_none()))
+    if !super::is_engine_row(run)
+        || run.exit_code.is_some()
+        || (!ended && !matches!(run.status.as_str(), "submitting" | "starting"))
+    {
+        return Ok(false);
+    }
+    Ok(store.engine_run_state(&run.id)?.is_some_and(|state| {
+        state.started_at.is_none()
+            && (ended || state.launch.is_some_and(|launch| launch.kind == "pbs_job"))
+    }))
 }
 
 type CountAdvance = (WatchCount, u64, u64, String);
@@ -1833,7 +1841,11 @@ fn due(store: &Store, state: &State, owned: &Owned, now: i64) -> Result<Vec<Plan
         .unwrap_or(now);
     let looks = store.chat_watch_looks(&owned.chat.id, earliest)?;
     let last_at = store.last_chat_watch_at(&owned.chat.id)?;
-    let live: Vec<&(Now, Vec<String>)> = owned.runs.iter().filter(|(run, _)| run.live()).collect();
+    let live: Vec<_> = owned
+        .runs
+        .iter()
+        .filter(|(run, _)| run.live() && run.summary["flag"].is_null())
+        .collect();
     let keyed = |runs: Vec<(String, &'static str)>| -> Vec<(String, String, &'static str)> {
         runs.into_iter()
             .enumerate()
@@ -1923,8 +1935,18 @@ fn due(store: &Store, state: &State, owned: &Owned, now: i64) -> Result<Vec<Plan
             }
         }
     }
-    for (run, _) in &live {
+    for (run, why) in &live {
         let seen = state.runs.get(&run.run.id);
+        if why.is_empty()
+            && run.body["availability"]["state"] == "live"
+            && run.body["progress"]["stallMs"].as_i64() == Some(0)
+            && run.answered().is_some_and(|(look, last)| {
+                run.points() as u64 > last.basis["points"].as_u64().unwrap_or(0)
+                    && now - look.created_at < gaps(&run.settings).1
+            })
+        {
+            continue;
+        }
         let ceiling = ceiling_at(seen, run, now);
         if kind.is_none() && now >= ceiling && material(seen, run) {
             kind = Some("ceiling");
@@ -2004,7 +2026,8 @@ fn material(seen: Option<&Seen>, run: &Now) -> bool {
 fn active_owned(store: &Store, chat: &str) -> Result<Vec<StoredRun>> {
     let mut runs = Vec::new();
     for run in store.list_active_runs()? {
-        if matches!(owner(store, &run)?, Ok((owner, Watching::Selected { .. })) if owner.id == chat)
+        if !skip_look(store, &run)?
+            && matches!(owner(store, &run)?, Ok((owner, Watching::Selected { .. })) if owner.id == chat)
         {
             runs.push(run);
         }
@@ -2034,9 +2057,9 @@ pub fn look_now(store: &Store, run: &StoredRun) -> std::result::Result<LookStart
     let tx = store.begin_immediate().map_err(LookNow::Failed)?;
     let current = store.get_run(&run.id).map_err(LookNow::Failed)?;
     if let Some(current) = current {
-        if never_started(store, &current).map_err(LookNow::Failed)? {
+        if skip_look(store, &current).map_err(LookNow::Failed)? {
             return Err(LookNow::NotWatched(
-                "The run ended before it started.".into(),
+                "No experiment output is available before the run starts.".into(),
             ));
         }
     }
@@ -2243,7 +2266,7 @@ async fn take(id: i64) -> Result<()> {
         let mut runs = Vec::new();
         for row in &rows {
             if let Some(run) = store.get_run(&row.run_id)? {
-                if !never_started(&store, &run)? {
+                if !skip_look(&store, &run)? {
                     runs.push(Now::read(&store, &run)?);
                 }
             }

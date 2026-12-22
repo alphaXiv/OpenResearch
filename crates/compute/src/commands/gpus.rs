@@ -32,9 +32,9 @@ const K8S_PODS: &str = r#"jsonpath={range .items[*]}{.metadata.namespace}{"\t"}{
 const K8S_LIVE: &str = "--field-selector=status.phase!=Succeeded,status.phase!=Failed";
 const DCGM_PORT: u16 = 9400;
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize, Serialize, JsonSchema)]
 pub struct GpusQuery {
-    backend: String,
+    pub backend: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, JsonSchema)]
@@ -103,6 +103,9 @@ impl Command for ComputeGpus {
     type Cx = Cx;
 
     async fn handle(cx: Cx, (): (), query: GpusQuery) -> std::result::Result<GpuReport, ApiError> {
+        if query.backend == "pbs_job" {
+            return Ok(pbs().await?);
+        }
         static CACHE: OnceLock<tokio::sync::Mutex<HashMap<String, (Instant, GpuReport)>>> =
             OnceLock::new();
         let mut cache = CACHE.get_or_init(Default::default).lock().await;
@@ -725,4 +728,87 @@ fn gres_gpus(gres: &str) -> Option<u32> {
         .next()?
         .parse()
         .ok()
+}
+
+async fn pbs() -> Result<GpuReport> {
+    static CACHE: OnceLock<tokio::sync::Mutex<Option<(String, Instant, GpuReport)>>> =
+        OnceLock::new();
+    let host = crate::prepare::pbs::settings()?.host;
+    let mut cache = CACHE.get_or_init(Default::default).lock().await;
+    if let Some((alias, at, report)) = cache.as_ref() {
+        if alias == &host && at.elapsed() < Duration::from_secs(180) {
+            return Ok(report.clone());
+        }
+    }
+    let mut report = GpuReport::default();
+    let target = SshTarget::alias(&host);
+    let response = tokio::time::timeout(
+        Duration::from_secs(420),
+        remote::ssh::direct_run(&target, "chk_gpu", None),
+    )
+    .await;
+    match response {
+        Err(_) => report.gaps.push(format!(
+            "chk_gpu on {host} timed out. Check the login node before refreshing."
+        )),
+        Ok(Err(e)) => report
+            .gaps
+            .push(format!("Cannot read chk_gpu on {host}: {e}")),
+        Ok(Ok(out)) => {
+            let mut model = None;
+            for line in out.lines().map(str::trim) {
+                if let Some((header, _)) = line.split_once("Valid type:") {
+                    model = Some(
+                        header
+                            .trim_matches(|ch: char| ch == '-' || ch.is_whitespace())
+                            .to_string(),
+                    );
+                    continue;
+                }
+                let Some((label, slots)) = line.split_once("):") else {
+                    continue;
+                };
+                let Some((node, kind)) = label.split_once('(') else {
+                    continue;
+                };
+                if node.parse::<u32>().is_err() || matches!(kind, "T" | "P") || node == "101" {
+                    continue;
+                }
+                let Some(model) = &model else { continue };
+                let mut gpus = Vec::new();
+                for slot in slots.split('[').skip(1) {
+                    let busy = match slot.trim_end() {
+                        "x]" => Some(true),
+                        " ]" => Some(false),
+                        _ => None,
+                    };
+                    gpus.push(Gpu {
+                        index: gpus.len() as u32,
+                        busy,
+                        ..Gpu::default()
+                    });
+                }
+                if gpus.is_empty() || gpus.iter().any(|g| g.busy.is_none()) {
+                    report.gaps.push(format!(
+                        "Check G{node} in chk_gpu. Its slot status is unknown."
+                    ));
+                    continue;
+                }
+                report.machines.push(Machine {
+                    name: format!("G{node} ({kind})"),
+                    model: Some(model.clone()),
+                    total: Some(gpus.len() as u32),
+                    others: Some(gpus.iter().filter(|g| g.busy == Some(true)).count() as u32),
+                    gpus,
+                    ..Machine::default()
+                });
+            }
+            if report.machines.is_empty() {
+                report.gaps.push(format!("No GPU rows returned by chk_gpu on {host}. Wait a few minutes before refreshing."));
+            }
+        }
+    }
+    report.sampled_at = now_ms();
+    *cache = Some((host, Instant::now(), report.clone()));
+    Ok(report)
 }

@@ -196,6 +196,18 @@ function UsagePanel({ report, machine, remote, stale, fetchedAt, failure }: {
     report.plans && report.plans.length > 0 && <section key="plans" className={PLAN_GRID}>
       {report.plans.map((plan, index) => <PlanRows key={`${plan.harness}:${plan.profile ?? ""}`} plan={plan} agent={planAgent(plan)} first={index === 0} onUpdate={updateAgent(plan)} />)}
     </section>,
+    report.tokenUsage && <section key="tokens" className="flex flex-col gap-1.5 py-2 text-sm">
+      <strong>{m.role_tokens()}</strong>
+      {([
+        [m.role_chat(), report.tokenUsage.chat],
+        [m.role_execution(), report.tokenUsage.execution],
+        [m.role_watching(), report.tokenUsage.watching],
+      ] as const).map(([label, count]) => (
+        <div key={label} className="flex justify-between gap-4">
+          <span>{label}</span><span className="tabular-nums">{count?.toLocaleString() ?? "—"}</span>
+        </div>
+      ))}
+    </section>,
     compute.length > 0 && <ComputeList key="compute" series={compute} />,
     (ai.length > 0 || compute.length > 0) && <SpendGraph key="graph" days={report.days} ai={ai} compute={compute} />,
   ].filter(Boolean);

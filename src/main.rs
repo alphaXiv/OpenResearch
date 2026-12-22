@@ -352,6 +352,9 @@ pub struct RunsArgs {
 #[derive(Args, Debug)]
 pub struct LogsArgs {
     pub run_id: String,
+    /// Extract the latest training metrics and known failure types from up to 64 KiB of log tail.
+    #[arg(long, conflicts_with = "follow")]
+    pub summary: bool,
     #[arg(short, long, hide = true)]
     pub follow: bool,
 }

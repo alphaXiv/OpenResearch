@@ -241,6 +241,14 @@ pub fn session_json_with(
             .ok()
     });
     ChatSessionView {
+        research_branch: store.and_then(|db| {
+            db.research_branch(&s.id)
+                .map(|b| b.map(Box::new))
+                .unwrap_or_else(|error| {
+                    eprintln!("orx up: research branch of {}: {error}", s.id);
+                    None
+                })
+        }),
         id: s.id.clone(),
         project_id: s.project_id.clone(),
         pending_project,

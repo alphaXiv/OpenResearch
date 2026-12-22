@@ -1200,6 +1200,8 @@ export function createApi(
     collapsedModelSections?: string[];
     runBanner?: RunBannerLevel;
     runWatching?: boolean;
+    executionRoute?: string;
+    watcherRoute?: string;
     statusForNewChats?: boolean;
     seenNudges?: string[];
     machineIcon?: AgentIcon | null;
@@ -1288,6 +1290,7 @@ export function createApi(
   const listInstances = () =>
     call("instances.list", null, null).then((r) => r.instances as Instance[]);
 
+  const createRun = (body: Commands["runs.create"]["input"]) => call("runs.create", null, body);
   const cancelRun = (runId: string) =>
     call("runs.cancel", { id: runId }, null).then(() => undefined);
 
@@ -1572,6 +1575,11 @@ export function createApi(
       },
     }, invalidateRemote);
 
+  const testExperimentModel = (role: "execution" | "watching" | "review", selection: string) =>
+    call("settings.testExperimentModel", null, { role, selection });
+  const getExperimentModels = (signal?: AbortSignal) => call("settings.experimentModels", null, null, signal);
+  const getPbsSettings = (signal?: AbortSignal) => call("settings.pbs", null, null, signal);
+  const savePbsSettings = (body: Commands["settings.setPbs"]["input"]) => call("settings.setPbs", null, body);
   const getSlurmSettings = (signal?: AbortSignal) => call("settings.slurm", null, null, signal);
 
   const saveSlurmSettings = (body: SetSlurmSettingsReq) => call("settings.setSlurm", null, body);
@@ -1978,6 +1986,8 @@ export function createApi(
   ) =>
     call("chats.recoverTurn", { id: sessionId, turnId }, { action, ...opts }) as Promise<{ ok: boolean; turn: SendMessageResult }>;
 
+  const createResearchBranch = (sessionId: string, body: import("./api.gen").ResearchRequest) =>
+    call("chats.researchBranch", { id: sessionId }, body);
   const forkChatTurn = (sessionId: string, messageId: string, text?: string) =>
     call("chats.fork", { id: sessionId }, { messageId, text });
 
@@ -2182,6 +2192,7 @@ export function createApi(
     setExperimentArchived,
     listRuns,
     listInstances,
+    createRun,
     cancelRun,
     cleanupRun,
     abandonRun,
@@ -2271,6 +2282,10 @@ export function createApi(
     startCurrentRemoteHost,
     getRemoteStopPreview,
     stopCurrentRemoteHost,
+    getExperimentModels,
+    testExperimentModel,
+    getPbsSettings,
+    savePbsSettings,
     getSlurmSettings,
     saveSlurmSettings,
     getRaySettings,
@@ -2366,6 +2381,7 @@ export function createApi(
     compactChatSession,
     runShellCommand,
     recoverChatTurn,
+    createResearchBranch,
     forkChatTurn,
     selectChatBranch,
     interruptChat,

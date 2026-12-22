@@ -75,6 +75,8 @@ pub struct StoredUiState {
     #[diesel(deserialize_as = String)]
     pub run_banner: RunBannerLevel,
     pub run_watching: bool,
+    pub execution_route: Option<String>,
+    pub watcher_route: Option<String>,
     #[diesel(deserialize_as = Lossy<Vec<String>>)]
     pub seen_nudges: Vec<String>,
     pub created_at: Option<i64>,
@@ -103,6 +105,8 @@ pub struct UiStateChanges {
     pub model_sightings: Option<serde_json::Value>,
     pub run_banner: Option<&'static str>,
     pub run_watching: Option<bool>,
+    pub execution_route: Option<Option<String>>,
+    pub watcher_route: Option<Option<String>>,
     pub seen_nudges: Option<serde_json::Value>,
     pub status_for_new_chats: Option<bool>,
     pub machine_icon: Option<Option<serde_json::Value>>,

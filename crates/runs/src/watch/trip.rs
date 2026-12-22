@@ -1,7 +1,7 @@
 use super::*;
 use store::Raise;
 
-const ERROR_WORDS: [&str; 8] = [
+pub(super) const ERROR_WORDS: [&str; 8] = [
     "exception",
     "traceback",
     "fatal",
@@ -290,7 +290,7 @@ fn route(store: &Store, run: &StoredRun) -> Result<()> {
     Ok(())
 }
 
-async fn tail(run: &str) -> Option<(String, Vec<digest::Line>)> {
+pub(super) async fn tail(run: &str) -> Option<(String, Vec<digest::Line>)> {
     let (ident, _, _, len) = bounded(read_lines(run, None, 0, 1)).await.ok()?;
     let from = len.unwrap_or(0).saturating_sub(TAIL);
     let (ident, mut lines, ..) = bounded(read_lines(run, Some(&ident), from, TAIL))
@@ -373,6 +373,20 @@ pub(super) async fn check(store: &std::sync::Mutex<Store>, seen: &mut Seen, run:
             }
             wanted => match tail(&run.run.id).await {
                 Some((ident, lines)) => {
+                    if tripped.kind == "stall"
+                        && run.body["progress"]["stallMs"]
+                            .as_i64()
+                            .is_some_and(|ms| ms < paced_ms(180))
+                        && run.summary["stage"]["done"].as_f64().is_some_and(|step| {
+                            let fraction = format!("{step}/{step}");
+                            step > 0.0
+                                && lines.iter().rev().take(12).any(|line| {
+                                    line.text.split_whitespace().any(|part| part == fraction)
+                                })
+                        })
+                    {
+                        continue;
+                    }
                     let human = |line: &&digest::Line| {
                         !line.text.trim_start().starts_with("::orx::")
                             && !line.text.trim().is_empty()

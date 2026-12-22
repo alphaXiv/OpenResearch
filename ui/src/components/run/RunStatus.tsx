@@ -42,7 +42,7 @@ export function RunStatus({ model, label, descriptionId, onOpenRunPage, expanded
   const parent = experiments.data?.find((item) => item.id === experiment?.parentExperimentId);
   const detail = backendDetail(model.run.backend);
   const facts = kind === "local_job" && local.data && !local.isError ? localMachineFacts(local.data) : null;
-  const host = kind === "ssh_job" || kind === "slurm_job" ? model.run.host : null;
+  const host = kind === "ssh_job" || kind === "pbs_job" || kind === "slurm_job" ? model.run.host : null;
   const diffRunId = experiment?.parentExperimentId && model.run.commitSha ? model.run.id : null;
   const monitor = useRunMonitors([model.run], () => open)[0];
   const data = monitor && monitor.status !== "loading" ? monitor.data : null;

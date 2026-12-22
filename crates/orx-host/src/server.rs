@@ -21,6 +21,8 @@ struct SchedulerTerminal {
     since: SystemTime,
 }
 
+mod pbs;
+
 pub struct Host {
     root: PathBuf,
     binary: PathBuf,
@@ -127,7 +129,7 @@ impl Host {
                 })
             }
             Request::Launch(intent) => {
-                self.launch(&intent, None)?;
+                self.launch(&intent, None, None)?;
                 Ok(Response::Launch {
                     summary: self.summary(&intent.run, true, true)?,
                 })
@@ -150,7 +152,8 @@ impl Host {
                 }
                 let published = unless_preparing(&dir, || {
                     Ok(dir.join("launch.json").try_exists()?
-                        || dir.join("job.sbatch").try_exists()?)
+                        || dir.join("job.sbatch").try_exists()?
+                        || dir.join("job.pbs").try_exists()?)
                 })?
                 .ok_or_else(|| {
                     io::Error::new(
@@ -297,6 +300,9 @@ impl Host {
                 // Before it starts, the queued job goes first, so a cancelled receipt never
                 // stands for a job that still holds its place in the queue. The marker goes
                 // first: published under start.lock, it keeps an unstarted wrapper from starting.
+                if dir.join("job.pbs").try_exists()? {
+                    return self.cancel_pbs(&dir, &run);
+                }
                 let slurm = dir.join("job.sbatch").try_exists()?;
                 if slurm {
                     wrapper::request(&dir, "cancel.req")?;
@@ -360,10 +366,12 @@ impl Host {
                     staging(error, "writing the source to", &self.root.join("sources"))
                 })?,
             }),
+            Request::PbsSubmit { intent, config } => self.submit_pbs(intent, config),
+            Request::PbsQueue { names } => self.pbs_queue(names),
             Request::SlurmSubmit { intent, directives } => {
                 let run = intent.run.clone();
                 let dir = run_dir(&self.root, &run)?;
-                let submit = self.launch(&intent, Some(&directives))?;
+                let submit = self.launch(&intent, Some(&directives), None)?;
                 match fs::read_to_string(dir.join("slurm.job")) {
                     Ok(job) => return Ok(Response::SlurmSubmit { job }),
                     Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -480,15 +488,15 @@ impl Host {
 
     fn lifecycle_summary(&self, run: &str, follow: bool, repair: bool) -> io::Result<Summary> {
         let dir = run_dir(&self.root, run)?;
-        if dir.join("job.sbatch").try_exists()? {
-            let fallback = if !slurm_execution(&dir)?
+        if dir.join("job.sbatch").try_exists()? || dir.join("job.pbs").try_exists()? {
+            let fallback = if !batch_execution(&dir)?
                 && (!dir.join("launch.json").try_exists()? || !dir.join("run.sh").try_exists()?)
             {
                 RunState::Staging
             } else {
                 RunState::Starting { reason: None }
             };
-            let mut summary = slurm_summary(&dir, fallback);
+            let mut summary = batch_summary(&dir, fallback);
             if follow {
                 summary.log_len = Some(length(&dir.join("log"))?);
             }
@@ -514,7 +522,7 @@ impl Host {
             let launched = if dir.join("cancel.req").try_exists()? {
                 wrapper::cancel(&dir).map(drop)
             } else {
-                self.launch(&intent, None).map(drop)
+                self.launch(&intent, None, None).map(drop)
             };
             match launched {
                 Ok(()) => state = wrapper::state(&dir)?,
@@ -542,7 +550,12 @@ impl Host {
         })
     }
 
-    fn launch(&self, intent: &LaunchIntent, directives: Option<&str>) -> io::Result<bool> {
+    fn launch(
+        &self,
+        intent: &LaunchIntent,
+        directives: Option<&str>,
+        pbs: Option<&PbsConfig>,
+    ) -> io::Result<bool> {
         let dir = run_dir(&self.root, &intent.run)?;
         check_sha(&intent.digest)?;
         fs::create_dir_all(&dir)?;
@@ -557,7 +570,14 @@ impl Host {
                 "launch is being staged",
             ));
         };
-        let batch = dir.join("job.sbatch");
+        let is_pbs = pbs.is_some();
+        if dir
+            .join(if is_pbs { "job.sbatch" } else { "job.pbs" })
+            .try_exists()?
+        {
+            return invalid("This run belongs to another scheduler");
+        }
+        let batch = dir.join(if is_pbs { "job.pbs" } else { "job.sbatch" });
         let mut existing_batch = match fs::read_to_string(&batch) {
             Ok(script) => Some(script),
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
@@ -589,7 +609,7 @@ impl Host {
                 ))
             }
             (Some(_), Some(_), None) => {
-                if slurm_execution(&dir)? {
+                if batch_execution(&dir)? {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
                         "Slurm execution has no launch identity",
@@ -625,7 +645,9 @@ impl Host {
             ));
         }
         if existing.is_none() {
-            if let Some(directives) = directives {
+            if let Some(config) = pbs {
+                self.stage_pbs(config, &dir, intent)?;
+            } else if let Some(directives) = directives {
                 if directives.lines().any(|line| !line.starts_with("#SBATCH ")) {
                     return invalid("invalid Slurm directives");
                 }
@@ -836,7 +858,7 @@ impl Host {
         let mut pending = Vec::new();
         for name in names {
             let dir = run_dir(&self.root, name)?;
-            let summary = slurm_summary(&dir, RunState::Missing);
+            let summary = batch_summary(&dir, RunState::Missing);
             let survivors = matches!(&summary.state, RunState::Exited { receipt }
                 if receipt.reason == ExitReason::Cancelled
                     && !summary.cleanup.as_ref().map_or(&receipt.processes, |proof| &proof.processes).is_empty());
@@ -1004,7 +1026,7 @@ impl Host {
                         run: run.clone(),
                         job: fields[0].into(),
                         state: fields[2].into(),
-                        summary: slurm_summary(&run_dir(&self.root, &run)?, state),
+                        summary: batch_summary(&run_dir(&self.root, &run)?, state),
                     },
                 );
             }
@@ -1092,7 +1114,7 @@ impl Host {
                             run: run.clone(),
                             job: fields[0].into(),
                             state: fields[2].into(),
-                            summary: slurm_summary(&run_dir(&self.root, &run)?, state),
+                            summary: batch_summary(&run_dir(&self.root, &run)?, state),
                         },
                     );
                 }
@@ -1121,7 +1143,7 @@ impl Host {
                         },
                     },
                 };
-                let summary = slurm_summary(&run_dir(&self.root, &run)?, fallback);
+                let summary = batch_summary(&run_dir(&self.root, &run)?, fallback);
                 jobs.insert(
                     run.clone(),
                     SlurmJob {
@@ -1205,8 +1227,14 @@ fn invalid<T>(message: &str) -> io::Result<T> {
     Err(io::Error::new(io::ErrorKind::InvalidInput, message))
 }
 
-fn slurm_execution(dir: &Path) -> io::Result<bool> {
-    for name in ["slurm.job", "wrapper.json", "started", "exit.json"] {
+fn batch_execution(dir: &Path) -> io::Result<bool> {
+    for name in [
+        "slurm.job",
+        "pbs.job",
+        "wrapper.json",
+        "started",
+        "exit.json",
+    ] {
         if dir.join(name).try_exists()? {
             return Ok(true);
         }
@@ -1255,7 +1283,7 @@ fn file_sha(path: &Path) -> io::Result<String> {
     }
     Ok(format!("{:x}", hash.finalize()))
 }
-fn slurm_summary(dir: &Path, fallback: RunState) -> Summary {
+fn batch_summary(dir: &Path, fallback: RunState) -> Summary {
     let result = (|| -> io::Result<Summary> {
         match fs::metadata(dir.join("exit.json")) {
             Ok(_) => {}

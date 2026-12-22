@@ -400,7 +400,7 @@ async fn raw(generator: &mut SchemaGenerator, refusal: &Value) -> Result<Vec<Val
             object(
                 &[
                     ("host", string()),
-                    ("backend", json!({ "enum": ["ssh", "slurm"] })),
+                    ("backend", json!({ "enum": ["ssh", "slurm", "pbs"] })),
                 ],
                 &[],
             ),

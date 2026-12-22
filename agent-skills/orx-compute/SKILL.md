@@ -71,6 +71,7 @@ If an installed reference cannot be read, `orx skill compute/<name>` prints
 - references/modal.md — Modal (`modal`)
 - references/k8s.md — Kubernetes (`k8s`), always before creating or editing a manifest
 - references/ssh.md — SSH (`ssh`)
+- For Torque PBS, check `orx compute show pbs` and the project's PBS scripts. Use `orx exp run <id> --backend pbs`. Preserve the selected case-sensitive resource, image and shared storage. On USTC gwork only run lightweight checks. Use `orx compute gpus --json` for cached inventory and `qstat -u "$USER"` before submitting. Never set CUDA_VISIBLE_DEVICES, pass secrets, force a queue, or run training outside startdocker. A queued or held job must not be resubmitted. Confirm the job ID before cancelling. Leave queue polling to orx. Use `orx logs <run> --summary` for recent metrics and error signals before reading specific log lines. Check exit status and artifacts before reporting success.
 - references/slurm.md — Slurm (`slurm`), including `--cpus`, `--mem` and `--flavor cpu`
 - references/ray.md — Ray Jobs (`ray`)
 - references/vercel.md — Vercel Sandbox (`vercel`)

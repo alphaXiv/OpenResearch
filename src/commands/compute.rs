@@ -141,6 +141,7 @@ async fn run_cpu(creds: &account::credentials::Credentials, json: bool) -> Resul
 pub enum Backend {
     Local,
     Ssh,
+    Pbs,
     Slurm,
     Ray,
     Hf,
@@ -155,6 +156,7 @@ impl Backend {
         match self {
             Self::Local => "local",
             Self::Ssh => "ssh",
+            Self::Pbs => "pbs",
             Self::Slurm => "slurm",
             Self::Ray => "ray",
             Self::Hf => "hf",
@@ -173,6 +175,8 @@ pub enum ComputeCommand {
     Catalog(CatalogArgs),
     /// List backends and the default for the chat's or folder's project.
     Status,
+    /// Show PBS slots grouped by GPU model. A zero free count still allows queuing.
+    Gpus,
     /// Inspect backend configuration and hardware or credential sources.
     Show { backend: Backend },
     /// Change the default for future runs only.
@@ -239,6 +243,20 @@ pub struct ConfigureArgs {
     host: Option<String>,
     #[arg(long)]
     container: Option<String>,
+    #[arg(long)]
+    image: Option<String>,
+    #[arg(long)]
+    code_dir: Option<String>,
+    #[arg(long)]
+    data_dir: Option<String>,
+    #[arg(long)]
+    docker_args: Option<String>,
+    #[arg(long)]
+    resource: Option<String>,
+    #[arg(long)]
+    walltime: Option<String>,
+    #[arg(long)]
+    lock_resource: Option<bool>,
     /// Absolute remote dir for runs and the source cache (SSH per host, or Slurm); default ~/.orx.
     #[arg(long)]
     remote_root: Option<String>,
@@ -347,6 +365,17 @@ impl ConfigureArgs {
                 "keepRemoteRuns",
                 "defaultHost",
             ],
+            "pbs" => &[
+                "host",
+                "image",
+                "codeDir",
+                "dataDir",
+                "dockerArgs",
+                "remoteRoot",
+                "resource",
+                "walltime",
+                "lockResource",
+            ],
             "slurm" => &[
                 "host",
                 "partition",
@@ -370,6 +399,12 @@ impl ConfigureArgs {
         let mut body = Map::new();
         for (key, value) in [
             ("host", self.host),
+            ("image", self.image),
+            ("dataDir", self.data_dir),
+            ("codeDir", self.code_dir),
+            ("dockerArgs", self.docker_args),
+            ("walltime", self.walltime),
+            ("resource", self.resource),
             ("container", self.container),
             ("remoteRoot", self.remote_root),
             ("defaultHost", self.default_host),
@@ -385,6 +420,9 @@ impl ConfigureArgs {
             if let Some(value) = value {
                 body.insert(key.into(), json!(value));
             }
+        }
+        if let Some(lock) = self.lock_resource {
+            body.insert("lockResource".into(), json!(lock));
         }
         if let Some(keep) = self.keep_remote_runs {
             body.insert("keepRemoteRuns".into(), json!(keep));
@@ -517,6 +555,7 @@ async fn show(backend: Backend) -> Result<Value> {
     match backend {
         Backend::Local => relay::<settings::GetLocalSettings>(&(), &()).await,
         Backend::Ssh => relay::<settings::GetSshSettings>(&(), &()).await,
+        Backend::Pbs => relay::<settings::GetPbsSettings>(&(), &()).await,
         Backend::Slurm => relay::<settings::GetSlurmSettings>(&(), &()).await,
         Backend::Ray => relay::<settings::GetRaySettings>(&(), &()).await,
         Backend::Hf => relay::<settings::GetHfSettings>(&(), &()).await,
@@ -542,7 +581,10 @@ async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
                 "connect is interactive; use test --json for machine-readable checks."
             ));
         }
-        if !matches!(args.check.backend, Backend::Ssh | Backend::Slurm) {
+        if !matches!(
+            args.check.backend,
+            Backend::Ssh | Backend::Pbs | Backend::Slurm
+        ) {
             connect(&args.check).await?;
         }
     }
@@ -554,6 +596,46 @@ async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
         ComputeCommand::Test(args) => check(&args, "test").await?,
         ComputeCommand::Connect(ConnectArgs { check: args }) => check(&args, "connect").await?,
         ComputeCommand::Catalog(a) => return catalog(a, json_output).await,
+        ComputeCommand::Gpus => {
+            let report = relay::<settings::gpus::ComputeGpus>(
+                &(),
+                &settings::gpus::GpusQuery {
+                    backend: "pbs_job".into(),
+                },
+            )
+            .await?;
+            let mut models = std::collections::BTreeMap::<&str, [usize; 3]>::new();
+            for machine in report["machines"]
+                .as_array()
+                .ok_or_else(|| anyhow!("PBS returned no machine list"))?
+            {
+                let model = machine["model"]
+                    .as_str()
+                    .ok_or_else(|| anyhow!("Missing GPU model on {}", machine["name"]))?;
+                let counts = models.entry(model).or_default();
+                for gpu in machine["gpus"]
+                    .as_array()
+                    .ok_or_else(|| anyhow!("Missing GPU slots for {model}"))?
+                {
+                    counts[0] += 1;
+                    match gpu["busy"].as_bool() {
+                        Some(false) => counts[1] += 1,
+                        None => counts[2] += 1,
+                        Some(true) => {}
+                    }
+                }
+            }
+            let counts: Map<String, Value> = models
+                .into_iter()
+                .map(|(name, [total, free, unknown])| {
+                    (
+                        name.to_owned(),
+                        json!({"total":total, "free":free, "unknown":unknown}),
+                    )
+                })
+                .collect();
+            json!({"sampledAt":report["sampledAt"],"models":counts,"gaps":report["gaps"]})
+        }
         ComputeCommand::Status => {
             relay::<settings::GetComputeSettings>(
                 &(),
@@ -639,7 +721,7 @@ async fn check(args: &CheckArgs, action: &str) -> Result<Value> {
         caller_python_overrides: Some(compute::jobs::caller_python_overrides()),
         prompt: None,
     };
-    if action == "connect" && matches!(args.backend, Backend::Ssh | Backend::Slurm) {
+    if action == "connect" && matches!(args.backend, Backend::Ssh | Backend::Pbs | Backend::Slurm) {
         use std::io::IsTerminal as _;
         if !std::io::stdin().is_terminal() {
             return Err(anyhow!("connect requires a terminal for login/MFA. Use configure with --credentials-file - for unattended credential setup."));
@@ -661,8 +743,8 @@ async fn check(args: &CheckArgs, action: &str) -> Result<Value> {
 
 fn validate_check(args: &CheckArgs) -> Result<()> {
     let name = args.backend.name();
-    if args.host.is_some() && !matches!(name, "ssh" | "slurm") {
-        return Err(anyhow!("--host only applies to ssh/slurm."));
+    if args.host.is_some() && !matches!(name, "ssh" | "pbs" | "slurm") {
+        return Err(anyhow!("--host only applies to ssh/pbs/slurm."));
     }
     if (args.container.is_some() || args.no_container) && name != "ssh" {
         return Err(anyhow!("Container options only apply to ssh."));
@@ -771,7 +853,12 @@ async fn connect(args: &CheckArgs) -> Result<()> {
                  Environment. Check them with `orx compute test vercel`."
             );
         }
-        Backend::Local | Backend::Ray | Backend::K8s | Backend::Ssh | Backend::Slurm => {}
+        Backend::Local
+        | Backend::Ray
+        | Backend::K8s
+        | Backend::Ssh
+        | Backend::Pbs
+        | Backend::Slurm => {}
     }
     Ok(())
 }

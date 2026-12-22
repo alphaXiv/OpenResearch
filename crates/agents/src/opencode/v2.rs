@@ -1098,6 +1098,28 @@ async fn review(endpoint: &AgentEndpoint, models: &[String], user: &str, request
         return false;
     }
     let prompt = review_prompt(user, action, &target);
+    if let Some(model) = models
+        .first()
+        .and_then(|id| crate::antigravity::reviewer(id))
+    {
+        let verdict = crate::antigravity::Antigravity
+            .one_shot_without_tools(OneShot {
+                profile: None,
+                model: Some(&model),
+                system: "Review the action using only the supplied data. Do not use any tools.",
+                prompt: &prompt,
+                quality: crate::OneShotQuality::Cheap,
+                timeout: REVIEW_TIMEOUT,
+            })
+            .await;
+        return match verdict {
+            Ok(answer) => answer.text.trim().eq_ignore_ascii_case("safe"),
+            Err(error) => {
+                eprintln!("orx up: Antigravity Auto review on {model} failed: {error:#}");
+                false
+            }
+        };
+    }
     for model in models {
         let Some((provider, id)) = model.split_once('/') else {
             continue;
@@ -1177,6 +1199,7 @@ async fn prompts(
                 let chat = ctx.model.as_deref();
                 let local = match (&configured, chat) {
                     (Some(_), Some(chat)) => !serves_remotely(endpoint, chat).await,
+                    (Some(id), None) => crate::antigravity::reviewer(id).is_some(),
                     _ => false,
                 };
                 let models = reviewers(chat, configured.as_deref(), local);

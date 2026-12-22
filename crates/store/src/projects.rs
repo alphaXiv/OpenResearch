@@ -78,6 +78,7 @@ pub enum ComputeTargetId {
     Modal,
     K8s,
     Ssh,
+    Pbs,
     Slurm,
     Ray,
     Vercel,

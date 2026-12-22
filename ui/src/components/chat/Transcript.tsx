@@ -174,6 +174,7 @@ export const Transcript = memo(({
   onPinToBottom,
   allMessages,
   canFork,
+  onResearchBranch,
   onFork,
   onSelectFork,
   busy,
@@ -209,6 +210,7 @@ export const Transcript = memo(({
   onPinToBottom: () => void;
   allMessages: ChatMessage[];
   canFork: boolean;
+  onResearchBranch?: (messageId: string) => void;
   onFork: (messageId: string, text: string) => void;
   onSelectFork: (leafId: string) => void;
   busy: boolean;
@@ -591,6 +593,7 @@ export const Transcript = memo(({
             forkNextId={positions.get(m.id)?.nextId}
             forkDisabled={!canFork}
             branchDisabled={busy}
+            onResearchBranch={onResearchBranch}
             onFork={onFork}
             onSelectFork={onSelectFork}
             activePermissionId={activePermissionId}

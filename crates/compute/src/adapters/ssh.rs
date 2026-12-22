@@ -108,7 +108,9 @@ impl Ssh {
 
     pub(super) fn validate(&self, run: &WatchedRun) -> Result<()> {
         match &run.handle {
-            Handle::Ssh { host, root } | Handle::Slurm { host, root, .. }
+            Handle::Ssh { host, root }
+            | Handle::Pbs { host, root, .. }
+            | Handle::Slurm { host, root, .. }
                 if host == &self.host && root == &self.root =>
             {
                 Ok(())
@@ -179,7 +181,10 @@ impl Ssh {
                 "Launch request exceeds the 8 MiB frame limit. Shorten the script or environment.",
             ));
         }
-        let submitting = matches!(&request, Request::Launch(_) | Request::SlurmSubmit { .. });
+        let submitting = matches!(
+            &request,
+            Request::Launch(_) | Request::PbsSubmit { .. } | Request::SlurmSubmit { .. }
+        );
         let pinning = matches!(&request, Request::PinSource { .. });
         match self.conn.request(request).await {
             Ok(Response::Error {
@@ -346,6 +351,14 @@ impl Ssh {
             self.pin_source(&intent.run.id, sha, cancelled).await?;
         }
         env.extend(options.env);
+        if intent.launch.kind == "pbs_job" {
+            env.retain(|k, _| {
+                matches!(
+                    k.as_str(),
+                    "ORX_RUN_ID" | "ORX_EXPERIMENT_ID" | "ORX_PROJECT_ID"
+                )
+            });
+        }
         let env: BTreeMap<_, _> = crate::jobs::default_python_env(&env).into_iter().collect();
         let run_sh = options.run_sh.unwrap_or_else(|| intent.run.command.clone());
         let (run_sh, env, cancel_sh) = match options.container {

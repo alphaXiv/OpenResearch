@@ -25,6 +25,11 @@ pub enum Handle {
         host: String,
         root: String,
     },
+    Pbs {
+        host: String,
+        root: String,
+        job: Option<String>,
+    },
     Slurm {
         host: String,
         root: String,
@@ -65,11 +70,16 @@ pub fn backend_json(
         None => None,
         Some(
             Handle::Ssh { root, .. }
+            | Handle::Pbs {
+                root, job: None, ..
+            }
             | Handle::Slurm {
                 root, job: None, ..
             },
         ) => Some(format!("{}/runs/{run_id}", root.trim_end_matches('/'))),
-        Some(Handle::Slurm { job: Some(job), .. }) => Some(job.clone()),
+        Some(Handle::Pbs { job: Some(job), .. } | Handle::Slurm { job: Some(job), .. }) => {
+            Some(job.clone())
+        }
         Some(Handle::Local { dir } | Handle::Tinker { dir }) => Some(dir.clone()),
         Some(Handle::Api { ids, .. }) => ids.first().cloned(),
         Some(Handle::Legacy { descriptor } | Handle::OpenResearch { descriptor }) => {

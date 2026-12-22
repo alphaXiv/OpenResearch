@@ -3,11 +3,30 @@ name: orx-experiment-runs
 description: "Make a run's progress, measures and view readable. Use before a baseline's first launch, when a flag wakes you, or when a run's progress or chart misleads."
 ---
 
-Before a baseline's first launch, follow steps 1–4 in order; after every
-launch, step 5. Children inherit the run command, view, patterns, plan and
-rules. Keep the command fixed. When a child's code or configuration changes its
-workload, update its stage plan to match; before sizing a child, read its
-parent's measured runtime with `orx exp status <parentExpId>`.
+When the playbook assigns an experiment executor, the main chat supplies
+the research question and metrics. Hand off setup, verification and repairs
+to that executor, including dashboard-only requests. The executor follows
+the steps below without further delegation.
+
+## Reuse before configuring
+
+- For a new baseline, follow steps 1–4 before launch. For an existing
+  experiment, inspect `orx exp view get <expId>` first. Keep a working view.
+- Create ablations under the intended baseline or variant with
+  `orx create-experiment --parent <parentId>`. Creation copies the parent's
+  view, patterns, plan, rules and watcher settings once. Check the child,
+  not just the parent. For unchanged output and workload, skip steps 1–4.
+  Do not rewrite identical settings or reread the training code and raw logs.
+- For changes, inspect only the relevant differences. If settings are missing
+  or stale, compare the parent's saved view. Preserve child overrides and
+  edit only affected sections on the child. Keep the run command fixed.
+  Check inherited stop rules and metric units before reuse. Before sizing a
+  child, read `orx exp status <parentExpId>` for measured runtime.
+- When workload changes, update the plan. Count repeated epochs and nested
+  batches separately. Do not treat a recurring validation pass as the end of
+  training or a batch count as the epoch total.
+- After every launch, use step 5. For a live repair start at step 5. Never
+  submit, restart or cancel a run just to verify a view.
 
 If a reference beside this skill can't be read,
 `orx skill experiment-runs/<path>` prints it, with the path as written here
@@ -130,7 +149,9 @@ orx exp view check <runId>
 ```
 
 It names missing reports, unmatched patterns and disagreements with the plan;
-if it has seen nothing yet, check once more on your next turn after setup. On
+if queued or missing first data, report verification pending and return.
+Do not poll or rewrite patterns on empty output. Check once more on the
+next turn with data. On
 your next turn after first data arrives, and before answering any message
 about the card, a chart, the line or what the user sees, read what the card
 collected instead of guessing from the view you wrote:
@@ -139,9 +160,13 @@ collected instead of guessing from the view you wrote:
 orx exp view show <runId>
 ```
 
-Repair the view, plan or patterns now with `orx exp view set`: the changes
-apply to the run in flight, so never defer a view fix to the next relaunch.
-Then run `view show` again to confirm.
+Compare the reported stage, totals and metrics with the plan. If they
+disagree, inspect only the relevant log excerpt and test proposed markup or
+patterns with `orx exp view check <runId> --file <view>` or `--pattern <file>`
+before saving. Use `orx exp view set <expId>` on the affected experiment.
+Changes apply in flight. Repeat `view check` and `view show` to verify.
+Report only what was reused or changed, the evidence and unresolved gaps.
+Leave algorithm changes and metric interpretation to the main chat.
 
 Then end your turn, whether or not the check settled anything: the result
 arrives as a message when the run ends, and the watcher flags trouble while it

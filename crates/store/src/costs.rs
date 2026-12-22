@@ -30,6 +30,7 @@ pub struct UnbilledRun {
 }
 
 pub struct SpentSample {
+    pub executor: bool,
     pub harness: String,
     pub profile: Option<String>,
     pub day: String,
@@ -73,6 +74,8 @@ struct BilledRow<Q: DeserializeOwned> {
 
 #[derive(QueryableByName)]
 struct SpentRow {
+    #[diesel(sql_type = diesel::sql_types::Bool)]
+    executor: bool,
     #[diesel(sql_type = Text)]
     harness: String,
     #[diesel(sql_type = Text)]
@@ -207,7 +210,7 @@ impl Store {
 
     pub fn spent_samples(&self, from: i64, to: i64) -> Result<Vec<SpentSample>> {
         let rows = diesel::sql_query(
-            "SELECT s.harness, date(s.recorded_at / 1000, 'unixepoch', 'localtime') AS day,
+            "SELECT coalesce(c.experiment_executor, 0) AS executor, s.harness, date(s.recorded_at / 1000, 'unixepoch', 'localtime') AS day,
                     s.usage_json, s.cost_micros, s.cost_currency,
                     CASE WHEN c.harness = s.harness THEN c.profile_id END AS profile
              FROM chat_usage_samples s
@@ -219,7 +222,7 @@ impl Store {
                  THEN substr(u.turn_id, 12, instr(substr(u.turn_id, 12), ':') - 1) END)
              WHERE s.recorded_at >= ?1 AND s.recorded_at < ?2
              UNION ALL
-             SELECT s.harness, date(t.created_at / 1000, 'unixepoch', 'localtime') AS day,
+             SELECT coalesce(c.experiment_executor, 0) AS executor, s.harness, date(t.created_at / 1000, 'unixepoch', 'localtime') AS day,
                     s.usage_json, s.cost_micros, s.cost_currency,
                     CASE WHEN c.harness = s.harness THEN c.profile_id END AS profile
              FROM chat_usage_samples s
@@ -234,6 +237,7 @@ impl Store {
         rows.into_iter()
             .map(|row| {
                 Ok(SpentSample {
+                    executor: row.executor,
                     harness: row.harness,
                     profile: row.profile,
                     day: row.day,
@@ -247,6 +251,19 @@ impl Store {
                         }),
                 })
             })
+            .collect()
+    }
+
+    pub fn watcher_tokens(&self, from: i64, to: i64) -> Result<Vec<TokenUsage>> {
+        use crate::schema::watch_looks as looks;
+        looks::table
+            .filter(looks::created_at.ge(from))
+            .filter(looks::created_at.lt(to))
+            .filter(looks::usage_json.is_not_null())
+            .select(looks::usage_json.assume_not_null())
+            .load::<Value>(&mut *self.conn())?
+            .into_iter()
+            .map(|v| Ok(serde_json::from_value(v)?))
             .collect()
     }
 

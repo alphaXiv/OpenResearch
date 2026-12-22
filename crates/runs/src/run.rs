@@ -316,7 +316,9 @@ pub(crate) fn last_error(log: &str) -> Option<&str> {
 pub fn run_host(store: &Store, run: &StoredRun) -> Result<Option<String>> {
     use compute::handle::Handle;
     Ok(match compute::handle::handle_of(run) {
-        Some(Handle::Ssh { host, .. } | Handle::Slurm { host, .. }) => Some(host),
+        Some(Handle::Ssh { host, .. } | Handle::Pbs { host, .. } | Handle::Slurm { host, .. }) => {
+            Some(host)
+        }
         Some(Handle::Legacy { descriptor })
             if matches!(descriptor.kind.as_str(), "ssh_job" | "slurm_job") =>
         {

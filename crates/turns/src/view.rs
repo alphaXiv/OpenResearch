@@ -35,6 +35,8 @@ pub struct DelegateLink {
 #[serde(rename_all = "camelCase")]
 #[schemars(rename = "ChatSession")]
 pub struct ChatSessionView {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub research_branch: Option<Box<store::ResearchBranch>>,
     pub id: String,
     pub project_id: String,
     #[schemars(schema_with = "nullable::<PendingProject>")]

@@ -44,6 +44,7 @@ import {
   TriangleAlert,
   Server,
   Zap,
+  GitBranch,
 } from "lucide-react";
 import { chatStatus, chatStatusWorking, type ChatStatus } from "../../chatStatus";
 import {
@@ -625,7 +626,7 @@ function SessionRow({
         <ProjectIconTile project={project} size="sm" />
         {editing ? titleInput : (
           <span ref={titleRef} className={`session-title ${runFlag ? "text-ink-amber" : unread ? "text-title-unread" : "text-title-read"}`} onDoubleClick={startEditing}>
-            <span className="inline-block align-top"><TitleReveal key={revealTitle ?? "static"} title={title} animate={revealTitle !== undefined} /></span>
+            <span className="inline-block align-top">{session.researchBranch && <GitBranch size={13} className="me-1 inline-block" aria-hidden="true" />}<TitleReveal key={revealTitle ?? "static"} title={title} animate={revealTitle !== undefined} /></span>
           </span>
         )}
         {flagMark}
@@ -650,7 +651,7 @@ function SessionRow({
           <div className="flex items-center gap-2">
             {editing ? titleInput : (
               <span ref={titleRef} className={`session-title ${runFlag ? "text-ink-amber" : unread || waiting ? "text-title-unread" : "text-title-read"}`} onDoubleClick={startEditing}>
-                <span className="inline-block align-top"><TitleReveal key={revealTitle ?? "static"} title={title} animate={revealTitle !== undefined} /></span>
+                <span className="inline-block align-top">{session.researchBranch && <GitBranch size={13} className="me-1 inline-block" aria-hidden="true" />}<TitleReveal key={revealTitle ?? "static"} title={title} animate={revealTitle !== undefined} /></span>
               </span>
             )}
             {flagMark}

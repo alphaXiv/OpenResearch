@@ -8,6 +8,7 @@ export const TARGET_LABELS: Record<ComputeTargetId, () => string> = {
   modal: m.compute_target_modal,
   k8s: m.compute_target_k8s,
   ssh: m.compute_target_ssh,
+  pbs: m.compute_target_pbs,
   slurm: m.compute_target_slurm,
   ray: m.compute_target_ray,
   vercel: m.compute_target_vercel,

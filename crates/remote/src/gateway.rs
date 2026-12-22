@@ -26,7 +26,7 @@ use system::error::{anyhow, Context, Result};
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(60);
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const PREPARE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-pub const DASHBOARD_PROTOCOL: u32 = 10;
+pub const DASHBOARD_PROTOCOL: u32 = 11;
 pub const BUILD_HEADER: &str = "x-orx-build";
 pub const PROTOCOL_HEADER: &str = "x-orx-protocol";
 

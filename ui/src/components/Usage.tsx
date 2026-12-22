@@ -118,7 +118,7 @@ export function useUpdateAgent(remote: boolean) {
 
 const ROW_ACTION = "-ms-1.5 h-6 px-1.5 text-xs font-normal text-text underline underline-offset-2";
 
-export const PLAN_GRID = "grid grid-cols-[max-content_minmax(2.5rem,1fr)_auto_auto] items-center gap-x-2.5 gap-y-1.5";
+export const PLAN_GRID = "grid grid-cols-[minmax(0,max-content)_minmax(2.5rem,1fr)_auto_auto] items-center gap-x-2.5 gap-y-1.5";
 
 export function PlanRows({ plan, agent, first, onUpdate }: {
   plan: PlanUsage;
@@ -216,7 +216,7 @@ function WindowRow({ window, dimmed }: { window: PlanWindow; dimmed: boolean }) 
   const resets = window.resetsAt ? Date.parse(window.resetsAt) : NaN;
   const dim = dimmed && "opacity-55";
   return <>
-    <span className={cn("whitespace-nowrap text-subtext", dim)}>{windowLabel(window)}</span>
+    <span className={cn("break-words text-subtext", dim)}>{windowLabel(window)}</span>
     <span aria-hidden="true" className={cn("relative h-[5px] overflow-hidden rounded-full bg-border", dim)}>
       <span className={cn("absolute inset-y-0 start-0 rounded-full", tone.fill)} style={{ width: `${Math.max(0, Math.min(100, window.remainingPercent))}%` }} />
     </span>

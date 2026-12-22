@@ -16,6 +16,8 @@ export function backendName(kind: string): string {
       return "Kubernetes";
     case "ssh_job":
       return "SSH";
+    case "pbs_job":
+      return "Torque PBS";
     case "slurm_job":
       return "Slurm";
     case "ray_job":
@@ -158,6 +160,8 @@ export function BackendLogo({ kind, size = 16 }: { kind: string; size?: number }
       return <KubernetesLogo size={size} />;
     case "ssh_job":
       return <Server size={size} strokeWidth={1.5} />;
+    case "pbs_job":
+      return <span className="font-semibold tracking-tight" style={{ fontSize: size / 2 }}>PBS</span>;
     case "slurm_job":
       return <SlurmLogo size={size} />;
     case "ray_job":

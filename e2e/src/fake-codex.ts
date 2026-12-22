@@ -9,6 +9,12 @@ type Item = { id: string; type: string; [key: string]: unknown }
 type Turn = { id: string; threadId: string; items: Item[]; abort: AbortController; onCancel?: 'exit' }
 
 const control = process.env.ORX_E2E_AGENT
+if (process.argv[2] === 'exec') {
+  const text = process.argv.find((arg) => arg.includes('\n\n')) ?? ''
+  const reply = await (await fetch(`${control}/one-shot`, { method: 'POST', body: JSON.stringify({ text }) })).json() as { say?: string }
+  if (reply.say) console.log(JSON.stringify({ type: 'agent_message', message: reply.say }))
+  process.exit(reply.say ? 0 : 1)
+}
 const log = process.env.ORX_E2E_AGENT_LOG
 const reverse = new Map<string, (message: Message) => void>()
 const turns = new Map<string, Turn>()

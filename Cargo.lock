@@ -121,6 +121,7 @@ dependencies = [
  "sha2",
  "system",
  "tar",
+ "tempfile",
  "tokio",
  "tokio-util",
  "toml 0.8.2",

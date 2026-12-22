@@ -18,7 +18,7 @@ export interface SidebarMachine {
 
 export type SidebarRow =
   | { kind: "project"; machine?: SidebarMachine | null; project: Project; collapsed: boolean; busy: boolean }
-  | { kind: "chat"; machine?: SidebarMachine | null; project: Project; session: ChatSession }
+  | { kind: "chat"; depth?: number; machine?: SidebarMachine | null; project: Project; session: ChatSession }
   | { kind: "section"; section: RailSection; collapsed: boolean; count: number }
   | { kind: "inbox"; section: "inbox" | "working"; machine: SidebarMachine | null; project: Project; session: ChatSession; run: ShownRun | null; swarm?: boolean }
   | { kind: "done"; machine: SidebarMachine | null; project: Project; session: ChatSession }

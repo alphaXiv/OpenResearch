@@ -31,7 +31,7 @@ pub use artifacts::log_path;
 pub use artifacts::{RUN_ARTIFACTS_POLL, RUN_ARTIFACTS_WAIT};
 pub use chat_runs::RunDismissal;
 pub use chat_subscriptions::{ReadyChatSubscription, ToldEvent};
-pub use chats::{ChatProjectMove, StoredChatSession, CHAT_ATTACHMENTS_DIR};
+pub use chats::{ChatProjectMove, ResearchBranch, StoredChatSession, CHAT_ATTACHMENTS_DIR};
 pub use collections::CollectionKind;
 pub use costs::BilledRun;
 pub use env::ProjectEnvVar;

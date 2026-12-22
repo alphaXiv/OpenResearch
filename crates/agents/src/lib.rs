@@ -567,6 +567,11 @@ pub fn sign_in_revision(harness: &str, profile: Option<&str>) -> Result<String> 
             let home = crate::profiles::home(id, harness)?;
             vec![home.join(".credentials.json"), home.join(".claude.json")]
         }
+        ("antigravity", None) => antigravity::Antigravity
+            .config_home()
+            .into_iter()
+            .map(|home| home.join("antigravity-oauth-token-unified"))
+            .collect(),
         ("codex", profile) => {
             let home = profile
                 .map(|id| crate::profiles::home(id, harness))

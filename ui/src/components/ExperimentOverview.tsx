@@ -1,3 +1,4 @@
+import { PbsSubmit } from "./Pbs";
 import { useWorkspace } from "../workspace";
 import { m } from "../paraglide/messages.js";
 import { getLocale } from "../paraglide/runtime.js";
@@ -159,6 +160,11 @@ export function ExperimentOverview({
             </Button>
           </Tooltip>
         </div>
+
+        {!experiment.archived && experiment.runCommand && (
+          <PbsSubmit key={experiment.id} experiment={experiment} active={hasLiveRun}
+            onLaunched={(id) => onOpenRun(id, "keepOpen")} />
+        )}
 
         {experiment.description && (
           <section className="experiment-overview-section mt-5.5 pt-4.5 border-t border-t-border-variant [&_h2]:mt-0 [&_h2]:mx-0 [&_h2]:mb-3.5 [&_h2]:text-text [&_h2]:text-sm [&_h2]:font-semibold overview-description [&_.md]:text-text [&_.md]:leading-relaxed">

@@ -30,22 +30,38 @@ struct Queue {
     jobs: HashMap<String, SlurmJob>,
 }
 
-pub struct Slurm {
+pub struct Batch {
     ssh: Arc<Ssh>,
     clock: Arc<dyn Clock>,
     queue: Mutex<Queue>,
+    pbs: bool,
 }
 
-impl Slurm {
-    pub fn new(ssh: Arc<Ssh>, clock: Arc<dyn Clock>) -> Self {
+impl Batch {
+    pub fn slurm(ssh: Arc<Ssh>, clock: Arc<dyn Clock>) -> Self {
         Self {
             ssh,
             clock,
             queue: Mutex::default(),
+            pbs: false,
+        }
+    }
+
+    pub fn pbs(ssh: Arc<Ssh>, clock: Arc<dyn Clock>) -> Self {
+        Self {
+            pbs: true,
+            ..Self::slurm(ssh, clock)
         }
     }
 
     fn handle(&self, job: Option<String>) -> Handle {
+        if self.pbs {
+            return Handle::Pbs {
+                host: self.ssh.host.clone(),
+                root: self.ssh.root.clone(),
+                job,
+            };
+        }
         Handle::Slurm {
             host: self.ssh.host.clone(),
             root: self.ssh.root.clone(),
@@ -67,13 +83,31 @@ impl Slurm {
             || metadata.ssh_container.is_some()
         {
             return Err(LaunchError::Rejected {
-                reason: "Slurm container runs are not supported. Use SSH for container runs."
-                    .into(),
+                reason: "A scheduled job cannot attach to a running SSH container.".into(),
             });
         }
         let payload = self.ssh.payload(intent, &|| fence.cancelled()).await?;
         if fence.cancelled() {
             return Err(interrupted(CANCELLED));
+        }
+        if self.pbs {
+            let config =
+                serde_json::from_value(intent.launch.options["pbs"].clone()).map_err(|e| {
+                    LaunchError::Rejected {
+                        reason: e.to_string(),
+                    }
+                })?;
+            return match self
+                .ssh
+                .launch_request(Request::PbsSubmit {
+                    intent: payload,
+                    config,
+                })
+                .await?
+            {
+                Response::PbsSubmit { job } => Ok(self.handle(Some(job))),
+                _ => Err(interrupted(UNEXPECTED)),
+            };
         }
         let options: Options =
             serde_json::from_value(intent.launch.options.clone()).map_err(|error| {
@@ -128,15 +162,24 @@ impl Slurm {
     }
 
     async fn query(&self, names: Vec<String>) -> Result<Vec<SlurmJob>> {
-        match self.ssh.request(Request::SlurmQueue { names }).await? {
+        match self
+            .ssh
+            .request(if self.pbs {
+                Request::PbsQueue { names }
+            } else {
+                Request::SlurmQueue { names }
+            })
+            .await?
+        {
+            Response::PbsQueue { jobs } => Ok(jobs),
             Response::SlurmQueue { jobs, .. } => Ok(jobs),
-            response => bail!("Unexpected Slurm queue reply: {response:?}"),
+            response => bail!("Unexpected scheduler queue reply: {response:?}"),
         }
     }
 }
 
 #[async_trait]
-impl Backend for Slurm {
+impl Backend for Batch {
     async fn launch(&self, intent: &RunIntent, fence: &dyn Fence) -> Result<Handle, LaunchError> {
         self.submit(intent, fence).await
     }
@@ -193,10 +236,11 @@ impl Backend for Slurm {
                     Err(error) => self.ssh.unanswered(error),
                 },
                 None => Recovery::Unknown {
-                    detail: "Slurm has no record of this run's submission and no receipt; it \
+                    detail:
+                        "The scheduler has no record of this run's submission and no receipt; it \
                              stays unconfirmed until the scheduler or a receipt answers. If the \
                              job is gone for good, abandon the run."
-                        .into(),
+                            .into(),
                 },
             },
             Err(error) => self.ssh.unanswered(error),

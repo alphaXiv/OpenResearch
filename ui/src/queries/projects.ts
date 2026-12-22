@@ -270,6 +270,23 @@ export const mutDeleteExperiment = mutations.define({
   refetchOnSuccess: true,
 });
 
+export const mutCreateRun = mutations.define({
+  id: "projects/run-create",
+  mutate: (ws: Workspace, args: Parameters<Api["createRun"]>[0]) => ws.api.createRun(args),
+  optimistic({ args: [ws], onSuccess }) {
+    onSuccess(({ run }) => {
+      const options = ws.queries.listRunsQuery(run.projectId);
+      markLiveUpdate(ws.queryClient, options.queryKey, run.id);
+      ws.setScopedQueryData(options.queryKey, (rows) =>
+        rows && !rows.some((row) => row.id === run.id) ? [run as api.Run, ...rows] : rows);
+    });
+  },
+  key: ({ args: [ws, args] }) => [ws.identity, args.experimentId],
+  describe: "submit the experiment",
+  describeResult: null,
+  refetchOnSuccess: true,
+});
+
 export const mutCancelRun = mutations.define({
   id: "projects/run-cancel",
   mutate: (ws: Workspace, run: Pick<api.Run, "id" | "projectId">) => ws.api.cancelRun(run.id),

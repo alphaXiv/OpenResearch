@@ -196,6 +196,7 @@ import {
   type ComposerCommandName,
   type SlashCommandContext,
 } from "../composerCommands";
+import { ResearchActions, ResearchDialog } from "./ResearchBranch";
 import { ResumeDialog } from "./ResumeDialog";
 import { bashCommand, withoutBashPrefix } from "../bashCommand";
 import { loadReadDemoSessions } from "../demoSessionState";
@@ -3222,6 +3223,18 @@ export function ChatPanel({
                   messages={launchMessages ?? messages}
                   allMessages={launchMessages ?? allMessages}
                   canFork={canFork && !launching}
+                  onResearchBranch={activeSession && !currentProject?.unnamed && !launching ? (messageId) => {
+                    showCustomDialog({
+                      component: ResearchDialog,
+                      props: { source: activeSession, messageId },
+                      onConfirm: async (body) => {
+                        const { session } = await workspace.api.createResearchBranch(activeSession.id, body);
+                        setSessions((rows) => [session, ...rows.filter((s) => s.id !== session.id)]);
+                        onActiveSessionChange(session.id, { projectId: session.projectId });
+                      },
+                      onCancel: "close",
+                    });
+                  } : undefined}
                   onFork={forkTurn}
                   onSelectFork={selectBranch}
                   busy={busy}
@@ -3337,7 +3350,7 @@ export function ChatPanel({
           )}
           {activeId && (
             <RunBanner
-              key={activeId}
+              key={`runs:${activeId}`}
               sessionId={activeId}
               agent={assistantLabel}
               members={swarmQuestions?.members}
@@ -3481,6 +3494,15 @@ export function ChatPanel({
                 </IconButton>
               </Tooltip>
             </div>
+          )}
+          {activeSession && !embedded && (
+            <ResearchActions
+              key={`research:${activeSession.id}`}
+              session={activeSession}
+              sessions={sessions}
+              open={(id) => onActiveSessionChange(id, { projectId })}
+              insert={(text) => applyStarterPrompt([draft, text].filter(Boolean).join("\n\n"))}
+            />
           )}
           {!embedded && !activeId && !launching && onImportProject && (() => {
             const currentMachineId = runtime.kind === "ssh" ? runtime.session.id : "local";

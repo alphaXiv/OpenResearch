@@ -164,6 +164,8 @@ pub(super) struct SetUiStateReq {
     model_sightings: Option<Value>,
     run_banner: Option<String>,
     run_watching: Option<bool>,
+    execution_route: Option<String>,
+    watcher_route: Option<String>,
     status_for_new_chats: Option<bool>,
     seen_nudges: Option<Vec<String>>,
     #[serde(default, deserialize_with = "double_option")]
@@ -189,6 +191,21 @@ impl command::Command for SetUiState {
         mut req: SetUiStateReq,
     ) -> std::result::Result<crate::workspace_state::UiState, ApiError> {
         let state = cx.state;
+        for id in [&req.execution_route, &req.watcher_route]
+            .into_iter()
+            .flatten()
+            .filter(|s| !s.is_empty())
+        {
+            let (harness, profile, model): (String, Option<String>, String) =
+                serde_json::from_str(id)
+                    .map_err(|_| bad_request("Select an available model in Settings."))?;
+            if !agents::concrete_model(&model)
+                || agents::chat_harness(&harness).is_none()
+                || runs::watch::route_id(&harness, profile.as_deref(), &model) != *id
+            {
+                return Err(bad_request("Select an available model in Settings."));
+            }
+        }
         let run_banner = req
             .run_banner
             .as_deref()
@@ -233,13 +250,14 @@ impl command::Command for SetUiState {
             .map(|model| model.trim().to_owned());
         if review_model.as_deref().is_some_and(|model| {
             !model.is_empty()
+                && agents::antigravity::reviewer(model).is_none()
                 && (model.len() > 200
                     || model
                         .split_once('/')
                         .is_none_or(|(provider, id)| provider.is_empty() || id.is_empty()))
         }) {
             return Err(bad_request(
-                "The Auto reviewer must be a model in provider/model form",
+                "Select an available OpenCode or Antigravity model for Auto review.",
             ));
         }
         let switched = req.hidden_agents.is_some();
@@ -293,6 +311,8 @@ impl command::Command for SetUiState {
                 model_sightings: req.model_sightings,
                 run_banner: run_banner.map(store::RunBannerLevel::as_str),
                 run_watching: req.run_watching,
+                execution_route: req.execution_route.map(|id| (!id.is_empty()).then_some(id)),
+                watcher_route: req.watcher_route.map(|id| (!id.is_empty()).then_some(id)),
                 seen_nudges: list(req.seen_nudges)?,
                 status_for_new_chats: req.status_for_new_chats,
                 machine_icon: req.machine_icon,

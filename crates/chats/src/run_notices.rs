@@ -308,6 +308,10 @@ pub async fn process_run_notices(
             .get_chat_turn_by_client_id(&session_id, &notices[0].client_turn_id)?
             .is_none()
         {
+            if flagged && runs::watch::triage::pending(&store, &notices)? {
+                guard.release().await;
+                continue;
+            }
             if let Some(plan) = chat
                 .turns
                 .plan_resume_compaction(&store, &session_id, flagged)

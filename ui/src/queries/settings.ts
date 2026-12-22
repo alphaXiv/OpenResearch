@@ -49,6 +49,19 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
     staleTime: 30_000,
   });
 
+  const getExperimentModelsQuery = () => queryOptions({
+    queryKey: workspaceKey("getExperimentModels"),
+    queryFn: ({ signal }) => api.getExperimentModels(signal),
+    staleTime: 15_000,
+    retry: 2,
+  });
+
+  const getPbsSettingsQuery = () => queryOptions({
+    queryKey: workspaceKey("getPbsSettings"),
+    queryFn: ({ signal }) => api.getPbsSettings(signal),
+    staleTime: 300_000,
+  });
+
   const getSlurmSettingsQuery = () => queryOptions({
     queryKey: workspaceKey("getSlurmSettings"),
     queryFn: ({ signal }) => api.getSlurmSettings(signal),
@@ -388,6 +401,8 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
     getK8sSettingsQuery,
     getModalSettingsQuery,
     getVercelSettingsQuery,
+    getExperimentModelsQuery,
+    getPbsSettingsQuery,
     getSlurmSettingsQuery,
     getRaySettingsQuery,
     getComputeSettingsQuery,
@@ -499,6 +514,17 @@ export const mutSaveVercelSetup = mutations.define({
     onSuccess((saved) => ws.setScopedQueryData(ws.queries.getVercelSettingsQuery().queryKey, saved));
   },
   describe: "save the Vercel settings",
+  describeResult: null,
+  refetchOnSuccess: false,
+});
+
+export const mutSavePbsSettings = mutations.define({
+  id: "settings/pbs",
+  mutate: (ws: Workspace, settings: Parameters<Api["savePbsSettings"]>[0]) => ws.api.savePbsSettings(settings),
+  optimistic({ args: [ws], onSuccess }) {
+    onSuccess((saved) => ws.setScopedQueryData(ws.queries.getPbsSettingsQuery().queryKey, saved));
+  },
+  describe: "save the Pbs settings",
   describeResult: null,
   refetchOnSuccess: false,
 });

@@ -158,7 +158,9 @@ tool!(
     description = "Start a new chat on another model to do a task. Prefer it to doing an independent piece of your work or a long read of code, logs or runs yourself, and start independent delegates before you `wait` on any. Name a versioned model from `models`; orx picks the route unless you name one. The delegate sees only `task`, so include everything it needs; a message's ref, such as `msg_3fa9c1d2`, in `task` passes that message on word for word, with its attachments. This returns at once and subscribes you to the delegate: its answer arrives in this chat as a new message when it finishes, or sooner through `wait`."
 )]
 pub struct DelegateArgs {
-    #[schemars(description = "A versioned model id from `models`, such as `deepseek-v4.1-flash`.")]
+    #[schemars(
+        description = "A versioned model id from `models` or `experiment-executor` for the configured execution model."
+    )]
     model: String,
     #[schemars(description = "The complete, standalone instructions for the delegate.")]
     task: String,
@@ -1409,11 +1411,12 @@ fn normalize_swarm_compute_backend(raw: &str) -> Result<String> {
         "k8s" | "kubernetes" => "k8s_job",
         "ssh" => "ssh_job",
         "modal" => "modal_job",
+        "pbs" => "pbs_job",
         "slurm" => "slurm_job",
         "hf" | "huggingface" => "hf_job",
         "openresearch" | "cloud" => "openresearch_job",
         other => bail!(
-            "Unknown `computeBackend` `{other}`. Use one of: local, k8s, ssh, modal, slurm, hf, openresearch."
+            "Unknown `computeBackend` `{other}`. Use one of: local, k8s, ssh, modal, slurm, pbs, hf, openresearch."
         ),
     };
     Ok(canonical.to_string())
@@ -1719,26 +1722,53 @@ async fn delegate(state: &Cx, caller: &StoredChatSession, args: DelegateArgs) ->
             "Already started chat `{id}` for this clientRequestId."
         ));
     }
+    let executor = args.model.trim() == "experiment-executor";
+    if executor
+        && (args.notify == Some(false)
+            || args.can_delegate == Some(true)
+            || trimmed(&args.route).is_some()
+            || delegation.depth > 0)
+    {
+        bail!("Use experiment-executor from the main chat without overriding its route, notifications or nesting.");
+    }
     let notify = args.notify.unwrap_or(true);
-    let may_delegate = match args.can_delegate {
-        Some(allowed) => allowed,
-        None => store.ui_state()?.nested_delegation,
-    };
+    let may_delegate = !executor
+        && match args.can_delegate {
+            Some(allowed) => allowed,
+            None => store.ui_state()?.nested_delegation,
+        };
     let own_worktree = match trimmed(&args.worktree) {
         None | Some("shared") => false,
         Some("own") => true,
         Some(other) => bail!("`worktree` is `shared` or `own`, not `{other}`."),
     };
     let written = required(&args.task, "task")?;
-    let task = delegation::delegate_task(
+    let mut task = delegation::delegate_task(
         &delegation::expand_refs(&store, written)?,
         &caller.id,
         notify.then_some((delegation.depth + 1, may_delegate)),
     );
     let route_name = trimmed(&args.route);
     let models = models(state, route_name).await?;
-    let route = model_routes::resolve(&models, required(&args.model, "model")?, route_name)
-        .map_err(|e| anyhow!(e))?;
+    let route = if executor {
+        task.push_str(
+            "\nYou are the experiment executor. Scope: assigned setup, authorized launch, routine diagnostics and dashboard work. \
+             For launches or dashboard tasks follow `orx-experiment-runs`. Configure baseline views, reuse inherited views for ablations, \
+             verify with `orx exp view check` and repair mismatches in place. A view-only task never authorizes launching, stopping or changing training. \
+             Use `orx compute gpus --json` and `orx logs <run> --summary` as needed. Leave queue polling to orx. \
+             Never repeat a possible submission. Return IDs, view status (inherited, configured, repaired or awaiting data), \
+             concise evidence and blockers. Escalate research decisions and interpretation to the parent.",
+        );
+        let id = store
+            .ui_state()?
+            .execution_route
+            .ok_or_else(|| anyhow!("Choose an experiment execution model in Settings first."))?;
+        models.into_iter().flat_map(|m| m.routes).find(|r| runs::watch::route_id(&r.harness, r.profile.as_deref(), &r.model) == id)
+            .ok_or_else(|| anyhow!("The experiment execution model is unavailable. Check its account or change it in Settings."))?
+    } else {
+        model_routes::resolve(&models, required(&args.model, "model")?, route_name)
+            .map_err(|e| anyhow!(e))?
+    };
     let effort = trimmed(&args.effort);
     if let Some(effort) = effort.filter(|effort| !route.efforts.iter().any(|e| e == effort)) {
         bail!(if route.efforts.is_empty() {
@@ -1761,7 +1791,7 @@ async fn delegate(state: &Cx, caller: &StoredChatSession, args: DelegateArgs) ->
         .map_err(|error| anyhow!(error.1))?;
     let permission = delegation::delegate_permission(caller, &route.harness)?;
     let title = trimmed(&args.title).map(str::to_string);
-    let child = delegation::delegate_session(
+    let mut child = delegation::delegate_session(
         id,
         caller,
         &route,
@@ -1770,6 +1800,9 @@ async fn delegate(state: &Cx, caller: &StoredChatSession, args: DelegateArgs) ->
         title,
         own_worktree,
     );
+    if executor {
+        child.profile_id = route.profile.clone();
+    }
     let created = match store.create_chat_session(&child) {
         Ok(()) => true,
         Err(_) if request.is_some() && store.get_chat_session(&child.id)?.is_some() => false,
@@ -1777,7 +1810,7 @@ async fn delegate(state: &Cx, caller: &StoredChatSession, args: DelegateArgs) ->
     };
     if notify {
         if let Err(error) = store
-            .record_chat_delegate(&child.id, &caller.id, may_delegate)
+            .record_chat_delegate(&child.id, &caller.id, may_delegate, executor)
             .and_then(|()| store.subscribe_chat(&caller.id, &child.id, None))
         {
             if created {

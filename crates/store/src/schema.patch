@@ -261,7 +261,7 @@
      }
  }
  
-@@ -520,23 +520,23 @@
+@@ -521,25 +521,25 @@
          id -> BigInt,
          onboarding_completed -> Bool,
          tour_completed -> Bool,
@@ -294,9 +294,11 @@
 +        machine_icon -> Nullable<Jsonb>,
 +        machine_names -> Nullable<Jsonb>,
          created_at -> Nullable<BigInt>,
+         execution_route -> Nullable<Text>,
+         watcher_route -> Nullable<Text>,
      }
  }
-@@ -578,8 +578,8 @@
+@@ -581,8 +581,8 @@
          template -> Nullable<Text>,
          text -> Nullable<Text>,
          whole -> Nullable<Double>,
@@ -307,7 +309,7 @@
      }
  }
  
-@@ -594,7 +594,7 @@
+@@ -597,7 +597,7 @@
          done_at -> Nullable<BigInt>,
          summary_template -> Nullable<Text>,
          summary_text -> Nullable<Text>,

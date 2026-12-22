@@ -1712,6 +1712,30 @@ async fn slurm_settings() -> Answer<SlurmSettings> {
 }
 
 command!(
+    GetPbsSettings,
+    "settings.pbs",
+    GET,
+    "/api/settings/pbs",
+    Agent::CLI,
+    (),
+    (),
+    crate::prepare::pbs::PbsSettings,
+    |_, (), ()| Ok(crate::prepare::pbs::settings()?)
+);
+
+command!(
+    SetPbsSettings,
+    "settings.setPbs",
+    POST,
+    "/api/settings/pbs",
+    Agent::NO,
+    (),
+    crate::prepare::pbs::PbsSettings,
+    crate::prepare::pbs::PbsSettings,
+    |_, (), req| Ok(crate::prepare::pbs::save(req)?)
+);
+
+command!(
     GetSlurmSettings,
     "settings.slurm",
     GET,
@@ -2315,6 +2339,14 @@ fn compute_settings_view(ssh: SshReadiness) -> ComputeSettings {
             ..target("modal", modal_source.is_some(), modal_summary)
         },
         target("k8s", k8s_settings.is_some(), k8s_summary),
+        match crate::prepare::pbs::settings() {
+            Ok(s) => target(
+                "pbs",
+                true,
+                format!("{} · {} · {} · {}", s.host, s.resource, s.image, s.walltime),
+            ),
+            Err(e) => target("pbs", false, e.to_string()),
+        },
         target("slurm", slurm_host.is_some(), slurm_summary),
         target("ray", ray_configured, ray_summary),
         ComputeTarget {
@@ -2456,6 +2488,7 @@ async fn show(app: &Arc<dyn App>, backend: &str) -> Answer<Value> {
     match backend {
         "local" => value(local_machine_settings().await),
         "ssh" => value(ssh_settings(app).await),
+        "pbs" => value(Ok(crate::prepare::pbs::settings()?)),
         "slurm" => value(slurm_settings().await),
         "ray" => value(ray_settings().await),
         "hf" => value(Ok(hf_token_status().await)),
@@ -2501,6 +2534,7 @@ impl JsonSchema for ConfiguredBackend {
             generator.subschema_for::<ModalSettings>(),
             generator.subschema_for::<SavedModalToken>(),
             generator.subschema_for::<TinkerSettings>(),
+            generator.subschema_for::<crate::prepare::pbs::PbsSettings>(),
         ];
         schemars::json_schema!({
             "type": "object",
@@ -2576,6 +2610,22 @@ async fn configure(app: &Arc<dyn App>, backend: String, body: Value) -> Answer<V
             }
             value(ssh_settings(app).await)
         }
+        "pbs" => {
+            let mut values = if system::config::config_dir()
+                .join("pbs.json")
+                .try_exists()
+                .map_err(system::error::Error::from)?
+            {
+                serde_json::to_value(crate::prepare::pbs::settings()?)
+                    .map_err(system::error::Error::from)?
+            } else {
+                json!({})
+            };
+            for (k, v) in parsed::<serde_json::Map<String, Value>>(body)? {
+                values[k] = v;
+            }
+            value(Ok(crate::prepare::pbs::save(parsed(values)?)?))
+        }
         "slurm" => value(Ok(set_slurm_settings(parsed(body)?).await?)),
         "ray" => value(set_ray_settings(parsed(body)?).await),
         "k8s" => value(set_k8s_settings(parsed(body)?).await),
@@ -2615,6 +2665,20 @@ pub async fn check(
                 container.or_else(|| settings.hosts.get(&host).and_then(|s| s.container.clone()))
             };
             cli_result(ssh_preflight(&**app, SshPreflightReq { host, container }).await)?
+        }
+        "pbs" => {
+            let s = crate::prepare::pbs::settings()?;
+            if host.as_ref().is_some_and(|h| h != &s.host) {
+                return Err(anyhow!("Use the saved PBS host {}", s.host));
+            }
+            let target = remote::ssh::SshTarget::alias(&s.host);
+            let tools = remote::ssh::direct_run(
+                &target,
+                "command -v qsub && command -v qstat && command -v qdel && command -v chk_gpu",
+                None,
+            )
+            .await?;
+            json!({"host":s.host,"tools":tools,"ready":true})
         }
         "slurm" => {
             let host = host
@@ -2662,7 +2726,7 @@ pub async fn check(
                 && value["sshKeyStatus"] == "matched"
                 && value["error"].is_null()
         }
-        "modal" | "vercel" => value["ready"] == true,
+        "pbs" | "modal" | "vercel" => value["ready"] == true,
         _ => false,
     };
     value["ready"] = json!(ready);

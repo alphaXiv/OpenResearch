@@ -112,7 +112,7 @@ impl Reader {
     pub fn from_entry(entry: &Value) -> Option<Reader> {
         let harness = entry["id"]
             .as_str()
-            .filter(|id| matches!(*id, "claude-code" | "codex"))?;
+            .filter(|id| matches!(*id, "antigravity" | "claude-code" | "codex"))?;
         let api_key = matches!(
             entry["authMethod"].as_str(),
             Some("apiKey" | "thirdParty" | "local")
@@ -153,6 +153,9 @@ impl Reader {
     }
 
     async fn read(&self, codex: &CodexHost) -> Read {
+        if self.harness == "antigravity" {
+            return crate::antigravity::read_plan(&self.bin, self.version.as_deref()).await;
+        }
         let home = match self.home() {
             Ok(home) => home,
             Err(error) => return Read::Failed(format!("{error:#}")),
@@ -167,10 +170,10 @@ impl Reader {
 }
 
 fn provider_plan(harness: &str, plan: &str) -> String {
-    let provider = if harness == "codex" {
-        "ChatGPT"
-    } else {
-        "Claude"
+    let provider = match harness {
+        "codex" => "ChatGPT",
+        "claude-code" => "Claude",
+        _ => return plan.to_string(),
     };
     if plan.starts_with(provider) {
         plan.to_string()

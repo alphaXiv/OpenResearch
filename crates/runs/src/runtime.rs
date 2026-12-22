@@ -18,7 +18,7 @@ use super::{
 };
 use compute::adapters::openresearch::LegacyTransport;
 use compute::adapters::ssh::{engine_root, DEFAULT_ROOT};
-use compute::adapters::{api, local::Local, openresearch, slurm::Slurm, ssh::Ssh};
+use compute::adapters::{api, local::Local, openresearch, slurm::Batch, ssh::Ssh};
 use compute::api::PREPARATION_BUDGET;
 use compute::handle::ApiAccount;
 use orx_host_proto::LogInfo;
@@ -114,6 +114,10 @@ pub(super) enum Key {
         host: String,
         root: String,
     },
+    Pbs {
+        host: String,
+        root: String,
+    },
     Slurm {
         host: String,
         root: String,
@@ -142,6 +146,10 @@ impl Key {
         };
         Ok(match kind {
             "ssh_job" => Self::Ssh {
+                host: required_target()?,
+                root,
+            },
+            "pbs_job" => Self::Pbs {
                 host: required_target()?,
                 root,
             },
@@ -176,6 +184,10 @@ impl Key {
                 host: host.clone(),
                 root: root.clone(),
             },
+            Handle::Pbs { host, root, .. } => Self::Pbs {
+                host: host.clone(),
+                root: root.clone(),
+            },
             Handle::Slurm { host, root, .. } => Self::Slurm {
                 host: host.clone(),
                 root: root.clone(),
@@ -203,7 +215,7 @@ impl Key {
 
     fn budget(&self) -> Duration {
         match self {
-            Self::Ssh { .. } | Self::Slurm { .. } => Duration::from_secs(25),
+            Self::Ssh { .. } | Self::Pbs { .. } | Self::Slurm { .. } => Duration::from_secs(25),
             Self::Api { provider, .. } if provider == "k8s_job" => Duration::from_secs(25),
             Self::Local => system::config::paced(Duration::from_secs(1)),
             _ => Duration::from_secs(10),
@@ -353,7 +365,8 @@ impl Runtime {
     }
 
     fn ssh(&self, key: &Key) -> Result<Arc<Ssh>> {
-        let (Key::Ssh { host, root } | Key::Slurm { host, root }) = key else {
+        let (Key::Ssh { host, root } | Key::Pbs { host, root } | Key::Slurm { host, root }) = key
+        else {
             bail!("{key:?} is not an SSH host");
         };
         if let Some(ssh) = lock(&self.hosts).get(key) {
@@ -372,7 +385,8 @@ impl Runtime {
         let spools = self.data_dir.join("run-logs");
         let backend: Arc<dyn Backend> = match key {
             Key::Ssh { .. } => self.ssh(key)?,
-            Key::Slurm { .. } => Arc::new(Slurm::new(self.ssh(key)?, clock)),
+            Key::Pbs { .. } => Arc::new(Batch::pbs(self.ssh(key)?, clock)),
+            Key::Slurm { .. } => Arc::new(Batch::slurm(self.ssh(key)?, clock)),
             Key::Local => Arc::new(Local::new(self.data_dir.join("local-runs"))),
             Key::Api { provider, account } => {
                 (api::provider(provider)?.build)(account, clock, spools, self.engine.clone())?
@@ -1280,7 +1294,7 @@ impl Runtime {
             .defer_collection(&run.id, CollectionKind::Signal, None)?
         {
             let host = match Key::of_handle(&run.handle) {
-                Ok(Key::Ssh { host, .. } | Key::Slurm { host, .. }) => host,
+                Ok(Key::Ssh { host, .. } | Key::Pbs { host, .. } | Key::Slurm { host, .. }) => host,
                 Ok(Key::Local) => "this computer".into(),
                 Ok(Key::Api { provider, .. }) => provider,
                 Ok(Key::OpenResearch { .. }) => "its OpenResearch box".into(),
@@ -1352,7 +1366,7 @@ impl Runtime {
                     None => handle_of(&run)
                         .and_then(|handle| Key::of_handle(&handle).ok())
                         .is_some_and(|key| {
-                            matches!(&key, Key::Ssh { host, root: r } | Key::Slurm { host, root: r }
+                            matches!(&key, Key::Ssh { host, root: r } | Key::Pbs {host,root:r} | Key::Slurm { host, root: r }
                             if host == alias && r == root)
                         }),
                 });
@@ -1675,10 +1689,11 @@ impl Commands for Runtime {
     ) -> Result<Value> {
         let backend = args.backend.as_deref().unwrap_or_default();
         let host = args.host.clone();
-        if action == ComputeAction::Connect && matches!(backend, "ssh" | "slurm") {
+        if action == ComputeAction::Connect && matches!(backend, "ssh" | "pbs" | "slurm") {
             let slurm = backend == "slurm";
             let host = match &host {
                 Some(host) => host.clone(),
+                None if backend == "pbs" => compute::prepare::pbs::settings()?.host,
                 None if slurm => compute::jobs::slurm::load_settings()?
                     .unwrap_or_default()
                     .host
@@ -1688,7 +1703,18 @@ impl Commands for Runtime {
                     .ok_or_else(|| anyhow!("Pass --host or configure a default host."))?,
             };
             let target = SshTarget::alias(&host);
-            self.ssh(&Self::host_key(&host, slurm)?)?;
+            if backend == "pbs" {
+                let s = compute::prepare::pbs::settings()?;
+                if host != s.host {
+                    bail!("Use the saved PBS host {}", s.host)
+                }
+                self.ssh(&Key::Pbs {
+                    host: host.clone(),
+                    root: engine_root(Some(&s.remote_root)),
+                })?;
+            } else {
+                self.ssh(&Self::host_key(&host, slurm)?)?;
+            }
             let connections: Vec<_> = lock(&self.conns)
                 .iter()
                 .filter(|((alias, _), _)| alias == &host)
@@ -1764,7 +1790,9 @@ impl Commands for Runtime {
             .ok_or_else(|| anyhow!("Run {run} not found"))?;
         let key = self.key(&row)?;
         Ok(match key {
-            Key::Ssh { .. } | Key::Slurm { .. } => Box::new(self.ssh(&key)?.follow_logs(run)),
+            Key::Ssh { .. } | Key::Pbs { .. } | Key::Slurm { .. } => {
+                Box::new(self.ssh(&key)?.follow_logs(run))
+            }
             _ => Box::new(()),
         })
     }

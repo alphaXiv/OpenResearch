@@ -9,11 +9,50 @@ use system::error::{anyhow, Result};
 const PREVIEW_CHARS: usize = 500;
 const PREVIEW_SUFFIX_BYTES: usize = 2048;
 
+fn print_metrics(run: &store::StoredRun, bytes: &[u8]) -> Result<()> {
+    let pattern = regex::Regex::new(
+        r#"(?i-u)\b(epoch|step|action_cls_loss|action_mask_loss|boundary_loss|(?:train[ _./-]|val[ _./-]|test[ _./-])?(?:loss|accuracy|acc|edit|f1(?:@|_)(?:0\.(?:10?|25|50?)|10|25|50))|lr|iou|map|gpu|dot|cpu|trials)\b["']?\s*(?:[:=]|\s|\[)\s*\[?(-?\d+(?:\.\d+)?(?:e[+-]?\d+)?|nan|inf)\b(%?)"#,
+    )?;
+    let text = String::from_utf8_lossy(bytes);
+    let mut metrics = std::collections::BTreeMap::new();
+    for captures in pattern.captures_iter(&text) {
+        metrics.insert(
+            captures[1].to_ascii_lowercase(),
+            format!("{}{}", &captures[2], &captures[3]),
+        );
+    }
+    let batch = regex::Regex::new(r"(?-u)Epoch:\s*\[\d+\]\[(\d+)/(\d+)\]")?;
+    if let Some(captures) = batch.captures_iter(&text).last() {
+        metrics.insert("batch".into(), format!("{}/{}", &captures[1], &captures[2]));
+    }
+    let lower = text.to_ascii_lowercase();
+    let issues: Vec<_> = [
+        ("out of memory", "out_of_memory"),
+        ("modulenotfounderror", "missing_module"),
+        ("no such file or directory", "missing_path"),
+        ("command not found", "missing_command"),
+        ("permission denied", "permission"),
+        ("traceback (most recent call last)", "traceback"),
+        ("cuda error", "cuda"),
+        ("walltime", "walltime_mentioned"),
+    ]
+    .into_iter()
+    .filter_map(|(needle, code)| lower.contains(needle).then_some(code))
+    .collect();
+    println!(
+        "{}",
+        serde_json::json!({"run":run.id,"status":run.status,"exitCode":run.exit_code,
+        "tailBytes":bytes.len(),"metrics":metrics,"signals":issues})
+    );
+    Ok(())
+}
+
 fn read_preview_suffix(
     reader: &mut (impl std::io::Read + std::io::Seek),
     total_bytes: u64,
+    limit: u64,
 ) -> std::io::Result<Vec<u8>> {
-    let start = total_bytes.saturating_sub(PREVIEW_SUFFIX_BYTES as u64);
+    let start = total_bytes.saturating_sub(limit);
     reader.seek(SeekFrom::Start(start))?;
     let expected_bytes = total_bytes - start;
     let mut bytes = Vec::with_capacity(expected_bytes as usize);
@@ -90,6 +129,11 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
         }
         Ok::<_, system::error::Error>(())
     };
+    let limit = if args.summary {
+        65536
+    } else {
+        PREVIEW_SUFFIX_BYTES as u64
+    };
     let ranges = runs::logs::kept_ranges(&system::data_dir::data_dir(), &run.id)?;
     if let Some(tail) = ranges.iter().max_by_key(|range| range.offset) {
         let total = ranges
@@ -97,6 +141,12 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
             .map(|range| range.offset + range.len)
             .max()
             .unwrap();
+        let mut file = std::fs::File::open(&tail.file)?;
+        let bytes = read_preview_suffix(&mut file, tail.len, limit)?;
+        if args.summary {
+            print_metrics(&run, &bytes)?;
+            return acknowledge().await;
+        }
         println!("Original log: {total} bytes.");
         for range in &ranges {
             println!(
@@ -110,8 +160,6 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
         if kept < total {
             println!("The middle of the log is not on this computer.");
         }
-        let mut file = std::fs::File::open(&tail.file)?;
-        let bytes = read_preview_suffix(&mut file, tail.len)?;
         println!("Last {PREVIEW_CHARS} characters of the kept tail:");
         println!("{}", trailing_char_preview(&bytes));
         return acknowledge().await;
@@ -126,19 +174,32 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
                 .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
         {
             if !store::is_terminal_status(&run.status) {
-                return host_preview(&client, &run.id).await;
+                return host_preview(&client, &run, limit, args.summary).await;
+            }
+            if args.summary {
+                return print_metrics(&run, &[]);
             }
             eprintln!("[local file] no log captured yet for this run.");
             return Ok(());
         }
         Err(error) => return Err(error),
     };
-    let bytes = read_preview_suffix(&mut file, total)?;
+    let bytes = read_preview_suffix(&mut file, total, limit)?;
+    if args.summary {
+        print_metrics(&run, &bytes)?;
+        return acknowledge().await;
+    }
     print_compact_summary(&path, total, &trailing_char_preview(&bytes));
     acknowledge().await
 }
 
-async fn host_preview(client: &ApiClient, run_id: &str) -> Result<()> {
+async fn host_preview(
+    client: &ApiClient,
+    run: &store::StoredRun,
+    limit: u64,
+    summary: bool,
+) -> Result<()> {
+    let run_id = run.id.as_str();
     let page = |start: u64, end: u64| async move {
         let page = client
             .invoke::<RunLog>(
@@ -158,10 +219,13 @@ async fn host_preview(client: &ApiClient, run_id: &str) -> Result<()> {
         compute::api::LogPage::Reset { info: Some(info) } => info.len,
         _ => 0,
     };
-    let bytes = match page(total.saturating_sub(PREVIEW_SUFFIX_BYTES as u64), total).await? {
+    let bytes = match page(total.saturating_sub(limit), total).await? {
         compute::api::LogPage::Data { bytes, .. } => bytes,
         compute::api::LogPage::Reset { .. } => Vec::new(),
     };
+    if summary {
+        return print_metrics(run, &bytes);
+    }
     let preview = trailing_char_preview(&bytes);
     println!(
         "This run is still running; its log is on the compute host and is kept on this computer when the run finishes."

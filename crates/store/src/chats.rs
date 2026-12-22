@@ -10,6 +10,37 @@ use super::{schema, Store, StoredAgentSelection, StoredChatMessage, LEGACY_STORE
 use system::error::{anyhow, Context, Result};
 use system::now_ms;
 
+#[derive(
+    Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, Queryable, Selectable, Insertable,
+)]
+#[diesel(table_name = schema::research_branches)]
+#[serde(rename_all = "camelCase")]
+pub struct ResearchBranch {
+    pub session_id: String,
+    pub parent_id: String,
+    pub message_id: String,
+    pub experiment_id: String,
+    pub base_commit: String,
+    pub full_history: bool,
+}
+
+impl Store {
+    pub fn research_branch(&self, id: &str) -> Result<Option<ResearchBranch>> {
+        Ok(schema::research_branches::table
+            .find(id)
+            .select(ResearchBranch::as_select())
+            .first(&mut *self.conn())
+            .optional()?)
+    }
+
+    pub fn save_research_branch(&self, branch: &ResearchBranch) -> Result<()> {
+        diesel::insert_into(schema::research_branches::table)
+            .values(branch)
+            .execute(&mut *self.conn())?;
+        Ok(())
+    }
+}
+
 pub const CHAT_ATTACHMENTS_DIR: &str = "chat-attachments";
 
 const CHAT_ATTACHMENT_SETTLE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -872,9 +903,10 @@ impl Store {
         child: &str,
         parent: &str,
         may_delegate: bool,
+        executor: bool,
     ) -> Result<()> {
         diesel::sql_query(
-            "UPDATE chat_sessions SET delegate_parent_id = ?2, may_delegate = ?3, delegated_at = ?4
+            "UPDATE chat_sessions SET delegate_parent_id = ?2, may_delegate = ?3, delegated_at = ?4, experiment_executor = ?5
              WHERE id = ?1 AND delegate_parent_id IS NULL
                AND EXISTS (SELECT 1 FROM chat_sessions WHERE id = ?2)",
         )
@@ -882,6 +914,7 @@ impl Store {
         .bind::<Text, _>(parent)
         .bind::<Bool, _>(may_delegate)
         .bind::<BigInt, _>(now_ms())
+        .bind::<Bool, _>(executor)
         .execute(&mut *self.conn())?;
         Ok(())
     }

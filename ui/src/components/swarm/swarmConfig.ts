@@ -110,6 +110,7 @@ const COMPUTE_SLOTS: Partial<Record<ComputeTargetId, { defaultSlots: number; max
   k8s: { defaultSlots: 4, maxSlots: 32 },
   ssh: { defaultSlots: 4, maxSlots: 16 },
   modal: { defaultSlots: 4, maxSlots: 32 },
+  pbs: { defaultSlots: 1, maxSlots: 8 },
   slurm: { defaultSlots: 4, maxSlots: 32 },
   hf: { defaultSlots: 2, maxSlots: 16 },
   openresearch: { defaultSlots: 2, maxSlots: 16 },

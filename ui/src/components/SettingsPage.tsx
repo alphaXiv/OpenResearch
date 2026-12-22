@@ -56,6 +56,7 @@ import {
   mutSaveK8sSettings,
   mutSaveModalToken,
   mutSaveRaySettings,
+  mutSavePbsSettings,
   mutSaveSlurmSettings,
   mutSaveTinkerKey,
   mutSaveVercelSetup,
@@ -151,6 +152,7 @@ import { renderNote } from "./agentNote";
 import { claudeProviderLabel } from "./claudeProvider";
 import { BackendBadge, BackendLogo } from "./BackendLogos";
 import { ProgressBar } from "./ProgressBar";
+import { PbsFields, PbsInventory, pbsFlavors } from "./Pbs";
 import { ModelPicker, OptionPicker } from "./ModelPicker";
 import { LIT_SOURCES, LitSourcesList, useProjectLitSources } from "./LitSourcesPicker";
 import { LIT_SOURCE_NAME } from "./LitSourceLogo";
@@ -410,6 +412,7 @@ function AgentsTab({ remote, onOpenEnvVar }: { remote: boolean; onOpenEnvVar: (n
     <>
       <AgentList remote={remote} onOpenEnvVar={onOpenEnvVar} />
       <NestedDelegationRow />
+      <ExperimentModelsRow />
       <RunWatchingRow />
       <AutoReviewerRow />
       <ModelSettings heading={<h3 className={cn(SECTION_CLASS_NAME, "mt-8")}>{m.settings_models()}</h3>} />
@@ -1217,6 +1220,129 @@ function NestedDelegationRow() {
   );
 }
 
+function ModelConnectionTest({ role, selection, label }: {
+  role: "execution" | "watching" | "review";
+  selection: string;
+  label: string;
+}) {
+  const workspace = useWorkspace();
+  const test = useMutation({
+    mutationFn: () => workspace.api.testExperimentModel(role, selection),
+    retry: false,
+  });
+  const action = test.isPending ? m.settings_page_testing() : m.settings_page_test_connection();
+  return (
+    <div className="mt-2 text-sm text-subtext">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          size="small"
+          type="button"
+          aria-label={`${action} · ${label}`}
+          disabled={!selection || test.isPending}
+          onClick={() => test.mutate()}
+        >
+          {action}
+        </Button>
+        <span role="status">
+          {test.isPending && <Spinner />}
+          {test.isSuccess && <Badge variant="success">{m.settings_page_connected()}</Badge>}
+          {test.isError && <Badge variant="error">{m.settings_page_failed()}</Badge>}
+        </span>
+      </div>
+      {test.isError ? (
+        <details className="mt-1 wrap-anywhere">
+          <summary className="cursor-pointer">{m.onboarding_error_details()}</summary>
+          {test.error.message}
+        </details>
+      ) : (
+        <p>{selection ? m.model_test_cost() : m.model_test_select()}</p>
+      )}
+    </div>
+  );
+}
+
+function modelSettingOptions(options: {
+  id: string;
+  harness: Harness["id"];
+  account: string;
+  model: Pick<HarnessModel, "id" | "displayName" | "icon">;
+}[]) {
+  const labels = options.map(({ model }) => tidyModelName(model.displayName ?? modelLabel(model.id)));
+  const choices = options.map(({ id, account, model }, index) => {
+    const label = labels[index];
+    const others = options.filter((_, i) => i !== index && labels[i] === label);
+    if (!others.length) return { id, label };
+    const provider = model.id.split("/")[0];
+    const parts = [label];
+    if (others.some((item) => item.account !== account)) parts.push(account);
+    const sameAccount = others.filter((item) => item.account === account);
+    if (sameAccount.length) {
+      parts.push(sameAccount.some((item) => item.model.id.split("/")[0] === provider) ? model.id : provider);
+    }
+    return { id, label: parts.join(" · ") };
+  });
+  const renderIcon = ({ id }: { id: string }) => {
+    const option = options.find((item) => item.id === id);
+    return option ? <ModelMark model={option.model} harness={option.harness} size={16} /> : <MessageSquare size={16} className="block shrink-0 text-muted" aria-hidden="true" />;
+  };
+  return { choices, renderIcon };
+}
+
+function ExperimentModelsRow() {
+  const workspace = useWorkspace();
+  const { data: ui } = useQuery(workspace.queries.getUiStateQuery());
+  const supported = !!ui && "executionRoute" in ui;
+  const models = useQuery({ ...workspace.queries.getExperimentModelsQuery(), enabled: supported });
+  const { data: harnesses } = useQuery(workspace.queries.getHarnessesQuery());
+  if (!supported) return null;
+  if (models.error) return <div role="alert" className="error">{models.error.message}</div>;
+  if (!models.data) return <LoadingRow><Spinner />{m.common_loading()}</LoadingRow>;
+  const roles = [
+    { key: "executionRoute", label: m.role_execution(), description: m.role_execution_help(), fallback: m.role_chat(), routes: models.data.execution },
+    { key: "watcherRoute", label: m.role_watching(), description: m.role_watching_help(), fallback: m.role_auto(), routes: models.data.watching },
+  ] as const;
+  return roles.map(({ key, label, description, fallback, routes }) => {
+    const value = ui[key] ?? "";
+    const { choices, renderIcon } = modelSettingOptions(routes.map(({ harness, profile, model }) => {
+      const agent = harnesses?.find((item) => item.id === harness && (item.profile?.id ?? null) === (profile ?? null));
+      return {
+        id: JSON.stringify([harness, profile ?? null, model]),
+        harness,
+        account: agent?.profile?.name ?? agent?.name ?? harness,
+        model: agent?.models.find((item) => item.id === model) ?? { id: model },
+      };
+    }));
+    const unavailable = value && !choices.some((choice) => choice.id === value);
+    return (
+      <div key={key} className={cn(PROJECT_DEFAULT_ROW_CLASS_NAME, "mt-4 flex-wrap")}>
+        <div className="min-w-0 flex-1 basis-56">
+          <div className="project-default-title text-base font-medium">{label}</div>
+          <p>{description}</p>
+          {unavailable && <p className="error" role="alert">{m.role_unavailable()}</p>}
+        </div>
+        <div className="w-64 max-w-full">
+          <OptionPicker
+            choices={[{ id: "", label: fallback }, ...(unavailable ? [{ id: value, label: m.role_unavailable() }] : []), ...choices]}
+            value={value}
+            searchPlaceholder={m.model_picker_search_models()}
+            title={label}
+            header={label}
+            renderIcon={renderIcon}
+            variant="field"
+            floating
+            dropDown
+            disabled={key === "watcherRoute" && !ui.runWatching}
+            onSelect={(id) => mutUpdateUiState.run(workspace, { [key]: id })}
+          />
+          {!unavailable && (
+            <ModelConnectionTest key={value} role={key === "executionRoute" ? "execution" : "watching"} selection={value} label={label} />
+          )}
+        </div>
+      </div>
+    );
+  });
+}
+
 export function RunWatchingRow() {
   const workspace = useWorkspace();
   const { data: uiState } = useQuery(workspace.queries.getUiStateQuery());
@@ -1257,16 +1383,25 @@ function AutoReviewerRow() {
   const workspace = useWorkspace();
   const { data: uiState } = useQuery(workspace.queries.getUiStateQuery());
   const { data: harnesses } = useQuery(workspace.queries.getHarnessesQuery());
+  const { data: roles } = useQuery({
+    ...workspace.queries.getExperimentModelsQuery(),
+    enabled: !!uiState && "executionRoute" in uiState,
+  });
   const opencode = harnesses?.find((h) => h.id === "opencode");
   if (!uiState || !opencode?.agentReady) return null;
-  const labels = opencode.models.map((model) => tidyModelName(model.displayName ?? modelLabel(model.id)));
-  const choices = [
-    { id: "", label: m.settings_auto_reviewer_same() },
-    ...opencode.models.map((model, index) => ({
-      id: model.id,
-      label: labels.filter((label) => label === labels[index]).length > 1 ? `${labels[index]} · ${model.id.split("/")[0]}` : labels[index],
+  const google = harnesses?.find((h) => h.id === "antigravity" && h.agentReady);
+  const { choices, renderIcon } = modelSettingOptions([
+    ...opencode.models.map((model) => ({
+      id: model.id, harness: opencode.id, account: opencode.name, model,
     })),
-  ];
+    ...roles?.watching.flatMap((route) => {
+      if (!google || route.harness !== google.id || route.profile) return [];
+      const model = google.models.find((item) => item.id === route.model);
+      return model ? [{
+        id: JSON.stringify([google.id, null, model.id]), harness: google.id, account: google.name, model,
+      }] : [];
+    }) ?? [],
+  ]);
   return (
     <div className={cn(PROJECT_DEFAULT_ROW_CLASS_NAME, "mt-4")}>
       <div>
@@ -1275,20 +1410,20 @@ function AutoReviewerRow() {
       </div>
       <div className="w-64 shrink-0">
         <OptionPicker
-          choices={choices}
+          choices={[{ id: "", label: m.settings_auto_reviewer_same() }, ...choices]}
           value={uiState.opencodeReviewModel ?? ""}
           searchPlaceholder={m.model_picker_search_models()}
           title={m.settings_auto_reviewer()}
           header={m.settings_auto_reviewer()}
-          renderIcon={(choice) => {
-            const model = opencode.models.find((item) => item.id === choice.id);
-            return model ? <ModelMark model={model} harness="opencode" size={16} /> : <MessageSquare size={16} className="block shrink-0 text-muted" aria-hidden="true" />;
-          }}
+          renderIcon={renderIcon}
           variant="field"
           floating
           dropDown
           onSelect={(id) => mutUpdateUiState.run(workspace, { opencodeReviewModel: id })}
         />
+        {"executionRoute" in uiState && (
+          <ModelConnectionTest key={uiState.opencodeReviewModel} role="review" selection={uiState.opencodeReviewModel ?? ""} label={m.settings_auto_reviewer()} />
+        )}
       </div>
     </div>
   );
@@ -2054,6 +2189,70 @@ const SLURM_FIELDS_WITH_ERRORS = ["qos", "timeLimit", "mem", "sbatchArgs"];
 
 const SBATCH_OPTION_EXAMPLE = "--rsc p=1:g=1";
 
+function PbsSection() {
+  const workspace = useWorkspace();
+  const settings = useQuery({ ...workspace.queries.getPbsSettingsQuery(), retry: false });
+  const [draft, setDraft] = useState<NonNullable<typeof settings.data> | null>(null);
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const form = draft ?? settings.data ?? {
+    host: "", image: "", dataDir: "", codeDir: "", remoteRoot: "",
+    resource: "nodes=1:gpus=1:s", walltime: "01:00:00", dockerArgs: "--ipc=host --shm-size 4G", lockResource: false,
+  };
+  const fields = [
+    ["host", m.settings_page_login_node()],
+    ["dataDir", m.settings_page_data_directory()], ["codeDir", m.pbs_code_dir()],
+    ["remoteRoot", m.pbs_run_dir()], ["dockerArgs", "startdocker -u"],
+  ] as const;
+
+  async function save() {
+    setError("");
+    setSaving(true);
+    try {
+      await mutSavePbsSettings.runAsHeadlessPromise(workspace, form, {});
+      setDraft(null);
+      setSaved(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (settings.isPending) return <LoadingRow><Spinner /> {m.settings_page_loading()}</LoadingRow>;
+  return (
+    <div className="flex flex-col gap-4">
+      {settings.error && <div role="alert" className="error">{settings.error.message}</div>}
+      <form className={FORM_CLASS_NAME} onSubmit={(event) => { event.preventDefault(); void save(); }}>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {fields.map(([key, label]) => (
+            <label key={key} className="flex min-w-0 flex-col gap-1">
+              {label}
+              <Input required dir="ltr" disabled={saving} value={form[key]} onChange={(event) => {
+                setSaved(false);
+                setDraft({ ...form, [key]: event.target.value });
+              }} />
+            </label>
+          ))}
+        </div>
+        <PbsFields value={form} disabled={saving} onChange={(next) => { setSaved(false); setDraft(next); }} />
+        <div className="flex items-center justify-between gap-3">
+          {m.pbs_lock()}
+          <Switch type="button" aria-label={m.pbs_lock()} disabled={saving} checked={form.lockResource ?? false}
+            onClick={() => { setSaved(false); setDraft({ ...form, lockResource: !form.lockResource }); }} />
+        </div>
+        {error && <div role="alert" className="error">{error}</div>}
+        <div className="actions">
+          <Button variant="primary" type="submit" disabled={!draft || saving}>{saving ? m.common_saving() : m.common_save()}</Button>
+          {saved && <span role="status">{m.settings_saved()}</span>}
+        </div>
+      </form>
+      {settings.data && <PbsInventory host={settings.data.host} disabled={!!draft} />}
+    </div>
+  );
+}
+
 function SlurmSection() {
   const { id: elementId } = useContext(WorkspaceDomContext);
 
@@ -2643,6 +2842,7 @@ const TARGET_CARD_DESCRIPTIONS: Record<ComputeTargetId, () => string> = {
   hf: m.compute_description_hf,
   modal: m.compute_description_modal,
   k8s: m.compute_description_k8s,
+  pbs: m.compute_description_pbs,
   slurm: m.compute_description_slurm,
   ray: m.compute_description_ray,
   vercel: m.compute_description_vercel,
@@ -2656,6 +2856,7 @@ const TARGET_KIND: Record<ComputeTargetId, string> = {
   modal: "modal_job",
   k8s: "k8s_job",
   ssh: "ssh_job",
+  pbs: "pbs_job",
   slurm: "slurm_job",
   ray: "ray_job",
   vercel: "vercel_job",
@@ -2666,6 +2867,7 @@ const FLAVORED_TARGETS: ComputeTargetId[] = [
   "hf",
   "modal",
   "slurm",
+  "pbs",
   "ray",
   "vercel",
   "openresearch",
@@ -2675,6 +2877,7 @@ const FLAVOR_REQUIRED: ComputeTargetId[] = ["hf", "modal", "openresearch"];
 const FLAVOR_SUGGESTIONS: Partial<Record<ComputeTargetId, string[]>> = {
   hf: ["cpu-basic", "t4-small", "a10g-small", "a10g-large", "a100-large", "h100", "h200"],
   modal: ["cpu", "t4", "l4", "a10g", "a100", "a100-80gb", "l40s", "h100", "h100:2"],
+  pbs: pbsFlavors.map(({ id }) => id),
   slurm: ["cpu", "gpu", "h100:1", "h100:2", "a100:4"],
   ray: ["cpu", "cpu:2", "gpu", "gpu:1", "gpu:1,cpu:4", "gpu:1,mem:8GiB"],
   vercel: ["cpu", "cpu-1", "cpu-4", "cpu-8", "cpu-16", "cpu-32"],
@@ -2976,7 +3179,7 @@ function DestinationPicker({
                       : []),
                     ...flavorSuggestions.map((suggestion) => ({
                       id: suggestion,
-                      label: suggestion,
+                      label: picked === "pbs" ? pbsFlavors.find((item) => item.id === suggestion)?.label ?? suggestion : suggestion,
                     })),
                     { id: CUSTOM_FLAVOR_ID, label: m.settings_page_custom_flavor_1c8a207() },
                   ]}
@@ -3102,6 +3305,7 @@ function BackendDetailPage({
       </div>
       <div className={cn("mt-6", BACKEND_SECTION_CLASS_NAME)}>
         {target.id === "ssh" && <SshSection />}
+        {target.id === "pbs" && <PbsSection />}
         {target.id === "slurm" && <SlurmSection />}
         {target.id === "openresearch" && <OpenResearchSection remote={remote} />}
       </div>
@@ -3110,7 +3314,7 @@ function BackendDetailPage({
 }
 
 const COMPUTE_CATALOG: { heading: () => string; targets: ComputeTargetId[] }[] = [
-  { heading: m.compute_catalog_own, targets: ["ssh", "slurm", "k8s", "ray"] },
+  { heading: m.compute_catalog_own, targets: ["ssh", "pbs", "slurm", "k8s", "ray"] },
   { heading: m.compute_catalog_cloud, targets: ["openresearch", "modal", "hf", "vercel", "tinker"] },
 ];
 
@@ -3206,6 +3410,7 @@ function ComputeSetupDialog({ targetId: openedTarget, projectId, remote, cancel,
             {targetId === "ray" && <RaySection />}
             {targetId === "k8s" && <K8sSection onEditState={updateEditState} />}
             {targetId === "vercel" && <VercelSection />}
+            {targetId === "pbs" && <div className={BACKEND_SECTION_CLASS_NAME}><PbsSection /></div>}
             {targetId === "slurm" && <div className={BACKEND_SECTION_CLASS_NAME}><SlurmSection /></div>}
             {targetId === "openresearch" && <div className={BACKEND_SECTION_CLASS_NAME}><OpenResearchSection remote={remote} /></div>}
           </>

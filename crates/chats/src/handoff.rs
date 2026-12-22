@@ -379,7 +379,12 @@ pub fn context(
     if let Some(prior) = prior {
         let _ = writeln!(state, "Earlier saved context:\n{prior}");
     }
-    let state = shorten(&state, budget(context_window) / 3);
+    let state_limit = if selected.is_empty() && store.research_branch(&session.id)?.is_some() {
+        budget(context_window).saturating_sub(1600)
+    } else {
+        budget(context_window) / 3
+    };
+    let state = shorten(&state, state_limit);
     let cli_read = r#"printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read","arguments":{"ref":"msg_…"}}}' | orx mcp"#;
     let header = format!(
         "<orx-handoff>\n\

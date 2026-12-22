@@ -382,6 +382,18 @@ async fn pass(host: &Arc<ChatHost>) -> Result<()> {
                 ready.push(chat);
             }
         }
+        if !ready.is_empty() {
+            let mut queued = std::collections::HashSet::new();
+            let mut active = std::collections::HashSet::new();
+            for (id, run) in store.chat_active_runs()? {
+                if runs::watch::skip_look(&store, &run)? {
+                    queued.insert(id);
+                } else {
+                    active.insert(id);
+                }
+            }
+            ready.retain(|chat| !queued.contains(&chat.id) || active.contains(&chat.id));
+        }
     }
     let codex = ready
         .iter()

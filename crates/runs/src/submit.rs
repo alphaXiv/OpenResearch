@@ -334,18 +334,19 @@ pub struct ExpRunArgs {
     /// account, billed per second), `k8s` (a Job on your own Kubernetes
     /// cluster), `ssh` (a detached process on one of your own boxes), `slurm`
     /// (a batch job on your Slurm cluster, submitted via its login node),
+    /// `pbs` (Torque via the configured login node and startdocker),
     /// `ray` (a job on your Ray cluster, via the Ray Jobs API), `vercel` (a
     /// CPU-only Vercel Sandbox microVM on your own Vercel project), `openresearch`
     /// (an ephemeral OpenResearch GPU/CPU box billed to your org; needs
     /// `orx login`), `tinker` (a local controller using remote Tinker model
     /// compute), or `local` (a detached process on this machine). k8s,
-    /// ssh, slurm, ray, openresearch, tinker, and local are local
+    /// ssh, pbs, slurm, ray, openresearch, tinker, and local are local
     /// experiments only. The run engine in the OpenResearch server submits
     /// the job and records its status and logs locally. Omitted on a local experiment: launches on
     /// the configured default compute target, if set.
     #[arg(long)]
     pub backend: Option<String>,
-    /// Hardware flavor. With `--backend hf`: t4-small, a10g-small, a100-large,
+    /// Hardware flavor. With `--backend pbs` use a case-sensitive resource such as 1:S or 2:B. With `--backend hf`: t4-small, a10g-small, a100-large,
     /// h200, … With `--backend modal`: a Modal GPU (t4, l4, a10g, a100,
     /// a100-80gb, l40s, h100, h200, or e.g. h100:2) or cpu/cpu-large. With
     /// `--backend slurm`: a GPU request as a GRES spec (h100:2 → --gres=gpu:h100:2;

@@ -691,7 +691,27 @@ function Sidebar({
       const projectIsBusy = matching.some((session) => (session.busy && !sessionWaiting(session)) || chatSwarm({ machine, project, session })?.status === "running");
       sidebarRows.push({ kind: "project", machine, project, collapsed, busy: collapsed && projectIsBusy });
       if (collapsed) return;
-      shown.forEach((session) => sidebarRows.push({ kind: "chat", machine, project, session }));
+      const byId = new Map(matching.map((session) => [session.id, session]));
+      const tree = new Map<string, ChatSession[]>();
+      const included = new Set<string>();
+      const include = (session: ChatSession) => {
+        if (included.has(session.id)) return;
+        included.add(session.id);
+        const parent = byId.get(session.researchBranch?.parentId ?? "");
+        if (parent) include(parent);
+        const key = parent?.id ?? "";
+        const siblings = tree.get(key) ?? [];
+        siblings.push(session);
+        tree.set(key, siblings);
+      };
+      shown.forEach(include);
+      const append = (key: string, depth: number) => {
+        for (const session of tree.get(key) ?? []) {
+          sidebarRows.push({ kind: "chat", machine, project, session, depth });
+          append(session.id, depth + 1);
+        }
+      };
+      append("", 0);
       if (!filteredProject && matching.length > 6) sidebarRows.push({ kind: "more", machine, project });
       if (!shown.length) sidebarRows.push({ kind: "status", machine, project, pending: query.isPending, error: Boolean(query.error), retry: () => void query.refetch() });
     });
@@ -1290,7 +1310,10 @@ function Sidebar({
           );
           return rowMachine ? <WorkspaceContext value={rowMachine.workspace}>{card}</WorkspaceContext> : card;
         })() : s ? (
-          <div className={sidebarGrouping === "projects" && !project.unnamed ? "ms-5.5" : undefined}>
+          <div
+            className={sidebarGrouping === "projects" && !project.unnamed ? "ms-5.5" : undefined}
+            style={row.kind === "chat" && row.depth ? { paddingInlineStart: Math.min(row.depth, 5) * 14 } : undefined}
+          >
             {sessionRow({ machine: rowMachine, project, session: s }, row.kind === "inbox" ? "inbox" : row.kind === "done" ? "done" : "list", row.kind === "inbox" ? row.run : null, row.kind === "inbox" && row.section === "inbox" && (!row.machine?.status || usable(row.machine.status)))}
           </div>
         ) : row.kind === "more" ? (() => {

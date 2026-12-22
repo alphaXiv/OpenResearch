@@ -5,7 +5,7 @@ mod ssh;
 pub use ssh::local_binary;
 pub use ssh::read_stderr;
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use orx_host_proto::{Message, Request, Response};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
@@ -43,6 +43,8 @@ fn reply_deadline(body: &Request) -> Duration {
             Request::HasBlob { len, .. } => BLOB_WORK + hash_time(*len),
             Request::PutBlob { .. } => BLOB_WORK,
             Request::Launch(_)
+            | Request::PbsSubmit { .. }
+            | Request::PbsQueue { .. }
             | Request::SlurmSubmit { .. }
             | Request::SlurmQueue { .. }
             | Request::PinSource { .. }
@@ -315,7 +317,7 @@ struct Actor {
 
 fn lane(body: &Request) -> usize {
     match body {
-        Request::Changes { .. } | Request::SlurmQueue { .. } => 1,
+        Request::Changes { .. } | Request::PbsQueue { .. } | Request::SlurmQueue { .. } => 1,
         Request::ReadLog { .. } | Request::ReadSignals { .. } => 2,
         Request::PutBlob { .. } | Request::HasBlob { .. } | Request::PinSource { .. } => 3,
         _ => 0,
@@ -626,6 +628,16 @@ impl Actor {
         };
         #[cfg(unix)]
         let deadline = deadline();
+        let deadline = match std::env::var("ORX_SSH_BOOTSTRAP_SECONDS") {
+            Ok(value) => Duration::from_secs(
+                value
+                    .parse::<u64>()
+                    .context("Invalid ORX_SSH_BOOTSTRAP_SECONDS")?
+                    .clamp(5, 600),
+            ),
+            Err(std::env::VarError::NotPresent) => deadline,
+            Err(error) => return Err(error.into()),
+        };
         let result = tokio::time::timeout(deadline, async {
             #[cfg(windows)]
             if resuming {

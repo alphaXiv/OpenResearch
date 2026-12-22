@@ -1,5 +1,5 @@
 {
-  "protocol": 10,
+  "protocol": 11,
   "commands": [
     {
       "name": "account.openresearch",
@@ -1063,6 +1063,27 @@
             "type": "null"
           }
         ]
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "chats.researchBranch",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/research-branches",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/SessionPath"
+      },
+      "input": {
+        "$ref": "#/$defs/ResearchRequest"
+      },
+      "output": {
+        "$ref": "#/$defs/SessionReply"
       },
       "error": {
         "$ref": "#/$defs/ApiError"
@@ -4469,6 +4490,27 @@
       }
     },
     {
+      "name": "settings.experimentModels",
+      "method": "GET",
+      "path": "/api/settings/experiment-models",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/ExperimentModels"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "settings.git.get",
       "method": "GET",
       "path": "/api/settings/git",
@@ -4736,6 +4778,27 @@
       },
       "output": {
         "$ref": "#/$defs/OpenResearchSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.pbs",
+      "method": "GET",
+      "path": "/api/settings/pbs",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/PbsSettings"
       },
       "error": {
         "$ref": "#/$defs/ApiError"
@@ -5057,6 +5120,27 @@
       }
     },
     {
+      "name": "settings.setPbs",
+      "method": "POST",
+      "path": "/api/settings/pbs",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/PbsSettings"
+      },
+      "output": {
+        "$ref": "#/$defs/PbsSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "settings.setRay",
       "method": "POST",
       "path": "/api/settings/ray",
@@ -5345,6 +5429,27 @@
       },
       "output": {
         "$ref": "#/$defs/TelemetrySettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.testExperimentModel",
+      "method": "POST",
+      "path": "/api/settings/experiment-models/test",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/TestModelRequest"
+      },
+      "output": {
+        "$ref": "#/$defs/OkReply"
       },
       "error": {
         "$ref": "#/$defs/ApiError"
@@ -7624,6 +7729,16 @@
     "ChatSession": {
       "type": "object",
       "properties": {
+        "researchBranch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResearchBranch"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "id": {
           "type": "string"
         },
@@ -8539,6 +8654,7 @@
         "modal",
         "k8s",
         "ssh",
+        "pbs",
         "slurm",
         "ray",
         "vercel",
@@ -9956,14 +10072,14 @@
             "string",
             "null"
           ],
-          "description": "orx-supervised executor: `hf` (Hugging Face Jobs,\nbilled to your HF account), `modal` (a Modal Sandbox on your own Modal\naccount, billed per second), `k8s` (a Job on your own Kubernetes\ncluster), `ssh` (a detached process on one of your own boxes), `slurm`\n(a batch job on your Slurm cluster, submitted via its login node),\n`ray` (a job on your Ray cluster, via the Ray Jobs API), `vercel` (a\nCPU-only Vercel Sandbox microVM on your own Vercel project), `openresearch`\n(an ephemeral OpenResearch GPU/CPU box billed to your org; needs\n`orx login`), `tinker` (a local controller using remote Tinker model\ncompute), or `local` (a detached process on this machine). k8s,\nssh, slurm, ray, openresearch, tinker, and local are local\nexperiments only. The run engine in the OpenResearch server submits\nthe job and records its status and logs locally. Omitted on a local experiment: launches on\nthe configured default compute target, if set."
+          "description": "orx-supervised executor: `hf` (Hugging Face Jobs,\nbilled to your HF account), `modal` (a Modal Sandbox on your own Modal\naccount, billed per second), `k8s` (a Job on your own Kubernetes\ncluster), `ssh` (a detached process on one of your own boxes), `slurm`\n(a batch job on your Slurm cluster, submitted via its login node),\n`pbs` (Torque via the configured login node and startdocker),\n`ray` (a job on your Ray cluster, via the Ray Jobs API), `vercel` (a\nCPU-only Vercel Sandbox microVM on your own Vercel project), `openresearch`\n(an ephemeral OpenResearch GPU/CPU box billed to your org; needs\n`orx login`), `tinker` (a local controller using remote Tinker model\ncompute), or `local` (a detached process on this machine). k8s,\nssh, pbs, slurm, ray, openresearch, tinker, and local are local\nexperiments only. The run engine in the OpenResearch server submits\nthe job and records its status and logs locally. Omitted on a local experiment: launches on\nthe configured default compute target, if set."
         },
         "flavor": {
           "type": [
             "string",
             "null"
           ],
-          "description": "Hardware flavor. With `--backend hf`: t4-small, a10g-small, a100-large,\nh200, … With `--backend modal`: a Modal GPU (t4, l4, a10g, a100,\na100-80gb, l40s, h100, h200, or e.g. h100:2) or cpu/cpu-large. With\n`--backend slurm`: a GPU request as a GRES spec (h100:2 → --gres=gpu:h100:2;\nplain `gpu` → one GPU; `cpu` → none; omitted uses the default flavor, if\nthe default backend is slurm, else none). With `--backend ray`: optional\nentrypoint resources (`cpu:2`, `gpu:1`, `gpu:1,mem:8GiB`; omit to reserve\nnothing). With `--backend vercel`: optional vCPUs (cpu = 2, cpu-<n> or\n<n>: 1 or an even number up to 32; 2 GB memory each; plans cap this at\n4 on Hobby, 8 on Pro, and 32 on Enterprise). With `--backend openresearch`: a GPU id from `orx compute`\n(h100_sxm, or h100_sxm:2 for two) or a CPU flavor (cpu5c/cpu5g/cpu5m, or\ncpu5c:32 for the vCPU tier). Not used by k8s (see --manifest) or ssh\n(see --host)."
+          "description": "Hardware flavor. With `--backend pbs` use a case-sensitive resource such as 1:S or 2:B. With `--backend hf`: t4-small, a10g-small, a100-large,\nh200, … With `--backend modal`: a Modal GPU (t4, l4, a10g, a100,\na100-80gb, l40s, h100, h200, or e.g. h100:2) or cpu/cpu-large. With\n`--backend slurm`: a GPU request as a GRES spec (h100:2 → --gres=gpu:h100:2;\nplain `gpu` → one GPU; `cpu` → none; omitted uses the default flavor, if\nthe default backend is slurm, else none). With `--backend ray`: optional\nentrypoint resources (`cpu:2`, `gpu:1`, `gpu:1,mem:8GiB`; omit to reserve\nnothing). With `--backend vercel`: optional vCPUs (cpu = 2, cpu-<n> or\n<n>: 1 or an even number up to 32; 2 GB memory each; plans cap this at\n4 on Hobby, 8 on Pro, and 32 on Enterprise). With `--backend openresearch`: a GPU id from `orx compute`\n(h100_sxm, or h100_sxm:2 for two) or a CPU flavor (cpu5c/cpu5g/cpu5m, or\ncpu5c:32 for the vCPU tier). Not used by k8s (see --manifest) or ssh\n(see --host)."
         },
         "org": {
           "type": [
@@ -10159,6 +10275,27 @@
       "required": [
         "experiments",
         "project"
+      ]
+    },
+    "ExperimentModels": {
+      "type": "object",
+      "properties": {
+        "execution": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReportRoute"
+          }
+        },
+        "watching": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReportRoute"
+          }
+        }
+      },
+      "required": [
+        "execution",
+        "watching"
       ]
     },
     "ExperimentPath": {
@@ -12709,6 +12846,14 @@
         "colors"
       ]
     },
+    "ModelRole": {
+      "type": "string",
+      "enum": [
+        "execution",
+        "watching",
+        "review"
+      ]
+    },
     "ModelVariant": {
       "type": "object",
       "properties": {
@@ -13908,6 +14053,49 @@
           ]
         }
       }
+    },
+    "PbsSettings": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "image": {
+          "type": "string"
+        },
+        "resource": {
+          "type": "string"
+        },
+        "dataDir": {
+          "type": "string"
+        },
+        "codeDir": {
+          "type": "string"
+        },
+        "remoteRoot": {
+          "type": "string"
+        },
+        "walltime": {
+          "type": "string"
+        },
+        "dockerArgs": {
+          "type": "string"
+        },
+        "lockResource": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "host",
+        "image",
+        "resource",
+        "dataDir",
+        "codeDir",
+        "remoteRoot",
+        "walltime",
+        "dockerArgs"
+      ]
     },
     "PendingAgent": {
       "type": "object",
@@ -15927,6 +16115,37 @@
         "invalid"
       ]
     },
+    "ResearchBranch": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "parentId": {
+          "type": "string"
+        },
+        "messageId": {
+          "type": "string"
+        },
+        "experimentId": {
+          "type": "string"
+        },
+        "baseCommit": {
+          "type": "string"
+        },
+        "fullHistory": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "sessionId",
+        "parentId",
+        "messageId",
+        "experimentId",
+        "baseCommit",
+        "fullHistory"
+      ]
+    },
     "ResearchProfile": {
       "type": "object",
       "properties": {
@@ -15959,6 +16178,39 @@
           "default": []
         }
       }
+    },
+    "ResearchRequest": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string"
+        },
+        "messageId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "task": {
+          "type": "string"
+        },
+        "parentExperimentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fullHistory": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "requestId",
+        "messageId",
+        "title",
+        "task",
+        "fullHistory"
+      ]
     },
     "ResetCredit": {
       "type": "object",
@@ -16178,6 +16430,35 @@
         "run",
         "revising"
       ]
+    },
+    "RoleTokens": {
+      "type": "object",
+      "properties": {
+        "chat": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "execution": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "watching": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      }
     },
     "RunBannerLevel": {
       "type": "string",
@@ -17647,6 +17928,18 @@
             "null"
           ]
         },
+        "executionRoute": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "watcherRoute": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "statusForNewChats": {
           "type": [
             "boolean",
@@ -17833,6 +18126,16 @@
     "SidebarSession": {
       "type": "object",
       "properties": {
+        "researchBranch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResearchBranch"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "id": {
           "type": "string"
         },
@@ -20452,6 +20755,21 @@
         "terminal_id"
       ]
     },
+    "TestModelRequest": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "$ref": "#/$defs/ModelRole"
+        },
+        "selection": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "selection"
+      ]
+    },
     "TestResult": {
       "type": "object",
       "properties": {
@@ -21565,6 +21883,18 @@
         "runWatching": {
           "type": "boolean"
         },
+        "executionRoute": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "watcherRoute": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "seenNudges": {
           "type": "array",
           "items": {
@@ -21991,6 +22321,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/ChatSpend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tokenUsage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RoleTokens"
             },
             {
               "type": "null"

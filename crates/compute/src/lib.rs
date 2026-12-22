@@ -34,12 +34,21 @@ pub const BACKENDS: &[&str] = &[
     "k8s",
     "ssh",
     "slurm",
+    "pbs",
     "ray",
     "vercel",
     "openresearch",
 ];
 
-pub const FLAVORED_BACKENDS: &[&str] = &["hf", "modal", "slurm", "ray", "vercel", "openresearch"];
+pub const FLAVORED_BACKENDS: &[&str] = &[
+    "hf",
+    "modal",
+    "pbs",
+    "slurm",
+    "ray",
+    "vercel",
+    "openresearch",
+];
 
 pub fn validate_compute_default(backend: &str, flavor: Option<&str>) -> Result<()> {
     if !BACKENDS.contains(&backend) {
@@ -532,6 +541,22 @@ backend_adapter!(
 );
 
 backend_adapter!(
+    PbsCompute,
+    "pbs",
+    "PBS",
+    true,
+    false,
+    false,
+    "SSH tar stream",
+    false,
+    preflight | _spec | ready(),
+    prepare | spec,
+    source,
+    _run_id,
+    command | prepare::pbs::launch_spec(spec, source, command).await
+);
+
+backend_adapter!(
     SlurmCompute,
     "slurm",
     "Slurm",
@@ -620,6 +645,7 @@ pub fn backend(id: &str) -> Result<Box<dyn ComputeBackend>> {
         "modal" => Ok(Box::new(ModalCompute)),
         "k8s" => Ok(Box::new(KubernetesCompute)),
         "ssh" => Ok(Box::new(SshCompute)),
+        "pbs" => Ok(Box::new(PbsCompute)),
         "slurm" => Ok(Box::new(SlurmCompute)),
         "ray" => Ok(Box::new(RayCompute)),
         "vercel" => Ok(Box::new(VercelCompute)),
@@ -668,8 +694,10 @@ pub fn validate_run_args(spec: &RunSpec) -> Result<()> {
     if spec.manifest.is_some() && spec.backend.as_deref() != Some("k8s") {
         return Err(anyhow!("--manifest only applies with --backend k8s."));
     }
-    if spec.host.is_some() && !matches!(spec.backend.as_deref(), Some("ssh") | Some("slurm")) {
-        return Err(anyhow!("--host only applies with --backend ssh or slurm."));
+    if spec.host.is_some() && !matches!(spec.backend.as_deref(), Some("ssh" | "slurm" | "pbs")) {
+        return Err(anyhow!(
+            "--host only applies with --backend ssh, slurm or pbs."
+        ));
     }
     if (spec.cpus.is_some() || spec.mem.is_some()) && spec.backend.as_deref() != Some("slurm") {
         return Err(anyhow!(
@@ -743,7 +771,7 @@ pub fn validate_run_args(spec: &RunSpec) -> Result<()> {
             return Err(anyhow!(
                 "Unknown --backend '{backend}'. Local experiments support: hf (Hugging Face Jobs), \
                  modal (Modal serverless GPUs), k8s (your Kubernetes cluster), ssh (your own box), \
-                 slurm (your Slurm cluster), ray (a Ray Jobs cluster), \
+                 pbs (Torque), slurm (your Slurm cluster), ray (a Ray Jobs cluster), \
                  vercel (Vercel Sandbox microVMs), \
                  openresearch (an ephemeral OpenResearch box), tinker (local controller with remote model compute), \
                  local (this machine)."

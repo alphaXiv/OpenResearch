@@ -102,6 +102,7 @@ diesel::table! {
         limit_timer_stopped_at -> Nullable<BigInt>,
         created_at -> BigInt,
         updated_at -> BigInt,
+        experiment_executor -> Bool,
     }
 }
 
@@ -315,6 +316,17 @@ diesel::table! {
         attempts -> BigInt,
         next_attempt_at -> BigInt,
         last_error -> Nullable<Text>,
+    }
+}
+
+diesel::table! {
+    research_branches (session_id) {
+        session_id -> Text,
+        parent_id -> Text,
+        message_id -> Text,
+        experiment_id -> Text,
+        base_commit -> Text,
+        full_history -> Bool,
     }
 }
 
@@ -538,6 +550,8 @@ diesel::table! {
         machine_icon -> Nullable<Jsonb>,
         machine_names -> Nullable<Jsonb>,
         created_at -> Nullable<BigInt>,
+        execution_route -> Nullable<Text>,
+        watcher_route -> Nullable<Text>,
     }
 }
 
@@ -614,6 +628,7 @@ diesel::joinable!(local_experiments -> local_projects (project_id));
 diesel::joinable!(native_invocation_identities -> chat_sessions (session_id));
 diesel::joinable!(overleaf_links -> local_projects (project_id));
 diesel::joinable!(project_env_vars -> local_projects (project_id));
+diesel::joinable!(research_branches -> chat_sessions (session_id));
 diesel::joinable!(run_collections -> runs (run_id));
 diesel::joinable!(run_monitor_events -> runs (run_id));
 diesel::joinable!(run_notices -> chat_sessions (chat_session_id));
@@ -657,6 +672,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     project_env_vars,
     project_moves,
     remote_cleanups,
+    research_branches,
     run_collections,
     run_monitor_events,
     run_notices,

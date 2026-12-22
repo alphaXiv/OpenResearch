@@ -1,3 +1,5 @@
+mod research;
+pub use research::CreateResearchBranch;
 pub mod swarm;
 pub mod tools;
 
@@ -937,6 +939,179 @@ pub struct ReportRoutes {
     models: Vec<ReportRoute>,
 }
 
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct ExperimentModels {
+    execution: Vec<ReportRoute>,
+    watching: Vec<ReportRoute>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+enum ModelRole {
+    Execution,
+    Watching,
+    Review,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+pub struct TestModelRequest {
+    role: ModelRole,
+    selection: String,
+}
+
+pub struct TestExperimentModel;
+
+impl Command for TestExperimentModel {
+    const NAME: &'static str = "settings.testExperimentModel";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/settings/experiment-models/test";
+    type Path = ();
+    type Input = TestModelRequest;
+    type Output = OkReply;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        cx: Cx,
+        (): (),
+        req: TestModelRequest,
+    ) -> std::result::Result<OkReply, ApiError> {
+        cx.app.reject_if_stopping()?;
+        let ui = blocking_api(|| Ok(Store::open()?.ui_state()?)).await?;
+        let saved = match req.role {
+            ModelRole::Execution => ui.execution_route,
+            ModelRole::Watching => ui.watcher_route,
+            ModelRole::Review => ui.opencode_review_model,
+        };
+        if req.selection.trim().is_empty() || saved.as_ref() != Some(&req.selection) {
+            return Err(bad_request(
+                "Choose a model and wait for the setting to save before testing.",
+            ));
+        }
+        let (harness, profile, model): (String, Option<String>, String) = match req.role {
+            ModelRole::Review => match agents::antigravity::reviewer(&req.selection) {
+                Some(model) => ("antigravity".into(), None, model),
+                None => ("opencode".into(), None, req.selection),
+            },
+            _ => serde_json::from_str(&req.selection)
+                .map_err(|_| bad_request("Select the model again to repair the saved setting."))?,
+        };
+        let agent = agents::chat_harness(&harness).ok_or_else(|| {
+            bad_request("The selected agent is unavailable. Choose another model.")
+        })?;
+        if !agent.runs_without_tools() || !agent.one_shot_honours_model() {
+            return Err(bad_request(format!(
+                "{} cannot test a specific model without tools. Check its connection in the agent.",
+                agent.name()
+            )));
+        }
+        let timeout = std::time::Duration::from_secs(45);
+        let probe = agent.one_shot_without_tools(agents::OneShot {
+            profile: profile.as_deref(),
+            system: "Connection test. Reply with OK only.",
+            prompt: "Reply OK.",
+            quality: agents::OneShotQuality::Cheap,
+            model: Some(&model),
+            timeout,
+        });
+        let reply = tokio::time::timeout(timeout, probe)
+            .await
+            .map_err(|_| {
+                ApiError(
+                    StatusCode::GATEWAY_TIMEOUT,
+                    format!("{model} did not respond within 45 seconds. Check your connection."),
+                )
+            })?
+            .map_err(|error| {
+                let detail = error.to_string().to_ascii_lowercase();
+                if error.is::<agents::OneShotAuthError>()
+                    || detail.contains("401")
+                    || detail.contains("unauthorized")
+                {
+                    return bad_request(format!(
+                        "Check the API key or sign in to {} and test again.",
+                        agent.name()
+                    ));
+                }
+                let reason = if detail.contains("429") || detail.contains("rate limit") {
+                    "The provider limited requests. Check your quota or try later."
+                } else if detail.contains("403") || detail.contains("forbidden") {
+                    "The provider refused access. Check your account permissions."
+                } else if detail.contains("404") || detail.contains("modelnotfound") {
+                    "Check the model name and provider URL."
+                } else if detail.contains("timeout") || detail.contains("timed out") {
+                    "The request timed out. Check the provider connection."
+                } else if detail.contains("no text") || detail.contains("no reply") {
+                    "The provider returned no text. Check the model settings."
+                } else {
+                    "Check the provider connection and model access in the agent."
+                };
+                ApiError(
+                    StatusCode::BAD_GATEWAY,
+                    format!("Could not reach {model}. {reason}"),
+                )
+            })?;
+        if reply.text.trim().is_empty() {
+            return Err(ApiError(
+                StatusCode::BAD_GATEWAY,
+                format!("{model} returned an empty reply. Check the provider settings."),
+            ));
+        }
+        Ok(OK)
+    }
+}
+
+pub struct ListExperimentModels;
+
+impl Command for ListExperimentModels {
+    const NAME: &'static str = "settings.experimentModels";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/settings/experiment-models";
+    type Path = ();
+    type Input = ();
+    type Output = ExperimentModels;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(cx: Cx, (): (), (): ()) -> std::result::Result<ExperimentModels, ApiError> {
+        let mut catalog = cx.app.catalog().await;
+        blocking_api(move || {
+            let store = Store::open()?;
+            let watching = report_routes(&store, &catalog)?
+                .into_iter()
+                .map(ReportRoute::from)
+                .collect();
+            let ui = store.ui_state()?;
+            agents::model_routes::filter_agents(&mut catalog, &ui.hidden_agents, None)
+                .map_err(|e| anyhow!(e))?;
+            let execution = agents::model_routes::models(&catalog, &ui.hidden_models)
+                .into_iter()
+                .flat_map(|m| m.routes)
+                .map(|r| ReportRoute {
+                    harness: r.harness,
+                    profile: r.profile,
+                    model: r.model,
+                })
+                .collect();
+            Ok(ExperimentModels {
+                execution,
+                watching,
+            })
+        })
+        .await
+    }
+}
+
+impl From<runs::watch::WatchRoute> for ReportRoute {
+    fn from(route: runs::watch::WatchRoute) -> Self {
+        Self {
+            harness: route.harness,
+            profile: route.profile,
+            model: route.model,
+        }
+    }
+}
+
 pub struct ChatReportModels;
 
 impl Command for ChatReportModels {
@@ -962,11 +1137,7 @@ impl Command for ChatReportModels {
                 .ok_or_else(|| not_found("chat session"))?;
             let models = report_routes(&store, &catalog)?
                 .into_iter()
-                .map(|route| ReportRoute {
-                    harness: route.harness,
-                    profile: route.profile,
-                    model: route.model,
-                })
+                .map(ReportRoute::from)
                 .collect();
             Ok(ReportRoutes { models })
         })

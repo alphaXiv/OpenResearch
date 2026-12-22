@@ -26,6 +26,7 @@ use crate::api::{
     PromptAnswer, SessionEvents, SessionRef, TokenCounts, TurnInput, TurnSink, UsageSample,
     WirePart, WirePrompt, WireQuestionOption,
 };
+use crate::usage::{PlanWindow, Read, Snapshot, Unanswered};
 use system::error::{anyhow, Context, Result};
 use system::shell_env::installs;
 
@@ -36,8 +37,9 @@ const STOP_HOOK_TIMEOUT_SECS: u64 = 3600;
 
 const AGY_REINSTALL: &str =
     "Reinstall Antigravity CLI via curl -fsSL https://antigravity.google/cli/install.sh | bash";
-const MODELS_TIMEOUT: Duration = Duration::from_secs(15);
+const CLI_QUERY_TIMEOUT: Duration = Duration::from_secs(15);
 const COMPACT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const TEXT_ONLY_AGENT: &str = "orx-text-only";
 
 pub struct Antigravity;
 
@@ -48,7 +50,7 @@ static SPEC: AgentSpec = AgentSpec {
         steering: true,
         resume: true,
         compaction: true,
-        one_shot_without_tools: false,
+        one_shot_without_tools: true,
         requires_model: false,
         forks_at_message: false,
         fresh_branches: false,
@@ -214,8 +216,158 @@ impl Agent for Antigravity {
         result.map(|()| CompactOutcome::Native)
     }
 
-    async fn one_shot(&self, _request: OneShot<'_>, _tools: bool) -> Result<OneShotReply> {
-        Err(anyhow!("{} cannot run one-shot requests", SPEC.name))
+    async fn one_shot(&self, request: OneShot<'_>, tools: bool) -> Result<OneShotReply> {
+        use tokio::io::AsyncWriteExt;
+        if tools || request.profile.is_some() {
+            return Err(anyhow!(
+                "Antigravity background requests require the default account and no tools."
+            ));
+        }
+        let model = request
+            .model
+            .filter(|id| valid_model(id))
+            .ok_or_else(|| anyhow!("Choose an available Antigravity model in Settings."))?;
+        let bin =
+            find_agy().ok_or_else(|| anyhow!("Install Antigravity CLI and sign in with agy."))?;
+        let dir = tempfile::Builder::new()
+            .prefix("orx-agy-")
+            .tempdir()
+            .context("Creating an empty workspace for Antigravity")?;
+        let workspace_config = dir.path().join(".agents");
+        let agent_dir = workspace_config.join("agents");
+        std::fs::create_dir_all(&agent_dir).context("Creating Antigravity agent directory")?;
+        std::fs::write(
+            agent_dir.join(format!("{TEXT_ONLY_AGENT}.md")),
+            format!(
+                "---
+name: {TEXT_ONLY_AGENT}
+description: Answer a single text request.
+excludeDefaultComponents: true
+tools: []
+mainAgent: true
+subagent: false
+model: inherit
+commandExecutionPolicy: off
+---
+
+Respond with text only. Use the supplied instructions and data.
+"
+            ),
+        )
+        .context("Writing the text-only Antigravity agent")?;
+        let deny = json!({"orx-review":{"enabled":true,"PreToolUse":[{"matcher":".*",
+            "hooks":[{"type":"command","command":"exit 2","timeout":5}]}]}});
+        std::fs::write(workspace_config.join("hooks.json"), deny.to_string())?;
+        let settings = json!({"permissions":{"deny":["read_file(*)","write_file(*)","command(*)",
+            "mcp(*)","read_url(*)","execute_url(*)","download_url(*)"]}});
+        let mut cmd = system::process::tokio_command(bin);
+        prepare_env(&mut cmd);
+        cmd.current_dir(dir.path())
+            .args(["--no-server", "--disable-slash-commands", "--settings"])
+            .arg(settings.to_string())
+            .args([
+                "--agent",
+                TEXT_ONLY_AGENT,
+                "--model",
+                model,
+                "--output-format",
+                "stream-json",
+                "--input-format",
+                "stream-json",
+                "--print-timeout",
+            ])
+            .arg(format!("{}s", request.timeout.as_secs().max(1)))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let input = json!({"event":"user","message":{"content":format!("{}\n\n{}",request.system,request.prompt)}});
+        let output = tokio::time::timeout(request.timeout, async {
+            let mut child = cmd.spawn().context("Starting Antigravity CLI")?;
+            let mut stdin = child
+                .stdin
+                .take()
+                .ok_or_else(|| anyhow!("Missing Antigravity input pipe"))?;
+            stdin
+                .write_all(format!("{input}\n").as_bytes())
+                .await
+                .context("Sending the Antigravity request")?;
+            drop(stdin);
+            child
+                .wait_with_output()
+                .await
+                .context("Reading the Antigravity reply")
+        })
+        .await
+        .map_err(|_| anyhow!("Antigravity timed out after {}s", request.timeout.as_secs()))??;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        if is_signed_out_message(&stderr) {
+            return Err(super::OneShotAuthError.into());
+        }
+        if !output.status.success()
+            || stderr.contains("Invalid") && stderr.contains("permission rules")
+        {
+            return Err(anyhow!(
+                "Antigravity CLI failed ({}). Check agy login and update the CLI.",
+                output.status
+            ));
+        }
+        let mut initialized = false;
+        let mut result = None;
+        for line in std::str::from_utf8(&output.stdout)?
+            .lines()
+            .filter(|s| !s.trim().is_empty())
+        {
+            let event: Value = serde_json::from_str(line).context("Invalid Antigravity event")?;
+            match event["event"].as_str() {
+                Some("init") if !initialized && event["init"]["model"] == model => {
+                    if event["init"]["agent"] != TEXT_ONLY_AGENT {
+                        return Err(anyhow!(
+                            "Antigravity did not load its text-only agent. Update Antigravity CLI and test the connection again."
+                        ));
+                    }
+                    initialized = true
+                }
+                Some("step_update")
+                    if initialized
+                        && result.is_none()
+                        && matches!(
+                            event["step_update"]["step_type"].as_str(),
+                            Some("user_input" | "agent_response" | "checkpoint")
+                        ) => {}
+                Some("result") if initialized && result.is_none() => {
+                    result = Some(event["result"].clone())
+                }
+                _ => {
+                    return Err(anyhow!(
+                        "Antigravity requested tools, changed models or sent an unexpected event."
+                    ))
+                }
+            }
+        }
+        let result = result.ok_or_else(|| anyhow!("Antigravity returned no final result"))?;
+        if result["status"] != "SUCCESS" {
+            if is_signed_out_message(&result["error"].to_string()) {
+                return Err(super::OneShotAuthError.into());
+            }
+            return Err(anyhow!("Antigravity could not complete a tool-free request with {model}. Check the model and quota."));
+        }
+        let text = result["response"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .ok_or_else(|| anyhow!("Antigravity returned an empty answer"))?;
+        let usage = &result["usage"];
+        Ok(OneShotReply {
+            text: text.to_owned(),
+            usage: usage["input_tokens"]
+                .as_u64()
+                .zip(usage["output_tokens"].as_u64())
+                .map(|(input_tokens, output_tokens)| super::OneShotUsage {
+                    input_tokens,
+                    output_tokens,
+                    cost_usd: None,
+                }),
+        })
     }
 
     async fn end_session(&self, session_id: &str, _why: EndReason) {
@@ -234,6 +386,14 @@ impl Agent for Antigravity {
 
 #[async_trait]
 impl Harness for Antigravity {
+    fn runs_without_tools(&self) -> bool {
+        SPEC.caps.one_shot_without_tools
+    }
+
+    async fn one_shot_without_tools(&self, request: OneShot<'_>) -> Result<OneShotReply> {
+        Agent::one_shot(self, request, false).await
+    }
+
     fn id(&self) -> &'static str {
         &SPEC.id
     }
@@ -382,7 +542,7 @@ async fn agy_model_list(bin: &Path) -> Result<Vec<ModelInfo>> {
         .kill_on_drop(true);
     prepare_env(&mut cmd);
     cmd.env("NO_COLOR", "1");
-    let out = super::detect::detect_spawn_output_timed(cmd, MODELS_TIMEOUT)
+    let out = super::detect::detect_spawn_output_timed(cmd, CLI_QUERY_TIMEOUT)
         .await
         .ok_or_else(|| {
             anyhow!("Antigravity model discovery timed out. Re-check when connected.")
@@ -403,6 +563,134 @@ async fn agy_model_list(bin: &Path) -> Result<Vec<ModelInfo>> {
     Ok(models)
 }
 
+pub(crate) async fn read_plan(bin: &Path, version: Option<&str>) -> Read {
+    if version
+        .and_then(crate::managed::parse)
+        .is_some_and(|version| version < semver::Version::new(1, 5, 22))
+    {
+        return Read::Unsupported;
+    }
+    let mut cmd = system::process::tokio_command(bin);
+    prepare_env(&mut cmd);
+    cmd.args(["usage", "--json"])
+        .stdin(Stdio::null())
+        .env("NO_COLOR", "1")
+        .kill_on_drop(true);
+    let out = match super::detect::detect_spawn_output_timed(cmd, CLI_QUERY_TIMEOUT).await {
+        Some(Ok(out)) => out,
+        Some(Err(error)) => {
+            return Read::Failed(Unanswered::Spawn(error).message(SPEC.name.as_ref(), bin))
+        }
+        None => return Read::Failed(Unanswered::TimedOut.message(SPEC.name.as_ref(), bin)),
+    };
+    let parsed = serde_json::from_slice::<Value>(&out.stdout);
+    if !out.status.success() || parsed.as_ref().is_ok_and(|body| body["status"] == "ERROR") {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let response = parsed
+            .as_ref()
+            .ok()
+            .and_then(|body| body["response"].as_str())
+            .unwrap_or("");
+        if is_signed_out_message(&stderr) || is_signed_out_message(response) {
+            return Read::Failed("Sign in with agy login and refresh usage.".into());
+        }
+        if [&*stderr, response].iter().any(|message| {
+            let lower = message.to_ascii_lowercase();
+            lower.contains("api key")
+                && lower.contains("usage")
+                && (lower.contains("not available") || lower.contains("not supported"))
+        }) {
+            return Read::NoPlan;
+        }
+        return Read::Failed(format!("Antigravity CLI couldn't read the account limits ({}). Check agy usage in your terminal.", out.status));
+    }
+    match parsed
+        .context("Antigravity CLI returned invalid JSON")
+        .and_then(parse_plan)
+    {
+        Ok(snapshot) => Read::Plan(snapshot),
+        Err(error) => Read::Failed(format!("{error:#}")),
+    }
+}
+
+fn parse_plan(body: Value) -> Result<Snapshot> {
+    let command = &body["command"];
+    let groups = command
+        .pointer("/data/groups")
+        .filter(|_| body["status"] == "SUCCESS" && command["name"] == "usage")
+        .and_then(Value::as_array)
+        .filter(|groups| !groups.is_empty())
+        .ok_or_else(|| {
+            anyhow!("Antigravity CLI returned no quota groups. Check agy usage in your terminal.")
+        })?;
+    let mut windows = Vec::new();
+    for group in groups {
+        let name = group["name"]
+            .as_str()
+            .filter(|name| !name.trim().is_empty())
+            .ok_or_else(|| anyhow!("Antigravity CLI returned a quota group without a name."))?;
+        let buckets = group["buckets"]
+            .as_array()
+            .filter(|buckets| !buckets.is_empty())
+            .ok_or_else(|| anyhow!("Antigravity CLI returned no quota windows for {name}."))?;
+        for bucket in buckets {
+            let minutes = match bucket["window"].as_str() {
+                Some("5h") => 300,
+                Some("weekly") => 10080,
+                _ => {
+                    return Err(anyhow!(
+                        "Antigravity CLI returned an unknown quota window for {name}."
+                    ))
+                }
+            };
+            let fraction = bucket["remaining_fraction"]
+                .as_f64()
+                .filter(|fraction| (0.0..=1.0).contains(fraction))
+                .ok_or_else(|| {
+                    anyhow!("Antigravity CLI returned an invalid remaining fraction for {name}.")
+                })?;
+            let resets_at = match bucket.get("reset_time").filter(|time| !time.is_null()) {
+                Some(time) => Some(
+                    time.as_str()
+                        .filter(|time| system::parse_iso_ms(time).is_some())
+                        .ok_or_else(|| {
+                            anyhow!(
+                                "Antigravity CLI returned an invalid quota reset time for {name}."
+                            )
+                        })?
+                        .to_owned(),
+                ),
+                None => None,
+            };
+            windows.push(PlanWindow {
+                minutes: Some(minutes),
+                model: Some(name.to_owned()),
+                remaining_percent: fraction * 100.0,
+                resets_at,
+            });
+        }
+    }
+    Ok(Snapshot {
+        windows,
+        ..Snapshot::default()
+    })
+}
+
+fn valid_model(id: &str) -> bool {
+    !id.is_empty()
+        && id != REASONING_DEFAULT_ID
+        && !id.starts_with('-')
+        && id.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '[' | ']' | '=' | ',')
+        })
+}
+
+pub fn reviewer(selection: &str) -> Option<String> {
+    let (agent, profile, model): (String, Option<String>, String) =
+        serde_json::from_str(selection).ok()?;
+    (agent == "antigravity" && profile.is_none() && valid_model(&model)).then_some(model)
+}
+
 fn parse_agy_model_list(text: &str) -> Vec<ModelInfo> {
     text.lines()
         .filter_map(|line| {
@@ -415,13 +703,7 @@ fn parse_agy_model_list(text: &str) -> Vec<ModelInfo> {
             }
             let (id, label) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
             let label = label.trim();
-            if id.is_empty()
-                || id == REASONING_DEFAULT_ID
-                || !id.chars().all(|c| {
-                    c.is_ascii_alphanumeric()
-                        || matches!(c, '-' | '_' | '.' | '[' | ']' | '=' | ',')
-                })
-            {
+            if !valid_model(id) {
                 return None;
             }
             Some(ModelInfo::new(id).with_label((!label.is_empty()).then_some(label), None))

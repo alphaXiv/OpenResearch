@@ -5,6 +5,13 @@ description: "Hand work to another model or chat, or find the chats around you, 
 
 # Delegate to another chat
 
+When the playbook assigns experiment execution, use `experiment-executor`
+directly for that work, including run views and their verification or repair.
+Skip model discovery and omit route and effort overrides. Delegate once for
+the launch and its view, with the same request ID on retries. For follow-ups,
+send the run ID and specific issue to the existing matching executor. If the
+configured route changed, delegate a new view-only task with a new ID.
+
 Delegation is the default way to work, not an optimization. Before a task of
 more than a few steps, split it and decide what each delegate takes, then start
 them. Any piece you can describe in a standalone brief is a delegate's when it

@@ -247,6 +247,18 @@ pub fn ensure_playbook(
     }
     let project_state = ProjectState::load(&project.id)?;
     let mut rendered = playbook_md(project, &project_state);
+    if store.ui_state()?.execution_route.is_some() {
+        rendered.push_str(
+            "\n\nMain chat only: own research design, metric selection, algorithm changes and result interpretation. \
+             Delegate environment and data setup, launch, routine diagnostics and all experiment dashboard work \
+             (plan, signals, charts, patterns, verification and live repairs) via `delegate` with model `experiment-executor`, \
+             shared worktree and a stable clientRequestId. This overrides generic model selection. \
+             Pass only IDs (experiment, parent and run when known), metrics, workload changes, constraints and authorization. \
+             Bundle dashboard work with the launch. Reuse the same executor via `send` for follow-up checks or repairs \
+             if its route still matches. Do not duplicate its log reading or launch. Report an unavailable route instead of switching providers. \
+             Monitoring alone never authorizes launch. Delegates must not re-delegate this work.\n",
+        );
+    }
     if let Some(swarm) = store.get_swarm_by_companion_session(session_id)? {
         rendered = append_director_playbook(rendered, &swarm);
     }

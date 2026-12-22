@@ -122,6 +122,29 @@ test('run chart settings save, redraw and follow the run across reload', async (
   await expect(page.getByText('Training finished.', { exact: true })).toBeVisible()
 })
 
+test('switching chats keeps exactly one live run banner in its own chat', async ({ page, project, agent, runs }) => {
+  const gate = `switch-${project.id}`
+  const banner = await launch(page, agent, project, 'Baseline', runs.script([{ orx: { step: 1, of: 10, unit: 'steps' } }, { hold: gate }]))
+  await runs.reached(gate)
+  await expect(page.getByText('Launched Baseline.', { exact: true })).toBeVisible()
+  agent.script('Compare another idea.', [{ say: 'Ready to compare.' }])
+  await page.getByRole('button', { name: 'New Chat', exact: true }).first().click()
+  await send(page, 'Compare another idea.')
+  const sidebar = page.getByRole('complementary')
+  for (let visit = 0; visit < 3; visit++) {
+    await expect(page.getByText('Ready to compare.', { exact: true })).toBeVisible()
+    await expect(banner).toHaveCount(0)
+    await sidebar.getByRole('button', { name: /^Launch Baseline\./ }).click()
+    await expect(page.getByText('Launched Baseline.', { exact: true })).toBeVisible()
+    await expect(banner).toHaveCount(1)
+    await expect(banner.getByRole('button', { name: 'Stop the run', exact: true })).toBeVisible()
+    if (visit < 2) await sidebar.getByRole('button', { name: /^Compare another idea\./ }).click()
+  }
+  agent.script('finished with status **done**', [{ say: 'Baseline finished.' }])
+  runs.release(gate)
+  await expect(page.getByText('Baseline finished.', { exact: true })).toBeVisible()
+})
+
 test('Stop asks before cancelling a running experiment', async ({ page, project, agent, runs }) => {
   const gate = `stop-${project.id}`
   const command = runs.script([{ hold: gate }])
@@ -148,6 +171,52 @@ test('Stop asks before cancelling a running experiment', async ({ page, project,
   await expect(page.getByText('The run was stopped.', { exact: true })).toBeVisible()
   expect(cancellations).toHaveLength(1)
 })
+
+for (const review of ['keep', 'invalid'] as const) {
+  test(`the execution model reviews a recovered error with a short context (${review})`, async ({ page, agent, runs, launchOrx }) => {
+    const orx = await launchOrx({ codex: true })
+    await orx.onboard()
+    const project = await orx.createProject('short-review')
+    const catalog = await (await page.request.get(`${orx.url}/api/harnesses`)).json()
+    const codex = catalog.harnesses.find((h: { id: string }) => h.id === 'codex')
+    const response = await page.request.post(`${orx.url}/api/settings/ui-state`, {
+      headers: { origin: orx.url },
+      data: { executionRoute: JSON.stringify(['codex', codex.profile?.id ?? null, codex.defaultModel]), runWatching: true },
+    })
+    expect(response.ok()).toBeTruthy()
+    const gate = `recovered-${project.id}`
+    agent.answerOneShot(/^Review one experiment alert\.(?![\s\S]*Launch Recovered\.)[\s\S]*cache rebuilt successfully/, review === 'keep' ? 'KEEP Cache rebuilt and step 2 completed.' : 'maybe')
+    const ids = path.join(orx.root, 'review-ids')
+    if (review === 'invalid') {
+      agent.script('was flagged for review', [
+        { hold: gate },
+        { run: `read run exp < ${ids}; ${settle('"$exp"', '"$run"', 'keep', 'Research chat confirmed recovery.')}` },
+        { say: 'Verified the recovery.' },
+      ])
+    }
+    const command = runs.script([
+      { orx: { step: 1, of: 10, unit: 'steps', t: 1 } },
+      { log: 'RuntimeError: cache miss' },
+      { log: 'cache rebuilt successfully' },
+      { orx: { step: 2, t: 2 } },
+      { hold: gate },
+    ])
+    await launch(page, agent, project, 'Recovered', command)
+    await runs.reached(gate)
+    const { id, experimentId } = (await (await page.request.get(`${orx.url}/api/chat/shown-runs`)).json())[0].run
+    if (review === 'invalid') {
+      await agent.reached(gate)
+      writeFileSync(ids, `${id} ${experimentId}\n`)
+      agent.release(gate)
+      await expect(page.getByText('Verified the recovery.', { exact: true })).toBeVisible()
+    }
+    await expect.poll(async () => (await (await page.request.get(`${orx.url}/api/runs/${id}/monitor`)).json()).flags[0]?.choice?.reason)
+      .toContain(review === 'keep' ? 'Cache rebuilt and step 2 completed.' : 'Research chat confirmed recovery.')
+    agent.script('finished with status **done**', [{ say: 'Recovered run completed.' }])
+    runs.release(gate)
+    await expect(page.getByText('Recovered run completed.', { exact: true })).toBeVisible()
+  })
+}
 
 test('a declared run shows its step, bar, NaN flag wake, restart catch-up, and curve to done', async ({ page, agent, runs, launchOrx }) => {
   const orx = await launchOrx()
