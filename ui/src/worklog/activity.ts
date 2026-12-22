@@ -36,6 +36,7 @@ export interface ToolActivity {
   runIds?: string[];
   experimentIds?: string[];
   spawnedSessionIds?: string[];
+  review?: boolean;
   runLabel?: (experiment: string) => string;
   runProgressLabel?: (experiment: string) => string;
   aside?: boolean;
@@ -520,7 +521,7 @@ function orxToolActivity(tool: string, input: Record<string, unknown>, output: s
         : named
           ? chat("users", m.activity_delegated_task_to({ model: named }), m.activity_delegating_task_to({ model: named }))
           : chat("users", m.chat_panel_delegated_a_task_to_a_new_agent(), m.activity_delegating());
-      return { ...activity, spawnedSessionIds: spawnedSessionIds(output) };
+      return { ...activity, spawnedSessionIds: spawnedSessionIds(output), review: input.review === true };
     }
     case "send":
       return chat("send", m.activity_messaged_chat(), m.activity_messaging_chat());

@@ -761,6 +761,7 @@ commands![
     chats::commands::SteerQueuedChat,
     chats::commands::StopAndArchiveChat,
     chats::commands::StopBackgroundTask,
+    chats::commands::StartResearch,
     chats::commands::StopResearch,
     projects::routes::latex::StopOverleafLive,
     chats::commands::swarm::SwitchMemberAgent,

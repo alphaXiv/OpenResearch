@@ -1,11 +1,12 @@
 import { useContext, useState, type ComponentProps, type MouseEvent } from "react";
-import { ArrowUpRight, ChevronDown, CircleAlert, CircleCheck, CircleX, Compass, Infinity as InfinityIcon, MessagesSquare } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleX, Compass, Infinity as InfinityIcon, MessagesSquare, type LucideIcon } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 
 import { fmtDuration, modelLabel, tidyModelName, type ChatPart, type SwarmPost } from "../api";
 import type { OrxSource } from "../api.gen";
 import { useWorkspace } from "../workspace";
-import { CITED_ID, firstLine } from "../agentMessages";
+import { asksForReview, CITED_ID, firstLine } from "../agentMessages";
+import type { DelegateRow } from "../delegates";
 import { autoDir } from "../i18n";
 import { m } from "../paraglide/messages.js";
 import { getLocale } from "../paraglide/runtime.js";
@@ -20,6 +21,7 @@ import { SwarmIcon } from "./swarm/SwarmIcon";
 import { useYouName, YouAvatar } from "./swarm/YouMark";
 import { SwarmBoardContext, isBreakthrough, resolveSwarmWakePosts, type SwarmBoardContextValue } from "./swarm/SwarmBoardContext";
 import { asAgentShape, memberToneClasses } from "./swarm/swarmConfig";
+import { Spinner, Tooltip } from "./ui";
 import { cn } from "./ui/cn";
 
 type Props = {
@@ -28,6 +30,9 @@ type Props = {
   runExperimentName?: (runId: string) => string;
   onOpenFile?: ComponentProps<typeof Md>["onOpenFile"];
   onOpenRun?: ComponentProps<typeof Md>["onOpenRun"];
+  reviewer?: DelegateRow;
+  reviewing?: boolean;
+  onOpenDelegate?: (sessionId: string) => void;
 };
 
 type SentPart = ChatPart & { orx: OrxSource };
@@ -40,19 +45,52 @@ const CAPPED_SENDER_CLASS = `${SENDER_CLASS} max-w-[45%]`;
 
 export function AgentMessageCard(props: Props) {
   const { kind, status } = props.part.orx;
-  if (kind === "other" && (status === "research_continue" || status === "research_review")) return <ResearchWake review={status === "research_review"} />;
+  if (kind === "other" && status === "research_continue") return <ResearchDivider icon={InfinityIcon} label={m.chat_research_wake_continue()} />;
+  if (asksForReview(props.part)) return <ReviewDivider {...props} />;
   return kind === "run" ? <RunCard {...props} /> : <SentCard {...props} />;
 }
 
-function ResearchWake({ review }: { review: boolean }) {
-  const Icon = review ? Compass : InfinityIcon;
+function ReviewDivider({ reviewer, reviewing, onOpenDelegate }: Props) {
+  const status = reviewer?.status ?? (reviewing ? "running" : "finished");
+  const label = status === "finished"
+    ? m.chat_research_progress_review()
+    : status === "failed" || status === "stopped"
+      ? m.chat_research_progress_review_unfinished()
+      : m.chat_research_progress_reviewing();
+  return (
+    <ResearchDivider
+      icon={Compass}
+      label={label}
+      busy={status === "running"}
+      onOpen={reviewer && onOpenDelegate ? () => onOpenDelegate(reviewer.session.id) : undefined}
+    />
+  );
+}
+
+function ResearchDivider({ icon: Icon, label, busy = false, onOpen }: { icon: LucideIcon; label: string; busy?: boolean; onOpen?: () => void }) {
+  const content = (
+    <>
+      <span className="flex size-3.5 items-center justify-center" aria-hidden="true">{busy ? <Spinner /> : <Icon size={14} strokeWidth={1.5} />}</span>
+      {label}
+      {onOpen && <ChevronRight size={14} className="rtl:rotate-180" aria-hidden="true" />}
+    </>
+  );
   return (
     <div className="flex w-full items-center gap-3 py-1 text-sm text-subtext">
       <span aria-hidden="true" className="h-px flex-1 bg-border" />
-      <span className="flex shrink-0 items-center gap-1.5">
-        <Icon size={14} strokeWidth={1.5} aria-hidden="true" />
-        {review ? m.chat_research_wake_review() : m.chat_research_wake_continue()}
-      </span>
+      {onOpen ? (
+        <Tooltip interactive content={m.subagent_open()}>
+          <button
+            type="button"
+            className="-my-1 flex min-h-6 shrink-0 cursor-pointer items-center gap-1.5 rounded-sm hover:text-text focus-visible:outline-2 focus-visible:outline-focus"
+            onClick={onOpen}
+          >
+            {content}
+          </button>
+        </Tooltip>
+      ) : (
+        <span className="flex shrink-0 items-center gap-1.5">{content}</span>
+      )}
       <span aria-hidden="true" className="h-px flex-1 bg-border" />
     </div>
   );

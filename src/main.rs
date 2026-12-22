@@ -144,6 +144,10 @@ enum Command {
     /// an OpenResearch chat; orx writes the report itself.
     Milestone(MilestoneArgs),
 
+    /// Keep this chat researching between the user's messages, or stop. Runs from an
+    /// OpenResearch chat.
+    Research(ResearchArgs),
+
     /// Internal: the Claude plan-mode `PreToolUse` hook body. Reads the hook
     /// payload on stdin and prints an allow decision for read-only `orx`
     /// inspection; not a user command.
@@ -995,13 +999,35 @@ pub struct FeedbackArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct ResearchArgs {
+    #[command(subcommand)]
+    pub command: ResearchCommand,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ResearchCommand {
+    /// Keep this chat working toward an open-ended goal: after each turn, orx asks
+    /// it to have a fresh reviewer check its progress and decide the next step. Run it again to
+    /// change the goal.
+    Start {
+        /// The goal, in at most 500 characters, such as "beat 1.47 val loss within 2e15 FLOPs".
+        #[arg(allow_hyphen_values = true)]
+        goal: String,
+    },
+    /// End the reviews, once the goal is met, the ideas are exhausted, or only the user can
+    /// unblock the work.
+    Stop {
+        /// Why the work ends here, in at most 500 characters. The status report keeps it.
+        #[arg(allow_hyphen_values = true)]
+        why: String,
+    },
+}
+
+#[derive(Args, Debug)]
 pub struct MilestoneArgs {
     /// What changed, in at most 500 characters, such as "-0.3 BLEU against the baseline".
     #[arg(allow_hyphen_values = true)]
     pub note: String,
-    /// Also stop researching this chat on its own: only after several pivots that all hit the same roadblock. orx refuses until it has asked the chat for 3 direction reviews since the user last wrote or resumed it.
-    #[arg(long)]
-    pub stop: bool,
 }
 
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -1594,6 +1620,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Telemetry(_) => "telemetry",
         Command::Feedback(_) => "feedback",
         Command::Milestone(_) => "milestone",
+        Command::Research(_) => "research",
         Command::PlanGate => "plan-gate",
         Command::InvocationGate => "invocation-gate",
         Command::Mcp => "mcp",
@@ -1670,6 +1697,7 @@ async fn dispatch(command: Command) -> system::error::Result<()> {
         Command::Telemetry(args) => commands::telemetry::run(args).await,
         Command::Feedback(args) => commands::feedback::run(args).await,
         Command::Milestone(args) => commands::milestone::run(args).await,
+        Command::Research(args) => commands::research::run(args).await,
         Command::PlanGate => commands::plan_gate::run().await,
         Command::InvocationGate => unreachable!("handled before dispatch"),
         Command::Mcp => commands::mcp::run().await,

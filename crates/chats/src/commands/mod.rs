@@ -2217,6 +2217,7 @@ pub async fn submit_chat_message(
             agent.model.as_deref(),
         )
         .map_err(bad_request)?;
+        ChatsDb(&store).note_user_wrote(&id, now_ms())?;
         state.chat.unpause(&id, None).await?;
         let result = state
             .chat
@@ -2546,6 +2547,64 @@ impl Command for InterruptChat {
     }
 }
 
+pub struct StartResearch;
+
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+pub struct StartResearchRequest {
+    pub goal: String,
+}
+
+impl Command for StartResearch {
+    const NAME: &'static str = "chats.startResearch";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/chat/sessions/{id}/start-research";
+    const AGENT: api::Agent = api::Agent::CLI;
+    type Path = SessionPath;
+    type Input = StartResearchRequest;
+    type Output = OkReply;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        cx: Cx,
+        SessionPath { id }: SessionPath,
+        StartResearchRequest { goal }: StartResearchRequest,
+    ) -> std::result::Result<OkReply, ApiError> {
+        let goal = goal.split_whitespace().collect::<Vec<_>>().join(" ");
+        if goal.is_empty() || goal.chars().count() > crate::report::MAX_NOTE {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "Name the goal in at most {} characters: `orx research start \"<goal>\"`.",
+                    crate::report::MAX_NOTE
+                ),
+            ));
+        }
+        let refused = |message: &str| ApiError(StatusCode::CONFLICT, message.to_owned());
+        let session = {
+            let store = Store::open()?;
+            if store.get_chat_session(&id)?.is_none() {
+                return Err(ApiError(
+                    StatusCode::GONE,
+                    format!("Chat {id} no longer exists, so it can't keep researching."),
+                ));
+            }
+            if !account::ui_state(&store)?.keep_researching {
+                return Err(refused("The user turned off \"Let agents keep researching between messages\" in Settings, so orx won't wake this chat. Finish what you can in this turn."));
+            }
+            if !ChatsDb(&store).is_main_chat(&id)? {
+                return Err(refused("Only a main chat outside a swarm can keep researching. A delegate, side chat or swarm member finishes its task and ends its turn."));
+            }
+            if !ChatsDb(&store).start_chat_research(&id, &goal, now_ms())? {
+                return Err(refused("The user stopped this chat's research, so orx won't wake it again until they write or resume it. End your turn."));
+            }
+            store.get_chat_session(&id)?
+        };
+        cx.chat.emit_session(session).await;
+        Ok(OK)
+    }
+}
+
 pub struct StopResearch;
 
 impl Command for StopResearch {
@@ -2568,6 +2627,7 @@ impl Command for StopResearch {
             ChatsDb(&store).stop_chat_research(&id, now_ms())?;
             store.get_chat_session(&id)?
         };
+        cx.chat.stop_delegates_of_stopped(&id).await;
         cx.chat.emit_session(session).await;
         Ok(OK)
     }
@@ -3081,25 +3141,11 @@ impl Command for Milestone {
                     format!("Chat {id} no longer exists, so it has no status report."),
                 )
             })?;
-            if request.stop {
-                match crate::research::may_stop(&store, &id)? {
-                    crate::research::Stop::NotResearching => {
-                        return Err(ApiError(
-                            StatusCode::CONFLICT,
-                            "This chat isn't researching on its own, so there is nothing to stop and nothing was noted. Run `orx milestone \"<what changed>\"` without --stop.".into(),
-                        ));
-                    }
-                    crate::research::Stop::TooSoon { reviews } => {
-                        return Err(ApiError(
-                            StatusCode::CONFLICT,
-                            format!(
-                                "Not yet, and nothing was noted: orx has asked this chat for {reviews} of the {} direction reviews needed since the user last wrote or resumed it. Pivot to an adjacent idea you haven't tried (`orx-experiment-tree` references/review.md) and record it with `orx milestone \"<move: why>\"`, or, if only the user can unblock it, ask with the question tool and take your fallback.",
-                                crate::research::REVIEWS_BEFORE_STOP
-                            ),
-                        ));
-                    }
-                    crate::research::Stop::Allowed => {}
-                }
+            if request.stop && !crate::research::researching(&store, &id)? {
+                return Err(ApiError(
+                    StatusCode::CONFLICT,
+                    "This chat isn't researching on its own, so there is nothing to stop and nothing was noted. To note a change, run `orx milestone \"<what changed>\"`.".into(),
+                ));
             }
             let noted = match report::milestone(&store, &chat, &note)? {
                 report::Milestone::Noted => MilestoneNoted::Noted { noted: true },
@@ -3108,7 +3154,7 @@ impl Command for Milestone {
             if !request.stop {
                 return Ok(noted);
             }
-            ChatsDb(&store).stop_chat_research(&id, now_ms())?;
+            ChatsDb(&store).end_chat_research(&id)?;
             (noted, store.get_chat_session(&id)?)
         };
         cx.chat.emit_session(stopped).await;

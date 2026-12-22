@@ -317,6 +317,9 @@ impl command::Command for SetUiState {
         if switched {
             state.events.emit(UiEvent::HarnessCatalog {});
         }
+        if !saved.keep_researching {
+            state.chat.end_all_research().await?;
+        }
         Ok(crate::workspace_state::UiState::new(saved)?)
     }
 }

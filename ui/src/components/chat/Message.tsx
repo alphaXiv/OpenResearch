@@ -218,6 +218,8 @@ export const Message = memo(({
   onOpenPlan,
   onOpenSubagent,
   delegatesAt,
+  reviewer,
+  reviewing,
   onOpenDelegate,
   busy = false,
   recoveringTurnId,
@@ -254,6 +256,8 @@ export const Message = memo(({
   onOpenPlan?: (plan: string, promptId: string, intent: TabOpenIntent) => void;
   onOpenSubagent?: OpenSubagent;
   delegatesAt?: ReadonlyMap<string, DelegateRow[]>;
+  reviewer?: DelegateRow;
+  reviewing?: boolean;
   onOpenDelegate?: (sessionId: string) => void;
   busy?: boolean;
   recoveringTurnId?: string | null;
@@ -293,6 +297,9 @@ export const Message = memo(({
             runExperimentName={runExperimentName}
             onOpenFile={onOpenFile}
             onOpenRun={onOpenRun}
+            reviewer={reviewer}
+            reviewing={reviewing}
+            onOpenDelegate={onOpenDelegate}
           />
         </div>
       );

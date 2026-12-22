@@ -956,6 +956,8 @@ export type SshPreflightReq = { host: string; container?: string | null };
 
 export type SshSettings = { hosts: SshHost[]; defaultHost?: string | null };
 
+export type StartResearchRequest = { goal: string };
+
 export type StarterAgent = { profile?: string | null; harness: string; model?: string | null };
 
 export type StarterPrompt = { title: string; prompt: string };
@@ -1477,6 +1479,12 @@ export interface Commands {
     params: null;
     input: ChatShownRunsQuery;
     output: ShownRuns;
+    error: ApiError;
+  };
+  "chats.startResearch": {
+    params: SessionPath;
+    input: StartResearchRequest;
+    output: OkReply;
     error: ApiError;
   };
   "chats.stopAndArchive": {
@@ -2989,6 +2997,7 @@ export const commands = {
   "chats.setLimitTimer": { method: "POST", path: "/api/chat/sessions/{id}/limit-timer" },
   "chats.shell": { method: "POST", path: "/api/chat/sessions/{id}/shell" },
   "chats.shownRuns": { method: "GET", path: "/api/chat/shown-runs" },
+  "chats.startResearch": { method: "POST", path: "/api/chat/sessions/{id}/start-research" },
   "chats.stopAndArchive": { method: "POST", path: "/api/chat/sessions/{id}/stop-and-archive" },
   "chats.stopBackground": { method: "POST", path: "/api/chat/sessions/{id}/background/{task}/stop" },
   "chats.stopResearch": { method: "POST", path: "/api/chat/sessions/{id}/stop-research" },

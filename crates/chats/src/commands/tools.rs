@@ -191,6 +191,10 @@ pub struct DelegateArgs {
     )]
     can_delegate: Option<bool>,
     #[schemars(
+        description = "True only for the fresh reviewer orx asks for while continuous research is on. The user then sees it as the review it is, not as a delegate of its own."
+    )]
+    review: Option<bool>,
+    #[schemars(
         description = "Optional key you keep across retries of this call: a retry with the same key returns what the first call did instead of doing it again."
     )]
     client_request_id: Option<String>,
@@ -1767,6 +1771,9 @@ async fn delegate(state: &Cx, caller: &StoredChatSession, args: DelegateArgs) ->
                 route.efforts.join(", ")
             )
         });
+    }
+    if let (Some(true), Some(low @ ("none" | "minimal" | "low"))) = (args.review, effort) {
+        bail!("A reviewer at {low} effort returns without reading the evidence. Omit `effort`, or pick a higher one from `models`.");
     }
     let _admission = state
         .host

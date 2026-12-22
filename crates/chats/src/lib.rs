@@ -1370,7 +1370,7 @@ impl Chats {
         if !req.text.trim().is_empty() || !req.attachments.is_empty() || !req.annotations.is_empty()
         {
             if req.orx.is_none() {
-                ChatsDb(&Store::open()?).arm_chat_research(session_id, now_ms())?;
+                ChatsDb(&Store::open()?).note_user_wrote(session_id, now_ms())?;
             }
             let sink = self
                 .turns
@@ -1454,7 +1454,7 @@ impl Chats {
             }
         }
         if orx.is_none() {
-            ChatsDb(&Store::open()?).arm_chat_research(session_id, now_ms())?;
+            ChatsDb(&Store::open()?).note_user_wrote(session_id, now_ms())?;
         }
         let transcript = TranscriptDisplay {
             orx: orx.into_iter().collect(),
@@ -1621,7 +1621,7 @@ impl Chats {
             }
             None => None,
         };
-        ChatsDb(&store).arm_chat_research(session_id, now_ms())?;
+        ChatsDb(&store).note_user_resumed(session_id, now_ms())?;
         if self.unpause(session_id, Some(paused_at)).await? {
             self.kick_queue(session_id.to_string(), Duration::ZERO);
         }
@@ -2889,7 +2889,7 @@ impl Chats {
                     _ => None,
                 };
                 let (text, shown) = req.as_written(text);
-                ChatsDb(&Store::open()?).arm_chat_research(&req.session_id, now_ms())?;
+                ChatsDb(&Store::open()?).note_user_wrote(&req.session_id, now_ms())?;
                 self.send_message_showing(
                     &req.session_id,
                     SendTurnRequest {

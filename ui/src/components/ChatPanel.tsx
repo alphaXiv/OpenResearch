@@ -3978,7 +3978,7 @@ export function ChatPanel({
                           });
                         }}
                       >
-                        <X size={16} />
+                        <Square size={14} className="fill-current text-subtext" />
                       </IconButton>
                     </Tooltip>
                   ) : paused && composerEmpty ? (
@@ -3990,7 +3990,7 @@ export function ChatPanel({
                         onClick={() => void resume()}
                         disabled={switchingAgent || !canRun || resuming}
                       >
-                        <Play size={16} className="ms-0.5 fill-current" />
+                        <Play size={16} className="fill-current" />
                       </IconButton>
                     </Tooltip>
                   ) : (
