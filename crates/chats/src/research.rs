@@ -16,7 +16,6 @@ use crate::swarm::with_delegates;
 use crate::Chats;
 
 const IDLE_WAIT: Duration = Duration::from_secs(2 * 60);
-const EMPTY_WAKES_BEFORE_STOP: i64 = 3;
 
 impl Chats {
     pub async fn end_all_research(&self) -> Result<()> {
@@ -117,40 +116,29 @@ impl Waiting {
     }
 }
 
-enum Plan {
-    Wait,
-    GiveUp(i64),
-    Review { quiet_wakes: i64 },
-}
-
-fn plan(research: &ChatResearch, waiting: &Waiting, now: i64) -> Result<Plan> {
+fn review_due(research: &ChatResearch, waiting: &Waiting, now: i64) -> Result<bool> {
     let store = Store::open()?;
     let id = research.session_id.as_str();
     let Some(from) = research.from else {
-        return Ok(Plan::Wait);
+        return Ok(false);
     };
     let family = with_delegates(&store, [id.to_string()])?;
     for chat in &family {
         if (waiting.pending.contains(chat) || waiting.news.contains(chat))
             && (chat == id || ChatsDb(&store).chat_paused_at(chat)?.is_none())
         {
-            return Ok(Plan::Wait);
+            return Ok(false);
         }
     }
     let woke_at = research.woke_at.filter(|woke_at| *woke_at >= from);
     let Some(ended_at) = turns::Turns::latest_turn(&store, id)?
-        .filter(|turn| {
-            turn.state == "completed"
-                || (turn.state == "failed"
-                    && matches!(turn.delivery_state.as_str(), "not_sent" | "rejected")
-                    && woke_at.is_some_and(|woke_at| turn.created_at >= woke_at))
-        })
+        .filter(|turn| turn.state == "completed")
         .map(|turn| turn.updated_at)
     else {
-        return Ok(Plan::Wait);
+        return Ok(false);
     };
     let Some(session) = store.get_chat_session(id)? else {
-        return Ok(Plan::Wait);
+        return Ok(false);
     };
     if ChatsDb(&store).chat_limit_timer_stopped(id)?
         || ChatsDb(&store)
@@ -161,7 +149,7 @@ fn plan(research: &ChatResearch, waiting: &Waiting, now: i64) -> Result<Plan> {
             )?
             .is_some()
     {
-        return Ok(Plan::Wait);
+        return Ok(false);
     }
     let side_chats = ChatsDb(&store).side_chats_of(id)?;
     if family
@@ -169,7 +157,7 @@ fn plan(research: &ChatResearch, waiting: &Waiting, now: i64) -> Result<Plan> {
         .chain(&side_chats)
         .any(|chat| chat != id && waiting.busy.contains(chat))
     {
-        return Ok(Plan::Wait);
+        return Ok(false);
     }
     let unsent = woke_at.is_some_and(|woke_at| woke_at > ended_at);
     let quiet = match woke_at {
@@ -185,48 +173,23 @@ fn plan(research: &ChatResearch, waiting: &Waiting, now: i64) -> Result<Plan> {
             .chain(&side_chats)
             .any(|chat| waiting.running.contains(chat))
     {
-        return Ok(Plan::Wait);
+        return Ok(false);
     }
-    let quiet_wakes = if unsent {
-        research.quiet_wakes
-    } else if quiet {
-        research.quiet_wakes.saturating_add(1)
+    let wait = if unsent || quiet {
+        paced(IDLE_WAIT)
     } else {
-        0
-    };
-    if quiet_wakes >= EMPTY_WAKES_BEFORE_STOP {
-        return Ok(Plan::GiveUp(from));
-    }
-    let backoff = quiet_wakes.saturating_add(i64::from(unsent));
-    let wait = match u32::try_from(backoff).unwrap_or(u32::MAX) {
-        0 => Duration::ZERO,
-        wakes => paced(IDLE_WAIT).saturating_mul(1u32 << (wakes - 1).min(16)),
+        Duration::ZERO
     };
     let since = woke_at.map_or(ended_at, |woke_at| woke_at.max(ended_at));
-    if now < since.saturating_add(millis(wait)) {
-        return Ok(Plan::Wait);
-    }
-    Ok(Plan::Review { quiet_wakes })
+    Ok(now >= since.saturating_add(millis(wait)))
 }
 
 async fn consider(chat: &Arc<Chats>, research: &ChatResearch, waiting: &Waiting) -> Result<bool> {
     let id = research.session_id.as_str();
     let now = now_ms();
-    let quiet_wakes = match plan(research, waiting, now)? {
-        Plan::Wait => return Ok(false),
-        Plan::Review { quiet_wakes } => quiet_wakes,
-        Plan::GiveUp(from) => {
-            let session = {
-                let store = Store::open()?;
-                if !ChatsDb(&store).give_up_chat_research(id, from)? {
-                    return Ok(false);
-                }
-                store.get_chat_session(id)?
-            };
-            chat.emit_session(session).await;
-            return Ok(false);
-        }
-    };
+    if !review_due(research, waiting, now)? {
+        return Ok(false);
+    }
     let Some(guard) = chat
         .turns
         .reserve(
@@ -246,11 +209,6 @@ async fn consider(chat: &Arc<Chats>, research: &ChatResearch, waiting: &Waiting)
         guard.release().await;
         return Ok(false);
     };
-    let last = if quiet_wakes + 1 == EMPTY_WAKES_BEFORE_STOP {
-        "\n\nThis is the last review: no run was launched after the previous ones. Unless this review leads to a run, orx then turns research off. If nothing is worth launching, run `orx research stop \"<why>\"`."
-    } else {
-        ""
-    };
     let goal = research.goal.as_deref().unwrap_or("the user's goal");
     let sent = chat
         .send_orx_messages(
@@ -259,7 +217,7 @@ async fn consider(chat: &Arc<Chats>, research: &ChatResearch, waiting: &Waiting)
                 format!(
                     "{ORX_MESSAGE_PREFIX}**Review your progress.** Continuous research is on for this chat. Goal: {goal}\n\n\
                      Use `delegate` with `review: true` and no `model`, `route` or `effort` to start a fresh reviewer with the brief in `orx-experiment-tree` references/review.md, then end your turn; its answer arrives here. If you can't delegate, review it yourself.\n\n\
-                     When it answers, decide. If there is a step worth taking, take it now, without relaunching anything still running. If the runs in flight already are that step, end your turn and wait for them. If the goal is met, the ideas are exhausted, or only the user can unblock you, run `orx research stop \"<why>\"` and end with what you found.{last}"
+                     When it answers, decide. If there is a step worth taking, take it now, without relaunching anything still running. If the runs in flight already are that step, end your turn and wait for them. If the goal is met, nothing left is worth its compute, or only the user can unblock you, run `orx research stop \"<why>\"` and end with what you found; until you do, orx keeps asking."
                 ),
                 OrxDisplay {
                     text: "Reviewed its progress".to_string(),
@@ -275,13 +233,13 @@ async fn consider(chat: &Arc<Chats>, research: &ChatResearch, waiting: &Waiting)
         )
         .await;
     if let Err(error) = sent {
-        if let Err(record) = Store::open()
-            .and_then(|store| ChatsDb(&store).record_chat_research_wake(id, now, quiet_wakes))
+        if let Err(record) =
+            Store::open().and_then(|store| ChatsDb(&store).record_chat_research_wake(id, now))
         {
             eprintln!("orx up: research: chat {id}: failed wake not recorded: {record:#}");
         }
         return Err(error);
     }
-    ChatsDb(&Store::open()?).record_chat_research_wake(id, now, quiet_wakes)?;
+    ChatsDb(&Store::open()?).record_chat_research_wake(id, now)?;
     Ok(true)
 }

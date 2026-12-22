@@ -71,7 +71,6 @@ diesel::table! {
         paused_at -> Nullable<BigInt>,
         research_from -> Nullable<BigInt>,
         research_woke_at -> Nullable<BigInt>,
-        research_quiet_wakes -> BigInt,
         research_stopped_at -> Nullable<BigInt>,
         research_goal -> Nullable<Text>,
     }

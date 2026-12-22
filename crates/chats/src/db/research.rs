@@ -14,8 +14,6 @@ pub struct ChatResearch {
     pub from: Option<i64>,
     #[diesel(column_name = research_woke_at)]
     pub woke_at: Option<i64>,
-    #[diesel(column_name = research_quiet_wakes)]
-    pub quiet_wakes: i64,
     #[diesel(column_name = research_goal)]
     pub goal: Option<String>,
 }
@@ -55,17 +53,6 @@ impl ChatsDb<'_> {
             .optional()?)
     }
 
-    pub fn give_up_chat_research(self, session_id: &str, from: i64) -> Result<bool> {
-        Ok(diesel::update(
-            c::table
-                .filter(c::id.eq(session_id))
-                .filter(c::research_from.eq(from)),
-        )
-        .set(c::research_from.eq(None::<i64>))
-        .execute(&mut *self.conn())?
-            > 0)
-    }
-
     pub fn researching_chats(self) -> Result<Vec<ChatResearch>> {
         Ok(research_chats()
             .order(c::research_from)
@@ -89,7 +76,7 @@ impl ChatsDb<'_> {
         };
         Ok(self.conn().transaction(|conn| {
             diesel::update(chat().filter(c::research_from.is_null()))
-                .set((c::research_from.eq(now), c::research_quiet_wakes.eq(0)))
+                .set(c::research_from.eq(now))
                 .execute(conn)?;
             diesel::update(chat())
                 .set(c::research_goal.eq(goal))
@@ -117,26 +104,18 @@ impl ChatsDb<'_> {
             ))
             .execute(&mut *self.conn())?;
         diesel::update(chat().filter(c::research_from.is_not_null()))
-            .set((c::research_from.eq(now), c::research_quiet_wakes.eq(0)))
+            .set(c::research_from.eq(now))
             .execute(&mut *self.conn())?;
         Ok(())
     }
 
-    pub fn record_chat_research_wake(
-        self,
-        session_id: &str,
-        now: i64,
-        quiet_wakes: i64,
-    ) -> Result<()> {
+    pub fn record_chat_research_wake(self, session_id: &str, now: i64) -> Result<()> {
         diesel::update(
             c::table
                 .filter(c::id.eq(session_id))
                 .filter(c::research_from.le(now)),
         )
-        .set((
-            c::research_woke_at.eq(now),
-            c::research_quiet_wakes.eq(quiet_wakes),
-        ))
+        .set(c::research_woke_at.eq(now))
         .execute(&mut *self.conn())?;
         Ok(())
     }
