@@ -1,5 +1,10 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
+#[cfg(unix)]
+use std::time::Duration;
+
+#[cfg(unix)]
+use anyhow::Context;
 
 pub use user_env::shell_env::*;
 
@@ -31,9 +36,9 @@ pub fn prepare_sharing_env(cmd: &mut tokio::process::Command) {
 }
 
 #[cfg(target_os = "macos")]
-const DESKTOP_SSH_AGENT: &str = r#"launchctl print "gui/$(id -u)""#;
+const DESKTOP_SSH_AGENT: &str = r#"exec launchctl print "gui/$(id -u)""#;
 #[cfg(all(unix, not(target_os = "macos")))]
-const DESKTOP_SSH_AGENT: &str = "timeout 5 systemctl --user show-environment";
+const DESKTOP_SSH_AGENT: &str = "exec systemctl --user show-environment";
 
 #[cfg(unix)]
 pub fn offer_desktop_ssh_agent(command: &mut std::process::Command) {
@@ -44,13 +49,30 @@ pub fn offer_desktop_ssh_agent(command: &mut std::process::Command) {
         return;
     }
 
-    let answer = crate::process::command("/bin/sh")
-        .args(["-c", DESKTOP_SSH_AGENT])
-        .output();
+    let lookup = async {
+        let answer = crate::process::tokio_command("/bin/sh")
+            .args(["-c", DESKTOP_SSH_AGENT])
+            .kill_on_drop(true)
+            .output();
+        let answer = tokio::time::timeout(Duration::from_secs(5), answer)
+            .await
+            .context("no answer after 5 seconds")??;
+        let stderr = String::from_utf8_lossy(&answer.stderr);
+        anyhow::ensure!(
+            answer.status.success(),
+            "{}: {}",
+            answer.status,
+            stderr.trim()
+        );
+        anyhow::Ok(String::from_utf8_lossy(&answer.stdout).into_owned())
+    };
+    let answer = tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(lookup));
     let answer = match answer {
-        Ok(answer) => String::from_utf8_lossy(&answer.stdout).into_owned(),
+        Ok(answer) => answer,
         Err(error) => {
-            eprintln!("orx: could not look for the desktop's SSH agent: {error}");
+            eprintln!(
+                "orx: `{DESKTOP_SSH_AGENT}` could not find the desktop's SSH agent: {error:#}"
+            );
             return;
         }
     };

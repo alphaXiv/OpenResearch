@@ -48,22 +48,22 @@ test('a long ! command shows its end, saves the whole output for the next turn, 
 
 test("an agent and a ! command sign commits with a locked key the desktop's SSH agent holds", async ({ page, agent, launchOrx }) => {
   let agentPid = ''
-  const orx = await launchOrx({
-    seed: (root) => {
-      const socket = path.join(root, 'desktop-agent')
-      const key = path.join(root, 'home', '.ssh', 'id_ed25519')
-      mkdirSync(path.dirname(key), { mode: 0o700 })
-      agentPid = /SSH_AGENT_PID=(\d+)/.exec(execFileSync('ssh-agent', ['-s', '-a', socket], { encoding: 'utf8' }))![1]!
-      execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key])
-      execFileSync('ssh-add', ['-q', key], { env: { ...process.env, SSH_AUTH_SOCK: socket } })
-      execFileSync('ssh-keygen', ['-q', '-p', '-P', '', '-N', 'locked passphrase', '-f', key])
-
-      appendFileSync(path.join(root, 'home', '.gitconfig'), `[gpg]\n\tformat = ssh\n[user]\n\tsigningkey = ${key}.pub\n[commit]\n\tgpgsign = true\n`)
-      writeFileSync(path.join(root, 'bin', 'launchctl'), `#!/bin/sh\nprintf '\\t\\tSSH_AUTH_SOCK => %s\\n' '${socket}'\n`, { mode: 0o755 })
-      writeFileSync(path.join(root, 'bin', 'systemctl'), `#!/bin/sh\necho 'SSH_AUTH_SOCK=${socket}'\n`, { mode: 0o755 })
-    },
-  })
   try {
+    const orx = await launchOrx({
+      seed: (root) => {
+        const socket = path.join(root, 'desktop-agent')
+        const key = path.join(root, 'home', '.ssh', 'id_ed25519')
+        mkdirSync(path.dirname(key), { mode: 0o700 })
+        agentPid = /SSH_AGENT_PID=(\d+)/.exec(execFileSync('ssh-agent', ['-s', '-a', socket], { encoding: 'utf8' }))![1]!
+        execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', key])
+        execFileSync('ssh-add', ['-q', key], { env: { ...process.env, SSH_AUTH_SOCK: socket } })
+        execFileSync('ssh-keygen', ['-q', '-p', '-P', '', '-N', 'locked passphrase', '-f', key])
+
+        appendFileSync(path.join(root, 'home', '.gitconfig'), `[gpg]\n\tformat = ssh\n[user]\n\tsigningkey = ${key}.pub\n[commit]\n\tgpgsign = true\n`)
+        writeFileSync(path.join(root, 'bin', 'launchctl'), `#!/bin/sh\nprintf '\\t\\tSSH_AUTH_SOCK => %s\\n' '${socket}'\n`, { mode: 0o755 })
+        writeFileSync(path.join(root, 'bin', 'systemctl'), `#!/bin/sh\necho 'SSH_AUTH_SOCK=${socket}'\n`, { mode: 0o755 })
+      },
+    })
     await orx.onboard()
     const project = await orx.createProject('signed-commits')
     await project.open(page)
@@ -81,6 +81,6 @@ test("an agent and a ! command sign commits with a locked key the desktop's SSH 
       await expect(page.getByText('shell-signatures-1', { exact: true })).toBeVisible()
     })
   } finally {
-    process.kill(Number(agentPid))
+    if (agentPid) process.kill(Number(agentPid))
   }
 })
