@@ -1621,6 +1621,7 @@
   "remote_stop_checking": "جارٍ التحقق مما يعمل…",
   "ssh_remove_host": "إزالة المضيف",
   "ssh_no_hosts": "لا توجد مضيفات بعد. أضف واحدًا أعلاه أو في ~/.ssh/config.",
+  "ssh_host_not_listed": "{host} غير موجود ضمن مضيفات SSH لديك. أضفه بالاسم نفسه في ~/.ssh/config للاتصال.",
   "remote_dialog_close": "إغلاق مُنتقي المضيف البعيد",
   "remote_install_title": "تثبيت OpenResearch؟",
   "remote_update_title": "تحديث OpenResearch؟",

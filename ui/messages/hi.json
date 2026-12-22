@@ -1622,6 +1622,7 @@
   "remote_stop_checking": "जाँच हो रही है कि क्या चल रहा है…",
   "ssh_remove_host": "होस्ट हटाएँ",
   "ssh_no_hosts": "अभी कोई होस्ट नहीं है। ऊपर या ~/.ssh/config में एक जोड़ें।",
+  "ssh_host_not_listed": "{host} आपके SSH होस्ट में नहीं है। कनेक्ट करने के लिए इसे इसी नाम से ~/.ssh/config में जोड़ें।",
   "remote_dialog_close": "रिमोट होस्ट पिकर बंद करें",
   "remote_install_title": "OpenResearch इंस्टॉल करें?",
   "remote_update_title": "OpenResearch अपडेट करें?",

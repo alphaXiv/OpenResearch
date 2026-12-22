@@ -1810,6 +1810,8 @@ function SshSection() {
   const engineByAlias = worstPerAlias(engineHosts ?? []);
   const [busyHost, setBusyHost] = useState<string | null>(null);
   const [hostError, setHostError] = useState<{ host: string; message: string } | null>(null);
+  const unlistedHost = connectingHost !== null && !connectionFailed && hostsQuery.data
+    && !hostsQuery.data.hosts.some((host) => host.host === connectingHost) ? connectingHost : null;
 
   function connect(host: string) {
     activeAttempt.current += 1;
@@ -1872,6 +1874,7 @@ function SshSection() {
           <Settings size={14} /> {m.ssh_configure_hosts()}
         </Button>
       </div>
+      {unlistedHost && <p role="alert" className="m-0 mb-3 text-sm text-accent-red">{m.ssh_host_not_listed({ host: ltr(unlistedHost) })}</p>}
       {hostsQuery.data && <div className="mb-3"><SshDefaultHost settings={hostsQuery.data} /></div>}
       {hosts === null ? (
         <LoadingRow>
@@ -1950,7 +1953,7 @@ function SshSection() {
                           if (connecting && !connectionFailed) cancelConnect();
                           else connect(h.host);
                         }}
-                        disabled={!connecting && ((connectingHost !== null && !connectionFailed) || (reference !== null && !reference.trim()))}
+                        disabled={!connecting && ((connectingHost !== null && !unlistedHost && !connectionFailed) || (reference !== null && !reference.trim()))}
                       >
                         {connecting
                           ? connectionFailed
