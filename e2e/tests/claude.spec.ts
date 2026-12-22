@@ -659,3 +659,61 @@ test('Stop closes a pending Claude permission card without approving it', async 
   const approvals = messages(orx, '→', 'user').flatMap((message) => message.message.content).filter((block: { type: string; is_error?: boolean }) => block.type === 'tool_result' && !block.is_error)
   expect(approvals).toEqual([])
 })
+
+test('MCP read and side chat context skip Claude permission cards and page over them', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await openClaude(orx, page, 'claude-permission-cards')
+  await page.getByRole('button', { name: /^Permissions:/ }).click()
+  await page.getByRole('menuitemradio', { name: /^Manual(?:\s|$)/ }).click()
+  agent.script('Delete the stale checkpoints.', [{ permission: 'rm -rf checkpoints/stale' }, { say: 'The stale checkpoints are gone.' }])
+  await send(page, 'Delete the stale checkpoints.')
+  await page.getByRole('button', { name: 'Allow', exact: true }).click()
+  await expect(page.getByText('The stale checkpoints are gone.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  const target = /\/tasks\/([^/?#]+)/.exec(page.url())?.[1]
+  expect(target).toBeTruthy()
+
+  agent.script('What changed?', [{ say: 'The stale checkpoints were deleted.' }])
+  await page.getByRole('button', { name: 'New tab' }).click()
+  await page.getByRole('menuitem', { name: 'New side chat' }).click()
+  const draft = page.getByRole('region', { name: 'Side chat', exact: true }).getByRole('textbox')
+  await draft.fill('What changed?')
+  await draft.press('Enter')
+  await expect(page.getByText('The stale checkpoints were deleted.')).toBeVisible()
+  await page.getByRole('button', { name: 'Close panel' }).click()
+  const prompts = messages(orx, '←', 'user').map((message) => message.message.content[0].text as string)
+  const sidePrompt = prompts.find((prompt) => prompt.includes('What changed?'))
+  expect(sidePrompt).toContain('The stale checkpoints are gone.')
+  expect(sidePrompt).not.toContain('No reply text recorded.')
+  expect(sidePrompt).not.toContain('msg_perm_')
+
+  const reader = await orx.createProject('claude-reader')
+  await reader.open(page)
+  const readScript = `${JSON.stringify(process.execPath)} --input-type=module -e '` + [
+    `const call = async (args) => { const response = await fetch("http://127.0.0.1:" + process.env.ORX_UP_PORT + "/api/internal/mcp", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: process.env.ORX_SESSION_ID, token: process.env.ORX_AGENT_TOKEN, method: "tools/call", params: { name: "read", arguments: { chatId: "${target}", ...args } } }) }); const body = await response.json(); if (!body.content) throw new Error(JSON.stringify(body)); return body.content.map((part) => part.text).join(""); };`,
+    `const all = await call({ limit: 5 }); console.log("ALL " + JSON.stringify(all));`,
+    `const first = await call({ limit: 1 }); console.log("FIRST " + JSON.stringify(first));`,
+    `const ref = /"before":"([^"]+)"/.exec(first)?.[1]; if (!ref) throw new Error("no cursor: " + first); console.log("REF " + ref);`,
+    `const older = await call({ before: ref, limit: 1 }); console.log("OLDER " + JSON.stringify(older));`,
+  ].join(' ') + `'`
+  agent.script('Read the other chat.', [{ run: readScript }, { say: 'The other chat was read.' }])
+  await send(page, 'Read the other chat.')
+  await expect(page.getByText('The other chat was read.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  const state = (await chatState(page)) as { messages: { parts: { state?: { status?: string; output?: string } }[] }[] }
+  const output = state.messages
+    .flatMap(({ parts }) => parts)
+    .map((part) => part.state?.output ?? '')
+    .join('\n')
+  const line = (label: string) => output.split('\n').find((entry) => entry.startsWith(`${label} `))
+  expect(line('ALL')).toContain('The stale checkpoints are gone.')
+  expect(line('ALL')).toContain('Delete the stale checkpoints.')
+  expect(line('ALL')).not.toContain('No reply text recorded.')
+  expect(line('ALL')).not.toContain('msg_perm_')
+  expect(line('ALL')).not.toContain('Older messages')
+  expect(line('FIRST')).toContain('Older messages')
+  expect(line('FIRST')).not.toContain('No reply text recorded.')
+  expect(output).toMatch(/REF msg_[0-9a-f]{8}\n/)
+  expect(line('OLDER')).toContain('Delete the stale checkpoints.')
+  expect(line('OLDER')).not.toContain('Older messages')
+})
