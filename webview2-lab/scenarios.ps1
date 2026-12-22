@@ -362,3 +362,17 @@ function Scenario-issue_win11 {
   HideFiles; State; Probes; Section 'the shipped app'; InstallApp; RunApp win11
   Section 'elevated bootstrapper'; Bootstrap; State; Probes; RunApp win11-repaired
 }
+function Scenario-unelevated_client_state {
+  Prepare; StopWebView; $dir = Value "$Machine\ClientState\$Id" 'EBWebView'; Remove-Item "$Machine\Clients\$Id" -Recurse; Remove-Item "$dir\msedge.dll" -Force
+  Say 'BREAK HKLM Clients key gone, HKLM ClientState points at a damaged folder'; AsUnelevated u_probe; AsUnelevated u_bootstrap
+  Section 'then elevated'; Bootstrap; State; AsUnelevated u_probe
+}
+function Scenario-in_use {
+  $holder = Start-Process $Probe -ArgumentList "controller --udf $Lab\udf\hold --hold 400" -PassThru -WindowStyle Hidden; Start-Sleep 14
+  Section 'another app is using the runtime: registry value lost'; Remove-ItemProperty "$Machine\ClientState\$Id" EBWebView; State; RunProbe controller; Bootstrap; State; Probes
+  Section 'same version, value lost again, still in use'; $second = Start-Process $Probe -ArgumentList "controller --udf $Lab\udf\hold2 --hold 300" -PassThru -WindowStyle Hidden; Start-Sleep 8
+  Remove-ItemProperty "$Machine\ClientState\$Id" EBWebView; Bootstrap; State; Probes
+  Section 'same version, a file deleted under the running app'; $dir = Value "$Machine\ClientState\$Id" 'EBWebView'
+  foreach ($file in 'msedgewebview2.exe', 'EBWebView\x64\EmbeddedBrowserWebView.dll') { try { Rename-Item "$dir\$file" "$((Split-Path $file -Leaf)).gone" -ErrorAction Stop; Say "  renamed $file" } catch { Say "  could not rename ${file}: $($_.Exception.Message)" } }
+  RunProbe version; RunProbe controller; Bootstrap; State; Probes; Say "holders alive: $(!$holder.HasExited) $(!$second.HasExited)"
+}

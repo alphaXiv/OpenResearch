@@ -1,14 +1,1 @@
-[
- {
-  "name": "execution_blocked",
-  "os": "windows-latest"
- },
- {
-  "name": "applocker",
-  "os": "windows-latest"
- },
- {
-  "name": "applocker",
-  "os": "windows-11-arm"
- }
-]
+[{"name":"unelevated_client_state","os":"windows-latest"},{"name":"in_use","os":"windows-latest"},{"name":"in_use","os":"windows-11-arm"}]
