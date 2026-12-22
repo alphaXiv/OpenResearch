@@ -387,3 +387,17 @@ function Scenario-same_profile {
   $env:WEBVIEW2_USER_DATA_FOLDER = $null
   Section 'browser killed and built again in one process'; RunProbe rebuild
 }
+function Boxes { Get-Process | Where-Object { $_.MainWindowTitle -and $_.ProcessName -match 'msedgewebview2|csrss|webview2-lab|WerFault' } | ForEach-Object { Say "  box: $($_.ProcessName) '$($_.MainWindowTitle)' $([Win]::Of($_.Id, $false) -join ';')" } }
+function Scenario-no_boxes {
+  RunProbe controller; $dir = Value "$Machine\ClientState\$Id" 'EBWebView'
+  foreach ($file in 'msedge.dll', 'msedgewebview2.exe', 'msedge_elf.dll', 'resources.pak') {
+    Section "$file $(if ($file -match 'pak') { 'missing' } else { 'empty' })"; StopWebView; Move-Item "$dir\$file" "$Lab\one-file" -Force; if ($file -notmatch 'pak') { New-Item "$dir\$file" -ItemType File | Out-Null }
+    RunProbe controller @() 15; Boxes; Shot "$file-default"; StopWebView
+    RunProbe controller @('--no-boxes') 15; Boxes; StopWebView
+    if (Test-Path "$dir\$file") { Remove-Item "$dir\$file" -Force }; Move-Item "$Lab\one-file" "$dir\$file"
+  }
+  $d = "$Lab\udf-denied"; New-Item -ItemType Directory -Force $d | Out-Null; icacls $d /inheritance:r /deny '*S-1-1-0:(OI)(CI)F' | Out-Null; Set-Content "$Lab\udf-file" x
+  foreach ($udf in "$d\x", "$Lab\udf-file") { Section $udf
+    $p = Start-Process $Probe -ArgumentList "controller --udf $udf --timeout 15" -PassThru -NoNewWindow; Start-Sleep 9; Boxes; Shot "udf-$(Split-Path $udf -Leaf)"; $p.WaitForExit(); StopWebView
+    RunProbe controller @('--udf', $udf, '--no-boxes') 15; StopWebView }
+}

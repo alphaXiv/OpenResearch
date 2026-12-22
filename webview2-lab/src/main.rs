@@ -53,6 +53,14 @@ mod lab {
             flag("--timeout").and_then(|text| text.parse().ok()).unwrap_or(60),
         );
         let hold = flag("--hold").and_then(|text| text.parse().ok()).unwrap_or(0u64);
+        if args.iter().any(|arg| arg == "--no-boxes") {
+            use windows::Win32::System::Diagnostics::Debug::{
+                SetErrorMode, SEM_FAILCRITICALERRORS, SEM_NOGPFAULTERRORBOX, SEM_NOOPENFILEERRORBOX,
+            };
+            unsafe {
+                SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX)
+            };
+        }
         let started = Instant::now();
         let result = match mode {
             "version" => version(),
@@ -242,7 +250,7 @@ mod lab {
                 )
                 .map_err(|error| failed("handler", error))?;
             webview
-                .NavigateToString(&HSTRING::from("<title>lab</title><p>hello</p>"))
+                .NavigateToString(&HSTRING::from("<title>lab</title><style>p{color:red}</style><p>hello</p>"))
                 .map_err(|error| failed("Navigate", error))?;
             let (ok, status) = pump_until(&rx, "NavigationCompleted", limit)?;
             if !ok {
@@ -251,7 +259,7 @@ mod lab {
             let (tx, rx) = mpsc::channel();
             webview
                 .ExecuteScript(
-                    &HSTRING::from("navigator.userAgent.length > 0 && 6*7"),
+                    &HSTRING::from("6*7 + ' style=' + getComputedStyle(document.querySelector('style')).display"),
                     &ExecuteScriptCompletedHandler::create(Box::new(move |code, value| {
                         let _ = tx.send(code.map(|()| value));
                         Ok(())
