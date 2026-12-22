@@ -120,10 +120,20 @@ function RunExe($label, $path, $arguments, [int]$limit = 420) {
 function Bootstrap { RunExe 'bootstrapper' (Get-Tool 'bootstrapper.exe') '/silent /install' }
 function Standalone { RunExe 'standalone' (Get-Tool 'standalone-x64.exe') '/silent /install' }
 
+function Repair {
+  $line = Value 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\Microsoft EdgeWebView' 'ModifyPath'
+  if (!$line) { $line = '"C:\Program Files (x86)\Microsoft\EdgeUpdate\MicrosoftEdgeUpdate.exe" /install appguid={F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}&appname=Microsoft%20Edge%20WebView&needsadmin=true&repairtype=windowsonlinerepair /installsource offline'; Say 'REPAIR not registered, using the usual line' }
+  $null = $line -match '^"([^"]+)" (.*)$'; $before = Get-Date
+  RunExe 'registered-repair' $Matches[1] $Matches[2]
+  while ((Get-Process MicrosoftEdgeUpdate, setup -ErrorAction SilentlyContinue | Where-Object StartTime -gt $before) -and ((Get-Date) - $before).TotalSeconds -lt 240) { Start-Sleep 2 }
+  Say "  settled after $([int]((Get-Date) - $before).TotalSeconds) s"; Shot 'repair'
+}
+
 function StopWebView { Get-Process msedgewebview2, orx, OpenResearch -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 2 }
 function HideFiles {
   StopWebView
   $script:Version = Split-Path (Value "$Machine\ClientState\$Id" 'EBWebView') -Leaf
+  if (Test-Path "$Lab\kept-$Version") { Remove-Item -Recurse -Force "$Lab\kept-$Version" }
   Move-Item "$Runtime\$Version" "$Lab\kept-$Version"
   Say "BREAK moved the files of $Version away; registry untouched"
 }
@@ -158,7 +168,7 @@ function RunApp($name, [int]$wait = 40, [string]$exe = "$env:LOCALAPPDATA\Progra
 }
 function UpdateLog([int]$lines = 40) {
   $log = 'C:\ProgramData\Microsoft\EdgeUpdate\Log\MicrosoftEdgeUpdate.log'
-  if (Test-Path $log) { Get-Content $log -Tail 4000 | Select-String 'F3017226|0x8|noupdate|error' | Select-Object -Last $lines | ForEach-Object { Say "  UPDLOG $($_.Line)" } }
+  if (Test-Path $log) { Get-Content $log -Tail 4000 | Select-String '0x8|noupdate|up-to-date|error|InstallerResult|DllEntry' | Where-Object Line -notmatch 'EdgePreview' | Select-Object -Last $lines | ForEach-Object { Say "  UPDLOG $($_.Line)" } }
 }
 
 . "$PSScriptRoot\scenarios.ps1"

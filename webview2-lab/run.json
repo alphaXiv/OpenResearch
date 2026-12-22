@@ -1,7 +1,106 @@
 [
-  {"name": "baseline", "os": "windows-latest"},
-  {"name": "baseline", "os": "windows-2022"},
-  {"name": "baseline", "os": "windows-11-arm"},
-  {"name": "issue_bootstrapper", "os": "windows-latest"},
-  {"name": "issue_standalone", "os": "windows-latest"}
+ {
+  "name": "issue_whole_folder",
+  "os": "windows-latest"
+ },
+ {
+  "name": "issue_pv_zero",
+  "os": "windows-latest"
+ },
+ {
+  "name": "issue_edge_setup",
+  "os": "windows-latest"
+ },
+ {
+  "name": "repair_commands",
+  "os": "windows-latest"
+ },
+ {
+  "name": "registry_ebwebview_missing",
+  "os": "windows-latest"
+ },
+ {
+  "name": "registry_clients_missing",
+  "os": "windows-latest"
+ },
+ {
+  "name": "registry_pv_values",
+  "os": "windows-latest"
+ },
+ {
+  "name": "registry_mixed",
+  "os": "windows-latest"
+ },
+ {
+  "name": "files_damaged",
+  "os": "windows-latest"
+ },
+ {
+  "name": "damaged_repair",
+  "os": "windows-latest"
+ },
+ {
+  "name": "overrides",
+  "os": "windows-latest"
+ },
+ {
+  "name": "user_data",
+  "os": "windows-latest"
+ },
+ {
+  "name": "execution_blocked",
+  "os": "windows-latest"
+ },
+ {
+  "name": "while_running",
+  "os": "windows-latest"
+ },
+ {
+  "name": "absent",
+  "os": "windows-latest"
+ },
+ {
+  "name": "offline",
+  "os": "windows-latest"
+ },
+ {
+  "name": "policy_blocked",
+  "os": "windows-latest"
+ },
+ {
+  "name": "concurrent",
+  "os": "windows-latest"
+ },
+ {
+  "name": "updater_broken",
+  "os": "windows-latest"
+ },
+ {
+  "name": "standard_user",
+  "os": "windows-latest"
+ },
+ {
+  "name": "standard_user_absent",
+  "os": "windows-latest"
+ },
+ {
+  "name": "unelevated_admin",
+  "os": "windows-latest"
+ },
+ {
+  "name": "same_version_bootstrapper",
+  "os": "windows-latest"
+ },
+ {
+  "name": "same_version_standalone",
+  "os": "windows-latest"
+ },
+ {
+  "name": "same_version_repair",
+  "os": "windows-latest"
+ },
+ {
+  "name": "issue_standalone",
+  "os": "windows-11-arm"
+ }
 ]

@@ -197,3 +197,72 @@ function Scenario-updater_broken {
   Section 'EdgeUpdate services disabled'; Get-Service edgeupdate* | Set-Service -StartupType Disabled; StopWebView; HideFiles2; Bootstrap; State; Probes
 }
 function HideFiles2 { Remove-Item -Recurse -Force "$Lab\kept-$Version" -ErrorAction SilentlyContinue; Remove-Item "$Machine\Clients\$Id" -Recurse -ErrorAction SilentlyContinue; Remove-Item -Recurse -Force "$Runtime\$Version" -ErrorAction SilentlyContinue }
+function Scenario-u_probe { State; Probes }
+function Scenario-u_app { InstallApp; RunApp user 45 }
+function Scenario-u_bootstrap { Bootstrap; State; Probes }
+function Scenario-u_standalone { Standalone; State; Probes }
+function Scenario-u_delete_machine_key { Remove-Item "$Machine\Clients\$Id" -Recurse -ErrorVariable e -ErrorAction SilentlyContinue; Say "delete HKLM key: $(if ($e) { $e[0].Exception.Message } else { 'done' })" }
+function Scenario-u_delete_user_key { Remove-Item "$($Views['HKCU'])\Clients\$Id" -Recurse -ErrorAction SilentlyContinue; Say 'deleted HKCU Clients key'; Bootstrap; State; Probes }
+function Scenario-u_hide_files { StopWebView; Remove-Item "$env:LOCALAPPDATA\Microsoft\EdgeWebView\Application" -Recurse -Force; Say 'BREAK removed the per-user files'; State; Probes }
+function Prepare {
+  Copy-Item $PSScriptRoot "$Lab\src" -Recurse -Force; icacls $Lab /grant '*S-1-5-32-545:(OI)(CI)M' /T /Q | Out-Null
+  foreach ($n in 'bootstrapper.exe', 'standalone-x64.exe', 'OpenResearch-Setup.exe') { $null = Get-Tool $n }
+}
+function AsStandard($inner) {
+  if (!$script:Cred) {
+    $secret = ConvertTo-SecureString ("Aa1!" + [guid]::NewGuid().ToString('N')) -AsPlainText -Force
+    New-LocalUser labuser -Password $secret -PasswordNeverExpires | Out-Null; Add-LocalGroupMember -SID S-1-5-32-545 -Member labuser
+    $script:Cred = [pscredential]::new("$env:COMPUTERNAME\labuser", $secret)
+  }
+  $out = "$Lab\out-$([guid]::NewGuid().ToString('N')).txt"
+  $p = Start-Process 'C:\Program Files\PowerShell\7\pwsh.exe' -Credential $Cred -LoadUserProfile -WorkingDirectory $Lab -PassThru -WindowStyle Hidden -RedirectStandardOutput $out -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$Lab\src\lab.ps1", '-Scenario', $inner
+  $null = $p.Handle; if (!$p.WaitForExit(600000)) { Say 'TIMED OUT' }
+  Get-Content $out | ForEach-Object { Say "[labuser] $_" }
+}
+function AsUnelevated($inner) {
+  $out = "$Lab\out-$([guid]::NewGuid().ToString('N')).txt"; $cmd = "$Lab\go-$([guid]::NewGuid().ToString('N')).cmd"
+  "@echo off`r`n`"C:\Program Files\PowerShell\7\pwsh.exe`" -NoProfile -ExecutionPolicy Bypass -File $Lab\src\lab.ps1 -Scenario $inner > $out 2>&1`r`necho finished > $out.done" | Set-Content $cmd
+  runas.exe /trustlevel:0x20000 "cmd.exe /c $cmd" | Out-Null
+  $until = (Get-Date).AddMinutes(10); while (!(Test-Path "$out.done") -and (Get-Date) -lt $until) { Start-Sleep 1 }
+  if (!(Test-Path "$out.done")) { Say 'TIMED OUT' }; Get-Content $out -ErrorAction SilentlyContinue | ForEach-Object { Say "[unelevated] $_" }
+}
+function Scenario-standard_user {
+  Prepare
+  Section 'healthy machine-wide runtime, standard user'; AsStandard u_probe
+  Section 'machine-wide files gone, standard user'; HideFiles; AsStandard u_probe
+  Section 'the shipped setup and app'; AsStandard u_app
+  Section 'bootstrapper as the standard user'; AsStandard u_bootstrap
+  Section 'standalone as the standard user'; AsStandard u_standalone
+  Section 'can they delete the key'; AsStandard u_delete_machine_key
+}
+function Scenario-standard_user_absent {
+  Prepare; $v = Split-Path (Value "$Machine\ClientState\$Id" 'EBWebView') -Leaf; StopWebView
+  RunExe 'uninstall' "$Runtime\$v\Installer\setup.exe" '--uninstall --msedgewebview --system-level --force-uninstall --verbose-logging' 120
+  Section 'nothing installed: the shipped setup as a standard user'; AsStandard u_app; AsStandard u_probe
+  Section 'per-user files gone'; AsStandard u_hide_files; AsStandard u_bootstrap; AsStandard u_standalone
+  Section 'delete the HKCU key'; AsStandard u_delete_user_key
+}
+function Scenario-unelevated_admin {
+  Prepare
+  Section 'healthy'; AsUnelevated u_probe
+  Section 'machine-wide files gone'; HideFiles; AsUnelevated u_probe; AsUnelevated u_bootstrap; AsUnelevated u_standalone; AsUnelevated u_delete_machine_key
+  Section 'an elevated repair by the same machine admin'; Remove-Item "$Machine\Clients\$Id" -Recurse; Bootstrap; State; AsUnelevated u_probe
+}
+function Scenario-same_version_bootstrapper {
+  Standalone; HideFiles; State
+  Section 'bootstrapper, registered version is the latest'; Bootstrap; State; Probes; UpdateLog 20
+  Section 'standalone'; Standalone; State; Probes
+  Section 'registered repair'; Repair; State; Probes
+  Section 'delete Clients key, bootstrapper'; Remove-Item "$Machine\Clients\$Id" -Recurse -ErrorAction SilentlyContinue; Bootstrap; State; Probes
+}
+function Scenario-same_version_standalone {
+  Standalone; HideFiles; State
+  Section 'standalone, registered version is the latest'; Standalone; State; Probes; UpdateLog 20
+  Section 'pv set to 0.0.0.0, standalone'; if (!(Test-Path "$Runtime\$Version")) { Set-ItemProperty "$Machine\Clients\$Id" pv '0.0.0.0'; Standalone; State; Probes }
+}
+function Scenario-same_version_repair {
+  Standalone; HideFiles; State
+  Section 'registered repair first'; Repair; State; Probes; UpdateLog 20
+  Section 'msedge.dll missing, registered repair'; StopWebView; $dir = Value "$Machine\ClientState\$Id" 'EBWebView'; Remove-Item "$dir\msedge.dll" -Force -ErrorAction SilentlyContinue; RunProbe controller; Repair; State; RunProbe controller
+  Section 'pinned old version: Clients pv newer than anything'; HideFiles; Set-ItemProperty "$Machine\Clients\$Id" pv '999.0.0.0'; Bootstrap; Standalone; Repair; State; Probes
+}

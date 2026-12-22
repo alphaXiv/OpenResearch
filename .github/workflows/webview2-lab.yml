@@ -7,10 +7,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: webview2-lab
-  cancel-in-progress: false
-
 defaults:
   run:
     shell: pwsh
