@@ -65,6 +65,49 @@ impl Chats {
         Ok(self.emit_session(store.get_chat_session(session_id)?).await)
     }
 
+    pub(crate) async fn save_steer_settings(
+        &self,
+        session: &StoredChatSession,
+        overrides: &TurnOverrides,
+    ) -> Result<()> {
+        let given = |value: &Option<String>| value.clone().filter(|value| !value.is_empty());
+        let tier = given(&overrides.service_tier)
+            .filter(|tier| session.service_tier.as_ref() != Some(tier));
+        if let Some(tier) = &tier {
+            agents::agent(&session.harness)
+                .and_then(|agent| agent.spec().caps.service_tier(tier))
+                .ok_or_else(|| anyhow!("invalid speed for the selected agent"))?;
+        }
+
+        if let Some(mode) = given(&overrides.permission_mode)
+            .filter(|mode| session.permission_mode.as_ref() != Some(mode))
+        {
+            self.set_permission_mode(&session.id, &mode).await?;
+        }
+
+        let model = given(&overrides.model);
+        let new_model = (overrides.clear_model || model.is_some()) && session.model != model;
+        let level = given(&overrides.reasoning_level)
+            .filter(|level| session.reasoning_level.as_ref() != Some(level));
+        if !new_model && tier.is_none() && level.is_none() {
+            return Ok(());
+        }
+
+        let store = Store::open()?;
+        if new_model {
+            ChatsDb(&store).set_chat_session_model(&session.id, model.as_deref())?;
+        }
+        if let Some(tier) = &tier {
+            ChatsDb(&store).set_chat_session_service_tier(&session.id, Some(tier))?;
+        }
+        if let Some(level) = &level {
+            ChatsDb(&store).set_chat_session_reasoning_level(&session.id, level)?;
+        }
+        self.emit_session(store.get_chat_session(&session.id)?)
+            .await;
+        Ok(())
+    }
+
     pub(crate) async fn sync_permission_mode(
         &self,
         session_id: &str,
@@ -73,6 +116,9 @@ impl Chats {
         mode: agents::PermissionMode,
     ) -> Result<()> {
         use agents::PermissionMode;
+        self.turns
+            .steering()
+            .set_planning(session_id, mode == PermissionMode::Plan);
         let updated = {
             let store = Store::open()?;
             let mut changes = self.permission_changes.lock().unwrap();
@@ -125,6 +171,9 @@ impl Chats {
         else {
             return Err(anyhow!("invalid permission mode for the selected agent"));
         };
+        if let Some(agent) = agents::agent(&session.harness) {
+            agent.check_mode(mode).map_err(api::bad_request)?;
+        }
         {
             let mut changes = self.permission_changes.lock().unwrap();
             let revision = changes

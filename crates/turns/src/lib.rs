@@ -27,7 +27,7 @@ pub use crate::slot::{
     Admission, DeletionLease, Launching, Occupied, Reservation, Reserve, SlotHolder, State,
     TurnStart,
 };
-pub use crate::steer::{LiveSteer, Steering, TurnSettings};
+pub use crate::steer::{LiveSteer, Steering};
 
 pub mod transcript {
     pub use crate::answer::{first_unresolved_permission_id, unresolved_prompt};

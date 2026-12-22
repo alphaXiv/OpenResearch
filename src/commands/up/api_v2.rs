@@ -839,7 +839,8 @@ async fn events(
                         | RunEvent::Host { .. }
                         | RunEvent::Monitor { .. }
                         | RunEvent::FlagReview { .. }
-                        | RunEvent::LogCollection { .. },
+                        | RunEvent::LogCollection { .. }
+                        | RunEvent::Spend,
                     ) => continue,
                     Err(broadcast::error::RecvError::Closed) => return None,
                     Err(broadcast::error::RecvError::Lagged(_)) => {

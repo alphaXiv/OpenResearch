@@ -6,7 +6,7 @@ use tokio::sync::mpsc;
 use crate::ctx::TurnCtx;
 use crate::db::TurnsDb;
 use crate::slot::{ActiveTurn, Reservation, SlotHolder, TurnState};
-use crate::steer::{SteerReceiver, TurnSettings};
+use crate::steer::SteerReceiver;
 use crate::targets::{
     remove_target_pointer_if_matches, target_event_path, target_event_pointer, target_event_start,
 };
@@ -66,7 +66,9 @@ impl Turns {
         let active_turn_id = turn_id.clone();
         if agents::agent(&ctx.harness).is_some_and(|agent| agent.spec().caps.steering) {
             let (tx, rx) = mpsc::unbounded_channel();
-            let route = self.register_steering(&sid, tx, TurnSettings::of(&ctx));
+            let planning =
+                ctx.plan_mode || ctx.permission_mode == Some(agents::PermissionMode::Plan);
+            let route = self.register_steering(&sid, tx, planning);
             ctx.steering = Some(SteerReceiver {
                 rx,
                 host: self.clone(),

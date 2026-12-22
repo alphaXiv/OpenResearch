@@ -22,9 +22,9 @@ use system::error::{anyhow, Result};
 use system::now_ms;
 use turns::held_reply;
 use turns::transcript::cap_tool_text;
+use turns::LiveSteer;
 use turns::SlotHolder;
 use turns::TurnOverrides;
-use turns::TurnSettings;
 use turns::{Reservation, Reserve};
 
 pub struct QueueDispatchGuard {
@@ -181,10 +181,22 @@ pub fn queued_label(m: &QueuedMessage) -> String {
     format!("{n} attachment{}", if n == 1 { "" } else { "s" })
 }
 
+pub(crate) fn switches_to_limited_model(
+    store: &Store,
+    session: &StoredChatSession,
+    overrides: &TurnOverrides,
+) -> Result<bool> {
+    let model = overrides.selected_model(session);
+    Ok(model != session.model.as_deref()
+        && ChatsDb(store)
+            .usage_limit(&session.harness, session.profile_id.as_deref(), model)?
+            .is_some())
+}
+
 pub fn queued_steer_ineligible_reason(
     m: &QueuedMessage,
     session: Option<&StoredChatSession>,
-    settings: Option<&TurnSettings>,
+    live: Option<&LiveSteer>,
 ) -> Option<&'static str> {
     if m.dispatch_error.is_some() {
         return Some("This queued message must be retried or removed.");
@@ -201,16 +213,32 @@ pub fn queued_steer_ineligible_reason(
     {
         return Some("This queued message cannot steer the current turn.");
     }
-    let Some(settings) = settings else {
+    let Some(live) = live else {
         return Some("No running turn can be steered right now.");
     };
     let Some(session) = session else {
         return Some("Could not verify this chat's current settings.");
     };
-    if !settings.accept_queued(session, &m.overrides) {
-        return Some("This queued message changes turn settings and waits for the next turn.");
+    let plan_mode = m.overrides.plan_mode.unwrap_or(session.plan_mode);
+    let permission_mode = m
+        .overrides
+        .permission_mode
+        .as_deref()
+        .or(session.permission_mode.as_deref());
+    if !live.accepts(&session.harness, Some(plan_mode), permission_mode) {
+        return Some("This queued message switches Plan mode and waits for the next turn.");
     }
-    None
+    match Store::open().and_then(|store| switches_to_limited_model(&store, session, &m.overrides)) {
+        Ok(false) => None,
+        Ok(true) => Some("This queued message switches to a model that is out of usage."),
+        Err(error) => {
+            eprintln!(
+                "orx up: could not read the usage limits for chat {}'s queue: {error:#}",
+                session.id
+            );
+            Some("Could not verify this chat's current settings.")
+        }
+    }
 }
 
 pub enum SteerQueuedOutcome {
@@ -303,11 +331,7 @@ impl Chats {
     }
 
     pub(crate) fn queued_items(&self, session_id: &str) -> Vec<Value> {
-        let settings = self
-            .turns
-            .steering()
-            .live(session_id)
-            .map(|sink| sink.settings().clone());
+        let live = self.turns.steering().live(session_id);
         let has_queued = self
             .queued
             .lock()
@@ -347,7 +371,7 @@ impl Chats {
                             "text": queued_label(m),
                             "target": target,
                             "planMode": m.overrides.plan_mode,
-                            "canSteer": queued_steer_ineligible_reason(m, session.as_ref(), settings.as_ref()).is_none(),
+                            "canSteer": queued_steer_ineligible_reason(m, session.as_ref(), live.as_ref()).is_none(),
                             "canEdit": queued_editable(m),
                             "dispatchState": if error.is_some() {
                                 if m.next_retry_at.is_some() { "retrying" } else { "blocked" }
@@ -746,23 +770,18 @@ impl Chats {
         let session = Store::open()?
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
-        let settings = self
-            .turns
-            .steering()
-            .live(session_id)
-            .map(|sink| sink.settings().clone());
-        if settings.is_none() && !self.turns.state().occupied(session_id).await.is_some() {
+        let live = self.turns.steering().live(session_id);
+        if live.is_none() && !self.turns.state().occupied(session_id).await.is_some() {
             return self.start_queued_now(submission, item_id, &session).await;
         }
-        if let Some(reason) =
-            queued_steer_ineligible_reason(&item, Some(&session), settings.as_ref())
-        {
+        if let Some(reason) = queued_steer_ineligible_reason(&item, Some(&session), live.as_ref()) {
             return Ok(SteerQueuedOutcome::Conflict(reason));
         }
         let mut attachments = item.attachments.clone();
         if !item.images.is_empty() {
             attachments.extend(save_legacy_images(&item.images)?);
         }
+        self.save_steer_settings(&session, &item.overrides).await?;
         let message = build_steer_message(
             owners,
             &session,
@@ -774,6 +793,7 @@ impl Chats {
                 attachments,
                 annotations: item.annotations.clone(),
                 client_turn_id: Some(item.client_turn_id.clone()),
+                overrides: item.overrides.clone(),
             },
         )
         .await?;
@@ -806,11 +826,7 @@ impl Chats {
                     "This queued message is no longer waiting.",
                 ));
             }
-            let sink = self
-                .turns
-                .steering()
-                .live(session_id)
-                .map(|sink| (sink.sender().clone(), sink.settings().clone()));
+            let live = self.turns.steering().live(session_id);
             let current_session = Store::open()?.get_chat_session(session_id)?;
             let mut queued = self.queued.lock().unwrap();
             let Some(q) = queued.get_mut(session_id) else {
@@ -823,14 +839,12 @@ impl Chats {
                     "This queued message is no longer waiting.",
                 ));
             };
-            if let Some(reason) = queued_steer_ineligible_reason(
-                &q[pos],
-                current_session.as_ref(),
-                sink.as_ref().map(|(_, settings)| settings),
-            ) {
+            if let Some(reason) =
+                queued_steer_ineligible_reason(&q[pos], current_session.as_ref(), live.as_ref())
+            {
                 return Ok(SteerQueuedOutcome::Conflict(reason));
             }
-            let (tx, _) = sink.expect("checked in queued_steer_ineligible_reason");
+            let live = live.expect("checked in queued_steer_ineligible_reason");
             q.remove(pos);
             if q.is_empty() {
                 queued.remove(session_id);
@@ -847,7 +861,7 @@ impl Chats {
                 .unwrap()
                 .insert(session_id.to_string(), now_ms());
             self.emit_queued(session_id);
-            tx
+            live.sender().clone()
         };
 
         if sink_tx.send(message).is_err() {
@@ -945,7 +959,7 @@ impl Chats {
                 return Ok(SteerQueuedOutcome::Conflict(reason));
             }
         };
-        if let Err(error) = self.unpause(session_id, None).await {
+        if let Err(error) = self.user_wrote(session_id).await {
             eprintln!("orx up: chat {session_id} stays paused after Send now: {error:#}");
         }
         self.dispatch_queued_item(submission, item, guard, dispatch_cleanup)

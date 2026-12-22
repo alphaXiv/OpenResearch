@@ -48,6 +48,35 @@ fn commit_attempt_session(ctx: &mut Turn<'_>, state: &TurnState) {
     }
 }
 
+async fn adopt_settings(ctx: &mut Turn<'_>, client: &ClaudeClient, steer: &SteerMessage) {
+    let running = client.config();
+
+    if let Some(model) = steer.model.as_deref() {
+        if running.model.as_deref() != Some(model) {
+            match client.switch_model(model).await {
+                Ok(()) => {
+                    ctx.model = Some(model.to_string());
+                    ctx.sink.report(Report::ModelSwitched(model));
+                }
+                Err(error) => ctx.sink.write(Write::Error(format!(
+                    "Claude Code didn't confirm the new model, so this turn may still use the old one. ({error:#})"
+                ))),
+            }
+        }
+    }
+
+    if let Some(level) = steer.reasoning_level.as_deref() {
+        let effort = claude_effort(Some(level)).map(str::to_string);
+        if running.effort != effort {
+            if let Err(error) = client.switch_effort(effort).await {
+                ctx.sink.write(Write::Error(format!(
+                    "Claude Code didn't confirm the new effort, so this turn may still use the old one. ({error:#})"
+                )));
+            }
+        }
+    }
+}
+
 fn spawn_config(ctx: &mut Turn<'_>, agent_home: AgentHome) -> SpawnConfig {
     SpawnConfig {
         permission_mode: ctx.permission_mode,
@@ -281,6 +310,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                     .pending_steer(PendingSteer::Id(&steer.id))
                     .is_some()
                 {
+                    adopt_settings(ctx, client, &steer).await;
                     progress.steers.retain(|sent| {
                         ctx.sink.pending_steer(PendingSteer::Id(&sent.id)).is_some()
                     });

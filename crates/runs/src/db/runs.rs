@@ -634,6 +634,7 @@ impl RunsDb<'_> {
         self,
         run_id: &str,
         attempt: u32,
+        started_at: Option<i64>,
         backend_json: impl FnOnce(&StoredRun) -> Result<serde_json::Value>,
     ) -> Result<bool> {
         use diesel::sqlite::expression::dsl::json_extract_string;
@@ -662,6 +663,7 @@ impl RunsDb<'_> {
                 "starting".into_sql::<Text>(),
             )
             .otherwise(runs::status)),
+            started_at.map(|at| runs::started_at.eq(at)),
             runs::updated_at.eq(now_ms()),
         ))
         .execute(&mut *self.conn())?;

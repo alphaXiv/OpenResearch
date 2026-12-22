@@ -348,6 +348,10 @@ pub struct SteerMessage {
     pub attachments: Vec<SteerAttachment>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub annotations: Vec<TextAnnotation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_level: Option<String>,
     pub sent_at: i64,
 }
 

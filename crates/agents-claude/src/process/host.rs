@@ -486,6 +486,30 @@ impl ClaudeClient {
         self.auth_generation.load(Ordering::Acquire)
     }
 
+    pub async fn switch_model(&self, model: &str) -> Result<()> {
+        self.change_setting(json!({ "subtype": "set_model", "model": model }))
+            .await?;
+        self.config.lock().unwrap().model = Some(model.to_string());
+        self.publish_record();
+        Ok(())
+    }
+
+    pub async fn switch_effort(&self, effort: Option<String>) -> Result<()> {
+        let settings = json!({ "effortLevel": effort });
+        self.change_setting(json!({ "subtype": "apply_flag_settings", "settings": settings }))
+            .await?;
+        self.config.lock().unwrap().effort = effort;
+        self.publish_record();
+        Ok(())
+    }
+
+    async fn change_setting(&self, request: Value) -> Result<()> {
+        self.control_request(request)
+            .await?
+            .map(drop)
+            .map_err(|refusal| anyhow!(refusal))
+    }
+
     pub async fn send_steer(&self, steer: &SteerMessage) -> Result<()> {
         {
             let mut steers = self.steers.lock().unwrap();
@@ -1023,7 +1047,7 @@ async fn spawn_client(
             crate::process::native::claude_secure_storage_config_dir(),
         );
     }
-    spec.events.prepare_command(&mut cmd)?;
+    spec.events.prepare_command(&mut cmd).await?;
     if let Some(model) = &invocation_model {
         cmd.env(
             "ORX_INVOCATION_CONTEXT",

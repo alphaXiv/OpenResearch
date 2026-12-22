@@ -110,11 +110,12 @@ pub fn chats_launched_run_since(store: &Store, chats: &[String], since: i64) -> 
     .get_result(&mut *store.conn())?)
 }
 
-pub fn chats_results_since(store: &Store, chats: &[String], since: i64) -> Result<i64> {
-    Ok(run_notices::table
-        .filter(run_notices::chat_session_id.eq_any(chats))
-        .filter(run_notices::kind.eq(super::TERMINAL))
-        .filter(run_notices::delivered_at.ge(since))
-        .select(diesel::dsl::count(run_notices::run_id).aggregate_distinct())
-        .get_result(&mut *store.conn())?)
+pub fn chats_got_result_since(store: &Store, chats: &[String], since: i64) -> Result<bool> {
+    Ok(diesel::select(diesel::dsl::exists(
+        run_notices::table
+            .filter(run_notices::chat_session_id.eq_any(chats))
+            .filter(run_notices::kind.eq(super::TERMINAL))
+            .filter(run_notices::delivered_at.ge(since)),
+    ))
+    .get_result(&mut *store.conn())?)
 }

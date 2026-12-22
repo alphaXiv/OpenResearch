@@ -22,7 +22,8 @@ and a piece is large.
 A delegate's context is its own, so a long read it does costs yours only its
 answer. For reading and searching, pick a small, fast model from `models` (such
 as a Haiku, `-flash` or `-mini` id) or a lower `effort`; use a strong model for
-design and code that must be right.
+design and code that must be right. A progress reviewer takes no `model`, `route`
+or `effort`: it runs on your model (`orx-experiment-tree` references/review.md).
 
 The orx MCP server's tools are the only way to start another chat. `models`
 lists the versioned models you can name. `delegate` starts a chat on one and

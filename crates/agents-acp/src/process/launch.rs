@@ -43,7 +43,7 @@ pub(super) async fn spawn(
     copies: Copies,
 ) -> Result<Arc<Client>> {
     let (mut command, executable) = command(definition, cwd, copies)?;
-    events.prepare_command(&mut command)?;
+    events.prepare_command(&mut command).await?;
     apply_key(&mut command, definition)?;
     let owner = owner(definition, cwd, session_id, skills);
     let stderr = StderrLog::at(stderr_path(session_id, log), false);

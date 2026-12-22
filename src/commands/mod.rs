@@ -26,6 +26,7 @@ pub mod plan_gate;
 pub mod project;
 pub mod projects;
 pub mod remote_host;
+pub mod research;
 pub mod runs;
 pub mod serve;
 pub mod skill;

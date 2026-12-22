@@ -96,27 +96,28 @@ pub fn request_key(caller: &str, request: &str) -> uuid::Uuid {
 pub fn delegate_session(
     id: String,
     parent: &StoredChatSession,
-    route: &Route,
+    route: Option<&Route>,
     permission_mode: Option<String>,
     effort: Option<String>,
     title: Option<String>,
     own_worktree: bool,
 ) -> StoredChatSession {
     let now = now_ms();
+    let harness = route.map_or(&parent.harness, |route| &route.harness);
     StoredChatSession {
-        profile_id: route.profile.clone().or_else(|| {
-            (route.harness == parent.harness)
+        profile_id: route.and_then(|route| route.profile.clone()).or_else(|| {
+            (*harness == parent.harness)
                 .then(|| parent.profile_id.clone())
                 .flatten()
         }),
         id,
         project_id: parent.project_id.clone(),
-        harness: route.harness.clone(),
+        harness: harness.clone(),
         native_session_id: None,
         native_fork_at: None,
         title_source: title.is_some().then(|| "user".to_string()),
         title,
-        model: Some(route.model.clone()),
+        model: route.map(|route| route.model.clone()),
         service_tier: None,
         permission_mode,
         plan_mode: false,

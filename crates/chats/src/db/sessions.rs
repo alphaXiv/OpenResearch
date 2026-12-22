@@ -363,7 +363,10 @@ impl ChatsDb<'_> {
         let attachments = self
             .chat_attachment_names_where(AttachmentScope::Chat(id))
             .unwrap_or_default();
-        diesel::delete(chat_sessions::table.find(id)).execute(&mut *self.conn())?;
+        self.change_research(id, "deleted", || {
+            diesel::delete(chat_sessions::table.find(id)).execute(&mut *self.conn())?;
+            Ok(())
+        })?;
         tx.commit()?;
         leases
             .at(self.data_dir())
@@ -574,7 +577,10 @@ impl ChatsDb<'_> {
     }
 
     pub fn set_chat_session_archived(self, id: &str, archived: bool) -> Result<()> {
-        self.update_chat_session(id, schema::chat_sessions::archived.eq(archived))
+        let cause = if archived { "archived" } else { "resume" };
+        self.change_research(id, cause, || {
+            self.update_chat_session(id, schema::chat_sessions::archived.eq(archived))
+        })
     }
 
     pub fn touch_chat_session(self, id: &str) -> Result<()> {
