@@ -409,3 +409,10 @@ function Scenario-inside_the_loop {
   Start-Sleep 24; Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1; Remove-Item "$dir\msedge.dll" -Force; Move-Item "$Lab\one-file" "$dir\msedge.dll"
   $null = $p.WaitForExit(90000); Get-Content "$Lab\loop.txt" | Write-Host; Say "exited=$($p.HasExited) code=$($p.ExitCode)"
 }
+function DropPv { RunExe 'reg-delete' "$env:SystemRoot\System32\reg.exe" "delete `"HKLM\SOFTWARE\Microsoft\EdgeUpdate\Clients\$Id`" /v pv /f /reg:32" 30 }
+function Scenario-pv_newer {
+  Section 'files gone, registered version newer than Microsoft ships'; HideFiles; Set-ItemProperty "$Machine\Clients\$Id" pv '999.0.0.0'; Set-ItemProperty "$Machine\ClientState\$Id" pv '999.0.0.0'; State
+  Bootstrap; State; RunProbe version
+  Section 'only the pv value removed, then the bootstrapper'; DropPv; State; Bootstrap; State; Probes
+  Section 'files damaged in place, registered version newer'; StopWebView; $dir = Value "$Machine\ClientState\$Id" 'EBWebView'; Remove-Item "$dir\msedge.dll" -Force; Set-ItemProperty "$Machine\Clients\$Id" pv '999.0.0.0'; Bootstrap; RunProbe controller; DropPv; Bootstrap; State; Probes
+}
