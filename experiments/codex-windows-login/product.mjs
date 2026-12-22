@@ -91,10 +91,10 @@ async function up(w, binary) {
     socket.onmessage = event => { if (typeof event.data !== 'string') { const text = Buffer.from(event.data).toString(); shown += text; if (text.includes('\x1b[6n')) socket.send(Buffer.from('\x1b[1;1R')); return } let value; try { value = JSON.parse(event.data) } catch { return } if (['complete', 'error'].includes(value.type)) { clearTimeout(timer); socket.close(); done(value) } }
     socket.onerror = event => { clearTimeout(timer); reject(new Error(`socket: ${event.message}`)) }
   })
-  o.stop = async () => {
+  o.stop = async (signal = 'SIGTERM') => {
     if (child.exitCode !== null) return
     const gone = new Promise(done => child.once('exit', done))
-    if (windows) spawnSync('taskkill', ['/PID', String(child.pid), '/F']); else child.kill('SIGTERM')
+    if (windows) spawnSync('taskkill', ['/PID', String(child.pid), '/F']); else child.kill(signal)
     await gone
   }
   return o
@@ -305,9 +305,9 @@ const cases = {
     await o.stop()
   },
   async busy() {
-    for (const account of ['fake-account', 'other-account']) {
-      const w = await world(`busy-${account}`)
-      const o = await up(w, neu)
+    for (const [account, restart] of [['fake-account'], ['other-account'], ['other-account', true]]) {
+      const w = await world(`busy-${account}${restart ? '-restart' : ''}`)
+      let o = await up(w, neu)
       await o.login()
       w.chat = await o.chat()
       const idle = await o.chat()
@@ -322,11 +322,12 @@ const cases = {
       w.backend.hold = null
       release()
       const busy = await o.outcome(w.chat, 'busy')
+      if (restart) { await o.stop('SIGKILL'); o = await up(w, neu) }
       const other = await o.turn(idle, 'idle-after')
       const tries = [await o.turn(w.chat, 'next1'), await o.turn(w.chat, 'next2')]
       await o.login()
       const again = await o.turn(w.chat, 'after-another-sign-in')
-      check(`a turn running during a sign-in (${account}) keeps its process, and its next messages and other chats work`, login.type === 'complete' && other.ok && tries.every(turn => turn.ok) && again.ok, { busy, other, tries, again })
+      check(`a turn running during a sign-in (${account}${restart ? ', orx restarted after it' : ''}) keeps its process, and its next messages and other chats work`, login.type === 'complete' && other.ok && tries.every(turn => turn.ok) && again.ok, { busy, other, tries, again })
       await o.stop()
     }
   },
