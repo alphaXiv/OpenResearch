@@ -244,6 +244,38 @@ pub(crate) fn swap_staged(installed: &Path, staged: &Path) -> Result<()> {
     Ok(())
 }
 
+pub(crate) async fn repair_webview2() -> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const SETUP: &str = "https://go.microsoft.com/fwlink/p/?LinkId=2124703";
+    const RUN: &str = "try { foreach ($verb in 'open', 'runas') { $p = Start-Process $env:SETUP '/silent /install' -Verb $verb -PassThru; if (!$p.WaitForExit(600000)) { throw 'The installer did not finish within 10 minutes.' }; if (!$p.ExitCode) { exit } }; throw \"Microsoft's installer ended with code $($p.ExitCode).\" } catch { [Console]::Error.Write($_.Exception.Message) }";
+
+    let client = system::net::remote_client().timeout(LAUNCH_TIMEOUT);
+    let download = client.build()?.get(SETUP);
+    let setup = async { download.send().await?.error_for_status()?.bytes().await }
+        .await
+        .map_err(|e| anyhow!("Could not download the repair from Microsoft. Check your internet connection, then open OpenResearch again.\n\n{e}"))?;
+    let file = new_scratch(&std::env::temp_dir().join("orx.exe"))?.join("WebView2Setup.exe");
+    std::fs::write(&file, setup).map_err(|e| anyhow!("{}: {e}", file.display()))?;
+    let mut options = std::fs::File::options();
+    let _unchanged = options.read(true).share_mode(1).open(&file)?;
+    if signer(&file).as_deref() != Some("Microsoft Corporation") {
+        return Err(anyhow!(
+            "The downloaded repair is not signed by Microsoft, so it was not run."
+        ));
+    }
+    let run = system::process::command("powershell")
+        .args(["-NoProfile", "-Command", RUN])
+        .env("SETUP", &file)
+        .output()
+        .map_err(|e| anyhow!("Could not start PowerShell to run the repair: {e}"))?;
+    if wry::webview_version().is_err() {
+        let reason = String::from_utf8_lossy(&run.stderr);
+        return Err(anyhow!("Open OpenResearch again and approve the administrator prompt, or ask whoever manages this PC.\n\n{reason}"));
+    }
+    Ok(())
+}
+
 fn signer(file: &Path) -> Option<String> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
