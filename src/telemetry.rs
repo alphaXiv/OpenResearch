@@ -253,6 +253,35 @@ mod tests {
                     json!({ "reason": reason, "durationMinutes": 42, "members": 3 }),
                 )
             }));
+        let chat = uuid::Uuid::new_v4().to_string();
+        let research = RESEARCH_TRIGGERS
+            .map(|trigger| {
+                build_payload(
+                    "research_started",
+                    "cli-release-contract-test",
+                    json!({ "chatRef": chat, "trigger": trigger, "harness": "codex" }),
+                )
+            })
+            .into_iter()
+            .chain([
+                build_payload(
+                    "research_review_requested",
+                    "cli-release-contract-test",
+                    json!({ "chatRef": chat }),
+                ),
+                build_payload(
+                    "research_reviewer_started",
+                    "cli-release-contract-test",
+                    json!({ "chatRef": chat, "harness": "codex" }),
+                ),
+            ])
+            .chain(RESEARCH_END_REASONS.map(|reason| {
+                build_payload(
+                    "research_ended",
+                    "cli-release-contract-test",
+                    json!({ "chatRef": chat, "reason": reason }),
+                )
+            }));
         for payload in payloads
             .into_iter()
             .chain(launch_payloads)
@@ -260,6 +289,7 @@ mod tests {
             .chain(signed_in)
             .chain(panes)
             .chain(swarms)
+            .chain(research)
         {
             assert_eq!(post_payload(&payload).await, DeliveryOutcome::Acknowledged);
         }

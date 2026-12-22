@@ -3141,6 +3141,12 @@ impl Chats {
                 ending_swarms.push((swarm.started_at, members));
             }
         }
+        let mut ending_research = Vec::new();
+        for session in &sessions {
+            if ChatsDb(&store).research_is_on(&session.id)? {
+                ending_research.push(session.id.as_str());
+            }
+        }
         let project_id = id.clone();
         tokio::task::spawn_blocking(move || {
             let native_purge = (!session_ids.is_empty()).then(|| {
@@ -3157,6 +3163,12 @@ impl Chats {
                 reason: "deleted",
                 duration_ms: system::now_ms().saturating_sub(started_at),
                 members,
+            });
+        }
+        for chat in ending_research {
+            account::telemetry::capture(account::telemetry::Event::ResearchEnded {
+                chat,
+                reason: "deleted",
             });
         }
         for session in &sessions {
