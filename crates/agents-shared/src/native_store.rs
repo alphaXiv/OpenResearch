@@ -264,7 +264,7 @@ fn reconcile_link(source: &Path, destination: &Path) -> Result<()> {
         }
         Ok(metadata) if metadata.is_file() && source_metadata.is_file() && marker.is_file() => {
             if same_file::is_same_file(destination, source).unwrap_or(false)
-                || file_hash(destination)? == file_hash(source)?
+                || cfg!(windows) && file_hash(destination)? == file_hash(source)?
             {
                 write_marker(&marker, source)?;
                 return Ok(());

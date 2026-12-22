@@ -1403,15 +1403,19 @@ impl CodexHost {
     }
 
     pub async fn own_sign_in_changed(&self) {
-        let clients: Vec<_> = self.inner.lock().await.clone().into_iter().collect();
-        for (session_id, client) in clients {
-            if client.profile.is_none() && client.native_store() == NativeStore::Isolated {
-                client.old_sign_in.store(true, Ordering::Release);
-                if client.idle_since().is_some() {
-                    self.kill_session(&session_id).await;
-                }
-            }
-        }
+        let _spawning = self.spawn_lock.lock().await;
+        let idle: Vec<_> = self
+            .inner
+            .lock()
+            .await
+            .extract_if(|_, client| {
+                let own =
+                    client.profile.is_none() && client.native_store() == NativeStore::Isolated;
+                client.old_sign_in.fetch_or(own, Ordering::AcqRel);
+                own && client.idle_since().is_some()
+            })
+            .collect();
+        futures::future::join_all(idle.iter().map(|(_, client)| client.terminate())).await;
     }
 
     pub async fn shutdown(&self) {
