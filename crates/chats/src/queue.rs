@@ -20,7 +20,6 @@ use agents::transcript::{OrxDisplay, SteerMessage, TextAnnotation};
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
-use turns::held_reply;
 use turns::transcript::cap_tool_text;
 use turns::LiveSteer;
 use turns::SlotHolder;
@@ -897,6 +896,11 @@ impl Chats {
                 "This queued message must be retried or removed.",
             ));
         }
+        if self.waits_for_sign_in(session_id) {
+            return Ok(SteerQueuedOutcome::Conflict(
+                "Sign in to continue this chat before sending a queued message.",
+            ));
+        }
         if candidate.held(&Store::open()?, session)? {
             return Ok(SteerQueuedOutcome::Conflict(
                 "This chat is waiting for its usage limit to reset.",
@@ -1528,10 +1532,15 @@ pub fn send_live_steer(
 
 impl Chats {
     pub(crate) async fn record_continuation(self: &Arc<Self>, session_id: &str) {
+        if self.hold_for_sign_in(session_id) {
+            return;
+        }
         let Some(guard) = self.turns.reserve(session_id, Reserve::Turn(None)).await else {
             return;
         };
-        if !held_reply(session_id)
+        if !self
+            .turns
+            .held_reply(session_id)
             .await
             .is_some_and(|held| held.claim())
         {
