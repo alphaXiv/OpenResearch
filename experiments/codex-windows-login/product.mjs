@@ -85,8 +85,10 @@ async function up(w, binary) {
   o.turn = async (id, text) => { await o.send(id, text); return o.outcome(id, text) }
   o.login = () => new Promise((done, reject) => {
     const socket = new WebSocket(`${url.replace('http', 'ws')}/api/harnesses/setup?harness=codex&action=login`, { headers: { origin: url } })
-    const timer = setTimeout(() => reject(new Error('sign in timed out')), 60000)
-    socket.onmessage = event => { if (typeof event.data !== 'string') return; let value; try { value = JSON.parse(event.data) } catch { return } if (['complete', 'error'].includes(value.type)) { clearTimeout(timer); socket.close(); done(value) } }
+    socket.binaryType = 'arraybuffer'
+    let shown = ''
+    const timer = setTimeout(() => reject(new Error(`sign in timed out: ${JSON.stringify(shown.slice(-400))}`)), 60000)
+    socket.onmessage = event => { if (typeof event.data !== 'string') { const text = Buffer.from(event.data).toString(); shown += text; if (text.includes('\x1b[6n')) socket.send(Buffer.from('\x1b[1;1R')); return } let value; try { value = JSON.parse(event.data) } catch { return } if (['complete', 'error'].includes(value.type)) { clearTimeout(timer); socket.close(); done(value) } }
     socket.onerror = event => { clearTimeout(timer); reject(new Error(`socket: ${event.message}`)) }
   })
   o.stop = async () => {
@@ -250,6 +252,21 @@ const cases = {
     check('API key only: a ChatGPT login in the terminal then asks for a sign-in here', switched.auth === 'needsLogin' && switched.own && links(w.auth) === 1, { switched, ...facts(w) })
     await o.stop()
   },
+  async during() {
+    const w = await world('during')
+    const o = await up(w, neu)
+    await signedInChat(w, o, 'during')
+    let approve
+    w.backend.approval = new Promise(done => (approve = done))
+    const login = o.login()
+    await until('the sign-in waits for the browser', () => w.backend.waiting)
+    const meanwhile = await o.turn(w.chat, 'meanwhile')
+    approve()
+    const done = await login
+    const after = await o.turn(w.chat, 'afterwards')
+    check('a chat used while signing in again works once signed in', done.type === 'complete' && after.ok, { meanwhile, done, after, ...facts(w) })
+    await o.stop()
+  },
   async imported() {
     const w = await world('imported')
     const made = await terminal(w, 'mine')
@@ -312,7 +329,7 @@ const cases = {
   },
 }
 
-const groups = { all: ['bug', 'upgrade', 'alive', 'copy', 'fresh', 'key', 'imported', 'drive'], admin: ['shared'], after: ['elevated'] }
+const groups = { all: ['bug', 'upgrade', 'alive', 'copy', 'fresh', 'key', 'imported', 'during', 'drive'], admin: ['shared'], after: ['elevated'] }
 const picked = groups[mode] ?? mode.split(',')
 await Promise.all(picked.map(async name => {
   const started = Date.now()

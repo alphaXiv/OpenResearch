@@ -10,6 +10,7 @@ whoami /groups | Select-String 'S-1-5-32-544'
 Set-Content "$work\t-$Mode" 'x'
 cmd /c mklink "$work\l-$Mode" "$work\t-$Mode"
 "soft link attempt exit code: $LASTEXITCODE"
+$env:HOME = $work
 git config --global user.name probe
 git config --global user.email probe@example.invalid
 git config --global --add safe.directory '*'

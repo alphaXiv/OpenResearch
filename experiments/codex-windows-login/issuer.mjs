@@ -27,6 +27,7 @@ export async function issuer() {
       const url = req.url.split('?')[0]
       const json = (status, value) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)) }
       if (url === '/api/accounts/deviceauth/usercode') return json(200, { device_auth_id: 'fake-device', user_code: 'ABCD-1234', interval: '1' })
+      if (url === '/api/accounts/deviceauth/token' && state.approval) { state.waiting = true; await state.approval }
       if (url === '/api/accounts/deviceauth/token') return json(200, { authorization_code: 'fake-code', code_challenge: 'c', code_verifier: 'v' })
       if (url === '/oauth/token') {
         if (text.includes('authorization_code')) {
