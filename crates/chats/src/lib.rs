@@ -863,10 +863,13 @@ fn selected_slash_skills(
         worktree,
         project_repo: Some(std::path::Path::new(&project.repo_path)),
     };
-    cx.has_request = text.split_whitespace().any(|token| {
-        slash_skill_name(token)
-            .is_none_or(|name| projects::skills::instructions(&name, &cx).is_none())
-    });
+    cx.has_request = text
+        .split_whitespace()
+        .filter(|token| token.chars().any(char::is_alphanumeric))
+        .any(|token| {
+            slash_skill_name(token)
+                .is_none_or(|name| projects::skills::instructions(&name, &cx).is_none())
+        });
 
     let mut seen = HashSet::new();
     let mut selected = Vec::new();

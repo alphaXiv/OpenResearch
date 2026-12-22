@@ -30,60 +30,30 @@ test('a bundled orx skill picked from the slash menu reaches the agent', async (
   await expect(page.getByText('Loaded the figures skill.')).toBeVisible()
 })
 
-test('a catalog skill message made only of slash tokens keeps non-skill tokens', async ({ page, project, agent }) => {
+test('a slash token that names no skill reaches the agent as the request', async ({ page, project, agent }) => {
   agent.script(
     /^(?![\s\S]*Request context: \(none given)[\s\S]*# Literature retrieval[\s\S]*User request:\n\n\/lit-review \/results$/,
-    [{ say: 'Loaded lit-review with /results.' }],
+    [{ say: 'Reviewing the results.' }],
   )
   await project.open(page)
 
-  await composer(page).click()
   await composer(page).fill('/lit-review /results')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
 
-  await expect(page.getByText('Loaded lit-review with /results.')).toBeVisible()
+  await expect(page.getByText('Reviewing the results.')).toBeVisible()
 })
 
-test('a bundled skill message made only of slash tokens keeps non-skill tokens', async ({ page, project, agent }) => {
+test('punctuation between skills is not a request', async ({ page, project, agent }) => {
   agent.script(
-    /run `orx skill orx-results`[\s\S]*User request:\n\n\/orx-results \/results$/,
-    [{ say: 'Loaded orx-results with /results.' }],
+    /^(?![\s\S]*User request:\n)[\s\S]*ask the user what topic to review[\s\S]*infer the scope from this project/,
+    [{ say: 'What should I review?' }],
   )
   await project.open(page)
 
-  await composer(page).click()
-  await composer(page).fill('/orx-results /results')
+  await composer(page).fill('/lit-review & /write-paper')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
 
-  await expect(page.getByText('Loaded orx-results with /results.')).toBeVisible()
-})
-
-test('a skill message with a bare slash keeps it as request text', async ({ page, project, agent }) => {
-  agent.script(
-    /^(?![\s\S]*Request context: \(none given)[\s\S]*# Literature retrieval[\s\S]*User request:\n\n\/lit-review \/$/,
-    [{ say: 'Loaded lit-review with bare slash.' }],
-  )
-  await project.open(page)
-
-  await composer(page).click()
-  await composer(page).fill('/lit-review /')
-  await page.getByRole('button', { name: 'Send', exact: true }).click()
-
-  await expect(page.getByText('Loaded lit-review with bare slash.')).toBeVisible()
-})
-
-test('a skill message with a path keeps it as request text', async ({ page, project, agent }) => {
-  agent.script(
-    /^(?![\s\S]*Request context: \(none given)[\s\S]*# Literature retrieval[\s\S]*User request:\n\n\/lit-review \/tmp\/x$/,
-    [{ say: 'Loaded lit-review with path.' }],
-  )
-  await project.open(page)
-
-  await composer(page).click()
-  await composer(page).fill('/lit-review /tmp/x')
-  await page.getByRole('button', { name: 'Send', exact: true }).click()
-
-  await expect(page.getByText('Loaded lit-review with path.')).toBeVisible()
+  await expect(page.getByText('What should I review?')).toBeVisible()
 })
 
 test('a composer dragged short holds its height for a tall draft without sticking on a new one', async ({ page, project }) => {
