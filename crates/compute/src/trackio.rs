@@ -47,16 +47,24 @@ fn saved_or_env(key: &str) -> Option<PathBuf> {
         .or_else(|| system::paths::env_path(key))
 }
 
+fn hf_path(key: &str) -> Option<PathBuf> {
+    let path = saved_or_env(key)?;
+    let expanded = path
+        .to_str()
+        .and_then(|text| system::paths::expand_path(text).ok());
+    Some(expanded.unwrap_or(path))
+}
+
 fn hf_home() -> Option<PathBuf> {
-    saved_or_env("HF_HOME").or_else(|| {
-        saved_or_env("XDG_CACHE_HOME")
+    hf_path("HF_HOME").or_else(|| {
+        hf_path("XDG_CACHE_HOME")
             .or_else(|| system::paths::home_dir().map(|home| home.join(".cache")))
             .map(|cache| cache.join("huggingface"))
     })
 }
 
 pub(crate) fn hf_token_path() -> Option<PathBuf> {
-    saved_or_env("HF_TOKEN_PATH").or_else(|| Some(hf_home()?.join("token")))
+    hf_path("HF_TOKEN_PATH").or_else(|| Some(hf_home()?.join("token")))
 }
 
 pub fn local_dir() -> Option<PathBuf> {

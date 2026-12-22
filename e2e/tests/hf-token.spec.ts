@@ -16,10 +16,21 @@ test('a Hugging Face login kept under HF_HOME is found', async ({ page, launchOr
     const hfHome = test.info().outputPath('hf')
     mkdirSync(hfHome, { recursive: true })
     writeFileSync(path.join(hfHome, 'token'), 'hf_e2e_scratch_token\n')
-    const orx = await launchOrx({ env: { HF_HOME: hfHome, HF_ENDPOINT: `http://127.0.0.1:${(hub.address() as AddressInfo).port}` } })
+    const HF_ENDPOINT = `http://127.0.0.1:${(hub.address() as AddressInfo).port}`
+    const orx = await launchOrx({ env: { HF_HOME: hfHome, HF_ENDPOINT } })
     const settings = await (await page.request.get(`${orx.url}/api/settings/hf`)).json()
     expect(settings.configured).toBe(true)
     expect([...seen]).toEqual(['Bearer hf_e2e_scratch_token'])
+
+    const tilde = await launchOrx({
+      env: { HF_HOME: '~/scratch/hf', HF_ENDPOINT },
+      seed: (root) => {
+        mkdirSync(path.join(root, 'home', 'scratch', 'hf'), { recursive: true })
+        writeFileSync(path.join(root, 'home', 'scratch', 'hf', 'token'), 'hf_e2e_tilde_token\n')
+      },
+    })
+    expect((await (await page.request.get(`${tilde.url}/api/settings/hf`)).json()).configured).toBe(true)
+    expect([...seen]).toContain('Bearer hf_e2e_tilde_token')
   } finally {
     await new Promise((resolve) => hub.close(resolve))
   }
