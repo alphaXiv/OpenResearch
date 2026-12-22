@@ -401,3 +401,11 @@ function Scenario-no_boxes {
     $p = Start-Process $Probe -ArgumentList "controller --udf $udf --timeout 15" -PassThru -NoNewWindow; Start-Sleep 9; Boxes; Shot "udf-$(Split-Path $udf -Leaf)"; $p.WaitForExit(); StopWebView
     RunProbe controller @('--udf', $udf, '--no-boxes') 15; StopWebView }
 }
+function Scenario-inside_the_loop {
+  RunProbe controller; RunProbe inloop @() 20
+  Section 'stuck, cancelled inside the event loop, file put back, built again in the same loop'
+  $dir = Value "$Machine\ClientState\$Id" 'EBWebView'; StopWebView; Move-Item "$dir\msedge.dll" "$Lab\one-file" -Force; New-Item "$dir\msedge.dll" -ItemType File | Out-Null
+  $p = Start-Process $Probe -ArgumentList 'inloop --timeout 10' -PassThru -NoNewWindow -RedirectStandardOutput "$Lab\loop.txt"; $null = $p.Handle
+  Start-Sleep 24; Get-Process msedgewebview2 -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1; Remove-Item "$dir\msedge.dll" -Force; Move-Item "$Lab\one-file" "$dir\msedge.dll"
+  $null = $p.WaitForExit(90000); Get-Content "$Lab\loop.txt" | Write-Host; Say "exited=$($p.HasExited) code=$($p.ExitCode)"
+}

@@ -70,6 +70,7 @@ mod lab {
             "watch" => watch(udf, hold),
             "retry" => retry(udf, hold),
             "rebuild" => rebuild(),
+            "inloop" => in_loop(timeout),
             other => Err(("args".into(), other.into())),
         };
         let took = started.elapsed().as_millis();
@@ -388,6 +389,80 @@ mod lab {
             Err(error) => format!("{after}; Navigate 0x{:08X}", error.code().0),
         };
         Ok(after)
+    }
+
+    fn guarded(window: &tao::window::Window, limit: Duration) -> Result<wry::WebView, String> {
+        use windows::Win32::System::Threading::GetCurrentThreadId;
+        use windows::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_QUIT};
+
+        let main_thread = unsafe { GetCurrentThreadId() };
+        let finished = std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
+        let shared = finished.clone();
+        let watchdog = std::thread::spawn(move || {
+            let (done, wake) = &*shared;
+            let guard = done.lock().unwrap();
+            let (guard, _) = wake.wait_timeout_while(guard, limit, |done| !*done).unwrap();
+            if !*guard {
+                let _ = unsafe { PostThreadMessageW(main_thread, WM_QUIT, WPARAM(0), LPARAM(0)) };
+            }
+        });
+        let built = wry::WebViewBuilder::new().with_transparent(true).build(window);
+        *finished.0.lock().unwrap() = true;
+        finished.1.notify_all();
+        let _ = watchdog.join();
+        let mut msg = MSG::default();
+        while unsafe { PeekMessageW(&mut msg, None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool() {}
+        built.map_err(|error| error.to_string())
+    }
+
+    fn in_loop(limit: Duration) -> Result<String, Failure> {
+        use tao::event::{Event, StartCause};
+        use tao::event_loop::{ControlFlow, EventLoopBuilder};
+        use tao::window::WindowBuilder;
+
+        let event_loop = EventLoopBuilder::<u32>::with_user_event().build();
+        let proxy = event_loop.create_proxy();
+        let window = WindowBuilder::new()
+            .with_title("lab")
+            .build(&event_loop)
+            .map_err(|error| ("tao".to_string(), error.to_string()))?;
+        let mut webview = None;
+        let begun = Instant::now();
+        event_loop.run(move |event, _, flow| {
+            *flow = ControlFlow::Wait;
+            let turn = match event {
+                Event::NewEvents(StartCause::Init) => 0,
+                Event::UserEvent(turn) => turn,
+                _ => return,
+            };
+            println!("INLOOP turn {turn} starts at {} ms", begun.elapsed().as_millis());
+            drop(webview.take());
+            match guarded(&window, limit) {
+                Ok(built) => {
+                    println!("INLOOP turn {turn} built at {} ms", begun.elapsed().as_millis());
+                    webview = Some(built);
+                    if turn >= 100 {
+                        std::process::exit(0);
+                    }
+                    let proxy = proxy.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_secs(1));
+                        let _ = proxy.send_event(100);
+                    });
+                }
+                Err(error) => {
+                    println!("INLOOP turn {turn} failed at {} ms: {error}", begun.elapsed().as_millis());
+                    if turn > 30 {
+                        std::process::exit(1);
+                    }
+                    let proxy = proxy.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_secs(3));
+                        let _ = proxy.send_event(turn + 1);
+                    });
+                }
+            }
+        })
     }
 
     fn rebuild() -> Result<String, Failure> {
