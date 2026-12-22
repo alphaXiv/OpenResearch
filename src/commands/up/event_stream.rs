@@ -123,6 +123,12 @@ async fn event_loop(
                 }
                 continue;
             }
+            Some(Ok(RunEvent::Spend)) => {
+                if tx.send(UiEvent::UsageChanged {}).await.is_err() {
+                    return;
+                }
+                continue;
+            }
             Some(Ok(RunEvent::Notices { .. } | RunEvent::FlagReview { .. })) => continue,
             Some(Err(RecvError::Closed)) => {
                 runs = None;
@@ -290,9 +296,12 @@ fn run_events(
                 run: engine.api_run(store, &run)?,
             }]);
         }
-        Some(RunEvent::Grew { .. } | RunEvent::Notices { .. } | RunEvent::FlagReview { .. }) => {
-            return Ok(Vec::new())
-        }
+        Some(
+            RunEvent::Grew { .. }
+            | RunEvent::Notices { .. }
+            | RunEvent::FlagReview { .. }
+            | RunEvent::Spend,
+        ) => return Ok(Vec::new()),
     };
     let mut out = Vec::new();
     if event.is_none() {

@@ -1020,7 +1020,7 @@ export type SwarmQuestionStatus = "open" | "answered" | "dismissed";
 
 export type SwarmShownRun = { sessionId: string; run: ApiRun; experimentName: string | null; experimentSlug: string; runNo: number; runCount: number };
 
-export type SwarmSpendView = { agentsUsd: number | null; computeUsd: number; agentsBilled: boolean; computeBilled: boolean };
+export type SwarmSpendView = { agentsUsd: number | null; computeUsd: number; agentsBilled: boolean; computeBilled: boolean; computeUnpriced: number; computeRunning: boolean };
 
 export type SwarmStatus = "running" | "paused" | "stopped" | "completed";
 
