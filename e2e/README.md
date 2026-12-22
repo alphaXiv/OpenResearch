@@ -43,6 +43,8 @@ Import `test`, `expect`, `send` and `composer` from `src/test.ts`.
   `{ hold: name }`; `agent.release(name)` lets it go on. Local experiment runs use the same
   pattern via `runs.script(steps)`, `await runs.reached(name)` and `runs.release(name)` — never
   `mkfifo` or sleeps. Assert what the page shows in between.
+  Background poll, retry and lease timers in orx go through `system::clock::paced`, so the suite
+  can speed them up.
 - **No uncaught browser errors.** Any `pageerror` fails the test automatically.
 - **Arrange through the API, act in the browser.** `orx.onboard()` and `orx.createProject()`
   set up what the test is not about, through the routes the dashboard calls; the journey itself
