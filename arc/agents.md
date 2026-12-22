@@ -66,7 +66,7 @@ Homes (each agent's `spec` and `process`, linked by `crates/agents-shared/src/ag
 
 On Windows the first Codex account signs in to orx's own Codex home, as added accounts do to theirs, while its chats stay where they are. Codex saves a refreshed sign-in only to a file with one name, and each refresh token works once, so the hard link orx falls back to without soft links signed the user out everywhere.
 
-Profiles add more Claude Code and Codex accounts: each keeps its sign-in in a private home under `agents/profiles` and shares the rest. One-shots (a title, a watcher's look) run in a bare home of their own with the account's sign-in and nothing the user's setup would add to the prompt. Chats started in the user's own CLI can be adopted (`crates/agents/src/native_chats.rs`) and keep resolving to the user's native store.
+Profiles add more Claude Code and Codex accounts: each keeps its sign-in in a private home under `agents/profiles` and shares the rest. One-shots (a title, a watcher's look) run in a bare home of their own with the account's sign-in and nothing the user's setup would add to the prompt. Chats started in the user's own CLI can be adopted (`crates/agents/src/native_chats.rs`) and keep resolving to the user's own home.
 
 ## Local models
 

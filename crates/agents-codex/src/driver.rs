@@ -394,11 +394,11 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                 Some(id) => codex_native_session(id, ctx.profile.is_some()).await?,
                 None => None,
             };
-            let preferred_store = native_session
+            let preferred_home = native_session
                 .as_ref()
                 .map(|session| session.agent_home)
                 .unwrap_or(AgentHome::Isolated);
-            let mut client = ensure_codex_pre_accept(ctx, preferred_store).await?;
+            let mut client = ensure_codex_pre_accept(ctx, preferred_home).await?;
             let config_client = client.clone();
             let mut config = match codex_turn_config(&client, &repo).await {
                 Err(_) if ctx.permission_mode == Some(PermissionMode::Bypass) => Value::Null,
