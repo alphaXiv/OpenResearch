@@ -209,10 +209,13 @@ pub fn expand_refs(store: &Store, text: &str) -> Result<String> {
             .char_indices()
             .find(|(_, c)| !is_ref_word(*c))
             .map_or(rest.len(), |(offset, _)| start + offset);
+        let token = &rest[start..end];
         let cited = if rest[..start].chars().next_back().is_some_and(is_ref_word) {
             None
+        } else if token.strip_prefix("msg_").is_some_and(is_ref_hex) {
+            cited_message(store, token)?
         } else {
-            cited_message(store, &rest[start..end])?
+            turns::Turns::message(store, token)?
         };
         match cited {
             Some(message) => {
