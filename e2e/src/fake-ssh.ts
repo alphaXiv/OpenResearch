@@ -54,7 +54,7 @@ const env = {
   TMPDIR: path.join(home, 'tmp'),
 }
 
-export type LinkShape = { bytesPerSecond?: number; latencyMs?: number; drop?: boolean; frozen?: boolean | 'responses'; holdRequest?: string; refuseSession?: boolean; health?: 'protocol' | 'unhealthy'; leavingMaster?: number }
+export type LinkShape = { bytesPerSecond?: number; latencyMs?: number; drop?: boolean; frozen?: boolean | 'responses'; holdRequest?: string; refuseSession?: boolean; health?: 'protocol' | 'unhealthy'; leavingMaster?: number; master?: number }
 const shapeFile = path.join(home, 'tunnel-link.json')
 let shape: LinkShape = {}
 const changes = new EventEmitter()
@@ -63,6 +63,7 @@ const sockets = new Set<Socket>()
 
 function readShape() {
   shape = existsSync(shapeFile) ? JSON.parse(readFileSync(shapeFile, 'utf8')) : {}
+  if (shape.master && shape.master !== process.pid) shape = {}
   if (shape.drop) for (const socket of sockets) socket.destroy()
   changes.emit('shape')
 }

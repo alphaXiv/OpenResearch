@@ -170,9 +170,16 @@ impl RemoteSessionInfo {
 }
 
 #[derive(Clone)]
-struct UpstreamRoute {
+pub(crate) struct UpstreamRoute {
     port: u16,
     token: String,
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct Upstream {
+    pub(crate) route: Option<UpstreamRoute>,
+    pub(crate) instance: String,
+    pub(crate) stalls: u64,
 }
 
 struct ConnectionControl {
@@ -185,7 +192,7 @@ pub struct RemoteSession {
     pub target: SshTarget,
     client: reqwest::Client,
     pub info: RwLock<RemoteSessionInfo>,
-    route: RwLock<Option<UpstreamRoute>>,
+    pub(crate) upstream: watch::Sender<Upstream>,
     operation: Mutex<()>,
     connection: Mutex<Option<ConnectionControl>>,
     gateway_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -201,9 +208,7 @@ impl RemoteSession {
         let _ = closed.wait_for(|closed| *closed).await;
     }
 
-    pub(crate) async fn events_request(&self) -> Result<reqwest::RequestBuilder> {
-        let route = self.route.read().await.clone();
-        let route = route.ok_or_else(|| anyhow!("it is not connected"))?;
+    pub(crate) fn events_request(&self, route: &UpstreamRoute) -> reqwest::RequestBuilder {
         let origin = format!("http://127.0.0.1:{}", route.port);
         let accept = (
             header::ACCEPT,
@@ -215,10 +220,9 @@ impl RemoteSession {
             Some(&route.token),
             self.laptop.build_id(),
         );
-        Ok(self
-            .client
+        self.client
             .get(format!("{origin}/api/events"))
-            .headers(headers))
+            .headers(headers)
     }
 }
 
@@ -415,7 +419,7 @@ impl RemoteSessionManager {
             target: parse_remote_target(&host),
             client,
             info: RwLock::new(info.clone()),
-            route: RwLock::new(None),
+            upstream: watch::Sender::default(),
             operation: Mutex::new(()),
             connection: Mutex::new(None),
             gateway_task: Mutex::new(None),
@@ -729,7 +733,9 @@ async fn prepare_remote_session_inner(session: Arc<RemoteSession>, generation: u
     {
         return;
     }
-    *session.route.write().await = None;
+    session
+        .upstream
+        .send_modify(|upstream| upstream.route = None);
 
     let host = session.info.read().await.host.clone();
     let discovery = async {
@@ -1469,7 +1475,9 @@ async fn disconnect_session(session: &Arc<RemoteSession>) -> Result<u64> {
             )),
         }
     };
-    *session.route.write().await = None;
+    session
+        .upstream
+        .send_modify(|upstream| upstream.route = None);
     set_session_state(session, RemoteSessionStatus::Disconnected, None).await;
     forget?;
     Ok(generation)
@@ -1599,7 +1607,9 @@ async fn supervise_connection(
 }
 
 async fn recheck_session(session: Arc<RemoteSession>, generation: u64) {
-    *session.route.write().await = None;
+    session
+        .upstream
+        .send_modify(|upstream| upstream.route = None);
     let next = {
         let mut info = session.info.write().await;
         if session.generation.load(Ordering::SeqCst) != generation {
@@ -1731,11 +1741,14 @@ async fn connect_once(
             }
         }
     };
-    *session.route.write().await = None;
+    let stalled = matches!(end, ConnectionEnd::Stalled(_));
+    session.upstream.send_modify(|upstream| {
+        upstream.route = None;
+        upstream.stalls += u64::from(stalled);
+    });
     if !requested {
         return end;
     }
-    let stalled = matches!(end, ConnectionEnd::Stalled(_));
     if let Err(error) = crate::ssh::close_forward(&session.target, &forward, stalled).await {
         eprintln!(
             "orx: could not close the SSH forward to {}: {error:#}",
@@ -1826,9 +1839,12 @@ async fn attach(
         let mut sink = tokio::io::sink();
         let _ = tokio::io::copy(&mut reader.into_inner().into_inner(), &mut sink).await;
     });
-    *session.route.write().await = Some(UpstreamRoute {
-        port: local_port,
-        token: token.clone(),
+    session.upstream.send_modify(|upstream| {
+        upstream.route = Some(UpstreamRoute {
+            port: local_port,
+            token: token.clone(),
+        });
+        upstream.instance.clone_from(&descriptor.instance_id);
     });
     if !set_session_state_if_current(session, generation, RemoteSessionStatus::Connected, None)
         .await
@@ -2211,7 +2227,7 @@ async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Re
                 "The remote OpenResearch connection is unavailable.".into(),
             )
         };
-        let Some(route) = session.route.read().await.clone() else {
+        let Some(route) = session.upstream.borrow().route.clone() else {
             return unavailable();
         };
         let response = proxy_request(
@@ -2225,9 +2241,9 @@ async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Re
         if response.status() == StatusCode::UNAUTHORIZED
             && (response.headers().contains_key(header::WWW_AUTHENTICATE)
                 || session
+                    .upstream
+                    .borrow()
                     .route
-                    .read()
-                    .await
                     .as_ref()
                     .is_none_or(|current| current.token != route.token))
         {

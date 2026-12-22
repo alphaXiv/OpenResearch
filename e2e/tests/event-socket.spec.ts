@@ -2,13 +2,14 @@ import { once } from 'node:events'
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import path from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import type { BrowserContext, Page, Request } from '@playwright/test'
 import type { ClientFrame, ServerFrame } from '../../ui/src/api.gen.ts'
 import type { Agent } from '../src/agent.ts'
 import type { LinkShape } from '../src/fake-ssh.ts'
-import { SPEEDUP, type Orx } from '../src/orx.ts'
+import { SPEEDUP, sshLog, type Orx } from '../src/orx.ts'
 import { startPageProxy, type PageProxy, type UpgradeFault } from '../src/page-proxy.ts'
-import { NodeWebSocket } from '../src/terminal.ts'
+import { NodeWebSocket, openTerminal } from '../src/terminal.ts'
 import { composer, expect, send, test as base } from '../src/test.ts'
 
 const OLD = process.env.ORX_E2E_OLD_BINARY
@@ -135,6 +136,7 @@ function watchWindow(page: Page) {
   })
   return {
     sockets,
+    frames: framesFor,
     loading: () => loading.size,
     open: () => sockets.filter(({ closed, received }) => !closed && received.some(({ type }) => type === 'hello')).length,
     states: (machine: string) => framesFor(machine).flatMap(({ type }) => (type === 'ready' || type === 'down' ? [type] : [])),
@@ -719,6 +721,119 @@ test('only awake silence cuts a remote’s stream, at the sixtieth second and on
     })
   }
   expect(socket.states(2)).toEqual(['ready'])
+  socket.close()
+})
+
+test('live updates and a busy terminal go on over a machine’s new connection, and one that wakes delivers what it held first', async ({ context, page, agent, launchOrx, sources }) => {
+  test.setTimeout(180_000)
+  const orx = await launchOrx({ env: { ORX_TEST_SPEEDUP: '1' } })
+  await orx.onboard()
+  const remotes = await connect(orx, ['gpu-dead', 'gpu-waking', 'gpu-asked'])
+  const [dead, waking, asked] = remotes
+  const chat = await startChat(orx, dead!, 'Overnight')
+  const other = await startChat(orx, waking!, 'Elsewhere')
+  const third = await startChat(orx, asked!, 'Asked')
+  const { window } = await openWindow(context, `${orx.url}/projects/${chat.projectId}/tasks/${chat.id}?machine=${dead!.id}`, [thisComputer(orx), ...remotes], page)
+  for (const { id, url } of [chat, other, third]) {
+    agent.script(`Train ${id}.`, [{ say: 'Training. ' }, { hold: id }, { say: 'Trained.' }])
+    await orx.api(`${url}/message`, { text: `Train ${id}.` })
+    await agent.reached(id)
+  }
+  await expect(page.getByText('Training.')).toBeVisible()
+  const typed = await openTerminal(orx, chat.projectId, 'busy', dead!.prefix)
+  typed.write('echo ready-$((40 + 2)); sleep 3; seq 1500000; echo printed-$((40 + 3))\n')
+  await expect.poll(typed.output).toContain('ready-42')
+
+  const masters = (machine: Machine) => sshLog(machine.home).connections
+  const before = masters(waking!)
+  const freeze = (machine: Machine, frozen: LinkShape['frozen'], master = masters(machine).at(-1)!.pid) => shapeLink(machine, { frozen, master })
+  const socket = await openRawSocket(orx.url)
+  socket.send({ type: 'hello' })
+  const { opened } = upstreams(asked!)
+  freeze(asked!, 'responses')
+  socket.send({ type: 'subscribe', id: 1, machine: asked!.id })
+  await expect.poll(() => upstreams(asked!).opened).toBe(opened + 1)
+  for (const machine of remotes) freeze(machine, true)
+  agent.release(chat.id)
+  agent.release(other.id)
+
+  const status = async ({ id }: Machine) => (await orx.api<{ status: string }>(`/api/remote/sessions/${id}`)).status
+  const story = (frames: ServerFrame[], { id: sessionId }: Chat) => frames.flatMap((frame) => {
+    if (frame.type !== 'event') return [frame.type]
+    return isDeepStrictEqual({ event: frame.event, data: frame.data }, { event: 'chat.busy', data: { sessionId, busy: false } }) ? ['finished'] : []
+  })
+  const moves = expect.poll(() => window.states(dead!.id), { message: 'moves before a minute of silence could cut it', timeout: 55_000 }).toEqual(['ready', 'down', 'ready'])
+  const wakes = async () => {
+    const told = () => story(window.frames(waking!.id), other)
+    await expect.poll(() => masters(waking!).length, { timeout: 55_000, intervals: [100] }).toBeGreaterThan(before.length)
+    await expect.poll(() => status(waking!), { timeout: 30_000, intervals: [100] }).toBe('connected')
+    shapeLink(waking!, {})
+    await expect.poll(told, { timeout: 10_000 }).toEqual(['ready', 'finished'])
+    freeze(waking!, true, before.at(-1)!.pid)
+    await expect.poll(told, { message: 'moves once it goes quiet again', timeout: 10_000 }).toEqual(['ready', 'finished', 'down', 'ready'])
+  }
+  const answers = async () => {
+    await expect.poll(() => status(asked!), { timeout: 55_000, intervals: [100] }).not.toBe('connected')
+    agent.release(third.id)
+    shapeLink(asked!, {})
+    const told = () => story(socket.received.filter((frame) => 'id' in frame), third)
+    await expect.poll(told, { message: 'a reply from before the new connection still counts', timeout: 30_000 }).toEqual(['ready', 'finished', 'down', 'ready'])
+  }
+  await Promise.all([moves, wakes(), answers()])
+  socket.close()
+
+  await expect(page.getByText('Training. Trained.')).toHaveCount(1)
+  const reopened = await openTerminal(orx, chat.projectId, 'busy', dead!.prefix)
+  await expect.poll(reopened.output, { timeout: 30_000 }).toContain('printed-43')
+  reopened.close()
+  typed.close()
+  expect([window.states('local'), window.states(waking!.id), window.sockets.length, sources.opened]).toEqual([['ready'], ['ready', 'down', 'ready'], 1, []])
+})
+
+test('live updates stay with a host that answers again, and leave it once a new one takes its place', async ({ agent, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx()
+  await orx.onboard()
+  const [remote] = await connect(orx, ['gpu-moved'])
+  const { id, home, prefix } = remote!
+  const chat = await startChat(orx, remote!, 'Overnight')
+  const socket = await openRawSocket(orx.url)
+  socket.send({ type: 'hello' })
+  socket.send({ type: 'subscribe', id: 1, machine: id })
+  await expect.poll(() => socket.states(1)).toEqual(['ready'])
+
+  const settings = path.join(home, '.config/openresearch/settings.json')
+  const session = () => orx.api<{ status: string; canStartNewHost: boolean }>(`/api/remote/sessions/${id}`)
+  const loseHost = async () => {
+    writeFileSync(settings, JSON.stringify({ dataDir: path.join(home, 'elsewhere') }))
+    await orx.api(`${prefix}/_orx/disconnect`, {})
+    await orx.api(`${prefix}/_orx/reconnect`, {})
+    await expect.poll(async () => (await session()).canStartNewHost, { timeout: 30_000 }).toBe(true)
+  }
+  const startHost = async () => {
+    await orx.api(`${prefix}/_orx/start-host`, {})
+    await expect.poll(async () => (await session()).status, { timeout: 30_000 }).toBe('connected')
+  }
+  const events = (name: string) => socket.received.flatMap((frame) => (frame.type === 'event' && frame.event === name ? [frame.data] : []))
+
+  await loseHost()
+  writeFileSync(settings, '{}')
+  await startHost()
+  agent.script('Start the noisy run.', [
+    { run: `set -e\nid=$(orx create-experiment ${chat.projectId} --title Noisy --run-command 'i=0; while [ $i -lt 5000 ]; do echo $i; i=$((i+1)); sleep 0.02; done' | sed -n 's/^ *id: *//p')\norx exp run "$id" --backend local` },
+    { say: 'Launched.' },
+  ])
+  await orx.api(`${chat.url}/message`, { text: 'Start the noisy run.' })
+  await expect.poll(() => events('chat.busy').at(-1), { timeout: 30_000 }).toEqual({ sessionId: chat.id, busy: false })
+  await expect.poll(() => events('run.log').length, { timeout: 30_000 }).toBeGreaterThan(3)
+  expect(socket.states(1), 'the host is the one it was').toEqual(['ready'])
+
+  await loseHost()
+  await startHost()
+  await expect.poll(() => socket.states(1), { message: 'the old host still prints', timeout: 5_000 }).toEqual(['ready', 'down', 'ready'])
+  await orx.onboard(prefix)
+  const moved = await startChat(orx, remote!, 'Moved')
+  await expect.poll(() => events('chat.session')).toContainEqual({ session: expect.objectContaining({ id: moved.id, title: 'Moved' }) })
   socket.close()
 })
 
