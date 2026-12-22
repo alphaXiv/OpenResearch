@@ -14,6 +14,7 @@ use system::error::Result;
 
 pub(crate) struct ActiveTurn {
     pub(crate) handle: tokio::task::JoinHandle<()>,
+    pub(crate) stop: Option<tokio::sync::oneshot::Sender<()>>,
     pub(crate) message_id: String,
     pub(crate) turn_id: String,
 }

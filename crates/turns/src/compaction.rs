@@ -124,6 +124,7 @@ impl Turns {
             session_id.to_string(),
             TurnState::Active(ActiveTurn {
                 handle,
+                stop: None,
                 message_id: marker.id.clone(),
                 turn_id: format!("compact_{}", marker.id),
             }),
@@ -308,6 +309,7 @@ impl Turns {
             session_id.to_string(),
             TurnState::Active(ActiveTurn {
                 handle,
+                stop: None,
                 message_id: marker.id.clone(),
                 turn_id: format!("compact_{}", marker.id),
             }),
@@ -676,6 +678,7 @@ impl Turns {
             plan.session_id.clone(),
             TurnState::Active(ActiveTurn {
                 handle,
+                stop: None,
                 message_id: marker.id.clone(),
                 turn_id: format!("compact_{}", marker.id),
             }),

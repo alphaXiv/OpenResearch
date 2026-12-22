@@ -720,7 +720,7 @@ impl TurnCtx {
         self.assistant.parts.insert(pos, part);
         self.read_steers.push(steer.id.clone());
         if self.checkpointed {
-            self.last_flush = Instant::now() - FLUSH_INTERVAL;
+            self.last_flush = Instant::now() - self.flush_interval();
             self.deferred_flush = true;
             return;
         }

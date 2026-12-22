@@ -116,6 +116,21 @@ test('Stop ends a Cursor turn and its process', async ({ page, agent, launchOrx 
   await expect.poll(() => alive(turn!.pid), { message: 'orx stops the Cursor process' }).toBe(false)
 })
 
+test('Stop keeps what a very long Cursor turn did last', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ cursor: true })
+  await openCursor(orx, page, 'cursor-stop-long')
+  agent.script('Train for ten epochs.', [{ think: 'Compare the losses. '.repeat(400_000) }, { hold: 'comparing' }, { run: 'echo epoch-1-done' }, { hold: 'training' }])
+  await send(page, 'Train for ten epochs.')
+  await agent.reached('comparing')
+  await expect.poll(async () => (await chatState(page)).messages.at(-1)?.parts.map(({ type }) => type), { message: 'orx saves the long reply' }).toEqual(['reasoning'])
+  agent.release('comparing')
+  await agent.reached('training')
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  const steps = (await chatState(page)).messages.flatMap(({ parts }) => parts).filter(({ type }) => type === 'tool')
+  expect(steps[0]?.state).toMatchObject({ status: 'completed', output: expect.stringContaining('epoch-1-done') })
+})
+
 test('a Cursor process that dies mid-turn leaves a failure, and Continue resumes its session', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ cursor: true })
   await openCursor(orx, page, 'cursor-crash')
