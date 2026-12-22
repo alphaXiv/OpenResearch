@@ -1598,7 +1598,6 @@ impl Repo {
             repo,
             &[
                 "ls-files",
-                "-t",
                 "--cached",
                 "--others",
                 "--exclude-standard",
@@ -1606,36 +1605,22 @@ impl Repo {
             ],
             &[],
         )?;
+
         let mut entries = Vec::new();
-        for raw in bytes.split(|&b| b == 0).filter(|s| !s.is_empty()) {
-            let [tag, b' ', path @ ..] = raw else {
-                return Err(anyhow!(
-                    "git ls-files -t returned unexpected entry: {:?}",
-                    String::from_utf8_lossy(raw)
-                ));
+        for raw in bytes.split(|&b| b == 0).filter(|raw| !raw.is_empty()) {
+            let metadata = path_from_git_bytes(raw)
+                .map_err(std::io::Error::other)
+                .and_then(|path| std::fs::symlink_metadata(repo.join(path)));
+            let gone = match metadata {
+                Ok(metadata) => metadata.is_dir(),
+                Err(error) => matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ),
             };
-            if path.is_empty() || path.ends_with(b"/") {
-                continue;
+            if !gone {
+                entries.push(String::from_utf8_lossy(raw).into_owned());
             }
-            if *tag != b'?' {
-                let full = repo.join(path_from_git_bytes(path)?);
-                match std::fs::symlink_metadata(&full) {
-                    Ok(meta) if !meta.is_dir() => {}
-                    Ok(_) => continue,
-                    Err(err)
-                        if matches!(
-                            err.kind(),
-                            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                        ) =>
-                    {
-                        continue;
-                    }
-                    Err(err) => {
-                        return Err(anyhow!("Could not inspect {}: {err}", full.display()));
-                    }
-                }
-            }
-            entries.push(String::from_utf8_lossy(path).into_owned());
         }
         Ok(entries)
     }
