@@ -74,7 +74,7 @@ impl Account for Codex {
     }
 
     async fn login_changed(&self, profile: Option<&str>) {
-        if profile.is_none() && process::home::has_own_login() {
+        if profile.is_none() && process::home::login_separate_from_terminal() {
             host().close_first_account().await;
         }
     }
