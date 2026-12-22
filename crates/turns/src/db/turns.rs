@@ -496,16 +496,11 @@ impl Turns {
         Ok(recent_turns(store, session_id, 1)?.pop())
     }
 
-    pub fn agent_failures(
-        store: &Store,
-        session_id: &str,
-        since: i64,
-    ) -> Result<Vec<StoredChatTurn>> {
+    pub fn agent_failures(store: &Store, session_id: &str) -> Result<Vec<StoredChatTurn>> {
         Ok(recent_turns(store, session_id, 2)?
             .into_iter()
             .take_while(|turn| {
-                turn.created_at > since
-                    && turn.state == "failed"
+                turn.state == "failed"
                     && !turn
                         .error_kind
                         .as_deref()

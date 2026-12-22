@@ -1693,11 +1693,15 @@ pub fn member_failure(
     member: &StoredSwarmMember,
     now: i64,
 ) -> Result<Option<MemberFailure>> {
+    let mut failures = turns::Turns::agent_failures(store, &member.session_id)?;
+    if failures.is_empty() {
+        return Ok(None);
+    }
     let changed_at = ChatsDb(store)
         .list_swarm_notices(&member.swarm_id, "model_swap", Some(&member.id))?
         .last()
         .map_or(0, |post| post.created_at);
-    let failures = turns::Turns::agent_failures(store, &member.session_id, changed_at)?;
+    failures.retain(|turn| turn.created_at > changed_at);
     let Some(latest) = failures.first() else {
         return Ok(None);
     };
@@ -3093,8 +3097,10 @@ pub async fn run_coordinator(
         tokio::select! {
             _ = coordinator.wake.notified() => {},
             event = runs.recv() => match event {
-                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {},
+                Ok(runs::RunEvent::Changed { .. })
+                | Err(broadcast::error::RecvError::Lagged(_)) => {},
                 Err(broadcast::error::RecvError::Closed) => return,
+                Ok(_) => continue,
             },
             event = chats.recv() => match event {
                 Ok(turns::TurnEvent::ChatBusy { busy: false, .. }) => {},
