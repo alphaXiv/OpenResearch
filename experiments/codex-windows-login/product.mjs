@@ -219,7 +219,7 @@ const cases = {
       w.backend.account = account
       await signedInChat(w, o, id)
       const tries = [await o.turn(w.chat, 'try1'), await o.turn(w.chat, 'try2'), await o.turn(w.chat, 'try3')]
-      check(`${id}: tries after signing in`, null, tries)
+      check(`${id}: every message after signing in works`, tries.every(turn => turn.ok), tries)
       await o.stop()
       const again = await up(w, neu)
       const restarted = await again.turn(w.chat, 'restarted')
@@ -258,6 +258,65 @@ const cases = {
     check('API key only: a key works as an added account', turn.ok && w.backend.keys.at(-1) === 'sk-fake-three', turn)
     await o.stop()
   },
+  async firstkey() {
+    const w = await world('firstkey', { auth: 'key' })
+    await upgradeState(w)
+    await w.oldServer?.stop()
+    const o = await up(w, neu)
+    await o.state()
+    const bytes = fs.readFileSync(w.auth, 'utf8')
+    await o.api('/api/agent-profiles/codex/key', { apiKey: 'sk-fake-first' }, 'PUT')
+    const state = await o.state()
+    w.chat ??= await o.chat()
+    const turn = await o.turn(w.chat, 'first-key')
+    await o.api('/api/agent-profiles/codex/key', { apiKey: 'sk-fake-second' }, 'PUT')
+    const next = await o.turn(w.chat, 'second-key')
+    await o.stop()
+    const leaked = fs.readdirSync(w.data, { recursive: true }).filter(file => /\.log$/.test(file)).some(file => fs.readFileSync(path.join(w.data, file), 'utf8').includes('sk-fake-')) || o.text().includes('sk-fake-')
+    check('a key on the first account: works, can be replaced, ~/.codex untouched, not in the logs', state.auth === 'ready' && state.method === 'apiKey' && turn.ok && next.ok && w.backend.keys.at(-1) === 'sk-fake-second' && fs.readFileSync(w.auth, 'utf8') === bytes && !leaked, { state, turn, next, leaked, keys: w.backend.keys, untouched: fs.readFileSync(w.auth, 'utf8') === bytes })
+  },
+  async busy() {
+    for (const account of ['fake-account', 'other-account']) {
+      const w = await world(`busy-${account}`)
+      const o = await up(w, neu)
+      await o.login()
+      w.chat = await o.chat()
+      const idle = await o.chat()
+      await o.turn(idle, 'idle')
+      let release
+      w.backend.hold = new Promise(done => (release = done))
+      w.backend.held = false
+      await o.send(w.chat, 'busy')
+      await until('the turn reaches the backend', () => w.backend.held)
+      w.backend.account = account
+      const login = await o.login()
+      w.backend.hold = null
+      release()
+      const busy = await o.outcome(w.chat, 'busy')
+      const other = await o.turn(idle, 'idle-after')
+      const tries = [await o.turn(w.chat, 'next1'), await o.turn(w.chat, 'next2')]
+      await o.login()
+      const again = await o.turn(w.chat, 'after-another-sign-in')
+      check(`a turn running during a sign-in (${account}) keeps its process, and its next messages and other chats work`, login.type === 'complete' && other.ok && tries.every(turn => turn.ok) && again.ok, { busy, other, tries, again })
+      await o.stop()
+    }
+  },
+  async drive() {
+    if (drive === '-') return
+    const w = await world('drive', { data: path.join(drive, 'orx-data') })
+    const o = await up(w, neu)
+    await signedInChat(w, o, 'data dir on another drive')
+    await chatRuns(w, o, 'data dir on another drive')
+    const config = path.join(w.user, 'config.toml'), copy = path.join(w.orx, 'config.toml')
+    const same = fs.readFileSync(copy, 'utf8') === fs.readFileSync(config, 'utf8') && links(config) === 1
+    const kept = fs.statSync(copy).ino
+    await o.chat().then(id => o.turn(id, 'unchanged'))
+    const untouched = fs.statSync(copy).ino === kept
+    fs.appendFileSync(config, '\n# changed by the user\n')
+    const next = await o.turn(await o.chat(), 'changed')
+    check('data dir on another drive: settings are copied and follow the user\'s later changes', same && untouched && next.ok && fs.readFileSync(copy, 'utf8').includes('# changed by the user') && current(w, 'user', w.auth), { same, untouched, next, ...facts(w) })
+    await o.stop()
+  },
   async imported() {
     const w = await world('imported')
     const made = await terminal(w, 'mine')
@@ -285,7 +344,7 @@ const cases = {
   },
 }
 
-const groups = { all: ['bug', 'upgrade', 'alive', 'copy', 'fresh', 'key', 'imported'], admin: ['linked'] }
+const groups = { all: ['bug', 'upgrade', 'alive', 'copy', 'fresh', 'key', 'firstkey', 'busy', 'drive', 'imported'], admin: ['linked'] }
 const picked = groups[mode] ?? mode.split(',')
 await Promise.all(picked.map(async name => {
   const started = Date.now()

@@ -41,8 +41,6 @@ jobs:
         working-directory: product
         run: |
           git log -1 --format='%H %s'
-          git apply --ignore-whitespace ..\experiments\codex-windows-login\stuck.patch
-          if ($LASTEXITCODE) { exit 1 }
           cargo build --locked
           if ($LASTEXITCODE) { exit 1 }
           New-Item -ItemType Directory -Force C:\orxprobe\neu, C:\orxprobe\main | Out-Null
@@ -69,6 +67,8 @@ jobs:
           npm install --no-audit --no-fund '@openai/codex@0.179.0'
           "CODEX_EXE=$((Get-ChildItem -Recurse -Filter codex.exe "$root\npm" | Select-Object -First 1).FullName)" >> $env:GITHUB_ENV
           (Get-CimInstance Win32_OperatingSystem).Caption
+          "create vdisk file=C:\orxprobe\disk.vhdx maximum=4096 type=expandable`nselect vdisk file=C:\orxprobe\disk.vhdx`nattach vdisk`ncreate partition primary`nformat fs=ntfs quick`nassign letter=X" | Set-Content "$root\disk.txt"
+          diskpart /s "$root\disk.txt"
           reg add 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' /v AllowDevelopmentWithoutDevLicense /t REG_DWORD /d 0 /f
       - name: Standard user, no soft links
         timeout-minutes: 8
@@ -79,6 +79,7 @@ jobs:
           New-LocalUser -Name orxprobe -Password $secret | Out-Null
           Add-LocalGroupMember -Group Users -Member orxprobe -ErrorAction SilentlyContinue
           icacls C:\orxprobe /grant 'orxprobe:(OI)(CI)M' /T /Q
+          icacls X:\ /grant 'orxprobe:(OI)(CI)M' /Q
           $credential = [pscredential]::new("$env:COMPUTERNAME\orxprobe", $secret)
           $log = 'C:\orxprobe\standard.log'
           $process = Start-Process (Get-Command pwsh).Source -Credential $credential -LoadUserProfile -WorkingDirectory C:\orxprobe -PassThru -RedirectStandardOutput $log -RedirectStandardError "$log.err" -ArgumentList '-NoProfile', '-File', 'C:\orxprobe\product.ps1', '-Mode', 'all', '-Codex', "`"$env:CODEX_EXE`"", '-Old', "`"$env:OLD_ORX`""
