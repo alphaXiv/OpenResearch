@@ -118,7 +118,7 @@ impl Turns {
                     &ctx.session_id,
                 ) {
                     Some(harness) => tokio::select! {
-                        result = sink::run_turn(harness.as_ref(), &mut ctx) => result,
+                        biased;
                         Ok(()) = stopped => {
                             if let Err(error) = ctx.flush() {
                                 eprintln!(
@@ -128,6 +128,7 @@ impl Turns {
                             }
                             return;
                         }
+                        result = sink::run_turn(harness.as_ref(), &mut ctx) => result,
                     },
                     None => Err(agents::TurnFailure {
                         kind: "unknown_harness",
