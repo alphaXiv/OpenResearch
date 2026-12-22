@@ -154,6 +154,12 @@ async function turn(uuid: string, text: string) {
       emit({ type: 'result', subtype: 'error_during_execution', is_error: true, session_id: sessionId })
       return
     }
+    if ('fail' in step) {
+      busy = false
+      emit({ type: 'result', subtype: 'error_during_execution', is_error: true, session_id: sessionId, result: step.fail })
+      await fetch(`${control}/hold/${encodeURIComponent(step.wake)}`, { method: 'POST' })
+      return turn(crypto.randomUUID(), step.wake)
+    }
     if ('say' in step) {
       stream('text', step.say)
       last = step.say

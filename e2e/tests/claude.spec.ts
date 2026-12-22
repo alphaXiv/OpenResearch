@@ -280,6 +280,31 @@ test('a Claude process that dies mid-turn leaves a failure, and Continue resumes
   expect(resumed.argv).toEqual(expect.arrayContaining(['--resume', session]))
 })
 
+test('a signed-out failure stays where it happened when Claude wakes and keeps working', async ({ page, agent, launchOrx }) => {
+  await openClaude(await launchOrx({ claude: true }), page, 'claude-signed-out')
+  agent.script('Count the tokens.', [{ run: 'echo counting' }, { fail: 'Not logged in · Please run /login', wake: 'counted' }])
+  agent.script('counted', [{ run: 'echo resumed' }, { hold: 'resumed' }, { say: 'The count is ready.' }])
+  await send(page, 'Count the tokens.')
+  const rows = page.getByRole('feed', { name: 'Messages' }).getByRole('article')
+  const failure = rows.filter({ hasText: 'signed out' })
+  await expect(failure).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+
+  await agent.reached('counted')
+  agent.release('counted')
+  await agent.reached('resumed')
+  await expect(rows.last()).toContainText('echo resumed')
+  await expect(rows.last()).not.toContainText(/signed out/i)
+  await expect(rows.filter({ hasText: /signed out/i })).toContainText('echo counting')
+
+  agent.release('resumed')
+  await expect(rows.last()).toContainText('The count is ready.')
+  await page.reload()
+  await expect(rows.last()).toContainText('The count is ready.')
+  await expect(rows.last()).not.toContainText(/signed out/i)
+  await expect(rows.filter({ hasText: /signed out/i })).toContainText('echo counting')
+})
+
 test('a Claude turn survives orx up crashing and finishes without a second prompt', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ claude: true })
   await openClaude(orx, page, 'claude-restart')
