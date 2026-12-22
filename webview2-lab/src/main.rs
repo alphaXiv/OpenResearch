@@ -61,6 +61,7 @@ mod lab {
             "wry" => wry_like_the_app(timeout),
             "watch" => watch(udf, hold),
             "retry" => retry(udf, hold),
+            "rebuild" => rebuild(),
             other => Err(("args".into(), other.into())),
         };
         let took = started.elapsed().as_millis();
@@ -379,6 +380,66 @@ mod lab {
             Err(error) => format!("{after}; Navigate 0x{:08X}", error.code().0),
         };
         Ok(after)
+    }
+
+    fn rebuild() -> Result<String, Failure> {
+        use tao::dpi::LogicalSize;
+        use tao::event_loop::EventLoopBuilder;
+        use tao::window::WindowBuilder;
+        use windows::Win32::System::Threading::{
+            OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+            PROCESS_TERMINATE,
+        };
+        use wry::WebViewExtWindows;
+
+        let event_loop = EventLoopBuilder::<()>::with_user_event().build();
+        let window = WindowBuilder::new()
+            .with_title("lab")
+            .with_inner_size(LogicalSize::new(600.0, 400.0))
+            .build(&event_loop)
+            .map_err(|error| ("tao".to_string(), error.to_string()))?;
+        let build = || {
+            wry::WebViewBuilder::new()
+                .with_transparent(true)
+                .build(&window)
+                .map_err(|error| ("wry".to_string(), error.to_string()))
+        };
+        let mut webview = Some(build()?);
+        for turn in 1..=4 {
+            let mut pid = 0u32;
+            if let Some(webview) = &webview {
+                let _ = unsafe { webview.webview().BrowserProcessId(&mut pid) };
+            }
+            let begun = Instant::now();
+            if turn < 4 {
+                unsafe {
+                    let process = OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, pid)
+                        .map_err(|error| failed("OpenProcess", error))?;
+                    let _ = TerminateProcess(process, 1);
+                    WaitForSingleObject(process, 5000);
+                }
+            }
+            drop(webview.take());
+            webview = Some(build()?);
+            let size = 400.0 + 50.0 * f64::from(turn);
+            window.set_inner_size(LogicalSize::new(size, 300.0));
+            let (_keep, never) = mpsc::channel::<()>();
+            let _ = pump_until(&never, "settle", Duration::from_millis(700));
+            let mut bounds = RECT::default();
+            let live = webview.as_ref().expect("just built");
+            let _ = unsafe { live.controller().Bounds(&mut bounds) };
+            let mut next = 0u32;
+            let _ = unsafe { live.webview().BrowserProcessId(&mut next) };
+            println!(
+                "REBUILD {turn} killed={} {pid}->{next} in {} ms; window {:?} view {}x{}",
+                turn < 4,
+                begun.elapsed().as_millis(),
+                window.inner_size(),
+                bounds.right - bounds.left,
+                bounds.bottom - bounds.top
+            );
+        }
+        Ok("four rebuilds in one process".into())
     }
 
     fn wry_like_the_app(limit: Duration) -> Result<String, Failure> {

@@ -376,3 +376,14 @@ function Scenario-in_use {
   foreach ($file in 'msedgewebview2.exe', 'EBWebView\x64\EmbeddedBrowserWebView.dll') { try { Rename-Item "$dir\$file" "$((Split-Path $file -Leaf)).gone" -ErrorAction Stop; Say "  renamed $file" } catch { Say "  could not rename ${file}: $($_.Exception.Message)" } }
   RunProbe version; RunProbe controller; Bootstrap; State; Probes; Say "holders alive: $(!$holder.HasExited) $(!$second.HasExited)"
 }
+function Scenario-same_profile {
+  $env:WEBVIEW2_USER_DATA_FOLDER = "$Lab\udf\same"
+  foreach ($turn in 1..6) { RunProbe controller @('--udf', "$Lab\udf\same"); RunProbe wry }
+  Section 'child killed by force, then a build at once'
+  foreach ($turn in 1..4) {
+    $p = Start-Process $Probe -ArgumentList "controller --udf $Lab\udf\same --hold 60" -PassThru -WindowStyle Hidden; Start-Sleep 5
+    taskkill /T /F /PID $p.Id | Out-Null; RunProbe wry
+  }
+  $env:WEBVIEW2_USER_DATA_FOLDER = $null
+  Section 'browser killed and built again in one process'; RunProbe rebuild
+}
