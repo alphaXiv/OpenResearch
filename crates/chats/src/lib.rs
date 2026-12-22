@@ -82,7 +82,7 @@ use crate::attachments::{
 use crate::db::ChatsDb;
 use crate::db::StoredQueuedChatMessage;
 use crate::handoff::rebase_prepared_attachment_paths;
-use crate::queue::{new_queued_id, send_live_steer, QueuedMessage};
+use crate::queue::{new_queued_id, send_live_steer, switches_to_limited_model, QueuedMessage};
 use crate::settings::{resolve_permission_change, resolve_plan_change, stamp_turn_revisions};
 use crate::shell::{pending_shell_exchanges, shell_context};
 use agents::contract::{DeliveryState, EndReason};
@@ -653,6 +653,7 @@ pub(crate) struct SteerInput {
     pub attachments: Vec<AttachmentRef>,
     pub annotations: Vec<TextAnnotation>,
     pub client_turn_id: Option<String>,
+    pub overrides: TurnOverrides,
 }
 
 pub(crate) async fn build_steer_message(
@@ -668,6 +669,7 @@ pub(crate) async fn build_steer_message(
         attachments,
         annotations,
         client_turn_id,
+        overrides,
     } = input;
     let saved = if attachments.is_empty() {
         Vec::new()
@@ -731,6 +733,8 @@ pub(crate) async fn build_steer_message(
             })
             .collect(),
         annotations,
+        model: overrides.model,
+        reasoning_level: overrides.reasoning_level,
         sent_at: now_ms(),
     })
 }
@@ -1321,6 +1325,8 @@ impl Chats {
             orx: Some(shown.source),
             attachments: Vec::new(),
             annotations: Vec::new(),
+            model: None,
+            reasoning_level: None,
             sent_at: now_ms(),
         };
         send_live_steer(self, &store, session_id, None, "", &sink, message)
@@ -1384,16 +1390,34 @@ impl Chats {
             if req.orx.is_none() {
                 ChatsDb(&Store::open()?).note_user_wrote(session_id, now_ms())?;
             }
+            let session = store
+                .get_chat_session(session_id)?
+                .ok_or_else(|| anyhow!("chat session not found"))?;
+            let limited = switches_to_limited_model(&store, &session, &req.overrides)?;
+            let asking = req.orx.is_none()
+                && turns::Turns::latest_replies(&store, session_id)?
+                    .iter()
+                    .flat_map(|message| stored_to_wire(message).parts)
+                    .filter_map(|part| part.prompt)
+                    .any(|prompt| {
+                        !prompt.resolved && (prompt.plan_exit || prompt.kind != "permission")
+                    });
             let sink = self
                 .turns
                 .steering()
                 .live(session_id)
-                .filter(|sink| sink.settings().accept(&req.overrides))
+                .filter(|sink| {
+                    !limited
+                        && !asking
+                        && sink.accepts(
+                            &session.harness,
+                            req.overrides.plan_mode,
+                            req.overrides.permission_mode.as_deref(),
+                        )
+                })
                 .map(|sink| sink.sender().clone());
             if let Some(sink) = sink {
-                let session = store
-                    .get_chat_session(session_id)?
-                    .ok_or_else(|| anyhow!("chat session not found"))?;
+                self.save_steer_settings(&session, &req.overrides).await?;
                 let message = build_steer_message(
                     owners,
                     &session,
@@ -1405,6 +1429,7 @@ impl Chats {
                         attachments: req.attachments.clone(),
                         annotations: req.annotations.clone(),
                         client_turn_id: id.map(str::to_string),
+                        overrides: req.overrides.clone(),
                     },
                 )
                 .await?;
@@ -2932,6 +2957,9 @@ impl Chats {
             ResumeAction::Handled { plan_mode } => {
                 if let Some(plan_mode) = plan_mode {
                     self.set_plan_mode(&req.session_id, plan_mode).await?;
+                    self.turns
+                        .steering()
+                        .set_planning(&req.session_id, plan_mode);
                 }
                 self.turns.permissions().resolve_prompt_card(&req);
                 if prompt.native_id.is_some()

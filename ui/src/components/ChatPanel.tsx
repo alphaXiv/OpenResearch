@@ -1695,8 +1695,6 @@ export function ChatPanel({
 
   const canSteerTurn =
     busy &&
-    !!activeHarness?.supportsSteering &&
-    !!activeHarness.agentReady &&
     !pendingPlan &&
     pendingNativePrompts.every((prompt) => prompt.kind === "permission");
 
@@ -2025,6 +2023,7 @@ export function ChatPanel({
         : busy && canSteerTurn && !queue && !takeover && !planRequested && !goalRequested
           ? "steer"
           : null;
+    const steersIfRunning = !busy && !queue && !takeover && !planRequested && !goalRequested;
     const compactFirst = autoCompactOffered && !fullContext && !retry && !takeover;
     const turnOpts = retry?.options ?? (effective ? {
       agent: takeover,
@@ -2192,12 +2191,14 @@ export function ChatPanel({
             turnOpts,
             attachmentRefs.length ? attachmentRefs : undefined,
             wireAnnotations,
-            mode ?? undefined,
+            mode ?? (steersIfRunning ? "steer" : undefined),
           );
         });
       });
       finishSentMessage();
-      const refresh = "turn" in response && (response.turn.existing || (!busySend && response.turn.queued));
+      const refresh = "turn" in response
+        ? response.turn.existing || (!busySend && response.turn.queued)
+        : !busySend;
       if (showIdle || showUpload) {
         dispatch({ type: showUpload || refresh ? "removeLocal" : "confirmLocal", sessionId: sid, messageId: local.id });
       }
