@@ -386,11 +386,11 @@ impl CodexClient {
         stdin
             .write_all(format!("{msg}\n").as_bytes())
             .await
-            .map_err(|e| anyhow!("codex app-server stdin: {e}"))?;
+            .map_err(|e| self.closed(format!("codex app-server stdin: {e}")))?;
         stdin
             .flush()
             .await
-            .map_err(|e| anyhow!("codex app-server stdin: {e}"))?;
+            .map_err(|e| self.closed(format!("codex app-server stdin: {e}")))?;
         Ok(())
     }
 
@@ -1058,6 +1058,9 @@ impl CodexHost {
             return Err(anyhow!(
                 "Codex keeper has no completed initialize handshake"
             ));
+        }
+        if state.profile.is_none() && !state.legacy {
+            super::home::check_login_not_shared()?;
         }
         if self.inner.lock().await.contains_key(&adoption.session_id) {
             return Err(anyhow!(
