@@ -2895,7 +2895,9 @@ impl Chats {
                     _ => None,
                 };
                 let (text, shown) = req.as_written(text);
-                self.user_wrote(&req.session_id).await?;
+                if req.from.is_none() {
+                    self.user_wrote(&req.session_id).await?;
+                }
                 self.send_message_showing(
                     &req.session_id,
                     SendTurnRequest {

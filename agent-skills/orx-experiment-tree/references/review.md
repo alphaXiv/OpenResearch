@@ -63,10 +63,10 @@ disagree, say why in one line. Choose one move:
 - **Stop**: the goal is met, no idea left is worth its compute, or only the user can
   unblock the work (data, hardware, a new goal, spending beyond their budget).
   Unless the user must unblock it, stop only on a review that covers your latest
-  results: if none does, start one and end your turn with research still on. Write
-  up what was tried (`orx-reports`), run `orx research stop "<why>"` if it is on,
-  and end the turn with what you found and what would take it further. One failed
-  round is not a reason to stop.
+  results: if none does, start one and end your turn; don't stop research yet.
+  Write up what was tried (`orx-reports`), run `orx research stop "<why>"` if it is
+  on, and end the turn with what you found and what would take it further. One
+  failed round is not a reason to stop.
 
 A broken eval or setup is a repair, not a pivot (references/repair.md).
 

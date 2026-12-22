@@ -2217,8 +2217,7 @@ pub async fn submit_chat_message(
             agent.model.as_deref(),
         )
         .map_err(bad_request)?;
-        ChatsDb(&store).note_user_wrote(&id, now_ms())?;
-        state.chat.unpause(&id, None).await?;
+        state.chat.user_wrote(&id).await?;
         let result = state
             .chat
             .take_over(submission, agent, message, true)
@@ -2349,6 +2348,7 @@ impl Command for RecoverChatTurn {
             )
             .await
             .map_err(|error| ApiError(StatusCode::CONFLICT, error.to_string()))?;
+        ChatsDb(&Store::open()?).note_user_resumed(&id, now_ms())?;
         Ok(Submitted::Turn {
             ok: true,
             turn: result,
@@ -3128,7 +3128,7 @@ impl Command for Milestone {
                 StatusCode::BAD_REQUEST,
                 if request.stop {
                     format!(
-                        "Research is still on. Say why it ends in at most {} characters: `orx research stop \"<why>\"`.",
+                        "Research wasn't stopped. Say why it ends in at most {} characters: `orx research stop \"<why>\"`.",
                         report::MAX_NOTE
                     )
                 } else {
