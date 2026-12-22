@@ -4,10 +4,10 @@ use std::path::{Path, PathBuf};
 use crate::process::native::{codex_home, SPEC};
 use agents_shared::accounts::profiles::{link_trees, private_file, secure_home};
 use agents_shared::native_store::{
-    add_session_file, child_paths, drop_shared_file, file_name, prepare_links, same_home,
-    session_location, tree_files, NativeSessionLocation, NativeStore, SessionFiles,
+    add_session_file, child_paths, file_name, is_shared_file, prepare_links, remove_shared_file,
+    same_home, session_location, tree_files, NativeSessionLocation, NativeStore, SessionFiles,
 };
-use system::error::Result;
+use system::error::{bail, Result};
 
 pub(crate) fn profile_home(id: &str) -> Result<PathBuf> {
     agents_shared::accounts::profiles::home(id, &SPEC)
@@ -19,42 +19,58 @@ pub(crate) fn prepare_profile(id: &str) -> Result<PathBuf> {
     Ok(root)
 }
 
-pub(crate) fn own_sign_in() -> bool {
+pub(crate) fn has_own_login() -> bool {
     (cfg!(windows)
-        || cfg!(debug_assertions) && std::env::var_os("ORX_TEST_OWN_CODEX_SIGN_IN").is_some())
+        || cfg!(debug_assertions) && std::env::var_os("ORX_TEST_OWN_CODEX_LOGIN").is_some())
         && !same_home(
             &codex_home(NativeStore::Isolated),
             &codex_home(NativeStore::Legacy),
         )
 }
 
-pub(crate) fn sign_in_home(profile: Option<&str>) -> Result<PathBuf> {
-    let legacy = codex_home(NativeStore::Legacy);
+pub(crate) fn login_folder(profile: Option<&str>) -> Result<PathBuf> {
     match profile {
         Some(id) => profile_home(id),
-        None if own_sign_in() => {
-            let root = codex_home(NativeStore::Isolated);
-            drop_shared_file(&legacy.join("auth.json"), &root.join("auth.json"))?;
-            Ok(root)
-        }
-        None => Ok(legacy),
+        None if has_own_login() => Ok(codex_home(NativeStore::Isolated)),
+        None => Ok(codex_home(NativeStore::Legacy)),
     }
 }
 
-pub(crate) fn prepare_sign_in_home(profile: Option<&str>) -> Result<Option<PathBuf>> {
+fn shared_login() -> Option<PathBuf> {
+    let own = codex_home(NativeStore::Isolated).join("auth.json");
+    let terminal = codex_home(NativeStore::Legacy).join("auth.json");
+    (has_own_login() && is_shared_file(&terminal, &own)).then_some(own)
+}
+
+pub(crate) fn remove_shared_login() {
+    if let Some(path) = shared_login() {
+        if let Err(error) = remove_shared_file(&path) {
+            eprintln!("orx up: could not remove {}: {error}", path.display());
+        }
+    }
+}
+
+pub(crate) fn check_login_not_shared() -> Result<()> {
+    if let Some(path) = shared_login() {
+        bail!(
+            "OpenResearch could not remove {}, the Codex sign-in it shared with your terminal. Quit other programs that use Codex, then restart OpenResearch.",
+            path.display()
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn prepare_login_folder(profile: Option<&str>) -> Result<Option<PathBuf>> {
     match profile {
         Some(id) => prepare_profile(id).map(Some),
-        None if own_sign_in() => prepare_codex(NativeStore::Isolated).map(Some),
+        None if has_own_login() => prepare_codex(NativeStore::Isolated).map(Some),
         None => Ok(None),
     }
 }
 
-pub(crate) fn login_env(profile: Option<&str>) -> Result<Vec<(&'static str, OsString)>> {
-    let home = prepare_sign_in_home(profile)?;
-    Ok(home
-        .map(|home| ("CODEX_HOME", home.into_os_string()))
-        .into_iter()
-        .collect())
+pub(crate) fn prepare_login_env(profile: Option<&str>) -> Result<Vec<(&'static str, OsString)>> {
+    let home = prepare_login_folder(profile)?;
+    Ok(Vec::from_iter(home.map(|home| ("CODEX_HOME", home.into()))))
 }
 
 pub(crate) fn prepare_profile_home(root: &Path) -> Result<()> {
@@ -108,11 +124,8 @@ pub fn prepare_codex(store: NativeStore) -> Result<PathBuf> {
         std::fs::create_dir_all(&root)?;
         return Ok(root);
     }
-    let own = own_sign_in();
-    if own {
-        private_file(&sign_in_home(None)?.join("auth.json"))?;
-    }
-    prepare_codex_links(&root, &legacy, !own)?;
+    check_login_not_shared()?;
+    prepare_codex_links(&root, &legacy, !has_own_login())?;
     Ok(system::paths::canonicalize(&root).unwrap_or(root))
 }
 

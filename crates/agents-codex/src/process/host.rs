@@ -160,6 +160,7 @@ pub enum TurnEvent {
 pub struct CodexClient {
     child: KeptHandle,
     terminated: AtomicBool,
+    login_changed: AtomicBool,
     stdin: Mutex<Option<KeptStdin>>,
     durable: std::sync::Mutex<ClientState>,
     reader_ready: tokio::sync::Notify,
@@ -195,8 +196,6 @@ struct ClientState {
     profile: Option<String>,
     bin: PathBuf,
     alphaxiv_signed_in: bool,
-    #[serde(default)]
-    old_sign_in: bool,
     #[serde(default)]
     skills: Option<u64>,
     initialize: Option<Value>,
@@ -256,7 +255,7 @@ impl CodexClient {
             .await?;
         match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(result)) => Ok(result),
-            Ok(Err(_)) => Err(anyhow!("codex app-server closed during {method}")),
+            Ok(Err(_)) => Err(self.closed(format!("codex app-server closed during {method}"))),
             Err(_) => Err(anyhow!(
                 "codex app-server did not answer {method} within {}s",
                 timeout.as_secs()
@@ -336,6 +335,14 @@ impl CodexClient {
         }
     }
 
+    pub fn closed(&self, detail: impl std::fmt::Display) -> system::error::Error {
+        if self.login_changed.load(Ordering::Acquire) {
+            anyhow!("Codex stopped because its sign-in changed. Send a message to continue.")
+        } else {
+            anyhow!("{detail}")
+        }
+    }
+
     async fn terminate(self: &Arc<Self>) {
         self.end(false).await;
     }
@@ -375,7 +382,7 @@ impl CodexClient {
         let mut stdin = self.stdin.lock().await;
         let stdin = stdin
             .as_mut()
-            .ok_or_else(|| anyhow!("codex app-server stdin: closed to stop Codex"))?;
+            .ok_or_else(|| self.closed("codex app-server stdin: closed to stop Codex"))?;
         stdin
             .write_all(format!("{msg}\n").as_bytes())
             .await
@@ -969,6 +976,7 @@ fn client_from_kept(
         durable: std::sync::Mutex::new(state),
         reader_ready: tokio::sync::Notify::new(),
         terminated: AtomicBool::new(false),
+        login_changed: AtomicBool::new(false),
     }))
 }
 
@@ -1244,7 +1252,6 @@ impl CodexHost {
             && client.profile.as_deref() == profile
             && bin.is_none_or(|bin| bin == client.bin)
             && client.alphaxiv_signed_in == account::alphaxiv::signed_in()
-            && !client.durable.lock().unwrap().old_sign_in
             && (!agents_contract::playbook::skills_changed(client.skills, skills)
                 || client.running_a_command().await)
             && client.child.try_wait().is_none()
@@ -1294,12 +1301,11 @@ impl CodexHost {
         let _spawning = self.spawn_lock.lock().await;
         let clients: Vec<_> = self.inner.lock().await.values().cloned().collect();
         for client in clients {
-            let other_sign_in = profile.is_none()
+            let other_login = profile.is_none()
                 && client.native_store() == NativeStore::Legacy
-                && super::home::own_sign_in();
+                && super::home::has_own_login();
             if client.profile.as_deref() == profile
-                && !other_sign_in
-                && !client.durable.lock().unwrap().old_sign_in
+                && !other_login
                 && client.child.try_wait().is_none()
             {
                 return Some(client);
@@ -1402,25 +1408,21 @@ impl CodexHost {
         }
     }
 
-    pub async fn own_sign_in_changed(&self) {
+    pub async fn close_first_account(&self) {
         let _spawning = self.spawn_lock.lock().await;
-        let idle: Vec<_> = self
+        let clients: Vec<_> = self
             .inner
             .lock()
             .await
             .extract_if(|_, client| {
-                if client.profile.is_some() || client.native_store() != NativeStore::Isolated {
-                    return false;
-                }
-                let mut state = client.durable.lock().unwrap();
-                state.old_sign_in = true;
-                if let Err(error) = client.save_owner(&state) {
-                    eprintln!("codex owner state: {error:#}");
-                }
-                client.idle_since().is_some()
+                client.profile.is_none() && client.native_store() == NativeStore::Isolated
             })
             .collect();
-        futures::future::join_all(idle.iter().map(|(_, client)| client.terminate())).await;
+        futures::future::join_all(clients.iter().map(|(_, client)| {
+            client.login_changed.store(true, Ordering::Release);
+            client.terminate()
+        }))
+        .await;
     }
 
     pub async fn shutdown(&self) {

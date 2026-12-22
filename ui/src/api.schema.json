@@ -11047,7 +11047,7 @@
         "loginEligible": {
           "type": "boolean"
         },
-        "ownSignIn": {
+        "hasOwnLogin": {
           "type": "boolean"
         },
         "authCheckFailed": {

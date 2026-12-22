@@ -667,7 +667,7 @@ export function AgentList({ remote, host, onboarding }: {
     const name = h.label?.name ?? ownName;
     const switchable = h.id !== "opencode";
     const replaceKey = h.id.startsWith("acp:") && Boolean(h.authEnvKey) && h.agentReady && !h.catalogPending;
-    const codexKey = !remote && h.ownSignIn && (h.authState === "needsLogin" || h.authMethod === "apiKey");
+    const codexKey = !remote && h.hasOwnLogin && (h.authState === "needsLogin" || h.authMethod === "apiKey");
     const remove = acp ? () => confirmRemove(name, () => mutRemoveAcpHarness.runAsHeadlessPromise(workspace, acp.id, {}))
       : keptInstall(h) ? () => confirmRemove(name, async () => { await api.removeHarnessInstall(h.id); await refreshHarness(h.id).catch(() => {}); })
       : undefined;

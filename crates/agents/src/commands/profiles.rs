@@ -80,10 +80,7 @@ impl Command for SetAgentProfileKey {
         let bin = agents_codex::find_codex()
             .ok_or_else(|| bad_request("Install OpenAI Codex before adding an OpenAI API key."))?;
         let agent = crate::registry::require(&Harness::Codex)?;
-        let env = match profile {
-            Some(id) => crate::profiles::login_env(id).map_err(bad_request)?,
-            None => agent.login_env(None)?,
-        };
+        let env = agent.prepare_login_env(profile).map_err(bad_request)?;
         if env.is_empty() {
             return Err(bad_request(
                 "This Codex account uses your own Codex sign-in. To use an API key here, add another Codex account.",
@@ -130,7 +127,7 @@ impl Command for SetAgentProfileKey {
             .into());
         }
 
-        agent.sign_in_finished(profile).await;
+        agent.login_changed(profile).await;
         cx.catalog.refresh(&Harness::Codex, false).await;
         crate::usage::PLANS.accounts_changed();
         cx.host.usage_changed();
@@ -196,7 +193,7 @@ impl Command for DeleteAgentProfile {
         cx.host.admit(api::Admit::DataDir)?;
         let harness = crate::profiles::harness_of(&id)
             .ok_or_else(|| bad_request("Choose an existing agent account"))?;
-        if let Ok(env) = crate::profiles::login_env(&id) {
+        if let Ok(env) = crate::profiles::prepare_login_env(&id) {
             let bin = if harness == Harness::ClaudeCode {
                 agents_claude::find_claude()
             } else {

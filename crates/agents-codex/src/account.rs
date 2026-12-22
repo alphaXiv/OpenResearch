@@ -31,7 +31,7 @@ pub(super) async fn codex_model_list(bin: &Path, home: Option<&Path>) -> Option<
 
 pub async fn codex_luna(profile: Option<&str>) -> Result<Option<(String, String)>> {
     let bin = find_codex().ok_or_else(|| anyhow!("Codex is not installed"))?;
-    let home = super::process::home::prepare_sign_in_home(profile)?;
+    let home = super::process::home::prepare_login_folder(profile)?;
     let catalog = codex_model_list(&bin, home.as_deref())
         .await
         .ok_or_else(|| anyhow!("Codex did not list its models"))?;
@@ -195,7 +195,7 @@ async fn account_request(
             ))),
         };
     }
-    let home = super::process::home::prepare_sign_in_home(profile)
+    let home = super::process::home::prepare_login_folder(profile)
         .map_err(|error| AccountError::Unanswered(format!("{error:#}")))?;
     match codex_rpc(bin, home.as_deref(), method, params).await {
         Ok(response) => response_result(&response),
@@ -470,7 +470,7 @@ pub(super) fn read_auth(home: &Path, info: &mut HarnessInfo) {
 pub(super) fn sign_in_sources(
     profile: Option<&str>,
 ) -> system::error::Result<(Vec<PathBuf>, Vec<String>)> {
-    let home = super::process::home::sign_in_home(profile)?;
+    let home = super::process::home::login_folder(profile)?;
     let config = match profile {
         Some(_) => home.join("config.toml"),
         None => crate::process::native::config_home().join("config.toml"),
@@ -603,7 +603,8 @@ pub(super) fn has_chatgpt_oauth(native_store: NativeStore, profile: Option<&str>
 pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
     let mut info = HarnessInfo::new(SPEC.id.clone(), &*SPEC.name);
     let home = crate::process::native::codex_home(NativeStore::Legacy);
-    let sign_in_home = super::process::home::sign_in_home(None);
+    let login_folder = super::process::home::check_login_not_shared()
+        .and_then(|()| super::process::home::login_folder(None));
     let config_path = home.join("config.toml");
     let (config_raw, config_unreadable) = match std::fs::read_to_string(&config_path) {
         Ok(raw) => {
@@ -629,8 +630,8 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
         if !config_unreadable {
             info.auth_provider = Some("openai".to_string());
         }
-        info.own_sign_in = super::process::home::own_sign_in();
-        match &sign_in_home {
+        info.has_own_login = super::process::home::has_own_login();
+        match &login_folder {
             Ok(home) => read_auth(home, &mut info),
             Err(error) => info.agent_note = Some(format!("{error:#}")),
         }
@@ -665,7 +666,7 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
             None,
             move |bin| async move {
                 if want_catalog {
-                    let home = super::process::home::prepare_sign_in_home(None).ok()?;
+                    let home = super::process::home::prepare_login_folder(None).ok()?;
                     codex_model_list(&bin, home.as_deref()).await
                 } else {
                     None
@@ -688,7 +689,7 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
         info.auth_state = if info.authenticated {
             agents_contract::HarnessAuthState::Ready
         } else if custom_provider.is_none()
-            && sign_in_home.as_ref().map_or(true, |home| {
+            && login_folder.as_ref().map_or(true, |home| {
                 home.join("auth.json").exists() && read_json(home.join("auth.json")).is_none()
             })
         {
@@ -698,7 +699,7 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
         };
     }
     info.agent_ready = info.ready();
-    let how = if sign_in_home.is_ok_and(|sign_in| sign_in == home) {
+    let how = if login_folder.is_ok_and(|folder| folder == home) {
         " with `codex login`"
     } else {
         ""
@@ -741,11 +742,11 @@ pub(super) fn plugin_skills_dirs() -> Vec<(String, PathBuf)> {
             .enable_all()
             .build()
             .ok()?;
-        let sign_in_home = super::process::home::prepare_sign_in_home(None).ok()?;
+        let login_folder = super::process::home::prepare_login_folder(None).ok()?;
         runtime.block_on(async {
             let mut cmd = system::process::tokio_command(bin);
             cmd.args(["plugin", "list", "--json"])
-                .env("CODEX_HOME", sign_in_home.as_ref().unwrap_or(&worker_home))
+                .env("CODEX_HOME", login_folder.as_ref().unwrap_or(&worker_home))
                 .current_dir(std::env::temp_dir())
                 .stdin(Stdio::null())
                 .stderr(Stdio::null())

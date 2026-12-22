@@ -597,7 +597,7 @@ test('Stop closes a pending Codex approval card without accepting it', async ({ 
 test('on Windows, orx gives up its link to the Codex sign-in and signs in to its own home', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({
     codex: true,
-    env: { ORX_TEST_OWN_CODEX_SIGN_IN: '1' },
+    env: { ORX_TEST_OWN_CODEX_LOGIN: '1' },
     seed(root) {
       codexSubscription(root)
       const home = path.join(root, 'home/.local/share/openresearch/agents/codex')
@@ -644,5 +644,19 @@ test('on Windows, orx gives up its link to the Codex sign-in and signs in to its
   await expect(page.getByRole('dialog')).toBeHidden()
   await expect(page.getByRole('button', { name: 'Replace key', exact: true })).toBeVisible()
   expect(JSON.parse(readFileSync(own, 'utf8'))).toEqual({ OPENAI_API_KEY: 'sk-e2e-first-account' })
+  await page.goto(url)
+  await page.getByRole('button', { name: /^Permissions:/ }).click()
+  await page.getByRole('menuitemradio', { name: /^Ask(?:\s|$)/ }).click()
+  agent.script('Delete the stale checkpoints.', [{ permission: 'rm -rf checkpoints/stale' }, { say: 'The stale checkpoints are gone.' }])
+  await send(page, 'Delete the stale checkpoints.')
+  const allow = page.getByRole('button', { name: 'Allow', exact: true })
+  await expect(allow).toBeVisible()
+  const replaced = await page.request.put(`${orx.url}/api/agent-profiles/codex/key`, { data: { apiKey: 'sk-e2e-second-key' }, headers: { origin: orx.url } })
+  expect(replaced.ok()).toBe(true)
+  await expect(page.getByText('Codex stopped because its sign-in changed. Send a message to continue.')).toBeVisible()
+  await expect(allow).toBeHidden()
+  agent.script('Keep them.', [{ say: 'Keeping the checkpoints.' }])
+  await send(page, 'Keep them.')
+  await expect(page.getByText('Keeping the checkpoints.')).toBeVisible()
   expect(readFileSync(users, 'utf8')).toBe(terminal)
 })

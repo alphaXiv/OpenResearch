@@ -166,7 +166,7 @@ impl schemars::JsonSchema for HarnessEntry {
             "authMethod": { "enum": ["oauth", "apiKey", "thirdParty", "local"] },
             "authProvider": { "type": "string" },
             "loginEligible": { "type": "boolean" },
-            "ownSignIn": { "type": "boolean" },
+            "hasOwnLogin": { "type": "boolean" },
             "authCheckFailed": { "type": "boolean" },
             "accountLoading": { "type": "boolean" },
             "account": { "type": "string" },

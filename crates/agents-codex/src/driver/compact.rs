@@ -106,7 +106,7 @@ pub(crate) async fn run(
                     let _ = client.respond_decline(&id).await;
                     continue;
                 }
-                TurnEvent::Closed => return Err(anyhow!("codex closed during compaction")),
+                TurnEvent::Closed => return Err(client.closed("codex closed during compaction")),
             };
             if params.get("threadId").and_then(Value::as_str) != Some(thread_id) {
                 record_unowned(events.as_ref(), client.turn_models(), &method, &params);

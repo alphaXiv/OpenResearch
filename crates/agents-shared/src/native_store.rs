@@ -203,19 +203,20 @@ pub fn prepare_links(root: &Path, lock_root: &Path, sources: &[PathBuf]) -> Resu
     Ok(())
 }
 
-pub fn drop_shared_file(source: &Path, destination: &Path) -> Result<()> {
-    let marker = destination.with_added_extension("orx-managed-link");
-    if !marker.is_file()
-        && std::fs::read_link(destination).is_err()
-        && !same_file::is_same_file(destination, source).unwrap_or(false)
-    {
-        return Ok(());
-    }
-    for path in [destination, &marker] {
+fn link_marker(destination: &Path) -> PathBuf {
+    destination.with_added_extension("orx-managed-link")
+}
+
+pub fn is_shared_file(source: &Path, destination: &Path) -> bool {
+    link_marker(destination).exists()
+        || std::fs::read_link(destination).is_ok()
+        || same_file::is_same_file(destination, source).unwrap_or(false)
+}
+
+pub fn remove_shared_file(destination: &Path) -> std::io::Result<()> {
+    for path in [destination, &link_marker(destination)] {
         match std::fs::remove_file(path) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                return Err(anyhow!("Could not remove {}: {error}", path.display()));
-            }
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
             _ => {}
         }
     }
@@ -223,9 +224,7 @@ pub fn drop_shared_file(source: &Path, destination: &Path) -> Result<()> {
 }
 
 fn reconcile_link(source: &Path, destination: &Path) -> Result<()> {
-    let mut marker_name = destination.file_name().unwrap_or_default().to_os_string();
-    marker_name.push(".orx-managed-link");
-    let marker = destination.with_file_name(marker_name);
+    let marker = link_marker(destination);
     let source_metadata = match std::fs::symlink_metadata(source) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {

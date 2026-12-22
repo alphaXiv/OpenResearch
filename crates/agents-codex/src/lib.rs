@@ -53,8 +53,11 @@ impl Account for Codex {
         Some(&account::chats::Chats)
     }
 
-    fn login_env(&self, profile: Option<&str>) -> Result<Vec<(&'static str, std::ffi::OsString)>> {
-        process::home::login_env(profile)
+    fn prepare_login_env(
+        &self,
+        profile: Option<&str>,
+    ) -> Result<Vec<(&'static str, std::ffi::OsString)>> {
+        process::home::prepare_login_env(profile)
     }
 
     fn profile_snapshot(&self, info: &mut HarnessInfo, profile: &str, pending: bool) {
@@ -70,9 +73,9 @@ impl Account for Codex {
         account::detect_profile(base, home, identity).await
     }
 
-    async fn sign_in_finished(&self, profile: Option<&str>) {
-        if profile.is_none() && process::home::own_sign_in() {
-            host().own_sign_in_changed().await;
+    async fn login_changed(&self, profile: Option<&str>) {
+        if profile.is_none() && process::home::has_own_login() {
+            host().close_first_account().await;
         }
     }
 
@@ -142,6 +145,7 @@ impl Driver for Codex {
     }
 
     fn start(&self, _start: &agents_contract::HostStart) {
+        process::home::remove_shared_login();
         host().start_reaper();
     }
 

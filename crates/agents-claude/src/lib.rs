@@ -54,7 +54,10 @@ impl Account for ClaudeCode {
         Some(&account::chats::Chats)
     }
 
-    fn login_env(&self, profile: Option<&str>) -> Result<Vec<(&'static str, std::ffi::OsString)>> {
+    fn prepare_login_env(
+        &self,
+        profile: Option<&str>,
+    ) -> Result<Vec<(&'static str, std::ffi::OsString)>> {
         profile.map_or(Ok(Vec::new()), process::home::profile_login_env)
     }
 
@@ -87,7 +90,7 @@ impl Account for ClaudeCode {
         profile_args().into()
     }
 
-    async fn sign_in_finished(&self, profile: Option<&str>) {
+    fn sign_in_finished(&self, profile: Option<&str>) {
         if profile.is_none() {
             host().clear_runtime_rejection();
         }
