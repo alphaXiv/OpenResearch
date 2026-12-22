@@ -597,7 +597,7 @@ test('Stop closes a pending Codex approval card without accepting it', async ({ 
 test('on Windows, orx gives up its link to the Codex sign-in and signs in to its own home', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({
     codex: true,
-    env: { ORX_TEST_OWN_CODEX_LOGIN: '1' },
+    env: { ORX_TEST_LOGIN_SEPARATE_FROM_TERMINAL: '1' },
     seed(root) {
       codexSubscription(root)
       const home = path.join(root, 'home/.local/share/openresearch/agents/codex')

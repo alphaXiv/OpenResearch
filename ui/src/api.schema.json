@@ -11047,7 +11047,7 @@
         "loginEligible": {
           "type": "boolean"
         },
-        "hasOwnLogin": {
+        "canSetApiKey": {
           "type": "boolean"
         },
         "authCheckFailed": {

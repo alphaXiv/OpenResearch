@@ -19,9 +19,10 @@ pub(crate) fn prepare_profile(id: &str) -> Result<PathBuf> {
     Ok(root)
 }
 
-pub(crate) fn has_own_login() -> bool {
+pub(crate) fn login_separate_from_terminal() -> bool {
     (cfg!(windows)
-        || cfg!(debug_assertions) && std::env::var_os("ORX_TEST_OWN_CODEX_LOGIN").is_some())
+        || cfg!(debug_assertions)
+            && std::env::var_os("ORX_TEST_LOGIN_SEPARATE_FROM_TERMINAL").is_some())
         && !same_home(
             &codex_home(AgentHome::Isolated),
             &codex_home(AgentHome::Personal),
@@ -31,7 +32,7 @@ pub(crate) fn has_own_login() -> bool {
 pub(crate) fn login_folder(profile: Option<&str>) -> Result<PathBuf> {
     match profile {
         Some(id) => profile_home(id),
-        None if has_own_login() => Ok(codex_home(AgentHome::Isolated)),
+        None if login_separate_from_terminal() => Ok(codex_home(AgentHome::Isolated)),
         None => Ok(codex_home(AgentHome::Personal)),
     }
 }
@@ -39,7 +40,7 @@ pub(crate) fn login_folder(profile: Option<&str>) -> Result<PathBuf> {
 fn shared_login() -> Option<PathBuf> {
     let own = codex_home(AgentHome::Isolated).join("auth.json");
     let terminal = codex_home(AgentHome::Personal).join("auth.json");
-    (has_own_login() && is_shared_file(&terminal, &own)).then_some(own)
+    (login_separate_from_terminal() && is_shared_file(&terminal, &own)).then_some(own)
 }
 
 pub(crate) fn remove_shared_login() {
@@ -63,7 +64,7 @@ pub(crate) fn check_login_not_shared() -> Result<()> {
 pub(crate) fn prepare_login_folder(profile: Option<&str>) -> Result<Option<PathBuf>> {
     match profile {
         Some(id) => prepare_profile(id).map(Some),
-        None if has_own_login() => prepare_codex(AgentHome::Isolated).map(Some),
+        None if login_separate_from_terminal() => prepare_codex(AgentHome::Isolated).map(Some),
         None => Ok(None),
     }
 }
@@ -125,7 +126,7 @@ pub fn prepare_codex(agent_home: AgentHome) -> Result<PathBuf> {
         return Ok(root);
     }
     check_login_not_shared()?;
-    prepare_codex_links(&root, &personal, !has_own_login())?;
+    prepare_codex_links(&root, &personal, !login_separate_from_terminal())?;
     Ok(system::paths::canonicalize(&root).unwrap_or(root))
 }
 

@@ -173,7 +173,7 @@ pub struct HarnessInfo {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub login_eligible: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub has_own_login: bool,
+    pub can_set_api_key: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auth_check_failed: bool,
     #[serde(skip)]
@@ -264,7 +264,7 @@ impl HarnessInfo {
             auth_method: Default::default(),
             auth_provider: Default::default(),
             login_eligible: Default::default(),
-            has_own_login: Default::default(),
+            can_set_api_key: Default::default(),
             auth_check_failed: Default::default(),
             auth_observation: Default::default(),
             auth_unknown_cause: Default::default(),

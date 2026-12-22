@@ -1307,7 +1307,7 @@ impl CodexHost {
         for client in clients {
             let other_login = profile.is_none()
                 && client.agent_home() == AgentHome::Personal
-                && super::home::has_own_login();
+                && super::home::login_separate_from_terminal();
             if client.profile.as_deref() == profile
                 && !other_login
                 && client.child.try_wait().is_none()

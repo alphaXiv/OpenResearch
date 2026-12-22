@@ -495,6 +495,7 @@ pub(super) fn profile_snapshot(info: &mut HarnessInfo, profile: &str, pending: b
 }
 
 fn read_profile_auth(home: &Path, info: &mut HarnessInfo) {
+    info.can_set_api_key = true;
     read_auth(home, info);
     info.auth_state = if info.authenticated {
         agents_contract::HarnessAuthState::Ready
@@ -630,7 +631,7 @@ pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
         if !config_unreadable {
             info.auth_provider = Some("openai".to_string());
         }
-        info.has_own_login = super::process::home::has_own_login();
+        info.can_set_api_key = super::process::home::login_separate_from_terminal();
         match &login_folder {
             Ok(home) => read_auth(home, &mut info),
             Err(error) => info.agent_note = Some(format!("{error:#}")),
