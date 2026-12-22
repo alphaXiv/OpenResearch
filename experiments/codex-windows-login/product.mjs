@@ -78,8 +78,8 @@ async function up(w, binary) {
     const { messages } = await api(`/api/chat/sessions/${id}/messages`)
     const at = messages.findLastIndex(message => message.role === 'user' && JSON.stringify(message.parts).includes(`PROBE:${text}`))
     const reply = messages.slice(at + 1).findLast(message => message.role === 'assistant')
-    if (at < 0 || !reply?.completedAt) return null
-    const failure = reply.parts.find(part => part.id === 'turn-recovery')
+    const failure = reply?.parts.find(part => part.id === 'turn-recovery')
+    if (at < 0 || !(reply?.completedAt || failure)) return null
     return { ok: !failure && JSON.stringify(reply.parts).includes(`reply to ${text}`), kind: failure?.state?.input?.errorKind, cause: failure?.state?.input?.cause, error: failure?.state?.error?.slice(0, 160), said: reply.parts.map(part => part.text).join(' ').slice(0, 80) }
   }, 90000)
   o.turn = async (id, text) => { await o.send(id, text); return o.outcome(id, text) }
@@ -132,6 +132,17 @@ const signedInChat = async (w, o, id) => {
   w.chat ??= await o.chat()
 }
 const chatRuns = async (w, o, id) => { const turn = await o.turn(w.chat, 'after-sign-in'); check(`${id}: the chat runs`, turn.ok, turn) }
+
+async function lock(file) {
+  if (windows) {
+    const holder = spawn('powershell', ['-NoProfile', '-Command', `$f = [IO.File]::Open('${file}', 'Open', 'Read', 'ReadWrite'); 'held'; [Console]::In.ReadLine()`], { stdio: ['pipe', 'pipe', 'inherit'] })
+    await new Promise(done => holder.stdout.once('data', done))
+    return () => new Promise(done => { holder.once('exit', done); holder.stdin.end('\n') })
+  } else {
+    spawnSync('chattr', ['+i', file])
+    return () => spawnSync('chattr', ['-i', file])
+  }
+}
 
 const cases = {
   async bug() {
@@ -351,15 +362,7 @@ const cases = {
       await upgradeState(w, { copy })
       await w.oldServer?.stop()
       const bytes = fs.readFileSync(w.auth, 'utf8')
-      let unlock
-      if (windows) {
-        const holder = spawn('powershell', ['-NoProfile', '-Command', `$f = [IO.File]::Open('${w.own}', 'Open', 'Read', 'ReadWrite'); 'held'; [Console]::In.ReadLine()`], { stdio: ['pipe', 'pipe', 'inherit'] })
-        await new Promise(done => holder.stdout.once('data', done))
-        unlock = () => new Promise(done => { holder.once('exit', done); holder.stdin.end('\n') })
-      } else {
-        spawnSync('chattr', ['+i', w.own])
-        unlock = () => spawnSync('chattr', ['-i', w.own])
-      }
+      const unlock = await lock(w.own)
       let o = await up(w, neu)
       const state = await o.state()
       const login = await o.login()
@@ -375,6 +378,42 @@ const cases = {
       await chatRuns(w, o, `${id}, then a later start`)
       await o.stop()
     }
+  },
+  async lockedalive() {
+    const id = "startup can't delete the shared login while a Codex from before is mid-reply"
+    const w = await world('lockedalive')
+    let o = await up(w, neu)
+    await o.login()
+    w.chat = await o.chat()
+    await o.turn(w.chat, 'first')
+    await until('the title one-shot ends', () => Date.now() - w.backend.last > 4000)
+    let release
+    w.backend.hold = new Promise(done => (release = done))
+    w.backend.held = false
+    await o.send(w.chat, 'held')
+    await until('the turn reaches the backend', () => w.backend.held)
+    await o.stop('SIGKILL')
+    fs.rmSync(w.own)
+    fs.linkSync(w.auth, w.own)
+    fs.writeFileSync(`${w.own}.orx-managed-link`, sha(fs.readFileSync(w.auth)))
+    const unlock = await lock(w.own)
+    const bytes = fs.readFileSync(w.auth, 'utf8')
+    o = await up(w, neu)
+    await o.state()
+    const held = await o.outcome(w.chat, 'held')
+    w.backend.expire('user')
+    w.backend.expire('orx')
+    w.backend.families.delete('orx')
+    w.backend.hold = null
+    release()
+    const next = await o.turn(w.chat, 'locked')
+    check(`${id}: that Codex is stopped, the chat says so, the terminal login is untouched`, !held.ok && !next.ok && /could not remove/.test(next.error) && !w.backend.refreshes.length && fs.readFileSync(w.auth, 'utf8') === bytes, { held, next, log: o.text().match(/.*could not remove.*/gi)?.map(line => line.slice(0, 200)), ...facts(w) })
+    await o.stop()
+    await unlock()
+    o = await up(w, neu)
+    await signedInChat(w, o, `${id}, then a later start`)
+    await chatRuns(w, o, `${id}, then a later start`)
+    await o.stop()
   },
   async drive() {
     if (drive === '-') return
@@ -419,7 +458,7 @@ const cases = {
   },
 }
 
-const groups = { all: ['bug', 'upgrade', 'alive', 'copy', 'fresh', 'key', 'firstkey', 'busy', 'locked', 'drive', 'imported'], admin: ['linked'] }
+const groups = { all: ['bug', 'upgrade', 'alive', 'copy', 'fresh', 'key', 'firstkey', 'busy', 'locked', 'lockedalive', 'drive', 'imported'], admin: ['linked'] }
 const picked = groups[mode] ?? mode.split(',')
 await Promise.all(picked.map(async name => {
   const started = Date.now()

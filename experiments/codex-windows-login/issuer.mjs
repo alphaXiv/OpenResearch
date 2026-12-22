@@ -4,7 +4,7 @@ import { fakeLogin, serialOf, startBackend } from './lib.mjs'
 // One sign-in per family: a refresh token works once, and access tokens die on demand.
 export async function issuer() {
   const inner = await startBackend()
-  const state = { inner, families: new Map(), live: new Set(), refreshes: [], reused: [], revoked: [], next: 100, keys: [], hold: null, held: false }
+  const state = { inner, families: new Map(), live: new Set(), refreshes: [], reused: [], revoked: [], next: 100, keys: [], hold: null, held: false, last: 0 }
   state.grant = name => {
     const n = state.next++
     const login = JSON.parse(JSON.stringify(fakeLogin(n)))
@@ -48,6 +48,7 @@ export async function issuer() {
         return json(200, {})
       }
       if (url.endsWith('/responses')) {
+        state.last = Date.now()
         const used = serialOf((req.headers.authorization ?? '').replace('Bearer ', ''))
         const key = /Bearer sk-fake/.test(req.headers.authorization ?? '')
         if (key) state.keys.push(req.headers.authorization.slice(7))
