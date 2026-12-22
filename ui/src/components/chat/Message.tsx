@@ -403,7 +403,6 @@ export const Message = memo(({
   const localErrors = responses.filter((turn) => turn.id.startsWith(`${LOCAL_PREFIX}senderr-`));
   const sent = responses.filter((turn) => !turn.id.startsWith(`${LOCAL_PREFIX}senderr-`));
   const responseTurns = sent.map(splitResponseTurn);
-  const latestResponse = latestTurnIndex(sent);
   const turns = responseTurns.map((turn) => turn.message);
   const response = splitResponseParts(turns, predictTextTail, replies);
   const asking = response.answer.some((part) => part.type === "prompt" && !part.prompt?.resolved);
@@ -459,7 +458,7 @@ export const Message = memo(({
         onOpenDelegate,
         predictTextTail,
       }} />}
-      {responseTurns.map(({ message: turn, turnStatus, usageLimit, temporaryApiError }, index) => turnStatus && (
+      {responseTurns.map(({ message: turn, turnStatus, usageLimit, temporaryApiError }) => turnStatus && (
         <TurnStatusRow
           key={turn.id}
           part={turnStatus}
@@ -467,8 +466,8 @@ export const Message = memo(({
           temporaryApiError={temporaryApiError}
           busy={busy}
           recovering={recoveringTurnId === turnStatus.state?.input?.turnId}
-          onRecover={index === latestResponse ? onRecover : undefined}
-          failure={index === latestResponse ? failure : undefined}
+          onRecover={onRecover}
+          failure={failure}
         />
       ))}
       {localErrors.map((turn) => (
