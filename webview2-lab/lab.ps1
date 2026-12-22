@@ -10,6 +10,11 @@ $Views = [ordered]@{
   'HKCU'   = 'HKCU:\Software\Microsoft\EdgeUpdate'
 }
 $Machine = $Views['HKLM32']
+if ($env:USERNAME -eq 'labuser' -or [Environment]::UserName -eq 'labuser') {
+  $own = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)").ProfileImagePath
+  $env:USERPROFILE = $own; $env:USERNAME = 'labuser'; $env:LOCALAPPDATA = "$own\AppData\Local"; $env:APPDATA = "$own\AppData\Roaming"; $env:TEMP = $env:TMP = "$own\AppData\Local\Temp"; $env:HOMEPATH = $own.Substring(2)
+  New-Item -ItemType Directory -Force $env:TEMP | Out-Null
+}
 $Runtime = "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application"
 $env:ORX_TELEMETRY_ENV = 'off'
 $env:ORX_APP_NO_TELEMETRY = '1'
@@ -36,7 +41,7 @@ public static class Win {
         var line = "class=" + Class(h) + " title=\"" + Text(h) + "\"";
         EnumChildWindows(h, (c, q) => { var t = Text(c); if (t != "") line += " | " + Class(c) + ": " + t; return true; }, IntPtr.Zero);
         found.Add(line);
-        if (close) PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero);
+        if (close && Text(h) != "") PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero);
       } return true; }, IntPtr.Zero);
     return found;
   }
@@ -73,7 +78,8 @@ function OurCheck {
 
 function RunProbe($mode, [string[]]$more = @(), [int]$limit = 30) {
   $udf = "$Lab\udf\$([guid]::NewGuid().ToString('N'))"
-  $all = @($mode, '--timeout', $limit); if ($more -notcontains '--udf' -and $mode -ne 'wry') { $all += @('--udf', $udf) }
+  $all = @($mode, '--timeout', $limit)
+  if ($more -notcontains '--udf' -and $mode -ne 'wry') { $all += @('--udf', $udf) }
   $out = & $Probe @all @more 2>&1 | Out-String
   Say ("  " + $out.Trim() + " [exit $LASTEXITCODE]")
 }
@@ -100,7 +106,7 @@ function Get-Tool($name) {
   }
   $path = "$Lab\get\$name"
   if (!(Test-Path $path)) {
-    & curl.exe -sSL --retry 3 -o $path -w "  GET $name status=%{http_code} from=%{url_effective} bytes=%{size_download} seconds=%{time_total}`n" $links[$name] | Write-Host
+    & curl.exe -sSL --retry 3 -o $path -w "  GET $name status=%{http_code} bytes=%{size_download} seconds=%{time_total}`n" $links[$name] | Write-Host
     if ($name -like '*.exe') { $s = Get-AuthenticodeSignature $path; Say "  SIGNED $name $($s.Status) by $($s.SignerCertificate.Subject)" }
   }
   $path

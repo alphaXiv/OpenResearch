@@ -58,8 +58,9 @@ mod lab {
             "version" => version(),
             "env" => start(udf, browser_args, timeout, false, hold),
             "controller" => start(udf, browser_args, timeout, true, hold),
-            "wry" => wry_like_the_app(),
+            "wry" => wry_like_the_app(timeout),
             "watch" => watch(udf, hold),
+            "retry" => retry(udf, hold),
             other => Err(("args".into(), other.into())),
         };
         let took = started.elapsed().as_millis();
@@ -288,6 +289,34 @@ mod lab {
         Ok(detail)
     }
 
+    fn retry(udf: Option<PathBuf>, seconds: u64) -> Result<String, Failure> {
+        let begun = Instant::now();
+        let mut last = String::new();
+        loop {
+            let attempt = open(udf.clone(), None, Duration::from_secs(30), true).and_then(|started| {
+                let controller = started.controller.as_ref().expect("asked for one");
+                let webview = unsafe { controller.CoreWebView2() }
+                    .map_err(|error| failed("CoreWebView2", error))?;
+                let script = render(&webview, Duration::from_secs(30))?;
+                Ok(format!("{} script={script}", describe(&started.environment)))
+            });
+            match attempt {
+                Ok(detail) => return Ok(format!("same process, after {} s: {detail}", begun.elapsed().as_secs())),
+                Err((stage, error)) => {
+                    let line = format!("{stage} {error}");
+                    if line != last {
+                        println!("RETRY at {} s: {line}", begun.elapsed().as_secs());
+                        last = line.clone();
+                    }
+                    if begun.elapsed().as_secs() > seconds {
+                        return Err((stage, error));
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+
     fn watch(udf: Option<PathBuf>, seconds: u64) -> Result<String, Failure> {
         let started = open(udf, None, Duration::from_secs(60), true)?;
         let controller = started.controller.as_ref().expect("asked for one");
@@ -352,7 +381,7 @@ mod lab {
         Ok(after)
     }
 
-    fn wry_like_the_app() -> Result<String, Failure> {
+    fn wry_like_the_app(limit: Duration) -> Result<String, Failure> {
         use tao::event_loop::EventLoopBuilder;
         use tao::window::WindowBuilder;
 
@@ -365,7 +394,28 @@ mod lab {
         let builder = wry::WebViewBuilder::new()
             .with_transparent(true)
             .with_initialization_script("window.lab = true;");
-        match builder.build(&window) {
+        let main_thread = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
+        let (finished, wait) = mpsc::channel::<()>();
+        let watchdog = std::thread::spawn(move || {
+            let expired = wait.recv_timeout(limit) == Err(mpsc::RecvTimeoutError::Timeout);
+            if expired {
+                let _ = unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::PostThreadMessageW(
+                        main_thread,
+                        windows::Win32::UI::WindowsAndMessaging::WM_QUIT,
+                        WPARAM(0),
+                        LPARAM(0),
+                    )
+                };
+            }
+            expired
+        });
+        let built = builder.build(&window);
+        drop(finished);
+        if watchdog.join().unwrap_or(false) {
+            println!("WATCHDOG ended the wait after {} s", limit.as_secs());
+        }
+        match built {
             Ok(webview) => {
                 let detail = format!("url={:?}", webview.url());
                 drop(webview);

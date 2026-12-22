@@ -194,7 +194,7 @@ function Scenario-concurrent {
 function Scenario-updater_broken {
   HideFiles; Remove-Item "$Machine\Clients\$Id" -Recurse
   Section 'EdgeUpdate folder gone, its registry left'; Get-Service edgeupdate* | Stop-Service -Force; Get-Process MicrosoftEdgeUpdate -ErrorAction SilentlyContinue | Stop-Process -Force; Rename-Item "${env:ProgramFiles(x86)}\Microsoft\EdgeUpdate" 'EdgeUpdate.gone'; Bootstrap; State; Probes
-  Section 'EdgeUpdate services disabled'; Get-Service edgeupdate* | Set-Service -StartupType Disabled; StopWebView; HideFiles2; Bootstrap; State; Probes
+  Section 'EdgeUpdate services disabled'; Get-Service edgeupdate* | Set-Service -StartupType Disabled; StopWebView; $script:Version = Split-Path (Value "$Machine\ClientState\$Id" 'EBWebView') -Leaf; HideFiles2; State; Bootstrap; State; Probes
 }
 function HideFiles2 { Remove-Item -Recurse -Force "$Lab\kept-$Version" -ErrorAction SilentlyContinue; Remove-Item "$Machine\Clients\$Id" -Recurse -ErrorAction SilentlyContinue; Remove-Item -Recurse -Force "$Runtime\$Version" -ErrorAction SilentlyContinue }
 function Scenario-u_probe { State; Probes }
@@ -265,4 +265,69 @@ function Scenario-same_version_repair {
   Section 'registered repair first'; Repair; State; Probes; UpdateLog 20
   Section 'msedge.dll missing, registered repair'; StopWebView; $dir = Value "$Machine\ClientState\$Id" 'EBWebView'; Remove-Item "$dir\msedge.dll" -Force -ErrorAction SilentlyContinue; RunProbe controller; Repair; State; RunProbe controller
   Section 'pinned old version: Clients pv newer than anything'; HideFiles; Set-ItemProperty "$Machine\Clients\$Id" pv '999.0.0.0'; Bootstrap; Standalone; Repair; State; Probes
+}
+function Scenario-retry_in_process {
+  foreach ($case in 'everything missing', 'msedge.dll missing') {
+    Section "one process, $case, repaired by the bootstrapper while it waits"
+    if ($case -eq 'everything missing') { HideFiles } else { StopWebView; $dir = Value "$Machine\ClientState\$Id" 'EBWebView'; Remove-Item "$dir\msedge.dll" -Force }
+    Remove-Item "$Machine\Clients\$Id" -Recurse -ErrorAction SilentlyContinue
+    $p = Start-Process $Probe -ArgumentList "retry --udf $Lab\udf\r$([guid]::NewGuid().ToString('N')) --hold 240" -PassThru -NoNewWindow -RedirectStandardOutput "$Lab\r.txt"
+    Start-Sleep 5; Bootstrap; $null = $p.WaitForExit(120000); Get-Content "$Lab\r.txt" | Write-Host; State; RunProbe controller
+  }
+}
+function Scenario-old_runtime {
+  foreach ($v in '93.0.961.52', '109.0.1518.78', '111.0.1661.62') {
+    Section "fixed version $v"
+    & curl.exe -sSL --retry 3 -o "$Lab\rt.zip" -w "  GET status=%{http_code}`n" "https://api.nuget.org/v3-flatcontainer/webview2.runtime.x64/$v/webview2.runtime.x64.$v.nupkg" | Write-Host
+    Expand-Archive "$Lab\rt.zip" "$Lab\rt-$v" -Force
+    $exe = Get-ChildItem "$Lab\rt-$v" -Recurse -Filter msedgewebview2.exe | Select-Object -First 1; if (!$exe) { Say '  not published'; continue }
+    $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\BrowserExecutableFolder'; New-Item -Force $key | Out-Null; Set-ItemProperty $key '*' $exe.DirectoryName
+    RunProbe version; RunProbe controller; RunProbe wry; InstallApp; RunApp "old-$v" 60
+  }
+}
+function Scenario-real_app_close {
+  InstallApp; RunApp healthy; HideFiles; RunApp broken
+  Section 'second launch while the error is up'
+  $app = RunApp first 40 -Keep; $again = Start-Process "$env:LOCALAPPDATA\Programs\OpenResearch\orx.exe" 'app' -PassThru -WindowStyle Hidden; $null = $again.Handle
+  $null = $again.WaitForExit(20000); Say "second launch exited=$($again.HasExited) code=$($again.ExitCode) its windows: $([Win]::Of($again.Id, $false) -join ';'); first still shows: $([Win]::Of($app.Id, $false) -join ' ; ')"; StopWebView
+  Section 'interactive setup, last page'; Say 'covered by reading OpenResearch.iss: WebView2Installed is true, so Launch stays offered'
+}
+function Scenario-udf_hang {
+  $d = "$Lab\udf-denied"; New-Item -ItemType Directory -Force $d | Out-Null; icacls $d /inheritance:r /deny '*S-1-1-0:(OI)(CI)F' | Out-Null; Set-Content "$Lab\udf-file" x
+  RunProbe controller
+  foreach ($udf in "$d\x", "$Lab\udf-file", 'Q:\none') { foreach ($turn in 1..2) {
+    Section "$udf turn $turn"; StopWebView; RunProbe env @('--udf', $udf); RunProbe controller @('--udf', $udf) 60; StopWebView
+    $env:WEBVIEW2_USER_DATA_FOLDER = $udf; RunProbe wry @() 60; $env:WEBVIEW2_USER_DATA_FOLDER = $null } }
+  Section 'the shipped app, unusable folder'; InstallApp; $env:WEBVIEW2_USER_DATA_FOLDER = "$d\x"; RunApp denied 75; $env:WEBVIEW2_USER_DATA_FOLDER = "$Lab\udf-file"; RunApp file 75; $env:WEBVIEW2_USER_DATA_FOLDER = $null
+  Section 'the shipped app, its own profile folder is a file'; $own = "$env:LOCALAPPDATA\Programs\OpenResearch\orx.exe.WebView2"; StopWebView; Remove-Item $own -Recurse -Force -ErrorAction SilentlyContinue; Set-Content $own x; RunApp ownfile 75
+}
+function Scenario-unelevated_absent {
+  Prepare; $v = Split-Path (Value "$Machine\ClientState\$Id" 'EBWebView') -Leaf; StopWebView
+  RunExe 'uninstall' "$Runtime\$v\Installer\setup.exe" '--uninstall --msedgewebview --system-level --force-uninstall --verbose-logging' 120
+  Section 'nothing registered: shipped setup from an unelevated admin'; AsUnelevated u_app; AsUnelevated u_probe
+  Section 'per-user files gone'; AsUnelevated u_hide_files; AsUnelevated u_bootstrap
+  Section 'per-user files gone, standalone'; AsUnelevated u_hide_files; AsUnelevated u_standalone
+  Section 'per-user files gone, elevated bootstrapper'; AsUnelevated u_hide_files; Bootstrap; State; Probes
+}
+function Scenario-inno_check {
+  $iss = @"
+[Setup]
+AppName=lab
+AppVersion=1
+DefaultDirName={tmp}\lab
+PrivilegesRequired=lowest
+Uninstallable=no
+OutputDir=C:\lab\inno
+OutputBaseFilename=check
+[Code]
+procedure CurStepChanged(CurStep: TSetupStep);
+var Code: Integer; Ran: Boolean;
+begin
+  if CurStep <> ssPostInstall then Exit;
+  Ran := Exec('C:\lab\probe\webview2-lab.exe', 'controller --timeout 30 --udf ' + ExpandConstant('{tmp}\check'), '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Log('LABCHECK ran=' + IntToStr(Integer(Ran)) + ' code=' + IntToStr(Code));
+end;
+"@
+  Set-Content "$Lab\check.iss" $iss; & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "$Lab\check.iss"
+  foreach ($state in 'healthy', 'broken') { Section $state; if ($state -eq 'broken') { HideFiles }; OurCheck; RunExe 'check-setup' "$Lab\inno\check.exe" "/VERYSILENT /LOG=$Lab\inno-$state.log"; Get-Content "$Lab\inno-$state.log" | Select-String LABCHECK | ForEach-Object { Say "  $_" } }
 }
