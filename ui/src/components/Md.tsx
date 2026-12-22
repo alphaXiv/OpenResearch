@@ -467,6 +467,13 @@ const MENTION_CONTAINER_TAGS = new Set([
   "p", "li", "strong", "em", "del", "span", "blockquote", "td", "th", "h1", "h2", "h3", "h4", "h5", "h6",
 ]);
 
+function Mention({ token }: { token: string }) {
+  const render = useContext(MentionContext);
+  return render ? render(token) : token;
+}
+
+const renderMentionToken = (token: string) => <Mention token={token} />;
+
 function splitMentionText(text: string, renderMention: (token: string) => ReactNode): ReactNode {
   MENTION_TOKEN_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -518,7 +525,7 @@ export const Md = memo(({
   className?: string;
 }) => {
   useLocale();
-  const renderMention = useContext(MentionContext);
+  const renderMention = useContext(MentionContext) && renderMentionToken;
   const chatImageSrc = useContext(ImageResolverContext);
   const inStatus = useContext(InStatus);
   const imageSrc = resolveImageSrc ?? chatImageSrc;
