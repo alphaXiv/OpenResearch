@@ -45,10 +45,6 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           New-Item -ItemType Directory -Force C:\orxprobe\neu, C:\orxprobe\main | Out-Null
           Copy-Item target\debug\orx*.exe C:\orxprobe\neu
-          git checkout -q -f 9ffe0fa
-          if ($LASTEXITCODE) { exit 1 }
-          cargo build --locked
-          Copy-Item target\debug\orx*.exe C:\orxprobe\main
       - name: Prepare
         env:
           GH_TOKEN: ${{ github.token }}
@@ -58,8 +54,9 @@ jobs:
           Copy-Item experiments\codex-windows-login\* $root
           Copy-Item (Get-Command node).Source "$root\node.exe"
           rustc --edition 2021 -O "$root\wrapper.rs" -o "$root\wrap\codex.exe"
-          gh release download v0.2.32 --repo alphaXiv/OpenResearch --pattern 'openresearch-cli-x86_64-pc-windows-msvc.zip' --dir "$root\old"
+          gh release download v0.3.0 --repo alphaXiv/OpenResearch --pattern 'openresearch-cli-x86_64-pc-windows-msvc.zip' --dir "$root\old"
           Expand-Archive "$root\old\*.zip" "$root\old"
+          Get-ChildItem -Recurse -Filter "orx*.exe" "$root\old" | Copy-Item -Destination "$root\main"
           Get-ChildItem -Recurse "$root\old", "$root\neu" | Select-Object FullName, Length
           "OLD_ORX=$((Get-ChildItem -Recurse -Filter orx.exe "$root\old" | Select-Object -First 1).FullName)" >> $env:GITHUB_ENV
           Set-Location "$root\npm"

@@ -45,7 +45,7 @@ async function world(name, { auth = 'chatgpt', data } = {}) {
 
 const running = new Set()
 async function up(w, binary) {
-  const env = { ...codexEnv(w.backend, w.user), ORX_DATA_DIR: w.data, XDG_CONFIG_HOME: path.join(w.root, 'config'), ORX_CACHE_DIR: path.join(w.root, 'cache'), ORX_SKIP_DEMO_PREWARM: '1', REAL_CODEX: bin, FAKE_ISSUER: w.backend.url, NO_PROXY: '*', no_proxy: '*' }
+  const env = { ...codexEnv(w.backend, w.user), ORX_DATA_DIR: w.data, XDG_CONFIG_HOME: path.join(w.root, 'config'), ORX_CACHE_DIR: path.join(w.root, 'cache'), ORX_SKIP_DEMO_PREWARM: '1', ORX_NO_UPDATE_CHECK: '1', REAL_CODEX: bin, FAKE_ISSUER: w.backend.url, NO_PROXY: '*', no_proxy: '*' }
   const key = Object.keys(env).find(name => name.toUpperCase() === 'PATH')
   env[key] = wrapper + path.delimiter + env[key]
   const log = fs.openSync(path.join(w.root, 'orx.log'), 'a')
