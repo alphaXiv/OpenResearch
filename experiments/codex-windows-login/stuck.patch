@@ -1,0 +1,85 @@
+diff --git a/crates/agents-claude/src/lib.rs b/crates/agents-claude/src/lib.rs
+index 5f1fb93..6903b28 100644
+--- a/crates/agents-claude/src/lib.rs
++++ b/crates/agents-claude/src/lib.rs
+@@ -87,7 +87,7 @@ impl Account for ClaudeCode {
+         profile_args().into()
+     }
+ 
+-    fn sign_in_finished(&self, profile: Option<&str>) {
++    async fn sign_in_finished(&self, profile: Option<&str>) {
+         if profile.is_none() {
+             host().clear_runtime_rejection();
+         }
+diff --git a/crates/agents-codex/src/lib.rs b/crates/agents-codex/src/lib.rs
+index db78af8..6f3cca5 100644
+--- a/crates/agents-codex/src/lib.rs
++++ b/crates/agents-codex/src/lib.rs
+@@ -70,6 +70,12 @@ impl Account for Codex {
+         account::detect_profile(base, home, identity).await
+     }
+ 
++    async fn sign_in_finished(&self, profile: Option<&str>) {
++        if profile.is_none() && process::home::own_sign_in() {
++            host().end_idle_on_own_sign_in().await;
++        }
++    }
++
+     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
+         detect(input.snapshot).await
+     }
+diff --git a/crates/agents-codex/src/process/host.rs b/crates/agents-codex/src/process/host.rs
+index 7f14dd2..1e7c7fa 100644
+--- a/crates/agents-codex/src/process/host.rs
++++ b/crates/agents-codex/src/process/host.rs
+@@ -1398,6 +1398,24 @@ impl CodexHost {
+         }
+     }
+ 
++    pub async fn end_idle_on_own_sign_in(&self) {
++        let sessions: Vec<_> = self
++            .inner
++            .lock()
++            .await
++            .iter()
++            .filter(|(_, client)| {
++                client.profile.is_none()
++                    && client.native_store() == NativeStore::Isolated
++                    && client.idle_since().is_some()
++            })
++            .map(|(session_id, _)| session_id.clone())
++            .collect();
++        for session_id in sessions {
++            self.kill_session(&session_id).await;
++        }
++    }
++
+     pub async fn shutdown(&self) {
+         if keep::handing_off() {
+             return;
+diff --git a/crates/agents-contract/src/lib.rs b/crates/agents-contract/src/lib.rs
+index 4ca5771..fa2ed98 100644
+--- a/crates/agents-contract/src/lib.rs
++++ b/crates/agents-contract/src/lib.rs
+@@ -823,7 +823,7 @@ pub trait Account: Send + Sync {
+         Ok(None)
+     }
+ 
+-    fn sign_in_finished(&self, _profile: Option<&str>) {}
++    async fn sign_in_finished(&self, _profile: Option<&str>) {}
+ 
+     fn model_override(&self) -> Option<String> {
+         None
+diff --git a/crates/agents/src/setup/flow.rs b/crates/agents/src/setup/flow.rs
+index 2ad7c3f..7a74fdd 100644
+--- a/crates/agents/src/setup/flow.rs
++++ b/crates/agents/src/setup/flow.rs
+@@ -176,7 +176,7 @@ pub async fn run(
+     match &result {
+         Ok(harness) => {
+             if let Some(agent) = crate::registry::agent(&request.harness) {
+-                agent.sign_in_finished(request.profile.as_deref());
++                agent.sign_in_finished(request.profile.as_deref()).await;
+             }
+             setup.catalog.publish(harness).await;
+             if matches!(request.action, Action::Login) {

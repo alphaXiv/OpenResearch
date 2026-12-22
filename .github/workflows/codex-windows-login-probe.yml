@@ -41,11 +41,13 @@ jobs:
         working-directory: product
         run: |
           git log -1 --format='%H %s'
+          git apply --ignore-whitespace ..\experiments\codex-windows-login\stuck.patch
+          if ($LASTEXITCODE) { exit 1 }
           cargo build --locked
           if ($LASTEXITCODE) { exit 1 }
           New-Item -ItemType Directory -Force C:\orxprobe\neu, C:\orxprobe\main | Out-Null
           Copy-Item target\debug\orx*.exe C:\orxprobe\neu
-          git checkout -q 9ffe0fa
+          git checkout -q -f 9ffe0fa
           if ($LASTEXITCODE) { exit 1 }
           cargo build --locked
           Copy-Item target\debug\orx*.exe C:\orxprobe\main
