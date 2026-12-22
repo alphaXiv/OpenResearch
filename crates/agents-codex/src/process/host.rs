@@ -160,7 +160,6 @@ pub enum TurnEvent {
 pub struct CodexClient {
     child: KeptHandle,
     terminated: AtomicBool,
-    old_sign_in: AtomicBool,
     stdin: Mutex<Option<KeptStdin>>,
     durable: std::sync::Mutex<ClientState>,
     reader_ready: tokio::sync::Notify,
@@ -196,6 +195,8 @@ struct ClientState {
     profile: Option<String>,
     bin: PathBuf,
     alphaxiv_signed_in: bool,
+    #[serde(default)]
+    old_sign_in: bool,
     #[serde(default)]
     skills: Option<u64>,
     initialize: Option<Value>,
@@ -968,7 +969,6 @@ fn client_from_kept(
         durable: std::sync::Mutex::new(state),
         reader_ready: tokio::sync::Notify::new(),
         terminated: AtomicBool::new(false),
-        old_sign_in: AtomicBool::new(false),
     }))
 }
 
@@ -1244,7 +1244,7 @@ impl CodexHost {
             && client.profile.as_deref() == profile
             && bin.is_none_or(|bin| bin == client.bin)
             && client.alphaxiv_signed_in == account::alphaxiv::signed_in()
-            && !client.old_sign_in.load(Ordering::Acquire)
+            && !client.durable.lock().unwrap().old_sign_in
             && (!agents_contract::playbook::skills_changed(client.skills, skills)
                 || client.running_a_command().await)
             && client.child.try_wait().is_none()
@@ -1299,7 +1299,7 @@ impl CodexHost {
                 && super::home::own_sign_in();
             if client.profile.as_deref() == profile
                 && !other_sign_in
-                && !client.old_sign_in.load(Ordering::Acquire)
+                && !client.durable.lock().unwrap().old_sign_in
                 && client.child.try_wait().is_none()
             {
                 return Some(client);
@@ -1409,10 +1409,15 @@ impl CodexHost {
             .lock()
             .await
             .extract_if(|_, client| {
-                let own =
-                    client.profile.is_none() && client.native_store() == NativeStore::Isolated;
-                client.old_sign_in.fetch_or(own, Ordering::AcqRel);
-                own && client.idle_since().is_some()
+                if client.profile.is_some() || client.native_store() != NativeStore::Isolated {
+                    return false;
+                }
+                let mut state = client.durable.lock().unwrap();
+                state.old_sign_in = true;
+                if let Err(error) = client.save_owner(&state) {
+                    eprintln!("codex owner state: {error:#}");
+                }
+                client.idle_since().is_some()
             })
             .collect();
         futures::future::join_all(idle.iter().map(|(_, client)| client.terminate())).await;
