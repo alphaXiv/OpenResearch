@@ -236,6 +236,8 @@ pub fn ensure_playbook(
     session_id: &str,
     session_skills_dir: Option<&str>,
 ) -> Result<(PathBuf, PathBuf)> {
+    static AGENT_FILES_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     let store = store::Store::open()?;
     let workdir = projects::checkout(
         &store,
@@ -255,8 +257,15 @@ pub fn ensure_playbook(
     if let Some(swarm) = ChatsDb(&store).get_swarm_by_companion_session(session_id)? {
         rendered = append_director_playbook(rendered, &swarm);
     }
-    std::fs::write(&playbook, rendered)
-        .map_err(|e| anyhow!("Could not write {}: {}", playbook.display(), e))?;
+
+    let _guard = AGENT_FILES_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let current = std::fs::read(&playbook).is_ok_and(|found| found == rendered.as_bytes());
+    if !current {
+        std::fs::write(&playbook, rendered)
+            .map_err(|e| anyhow!("Could not write {}: {}", playbook.display(), e))?;
+    }
     projects::skills::install_into(&workdir, session_skills_dir)?;
     exclude_agent_files(Path::new(&project.repo_path));
     let _ = system::paths::create_dir_all(&projects::artifacts::dir(project));
