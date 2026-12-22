@@ -19,6 +19,14 @@ impl AgentSkill {
             .map(|frontmatter| frontmatter.description)
             .unwrap_or_default()
     }
+
+    fn files(&self) -> impl Iterator<Item = (&'static str, &'static str)> {
+        let resources = self
+            .resources
+            .iter()
+            .map(|resource| (resource.path, resource.content));
+        std::iter::once(("SKILL.md", self.content)).chain(resources)
+    }
 }
 
 static BUNDLED: &[AgentSkill] = include!(concat!(env!("OUT_DIR"), "/agent_skills.rs"));
@@ -82,24 +90,28 @@ pub fn ensure_session_skills(worktree: &Path, skills_dir_rel: &str) -> Result<()
     }
     for skill in skills(SkillSet::Local) {
         let dir = base.join(skill.name);
+        let current = skill.files().all(|(path, content)| {
+            std::fs::read(dir.join(path)).is_ok_and(|found| found == content.as_bytes())
+        });
+        if current
+            && super::uploaded::tally(&dir, skill.resources.len() as u64 + 1, u64::MAX).is_some()
+        {
+            continue;
+        }
+
         if dir.exists() {
             std::fs::remove_dir_all(&dir)
                 .map_err(|e| anyhow!("Could not refresh {}: {}", dir.display(), e))?;
         }
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| anyhow!("Could not create {}: {}", dir.display(), e))?;
-        let path = dir.join("SKILL.md");
-        std::fs::write(&path, skill.content)
-            .map_err(|e| anyhow!("Could not write {}: {}", path.display(), e))?;
-        for resource in skill.resources {
-            let resource_path = dir.join(resource.path);
-            let parent = resource_path
+        for (path, content) in skill.files() {
+            let file = dir.join(path);
+            let parent = file
                 .parent()
-                .ok_or_else(|| anyhow!("Invalid skill resource path {}", resource.path))?;
+                .ok_or_else(|| anyhow!("Invalid skill resource path {path}"))?;
             std::fs::create_dir_all(parent)
                 .map_err(|e| anyhow!("Could not create {}: {}", parent.display(), e))?;
-            std::fs::write(&resource_path, resource.content)
-                .map_err(|e| anyhow!("Could not write {}: {}", resource_path.display(), e))?;
+            std::fs::write(&file, content)
+                .map_err(|e| anyhow!("Could not write {}: {}", file.display(), e))?;
         }
     }
     Ok(())
