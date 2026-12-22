@@ -77,7 +77,8 @@ test('a chat stops after its turn unless the agent starts research, and Stop end
   })
 })
 
-test('research ends when the agent stops it, or after three reviews that launch nothing', async ({ page, agent, launchOrx }) => {
+test('research goes on until the agent stops it, however many reviews launch nothing', async ({ page, agent, launchOrx }) => {
+  test.slow()
   const orx = await launchOrx()
   await orx.onboard()
   expect((await page.request.post(`${orx.url}/api/settings/ui-state`, { headers: { origin: orx.url }, data: { keepResearching: true } })).ok()).toBe(true)
@@ -93,15 +94,14 @@ test('research ends when the agent stops it, or after three reviews that launch 
     await expect(stop).toBeHidden()
   })
 
-  await test.step('three reviews launch nothing', async () => {
+  await test.step('reviews that launch nothing go on', async () => {
     agent.script('Now beat it.', [{ run: 'orx research start "Beat the paper"' }, { say: 'Looking for ideas.' }])
-    agent.script('This is the last review', [{ say: 'Nothing left worth launching.' }])
-    agent.script('Goal: Beat the paper', [{ say: 'Still nothing to launch.' }])
-    agent.script('Goal: Beat the paper', [{ say: 'Still nothing to launch, again.' }])
+    for (const idea of ['first', 'second', 'third']) agent.script('Goal: Beat the paper', [{ say: `Read about a ${idea} idea.` }])
+    agent.script('Goal: Beat the paper', [{ run: 'orx research stop "The ideas are exhausted"' }, { say: 'Done: no ideas left.' }])
     await send(page, 'Now beat it.')
-    await expect(page.getByText('Nothing left worth launching.')).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByText('Done: no ideas left.')).toBeVisible({ timeout: 45_000 })
+    await expect(page.getByText('Read about a third idea.')).toBeVisible()
     await expect(stop).toBeHidden()
-    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeVisible()
   })
 })
 
